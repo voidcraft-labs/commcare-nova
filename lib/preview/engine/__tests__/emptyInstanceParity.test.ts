@@ -262,6 +262,9 @@ describe("a lookup table", () => {
 			[`${base}/t[code = 'x']/label`]: "",
 			[`${base}/t[code = 'a']/label`]: "A",
 			[`join(' ', ${base}/t/label)`]: "A",
+			[`${base}/t/label/@missing`]: "",
+			[`count(${base}/t/label/@missing)`]: 0,
+			[`${base}/t/nope/@missing`]: REFUSED,
 			[`${base}/t/nope`]: REFUSED,
 			[`${base}/nope`]: REFUSED,
 		});

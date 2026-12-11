@@ -50,6 +50,7 @@ import {
 	selfPath,
 	subcasePath,
 } from "@/lib/domain/expression";
+import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
 import { restoredCasePropertyMatch } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
@@ -86,13 +87,37 @@ function menuCountSources(
 	].includes(slot);
 }
 
+export function searchDeviceCountAvailable(
+	context: ExpressionEditContext["expressionContext"],
+) {
+	return (
+		serverOnlySearchSlot(context.profile) ||
+		context.slot.slot === "search_input_default" ||
+		context.slot.slot === "search_input_hidden_value"
+	);
+}
+
 function deviceCaseCountAvailable(
 	ctx: Pick<ExpressionEditContext, "expressionContext">,
 ) {
 	return (
 		ctx.expressionContext.slot.slot === "search_button_display_condition" ||
+		searchDeviceCountAvailable(ctx.expressionContext) ||
 		(menuCountSources(ctx) && ctx.expressionContext.profile.caseData)
 	);
+}
+
+export function relatedSearchCount(
+	ctx: Pick<ExpressionEditContext, "caseTypes" | "currentCaseType">,
+): ExpressionOfKind<"count"> | undefined {
+	const child = ctx.caseTypes.find(
+		(type) => type.parent_type === ctx.currentCaseType,
+	);
+	return child && count(subcasePath("parent", child.name));
+}
+
+function allDeviceCases(): ExpressionOfKind<"count"> {
+	return count({ kind: "cases", source: "casedb", where: [] });
 }
 
 function typeRows(caseType: string): ExpressionOfKind<"cases"> {
@@ -135,11 +160,7 @@ export function countDefault(
 			ctx.caseTypes[0];
 		if (caseType !== undefined) return count(typeRows(caseType.name));
 	}
-	if (deviceCaseCountAvailable(ctx))
-		return {
-			kind: "count",
-			via: { kind: "cases", source: "casedb", where: [] },
-		};
+	if (deviceCaseCountAvailable(ctx)) return allDeviceCases();
 	if (menuCountSources(ctx)) {
 		const first = ctx.lookupTables?.[0];
 		if (first)
@@ -175,14 +196,14 @@ interface CountCardProps {
 }
 
 /** The worker can count all restored cases, one case type, or a data table.
- * Conditions on the source rows stay alongside the source that binds them. */
+ * A Search can also count places the worker has. Conditions stay with the source that binds them. */
 function DeviceCountCard({
 	value,
 	onChange,
 	path,
 }: CountCardProps & {
 	value: CountCardProps["value"] & {
-		via: ExpressionOfKind<"cases"> | ExpressionOfKind<"table-rows">;
+		via: ExpressionOfKind<"cases" | "table-rows" | "locations">;
 	};
 }) {
 	const ctx = usePredicateEditContext();
@@ -190,6 +211,9 @@ function DeviceCountCard({
 	const conditionIdentity = useStableListIdentity(rows.where);
 	const slot = ctx.expressionContext?.slot.slot;
 	const isSearchButton = slot === "search_button_display_condition";
+	const searchSource =
+		ctx.expressionContext !== undefined &&
+		searchDeviceCountAvailable(ctx.expressionContext);
 	const columnCount =
 		slot === "case_list_column_expression" && rows.kind === "cases";
 	const requiredSearchCount = slot === "search_input_required_when";
@@ -199,7 +223,21 @@ function DeviceCountCard({
 	const kinds = (ctx.caseTypes ?? []).filter(
 		(kind) => !columnCount || kind.name === ownType,
 	);
-	const allCases = isSearchButton || ctx.expressionContext?.profile.caseData;
+	const related =
+		searchSource &&
+		slot !== "search_input_default" &&
+		slot !== "search_input_hidden_value"
+			? relatedSearchCount({
+					caseTypes: ctx.caseTypes ?? [],
+					currentCaseType: ctx.currentCaseType ?? "",
+				})
+			: undefined;
+	const canCountRelated =
+		related !== undefined &&
+		ctx.admitExpressionChange?.(path, related)?.admitted !== false;
+
+	const allCases =
+		isSearchButton || searchSource || ctx.expressionContext?.profile.caseData;
 	const tables =
 		isSearchButton || singleCaseType ? [] : (ctx.lookupTables ?? []);
 	const options = [
@@ -223,6 +261,16 @@ function DeviceCountCard({
 					rows: typeRows(type.name),
 				}))
 			: []),
+		...(searchSource
+			? [
+					{
+						id: "places",
+						label: "Places on this device",
+						rows: { kind: "locations" as const, where: [] },
+					},
+				]
+			: []),
+
 		...tables.map((table) => ({
 			id: `table:${table.id}`,
 			label: table.name,
@@ -234,9 +282,11 @@ function DeviceCountCard({
 	const sourceId =
 		rows.kind === "table-rows"
 			? `table:${rows.tableId}`
-			: scope?.kind === "case" && scope.caseType
-				? `case:${scope.caseType}`
-				: "all";
+			: rows.kind === "locations"
+				? "places"
+				: scope?.kind === "case" && scope.caseType
+					? `case:${scope.caseType}`
+					: "all";
 	const chosen = options.find((option) => option.id === sourceId);
 	const requiredCaseType =
 		singleCaseType && scope?.kind === "case" ? scope.caseType : undefined;
@@ -303,6 +353,12 @@ function DeviceCountCard({
 					))}
 				</SelectContent>
 			</Select>
+			{canCountRelated && (
+				<Button type="button" variant="ghost" onClick={() => onChange(related)}>
+					Count related cases
+				</Button>
+			)}
+
 			{singleCaseType && textProperties.length > 0 && (
 				<>
 					<Select
@@ -426,6 +482,7 @@ function DeviceCountCard({
 export function CountCard(props: CountCardProps) {
 	if (
 		props.value.via.kind === "table-rows" ||
+		props.value.via.kind === "locations" ||
 		(props.value.via.kind === "cases" && props.value.via.source === "casedb")
 	)
 		return (
@@ -457,6 +514,12 @@ function EditableCountCard({
 	const operatorErrors = useEditorErrorsAt(appendKind(path, "count"));
 	const viaErrors = useEditorErrorsAt(appendKindSlot(path, "count", "via"));
 	const unavailableReasonId = useId();
+
+	const device = allDeviceCases();
+	const canCountDevice =
+		ctx.expressionContext !== undefined &&
+		searchDeviceCountAvailable(ctx.expressionContext) &&
+		ctx.admitExpressionChange?.(path, device)?.admitted !== false;
 
 	const admitVia = (next: RelationPath) => {
 		const local = relatedPathEditAdmission(value, next, ctx);
@@ -510,6 +573,12 @@ function EditableCountCard({
 				<InlineError errors={viaErrors} />
 				{operatorErrors.length > 0 && <InlineError errors={operatorErrors} />}
 			</div>
+
+			{canCountDevice && (
+				<Button type="button" variant="ghost" onClick={() => onChange(device)}>
+					Count rows on this device
+				</Button>
+			)}
 
 			<div className="space-y-1.5">
 				<div className="flex flex-wrap items-center justify-between gap-2">

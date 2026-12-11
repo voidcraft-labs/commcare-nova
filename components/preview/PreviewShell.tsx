@@ -37,6 +37,7 @@
 import dynamic from "next/dynamic";
 import {
 	Activity,
+	useContext,
 	useDeferredValue,
 	useEffect,
 	useLayoutEffect,
@@ -64,7 +65,10 @@ import { useEntryPointLaunchLifecycle } from "@/lib/preview/hooks/useEntryPointL
 import { usePreviewScreenForLocation } from "@/lib/preview/hooks/usePreviewScreenForLocation";
 import { usePreviewSearchArrival } from "@/lib/preview/hooks/usePreviewSearchArrival";
 import { usePreviewSelectionsArrival } from "@/lib/preview/hooks/usePreviewSelectionsArrival";
-import { useSelectedPreviewIdentityState } from "@/lib/preview/hooks/useSelectedPreviewIdentity";
+import {
+	AndroidPreviewMember,
+	useSelectedPreviewIdentityState,
+} from "@/lib/preview/hooks/useSelectedPreviewIdentity";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { continuesPreviewTask } from "@/lib/preview/taskContinuation";
 import { useLocation, useNavigate } from "@/lib/routing/hooks";
@@ -267,6 +271,23 @@ function BuilderScreens() {
 	const access = useAccessPhase();
 	const projectToast = useProjectToast();
 	const session = useBuilderSessionApi();
+	const androidHost = useContext(AndroidPreviewMember) !== null;
+	useEffect(() => {
+		if (!androidHost) return;
+		const onBack = (event: Event) => {
+			if (
+				event.defaultPrevented ||
+				loc.kind !== "home" ||
+				session.getState().previewAtDeviceHome
+			)
+				return;
+			event.preventDefault();
+			session.getState().setPreviewAtDeviceHome(true);
+		};
+		window.addEventListener("nova-android-preview-back", onBack);
+		return () =>
+			window.removeEventListener("nova-android-preview-back", onBack);
+	}, [androidHost, loc.kind, session]);
 	useEffect(
 		() =>
 			session.subscribe((current, previous) => {

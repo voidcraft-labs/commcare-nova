@@ -1,7 +1,15 @@
 "use server";
 
 import { z } from "zod";
+import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
+import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
+import {
+	type PreviewSelectionAudience,
+	readSealedPreviewSelection,
+} from "@/lib/case-store/postgres/previewCaseSelections";
+import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
+import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
 import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
 import {
@@ -12,41 +20,66 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
+	type CaseListConfig,
+	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
 	creationLaunchSchema,
 	entryPointByUuid,
+	entryPointInventory,
+	formLinkEntries,
+	menuOffersRecordType,
 	moduleFormsReadSearch,
+	resolveFormLinkTarget,
 	suppliedCreationIssue,
 	type Uuid,
 } from "@/lib/domain";
 import {
 	formCaseSelections,
+	menuEmittedAdvanced,
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import { calloutCommandSchema } from "@/lib/domain/calloutCommand";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
+import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import {
 	resolveDeviceTimeZone,
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
 import { formStructure } from "@/lib/domain/expression/formStructure";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	entrySelectionSettings,
 	formContentUuid,
 } from "@/lib/domain/formEntryCases";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	menuWithInheritedCaseSettings,
+	routeContainsForm,
+} from "@/lib/domain/listedForms";
 import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { getLookupDefinitions } from "@/lib/lookup/service";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { parentCaseConstraint } from "../caseSelectionNavigation";
+import {
+	parentCaseConstraint,
+	previewCaseSelectionPath,
+} from "../caseSelectionNavigation";
 import { previewPlatformRules } from "../platform";
+import { formEntryClaimChoices } from "../searchClaims";
 import { workerListDocument } from "../workerModule";
+import {
+	androidCompanionListFrame,
+	androidCompanionListFrameTexts,
+} from "./androidCompanionProtocol";
+import { androidListLookupResult } from "./androidListLookup";
 import { loadCasesAction } from "./caseDataBinding";
 import { readCaseDatabaseSnapshot } from "./caseDataBindingHelpers";
 import type { ParentCaseSelection } from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import { previewDataRefusalOf } from "./dataRefusal";
+import { deviceReceiptRangeSchema } from "./deviceJournal";
+import { readRetainedEndpointCaseFixture } from "./endpointCaseFixture";
 import {
 	caseListStepSession,
 	entrySessionData,
@@ -64,6 +97,7 @@ import {
 	FORM_RECORDS_UNLOADED,
 } from "./formOpeningMessages";
 import {
+	androidEntryPointOpeningSchema,
 	type FormOpeningAudience,
 	type FormOpeningProjection,
 	formOpeningHoldsEntryInputs,
@@ -72,6 +106,7 @@ import {
 	restoreOpeningCases,
 	restoreOpeningLookup,
 	type SignedFormOpening,
+	sealedPreviewSelectionSchema,
 	signedOpeningSchema,
 } from "./formOpeningSnapshot";
 import { formNeedsWorkerHistory } from "./formWorkerHistory";
@@ -92,12 +127,17 @@ import {
 	openingCarryScope,
 	signFormOpening,
 	signReceiptRunTransition,
+	verifiesAndroidEntryPointOpening,
 	verifyFormOpening,
 } from "./signedFormOpening";
 import {
 	readSubmissionSearchFrames,
 	SearchFrameUnavailableError,
 } from "./submissionSearchFrames";
+import {
+	readDeviceJournalPatches,
+	submittedDeviceCaseRead,
+} from "./submittedDeviceCaseRead";
 import {
 	evaluateFormOpeningActions,
 	InvalidWebActivityWindowError,
@@ -117,9 +157,16 @@ function openingDeviceTimeZone(reported: string | undefined): string {
 	return zone;
 }
 
+const lookupChoiceSchema = z.strictObject({
+	command: calloutCommandSchema.optional(),
+	moduleUuid: uuidSchema,
+	receipt: uuidSchema,
+});
+
 const manualChoiceSchema = z.strictObject({
 	selection: uuidSchema,
 	caseId: z.string().min(1),
+	androidLookup: lookupChoiceSchema.optional(),
 });
 
 const requestSchema = z.strictObject({
@@ -133,8 +180,11 @@ const requestSchema = z.strictObject({
 	viewerTimeZone: z.string().max(128).optional(),
 	navigationWidth: z.number().int().min(1).max(100_000).optional(),
 	bound: z.array(z.string().min(1)).optional(),
+	recordSelection: sealedPreviewSelectionSchema.optional(),
+	firstMenuSupplier: uuidSchema.optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
+	androidLookup: z.array(lookupChoiceSchema).optional(),
 	calculationSearches: formSearchFrameReferencesSchema.optional(),
 	caseListSearchText: z.string().optional(),
 	entrySupplies: creationLaunchSchema.optional(),
@@ -143,9 +193,10 @@ const requestSchema = z.strictObject({
 	resumeInto: z.uuid().optional(),
 	choice: manualChoiceSchema.optional(),
 	carried: z.array(manualChoiceSchema).optional(),
-	/** The form entries the device submitted since it last synced, oldest
-	 * first: it holds each one's committed patch. */
-	afterSubmission: z.array(z.string().min(1)).max(32).optional(),
+	androidEntryPoint: androidEntryPointOpeningSchema.optional(),
+	/** The form entries the device submitted since it last synced, in the
+	 * order of their receipts: it holds each one's committed patch. */
+	receiptRange: deviceReceiptRangeSchema.optional(),
 });
 
 function validSelectionIds(ids: readonly string[], maximum: number): boolean {
@@ -225,10 +276,37 @@ async function readOpening(
 	/* The record the form opens on is no longer one the worker's device
 	 * holds: the worker can choose another on its list. */
 	const unavailable = { kind: "record-unavailable" } as const;
+	/* Web Apps tests the chosen case against its list's filter again and the
+	 * case no longer passes: Web Apps shows "Could not select case".
+	 * `filterDraws` says whether the filter draws anew on each check, the
+	 * one cause that refuses a case the list just showed. `refused` says
+	 * which choice it was, on the list of `menu`: a parent chosen on an
+	 * earlier list, the case the form opens on, or a case chosen on one of
+	 * the form's own steps, so the worker is sent back to that list.
+	 * `laterLists` names the lists chosen after it on the way to the form:
+	 * for a refused parent, ending with the menu that asks for the form, so
+	 * the worker chooses on that list again as that menu asked for it (on a
+	 * menu listing another menu's forms, the listing menu's parent screen
+	 * over its source's parent cases, `listedForms.ts::basicMenuSelectionPath`);
+	 * none for the form's own lists. */
+	const notSelectable = (
+		{ filterDraws }: { readonly filterDraws: boolean },
+		refused: "parent" | "own" | "form-step",
+		menu: Uuid,
+		laterLists: readonly Uuid[] = [],
+	) =>
+		({
+			kind: "record-not-selectable",
+			filterDraws,
+			refused,
+			menu,
+			laterLists,
+		}) as const;
 	if (!parsed.success) return reopen;
 	const args = parsed.data;
 	try {
 		const context = await resolveAuthorizedPreviewContext({
+			workerSession: true,
 			appId: args.app,
 			personaUuid: args.persona,
 			required: "view",
@@ -245,7 +323,7 @@ async function readOpening(
 			return reopen;
 		const doc = hydratePersistedBlueprint(context.blueprint);
 		if (
-			moduleUuidOfForm(doc, args.form) !== args.module ||
+			!routeContainsForm(doc, args.module, args.form) ||
 			canonicalJsonDigest(toPersistableDoc(doc)) !== args.blueprintDigest
 		)
 			return reopen;
@@ -268,6 +346,23 @@ async function readOpening(
 		const previous =
 			args.previous &&
 			(await verifyFormOpening(secret, audience, args.previous));
+		if (
+			args.androidEntryPoint &&
+			(previous ||
+				args.choice ||
+				!args.carried?.length ||
+				!verifiesAndroidEntryPointOpening(
+					secret,
+					audience,
+					args.androidEntryPoint,
+					args.carried,
+				))
+		)
+			return reopen;
+		const receiptRange = previous?.submittedReceiptRange ?? args.receiptRange;
+		const journal = receiptRange
+			? { run: args.run, ...receiptRange }
+			: undefined;
 		if (
 			previous &&
 			(args.calculationSearches !== undefined ||
@@ -299,16 +394,216 @@ async function readOpening(
 			? { workerGroups: context.restoreScope.groups }
 			: undefined;
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
-		if (profile || args.boundedFlatClose || previous?.boundedFlatClose) {
+		let sealedRecords:
+			| readonly { caseId: string; caseType: string }[]
+			| undefined;
+		let sealedParents: ParentCaseSelection | null = null;
+		const linkedCaseTypes = new Map<string, string>();
+		let endpointSearches: FormOpeningProjection["endpointSearches"];
+		let endpointSelectionAudience: PreviewSelectionAudience | undefined;
+		const destination = menuWithInheritedCaseSettings(doc, args.module);
+		const selectionSource =
+			args.recordSelection?.sourceModule ??
+			args.firstMenuSupplier ??
+			args.module;
+		if (args.recordSelection) {
+			if (!destination) return reopen;
+			const linked = args.recordSelection.linkedFrom;
+			const linkedForm = linked && doc.forms[linked.form];
+			const linkedOwner = linked && moduleUuidOfForm(doc, linked.form);
+			const linkedModule = linked?.module ?? linkedOwner;
+			const followsLink =
+				linked &&
+				linkedForm &&
+				linkedModule &&
+				routeContainsForm(doc, linkedModule, linked.form) &&
+				CASE_LOADING_FORM_TYPES.has(linkedForm.type) &&
+				CASE_LOADING_FORM_TYPES.has(doc.forms[args.form].type) &&
+				caseSelectionCanFlowBetweenModules(
+					menuWithInheritedCaseSettings(doc, linkedModule) ??
+						doc.modules[linkedModule],
+					destination,
+				) &&
+				formLinkEntries(linkedForm).some(({ link }) => {
+					if (link.datums !== undefined) return false;
+					const target = resolveFormLinkTarget(
+						doc,
+						linked.form,
+						link.target,
+						linkedModule,
+					);
+					return (
+						target?.type === "form" &&
+						target.moduleUuid === args.module &&
+						target.formUuid === args.form
+					);
+				});
+			const endpointUuid = args.recordSelection.endpoint;
+			const endpoint =
+				endpointUuid &&
+				entryPointInventory(doc).find(
+					(item) => item.entryPoint.uuid === endpointUuid,
+				);
+			const endpointRequirements =
+				endpoint && entryPointRequirements(doc, endpoint.target);
+			const fixtureRequired =
+				endpointRequirements?.available &&
+				endpointRequirements.caseFixtures.length > 0;
+			const endpointProvidesSelection =
+				endpointRequirements?.available &&
+				endpointRequirements.requiredSelections.some(
+					(requirement) =>
+						(requirement.cardinality === "multiple" || fixtureRequired) &&
+						requirement.moduleUuid === selectionSource &&
+						(linked ||
+							(endpoint &&
+								endpoint.target.moduleUuid === args.module &&
+								(endpoint.target.kind !== "form" ||
+									endpoint.target.formUuid === args.form)) ||
+							requirement.destinationConsumers?.includes(args.module) ||
+							requirement.firstMenuConsumers?.includes(args.module)),
+				);
+			const source = menuWithInheritedCaseSettings(doc, selectionSource);
+			const selection = source?.caseListConfig?.selection;
+			const shared =
+				args.firstMenuSupplier === selectionSource &&
+				firstMenuSuppliesForm(
+					doc,
+					args.module,
+					args.form,
+					selectionSource,
+					platformRules.poppedEntrySelections === "session",
+				);
+			const inherits =
+				destination.parentModuleUuid === selectionSource &&
+				source &&
+				!source.parentCaseModuleUuid &&
+				!destination.parentCaseModuleUuid &&
+				caseSelectionCanFlowBetweenModules(source, destination);
+			if (
+				(!selection && !fixtureRequired) ||
+				(fixtureRequired !== true &&
+					args.recordSelection.fixtureDigest !== undefined) ||
+				(endpointUuid !== undefined && !endpointProvidesSelection) ||
+				(linked
+					? !followsLink
+					: selectionSource !== args.module && !shared && !inherits) ||
+				(args.firstMenuSupplier !== undefined && !shared) ||
+				!platformRules.severalCaseSelection ||
+				args.previous ||
+				args.bound ||
+				args.choice ||
+				args.boundedFlatClose ||
+				args.restore ||
+				args.resumeInto ||
+				doc.forms[args.form]?.caseSelections !== undefined
+			)
+				return reopen;
+			const db = await getCaseStoreDatabase();
+			const { id, revision } = args.recordSelection;
+			const linkedCarryScope =
+				linked &&
+				openingCarryScope({
+					...audience,
+					journalGeneration: receiptRange?.generation,
+				});
+			const selectionAudience: PreviewSelectionAudience = {
+				app: audience.app,
+				project: audience.project,
+				actor: audience.actor,
+				session: audience.session,
+				worker: audience.worker,
+				run: uuidSchema.parse(args.run),
+				module: selectionSource,
+				endpoint: endpointUuid,
+				blueprintDigest: args.blueprintDigest,
+			};
+			const sealed = await db.transaction().execute((tx) =>
+				readSealedPreviewSelection(
+					tx,
+					selectionAudience,
+					id,
+					revision,
+					endpointUuid
+						? CASE_SELECTION_MAXIMUM
+						: Math.min(
+								selection?.maximum ?? 1,
+								caseSelectionMaximum(destination),
+							),
+					linked &&
+						linkedModule &&
+						linkedOwner &&
+						linkedCarryScope !== undefined
+						? {
+								...linked,
+								module: linkedModule,
+								legacyModule: linkedOwner,
+								openingCarryScope: linkedCarryScope,
+							}
+						: undefined,
+				),
+			);
+			sealedRecords = sealed?.records;
+			sealedParents = sealed?.parents ?? null;
+			if (!sealedRecords?.length) return unavailable;
+			if (fixtureRequired) {
+				endpointSearches = await readRetainedEndpointCaseFixture(
+					selectionAudience,
+					args.recordSelection,
+				);
+				if (!endpointSearches) return unavailable;
+				if (!linked) endpointSelectionAudience = selectionAudience;
+			}
+			if (linked && linkedCarryScope !== undefined) {
+				// The selected identities stay in their original order. Only the
+				// form that passed them can establish a new type for this entry.
+				const patch = await context.store.readSubmittedCaseDatabasePatch({
+					appId: args.app,
+					entryKey: linked.entry,
+					openingCarryScope: linkedCarryScope,
+				});
+				if (!patch) return unavailable;
+				if (patch.unchangedCaseIds !== "all") {
+					const unchanged = new Set(patch.unchangedCaseIds);
+					for (const row of patch.rows) {
+						if (!unchanged.has(row.case_id))
+							linkedCaseTypes.set(row.case_id, row.case_type);
+					}
+				}
+			}
+		}
+
+		if (
+			args.firstMenuSupplier &&
+			(args.previous ||
+				(!args.bound?.length && !sealedRecords) ||
+				args.boundedFlatClose ||
+				(profile && !sealedRecords) ||
+				doc.forms[args.form]?.caseSelections !== undefined)
+		)
+			return reopen;
+		const needsFullSelectedRestore = (
+			args.bound ??
+			previous?.primaryCaseIds ??
+			[]
+		).some((id) => id.includes(" "));
+		if (
+			!needsFullSelectedRestore &&
+			!args.recordSelection &&
+			!previous?.recordSelection &&
+			(profile || args.boundedFlatClose || previous?.boundedFlatClose)
+		) {
 			if (
 				!profile ||
 				!platformRules.severalCaseSelection ||
 				args.choice ||
 				args.carried?.length ||
 				Object.keys(args.parentChoices ?? {}).length ||
-				args.afterSubmission?.length ||
 				(previous &&
-					(!previous.boundedFlatClose || !args.restore || args.bound)) ||
+					(!previous.boundedFlatClose ||
+						!args.restore ||
+						args.bound ||
+						args.receiptRange)) ||
 				(!previous && (args.restore || args.resumeInto))
 			)
 				return reopen;
@@ -334,19 +629,34 @@ async function readOpening(
 				expiresAt <= Date.now()
 			)
 				return unavailable;
+			const deviceCasePatch = await submittedDeviceCaseRead(
+				args.app,
+				context,
+				journal,
+			);
 			const cases = await context.store.readFlatCloseSelection({
 				appId: args.app,
 				caseIds,
 				caseType: profile.caseType,
 				restoreScope: context.restoreScope,
+				deviceCasePatch,
 				...(!previous &&
 					profile.selection.autoSelect && {
 						automaticMaximum: profile.previewMaximum,
 					}),
 			});
 			if (!cases) return unavailable;
+			const submittedCaseIds = cases.rows.flatMap((row) =>
+				row.deviceReceivedCaseId !== undefined &&
+				(row.case_id !== row.deviceReceivedCaseId || row.deviceLocalOpenedOn)
+					? [row.case_id]
+					: [],
+			);
 			const projection: FormOpeningProjection = previous ?? {
+				startedAt: new Date().toISOString(),
 				cases: openingCaseData({ ...cases, ...groupFixture }),
+				...(receiptRange && { submittedReceiptRange: receiptRange }),
+				...(submittedCaseIds.length > 0 && { submittedCaseIds }),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: caseIds,
@@ -381,6 +691,7 @@ async function readOpening(
 				args.bound ||
 				args.parentChoices ||
 				args.carried ||
+				args.receiptRange ||
 				(args.restore ? args.choice : prior.complete || !args.choice)
 			)
 				return reopen;
@@ -411,11 +722,12 @@ async function readOpening(
 				}))
 			)
 				return prior.primaryCaseIds.length ? unavailable : reopen;
-			if (prior.cases.workerGroups?.length) {
+			if (appReadsWorkerGroups(doc)) {
+				const held = prior.cases.workerGroups;
 				const current = new Set(
-					context.restoreScope.groups.map(({ id }) => id),
+					context.restoreScope.groups.map((group) => group.id),
 				);
-				if (prior.cases.workerGroups.some(({ id }) => !current.has(id)))
+				if (!held || held.some((group) => !current.has(group.id)))
 					return reopen;
 			}
 			if (prior.cases.locations?.length) {
@@ -449,13 +761,18 @@ async function readOpening(
 				args.bound &&
 				!validSelectionIds(
 					args.bound,
-					caseSelectionMaximum(doc.modules[args.module]),
+					caseSelectionMaximum(
+						menuWithInheritedCaseSettings(doc, args.module) ??
+							doc.modules[args.module],
+					),
 				)
 			)
 				return unavailable;
 			for (const [menu, ids] of Object.entries(args.parentChoices ?? {})) {
-				const list = doc.modules[menu as Uuid];
-				if (!list || !validSelectionIds(ids, caseSelectionMaximum(list)))
+				if (
+					!doc.modules[menu] ||
+					!validSelectionIds(ids, CASE_SELECTION_MAXIMUM)
+				)
 					return reopen;
 			}
 			const tableIds = tablesForOpening(doc, args.form);
@@ -492,29 +809,124 @@ async function readOpening(
 				!args.bound?.length &&
 				!args.carried?.length &&
 				Object.keys(args.parentChoices ?? {}).length === 0 &&
-				!args.afterSubmission?.length &&
+				!args.recordSelection &&
+				!receiptRange &&
+				!args.androidEntryPoint &&
 				formSearchReads(doc, args.form, args.module).size === 0;
-			const restore = historyOnly
+			const readRestore = () =>
+				readCaseDatabaseSnapshot(context.store, {
+					appId: args.app,
+					restoreScope: context.restoreScope,
+				});
+			let restore = historyOnly
 				? { rows: [], indices: [] }
-				: await readCaseDatabaseSnapshot(context.store, {
-						appId: args.app,
-						restoreScope: context.restoreScope,
-					});
+				: await readRestore();
+			if (
+				endpointSelectionAudience?.endpoint &&
+				sealedRecords &&
+				args.recordSelection
+			) {
+				const held = new Set(restore.rows.map((row) => row.case_id));
+				const parentSelections: Record<string, PreviewMenuCaseSelection> = {};
+				for (const [module, ids] of Object.entries(args.parentChoices ?? {})) {
+					const caseType = menuWithInheritedCaseSettings(
+						doc,
+						module as Uuid,
+					)?.caseType;
+					if (!caseType || ids.some((id) => !held.has(id))) return unavailable;
+					parentSelections[module] = {
+						caseType,
+						cases: ids.map((caseId) => ({ caseId })),
+					};
+				}
+				const claimChoices = formEntryClaimChoices({
+					doc,
+					moduleUuid: args.module,
+					formUuid: args.form,
+					chosen: sealedRecords.map(({ caseId }) => ({ caseId })),
+					selections: parentSelections,
+				});
+				if (claimChoices.some(({ caseId }) => !held.has(caseId))) {
+					try {
+						await context.store.claimCases({
+							appId: args.app,
+							caseIds: [],
+							endpointArguments: [
+								{
+									audience: {
+										...endpointSelectionAudience,
+										endpoint: endpointSelectionAudience.endpoint,
+									},
+									id: args.recordSelection.id,
+									revision: args.recordSelection.revision,
+								},
+							],
+							entryPointRestoreScope: context.restoreScope,
+							expectedAppMutationSeq: audience.revision,
+						});
+					} catch (error) {
+						if (
+							error instanceof AppAccessError &&
+							error.reason === "insufficient_role"
+						)
+							return {
+								kind: "error",
+								message:
+									"This form claims a case for the Preview worker. You can open it with Project edit access.",
+							} as const;
+						throw error;
+					}
+					restore = await readRestore();
+				}
+			}
 			/* A device keeps what it submitted until it syncs, a case a
 			 * submission closed among it, so the form reads the restore with
 			 * each of those submissions' committed patches, read from this
 			 * actor's own receipts, laid over it in order. */
 			let restored = restore;
-			const carryScope = openingCarryScope(audience);
-			for (const entryKey of args.afterSubmission ?? []) {
-				const submitted = await context.store.readSubmittedCaseDatabasePatch({
-					appId: args.app,
-					entryKey,
-					openingCarryScope: carryScope,
-				});
-				if (submitted === undefined) return reopen;
-				restored = overlayCaseDatabasePatch(restored, submitted);
-				for (const row of submitted.rows) submittedCaseIds.add(row.case_id);
+			let visibleCaseIds: ReadonlySet<string> | undefined;
+			const patches = journal
+				? await readDeviceJournalPatches(args.app, context, journal)
+				: [];
+			if (!patches) return reopen;
+			for (const submitted of patches) {
+				const unchanged = new Set(
+					submitted.unchangedCaseIds === "all"
+						? submitted.rows.map((row) => row.case_id)
+						: submitted.unchangedCaseIds,
+				);
+				let patch = submitted;
+				if (unchanged.size > 0) {
+					const visible =
+						visibleCaseIds ?? new Set(restore.rows.map((row) => row.case_id));
+					visibleCaseIds = visible;
+					const excluded = new Set(
+						[...unchanged].filter((caseId) => !visible.has(caseId)),
+					);
+					patch = {
+						...submitted,
+						rows: submitted.rows.filter((row) => !excluded.has(row.case_id)),
+						indices: submitted.indices.filter(
+							(edge) => !excluded.has(edge.case_id),
+						),
+					};
+				}
+				restored = overlayCaseDatabasePatch(restored, patch);
+				for (const row of patch.rows)
+					if (!unchanged.has(row.case_id)) submittedCaseIds.add(row.case_id);
+			}
+			const blankEndpointIds = new Set(args.androidEntryPoint?.blankCaseIds);
+			if (blankEndpointIds.size > 0) {
+				restored = {
+					...restored,
+					rows: restored.rows.filter(
+						(row) => !blankEndpointIds.has(row.case_id),
+					),
+					indices: restored.indices.filter(
+						(edge) => !blankEndpointIds.has(edge.case_id),
+					),
+				};
+				for (const caseId of blankEndpointIds) submittedCaseIds.delete(caseId);
 			}
 			const cases = appReadsPlaces(doc)
 				? {
@@ -526,12 +938,23 @@ async function readOpening(
 						),
 					}
 				: restored;
+			const linkedWrites = doc.forms[
+				formContentUuid(doc, args.form)
+			]?.caseOperations?.some((operation) =>
+				operation.writes?.some((write) => write.fromLinkedRecord),
+			);
+			const aliasLinks = linkedWrites
+				? await readAliasLinkWitnesses(context.store, args.app, cases)
+				: undefined;
 			prior = {
 				...(webActivityRestoreStartedAt !== undefined && {
 					webActivityRestoreStartedAt,
 				}),
 				cases: openingCaseData({ ...cases, ...groupFixture }),
+				...(aliasLinks && { aliasLinks }),
+				...(receiptRange && { submittedReceiptRange: receiptRange }),
 				lookup: lookup.data,
+				...(endpointSearches && { endpointSearches }),
 				choices: [],
 				primaryCaseIds: [],
 				datums: {},
@@ -542,6 +965,10 @@ async function readOpening(
 		}
 		const snapshot = restoreOpeningCases(prior.cases);
 		const rows = new Map(snapshot.rows.map((row) => [row.case_id, row]));
+		function restoredTypeOf(id: string): string | undefined {
+			const row = rows.get(id);
+			return row && normalizeCaseScalarTextValue(row.case_type);
+		}
 		const lookupData = restoreOpeningLookup(prior.lookup);
 		const session = previewSessionValues(
 			previous?.workerIdentity ?? context.identity,
@@ -551,20 +978,39 @@ async function readOpening(
 		async function available(
 			module: Uuid,
 			ids: readonly string[],
-			parentCase?: ParentCaseSelection,
-			explicit = false,
-			chosenCaseIds?: Readonly<Record<string, string>>,
-			boundAfterSubmit = false,
+			parentCase: ParentCaseSelection | undefined,
+			explicit: boolean,
+			chosenCaseIds: Readonly<Record<string, string>> | undefined,
+			boundAfterSubmit: boolean,
+			selectionSourceUuid: Uuid | undefined,
+			listFilter: "left-out" | "as-chosen",
 		) {
 			if (ids.length === 0) return true;
-			const listed = explicit
-				? workerListDocument(doc, module, "form-selection")
-				: doc;
+			const listedWithFilter = workerListDocument(
+				doc,
+				module,
+				explicit ? "form-selection" : undefined,
+				true,
+				selectionSourceUuid,
+			);
+			const listed =
+				listFilter === "as-chosen" &&
+				chosenCaseFilter(listedWithFilter, module) === "live"
+					? listedWithFilter
+					: withoutListFilter(listedWithFilter, module);
 			const list = listed.modules[module];
 			if (
 				!list?.caseType ||
 				!validSelectionIds(ids, explicit ? 1 : caseSelectionMaximum(list)) ||
-				ids.some((id) => rows.get(id)?.case_type !== list.caseType)
+				ids.some((id) => {
+					const type = restoredTypeOf(id);
+					return (
+						type === undefined ||
+						(explicit
+							? type !== list.caseType
+							: !menuOffersRecordType(list, type))
+					);
+				})
 			)
 				return false;
 			const carried = boundAfterSubmit
@@ -573,9 +1019,14 @@ async function readOpening(
 			if (
 				carried.length &&
 				parentCase &&
-				(parentCase.caseIds.some(
-					(id) => rows.get(id)?.case_type !== parentCase.caseType,
-				) ||
+				(parentCase.caseIds.some((id) => {
+					const type = restoredTypeOf(id);
+					return (
+						type === undefined ||
+						(type !== parentCase.caseType &&
+							!parentCase.additionalCaseTypes?.includes(type))
+					);
+				}) ||
 					carried.some(
 						(id) =>
 							!snapshot.indices.some(
@@ -597,6 +1048,7 @@ async function readOpening(
 				caseType: list.caseType,
 				moduleUuid: module,
 				caseIds: toChoose,
+				...(journal && { deviceJournal: journal }),
 				blueprint: listed,
 				caseListConfig: list.caseListConfig,
 				excludedOwnerIdsExpression: list.caseSearchConfig?.excludedOwnerIds,
@@ -613,28 +1065,106 @@ async function readOpening(
 			});
 			return result.kind === "rows" && result.rows.length === toChoose.length;
 		}
+		/** How a check of a case the worker chose on a list reads the list's
+		 *  filter: Web Apps tests the chosen case again, drawing anew; Android
+		 *  keeps the case its list showed, which a filter drawing `random()`
+		 *  or `uuid()` may not keep on a second draw
+		 *  (`platform.ts::PreviewPlatformRules.chosenCaseFilter`). */
+		function chosenCaseFilter(
+			listed: BlueprintDoc,
+			menu: Uuid,
+		): "live" | "left-out" {
+			return platformRules.chosenCaseFilter === "kept-as-listed" &&
+				filterDraws(listed.modules[menu]?.caseListConfig)
+				? "left-out"
+				: "live";
+		}
+		/** A case the worker chose on `module`'s list, checked as the platform
+		 *  checks it: `true` where it is kept; Web Apps' "Could not select
+		 *  case" where only the list's filter refuses it now, saying whether
+		 *  the filter draws; `false` where the case is gone from the list
+		 *  whatever the filter says. Every choice of the entry is checked so:
+		 *  a parent chosen before it, the menu's own selection and the
+		 *  form's own choices alike. */
+		async function chosenAvailable(
+			module: Uuid,
+			ids: readonly string[],
+			parentCase?: ParentCaseSelection,
+			explicit = false,
+			chosenCaseIds?: Readonly<Record<string, string>>,
+			boundAfterSubmit = false,
+			selectionSourceUuid?: Uuid,
+		): Promise<true | false | { readonly filterDraws: boolean }> {
+			const check = (listFilter: "left-out" | "as-chosen") =>
+				available(
+					module,
+					ids,
+					parentCase,
+					explicit,
+					chosenCaseIds,
+					boundAfterSubmit,
+					selectionSourceUuid,
+					listFilter,
+				);
+			if (await check("as-chosen")) return true;
+			if (
+				platformRules.chosenCaseFilter !== "tests-again" ||
+				!(await check("left-out"))
+			)
+				return false;
+			const listed = workerListDocument(
+				doc,
+				module,
+				explicit ? "form-selection" : undefined,
+				true,
+				selectionSourceUuid,
+			);
+			return {
+				filterDraws: filterDraws(listed.modules[module]?.caseListConfig),
+			};
+		}
 		const owner = doc.forms[args.form];
-		const bound = args.bound ?? prior.primaryCaseIds;
+		const bound =
+			sealedRecords?.map(({ caseId }) => caseId) ??
+			args.bound ??
+			prior.primaryCaseIds;
 		const parentChoices: Readonly<Record<string, readonly string[]>> =
 			args.parentChoices ?? prior.parentChoices ?? {};
-		const chain: Uuid[] = [];
-		const seen = new Set<Uuid>([args.module]);
-		let parent = doc.modules[args.module]?.parentCaseModuleUuid;
-		while (parent && !seen.has(parent)) {
-			seen.add(parent);
-			chain.unshift(parent);
-			parent = doc.modules[parent]?.parentCaseModuleUuid;
-		}
-		for (const menu of chain) {
+		const selectingMenu =
+			args.recordSelection?.sourceModule ??
+			prior.recordSelection?.sourceModule ??
+			args.firstMenuSupplier ??
+			prior.firstMenuSupplier ??
+			args.module;
+		const chain = previewCaseSelectionPath(doc, selectingMenu).slice(0, -1);
+		const advancedEntry = menuEmittedAdvanced(doc, args.module);
+		for (const [index, { detail: menu, source }] of chain.entries()) {
 			const ids = parentChoices[menu];
 			if (!ids?.length) continue;
-			const type = doc.modules[menu].caseType;
-			const ancestor = doc.modules[menu].parentCaseModuleUuid;
+			const type = menuWithInheritedCaseSettings(doc, source)?.caseType;
+			const ancestor = index > 0 ? chain[index - 1].detail : undefined;
 			const under = ancestor
-				? parentCaseConstraint(doc, menu, menuSelections[ancestor])
+				? parentCaseConstraint(doc, source, menuSelections[ancestor])
 				: undefined;
-			if (!type || (!args.previous && !(await available(menu, ids, under))))
+			if (!type || (ancestor !== undefined && under === undefined))
 				return reopen;
+			const kept =
+				args.previous !== undefined ||
+				(await chosenAvailable(
+					menu,
+					ids,
+					under,
+					advancedEntry,
+					undefined,
+					false,
+					source,
+				));
+			if (kept === false) return reopen;
+			if (kept !== true)
+				return notSelectable(kept, "parent", menu, [
+					...chain.slice(index + 1).map(({ detail }) => detail),
+					selectingMenu,
+				]);
 			menuSelections[menu] = {
 				caseType: type,
 				cases: ids.map((caseId) => ({
@@ -651,24 +1181,157 @@ async function readOpening(
 			return reopen;
 		if (!args.previous && owner.caseSelections === undefined) {
 			const isCaseForm = owner.type === "followup" || owner.type === "close";
-			const parent = doc.modules[args.module].parentCaseModuleUuid;
+			if (
+				args.firstMenuSupplier &&
+				(!isCaseForm ||
+					!firstMenuSuppliesForm(
+						doc,
+						args.module,
+						args.form,
+						args.firstMenuSupplier,
+						platformRules.poppedEntrySelections === "session",
+					))
+			)
+				return unavailable;
+			const parent = chain.at(-1)?.detail;
 			const under = parent
-				? parentCaseConstraint(doc, args.module, menuSelections[parent])
+				? parentCaseConstraint(doc, selectingMenu, menuSelections[parent])
 				: undefined;
 			// A form whose datum opens its single match automatically walks its
 			// menu's choices here instead; each one is checked as it is reached.
 			const walks = bound.length === 0 && entryWalksChoices(doc, args.form);
 			if (
+				sealedRecords &&
+				!args.recordSelection?.endpoint &&
+				canonicalJsonDigest(sealedParents) !==
+					canonicalJsonDigest(under ?? null)
+			)
+				return unavailable;
+			if (
 				(!walks && isCaseForm !== bound.length > 0) ||
 				(isCaseForm && parent && !under)
 			)
 				return reopen;
-			if (!(await available(args.module, bound, under, false, undefined, true)))
+			if (
+				sealedRecords?.some(({ caseId, caseType }) => {
+					const actual = restoredTypeOf(caseId);
+					const expected = linkedCaseTypes.get(caseId) ?? caseType;
+					const menu = args.recordSelection?.linkedFrom
+						? destination
+						: menuWithInheritedCaseSettings(doc, selectingMenu);
+					return (
+						menu === undefined ||
+						actual !== expected ||
+						!menuOffersRecordType(menu, expected)
+					);
+				})
+			)
 				return unavailable;
+			if (!sealedRecords) {
+				// A case the list's filter alone refuses on Web Apps says so; any
+				// other the list no longer holds is unavailable.
+				const kept = await chosenAvailable(
+					selectingMenu,
+					bound,
+					under,
+					advancedEntry,
+					undefined,
+					true,
+				);
+				if (kept === false) return unavailable;
+				if (kept !== true) return notSelectable(kept, "own", selectingMenu);
+			}
 		} else if (args.bound) return reopen;
+		const lookupCounts = [...(prior.caseListLookupCounts ?? [])];
+		const runId = uuidSchema.parse(args.run);
+		const observeLookup = async (
+			receipt: z.infer<typeof lookupChoiceSchema>,
+			chosen: Readonly<Record<string, string>>,
+			selectedCases?: Readonly<Record<string, readonly string[]>>,
+			priorLookupCounts?: readonly number[],
+		) => {
+			const lookup =
+				doc.modules[receipt.moduleUuid]?.caseListConfig?.deviceLookup;
+			if (
+				!lookup ||
+				!previewPlatformRules(context.device.platform).caseListDeviceLookup
+			)
+				return false;
+			const frame = await androidCompanionListFrame(
+				...androidCompanionListFrameTexts(
+					receipt.moduleUuid,
+					context.identity.personaUuid,
+					chosen,
+					lookup,
+					receipt.command,
+					selectedCases,
+					priorLookupCounts,
+				),
+			);
+			const returned = await readAndroidPreviewCallout(
+				{
+					appId: args.app,
+					projectId: audience.project,
+					actorId: audience.actor,
+					sessionId: audience.session,
+					previewRun: runId,
+					frame,
+				},
+				receipt.receipt,
+				receipt.moduleUuid,
+			);
+			if (returned.kind !== "ready" || returned.result.kind !== "case-list")
+				return false;
+			const result = androidListLookupResult(
+				{
+					...returned.result,
+					extras: new Map(returned.result.extras),
+				},
+				lookup.responses,
+			);
+			if (result.kind !== "matches") return false;
+			lookupCounts.push(result.values.size);
+			return true;
+		};
+		if (args.androidLookup?.length) {
+			if (args.previous) return unavailable;
+			const listOrder = [
+				...chain
+					.map(({ detail }) => detail)
+					.filter((menu) => parentChoices[menu]?.length),
+				...(bound.length > 0 ? [selectingMenu] : []),
+			];
+			const receipts = new Map(
+				args.androidLookup.map((receipt) => [receipt.moduleUuid, receipt]),
+			);
+			if (
+				receipts.size !== args.androidLookup.length ||
+				[...receipts.keys()].some((menu) => !listOrder.includes(menu))
+			)
+				return unavailable;
+			for (const menu of listOrder) {
+				const receipt = receipts.get(menu);
+				if (!receipt) continue;
+				const earlier = caseListStepSession(doc, menu, {
+					menuSelections,
+					caseDatabase: snapshot,
+					session,
+				});
+				if (
+					!(await observeLookup(
+						receipt,
+						earlier.chosenCaseIds,
+						earlier.selectedCases,
+						lookupCounts,
+					))
+				)
+					return unavailable;
+			}
+		}
 		const resolve = (choices: FormOpeningProjection["choices"]) =>
 			entrySessionData(doc, args.form, {
 				appId: args.app,
+				routeModuleUuid: args.module,
 				entryKey: args.entry,
 				caseDatabase: snapshot,
 				session,
@@ -678,6 +1341,7 @@ async function readOpening(
 					caseName: rows.get(caseId)?.case_name ?? "",
 				})),
 				menuSelections,
+				caseListLookupCounts: lookupCounts,
 				heldEntryValues: prior.resolvedEntries,
 				entrySupplies,
 				caseListSearchText,
@@ -689,7 +1353,7 @@ async function readOpening(
 			});
 		let choices = prior.choices;
 		let reached = resolve(choices);
-		const carried = new Map(
+		const carried = new Map<Uuid, z.infer<typeof manualChoiceSchema>>(
 			(args.carried ?? prior.carried ?? []).map((choice) => [
 				choice.selection,
 				choice,
@@ -708,6 +1372,8 @@ async function readOpening(
 				return reopen;
 		}
 		let manual = args.choice;
+		const androidEndpointBlankCases =
+			prior.androidEndpointBlankCases ?? args.androidEntryPoint?.blankCaseIds;
 		while (
 			manual ||
 			(reached.nextSelection &&
@@ -722,18 +1388,49 @@ async function readOpening(
 				caseIds: [next.under.caseId],
 				index: next.under.identifier,
 			};
-			if (
-				!(await available(
+			const opensBlank =
+				manual === undefined &&
+				androidEndpointBlankCases?.includes(choice.caseId);
+			const kept =
+				opensBlank ||
+				(await chosenAvailable(
 					next.moduleUuid,
 					[choice.caseId],
 					under,
 					true,
 					next.chosenCaseIds,
 					manual === undefined,
-				))
-			)
-				return reopen;
-			choices = [...choices, choice];
+				));
+			if (kept === false) return reopen;
+			if (kept !== true)
+				return notSelectable(kept, "form-step", next.moduleUuid);
+			if (choice.androidLookup) {
+				const command = choice.androidLookup.command;
+				const ownsChoice =
+					command === undefined ||
+					(command.kind === "form" &&
+						command.module === args.module &&
+						command.form === args.form) ||
+					(command.kind === "search" &&
+						command.module === next.moduleUuid &&
+						command.forForm?.module === args.module &&
+						command.forForm?.form === args.form);
+				if (
+					choice.androidLookup.moduleUuid !== next.moduleUuid ||
+					!ownsChoice ||
+					!(await observeLookup(
+						choice.androidLookup,
+						next.chosenCaseIds,
+						reached.selectedCases,
+						lookupCounts,
+					))
+				)
+					return unavailable;
+			}
+			choices = [
+				...choices,
+				{ selection: choice.selection, caseId: choice.caseId },
+			];
 			carried.delete(choice.selection);
 			manual = undefined;
 			prior = {
@@ -817,6 +1514,7 @@ async function readOpening(
 			!prior.complete &&
 			!reached.nextSelection &&
 			!calculationSearches?.length &&
+			!prior.endpointSearches?.some((frame) => frame.menu === args.module) &&
 			formNeedsStartingSearchAnswers(doc, args.form, args.module)
 				? await evaluateOpeningSearchAnswers({
 						doc,
@@ -845,7 +1543,17 @@ async function readOpening(
 						caseIds: primaryCaseIds,
 						cases: snapshot,
 						lookup: lookupData,
-						searches: openingSearches,
+						searches: prior.endpointSearches?.length
+							? [
+									...prior.endpointSearches,
+									...(openingSearches ?? []).filter(
+										(candidate) =>
+											!prior.endpointSearches?.some(
+												({ menu }) => menu === candidate.menu,
+											),
+									),
+								]
+							: openingSearches,
 						startingSearchAnswers,
 						viewerTimeZone: viewerTimeZone(),
 						parentChoices,
@@ -854,8 +1562,16 @@ async function readOpening(
 		const activity = actions?.activity;
 		const projection: FormOpeningProjection = {
 			...prior,
+			...(!reached.nextSelection && {
+				startedAt: prior.startedAt ?? new Date().toISOString(),
+			}),
+			...(args.recordSelection && { recordSelection: args.recordSelection }),
+			...(args.firstMenuSupplier && {
+				firstMenuSupplier: args.firstMenuSupplier,
+			}),
 			choices,
 			carried: [...carried.values()],
+			...(androidEndpointBlankCases && { androidEndpointBlankCases }),
 			...(Object.keys(parentChoices).length && { parentChoices }),
 			primaryCaseIds,
 			calculationSearches,
@@ -865,6 +1581,9 @@ async function readOpening(
 			entrySupplies,
 			...(activity && { webActivity: activity }),
 			...(actions?.caseCreateIds && { caseCreateIds: actions.caseCreateIds }),
+			...(actions?.openingCheckpoint && {
+				openingCheckpoint: actions.openingCheckpoint,
+			}),
 			...(submittedCaseIds.size > 0 && {
 				submittedCaseIds: [...submittedCaseIds],
 			}),
@@ -874,9 +1593,11 @@ async function readOpening(
 			...(reached.reachedCaseIds.size > 0 && {
 				reachedCaseIds: [...reached.reachedCaseIds],
 			}),
-			...(Object.keys(reached.selectedCases).length && {
-				selectedCases: { ...reached.selectedCases },
+			selectedCases: { ...reached.selectedCases },
+			...(reached.nextSelection && {
+				pendingSelectionModule: reached.nextSelection.moduleUuid,
 			}),
+			...(lookupCounts.length && { caseListLookupCounts: lookupCounts }),
 			datums: { ...reached.datumsByRef },
 			resolvedEntries: { ...reached.resolvedEntryValues },
 			...(!reached.nextSelection &&
@@ -939,4 +1660,27 @@ async function readOpening(
 			return reopen;
 		throw error;
 	}
+}
+
+/** `doc` with `module`'s list filter left out, for the check of a case the
+ *  list already showed, on a platform that keeps it as listed. */
+function withoutListFilter(doc: BlueprintDoc, module: Uuid): BlueprintDoc {
+	const menu = doc.modules[module];
+	const config = menu?.caseListConfig;
+	if (menu === undefined || config?.filter === undefined) return doc;
+	const { filter: _filter, ...unfiltered } = config;
+	return {
+		...doc,
+		modules: {
+			...doc.modules,
+			[module]: { ...menu, caseListConfig: unfiltered },
+		},
+	};
+}
+
+/** Whether a list's filter draws a value anew on each check of a case
+ *  (`caseRowDraws.ts`: `random()` and `uuid()`). */
+function filterDraws(config: CaseListConfig | undefined): boolean {
+	const filter = config?.filter;
+	return filter !== undefined && drawsPerCaseRowCheck(filter);
 }

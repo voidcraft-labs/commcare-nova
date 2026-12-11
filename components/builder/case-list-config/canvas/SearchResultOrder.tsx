@@ -1,5 +1,6 @@
 "use client";
 
+import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import {
 	Select,
@@ -9,6 +10,7 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import type { SearchFilterOrder } from "@/lib/domain/modules";
+import { typedIndexKeyProblem } from "./searchOrderKey";
 
 interface Option {
 	value: string;
@@ -76,44 +78,47 @@ export function SearchResultOrder({
 	fallbackProperties?: readonly string[];
 	onChange: (next: SearchFilterOrder) => void;
 }) {
-	const mixed = order.find(
-		(term) =>
-			term.comparison === "indexed-fallback" && term.savedSuffix === "obsolete",
-	);
-	if (mixed)
-		return (
-			<p className="text-xs text-nova-text-secondary">
-				The saved index fallback orders by {mixed.property} and replaces the
-				earlier order in this filter.
-			</p>
-		);
-	const saved = order.find((term) => term.comparison === "discarded");
-	if (saved)
-		return (
-			<p className="text-xs text-nova-text-secondary">
-				A later index fallback replaces the saved order on {saved.property}.
-			</p>
-		);
 	return (
 		<div className="space-y-2">
 			{order.map((item, index) => {
-				if (item.comparison === "discarded") return null;
+				if (item.comparison === "discarded")
+					return (
+						// biome-ignore lint/suspicious/noArrayIndexKey: terms are identified by position
+						<div key={index} className="flex items-center gap-2">
+							<p className="text-xs text-nova-text-secondary">
+								A later index fallback replaces the saved order on{" "}
+								{item.property}.
+							</p>
+							<Button
+								type="button"
+								variant="ghost"
+								onClick={() =>
+									onChange(order.filter((_, position) => position !== index))
+								}
+							>
+								Remove property
+							</Button>
+						</div>
+					);
 				const fallback = item.comparison === "indexed-fallback";
 				const eligible =
-					order.length === 1 && fallbackProperties.includes(item.property);
+					fallbackProperties.includes(item.property) ||
+					(fallbackProperties.length > 0 && item.literalKey);
 				const propertyChoices = fallback
 					? properties.filter((option) =>
 							fallbackProperties.includes(option.value),
 						)
 					: properties;
-				const options = propertyChoices.some(
-					(option) => option.value === item.property,
-				)
-					? propertyChoices
-					: [
-							...propertyChoices,
-							{ value: item.property, label: item.property },
-						];
+				const options = [...propertyChoices];
+				if (
+					!item.literalKey &&
+					!options.some((option) => option.value === item.property)
+				) {
+					options.push({ value: item.property, label: item.property });
+				}
+				// Catalog property names cannot contain a colon.
+				const indexKeyOption = ":index-key";
+				options.push({ value: indexKeyOption, label: "Saved index key" });
 				// A patch names the flags a choice clears as `undefined`; the term
 				// drops them, since a saved batch carries no `undefined` value.
 				const change = (next: SearchFilterOrder[number]) =>
@@ -137,16 +142,27 @@ export function SearchResultOrder({
 					>
 						<Choice
 							label={`Order property ${index + 1}`}
-							value={item.property}
+							value={item.literalKey ? indexKeyOption : item.property}
 							options={options}
 							onChange={(property) =>
-								change(
-									fallback
-										? { ...item, property }
-										: { ...item, property, recordName: undefined },
-								)
+								change({
+									...item,
+									property: property === indexKeyOption ? "status" : property,
+									recordName: undefined,
+									literalKey: property === indexKeyOption ? true : undefined,
+								})
 							}
 						/>
+						{item.literalKey && (
+							<BlurCommitTextInput
+								value={item.property}
+								ariaLabel={`Saved index key ${index + 1}`}
+								monospace
+								problem={typedIndexKeyProblem}
+								onCommit={(property) => change({ ...item, property })}
+							/>
+						)}
+
 						<Choice
 							label={`Compare property ${index + 1} as`}
 							value={item.comparison}
@@ -159,6 +175,8 @@ export function SearchResultOrder({
 								if (value === "indexed-fallback") {
 									change({
 										property: item.property,
+										recordName: item.recordName,
+										...(item.literalKey && { literalKey: item.literalKey }),
 										comparison: value,
 										direction: item.direction,
 									});
@@ -169,34 +187,43 @@ export function SearchResultOrder({
 								);
 								if (choice)
 									change({
-										...item,
+										property: item.property,
+										recordName: item.recordName,
+										...(item.literalKey && { literalKey: item.literalKey }),
+										direction: item.direction,
+										...(!fallback && {
+											implicitDirection: item.implicitDirection,
+										}),
 										comparison: choice.value,
 										implicitComparison: undefined,
 									});
 							}}
 						/>
-						{(!fallback || order.length === 1) && (
-							<Choice
-								label={`Direction for property ${index + 1}`}
-								value={item.direction}
-								options={directions}
-								onChange={(value) => {
-									const choice = directions.find(
-										(option) => option.value === value,
+						<Choice
+							label={`Direction for property ${index + 1}`}
+							value={item.direction}
+							options={directions}
+							onChange={(value) => {
+								const choice = directions.find(
+									(option) => option.value === value,
+								);
+								if (choice)
+									change(
+										fallback
+											? {
+													...item,
+													direction: choice.value,
+													savedDirectionSigns: undefined,
+												}
+											: {
+													...item,
+													direction: choice.value,
+													implicitDirection: undefined,
+													savedDirectionSigns: undefined,
+												},
 									);
-									if (choice)
-										change(
-											fallback
-												? { ...item, direction: choice.value }
-												: {
-														...item,
-														direction: choice.value,
-														implicitDirection: undefined,
-													},
-										);
-								}}
-							/>
-						)}
+							}}
+						/>
 						{fallback && (
 							<p className="text-xs text-nova-text-secondary">
 								Missing values go last. Replaces earlier order filters.
@@ -228,7 +255,7 @@ export function SearchResultOrder({
 					</div>
 				);
 			})}
-			{!order.some((term) => term.comparison === "indexed-fallback") && (
+			{
 				<Button
 					variant="outline"
 					type="button"
@@ -245,7 +272,7 @@ export function SearchResultOrder({
 				>
 					{order.length > 0 ? "Add tie-breaker" : "Choose order"}
 				</Button>
-			)}
+			}
 		</div>
 	);
 }

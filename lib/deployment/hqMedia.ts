@@ -5,11 +5,13 @@
  */
 
 import { z } from "zod";
-import { isGeneratedMemberPath } from "@/lib/commcare/cczMembers";
 import type { HqMediaMapItem, HqMediaType } from "@/lib/commcare/hq/appSource";
 import { matchesHqMediaKind } from "@/lib/commcare/hq/mediaType";
-import type { AssetManifest } from "@/lib/commcare/multimedia/assetWirePath";
-import { xmlTextIssue } from "@/lib/commcare/xmlText";
+import {
+	type AssetManifest,
+	isHoldableWirePath,
+	wirePathKey,
+} from "@/lib/commcare/multimedia/assetWirePath";
 import type { IconRef, MediaKind } from "@/lib/domain";
 import {
 	NO_ENTRIES,
@@ -17,58 +19,7 @@ import {
 	recordFromEntries,
 } from "@/lib/domain/records";
 
-/** The most code points a held path has, the width of HQ's own path columns. */
-const MAX_WIRE_PATH_CODE_POINTS = 255;
-
-/** Any control character: unsafe in a zip entry and in a media suite location. */
-const CONTROL = /\p{Cc}/u;
-
-/**
- * A character Python's `str.strip()` removes at either end, less the
- * controls, which `CONTROL` already refuses anywhere. `str.isspace()` holds
- * for exactly `\p{Zs}`, U+2028 (`\p{Zl}`), U+2029 (`\p{Zp}`) and ten
- * controls.
- */
-const STRIPPED_AT_AN_END = /^[\p{Zs}\p{Zl}\p{Zp}]|[\p{Zs}\p{Zl}\p{Zp}]$/u;
-
-/**
- * Whether a file can keep this path (HQ's path without `jr://file/`) on a
- * deployment: a directory and a name, no empty, `.` or `..` segment, no
- * backslash and no control character, at most 255 code points, no character
- * at either end that CommCare HQ's bulk upload strips from every zip entry
- * (`CommCareMultimedia.get_form_path`), and text the media suite can serialize
- * as XML. The path cannot name a `.ccz`'s own file or stand under one
- * (`cczMembers.ts::isGeneratedMemberPath`: `<any directory>/app_strings.txt`,
- * `modules-<n>/forms-<n>.xml`, the root files), compared without letter case.
- * A `.ccz` packs media beside those files, and a language or a form can be
- * added after the path is held, so the reservation is by shape.
- */
-export function isHoldableWirePath(path: string): boolean {
-	if (path.length > 2 * MAX_WIRE_PATH_CODE_POINTS) return false;
-	if ([...path].length > MAX_WIRE_PATH_CODE_POINTS) return false;
-	if (path.includes("\\") || CONTROL.test(path) || xmlTextIssue(path))
-		return false;
-	if (STRIPPED_AT_AN_END.test(path)) return false;
-	if (isGeneratedMemberPath(path)) return false;
-	const segments = path.split("/");
-	return (
-		segments.length >= 2 &&
-		segments.every(
-			(segment) => segment !== "" && segment !== "." && segment !== "..",
-		)
-	);
-}
-
-/**
- * The key two held paths share where CommCare HQ's media upload reads them
- * as one: the path with its letters lowered (`toLowerCase`), as the upload
- * matches a path to the app's references. The one key every decision about
- * held paths compares by, in TypeScript; the database's folded index is a
- * floor that folds ASCII letters alone, and no writer matches rows by it.
- */
-export function wirePathKey(path: string): string {
-	return path.toLowerCase();
-}
+export { isHoldableWirePath, wirePathKey };
 
 /** Wire path (CommCare HQ's path without `jr://file/`) to CommCare HQ's id of the file there. */
 export type HqMediaRecord = Readonly<Record<string, string>>;
@@ -121,6 +72,27 @@ export interface PublishedMediaFile {
 	readonly contentHash: string;
 	readonly sizeBytes?: number;
 	readonly kind: MediaKind;
+}
+
+/** Learn the path only where the same source supplied the outgoing file's
+ * bytes. Other paths retain the usual observation and publish checks. */
+export function hqMediaRecordFromObservedFiles(
+	published: readonly Pick<PublishedMediaFile, "wirePath" | "contentHash">[],
+	observed: readonly {
+		readonly hqPath: string;
+		readonly contentHash: string;
+	}[],
+	map: readonly HqMediaMapItem[],
+): HqMediaRecord {
+	const files = new Map(
+		observed.map(({ hqPath, contentHash }) => [hqPath, contentHash]),
+	);
+	return hqMediaRecordFromSource(
+		published.flatMap(({ wirePath, contentHash }) =>
+			files.get(`${JR_FILE}${wirePath}`) === contentHash ? [wirePath] : [],
+		),
+		map,
+	);
 }
 
 /**

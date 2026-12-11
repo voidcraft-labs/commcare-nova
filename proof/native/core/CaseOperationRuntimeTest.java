@@ -28,6 +28,8 @@ import org.javarosa.core.model.condition.IFunctionHandler;
 import org.javarosa.core.model.data.DateTimeData;
 import org.javarosa.core.model.data.IAnswerData;
 import org.javarosa.core.model.data.StringData;
+import org.javarosa.core.model.data.TimeData;
+import org.javarosa.core.model.data.UncastData;
 import org.javarosa.core.model.instance.ConcreteInstanceRoot;
 import org.javarosa.core.model.instance.ExternalDataInstance;
 import org.javarosa.core.model.instance.InstanceBase;
@@ -84,7 +86,12 @@ public class CaseOperationRuntimeTest {
                 record.setProperty("nickname", "visit".equals(seed[1]) ? "Visit 1" : "Old nickname");
                 if ("visit".equals(seed[1])) record.setIndex(new CaseIndex("parent", "patient", "patient-1"));
                 record.setProperty("source_id", "Old source");
-                if ("only-if-changed".equals(scenario)) record.setExternalId("007");
+                if ("only-if-changed".equals(scenario)) {
+                    record.setExternalId("007");
+                    record.setProperty("small", "1.0E-4");
+                    record.setProperty("decimal_written", "7");
+                    record.setProperty("decimal_legacy", "7.0");
+                }
                 if ("retype".equals(scenario) && "patient-1".equals(seed[0])) {
                     record.setProperty("seen_on", "2026-04-17");
                 }
@@ -304,6 +311,7 @@ public class CaseOperationRuntimeTest {
         run.answer("/data/visible_at", "");
         run.apply();
         assertEquals("An active blank answer clears its saved datetime", "", run.record("patient-1").getPropertyString("visible_at"));
+        assertTrue("The explicitly cleared datetime child still exists", run.record("patient-1").getProperties().containsKey("visible_at"));
         run.answer("/data/visible_at", "2030-01-01T12:34:56Z");
         run.answer("/data/enabled", "no");
         run.apply();
@@ -504,15 +512,55 @@ public class CaseOperationRuntimeTest {
         sandbox.getCaseStorage().write(known);
         String prefix = "<data><case xmlns='" + CASE_NAMESPACE
                 + "' case_id=' record-7 ' date_modified='2026-04-17T00:00:00Z' user_id='worker'><update>";
-        for (boolean clear : new boolean[]{false, true}) {
-            String submitted = prefix + (clear ? "<userid/><case-id/>" : "<notes>Visit</notes>") + "</update></case></data>";
+        for (String[] submittedLeaves : new String[][]{
+            {"<notes>Visit</notes>", "7.0"},
+            {"<owner_id>changed-owner</owner_id>", "changed-owner"},
+            {"<userid>21</userid>", "21"},
+            {"<userid>21.0</userid>", "21.0"},
+            {"<userid>old</userid><owner_id>new</owner_id>", "new"},
+            {"<owner_id>old</owner_id><userid>newer</userid>", "newer"},
+            {"<userid/><case-id/><external_id/><location_id/><weight>21</weight>", ""},
+        }) {
+            String submitted = prefix + submittedLeaves[0] + "</update></case></data>";
             XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(submitted.getBytes(StandardCharsets.UTF_8)));
             Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, " record-7 ");
-            assertEquals(clear ? "" : "7.0", saved.getUserId());
-            assertEquals(clear, saved.getProperties().containsKey("case-id"));
+            assertEquals(submittedLeaves[1], saved.getUserId());
+            assertEquals(submittedLeaves[1], saved.getPropertyString("userid"));
+            assertEquals(submittedLeaves[1].isEmpty(), saved.getProperties().containsKey("case-id"));
             assertEquals(" record-7 ", saved.getProperty("case-id"));
+            if (submittedLeaves[1].isEmpty()) {
+                assertEquals("", saved.getExternalId());
+                assertTrue(saved.getProperties().containsKey("location_id"));
+                assertEquals("", saved.getPropertyString("location_id"));
+                assertEquals("21", saved.getPropertyString("weight"));
+            }
         }
     }
+    @Test public void aKeyedCreateKeepsOnlyTheCasesOwnDeviceHistory() throws Exception {
+        String caseId = "nova-case-v1:9ac52723-445f-54a7-8c1b-7e90c985637b:parallel-key";
+        String submitted = "<data><case xmlns='" + CASE_NAMESPACE + "' case_id='" + caseId
+                + "' date_modified='2026-04-17T00:00:00Z' user_id='worker'>"
+                + "<create><case_name>My second visit</case_name><case_type>visit</case_type></create></case></data>";
+        for (boolean holdsEarlierCase : new boolean[]{false, true}) {
+            MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+            if (holdsEarlierCase) {
+                Case prior = new Case("Other worker's visit", "visit");
+                prior.setCaseId(caseId);
+                prior.setUserId("worker");
+                prior.setProperty("outcome", "First worker's answer");
+                prior.setExternalId("other-external");
+                prior.setIndex(new CaseIndex("parent", "patient", "parent"));
+                sandbox.getCaseStorage().write(prior);
+            }
+            XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(submitted.getBytes(StandardCharsets.UTF_8)));
+            Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, caseId);
+            assertEquals("My second visit", saved.getName());
+            assertEquals(holdsEarlierCase ? "First worker's answer" : null, saved.getProperty("outcome"));
+            assertEquals(holdsEarlierCase ? "other-external" : null, saved.getExternalId());
+            assertEquals(holdsEarlierCase ? 1 : 0, saved.getIndices().size());
+        }
+    }
+
     @Test public void parsedCaseTextTrimsPaddedInstantsAndBlankLinks() throws Exception {
         MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
         String instant = "2026-01-02T04:30:00Z";
@@ -723,20 +771,21 @@ public class CaseOperationRuntimeTest {
         String block = "<case xmlns='http://commcarehq.org/case/transaction/v2' "
             + "case_id='c-known' date_modified='2026-09-30T10:00:00Z' user_id='u-1'>%s</case>";
         Date before = Date.from(Instant.parse("2025-09-30T10:00:00Z"));
+        Date later = Date.from(Instant.parse("2027-09-30T10:00:00Z"));
         Date submitted = Date.from(Instant.parse("2026-09-30T10:00:00Z"));
-        for (String leaf : new String[]{"<close/>", "", "<update/>", null}) {
+        for (Date previouslyModified : new Date[]{before, later}) for (String leaf : new String[]{"<close/>", "", "<update/>", null}) {
             String xml = source.replace("<!--case-block-->", leaf == null ? "" : String.format(block, leaf));
             byte[] data = xml.getBytes(StandardCharsets.UTF_8);
             MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
             Case known = new Case("Case", "person");
             known.setCaseId("c-known");
             known.setUserId("u-1");
-            known.setLastModified(before);
+            known.setLastModified(previouslyModified);
             sandbox.getCaseStorage().write(known);
             XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(data));
             Case after = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, "c-known");
             boolean action = leaf != null && !leaf.isEmpty();
-            assertEquals(action ? submitted : before, after.getLastModified());
+            assertEquals(action ? submitted : previouslyModified, after.getLastModified());
             assertEquals("<close/>".equals(leaf), after.isClosed());
 
             MockUserDataSandbox withoutCase = MockDataUtils.getStaticStorage();
@@ -752,6 +801,47 @@ public class CaseOperationRuntimeTest {
         assertThrows(InvalidStructureException.class,
             () -> XmlFormRecordProcessor.process(MockDataUtils.getStaticStorage(),
                 new ByteArrayInputStream(emptyId.getBytes(StandardCharsets.UTF_8))));
+    }
+
+    @Test public void openingDateChangesFromTheLocalCreateDayToTheRestoredCalendarDay() throws Exception {
+        String source;
+        try (InputStream input = getClass().getResourceAsStream("/case-order/optional-case-action.xml")) {
+            assertNotNull(input);
+            source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        String block = "<case xmlns='http://commcarehq.org/case/transaction/v2' "
+            + "case_id='new-case' date_modified='%s' user_id='u-1'>"
+            + "<create><case_name>New</case_name><case_type>person</case_type></create>%s</case>";
+        try {
+            for (String[] witness : new String[][]{
+                {"America/New_York", "2026-01-02T03:00:00Z"},
+                {"Pacific/Kiritimati", "2026-01-01T17:00:00Z"},
+                {"America/Los_Angeles", "2026-03-09T06:30:00Z"}
+            }) {
+                String zone = witness[0];
+                Instant instant = Instant.parse(witness[1]);
+                String restoredDay = instant.atZone(ZoneId.of("UTC")).toLocalDate().toString();
+                String localDay = instant.atZone(ZoneId.of(zone)).toLocalDate().toString();
+                assertNotEquals(restoredDay, localDay);
+                clockZone(zone, instant);
+                String localStamp = DateUtils.formatDateTime(Date.from(instant), DateUtils.FORMAT_ISO8601);
+                assertTrue(localStamp, localStamp.startsWith(localDay));
+                for (boolean restore : new boolean[]{false, true}) {
+                    String stamp = restore ? witness[1].replace("Z", ".000000Z") : localStamp;
+                    String extra = restore ? "<update><date_opened>" + restoredDay + "</date_opened></update>" : "";
+                    MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+                    String xml = source.replace("<!--case-block-->", String.format(block, stamp, extra));
+                    XmlFormRecordProcessor.process(sandbox,
+                        new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+                    Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, "new-case");
+                    String expectedDay = restore ? restoredDay : localDay;
+                    assertEquals(zone, expectedDay, DateUtils.formatDate(saved.getDateOpened(), DateUtils.FORMAT_ISO8601));
+                    assertEquals(zone, expectedDay, DateUtils.formatDate(saved.getLastModified(), DateUtils.FORMAT_ISO8601));
+                }
+            }
+        } finally {
+            DateUtils.resetTimezoneProvider();
+        }
     }
 
     @Test public void dynamicLinkTargetRefusals() throws Exception {
@@ -837,6 +927,28 @@ public class CaseOperationRuntimeTest {
             assertEquals(visit[3], index.getTarget());
         }
     }
+    @Test public void restoredTimeDistinguishesAWallClockFromAnExplicitZone() {
+        TimeZone previous = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+            TimeData time = new TimeData();
+            assertEquals("08:45:00.000", time.cast(new UncastData("08:45:00")).uncast().getString());
+            assertEquals("14:15:00.000", time.cast(new UncastData("08:45:00Z")).uncast().getString());
+            assertEquals("08:45:00.000", time.cast(new UncastData("08:45:00+05:30")).uncast().getString());
+        } finally {
+            TimeZone.setDefault(previous);
+        }
+    }
+
+    @Test public void restoredDecimalUsesUntypedXPathConversions() throws Exception {
+        Run run = run("only-if-changed");
+        String row = "instance('casedb')/casedb/case[@case_id = 'patient-1']";
+        assertEquals("1.0E-4", run.eval("string(" + row + "/small)"));
+        assertEquals(false, run.eval(row + "/small > 0"));
+        assertEquals(false, run.eval(row + "/decimal_written = " + row + "/decimal_legacy"));
+        assertEquals(true, run.eval(row + "/decimal_legacy = 7"));
+    }
+
     /** A save made only when the answer changed ({@code update_mode: edit}): the nickname, which opens with the
      * case's nickname, is in the case block only where it differs from the case's value in the case database, as
      * Nova's local form and HQ's build with {@code SAVE_ONLY_EDITED_FORM_FIELDS} both evaluate it, and the note

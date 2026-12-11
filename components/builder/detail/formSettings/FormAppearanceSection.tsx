@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ToggleRow } from "@/components/builder/inspector/inspectorChrome";
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
+import { NavigationDefaultFileSwitch } from "@/components/builder/media/NavigationDefaultFileSwitch";
 import { useNavigationFileLens } from "@/components/builder/media/useNavigationFileLens";
 import { RejectionInline } from "@/components/builder/RejectionNotice";
 import {
@@ -72,6 +73,8 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 					<span className="text-xs text-nova-text-muted mb-1 block">Icon</span>
 					<SingleAssetSlot
 						value={lens.icon}
+						emptyReading={lens.emptyIconReading}
+						clearEmptyLabel={lens.clearIconAddressLabel}
 						reading={lens.reading("icon")}
 						removalLabel={lens.removalLabel("icon")}
 						kind="image"
@@ -85,7 +88,19 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 									uuid,
 									language: lens.language,
 									icon: icon ?? null,
-									audioLabel: lens.audioLabel ?? null,
+								},
+							])
+						}
+					/>
+					<NavigationDefaultFileSwitch
+						slot="icon"
+						lens={lens}
+						onChange={(checked) =>
+							commitMany([
+								{
+									kind: "setFormMedia",
+									uuid,
+									useDefaultFile: { icon: checked },
 								},
 							])
 						}
@@ -98,6 +113,8 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 					<SingleAssetSlot
 						value={lens.audioLabel}
 						reading={lens.reading("audioLabel")}
+						emptyReading={lens.emptyAudioReading}
+						clearEmptyLabel={lens.clearAudioAddressLabel}
 						removalLabel={lens.removalLabel("audioLabel")}
 						kind="audio"
 						slotKey={`form:${formUuid}:audioLabel:${lens.language}`}
@@ -108,8 +125,20 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 									kind: "setFormMedia",
 									uuid,
 									language: lens.language,
-									icon: lens.icon ?? null,
 									audioLabel: audioLabel ?? null,
+								},
+							])
+						}
+					/>
+					<NavigationDefaultFileSwitch
+						slot="audioLabel"
+						lens={lens}
+						onChange={(checked) =>
+							commitMany([
+								{
+									kind: "setFormMedia",
+									uuid,
+									useDefaultFile: { audioLabel: checked },
 								},
 							])
 						}

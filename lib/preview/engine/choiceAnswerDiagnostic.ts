@@ -1,5 +1,6 @@
-import type { Uuid } from "@/lib/domain";
+import type { Field, Uuid } from "@/lib/domain";
 import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
+import type { MultiSelectField, SingleSelectField } from "@/lib/domain/fields";
 import type { PreviewPlatformRules } from "../platform";
 import type { FieldTreeNode } from "./fieldTree";
 import type { FieldState } from "./types";
@@ -14,42 +15,63 @@ export interface ChoiceAnswerDiagnostic {
 	readonly value: string;
 }
 
+/** Inline membership is distinct from the button order an Android widget
+ * writes as the worker leaves its page. */
+export function inlineChoiceUnavailable(field: Field, value: string): boolean {
+	if (
+		(field.kind !== "single_select" && field.kind !== "multi_select") ||
+		field.optionsSource.kind !== "inline" ||
+		value === ""
+	)
+		return false;
+	const options = field.optionsSource.options;
+	const answers =
+		field.kind === "multi_select" ? selectAnswerTokens(value) : [value];
+	return answers.some(
+		(answer) => !options.some((option) => option.value === answer),
+	);
+}
+
+/** Android's choice widgets save each checked row in its displayed order. */
+export function androidInlineWidgetAnswer(
+	field: SingleSelectField | MultiSelectField,
+	value: string,
+): string {
+	if (field.optionsSource.kind !== "inline") return value;
+	const answers = new Set(
+		field.kind === "multi_select" ? selectAnswerTokens(value) : [value],
+	);
+	return field.optionsSource.options
+		.map((option) => option.value)
+		.filter((code) => answers.has(code))
+		.join(" ");
+}
+
 export function choiceAnswerDiagnostic(
 	tree: readonly FieldTreeNode[],
 	stateAt: (path: string) => FieldState,
+	relevant: ReadonlySet<string>,
 	prefix = "/data",
 ): ChoiceAnswerDiagnostic | undefined {
 	for (const { field, children } of tree) {
 		const path = `${prefix}/${field.id}`;
 		const state = stateAt(path);
 		const value = state.value;
-		if (
-			(field.kind === "single_select" || field.kind === "multi_select") &&
-			field.optionsSource.kind === "inline" &&
-			value !== ""
-		) {
-			const answers =
-				field.kind === "multi_select" ? selectAnswerTokens(value) : [value];
-			const options = field.optionsSource.options;
-			if (
-				answers.some(
-					(answer) => !options.some((option) => option.value === answer),
-				)
-			)
-				return { fieldUuid: field.uuid, path, value };
-		}
+		if (relevant.has(path) && inlineChoiceUnavailable(field, value))
+			return { fieldUuid: field.uuid, path, value };
 		if (children === undefined) continue;
 		if (field.kind === "repeat") {
 			for (let index = 0; index < (state.repeatCount ?? 0); index++) {
 				const issue = choiceAnswerDiagnostic(
 					children,
 					stateAt,
+					relevant,
 					`${path}[${index}]`,
 				);
 				if (issue !== undefined) return issue;
 			}
 		} else {
-			const issue = choiceAnswerDiagnostic(children, stateAt, path);
+			const issue = choiceAnswerDiagnostic(children, stateAt, relevant, path);
 			if (issue !== undefined) return issue;
 		}
 	}

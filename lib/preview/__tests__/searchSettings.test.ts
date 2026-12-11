@@ -55,6 +55,7 @@ describe("facts a worker's search may use", () => {
 					values: {
 						maximum: 500,
 						timeZone: "Europe/Paris",
+						workerRecords: true,
 						propertyMatchers: { fuzzyProperties: [], ignoredText: [] },
 					},
 				},
@@ -64,6 +65,7 @@ describe("facts a worker's search may use", () => {
 					values: {
 						maximum: 1500,
 						timeZone: "Asia/Kolkata",
+						workerRecords: false,
 						propertyMatchers: { fuzzyProperties: [], ignoredText: [] },
 					},
 				},
@@ -75,11 +77,13 @@ describe("facts a worker's search may use", () => {
 			timeZone: null,
 			propertyMatchers: { fuzzyProperties: [], ignoredText: [] },
 		});
+		expect(resolvePreviewSearchFacts(catalog).workerRecords).toBeUndefined();
 		const selected = resolvePreviewSearchFacts(catalog, india);
 		expect(selected).toMatchObject({
 			projectSpace: "clinic",
 			maximum: 1500,
 			timeZone: "Asia/Kolkata",
+			workerRecords: false,
 		});
 		expect(resolvePreviewSearchFacts(catalog, europe).revision).not.toBe(
 			selected.revision,

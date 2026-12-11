@@ -9,14 +9,15 @@
 
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
-import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
 import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
 import {
 	formFieldPath,
 	formStructure,
 } from "@/lib/domain/expression/formStructure";
+import { isSearchPromptDeviceExpression } from "@/lib/domain/expression/profiles";
 import {
-	readsSearchRequiredCaseQuery,
+	readsSearchConstraintCaseQuery,
 	searchSessionContextPairOrder,
 	searchSessionTextOrder,
 } from "@/lib/domain/expression/ruleSets";
@@ -28,15 +29,21 @@ import {
 	type CheckPath,
 	type Expression,
 	isProseSlotRef,
+	isSearchChoiceSlot,
 	type SlotContextRef,
 	type Term,
 	XML_ELEMENT_NAME_PATTERN,
 } from "@/lib/domain/expression/types";
-import { walkExpression } from "@/lib/domain/expression/walk";
+import {
+	walkExpression,
+	walkExpressionNodes,
+} from "@/lib/domain/expression/walk";
 import { formOfField } from "@/lib/domain/fieldForm";
 import { isCaptureFieldKind } from "@/lib/domain/fields";
 import { menuScreenOf, screenChoosesCaseFirst } from "@/lib/domain/menuScreens";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import { expressionLeafFeature } from "@/lib/domain/platforms";
+import { isPortableName } from "@/lib/domain/portableName";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
@@ -45,11 +52,7 @@ import type { Uuid } from "@/lib/domain/uuid";
 import { inventoryIndex } from "../../surface/inventory";
 import { rethrowWorkStop } from "../../workMeter";
 import type { FormParseIssue } from "../../xpath/formParseIssues";
-import {
-	type FormSyntax,
-	literalInstanceId,
-	visitSyntax,
-} from "../../xpath/formSyntax";
+import { type FormSyntax, visitSyntax } from "../../xpath/formSyntax";
 import { declaredInstance, instanceForRead } from "../../xpath/instanceSources";
 import { parser } from "../../xpath/parser";
 import { defineClaims, drop, refuse, take } from "../claims";
@@ -141,6 +144,38 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"case-search/blacklisted-owner-ids-expression-outside-valueexpression",
 		"schema:CaseSearch.blacklisted_owner_ids_expression",
 	),
+	"choice-reads-an-unavailable-search-answer-instance@schema:Itemset.nodeset":
+		refuse(
+			"case-search/choice-reads-an-unavailable-search-answer-instance",
+			"schema:Itemset.nodeset",
+		),
+	"choice-reads-an-unavailable-search-answer-instance@schema:Itemset.label":
+		refuse(
+			"case-search/choice-reads-an-unavailable-search-answer-instance",
+			"schema:Itemset.label",
+		),
+	"choice-reads-an-unavailable-search-answer-instance@schema:Itemset.value":
+		refuse(
+			"case-search/choice-reads-an-unavailable-search-answer-instance",
+			"schema:Itemset.value",
+		),
+	"choice-reads-an-unavailable-search-answer-instance@schema:Itemset.sort":
+		refuse(
+			"case-search/choice-reads-an-unavailable-search-answer-instance",
+			"schema:Itemset.sort",
+		),
+	"choice-projection-fixture-is-not-loaded@schema:Itemset.label": refuse(
+		"case-search/choice-projection-fixture-is-not-loaded",
+		"schema:Itemset.label",
+	),
+	"choice-projection-fixture-is-not-loaded@schema:Itemset.value": refuse(
+		"case-search/choice-projection-fixture-is-not-loaded",
+		"schema:Itemset.value",
+	),
+	"choice-projection-fixture-is-not-loaded@schema:Itemset.sort": refuse(
+		"case-search/choice-projection-fixture-is-not-loaded",
+		"schema:Itemset.sort",
+	),
 	"itemset-nodeset-filter-predicate-lifting-into-predicate": take(
 		"case-search/itemset-nodeset-filter-predicate-lifting-into-predicate",
 		"schema:Itemset.nodeset",
@@ -176,6 +211,10 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 	"validations-0-test-text": take(
 		"case-search/validations-0-test-text",
 		"schema:CaseSearchProperty.validations",
+	),
+	"validation-calls-original-context": take(
+		"case-search/validation-calls-original-context",
+		"schema:Assertion.test",
 	),
 	"required-or-validation-test-reading-the-case": refuse(
 		"case-search/required-or-validation-test-reading-the-case",
@@ -560,6 +599,11 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"expressions-and-data/session-data-datum-the-entry-does-not-supply",
 		"session-path:session/data/*",
 	),
+	"form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under":
+		refuse(
+			"forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under",
+			"session-path:session/data/*",
+		),
 	"session-data-supply-point-id-anywhere-except-in-an-advanced-form": refuse(
 		"expressions-and-data/session-data-supply-point-id-anywhere-except-in-an-advanced-form",
 		"session-path:session/data/*",
@@ -574,6 +618,18 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 	),
 	"companion-lookup-count": take(
 		"expressions-and-data/companion-lookup-count",
+		"session-path:session/data/fingerprintquery",
+	),
+	"companion-lookup-counts": take(
+		"expressions-and-data/companion-lookup-counts",
+		"session-path:session/data/fingerprintquery",
+	),
+	"companion-lookup-values": take(
+		"expressions-and-data/companion-lookup-values",
+		"session-path:session/data/fingerprintquery",
+	),
+	"fingerprintquery-as-an-opening-value": take(
+		"expressions-and-data/fingerprintquery-as-an-opening-value",
 		"session-path:session/data/fingerprintquery",
 	),
 	"bare-fingerprint-query-without-a-supplier": refuse(
@@ -694,8 +750,20 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"expressions-and-data/search-input-results-and-legacy-search-input-read-while-the",
 		"instance-scheme:search-input",
 	),
+	"scoped-search-input-results-read": take(
+		"expressions-and-data/scoped-search-input-results-read",
+		"instance-scheme:search-input",
+	),
 	"search-input-results-read-in-the-search-results-detail": refuse(
 		"expressions-and-data/search-input-results-read-in-the-search-results-detail",
+		"instance-scheme:search-input",
+	),
+	"search-input-results-read-before-a-search-loads-it": refuse(
+		"expressions-and-data/search-input-results-read-before-a-search-loads-it",
+		"instance-scheme:search-input",
+	),
+	"search-input-results-read-in-a-menu-s-display-condition-or-badge": refuse(
+		"expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge",
 		"instance-scheme:search-input",
 	),
 	"search-input-results-read-in-the-case-list-of-an-inline-search": take(
@@ -908,6 +976,10 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 	),
 	"a-form-expression-outside-what-nova-types": refuse(
 		"expressions-and-data/a-form-expression-outside-what-nova-types",
+		null,
+	),
+	"case-property-read-by-a-name-outside-nova-s-property-names": refuse(
+		"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
 		null,
 	),
 	"a-read-of-a-place-s-location-data-under-a-name-no-location-property-takes":
@@ -1442,6 +1514,22 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"menus-and-case-lists/sort-calculation-without-a-typed-value",
 		"schema:SortElement.sort_calculation",
 	),
+	"lookup-extras-global-calculations": take(
+		"menus-and-case-lists/lookup-extras-global-calculations",
+		"schema:Detail.lookup_extras",
+	),
+	"lookup-extra-expression-other": refuse(
+		"menus-and-case-lists/lookup-extras-key-value",
+		"schema:Detail.lookup_extras",
+	),
+	"lookup-case-row-result-expression": take(
+		"menus-and-case-lists/lookup-case-row-result-expression",
+		"schema:Detail.lookup_field_template",
+	),
+	"lookup-result-column-expression-other": refuse(
+		"menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template",
+		"schema:Detail.lookup_field_template",
+	),
 	"usexpathexpression-field-xpath-lifting-into-valueexpression": take(
 		"menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
 		"schema:DetailColumn.field",
@@ -1484,10 +1572,6 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 	),
 	"itemset-filter-lifting-into-predicate": take(
 		"questions/itemset-filter-lifting-into-predicate",
-		"xform:select1/itemset@nodeset",
-	),
-	"itemset-filter-outside-predicate": refuse(
-		"questions/itemset-filter-outside-predicate",
 		"xform:select1/itemset@nodeset",
 	),
 	"savetocase-create-case-type-literal-case-name-owner-id-uuid-case": take(
@@ -1833,9 +1917,29 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	},
 	repeat_count: REPEAT_COUNT,
 	ids_query: IDS_QUERY,
+	choice_rows: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	choice_row_label: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	choice_row_value: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	choice_row_sort: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	// A filter the slot cannot hold never stays in it: the reading reads it
+	// again as the question's choice query (`provisional.ts::
+	// resolveFilteredChoices`), which holds it or names its own refusal, so
+	// no entry answers a refusal here.
 	lookup_options_source: fixed(
 		C["itemset-filter-lifting-into-predicate"].entry,
-		C["itemset-filter-outside-predicate"].entry,
+		"unrecognized",
 	),
 	label: PROSE,
 	hint: PROSE,
@@ -1913,6 +2017,26 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		C["savetocase-create-case-type-literal-case-name-owner-id-uuid-case"].entry,
 		SAVE_TO_CASE_REFUSED,
 	),
+	case_operation_type_expression: fixed(
+		C["savetocase-create-case-type-literal-case-name-owner-id-uuid-case"].entry,
+		SAVE_TO_CASE_REFUSED,
+	),
+	case_operation_retype_expression: fixed(
+		SAVE_TO_CASE_ROWS,
+		SAVE_TO_CASE_REFUSED,
+	),
+	case_operation_guard_type_expression: fixed(
+		SAVE_TO_CASE_ROWS,
+		SAVE_TO_CASE_REFUSED,
+	),
+	case_operation_retype_condition: fixed(
+		SAVE_TO_CASE_ROWS,
+		SAVE_TO_CASE_REFUSED,
+	),
+	case_operation_rename_condition: fixed(
+		SAVE_TO_CASE_ROWS,
+		SAVE_TO_CASE_REFUSED,
+	),
 	case_operation_owner_condition: {
 		held(doc, ref) {
 			const operation =
@@ -1928,6 +2052,8 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		refused: () => SAVE_TO_CASE_REFUSED,
 	},
 	case_operation_rename: fixed(SAVE_TO_CASE_ROWS, SAVE_TO_CASE_REFUSED),
+	case_operation_modified_at: fixed(SAVE_TO_CASE_ROWS, SAVE_TO_CASE_REFUSED),
+	case_operation_modified_by: fixed(SAVE_TO_CASE_ROWS, SAVE_TO_CASE_REFUSED),
 	case_operation_write_value: fixed(SAVE_TO_CASE_ROWS, SAVE_TO_CASE_REFUSED),
 	case_operation_write_condition: fixed(
 		SAVE_TO_CASE_ROWS,
@@ -2025,6 +2151,14 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		C["calculated-order"].entry,
 		C["calculated-order-untyped"].entry,
 	),
+	device_lookup_extra_value: fixed(
+		C["lookup-extras-global-calculations"].entry,
+		C["lookup-extra-expression-other"].entry,
+	),
+	device_lookup_result_key: fixed(
+		C["lookup-case-row-result-expression"].entry,
+		C["lookup-result-column-expression-other"].entry,
+	),
 	case_list_column_expression: fixed(
 		C["usexpathexpression-field-xpath-lifting-into-valueexpression"].entry,
 		C["usexpathexpression-field-xpath-outside-valueexpression"].entry,
@@ -2041,6 +2175,22 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	excluded_owner_ids: fixed(
 		C["blacklisted-owner-ids-expression-lifting-into-valueexpression"].entry,
 		C["blacklisted-owner-ids-expression-outside-valueexpression"].entry,
+	),
+	search_choice_rows: fixed(
+		"case-search/queried-search-choice-rows",
+		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
+	),
+	search_choice_label: fixed(
+		"case-search/queried-search-choice-rows",
+		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
+	),
+	search_choice_value: fixed(
+		"case-search/queried-search-choice-rows",
+		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
+	),
+	search_choice_sort: fixed(
+		"case-search/queried-search-choice-rows",
+		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
 	),
 	search_input_options: fixed(
 		C["itemset-nodeset-filter-predicate-lifting-into-predicate"].entry,
@@ -2136,12 +2286,29 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	search_input_required_when: {
 		...fixed(C["required-test-text"].entry, M6),
 		held(_doc, _ref, bound) {
-			return readsSearchRequiredCaseQuery(bound)
+			return readsSearchConstraintCaseQuery(bound)
 				? C["required-condition-counts-restored-cases"].entry
 				: C["required-test-text"].entry;
 		},
 	},
-	search_input_validation_rule: fixed(C["validations-0-test-text"].entry, M6),
+	search_input_validation_rule: {
+		...fixed(C["validations-0-test-text"].entry, M6),
+		/** A check that calls `current()` itself is the Search feature Web Apps cannot evaluate
+		 *  (`platforms.ts::expressionLeafFeature`), a class of its own. */
+		held(_doc, _ref, bound) {
+			let originalContext = false;
+			walkExpressionNodes(bound, (expression) => {
+				if (
+					expressionLeafFeature(expression) ===
+					"search-original-validation-context"
+				)
+					originalContext = true;
+			});
+			return originalContext
+				? C["validation-calls-original-context"].entry
+				: C["validations-0-test-text"].entry;
+		},
+	},
 };
 
 /** The row of a registration's slot. No reader registers a Search field's own
@@ -2491,9 +2658,13 @@ function readsLookupChoices(
  *  path of each Save to Case create's id (`DraftForm.operationIdPaths`). */
 export interface FormDeclarations {
 	readonly instanceSources: ReadonlyMap<string, string>;
-	readonly directEntryWithoutSupplier?: boolean;
+	readonly fingerprintQueryAlwaysAbsent?: boolean;
 	readonly computedDatums: ReadonlySet<string>;
 	readonly operationIdPaths: ReadonlyMap<string, Uuid>;
+	/** The session values HQ's entry gives the Case Management subcases of an
+	 *  ordinary form whose list chooses several cases, under which HQ's build
+	 *  creates no case (`xform/index.ts::severalCaseSubcaseDatums`). */
+	readonly severalCaseSubcaseDatums?: ReadonlySet<string>;
 }
 const NO_DECLARATIONS: FormDeclarations = {
 	instanceSources: new Map(),
@@ -2578,61 +2749,130 @@ function questionContext(
 
 const fingerprintPath =
 	"instance('commcaresession')/session/data/fingerprintquery";
-const singletonFingerprintRead = readFormSyntax(
-	`if(count(${fingerprintPath}) = 1, '', string(${fingerprintPath}[2]))`,
-);
-function bareLookupCountCalculate(
-	doc: BlueprintDoc,
+const fingerprintResult = readFormSyntax(fingerprintPath);
+
+function ungroupFingerprintSyntax(
+	node: FormSyntax | undefined,
+): FormSyntax | undefined {
+	while (node?.kind === "group") node = node.value;
+	return node;
+}
+
+function readsFingerprintPath(node: FormSyntax | undefined): boolean {
+	let base = ungroupFingerprintSyntax(node);
+	while (base?.kind === "filter") base = ungroupFingerprintSyntax(base.base);
+	return (
+		base !== undefined &&
+		fingerprintResult.ok &&
+		fingerprintResult.node !== undefined &&
+		sameSyntax(base, fingerprintResult.node, { ruleSet: "form" })
+	);
+}
+
+export function readsFingerprintValue(node: FormSyntax | undefined): boolean {
+	const value = ungroupFingerprintSyntax(node);
+	return readsFingerprintPath(
+		value?.kind === "call" &&
+			(value.name === "string" || value.name === "number") &&
+			value.args.length === 1
+			? value.args[0]
+			: value,
+	);
+}
+
+function emptyLookupOperand(node: FormSyntax): number | undefined {
+	const value = ungroupFingerprintSyntax(node);
+	if (value?.kind === "number") return value.value;
+	if (
+		value?.kind === "call" &&
+		value.name === "count" &&
+		value.args.length === 1 &&
+		readsFingerprintPath(value.args[0])
+	)
+		return 0;
+}
+
+/** The branch Core chooses when the entry can supply no lookup nodes. */
+export function emptyFingerprintBranches(
+	syntax: FormSyntax | undefined,
+): { readonly reached: FormSyntax; readonly skipped: FormSyntax } | undefined {
+	const node = ungroupFingerprintSyntax(syntax);
+	if (node?.kind !== "call" || node.name !== "if" || node.args.length !== 3)
+		return undefined;
+	const [condition, yes, no] = node.args;
+	const test = ungroupFingerprintSyntax(condition);
+	if (test?.kind !== "binary") return undefined;
+	const left = emptyLookupOperand(test.left);
+	const right = emptyLookupOperand(test.right);
+	if (left === undefined || right === undefined) return undefined;
+	let passes: boolean;
+	switch (test.op) {
+		case "=":
+			passes = Math.abs(left - right) < 1e-12;
+			break;
+		case "!=":
+			passes = !(Math.abs(left - right) < 1e-12);
+			break;
+		case "<":
+			passes = left < right;
+			break;
+		case "<=":
+			passes = left <= right;
+			break;
+		case ">":
+			passes = left > right;
+			break;
+		case ">=":
+			passes = left >= right;
+			break;
+		default:
+			return undefined;
+	}
+	return {
+		reached: ungroupFingerprintSyntax(passes ? yes : no) ?? (passes ? yes : no),
+		skipped: passes ? no : yes,
+	};
+}
+
+/** Follow only branches known to run and functions that unpack their inputs.
+ * A count only inspects the nodeset size, even when Core marks it invalid. */
+function requiresValueFromEmptyFingerprint(
+	node: FormSyntax | undefined,
+): boolean {
+	const value = ungroupFingerprintSyntax(node);
+	if (readsFingerprintValue(value)) return true;
+	const branch = emptyFingerprintBranches(value);
+	if (branch !== undefined)
+		return requiresValueFromEmptyFingerprint(branch.reached);
+	if (value?.kind !== "call") return false;
+	if (value.name === "concat")
+		return value.args.some(requiresValueFromEmptyFingerprint);
+	return false;
+}
+
+export function bareLookupCountCalculate(
 	pending: PendingExpression,
-	form: FormDeclarations,
+	form: Pick<
+		FormDeclarations,
+		"fingerprintQueryAlwaysAbsent" | "instanceSources"
+	>,
+	syntax?: FormSyntax,
 ): boolean {
 	const ref = pending.ref;
 	if (
-		!form.directEntryWithoutSupplier ||
+		!form.fingerprintQueryAlwaysAbsent ||
 		ref.entity !== "field" ||
 		ref.slot !== "calculate" ||
-		doc.fields[ref.uuid]?.kind !== "hidden" ||
 		form.instanceSources.get("commcaresession") !== "jr://instance/session"
 	)
 		return false;
-	const parsed = readFormSyntax(pending.text);
-	if (!parsed.ok) return false;
-	let node = parsed.node;
-	while (node?.kind === "group") node = node.value;
-	let fallback = node?.kind === "call" ? node.args[1] : undefined;
-	while (fallback?.kind === "group") fallback = fallback.value;
-	if (
-		node?.kind === "call" &&
-		node.name === "if" &&
-		node.args.length === 3 &&
-		fallback?.kind === "string" &&
-		questionContext(doc, pending, "data")?.length === 2 &&
-		singletonFingerprintRead.ok &&
-		singletonFingerprintRead.node !== undefined &&
-		sameSyntax(
-			{
-				...node,
-				args: [node.args[0], { ...fallback, value: "" }, node.args[2]],
-			},
-			singletonFingerprintRead.node,
-			{ ruleSet: "form" },
-		)
-	) {
-		// The absent count never equals one. Core enters the branch that reads
-		// the missing second result and stops the form.
-		return true;
+	let node = syntax;
+	if (node === undefined) {
+		const parsed = readFormSyntax(pending.text);
+		if (!parsed.ok) return false;
+		node = parsed.node;
 	}
-	for (const name of ["fingerprintquery", "data", "session"]) {
-		if (
-			node?.kind !== "child" ||
-			node.descendant ||
-			node.step.kind !== "name" ||
-			node.step.name !== name
-		)
-			return false;
-		node = node.left;
-	}
-	return literalInstanceId(node)?.value === "commcaresession";
+	return requiresValueFromEmptyFingerprint(node);
 }
 
 /** "By parse issue", from its second row down: the entry, `"unrecognized"`,
@@ -2650,6 +2890,7 @@ export function parseIssueEntry(
 ): {
 	readonly entryId: string | "unrecognized" | "slot-default";
 	readonly reason: string;
+	readonly name?: string;
 } {
 	const reason = `parse:${issue.code}`;
 	const ref = pending.ref;
@@ -2757,6 +2998,8 @@ export function parseIssueEntry(
 					)
 				: answer("slot-default");
 		case "search-answer-unloaded":
+			if (ref.entity === "module" && isSearchChoiceSlot(ref.slot))
+				return answer("slot-default");
 			return ref.entity === "form" || ref.entity === "field"
 				? answer(
 						C["search-input-read-in-form-expressions-reached-through-a-search"]
@@ -2787,9 +3030,21 @@ export function parseIssueEntry(
 				);
 			if (names.includes("fingerprintquery"))
 				return answer(
-					bareLookupCountCalculate(doc, pending, form)
+					bareLookupCountCalculate(pending, form)
 						? C["bare-fingerprint-query-without-a-supplier"].entry
 						: C["session-data-fingerprintquery"].entry,
+				);
+			// HQ's entry gives the subcase this value, and a link that reads it
+			// names a case HQ's build never creates.
+			if (
+				(ref.slot === "form_link_condition" ||
+					ref.slot === "form_link_datum_xpath") &&
+				names.some((name) => form.severalCaseSubcaseDatums?.has(name))
+			)
+				return answer(
+					C[
+						"form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under"
+					].entry,
 				);
 			return answer(M1);
 		}
@@ -2816,11 +3071,15 @@ export function parseIssueEntry(
 			const queryBuild =
 				ref.entity === "module" &&
 				(ref.slot.startsWith("search_input_") ||
+					isSearchChoiceSlot(ref.slot) ||
 					ref.slot === "excluded_owner_ids" ||
 					ref.slot === "project_search_parameter");
 			return entry === LEGACY_SEARCH_INPUT && queryBuild
 				? answer("slot-default")
-				: answer(entry);
+				: {
+						...answer(entry),
+						...(ref.slot === "choice_rows" && { name: strings[0] }),
+					};
 		}
 		case "unknown-table":
 		case "lookup-unavailable":
@@ -2847,21 +3106,44 @@ export function parseIssueEntry(
 				: answer(M2);
 		}
 		case "relative-above-form":
-		case "form-root":
 		case "unknown-level":
 		case "unknown-column":
 		case "table-path-mismatch":
 			return answer(M2);
+		case "case-row-attribute": {
+			const field = ref.entity === "field" ? doc.fields[ref.uuid] : undefined;
+			const source =
+				field?.kind === "single_select" || field?.kind === "multi_select"
+					? field.optionsSource
+					: undefined;
+			// CaseChildElement exposes a fixed set of attributes. Core cannot
+			// dereference a custom property as an attribute of the selected case.
+			if (
+				source?.kind === "query" &&
+				source.rows.kind === "cases" &&
+				source.rows.source === "casedb" &&
+				(ref.slot === "choice_row_label" ||
+					ref.slot === "choice_row_value" ||
+					ref.slot === "choice_row_sort")
+			) {
+				const path = readFormSyntax(pending.text);
+				if (
+					path.ok &&
+					path.node?.kind === "axis" &&
+					path.node.axis === "attribute"
+				)
+					return answer(M2);
+			}
+			return answer("slot-default");
+		}
 		case "wildcard":
 		case "ambiguous-field":
 		case "case-alias-unbound":
 		case "case-query-untyped":
-		case "case-row-attribute":
 		case "row-step-after-value":
 		case "row-leaves-record":
 		case "relative-no-context":
 		case "instance-argument":
-		case "search-results-unexcluded":
 		case "unknown-search-input":
 			return answer("slot-default");
 		default: {
@@ -3239,20 +3521,29 @@ const NAME_REASONS = {
 	index: "name:index-identifier",
 } as const;
 
-/** Whether a name holds a character past ASCII, which Core reads in a name
- *  and Nova's property grammar does not. */
-function nonAscii(name: string): boolean {
+/** Where a case property name outside Nova's readable grammar belongs: a
+ *  name a pinned worker's XPath lexer reads (`Ωprobe`, `first.name`) is a
+ *  read CommCare runs, which waits for Nova's property names in every slot;
+ *  a name past ASCII neither lexer reads claims the entry no worker can run
+ *  (Android's API 23 name table is a subset of Formplayer's, so a name
+ *  outside Formplayer's is outside both); any other name, the slot's
+ *  default. */
+function propertyNameEntry(name: string): string | "slot-default" {
+	if (isPortableName(name, ["web-apps"]) || isPortableName(name, ["android"]))
+		return C["case-property-read-by-a-name-outside-nova-s-property-names"]
+			.entry;
 	for (let index = 0; index < name.length; index++)
-		if (name.charCodeAt(index) > 0x7f) return true;
-	return false;
+		if (name.charCodeAt(index) > 0x7f)
+			return C["update-key-holding-a-non-ascii-core-name-character"].entry;
+	return "slot-default";
 }
 
 /** The refusal of a tree that names a case property outside
- *  `AUTHORED_CASE_PROPERTY_NAME_PATTERN`, or a relation's index identifier
+ *  the readable case property grammar, or a relation's index identifier
  *  outside `XML_ELEMENT_NAME_PATTERN`, the two grammars Nova keeps such names
- *  in unchanged: a property name that holds a character past ASCII claims the
- *  entry for a key holding one, and every other name the slot's default.
- *  Undefined where every name the tree holds is in its grammar. */
+ *  in unchanged: a property name by `propertyNameEntry`, an index identifier
+ *  the slot's default. Undefined where every name the tree holds is in its
+ *  grammar. */
 export function nameGrammarEntry(
 	tree: Expression,
 	slot?: SlotName,
@@ -3267,7 +3558,8 @@ export function nameGrammarEntry(
 			if (found !== undefined) return;
 			if (term.kind === "case-index") {
 				if (
-					slot !== "search_input_required_when" ||
+					slot === undefined ||
+					!isSearchPromptDeviceExpression(slot) ||
 					!isAdvancedCaseIndexIdentifier(term.identifier)
 				)
 					index(term.identifier);
@@ -3275,14 +3567,9 @@ export function nameGrammarEntry(
 			if (term.kind !== "prop" && term.kind !== "form-case") return;
 			if (term.kind === "prop" && term.via?.kind === "ancestor")
 				for (const step of term.via.via) index(step.identifier);
-			if (
-				found === undefined &&
-				!AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(term.property)
-			)
+			if (found === undefined && !isReadableCasePropertyName(term.property))
 				found = {
-					entryId: nonAscii(term.property)
-						? C["update-key-holding-a-non-ascii-core-name-character"].entry
-						: "slot-default",
+					entryId: propertyNameEntry(term.property),
 					reason: NAME_REASONS.property,
 				};
 		},

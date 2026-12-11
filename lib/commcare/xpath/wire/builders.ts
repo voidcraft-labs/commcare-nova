@@ -111,14 +111,16 @@ export const w = {
 	hqCase: (steps: readonly WireStep[] = []) => path({ k: "hq-case" }, steps),
 	form: (
 		parts: readonly string[] | readonly WireStep[],
-		spelling: "hashtag" | "absolute" = "absolute",
+		spelling: "hashtag" | "absolute" | "wildcard" = "absolute",
 		name?: string,
+		predicates?: readonly WireExpr[],
 	) =>
 		path(
 			{
 				k: "form",
 				spelling,
 				...(name !== undefined && name !== "data" && { name }),
+				...(predicates?.length && { predicates }),
 			},
 			parts.map((part) => (typeof part === "string" ? step(part) : part)),
 		),

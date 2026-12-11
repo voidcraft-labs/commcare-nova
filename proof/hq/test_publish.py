@@ -204,16 +204,9 @@ def _nova_shaped_media_upload(files):
     with zipfile.ZipFile(archive, "w") as zipped:
         for path, content in files.items():
             zipped.writestr(path, content)
-    boundary = "----formdata-undici-0123456789"
-    body = (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="waf_padding"\r\n\r\n'.encode()
-        + b"x" * 16384
-        + f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="bulk_upload_file";'
-        f' filename="multimedia.zip"\r\nContent-Type: application/zip\r\n\r\n'.encode()
-        + archive.getvalue()
-        + f"\r\n--{boundary}--\r\n".encode()
-    )
-    return operations.Upload(body, f"multipart/form-data; boundary={boundary}")
+    from proof.hq.conftest import nova_shaped_media_upload
+
+    return nova_shaped_media_upload(archive.getvalue())
 
 
 def _unreadable_entry_archive():

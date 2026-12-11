@@ -32,9 +32,15 @@
 // consolidated in one package and keeps every authoring surface
 // bound against the same Zod schemas.
 
+import { v5 as uuidv5 } from "uuid";
 import { z } from "zod";
-import { formIconRefSchema, moduleIconRefSchema } from "./builtinIcons";
+import { iconRefSchema } from "./builtinIcons";
 import { caseFormContextSchema } from "./caseFormContext";
+import {
+	caseImageFileSlotSchema,
+	caseImageMapAssets,
+	caseImageOverridesSchema,
+} from "./caseImageFiles";
 import { uniqueCaseMappingRows } from "./caseMappingRows";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import {
@@ -42,16 +48,23 @@ import {
 	readCasePropertyNameSchema,
 } from "./casePropertyName";
 import type { CasePropertyDataType } from "./casePropertyTypes";
-import { BOUNDED_FLAT_FOLLOWUP_MAXIMUM } from "./caseSelectionLimits";
+import { CASE_SELECTION_MAXIMUM } from "./caseSelectionLimits";
+import {
+	caseTileConnectionPredicateSchema,
+	caseTileConnectionTestSchema,
+	tileGroupingCaseLeaves,
+} from "./caseTileConnectionTest";
 import { COMMCARE_DATE_PATTERN_REGEX } from "./commCareDatePattern";
 import { detailTabSpans, detailTabsSchema } from "./detailTabSchema";
 import { entryPointSchema } from "./entryPoints";
+import { concat, literal, sessionContext, term } from "./expression/builders";
 import type {
 	Expression,
 	RelationPath,
 	RelationStep,
 } from "./expression/types";
 import {
+	caseNodeTestSchema,
 	caseTypeNameSchema,
 	conditionSchema,
 	relationPathSchema,
@@ -59,11 +72,13 @@ import {
 	valueSchema,
 	XML_ELEMENT_NAME_PATTERN,
 } from "./expression/types";
+import { queriedOptionsSourceSchema } from "./fields/selectOptionsSource";
 import {
 	persistableJsonIntegerSchema,
 	persistableJsonNonnegativeIntegerSchema,
 	persistableJsonPositiveIntegerSchema,
 } from "./jsonNumber";
+import { languageTagSchema, languageWireCodeSchema } from "./localization";
 import { lookupOptionsSourceSchema } from "./lookupCarriers";
 import { lookupTableIdSchema } from "./lookupIds";
 import { lookupReadSchema, sameLookupRead } from "./lookupRead";
@@ -72,7 +87,10 @@ import { type MediaAssetId, mediaAssetIdSchema } from "./multimedia";
 import {
 	formerNavigationMediaSchema,
 	navigationMediaSchema,
+	sharedNavigationMediaSchema,
 } from "./navigationMedia";
+import { isPortableName } from "./portableName";
+import { ownRecordSchema } from "./records";
 import { searchResultDetailTextSchema } from "./searchResultDetailShape";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
@@ -80,6 +98,13 @@ import {
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
 } from "./standardCaseProperties";
 import { type Uuid, uuidSchema } from "./uuid";
+import { XML_NCNAME_PATTERN } from "./xmlName";
+
+export {
+	caseImageMapAssets,
+	caseImageMapFile,
+	defaultCaseImageMapFile,
+} from "./caseImageFiles";
 
 // ── Sort + visibility — common column slots ──────────────────────
 //
@@ -177,8 +202,25 @@ export const columnSortShape = {
  * in the list's Sort by menu, held on a column hidden from Results
  * (`columnSortLabelShows`).
  */
+const savedFieldSortSchema = z.strictObject({
+	direction: columnSortShape.direction,
+	priority: columnSortShape.priority,
+	blanks: columnSortShape.blanks,
+	comparator: columnSortShape.comparator,
+});
+
+/** The same displayed expression can have a saved field key and a positional
+ * key. The positional key wins that join, but the other row still occupies a
+ * position and can affect default order. The alias is tied to the column. */
+export function savedFieldSortId(column: Uuid): Uuid {
+	return uuidv5("saved-field-order", column) as Uuid;
+}
+
 export const columnSortSchema = z
-	.strictObject(columnSortShape)
+	.strictObject({
+		...columnSortShape,
+		savedFieldSort: savedFieldSortSchema.optional(),
+	})
 	.superRefine((sort, ctx) => {
 		if (
 			sort.blanks !== undefined &&
@@ -622,6 +664,15 @@ export function tileCellFor(
 	return column.tile;
 }
 
+/** Web Apps reads the heading cell at the same index as the tapped body cell. */
+export function groupedTileHeaderForBodyColumn<T extends string>(
+	headingColumns: readonly T[],
+	bodyColumns: readonly T[],
+	bodyColumn: T,
+): T | undefined {
+	return headingColumns[bodyColumns.indexOf(bodyColumn)];
+}
+
 /**
  * Whether a Results tile cell draws only on Android. HQ writes an
  * `invisible` field (a cell marked `androidOnly`) and an `address` (a map
@@ -749,7 +800,9 @@ const propertyColumnSlots = {
 		.describe(
 			"Show the name of the group or worker who owns this case. Choose the owner ID field.",
 		),
-	field: readCasePropertyNameSchema,
+	/** HQ's build reads a `name` field as the case's name
+	 * (`detail_screen.py::CASE_PROPERTY_MAP`), so a column names it case_name. */
+	field: authoredCasePropertyNameSchema,
 	/** Shows `field` of the case these indices reach rather than the list's own. */
 	via: columnViaSchema.optional(),
 };
@@ -958,7 +1011,14 @@ const imageMapEntrySchema = z
 		/** With no comparison the image looks for the value among the worker's selected choices. */
 		match: z.literal("exact").optional(),
 		altText: z.string().optional(),
-		assetId: mediaAssetIdSchema.optional(),
+		assetId: iconRefSchema.optional(),
+		/** Saved image slots by language code, including a present empty slot. */
+		filesByCode: ownRecordSchema(
+			z.string().min(1),
+			caseImageFileSlotSchema,
+		).optional(),
+		/** A saved file in a specific worker view, independent of the ordinary image. */
+		imageOverrides: caseImageOverridesSchema.optional(),
 	})
 	.refine(oneMappingSource, { error: mappingSourceIssue })
 	.refine((row) => !(row.when && row.match), {
@@ -1101,6 +1161,14 @@ const calculatedColumnSchema = columnBase.extend({
 		),
 	expression: valueSchema,
 	searchResultDetail: searchResultDetailTextSchema.optional(),
+	/** Results can read submitted prompts. The ordinary expression runs only
+	 * for a local case. A Results-only calculation has no local route. */
+	searchResultCalculation: z
+		.strictObject({
+			expression: valueSchema,
+			searchOnly: z.literal(true).optional(),
+		})
+		.optional(),
 	/** Keep the native spelling of a property read from its own inline result. */
 	inlineResultProperty: z.literal(true).optional(),
 	loadBehavior: columnLoadBehaviorSchema.optional(),
@@ -1226,6 +1294,12 @@ export function caseListColumnRuns(
 ): boolean {
 	if (!columnOnList(column)) return column.visibleInDetail !== false;
 	if (config.tile === undefined) return true;
+	const namedSlots = config.tile.namedSlots;
+	if (namedSlots && column.sort === undefined)
+		return (
+			Object.values(namedSlots).includes(column.uuid) ||
+			column.visibleInDetail !== false
+		);
 	return column.visibleInList !== false || column.visibleInDetail !== false;
 }
 
@@ -1254,7 +1328,10 @@ export function imageMapShowsImages(
 	column: Extract<Column, { kind: "image-map" }>,
 	mediaOn: boolean,
 ): boolean {
-	return mediaOn || column.mapping.every((row) => row.assetId === undefined);
+	return (
+		mediaOn ||
+		column.mapping.every((row) => caseImageMapAssets(row).length === 0)
+	);
 }
 
 /** Single id-mapping entry — value-to-label pair surfaced by the
@@ -1758,12 +1835,25 @@ export const searchInputModeSchema = z.union([
 export type SearchInputMode = z.infer<typeof searchInputModeSchema>;
 export type ScalarSearchInputMode = z.infer<typeof scalarSearchInputModeSchema>;
 
-/** A Search field's name: the key CommCare sends its answer under. */
-export const SEARCH_INPUT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+/** Locale keys follow a fixed prefix. Python strips trailing whitespace; a
+ * trailing BOM survives both HQ's writer and Core's Java reader. */
+export const SEARCH_LABEL_KEY_PATTERN =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: Exclude XML control characters while retaining an interior tab.
+	/^(?![\s\S]*(?<!\\)#)[^=\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF]*[^=\p{White_Space}\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
+
+/** An assignment is an XML attribute and can differ from its wording key. */
+export const SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: Exclude XML control characters while retaining an interior tab.
+	/^[^\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF]+(?![\s\S])/u;
+
+/** Core places each Search answer key inside single quotes when it opens the prompt. */
+export const SEARCH_INPUT_NAME_PATTERN =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: Exclude XML control characters while retaining an interior tab.
+	/^(?![\s\S]*(?<!\\)#)[^='\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF]*[^='\p{White_Space}\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
 
 /** The sentence a Search field's name outside the pattern is refused with. */
 export const SEARCH_INPUT_NAME_REJECTION =
-	"A Search field's name starts with a letter or an underscore, then holds only letters, digits, underscores and hyphens. CommCare sends the field's answer under this name, and a rule reads it back by it.";
+	"Use a Search field name with text and no space at the end. CommCare uses the name for the answer and its translations. Leave out apostrophes, unescaped number signs, equals signs, line breaks, and characters CommCare cannot write into XML.";
 
 /** The sentence `name` is refused with as a Search field's name, or `undefined` where it is one. */
 export function searchInputNameRefusal(name: string): string | undefined {
@@ -1790,63 +1880,309 @@ export const SEARCH_ADDRESS_PARTS = [
 	"country_short",
 ] as const;
 
-/** A saved Web Apps subscription to one event name with no component separator.
- * An address picker cannot have this name, so the subscription is never invoked. */
-export const UNMATCHED_ADDRESS_TOPIC_PATTERN =
-	/^[A-Za-z_][A-Za-z0-9_]*\|\|[A-Za-z_][A-Za-z0-9_]*$/;
+/** Web Apps finds the picker's place by `#<name>_mapbox`, unescaped (`query.js::initMapboxWidget`,
+ * `utils.js::renderMapboxInput`): the selector names that place only where `<name>_mapbox` is a plain
+ * CSS identifier. */
+export function isSearchAddressPickerSelectable(name: string): boolean {
+	return /^(?:--|-[A-Za-z_\u0080-\u{10FFFF}]|[A-Za-z_\u0080-\u{10FFFF}])[A-Za-z0-9_\u0080-\u{10FFFF}-]*$/u.test(
+		`${name}_mapbox`,
+	);
+}
 
-const ADDRESS_SELECTOR_SEGMENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** A Search field name Web Apps can attach an address picker to. */
+export function isSearchAddressFieldName(name: string): boolean {
+	return (
+		SEARCH_INPUT_NAME_PATTERN.test(name) &&
+		isSearchAddressPickerSelectable(name)
+	);
+}
+
+/** Web Apps subscribes to the portion before the first hyphen. The whole
+ * picker name is its published topic, so a hyphenated name cannot feed a field. */
+export function canSubscribeToSearchAddress(name: string): boolean {
+	return isSearchAddressFieldName(name) && !name.includes("-");
+}
+
+/** A saved Web Apps subscription to one event name with no component separator.
+ * An address picker on the same screen must not publish to this name. */
+// JSON Schema patterns carry no flags. The repeated UTF-16 range accepts
+// both units of an astral character in the same topic segment.
+export const UNMATCHED_ADDRESS_TOPIC_PATTERN =
+	/^[A-Za-z0-9_\u0080-\uFFFF]+(?:\|\|[A-Za-z0-9_\u0080-\uFFFF]+)*$/;
+
+// Web Apps splits at hyphens and at pairs of vertical bars. Inside the
+// quoted attribute selector it treats spaces, accents and punctuation as text.
+const ADDRESS_FIELDS = /^[^"\\\r\n\f-]*$/;
+const ADDRESS_SUFFIX = /^[^"\\\r\n\f]*$/;
+/** On selection Web Apps always publishes a geopoint string. It checks
+ * fields in order and stops at the first defined value. Clear reads none. */
+export function searchAddressPartsReachInheritedValue(
+	parts: readonly string[],
+): boolean {
+	for (const part of parts) {
+		if (part === "geopoint") return false;
+		if (Object.hasOwn(Object.prototype, part)) return true;
+	}
+	return false;
+}
+
+const addressPartsSchema = z
+	.array(
+		z
+			.string()
+			.regex(ADDRESS_FIELDS)
+			.refine((part) => !part.includes("||")),
+	)
+	.min(1)
+	.refine((parts) => !searchAddressPartsReachInheritedValue(parts));
 
 /** A plain text receiver clears when its active publisher supplies no such component. */
 export function isSearchAddressClearComponent(component: string): boolean {
 	return (
-		ADDRESS_SELECTOR_SEGMENT.test(component) &&
+		ADDRESS_FIELDS.test(component) &&
+		!component.includes("||") &&
 		!(SEARCH_ADDRESS_PARTS as readonly string[]).includes(component) &&
 		!(component in Object.prototype)
 	);
+}
+
+const ADDRESS_EVENT_GAP = /^[\t ]*$/;
+const ADDRESS_EVENT_NAME = /^[^\t "\\\r\n\f-]+$/;
+const ADDRESS_EVENT_NAMESPACE = /^(?:\.[^\t "\\\r\n\f-]*)$/;
+const searchAddressSubscriptionSchema = z.strictObject({
+	before: z.string().regex(ADDRESS_EVENT_GAP),
+	event: z.discriminatedUnion("kind", [
+		z.strictObject({
+			kind: z.literal("picker"),
+			source: uuidSchema,
+			otherSources: z.array(uuidSchema).min(1).optional(),
+			eventName: z
+				.string()
+				.regex(ADDRESS_EVENT_NAME)
+				.refine((name) => !name.includes("."))
+				.optional(),
+			namespace: z.string().regex(ADDRESS_EVENT_NAMESPACE).optional(),
+		}),
+		z.strictObject({
+			kind: z.literal("inactive"),
+			name: z.string().regex(ADDRESS_EVENT_NAME),
+		}),
+	]),
+});
+
+/** Topics set up on opening the screen and removed on leaving it. jQuery
+ * treats these four plugin events as DOM handlers on a plain pubsub object. */
+export function searchAddressSubscriptionTopics(selector: string): string[] {
+	return selector.split("-", 1)[0]?.match(/[^\t\r\n\f ]+/g) ?? [];
+}
+
+export function searchAddressSubscriptionHasWorkerSetup(
+	topic: string,
+): boolean {
+	return ["textchange", "hastext", "notext", "mousewheel"].includes(
+		searchAddressEventType(topic),
+	);
+}
+
+/** Teardown interpolates the namespace into its matching expression. */
+export function searchAddressSubscriptionKeepsNamespace(
+	topic: string,
+): boolean {
+	const event = searchAddressEventType(topic);
+	const namespace = topic.slice(event.length);
+	return event !== "" && !/[[\]{}()*+?^$|\\]/.test(namespace);
 }
 
 export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("address"),
 		source: uuidSchema,
-		parts: z.array(z.enum(SEARCH_ADDRESS_PARTS)).min(1),
+		parts: addressPartsSchema,
+		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("address-clear"),
 		source: uuidSchema,
 		component: z.string().refine(isSearchAddressClearComponent),
-		suffix: z.string().regex(ADDRESS_SELECTOR_SEGMENT).optional(),
+		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("unsubscribed"),
-		topic: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
-		fields: z
-			.string()
-			.regex(/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/),
+		topic: z.string().regex(/^[A-Za-z0-9_\u0080-\uFFFF]+$/),
+		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
+		fields: z.string().regex(ADDRESS_FIELDS),
+	}),
+	z.strictObject({
+		kind: z.literal("address-events"),
+		subscriptions: z
+			.array(searchAddressSubscriptionSchema)
+			.min(1)
+			.refine(
+				(subscriptions) =>
+					subscriptions.slice(1).every(({ before }) => before !== ""),
+				"Keep a space between each subscribed address event.",
+			),
+		trailingSpace: z.string().regex(ADDRESS_EVENT_GAP),
+		parts: addressPartsSchema,
+		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("unsubscribed-topic"),
 		topic: z.string().regex(UNMATCHED_ADDRESS_TOPIC_PATTERN),
 	}),
+	z.strictObject({
+		kind: z.literal("dormant-subscription"),
+		selector: z
+			.string()
+			.min(1)
+			.refine((value) => !value.includes("\0")),
+	}),
 ]);
 export type SearchAddressReceiver = z.infer<typeof searchAddressReceiverSchema>;
+
+/** All saved picker identities that can supply this answer. */
+export function searchAddressReceiverSources(
+	receiver: SearchAddressReceiver | undefined,
+): readonly Uuid[] {
+	if (receiver?.kind === "address" || receiver?.kind === "address-clear")
+		return [receiver.source];
+	if (receiver?.kind === "address-events")
+		return receiver.subscriptions.flatMap(({ event }) =>
+			event.kind === "picker"
+				? [event.source, ...(event.otherSources ?? [])]
+				: [],
+		);
+	return [];
+}
+
+/** The part before the first dot names the event. jQuery uses the remaining
+ * segment to namespace subscriptions and still dispatches unqualified events. */
+export function searchAddressEventType(name: string): string {
+	return name.split(".", 1)[0] ?? "";
+}
+
+/** jQuery dispatches these pairs on the same event type in the plain-object
+ * pubsub used by Web Apps. Namespaces qualify listeners on that type. */
+export function searchAddressDispatchType(name: string): string {
+	const type = searchAddressEventType(name);
+	switch (type) {
+		case "mouseenter":
+			return "mouseover";
+		case "mouseleave":
+			return "mouseout";
+		case "pointerenter":
+			return "pointerover";
+		case "pointerleave":
+			return "pointerout";
+		default:
+			return type;
+	}
+}
+
+export function sameSearchAddressEvent(left: string, right: string): boolean {
+	return searchAddressDispatchType(left) === searchAddressDispatchType(right);
+}
+
+/** The complete receive selector is also the worker's grouping key. */
+export function searchAddressReceiveExpression(
+	receiver: SearchAddressReceiver | undefined,
+	inputs: readonly SearchInputDef[],
+): string | undefined {
+	if (receiver === undefined) return undefined;
+	if (receiver.kind === "unsubscribed-topic") return receiver.topic;
+	if (receiver.kind === "dormant-subscription") return receiver.selector;
+	const picker = (uuid: Uuid) =>
+		inputs.find((input) => input.kind === "address" && input.uuid === uuid)
+			?.name;
+	let topic: string | undefined;
+	let fields: string;
+	if (receiver.kind === "address-events") {
+		const selected = receiver.subscriptions.map(({ event, before }) => {
+			if (event.kind === "inactive") return before + event.name;
+			const sources = [event.source, ...(event.otherSources ?? [])].map(picker);
+			if (sources.some((name) => name === undefined)) return undefined;
+			const types = new Set(
+				sources.flatMap((name) => {
+					if (name === undefined) return [];
+					return event.eventName &&
+						sameSearchAddressEvent(name, event.eventName)
+						? [event.eventName]
+						: [name];
+				}),
+			);
+			return (
+				before +
+				[...types].map((name) => name + (event.namespace ?? "")).join(" ")
+			);
+		});
+		if (selected.includes(undefined)) return undefined;
+		topic = selected.join("") + receiver.trailingSpace;
+		fields = receiver.parts.join("||");
+	} else if (receiver.kind === "unsubscribed") {
+		topic = receiver.topic;
+		fields = receiver.fields;
+	} else {
+		topic = picker(receiver.source);
+		fields =
+			receiver.kind === "address"
+				? receiver.parts.join("||")
+				: receiver.component;
+	}
+	if (topic === undefined) return undefined;
+	return receiver.suffix === undefined
+		? `${topic}-${fields}`
+		: `${topic}-${fields}-${receiver.suffix}`;
+}
+
+/** The blank toggle uses an exact topic comparison, rather than jQuery's
+ * dispatch rule for an address pick. */
+export function searchAddressMatchesBlankPicker(
+	receiver: SearchAddressReceiver | undefined,
+	inputs: readonly SearchInputDef[],
+	source: Uuid,
+): boolean {
+	if (receiver?.kind === "address" || receiver?.kind === "address-clear")
+		return receiver.source === source;
+	if (receiver?.kind !== "address-events") return false;
+	const picker = inputs.find(
+		(input) => input.kind === "address" && input.uuid === source,
+	);
+	return (
+		picker !== undefined &&
+		searchAddressReceiveExpression(receiver, inputs)?.split("-", 1)[0] ===
+			picker.name
+	);
+}
 
 // Common slots present on every SearchInputDef arm.
 //
 // `name` is written as an attribute value (`<prompt key="X">`), a string
 // literal (`instance('search-input:results')/input/field[@name='X']`),
-// the last segment of a locale id (`search_property.m<N>.X`) and a
-// hashtag segment (`#search/X`), each of which takes a hyphen, so a name
-// can equal any case property's name. CommCare HQ checks no grammar on a
-// search property's name (`views/modules.py::_update_search_properties`).
+// and a locale key (`search_property.m<N>.X`). A key can hold interior
+// spaces, punctuation or non-ASCII text. Its case-matching path is separate.
+// HQ's Search editor preserves the literal key
+// (`views/modules.py::_update_search_properties`).
+// Keep the Unicode checks here. JSON Schema patterns lose the JS regex
+// flags when the authored model schema is reconstructed.
 const searchInputBase = z.strictObject({
 	uuid: uuidSchema,
 	name: z
 		.string()
-		.regex(SEARCH_INPUT_NAME_PATTERN, SEARCH_INPUT_NAME_REJECTION),
+		.min(1)
+		.refine(
+			(name) => SEARCH_INPUT_NAME_PATTERN.test(name),
+			SEARCH_INPUT_NAME_REJECTION,
+		),
 	label: z.string(),
 	group: uuidSchema.optional(),
+	/** The source keeps this value while its project setting leaves it unused. */
+	startingValueInactive: z.literal(true).optional(),
+	/** A saved group key where HQ has no corresponding heading. */
+	savedGroupKey: z
+		.string()
+		.min(1)
+		.refine((name) => SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(name))
+		.optional(),
 });
 
 /**
@@ -1855,7 +2191,37 @@ const searchInputBase = z.strictObject({
  */
 export const searchInputGroupSchema = z.strictObject({
 	uuid: uuidSchema,
-	label: z.string().trim().min(1),
+	/** An unnamed group keeps its fields together without a worker heading. */
+	label: z.string().trim(),
+	/** The field sharing this heading's saved worker label. The last row supplies the labels. */
+	sharedLabelWith: uuidSchema.optional(),
+	/** Identity shared by imported headings that use the same saved key without a field. */
+	sharedHeadingKey: uuidSchema.optional(),
+	/** Legacy rows can name the grouping key and the label entry separately. */
+	savedGroupKey: z
+		.string()
+		.min(1)
+		.refine((name) => SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(name))
+		.optional(),
+	savedLabelKey: z
+		.string()
+		.min(1)
+		.refine((name) => SEARCH_LABEL_KEY_PATTERN.test(name))
+		.optional(),
+	/** A heading reads the wording emitted by this field's derived Search check. */
+	validationCaptionInput: uuidSchema.optional(),
+	/** Saved placement when HQ puts a heading somewhere other than before its own fields. */
+	afterInput: uuidSchema.nullable().optional(),
+	/** Imported headings can leave a language absent or explicitly blank.
+	 * Both resolve through the installation's language order. */
+	labelFallbacks: z
+		.partialRecord(languageTagSchema, z.enum(["inherit", "blank"]))
+		.optional(),
+	/** A heading contributes its saved hint when it shares a key with a field. */
+	hint: z.string().optional(),
+	hintFallbacks: z
+		.partialRecord(languageTagSchema, z.enum(["inherit", "blank"]))
+		.optional(),
 });
 export type SearchInputGroup = z.infer<typeof searchInputGroupSchema>;
 
@@ -1906,13 +2272,19 @@ export type SearchInputRequired = z.infer<typeof searchInputRequiredSchema>;
 export const searchInputValidationSchema = z.strictObject({
 	rule: conditionSchema,
 	message: z.string().min(1).optional(),
+	/** Read HQ's existing message when a transport guard shares the check. */
+	keepMessage: z.literal(true).optional(),
+	/** Positions of transport checks in an adopted validation's conjunction. */
+	guardPositions: z
+		.array(z.number().int().nonnegative())
+		.min(1)
+		.refine((positions) => new Set(positions).size === positions.length)
+		.optional(),
 });
 export type SearchInputValidation = z.infer<typeof searchInputValidationSchema>;
 
 /**
- * Slots every prompt a worker can see may carry. The hidden arm sits on the
- * bare `searchInputBase`: a prompt nobody sees cannot be hinted, required, or
- * checked, so those states are unrepresentable rather than validated away.
+ * Slots every prompt a worker can see may carry.
  */
 const visibleSearchInputBase = searchInputBase
 	.extend({
@@ -1939,7 +2311,7 @@ const visibleSearchInputBase = searchInputBase
 		 * `d-none`). Neither Core nor Android reads the attribute, so Android
 		 * draws the field like any other, where the worker can change it, and
 		 * draws none of a widget its Search screen does not show. A hidden field
-		 * carries no hint, requirement, check or search for blank, since nobody
+		 * carries no hint, requirement or check, since nobody
 		 * in Web Apps can see them (`hiddenSearchFieldRefusal`). Absent is
 		 * shown. A value the search never matches is the `hidden` arm.
 		 */
@@ -2031,9 +2403,45 @@ const restoredCaseNameSearchOptionsSchema = z.strictObject({
 export type RestoredCaseNameSearchOptions = z.infer<
 	typeof restoredCaseNameSearchOptionsSchema
 >;
+/** HQ's selected table is editor state. The worker's path can read
+ * another instance or select nodes inside a table's rows. */
+export const queriedSearchInputOptionsSchema = queriedOptionsSourceSchema
+	.extend({
+		tableId: lookupTableIdSchema,
+		// Core stores the choice label as a localization key when the binding
+		// carries this marker. Search reads the plain label, which is blank.
+		labelAsTranslationId: z.literal(true).optional(),
+	})
+	.strict();
+export type QueriedSearchInputOptions = z.infer<
+	typeof queriedSearchInputOptionsSchema
+>;
+
+export const SEARCH_CHOICE_EXPRESSION_SLOTS = {
+	rows: "search_choice_rows",
+	rowLabel: "search_choice_label",
+	rowValue: "search_choice_value",
+	rowSort: "search_choice_sort",
+} as const;
+
+export type SearchChoiceExpressionPart =
+	keyof typeof SEARCH_CHOICE_EXPRESSION_SLOTS;
+
+export function searchChoiceExpressions(
+	options: QueriedSearchInputOptions,
+): Expression[] {
+	return [
+		options.rows,
+		options.rowLabel,
+		options.rowValue,
+		...(options.rowSort === undefined ? [] : [options.rowSort]),
+	];
+}
+
 const ordinarySearchInputOptionsSchema = z.discriminatedUnion("kind", [
 	searchInputLookupOptionsSchema,
 	restoredCaseNameSearchOptionsSchema,
+	queriedSearchInputOptionsSchema,
 ]);
 export type OrdinarySearchInputOptions = z.infer<
 	typeof ordinarySearchInputOptionsSchema
@@ -2140,13 +2548,14 @@ export const projectRangeSearchInput = visibleSearchInputBase
 	.extend({
 		...projectParameter,
 		type: z.literal("date-range"),
+		default: valueSchema.optional(),
 	})
 	.strict();
 export const projectChoiceSearchInput = visibleSearchInputBase
 	.extend({
 		...projectParameter,
 		type: z.enum(SELECT_SEARCH_INPUT_TYPES),
-		options: searchInputLookupOptionsSchema,
+		options: ordinarySearchInputOptionsSchema,
 		default: valueSchema.optional(),
 	})
 	.strict();
@@ -2157,8 +2566,8 @@ export type ProjectParameterSearchInput =
 
 /**
  * Hidden search input — a value Nova computes when the Search screen opens
- * and carries with the completed search, never shown and never a filter.
- * Its purpose is provenance: a registration form offered after an empty
+ * and carries with the completed search, hidden in Web Apps. It only
+ * filters when `sendAnswer` is set. One use is provenance: a registration form offered after an empty
  * search reads it (the search time, say) and saves it on the new case.
  *
  * `value` resolves in the global scope (session / current-user values,
@@ -2172,13 +2581,18 @@ export type ProjectParameterSearchInput =
  * blank and sends nothing for it, and Android, which shows every hidden
  * field, shows it empty for the worker to fill in
  * (`RemoteQuerySessionManager.initUserAnswers` seeds an answer only from a
- * starting value). It is still never a filter: what the worker types there
- * reaches only a condition that reads it.
+ * starting value). If `sendAnswer` is off, what the worker types there
+ * reaches only an expression that reads it.
  */
 export const hiddenSearchInputSchema = searchInputBase
 	.extend({
 		kind: z.literal("hidden"),
-		/** Send the computed value to the search supplied by the project space. */
+		/** A hidden hint can supply another row’s caption through the shared wording table. */
+		hint: z.string().min(1).optional(),
+		addressReceiver: searchAddressReceiverSchema.optional(),
+		/** HQ keeps this checkbox setting even when Web Apps hides the entire row. */
+		allowBlank: z.literal(true).optional(),
+		/** Send the computed value as a Search request parameter. */
 		sendAnswer: z.literal(true).optional(),
 		value: valueSchema.optional(),
 	})
@@ -2215,24 +2629,25 @@ export type SavedSearchAddressDefault = z.infer<
 export const addressSearchInputSchema = searchInputBase.extend({
 	name: z
 		.string()
-		.regex(
-			/^[A-Za-z_][A-Za-z0-9_]*$/,
-			"Use letters, numbers or underscores in an address field name.",
+		.refine(
+			isSearchAddressFieldName,
+			"Use a name that Web Apps can read as the address field's ID. A name like home_address works.",
 		),
 	kind: z.literal("address"),
 	type: z.literal("address"),
 	excludeFromRequest: z.literal(true).optional(),
 	/** Imported setting preserved on export. It does not supply a Search answer. */
 	savedDefault: savedSearchAddressDefaultSchema.optional(),
-	// Match the optional slots read by shared prompt projections without
-	// allowing expressions or answer-entry settings on an address picker.
+	// The picker has a manager starting value but no worker answer of its own.
 	required: z.never().optional(),
 	validation: z.never().optional(),
-	default: z.never().optional(),
-	hidden: z.never().optional(),
+	default: valueSchema.optional(),
+	hidden: z.literal(true).optional(),
 	addressReceiver: z.never().optional(),
 	hint: z.string().min(1).optional(),
-	allowBlank: z.never().optional(),
+	/** Web Apps can display the saved checkbox on an address picker. The
+	 * picker sends no answer directly, whether the box is ticked or not. */
+	allowBlank: z.literal(true).optional(),
 });
 export type AddressSearchInput = z.infer<typeof addressSearchInputSchema>;
 
@@ -2311,14 +2726,6 @@ export function isVisibleSearchInput(
 	return input.kind !== "hidden" && input.kind !== "address";
 }
 
-export type SearchAnswerInput = Exclude<SearchInputDef, { kind: "address" }>;
-
-export function isSearchAnswerInput(
-	input: SearchInputDef,
-): input is SearchAnswerInput {
-	return input.kind !== "address";
-}
-
 export function isSelectSearchInput(
 	input: SearchInputDef,
 ): input is SelectSearchInputDef {
@@ -2336,7 +2743,40 @@ export function visibleSearchInputs(
 export function searchInputDefault(
 	input: SearchInputDef,
 ): Expression | undefined {
-	return "default" in input ? input.default : undefined;
+	if (input.kind === "hidden") return undefined;
+	if (input.kind !== "address" || input.savedDefault === undefined)
+		return "default" in input ? input.default : undefined;
+	// Older documents hold one of the original fixed starting values.
+	return savedAddressStartingExpression(input.savedDefault);
+}
+
+/** The saved starting value stays on the field while its source disables it. */
+export function searchPromptHasInactiveStartingValue(
+	input: SearchInputDef,
+): boolean {
+	return (
+		input.startingValueInactive === true &&
+		(input.kind === "hidden"
+			? input.value !== undefined
+			: searchInputDefault(input) !== undefined)
+	);
+}
+
+/** The actual starting answer, including a hidden prompt's computed value. */
+export function searchPromptStartingExpression(
+	input: SearchInputDef,
+): Expression | undefined {
+	if (input.startingValueInactive) return undefined;
+	return input.kind === "hidden" ? input.value : searchInputDefault(input);
+}
+
+export function savedAddressStartingExpression(
+	held: SavedSearchAddressDefault,
+): Expression {
+	if (typeof held === "string") return term(literal(held));
+	return Array.isArray(held)
+		? concat(term(literal(held[0])), term(literal(held[1])))
+		: concat(term(literal(held.prefix)), term(sessionContext(held.worker)));
 }
 
 /**
@@ -2345,9 +2785,9 @@ export function searchInputDefault(
  * input binds whatever text its expression printed.
  */
 export function searchInputRuntimeValueType(
-	input: SearchAnswerInput,
+	input: SearchInputDef,
 ): CasePropertyDataType {
-	return input.kind === "hidden"
+	return input.kind === "hidden" || input.kind === "address"
 		? "text"
 		: SEARCH_INPUT_RUNTIME_VALUE_TYPES[input.type];
 }
@@ -2575,7 +3015,7 @@ interface SimpleSelectSearchInputSlots extends SearchInputCommonSlots {
 	readonly matching?: "project-space";
 	readonly via?: RelationPath;
 	/** The lookup table and columns the prompt's choices come from. */
-	readonly options: SearchInputLookupOptions;
+	readonly options: OrdinarySearchInputOptions;
 	/** A choice widget admits only exact matching; omitted when absent. */
 	readonly mode?: Extract<SearchInputMode, { kind: "exact" }>;
 }
@@ -2715,7 +3155,7 @@ export function advancedSearchInputDef(
 	type: SelectSearchInputType,
 	predicate: Expression,
 	slots: SearchInputCommonSlots & {
-		readonly options: SearchInputLookupOptions;
+		readonly options: OrdinarySearchInputOptions;
 	},
 ): AdvancedSelectSearchInputDef;
 export function advancedSearchInputDef(
@@ -2725,7 +3165,7 @@ export function advancedSearchInputDef(
 	type: SearchInputType,
 	predicate: Expression,
 	slots?: SearchInputCommonSlots & {
-		readonly options?: SearchInputLookupOptions;
+		readonly options?: OrdinarySearchInputOptions;
 	},
 ): AdvancedSearchInputDef;
 export function advancedSearchInputDef(
@@ -2735,7 +3175,7 @@ export function advancedSearchInputDef(
 	type: SearchInputType,
 	predicate: Expression,
 	slots: SearchInputCommonSlots & {
-		readonly options?: SearchInputLookupOptions;
+		readonly options?: OrdinarySearchInputOptions;
 	} = {},
 ): AdvancedSearchInputDef {
 	const candidate: Record<string, unknown> = {
@@ -3000,10 +3440,30 @@ export function simpleSearchInputHasCoherentRangeWidget(
 	);
 }
 
+/** Whether this input's answer is sent to the matching service under its own
+ * key. A condition-only input can have the same name as a service setting. */
+export function searchInputSendsAnswer(input: SearchInputDef): boolean {
+	if (input.kind === "hidden" || input.kind === "parameter")
+		return input.sendAnswer === true;
+	if (input.kind !== "simple") return false;
+	if (input.matching === "project-space") return true;
+	if (
+		(input.via !== undefined && input.via.kind !== "self") ||
+		input.name !== input.property
+	)
+		return false;
+	const mode = effectiveSimpleSearchModeKind(input);
+	return (
+		mode === "range" ||
+		(mode === "exact" &&
+			input.type !== "date" &&
+			!CASE_NODE_ATTRIBUTE_PROPERTIES.has(input.property))
+	);
+}
+
 /** The ordinary dynamic properties a parent-path Search field can match. */
 export function isParentPathSearchProperty(property: string): boolean {
 	return (
-		/^[A-Za-z][A-Za-z0-9_]*$/.test(property) &&
 		authoredCasePropertyNameSchema.safeParse(property).success &&
 		!Object.hasOwn(STANDARD_CASE_LIST_PROPERTY_DATA_TYPES, property) &&
 		!isDeviceOnlyCaseProperty(property) &&
@@ -3013,53 +3473,27 @@ export function isParentPathSearchProperty(property: string): boolean {
 	);
 }
 
-export const MAX_PARENT_PATH_SEARCH_LINKS = 3;
-export const MAX_PARENT_PATH_SEARCH_DATE_LINKS = 7;
-
 function parentPathSearchKey(
 	input: Pick<SimpleSearchInputDef, "property" | "via" | "type" | "mode">,
 ): string | undefined {
 	const path = input.via;
 	return path?.kind === "ancestor" &&
-		(input.type === "text" || input.type === "date") &&
+		input.type !== "date-range" &&
 		(input.mode === undefined || input.mode.kind === "exact") &&
-		path.via.length <=
-			(input.type === "date"
-				? MAX_PARENT_PATH_SEARCH_DATE_LINKS
-				: MAX_PARENT_PATH_SEARCH_LINKS) &&
-		path.via.every(
-			(step) =>
-				step.identifier === "parent" && step.throughCaseType === undefined,
-		) &&
+		path.via.every((step) => isAdvancedCaseIndexIdentifier(step.identifier)) &&
 		isParentPathSearchProperty(input.property)
-		? `${"parent/".repeat(path.via.length)}${input.property}`
+		? [...path.via.map((step) => step.identifier), input.property].join("/")
 		: undefined;
 }
 
 /** The worker sends the typed parent path. Nova authors address the field by
- * its UUID and see its own name. Each hop repeats the same typed edge. */
+ * its UUID and see its own name. Each hop carries its own saved link identifier. */
 export function parentPathSearchRequestKey(
 	input: SearchInputDef,
 ): string | undefined {
 	return input.kind === "simple" && input.matching === "project-space"
 		? parentPathSearchKey(input)
 		: undefined;
-}
-
-/** Settings that would give a parent Search field another runtime use. */
-export function parentPathSearchSettingsFit(
-	input: SimpleSearchInputDef,
-): boolean {
-	return (
-		input.group === undefined &&
-		input.default === undefined &&
-		!input.hidden &&
-		input.required === undefined &&
-		input.validation === undefined &&
-		!input.allowBlank &&
-		input.addressReceiver === undefined &&
-		input.label.trim() !== ""
-	);
 }
 
 export function searchInputRequestKey(input: SearchInputDef): string {
@@ -3070,8 +3504,7 @@ export function searchInputRequestKey(input: SearchInputDef): string {
  * Whether a simple field can take the project space's own matching
  * (`matching: "project-space"`): its prompt rides the bare key CommCare HQ
  * matches by its own rule. The key names this case's own property, or an
- * ordinary property across up to three parent links for text or seven for a
- * single date. HQ matches the answer whatever the property's type, so a field
+ * ordinary property reached by following the field’s parent links. HQ matches the answer whatever the property's type, so a field
  * whose widget doesn't fit the property's type can still search it there.
  * Shared by the commit gate and the builder so the builder offers the
  * matching, and the widgets it admits, exactly where the gate does.
@@ -3092,6 +3525,11 @@ export function projectSpaceMatchingFits(
 	);
 }
 
+/** Why no Search field searches for blank on the owner: the reason
+ *  `searchForBlankRefusal` and `projectParameterBlankRefusal` give there. */
+export const OWNER_BLANK_REFUSAL =
+	"CommCare HQ stops a search that sends a blank beside the case owner, so searching for blank doesn't work on the owner.";
+
 /**
  * Whether a simple field can let the worker search for blank. The blank rides
  * beside the answer as one more value of the prompt's own request key
@@ -3111,6 +3549,10 @@ export function projectSpaceMatchingFits(
  * (`SearchCriteria._validate_multiple_terms`), so a blank sent with an owner
  * stops the search.
  *
+ * A field Web Apps does not draw sends a blank only where
+ * `hiddenSearchFieldSendsBlank` says so, so the rule applies to a hidden
+ * field only there.
+ *
  * Returns the reason a shape is refused, or `undefined` when it can. Shared
  * by the commit gate and the builder so the builder never offers a choice the
  * gate refuses.
@@ -3118,15 +3560,25 @@ export function projectSpaceMatchingFits(
 export function searchForBlankRefusal(
 	input: Pick<
 		SimpleSearchInputDef,
-		"name" | "property" | "via" | "type" | "mode" | "matching"
+		| "name"
+		| "property"
+		| "via"
+		| "type"
+		| "mode"
+		| "matching"
+		| "hidden"
+		| "addressReceiver"
 	>,
+	inputs: readonly SearchInputDef[],
 ): string | undefined {
+	if (input.hidden && !hiddenSearchFieldSendsBlank(input, inputs))
+		return undefined;
+	if (input.matching === "project-space" && parentPathSearchKey(input))
+		return undefined;
 	if (input.via !== undefined && input.via.kind !== "self")
 		return "Searching for blank works on this case's own properties, not a linked case's.";
 	if (input.matching === "project-space")
-		return input.name === "owner_id"
-			? "CommCare HQ stops a search that sends a blank beside the case owner, so searching for blank doesn't work on the owner."
-			: undefined;
+		return input.name === "owner_id" ? OWNER_BLANK_REFUSAL : undefined;
 	if (input.name !== input.property)
 		return "Searching for blank needs the field's name to be the property it searches.";
 	if (CASE_NODE_ATTRIBUTE_PROPERTIES.has(input.property))
@@ -3137,6 +3589,82 @@ export function searchForBlankRefusal(
 	if (mode !== "exact" && mode !== "range")
 		return "Searching for blank works with exact matching or a date range.";
 	return undefined;
+}
+
+/**
+ * Whether Web Apps can send a blank for a Search field it does not draw.
+ *
+ * The field has no box a worker can reach, and Web Apps sends what each
+ * field's own box shows (`query.js::getEncodedValue` reads the checkbox, not
+ * the model). An address picker's own box, where the worker can see it, sets
+ * the blank on the model of every field whose receive topic is the picker's
+ * name (`query.js::toggleBlankSearch`), and the field's box shows it only once
+ * the field draws again. A field with choices draws again after each answer
+ * Formplayer checks (`notifyFieldChange` redraws every field whose answer
+ * carries `itemsetChoices`, which Formplayer sends for each prompt with an
+ * itemset: `QueryResponseBean`). Any other field draws again only when its
+ * error changes, and a hidden field has no requirement or check to fail
+ * (`hiddenSearchFieldRefusal`), so its box stays clear and Web Apps never
+ * sends its blank. Android shows no box anywhere.
+ */
+export function hiddenSearchFieldSendsBlank(
+	input: Pick<VisibleSearchInputDef, "type" | "addressReceiver">,
+	inputs: readonly SearchInputDef[],
+): boolean {
+	return hiddenSearchFieldBlankPickers(input, inputs).length > 0;
+}
+
+/**
+ * The address pickers whose own box ticks a hidden field's search for blank
+ * in Web Apps (`hiddenSearchFieldSendsBlank`): each is shown, offers the box,
+ * and the field receives its address. Empty where none does, including every
+ * field without choices.
+ */
+export function hiddenSearchFieldBlankPickers(
+	input: Pick<VisibleSearchInputDef, "type" | "addressReceiver">,
+	inputs: readonly SearchInputDef[],
+): readonly AddressSearchInput[] {
+	if (!isSelectSearchInputType(input.type)) return [];
+	return inputs.filter(
+		(picker): picker is AddressSearchInput =>
+			picker.kind === "address" &&
+			picker.allowBlank === true &&
+			picker.hidden !== true &&
+			searchAddressMatchesBlankPicker(
+				input.addressReceiver,
+				inputs,
+				picker.uuid,
+			),
+	);
+}
+
+/**
+ * Whether a project search's field can let the worker search for blank. The
+ * project search receives each answer under the field's name, and CommCare HQ
+ * checks every value of the request before it reaches the project search
+ * (`case_search/models.py::extract_search_request_config` validates each
+ * `SearchCriteria`), so a blank sent beside an owner stops the search there as
+ * it does for the menu's own search (`SearchCriteria._validate_multiple_terms`).
+ * A field that only supplies another parameter's expression sends nothing
+ * under its name. A field Web Apps does not draw sends a blank only where
+ * `hiddenSearchFieldSendsBlank` says so.
+ *
+ * Returns the reason a shape is refused, or `undefined` when it can. Shared by
+ * the commit gate and the builder, as `searchForBlankRefusal` is for the
+ * menu's own search.
+ */
+export function projectParameterBlankRefusal(
+	input: Pick<
+		ProjectParameterSearchInput,
+		"name" | "sendAnswer" | "type" | "hidden" | "addressReceiver"
+	>,
+	inputs: readonly SearchInputDef[],
+): string | undefined {
+	if (input.hidden && !hiddenSearchFieldSendsBlank(input, inputs))
+		return undefined;
+	return input.sendAnswer && input.name === "owner_id"
+		? OWNER_BLANK_REFUSAL
+		: undefined;
 }
 
 /**
@@ -3159,13 +3687,12 @@ export function searchForBlankRefusal(
  */
 export function hiddenSearchFieldRefusal(
 	input: VisibleSearchInputDef,
+	hintSuppliesCaption = false,
 ): string | undefined {
-	if (input.hint !== undefined)
+	if (input.hint !== undefined && !hintSuppliesCaption)
 		return "A field Web Apps hides can't show a hint. Remove the hint, or leave the field shown.";
 	if (input.required !== undefined || input.validation !== undefined)
 		return "Nobody in Web Apps can answer a field it hides, so a hidden field can't be required or checked. Remove the requirement and the check, or leave the field shown.";
-	if (input.allowBlank === true)
-		return "Nobody in Web Apps can tick the box to also find blank on a field it hides. Turn off Also find blank, or leave the field shown.";
 	if (input.type === "text" && !textRidesItsOwnName(input))
 		return "A hidden text field can only search the property of its own name exactly. Change how it matches, or use a hidden value that a condition reads.";
 	return undefined;
@@ -3184,23 +3711,24 @@ function textRidesItsOwnName(input: VisibleSearchInputDef): boolean {
 }
 
 /**
- * Whether a simple multiple-choice field can match at all. A multi-select
- * answer is one `#,#`-joined string of chosen tokens, and CommCare splits
- * it into an any-of match only on the BARE prompt route: the prompt key names
- * the case property directly, on the case being searched, with no rewritten
- * spelling. Anything else (a parent-case walk, a reference name that differs
- * from the property, or metadata the device stores as a case attribute) needs
- * the query route, which treats the string as one value and matches nothing.
- *
- * Returns the reason a shape is refused, or `undefined` when the field rides
- * the bare prompt. Shared by the commit gate and the builder so a choice the
- * gate refuses is never offered.
+ * A multiple-choice answer is split into repeated request values only on the
+ * bare-prompt route. The project space can match an ordinary property through
+ * the prompt's named parent path. An authored XPath condition receives the
+ * joined answer as a single value.
  */
 export function multiSelectSearchInputRefusal(
-	input: Pick<SimpleSearchInputDef, "name" | "property" | "via">,
+	input: Pick<
+		SimpleSearchInputDef,
+		"name" | "property" | "via" | "matching" | "mode"
+	>,
 ): string | undefined {
+	if (
+		input.matching === "project-space" &&
+		parentPathSearchKey({ ...input, type: "multi-select" }) !== undefined
+	)
+		return undefined;
 	if (input.via !== undefined && input.via.kind !== "self") {
-		return "A multiple-choice field can only search this case, not a linked case.";
+		return "To match several values on a linked case, use the project space’s matching and follow parent links to an ordinary property.";
 	}
 	if (input.name !== input.property) {
 		return "A multiple-choice field must keep the name used in other conditions equal to the property it searches.";
@@ -3290,17 +3818,49 @@ export function multiSelectSearchInputRefusal(
  * path step in the group function and the selected-record companion. */
 export const caseTileGroupingIdentifierSchema = z
 	.string()
-	.regex(
-		/^[A-Za-z_][A-Za-z0-9_.-]*$/,
-		"Start with a letter or underscore. Use letters, numbers, underscores, hyphens, or periods.",
+	.refine(
+		(value) =>
+			XML_NCNAME_PATTERN.test(value) && isPortableName(value, ["web-apps"]),
+		"Use one connection name starting with a supported letter or underscore.",
 	);
+
+/** Both details parse this name, even on the platform that draws individual tiles. */
+export function tileConnectionNeedsWebApps(identifier: string): boolean {
+	return identifier !== "*" && !isPortableName(identifier, ["android"]);
+}
+
+export function tileGroupingNeedsWebApps(
+	grouping: Pick<CaseTileGrouping, "identifier" | "predicates" | "test">,
+): boolean {
+	return (
+		tileConnectionNeedsWebApps(grouping.identifier) ||
+		tileGroupingCaseLeaves(grouping).some((leaf) =>
+			"connection" in leaf
+				? tileConnectionNeedsWebApps(leaf.connection) ||
+					(leaf.indexAttribute !== undefined &&
+						tileConnectionNeedsWebApps(leaf.indexAttribute))
+				: tileConnectionNeedsWebApps(leaf.name),
+		)
+	);
+}
+
+/** Core reads header-rows with Integer.parseInt. Web Apps treats negative
+ * values as individual tiles, still in the server's group order. */
+export const caseTileHeaderRowsSchema = z
+	.number()
+	.int()
+	.min(-2_147_483_648)
+	.max(2_147_483_647);
 
 export const caseTileGroupingSchema = z.strictObject({
 	/** The connection to group by, such as parent or site.parent. */
-	identifier: caseTileGroupingIdentifierSchema,
-	/** By default each connected case has its own group. A case-type group
-	 * contains cases whose connections name the same destination type. */
-	key: z.literal("case-type").optional(),
+	identifier: z.union([caseTileGroupingIdentifierSchema, z.literal("*")]),
+	/** A group can share a connected case, its type, or its connection kind. */
+	key: z.enum(["case-type", "relationship"]).optional(),
+	/** A nonmatching connection gives the case an empty group key. */
+	test: caseTileConnectionTestSchema.optional(),
+	/** Positional predicates run in order relative to connection filters. */
+	predicates: z.array(caseTileConnectionPredicateSchema).min(1).optional(),
 	/**
 	 * Rows of the tile that form the group header, counted from the
 	 * top. Always stored and always emitted: the two sides default
@@ -3310,13 +3870,10 @@ export const caseTileGroupingSchema = z.strictObject({
 	 * — so an omitted attribute silently halves or doubles the
 	 * header depending on which side reads it.
 	 *
-	 * The constraint is layout-relative (strictly less than the tile's
-	 * occupied row extent, and never splitting a cell) and lives in
-	 * `lib/commcare/validator/rules/case-list/caseTileGrouping.ts`; a
-	 * tile's rows follow its fields (`tileRowLimit`), so no fixed bound
-	 * stands here.
+	 * Zero yields a grouped card with body cells only. Negative values
+	 * keep the individual tiles in server group order.
 	 */
-	headerRows: persistableJsonPositiveIntegerSchema,
+	headerRows: caseTileHeaderRowsSchema,
 });
 export type CaseTileGrouping = z.infer<typeof caseTileGroupingSchema>;
 
@@ -3329,8 +3886,7 @@ export type CaseTileGrouping = z.infer<typeof caseTileGroupingSchema>;
  * classifies with `const isHeaderRow = (y) => y < groupHeaderRows` and
  * the client never splits a cell across the boundary. A cell that
  * straddles is therefore drawn entirely in the header, from the
- * group's first case; the validator refuses that state rather than
- * letting per-case content silently become group content.
+ * group's first case.
  *
  * One home, called by the validator, the preview projection, and the
  * builder canvas — the same discipline `tileCellFor` carries, and for
@@ -3349,34 +3905,30 @@ export function tileCellIsGroupBody(
 	cell: Pick<TileCell, "y"> | undefined,
 	headerRows: number | undefined,
 ): boolean {
-	return cell !== undefined && headerRows !== undefined && cell.y >= headerRows;
+	return (
+		cell !== undefined &&
+		headerRows !== undefined &&
+		headerRows >= 0 &&
+		cell.y >= headerRows
+	);
 }
 
 /**
  * Every header depth that cuts THIS tile cleanly, ascending.
  *
- * A clean cut is one an author could actually have meant: something in
- * the header, something below it, and no field split across the
- * boundary. Those are exactly the three states
- * `lib/commcare/validator/rules/case-list/caseTileGrouping.ts` refuses,
- * so the builder offers this list and an author never reaches a
- * rejected commit to learn a depth was unavailable. A test pins the two
- * against each other in both directions.
+ * The builder uses the first clean cut as a starting value. It has cells
+ * on both sides and no cell extends across the boundary.
  *
  * `cells` is the SHOWN cells — what `tileCellFor` admits, never the
  * stored placements. A hidden, order-driving column keeps its cell but
  * emits no `<style>`, so it is not on the tile and must not widen this
  * arithmetic either.
  *
- * For Web Apps, pass the shown cells whose value should only appear on
- * Android. A cut must keep every one of them in the heading.
- *
  * Empty when the tile has no shown cell, and empty for a one-row tile:
  * a single row has no room for both a header and a body.
  */
 export function tileGroupHeaderRowChoices(
 	cells: readonly TileCell[],
-	androidOnlyCells: readonly TileCell[] = [],
 ): readonly number[] {
 	if (cells.length === 0) return [];
 	const occupiedRows = Math.max(...cells.map(tileCellBottomEdge));
@@ -3388,8 +3940,6 @@ export function tileGroupHeaderRowChoices(
 				tileCellBottomEdge(cell) > headerRows,
 		);
 		if (straddles) continue;
-		if (androidOnlyCells.some((cell) => tileCellIsGroupBody(cell, headerRows)))
-			continue;
 		if (!cells.some((cell) => tileCellIsGroupHeader(cell, headerRows)))
 			continue;
 		choices.push(headerRows);
@@ -3440,6 +3990,8 @@ export function namedTileCell(slot: NamedTileSlot): TileCell {
 export const caseTileLayoutSchema = z.strictObject({
 	namedSlots: namedTileSlotsSchema.optional(),
 	rawSlots: z.array(z.enum(NAMED_TILE_SLOTS)).min(1).optional(),
+	/** Columns whose alternate saved property name affects the named tile's sort join. */
+	alternatePropertyColumns: z.array(uuidSchema).min(1).optional(),
 	/**
 	 * Keep the tile on screen once a case is chosen from this list: above
 	 * the menu its case opens, the forms and every screen after it while the
@@ -3487,15 +4039,12 @@ export type CaseTileLayout = z.infer<typeof caseTileLayoutSchema>;
  * stored, so legacy documents remain byte-identical and there is no second
  * spelling such as `{ kind: "single" }`.
  *
- * The maximum above the ordinary authoring range is conditional on the
- * bounded flat-close topology. The document validator owns that cross-form
- * condition; the runtime enforces its own independent resource limits.
+ * Core reads the maximum as a signed Java integer. Preview keeps request
+ * page sizes independent of the worker's selection limit.
  */
 export const caseSelectionSchema = z.strictObject({
 	kind: z.literal("multiple"),
-	maximum: persistableJsonPositiveIntegerSchema.max(
-		BOUNDED_FLAT_FOLLOWUP_MAXIMUM,
-	),
+	maximum: persistableJsonPositiveIntegerSchema.max(CASE_SELECTION_MAXIMUM),
 	autoSelect: z.literal(true).optional(),
 });
 export type CaseSelection = z.infer<typeof caseSelectionSchema>;
@@ -3530,8 +4079,24 @@ export const calculatedSortSchema = z
 			),
 		blanks: columnSortShape.blanks,
 		label: columnSortShape.label,
+		inactiveLabel: columnSortShape.label,
+		/** The saved name can be sparse. An empty translation is present and
+		 * falls back through the installed app's default locale. */
+		savedLabelTexts: z
+			.strictObject({
+				source: z.string(),
+				texts: z.record(z.string(), z.string()),
+			})
+			.optional(),
 	})
 	.superRefine((rule, ctx) => {
+		if (rule.label !== undefined && rule.inactiveLabel !== undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["inactiveLabel"],
+				message: "A named calculation has only one saved name.",
+			});
+		}
 		if (
 			rule.label !== undefined &&
 			(rule.label.trim() === "" ||
@@ -3554,23 +4119,67 @@ export const calculatedSortSchema = z
 	});
 export type CalculatedSort = z.infer<typeof calculatedSortSchema>;
 
+/** An exact property key in HQ's case-search index. It is sent as a request
+ * key, so it need not satisfy Nova's case-property authoring grammar. */
+export const searchIndexPropertyNameSchema = z
+	.string()
+	.refine(
+		(key) => SEARCH_INPUT_NAME_PATTERN.test(key) && !key.includes("/"),
+		"Use one stored case-property key without a relationship path.",
+	);
+
+/** A literal request key that cannot also be represented as a Nova case property. */
+export function isLiteralSearchIndexPropertyName(name: string): boolean {
+	return (
+		!authoredCasePropertyNameSchema.safeParse(name).success &&
+		searchIndexPropertyNameSchema.safeParse(name).success
+	);
+}
+
+const searchIndexStepSchema = relationStepSchema.extend({
+	identifier: z.string().min(1),
+});
+const searchIndexAncestors = z.tuple(
+	[searchIndexStepSchema],
+	searchIndexStepSchema,
+);
+
+/** A request key a Search filter sends in place of its derived one. The
+ * check is a refinement: a served pattern would carry a lookaround that
+ * providers strip, and it would lose the Unicode flag. */
+const searchRequestKeySchema = z
+	.string()
+	.min(1)
+	.refine(
+		(key) => SEARCH_INPUT_NAME_PATTERN.test(key),
+		"Use a request key with text and no space at the end. Leave out apostrophes, unescaped number signs, equals signs, line breaks, and characters CommCare cannot write into XML.",
+	);
+
 /** A request evaluated on the Search screen before any record is chosen. */
 export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("property"),
-		property: authoredCasePropertyNameSchema,
-		ancestors: z.tuple([relationStepSchema], relationStepSchema).optional(),
+		property: z.string().min(1),
+		/** The request key works for a date range without a CSQL path. */
+		literalRangeOnly: z.literal(true).optional(),
+		ancestors: searchIndexAncestors.optional(),
+		requestKey: searchRequestKeySchema.optional(),
 	}),
 	z.strictObject({ kind: z.literal("record-id") }),
 	z.strictObject({ kind: z.literal("include-related-records") }),
+	z.strictObject({ kind: z.literal("result-order") }),
+	z.strictObject({ kind: z.literal("requested-type") }),
+	z.strictObject({ kind: z.literal("related-id-property") }),
 	z.strictObject({
 		kind: z.literal("record-name"),
-		ancestors: z.tuple([relationStepSchema], relationStepSchema).optional(),
+		ancestors: searchIndexAncestors.optional(),
+		requestKey: searchRequestKeySchema.optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("attribute"),
 		attribute: z.enum(["id", "type", "owner", "status"]),
-		ancestors: z.tuple([relationStepSchema], relationStepSchema).optional(),
+		ancestors: searchIndexAncestors.optional(),
+		requestKey: searchRequestKeySchema.optional(),
 	}),
 	z.strictObject({ kind: z.literal("owner") }),
 	/**
@@ -3602,9 +4211,22 @@ export type SearchFilterTarget = z.infer<typeof searchFilterTargetSchema>;
  * (`case_search/utils.py::CaseSearchQueryBuilder._apply_sort`). The device
  * list may still show the returned records in its own order.
  */
+/** A saved index key can be independent of the catalog. In particular, the
+ * ordinary property named "status" and the record's status are distinct. */
+function validOrderProperty(term: {
+	property: string;
+	literalKey?: true;
+	recordName?: true;
+}): boolean {
+	return term.literalKey
+		? !term.recordName && !/^[+-]/.test(term.property)
+		: authoredCasePropertyNameSchema.safeParse(term.property).success;
+}
+
 const searchRequestOrderTermSchema = z
 	.strictObject({
-		property: authoredCasePropertyNameSchema,
+		property: z.string().regex(/^[^:,]*$/),
+		literalKey: z.literal(true).optional(),
 		/** The record name read by HQ's `name` key rather than `case_name`. */
 		recordName: z.literal(true).optional(),
 		comparison: z.enum(["text", "number", "date"]),
@@ -3614,6 +4236,7 @@ const searchRequestOrderTermSchema = z
 		implicitComparison: z.literal(true).optional(),
 		implicitDirection: z.literal(true).optional(),
 	})
+	.refine(validOrderProperty, { error: "Choose a property or an index key." })
 	.refine((term) => !term.recordName || term.property === "case_name", {
 		error: "Choose the record name.",
 	})
@@ -3631,59 +4254,72 @@ export type SearchRequestOrder = z.infer<typeof searchRequestOrderSchema>;
 
 /** The built-in index tries number, date, then text for this property, with
  * missing values last. Choosing it discards all earlier request order terms. */
-const searchFilterResetTermSchema = z.strictObject({
-	property: authoredCasePropertyNameSchema,
-	comparison: z.literal("indexed-fallback"),
-	direction: searchRequestOrderTermSchema.shape.direction,
-});
+const searchFilterResetTermSchema = z
+	.strictObject({
+		property: z.string().regex(/^[^:,]*$/),
+		literalKey: z.literal(true).optional(),
+		recordName: z.literal(true).optional(),
+		comparison: z.literal("indexed-fallback"),
+		direction: searchRequestOrderTermSchema.shape.direction,
+	})
+	.refine(validOrderProperty, { error: "Choose a property or an index key." });
 export const searchFilterOrderSchema = z
 	.array(z.union([searchRequestOrderTermSchema, searchFilterResetTermSchema]))
-	.min(1)
-	.refine(
-		(order) =>
-			order.length === 1 ||
-			order.every((term) => term.comparison !== "indexed-fallback"),
-		{ error: "Give the automatic comparison its own order filter." },
-	);
-const discardedSearchOrderTermSchema = z.strictObject({
-	property: authoredCasePropertyNameSchema,
-	comparison: z.literal("discarded"),
-	savedComparison: z
-		.string()
-		.regex(/^[A-Za-z][A-Za-z0-9_-]*$/)
-		.max(64),
-	savedDirectionSigns: z.enum(["", "+", "-", "++", "+-", "-+", "--"]),
-});
+	.min(1);
+const savedDirectionSigns = z.string().regex(/^[+-]*$/);
+const savedSortSuffix = z.string().regex(/^[^,]*$/);
 const storedSearchFilterOrderSchema = z
 	.array(
 		z.union([
-			searchRequestOrderTermSchema,
-			searchFilterResetTermSchema.extend({
-				savedSuffix: z.literal("obsolete").optional(),
+			searchRequestOrderTermSchema
+				.safeExtend({
+					savedDirectionSigns: savedDirectionSigns.optional(),
+					savedSuffix: savedSortSuffix.optional(),
+				})
+				.refine(
+					(term) =>
+						!(term.implicitComparison && term.savedSuffix !== undefined) &&
+						!(term.implicitDirection && term.savedDirectionSigns !== undefined),
+					{ error: "Choose how the order is written." },
+				),
+			searchFilterResetTermSchema.safeExtend({
+				savedDirectionSigns: savedDirectionSigns.optional(),
+				// Older documents print the default suffix. Null retains a source
+				// that ended immediately after the empty comparison.
+				savedSuffix: savedSortSuffix.nullable().optional(),
 			}),
-			discardedSearchOrderTermSchema,
+			z.strictObject({
+				// A later reset removes this term before the search runs. A saved
+				// literal key may have no corresponding record property.
+				property: z.string().regex(/^[^:,]*$/),
+				literalKey: z.literal(true).optional(),
+				recordName: z.literal(true).optional(),
+				comparison: z.literal("discarded"),
+				savedComparison: z
+					.string()
+					.regex(/^[^:,]*$/)
+					.nullable(),
+				savedDirectionSigns,
+				savedSuffix: savedSortSuffix.optional(),
+			}),
 		]),
 	)
 	.min(1)
 	.refine(
+		(terms) =>
+			terms.every((term) => !term.recordName || term.property === "case_name"),
+		{ error: "Choose the record name." },
+	)
+	.refine(
 		(order) =>
-			order.length === 1 ||
 			order.every(
 				(term) =>
-					term.comparison !== "indexed-fallback" &&
-					term.comparison !== "discarded",
-			) ||
-			((order.length === 2 || order.length === 3) &&
-				order[0].comparison === "date" &&
-				order[0].direction === "descending" &&
-				order[1].comparison === "indexed-fallback" &&
-				order[1].direction === "ascending" &&
-				order[1].savedSuffix === "obsolete" &&
-				(order[2] === undefined ||
-					(order[2].comparison === "indexed-fallback" &&
-						order[2].direction === "ascending" &&
-						order[2].savedSuffix === undefined))),
-		{ error: "Give the automatic comparison or saved order its own filter." },
+					term.comparison === "discarded" ||
+					term.savedDirectionSigns === undefined ||
+					term.savedDirectionSigns.startsWith("-") ===
+						(term.direction === "descending"),
+			),
+		{ error: "Choose the direction of this order." },
 	);
 export type SearchFilterOrder = z.infer<typeof storedSearchFilterOrderSchema>;
 
@@ -3710,7 +4346,13 @@ export const searchRelatedIdRowSchema = z.strictObject({
 	property: authoredCasePropertyNameSchema,
 });
 
+export const searchMatchAllRowSchema = z.strictObject({
+	uuid: uuidSchema,
+	kind: z.literal("match-all"),
+});
+
 export const searchFilterSchema = z.union([
+	searchMatchAllRowSchema,
 	searchValueFilterSchema,
 	searchOrderFilterSchema,
 	searchRecordTypeRowSchema,
@@ -3747,6 +4389,28 @@ export function menuRecordTypes(
 	];
 }
 
+/** HQ's Settings save posts the selected options it can display. With
+ * no selected option it omits the input and leaves the stored list alone. */
+export function firstAdditionalRecordTypeLostOnEditorSave(
+	types: readonly string[],
+	menuTypes: ReadonlySet<string | undefined>,
+): string | undefined {
+	if (!types.some((type) => menuTypes.has(type))) return undefined;
+	return types.find((type) => !menuTypes.has(type));
+}
+
+/** The standalone selection is where the project setting changes which
+ * of the requested types a worker can choose. */
+export function standaloneSearchResultTypeScope(
+	module: Module,
+): "primary" | "all" | undefined {
+	if (!module.caseListConfig?.additionalCaseTypes?.length) return undefined;
+	const search = effectiveCaseSearchConfig(module);
+	if (!search || search.projectSearch || search.formsReadSearch)
+		return undefined;
+	return search.resultRecordTypes === "primary-only" ? "primary" : "all";
+}
+
 /** Primary hits sent by search, including those a form can read even when the
  * menu offers no choice of that type. */
 export function requestedRecordTypes(
@@ -3778,10 +4442,10 @@ export function menuOffersRecordType(
 }
 
 /** A case list can open a companion on Android and use its returned text to search. */
-const deviceLookupName = z.string().trim().min(1);
-const deviceLookupExtraName = deviceLookupName.refine(
-	(name) => name !== "force_xpath_parsing",
-);
+const deviceLookupName = z.string().refine((value) => value.trim().length > 0);
+const deviceLookupExtraName = z
+	.string()
+	.refine((name) => name !== "force_xpath_parsing");
 export const CASE_LIST_LOOKUP_WORKER_FIELDS = ["username", "userid"] as const;
 export type CaseListLookupWorkerField =
 	(typeof CASE_LIST_LOOKUP_WORKER_FIELDS)[number];
@@ -3793,9 +4457,27 @@ const deviceLookupSumOperand = z.strictObject({
 	}),
 });
 const deviceLookupExtraSchema = z.union([
-	z.strictObject({ name: deviceLookupExtraName, value: z.string() }),
+	z.strictObject({ name: deviceLookupExtraName, shadowedText: z.string() }),
 	z.strictObject({
 		name: deviceLookupExtraName,
+		legacyText: z.string(),
+		// The original Android profile sends this value as protocol text.
+		legacyLiteral: z.literal(true).optional(),
+	}),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		value: z.string(),
+		savedSpelling: z.string().optional(),
+	}),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		uuid: uuidSchema,
+		formula: valueSchema,
+		savedSpelling: z.string().optional(),
+	}),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		savedSpelling: z.string().optional(),
 		expression: z.strictObject({
 			kind: z.literal("term"),
 			term: z.strictObject({
@@ -3807,6 +4489,7 @@ const deviceLookupExtraSchema = z.union([
 	z.strictObject({
 		name: deviceLookupExtraName,
 		compactSum: z.literal(true).optional(),
+		savedSpelling: z.string().optional(),
 		expression: z
 			.strictObject({
 				kind: z.literal("arith"),
@@ -3829,7 +4512,7 @@ export const caseListLookupResultPropertySchema =
 				!["case_type", "category", "state", "index", "attachment"].includes(
 					name,
 				)),
-		"Choose the record name, a custom text property, or the record ID.",
+		"Choose the record name, a custom property, or the record ID.",
 	);
 
 const lookupResultKeyAffixesSchema = z
@@ -3856,18 +4539,38 @@ export const caseListDeviceLookupSchema = z
 	.strictObject({
 		action: deviceLookupName,
 		label: deviceLookupName,
-		icon: mediaAssetIdSchema.optional(),
-		resultHeading: caseListWordingSchema.optional(),
+		icon: iconRefSchema.optional(),
+		// A present heading draws the result column. A space gives Android a
+		// blank locale value, while a zero-length value uses the default locale.
+		resultHeading: z.string().optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
+		resultFormula: valueSchema.optional(),
 		resultKeyAffixes: lookupResultKeyAffixesSchema.optional(),
 		automatic: z.literal(true).optional(),
 		evaluateExtras: z.literal(true).optional(),
-		extras: z.array(deviceLookupExtraSchema).min(1),
-		responses: z.array(deviceLookupName).min(1),
+		evaluationControls: z
+			.array(
+				z.strictObject({
+					before: z.number().int().nonnegative(),
+					value: z.string(),
+				}),
+			)
+			.min(1)
+			.optional(),
+		extras: z.array(deviceLookupExtraSchema),
+		responses: z.array(z.string().min(1)).min(1),
 	})
 	.superRefine(
 		(
-			{ extras, responses, resultHeading, resultProperty, resultKeyAffixes },
+			{
+				extras,
+				resultHeading,
+				resultProperty,
+				resultKeyAffixes,
+				resultFormula,
+				evaluateExtras,
+				evaluationControls,
+			},
 			ctx,
 		) => {
 			if (resultKeyAffixes !== undefined && resultHeading === undefined)
@@ -3884,92 +4587,195 @@ export const caseListDeviceLookupSchema = z
 					message:
 						"Show match confidence to choose a property for the returned key.",
 				});
-			const names = extras.map(({ name }) => name);
-			if (new Set(names).size !== names.length)
+			if (
+				resultFormula !== undefined &&
+				(resultHeading === undefined ||
+					resultProperty !== undefined ||
+					resultKeyAffixes !== undefined)
+			)
+				ctx.addIssue({
+					code: "custom",
+					path: ["resultFormula"],
+					message:
+						"Show match confidence and choose one way to find the returned record.",
+				});
+			const last = new Map(extras.map(({ name }, index) => [name, index]));
+			extras.forEach((extra, index) => {
+				if ("shadowedText" in extra && last.get(extra.name) === index)
+					ctx.addIssue({
+						code: "custom",
+						path: ["extras", index, "shadowedText"],
+						message:
+							"This value becomes active when the later row is removed. You can choose a source for it or remove this row too.",
+					});
+			});
+			if (!extras.length && !evaluateExtras && !evaluationControls?.length)
 				ctx.addIssue({
 					code: "custom",
 					path: ["extras"],
-					message: "Give each value sent to the app a different name.",
+					message: "Add a value to send to the companion.",
 				});
-			if (new Set(responses).size !== responses.length)
+			if (
+				evaluationControls &&
+				(evaluateExtras ||
+					evaluationControls.some(
+						(control, index) =>
+							control.before > extras.length ||
+							(index > 0 &&
+								control.before < evaluationControls[index - 1].before),
+					))
+			)
 				ctx.addIssue({
 					code: "custom",
-					path: ["responses"],
-					message: "Use each response name once.",
+					path: ["evaluationControls"],
+					message:
+						"Keep the saved Android evaluation settings in their lookup order.",
 				});
 		},
 	);
 export type CaseListDeviceLookup = z.infer<typeof caseListDeviceLookupSchema>;
 
 export const SEARCH_ADDRESS_RECEIVER_MESSAGES = {
-	"receiver-type":
-		"An address can fill a visible text or multiple-choice field.",
+	"receiver-type": "An address can fill a text or choice field.",
 	"unmatched-topic-type":
-		"A saved address topic without a picker can stay on a visible text field. Clear the topic to change the field’s type.",
-	"single-choice":
-		"Web Apps can select a different lookup value when an address fills a single-choice Search field. Link a text or multiple-choice field instead.",
+		"An unlinked address topic can stay on a text or choice field.",
 	"source-link":
 		"Choose an address field from this Search screen or clear the link.",
-	"duplicate-receiver":
-		"Choose different address parts or a different address field for each linked choice field.",
+	"source-topic":
+		"Web Apps can't send this address to another field. Choose an address field whose name has no hyphens, or clear the link.",
 };
 
 export function searchAddressReceiverProblem(
-	input: VisibleSearchInputDef,
+	input: VisibleSearchInputDef | HiddenSearchInputDef,
 	inputs: readonly SearchInputDef[],
 ): keyof typeof SEARCH_ADDRESS_RECEIVER_MESSAGES | undefined {
 	const receiver = input.addressReceiver;
+	const type = input.kind === "hidden" ? "text" : input.type;
 	if (receiver === undefined) return undefined;
-	if (receiver.kind === "address-clear") {
-		if (input.hidden === true || input.type !== "text") return "receiver-type";
-		return inputs.some(
-			(source) => source.kind === "address" && source.uuid === receiver.source,
+	if (receiver.kind === "address" || receiver.kind === "address-clear") {
+		const source = inputs.find(
+			(one) => one.kind === "address" && one.uuid === receiver.source,
+		);
+		if (source === undefined) return "source-link";
+		if (
+			!canSubscribeToSearchAddress(source.name) ||
+			searchAddressSubscriptionHasWorkerSetup(source.name)
 		)
-			? undefined
-			: "source-link";
+			return "source-topic";
+		if (
+			inputs.some(
+				(input) =>
+					input.kind === "address" &&
+					input.uuid !== source.uuid &&
+					sameSearchAddressEvent(input.name, source.name),
+			)
+		)
+			return "source-link";
+		if (receiver.kind === "address-clear")
+			return type === "text" ? undefined : "receiver-type";
 	}
-	if (receiver.kind === "unsubscribed-topic")
-		return input.hidden !== true && input.type === "text"
-			? undefined
-			: "unmatched-topic-type";
+	if (receiver.kind === "address-events") {
+		if (type !== "text" && type !== "select" && type !== "multi-select")
+			return "receiver-type";
+		for (const { event } of receiver.subscriptions) {
+			if (event.kind === "inactive") {
+				if (
+					searchAddressSubscriptionHasWorkerSetup(event.name) ||
+					!searchAddressSubscriptionKeepsNamespace(event.name)
+				)
+					return "source-link";
+				if (
+					inputs.some(
+						(source) =>
+							source.kind === "address" &&
+							canSubscribeToSearchAddress(source.name) &&
+							sameSearchAddressEvent(source.name, event.name),
+					)
+				)
+					return "source-link";
+				continue;
+			}
+			const ids = [event.source, ...(event.otherSources ?? [])];
+			if (
+				event.namespace &&
+				!searchAddressSubscriptionKeepsNamespace(`event${event.namespace}`)
+			)
+				return "source-link";
+			const sources = inputs.filter(
+				(one) => one.kind === "address" && ids.includes(one.uuid),
+			);
+			if (sources.length !== ids.length) return "source-link";
+			if (
+				sources.some(
+					({ name }) =>
+						!canSubscribeToSearchAddress(name) ||
+						searchAddressSubscriptionHasWorkerSetup(name),
+				)
+			)
+				return "source-topic";
+			const receivedTypes = new Set(
+				sources.map(({ name }) => searchAddressDispatchType(name)),
+			);
+			if (
+				inputs.some(
+					({ kind, name, uuid }) =>
+						kind === "address" &&
+						receivedTypes.has(searchAddressDispatchType(name)) &&
+						!ids.includes(uuid),
+				)
+			)
+				return "source-link";
+		}
+		return undefined;
+	}
 	if (
-		input.hidden === true ||
-		(input.type !== "text" &&
-			input.type !== "select" &&
-			input.type !== "multi-select")
-	)
+		receiver.kind === "unsubscribed-topic" ||
+		receiver.kind === "dormant-subscription"
+	) {
+		if (type !== "text" && type !== "select" && type !== "multi-select")
+			return "unmatched-topic-type";
+		const topics =
+			receiver.kind === "unsubscribed-topic"
+				? [receiver.topic]
+				: searchAddressSubscriptionTopics(receiver.selector);
+		return topics.some(
+			(topic) =>
+				searchAddressSubscriptionHasWorkerSetup(topic) ||
+				!searchAddressSubscriptionKeepsNamespace(topic) ||
+				(receiver.kind === "dormant-subscription" &&
+					Object.hasOwn(Object.prototype, searchAddressEventType(topic))) ||
+				inputs.some(
+					(source) =>
+						source.kind === "address" &&
+						sameSearchAddressEvent(source.name, topic),
+				),
+		)
+			? "source-link"
+			: undefined;
+	}
+	if (type !== "text" && type !== "select" && type !== "multi-select")
 		return "receiver-type";
-	if (input.type === "select" && receiver.kind === "address")
-		return "single-choice";
 	const active = inputs.some(
 		(source) =>
 			source.kind === "address" &&
 			(receiver.kind === "address"
 				? source.uuid === receiver.source
-				: source.name === receiver.topic),
+				: sameSearchAddressEvent(source.name, receiver.topic)),
 	);
 	if (active !== (receiver.kind === "address")) return "source-link";
-	if (receiver.kind === "address") {
-		const parts = receiver.parts.join("||");
-		if (
-			inputs.some(
-				(other) =>
-					other.uuid !== input.uuid &&
-					isVisibleSearchInput(other) &&
-					other.hidden !== true &&
-					(other.type === "text" ||
-						other.type === "select" ||
-						other.type === "multi-select") &&
-					other.addressReceiver?.kind === "address" &&
-					other.addressReceiver.source === receiver.source &&
-					other.addressReceiver.parts.join("||") === parts &&
-					(input.type !== "text" || other.type !== "text"),
-			)
-		)
-			return "duplicate-receiver";
-	}
+	if (
+		receiver.kind === "unsubscribed" &&
+		searchAddressSubscriptionHasWorkerSetup(receiver.topic)
+	)
+		return "source-topic";
+
 	return undefined;
 }
+
+export const lookupHeadingSourcesSchema = z.strictObject({
+	source: z.string(),
+	texts: z.record(z.string(), z.string().nullable()),
+});
 
 export const caseListConfigSchema = z
 	.strictObject({
@@ -3980,6 +4786,9 @@ export const caseListConfigSchema = z
 		 */
 		columns: z.array(columnSchema),
 		calculatedSorts: z.array(calculatedSortSchema).min(1).optional(),
+		/** Physical duplicates in an adopted named tile can affect its native
+		 * order strings. Every occurrence names the rule whose last row wins. */
+		savedNamedTileSortRows: z.array(uuidSchema).min(2).optional(),
 		/**
 		 * The Results sequence, and the Details sequence — each a complete
 		 * permutation of `columns` by uuid.
@@ -3994,7 +4803,7 @@ export const caseListConfigSchema = z
 		detailTabs: detailTabsSchema.optional(),
 		detailTile: detailTileSchema.optional(),
 		contextAboveForm: caseFormContextSchema.optional(),
-		filter: conditionSchema.optional(),
+		filter: caseNodeTestSchema.optional(),
 		searchCondition: conditionSchema.optional(),
 		additionalCaseTypes: otherRecordTypesSchema.optional(),
 		searchFilters: z.array(searchFilterSchema).min(1).optional(),
@@ -4029,6 +4838,9 @@ export const caseListConfigSchema = z
 		 */
 		optimizations: z.literal(true).optional(),
 		deviceLookup: caseListDeviceLookupSchema.optional(),
+		/** HQ can leave a locale empty or absent. A narrower installation
+		 * then reads a different default locale for the same saved heading. */
+		lookupHeadingSources: lookupHeadingSourcesSchema.optional(),
 		/**
 		 * Tile layout for the Results surface. Absent ≡ the ordinary row
 		 * layout. See `caseTileLayoutSchema`.
@@ -4037,7 +4849,7 @@ export const caseListConfigSchema = z
 	})
 	.superRefine((config, ctx) => {
 		for (const [index, input] of config.searchInputs.entries()) {
-			if (!isVisibleSearchInput(input)) continue;
+			if (input.kind === "address") continue;
 			const problem = searchAddressReceiverProblem(input, config.searchInputs);
 			if (problem !== undefined)
 				ctx.addIssue({
@@ -4046,13 +4858,8 @@ export const caseListConfigSchema = z
 					message: SEARCH_ADDRESS_RECEIVER_MESSAGES[problem],
 				});
 		}
-		if (config.searchInputGroups && !config.searchInputs.length)
-			ctx.addIssue({
-				code: "custom",
-				path: ["searchInputGroups"],
-				message: "Add a Search field before adding headings.",
-			});
 		const groupOrder = new Map<Uuid, number>();
+		const searchFieldIds = new Set(config.searchInputs.map(({ uuid }) => uuid));
 		for (const [index, group] of (config.searchInputGroups ?? []).entries()) {
 			if (groupOrder.has(group.uuid)) {
 				ctx.addIssue({
@@ -4062,13 +4869,73 @@ export const caseListConfigSchema = z
 				});
 			}
 			groupOrder.set(group.uuid, index);
+			if (
+				group.savedLabelKey !== undefined &&
+				group.savedGroupKey === undefined
+			)
+				ctx.addIssue({
+					code: "custom",
+					path: ["searchInputGroups", index, "savedLabelKey"],
+					message:
+						"Keep the saved grouping key with this heading's separate wording key.",
+				});
+			if (
+				group.validationCaptionInput !== undefined &&
+				(group.savedGroupKey === undefined ||
+					!searchFieldIds.has(group.validationCaptionInput))
+			)
+				ctx.addIssue({
+					code: "custom",
+					path: ["searchInputGroups", index, "validationCaptionInput"],
+					message:
+						"Choose the Search field that supplies this heading’s check wording.",
+				});
+			const shared = group.sharedLabelWith;
+			if (shared === undefined) continue;
+			if (!searchFieldIds.has(shared) || group.sharedHeadingKey !== undefined)
+				ctx.addIssue({
+					code: "custom",
+					path: ["searchInputGroups", index, "sharedLabelWith"],
+					message:
+						"Share the heading's worker label with one field in this Search.",
+				});
 		}
+		const savedHeadingPlacement =
+			config.searchInputGroups?.some(
+				(group) => group.afterInput !== undefined,
+			) ?? false;
+		if (savedHeadingPlacement)
+			for (const [index, group] of (config.searchInputGroups ?? []).entries()) {
+				const after = group.afterInput;
+				if (
+					after === undefined ||
+					(after !== null && !searchFieldIds.has(after))
+				)
+					ctx.addIssue({
+						code: "custom",
+						path: ["searchInputGroups", index, "afterInput"],
+						message:
+							"Place each heading before the first field or after a field in this Search.",
+					});
+			}
 		let lastGroup = -1;
 		for (const [index, input] of config.searchInputs.entries()) {
+			if (input.savedGroupKey !== undefined) {
+				if (input.group !== undefined)
+					ctx.addIssue({
+						code: "custom",
+						path: ["searchInputs", index, "group"],
+						message: "Choose one heading for this Search field.",
+					});
+				continue;
+			}
 			if (!groupOrder.size && input.group === undefined) continue;
 			const position =
 				input.group === undefined ? undefined : groupOrder.get(input.group);
-			if (position === undefined || position < lastGroup) {
+			if (
+				position === undefined ||
+				(!savedHeadingPlacement && position < lastGroup)
+			) {
 				ctx.addIssue({
 					code: "custom",
 					path: ["searchInputs", index, "group"],
@@ -4081,15 +4948,6 @@ export const caseListConfigSchema = z
 				lastGroup = position;
 			}
 		}
-		if (
-			config.deviceLookup?.resultHeading !== undefined &&
-			config.tile !== undefined
-		)
-			ctx.addIssue({
-				code: "custom",
-				path: ["deviceLookup", "resultHeading"],
-				message: "Show lookup confidence in a case list with rows.",
-			});
 		if (config.deviceLookup && config.tile?.namedSlots)
 			ctx.addIssue({
 				code: "custom",
@@ -4177,6 +5035,19 @@ export const caseListConfigSchema = z
 		};
 		checkOrder(config.listColumnOrder, "listColumnOrder");
 		checkOrder(config.detailColumnOrder, "detailColumnOrder");
+		const aliases = config.tile?.alternatePropertyColumns;
+		if (
+			aliases &&
+			(!config.tile?.namedSlots ||
+				new Set(aliases).size !== aliases.length ||
+				aliases.some((id) => !columnSet.has(id)))
+		)
+			ctx.addIssue({
+				code: "custom",
+				path: ["tile", "alternatePropertyColumns"],
+				message:
+					"An alternate property name belongs to one column of this named tile.",
+			});
 		if (config.tile?.namedSlots) {
 			const assignments = Object.values(config.tile.namedSlots);
 			const eligible = new Set(
@@ -4276,6 +5147,173 @@ export function searchInputGroupsWithMembers(config: {
 	return groups;
 }
 
+/** A heading and any other rows that share its worker key. */
+export function searchInputGroupKeyIdentity(group: SearchInputGroup): string {
+	return group.savedGroupKey === undefined
+		? (group.sharedLabelWith ?? group.sharedHeadingKey ?? group.uuid)
+		: `group:${group.savedGroupKey}`;
+}
+
+/** A saved heading can look up wording under a key that no Search row writes.
+ * An app translation can supply it. The first heading using a missing key
+ * owns that one string, even when the key appears on several heading rows. */
+export function searchHeadingWordingKeys(
+	config: {
+		searchInputGroups?: readonly SearchInputGroup[];
+		searchInputs: readonly SearchInputDef[];
+	},
+	options: {
+		readonly activeValidationCaptions?: ReadonlySet<Uuid>;
+		/** HQ emits blank hints and blank required text for existing rows. */
+		readonly includeImplicitBlanks?: true;
+	} = {},
+): ReadonlyMap<string, SearchInputGroup> {
+	const supplied = new Set<string>();
+	const validationOwners = new Set(
+		(config.searchInputGroups ?? []).flatMap((group) =>
+			group.validationCaptionInput === undefined
+				? []
+				: [group.validationCaptionInput],
+		),
+	);
+	for (const input of config.searchInputs) {
+		const name = searchInputRequestKey(input);
+		supplied.add(name);
+		if (input.hint !== undefined || options.includeImplicitBlanks)
+			supplied.add(`${name}.hint`);
+		if (input.kind === "hidden") continue;
+		if (
+			input.required !== undefined &&
+			(input.required.noMessage !== true || options.includeImplicitBlanks)
+		)
+			supplied.add(`${name}.required.text`);
+		if (
+			input.validation?.message !== undefined ||
+			(options.activeValidationCaptions?.has(input.uuid) ??
+				validationOwners.has(input.uuid))
+		)
+			supplied.add(`${name}.validation.0.text`);
+	}
+	for (const group of config.searchInputGroups ?? []) {
+		const labelKey = group.savedLabelKey ?? group.savedGroupKey;
+		if (labelKey !== undefined) {
+			supplied.add(labelKey);
+			if (group.hint !== undefined || options.includeImplicitBlanks)
+				supplied.add(`${labelKey}.hint`);
+		}
+	}
+	const missing = new Map<string, SearchInputGroup>();
+	for (const group of config.searchInputGroups ?? []) {
+		const key = group.savedGroupKey;
+		if (
+			key !== undefined &&
+			SEARCH_LABEL_KEY_PATTERN.test(key) &&
+			!supplied.has(key) &&
+			!missing.has(key)
+		)
+			missing.set(key, group);
+	}
+	return missing;
+}
+
+/** Canonicalize shared keys independently of heading order. A key with one
+ * remaining heading is independent again. */
+export function normalizeSharedSearchHeadingKeys(
+	groups: readonly SearchInputGroup[],
+): SearchInputGroup[] {
+	const byKey = new Map<Uuid, { first: Uuid; count: number }>();
+	for (const group of groups) {
+		const key = group.sharedHeadingKey;
+		if (key === undefined) continue;
+		const current = byKey.get(key);
+		if (current === undefined) byKey.set(key, { first: group.uuid, count: 1 });
+		else {
+			current.count++;
+			if (group.uuid < current.first) current.first = group.uuid;
+		}
+	}
+	return groups.map((group) => {
+		const key = group.sharedHeadingKey;
+		if (key === undefined) return group;
+		const shared = byKey.get(key);
+		const { sharedHeadingKey: _key, ...independent } = group;
+		return shared !== undefined && shared.count > 1
+			? { ...independent, sharedHeadingKey: shared.first }
+			: independent;
+	});
+}
+
+/** Physical Search rows as the editor saves them. Membership is separate
+ * from placement whenever a saved field names a different heading. */
+export function searchInputRowsInSavedOrder(config: {
+	searchInputGroups?: readonly SearchInputGroup[];
+	searchInputs: readonly SearchInputDef[];
+}) {
+	const groups = searchInputGroupsWithMembers(config);
+	const heading = (group: (typeof groups)[number]) => ({
+		kind: "heading" as const,
+		group,
+	});
+	const field = (input: SearchInputDef) => ({ kind: "field" as const, input });
+	if (groups.length === 0) return config.searchInputs.map(field);
+	if (
+		groups.every((group) => group.afterInput === undefined) &&
+		config.searchInputs.every((field) => field.savedGroupKey === undefined)
+	)
+		return groups.flatMap((group) => [
+			heading(group),
+			...group.inputs.map(field),
+		]);
+	const after = new Map<Uuid | null, ReturnType<typeof heading>[]>();
+	for (const group of groups) {
+		const anchor = group.afterInput ?? null;
+		const held = after.get(anchor);
+		if (held === undefined) after.set(anchor, [heading(group)]);
+		else held.push(heading(group));
+	}
+	return [
+		...(after.get(null) ?? []),
+		...config.searchInputs.flatMap((input) => [
+			field(input),
+			...(after.get(input.uuid) ?? []),
+		]),
+	];
+}
+
+/** HQ generates one label per key in physical row order. */
+export function searchGroupLabelShares(config: {
+	searchInputGroups?: readonly SearchInputGroup[];
+	searchInputs: readonly SearchInputDef[];
+}) {
+	const rows = searchInputRowsInSavedOrder(config);
+	const fields = new Map<Uuid, { field: SearchInputDef; position: number }>();
+	const lastHeadingByField = new Map<Uuid, { group: Uuid; position: number }>();
+	for (const [position, row] of rows.entries()) {
+		if (row.kind === "field")
+			fields.set(row.input.uuid, { field: row.input, position });
+		else if (row.group.sharedLabelWith !== undefined)
+			lastHeadingByField.set(row.group.sharedLabelWith, {
+				group: row.group.uuid,
+				position,
+			});
+	}
+	return (config.searchInputGroups ?? []).flatMap((group) => {
+		if (group.sharedLabelWith === undefined) return [];
+		const match = fields.get(group.sharedLabelWith);
+		const heading = lastHeadingByField.get(group.sharedLabelWith);
+		return match === undefined || heading === undefined
+			? []
+			: [
+					{
+						group: group.uuid,
+						field: match.field,
+						winningHeading: heading.group,
+						headingWins: heading.position > match.position,
+					},
+				];
+	});
+}
+
 /** Whether HQ keeps a load behavior on this column: one it reads through an
  *  expression as plain text or markdown (a calculation without translated
  *  text, or a link), `DetailColumn.supports_optimizations`. */
@@ -4288,23 +5326,7 @@ export function columnSupportsLoadBehavior(column: Column): boolean {
 	);
 }
 
-/**
- * A case list with no columns and no search — the shape a config is BORN with.
- *
- * A factory rather than a shared constant because the two ordering arrays are
- * mutable and a shared literal would let one module's config alias another's.
- * Both arrays are written even when empty: an ordering array that is merely
- * absent would mean "derive it somehow", which is the ambiguity array position
- * exists to remove.
- */
-export function emptyCaseListConfig(): CaseListConfig {
-	return {
-		columns: [],
-		listColumnOrder: [],
-		detailColumnOrder: [],
-		searchInputs: [],
-	};
-}
+export { emptyCaseListConfig } from "./emptyCaseListConfig";
 
 /**
  * Effective selection cardinality without coupling it to module navigation.
@@ -4477,6 +5499,8 @@ export type SearchScreenTitle = z.infer<typeof searchScreenTitleSchema>;
 
 export const ordinaryCaseSearchConfigSchema = z
 	.strictObject({
+		/** Search may request all list types while offering only the primary type. */
+		resultRecordTypes: z.literal("primary-only").optional(),
 		/** Uses the search supplied by this connected project space. The extra
 		 * inputs are named values, evaluated when the worker submits the search. */
 		projectSearch: z
@@ -4557,8 +5581,11 @@ export const ordinaryCaseSearchConfigSchema = z
 		 * (`forms-read-search`). `moduleFormsReadSearch` is the one reader.
 		 */
 		formsReadSearch: z.literal(true).optional(),
-		/** Clearing the search on a wide Web Apps screen requests its cleared answers. */
-		searchOnClear: z.literal(true).optional(),
+		/** List-first leaves this setting dormant until Search opens first. */
+		inactiveFormsReadSearch: z.literal(true).optional(),
+		/** Clears and reruns Search on desktop Web Apps. An imported inactive
+		 * setting remains saved when the project disables this behavior. */
+		searchOnClear: z.union([z.literal(true), z.literal("inactive")]).optional(),
 	})
 	.refine(
 		(config) =>
@@ -4602,6 +5629,7 @@ export function caseSearchConfigHasAuthoredSettings(
 	if (isOwnerOnlyCaseSearchConfig(config)) return true;
 	return (
 		config.excludedOwnerIds !== undefined ||
+		config.resultRecordTypes !== undefined ||
 		config.requestOrder !== undefined ||
 		config.relatedRecordIdProperty !== undefined ||
 		config.relatedRecords !== undefined ||
@@ -4610,6 +5638,7 @@ export function caseSearchConfigHasAuthoredSettings(
 		config.searchButtonDisplayCondition !== undefined ||
 		config.workflow !== undefined ||
 		config.formsReadSearch !== undefined ||
+		config.inactiveFormsReadSearch !== undefined ||
 		config.searchOnClear !== undefined ||
 		config.projectSearch !== undefined
 	);
@@ -4703,9 +5732,11 @@ export function caseSearchConfigAfterFinalInputRemoval(
 	// menu keeps opening as the author chose.
 	const hasSearchActionSetting =
 		action.requestOrder !== undefined ||
+		action.resultRecordTypes !== undefined ||
 		action.searchButtonDisplayCondition !== undefined ||
 		action.workflow !== undefined ||
 		action.formsReadSearch !== undefined ||
+		action.inactiveFormsReadSearch !== undefined ||
 		action.searchOnClear !== undefined ||
 		action.projectSearch !== undefined;
 	if (searchContentRemains || hasSearchActionSetting) return action;
@@ -4722,14 +5753,26 @@ export const caseListMenuItemSchema = z.strictObject({
 	/** The entry's label. Absent is the module's name, with its translations. */
 	label: z.string().min(1).optional(),
 	/** The entry's image in the menu. */
-	icon: moduleIconRefSchema.optional(),
-	mediaByLanguage: navigationMediaSchema(moduleIconRefSchema).optional(),
-	mediaByFormerCode:
-		formerNavigationMediaSchema(moduleIconRefSchema).optional(),
+	icon: iconRefSchema.optional(),
+	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
+	mediaByLanguage: navigationMediaSchema(iconRefSchema).optional(),
+	mediaByFormerCode: formerNavigationMediaSchema(iconRefSchema).optional(),
 	/** The entry's spoken label, played in audio-prompt mode. */
 	audioLabel: mediaAssetIdSchema.optional(),
 });
 export type CaseListMenuItem = z.infer<typeof caseListMenuItemSchema>;
+
+const dormantRegistrationMediaSchema = z.strictObject({
+	formUuid: uuidSchema,
+	postSubmit: z.enum(["case-list", "new-case"]),
+	filesByCode: z.record(
+		languageWireCodeSchema,
+		z.strictObject({
+			icon: iconRefSchema.optional(),
+			audioLabel: mediaAssetIdSchema.optional(),
+		}),
+	),
+});
 
 /** Where a worker goes after registering from the case list. */
 export const CASE_LIST_REGISTRATION_RETURNS = [
@@ -4745,8 +5788,7 @@ const afterEmptySearchRegistrationSchema = z.strictObject({
 	afterSubmit: z.literal("new-case").optional(),
 	/** A registration form of this module, on no menu. */
 	formUuid: uuidSchema,
-	/** The Register action's label. Absent is the form's name. */
-	label: z.string().min(1).optional(),
+	...caseListMenuItemSchema.shape,
 });
 
 export const caseListActionTargetSchema = z.discriminatedUnion("kind", [
@@ -4772,14 +5814,7 @@ const alwaysOfferedRegistrationSchema = z.strictObject({
 	target: caseListActionTargetSchema.optional(),
 	/** The action is offered whenever the list opens unless the list narrows it. */
 	showWhen: caseListActionVisibilitySchema.optional(),
-	/** The Register action's label. Absent is the form's name. */
-	label: z.string().min(1).optional(),
-	/** The action's image. Web Apps shows the label alone. */
-	icon: formIconRefSchema.optional(),
-	mediaByLanguage: navigationMediaSchema(formIconRefSchema).optional(),
-	mediaByFormerCode: formerNavigationMediaSchema(formIconRefSchema).optional(),
-	/** The action's spoken label, played in audio-prompt mode. */
-	audioLabel: mediaAssetIdSchema.optional(),
+	...caseListMenuItemSchema.shape,
 	/** Back to the list, or on to this menu with the new case chosen. Applies
 	 *  while the form's own after-submit is Home (`caseListRegistrationReturnOf`). */
 	afterSubmit: z.enum(CASE_LIST_REGISTRATION_RETURNS),
@@ -4844,8 +5879,8 @@ export const moduleSchema = z.strictObject({
 	parentModuleUuid: uuidSchema.optional(),
 	/** Select a parent record from this module before selecting this module's records. */
 	parentCaseModuleUuid: uuidSchema.optional(),
-	/** The exact child link chosen by an imported Advanced entry's manual load.
-	 * Its source parent binds it to this selection when writers use several links. */
+	/** The exact connection followed by an imported Advanced entry's manual load.
+	 * This belongs to the selection from its parent, even if no form writes it. */
 	parentCaseLink: z
 		.strictObject({
 			parentUuid: uuidSchema,
@@ -4867,6 +5902,9 @@ export const moduleSchema = z.strictObject({
 	 * `always` form stays in its own menu's.
 	 */
 	caseListRegistrationForm: caseListRegistrationFormSchema.optional(),
+	/** A saved Register block can supply a file to another locale even when
+	 * Display Only Forms suppresses its own action. */
+	dormantRegistrationMedia: dormantRegistrationMediaSchema.optional(),
 	purpose: z.string().optional(),
 	/**
 	 * Optional home-menu visibility rule. Module navigation has no current
@@ -4898,11 +5936,18 @@ export const moduleSchema = z.strictObject({
 	/** Which set of answers this menu keeps when a worker runs more than one search. */
 	searchResultsName: searchResultsNameSchema.optional(),
 	caseSearchConfig: caseSearchConfigSchema.optional(),
+	/** HQ can keep its launch preferences after the final Search row is removed. */
+	heldInactiveSearchInline: z
+		.strictObject({
+			opensSearchFirst: z.boolean(),
+			showsDefaultResults: z.boolean(),
+		})
+		.optional(),
 	/** Image shown on the module's home-screen tile. */
-	icon: moduleIconRefSchema.optional(),
-	mediaByLanguage: navigationMediaSchema(moduleIconRefSchema).optional(),
-	mediaByFormerCode:
-		formerNavigationMediaSchema(moduleIconRefSchema).optional(),
+	icon: iconRefSchema.optional(),
+	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
+	mediaByLanguage: navigationMediaSchema(iconRefSchema).optional(),
+	mediaByFormerCode: formerNavigationMediaSchema(iconRefSchema).optional(),
 	/**
 	 * Audio version of the module's home-screen label, played by
 	 * audio-prompt mode — an accessibility affordance for
@@ -4999,11 +6044,44 @@ export function moduleFormsReadSearch(
 	return effectiveCaseSearchConfig(module)?.formsReadSearch === true;
 }
 
+/** An Advanced form selects from the device even with the saved inline flag.
+ * A Basic entry can still use that menu as an inline Search source. */
+export function moduleOwnFormsReadSearch(
+	module: Pick<Module, "caseListConfig" | "caseSearchConfig" | "heldKind">,
+): boolean {
+	return module.heldKind !== "advanced" && moduleFormsReadSearch(module);
+}
+
 /** The module shows its forms in the menu above (`formsInMenuAbove`). */
 export function moduleShowsFormsInMenuAbove(
 	module: Pick<Module, "formsInMenuAbove"> | undefined,
 ): boolean {
 	return module?.formsInMenuAbove === true;
+}
+
+/** HQ's tile helper mounts the form action even when the row list would hide it. */
+export function moduleMountsCaseListFormAction(
+	module: Pick<Module, "formsInMenuAbove" | "caseListConfig">,
+): boolean {
+	return (
+		!moduleShowsFormsInMenuAbove(module) ||
+		module.caseListConfig?.tile !== undefined
+	);
+}
+
+/** Emitting this saved block is safe only while its action stays suppressed. */
+export function dormantRegistrationMedia(
+	module: Module | undefined,
+	forms: Readonly<Record<Uuid, unknown>>,
+) {
+	const carrier = module?.dormantRegistrationMedia;
+	return carrier &&
+		module !== undefined &&
+		!moduleMountsCaseListFormAction(module) &&
+		!module.caseListRegistrationForm &&
+		Object.hasOwn(forms, carrier.formUuid)
+		? carrier
+		: undefined;
 }
 
 /** The menu lists the case list as its own entry. */

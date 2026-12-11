@@ -29,6 +29,7 @@ import {
 	now,
 	term,
 } from "@/lib/domain/expression";
+import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import { evaluateInIsolatedDeviceZone } from "../../xpath/coreDays";
 import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import {
@@ -203,11 +204,16 @@ async function recordEntry(
 	entryDoc: BlueprintDoc = doc,
 	entryForm = form,
 	workerFactory: XPathWorkerFactory = createInProcessXPathWorkerFactory(),
+	locationFix?: DeviceLocation,
 ): Promise<SubmissionMutation> {
 	const store = createBlueprintDocStore();
 	store.getState().load(entryDoc);
 	store.getState().startTracking();
-	const controller = new EngineController(new XPathRuntime({ workerFactory }));
+	const controller = new EngineController(
+		new XPathRuntime({ workerFactory }),
+		undefined,
+		() => locationFix,
+	);
 	try {
 		controller.setDocStore(store);
 		controller.setPreviewDevice(device);
@@ -236,7 +242,11 @@ async function recordEntry(
 		);
 		if (!submitted?.mutation.operationAnswers?.workerHistory)
 			throw new Error("The entry did not record the worker's history.");
-		return submitted.mutation;
+		/* The fix rides beside the mutation, as `FormScreen` sends it. */
+		const fix = controller.submissionLocationFix(ENTRY);
+		return fix === undefined
+			? submitted.mutation
+			: { ...submitted.mutation, locationFix: fix };
 	} finally {
 		controller.dispose();
 		await controller.awaitSettled();
@@ -1362,6 +1372,78 @@ it.each([
 	},
 	30_000,
 );
+
+const locatedForm = testUuid("replay-located-form");
+/** A visit that saves the latitude of the phone's fix to its case: a numeric
+ * Hidden Value the replay recomputes from the fix the submission carries. */
+const locatedDoc = buildDoc(
+	{
+		appId: "worker-history-located",
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{ name: "latitude", label: "Latitude", data_type: "decimal" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						uuid: locatedForm,
+						name: "Located visit",
+						type: "survey",
+						fields: [
+							{
+								uuid: testUuid("replay-latitude"),
+								kind: "hidden",
+								id: "latitude",
+								calculate:
+									"if(/data/meta/location = '', 0, number(selected-at(/data/meta/location, 0)))",
+							},
+						],
+					},
+				],
+			},
+		],
+	},
+	(draft) => {
+		draft.forms[locatedForm].captureLocation = true;
+		draft.forms[locatedForm].caseOperations = [
+			{
+				uuid: testUuid("replay-located-create"),
+				id: "located_visit",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new" },
+				name: term(literal("Visit")),
+				writes: [
+					{
+						property: "latitude",
+						value: term(formField(testUuid("replay-latitude"))),
+					},
+				],
+			},
+		];
+	},
+);
+
+it("replays a value read from the phone's location fix with the fix the submission carries", async () => {
+	const fix = { latitude: 12.5, longitude: -73.25, altitude: 940, accuracy: 3 };
+	const mutation = await recordEntry(
+		androidDevice(),
+		async () => {},
+		locatedDoc,
+		locatedForm,
+		createInProcessXPathWorkerFactory(),
+		fix,
+	);
+	expect(mutation.locationFix).toEqual(fix);
+	const built = await submitted(androidDevice(), mutation, locatedDoc);
+	expect(built.program).toBeDefined();
+});
 
 it("refuses to check a submission in a time zone the server cannot read", async () => {
 	const mutation = await recordEntry(

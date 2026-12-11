@@ -75,6 +75,7 @@ import {
 	publishExpansion,
 	publishedCorpus,
 	publishRefuses,
+	withPublishedKeyOrigins,
 } from "./publishedDocuments";
 import { retainedSourceBody } from "./readerInput";
 
@@ -92,9 +93,11 @@ function canonical(doc: BlueprintDoc): BlueprintDoc {
 	// A re-read of the document Nova holds keeps its source language wherever
 	// the export tells it (`languages.ts::readingSourceCode`).
 	const held = doc.localization?.sourceLanguage;
-	return READER_CANONICAL_CHOICES.reduce(
-		(current, choice) => choice.apply(current, held),
-		doc,
+	return withPublishedKeyOrigins(
+		READER_CANONICAL_CHOICES.reduce(
+			(current, choice) => choice.apply(current, held),
+			doc,
+		),
 	);
 }
 

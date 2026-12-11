@@ -14,8 +14,20 @@ import {
 	type MenuScreen,
 	menuScreenLayout,
 } from "@/lib/domain";
+import { isRelativeNavigationIconAddress } from "@/lib/domain/navigationMedia";
+import { playAndroidPreviewNavigationRecording } from "@/lib/preview/androidCompanion";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { usePreviewPlatform } from "@/lib/session/hooks";
+import {
+	AndroidUnavailableScreenMedia,
+	useAndroidScreenMediaFailure,
+} from "../shared/AndroidScreenMediaScope";
+
+const MenuIconFit = createContext<"cover" | "contain">("cover");
+
+export function useMenuIconFit() {
+	return useContext(MenuIconFit);
+}
 
 const MenuAudio = createContext<"hidden" | "control" | "hold">("hidden");
 
@@ -49,7 +61,9 @@ export function PreviewMenuChoices({
 						: "grid gap-2"
 				}
 			>
-				{children}
+				<MenuIconFit value={layout === "grid" ? "contain" : "cover"}>
+					{children}
+				</MenuIconFit>
 			</div>
 		</MenuAudio>
 	);
@@ -63,14 +77,34 @@ export function PreviewMenuChoices({
  * element outside the screen, which keeps playing once the entry opens. */
 export function PreviewMenuChoice({
 	audioLabel,
+	audioAddress,
+	listRecording,
 	label,
 	children,
 }: {
 	readonly audioLabel?: MediaAssetId;
+	readonly audioAddress?: string;
+	readonly listRecording?: true;
 	readonly label: string;
 	readonly children: ReactNode;
 }) {
-	const audio = useContext(MenuAudio);
+	const menuAudio = useContext(MenuAudio);
+	const audio = listRecording ? "control" : menuAudio;
+	const platform = usePreviewPlatform();
+	const networkRecording =
+		audio === "hold" && audioAddress && /^https?:\/\//i.test(audioAddress)
+			? audioAddress
+			: undefined;
+	const { addressedMedia } = previewPlatformRules(platform);
+	const webListAddress =
+		addressedMedia === "browser" && audio === "control"
+			? audioAddress
+			: undefined;
+	const relativeAndroidRecording =
+		addressedMedia === "media-mount" &&
+		audioAddress !== undefined &&
+		isRelativeNavigationIconAddress(audioAddress);
+	const stopForRecording = useAndroidScreenMediaFailure("relative-recording");
 	const choice = useRef<HTMLDivElement>(null);
 	const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	/* The hold played the label: the release opens the entry. */
@@ -94,17 +128,28 @@ export function PreviewMenuChoice({
 				opened.current = false;
 				if (
 					audio !== "hold" ||
-					audioLabel === undefined ||
+					(audioLabel === undefined &&
+						networkRecording === undefined &&
+						!relativeAndroidRecording) ||
 					event.button !== 0 ||
 					!(event.target instanceof Element) ||
 					!event.target.closest("button")
 				)
 					return;
 				timer.current = setTimeout(() => {
+					if (relativeAndroidRecording) {
+						stopForRecording();
+						return;
+					}
 					const player = choice.current?.querySelector("audio");
-					const source = player?.currentSrc || player?.src;
+					const source = networkRecording || player?.currentSrc || player?.src;
 					if (!source) return;
 					held.current = true;
+					if (
+						networkRecording &&
+						playAndroidPreviewNavigationRecording(networkRecording)
+					)
+						return;
 					// A browser that wants a gesture on the player itself refuses this play; the release still opens the entry.
 					new Audio(source).play().catch(() => undefined);
 				}, 500);
@@ -137,6 +182,21 @@ export function PreviewMenuChoice({
 			}}
 		>
 			{children}
+			{relativeAndroidRecording && audio === "control" && (
+				<AndroidUnavailableScreenMedia reason="relative-recording" />
+			)}
+			{webListAddress !== undefined && (
+				// biome-ignore lint/a11y/useMediaCaption: This recording repeats the text of the adjacent menu entry.
+				<audio
+					src={
+						webListAddress.startsWith("http://") ? webListAddress : undefined
+					}
+					controls
+					preload="none"
+					aria-label={label}
+					className="w-full max-w-72 h-9"
+				/>
+			)}
 			{audio !== "hidden" && audioLabel !== undefined && (
 				<ProjectMediaAudio
 					assetId={audioLabel}

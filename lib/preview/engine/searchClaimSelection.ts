@@ -1,3 +1,4 @@
+import { readSearchAnswerKey } from "./searchDraftKeys";
 import "server-only";
 
 import { z } from "zod";
@@ -8,8 +9,10 @@ import {
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
+import { previewPlatformRules } from "../platform";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
 import { searchInputAnswerKeys } from "./searchRunState";
 import { type ServerSearchWorld, serverRecordsRead } from "./serverSearchRead";
@@ -22,11 +25,13 @@ const recordIds = z
 const workerAnswers = z.array(
 	z.strictObject({ name: z.string().min(1), value: z.string() }),
 );
-export const searchClaimSourceSchema = z.strictObject({
+export const searchClaimInputSchema = z.strictObject({
 	moduleUuid: uuidSchema,
-	caseIds: recordIds,
 	answers: workerAnswers,
 	defaultSearch: z.literal(true).optional(),
+});
+export const searchClaimSourceSchema = searchClaimInputSchema.extend({
+	caseIds: recordIds,
 });
 export type SearchClaimSource = z.infer<typeof searchClaimSourceSchema>;
 export const claimPriorSelectionsSchema = z.array(
@@ -46,23 +51,36 @@ export class SearchChoiceUnavailable extends Error {
 	}
 }
 
+type SearchClaimMembership = SearchClaimSelection & {
+	readonly prerequisiteModule?: Uuid;
+};
+
 /** The browser supplies only what a worker could type. The committed entry,
  * hidden values, result limit, and restore all come from the authorized world. */
 async function selectionMembership(
 	world: ServerSearchWorld,
 	source: ClaimPriorSelection,
 	prior: boolean,
-): Promise<SearchClaimSelection> {
-	const mod = world.doc.modules[source.moduleUuid];
+): Promise<SearchClaimMembership> {
+	/* A menu listing another menu's forms keeps its own Search and takes its
+	 * case type and selection from that menu. */
+	const mod = menuWithInheritedCaseSettings(world.doc, source.moduleUuid);
 	if (!mod?.caseType || source.caseIds.length > caseSelectionMaximum(mod))
 		throw new SearchChoiceUnavailable();
 	const searching = source.answers !== undefined;
 	if (searching && !effectiveCaseSearchConfig(mod))
 		throw new SearchChoiceUnavailable();
-	const keys = searchInputAnswerKeys(mod.caseListConfig?.searchInputs ?? []);
+	const fields = mod.caseListConfig?.searchInputs ?? [];
+	const names = new Set(fields.map(({ name }) => name));
+	const keys = searchInputAnswerKeys(
+		fields,
+		previewPlatformRules(world.device.platform),
+	);
 	const answers = source.defaultSearch
 		? undefined
-		: source.answers?.filter((input) => keys.has(input.name));
+		: source.answers?.filter((input) =>
+				keys.has(readSearchAnswerKey(input.name, names)),
+			);
 	const prepared = await serverRecordsRead(
 		world,
 		{ moduleUuid: source.moduleUuid, answers },
@@ -82,7 +100,7 @@ async function selectionMembership(
 	return {
 		query: runningCaseSelectionQuery(prepared.read),
 		caseIds: source.caseIds,
-		...(prior && { prerequisite: true }),
+		...(prior && { prerequisite: true, prerequisiteModule: source.moduleUuid }),
 	};
 }
 
@@ -101,7 +119,8 @@ export async function searchClaimMemberships(
 	world: ServerSearchWorld,
 	sources: readonly SearchClaimSource[],
 	prior: readonly ClaimPriorSelection[],
-): Promise<SearchClaimSelection[]> {
+	sealedSource?: Omit<SearchClaimSource, "caseIds">,
+): Promise<SearchClaimMembership[]> {
 	const priorByMenu = new Map(
 		prior.map((source) => [source.moduleUuid, source]),
 	);
@@ -109,7 +128,7 @@ export async function searchClaimMemberships(
 	const supplied: Record<string, PreviewMenuCaseSelection> =
 		Object.create(null);
 	for (const source of prior) {
-		const module = world.doc.modules[source.moduleUuid];
+		const module = menuWithInheritedCaseSettings(world.doc, source.moduleUuid);
 		if (module?.caseType)
 			supplied[source.moduleUuid] = {
 				caseType: module.caseType,
@@ -118,7 +137,7 @@ export async function searchClaimMemberships(
 	}
 	const selections: Record<string, PreviewMenuCaseSelection> =
 		Object.create(null);
-	const memberships: SearchClaimSelection[] = [];
+	const memberships: SearchClaimMembership[] = [];
 	const visiting = new Set<Uuid>();
 	const parents = async (moduleUuid: Uuid) => {
 		if (visiting.has(moduleUuid)) throw new SearchChoiceUnavailable();
@@ -141,6 +160,15 @@ export async function searchClaimMemberships(
 		await parents(source.moduleUuid);
 		memberships.push(
 			await searchClaimSelection({ ...world, selections }, source),
+		);
+	}
+	if (sealedSource) {
+		await parents(sealedSource.moduleUuid);
+		memberships.push(
+			await searchClaimSelection(
+				{ ...world, selections },
+				{ ...sealedSource, caseIds: [] },
+			),
 		);
 	}
 	return memberships;

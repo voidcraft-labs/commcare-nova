@@ -37,7 +37,12 @@
  * (`MenuController.getDetails`).
  */
 
-import { type Module, moduleFormsReadSearch, type Uuid } from "@/lib/domain";
+import {
+	caseSelectionCardinality,
+	type Module,
+	moduleFormsReadSearch,
+	type Uuid,
+} from "@/lib/domain";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import type {
 	PreviewSearchAnswers,
@@ -130,13 +135,28 @@ function keepsTileOnScreen(
 	modules: Readonly<Record<string, Module | undefined>>,
 	moduleUuid: Uuid,
 ): boolean {
-	return resolveCaseFormContext(modules, moduleUuid) !== undefined;
+	const module = modules[moduleUuid];
+	/* A menu listing another menu's forms chooses as many cases as that menu
+	 * does (`listedForms.ts::menuWithInheritedCaseSettings`). */
+	const selecting = module?.formsFromMenu
+		? modules[module.formsFromMenu.menuUuid]
+		: module;
+	return (
+		module !== undefined &&
+		selecting !== undefined &&
+		caseSelectionCardinality(selecting) === "single" &&
+		resolveCaseFormContext(modules, moduleUuid) !== undefined
+	);
 }
 
 /** How the pinned tile reads its case: from the search that found it, with
  *  that search's answers, or from the worker's device (`undefined`). */
 export interface PinnedTileSearchReading {
 	readonly answers: PreviewSearchAnswers;
+	readonly detailOpening?: {
+		readonly receipt: string;
+		readonly submission: string;
+	};
 }
 
 /**
@@ -157,5 +177,13 @@ export function pinnedTileSearchReading(
 ): PinnedTileSearchReading | undefined {
 	if (module === undefined || !moduleFormsReadSearch(module)) return undefined;
 	if (search?.kind !== "completed") return undefined;
-	return { answers: search.answers };
+	return {
+		answers: search.answers,
+		...(search.resultDetailReceipt && {
+			detailOpening: {
+				receipt: search.resultDetailReceipt,
+				submission: search.submission,
+			},
+		}),
+	};
 }

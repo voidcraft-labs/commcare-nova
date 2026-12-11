@@ -1,5 +1,11 @@
 import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import { resolveLookupRead } from "@/lib/commcare/lookup/read";
+import { lookupRuntimeRowFindings } from "@/lib/commcare/lookup/runtimeStrings";
+import type { ValidationError } from "@/lib/commcare/validator/errors";
+import {
+	type GlobalChoiceFixture,
+	verifiedGlobalChoiceFindings,
+} from "@/lib/deployment/globalChoiceFixture";
 /**
  * The project data of one reading of a CommCare HQ app: the lookup tables it
  * may read, the levels and places of its project space, and what is decided
@@ -33,6 +39,8 @@ import {
 } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, orderedLocationProperties } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
+import type { Platform } from "@/lib/domain/platforms";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { hqManagedTagRefusal } from "@/lib/lookup/constants";
 import {
@@ -110,11 +118,24 @@ export interface ReadingLookupTable {
 	 *  the definition comes in as a reference whose rows are unavailable, and a
 	 *  question that takes its choices from it says that HQ couldn't send them. */
 	readonly rowsUnreadable?: true;
+	/** The managing HQ source returned newer content for a table this app already uses. */
+	readonly refreshManaged?: true;
 }
 
 export interface ReadingProjectData {
+	/** Tables whose index-dependent declarations need mobile access. */
+	readonly deniedIndexTags?: ReadonlySet<string>;
+	/** Fresh index evidence for source tables whose choice verdict depends on it.
+	 * Held for this reading; the Project inventory keeps its own provenance. */
+	readonly sourceWorkerFixtures?: ReadonlyMap<string, GlobalChoiceFixture>;
+	readonly sourceIndices?: ReadonlyMap<string, ReadonlySet<string>>;
+	/** The platforms whose declaration candidates `choiceFixtures.ts::readChoiceFixtures`
+	 * read lookup indexes for: the only candidates `readingLookupDeclarations`
+	 * judges and offers. Absent until that read has run. */
+	readonly choicePlatforms?: readonly Platform[];
 	readonly suiteDetails?: import("@/lib/commcare/reader/types").ReaderInput["suiteDetails"];
 	readonly sourceProjectFactories?: import("@/lib/commcare/reader/types").ReaderInput["sourceProjectFactories"];
+	readonly sourceSearchIndexingAvailable?: boolean;
 	/** The reader's catalog over the bindings. */
 	readonly lookups: ReaderLookupCatalog;
 	/** CommCare HQ's levels and their codes, both empty where no place was read. */
@@ -174,6 +195,19 @@ export interface ReadingProjectAnswers {
 	readonly projectRevision: LookupRevision;
 	/** The Project's tables whose tag is a candidate's, each with its revisions. */
 	readonly definitions: readonly LookupTableDefinition[];
+	readonly managedDigests?: Readonly<
+		Record<
+			string,
+			{
+				digest: string | null;
+				definitionDigest: string | null;
+				rowCount: number;
+				rowIdentities:
+					| readonly (readonly [string | null, number | null])[]
+					| null;
+			}
+		>
+	>;
 	readonly rowsByTable: Readonly<Record<string, readonly LookupFixtureRow[]>>;
 	readonly apps: Readonly<
 		Record<string, readonly LookupReferencingAppSummary[]>
@@ -318,7 +352,11 @@ export function assembleReadingProjectData(input: {
 					kind: "read",
 					table: observed.table,
 					rows: [],
-					canonical: canonicalLookupTable(observed.table, null),
+					canonical: canonicalLookupTable(
+						observed.table,
+						null,
+						observed.requireRowDetails,
+					),
 				};
 		const existing = byTag.get(tag) ?? null;
 		const projectTable = existing === null ? null : metProjectTable(existing);
@@ -360,6 +398,38 @@ export function assembleReadingProjectData(input: {
 			appReads: [],
 			mayAdminister: project.mayAdminister,
 		});
+		const previous = existing && project.managedDigests?.[existing.id];
+		const priorSource = existing?.hq?.source;
+		const inventoryChanged = () => {
+			if (!previous) return false;
+			if (read.canonical.source?.inventory === "complete") {
+				const ids = previous.rowIdentities;
+				return (
+					previous.digest !== read.canonical.digest ||
+					!ids ||
+					ids.length !== read.rows.length ||
+					read.rows.some(
+						(row, i) =>
+							ids[i][0] !== row.id || ids[i][1] !== (row.sortKey ?? null),
+					)
+				);
+			}
+			if (priorSource?.inventory === "unavailable") return false;
+			// A paged generation routinely exceeds the interactive read limit.
+			// A changed count or a failed HQ row read invalidates it.
+			return (
+				priorSource?.storage !== "generation" ||
+				observed.kind === "rows-unreadable" ||
+				(observed.kind === "over-row-limit" &&
+					observed.totalCount !== previous.rowCount)
+			);
+		};
+		const refreshManaged =
+			standing.kind === "same-managed" &&
+			previous &&
+			(read.canonical.remoteId !== existing?.hq?.remoteId ||
+				previous.definitionDigest !== read.canonical.definitionDigest ||
+				inventoryChanged());
 		const [binding] = resolveLookupBindings(
 			[read],
 			recordFromEntries([[tag, standing]]),
@@ -373,6 +443,7 @@ export function assembleReadingProjectData(input: {
 			binding,
 			choice: null,
 			projectTable,
+			...(refreshManaged && { refreshManaged: true as const }),
 			...rowsUnreadable,
 		};
 	});
@@ -642,6 +713,7 @@ export function readingProjectDataFindingsFor(
 	reads: ReaderProjectDataReads,
 	doc: BlueprintDoc | null,
 	resolver: IdentityResolver,
+	choiceFindings?: readonly Finding[],
 ): readonly Finding[] {
 	const findings: Finding[] = [];
 	const listed = new Set(data.gathered.hqTags);
@@ -692,15 +764,7 @@ export function readingProjectDataFindingsFor(
 	findings.push(...unrepresentable);
 	if (doc !== null)
 		findings.push(
-			...tableChoicesUnusable(
-				doc,
-				snapshot,
-				new Set(
-					data.gathered.tables
-						.filter((table) => table.rowsUnreadable)
-						.map((table) => table.read.table.tag),
-				),
-			),
+			...(choiceFindings ?? readingChoiceFindings(data, doc, snapshot)),
 		);
 
 	if (reads.readsPlaces) {
@@ -727,6 +791,28 @@ export function readingProjectDataFindingsFor(
 		}
 	}
 	return findings;
+}
+
+export function readingChoiceFindings(
+	data: ReadingProjectData,
+	doc: BlueprintDoc,
+	snapshot: LookupFixtureDataSnapshot,
+) {
+	return tableChoicesUnusable(
+		doc,
+		snapshot,
+		verifiedGlobalChoiceFindings(
+			data.sourceWorkerFixtures,
+			doc,
+			snapshot.definitions,
+		),
+		new Set(
+			data.gathered.tables
+				.filter((table) => table.rowsUnreadable)
+				.map((table) => table.read.table.tag),
+		),
+		data.deniedIndexTags,
+	);
 }
 
 /** `"<tag> (the field <field name>)"`. */
@@ -770,12 +856,24 @@ function unrepresentableCellFindings(
  * question or search field that takes its choices from it. A table whose
  * rows CommCare HQ failed every time (`unreadable`, by tag) raises
  * `table-rows-unreadable` instead, named by its tag: its rows are not known
- * to break any rule.
+ * to break any rule. What Nova could not settle about a table is said as
+ * that, never as a rule the rows break: a filter it could not verify
+ * (`table-choice-filter-unverified`), and choices that depend on an index
+ * CommCare HQ refused to show (`cannot-read-worker-data`). Choices that depend
+ * on an index no read showed are no fact of the app: the reading reads the
+ * index of every table this project space manages that a choice needs on
+ * each platform it judges, and judges no other platform
+ * (`choiceFixtures.ts::readChoiceFixtures`), a table Nova manages holds its
+ * indexes, and the review withdraws `use-project` wherever the Project's
+ * table as it stands would raise one (`review.ts::projectDataReview`), so one
+ * reaching here is Nova's own defect and throws.
  */
 function tableChoicesUnusable(
 	doc: BlueprintDoc,
 	snapshot: LookupFixtureDataSnapshot,
+	verified: ReadonlyMap<string, readonly ValidationError[]>,
 	unreadable: ReadonlySet<string>,
+	deniedIndexTags?: ReadonlySet<string>,
 ): readonly Finding[] {
 	const byId = new Map(
 		snapshot.definitions.map((definition) => [definition.id, definition]),
@@ -783,8 +881,53 @@ function tableChoicesUnusable(
 	const carriers = collectLookupOptionsSourceCarriers(doc);
 	const named = new Set<string>();
 	const findings: Finding[] = [];
-	for (const error of lookupSelectSourceRowFindings(doc, snapshot)) {
+	for (const table of snapshot.definitions) {
+		if (
+			table.hq?.source?.distribution === "global" &&
+			unreadable.has(table.tag) &&
+			!snapshot.rowsByTable.has(table.id) &&
+			!verified.has(table.id)
+		) {
+			findings.push(
+				circumstanceFinding(
+					"table-rows-unreadable",
+					{ kind: "lookup-table", tag: table.tag },
+					{ name: table.tag },
+				),
+			);
+			named.add(table.id);
+		}
+	}
+	const errors = [
+		...snapshot.definitions.flatMap((table) =>
+			lookupRuntimeRowFindings(table, snapshot.rowsByTable.get(table.id) ?? []),
+		),
+		...lookupSelectSourceRowFindings(doc, snapshot, verified),
+	];
+	for (const error of errors) {
 		const tableId = error.details?.tableId as LookupTableId;
+		if (error.code === "LOOKUP_SEARCH_ANDROID_DUPLICATE") {
+			const id = error.location.moduleUuid;
+			const module = id && doc.modules[id];
+			const carrier = carriers.find(
+				(item) =>
+					item.location.moduleUuid === id &&
+					item.location.field === error.location.field,
+			);
+			if (!module || carrier?.owner.kind !== "search-input")
+				throw new Error("This choice has no Search field.");
+			const place = {
+				kind: "search" as const,
+				menu: physicalMenuOrder(doc).indexOf(module.uuid),
+				name: module.name,
+			};
+			findings.push(
+				circumstanceFinding("android-search-choice-duplicate", place, {
+					name: carrier.owner.inputName,
+				}),
+			);
+			continue;
+		}
 		if (named.has(tableId)) continue;
 		const table = byId.get(tableId);
 		if (table === undefined) {
@@ -799,16 +942,23 @@ function tableChoicesUnusable(
 		)
 			continue;
 		named.add(tableId);
-		if (unreadable.has(table.tag)) {
+		if (
+			error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED" &&
+			deniedIndexTags?.has(table.tag)
+		) {
 			findings.push(
 				circumstanceFinding(
-					"table-rows-unreadable",
+					"cannot-read-worker-data",
 					{ kind: "lookup-table", tag: table.tag },
-					{ name: table.tag },
+					{},
 				),
 			);
 			continue;
 		}
+		if (error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED")
+			throw new Error(
+				"A question's choices depend on a lookup index the reading never read. The reading reads the index of every table its project space manages that a choice needs on each platform it judges, a table Nova manages holds its indexes, and the review withdraws the Project's table where it would raise this. Look at projectData/choiceFixtures.ts::readChoiceFixtures and projectData/review.ts::projectDataReview.",
+			);
 		const reported = [...lookupLexicalSlots(table)].find(
 			(slot) =>
 				slot.target.columnId === error.details?.columnId &&
@@ -827,7 +977,11 @@ function tableChoicesUnusable(
 			);
 		findings.push(
 			circumstanceFinding(
-				"table-choices-unusable",
+				error.details?.problem === "runtime-value-length"
+					? "table-value-too-long"
+					: error.code === "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
+						? "table-choice-filter-unverified"
+						: "table-choices-unusable",
 				{ kind: "lookup-table", tag: table.tag },
 				{ name: fieldName(table.tag, wireName) },
 			),

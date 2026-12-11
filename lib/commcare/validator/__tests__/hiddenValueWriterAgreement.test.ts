@@ -1,8 +1,6 @@
 // Hidden Value writer agreement through the complete validator: a Hidden
-// Value that saves to a case property is held to the property's type, so a
-// follow-up question that fills itself from the property never opens on a
-// value it can't cast. Each refusal sits beside the neighbour that differs
-// from it in one fact.
+// Value that saves to a declared property follows that declaration. Mixed
+// inferred writers can store their submitted text and cast at form opening.
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -123,9 +121,12 @@ const validate = (built: BlueprintDoc) =>
 	runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE);
 
 describe("the four Hidden-writer documents", () => {
-	it("A: refuses a registration Hidden Value that saves text where a date question reads it back", () => {
+	it("A: refuses a registration Hidden Value that saves text to a declared date", () => {
 		const errors = validate(
 			doc({
+				properties: [
+					{ name: "visit_date", label: "Visit date", data_type: "date" },
+				],
 				register: [
 					hidden(
 						"stamp",
@@ -154,21 +155,16 @@ describe("the four Hidden-writer documents", () => {
 					valueType: "text",
 					propertyType: "date",
 					consequence: "stops-form",
-					origin: "field",
-					originField: "visit_date",
-					originForm: "Visit",
+					origin: "declared",
 				}),
 			}),
 		]);
-		// The date question opens on the property's value, so text and a date
-		// are not saved as text there, and the message names it.
-		expect(errors[0].details?.castBy).toBe("visit_date");
-		expect(errors[0].message).toBe(
-			'Hidden value "stamp" in "Register" saves text to "visit_date" on "patient", which holds a date (saved by "visit_date" in "Visit"). "visit_date" in "Visit" opens on its value as a date, and would stop on any other kind. You can change the calculation so it gives a date, or save it to another property.',
+		expect(errors[0].message).toContain(
+			"which holds a date (as the case type declares it)",
 		);
 	});
 
-	it("B: keeps a second visible writer under the kind rule", () => {
+	it("B: lets two visible writers infer shared text", () => {
 		const codes = validate(
 			doc({
 				register: [
@@ -182,15 +178,15 @@ describe("the four Hidden-writer documents", () => {
 				followUp: [visitDateQuestion],
 			}),
 		).map(({ code }) => code);
-		expect(codes).toEqual([
-			"FIELD_KIND_WRITERS_DISAGREE",
-			"FIELD_KIND_WRITERS_DISAGREE",
-		]);
+		expect(codes).toEqual([]);
 	});
 
-	it("C: refuses a follow-up Hidden Value copying a text property into the date property", () => {
+	it("C: refuses a follow-up Hidden Value copying a text property into a declared date property", () => {
 		const errors = validate(
 			doc({
+				properties: [
+					{ name: "visit_date", label: "Visit date", data_type: "date" },
+				],
 				register: [noteQuestion],
 				followUp: [visitDateQuestion],
 				checkIn: [hidden("copy", { calculate: "#patient/note" }, "visit_date")],
@@ -373,6 +369,9 @@ describe("one finding per writer, its consequence told by the property's type", 
 	it("refuses a writer whose two results don't fit a date once, naming both paths, beside one that fits", () => {
 		const errors = validate(
 			doc({
+				properties: [
+					{ name: "visit_date", label: "Visit date", data_type: "date" },
+				],
 				register: [
 					hidden(
 						"when",
@@ -447,11 +446,10 @@ describe("one finding per writer, its consequence told by the property's type", 
 	// a case operation's write of it is judged.
 	it.each([
 		{ calculate: "1 + 1", type: "single_select", refused: "wrong-kind" },
-		// A date is saved to text as the day a device submits; a date and
-		// time is not.
+		// Text retains the spelling the untyped case leaf writes.
 		{ calculate: "today()", type: "text", refused: undefined },
-		{ calculate: "now()", type: "text", refused: "wrong-kind" },
-		{ calculate: "#form/tags", type: "text", refused: "wrong-kind" },
+		{ calculate: "now()", type: "text", refused: undefined },
+		{ calculate: "#form/tags", type: "text", refused: undefined },
 		{
 			calculate: "if(#form/flag = 'yes', 1, 'high')",
 			type: "text",
@@ -580,7 +578,7 @@ describe("Hidden Values that alone type a property", () => {
 		).toBe("text");
 	});
 
-	it("leaves a several-choice copy beside text untyped, which every reader takes as text", () => {
+	it("declares text for a shared property written from ordered choices and free text", () => {
 		const tags = f({
 			kind: "multi_select",
 			id: "tags",
@@ -603,7 +601,7 @@ describe("Hidden Values that alone type a property", () => {
 				.caseTypes.find((type) => type.name === "patient")
 				?.properties.find((property) => property.name === "stage_note")
 				?.data_type,
-		).toBeUndefined();
+		).toBe("text");
 		// One writer's own several-choice and text results, the same way.
 		const own = doc({
 			register: [
@@ -618,50 +616,26 @@ describe("Hidden Values that alone type a property", () => {
 		expect(validate(own)).toEqual([]);
 	});
 
-	it("reports each Hidden writer of a disagreement a question that opens on the property would stop on", () => {
-		const errors = validate(
-			doc({
-				register: [hidden("number", { calculate: "1" }, "score")],
-				followUp: [hidden("words", { calculate: "'high'" }, "score")],
-				checkIn: [
-					f({
-						kind: "int",
-						id: "score_seen",
-						label: "Score seen",
-						default_value: "#patient/score",
-					}),
-				],
-			}),
-		);
+	it("lets a whole-number question open on the text two Hidden writers share", () => {
+		const built = doc({
+			register: [hidden("number", { calculate: "1" }, "score")],
+			followUp: [hidden("words", { calculate: "'high'" }, "score")],
+			checkIn: [
+				f({
+					kind: "int",
+					id: "score_seen",
+					label: "Score seen",
+					default_value: "#patient/score",
+				}),
+			],
+		});
+		expect(validate(built)).toEqual([]);
 		expect(
-			errors.map(({ code, location, details }) => [
-				code,
-				location.fieldUuid,
-				details?.reason,
-			]),
-		).toEqual([
-			[
-				"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
-				uuid("number"),
-				"hidden-disagreement",
-			],
-			[
-				"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
-				uuid("words"),
-				"hidden-disagreement",
-			],
-		]);
-		expect(errors[0].message).toBe(
-			'Hidden value "number" in "Register" saves a whole number to "score" on "patient", and other hidden values save text there, so the property has no one type. "score_seen" in "Check-in" opens on its value as a whole number, and would stop on the others. You can make every hidden value that saves there give the same kind of value, change "score_seen" so it starts another way, or save this one to another property.',
-		);
-		expect(errors.map(({ details }) => details?.disagreement)).toEqual([
-			"others",
-			"others",
-		]);
-		expect(errors.map(({ details }) => details?.castBy)).toEqual([
-			"score_seen",
-			"score_seen",
-		]);
+			inferExpressionTypes(built).propertyTypes.get("patient")?.get("score"),
+		).toMatchObject({
+			type: "text",
+			origin: { kind: "joined", types: ["int", "text"] },
+		});
 	});
 
 	it("saves Hidden writers that agree on no type as text where no question opens on the property, a whole number with text and a whole number with a date", () => {
@@ -696,7 +670,7 @@ describe("Hidden Values that alone type a property", () => {
 		});
 	});
 
-	it("leaves a property whose visible writers disagree to their own rule, not to a Hidden Value beside them", () => {
+	it("accepts visible and Hidden writers whose answers share text", () => {
 		const errors = validate(
 			doc({
 				register: [
@@ -722,43 +696,24 @@ describe("Hidden Values that alone type a property", () => {
 				],
 			}),
 		);
-		expect(errors.map((error) => error.code)).toContain(
-			"FIELD_KIND_WRITERS_DISAGREE",
-		);
-		expect(errors.map((error) => error.code)).not.toContain(
-			"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
-		);
+		expect(errors).toEqual([]);
 	});
 
-	it("reports a writer whose own results disagree once, as its own disagreement", () => {
-		const errors = validate(
-			doc({
-				register: [
-					hidden(
-						"mixed",
-						{ calculate: "if(#form/flag = 'yes', 1, now())" },
-						"score",
-					),
-				],
-			}),
-		);
-		expect(errors).toEqual([
-			expect.objectContaining({
-				code: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
-				location: expect.objectContaining({ fieldUuid: uuid("mixed") }),
-				details: expect.objectContaining({
-					reason: "hidden-disagreement",
-					disagreement: "own",
-					paths: JSON.stringify([
-						["if", "then"],
-						["if", "else"],
-					]),
-				}),
-			}),
-		]);
-		expect(errors[0].message).toBe(
-			'Hidden value "mixed" in "Register" saves a whole number or a date and time to "score" on "patient" from different results, so the property has no one type. A form that fills a question from "score" can\'t know what it holds. You can make every result of the calculation give the same kind of value, or save it to another property.',
-		);
+	it("retains numbers and clock values from the branches of one Hidden Value", () => {
+		const built = doc({
+			register: [
+				hidden(
+					"mixed",
+					{ calculate: "if(#form/flag = 'yes', 1, now())" },
+					"score",
+				),
+			],
+		});
+		expect(validate(built)).toEqual([]);
+		expect(
+			inferExpressionTypes(built).propertyTypes.get("patient")?.get("score")
+				?.type,
+		).toBe("text");
 	});
 
 	it("admits a writer copying the property it writes, which stays unknown", () => {
@@ -800,6 +755,9 @@ describe("a date formatted as ISO text", () => {
 		).toEqual(new Set(["date"]));
 		const slashed = validate(
 			doc({
+				properties: [
+					{ name: "visit_date", label: "Visit date", data_type: "date" },
+				],
 				register: [
 					hidden(
 						"stamp",
@@ -861,7 +819,9 @@ describe("a date formatted as ISO text", () => {
 	it("admits a case operation saving it to a date property, beside another pattern refused", () => {
 		const withWrite = (pattern: string) => {
 			const built = doc({
-				properties: [{ name: "visit_date", label: "Visit date" }],
+				properties: [
+					{ name: "visit_date", label: "Visit date", data_type: "date" },
+				],
 				followUp: [visitDateQuestion],
 			});
 			built.forms[CHECK_IN].caseOperations = [
@@ -906,6 +866,9 @@ describe("a starting value on a follow-up", () => {
 		]) {
 			const codes = validate(
 				doc({
+					properties: [
+						{ name: "visit_date", label: "Visit date", data_type: "date" },
+					],
 					followUp: [visitDateQuestion],
 					checkIn: [hidden("seed", source, "visit_date")],
 				}),

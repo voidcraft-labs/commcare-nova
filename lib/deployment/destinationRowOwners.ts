@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import {
 	dataAccessLost,
@@ -6,26 +7,43 @@ import {
 	type ProjectDataGrant,
 } from "@/lib/auth/dataGrant";
 import { NOVA_MCP_FLOOR_SCOPES } from "@/lib/auth-public";
-import { lookupWorkbookPrincipals } from "@/lib/commcare/hq/lookupOwners";
-import type {
-	LookupOwnerKind,
-	WorkbookRowOwners,
-} from "@/lib/commcare/hq/lookupWorkbook";
+import { lookupNamedPrincipals } from "@/lib/commcare/hq/lookupOwners";
+import type { LookupOwnerKind } from "@/lib/commcare/hq/lookupWorkbook";
 import { readTargetWorkerGroup } from "@/lib/commcare/hq/workerGroups";
 import { resolveAppScopeInTransaction } from "@/lib/db/appAccess";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials, lockedConnection } from "@/lib/db/settings";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import { LookupError } from "@/lib/lookup/errors";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { groupAudienceMatches, targetGroupFacts } from "./workerGroupBinding";
+import {
+	canonicalJsonDigest,
+	canonicalJsonText,
+} from "@/lib/utils/canonicalJson";
+import {
+	groupLookupMembersMatch,
+	targetGroupFacts,
+} from "./workerGroupBinding";
 
 export interface DestinationOwnerAccess {
 	scope: { appId: string; projectId: string; actorUserId: string };
 	grant: ProjectDataGrant;
 	target: { server: string; domain: string };
-	purpose?: "publish" | "export";
+	purpose?: "publish" | "export" | "hq-changes";
 }
+export function assignmentOperationScope(
+	purpose: DestinationOwnerAccess["purpose"],
+) {
+	if (purpose === "publish") return "nova.hq.write";
+	if (purpose === "hq-changes") return "nova.hq.import";
+	return "nova.projects.data.export";
+}
+
+export interface TargetLookupRowOwners {
+	users: string[];
+	groups: string[];
+	locations: string[];
+}
+
 interface IntendedOwner {
 	row_id: LookupRowId;
 	kind: "worker" | "place" | "group";
@@ -46,6 +64,8 @@ async function readOwnerState(
 	tx: Transaction<AppDatabase>,
 	access: DestinationOwnerAccess,
 	tableId: LookupTableId,
+	collect?: (row: IntendedOwner) => void,
+	includeDormant = false,
 ) {
 	const { scope, target, grant } = access;
 	const app = await resolveAppScopeInTransaction(
@@ -57,9 +77,7 @@ async function readOwnerState(
 	if (app.projectId !== scope.projectId) return dataAccessLost();
 	const grantKey = await lockProjectDataGrant(tx, scope.actorUserId, grant, [
 		...NOVA_MCP_FLOOR_SCOPES,
-		access.purpose === "publish"
-			? "nova.hq.write"
-			: "nova.projects.data.export",
+		assignmentOperationScope(access.purpose),
 	]);
 	const key = await lockedConnection(tx, scope.actorUserId);
 	if (
@@ -82,12 +100,33 @@ async function readOwnerState(
 		.forShare()
 		.executeTakeFirst();
 	if (
-		table?.worker_access !== "assigned" ||
+		(!includeDormant && table?.worker_access !== "assigned") ||
+		!table ||
+		(includeDormant && !table.hq_taken_over_at) ||
 		(table.hq_server && !table.hq_taken_over_at)
 	)
 		return missing();
-	const state =
-		await sql<IntendedOwner>`SELECT a.row_id,a.kind,a.principal_id,a.app_id,
+	// Hash the original canonical array incrementally. Outstanding downloads
+	// keep the same witness, and a table with many assignment edges never
+	// needs one string containing its entire owner inventory.
+	const prefix = [
+		scope,
+		target,
+		grantKey,
+		app.role,
+		app.baseSeq,
+		key.connection_epoch,
+		key.commcare_username,
+		tableId,
+		table,
+	];
+	const hash = createHash("sha256");
+	hash.update(canonicalJsonText(prefix).slice(0, -1)).update(",[");
+	const groupBindings = new Map<string, IntendedOwner>();
+	let after: IntendedOwner | undefined;
+	for (;;) {
+		const page =
+			await sql<IntendedOwner>`SELECT a.row_id,a.kind,a.principal_id,a.app_id,
 		CASE WHEN a.kind='group' THEN g.remote_id WHEN a.kind='place' AND lp.id IS NOT NULL THEN coalesce(r.remote_id,p.hq_location_id) WHEN a.kind='worker' AND w.uuid IS NOT NULL THEN r.remote_id END remote_id,
 		CASE WHEN a.kind='group' THEN g.confirmed_name WHEN a.kind='place' AND lp.id IS NOT NULL THEN coalesce(r.pushed_identity,p.site_code) WHEN a.kind='worker' AND w.uuid IS NOT NULL THEN r.pushed_identity END name,
 		coalesce(r.push_token::text,g.xmin::text,p.xmin::text) token FROM lookup_row_assignments a
@@ -100,13 +139,27 @@ async function readOwnerState(
 		LEFT JOIN app_organization_state org ON b.id=org.app_id AND org.hq_server=${target.server} AND org.hq_domain=${target.domain}
 		LEFT JOIN app_locations p ON a.kind='place' AND p.app_id=org.app_id AND p.id=a.principal_id AND p.archived_at IS NULL
 		WHERE a.project_id=${scope.projectId} AND a.table_id=${tableId}
-		ORDER BY a.row_id,a.kind,a.app_id,a.principal_id`.execute(tx);
+		${
+			after
+				? sql`AND (a.row_id,a.kind,coalesce(a.app_id,''),a.principal_id) >
+			(${after.row_id}::uuid,${after.kind},${after.app_id ?? ""},${after.principal_id}::uuid)`
+				: sql``
+		}
+		ORDER BY a.row_id,a.kind,coalesce(a.app_id,''),a.principal_id LIMIT 512`.execute(
+				tx,
+			);
+		for (const row of page.rows) {
+			if (after) hash.update(",");
+			hash.update(canonicalJsonText(row));
+			if (row.kind === "group" && !groupBindings.has(row.principal_id))
+				groupBindings.set(row.principal_id, row);
+			collect?.(row);
+			after = row;
+		}
+		if (page.rows.length < 512) break;
+	}
 	const groupFacts = [];
-	for (const groupId of new Set(
-		state.rows
-			.filter((row) => row.kind === "group")
-			.map((row) => row.principal_id),
-	)) {
+	for (const groupId of groupBindings.keys()) {
 		groupFacts.push([
 			groupId,
 			await targetGroupFacts(
@@ -118,20 +171,12 @@ async function readOwnerState(
 			),
 		] as const);
 	}
-	const digest = canonicalJsonDigest([
-		scope,
-		target,
-		grantKey,
-		app.role,
-		app.baseSeq,
-		key.connection_epoch,
-		key.commcare_username,
-		tableId,
-		table,
-		state.rows,
-		groupFacts,
-	]);
-	return { owners: state.rows, groupFacts, digest };
+	const digest = hash
+		.update("],")
+		.update(canonicalJsonText(groupFacts))
+		.update("]")
+		.digest("hex");
+	return { groupBindings, groupFacts, digest };
 }
 
 /** The fixapi workbook accepts names. Verify that each exact spelling resolves
@@ -140,54 +185,69 @@ async function readOwnerState(
 export async function readDestinationRowOwners(
 	access: DestinationOwnerAccess,
 	tableId: LookupTableId,
+	options?: {
+		retainsNativeIds?: boolean;
+		namesForRows?: ReadonlySet<LookupRowId>;
+		includeDormant?: boolean;
+	},
 ) {
-	const start = await withAppTx((tx) => readOwnerState(tx, access, tableId), {
-		isolationLevel: "repeatable read",
-	});
-	const byRow = new Map<
-		LookupRowId,
-		{ users: string[]; groups: string[]; locations: string[] }
-	>();
-	const wanted = new Map<string, string>();
+	const byRow = new Map<LookupRowId, TargetLookupRowOwners>();
+	const idsByRow = new Map<LookupRowId, TargetLookupRowOwners>();
+	const wanted = new Map<string, { id: string; name: string }>();
+	const namedGroups = new Set<string>();
 	const { target } = access;
-	for (const row of start.owners) {
-		if (!row.remote_id || !row.name) return missing();
-		const owners = byRow.get(row.row_id) ?? {
+	const collect = (row: IntendedOwner) => {
+		const requireName =
+			!options?.retainsNativeIds || options.namesForRows?.has(row.row_id);
+		if (!row.remote_id || (requireName && !row.name)) return missing();
+
+		const kind =
+			row.kind === "worker"
+				? "user"
+				: row.kind === "place"
+					? "location"
+					: "group";
+		const rawName = row.name ?? "";
+		const suffix = `@${target.domain}.commcarehq.org`;
+		if (requireName && kind === "user" && !rawName.endsWith(suffix))
+			return missing();
+		const name = kind === "user" ? rawName.slice(0, -suffix.length) : rawName;
+		if (requireName) {
+			if (kind === "group") namedGroups.add(row.principal_id);
+			const key = JSON.stringify([kind, name]);
+			const existing = wanted.get(key);
+			if (existing && existing.id !== row.remote_id) return missing();
+			if (!existing) wanted.set(key, { id: row.remote_id, name });
+		}
+		const ownerKey =
+			kind === "user" ? "users" : kind === "group" ? "groups" : "locations";
+		const named = byRow.get(row.row_id) ?? {
 			users: [],
 			groups: [],
 			locations: [],
 		};
-		let kind: LookupOwnerKind;
-		let name: string;
-		if (row.kind === "worker") {
-			const suffix = "@" + target.domain + ".commcarehq.org";
-			if (!row.name.endsWith(suffix)) return missing();
-			kind = "user";
-			name = row.name.slice(0, -suffix.length);
-			owners.users.push(name);
-		} else if (row.kind === "group") {
-			kind = "group";
-			name = row.name;
-			owners.groups.push(name);
-		} else {
-			kind = "location";
-			name = row.name;
-			owners.locations.push(name);
-		}
-		const key = JSON.stringify([kind, name]);
-		const existing = wanted.get(key);
-		if (existing && existing !== row.remote_id) return missing();
-		wanted.set(key, row.remote_id);
-		byRow.set(row.row_id, owners);
-	}
+		const identified = idsByRow.get(row.row_id) ?? {
+			users: [],
+			groups: [],
+			locations: [],
+		};
+		if (!named[ownerKey].includes(name)) named[ownerKey].push(name);
+		if (!identified[ownerKey].includes(row.remote_id))
+			identified[ownerKey].push(row.remote_id);
+		byRow.set(row.row_id, named);
+		idsByRow.set(row.row_id, identified);
+	};
+	const start = await withAppTx(
+		(tx) =>
+			readOwnerState(tx, access, tableId, collect, options?.includeDormant),
+		{ isolationLevel: "repeatable read" },
+	);
 	const creds = await getHqCredentials(access.scope.actorUserId, target.domain);
 	if (!creds.ok || creds.creds.server !== target.server)
 		return dataAccessLost();
 	const remoteGroups = [];
 	for (const [groupId, local] of start.groupFacts) {
-		const binding = start.owners.find(
-			(row) => row.kind === "group" && row.principal_id === groupId,
-		);
+		const binding = start.groupBindings.get(groupId);
 		if (!binding?.remote_id) return missing();
 		const actual = await readTargetWorkerGroup(
 			creds.creds,
@@ -196,28 +256,22 @@ export async function readDestinationRowOwners(
 		);
 		if (
 			!actual ||
-			actual.name !== binding.name ||
-			!groupAudienceMatches(local, actual)
+			(namedGroups.has(groupId) && actual.name !== binding.name) ||
+			!groupLookupMembersMatch(local, actual)
 		)
 			return missing();
 		remoteGroups.push(actual);
 	}
-	const workbook: WorkbookRowOwners[] = Array.from(
-		byRow,
-		([rowId, owners]) => ({
-			rowId,
-			owners: {
-				user: owners.users,
-				group: owners.groups,
-				location: owners.locations,
-			},
-		}),
-	);
-	const found = await lookupWorkbookPrincipals(
-		creds.creds,
-		target.domain,
-		workbook,
-	);
+	const names = {
+		user: new Set<string>(),
+		group: new Set<string>(),
+		location: new Set<string>(),
+	};
+	for (const key of wanted.keys()) {
+		const [kind, name] = JSON.parse(key) as [LookupOwnerKind, string];
+		names[kind].add(name);
+	}
+	const found = await lookupNamedPrincipals(creds.creds, target.domain, names);
 	const current = new Map<string, Set<string>>();
 	for (const principal of found) {
 		const key = JSON.stringify([principal.kind, principal.name]);
@@ -225,16 +279,22 @@ export async function readDestinationRowOwners(
 		values.add(principal.id);
 		current.set(key, values);
 	}
-	for (const [key, id] of wanted) {
+	for (const [key, { id }] of wanted) {
 		const ids = current.get(key);
 		if (ids?.size !== 1 || !ids.has(id)) return missing();
 	}
-	const end = await withAppTx((tx) => readOwnerState(tx, access, tableId), {
-		isolationLevel: "repeatable read",
-	});
+	const end = await withAppTx(
+		(tx) =>
+			readOwnerState(tx, access, tableId, undefined, options?.includeDormant),
+		{
+			isolationLevel: "repeatable read",
+		},
+	);
 	if (end.digest !== start.digest) return missing();
 	return {
 		byRow,
+		idsByRow,
+		remoteGroups,
 		localDigest: end.digest,
 		digest: canonicalJsonDigest([start.digest, remoteGroups]),
 	};

@@ -1,12 +1,14 @@
 import {
 	type ResultDetailTextWire,
 	resultDetailTextWire,
+	resultRosterNode,
 } from "../../suite/case-list/resultDetailText";
 import {
 	type FormSyntax,
 	needsInstanceDeclaration,
 	visitSyntax,
 } from "../../xpath/formSyntax";
+import { w } from "../../xpath/wire/builders";
 import { serializeWire } from "../../xpath/wire/serialize";
 import { sameSyntax } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
@@ -66,8 +68,144 @@ export function readResultDetailText(
 		: undefined;
 }
 
+/**
+ * A count is nonnegative. These tests distinguish an absent results roster
+ * from a present one without depending on its size.
+ */
+function rosterBranch(
+	condition: FormSyntax,
+	count: FormSyntax,
+): "then" | "else" | undefined {
+	const node = ungroup(condition);
+	if (!node) return;
+	const negated = call(node, "not", 1);
+	if (negated) {
+		const branch = rosterBranch(negated[0], count);
+		if (branch !== undefined) return branch === "then" ? "else" : "then";
+		return;
+	}
+	if (node.kind !== "binary") return;
+	const left = ungroup(node.left);
+	const right = ungroup(node.right);
+	if (!left || !right) return;
+	const leftCounts = sameSyntax(left, count);
+	const operand = leftCounts ? right : left;
+	if (operand.kind !== "number" || (!leftCounts && !sameSyntax(right, count)))
+		return;
+	const threshold = operand.value;
+	if (node.op === "=" || node.op === "!=") {
+		if (threshold === 0) return node.op === "=" ? "else" : "then";
+		return;
+	}
+	const comparison = node.op;
+	const evaluate = (size: number) => {
+		const a = leftCounts ? size : threshold;
+		const b = leftCounts ? threshold : size;
+		switch (comparison) {
+			case ">":
+				return a > b;
+			case "<":
+				return a < b;
+			case ">=":
+				return a >= b;
+			case "<=":
+				return a <= b;
+		}
+	};
+	// The comparison is monotone over the nonnegative integers.
+	const positive = evaluate(1);
+	if (positive === evaluate(Infinity) && positive !== evaluate(0))
+		return positive ? "then" : "else";
+}
+
+function splitRosterFormula(
+	node: FormSyntax,
+	rosterName: string,
+): { readonly result: FormSyntax; readonly local: FormSyntax } | undefined {
+	const roster = readFormSyntax(
+		serializeWire(w.call("count", [resultRosterNode(rosterName)]), {
+			target: "hq-json",
+			interpolation: "none",
+		}).text,
+	);
+	if (!roster.ok || !roster.node) return;
+	const outer = call(node, "if", 3) ?? call(node, "cond", 3);
+	if (outer === undefined) return;
+	const branch = rosterBranch(outer[0], roster.node);
+	if (branch === "then") return { result: outer[1], local: outer[2] };
+	if (branch === "else") return { result: outer[2], local: outer[1] };
+}
+
+/** Compare both arms after recognizing two equivalent tests for a result row. */
+export function sameGuardedSearchResultFormula(
+	original: string,
+	printed: string,
+	rosterName: string,
+): boolean {
+	const source = readFormSyntax(original);
+	const emission = readFormSyntax(printed);
+	if (!source.ok || !source.node || !emission.ok || !emission.node)
+		return false;
+	const a = splitRosterFormula(source.node, rosterName);
+	const b = splitRosterFormula(emission.node, rosterName);
+	return (
+		a !== undefined &&
+		b !== undefined &&
+		sameSyntax(a.result, b.result) &&
+		sameSyntax(a.local, b.local)
+	);
+}
+
+/** Split an authored lazy roster choice into separately typed slots. A
+ * Search-only screen can also keep an unguarded value when it has no local
+ * evaluation. The reader checks supply and reachability before allowing it. */
+export function readSearchResultFormula(
+	source: string,
+	options: {
+		readonly roster: string;
+		readonly inputInstance: string;
+		readonly searchOnly: boolean;
+		/** Keep an unguarded value only where it reads the answers and never the
+		 *  results themselves: one an ordinary calculation could hold too. This is
+		 *  `lib/domain/searchResultDetail.ts::readsOnlySearchAnswers` read on the
+		 *  wire it prints, before the formula is parsed into an expression. */
+		readonly answersOnly?: boolean;
+	},
+): { readonly result: string; readonly local?: string } | undefined {
+	const parsed = readFormSyntax(source);
+	if (!parsed.ok || !parsed.node) return;
+	const results = options.inputInstance.slice("search-input:".length);
+	const reads = (root: FormSyntax, id: string): boolean => {
+		let found = false;
+		visitSyntax(root, (node) => {
+			const args = call(node, "instance", 1);
+			if (literalText(ungroup(args?.[0])) === id) found = true;
+		});
+		return found;
+	};
+	const readsSearch = (root: FormSyntax): boolean =>
+		reads(root, options.inputInstance) || reads(root, results);
+	const branches = splitRosterFormula(parsed.node, options.roster);
+	if (branches !== undefined) {
+		const { result, local } = branches;
+		if (readsSearch(local)) return;
+		return {
+			result: source.slice(result.from, result.to),
+			local: source.slice(local.from, local.to),
+		};
+	}
+	if (
+		options.searchOnly &&
+		(options.answersOnly === true
+			? reads(parsed.node, options.inputInstance) &&
+				!reads(parsed.node, results)
+			: readsSearch(parsed.node))
+	)
+		return { result: source };
+}
+
 function readDetail(node: FormSyntax): ResultDetailTextWire | undefined {
-	const outer = call(node, "if", 3);
+	const outer = call(node, "if", 3) ?? call(node, "cond", 3);
 	const localText = literalText(ungroup(outer?.[2]));
 	if (localText === undefined) return;
 	const text = literalText(ungroup(outer?.[1]));

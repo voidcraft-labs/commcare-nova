@@ -1,7 +1,11 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
-import { previewSearchesOnEntry } from "@/lib/routing/previewSearchHistory";
+import type { BlueprintDoc } from "@/lib/domain";
+import {
+	previewSearchesOnEntry,
+	type RecordedPreviewSearch,
+} from "@/lib/routing/previewSearchHistory";
 import {
 	beginPreviewStandingSearch,
 	readCurrentPreviewSearchContexts,
@@ -18,7 +22,11 @@ import {
 	useBuilderSession,
 	useBuilderSessionApi,
 } from "@/lib/session/provider";
-import type { PreviewSearchState } from "@/lib/session/types";
+import type {
+	PreviewSearchAnswers,
+	PreviewSearchState,
+} from "@/lib/session/types";
+import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import { previewStandingSearch } from "../searchStanding";
 
 /** A module's search as the screen on show holds it: the session's context
@@ -42,6 +50,36 @@ export function usePreviewStandingSearchState(
 		);
 		return previewStandingSearch(held[moduleUuid], standing);
 	}, [contexts, moduleUuid, standing, state]);
+}
+
+/** Completed query data retained by this navigation entry. */
+export function useCompletedStandingSearchAnswers(
+	doc: BlueprintDoc,
+): ReadonlyMap<RecordedPreviewSearch["moduleUuid"], PreviewSearchAnswers> {
+	const session = usePreviewSessionId();
+	const contexts = usePreviewSearchContexts(session);
+	return useMemo(
+		() =>
+			new Map(
+				Object.values(contexts).flatMap(({ moduleUuid, state }) =>
+					state.kind === "completed"
+						? [
+								[
+									moduleUuid,
+									Object.fromEntries(
+										searchInputInstanceValues(
+											doc.modules[moduleUuid]?.caseListConfig?.searchInputs ??
+												[],
+											new Map(Object.entries(state.answers)),
+										),
+									),
+								] as const,
+							]
+						: [],
+				),
+			),
+		[contexts, doc],
+	);
 }
 
 /** The full query history that an entry can inherit, including the

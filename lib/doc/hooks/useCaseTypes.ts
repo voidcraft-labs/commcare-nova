@@ -20,13 +20,23 @@ import {
 	materializableCaseTypes,
 	propertyAgreedType,
 } from "@/lib/domain";
-import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import {
+	effectiveWorkerCaseType,
+	entryCaseTypes,
+} from "@/lib/domain/effectiveCaseTypes";
 import { useBlueprintDoc } from "./useBlueprintDoc";
 
 const EMPTY: readonly CaseType[] = [];
 
 export function useCaseTypes(): CaseType[] {
 	return useBlueprintDoc((s) => s.caseTypes ?? (EMPTY as CaseType[]));
+}
+
+/** The worker case fields offered when choosing a case destination. */
+export function useWorkerRecordCaseType(enabled = true): CaseType | undefined {
+	return useBlueprintDoc((doc) =>
+		enabled ? effectiveWorkerCaseType(doc) : undefined,
+	);
 }
 
 /**

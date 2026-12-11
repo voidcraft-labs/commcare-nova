@@ -52,7 +52,7 @@ export const SERVER_ORDER_RECORD_KEYS: ReadonlySet<string> = new Set([
  * under a name Nova keeps for a record's own information or CommCare's
  * reserved words (`status` without `@` is what a form saved as `status`, not
  * the record's open or closed state). Nova's catalog holds no such property,
- * so no order of Nova's names it.
+ * so an order keeps the literal index key.
  */
 export function serverOrderKeyNovaReserves(key: string): boolean {
 	return (
@@ -61,48 +61,48 @@ export function serverOrderKeyNovaReserves(key: string): boolean {
 	);
 }
 
-/** The reason a key cannot order the results of a server search. */
-function orderKeyRefusal(key: string): "reserved" | "device-only" | undefined {
+/** The inventory class of an independently named key in the Search index. */
+function specialIndexKey(key: string): "reserved" | "device-only" | undefined {
 	if (serverOrderKeyNovaReserves(key)) return "reserved";
 	if (isDeviceOnlyCaseProperty(key)) return "device-only";
 }
 
-/** The built-in receiver cannot sort on an unmapped index subfield. The
- * analyzed phonetic field exists, so its behavior is outside this finding. */
-export function unmappedSingleOrderComparison(text: string): boolean {
-	const [key, comparison, ...more] = text.replace(/^[+-]+/, "").split(":");
-	return (
-		key !== undefined &&
-		comparison !== undefined &&
-		more.length === 0 &&
-		!SERVER_ORDER_RECORD_KEYS.has(key) &&
-		orderKeyRefusal(key) === undefined &&
-		authoredCasePropertyNameSchema.safeParse(key).success &&
-		/^[A-Za-z][A-Za-z0-9_-]*$/.test(comparison) &&
-		!["exact", "numeric", "date", "phonetic"].includes(comparison)
-	);
+/** The built-in index defines only three sortable subfields. Its phonetic
+ * subfield is analyzed text. An empty comparison replaces every earlier
+ * sort, including a term Elasticsearch would otherwise reject. */
+export function invalidOrderRows(texts: readonly string[]): Set<number> {
+	const invalid = new Set<number>();
+	for (const [index, text] of texts.entries()) {
+		for (const term of text.split(",")) {
+			const [, comparison = "exact"] = term.split(":");
+			if (comparison === "") invalid.clear();
+			else if (!["exact", "numeric", "date"].includes(comparison))
+				invalid.add(index);
+		}
+	}
+	return invalid;
 }
 
-function orderRefusal(keys: readonly string[]) {
-	const reasons = keys.map(orderKeyRefusal);
+function specialIndexClass(keys: readonly string[]) {
+	const reasons = keys.map(specialIndexKey);
 	if (reasons.includes("reserved")) return "reserved";
 	if (reasons.includes("device-only")) return "device-only";
 }
 
-/** A refusal for an order in a literal Search filter. */
-export function requestOrderTextRefusal(text: string) {
-	return orderRefusal(
+/** The special index keys used by a literal Search filter. */
+export function defaultOrderIndexClass(text: string) {
+	return specialIndexClass(
 		text
 			.split(",")
 			.map((part) => part.replace(/^[-+]+/, "").split(":")[0] ?? ""),
 	);
 }
 
-/** A refusal for the dedicated sort rows saved in Search settings. */
-export function dedicatedOrderRefusal(value: unknown) {
+/** The special index keys in the dedicated sort rows saved in Search settings. */
+export function dedicatedOrderIndexClass(value: unknown) {
 	return !Array.isArray(value)
 		? undefined
-		: orderRefusal(
+		: specialIndexClass(
 				value.flatMap((row) =>
 					row !== null &&
 					typeof row === "object" &&
@@ -114,7 +114,10 @@ export function dedicatedOrderRefusal(value: unknown) {
 }
 
 /** The key HQ's index holds a term's value under. */
-export function requestOrderKey(term: Term): string {
+export function requestOrderKey(
+	term: Pick<Term, "property" | "recordName" | "literalKey">,
+): string {
+	if (term.literalKey) return term.property;
 	if (term.recordName) return "name";
 	for (const [wire, property] of Object.entries(ATTRIBUTE_KEYS))
 		if (term.property === property) return wire;
@@ -129,9 +132,13 @@ function readTerm(
 	const attribute = Object.entries(ATTRIBUTE_KEYS).find(
 		([wire]) => wire === key,
 	)?.[1];
-	if (orderKeyRefusal(key) !== undefined) return;
 	const property = attribute ?? (key === "name" ? "case_name" : key);
-	if (!authoredCasePropertyNameSchema.safeParse(property).success) return;
+	const literalKey =
+		specialIndexKey(key) !== undefined ||
+		// HQ's index can name a saved property that its Data Dictionary cannot catalog.
+		property.length > 255 ||
+		!authoredCasePropertyNameSchema.safeParse(property).success;
+	if (literalKey && (/^[-+]/.test(key) || /[:,]/.test(key))) return;
 	if (
 		comparison !== "exact" &&
 		comparison !== "numeric" &&
@@ -140,6 +147,7 @@ function readTerm(
 		return;
 	return {
 		property,
+		...(literalKey && { literalKey: true as const }),
 		...(key === "name" && { recordName: true as const }),
 		comparison:
 			comparison === "exact"
@@ -208,107 +216,162 @@ export function readDedicatedOrder(
 export function requestOrderText(order: SearchFilterOrder): string {
 	return order
 		.map((term) => {
-			if (term.comparison === "discarded")
-				return `${term.savedDirectionSigns}${term.property}:${term.savedComparison}`;
-			if (term.comparison === "indexed-fallback")
-				return `${term.direction === "descending" ? "-" : "+"}${term.property}::${term.savedSuffix ?? "ignored"}`;
+			if (term.comparison === "discarded") {
+				const key = term.literalKey ? term.property : requestOrderKey(term);
+				const comparison =
+					term.savedComparison === null ? "" : `:${term.savedComparison}`;
+				return `${term.savedDirectionSigns}${key}${comparison}${term.savedSuffix === undefined ? "" : `:${term.savedSuffix}`}`;
+			}
+			const signs =
+				term.savedDirectionSigns ??
+				(term.direction === "descending" ? "-" : "+");
+			if (term.comparison === "indexed-fallback") {
+				const suffix =
+					term.savedSuffix === null ? "" : `:${term.savedSuffix ?? "ignored"}`;
+				return `${signs}${requestOrderKey(term)}:${suffix}`;
+			}
 			return (
-				(term.implicitDirection
-					? ""
-					: term.direction === "descending"
-						? "-"
-						: "+") +
+				(term.implicitDirection ? "" : signs) +
 				requestOrderKey(term) +
-				(term.implicitComparison ? "" : `:${WIRE_COMPARISON[term.comparison]}`)
+				(term.implicitComparison
+					? ""
+					: `:${WIRE_COMPARISON[term.comparison]}`) +
+				(term.savedSuffix === undefined ? "" : `:${term.savedSuffix}`)
 			);
 		})
 		.join(",");
 }
 
-/** The retained wire spellings of the built-in index reset. The
- * caller verifies the whole built-in search before claiming this term. */
-export function readIndexResetOrderText(
-	text: string,
-): SearchFilterOrder | undefined {
-	const [prefix, ...resets] = text.split(",");
-	if (resets.length > 2) return;
-	const single = resets.length === 0;
-	const terms: SearchFilterOrder = [];
-	for (const [index, value] of (single ? [prefix] : resets).entries()) {
-		const [signedProperty, blank, suffix, ...extra] = value.split(":");
-		const direction = signedProperty.startsWith("-")
-			? "descending"
-			: "ascending";
-		if (
-			(!signedProperty.startsWith("+") &&
-				!(single && direction === "descending")) ||
-			blank !== "" ||
-			suffix !== (single || index === 1 ? "ignored" : "obsolete") ||
-			extra.length
-		)
-			return;
-		const property = signedProperty.slice(1);
-		if (!indexedResetProperty(property)) return;
-		terms.push({
-			property,
-			comparison: "indexed-fallback",
-			direction,
-			...(suffix === "obsolete" && { savedSuffix: suffix }),
-		});
+/** HQ reads the results of all order expressions and prompts in the order received.
+ * A colon with no comparison resets the entire order, including an earlier
+ * unmapped comparison. Without a colon the comparison is exact. */
+export function evaluatedRequestOrder(values: readonly string[]) {
+	type Key = {
+		key: string;
+		direction: "asc" | "desc";
+		type: "number" | "text" | "date";
+		missing?: "last";
+	};
+	const order: Key[] = [];
+	let unsupported: string | undefined;
+	for (const text of values) {
+		for (const part of text.split(",")) {
+			const [key, comparison = "exact"] = part.replace(/^[+-]+/, "").split(":");
+			const direction = part.startsWith("-") ? "desc" : "asc";
+			if (comparison === "") {
+				order.length = 0;
+				unsupported = undefined;
+				for (const type of ["number", "date", "text"] as const)
+					order.push({ key, direction, type, missing: "last" });
+			} else if (
+				comparison === "exact" ||
+				comparison === "numeric" ||
+				comparison === "date"
+			) {
+				order.push({
+					key,
+					direction,
+					type:
+						comparison === "exact"
+							? "text"
+							: comparison === "numeric"
+								? "number"
+								: "date",
+				});
+			} else {
+				unsupported = comparison;
+			}
+		}
 	}
-	if (single) return terms;
-	const earlier = readRequestOrderText(prefix);
-	if (
-		earlier?.order.length !== 1 ||
-		earlier.order[0].comparison !== "date" ||
-		earlier.order[0].direction !== "descending" ||
-		requestOrderText(earlier.order) !== prefix
-	)
-		return;
-	return [earlier.order[0], ...terms];
+	return unsupported === undefined
+		? ({ order } as const)
+		: ({ unsupported } as const);
 }
 
-/** The signed spelling of a literal order that an independently verified later reset discards. */
-export function readDiscardedOrderText(
-	text: string,
-): SearchFilterOrder | undefined {
-	if (!unmappedSingleOrderComparison(text)) return;
-	const [signedKey, savedComparison] = text.split(":");
-	if (
-		signedKey === undefined ||
-		savedComparison === undefined ||
-		savedComparison.length > 64
-	)
-		return;
-	const property = signedKey.replace(/^[+-]+/, "");
-	const savedDirectionSigns = signedKey.slice(
-		0,
-		signedKey.length - property.length,
-	);
-	switch (savedDirectionSigns) {
-		case "":
-		case "+":
-		case "-":
-		case "++":
-		case "+-":
-		case "-+":
-		case "--":
-			return [
-				{
-					property,
+/** Read all literal default orders in the sequence the built-in receiver
+ * consumes. An empty comparison discards every earlier term, including those
+ * in preceding filter rows. Each filter keeps its own identity and spelling. */
+export function readBuiltInOrderRows(
+	texts: readonly string[],
+): SearchFilterOrder[] | undefined {
+	let laterReset = false;
+	const result: SearchFilterOrder[] = [];
+	for (const text of texts.toReversed()) {
+		const row: SearchFilterOrder = [];
+		for (const part of text.split(",").reverse()) {
+			const signs = part.match(/^[+-]*/)?.[0] ?? "";
+			const [key, comparison, ...tail] = part.slice(signs.length).split(":");
+			const direction = signs.startsWith("-") ? "descending" : "ascending";
+			const suffix = tail.length ? tail.join(":") : undefined;
+			const spelledSigns =
+				signs === (direction === "descending" ? "-" : "+")
+					? {}
+					: { savedDirectionSigns: signs };
+			const indexed = readTerm(key, "exact", direction);
+			if (!indexed || (indexed.literalKey && laterReset && comparison !== "")) {
+				if (!laterReset) return;
+				row.push({
+					property: key,
+					literalKey: true,
 					comparison: "discarded",
-					savedComparison,
-					savedDirectionSigns,
-				},
-			];
+					savedComparison: comparison ?? null,
+					savedDirectionSigns: signs,
+					...(suffix !== undefined && { savedSuffix: suffix }),
+				});
+				continue;
+			}
+			const target = {
+				property: indexed.property,
+				...(indexed.literalKey && { literalKey: indexed.literalKey }),
+				...(indexed.recordName && { recordName: indexed.recordName }),
+			};
+			if (comparison === "") {
+				laterReset = true;
+				row.push({
+					...target,
+					comparison: "indexed-fallback",
+					direction,
+					...spelledSigns,
+					...(suffix !== "ignored" && { savedSuffix: suffix ?? null }),
+				});
+				continue;
+			}
+			const term = readTerm(key, comparison ?? "exact", direction);
+			if (term) {
+				row.push({
+					...term,
+					...(signs ? spelledSigns : { implicitDirection: true as const }),
+					...(comparison === undefined && {
+						implicitComparison: true as const,
+					}),
+					...(suffix !== undefined && { savedSuffix: suffix }),
+				});
+				continue;
+			}
+			if (!laterReset || !comparison) return;
+			row.push({
+				...target,
+				comparison: "discarded",
+				savedComparison: comparison,
+				savedDirectionSigns: signs,
+				...(suffix !== undefined && { savedSuffix: suffix }),
+			});
+		}
+		result.push(row.reverse());
 	}
+	return result.reverse();
 }
 
-export function indexedResetProperty(property: string): boolean {
+export function isIndependentSearchIndexKey(key: string): boolean {
+	return readTerm(key, "exact", "ascending")?.literalKey === true;
+}
+
+export function indexedResetProperty(
+	term: Pick<Term, "property" | "recordName" | "literalKey">,
+): boolean {
 	return (
-		authoredCasePropertyNameSchema.safeParse(property).success &&
-		!SERVER_ORDER_RECORD_KEYS.has(property) &&
-		orderKeyRefusal(property) === undefined
+		readTerm(requestOrderKey(term), "exact", "ascending")?.property ===
+		term.property
 	);
 }
 
@@ -344,6 +407,10 @@ export function readRequestOrderText(
 		});
 	}
 	// The two source rewrites have independent first-publish controls.
-	if (removedSuffix && repeatedSigns) return;
+	if (
+		(removedSuffix && repeatedSigns) ||
+		((removedSuffix || repeatedSigns) && order.some((term) => term.literalKey))
+	)
+		return;
 	return { order: order as SearchRequestOrder, removedSuffix };
 }

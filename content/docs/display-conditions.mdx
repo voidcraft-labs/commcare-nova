@@ -81,6 +81,12 @@ depends on the module it sits in:
 
 **Worker record** reads information saved on the person's own record. **Sign-in information** reads the values the device received for this session. Choose the source that holds the value your rule uses. A worker's team may be supplied at sign-in, while the date they finished training may be saved on their record.
 
+In a form formula, `<`, `<=`, `>`, and `>=` can read a Text or Choice
+answer as a number. For example, a code of `02` compares as 2. Text that
+CommCare cannot convert does not satisfy the comparison. To check for a
+specific code, use equals. The rule applies inside calculations and
+conditions in the form.
+
 A date can be compared with before or after. A time of day can't: CommCare
 compares these as numbers and a time is not one, so the condition would never
 be true. The editor offers before, after and between for a number or a date,

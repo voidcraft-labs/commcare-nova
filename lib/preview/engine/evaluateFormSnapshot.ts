@@ -13,15 +13,16 @@ import {
 	moduleUuidOfForm,
 	reachableCaseTypes,
 	resolveAppLanguage,
+	type Uuid,
 } from "@/lib/domain";
+import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import {
-	formEntryRecord,
-	ownFormSelectionIndex,
-} from "@/lib/domain/advancedEntryDatums";
-import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
+	APP_TEST_RECORD_LIMIT,
+	previewCaseSelectionMaximum,
+} from "@/lib/domain/caseSelectionLimits";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { menuOffersRecordType } from "@/lib/domain/modules";
 import { projectProseTemplate } from "@/lib/domain/prose";
-import type { PreviewEntryChoice } from "@/lib/session/types";
 import { previewPlatformRules } from "../platform";
 import {
 	dataRefusalCopy,
@@ -36,7 +37,10 @@ import { deserializeXPathWorkerValue } from "../xpath/workerProjection";
 import type { XPathRuntimeError } from "../xpath/workerProtocol";
 import { SetvalueRefusal, type SetvalueRefusalDetails } from "./answerCast";
 import { caseDatabaseToFormPreloads } from "./caseDataBindingClient";
-import { choiceAnswerDiagnosticMessage } from "./choiceAnswerDiagnostic";
+import {
+	choiceAnswerDiagnosticMessage,
+	inlineChoiceUnavailable,
+} from "./choiceAnswerDiagnostic";
 import {
 	type PreviewDataRefusal,
 	previewDataRefusalOf,
@@ -46,7 +50,11 @@ import {
 import { buildEngineInput } from "./engineInput";
 import { entrySessionData } from "./entrySessionData";
 import { evaluationAnswerValue } from "./formAnswerValue";
-import { FormEngine, type FormEngineAsyncEvaluator } from "./formEngine";
+import {
+	FormEngine,
+	type FormEngineAsyncEvaluator,
+	type FormEngineEntryCheckpoint,
+} from "./formEngine";
 import type {
 	FormEvaluationContext,
 	FormEvaluationFault,
@@ -60,6 +68,7 @@ import {
 import { projectFormPresentation } from "./formPresentation";
 import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
+import { openingRecordChoices } from "./namedFormOpeningRecords";
 import { openingCaseAssignments } from "./openingCaseAssignments";
 import { openingSearchAnswers } from "./openingSearchAnswers";
 import { searchInputInstanceValues } from "./runtimeBindings";
@@ -152,6 +161,7 @@ function dataRefusalSentence(
 export interface AuthorizedOpening {
 	readonly includeActivity: boolean;
 	readonly entryKey: string;
+	readonly routeModuleUuid?: Uuid;
 	readonly session: import("./entrySessionData").EntrySessionData;
 	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;
 	readonly startingSearchAnswers?: readonly (readonly [string, string])[];
@@ -186,6 +196,7 @@ export async function evaluateAuthorizedFormOpeningSnapshot(
 ): Promise<{
 	readonly activity?: ActivityText;
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
+	readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 }> {
 	const result = await runFormSnapshot(doc, input, context, authorized);
 	if (!("opening" in result) || result.opening === undefined)
@@ -199,8 +210,13 @@ async function runFormSnapshot(
 	context: FormEvaluationContext,
 	authorized?: AuthorizedOpening,
 ) {
-	const moduleUuid = moduleUuidOfForm(doc, input.formUuid);
-	const module = moduleUuid ? doc.modules[moduleUuid] : undefined;
+	const moduleUuid =
+		authorized?.routeModuleUuid ??
+		context.session?.routeModuleUuid ??
+		moduleUuidOfForm(doc, input.formUuid);
+	const module = moduleUuid
+		? menuWithInheritedCaseSettings(doc, moduleUuid)
+		: undefined;
 	const engineInput = buildEngineInput(
 		doc,
 		input.formUuid,
@@ -219,30 +235,32 @@ async function runFormSnapshot(
 		authorized === undefined && context.session?.entryChoices === undefined
 			? openingRecordChoices(doc, input, context)
 			: undefined;
-	const ids = opening?.ownCaseIds ?? input.caseIds ?? [];
-	if (new Set(ids).size !== ids.length)
+	const initialIds = opening?.ownCaseIds ?? input.caseIds ?? [];
+	if (new Set(initialIds).size !== initialIds.length)
 		throw new FormEvaluationInputError("Select each record once.");
 	const record = formEntryRecord(doc, input.formUuid);
 	const needsRecord = record.requiresCase;
-	if (opening === undefined && needsRecord !== ids.length > 0)
+	if (opening === undefined && needsRecord !== initialIds.length > 0)
 		throw new FormEvaluationInputError(
 			needsRecord
 				? "Select an existing record to evaluate this form."
 				: "This form does not load a selected record.",
 		);
-	const maximum = previewCaseSelectionMaximum(
-		caseSelectionMaximum(record.menu ?? {}),
-	);
-	if (ids.length > maximum)
+	const authoredMaximum = caseSelectionMaximum(record.menu ?? {});
+	const maximum = authorized
+		? authoredMaximum
+		: context.appTest
+			? Math.min(authoredMaximum, APP_TEST_RECORD_LIMIT)
+			: previewCaseSelectionMaximum(authoredMaximum);
+	if (initialIds.length > maximum)
 		throw new FormEvaluationInputError(
 			`This form accepts at most ${maximum} selected records.`,
 		);
-	for (const id of ids) {
-		const row = context.cases.rows.find((row) => row.case_id === id);
-		if (!row || !menuOffersRecordType(module, row.case_type))
-			throw new FormEvaluationInputError(
-				"A selected record is unavailable to this worker or has a different type.",
-			);
+	const pendingRecords = new Set(initialIds);
+	const rowsById = new Map<string, (typeof context.cases.rows)[number]>();
+	for (const row of context.cases.rows) {
+		if (pendingRecords.size === 0) break;
+		if (pendingRecords.delete(row.case_id)) rowsById.set(row.case_id, row);
 	}
 	/* A device reaches a form that reads what its search found only through
 	 * that search, so without the search's snapshot the form cannot open. */
@@ -265,30 +283,26 @@ async function runFormSnapshot(
 		throw new FormEvaluationInputError(
 			`${runtimeMessage(language, "searchResultsRefusalTitle")}. ${runtimeMessage(language, "searchResultsRefusalBody")}`,
 		);
-	const reachable = reachableCaseTypes(
-		record.contentCaseType,
-		doc.caseTypes ?? [],
-	);
-	const caseData =
-		ids.length === 1 && caseSelectionCardinality(record.menu ?? {}) === "single"
-			? caseDatabaseToFormPreloads(context.cases, ids[0], reachable)
-			: undefined;
 	/* The entry key comes first: the entry's session mints its created cases'
 	 * ids from it, and the engine reads them as `session/data`. */
 	const entryKey =
-		authorized?.entryKey ?? context.entry?.entryKey ?? randomUUID();
+		authorized?.entryKey ??
+		context.entry?.entryKey ??
+		context.checkedOpening?.entryKey ??
+		randomUUID();
 	const session =
 		authorized?.session ??
 		entrySessionData(doc, input.formUuid, {
 			appId: context.session?.appId,
+			routeModuleUuid: context.session?.routeModuleUuid,
 			entryChoices: opening?.entryChoices ?? context.session?.entryChoices,
-			heldEntryValues: context.session?.heldEntryValues,
+			heldEntryValues:
+				context.checkedOpening?.heldEntryValues ??
+				context.session?.heldEntryValues,
 			lookupData: previewLookupData(context.lookup),
 			entryKey,
-			boundCases: ids.map((caseId) => {
-				const caseName = context.cases.rows.find(
-					(row) => row.case_id === caseId,
-				)?.case_name;
+			boundCases: initialIds.map((caseId) => {
+				const caseName = rowsById.get(caseId)?.case_name;
 				return caseName === undefined ? { caseId } : { caseId, caseName };
 			}),
 			menuSelections: context.session?.menuSelections ?? {},
@@ -305,6 +319,47 @@ async function runFormSnapshot(
 		throw new FormEvaluationInputError(
 			`This form opens with “${session.nextSelection.name}”, a record the worker chooses from a list. Name a record for it in openingRecords.`,
 		);
+	// A shared Advanced entry can replace the form's primary record. A
+	// calculated ID is checked for existence in the worker's restore. The
+	// expected type describes the field in the editor, so the resolved datum
+	// can legitimately supply a record of another type.
+	const selection = record.selection;
+	const resolvedId =
+		opening && selection && selection.source.kind !== "choose"
+			? session.reachedCaseIds.get(selection.uuid)
+			: undefined;
+	const ids = resolvedId ? [resolvedId] : initialIds;
+	if (resolvedId) {
+		const row = context.cases.rows.find(
+			({ case_id }) => case_id === resolvedId,
+		);
+		if (row) rowsById.set(resolvedId, row);
+	}
+	for (const id of ids) {
+		const row = rowsById.get(id);
+		if (
+			!row ||
+			!(selection
+				? row.case_type === record.caseType ||
+					record.menu?.caseListConfig?.additionalCaseTypes?.includes(
+						row.case_type,
+					) ||
+					(record.calculatedId &&
+						session.reachedCaseIds.get(selection.uuid) === id)
+				: menuOffersRecordType(module, row.case_type))
+		)
+			throw new FormEvaluationInputError(
+				"A selected record is unavailable to this worker or has a different type.",
+			);
+	}
+	const reachable = reachableCaseTypes(
+		record.contentCaseType,
+		doc.caseTypes ?? [],
+	);
+	const caseData =
+		ids.length === 1 && caseSelectionCardinality(record.menu ?? {}) === "single"
+			? caseDatabaseToFormPreloads(context.cases, ids[0], reachable)
+			: undefined;
 	/* The engine refuses a form as it opens where Core does (a case block
 	 * reading worker information the worker lacks, an owner moved to no
 	 * place), so that refusal is the form's, worded as Preview words it. */
@@ -337,6 +392,8 @@ async function runFormSnapshot(
 						new Map(
 							providedSearchAnswers?.map(({ name, value }) => [name, value]),
 						),
+						/* Supplied answers name a range's parts as a caller does. */
+						"tool",
 					);
 		engine = new FormEngine(
 			{
@@ -355,9 +412,11 @@ async function runFormSnapshot(
 			context.cases,
 			{
 				stagedAsync: true,
+				entryKey,
 				viewerTimeZone: authorized?.viewerTimeZone,
 				captureOpeningCaseIds: authorized !== undefined || context.captureEntry,
 				device: context.device,
+				locationFix: context.locationFix,
 				sessionData: session.data,
 				selectedCases: session.selectedCases,
 				...(session.searches === undefined
@@ -412,6 +471,7 @@ async function runFormSnapshot(
 				code: result.error.code,
 				...(result.error.reason ? { reason: result.error.reason } : {}),
 			});
+		if (result.choices !== undefined) return result.choices;
 		return result.nodesetValues === undefined
 			? deserializeXPathWorkerValue(result.value)
 			: { kind: "nodeset-values", values: result.nodesetValues };
@@ -433,10 +493,12 @@ async function runFormSnapshot(
 	const fieldAt = (path: string) =>
 		fieldsByPath.get(path.replace(/\[\d+\]/g, ""));
 	const checkChoiceAnswers = () => {
+		const rules = previewPlatformRules(context.device.platform);
+		if (rules.unavailableInlineChoice !== "display") return;
 		const issue = engine.choiceAnswerDiagnostic();
 		if (issue !== undefined)
 			throw new FormEvaluationInputError(
-				`Nova Preview check: ${choiceAnswerDiagnosticMessage(issue, previewPlatformRules(context.device.platform))}`,
+				`Nova Preview check: ${choiceAnswerDiagnosticMessage(issue, rules)}`,
 			);
 	};
 	try {
@@ -448,9 +510,14 @@ async function runFormSnapshot(
 			const key = authorized.includeActivity
 				? await engine.readBehaviorText("activityKeyText", evaluate)
 				: null;
+			const caseCreateIds = engine.initialCreateIds();
 			return {
 				opening: {
-					caseCreateIds: engine.initialCreateIds(),
+					caseCreateIds,
+					...(caseCreateIds !== undefined &&
+						Object.keys(caseCreateIds).length > 0 && {
+							openingCheckpoint: openingCheckpointOf(engine),
+						}),
 					activity:
 						key === null
 							? undefined
@@ -634,11 +701,16 @@ async function runFormSnapshot(
 					"Use OK to check the message or an empty answer to clear it.",
 				);
 			}
-			await engine.setValueAsync(
-				path,
-				evaluationAnswerValue(field.kind, answer.path, answer.value),
-				evaluate,
+			const value = evaluationAnswerValue(
+				field.kind,
+				answer.path,
+				answer.value,
 			);
+			if (inlineChoiceUnavailable(field, value))
+				throw new FormEvaluationInputError(
+					`Answer ${answer.path} names an unavailable choice. Choose one of the answers the question offers.`,
+				);
+			await engine.setValueAsync(path, value, evaluate);
 		}
 		// Standalone checks follow supplied answer order and then remaining pages.
 		// Retained journeys advance only through explicit page turns.
@@ -684,6 +756,7 @@ async function runFormSnapshot(
 			valid = await engine.validateAllAsync(evaluate);
 		} else {
 			valid = await engine.observeValidationAsync(evaluate);
+			checkChoiceAnswers();
 		}
 		const relevantPaths = engine.effectivelyVisiblePaths();
 		const workerRelevant = engine.workerRelevantPaths();
@@ -856,66 +929,11 @@ async function runFormSnapshot(
 	}
 }
 
-/**
- * The entry choices and own record of a form that keeps its own opening
- * choices, from `input.openingRecords`: each names a choice the worker
- * makes from a list and a record of that list's type the worker can see.
- * Undefined for a form that keeps its menu's choice, which `caseIds` binds.
- */
-function openingRecordChoices(
-	doc: BlueprintDoc,
-	input: FormEvaluationInput,
-	context: FormEvaluationContext,
-):
-	| {
-			readonly entryChoices: readonly PreviewEntryChoice[];
-			readonly ownCaseIds: readonly string[];
-	  }
-	| undefined {
-	const explicit = doc.forms[input.formUuid]?.caseSelections;
-	const named = input.openingRecords ?? [];
-	if (explicit === undefined) {
-		if (named.length > 0)
-			throw new FormEvaluationInputError(
-				"This form opens with its menu’s record. Select it with caseIds instead of openingRecords.",
-			);
-		return undefined;
-	}
-	if (input.caseIds?.length)
-		throw new FormEvaluationInputError(
-			"This form chooses its own opening records. Name each one in openingRecords instead of caseIds.",
-		);
-	const entryChoices: PreviewEntryChoice[] = [];
-	for (const { name, caseId } of named) {
-		const matches = explicit.filter(
-			(row) => row.source.kind === "choose" && row.name === name,
-		);
-		if (matches.length !== 1)
-			throw new FormEvaluationInputError(
-				matches.length === 0
-					? `“${name}” isn’t an opening record this form chooses from a list. Get the form to see its opening records.`
-					: `This form has more than one opening record named “${name}”. Give each its own name to evaluate it.`,
-			);
-		const [row] = matches;
-		if (entryChoices.some((choice) => choice.selectionUuid === row.uuid))
-			throw new FormEvaluationInputError(`Name one record for “${name}”.`);
-		const found = context.cases.rows.find((r) => r.case_id === caseId);
-		if (!found || found.case_type !== row.caseType)
-			throw new FormEvaluationInputError(
-				`The record named for “${name}” is unavailable to this worker or isn’t a ${row.caseType} record.`,
-			);
-		entryChoices.push({
-			selectionUuid: row.uuid,
-			caseId,
-			...(found.case_name !== null && { caseName: found.case_name }),
-		});
-	}
-	const ownIndex = ownFormSelectionIndex(doc, input.formUuid);
-	const own =
-		ownIndex === undefined
-			? undefined
-			: entryChoices.find(
-					(choice) => choice.selectionUuid === explicit[ownIndex]?.uuid,
-				);
-	return { entryChoices, ownCaseIds: own ? [own.caseId] : [] };
+/** The server is not the phone: it holds no sensor reading, so the checkpoint
+ * of a server-evaluated opening says nothing of one, and the entry mounted
+ * from it keeps the fix its own device supplies, as a fresh entry does. */
+function openingCheckpointOf(engine: FormEngine): FormEngineEntryCheckpoint {
+	const { locationFix: _serverHasNoSensor, ...checkpoint } =
+		engine.entryCheckpoint();
+	return checkpoint;
 }

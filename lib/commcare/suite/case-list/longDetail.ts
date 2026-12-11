@@ -147,6 +147,7 @@ export function buildLongDetail(args: {
 	/** The case-target rows' source; see `CaseListEmitContext.caseSource`. */
 	readonly caseSource?: CaseListEmitContext["caseSource"];
 	readonly assets?: AssetManifest;
+	readonly imageMappingLocales?: CaseListEmitContext["imageMappingLocales"];
 	readonly lookupNaming?: LookupWireNaming;
 	/** The word the archive's target keeps each column's property under (`CaseListEmitContext.columnFieldWord`). */
 	readonly columnFieldWord?: ColumnFieldWordOf;
@@ -185,6 +186,7 @@ export function buildLongDetail(args: {
 	const caseProperties =
 		caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [];
 	const ctx: CaseListEmitContext = {
+		searchResultModule: mod,
 		detailBindings: detailBindings(args.doc, mod),
 		resultDetailText: (column) => {
 			const branch = column.searchResultDetail;
@@ -209,6 +211,9 @@ export function buildLongDetail(args: {
 			args.lookupNaming,
 		),
 		...(args.assets && { assets: args.assets }),
+		...(args.imageMappingLocales && {
+			imageMappingLocales: args.imageMappingLocales,
+		}),
 		...(args.lookupNaming && { lookupNaming: args.lookupNaming }),
 		...(args.columnFieldWord && { columnFieldWord: args.columnFieldWord }),
 	};
@@ -295,8 +300,10 @@ export function buildLongDetail(args: {
 		});
 
 		fields.push(emission.element);
-		for (const key of imageDescriptions(column, i + 1, ctx))
+		for (const key of imageDescriptions(column, i + 1, ctx)) {
 			wordingUnits[key.localeId] = key.id;
+			ctx.imageMappingLocales?.set(key.imageLocaleId, key.imageLocale);
+		}
 		mergeFieldStrings(strings, translationUnits, emission);
 		Object.assign(
 			wordingUnits,

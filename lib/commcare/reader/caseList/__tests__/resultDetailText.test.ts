@@ -9,7 +9,10 @@ import { buildLongDetail } from "../../../suite/case-list/longDetail";
 import { hqExpressionField } from "../../../suite/case-list/orderPlanOptions";
 import { resultDetailTextWire } from "../../../suite/case-list/resultDetailText";
 import { serializeWire } from "../../../xpath/wire/serialize";
-import { readResultDetailText } from "../resultDetailText";
+import {
+	readResultDetailText,
+	readSearchResultFormula,
+} from "../resultDetailText";
 import { closedCodes, listOf, readLists } from "./listReading";
 
 const prompt =
@@ -17,6 +20,167 @@ const prompt =
 const roster = "count(current()/../../results) > 0";
 const optional = `if(count(${prompt}) > 0, string(${prompt}), '')`;
 const formula = `if(${roster}, concat('entered=[', ${optional}, ']'), 'local row')`;
+
+describe("Search result formula scope", () => {
+	const options = {
+		roster: "results",
+		inputInstance: "search-input:results",
+		searchOnly: false,
+	};
+	const district =
+		"instance('search-input:results')/input/field[@name = 'district']";
+	const result = `concat(./case_name, ': ', string(${prompt}), ': ', if(count(${district}) > 0, string(${district}), 'any district'))`;
+	const local = "concat('Local: ', ./case_name)";
+
+	it("keeps both parts of a lazy formula, including a missing answer branch", () => {
+		expect(
+			readSearchResultFormula(`if(${roster}, ${result}, ${local})`, options),
+		).toEqual({ result, local });
+		expect(
+			readSearchResultFormula(result, { ...options, searchOnly: true }),
+		).toEqual({ result });
+	});
+
+	it.each([
+		["count(current()/../../results) != 0", false],
+		["0 < count(current()/../../results)", false],
+		["not(count(current()/../../results) = 0)", false],
+		["count(current()/../../results) <= 0", true],
+		["0 >= count(current()/../../results)", true],
+		["count(current()/../../results) >= 1", false],
+		["1 > count(current()/../../results)", true],
+		["count(current()/../../results) >= 0.5", false],
+	])("keeps the branch selected by the roster test %s", (guard, inverted) => {
+		const branches = inverted ? [local, result] : [result, local];
+		expect(
+			readSearchResultFormula(`if(${guard}, ${branches.join(", ")})`, options),
+		).toEqual({
+			result,
+			local,
+		});
+	});
+	it.each([">= 2", "= 1", "< 0"])(
+		"does not split a test that is not an availability guard (%s)",
+		(test) => {
+			expect(
+				readSearchResultFormula(
+					`if(count(current()/../../results) ${test}, ${result}, ${local})`,
+					options,
+				),
+			).toBeUndefined();
+		},
+	);
+	it("keeps different case-only values for Search and ordinary openings", () => {
+		const result = "concat('Found: ', ./case_name)";
+		const local = "concat('Local: ', ./case_name)";
+		expect(
+			readSearchResultFormula(`if(${roster}, ${result}, ${local})`, options),
+		).toEqual({ result, local });
+		expect(
+			readSearchResultFormula(result, { ...options, searchOnly: true }),
+		).toBeUndefined();
+	});
+	it("does not read an unguarded or misplaced answer on a local route", () => {
+		expect(readSearchResultFormula(result, options)).toBeUndefined();
+		expect(
+			readSearchResultFormula(`if(${roster}, ${local}, ${result})`, options),
+		).toBeUndefined();
+		expect(
+			readSearchResultFormula(
+				`if(${roster}, ${result}, string(${district}))`,
+				options,
+			),
+		).toBeUndefined();
+		expect(
+			readSearchResultFormula(`if(${roster}, ${result}, ${local})`, {
+				...options,
+				roster: "different",
+			}),
+		).toBeUndefined();
+	});
+	it.each([false, true])(
+		"binds the case and two submitted prompts separately from the local projection (opposite guard: %s)",
+		async (inverted) => {
+			const column = calculatedColumn(
+				testUuid("compound-search-details"),
+				"Search answers",
+				term(literal("Local")),
+				{ notOnList: true, visibleInList: false },
+			);
+			const doc = buildDoc({
+				modules: [
+					{
+						name: "Visits",
+						caseType: "patient",
+						caseListMenuItem: {},
+						caseSearchConfig: {},
+						caseListConfig: {
+							columns: [column],
+							listColumnOrder: [column.uuid],
+							detailColumnOrder: [column.uuid],
+							searchInputs: [
+								simpleSearchInputDef(
+									testUuid("compound-search-marker"),
+									"detail_marker",
+									"Marker",
+									"text",
+									"case_name",
+								),
+								simpleSearchInputDef(
+									testUuid("compound-search-district"),
+									"district",
+									"District",
+									"text",
+									"case_id",
+								),
+							],
+						},
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [{ id: "note", kind: "text" }],
+							},
+						],
+					},
+				],
+			});
+			const outcome = await readLists(doc, {
+				edit: (app) => {
+					app.cloudcare_enabled = true;
+					const stored = app.modules[0].case_details.long.columns.find(
+						(one) => one.useXpathExpression === true,
+					);
+					if (!stored) throw new Error("No stored Details calculation.");
+					stored.field = inverted
+						? `if(0 >= count(current()/../../results), ${local}, ${result})`
+						: `if(${roster}, ${result}, ${local})`;
+				},
+			});
+			expect(
+				closedCodes(outcome),
+				JSON.stringify(outcome.ctx.accounting.findings()),
+			).toEqual([]);
+			const list = listOf(outcome);
+			const stored = list.columns.find((one) => one.kind === "calculated");
+			expect(stored).toMatchObject({
+				kind: "calculated",
+				searchResultCalculation: { expression: { kind: "concat" } },
+			});
+			if (!stored?.searchResultCalculation)
+				throw new Error("No held Search calculation.");
+			expect(
+				JSON.stringify(stored.searchResultCalculation.expression),
+			).toContain(list.searchInputs[1].uuid);
+			expect(
+				JSON.stringify(stored.searchResultCalculation.expression),
+			).toContain(list.searchInputs[0].uuid);
+			expect(JSON.stringify(stored.expression)).not.toContain(
+				"searchInputUuid",
+			);
+		},
+	);
+});
 
 describe("standalone Search result-detail text", () => {
 	it("recovers the native witness and emits the same guarded read for HQ and the suite", () => {
@@ -273,7 +437,11 @@ describe("standalone Search result-detail text", () => {
 					suffix: "]",
 				});
 			} else {
-				expect(calculated.searchResultDetail).toEqual({ text: "entered=[]" });
+				expect(calculated.searchResultDetail).toEqual({
+					unboundInputName: "foreign_marker",
+					prefix: "entered=[",
+					suffix: "]",
+				});
 				expect(closedCodes(outcome)).toEqual([]);
 			}
 		},

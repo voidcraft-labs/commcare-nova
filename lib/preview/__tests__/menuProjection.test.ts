@@ -15,9 +15,15 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { eq, literal, sessionUser } from "@/lib/domain/expression";
+import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { proseText } from "@/lib/domain/prose";
+import type { AppTestContext } from "../app-tests/context";
+import { appTestMenus } from "../app-tests/navigation";
 import { parentCaseConstraint } from "../caseSelectionNavigation";
+import { webAppsDevice } from "../engine/__tests__/fixtures/previewDevices";
 import { previewDataRefusalOf } from "../engine/dataRefusal";
+import { previewAsMe } from "../engine/identity";
+import { previewLookupData } from "../engine/lookupEvaluation";
 import {
 	caseListMenuEntryOf,
 	combineNavigationVisibility,
@@ -30,6 +36,7 @@ import {
 	previewCaseListMenuEntry,
 	previewCaseListReturn,
 	previewContributorVisibility,
+	previewHomeScreenEntries,
 	previewMenuCaseContext,
 	previewMenuHeldSelections,
 	previewMenuScreenChoice,
@@ -1026,6 +1033,48 @@ describe("the cases a screen's session holds, and the tile it pins", () => {
 				web,
 			),
 		).toEqual({ moduleUuid: CHILD, caseId: "bo" });
+		const modules = keepsTile(doc, [ROOT, CHILD]);
+		const config = modules[ROOT].caseListConfig;
+		if (!config) throw new Error("Expected the parent list.");
+		config.selection = { kind: "multiple", maximum: 101 };
+		expect(
+			previewPinnedCaseTile(modules, [held[0]], "form", web),
+		).toBeUndefined();
+		expect(previewPinnedCaseTile(modules, held, "form", web)).toEqual({
+			moduleUuid: CHILD,
+			caseId: "bo",
+		});
+		// A menu listing that menu's forms stores no selection of its own and
+		// chooses as many cases as the menu it lists, so its tile is not
+		// pinned either.
+		const LISTING = testUuid("pinned-tile-listing-menu");
+		const { caseType: _type, ...listed } = modules[ROOT];
+		const listing = {
+			...modules,
+			[LISTING]: {
+				...listed,
+				uuid: LISTING,
+				formsFromMenu: { menuUuid: ROOT },
+				caseListConfig: { ...config, selection: undefined },
+			},
+		};
+		expect(
+			previewPinnedCaseTile(
+				listing,
+				[{ moduleUuid: LISTING, cases: [ana] }],
+				"form",
+				web,
+			),
+		).toBeUndefined();
+		config.selection = undefined;
+		expect(
+			previewPinnedCaseTile(
+				listing,
+				[{ moduleUuid: LISTING, cases: [ana] }],
+				"form",
+				web,
+			),
+		).toEqual({ moduleUuid: LISTING, caseId: "ana" });
 	});
 
 	it("pins the tile above a search on Web Apps and not on Android", () => {
@@ -1539,4 +1588,43 @@ describe("a parent selection naming a menu that lists another menu's forms", () 
 			caseIds: ["p1"],
 		});
 	});
+});
+
+it("orders and supplies Home tiles from the first visible physical menu contribution", () => {
+	const doc = source();
+	doc.modules[CHILD].formsInMenuAbove = true;
+	doc.appSettings.retainedMenuOrder = [CHILD, OTHER_ROOT, ROOT];
+	const entries = previewScreenEntries(doc, { kind: "first-menu" });
+	const root = { kind: "menu", moduleUuid: ROOT };
+	const other = { kind: "menu", moduleUuid: OTHER_ROOT };
+
+	expect(previewHomeScreenEntries(doc, entries, new Map())).toEqual([
+		{ ...root, presentedBy: CHILD },
+		other,
+	]);
+	expect(
+		previewHomeScreenEntries(doc, entries, new Map([[CHILD, "hidden"]])),
+	).toEqual([other, root]);
+	const context = {
+		doc,
+		language: effectiveAppLocalization(doc.localization).defaultLanguage,
+		identity: previewAsMe({ id: "worker", name: "Worker" }, doc),
+		device: webAppsDevice(),
+		lookup: previewLookupData({
+			projectRevision: "home-contributions",
+			definitions: [],
+			rowsByTable: new Map(),
+		}),
+	} as AppTestContext;
+	doc.modules[ROOT].badge = { kind: "text", text: "Parent" };
+	doc.modules[CHILD].badge = { kind: "text", text: "Visit" };
+	expect(
+		appTestMenus(context, null, {
+			platform: "web-apps",
+			deviceCases: { rows: [], indices: [] },
+		}),
+	).toMatchObject([
+		{ uuid: ROOT, badge: "Visit", visibility: "shown" },
+		{ uuid: OTHER_ROOT, visibility: "shown" },
+	]);
 });

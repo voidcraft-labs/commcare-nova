@@ -40,7 +40,7 @@ import { localeFileText } from "@/lib/commcare/localeFile";
  * The expander stamps the prepared media manifest's references, resolves
  * attachment links against the prepared target, and names lookup tables
  * as the validated snapshot does; the compiler bundles the media bytes,
- * embeds the budget-checked lookup fixtures, and writes the document's
+ * embeds the validated lookup fixtures, and writes the document's
  * `mutation_seq`, the sequence, as every form's and locale's version, so a
  * later download is newer in every resource the document changed.
  */
@@ -141,8 +141,11 @@ export function streamLocalArchive(
 				: textMember(path, text),
 		),
 		...Object.entries(parts.tables).map(([dir, table]) =>
-			textMember(appStringsMemberPath(dir), localeFileText(table)),
+			textMember(
+				appStringsMemberPath(dir),
+				localeFileText(table, parts.retainedMediaAddressLocales),
+			),
 		),
-		...mediaMembers(options.assets),
+		...mediaMembers(parts.installedMedia),
 	]);
 }

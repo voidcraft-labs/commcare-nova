@@ -182,6 +182,24 @@ describe("case-operation rolling target intent", () => {
 			});
 		});
 
+		it("adds the worker record type and keeps an existing HQ link label", () => {
+			const target = { kind: "worker-record" } as const;
+			expect(retargetCaseOperationLink(link, target, [], "patient")).toEqual({
+				...link,
+				target,
+				targetType: "commcare-user",
+			});
+			const held = {
+				...link,
+				target,
+				targetType: "staff",
+				keepTargetId: true as const,
+			};
+			expect(retargetCaseOperationLink(held, target, [], "patient")).toEqual(
+				held,
+			);
+		});
+
 		it("retains the exact runtime expression AST and its asserted type", () => {
 			const target = {
 				kind: "expression" as const,

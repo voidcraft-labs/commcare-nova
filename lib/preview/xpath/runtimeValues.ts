@@ -8,6 +8,16 @@ export interface XPathNode {
 	readonly kind: "element" | "attribute";
 	/** Zero-based sibling multiplicity, matching JavaRosa TreeReference. */
 	readonly multiplicity: number;
+	/** Row in the signed restore, independent of the reader’s traversal order. */
+	readonly fixtureSourceIndex?: number;
+	readonly fixtureIndexOnlyQuery?: boolean;
+	readonly indexedFixtureFields?: readonly string[];
+	/** Element held in Core’s plain XML TreeElement. */
+	readonly plainFixtureElement?: true;
+	readonly fixedFixtureTemplate?: true;
+	/** CaseDataInstance checks attributes against its static case schema. */
+	readonly strictAttributeTemplate?: true;
+	readonly invalidCaseOpenedDate?: true;
 	value(): XPathValue;
 	parent(): XPathNode | undefined;
 	children(name?: string): readonly XPathNode[];
@@ -58,6 +68,10 @@ export class XPathNodeSet {
 		candidates: readonly XPathNode[],
 		validity: XPathPathValidity | boolean = true,
 		schemaNodes: readonly XPathNode[] = candidates,
+		readonly batchedFixturePredicate = false,
+		/** Field shared by every indexed inequality in the leading batch.
+		 * Null when any equality or several fields require record order. */
+		readonly fixtureInequalityField?: string | null,
 	) {
 		this.candidates = candidates;
 		this.nodes = candidates.filter((node) => node.isRelevant());
@@ -126,6 +140,16 @@ export function isXPathSequence(value: unknown): value is XPathSequence {
 	return value instanceof XPathSequence;
 }
 
+/** StorageBackedTreeRoot requires a string for its indexed equality lookup. */
+export class XPathFixtureIndexTypeError extends Error {
+	constructor() {
+		super(
+			"CommCare needs text on the right side of an indexed lookup comparison.",
+		);
+		this.name = "XPathFixtureIndexTypeError";
+	}
+}
+
 /** The one scalar failure a custom validation message may replace with its
  * normal invalid-answer wording. Other evaluation failures stay observable. */
 export class XPathNodesetCardinalityError extends Error {
@@ -145,11 +169,21 @@ export class XPathNodesetCardinalityError extends Error {
  */
 export class XPathInvalidPathError extends Error {
 	readonly missedIn: string | null;
+	readonly missingInstance: boolean;
 
-	constructor(missedIn: string | null) {
+	constructor(missedIn: string | null, missingInstance = false) {
 		super("XPath references a path that does not exist in the instance.");
 		this.name = "XPathInvalidPathError";
 		this.missedIn = missedIn;
+		this.missingInstance = missingInstance;
+	}
+}
+
+/** Core cannot construct DateData for a case's locally invalid opening day. */
+export class XPathInvalidCaseOpenedDateError extends Error {
+	constructor() {
+		super("CommCare cannot read this case’s opening date.");
+		this.name = "XPathInvalidCaseOpenedDateError";
 	}
 }
 

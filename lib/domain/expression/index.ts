@@ -8,6 +8,7 @@ export * from "./distance";
 export * from "./errors";
 export * from "./formNodes";
 export * from "./formStructure";
+export * from "./functionOffers";
 export * from "./jsonSchema";
 export * from "./mapAst";
 export * from "./normalizeRelationEvaluationScopes";
@@ -25,4 +26,11 @@ export * from "./spans";
 export * from "./temporalType";
 export * from "./typeChecker";
 export * from "./types";
+export {
+	type Cell,
+	callCell,
+	held,
+	hereCell,
+	patternCell,
+} from "./vocabulary/cells";
 export * from "./walk";

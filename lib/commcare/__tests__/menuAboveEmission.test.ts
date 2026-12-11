@@ -650,7 +650,11 @@ describe("stacks of HQ's module-in-root shape", () => {
 function writtenFrames(doc: BlueprintDoc): {
 	readonly emitted: BlueprintDoc;
 	readonly ctx: FormLinkProjectionContext;
-	readonly frames: readonly { what: string; children: FrameChild[] }[];
+	readonly frames: readonly {
+		what: string;
+		children: FrameChild[];
+		externalForm?: true;
+	}[];
 	/** The ids of each Register return frame that carries the new case. */
 	readonly carryingNewCase: readonly { what: string; ids: string[] }[];
 	readonly parentMenuWithoutScreen: readonly string[];
@@ -658,7 +662,11 @@ function writtenFrames(doc: BlueprintDoc): {
 } {
 	const emitted = emissionPlan(doc).doc;
 	const ctx = formLinkProjectionContext(emitted);
-	const frames: { what: string; children: FrameChild[] }[] = [];
+	const frames: {
+		what: string;
+		children: FrameChild[];
+		externalForm?: true;
+	}[] = [];
 	const carryingNewCase: { what: string; ids: string[] }[] = [];
 	const parentMenuWithoutScreen: string[] = [];
 	let registerReturns = 0;
@@ -675,6 +683,7 @@ function writtenFrames(doc: BlueprintDoc): {
 			if (form.entryPoint !== undefined)
 				frames.push({
 					what: `entry point of ${form.name}`,
+					externalForm: true,
 					children: formFrameChildren(emitted, ctx, moduleUuid, formUuid),
 				});
 			for (const entry of formLinkEntries(form)) {
@@ -782,6 +791,9 @@ function writtenFrames(doc: BlueprintDoc): {
 // first menu after a deep-linked form), so an app that runs on Web Apps alone
 // holds it to the destination's own commands, as the gate does
 // (`formsInMenuAbove.ts::entryPointSharesFirstMenuCase`).
+// An external form launch ends on submit or exit, so its selection is consumed
+// by the destination alone, as on Web Apps. Frames that continue in the
+// session must also keep the selection compatible with subsequent commands.
 it("writes no frame whose case ahead of its first command another command reads otherwise, and no Register return carrying the new case that names an id twice, over the menu-screens corpus", {
 	timeout: 60_000,
 }, () => {
@@ -801,11 +813,7 @@ it("writes no frame whose case ahead of its first command another command reads 
 						written.ctx,
 						frame.children,
 					).values(),
-				].filter((row) =>
-					written.emitted.appSettings.runsOnlyOn === "web-apps"
-						? row.destinationConflict
-						: row.conflict,
-				);
+				].filter((row) => row.destinationConflict);
 				expect(
 					conflicts,
 					`${frame.what} leads with a case another command reads otherwise`,

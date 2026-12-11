@@ -18,6 +18,11 @@ import {
 } from "@/lib/commcare/xpath/wire/instances";
 import { tryParseXml } from "../xmlParse";
 import {
+	alwaysReadLookupInstances,
+	evaluableInstances,
+	readFormSyntax,
+} from "../xpath/formSyntax";
+import {
 	type ValidationError,
 	type ValidationLocation,
 	validationError,
@@ -1394,6 +1399,56 @@ function collectRelevanceEvaluationInstances(
 	return instances;
 }
 
+/** On the common selection prefix a companion starts before the worker
+ * chooses a form. Core evaluates it in the menu command's context. */
+function collectMenuLookupInstances(
+	model: SuiteModel,
+): ReadonlyMap<string, ReadonlySet<string>> {
+	const available = new Map<string, Set<string>>();
+	const menusById = new Map<string, MenuScope[]>();
+	for (const menu of model.menuScopes) {
+		if (menu.id === undefined) continue;
+		const entries = menusById.get(menu.id) ?? [];
+		entries.push(menu);
+		menusById.set(menu.id, entries);
+	}
+	const datums = (scope: EntryScope) =>
+		getChildren(scope.element)
+			.filter((node): node is Element => isTag(node) && node.name === "session")
+			.flatMap((session) =>
+				getChildren(session).filter(
+					(node): node is Element =>
+						isTag(node) &&
+						["datum", "instance-datum", "query"].includes(node.name),
+				),
+			);
+	for (const [id, menus] of menusById) {
+		const entries = [...menus.flatMap((menu) => menu.commandIds), id]
+			.flatMap(
+				(command) => model.directCommandInstanceScopes.get(command) ?? [],
+			)
+			.map(datums);
+		const first = entries[0];
+		if (first === undefined) continue;
+		let names: Set<string> | undefined;
+		for (const [index, datum] of first.entries()) {
+			const key = getAttributeValue(datum, "id");
+			if (
+				key === undefined ||
+				entries.some((entry) => entry[index]?.attribs.id !== key)
+			)
+				break;
+			const detailId = getAttributeValue(datum, "detail-select");
+			if (detailId === undefined) continue;
+			names ??= collectRelevanceEvaluationInstances(model, id);
+			const detail = available.get(detailId) ?? new Set<string>();
+			for (const name of names) detail.add(name);
+			available.set(detailId, detail);
+		}
+	}
+	return available;
+}
+
 /** References are joined to the declarations on each loading entry. Details
  * shared by multiple entries require the reference in every loading scope.
  * Unreferenced details have no loading scope. Fresh sessions have no global
@@ -1411,6 +1466,7 @@ function collectRelevanceEvaluationInstances(
 function checkFixtures(
 	model: SuiteModel,
 	loc: ValidationLocation,
+	assignedLookupSources: readonly string[],
 ): ValidationError[] {
 	const errors: ValidationError[] = [];
 	const fixtureIds = new Set<string>();
@@ -1474,6 +1530,7 @@ function checkFixtures(
 	const restoreDelivered = new Set([
 		locationsInstance().src,
 		groupsInstance().src,
+		...assignedLookupSources,
 	]);
 	for (const inst of findAll(
 		(el) => el.name === "instance",
@@ -1531,9 +1588,12 @@ function checkInstanceResolution(
 
 		// C2-4: every instance ref inside this element must resolve.
 		const inScope = new Set<string>([...scope.declaredInstances]);
-		for (const expr of collectEntryScopeXPaths(scope.element)) {
-			for (const ref of collectOracleInstanceRefs(expr)) {
-				if (!inScope.has(ref)) {
+		for (const [expr, site] of collectScopeXPathSites(scope.element, false)) {
+			const answers = promptChoiceAnswers(site);
+			for (const ref of answers
+				? promptChoiceReads(expr)
+				: collectOracleInstanceRefs(expr)) {
+				if (!inScope.has(ref) && !answers?.has(ref)) {
 					errors.push(
 						validationError(
 							"SUITE_MISSING_INSTANCE",
@@ -1612,6 +1672,9 @@ function checkInstanceResolution(
 		}
 	}
 
+	let menuLookupScopes:
+		| ReturnType<typeof collectMenuLookupInstances>
+		| undefined;
 	// Detail-borne `<xpath function>` instance refs. A detail is top-level but is
 	// LOADED by the entries that name it via `detail-select` / `detail-confirm`.
 	// Core resolves the detail's refs against the loading entry's instance scope,
@@ -1639,10 +1702,43 @@ function checkInstanceResolution(
 				(action) => getAttributeValue(action, "auto_launch") ?? [],
 			),
 		);
-		for (const fn of collectScopeXPaths(detail)) {
+		const hasLookup =
+			findAll((el) => el.name === "lookup", detail.children).length > 0;
+		if (hasLookup) menuLookupScopes ??= collectMenuLookupInstances(model);
+		const menuLookupInstances = menuLookupScopes?.get(detailId);
+		const directLookupInstances = new Set(
+			hasLookup
+				? referrers.flatMap((entry) => [...entry.declaredInstances])
+				: [],
+		);
+		for (const [fn, node] of collectScopeXPathSites(detail)) {
+			let carrier = node.parent;
+			while (
+				carrier !== null &&
+				isTag(carrier) &&
+				carrier !== detail &&
+				carrier.name !== "lookup"
+			)
+				carrier = carrier.parent;
+			const companion =
+				carrier !== null && isTag(carrier) && carrier.name === "lookup";
+			const parsed = companion ? readFormSyntax(fn) : undefined;
+			const unconditional =
+				parsed?.ok && parsed.node
+					? alwaysReadLookupInstances(parsed.node)
+					: undefined;
 			for (const ref of collectOracleInstanceRefs(fn)) {
 				if (ref === "next_input" && autoLaunchConditions.has(fn)) continue;
-				if (!resolvable.has(ref)) {
+				if (
+					!resolvable.has(ref) &&
+					!(
+						companion &&
+						(menuLookupInstances?.has(ref) ||
+							directLookupInstances.has(ref) ||
+							(ref.startsWith("item-list:") &&
+								unconditional?.has(ref) === false))
+					)
+				) {
 					errors.push(
 						validationError(
 							"SUITE_MISSING_INSTANCE",
@@ -1683,6 +1779,50 @@ function intersectDeclaredInstances(
  * element's own `<instance>` declarations. Excludes the element's own
  * `<instance src>` attribute (a `jr://` URL, not an XPath).
  */
+/** Core runs a Search prompt's choice label, code and order with the
+ * Search's own answers beside the entry's declarations, under the query's
+ * storage name and the legacy `search-input`
+ * (`RemoteQuerySessionManager.java::getEvaluationContextWithUserInputInstance`). */
+function promptChoiceAnswers(site: Element): ReadonlySet<string> | undefined {
+	const itemset = site.parent;
+	const prompt = itemset?.parent;
+	const group = prompt?.parent;
+	const query =
+		group && isTag(group) && group.name === "prompts" ? group.parent : group;
+	if (
+		!["label", "value", "sort"].includes(site.name) ||
+		!itemset ||
+		!isTag(itemset) ||
+		itemset.name !== "itemset" ||
+		!prompt ||
+		!isTag(prompt) ||
+		prompt.name !== "prompt" ||
+		!query ||
+		!isTag(query) ||
+		query.name !== "query"
+	)
+		return;
+	const storage = getAttributeValue(query, "storage-instance");
+	return new Set([
+		"search-input",
+		...(storage ? [`search-input:${storage}`] : []),
+	]);
+}
+
+/** The instances a prompt's choice label, code or order can read. HQ declares
+ * nothing on their account (`instances.py::_get_all_xpaths_for_entry` scans
+ * only the itemset's nodeset), so they are the one place an entry can name an
+ * instance it does not declare, and that holds only where Core never
+ * evaluates the read: `formSyntax.ts::evaluableInstances` leaves out a branch
+ * a literal condition never takes. An expression the grammar cannot read
+ * counts every instance it names. */
+function promptChoiceReads(expr: string): ReadonlySet<string> {
+	const parsed = readFormSyntax(expr);
+	return parsed.ok && parsed.node
+		? evaluableInstances(parsed.node)
+		: collectOracleInstanceRefs(expr);
+}
+
 function collectEntryScopeXPaths(entry: Element): string[] {
 	return collectScopeXPaths(entry, false);
 }
@@ -1692,7 +1832,15 @@ function collectEntryScopeXPaths(entry: Element): string[] {
  * details, detail grouping and stack frames. A query's value is its URL, not
  * an XPath; fixture and instance bodies are data, not suite definitions. */
 function collectScopeXPaths(root: Element, includeRoot = true): string[] {
-	const expressions: string[] = [];
+	return collectScopeXPathSites(root, includeRoot).map(([source]) => source);
+}
+
+function collectScopeXPathSites(
+	root: Element,
+	includeRoot = true,
+): [string, Element][] {
+	const expressions: [string, Element][] = [];
+	const lastLookupExtras = new Map<Element, Map<string | undefined, Element>>();
 	for (const element of findAll(
 		() => true,
 		includeRoot ? [root] : root.children,
@@ -1770,11 +1918,20 @@ function collectScopeXPaths(root: Element, includeRoot = true): string[] {
 			case "extra":
 				// A suite lookup evaluates each argument in the entry that opens
 				// its case list. The reserved parsing switch is configuration.
-				if (
-					parentName === "lookup" &&
-					getAttributeValue(element, "key") !== "force_xpath_parsing"
-				)
-					attributes.add("value");
+				if (parentName === "lookup") {
+					const lookup = element.parent as Element;
+					let last = lastLookupExtras.get(lookup);
+					if (last === undefined) {
+						last = new Map();
+						for (const child of lookup.children)
+							if (isTag(child) && child.name === "extra")
+								last.set(getAttributeValue(child, "key"), child);
+						lastLookupExtras.set(lookup, last);
+					}
+					const key = getAttributeValue(element, "key");
+					if (key !== "force_xpath_parsing" && last.get(key) === element)
+						attributes.add("value");
+				}
 				break;
 			case "action":
 				attributes.add("relevant");
@@ -1790,7 +1947,7 @@ function collectScopeXPaths(root: Element, includeRoot = true): string[] {
 		for (const attribute of attributes) {
 			const expression = getAttributeValue(element, attribute);
 			if (expression !== undefined && expression !== "")
-				expressions.push(expression);
+				expressions.push([expression, element]);
 		}
 	}
 	return expressions;
@@ -1936,6 +2093,14 @@ const JR_FILE_PREFIX = "jr://file/";
 export interface SuiteMediaContext {
 	readonly appStringValues: ReadonlyMap<string, string>;
 	readonly manifest: ReadonlySet<string>;
+	/** Exact saved navigation audio paths whose source had no file to bundle. */
+	readonly retainedUnavailableAudio?: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly retainedUnavailableImages?: ReadonlyMap<string, ReadonlySet<string>>;
+	/** Exact saved case image paths that the installation cannot carry. */
+	readonly retainedUnavailableCaseImages?: ReadonlyMap<
+		string,
+		ReadonlySet<string>
+	>;
 }
 
 /**
@@ -1998,7 +2163,18 @@ function checkMediaResolution(
 			if (!stringValue.startsWith(JR_FILE_PREFIX)) continue;
 
 			const wirePath = stringValue.slice(JR_FILE_PREFIX.length);
-			if (manifest.has(wirePath)) continue;
+			if (
+				manifest.has(wirePath) ||
+				(form === "audio" &&
+					mediaContext.retainedUnavailableAudio
+						?.get(localeId)
+						?.has(stringValue)) ||
+				(form === "image" &&
+					mediaContext.retainedUnavailableImages
+						?.get(localeId)
+						?.has(stringValue))
+			)
+				continue;
 
 			errors.push(
 				validationError(
@@ -2023,6 +2199,23 @@ function checkMediaResolution(
 				getAttributeValue(el, "form") === "clickable-icon"),
 		model.suite.children,
 	)) {
+		for (const id of collectLocaleRefs(template)) {
+			const value = appStringValues.get(id);
+			if (
+				!value?.startsWith(JR_FILE_PREFIX) ||
+				manifest.has(value.slice(JR_FILE_PREFIX.length)) ||
+				mediaContext.retainedUnavailableCaseImages?.get(id)?.has(value)
+			)
+				continue;
+			errors.push(
+				validationError(
+					"SUITE_DANGLING_MEDIA_REF",
+					"app",
+					`An image-map locale "${id}" points to "${value}", which has no bundled file.`,
+					loc,
+				),
+			);
+		}
 		for (const fn of collectXPathFunctions(template)) {
 			for (const wirePath of extractJrFileLiterals(fn)) {
 				if (manifest.has(wirePath)) continue;
@@ -2178,7 +2371,10 @@ export type OracleSuite =
 
 /** Every check of `validateSuite` that reads no app-string table: run once
  *  for a suite whatever tables it is held to. */
-export function validateSuiteStructure(suite: OracleSuite): ValidationError[] {
+export function validateSuiteStructure(
+	suite: OracleSuite,
+	assignedLookupSources: readonly string[] = [],
+): ValidationError[] {
 	if (suite.kind === "unread") return [...suite.errors];
 	const { model } = suite;
 	const loc: ValidationLocation = {};
@@ -2200,7 +2396,7 @@ export function validateSuiteStructure(suite: OracleSuite): ValidationError[] {
 		...checkDetailReferences(model, loc),
 		...checkInstanceResolution(model, loc),
 		...checkUnreadInstances(model, loc),
-		...checkFixtures(model, loc),
+		...checkFixtures(model, loc, assignedLookupSources),
 		// Sort — silently tolerated.
 		...checkSort(model, loc),
 	];

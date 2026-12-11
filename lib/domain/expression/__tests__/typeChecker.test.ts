@@ -21,6 +21,7 @@ import {
 	f,
 	parseFixtureExpression,
 } from "@/lib/__tests__/docHelpers";
+import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import {
 	type BlueprintDoc,
 	type CaseType,
@@ -95,6 +96,7 @@ import {
 	caseListSearchTextOffered,
 	caseListSearchTextReachable,
 	checkExpression,
+	coreNumericOrdering,
 	dayOnlyRefusalCopy,
 	inferRecordQuery,
 	scalarDataType,
@@ -2190,6 +2192,37 @@ describe("conditionVerdict — matches-pattern admission", () => {
 });
 
 describe("conditionVerdict — is-blank operand-shape rules", () => {
+	it("checks for a missing node only on a node reference", () => {
+		expect(
+			conditionVerdict(
+				{
+					...isBlank(prop("patient", "case_name")),
+					spelling: "present-and-not-empty",
+				},
+				ctx,
+			).ok,
+		).toBe(true);
+		const calculated = concat(
+			term(literal("Value ")),
+			term(prop("patient", "case_name")),
+		);
+		expect(conditionVerdict(isBlank(calculated), ctx).ok).toBe(true);
+		expect(
+			conditionVerdict(
+				{
+					...isBlank(calculated),
+					spelling: "present-and-not-empty",
+				},
+				ctx,
+			),
+		).toMatchObject({
+			ok: false,
+			errors: [
+				expect.objectContaining({ code: "expected-value", path: ["left"] }),
+			],
+		});
+	});
+
 	it("accepts is-blank on a property reference", () => {
 		// Mirrors `is-null`'s acceptance — same operand-shape rule,
 		// different wire-emission semantic. The type checker does not
@@ -2725,18 +2758,18 @@ describe("valueVerdict — top-level entry", () => {
 	});
 
 	it("adds a root-path error when expectedType disagrees with the resolved type", () => {
-		// `today()` resolves to `date`; expectedType `int` disagrees.
-		const result = valueVerdict(today(), ctx, "text");
+		const result = valueVerdict(term(literal(42)), ctx, "date");
 		expect(result.ok).toBe(false);
 		if (!result.ok) {
 			const rootErr = result.errors.find((e) => e.path.length === 0);
 			expect(rootErr).toBeDefined();
-			expect(rootErr?.message).toMatch(/resolves to 'date'.*expected 'text'/);
+			expect(rootErr?.message).toMatch(/resolves to 'int'.*expected 'date'/);
 		}
 	});
 
-	it("accepts a date expression for an actual date search default", () => {
+	it("accepts a date expression as a Search date or as its displayed text", () => {
 		expect(valueVerdict(today(), ctx, "date").ok).toBe(true);
+		expect(valueVerdict(today(), ctx, "text").ok).toBe(true);
 	});
 
 	it("accepts the null-as-universal sentinel against any expectedType", () => {
@@ -2766,9 +2799,12 @@ describe("assignmentVerdict — directional storage compatibility", () => {
 		expect(
 			assignmentVerdict(term(prop("patient", "status")), ctx, ["text"]).ok,
 		).toBe(true);
+		// A native case write stores a multiple-choice value in a text leaf
+		// as its space-separated codes. The "vip" control above checks that
+		// arbitrary text still cannot supply a multiple-choice destination.
 		expect(
 			assignmentVerdict(term(prop("patient", "tags")), ctx, ["text"]).ok,
-		).toBe(false);
+		).toBe(true);
 	});
 
 	// Core reads a date property's text back through `DateData.cast` →
@@ -3120,19 +3156,148 @@ describe("form comparisons", () => {
 		["'09:30' < #form/n", ["time-ordering"]],
 		["#form/time_hidden < 5", ["time-ordering"]],
 		["#form/n < 'a:b'", ["number-value"]],
-		["#form/d = now()", ["incompatible-values:date-datetime"]],
-		["#form/dt < '2026-01-01'", ["incompatible-values:date-datetime"]],
-		["today() != #form/dt", ["incompatible-values:date-datetime"]],
-		// date() on the side that is already a date leaves a date against a
-		// date and time; the date and time is the side to wrap.
-		["date(#form/dt) < now()", ["incompatible-values:date-datetime"]],
-		["date(#form/d) = now()", ["incompatible-values:date-datetime"]],
+		// An author's number leaves Nova's typed ordering, which compares
+		// moments, and a number names none.
 		["#form/dt < 5", ["incompatible-values:datetime-ordering"]],
-		["now() > #form/consent", ["incompatible-values:datetime-ordering"]],
-		["#form/consent = true()", ["incompatible-values:boolean"]],
-		["false() != #form/d", ["incompatible-values:boolean"]],
 	])("refuses %s, one finding per comparison", (source, expected) => {
 		expect(codes(formErrors(source))).toEqual(expected);
+	});
+	// Core answers each of these by its own coercion, and Nova prints the
+	// bare operator Core runs: an equality compares a date and a date and
+	// time by their ISO days, and a yes or no against the other side turned
+	// into one (`XPathEqExpr.testEquality`); an ordering of a date and time
+	// against a value of another kind compares day numbers
+	// (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`).
+	it.each([
+		["#form/d = now()", false],
+		["today() != #form/dt", false],
+		["date(#form/d) = now()", false],
+		["date(#form/dt) < now()", true],
+		["#form/d > #form/dt", true],
+		// A literal's date shape types it as a date, which Core reads as its
+		// day number.
+		["#form/dt < '2026-01-01'", true],
+		["now() > #form/consent", true],
+		["#form/consent = true()", false],
+		["false() != #form/d", false],
+	])("holds %s as Core's own comparison", (source, numeric) => {
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const parsed = parseFixtureExpression(doc, slot, source);
+		expect(slotOutcome(doc, slot, parsed).errors).toEqual([]);
+		const ctx = slotContext(doc, slot, new Map());
+		if (ctx === undefined) throw new Error("The rules fixture has the slot.");
+		expect(coreNumericOrdering(parsed, ctx)).toBe(numeric);
+		// An author's text stores no ordering of its own: the operands' types
+		// say which ordering it is wherever it is read.
+		expect(JSON.stringify(parsed)).not.toContain("heldCoreOrdering");
+	});
+	it("keeps Nova's comparison of moments for two dates and times, whatever a reading held", () => {
+		// `heldCoreOrdering` counts only while Core's ordering applies to the
+		// operands' types: two dates and times are Nova's comparison of
+		// moments, so a stale mark is no refusal and no bare print.
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const parsed = parseFixtureExpression(doc, slot, "#form/dt < now()");
+		if (parsed.kind !== "lt") throw new Error("The ordering did not parse.");
+		const held: Expression = { ...parsed, heldCoreOrdering: true };
+		const ctx = slotContext(doc, slot, new Map());
+		if (ctx === undefined) throw new Error("The rules fixture has the slot.");
+		expect(coreNumericOrdering(held, ctx)).toBe(false);
+		expect(slotOutcome(doc, slot, held).errors).toEqual([]);
+	});
+	it("holds a reading's ordering of a number literal against a date and time as Core's", () => {
+		// An author's `#form/dt < 5` is Nova's typed ordering and refused (a
+		// number names no moment); a reading keeps Core's ordering by day,
+		// the one fact the operands' types cannot give.
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const parsed = parseFixtureExpression(doc, slot, "#form/dt < 5");
+		if (parsed.kind !== "lt") throw new Error("The ordering did not parse.");
+		const held: Expression = { ...parsed, heldCoreOrdering: true };
+		const ctx = slotContext(doc, slot, new Map());
+		if (ctx === undefined) throw new Error("The rules fixture has the slot.");
+		expect(coreNumericOrdering(parsed, ctx)).toBe(false);
+		expect(coreNumericOrdering(held, ctx)).toBe(true);
+		expect(slotOutcome(doc, slot, held).errors).toEqual([]);
+	});
+	it("refuses a held Core ordering in a record slot, which has no form runtime", () => {
+		// A reading stores `heldCoreOrdering` only on a form ordering; in a
+		// case list filter it would mean nothing, so the tree is refused
+		// rather than carried as a silent mark.
+		const filter: ExpressionSlotRef = {
+			entity: "module",
+			uuid: RULES.module,
+			slot: "case_list_filter",
+		};
+		const ordering: Expression = {
+			kind: "gt",
+			left: term(literal(7)),
+			right: term(literal(5)),
+		};
+		const doc = rulesDoc();
+		expect(codes(slotOutcome(doc, filter, ordering).errors)).not.toContain(
+			"arm-unavailable:held-core-ordering",
+		);
+		expect(
+			codes(
+				slotOutcome(doc, filter, { ...ordering, heldCoreOrdering: true })
+					.errors,
+			),
+		).toContain("arm-unavailable:held-core-ordering");
+	});
+	it.each([
+		["the same text", "#form/dt < 5", ["lt"]],
+		["a new clause beside it", "#form/dt < 5 or #form/n > 2", ["or", 0]],
+		["a wrapper around it", "not(#form/dt < 5)", ["not", "clause"]],
+	] as const)(
+		"keeps a reading's Core ordering when the slot's text is edited around it (%s)",
+		(_, text, at) => {
+			// The ordering an author's text cannot restate stays with the
+			// comparison it was read on, as a choice stays with its answer:
+			// an edit elsewhere in the slot is no reason to refuse it.
+			const doc = rulesDoc();
+			const slot = fieldSlot(RULES.probe);
+			const read = parseFixtureExpression(doc, slot, "#form/dt < 5");
+			if (read.kind !== "lt") throw new Error("The ordering did not parse.");
+			const current: Expression = { ...read, heldCoreOrdering: true };
+			const parsed = parseFormExpression(text, {
+				doc: { ...doc },
+				slot,
+				lookup: "unavailable",
+				current,
+			});
+			if (!parsed.ok || parsed.expression === undefined)
+				throw new Error(JSON.stringify(parsed));
+			let node: unknown = parsed.expression;
+			for (const step of at.slice(1)) {
+				const holder = node as Record<string | number, unknown>;
+				node =
+					typeof step === "number"
+						? (holder.clauses as unknown[])[step]
+						: holder[step];
+			}
+			expect(node).toMatchObject({ kind: "lt", heldCoreOrdering: true });
+			expect(slotOutcome(doc, slot, parsed.expression).errors).toEqual([]);
+		},
+	);
+	it("binds an author's new ordering beside a held one as the author's own", () => {
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const read = parseFixtureExpression(doc, slot, "#form/dt < 5");
+		if (read.kind !== "lt") throw new Error("The ordering did not parse.");
+		const parsed = parseFormExpression("#form/dt < 5 or #form/dt < 6", {
+			doc: { ...doc },
+			slot,
+			lookup: "unavailable",
+			current: { ...read, heldCoreOrdering: true },
+		});
+		if (!parsed.ok || parsed.expression?.kind !== "or")
+			throw new Error(JSON.stringify(parsed));
+		expect(parsed.expression.clauses[1]).not.toHaveProperty("heldCoreOrdering");
+		expect(codes(slotOutcome(doc, slot, parsed.expression).errors)).toEqual([
+			"incompatible-values:datetime-ordering",
+		]);
 	});
 	it.each([
 		"#form/t = #form/t",
@@ -3288,6 +3453,42 @@ describe("several values where one is needed", () => {
 			}),
 		]);
 	});
+	it.each([
+		[term(literal(0)), undefined, []],
+		[term(literal(1)), undefined, []],
+		[term(literal(2)), undefined, ["many-values:repeat"]],
+		[term(literal(1)), term(literal(2)), ["many-values:repeat"]],
+	] as const)(
+		"uses the bounded row count even when it comes from a Hidden Value (%j, %j)",
+		(calculate, initial, expected) => {
+			const base = rulesDoc();
+			const repeat = base.fields[RULES.rep];
+			const hidden = base.fields[RULES.intHidden];
+			if (repeat.kind !== "repeat" || hidden.kind !== "hidden")
+				throw new Error("The fixture needs a repeat and Hidden Value.");
+			const doc: BlueprintDoc = {
+				...base,
+				fields: {
+					...base.fields,
+					[RULES.rep]: {
+						...repeat,
+						repeat_mode: "count_bound",
+						repeat_count: term(formField(RULES.intHidden)),
+					},
+					[RULES.intHidden]: { ...hidden, calculate, default_value: initial },
+				},
+			};
+			const slot = fieldSlot(RULES.probe);
+			const expression = parseFixtureExpression(
+				doc,
+				slot,
+				"#form/rep/q = 'yes'",
+			);
+			expect(codes(slotOutcome(doc, slot, expression).errors)).toEqual(
+				expected,
+			);
+		},
+	);
 	it("refuses an answer from every entry as a label part outside the repeat", () => {
 		const doc = rulesDoc();
 		const read: Expression = term({ kind: "field", uuid: RULES.q });
@@ -3356,6 +3557,83 @@ describe("several values where one is needed", () => {
 			"many-values:repeat",
 		]);
 	});
+});
+
+it("checks writes against each known type a case-change formula can reach, holding text beside a number", () => {
+	const property = "visit_total";
+	const numeric = term(formField(RULES.n));
+	const text = term(literal("blue"));
+	const types = [
+		caseTypeSchema.parse({
+			name: "visit",
+			properties: [
+				{ name: property, label: proseText("Total"), data_type: "int" },
+			],
+		}),
+		caseTypeSchema.parse({
+			name: "household",
+			properties: [
+				{ name: property, label: proseText("Total"), data_type: "text" },
+			],
+		}),
+	];
+	const base = rulesDoc();
+	const makeDoc = (condition?: Expression): BlueprintDoc => ({
+		...base,
+		caseTypes: [...(base.caseTypes ?? []), ...types],
+		forms: {
+			...base.forms,
+			[RULES.form]: {
+				...base.forms[RULES.form],
+				caseOperations: [
+					{
+						uuid: RULES.operation,
+						id: "visit",
+						action: "create",
+						caseType: "household",
+						target: { kind: "new" },
+						name: term(literal("Visit")),
+						retypeExpression: term(literal("visit")),
+						...(condition !== undefined && { retypeCondition: condition }),
+						writes: [{ property, value: numeric }],
+					},
+				],
+			},
+		},
+	});
+	const slot: ExpressionSlotRef = {
+		entity: "form",
+		uuid: RULES.form,
+		slot: "case_operation_write_value",
+		member: { operationUuid: RULES.operation, property },
+	};
+	const conditional = makeDoc(gt(formField(RULES.n), literal(4)));
+	const context = slotContext(conditional, slot, new Map());
+	// The case may end under `visit`, which declares the total a number, or
+	// stay `household`, which holds it as text: a text value keeps its text
+	// on each (`caseTypeFormula.ts::textHeldBesideNumber`), and a value that
+	// is neither stays refused where a type cannot store it.
+	expect(context?.profile.expectation).toEqual({
+		kind: "assignment",
+		destinations: ["text", "int"],
+		textBesideNumber: true,
+	});
+	expect(slotOutcome(conditional, slot, numeric).errors).toEqual([]);
+	expect(slotOutcome(conditional, slot, text).errors).toEqual([]);
+	expect(
+		codes(
+			slotOutcome(conditional, slot, term(dateLiteral("2026-01-01"))).errors,
+		),
+	).toContain("expected-value");
+	expect(slotOutcome(makeDoc(matchNone()), slot, text).errors).toEqual([]);
+	// An unconditional type change leaves one type, which types the write.
+	const unconditional = makeDoc();
+	expect(
+		slotContext(unconditional, slot, new Map())?.profile.expectation,
+	).toEqual({ kind: "assignment", destinations: ["int"] });
+	expect(codes(slotOutcome(unconditional, slot, text).errors)).toContain(
+		"expected-value",
+	);
 });
 
 describe("a Hidden Value read", () => {
@@ -3564,6 +3842,36 @@ describe("slot facts", () => {
 			),
 		).toContain("arm-unavailable:here");
 	});
+	// CommCare holds these and fails them when they run
+	// (`XPathCountSelectedFunc.java::evalBody`,
+	// `XPathSelectedFunc.java::multiSelected`, `FunctionUtils.java::getSequence`),
+	// so the gate holds them too and every evaluator fails the run as Core does.
+	it("holds a number, a yes or no or a date where CommCare reads text", () => {
+		const call = (
+			fn: Extract<Expression, { kind: "call" }>["fn"],
+			...args: Expression[]
+		): Expression => ({ kind: "call", fn, args });
+		const five = term(literal(5));
+		for (const expression of [
+			call("count-selected", five),
+			call("count-selected", arith("div", term(literal(0)), term(literal(0)))),
+			call("is-selected", term(literal("a b")), five),
+			call("selected-at", five, term(literal(0))),
+			call("index-of", five, term(literal("5"))),
+		]) {
+			const doc = rulesDoc(expression);
+			expect(slotOutcome(doc, columnSlot, expression).errors).toEqual([]);
+		}
+		for (const source of [
+			"count-selected(5)",
+			"count-selected(true())",
+			"count-selected(today())",
+			"is-selected(12, '12')",
+			"selected-at(5, 0)",
+			"index-of(5, '5')",
+		])
+			expect(formErrors(source), source).toEqual([]);
+	});
 	it("admits a choice label read over written choices, and names one over choices that are not written in the form", () => {
 		const read = (field: string): Expression => ({
 			kind: "choice-name",
@@ -3617,6 +3925,7 @@ describe("slot facts", () => {
 		const field = doc.fields[RULES.consent];
 		const multi = {
 			...doc,
+			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
 			fields: {
 				...doc.fields,
 				[RULES.consent]: { ...field, kind: "multi_select" },
@@ -4567,4 +4876,61 @@ describe("the reads a form and a menu make of the session and the search", () =>
 			expect(typeOfField("userid")).toBe("text");
 		});
 	});
+});
+
+// ── A call testing each case row of a list the device filters ────────
+//
+// Core evaluates a case list filter once per case, so a numeric call over the
+// case's own value stands as part of that case's test wherever an operator
+// reads it: the left of `=` and of every other operator a filter writes.
+
+describe("a call in a case list filter the device evaluates", () => {
+	const FILTER: ExpressionSlotRef = {
+		entity: "module",
+		uuid: RULES.module,
+		slot: "case_list_filter",
+	};
+	const visits = term(prop("patient", "visits"));
+	const absVisits: Expression = { kind: "call", fn: "abs", args: [visits] };
+	const filterErrors = (expression: Expression) =>
+		slotOutcome(rulesDoc(), FILTER, expression).errors;
+
+	it.each([
+		["=", eq(absVisits, term(literal(3)))],
+		["in", isIn(absVisits, literal(3), literal(4))],
+		[
+			"between",
+			between(absVisits, { lower: term(literal(1)), upper: term(literal(5)) }),
+		],
+		["is-blank", isBlank(absVisits)],
+		["not is-blank", not(isBlank(absVisits))],
+	])("holds the call as each case's test under %s", (_operator, expression) => {
+		expect(codes(filterErrors(expression))).toEqual([]);
+	});
+
+	// A draw is held there as CommCare runs it: the wire prints the left side
+	// in each arm and the device draws again in each, as the case store does
+	// (`compilePredicate.ts::compileArmsReadingLeft`).
+	it.each([
+		[
+			"between",
+			between(
+				{ kind: "call", fn: "random", args: [] },
+				{ lower: term(literal(0.4)), upper: term(literal(0.6)) },
+			),
+		],
+		[
+			"in",
+			isIn(
+				{ kind: "call", fn: "uuid", args: [term(literal(1))] },
+				literal("A"),
+				literal("B"),
+			),
+		],
+	] satisfies [string, Expression][])(
+		"holds a draw as the left side of %s",
+		(_operator, expression) => {
+			expect(codes(filterErrors(expression))).toEqual([]);
+		},
+	);
 });

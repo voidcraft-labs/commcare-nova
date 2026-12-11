@@ -1,6 +1,12 @@
 import { uuidSchema as workerUuidSchema } from "@/lib/domain/uuid";
+import {
+	readSearchAnswerKey,
+	searchDraftKey,
+	searchDraftPart,
+} from "@/lib/preview/engine/searchDraftKeys";
 import { lookupAgentScope } from "../tools/shared/lookupScope";
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { getAuthDb } from "@/lib/auth/db";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import {
@@ -19,7 +25,6 @@ import {
 	moduleFormsReadSearch,
 	moduleUuidOfForm,
 	type SearchInputDef,
-	type Uuid,
 } from "@/lib/domain";
 import {
 	type LanguageTag,
@@ -28,8 +33,10 @@ import {
 import { declaredPlatforms, type Platform } from "@/lib/domain/platforms";
 import { LookupError } from "@/lib/lookup/errors";
 import { viewerTimeZone } from "@/lib/preview/engine/caseDataBindingClient";
+import { readCases } from "@/lib/preview/engine/caseDataBindingHelpers";
 import { previewDataRefusalSubject } from "@/lib/preview/engine/dataRefusal";
 import { dateRangeInputErrors } from "@/lib/preview/engine/dateRangeInputValidation";
+import { entrySessionData } from "@/lib/preview/engine/entrySessionData";
 import { FormEvaluationInputError } from "@/lib/preview/engine/evaluateForm";
 import {
 	type EvaluationScenario,
@@ -39,13 +46,17 @@ import {
 	appReadsPlaces,
 	appReadsWorkerGroups,
 } from "@/lib/preview/engine/expressionCaseReads";
-import type { FormEvaluationContext } from "@/lib/preview/engine/formEvaluationTypes";
+import type {
+	FormEvaluationContext,
+	FormEvaluationInput,
+} from "@/lib/preview/engine/formEvaluationTypes";
 import {
 	previewAsMe,
 	previewAsPersona,
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
 import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
+import { openingRecordChoices } from "@/lib/preview/engine/namedFormOpeningRecords";
 import {
 	previewAppLanguage,
 	serverPreviewDevice,
@@ -79,8 +90,8 @@ import { dataRefusalCopy } from "@/lib/preview/runtimeMessages";
 import type { ToolInvocationContext } from "../workspace/types";
 
 /** The form a check runs, which decides whether it needs a search's results. */
-interface EvaluatedForm {
-	readonly formUuid: Uuid;
+interface EvaluatedForm
+	extends Pick<FormEvaluationInput, "formUuid" | "caseIds" | "openingRecords"> {
 	readonly language?: LanguageTag;
 	/** Values from the preceding Search; absent presses Search with defaults. */
 	readonly searchAnswers?: readonly { name: string; value: string }[];
@@ -225,6 +236,28 @@ export async function loadFormEvaluationContext(
 					restoreScope,
 					scenario: scenario !== undefined,
 				});
+	const selected = form && openingRecordChoices(doc, form, { cases });
+	const verifiedEntry =
+		form && selected && selected.entryChoices.length > 0
+			? await verifyNamedOpeningChoices(doc, form, selected.entryChoices, {
+					appId: ctx.appId ?? undefined,
+					projectId: ctx.projectId,
+					identity,
+					device,
+					cases,
+					lookup,
+					...search,
+					store:
+						store ??
+						(await withProjectContext(
+							ctx.projectId,
+							ctx.userId,
+							identity.ownerId,
+						)),
+					restoreScope,
+					scenario: scenario !== undefined,
+				})
+			: undefined;
 	await authorize();
 	return {
 		identity,
@@ -232,12 +265,123 @@ export async function loadFormEvaluationContext(
 		cases,
 		lookup,
 		...search,
-		// The entry's `uuid()` datums are minted in this app; the check runs
-		// outside any menu, so no case was chosen before the form.
-		...(!ctx.appId
-			? {}
-			: { session: { appId: ctx.appId, menuSelections: {} } }),
+		...(verifiedEntry && { checkedOpening: verifiedEntry }),
+		...(ctx.appId && { session: { appId: ctx.appId, menuSelections: {} } }),
 	};
+}
+
+/** Replay the manual picks in opening order. The same Postgres list reader
+ * used by app tests decides membership, including filters and named links. */
+async function verifyNamedOpeningChoices(
+	doc: BlueprintDoc,
+	form: EvaluatedForm,
+	choices: readonly import("@/lib/session/types").PreviewEntryChoice[],
+	world: Pick<
+		FormEvaluationContext,
+		"identity" | "device" | "cases" | "lookup" | "searchResults"
+	> & {
+		readonly appId?: string;
+		readonly projectId: string;
+		readonly store: CaseStore;
+		readonly restoreScope?: RestoreScope;
+		readonly scenario: boolean;
+	},
+) {
+	const language = resolveAppLanguage(doc.localization, form.language);
+	const restoreScope = world.restoreScope ?? {
+		ownerIds: [world.identity.ownerId],
+	};
+	const caseTypes = buildCaseTypeMap(doc);
+	const entryKey = randomUUID();
+	// Scenario rows are a read-only overlay in an empty app partition.
+	const readAppId = world.scenario ? randomUUID() : (world.appId ?? doc.appId);
+	const scenarioCases = world.scenario
+		? {
+				...world.cases,
+				rows: world.cases.rows.map((row) => ({ ...row, app_id: readAppId })),
+			}
+		: undefined;
+	const session = previewSessionValues(world.identity, world.device);
+	const accepted: (typeof choices)[number][] = [];
+	const remaining = new Map(
+		choices.map((choice) => [choice.selectionUuid, choice]),
+	);
+	let heldEntryValues: Readonly<Record<string, string>> | undefined;
+	while (remaining.size > 0) {
+		try {
+			const reached = entrySessionData(doc, form.formUuid, {
+				appId: world.appId,
+				entryKey,
+				boundCases: [],
+				entryChoices: accepted,
+				heldEntryValues,
+				menuSelections: {},
+				caseDatabase: world.cases,
+				lookupData: previewLookupData(world.lookup),
+				searchResults: world.searchResults,
+				session,
+			});
+			heldEntryValues = reached.resolvedEntryValues ?? heldEntryValues;
+			const next = reached.nextSelection;
+			const choice = next && remaining.get(next.selectionUuid);
+			if (!next || !choice)
+				throw new FormEvaluationInputError(
+					next
+						? `Name a record for “${next.name}” before its later choices.`
+						: "This entry does not offer the remaining record choices.",
+				);
+			const unavailable = () =>
+				new FormEvaluationInputError(
+					`The record named for “${next.name}” is unavailable on that list for this worker.`,
+				);
+			const records = await serverRecordsRead(
+				{
+					doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+					language,
+					appId: readAppId,
+					projectId: world.projectId,
+					identity: world.identity,
+					device: world.device,
+					deviceCases: world.cases,
+					lookup: world.lookup,
+					caseTypeSchemas: caseTypes,
+					timeZone: viewerTimeZone(),
+					restoreScope,
+					selections: {},
+				},
+				{
+					moduleUuid: next.moduleUuid,
+					formEntry: {
+						chosenCaseIds: next.chosenCaseIds,
+						sessionData: reached.data,
+						under: next.under,
+					},
+				},
+				unavailable,
+			);
+			if (!records.read) throw unavailable();
+			const result = await readCases(world.store, {
+				...records.read,
+				caseIds: [choice.caseId],
+				datumOrder: true,
+				...(scenarioCases && { deviceCasePatch: scenarioCases }),
+			});
+			if (result.kind !== "rows" || result.rows.length !== 1)
+				throw unavailable();
+			accepted.push(choice);
+			remaining.delete(choice.selectionUuid);
+		} catch (error) {
+			throw searchRefusalInputError(
+				error,
+				language,
+				world.identity.personaUuid === undefined
+					? undefined
+					: doc.personas?.[world.identity.personaUuid]?.name,
+				world.lookup,
+			);
+		}
+	}
+	return { entryKey, ...(heldEntryValues && { heldEntryValues }) };
 }
 
 /** Only a worker's public endpoints belong in an author-supplied range. A
@@ -246,13 +390,15 @@ function checkSuppliedSearchAnswers(
 	form: EvaluatedForm,
 	fields: readonly SearchInputDef[],
 	device: FormEvaluationContext["device"],
-): void {
+): ReadonlyMap<string, string> | undefined {
 	if (!form.searchAnswers) return;
+	const fieldNames = new Set(fields.map(({ name }) => name));
 	const values = new Map<string, string>();
-	for (const { name, value } of form.searchAnswers) {
+	for (const { name: suppliedName, value } of form.searchAnswers) {
+		const name = readSearchAnswerKey(suppliedName, fieldNames);
 		if (values.has(name))
 			throw new FormEvaluationInputError(
-				`Supply each Search answer once. ${name} appears more than once.`,
+				`Supply each Search answer once. ${suppliedName} appears more than once.`,
 			);
 		values.set(name, value);
 	}
@@ -262,9 +408,14 @@ function checkSuppliedSearchAnswers(
 			.map((field) => field.name),
 	);
 	if (
-		[...values.keys()].some(
-			(name) => /:(starting|opening)$/.test(name) || rangeNames.has(name),
-		)
+		[...values.keys()].some((name) => {
+			const draft = searchDraftPart(name);
+			return (
+				draft?.part === "starting" ||
+				draft?.part === "opening" ||
+				rangeNames.has(name)
+			);
+		})
 	)
 		throw new FormEvaluationInputError(
 			"For a date range, supply each endpoint once as name:from and name:to.",
@@ -272,15 +423,15 @@ function checkSuppliedSearchAnswers(
 	const hiddenNames = new Set(
 		fields.filter((field) => field.kind === "hidden").map(({ name }) => name),
 	);
-	const allowed = searchInputAnswerKeys(fields);
 	const rules = previewPlatformRules(device.platform);
+	const allowed = searchInputAnswerKeys(fields, rules);
 	for (const [key, value] of values) {
 		const blankRefusal = searchForBlankAnswerRefusal(fields, rules, key, value);
 		if (blankRefusal !== undefined)
 			throw new FormEvaluationInputError(blankRefusal);
 		const undrawn = undrawnSearchAnswerRefusal(fields, rules, key);
 		if (undrawn !== undefined) throw new FormEvaluationInputError(undrawn);
-		if (hiddenNames.has(key))
+		if (rules.hiddenSearchField !== "editable" && hiddenNames.has(key))
 			throw new FormEvaluationInputError(
 				`Search answer ${key} is a hidden value: the search works it out when the worker searches, and the form reads that value. Leave it out of searchAnswers.`,
 			);
@@ -290,7 +441,10 @@ function checkSuppliedSearchAnswers(
 			);
 	}
 	for (const name of rangeNames) {
-		if (values.has(`${name}:from`) !== values.has(`${name}:to`))
+		if (
+			values.has(searchDraftKey(name, "from")) !==
+			values.has(searchDraftKey(name, "to"))
+		)
 			throw new FormEvaluationInputError(
 				`For ${name}, supply both ${name}:from and ${name}:to, or leave both out.`,
 			);
@@ -300,6 +454,7 @@ function checkSuppliedSearchAnswers(
 		throw new FormEvaluationInputError(
 			`${error}. Supply both dates as YYYY-MM-DD, with the start on or before the end.`,
 		);
+	return values;
 }
 
 /**
@@ -307,8 +462,8 @@ function checkSuppliedSearchAnswers(
  * answers the check supplies (`FormEvaluationInput.searchAnswers`), or, where
  * it supplies none, each Search field's starting value, as the Search screen
  * fills its prompts and as Web Apps rebuilds a form opened with no search
- * behind it (`RemoteQuerySessionManager.initUserAnswers`). Either way each
- * hidden value is the one the search works out, which no worker answers. A
+ * behind it (`RemoteQuerySessionManager.initUserAnswers`). Web Apps supplies the hidden defaults.
+ * Android permits a worker to replace or clear them. A
  * form of any other module reads none.
  */
 export function formsReadSearchFormAnswers(
@@ -321,7 +476,7 @@ export function formsReadSearchFormAnswers(
 ): readonly { name: string; value: string }[] | undefined {
 	const moduleUuid = moduleUuidOfForm(doc, form.formUuid);
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
-	checkSuppliedSearchAnswers(
+	const supplied = checkSuppliedSearchAnswers(
 		form,
 		module?.caseListConfig?.searchInputs ?? [],
 		world.device,
@@ -370,11 +525,24 @@ export function formsReadSearchFormAnswers(
 			world.lookup,
 		);
 	}
-	const answered =
-		form.searchAnswers === undefined
-			? defaults
-			: new Map(form.searchAnswers.map(({ name, value }) => [name, value]));
-	return [...withHiddenValues(answered, hidden)].map(([name, value]) => ({
+	const answered = supplied ?? defaults;
+	const unedited = new Map(hidden);
+	if (
+		previewPlatformRules(world.device.platform).hiddenSearchField ===
+			"editable" &&
+		form.searchAnswers !== undefined
+	) {
+		for (const field of module.caseListConfig?.searchInputs ?? []) {
+			const start = defaults.get(field.name);
+			if (
+				field.kind === "hidden" &&
+				start !== undefined &&
+				!answered.has(field.name)
+			)
+				unedited.set(field.name, start);
+		}
+	}
+	return [...withHiddenValues(answered, unedited)].map(([name, value]) => ({
 		name,
 		value,
 	}));

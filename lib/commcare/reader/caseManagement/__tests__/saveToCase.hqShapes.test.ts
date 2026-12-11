@@ -149,11 +149,16 @@ function writtenByTheBuilder(
 }
 
 /** The value's bind of the one form of an export. */
-function valueBind(body: Record<string, unknown>): Record<string, string> {
+function valueBind(
+	body: Record<string, unknown>,
+	nodeset = UPDATE,
+): Record<string, string> {
 	const [xml] = Object.values(body._attachments as Record<string, string>);
 	const bind = elementsOf(
 		parseXml(xml as string) as { children?: unknown[] },
-	).find((one) => one.name === "bind" && one.attribs.nodeset?.endsWith(UPDATE));
+	).find(
+		(one) => one.name === "bind" && one.attribs.nodeset?.endsWith(nodeset),
+	);
 	if (bind === undefined)
 		throw new Error("The export has no bind on the block's value.");
 	return bind.attribs;
@@ -305,32 +310,29 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 		);
 	});
 
-	it("keeps out a create whose name the builder writes bare, which CommCare HQ stores untrimmed", async () => {
-		// The builder writes the name `/data/r/k` with no trim. Nova writes every
-		// create's name inside its trim, as Core reads it (`CaseXmlParser.createCase`
-		// trims `case_name`), and CommCare HQ stores the name as submitted
-		// (`update_strategy.py::_apply_update_action`, no strip), so the bare name
-		// is one Nova does not write: the block is outside Nova's own shape, a
-		// finding at the block's place and never a defect, whatever the row reads.
+	it("preserves a repeated create's bare case name for HQ", async () => {
 		const doc = clinicsInARepeat();
-		const body = exportedBody(doc, {
-			xml: writtenByTheBuilder({ [NAME]: "k", [UPDATE]: "j" }),
-		});
-		const outcome = await readBody(doc, body);
-		expect(outcome.defects).toEqual([]);
-		if (outcome.kind !== "account")
-			throw new Error("A bare name was held as a trimmed one.");
-		const outside = outcome.findings.filter(
-			(one) =>
-				one.code ===
-				"questions/savetocase-block-outside-nova-s-own-block-shape",
+		const outcome = await readBody(
+			doc,
+			exportedBody(doc, {
+				xml: writtenByTheBuilder({ [NAME]: "k", [UPDATE]: "j" }),
+			}),
 		);
-		expect(outside).toHaveLength(1);
-		expect(outside[0]?.place).toMatchObject({
-			kind: "question",
-			path: "r/nova_operations/make_clinic",
-		});
-		expect(outcome.findings).toEqual(outside);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("The repeated create did not read.");
+		expect(outcome.draft.doc.forms[FORM]?.caseOperations).toContainEqual(
+			expect.objectContaining({
+				id: "make_clinic",
+				placement: expect.objectContaining({
+					kind: "save-to-case",
+					createScalars: expect.objectContaining({ rawName: true }),
+				}),
+			}),
+		);
+		expect(valueBind(exportedBody(outcome.draft.doc), NAME).calculate).toBe(
+			"current()/../../../../../k",
+		);
 	});
 });
 

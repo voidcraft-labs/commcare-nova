@@ -130,7 +130,9 @@ export async function runCaptureCleanupSchemaProbe(
 				.where(sql<boolean>`false`)
 				.execute();
 
-			await sql`SELECT public.nova_reclaim_expired_form_openings()`.execute(tx);
+			await sql`SELECT public.nova_reclaim_expired_form_openings(), public.nova_reclaim_expired_case_selections(), public.nova_reclaim_expired_android_callouts()`.execute(
+				tx,
+			);
 			columnCount = facts.length;
 			throw rollback;
 		});

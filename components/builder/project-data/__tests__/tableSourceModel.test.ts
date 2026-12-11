@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	appsStillListed,
+	draftAfterReview,
 	TAKE_HQ_TABLE_UNCHOSEN,
 	type TableSourceReview,
 	type TakeHqTableEvent,
@@ -95,5 +96,26 @@ describe("Create a separate table", () => {
 		expect(
 			appsStillListed(["b", "a", "c"], [{ appId: "a" }, { appId: "c" }]),
 		).toEqual(["a", "c"]);
+	});
+});
+
+describe("draftAfterReview", () => {
+	it("takes the first suggestion", () => {
+		expect(draftAfterReview("", undefined, "Villages copy")).toBe(
+			"Villages copy",
+		);
+	});
+
+	it("keeps what the person typed when the review is read again", () => {
+		expect(
+			draftAfterReview("Clinic villages", "Villages copy", "Villages copy"),
+		).toBe("Clinic villages");
+		expect(draftAfterReview("", "Villages copy", "Villages copy")).toBe("");
+	});
+
+	it("follows a new suggestion while the text is still the last one shown", () => {
+		expect(
+			draftAfterReview("Villages copy", "Villages copy", "Villages 2"),
+		).toBe("Villages 2");
 	});
 });

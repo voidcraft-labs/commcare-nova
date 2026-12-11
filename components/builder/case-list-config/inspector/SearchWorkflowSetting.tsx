@@ -2,7 +2,8 @@
 //
 // When this menu opens: the Search panel's choice of what a worker sees
 // first (`caseSearchConfig.workflow`), and, under Search first and Results
-// first, whether the menu's forms read the search (`formsReadSearch`). Every
+// first, whether the menu's forms read the search (`formsReadSearch`), and
+// under Case list first a kept one (`inactiveFormsReadSearch`). Every
 // choice is offered by where the app runs and by the gate, disabled with the
 // reason rather than withheld; a stored choice shows as it is. The patches,
 // the reasons and the words live in the pure `searchWorkflowModel.ts`.
@@ -15,6 +16,7 @@ import { PlatformNoteRow } from "@/components/builder/shared/PlatformNoteRow";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
+import { useModule } from "@/lib/doc/hooks/useEntity";
 import { useOfferedBatchRefusals } from "@/lib/doc/hooks/useOfferedBatchRefusals";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
@@ -34,6 +36,9 @@ import {
 	formsReadSearchMutations,
 	formsReadSearchOffered,
 	formsReadSearchRefusal,
+	KEPT_FORMS_READ_SEARCH_LINE,
+	keptFormsReadSearchOffered,
+	keptFormsReadSearchOffMutations,
 	SEARCH_WORKFLOW_CHOICES,
 	SEARCH_WORKFLOW_LEGEND,
 	searchWorkflowChoiceRefusal,
@@ -41,7 +46,12 @@ import {
 	searchWorkflowNoteFeature,
 } from "./searchWorkflowModel";
 
-type OfferKey = SearchWorkflow | "formsReadSearch" | "searchOnClear";
+type OfferKey =
+	| SearchWorkflow
+	| "formsReadSearch"
+	| "keptFormsReadSearch"
+	| "searchOnClear"
+	| "resultRecordTypes";
 
 function searchOnClearMutations(moduleUuid: Uuid, on: boolean): Mutation[] {
 	return [
@@ -50,6 +60,22 @@ function searchOnClearMutations(moduleUuid: Uuid, on: boolean): Mutation[] {
 			uuid: moduleUuid,
 			patch: {},
 			caseSearchConfigPatch: { searchOnClear: on ? true : null },
+		},
+	];
+}
+
+function searchResultRecordTypeMutations(
+	moduleUuid: Uuid,
+	primaryOnly: boolean,
+): Mutation[] {
+	return [
+		{
+			kind: "updateModule",
+			uuid: moduleUuid,
+			patch: {},
+			caseSearchConfigPatch: {
+				resultRecordTypes: primaryOnly ? "primary-only" : null,
+			},
 		},
 	];
 }
@@ -75,8 +101,14 @@ export function SearchWorkflowSetting({
 		current === "listFirstWithDefaultResults"
 			? "listFirst"
 			: "listFirstWithDefaultResults";
+	const menu = useModule(moduleUuid);
+	const formSource = useModule(menu?.formsFromMenu?.menuUuid ?? moduleUuid);
+	const heldAdvanced = (formSource ?? menu)?.heldKind === "advanced";
 	const formsOn = value.formsReadSearch === true;
+	const formsKept = keptFormsReadSearchOffered(current, value);
 	const searchOnClear = value.searchOnClear === true;
+	const primaryResultsOnly = value.resultRecordTypes === "primary-only";
+	const ordinarySelection = !formsOn && value.projectSearch === undefined;
 
 	/* Each choice the declaration offers, and the switch, asks the gate
 	 * about its exact batch; a choice a platform can't run already has its
@@ -88,13 +120,16 @@ export function SearchWorkflowSetting({
 				if (choice.workflow === landing) continue;
 				if (platformRefusal(choice.feature, platforms) !== undefined) continue;
 				batches[choice.workflow] = searchWorkflowMutations(
+					doc,
 					moduleUuid,
 					choice.workflow,
+					value,
 				);
 			}
 			if (
 				formsReadSearchOffered(current) &&
 				(formsOn ||
+					heldAdvanced ||
 					platformRefusal("forms-read-search", platforms) === undefined)
 			)
 				batches.formsReadSearch = formsReadSearchMutations(
@@ -104,30 +139,47 @@ export function SearchWorkflowSetting({
 				);
 			if (searchOpensOnList(current))
 				batches[defaultResultsChoice] = searchWorkflowMutations(
+					doc,
 					moduleUuid,
 					defaultResultsChoice,
+					value,
 				);
+			if (formsKept)
+				batches.keptFormsReadSearch =
+					keptFormsReadSearchOffMutations(moduleUuid);
 			batches.searchOnClear = searchOnClearMutations(
 				moduleUuid,
 				!searchOnClear,
 			);
+			if (ordinarySelection)
+				batches.resultRecordTypes = searchResultRecordTypeMutations(
+					moduleUuid,
+					!primaryResultsOnly,
+				);
 			return batches;
 		},
 		[
 			current,
 			defaultResultsChoice,
+			formsKept,
 			formsOn,
+			heldAdvanced,
 			landing,
 			moduleUuid,
+			ordinarySelection,
 			platforms,
+			primaryResultsOnly,
 			searchOnClear,
+			value,
 		],
 	);
 	const gate = useOfferedBatchRefusals<OfferKey>(plan, canEdit);
 
 	const choose = (workflow: SearchWorkflow) => {
 		if (workflow === current) return;
-		commitMany(searchWorkflowMutations(moduleUuid, workflow));
+		commitMany(
+			searchWorkflowMutations(docApi.getState(), moduleUuid, workflow, value),
+		);
 	};
 	const setFormsReadSearch = (on: boolean) => {
 		if (on === formsOn) return;
@@ -139,11 +191,9 @@ export function SearchWorkflowSetting({
 		if (mutations.length > 0) commitMany(mutations);
 	};
 	const noteFeature = searchWorkflowNoteFeature(current);
-	const switchRefusal = formsReadSearchRefusal(
-		formsOn,
-		platforms,
-		gate.formsReadSearch,
-	);
+	const switchRefusal = heldAdvanced
+		? gate.formsReadSearch
+		: formsReadSearchRefusal(formsOn, platforms, gate.formsReadSearch);
 
 	return (
 		<div className="space-y-2" data-search-workflow-setting={current}>
@@ -218,7 +268,11 @@ export function SearchWorkflowSetting({
 
 			<ToggleRow
 				label="Search again after clearing"
-				description="On a desktop Web Apps screen, clearing the search fields also requests fresh results."
+				description={
+					value.searchOnClear === "inactive"
+						? "CommCare HQ keeps this setting, but the project space currently clears the fields without running Search."
+						: "On a desktop Web Apps screen, clearing the search fields also requests fresh results."
+				}
 				checked={searchOnClear}
 				onChange={(on) => commitMany(searchOnClearMutations(moduleUuid, on))}
 				disabledReason={
@@ -228,11 +282,49 @@ export function SearchWorkflowSetting({
 				}
 			/>
 
+			{ordinarySelection && (
+				<ToggleRow
+					label="Offer only the main record type in Search"
+					description="Workers can still browse the other record types in the case list. Search still includes them in its request."
+					checked={primaryResultsOnly}
+					onChange={(primaryOnly) =>
+						commitMany(searchResultRecordTypeMutations(moduleUuid, primaryOnly))
+					}
+					disabledReason={
+						canEdit
+							? gate.resultRecordTypes
+							: "Project editors can change this setting."
+					}
+				/>
+			)}
+
+			{formsKept && (
+				<div data-forms-read-search="kept">
+					<ToggleRow
+						label={FORMS_READ_SEARCH_LABEL}
+						description={KEPT_FORMS_READ_SEARCH_LINE}
+						checked
+						onChange={(on) => {
+							if (!on) commitMany(keptFormsReadSearchOffMutations(moduleUuid));
+						}}
+						disabledReason={
+							canEdit
+								? gate.keptFormsReadSearch
+								: "Project editors can change this setting."
+						}
+					/>
+				</div>
+			)}
+
 			{formsReadSearchOffered(current) && (
 				<div data-forms-read-search={formsOn ? "true" : "false"}>
 					<ToggleRow
 						label={FORMS_READ_SEARCH_LABEL}
-						description={FORMS_READ_SEARCH_LINE}
+						description={
+							heldAdvanced
+								? "CommCare keeps this setting. Workers opening an advanced form still choose from the cases on their device, then CommCare checks whether that case needs to sync."
+								: FORMS_READ_SEARCH_LINE
+						}
 						checked={formsOn}
 						onChange={setFormsReadSearch}
 						disabledReason={switchRefusal}

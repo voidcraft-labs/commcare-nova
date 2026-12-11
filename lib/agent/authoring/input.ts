@@ -9,7 +9,6 @@ import {
 	type BlueprintDoc,
 	effectiveAppLocalization,
 	fieldKinds,
-	isSearchAnswerInput,
 	languageTag,
 	menuWithInheritedCaseSettings,
 	moduleUuidOfForm,
@@ -48,6 +47,7 @@ import { namedIdentityInputs } from "./identitySchema";
 import { parseAuthoringMessage } from "./messages";
 import { proseSlotAt, proseValuePrinter } from "./proseSlots";
 import {
+	parseQueryCaseNodeTest,
 	parseQueryPredicate,
 	parseQueryReference,
 	parseQueryRelationship,
@@ -308,13 +308,13 @@ async function prepareInput<S extends z.ZodType>(args: {
 			}));
 		root.inputs = [
 			...(moduleUuid
-				? (doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [])
-						.filter(isSearchAnswerInput)
-						.map((item) => ({
+				? (doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? []).map(
+						(item) => ({
 							uuid: item.uuid,
 							name: item.name,
 							data_type: searchInputRuntimeValueType(item),
-						}))
+						}),
+					)
 				: []),
 			...inputs,
 		];
@@ -339,7 +339,6 @@ async function prepareInput<S extends z.ZodType>(args: {
 		const current = doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
 		root.inputs = [
 			...current
-				.filter(isSearchAnswerInput)
 				.filter((item) => item.uuid !== uuid)
 				.map((item) => ({
 					uuid: item.uuid,
@@ -554,6 +553,7 @@ async function prepareInput<S extends z.ZodType>(args: {
 		input,
 		ctx,
 		formUuid,
+		moduleUuid: root.moduleUuid,
 		lookup: lookupIndex,
 		authoringAt(path) {
 			const scope = scopeAt(path);
@@ -584,7 +584,9 @@ async function prepareInput<S extends z.ZodType>(args: {
 				textHoldsCalculatedValue(value)
 			)
 				needsTables = true;
-			if (["condition", "value", "reference"].includes(family)) {
+			if (
+				["condition", "caseNodeTest", "value", "reference"].includes(family)
+			) {
 				const expression = parseAuthoringExpression(
 					valueExpression.parse(value),
 				);
@@ -601,9 +603,11 @@ async function prepareInput<S extends z.ZodType>(args: {
 		localized: scanFamily("localized"),
 		xpath: scanFamily("xpath"),
 		condition: scanFamily("condition"),
+		caseNodeTest: scanFamily("caseNodeTest"),
 		value: scanFamily("value"),
 		reference: scanFamily("reference"),
 		relationship: scanFamily("relationship"),
+		icon: scanFamily("icon"),
 		moduleIcon: scanFamily("moduleIcon"),
 		formIcon: scanFamily("formIcon"),
 		datum: scanFamily("datum"),
@@ -647,6 +651,8 @@ async function prepareInput<S extends z.ZodType>(args: {
 		datum: (_value, path) => preparedForms.datum(path),
 		condition: (value, path) =>
 			parseQueryPredicate(expression.parse(value), scopeAt(path)),
+		caseNodeTest: (value, path) =>
+			parseQueryCaseNodeTest(valueExpression.parse(value), scopeAt(path)),
 		value: (value, path) =>
 			parseQueryValue(valueExpression.parse(value), scopeAt(path)),
 		reference: (value, path) =>
@@ -675,6 +681,7 @@ async function prepareInput<S extends z.ZodType>(args: {
 				? z.string().parse(value)
 				: textAt(value, path);
 		},
+		icon: parseAuthoringIcon,
 		moduleIcon: parseAuthoringIcon,
 		formIcon: parseAuthoringIcon,
 	};

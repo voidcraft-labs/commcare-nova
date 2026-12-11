@@ -12,11 +12,16 @@ import {
 } from "@/lib/domain/lookupIds";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
-import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	androidDevice,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { evaluateInDeviceZone } from "../../xpath/coreDays";
 import { evaluate } from "../../xpath/evaluator";
 import type { XPathInstance } from "../../xpath/runtimeValues";
 import { XPathDate } from "../../xpath/types";
 import type { CaseRow } from "../caseDataBindingTypes";
+import { readPreviewScreen } from "../dataRefusal";
 import { previewAsMe, previewSessionValues } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
 import {
@@ -61,6 +66,133 @@ function context(instances: ReadonlyMap<string, XPathInstance>) {
 		resolveXPathInstance: (id: string) => instances.get(id),
 	};
 }
+
+it("keeps a saved status beside the lifecycle and reads the built-in modification date", () => {
+	const saved = row({
+		status: "closed",
+		saved_case_properties: {
+			status: "  Needs review  ",
+			last_modified: "Roster updated",
+		},
+	});
+	const instance = caseDatabaseXPathInstance({
+		rows: [saved, row({ case_id: "case-2" })],
+		indices: [],
+	});
+	const ctx = context(new Map([["casedb", instance]]));
+	const record = "instance('casedb')/casedb/case[@case_id='case-1']";
+	expect(evaluate(`string(${record}/*[1])`, ctx)).toBe("Ada");
+	expect(evaluate(`string(${record}/@status)`, ctx)).toBe("closed");
+	expect(evaluate(`string(${record}/status)`, ctx)).toBe("Needs review");
+	expect(evaluate(`string(${record}/last_modified)`, ctx)).toBe("2026-08-02");
+	expect(
+		evaluate(
+			"count(instance('casedb')/casedb/case[@case_id='case-2']/status)",
+			ctx,
+		),
+	).toBe(0);
+});
+
+it("reads Android's completed Search results and stops only when the form reaches the missing answers", () => {
+	const results = {
+		totalMatches: 1,
+		rows: [
+			{
+				case_id: "case-1",
+				case_type: "patient",
+				case_name: "Ada",
+				owner_id: "worker-1",
+				opened_on: null,
+				modified_on: null,
+				external_id: null,
+				properties: {},
+				indices: [],
+			},
+		],
+	};
+	const inputs = new Map([["client_name", "Ada"]]);
+	const read = (device: ReturnType<typeof androidDevice>) =>
+		context(
+			secondaryXPathInstances({
+				session: previewSessionValues(null, device),
+				lookupData: null,
+				caseDatabase: null,
+				searchAnswers: inputs,
+				searchResults: results,
+			}),
+		);
+	const answer =
+		"instance('search-input:results:inline')/input/field[@name='client_name']";
+	const returned = "instance('results:inline')/results/case/case_name";
+	const android = read(androidDevice());
+	expect(
+		evaluate(`if(count(${returned}) > 0, ${returned}, ${answer})`, android),
+	).toBe("Ada");
+	expect(
+		readPreviewScreen(() => evaluate(`count(${answer})`, android)),
+	).toMatchObject({
+		kind: "refused",
+		refusal: { reason: { kind: "search-answers-not-loaded" } },
+	});
+	expect(evaluate(answer, read(webAppsDevice()))).toBe("Ada");
+});
+
+it("reads the trimmed type of a case restored from HQ", () => {
+	const instance = caseDatabaseXPathInstance({
+		rows: [row({ case_type: "  east region  " })],
+		indices: [],
+	});
+	expect(
+		evaluate(
+			"string(instance('casedb')/casedb/case/@case_type)",
+			context(new Map([["casedb", instance]])),
+		),
+	).toBe("east region");
+});
+
+it("reads restored case dates and an unsynced device's transaction dates", () => {
+	const stamp = new Date("2026-01-02T03:00:00Z");
+	const cases = [
+		row({ case_id: "restored", opened_on: stamp, modified_on: stamp }),
+		row({
+			case_id: "local",
+			opened_on: stamp,
+			modified_on: stamp,
+			deviceLocalOpenedOn: true,
+			deviceLocalModifiedOn: true,
+		}),
+		row({
+			case_id: "local-update",
+			opened_on: stamp,
+			modified_on: stamp,
+			deviceLocalModifiedOn: true,
+		}),
+	];
+	for (const [caseId, opened, modified] of [
+		["restored", "2026-01-02", "2026-01-02"],
+		["local", "2026-01-01", "2026-01-01"],
+		["local-update", "2026-01-02", "2026-01-01"],
+	]) {
+		for (const [property, expected] of [
+			["date_opened", opened],
+			["last_modified", modified],
+		]) {
+			const observed = evaluateInDeviceZone("America/New_York", () => {
+				const instance = caseDatabaseXPathInstance({
+					rows: cases,
+					indices: [],
+				});
+				return String(
+					evaluate(
+						`string(instance('casedb')/casedb/case[@case_id='${caseId}']/${property})`,
+						context(new Map([["casedb", instance]])),
+					),
+				);
+			});
+			expect(observed).toBe(expected);
+		}
+	}
+});
 
 function regionsLookup(tag = "regions") {
 	const tableId = lookupTableIdSchema.parse(
@@ -160,6 +292,31 @@ describe("Preview structural XPath instances", () => {
 		).toBe(1);
 	});
 
+	it("counts cleared scalar children locally and omits them from fresh restores", () => {
+		const instance = caseDatabaseXPathInstance({
+			rows: [
+				row({ case_id: "restored", external_id: "", location_id: "" }),
+				row({
+					case_id: "device",
+					external_id: "",
+					location_id: "",
+					deviceEmptyExternalId: true,
+					deviceEmptyLocationId: true,
+				}),
+			],
+			indices: [],
+		});
+		const ctx = context(new Map([["casedb", instance]]));
+		for (const [id, count] of [
+			["restored", 0],
+			["device", 1],
+		] as const) {
+			const path = `instance('casedb')/casedb/case[@case_id='${id}']`;
+			for (const leaf of ["@external_id", "external_id", "location_id"])
+				expect(evaluate(`count(${path}/${leaf})`, ctx)).toBe(count);
+		}
+	});
+
 	it("projects the device casedb attributes, properties, and parent index", () => {
 		const openedAt = new Date(2026, 7, 1, 12);
 		const modifiedAt = new Date(2026, 7, 2, 12);
@@ -169,6 +326,7 @@ describe("Preview structural XPath instances", () => {
 					row({ case_id: "household-1", case_type: "household" }),
 					row({
 						case_id: "patient-1",
+						case_type: "  patient  ",
 						parent_case_id: "household-1",
 						external_id: "ext-1",
 						opened_on: openedAt,
@@ -177,6 +335,7 @@ describe("Preview structural XPath instances", () => {
 							district: "north",
 							score: 7,
 							decimal_zero: 0,
+							decimal_retained: "0.0",
 							active: true,
 						},
 					}),
@@ -235,6 +394,12 @@ describe("Preview structural XPath instances", () => {
 		expect(
 			evaluate(
 				"string(instance('casedb')/casedb/case[@case_id='patient-1']/decimal_zero)",
+				ctx,
+			),
+		).toBe("0.0");
+		expect(
+			evaluate(
+				"string(instance('casedb')/casedb/case[@case_id='patient-1']/decimal_retained)",
 				ctx,
 			),
 		).toBe("0.0");
@@ -403,6 +568,45 @@ describe("Preview structural XPath instances", () => {
 		).toBe("1.0E21");
 	});
 
+	it("appends present companion counts after an opening value in frame order", () => {
+		const session = previewSessionValues(null, webAppsDevice());
+		const instance = commcareSessionXPathInstance(
+			session,
+			{ fingerprintquery: "opening" },
+			[0, 3],
+		);
+		const ctx = context(new Map([["commcaresession", instance]]));
+		const value = "instance('commcaresession')/session/data/fingerprintquery";
+		expect(evaluate(`count(${value})`, ctx)).toBe(3);
+		expect(evaluate(`string(${value}[1])`, ctx)).toBe("opening");
+		expect(evaluate(`string(${value}[2])`, ctx)).toBe("0");
+		expect(evaluate(`string(${value}[3])`, ctx)).toBe("3");
+		expect(evaluate(`string(${value}[4])`, ctx)).toBe("");
+		expect(() => evaluate(`string(${value})`, ctx)).toThrow(
+			"XPath nodeset has more than one node",
+		);
+	});
+
+	it("counts absent companion nodes without letting a scalar read use one", () => {
+		const id = "commcaresession";
+		const instance = commcareSessionXPathInstance(
+			previewSessionValues(null, webAppsDevice()),
+			{ case_id: "household-1" },
+		);
+		const ctx = context(new Map([[id, instance]]));
+		const value = "instance('commcaresession')/session/data/fingerprintquery";
+		expect(evaluate(`count(${value}[1])`, ctx)).toBe(0);
+		expect(
+			evaluate(
+				`if(count(${value}) = 0, 'No result', string(${value}[1]))`,
+				ctx,
+			),
+		).toBe("No result");
+		expect(() => evaluate(`string(${value}[1])`, ctx)).toThrow(
+			"XPath references a path that does not exist",
+		);
+	});
+
 	it("projects commcaresession context, user data, and entry data", () => {
 		const identity = previewAsMe({
 			id: "worker-1",
@@ -506,6 +710,36 @@ describe("Preview structural XPath instances", () => {
 				ctx,
 			),
 		).toBe("Northern");
+	});
+
+	it("gives positional Search choices the same nodes and order through both aliases", () => {
+		const instances = searchScreenXPathInstances({
+			session: previewSessionValues(
+				previewAsMe({
+					id: "worker-1",
+					name: "Amara",
+					email: "amara@example.test",
+				}),
+				webAppsDevice(),
+			),
+			answers: new Map([
+				["b", "district-two"],
+				["a", "district-one"],
+			]),
+		});
+		expect(instances.get("search-input")).toBe(
+			instances.get(SEARCH_INPUT_INSTANCE_ID),
+		);
+		const ctx = context(instances);
+		expect(evaluate("instance('search-input')/input/field[1]/@name", ctx)).toBe(
+			"a",
+		);
+		expect(
+			evaluate(
+				"count(instance('search-input')/input/field[count(instance('search-input:results')/input/field) = 1])",
+				ctx,
+			),
+		).toBe(2);
 	});
 
 	it("projects lookup fixtures under their XForm-local table tag", () => {

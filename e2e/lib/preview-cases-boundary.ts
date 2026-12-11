@@ -77,6 +77,16 @@ export const loadCaseDatabaseSnapshotAction: typeof Actions.loadCaseDatabaseSnap
 export const submitFormAction: typeof Actions.submitFormAction = async () => {
 	throw new Error("Unexpected submission in case layout evidence");
 };
+// A list whose limit is above 100 keeps the worker's choices in a saved
+// collection; these journeys choose within the bounded flat list.
+export const openPreviewSelectionAction: typeof Actions.openPreviewSelectionAction =
+	async () => {
+		throw new Error("Unexpected saved case selection in case layout evidence");
+	};
+export const updatePreviewSelectionAction: typeof Actions.updatePreviewSelectionAction =
+	async () => {
+		throw new Error("Unexpected saved case selection in case layout evidence");
+	};
 // The member as Better Auth hands it: one object across renders.
 export { useAuth } from "./signed-in-auth-boundary";
 
@@ -92,6 +102,11 @@ export async function claimSearchedCasesAction(): Promise<never> {
 }
 export async function launchEntryPointAction(): Promise<never> {
 	throw new Error("Unexpected entry point launch in case layout evidence");
+}
+export async function updateEndpointCaseArgumentsAction(): Promise<never> {
+	throw new Error(
+		"Unexpected entry point argument update in case layout evidence",
+	);
 }
 // The form settings' Connect section reads where the app is published.
 export async function readDeploymentsAction(): Promise<{

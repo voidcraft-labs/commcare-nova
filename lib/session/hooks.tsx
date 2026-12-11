@@ -163,6 +163,15 @@ export function useSetPreviewLocationFix() {
 	return useBuilderSession((state) => state.setPreviewLocationFix);
 }
 
+/** A receipt in the current run can leave case values or IDs the server restores differently. */
+export function usePreviewHasLocalCases(): boolean {
+	return useBuilderSession(
+		(state) =>
+			state.previewUnsyncedEntries?.run === state.previewSessionId &&
+			state.previewUnsyncedEntries.hasLocalCases === true,
+	);
+}
+
 /** When this Preview run last synced on Android, epoch milliseconds. */
 export function usePreviewDeviceSyncedAt(): number | undefined {
 	return useBuilderSession((s) => s.previewDeviceSyncedAt);
@@ -194,10 +203,23 @@ export function usePreviewDevice(): PreviewDevice {
 			androidDeviceId,
 			appLanguage,
 			...(revision !== undefined && {
-				searchConfiguration: { target, revision },
+				searchConfiguration: {
+					target,
+					revision,
+					...(facts.workerRecords === false && {
+						withoutWorkerProfileRecords: true as const,
+					}),
+				},
 			}),
 		}),
-		[platform, androidDeviceId, appLanguage, target, revision],
+		[
+			platform,
+			androidDeviceId,
+			appLanguage,
+			target,
+			revision,
+			facts.workerRecords,
+		],
 	);
 }
 

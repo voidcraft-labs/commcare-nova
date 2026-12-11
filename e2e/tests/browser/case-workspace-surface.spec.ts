@@ -69,6 +69,41 @@ async function savedModule(page: Page) {
 		(await page.getByLabel("Saved module").textContent()) ?? "null",
 	);
 }
+test("edits a mixed case-list rule and saves a native position formula", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=case-position`);
+	await expect(
+		page.getByText(
+			"This saved expression is not available in the condition editor.",
+		),
+	).toHaveCount(0);
+	await page.getByRole("button", { name: "Edit formula", exact: true }).click();
+	const formula = page.getByRole("group", {
+		name: "Case list formula",
+		exact: true,
+	});
+	const editor = formula.locator('.cm-content[contenteditable="true"]');
+	await expect(editor).toBeFocused();
+	await editor.press("ControlOrMeta+A");
+	await editor.press("Backspace");
+	await expect(editor.locator(".cm-placeholder")).toHaveText(
+		"Case list formula",
+	);
+	await editor.pressSequentially("int('2.9')");
+	await expect(editor).toHaveText("int('2.9')");
+	await editor.press("ControlOrMeta+Enter");
+	await expect(page.locator("[data-xpath-field-notice]")).toHaveCount(0);
+	await expect
+		.poll(async () => (await savedModule(page)).caseListConfig.filter)
+		.toEqual({
+			kind: "call",
+			fn: "int",
+			args: [{ kind: "term", term: { kind: "literal", value: "2.9" } }],
+		});
+	await expect(formula).toContainText("int");
+});
+
 test("Android lookup edits and retains both whole numbers in a saved sum", async ({
 	page,
 }) => {
@@ -249,7 +284,8 @@ test("native selection review cancels and commits actual consequences with focus
 		kind: "multiple",
 		maximum: 100,
 	});
-	expect(after.caseListConfig.tile.persistOnForms).toBeUndefined();
+	// The setting stays: it takes effect again once the list chooses one case.
+	expect(after.caseListConfig.tile.persistOnForms).toBe(true);
 	expect(after.caseListConfig.columns).toEqual(before.caseListConfig.columns);
 	await page
 		.getByRole("radio", { name: "One case", exact: true })
@@ -260,7 +296,9 @@ test("native selection review cancels and commits actual consequences with focus
 	await expect(
 		page.getByRole("radio", { name: "One case", exact: true }),
 	).toBeChecked();
-	expect((await savedModule(page)).caseListConfig.selection).toBeUndefined();
+	const restored = await savedModule(page);
+	expect(restored.caseListConfig.selection).toBeUndefined();
+	expect(restored.caseListConfig.tile.persistOnForms).toBe(true);
 });
 test("native selection limit validates drafts, commits a local limit, and refuses a stale peer overwrite", async ({
 	page,
@@ -275,9 +313,14 @@ test("native selection limit validates drafts, commits a local limit, and refuse
 	const limit = page.getByRole("spinbutton", {
 		name: "Most cases a worker can choose",
 	});
-	await limit.fill("101");
+	// The app runs in Web Apps alone, whose several-case limit is the largest
+	// whole number Core reads, so one past it is the draft refused.
+	await limit.fill("2147483648");
 	await limit.press("Enter");
 	await expect(limit).toHaveAttribute("aria-invalid", "true");
+	await expect(
+		page.getByText("Choose a whole number from 1 to 2147483647."),
+	).toBeVisible();
 	expect((await savedModule(page)).caseListConfig.selection.maximum).toBe(100);
 	await limit.press("Escape");
 	await expect(limit).toHaveValue("100");

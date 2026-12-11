@@ -193,13 +193,13 @@
 			"schema:CaseSearch.default_properties",
 			"schema:DefaultCaseSearchProperty",
 			"schema:DefaultCaseSearchProperty.property",
-			"schema:DefaultCaseSearchProperty.defaultValue"
+			"schema:DefaultCaseSearchProperty.defaultValue",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "request-config-key-literal-value-alone",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: A request-order value outside the supported property, direction and comparison spellings, or another native request setting without a represented behavior. Related record IDs and inclusion use their own held rows.",
-		"subject": "search-default-filters",
-		"owner": "case-search",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A literal value no typed filter names stays the value the device sends, in its saved position. That is a result order the order filters do not spell (a number, or a comparison only a calculated reset beside it can discard), and a related record property Nova's catalog cannot name: a record attribute such as `name`, a spelling Nova keeps another way such as `date-opened`, a blank, a number, or a name no saved property can carry. HQ follows the ID saved under that exact name among each match's own saved properties (`case_search/utils.py::get_expanded_case_results`, `get_case_property(..., dynamic_only=True)`), so the search adds no record Nova holds. A literal property name, an order Nova spells and an inclusion value use their own held rows.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -252,7 +252,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search configuration",
-		"item": "one literal blank-comparison default order on a custom property, with the retained signed `property::ignored` spelling and supported neighboring order rules or an unknown comparison earlier than the reset, on a basic built-in Search that opens on results for one record type without prompts",
+		"item": "literal built-in search orders with an explicitly empty comparison on an indexed property, including mixed terms, repeated resets and comparisons discarded by a later reset",
 		"surfaceKeys": [
 			"csql-key:commcare_sort",
 			"schema:DefaultCaseSearchProperty.property",
@@ -260,7 +260,7 @@
 		],
 		"valueClass": "default-filter-order-index-fallback",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: one typed default filter replaces all earlier server order rules. Its indexed number, date and text keys follow the direction with missing values last. Later order rules still break ties. Nova keeps the exact spelling, including the suffix HQ ignores. An earlier unmapped comparison is preserved only while the reset discards it.",
+		"dispositionCell": "**HELD**: each empty comparison replaces all preceding terms across the ordered filters. Its indexed number, date and text keys follow the direction with missing values last. Later terms and dedicated sort settings break ties. The saved row, signs and unused suffix survive publication. An unmapped comparison survives when a later reset discards it.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -283,19 +283,20 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search configuration",
-		"item": "one literal `commcare_sort` term on a custom case property with an unmapped comparison, in a basic menu's built-in Search with no competing sort or routing prompt and no other sort or request control",
+		"item": "an effective literal order on the built-in Search whose comparison names an unsortable or missing index subfield after the final reset",
 		"surfaceKeys": [
 			"schema:DefaultCaseSearchProperty.property",
-			"schema:DefaultCaseSearchProperty.defaultValue"
+			"schema:DefaultCaseSearchProperty.defaultValue",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "single-default-order-with-unmapped-comparison",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the built-in Search receiver tries to sort on a missing index field and cannot return results",
+		"dispositionCell": "**REFUSED**: the built-in receiver cannot sort its results on this index subfield.",
 		"subject": "search-default-filters",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "The built-in Case Search receiver tries to sort on a missing index field and cannot return results."
+				"named": "The built-in Search receiver cannot sort this comparison. Choose text, number or date, or use the index fallback."
 			}
 		],
 		"platforms": {
@@ -319,27 +320,28 @@
 			"schema:DefaultCaseSearchProperty.defaultValue",
 			"schema:CaseSearch.custom_sort_properties",
 			"schema:CaseSearchCustomSortProperty",
-			"schema:CaseSearchCustomSortProperty.property_name"
+			"schema:CaseSearchCustomSortProperty.property_name",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "server-order-reserved-property",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: unrepresentable identity: HQ's search sorts by the property a form saved under that name (`es/case_search.py::sort_by_case_property` filters the case's properties by the key; the record's own facts are the `@` keys of `case_search/const.py::INDEXED_METADATA_BY_KEY`), and Nova reserves the name for a case's own facts or as one of CommCare HQ's reserved words (`standardCaseProperties.ts::FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`), so no property of Nova's catalog is it",
-		"subject": "search-default-filters",
-		"reasons": [
-			{
-				"kind": "unrepresentable-identity",
-				"named": "HQ's search sorts by the property a form saved under that name (`es/case_search.py::sort_by_case_property` filters the case's properties by the key; the record's own facts are the `@` keys of `case_search/const.py::INDEXED_METADATA_BY_KEY`), and Nova reserves the name for a case's own facts or as one of CommCare HQ's reserved words (`standardCaseProperties.ts::FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`), so no property of Nova's catalog is it"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a literal index key preserves the ordinary property separately from the record attribute. The saved property status and the open or closed state can order the same records differently.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "the original index key in its default filter or dedicated sort row",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "case-search/a-server-order-naming-a-property-only-devices-hold",
@@ -352,27 +354,28 @@
 			"schema:DefaultCaseSearchProperty.defaultValue",
 			"schema:CaseSearch.custom_sort_properties",
 			"schema:CaseSearchCustomSortProperty",
-			"schema:CaseSearchCustomSortProperty.property_name"
+			"schema:CaseSearchCustomSortProperty.property_name",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "server-order-device-only-property",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: HQ's Search index uses case_json and its indexed metadata, which both omit the case's location column. An order by location sees a missing value in every result.",
-		"subject": "search-default-filters",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ's Search index uses case_json and its indexed metadata, which both omit the case's location column. An order by location sees a missing value in every result."
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the saved order compares the named key in the search index. A missing key ties with other missing values, leaving the following terms to order those matches. The device location is absent from the index.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "the original index key in its default filter or dedicated sort row",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case",
@@ -384,27 +387,28 @@
 			"schema:CaseSearch.default_properties",
 			"schema:DefaultCaseSearchProperty",
 			"schema:DefaultCaseSearchProperty.property",
-			"schema:DefaultCaseSearchProperty.defaultValue"
+			"schema:DefaultCaseSearchProperty.defaultValue",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "request-config-key-runtime-value",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: untypeable: its value names properties or case types chosen only at runtime (`case_search/models.py::_parse_commcare_sort_properties`, `utils.py::get_expanded_case_results`, `utils.py::CaseSearchQueryBuilder._get_initial_search_es`), as for CSQL whose property names are computed at runtime",
-		"subject": "search-default-filters",
-		"reasons": [
-			{
-				"kind": "untypeable",
-				"named": "its value names properties or case types chosen only at runtime (`case_search/models.py::_parse_commcare_sort_properties`, `utils.py::get_expanded_case_results`, `utils.py::CaseSearchQueryBuilder._get_initial_search_es`), as for CSQL whose property names are computed at runtime"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A calculated filter can choose the additional record type to request, the name of the property with a related record ID, or the result order. The receiver interprets its value when the worker runs the Search.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "the original default property and its expression",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "case-search/an-x-commcare-custom-related-case-property-entry-together-with",
@@ -422,6 +426,38 @@
 		"valueClass": "related-case-property-twice",
 		"disposition": "REFUSED",
 		"dispositionCell": "**REFUSED**: broken at runtime: the key arrives twice and HQ raises \"custom_related_case_property must be a string\" (`case_search/models.py::CaseSearchRequestConfig`)",
+		"subject": "search-setup",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "the key arrives twice and HQ raises \"custom_related_case_property must be a string\" (`case_search/models.py::CaseSearchRequestConfig`)"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/x-commcare-custom-related-case-property-in-two-default-filters",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search configuration",
+		"item": "two `default_properties[]` entries keyed `x_commcare_custom_related_case_property`, whatever their values",
+		"surfaceKeys": [
+			"schema:CaseSearch.default_properties",
+			"schema:DefaultCaseSearchProperty",
+			"schema:DefaultCaseSearchProperty.property",
+			"schema:DefaultCaseSearchProperty.defaultValue"
+		],
+		"valueClass": "related-case-property-in-two-filters",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: Core sends every default filter's value, a blank one too (`ValueQueryData.getValues`), so the key arrives twice and HQ raises \"custom_related_case_property must be a string\" (`case_search/models.py::CaseSearchRequestConfig`)",
 		"subject": "search-setup",
 		"reasons": [
 			{
@@ -973,13 +1009,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE for results not on the device (\"Session Refresh Required\")",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable",
-				"note": "for results not on the device (\"Session Refresh Required\")"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {
@@ -1008,13 +1042,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE (same)",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable",
-				"note": "same"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {
@@ -1043,13 +1075,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE (same)",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable",
-				"note": "same"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {
@@ -1078,13 +1108,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE (same)",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable",
-				"note": "same"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {
@@ -1101,15 +1129,45 @@
 		"item": "`inline_search: true` with `auto_launch: false`",
 		"surfaceKeys": ["schema:CaseSearch.inline_search"],
 		"valueClass": "without-auto-launch",
-		"disposition": "INERT",
-		"dispositionCell": "**INERT**: `module_uses_inline_search` needs both; nothing inline is emitted",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: workers open the case list and can Search from it. The saved inline setting applies again when the menu opens on Search or its results.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "each",
+			"cell": "n/a / RUNS",
+			"webApps": { "reading": "not-applicable" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "inline_search true with auto_launch false in the HQ source",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/inline-preference-without-search-rows",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search configuration",
+		"item": "A saved inline Search preference after the menu's last Search field or filter is removed",
+		"surfaceKeys": [
+			"schema:CaseSearch.inline_search",
+			"schema:CaseSearch.auto_launch",
+			"schema:CaseSearch.default_search"
+		],
+		"valueClass": "inline-without-search-rows",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the saved preferences remain in the app. With no Search rows CommCare opens the case workflow without running Search. CommCare HQ's Case List editor can reset the launch mode on save and keeps the inline preference.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved flags in search_config with no Search rows.",
+			"markers": []
 		},
 		"gates": []
 	},
@@ -1632,7 +1690,7 @@
 		"surfaceKeys": ["schema:CaseSearch.additional_case_types"],
 		"valueClass": "another-type",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Workers may choose records of the other types whose menus this app holds.",
+		"dispositionCell": "**HELD**: Workers may choose records of additional types. If none of those types still has a menu, HQ keeps the entire saved list.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -2161,7 +2219,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`name` (prompt key) matching `^[A-Za-z_][A-Za-z0-9_-]*$`, which, on a prompt without `exclude`, is a case property Nova can name",
+		"item": "`name` (prompt key) Nova reads: a case property Nova can name, or, kept as the exact key the search sends, a property key outside Nova's catalog (`_x`, `1st`, `date-opened`), one of the record's own details HQ's search index keeps under an `@` key (`@case_id`, `@case_type`, `@owner_id`, `@status`; `case_search/const.py::INDEXED_METADATA_BY_KEY`), or a related path HQ's search reads as one property, whatever the field's widget; and, on an excluded field, any key the translation-key grammar and Core's quoted field reference admit",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.name",
 			"parser:QueryPromptParser/prompt@key",
@@ -2358,7 +2416,7 @@
 			"android": { "reading": "unavailable" }
 		},
 		"emission": {
-			"cell": "`name` derived from the five to seven parent links and the property, with `input_: date`",
+			"cell": "`name` derived from the five or more parent links and the property, with `input_: date`",
 			"markers": []
 		},
 		"gates": [
@@ -2394,11 +2452,11 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "a labeled ordinary text prompt matched by a great-grandparent property key",
+		"item": "a labeled ordinary text prompt matched by a property three or more parent links away",
 		"surfaceKeys": ["schema:CaseSearchProperty.name"],
 		"valueClass": "three-parent-links-text-prompt-key",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: text matched by the project space on a property reached through three parent links",
+		"dispositionCell": "**HELD**: text matched by the project space on a property reached through three or more parent links",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -2407,25 +2465,156 @@
 			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "`name` derived from the three links and the property",
+			"cell": "`name` derived from all the links and the property",
 			"markers": []
 		},
 		"gates": ["toggle/CASE_SEARCH_RELATED_LOOKUPS"]
+	},
+	{
+		"id": "case-search/date-range-matching-a-related-case-property",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Date Range field with a related path as its request key",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-date-range",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: CommCare HQ applies the range to the complete request key on the result case. A separate excluded field and explicit filter can follow links.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "literal `name` on a Date Range Search field",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/prompt-key-containing-an-apostrophe",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A Search field name containing an apostrophe",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "prompt-key-containing-an-apostrophe",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core places each field name in a single-quoted XPath reference when Search opens. It cannot read an apostrophe as part of that literal key, including on an excluded field.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core cannot resolve the field by its saved name."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
 	},
 	{
 		"id": "case-search/prompt-key-outside-nova-s-name-grammar",
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`name` (prompt key) holding an unsupported ancestor path or any other character outside `^[A-Za-z_][A-Za-z0-9_-]*$`, or, on a prompt without `exclude`, a case property Nova cannot name (`_x`, `date-opened`, `external-id`)",
+		"item": "`name` (prompt key) of any Search field, an excluded or hidden one too, holding `=`, a `#` with no backslash before it, a line break, a carriage return or another control character than a tab, U+FFFE or U+FFFF, or ending in a space (Python's `str.strip` set, a no-break space too)",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.name",
 			"parser:QueryPromptParser/prompt@key",
 			"parser:SessionDatumParser/prompt@key"
 		],
 		"valueClass": "key-outside-nova-name-grammar",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: HQ's build writes the field's label under the key `search_property.m<n>.<name>` (`id_strings.py::search_property_locale`), stripped and on one line of each language's `app_strings.txt` (`commcare_translations.py::dumps`, `key.strip()`), and Core reads a line's key up to its first `=`, drops what follows a `#` with no backslash before it and ends the line at a line break or a carriage return (`LocalizationUtils.parseAndAdd`), so the label's key names no string and the Search screen stops: Web Apps evaluates every field's label (`QueryResponseBean`, `DisplayElement`) and Android each field it draws (`QueryRequestUiController.getLabel`), and `Localizer.getText` raises `NoLocalizedTextException`; not HQ-buildable: a key with no `=` before a `#` or a line break stops the build where HQ reads each language's strings back (`AppStringsBase.create_default_app_strings`, `commcare_translations.py::load` raises on a line holding no `=`), and lxml refuses a control character, U+FFFE or U+FFFF in the suite's `prompt` key",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ's build writes the label under the field's name stripped, on one line of `app_strings.txt` (`commcare_translations.py::dumps`), and Core reads the key only up to its first `=`, before a `#` and to the end of the line (`LocalizationUtils.parseAndAdd`), so the Search screen raises `NoLocalizedTextException` for the field's label"
+			},
+			{
+				"kind": "not-hq-buildable",
+				"named": "HQ's build reads each language's strings back and stops on a line holding no `=` (`AppStringsBase.create_default_app_strings`, `commcare_translations.py::load`), and lxml refuses a control character, U+FFFE or U+FFFF in the suite's `prompt` key",
+				"condition": "a key with no `=` before a `#` or a line break, or holding a control character other than a tab, a line break or a carriage return, U+FFFE or U+FFFF"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/related-prompt-key-hq-s-search-cannot-read",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that HQ's search cannot read as one related property: `<key> = \"<answer>\"` does not parse, or is one comparison whose left side is no path ending in a property step and no `subcase-count` call (`parent//village`, `/village`, `parent/village + 1`); a Date Range field only where it also offers a search for blank",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-key-hq-cannot-read",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: for a key holding `/`, HQ compiles `<key> = \"<answer>\"` (`case_search/utils.py::CaseSearchQueryBuilder._get_query`, `SearchCriteria.is_ancestor_query`) and raises for this key (`filter_dsl.py::build_filter_from_xpath`, \"Malformed search query\"; `xpath_functions/comparison.py::property_comparison_query`, \"We didn't understand what you were trying to do\"), so any answer stops the search with an error. A Date Range answer reaches HQ's range matcher under its literal key (`_get_daterange_query`), but a search for blank beside it compiles `<key> = \"\"` (`_get_case_property_or_missing_query`) and raises the same way",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ compiles `<key> = \"<answer>\"` for a key holding `/` and raises for this key (`case_search/utils.py::CaseSearchQueryBuilder._get_query`, `filter_dsl.py::build_filter_from_xpath`), so any answer stops the search"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/related-prompt-key-hq-reads-as-several-conditions",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that joins conditions with `and` or `or` (`parent/visits > 5 or village`): HQ compiles `<key> = \"<answer>\"` (`case_search/utils.py::CaseSearchQueryBuilder._get_query`), so the answer completes only the last condition",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-key-joining-conditions",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a Search field whose property and relation are read from its key",
+		"dispositionCell": "**HELD-NEW**: a Search field whose key HQ compiles as a query of its own, the answer completing its last condition",
+		"subject": "search-fields",
+		"owner": "case-search",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "`name`",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/related-prompt-key-hq-reads-as-a-count-of-related-records",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that is one `subcase-count` call (`subcase-count(\"parent\", parent/age > 1)`): HQ compiles `<key> = \"<answer>\"` (`case_search/utils.py::CaseSearchQueryBuilder._get_query`) as a count of related records (`filter_dsl.py::build_filter_from_ast`, `_is_subcase_count`), the answer the whole number the count must equal (`xpath_functions/subcase_functions.py::_extract_subcase_query_parts`)",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-key-counting-related-records",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a Search field whose key HQ compiles as a query of its own, the answer the number of related records it counts",
 		"subject": "search-fields",
 		"owner": "case-search",
 		"platforms": {
@@ -2647,6 +2836,115 @@
 		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
 	},
 	{
+		"id": "case-search/address-picker-redundant-input",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address appearance beside the same legacy address input",
+		"surfaceKeys": ["schema:CaseSearchProperty.input_"],
+		"valueClass": "redundant-address-input",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The Case Search editor drops the duplicate marker and keeps the address picker. Nova publishes the same picker.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (prompt absent)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "prompt absent" }
+		},
+		"emission": { "cell": "`appearance: address`", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "case-search/legacy-address-input-kept-as-address-appearance",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An ordinary legacy address input with no appearance",
+		"surfaceKeys": ["schema:CaseSearchProperty.input_"],
+		"valueClass": "legacy-input-only-address-picker-held",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Nova keeps the address picker and publishes the Geocoder Broadcast appearance. HQ builds the same query input and retains the appearance in its editor.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (prompt absent)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "prompt absent" }
+		},
+		"emission": { "cell": "`appearance: address`", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "case-search/legacy-address-input-without-address-appearance",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A legacy address input without the address appearance",
+		"surfaceKeys": ["schema:CaseSearchProperty.input_"],
+		"valueClass": "legacy-input-only-address-picker",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: The Case Search editor drops this legacy address input when the address appearance is absent. Web Apps loses the map.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "the Case Search editor drops this legacy address input when the address appearance is absent, and Web Apps loses the map"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/address-picker-name-begins-with-a-digit",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address picker whose name begins with a digit",
+		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
+		"valueClass": "native-address-picker-with-a-leading-digit",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ saves and builds the field. Web Apps cannot attach the address picker because it uses the name as an unescaped CSS ID selector.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps uses the digit-led address name as a CSS selector and cannot attach the address picker"
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "case-search/address-picker-name-web-apps-cannot-select",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address picker whose name, with no leading digit, is no plain CSS identifier (`home.address`, `home address`, `-1home`, `a:b`)",
+		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
+		"valueClass": "address-picker-name-outside-a-css-identifier",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ's Case List page saves any name and HQ's build writes the field. Web Apps finds the picker's place by `#<name>_mapbox`, unescaped (`query.js::initMapboxWidget`, `utils.js::renderMapboxInput`), which names that place only where `<name>_mapbox` is a plain CSS identifier, so it cannot attach the address picker.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps uses the address name as a CSS selector, which names no field unless the name is a plain identifier, and cannot attach the address picker"
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/appearance-address-geocoder-broadcast-emitted-input-address",
 		"area": "case-search",
 		"section": "Case search",
@@ -2658,7 +2956,7 @@
 		],
 		"valueClass": "other-address-prompt-shape",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: additional stored settings on an address field",
+		"dispositionCell": "**HELD-NEW**: an address field holding a choice list (`itemset.nodeset`), which only an app's source holds (HQ's Case List page keeps no choice list on an address field, `views/modules.py::_update_search_properties`): HQ's build writes the choices, and any `receive`, beside `input=\"address\"` (`remote_requests.py::build_query_prompts`)",
 		"subject": "search-fields",
 		"owner": "case-search",
 		"platforms": {
@@ -2683,23 +2981,24 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A manual, ungrouped Search address picker with saved text and no connected fields",
+		"item": "An address picker with a saved starting value",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.default_value",
 			"parser:QueryPromptParser/prompt@default"
 		],
 		"valueClass": "stored-text-on-a-manual-address-picker",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: keeps one text literal, a join of two fixed nonblank text pieces, or a fixed prefix followed by the worker’s username, user ID, device ID, app version or clock drift. Web Apps opens the picker blank and leaves the address out of the request. Android leaves out the field and the value.",
+		"dispositionCell": "**HELD**: keeps earlier saved text and worker values across Search layouts. Other starting calculations use the Search expression slot. Web Apps evaluates the starting value in the opening Search instance, can use it in an automatic request, and opens the picker blank and omits it from a manual request. Android skips the field.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "IGNORED / IGNORED",
+			"cell": "RUNS / IGNORED (prompt absent)",
 			"webApps": {
-				"reading": "ignored"
+				"reading": "runs"
 			},
 			"android": {
-				"reading": "ignored"
+				"reading": "ignored",
+				"note": "prompt absent"
 			}
 		},
 		"emission": {
@@ -3324,6 +3623,204 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/queried-search-choice-rows",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "choices from a typed device data path with label, value and order relative to each selected node",
+		"surfaceKeys": [
+			"schema:Itemset.instance_id",
+			"schema:Itemset.nodeset",
+			"schema:Itemset.label",
+			"schema:Itemset.value",
+			"schema:Itemset.sort"
+		],
+		"valueClass": "typed-search-device-choice-path",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the selected node determines its label, value and order. The table selected in the editor keeps its identity.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The typed itemset paths and the editor table",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/search-choice-translation-key-label",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a single-choice or checkbox Search field whose choice label reads a translation key",
+		"surfaceKeys": ["schema:Itemset.label"],
+		"valueClass": "search-choice-translation-key-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Core stores the label as a translation key. Search keeps the value and sees no plain label. Android tries to display the missing plain label.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "DIFFERENT / UNAVAILABLE",
+			"webApps": {
+				"reading": "different",
+				"note": "the choices keep their saved values and show blank labels"
+			},
+			"android": {
+				"reading": "unavailable",
+				"note": "it cannot display these Search choices"
+			}
+		},
+		"emission": {
+			"cell": "the saved translation-key label binding",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/choice-translation-key-label-closes-early",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a translation-key choice label with a closing parenthesis inside its path",
+		"surfaceKeys": ["schema:Itemset.label"],
+		"valueClass": "search-choice-translation-key-label-with-inner-parenthesis",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core truncates the choice label at the first closing parenthesis and cannot open Search.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare cannot open Search when a translation-key choice label contains a closing parenthesis. In CommCare HQ, use a choice label that returns text."
+			}
+		]
+	},
+	{
+		"id": "case-search/choice-reads-an-unavailable-search-answer-instance",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Search choice path names an answer instance the entry does not supply",
+		"surfaceKeys": [
+			"schema:Itemset.nodeset",
+			"schema:Itemset.label",
+			"schema:Itemset.value",
+			"schema:Itemset.sort"
+		],
+		"valueClass": "unavailable-search-answer-instance",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ cannot build a Search choice path that names an unknown answer instance.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "not-hq-buildable",
+				"named": "CommCare HQ cannot find the Search answers named by this choice path. You can choose the answer instance for this Search in CommCare HQ."
+			}
+		]
+	},
+	{
+		"id": "case-search/choice-projection-fixture-is-not-loaded",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Search choice label, saved value, or sort reads a device fixture the entry does not load",
+		"surfaceKeys": [
+			"schema:Itemset.label",
+			"schema:Itemset.value",
+			"schema:Itemset.sort"
+		],
+		"valueClass": "unloaded-search-choice-projection-fixture",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ does not detect fixture reads in Search choice projections. Core cannot read an instance the entry has not loaded.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare cannot read this choice calculation because the Search entry does not load its data source. Another part of the same entry can load it."
+			}
+		]
+	},
+	{
+		"id": "case-search/choice-binding-climbs-to-a-parent",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Search choice binding navigates to a parent of its context node",
+		"surfaceKeys": [
+			"schema:Itemset.nodeset",
+			"schema:Itemset.label",
+			"schema:Itemset.value",
+			"schema:Itemset.sort"
+		],
+		"valueClass": "choice-binding-climbs-to-a-parent",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core rejects a parent step in a Search choice binding when it opens the screen.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare cannot follow a parent step in this Search choice binding. In CommCare HQ, select the row and read the choice fields from it."
+			}
+		]
+	},
+	{
+		"id": "case-search/choice-binding-does-not-name-the-lookup-root",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Search choice source uses a wildcard for the lookup fixture’s root",
+		"surfaceKeys": ["schema:Itemset.nodeset"],
+		"valueClass": "search-choice-wildcard-fixture-root",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core cannot resolve the fixture root with this wildcard when Search opens.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare cannot load this Search’s choices when the lookup path starts with a wildcard. In CommCare HQ, name the lookup table’s list before choosing its rows or fields."
+			}
+		]
+	},
+	{
+		"id": "case-search/choice-nodes-from-a-missing-lookup-column",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Search choice source selects a column missing from its lookup table",
+		"surfaceKeys": ["schema:Itemset.nodeset"],
+		"valueClass": "choice-nodes-from-a-missing-lookup-column",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core cannot open this Search screen because the path to the lookup choices is unavailable.",
+		"subject": "search-fields",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The Search choice source selects a lookup column that does not exist. In CommCare HQ, choose an existing column or add the missing column."
+			}
+		]
+	},
+	{
 		"id": "case-search/itemset-nodeset-other-than-a-table-s-item-list",
 		"area": "case-search",
 		"section": "Case search",
@@ -3639,23 +4136,19 @@
 		"item": "`allow_blank_value` on a `hidden` prompt",
 		"surfaceKeys": ["schema:CaseSearchProperty.allow_blank_value"],
 		"valueClass": "on-a-hidden-prompt",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: what Web Apps sends turns on the computed value: it reads a starting value that begins with a blank as the hidden box ticked, and sends that blank only where the prompt allows blank",
-		"subject": "search-default-filters",
-		"reasons": [
-			{
-				"kind": "untypeable",
-				"named": "whether Web Apps sends the hidden value's leading blank turns on what the value computes, which only the run decides (`query.js::decodeValue`, `encodeValue`)"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the hidden Search field keeps its blank-search setting through publish and another HQ editor save",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / IGNORED (no blank-search checkbox)",
+			"webApps": {
+				"reading": "runs",
+				"note": "the saved checkbox is hidden with the prompt"
+			},
+			"android": { "reading": "ignored", "note": "no blank-search checkbox" }
 		},
-		"emission": {
-			"cell": "—",
-			"markers": []
-		},
+		"emission": { "cell": "`allow_blank_value: true`", "markers": [] },
 		"gates": []
 	},
 	{
@@ -3663,7 +4156,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`allow_blank_value` on a shown prompt named `owner_id` without `exclude`",
+		"item": "`allow_blank_value` on a prompt named `owner_id` without `exclude` that sends its blank: a shown prompt, or a `hidden` prompt with choices that a shown address picker's blank box ticks",
 		"surfaceKeys": ["schema:CaseSearchProperty.allow_blank_value"],
 		"valueClass": "on-a-prompt-named-owner-id",
 		"disposition": "REFUSED",
@@ -3754,7 +4247,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A required Search condition that counts the worker’s restored cases of a declared type",
+		"item": "A required Search condition that counts the worker’s restored cases across types or within one type",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.required",
 			"schema:Assertion.test",
@@ -3762,7 +4255,7 @@
 		],
 		"valueClass": "required-condition-counts-restored-cases",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the condition counts the worker’s restored cases by their declared type, with an optional exact match between a text property and entered text, another text property or the ID stored at a named relationship on the same case. A child of a flat case property reads as empty text. Web Apps requires an answer when the condition holds.",
+		"dispositionCell": "**HELD**: the condition counts the worker’s restored cases across types or within a case type. Conditions on the case rows can read stored values, metadata, links and the Search answers. A child of a flat case property reads as empty text. HQ interpolates periods in required tests, including in a relationship name. Web Apps requires an answer when the condition holds.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3775,7 +4268,7 @@
 			}
 		},
 		"emission": {
-			"cell": "Typed case count in the requirement and the device case instance",
+			"cell": "Case count and its predicates in the requirement and the device case instance",
 			"markers": []
 		},
 		"gates": []
@@ -3796,7 +4289,7 @@
 		],
 		"valueClass": "first-validation-on-a-prompt-neither-hidden-nor-address",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `searchInputs[].validation` (same lifting)",
+		"dispositionCell": "**HELD**: `searchInputs[].validation` holds the test and wording. Web Apps can check a nonblank answer against a filtered count of the worker’s restored cases. Validation keeps periods in literal relationship names.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3842,6 +4335,25 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/validation-calls-original-context",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A Search validation that calls `current()` directly",
+		"surfaceKeys": ["schema:Assertion.test"],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android sends the answer without running the check. Formplayer refuses to evaluate this call in the Search check.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / IGNORED",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "ignored" }
+		},
+		"emission": { "cell": "the saved validation", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/required-or-validation-test-outside-what-nova-types",
 		"area": "case-search",
 		"section": "Case search",
@@ -3850,7 +4362,7 @@
 		"surfaceKeys": ["schema:Assertion.test"],
 		"valueClass": "outside-the-screen-rule-set",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a test over more than the field, its siblings, the session and the worker",
+		"dispositionCell": "**HELD-NEW**: a test over more than the field, its siblings, the session and the worker, or one with a part Nova's checker doesn't take in that slot: a function it doesn't take there, or `count()` of an answer, as in Nova's own quote check standing on a field Nova's publish doesn't guard (a project search's, or one whose answer its menu's query never quotes)",
 		"subject": "search-expressions",
 		"owner": "case-search",
 		"platforms": {
@@ -3908,17 +4420,19 @@
 		"item": "A checked Name prompt can send an answer containing both quote marks",
 		"surfaceKeys": ["schema:Assertion.test"],
 		"valueClass": "name-check-allows-both-quote-delimiters",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: a permissive check on the Name answer or a check of a different answer lets the Name send both quote delimiters. HQ refuses that Search request.",
-		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "Without a check of the Name answer that excludes the unrepresentable spelling, the stock worker screen submits it and CommCare HQ rejects the query."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserves the authored check and its message. HQ rejects a request when a Name value contains both quote delimiters and the legacy query embeds it in a single quoted literal. The existing Search value guards disclosure covers Nova adding a field check at first publish.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored" }
+		},
+		"emission": {
+			"cell": "the authored validation and its transport guard",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -4027,7 +4541,7 @@
 		],
 		"valueClass": "address-topic-and-ordered-parts",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Text or multiple-choice Search field with an address subscription",
+		"dispositionCell": "**HELD**: Text or choice Search field with an address subscription. Web Apps applies the control’s own option-selection rule.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4050,27 +4564,27 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A single-choice Search field that receives from an address picker",
+		"item": "A single-choice Search field filled by an address",
 		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
 		"valueClass": "address-single-choice-selection-by-position",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps selects by position even when the lookup uses different values.",
-		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "Web Apps can clear the choice or fill a different lookup value by assigning an option's position instead of its key."
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps uses the zero-based position of a unique matching label as the saved value, including when that selects another option or clears the field. A missing or ambiguous label selects the value -1 if present. Android offers the ordinary manual field.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / IGNORED",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`receiver_expression`; privilege `geocoder` + CASE_SEARCH_ADVANCED",
 			"markers": []
 		},
-		"gates": []
+		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
 	},
 	{
 		"id": "case-search/address-receiver-shared-with-a-choice-field",
@@ -4080,24 +4594,24 @@
 		"item": "Identical address subscriptions shared by Search fields including a lookup choice",
 		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
 		"valueClass": "address-receiver-shared-with-a-choice-field",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps sets every field sharing the subscription as one control, which can lose the selected choice.",
-		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "Web Apps updates all fields with the same receive selector together, so a lookup choice can be cleared instead of filled."
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: In Web Apps, fields with the same address and parts receive the update together. A text field assigns the component directly to all members. For a group of choices the first widget determines the assignment and a label must be unique across the group.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / IGNORED",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`receiver_expression`; privilege `geocoder` + CASE_SEARCH_ADVANCED",
 			"markers": []
 		},
-		"gates": []
+		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
 	},
 	{
 		"id": "case-search/address-receiver-matching-a-picker-without-a-component",
@@ -4127,11 +4641,32 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/address-subscription-prevents-web-search-from-opening",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A Search subscription includes a browser control event",
+		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
+		"valueClass": "address-subscription-prevents-web-search-from-opening",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Web Apps stops opening this Search when it subscribes to `textchange`, `hastext`, `notext`, or `mousewheel`.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps cannot open this Search because a field subscribes to a browser control event. In CommCare HQ, choose an address picker for the field or clear its address link."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/address-receiver-on-an-unmatched-topic-without-a-component",
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A visible text Search field subscribes to an unmatched two-part topic without an address component",
+		"item": "A Search text or choice field subscribes to an unmatched event name without an address component",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.receiver_expression",
 			"parser:QueryPromptParser/prompt@receive"
@@ -4223,6 +4758,59 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/address-receiver-combined-event-subscriptions",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address receiver subscribes to several picker events or a namespaced event",
+		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
+		"valueClass": "address-receiver-combined-event-subscriptions",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps fills the answer on any matching address event. The receiver retains the picker identities and the whole selector, which also groups recipients with the same spelling.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (picker absent)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "picker absent" }
+		},
+		"emission": {
+			"cell": "The saved event list with current names for its linked address inputs",
+			"markers": []
+		},
+		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
+	},
+	{
+		"id": "case-search/address-receiver-dormant-subscription",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address subscription the current Search screen never publishes to",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.receiver_expression",
+			"parser:QueryPromptParser/prompt@receive"
+		],
+		"valueClass": "dormant-address-event-subscription",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Keeps a saved event list verbatim when the screen has no matching picker and the subscriptions have no setup or teardown effect.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED / IGNORED",
+			"webApps": {
+				"reading": "ignored"
+			},
+			"android": {
+				"reading": "ignored"
+			}
+		},
+		"emission": {
+			"cell": "Stored `receiver_expression`",
+			"markers": []
+		},
+		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
+	},
+	{
 		"id": "case-search/receiver-expression",
 		"area": "case-search",
 		"section": "Case search",
@@ -4258,7 +4846,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`receiver_expression` on a prompt whose editor appearance is neither plain text nor a lookup or Mobile UCR selection (barcode, checkbox, date, date range, address)",
+		"item": "`receiver_expression` that HQ's build writes (on a prompt with no stored appearance, or with a choice list) on a prompt whose editor appearance is neither plain text nor a lookup or Mobile UCR selection (barcode, checkbox, date, date range, address)",
 		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
 		"valueClass": "other-editor-appearance",
 		"disposition": "REFUSED",
@@ -4281,6 +4869,26 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/receiver-expression-hq-s-build-never-writes",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`receiver_expression` on a prompt with a stored `appearance` and no choice list (an address, a barcode, any other appearance)",
+		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
+		"valueClass": "receiver-beside-an-appearance-without-choices",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: HQ's build writes `receive` only for a prompt with no appearance or with a choice list (`remote_requests.py::build_query_prompts`: `if not prop.appearance or prop.itemset.nodeset`), so no runtime subscribes it, and HQ's Case List page discards it on a save (`views/modules.py::_update_search_properties` keeps it only for appearance `fixture` or none). The field is read without it",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
 		"id": "case-search/is-group-group-key",
 		"area": "case-search",
 		"section": "Case search",
@@ -4290,6 +4898,7 @@
 			"schema:CaseSearchProperty.is_group",
 			"schema:CaseSearchProperty.name",
 			"schema:CaseSearchProperty.label",
+			"schema:CaseSearchProperty.hint",
 			"schema:CaseSearchProperty.group_key",
 			"parser:SessionDatumParser/group",
 			"parser:QueryGroupParser/group",
@@ -4300,7 +4909,7 @@
 		],
 		"valueClass": "grouped",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Localized Search headings and ordered groups. Android shows the fields in the same order.",
+		"dispositionCell": "**HELD**: Ordered Search groups keep named and blank headings. A heading and a field can share a worker label. Android shows the fields in the same order.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4319,20 +4928,74 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/field-key-without-a-search-heading",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A saved field key with no matching heading when the screen has headings",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.group_key",
+			"parser:QueryPromptParser/prompt@group_key"
+		],
+		"valueClass": "nonempty-unmatched-search-heading",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The field keeps its saved key and position on Android. Web Apps does not open Search when it cannot find the field's heading.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": { "cell": "saved field key", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "case-search/search-heading-key-without-wording",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A heading that asks for a locale key without wording",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.name",
+			"schema:CaseSearchProperty.group_key",
+			"parser:QueryGroupParser/group@key"
+		],
+		"valueClass": "search-heading-without-resolved-wording",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android shows the fields in order. Formplayer cannot open the Web Apps search when the requested wording is missing.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "saved heading association and locale keys",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "case-search/search-group-layout-unreadable",
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A Search group key that cannot identify the heading for its fields",
+		"item": "A Search heading or field grouping CommCare HQ cannot build, or a heading its Case Search editor cannot keep",
 		"surfaceKeys": ["schema:CaseSearchProperty.group_key"],
 		"valueClass": "search-group-layout-unreadable",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the group or its members cannot be recovered as one ordered section.",
+		"dispositionCell": "**REFUSED**: not HQ-buildable for a heading with no key (`validators.py`, \"invalid grouping from ungrouped search property\"), a heading or field key holding a character XML 1.0 cannot carry (lxml, \"All strings must be XML compatible\"), and a heading name whose wording line HQ's build cannot read back (`commcare_translations.py::loads`, an unescaped `#` or a line break leaving a piece with no `=`); not HQ-editable for a heading with no name, which the Case Search editor deletes on its next save (`case_claim.js::_getProperties`) or, for a null name, cannot open",
 		"subject": "search-fields",
 		"reasons": [
 			{
-				"kind": "untypeable",
-				"named": "the group or its members cannot be recovered as one ordered section"
+				"kind": "not-hq-buildable",
+				"named": "HQ's build stops on a heading with no key, a heading or field key XML cannot carry, and a heading name whose wording line it cannot read back"
+			},
+			{
+				"kind": "not-hq-editable",
+				"named": "the Case Search editor deletes a heading with no name on its next save, and cannot open a heading whose name is null"
 			}
 		],
 		"platforms": {
@@ -4346,24 +5009,35 @@
 		"gates": []
 	},
 	{
-		"id": "case-search/search-group-shares-its-display-key-with-a-field",
+		"id": "case-search/search-heading-name-or-key-outside-nova-s-grammar",
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A displayed Search group whose saved key also names a Search field",
-		"surfaceKeys": ["schema:CaseSearchProperty.group_key"],
-		"valueClass": "search-group-display-key-shared",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare uses one app string for the heading and the field label. The field's value may replace the heading even without a stored translation.",
-		"subject": "search-group-display-key",
-		"reasons": [
-			{
-				"kind": "untypeable",
-				"named": "one generated locale supplies two distinct Search controls"
-			}
+		"item": "A Search heading name or a heading or field key CommCare HQ builds and keeps outside the wording and membership grammar Nova holds",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.name",
+			"schema:CaseSearchProperty.group_key"
 		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"valueClass": "search-heading-name-or-key-outside-grammar",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a heading name holding `=`, a carriage return, a control character, a `#` after an `=`, or space at either end, and a heading or field key holding a line break or a carriage return. HQ's build writes the heading's wording under a key Core reads as another (`LocalizationUtils.parseAndAdd`), so Formplayer cannot open the Web Apps search unless another saved wording supplies the heading's key. A field's own key holding a line break or a carriage return names no heading, and Web Apps shows no search whose field's heading it cannot find, as for `field-key-without-a-search-heading` (`proof/webapps/test_search_group_language_fallback.py`, `field-key-with-line-break`). Android shows the fields in order.",
+		"subject": "search-fields",
+		"owner": "case-search",
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "opens only where another saved wording supplies the heading's key"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "saved heading name and keys",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -4371,24 +5045,25 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A Search heading with no localized label Nova can save",
+		"item": "A Search heading whose saved wording is a number, a list or an object",
 		"surfaceKeys": ["schema:CaseSearchProperty.label"],
 		"valueClass": "search-group-heading-unreadable",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the heading has no representable localizable label.",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: HQ's build writes Python's text of the value (`xforms_extras.py::_trans`, `str`), so Web Apps shows `5` or `['Ward']` as the heading; Android shows the fields in order. Nova's reader parses `5` and `5.0` alike, so it cannot yet tell which text HQ writes. HQ's import refuses wording that is no map.",
 		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "untypeable",
-				"named": "the heading has no representable localizable label"
-			}
-		],
+		"owner": "case-search",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / IGNORED",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "heading wording as Python's text of the saved value",
 			"markers": []
 		},
 		"gates": []
@@ -4432,7 +5107,7 @@
 		],
 		"valueClass": "other-value",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: no reader on either runtime (with a `receiver_expression` the row above refuses it, and HQ's build drops `receive` for any prompt with an appearance and no itemset)",
+		"dispositionCell": "**INERT**: no reader on either runtime. HQ's build writes no `receive` for any prompt with an appearance and no choice list (`remote_requests.py::build_query_prompts`), so a `receiver_expression` beside it with no choice list is the INERT `receiver-expression-hq-s-build-never-writes`; with a choice list HQ's build writes it, and the receiver's own rows read it",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"
@@ -4448,11 +5123,31 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`appearance: address` beside an `input_` of `date`, `daterange` or `checkbox`",
+		"item": "`appearance: address` beside any other `input_` (`date`, `daterange`, `checkbox`, `select1`, `select`, any other value)",
 		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
-		"valueClass": "address-beside-a-date-daterange-or-checkbox-input",
+		"valueClass": "address-beside-another-input",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: HQ's build gives the address appearance's prompt `input=\"address\"`, then writes the stored `input_` over it and writes no `appearance` (`remote_requests.py::build_query_prompts`), so both runtimes show the `input_`'s field; HQ's Case List page shows the `input_`'s type too (`case_claim.js::_getAppearance` tests `date`, `daterange` and `checkbox` last), and its save writes no `appearance` (`views/modules.py::_update_search_properties`). The field is read by its `input_`'s row (with a `receiver_expression` the row refusing one on an editor appearance other than text or a lookup refuses it, and HQ's build drops `receive` for any prompt with an appearance and no itemset)",
+		"dispositionCell": "**INERT**: HQ's build gives the address appearance's prompt `input=\"address\"`, then writes the stored `input_` over it and writes no `appearance` (`remote_requests.py::build_query_prompts`), so the suite holds the prompt the `input_` alone gives and both runtimes show the `input_`'s field. HQ's Case List page shows the `input_`'s type over a `date`, `daterange` or `checkbox` (`case_claim.js::_getAppearance` tests those last), and its save writes no `appearance` (`views/modules.py::_update_search_properties`); over a `select1` or `select` it shows an address field, so only an app's source holds that pair. The field is read by its `input_`'s row: a `receiver_expression` without a choice list is the INERT `receiver-expression-hq-s-build-never-writes`, which HQ's build also leaves out, and one with a choice list the row refusing a receiver on an editor appearance other than text or a lookup refuses",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/appearance-barcode-scan-beside-an-input-type",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`appearance: barcode_scan` beside an `input_` of `date`, `daterange`, `checkbox`, `select1` or `select`",
+		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
+		"valueClass": "barcode-beside-an-input-type",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: HQ's build writes the prompt's `input` and `appearance=\"barcode_scan\"` beside it (`remote_requests.py::build_query_prompts`), and no runtime reads that appearance on a prompt with an input type: Android draws its scanner button only on a prompt with no `input` (`QueryRequestUiController.kt::setUpBarCodeScanButton`), and Web Apps receives no appearance for any prompt (Formplayer's `QueryResponseBean` builds each prompt's `DisplayElement` without it). HQ's Case List page shows the input type over it (`case_claim.js::_getAppearance`), and its save writes no `appearance` for it (`views/modules.py::_update_search_properties`), so only an app's source holds the pair. The field is read by its `input_`'s row",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"
@@ -5307,11 +6002,11 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "CSQL in `_xpath_query` values and ancestor-path criteria",
-		"item": "A runtime Search operand reads one declared Text property from the first restored case of a type",
+		"item": "A runtime Search operand reads a property or metadata from the first matching restored case",
 		"surfaceKeys": ["schema:DefaultCaseSearchProperty.defaultValue"],
 		"valueClass": "first-restored-case-property",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the device selects the first restored case of the declared type and reads its property by identity. Preview can run the search when the candidate values agree.",
+		"dispositionCell": "**HELD**: the device reads the property of the first matching restored case. Preview uses the order of its own restored records.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -5320,7 +6015,7 @@
 			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "The declared case type, first-row position, and named property in a runtime Search value",
+			"cell": "The row predicates, first-row position and named value in a runtime Search operand",
 			"markers": []
 		},
 		"gates": []
@@ -5330,11 +6025,11 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "CSQL in `_xpath_query` values and ancestor-path criteria",
-		"item": "A runtime Search operand reads one declared Text property from the second or later restored case of a type",
+		"item": "A runtime Search operand reads a property or metadata from the second or later matching restored case",
 		"surfaceKeys": ["schema:DefaultCaseSearchProperty.defaultValue"],
 		"valueClass": "later-restored-case-property",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the device selects the second or later restored case of the declared type and reads its property by identity. Preview can run the search when the selected position is absent or the candidate values agree.",
+		"dispositionCell": "**HELD**: the device reads the property of the specified restored case. Preview uses the order of its own restored records.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -5343,7 +6038,7 @@
 			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "The declared case type, one-based position, and named property in a runtime Search value",
+			"cell": "The row predicates, one-based position and named value in a runtime Search operand",
 			"markers": []
 		},
 		"gates": []
@@ -5677,7 +6372,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "CSQL in `_xpath_query` values and ancestor-path criteria",
-		"item": "an `_xpath_query` comparison HQ's search runs by its own conversion of the value and Nova's device rules type otherwise: a text or time property ordered against a number, a date or a date and time, or against a worker's text, a custom date and time, date, time or number property tested for equality with text (a whole-number property against a whole number's text compares the two numbers), or a custom date property ordered with a number or tested for equality with a whole or fractional number",
+		"item": "an `_xpath_query` comparison HQ's search runs by its own conversion of the value and Nova's device rules type otherwise: a text or time property ordered against a number, a date or a date and time, or against a worker's text, a custom date and time, date, time or number property tested for equality with text, or a custom date property ordered with a number or tested for equality with a whole or fractional number, or a custom date or date and time ordered against the other temporal type",
 		"surfaceKeys": [
 			"schema:DefaultCaseSearchProperty.defaultValue",
 			"csql-key:_xpath_query"
@@ -5859,11 +6554,11 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search configuration",
-		"item": "An additional result type that has no menu in this app",
+		"item": "An additional record type without a menu alongside an additional type that has one",
 		"surfaceKeys": ["schema:CaseSearch.additional_case_types"],
 		"valueClass": "another-type-without-menu",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: The menu editor can save only record types used by menus in this app.",
+		"dispositionCell": "**REFUSED**: HQ drops the type without a menu when its Settings editor saves the displayed selection.",
 		"platforms": {
 			"kind": "none",
 			"cell": "—"
@@ -5877,7 +6572,7 @@
 		"reasons": [
 			{
 				"kind": "not-hq-editable",
-				"named": "The menu settings page offers additional record types only from the app’s menus. Add a menu for the record type or remove the additional type in CommCare HQ."
+				"named": "HQ sends the selected types it shows and drops each unlisted type when it saves. If it shows no selected type, the save omits the input and retains the stored list."
 			}
 		]
 	}

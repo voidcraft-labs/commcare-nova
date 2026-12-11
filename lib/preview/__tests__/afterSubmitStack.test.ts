@@ -15,7 +15,6 @@ import {
 	type AfterSubmitPathStep,
 	type AfterSubmitStackState,
 	completeAfterSubmit,
-	completeAfterSubmitWithOwnFrame,
 	EMPTY_AFTER_SUBMIT_STACK,
 	type PendingAfterSubmitFrame,
 	pathBeginsWith,
@@ -185,32 +184,33 @@ describe("completeAfterSubmit", () => {
 	});
 });
 
-describe("completeAfterSubmitWithOwnFrame", () => {
-	it("pushes a frame its caller routes and leaves it the snapshot over what stays pending", () => {
+describe("registration return frames", () => {
+	it("keeps an earlier registration return only along the top frame's path", () => {
 		const pushed = completeAfterSubmit(
 			EMPTY_AFTER_SUBMIT_STACK,
 			SOURCE_PATH,
 			twoDestinations,
 			stackMode,
 		);
-		const returned = completeAfterSubmitWithOwnFrame(
+		const registration = { route: "registration", landing: [menu(FIRST_MENU)] };
+		const returned = completeAfterSubmit(
 			pushed.state,
 			FIRST_LANDING,
-			[menu(FIRST_MENU)],
+			[registration],
 			stackMode,
 		);
 		expect(returned).toEqual({
-			pending: [twoDestinations[0]],
-			snapshot: [menu(FIRST_MENU)],
+			next: "registration",
+			state: { pending: [twoDestinations[0]], snapshot: [menu(FIRST_MENU)] },
 		});
 		expect(
-			completeAfterSubmitWithOwnFrame(
+			completeAfterSubmit(
 				pushed.state,
 				SECOND_LANDING,
-				[menu(FIRST_MENU)],
+				[registration],
 				stackMode,
 			),
-		).toBe(EMPTY_AFTER_SUBMIT_STACK);
+		).toEqual({ next: "registration", state: EMPTY_AFTER_SUBMIT_STACK });
 	});
 });
 

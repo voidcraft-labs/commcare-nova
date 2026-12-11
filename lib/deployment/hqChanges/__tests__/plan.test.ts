@@ -20,11 +20,18 @@
  * take keeps or misses what it removes.
  */
 
+import { readFileSync } from "node:fs";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
+import {
+	VISIT as LISTED_VISIT,
+	ROUTE,
+	SOURCE,
+	twoMenus,
+} from "@/lib/commcare/__tests__/menuFormRoutesFixture";
 import { expandDoc } from "@/lib/commcare/expander";
 import { identityLookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { readHqApp } from "@/lib/commcare/reader";
@@ -40,7 +47,10 @@ import {
 	mintingResolver,
 } from "@/lib/commcare/reader/identity";
 import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
-import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
+import {
+	DERIVED_WIRE_IDENTITY,
+	targetWireIdentity,
+} from "@/lib/commcare/wireIdentity";
 import { placementChangeRefusal } from "@/lib/db/placementAuthority";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import { caseListRegistrationMutations } from "@/lib/doc/caseListRegistrationForm";
@@ -77,7 +87,10 @@ import {
 import { formField, isBlank, not } from "@/lib/domain/expression/builders";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import type { Expression } from "@/lib/domain/expression/types";
-import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	formSubmitWordingId,
+	generatedWordingId,
+} from "@/lib/domain/generatedWording";
 import {
 	makeTranslationUnitId,
 	translationSourceFingerprint,
@@ -88,6 +101,7 @@ import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
 } from "@/lib/domain/translationUnits";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { normalizeHqAppSource } from "../../hqSourceBaseline";
 import {
 	acceptanceInput,
@@ -99,7 +113,7 @@ import {
 	servedExport,
 } from "../../reading/__tests__/novaReading";
 import { acceptReading } from "../../reading/acceptance";
-import { narrowDeclarationsByMedia } from "../../reading/projectData/media";
+import { readingDeclarations } from "../../reading/projectData/declarations";
 import { readBackDifferences } from "../../reading/readBack";
 import {
 	alignedFromSource,
@@ -487,6 +501,7 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 				now: readHqApp(now),
 				inputs: { base, now },
 				baseMediaClaims: [],
+				caseKeyAliases: [],
 			},
 		};
 	}
@@ -494,17 +509,14 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 	/** Acceptance of the reading now, as a review asks it, the files playing on `playsOn`. */
 	function accepted(
 		read: HqChangeReadings,
-		playsOn: Parameters<typeof narrowDeclarationsByMedia>[1] = [
+		playsOn: Parameters<typeof readingDeclarations>[1] = [
 			"web-apps",
 			"android",
 		],
 	) {
 		if (read.now.kind !== "read")
 			throw new Error("The reading now is an account.");
-		const choices = narrowDeclarationsByMedia(
-			read.now.draft.declaration,
-			playsOn,
-		);
+		const choices = readingDeclarations(read.now.draft, playsOn);
 		if (choices.kind !== "choices") throw new Error("No choice plays.");
 		return acceptReading({
 			...acceptanceInput(read.inputs.now, read.now),
@@ -546,6 +558,229 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			}),
 		).toEqual({ kind: "nothing", publishChanges: [] });
 	});
+
+	it("offers old listed Submit wording for review without overwriting a later Nova edit", async () => {
+		const original = produce(twoMenus(), (draft) => {
+			for (const field of Object.values(draft.fields))
+				if (field.kind === "text")
+					field.label = proseText(
+						field.id === "notes" ? "Visit notes" : "Patient name",
+					);
+		});
+		const served = servedExport(original);
+		served.body.translations = {
+			en: { "forms.m0f1.submit_label": "Send clinic visit" },
+		};
+		const stored = await readBackInput(original, served);
+		const input = {
+			...stored,
+			modules: alignedFromSource(stored.source),
+			resolver: matchingResolver(
+				original.appId,
+				externalIdentityMap(original, DERIVED_WIRE_IDENTITY),
+			),
+		};
+		const live = {
+			...input,
+			modules: input.modules.map((module) =>
+				module.kind !== "aligned"
+					? module
+					: {
+							...module,
+							forms: module.forms.map((form, index) => ({
+								...form,
+								questions: [
+									{
+										path: index === 0 ? "/data/name" : "/data/notes",
+										tag: "input",
+										type: "Text",
+										repeat: null,
+										group: null,
+										isGroup: false,
+										required: false,
+										relevant: null,
+										constraint: null,
+										calculate: null,
+										setvalue: null,
+										labelTranslations: {
+											en: index === 0 ? "Patient name" : "Visit notes",
+										},
+										options: null,
+									},
+								],
+							})),
+						},
+			),
+		};
+		const observed = readHqApp(live);
+		if (observed.kind !== "read")
+			throw Error(JSON.stringify(observed.findings));
+		const read: HqChangeReadings = {
+			base: observed,
+			now: observed,
+			inputs: { base: input, now: live },
+			baseMediaClaims: [],
+			caseKeyAliases: [],
+		};
+		const wording = formSubmitWordingId(LISTED_VISIT, ROUTE);
+		const ref = produce(observed.draft.doc, (draft) => {
+			const entries = draft.localization?.generatedSourceWording;
+			if (!entries || !Object.hasOwn(entries, wording))
+				throw Error("The reading needs the saved listing override.");
+			delete entries[wording];
+		});
+		const now = produce(ref, (draft) => {
+			draft.modules[SOURCE].name = "Patients and families";
+		});
+		const plan = planHqChanges({
+			baseMediaFiles: [],
+			reference: reference(ref),
+			now,
+			readings: read,
+			accepted: accepted(read),
+		});
+		if (plan.kind !== "changes") throw Error(JSON.stringify(plan));
+		expect(
+			plan.target.localization?.generatedSourceWording?.[wording]?.value,
+		).toBe("Send clinic visit");
+		expect(plan.target.modules[SOURCE].name).toBe("Patients and families");
+		const intentionallyCleared = planHqChanges({
+			baseMediaFiles: [],
+			reference: reference(plan.target),
+			now,
+			readings: read,
+			accepted: accepted(read),
+		});
+		expect(intentionallyCleared).toMatchObject({ kind: "nothing" });
+	});
+
+	it("brings a later HQ edit into a Web Apps date-and-time split admitted with Project data", async () => {
+		const source = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({
+									kind: "datetime",
+									id: "seen_at",
+									label: proseText("Seen at"),
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const baseInput = await readBackInput(source, servedExport(source));
+		const edited = servedExport(source);
+		const changed = menuNamed("Home visits")(edited.body);
+		const editedInput = await readBackInput(source, {
+			...edited,
+			body: changed,
+		});
+		// The bracketed application resource describes the original control,
+		// including when Nova admitted its two-question split.
+		const nowInput = {
+			...editedInput,
+			modules: editedInput.modules.map((m) =>
+				m.kind !== "aligned"
+					? m
+					: {
+							...m,
+							forms: m.forms.map((form) => ({
+								...form,
+								questions: [
+									{
+										path: "/data/seen_at",
+										tag: "input",
+										type: "DateTime",
+										repeat: null,
+										group: null,
+										isGroup: false,
+										required: false,
+										relevant: null,
+										constraint: null,
+										calculate: null,
+										setvalue: null,
+										labelTranslations: { en: "Seen at" },
+										options: null,
+									},
+								],
+							})),
+						},
+			),
+		};
+		const base = readHqApp(baseInput);
+		const now = readHqApp(nowInput);
+		if (base.kind !== "read" || now.kind !== "read")
+			throw new Error("Expected a clean date-and-time reading.");
+		const choices = readingDeclarations(base.draft, ["web-apps"]);
+		if (choices.kind !== "choices")
+			throw new Error("Missing Web Apps date-and-time split.");
+		const split = choices.choices[choices.proposed];
+		expect(split.split).toBe(true);
+		const ref = committed(base.draft.doc, split.mutations);
+		const read = {
+			base,
+			now,
+			inputs: { base: baseInput, now: nowInput },
+			baseMediaClaims: [],
+			caseKeyAliases: [],
+		};
+		const plan = planHqChanges({
+			baseMediaFiles: [],
+			reference: reference(ref),
+			now: ref,
+			readings: read,
+			accepted: accepted(read, ["web-apps"]),
+		});
+		expect(
+			plan.kind === "changes"
+				? plan.target.modules[ref.moduleOrder[0]]?.name
+				: plan,
+		).toEqual("Home visits");
+		if (plan.kind === "changes") {
+			expect(plan.target.appSettings.runsOnlyOn).toBe("web-apps");
+			expect(plan.target.fields).toEqual(ref.fields);
+		}
+	});
+
+	it.each([false, true])(
+		"preserves the head's current platform when accepting an HQ edit (other Nova edits: %s)",
+		async (localEdit) => {
+			const { ref, read } = await readings(menuNamed("Outreach"));
+			const platform =
+				ref.appSettings.runsOnlyOn === "android" ? "web-apps" : "android";
+			const head = committed(ref, [
+				{ kind: "setAppSettings", settings: { runsOnlyOn: platform } },
+				...(localEdit
+					? [{ kind: "setAppName" as const, name: "Unpublished title" }]
+					: []),
+			]);
+			const plan = planHqChanges({
+				baseMediaFiles: [],
+				reference: reference(ref),
+				now: head,
+				readings: read,
+				accepted: accepted(read, [platform]),
+			});
+			expect(
+				plan.kind === "changes"
+					? plan.target.modules[ref.moduleOrder[0]]?.name
+					: plan,
+			).toEqual("Outreach");
+			if (plan.kind === "changes") {
+				expect(plan.target.appSettings.runsOnlyOn).toBe(platform);
+				expect(committed(head, plan.batch).appSettings.runsOnlyOn).toBe(
+					platform,
+				);
+			}
+		},
+	);
 
 	it("answers the change, and what the next publish changes beside it", async () => {
 		const { ref, read } = await readings(menuNamed("Clients"));
@@ -2781,4 +3016,37 @@ describe("touchedBy", () => {
 				new Set(touched),
 			);
 		});
+});
+
+it("reviews and replays an HQ edit to a calculated case column’s language value", async () => {
+	const fixture = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/calculated-detail-language.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const base = await readForLane({ ...fixture, claims: "counts" });
+	if (base.kind !== "read") throw new Error(JSON.stringify(base));
+	const replacement = fixture.source.body?.replace(
+		"worker-zone-2",
+		"worker-zone-review",
+	);
+	if (!replacement || replacement === fixture.source.body)
+		throw new Error("The source has no French language value.");
+	const incoming = await readForLane({
+		...fixture,
+		claims: "counts",
+		source: { ...fixture.source, body: replacement },
+	});
+	if (incoming.kind !== "read") throw new Error(JSON.stringify(incoming));
+	const plan = planFromDocuments({
+		ref: base.doc,
+		now: base.doc,
+		base: base.doc,
+		theirs: incoming.doc,
+		renamesSince: [],
+	});
+	expect(plan.kind, JSON.stringify(plan)).toBe("changes");
+	if (plan.kind !== "changes") throw new Error("Missing review");
+	expect(plan.target.localization).toEqual(incoming.doc.localization);
 });

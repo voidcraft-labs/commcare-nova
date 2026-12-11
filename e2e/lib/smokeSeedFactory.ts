@@ -1,7 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { UIMessage } from "ai";
 import { betterAuth } from "better-auth";
+import { sql } from "kysely";
 import { v7 as uuidV7 } from "uuid";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	caseChoiceDoc,
 	caseChoiceSnapshot,
@@ -10,6 +13,7 @@ import {
 import { connectSectionForm } from "@/lib/__tests__/connectSectionForm";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
+	listIconSearchRejection,
 	listIconVisits,
 	visitActionModule,
 } from "@/lib/__tests__/listIconVisits";
@@ -31,6 +35,7 @@ import {
 	appendSyntheticBatch,
 	claimAndReserveRun,
 	clearRunLockAndSettle,
+	commitGuardedBatch,
 	completeAndSettleRun,
 	loadAppInTransaction,
 } from "@/lib/db/apps";
@@ -44,23 +49,28 @@ import {
 } from "@/lib/db/threads";
 import { writeThreadTranscript } from "@/lib/db/threadTranscript";
 import { canonicalLookupTable } from "@/lib/deployment/hqResourceBaseline";
+import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
 import { managedLookupContentOf } from "@/lib/deployment/reading/projectData/lookupTables";
 import { planManagedPlaces } from "@/lib/deployment/reading/projectData/places";
 import {
 	foldDeploymentAttempt,
 	recordRemoteResource,
 } from "@/lib/deployment/store";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import {
 	asUuid,
 	type BlueprintDoc,
 	NEW_APP_SETTINGS,
 	organizationLevelSchema,
+	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
 	eq,
@@ -72,7 +82,8 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
-import { gcsObjectKeyFor } from "@/lib/domain/multimedia";
+import { remapAssetRefs } from "@/lib/domain/mediaRefs";
+import { asMediaAssetId, gcsObjectKeyFor } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import { createManagedLookupTablesInTransaction } from "@/lib/lookup/managed";
 import { createLookupRow, createLookupTable } from "@/lib/lookup/service";
@@ -82,8 +93,13 @@ import { applyOrganizationCommitIntegrity } from "@/lib/organization/commitInteg
 import { writeManagedPlacesInTransaction } from "@/lib/organization/managed";
 import { continueAppTest, startAppTest } from "@/lib/preview/app-tests/service";
 import { buildUrl } from "@/lib/routing/location";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "../../proof/targeted/documents/independentFormChoices";
 import { sharedVisitsBlueprint } from "../../proof/targeted/documents/sharedVisitEntries";
+import {
+	ANDROID_DEVICE_LOOKUP,
+	buildAndroidDeviceLookupBlueprint,
+} from "./androidDeviceLookupSeed";
 import { APP_NOTICES_SEED, appNoticesEntries } from "./appNoticesSeed";
 import { seedBringIn } from "./bringInSeed";
 import {
@@ -103,6 +119,8 @@ import {
 	caseWorkspaceVisitRows,
 } from "./caseWorkspaceSeed";
 import {
+	BATCH_DEEP_LINK_SEED,
+	buildBatchDeepLinkBlueprint,
 	buildDeepLinksBlueprint,
 	DEEP_LINKS_SEED,
 	deepLinksRoute,
@@ -122,9 +140,9 @@ import {
 	FORMS_READ_SEARCH_SEED,
 	formsReadSearchRoutes,
 } from "./formsReadSearchSeed";
+import { KEPT_BASELINE_SEED } from "./keptBaselineFixture";
 import {
 	buildKeptBaselineBlueprint,
-	KEPT_BASELINE_SEED,
 	keptBaselineRoutes,
 	keptBaselineWrite,
 } from "./keptBaselineSeed";
@@ -631,6 +649,16 @@ export async function createSmokeBuilders(
 			});
 			caseWorkspaceCaseIds.push(inserted.caseId);
 		}
+		// These rows represent storage already present before the Time cutover.
+		// The migration test proves how the old schema populates this metadata.
+		await (await getCaseStoreDatabase())
+			.updateTable("cases")
+			.set({
+				legacy_time_tags: sql<string>`jsonb_build_object('next_dose', properties->'next_dose')`,
+			})
+			.where("app_id", "=", caseWorkspaceAppId)
+			.where("case_id", "in", caseWorkspaceCaseIds)
+			.execute();
 		const firstCaseId = caseWorkspaceCaseIds[0];
 		if (!firstCaseId) {
 			throw new Error("e2e/seed.ts: patient workspace seeded no case rows");
@@ -843,6 +871,43 @@ export async function createSmokeBuilders(
 			syncedSeq: baseSeq + 1,
 		});
 		return appId;
+	}
+
+	async function seedBatchDeepLink(
+		search: Parameters<typeof buildBatchDeepLinkBlueprint>[1],
+	) {
+		const seed = BATCH_DEEP_LINK_SEED;
+		const appId = await seedRuntimeApp(seed.appName, (appId) =>
+			buildBatchDeepLinkBlueprint(appId, search),
+		);
+		if (search === "filtered") {
+			const settings = await setPreviewSearchSettings(
+				{ appId, projectId: seedProjectId },
+				SEED.userId,
+				{ kind: "local" },
+				"0",
+				{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+			);
+			if (settings.kind !== "saved")
+				throw new Error("Could not confirm the Search matcher.");
+		}
+		for (const name of ["Alpha", "Bravo", "Control"])
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: seed.caseType,
+					case_name: name,
+					status: "open",
+					properties:
+						search === "filtered"
+							? { region: name === "Alpha" ? "south" : "north" }
+							: {},
+				},
+			});
+		return {
+			appId,
+			route: `${deepLinksRoute(appId)}/${seed.entryPointUuid}`,
+		};
 	}
 
 	async function seedOpen() {
@@ -1071,8 +1136,9 @@ export async function createSmokeBuilders(
 				{ name: "Too many batch cases", maximum: 50, type: "member" },
 				{ name: "No batch cases", maximum: 50, type: "vacancy" },
 			];
-			const appId = await seedRuntimeApp(name, (appId) =>
-				buildDoc({
+			const built: { firstMenu?: BlueprintDoc["moduleOrder"][number] } = {};
+			const appId = await seedRuntimeApp(name, (appId) => {
+				const doc = buildDoc({
 					appId,
 					appName: name,
 					appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
@@ -1102,8 +1168,13 @@ export async function createSmokeBuilders(
 							},
 						],
 					})),
-				}),
-			);
+				});
+				built.firstMenu = doc.moduleOrder[0];
+				return doc;
+			});
+			const firstMenuUuid = built.firstMenu;
+			if (firstMenuUuid === undefined)
+				throw new Error("The batch case selection fixture has no menu.");
 			const caseIds: string[] = [];
 			for (let index = 0; index < 51; index++) {
 				const saved = await caseStore.insert({
@@ -1117,7 +1188,17 @@ export async function createSmokeBuilders(
 				});
 				caseIds.push(saved.caseId);
 			}
-			return { automaticCaseSelection: { appId, caseIds } };
+			return {
+				automaticCaseSelection: {
+					appId,
+					caseIds,
+					/** "All batch cases", the first menu's case list. */
+					firstMenuCaseList: buildUrl(`/build/${appId}`, {
+						kind: "cases",
+						moduleUuid: firstMenuUuid,
+					}),
+				},
+			};
 		},
 		"bounded-flat-close": async () => {
 			const apps = [];
@@ -1440,11 +1521,129 @@ export async function createSmokeBuilders(
 						properties: { visit_state: "ready" },
 					},
 				});
+			const groupedSource = JSON.parse(
+				await readFile(
+					"proof/hq-reads/entry-point-journeys/grouped-icon-source.json",
+					"utf8",
+				),
+			) as LaneReadInput;
+			const broughtIn = await readForLane(groupedSource);
+			if (broughtIn.kind !== "read")
+				throw new Error(
+					`Could not bring in the HQ grouped case list: ${JSON.stringify(broughtIn)}`,
+				);
+			const grouped = broughtIn.doc;
+			const groupedModule = grouped.modules[grouped.moduleOrder[0]];
+			const form = grouped.formOrder[groupedModule.uuid][0];
+			const state = grouped.fieldOrder[form]
+				.map((id) => grouped.fields[id])
+				.find(({ id }) => id === "state");
+			const note = grouped.fieldOrder[form]
+				.map((id) => grouped.fields[id])
+				.find(({ id }) => id === "note");
+			const groupedList = groupedModule.caseListConfig;
+			if (!state || !note || !groupedList)
+				throw new Error("The saved HQ list needs its action and both fields.");
+			const [importedImage] = broughtIn.media?.files ?? [];
+			if (!importedImage || importedImage.contentHash !== contentHash)
+				throw new Error(
+					"The retained HQ icon must match the seeded image bytes.",
+				);
+			const assets = new Map([
+				[asMediaAssetId(importedImage.assetId), assetId],
+			]);
+			const edited = mutationCommitVerdict(
+				hydratePersistedBlueprint(
+					remapAssetRefs(toPersistableDoc(grouped), assets),
+				),
+				[
+					{
+						kind: "updateField",
+						uuid: state.uuid,
+						targetKind: state.kind,
+						patch: { default_value: term(literal("reviewed")) },
+					},
+					{
+						kind: "updateField",
+						uuid: note.uuid,
+						targetKind: note.kind,
+						patch: {
+							label: {
+								parts: [
+									{
+										kind: "text",
+										text: "Record the visit for the linked case",
+									},
+								],
+							},
+						},
+					},
+				],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+			const groupedAppId = await seedRuntimeApp(grouped.appName, (id) => ({
+				...edited.nextDoc,
+				appId: id,
+			}));
+
+			const group = await caseStore.insert({
+				appId: groupedAppId,
+				row: {
+					case_type: "visit",
+					case_name: "Group visit",
+					status: "open",
+					properties: { visit_state: "ready" },
+				},
+			});
+			for (const name of ["First visit", "Second visit"])
+				await caseStore.insert({
+					appId: groupedAppId,
+					row: {
+						case_type: "visit",
+						case_name: name,
+						parent_case_id: group.caseId,
+						status: "open",
+						properties: { visit_state: "ready" },
+					},
+				});
+			const rejectedAppId = await seedRuntimeApp(
+				"Filtered icon actions",
+				(id) => listIconSearchRejection(id, assetId),
+			);
+			const settings = await setPreviewSearchSettings(
+				{ appId: rejectedAppId, projectId: seedProjectId },
+				SEED.userId,
+				{ kind: "local" },
+				"0",
+				{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+			);
+			if (settings.kind !== "saved")
+				throw new Error("Could not confirm the list icon Search matcher.");
+			for (const name of ["First visit", "Second visit"])
+				await caseStore.insert({
+					appId: rejectedAppId,
+					row: {
+						case_type: "visit",
+						case_name: name,
+						status: "open",
+						properties: { visit_state: "ready" },
+					},
+				});
 			return {
 				listIconAction: {
+					rejectedRoute: buildUrl(`/build/${rejectedAppId}`, {
+						kind: "cases",
+						moduleUuid: visitActionModule,
+					}),
 					appId,
 					assetId,
 					bytes: bytes.toString("base64"),
+					groupedAppId,
+					groupedRoute: buildUrl(`/build/${groupedAppId}`, {
+						kind: "cases",
+						moduleUuid: groupedModule.uuid,
+					}),
 					route: buildUrl(`/build/${appId}`, {
 						kind: "cases",
 						moduleUuid: visitActionModule,
@@ -1452,6 +1651,9 @@ export async function createSmokeBuilders(
 				},
 			};
 		},
+		"batch-deep-link": () => seedBatchDeepLink("none"),
+		"batch-inline-deep-link": () => seedBatchDeepLink("inline"),
+		"batch-filtered-deep-link": () => seedBatchDeepLink("filtered"),
 		"deep-links": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
 				SEED.userId,
@@ -1497,6 +1699,60 @@ export async function createSmokeBuilders(
 					distractorCaseId: distractor.caseId,
 				},
 			};
+		},
+		"advanced-inline-search": async () => {
+			const name = "Advanced household visits";
+			const appId = await seedRuntimeApp(name, (appId) =>
+				buildDoc(
+					{
+						appId,
+						appName: name,
+						appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+						caseTypes: [{ name: "household", properties: [] }],
+						modules: [
+							{
+								name: "Household visits",
+								caseType: "household",
+								caseListConfig: {
+									...caseListConfig([{ field: "case_name", header: "Name" }]),
+									searchInputs: [
+										simpleSearchInputDef(
+											testUuid("advanced-unused-prompt"),
+											"date_opened",
+											"Opening date",
+											"date",
+											"date_opened",
+										),
+									],
+								},
+								caseSearchConfig: { formsReadSearch: true },
+								forms: [
+									{
+										name: "Visit household",
+										type: "followup",
+										fields: [
+											f({ kind: "text", id: "note", label: "Visit note" }),
+										],
+									},
+								],
+							},
+						],
+					},
+					(doc) => {
+						doc.modules[doc.moduleOrder[0]].heldKind = "advanced";
+					},
+				),
+			);
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "household",
+					case_name: "Cedar household",
+					status: "open",
+					properties: {},
+				},
+			});
+			return { advancedInlineSearch: { appId } };
 		},
 		"forms-read-search": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
@@ -1567,6 +1823,77 @@ export async function createSmokeBuilders(
 				},
 			};
 		},
+		"shared-basic-menu": async () => {
+			const input = JSON.parse(
+				await readFile(
+					"proof/hq-reads/worker-choice-journeys/shared-basic-parent-source.json",
+					"utf8",
+				),
+			) as LaneReadInput;
+			const source = await readForLane({ ...input, claims: "counts" });
+			if (source.kind !== "read")
+				throw new Error("The shared visit must come from its HQ source.");
+			const doc = source.doc;
+			const form = doc.forms[doc.formOrder[doc.moduleOrder[1]][0]];
+			const field = doc.fieldOrder[form.uuid]
+				.map((uuid) => doc.fields[uuid])
+				.find(({ id }) => id === "status_note");
+			if (field?.kind !== "text")
+				throw new Error("The visit form is missing its note question.");
+			const label = "Record the visit for the linked case";
+			const appId = await seedRuntimeApp(doc.appName, (id) => ({
+				...doc,
+				appId: id,
+			}));
+			await commitGuardedBatch({
+				appId,
+				actorUserId: SEED.userId,
+				expectedProjectId: seedProjectId,
+				kind: "autosave",
+				batchId: randomUUID(),
+				mutations: admitMutationBatch([
+					{
+						kind: "updateField",
+						uuid: field.uuid,
+						targetKind: "text",
+						patch: { label: proseText(label) },
+					},
+				]),
+			});
+			for (const [parent, child] of [
+				["Cedar", "Juniper"],
+				["Maple", "Willow"],
+			]) {
+				const saved = await caseStore.insert({
+					appId,
+					row: {
+						case_type: "household",
+						case_name: parent,
+						status: "open",
+						properties: {},
+					},
+				});
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: "member",
+						case_name: child,
+						status: "open",
+						properties: {},
+						parent_case_id: saved.caseId,
+					},
+				});
+			}
+			const route = doc.modules[doc.moduleOrder[3]];
+			return {
+				appId,
+				route: route.name,
+				form: form.name,
+				label,
+				moduleUuid: route.uuid,
+				formUuid: form.uuid,
+			};
+		},
 		"shared-form-entries": async () => {
 			const appId = await seedRuntimeApp(
 				"Shared visits",
@@ -1595,6 +1922,93 @@ export async function createSmokeBuilders(
 				people,
 				entryUuid: entry.uuid,
 				parentUuid: entry.shadowOf.form,
+			};
+		},
+		"received-case-identities": async () => {
+			const source = JSON.parse(
+				await readFile(
+					"proof/hq-reads/worker-choice-journeys/datetime-shaped-case-identities-family.json",
+					"utf8",
+				),
+			) as LaneReadInput;
+			const imported = await readForLane(source);
+			if (imported.kind !== "read")
+				throw new Error("Could not read the retained HQ clock IDs.");
+			const seed = imported.doc;
+			const caseTypes = seed.caseTypes;
+			if (!caseTypes?.some((type) => type.name === "family"))
+				throw new Error(
+					"The retained clock form does not create family cases.",
+				);
+			const originalMenu = seed.modules[seed.moduleOrder[0]];
+			const registration = seed.forms[seed.formOrder[originalMenu.uuid][0]];
+			const appId = await seedRuntimeApp("Clock ID journeys", (appId) => {
+				const visit = buildDoc({
+					appId,
+					caseTypes: [
+						{
+							name: "family",
+							properties: [{ name: "followed_note", label: "Follow-up note" }],
+						},
+					],
+					modules: [
+						{
+							name: "Clock families",
+							caseType: "family",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									type: "followup",
+									name: "Clock follow-up",
+									fields: [
+										f({
+											kind: "text",
+											id: "followed_note",
+											label: "Follow-up note",
+											caseWrite: {
+												caseType: "family",
+												property: "followed_note",
+											},
+										}),
+									],
+								},
+							],
+						},
+					],
+				});
+				const property = visit.caseTypes?.[0].properties;
+				if (!property)
+					throw new Error("The follow-up fixture needs its case property.");
+				return {
+					...seed,
+					appId,
+					caseTypes: caseTypes.map((type) =>
+						type.name === "family"
+							? { ...type, properties: [...type.properties, ...property] }
+							: type,
+					),
+					moduleOrder: [...seed.moduleOrder, ...visit.moduleOrder],
+					modules: { ...seed.modules, ...visit.modules },
+					forms: { ...seed.forms, ...visit.forms },
+					formOrder: { ...seed.formOrder, ...visit.formOrder },
+					fields: { ...seed.fields, ...visit.fields },
+					fieldParent: { ...seed.fieldParent, ...visit.fieldParent },
+					fieldOrder: { ...seed.fieldOrder, ...visit.fieldOrder },
+				};
+			});
+			return {
+				appId,
+				registrationRoute: buildUrl(
+					`/build/${appId}`,
+					{
+						kind: "form",
+						moduleUuid: originalMenu.uuid,
+						formUuid: registration.uuid,
+					},
+					seed,
+				),
 			};
 		},
 		"independent-form-choices": async () => {
@@ -1707,6 +2121,85 @@ export async function createSmokeBuilders(
 					},
 				});
 			return { sortBy: { appId, route: sortByRoute(appId) } };
+		},
+		"android-device-lookup": async () => {
+			const seed = ANDROID_DEVICE_LOOKUP;
+			const appId = await seedRuntimeApp(
+				seed.appName,
+				buildAndroidDeviceLookupBlueprint,
+			);
+			for (let i = 0; i < 50; i += 1)
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: seed.caseType,
+						case_name: `Visit ${String(i + 1).padStart(2, "0")}`,
+						status: "open",
+						properties: {},
+					},
+				});
+			const { caseId } = await caseStore.insert({
+				appId,
+				row: {
+					case_type: seed.caseType,
+					case_name: seed.reachedName,
+					status: "open",
+					properties: {},
+				},
+			});
+			// HQ gives a navigation label a suite audio slot when the carrier has
+			// an ordinary recording. The installed Preview plays its locale's URL.
+			const bytes = amrNb();
+			const contentHash = createHash("sha256").update(bytes).digest("hex");
+			const { assetId: sharedRecording } = await createReadyAsset({
+				owner: SEED.userId,
+				project_id: seedProjectId,
+				contentHash,
+				mimeType: "audio/amr",
+				kind: "audio",
+				extension: ".amr",
+				sizeBytes: bytes.length,
+				gcsObjectKey: gcsObjectKeyFor(seedProjectId, contentHash, ".amr"),
+				originalFilename: "visits.amr",
+				mediaFormat: "amr",
+			});
+			const automaticAppId = await seedRuntimeApp(
+				`${seed.appName} Automatic`,
+				(id) => buildAndroidDeviceLookupBlueprint(id, true, sharedRecording),
+			);
+			const workerCases = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				seed.worker.uuid,
+			);
+			await workerCases.insert({
+				appId: automaticAppId,
+				row: {
+					case_type: seed.caseType,
+					case_name: seed.reachedName,
+					status: "open",
+					properties: {},
+				},
+			});
+			await workerCases.insert({
+				appId: automaticAppId,
+				row: {
+					case_type: seed.caseType,
+					case_name: "Unmatched visit",
+					status: "open",
+					properties: {},
+				},
+			});
+			await caseStore.insert({
+				appId: automaticAppId,
+				row: {
+					case_type: seed.caseType,
+					case_name: "Outside this worker’s restore",
+					status: "open",
+					properties: {},
+				},
+			});
+			return { androidDeviceLookup: { appId, caseId, automaticAppId } };
 		},
 		"preview-android-media": async () => {
 			/* One ready AMR row in the seed's Project, written by the production

@@ -52,7 +52,6 @@ const ISSUES: Readonly<Record<FormParseIssueCode, true>> = {
 	variable: true,
 	"instance-unknown": true,
 	"instance-argument": true,
-	"form-root": true,
 	"unknown-field": true,
 	"ambiguous-field": true,
 	"relative-unknown": true,
@@ -66,7 +65,6 @@ const ISSUES: Readonly<Record<FormParseIssueCode, true>> = {
 	"unknown-hashtag": true,
 	"unknown-search-input": true,
 	"search-answer-unloaded": true,
-	"search-results-unexcluded": true,
 	"search-results-remote": true,
 	"unknown-table": true,
 	"table-path-mismatch": true,
@@ -489,14 +487,30 @@ describe("a name outside a grammar Nova keeps unchanged", () => {
 			term: { kind: "prop", caseType: "patient", property },
 		}) as never;
 
-	it("refuses a case property name outside the authored grammar, under the non-ASCII entry where it holds a character past ASCII", () => {
-		expect(nameGrammarEntry(prop("prénom"))).toEqual({
+	it("keeps a readable accented property and reports names outside that grammar", () => {
+		expect(nameGrammarEntry(prop("prénom"))).toBeUndefined();
+		expect(nameGrammarEntry(prop("prénom!"))).toEqual({
 			entryId:
 				"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
 			reason: "name:case-property",
 		});
+		// Core's lexer reads a period inside a name and a Greek initial, which
+		// Nova's grammar leaves out: CommCare runs the read, so it waits for
+		// Nova's property names in every slot.
 		expect(nameGrammarEntry(prop("first.name"))).toEqual({
-			entryId: "slot-default",
+			entryId:
+				"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+			reason: "name:case-property",
+		});
+		expect(nameGrammarEntry(prop("Ωprobe"))).toEqual({
+			entryId:
+				"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+			reason: "name:case-property",
+		});
+		// A name outside both lexer tables reads on no worker.
+		expect(nameGrammarEntry(prop("a名字"))).toEqual({
+			entryId:
+				"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
 			reason: "name:case-property",
 		});
 		expect(nameGrammarEntry(prop("first_name"))).toBeUndefined();

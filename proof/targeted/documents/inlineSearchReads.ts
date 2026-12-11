@@ -15,7 +15,7 @@
  * `postSubmit` beside a conditional link (L3). "Check in" also starts a hidden value from
  * the search answer (`#search/patient_name`), which a form of a module that
  * opens on its search reads from `search-input:results:inline`, and "Find
- * patient"'s list shows the same answer in a calculated column. "Register
+ * patient"'s list shows the same answer in a search-only calculated column. "Register
  * patient", the menu's case list registration form, opens only when the
  * search found nothing and starts its name from the search answer too.
  *
@@ -115,11 +115,20 @@ export function inlineSearchReads() {
 				caseListConfig: caseListOf(
 					[
 						plainColumn(uuid("name-column"), "case_name", "Name"),
-						calculatedColumn(
-							uuid("searched-column"),
-							"Searched for",
-							term(input(nameInput)),
-						),
+						// The list shows only what the search found, so a column over the
+						// search answer is its search-only result calculation
+						// (`canonicalSearchAnswerColumn`).
+						{
+							...calculatedColumn(
+								uuid("searched-column"),
+								"Searched for",
+								term(literal("")),
+							),
+							searchResultCalculation: {
+								expression: term(input(nameInput)),
+								searchOnly: true,
+							},
+						},
 					],
 					{
 						searchInputs: [

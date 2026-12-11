@@ -53,6 +53,12 @@ export interface PreviewPlatformRules {
 	/** Formplayer records activity at entry and submission. Android ignores
 	 * the activity keys (proof/formplayer/test_form_activity.py). */
 	readonly recentFormActivity: boolean;
+	/** SelectMultiWidget retains each checked row until rebuilt. Formplayer
+	 * reconstructs the first matching row for each token on every refresh. */
+	readonly retainCheckedChoiceRows: boolean;
+	/** Web Apps' label-based entries encode the first offered row with that
+	 * exact worker-facing label. Android choices address individual rows. */
+	readonly choiceWidgetsCanBindByLabel: boolean;
 	/** Reopening an incomplete Android form from Home carries its existing
 	 * entry and answers into the new run (proof/android/test_case_blocks.py).
 	 * Web Apps restores its own current session instead. */
@@ -98,6 +104,23 @@ export interface PreviewPlatformRules {
 	 *  Core `session/CommCareSession.java::syncState` keeps only the last
 	 *  command, so Android never reaches the claim's `<post>`. */
 	readonly entryPointClaims: "posted" | "none";
+	/** How an entry point reaches the case lists before its destination.
+	 *  Formplayer rebuilds the session from the endpoint's whole stack
+	 *  (`services/MenuSessionRunnerService.java::advanceSessionWithEndpoint`):
+	 *  it reads each case the endpoint's Search step names and checks a plain
+	 *  case choice against that list's complete filter. Core
+	 *  `session/CommCareSession.java::syncState` keeps only the last command,
+	 *  so Android does neither. */
+	readonly entryPointRebuild: "every-step" | "last-command";
+	/** Android's HomeScreenBaseActivity clears the session when a form
+	 * entry needs a post. Standalone Search uses a RemoteRequestEntry. */
+	readonly inlineSearchCaseNotHeld: "claim" | "refresh-required";
+	/** Formplayer reads the query datum's default-search setting. Android's
+	 * QueryRequestActivity waits for the worker to submit the query. */
+	readonly inlineSearchDefaultLaunch: boolean;
+	/** Formplayer adds the Search prompts to the query frame alongside the
+	 * response. QueryRequestActivity only supplies the returned cases. */
+	readonly keepsSearchAnswersAfterQuery: boolean;
 	/** A case the worker's device does not hold. Web Apps claims it; Core
 	 *  `CommCareSession.java::getFirstMissingDatum` checks only the key, so
 	 *  Android opens the form with blank preloads. */
@@ -157,6 +180,27 @@ export interface PreviewPlatformRules {
 	/** The signed standalone Search page can supply its submitted text to
 	 *  Details in Formplayer (`proof/editors/test_search_result_detail.py`). */
 	readonly searchResultDetailText: boolean;
+	/** Formplayer CaseSearchHelper indexes a case-shaped response when the app requests it.
+	 * Android's RemoteQuerySessionManager keeps the XML instance. */
+	readonly indexesCaseSearch: boolean;
+	/** Where a Search result calculation runs. Web Apps reads it with the
+	 *  case list, beside the answers the worker submitted. Android evaluates
+	 *  each calculated column over the records the search returned, kept as
+	 *  the response's XML instance (`RemoteQuerySessionManager`), so a branch
+	 *  that reaches for a submitted answer stops the screen. */
+	readonly searchResultCalculations: "case-read" | "returned-records";
+	/** A list's actions, Register among them, on the results of a search.
+	 *  Android hides them from the options menu and the list on a remote
+	 *  request command (`activities/EntitySelectActivity.java::onCreate`,
+	 *  `hideActionsFromOptionsMenu` and `hideActionsFromEntityList`); Web Apps
+	 *  keeps them. */
+	readonly searchResultListActions: boolean;
+	/** The rows of a Details tab that lists records. Android keeps only a
+	 *  record with at least one field holding a value
+	 *  (`adapters/EntitySubnodeDetailAdapter.java::initializeData`, through
+	 *  `Entity.isValidField`); Formplayer sends every record
+	 *  (`beans/menus/EntityDetailResponse.java`, the nodeset constructor). */
+	readonly detailRecordRows: "every-record" | "with-a-value";
 	/** A Search Only field placed on a custom tile. Web Apps hides a field
 	 *  whose header width is zero; Android draws every placed cell of its
 	 *  list tile unless the cell's coordinate is negative
@@ -294,6 +338,11 @@ export interface PreviewPlatformRules {
 	 *  the JVM's zone, `Etc/UTC` for Formplayer (manifest
 	 *  `expressions-and-data/int`), and in the device's zone on Android. */
 	readonly dayNumberEpoch: "utc" | "device-zone";
+	/** Core loads indexed fixture multiplicities with storage.iterate(false).
+	 * Formplayer selects IDs through SQLite’s covering index. Android’s
+	 * SqlStorage.iterate(boolean) uses contiguous record IDs for dense
+	 * tables of 1,001 through 99,999 rows. */
+	readonly fixtureIteration: "covering-index" | "dense-id-spans";
 	/** Web Apps `form_entry/question.html` (`help-text-trigger`, a modal);
 	 *  Android `views/widgets/QuestionWidget.java::addHelpPlaceholder`,
 	 *  `::showHelpWithDialog`. */
@@ -320,6 +369,19 @@ export interface PreviewPlatformRules {
 	 *  text never makes the builder's page request anything
 	 *  (`lib/markdown.tsx::labelMarkdownOptions`). */
 	readonly readsCaseImageDescriptions: boolean;
+	/** File addresses the case list and details pass to the image renderer. */
+	readonly caseImageAddress: "plain-http" | "http-and-https";
+	/** A menu icon, a spoken label or a case image saved as an address in
+	 *  place of a Nova asset. Web Apps reads the address as written: its case
+	 *  list and Details trim a case image's key, a web address loads in the
+	 *  browser as a menu row's background or a list recording's control, and
+	 *  any other address draws the fallback. Android finds a file only under
+	 *  its media mount (`lib/domain/navigationMedia.ts::androidNavigationMediaPath`),
+	 *  draws a case image in its own row, tile and detail views with a
+	 *  placeholder for a missing file, and stops the screen as it binds an
+	 *  icon at a web address, or an icon, recording or case image at a `./`
+	 *  path (`proof/android/test_missing_media.py`). */
+	readonly addressedMedia: "browser" | "media-mount";
 	readonly caseLocationDetail: "text" | "show-address";
 	readonly labelMarkdown: {
 		readonly singleNewline: "break" | "space";
@@ -622,6 +684,28 @@ export interface PreviewPlatformRules {
 	 * `getEntityPoints`).
 	 */
 	readonly caseMap: "switched-first-address" | "address-and-layers";
+	/**
+	 * A case the worker chooses on a list, checked against the list's filter.
+	 * Web Apps tests it again when it is chosen (`tests-again`): Formplayer
+	 * finds the chosen id in the list's nodeset, expanded anew with the filter
+	 * (`EntityScreen.setSelectedEntity`, `EntityDatum.getEntityFromID`), so a
+	 * filter that draws `random()` draws again and may refuse a case the list
+	 * showed, with "Could not select case" (the walk
+	 * `proof/formplayer/test_case_list_aggregates.py::test_web_apps_draws_a_random_filter_for_each_case_on_each_load`
+	 * refused 11 of 24 chosen cases). Android keeps the case its list showed
+	 * (`kept-as-listed`): `EntitySelectActivity.onEntitySelected` returns the
+	 * list's own reference and `HomeScreenBaseActivity.processSuccessfulGetCase`
+	 * sets the datum with it, testing nothing again. Preview plays
+	 * `kept-as-listed` for a filter that draws anew on each check
+	 * (`caseRowDraws.ts`: `random()` and `uuid()`), whose second answer for
+	 * the same case is a new draw. Any other filter keeps its live check:
+	 * with the same case data it answers as the list did, so the check only
+	 * refuses a case the data changed under, and Preview's case data is the
+	 * Project's live store, which a device's case database matches only
+	 * after a sync. That check is also how the signed opening holds a case id
+	 * the browser names to the cases the worker's list could show.
+	 */
+	readonly chosenCaseFilter: "tests-again" | "kept-as-listed";
 }
 
 /** The one table. Both members are frozen, and the `satisfies` makes a field
@@ -629,6 +713,8 @@ export interface PreviewPlatformRules {
 export const PREVIEW_PLATFORM_RULES = {
 	"web-apps": Object.freeze({
 		recentFormActivity: true,
+		retainCheckedChoiceRows: false,
+		choiceWidgetsCanBindByLabel: true,
 		resumeDraftAcrossRuns: false,
 		questionProseForms: "extended-first",
 		caseListDeviceLookup:
@@ -643,6 +729,10 @@ export const PREVIEW_PLATFORM_RULES = {
 		afterSubmitFrames: "top",
 		entryPointDisplayConditions: "kept-unless-ignored",
 		entryPointClaims: "posted",
+		entryPointRebuild: "every-step",
+		inlineSearchCaseNotHeld: "claim",
+		inlineSearchDefaultLaunch: true,
+		keepsSearchAnswersAfterQuery: true,
 		entryPointCaseNotHeld: "claimed",
 		entryPointUnheldCaseSubmit: "submits",
 		caseListMenuItemSelection: "step-back",
@@ -655,6 +745,10 @@ export const PREVIEW_PLATFORM_RULES = {
 		caseListIconActions: true,
 		linkColumnInList: "link",
 		detailTile: "laid-out",
+		indexesCaseSearch: true,
+		searchResultCalculations: "case-read",
+		searchResultListActions: true,
+		detailRecordRows: "every-record",
 		searchResultDetailText:
 			platformBehavior("search-result-detail-text", "web-apps").reading ===
 			"runs",
@@ -682,10 +776,13 @@ export const PREVIEW_PLATFORM_RULES = {
 		formScreens: "one-screen",
 		recalculation: "every-request",
 		dayNumberEpoch: "utc",
+		fixtureIteration: "covering-index",
 		help: "label-icon",
 		helpMediaWithoutText: "hidden",
 		hint: "markdown",
 		readsCaseImageDescriptions: true,
+		caseImageAddress: "plain-http",
+		addressedMedia: "browser",
 		caseLocationDetail: "text",
 		messageConfirmation: "automatic",
 		labelMarkdown: Object.freeze({
@@ -746,9 +843,12 @@ export const PREVIEW_PLATFORM_RULES = {
 		menuBadge: "whole",
 		gridMenuAudio: "none",
 		caseMap: "switched-first-address",
+		chosenCaseFilter: "tests-again",
 	}),
 	android: Object.freeze({
 		recentFormActivity: false,
+		retainCheckedChoiceRows: true,
+		choiceWidgetsCanBindByLabel: false,
 		resumeDraftAcrossRuns: true,
 		questionProseForms: "markdown-first",
 		caseListDeviceLookup:
@@ -763,6 +863,10 @@ export const PREVIEW_PLATFORM_RULES = {
 		afterSubmitFrames: "stack",
 		entryPointDisplayConditions: "ignored",
 		entryPointClaims: "none",
+		entryPointRebuild: "last-command",
+		inlineSearchCaseNotHeld: "refresh-required",
+		inlineSearchDefaultLaunch: false,
+		keepsSearchAnswersAfterQuery: false,
 		entryPointCaseNotHeld: "opens-blank",
 		entryPointUnheldCaseSubmit: "not-processed",
 		caseListMenuItemSelection: "device-home",
@@ -775,6 +879,10 @@ export const PREVIEW_PLATFORM_RULES = {
 		caseListIconActions: false,
 		linkColumnInList: "raw-text",
 		detailTile: "rows",
+		indexesCaseSearch: false,
+		searchResultCalculations: "returned-records",
+		searchResultListActions: false,
+		detailRecordRows: "with-a-value",
 		searchResultDetailText:
 			platformBehavior("search-result-detail-text", "android").reading ===
 			"runs",
@@ -802,10 +910,13 @@ export const PREVIEW_PLATFORM_RULES = {
 		formScreens: "field-list-or-question",
 		recalculation: "on-change",
 		dayNumberEpoch: "device-zone",
+		fixtureIteration: "dense-id-spans",
 		help: "info-button",
 		helpMediaWithoutText: "shown",
 		hint: "plain",
 		readsCaseImageDescriptions: false,
+		caseImageAddress: "http-and-https",
+		addressedMedia: "media-mount",
 		caseLocationDetail: "show-address",
 		messageConfirmation: "checkbox",
 		labelMarkdown: Object.freeze({
@@ -866,6 +977,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		menuBadge: "shortened",
 		gridMenuAudio: "hold",
 		caseMap: "address-and-layers",
+		chosenCaseFilter: "kept-as-listed",
 	}),
 } as const satisfies Readonly<Record<Platform, PreviewPlatformRules>>;
 

@@ -2369,8 +2369,8 @@ test.describe("authenticated builder", () => {
 
 			await test.step("a preloaded answer is readable, not blank", async () => {
 				// A followup opened on a seeded row. The date reads its day, and
-				// the time reads its written clock through its `Z` tag,
-				// unconverted.
+				// the legacy `Z`-tagged time keeps the clock it was written as,
+				// though the worker is in Asia/Kolkata.
 				await expect(dateTrigger).not.toHaveText(/Pick a date/, {
 					timeout: 20_000,
 				});
@@ -2652,6 +2652,13 @@ test.describe("authenticated builder", () => {
 			);
 			await expect(bodies).toHaveCount(2);
 			await expect(bodies.first()).toHaveAttribute("data-tile-columns", "6");
+			const firstOutcome = bodies.first().locator("[data-grouped-tile-value]");
+			const lastOutcome = bodies.last().locator("[data-grouped-tile-value]");
+			await expect(firstOutcome).toBeVisible();
+			await expect(firstOutcome).toHaveText("Seen");
+			await expect(lastOutcome).toBeVisible();
+			await expect(lastOutcome).toHaveText("Referred");
+			await expect(headings.first()).not.toContainText("Referred");
 		});
 
 		await test.step("every case with no such connection is one group", async () => {
@@ -2715,6 +2722,61 @@ test.describe("authenticated builder", () => {
 				timeout: 20_000,
 			});
 		});
+	});
+
+	test("an ordered tile filter saves its pattern on Enter and keeps focus", {
+		tag: "@seed:workspace",
+	}, async ({ scenario, page }) => {
+		const seed = seedFor(scenario, "workspace");
+		const route = seed.caseWorkspace.routes.groupedResults;
+		await openBuilder(page, route);
+		await expectBuilderDataLoaded(page);
+		await page.getByRole("switch", { name: "Filter the connection" }).click();
+		await page
+			.getByRole("combobox", { name: "Comparison", exact: true })
+			.click();
+		await page.getByRole("option", { name: "Contains", exact: true }).click();
+		await page
+			.getByRole("button", { name: "Choose by position", exact: true })
+			.click();
+		const pattern = page.getByRole("textbox", {
+			name: "Second value text",
+			exact: true,
+		});
+		await expect(pattern).toHaveValue("child");
+		// Typing is a draft: the text is saved on Enter or on leaving the field,
+		// so no save may carry a pattern that was only ever half typed.
+		const saves: string[] = [];
+		page.on("request", (request) => {
+			if (
+				request.method() === "PUT" &&
+				new URL(request.url()).pathname ===
+					`/api/apps/${seed.caseWorkspace.appId}`
+			) {
+				saves.push(request.postData() ?? "");
+			}
+		});
+		await pattern.fill("");
+		await pattern.pressSequentially("hil");
+		await expect(pattern).toHaveValue("hil");
+		const saved = page.waitForResponse(
+			(response) =>
+				new URL(response.url()).pathname ===
+					`/api/apps/${seed.caseWorkspace.appId}` &&
+				response.request().method() === "PUT" &&
+				(response.request().postData() ?? "").includes('"value":"hil"'),
+		);
+		const [response] = await Promise.all([saved, pattern.press("Enter")]);
+		expect(response.ok()).toBe(true);
+		expect(
+			saves.filter(
+				(body) => body.includes('"value":"h"') || body.includes('"value":"hi"'),
+			),
+		).toEqual([]);
+		await expect(pattern).toHaveValue("hil");
+		await expect(pattern).toBeFocused();
+		await openBuilder(page, route);
+		await expect(pattern).toHaveValue("hil");
 	});
 
 	/**
@@ -3250,6 +3312,9 @@ test.describe("authenticated builder", () => {
 				// The note is stored on the case before the link is checked, so the
 				// condition reads "Routine", not the seeded value, and does not hold.
 				await submitVisit("Routine");
+				await expect(
+					page.locator("strong").filter({ hasText: visit.confirmation }),
+				).toHaveText(visit.confirmation);
 				await expect(
 					main.getByRole("button", {
 						name: new RegExp(`^${FORM_LINKS_SEED.moduleName}\\b`),

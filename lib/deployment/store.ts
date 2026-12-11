@@ -11,6 +11,7 @@ import {
 	type Transaction,
 } from "kysely";
 import { greatestFoldBaselineSeq } from "@/lib/agent/change-set/baseLoader";
+import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { type AppCapability, roleAllowsApp } from "@/lib/auth/projectRoles";
 import type { HqAppsSeen } from "@/lib/commcare/hq/apps";
 import type { CommCareServer } from "@/lib/commcare/servers";
@@ -63,8 +64,8 @@ import {
 	type StoredFirstPublish,
 	storedFirstPublishSchema,
 } from "@/lib/publish/firstPublishChangeIds";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
+import type { HqCaseKeyObservation } from "./adoption";
 import { heldMediaPathRows } from "./adoption";
 import type { PublishedEntryPointManifest } from "./entryPointTypes";
 import {
@@ -86,11 +87,18 @@ import {
 } from "./hqMedia";
 import { diffHqAppSource } from "./hqSourceBaseline";
 import type { InstallationProfileCheckpoint } from "./installationProfileReview";
+import { lookupRewriteReaders } from "./lookupJsonCoordination";
 import {
+	completeLookupJsonPublish,
+	dispatchLookupJsonOperation,
 	journalLookupJsonOperation,
 	type LookupJsonDestinationKey,
+	type LookupJsonDispatch,
 	type LookupJsonJournalEntry,
+	type LookupJsonRewriteRequest,
 	type LookupJsonSettlement,
+	requestLookupJsonRewriteWindow,
+	reviseLookupJsonBaselineForDiscard,
 	settleLookupJsonOperationInTransaction,
 } from "./lookupJsonLedger";
 import { readPreviewDeploymentRecordsIn } from "./previewRecords";
@@ -109,6 +117,7 @@ import {
 	projectSearchDestinationRows,
 	sameTargetIdentity,
 	type TargetIdentity,
+	targetIdentityReceiptDigest,
 } from "./targetIdentity";
 import {
 	type AppBaseline,
@@ -169,6 +178,8 @@ export type HqManagementGrant = (
 	afterInstallationImport?: boolean,
 ) => void | Promise<void>;
 export interface DeploymentScope {
+	/** Credential for reads of paged Project data during an HQ change. */
+	readonly dataGrant?: ProjectDataGrant;
 	/** Recheck the calling credential in the transaction admitting its change.
 	 * A write already sent to HQ must still be accounted for when HQ answers. */
 	readonly requireOperation?: HqManagementGrant;
@@ -1045,9 +1056,17 @@ export async function readCutoverTargetIdentityRows(
 	} = await sql<{
 		installationProfiles: boolean;
 		projectSearches: boolean;
+		caseNamespaces: boolean;
+		caseKeyHistory: boolean;
 	}>`
 		SELECT to_regclass('public.app_deployment_installation_profiles') IS NOT NULL AS "installationProfiles",
-			to_regclass('public.app_deployment_search_bindings') IS NOT NULL AS "projectSearches"
+			to_regclass('public.app_deployment_search_bindings') IS NOT NULL AS "projectSearches",
+			EXISTS (
+				SELECT FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = 'app_deployment_keyed_case_ids'
+					AND column_name = 'local_case_id_prefix'
+			) AS "caseNamespaces",
+			to_regclass('public.app_hq_case_key_aliases') IS NOT NULL AS "caseKeyHistory"
 	`.execute(tx);
 	if (!shape)
 		throw new Error("The deployment identity table inventory is unavailable.");
@@ -1059,50 +1078,86 @@ export async function readTargetIdentityRows(
 	db: Kysely<AppDatabase> | Transaction<AppDatabase>,
 	deploymentId: string,
 	context: { readonly appId: string; readonly server: string },
-	shape = { installationProfiles: true, projectSearches: true },
+	shape = {
+		installationProfiles: true,
+		projectSearches: true,
+		caseNamespaces: true,
+		caseKeyHistory: true,
+	},
 ): Promise<TargetIdentity> {
-	const [profileRows, entityRows, keyedRows, pathRows, wordRows, searchRows] =
-		await Promise.all([
-			shape.installationProfiles
-				? db
-						.selectFrom("app_deployment_installation_profiles")
-						.select([
-							"nova_profile_uuid",
-							"profile_key",
-							"practice_worker_id",
-							"practice_witness",
-						])
-						.where("deployment_id", "=", deploymentId)
-						.execute()
-				: Promise.resolve([]),
-			db
-				.selectFrom("app_deployment_identities")
-				.select(["entity_kind", "nova_entity_uuid", "unique_id", "xmlns"])
-				.where("deployment_id", "=", deploymentId)
-				.execute(),
-			db
-				.selectFrom("app_deployment_keyed_case_ids")
-				.select(["nova_operation_uuid", "case_type", "case_id_prefix"])
-				.where("deployment_id", "=", deploymentId)
-				.execute(),
-			db
-				.selectFrom("app_deployment_media_paths")
-				.select(["media_asset_id", "wire_path"])
-				.where("deployment_id", "=", deploymentId)
-				.execute(),
-			db
-				.selectFrom("app_deployment_column_field_words")
-				.select(["nova_column_uuid", "screen", "field_word"])
-				.where("deployment_id", "=", deploymentId)
-				.execute(),
-			shape.projectSearches
-				? db
-						.selectFrom("app_deployment_search_bindings")
-						.select(["search_uuid", "endpoint_id"])
-						.where("deployment_id", "=", deploymentId)
-						.execute()
-				: Promise.resolve([]),
-		]);
+	const [
+		profileRows,
+		entityRows,
+		keyedRows,
+		pathRows,
+		wordRows,
+		searchRows,
+		caseKeyHistory,
+	] = await Promise.all([
+		shape.installationProfiles
+			? db
+					.selectFrom("app_deployment_installation_profiles")
+					.select([
+						"nova_profile_uuid",
+						"profile_key",
+						"practice_worker_id",
+						"practice_witness",
+					])
+					.where("deployment_id", "=", deploymentId)
+					.execute()
+			: Promise.resolve([]),
+		db
+			.selectFrom("app_deployment_identities")
+			.select(["entity_kind", "nova_entity_uuid", "unique_id", "xmlns"])
+			.where("deployment_id", "=", deploymentId)
+			.execute(),
+		db
+			.selectFrom("app_deployment_keyed_case_ids")
+			.select([
+				"nova_operation_uuid",
+				"case_type",
+				"case_id_prefix",
+				shape.caseNamespaces
+					? sql<string | null>`local_case_id_prefix`.as("local_case_id_prefix")
+					: sql<null>`NULL`.as("local_case_id_prefix"),
+			])
+			.where("deployment_id", "=", deploymentId)
+			.execute(),
+		db
+			.selectFrom("app_deployment_media_paths")
+			.select(["media_asset_id", "wire_path"])
+			.where("deployment_id", "=", deploymentId)
+			.execute(),
+		db
+			.selectFrom("app_deployment_column_field_words")
+			.select(["nova_column_uuid", "screen", "field_word"])
+			.where("deployment_id", "=", deploymentId)
+			.execute(),
+		shape.projectSearches
+			? db
+					.selectFrom("app_deployment_search_bindings")
+					.select(["search_uuid", "endpoint_id"])
+					.where("deployment_id", "=", deploymentId)
+					.execute()
+			: Promise.resolve([]),
+		shape.caseKeyHistory
+			? db
+					.selectFrom("app_hq_case_key_aliases as receipt")
+					.innerJoin("app_deployment_resources as resource", (join) =>
+						join
+							.onRef("resource.deployment_id", "=", "receipt.deployment_id")
+							.onRef("resource.remote_id", "=", "receipt.remote_app_id"),
+					)
+					.select(["receipt.wire_prefix", "receipt.local_prefix"])
+					.where("receipt.deployment_id", "=", deploymentId)
+					.where("resource.kind", "=", "app")
+					.where("resource.nova_resource_id", "=", context.appId)
+					.where("resource.superseded_at", "is", null)
+					.where("resource.released_at", "is", null)
+					.where("resource.remote_missing_at", "is", null)
+					.execute()
+			: Promise.resolve([]),
+	]);
 	const entities = entityRows.map((row): DeploymentIdentityOverride => {
 		if (row.entity_kind !== "module" && row.entity_kind !== "form") {
 			throw new Error(
@@ -1135,10 +1190,17 @@ export async function readTargetIdentityRows(
 		);
 	return canonicalTargetIdentity({
 		entities,
+		caseKeyWires: caseKeyHistory.map(({ wire_prefix, local_prefix }) => ({
+			wirePrefix: wire_prefix,
+			localPrefix: local_prefix,
+		})),
 		keyedCaseIds: keyedRows.map((row) => ({
 			operationUuid: asUuid(row.nova_operation_uuid),
 			caseType: row.case_type,
 			prefix: row.case_id_prefix,
+			...(row.local_case_id_prefix !== null && {
+				localPrefix: row.local_case_id_prefix,
+			}),
 		})),
 		mediaPaths: [...held].map(([assetId, wirePath]) => ({
 			assetId,
@@ -1224,7 +1286,12 @@ export async function writeTargetIdentityInTransaction(
 			row.xmlns,
 		]);
 	const keyedKey = (row: TargetIdentity["keyedCaseIds"][number]) =>
-		JSON.stringify([row.operationUuid, row.caseType, row.prefix]);
+		JSON.stringify([
+			row.operationUuid,
+			row.caseType,
+			row.prefix,
+			row.localPrefix,
+		]);
 	const pathKey = (row: TargetIdentity["mediaPaths"][number]) =>
 		JSON.stringify([row.assetId, row.wirePath]);
 	const wordKey = (row: TargetIdentity["columnWords"][number]) =>
@@ -1408,6 +1475,7 @@ export async function writeTargetIdentityInTransaction(
 					nova_operation_uuid: row.operationUuid,
 					case_type: row.caseType,
 					case_id_prefix: row.prefix,
+					local_case_id_prefix: row.localPrefix ?? null,
 				})),
 			)
 			.execute();
@@ -2139,6 +2207,33 @@ export function publishManagementGrant(
 	return (tx) => (tx ? check(tx) : withAppTx(check));
 }
 
+/** An operation's session or credential grant, for a transaction that also
+ * reads the existing app: the app row is locked shared before the grant, as
+ * every existing-app transaction locks its app first (lib/db/CLAUDE.md). The
+ * grant takes the membership gate (`lib/auth/dataGrant.ts::lockCurrentProjectGrant`),
+ * and a transaction holding the gate while it waits for an app row would
+ * queue a blueprint commit, which holds that row and wants the gate, behind
+ * a membership change waiting for the gate. `grant` must not lock the app
+ * row for update; an installation grant does, and runs first on its own
+ * (`publishManagementGrant`). Called with no transaction, the grant runs in
+ * its own, which reads no app. */
+export function appFirstGrant(
+	appId: string,
+	grant: HqManagementGrant | null | undefined,
+): HqManagementGrant | null {
+	if (!grant) return null;
+	return async (tx, afterInstallationImport) => {
+		if (tx)
+			await tx
+				.selectFrom("apps")
+				.select("id")
+				.where("id", "=", appId)
+				.forShare()
+				.execute();
+		await grant(tx, afterInstallationImport);
+	};
+}
+
 /** The concrete remote request whose answer supplies this failure. */
 export type PublishWriteResponse = {
 	readonly kind: "create" | "import" | "workbook" | "places";
@@ -2693,6 +2788,16 @@ export async function recordAdoptedDeploymentInTransaction(
 		{ appId: write.appId, server: write.target.server },
 		{ read: EMPTY_TARGET_IDENTITY, next: write.targetIdentity },
 	);
+	await retainHqCaseKeyAliases(
+		tx,
+		deploymentId,
+		write.remoteAppId,
+		write.targetIdentity.keyedCaseIds.flatMap((row) =>
+			row.localPrefix === undefined
+				? []
+				: [{ wirePrefix: row.prefix, localPrefix: row.localPrefix }],
+		),
+	);
 	await insertDeploymentConfirmationsInTransaction(
 		tx,
 		deploymentId,
@@ -2932,6 +3037,7 @@ export interface RecordRemoteAppInput
 	 * HQ's read of the app right after this upload, or the fact that Nova
 	 * could not read it, written with the mapping so the two never disagree.
 	 */
+	readonly caseKeyAliases?: readonly HqCaseKeyObservation[];
 	readonly baseline: AppBaselineWrite;
 }
 
@@ -2984,7 +3090,7 @@ async function admittedAppState(
 		appId: deployment.app_id,
 		server: deployment.server,
 	});
-	const digest = canonicalJsonDigest(identity);
+	const digest = targetIdentityReceiptDigest(identity);
 	const held =
 		writes.filter((write) => write.write_kind === "import").length === 1 &&
 		writes.every(
@@ -3266,6 +3372,14 @@ export async function recordRemoteResource(
 					"invalid",
 					"CommCare HQ received the app. Its source changed while Nova recorded it. Publish again to review the current project space.",
 				);
+			if (wrote && input.baseline.origin === "push")
+				await retainHqCaseKeyAliases(
+					tx,
+					row.id,
+					input.remoteId,
+					input.caseKeyAliases,
+				);
+
 			if (practice)
 				await replaceInstallationReview(
 					tx,
@@ -3521,6 +3635,61 @@ type AdmittedAppWrite = {
 		readonly admittedGeneration: string;
 	};
 };
+export interface LookupJsonPublishReceipt {
+	readonly authority: WorkbookAuthority;
+	readonly completed: readonly {
+		readonly key: LookupJsonDestinationKey;
+		readonly binding: string;
+	}[];
+}
+
+async function consumeLookupJsonResources(
+	tx: Transaction<AppDatabase>,
+	scope: DeploymentScope,
+	target: DeploymentTargetKey,
+	receipt: LookupJsonPublishReceipt,
+): Promise<boolean> {
+	const tableIds = receipt.completed.map(({ key }) => key.tableId);
+	const tables = await lockLookupTablesForPublishInTransaction(
+		tx,
+		{ projectId: scope.projectId, actorId: scope.actorUserId },
+		tableIds,
+	);
+	return (
+		(await workbookAuthorityMatches(
+			tx,
+			scope,
+			target,
+			receipt.authority,
+			tableIds,
+			tables,
+		)) && (await completeLookupJsonPublish(tx, receipt.completed))
+	);
+}
+
+export async function finishManualLookupJsonPublish(
+	scope: DeploymentScope,
+	target: DeploymentTargetKey,
+	fence: DeploymentFence,
+	receipt: LookupJsonPublishReceipt,
+): Promise<boolean> {
+	return withDeploymentRow(
+		scope,
+		target,
+		{ ensure: false, expectedEndings: fence.expectedEndings },
+		async (tx, row) => {
+			await authorizePublishDecision(
+				tx,
+				scope,
+				row.id,
+				fence.manageInstallations,
+			);
+			await scope.requireOperation?.(tx);
+			return consumeLookupJsonResources(tx, scope, target, receipt);
+		},
+	);
+}
+
 export type AppWriteAdmission =
 	| AdmittedAppWrite
 	/**
@@ -3529,7 +3698,8 @@ export type AppWriteAdmission =
 	 * recorded, and nothing may be sent.
 	 */
 	| { readonly kind: "mapping-moved" }
-	| { readonly kind: "fold-moved" };
+	| { readonly kind: "fold-moved" }
+	| { readonly kind: "lookup-moved" };
 
 /**
  * Admit one write to the HQ app the deployment publishes to, immediately
@@ -3551,6 +3721,7 @@ export async function admitAppWrite(
 	target: DeploymentTargetKey,
 	input: DeploymentFence & {
 		readonly remoteAppId: string;
+		readonly lookupJsonReceipt?: LookupJsonPublishReceipt;
 		readonly installationReview?: InstallationProfileCheckpoint;
 		readonly emptyInstallations?: EmptyInstallationClaim & {
 			readonly previouslyPending: boolean;
@@ -3678,8 +3849,15 @@ export async function admitAppWrite(
 			appId: scope.appId,
 			server: target.server,
 		});
-		if (!sameTargetIdentity(input.compiledIdentity, identity))
-			return { kind: "mapping-moved" };
+		// A verified import can add case-key history before its media
+		// batches. Their names depend on the target rows and the source
+		// checked above. History still participates in app import admission.
+		const identityAgrees =
+			input.writeKind === "media"
+				? targetIdentityReceiptDigest(input.compiledIdentity) ===
+					targetIdentityReceiptDigest(identity)
+				: sameTargetIdentity(input.compiledIdentity, identity);
+		if (!identityAgrees) return { kind: "mapping-moved" };
 		await scope.requireOperation?.(tx);
 		// A profile review can appear or be cleared during preflight. An attempt
 		// that saw protection retains its original grant and claim.
@@ -3701,6 +3879,16 @@ export async function admitAppWrite(
 				sequence: candidate.sequence,
 			};
 		}
+		if (
+			input.lookupJsonReceipt &&
+			!(await consumeLookupJsonResources(
+				tx,
+				scope,
+				target,
+				input.lookupJsonReceipt,
+			))
+		)
+			return { kind: "lookup-moved" };
 		const [writeId] = await admitRemoteWritesInTransaction(
 			tx,
 			[
@@ -3713,7 +3901,7 @@ export async function admitAppWrite(
 					actorUserId: scope.actorUserId,
 					resourceKind: "app",
 					claimGeneration: live.claim_generation ?? live.id,
-					identityDigest: canonicalJsonDigest(identity),
+					identityDigest: targetIdentityReceiptDigest(identity),
 					reviewGeneration: live.review_generation,
 					resourceId: input.remoteAppId,
 					writeKind: input.writeKind,
@@ -3995,6 +4183,8 @@ export async function admitLookupJsonWrite(
 		readonly tableId: LookupTableId;
 		readonly authority: WorkbookAuthority;
 		readonly entry: LookupJsonJournalEntry;
+		readonly writeBatchBinding?: string;
+		readonly rewriteBinding?: string;
 		readonly expectedRevision: string | null;
 	},
 ): Promise<
@@ -4005,7 +4195,10 @@ export async function admitLookupJsonWrite(
 	  }
 	| { readonly kind: "stale" }
 	| { readonly kind: "busy" }
-	| { readonly kind: "refused"; readonly reason: "handed-back" | "changed" }
+	| {
+			readonly kind: "refused";
+			readonly reason: "handed-back" | "changed" | "rewrite-window";
+	  }
 > {
 	return withDeploymentRow(
 		scope,
@@ -4048,6 +4241,10 @@ export async function admitLookupJsonWrite(
 			)
 				return { kind: "refused", reason: "changed" };
 			await scope.requireOperation?.(tx);
+			const readers =
+				input.rewriteBinding !== undefined
+					? await lookupRewriteReaders(tx, scope.projectId, input.tableId)
+					: undefined;
 			const journaled = await journalLookupJsonOperation(
 				tx,
 				{
@@ -4061,8 +4258,13 @@ export async function admitLookupJsonWrite(
 					appId: scope.appId,
 					actorUserId: scope.actorUserId,
 					entry: input.entry,
+					writeBatchBinding: input.writeBatchBinding,
+					rewriteBinding: input.rewriteBinding,
+					readerDigest: readers?.readerDigest,
 				},
 			);
+			if (journaled.kind === "window")
+				return { kind: "refused", reason: "rewrite-window" };
 			if (journaled.kind !== "journaled") return journaled;
 			const writeIds = await admitRemoteWritesInTransaction(
 				tx,
@@ -4091,9 +4293,186 @@ export async function admitLookupJsonWrite(
 	);
 }
 
+/** Reconcile a digest-confirmed observation under the same authorization
+ * and table revision as a writer, before planning any remote write. */
+export async function acceptAdoptedLookupJsonDiscard(
+	scope: DeploymentScope,
+	target: DeploymentTargetKey,
+	input: DeploymentFence & {
+		readonly tableId: LookupTableId;
+		readonly authority: WorkbookAuthority;
+		readonly observed: Parameters<typeof reviseLookupJsonBaselineForDiscard>[2];
+	},
+) {
+	return withDeploymentRow(
+		scope,
+		target,
+		{
+			ensure: false,
+			expectedEndings: input.expectedEndings,
+			searchConnections: input.searchConnections,
+		},
+		async (tx, row) => {
+			await authorizePublishDecision(
+				tx,
+				scope,
+				row.id,
+				input.manageInstallations,
+			);
+			const tables = await lockLookupTablesForPublishInTransaction(
+				tx,
+				{ projectId: scope.projectId, actorId: scope.actorUserId },
+				[input.tableId],
+			);
+			if (
+				!tables.some(
+					(table) =>
+						table.takenOver &&
+						table.hqServer === target.server &&
+						table.hqDomain === target.domain,
+				)
+			)
+				return false;
+			if (
+				!(await workbookAuthorityMatches(
+					tx,
+					scope,
+					target,
+					input.authority,
+					[input.tableId],
+					tables,
+				))
+			)
+				return false;
+			await scope.requireOperation?.(tx);
+			return reviseLookupJsonBaselineForDiscard(
+				tx,
+				{
+					projectId: scope.projectId,
+					server: target.server,
+					domain: target.domain,
+					tableId: input.tableId,
+				},
+				input.observed,
+			);
+		},
+	);
+}
+
+export async function requestLookupRewrite(
+	scope: DeploymentScope,
+	target: DeploymentTargetKey,
+	input: DeploymentFence & {
+		readonly manualInstall: boolean;
+		readonly tableId: LookupTableId;
+		readonly authority: WorkbookAuthority;
+		readonly binding: string;
+		readonly revision: string;
+		readonly remoteTableId: string;
+		readonly changesExistingColumns: boolean;
+	},
+): Promise<LookupJsonRewriteRequest> {
+	return withDeploymentRow(
+		scope,
+		target,
+		{
+			ensure: input.manualInstall,
+			expectedEndings: input.expectedEndings,
+			searchConnections: input.searchConnections,
+		},
+		async (tx, row) => {
+			await authorizePublishDecision(
+				tx,
+				scope,
+				row.id,
+				input.manageInstallations,
+			);
+			const tables = await lockLookupTablesForPublishInTransaction(
+				tx,
+				{ projectId: scope.projectId, actorId: scope.actorUserId },
+				[input.tableId],
+			);
+			if (
+				!(await workbookAuthorityMatches(
+					tx,
+					scope,
+					target,
+					input.authority,
+					[input.tableId],
+					tables,
+				))
+			)
+				return "stale";
+			await scope.requireOperation?.(tx);
+			const [table] = tables;
+			if (!table) return "stale";
+			const readers = await lookupRewriteReaders(
+				tx,
+				scope.projectId,
+				input.tableId,
+			);
+			return requestLookupJsonRewriteWindow(
+				tx,
+				{
+					projectId: scope.projectId,
+					server: target.server,
+					domain: target.domain,
+					tableId: input.tableId,
+				},
+				{
+					actorId: scope.actorUserId,
+					connectionDigest: input.authority.connectionDigest,
+					definitionRevision: table.definitionRevision,
+					rowsRevision: table.rowsRevision,
+					...readers,
+					binding: input.binding,
+					revision: input.revision,
+					remoteTableId: input.remoteTableId,
+					changesExistingColumns: input.changesExistingColumns,
+				},
+			);
+		},
+	);
+}
+
 /** How long after its admission a JSON request can no longer land. */
 export const LOOKUP_JSON_HOLD_MS =
 	REMOTE_WRITE_HOLD_SECONDS["lookup-json"] * 1000;
+
+/**
+ * Mark a table's admitted JSON request as leaving now: its journal hold and
+ * its remote write's hold both start again from this moment, in one
+ * transaction, so neither a later publisher nor a birth, hand-back or move
+ * reads it as unable to land while it is still on its way. Sends nothing
+ * where another publisher settled it, or where its hold already ended: then
+ * the request and its remote write are settled as not sent, here.
+ */
+export function dispatchLookupJsonWrite(
+	key: LookupJsonDestinationKey,
+	operationId: string,
+	writeIds: readonly string[],
+): Promise<LookupJsonDispatch> {
+	return withAppTx(async (tx) => {
+		const dispatch = await dispatchLookupJsonOperation(
+			tx,
+			key,
+			operationId,
+			LOOKUP_JSON_HOLD_MS,
+		);
+		if (dispatch === "sending" && writeIds.length)
+			await tx
+				.updateTable("hq_remote_writes")
+				.set({
+					held_until: sql<Date>`greatest(held_until, now() + make_interval(secs => ${REMOTE_WRITE_HOLD_SECONDS["lookup-json"]}))`,
+				})
+				.where(sql<SqlBool>`id = ANY(${sql.val(writeIds)}::uuid[])`)
+				.where("settled_at", "is", null)
+				.execute();
+		if (dispatch === "expired")
+			await settleRemoteWritesIn(tx, writeIds, { kind: "settled" });
+		return dispatch;
+	});
+}
 
 /**
  * Settle a table's JSON request and its remote write in one transaction:
@@ -4101,24 +4480,40 @@ export const LOOKUP_JSON_HOLD_MS =
  * settlement, so a crash between them leaves the operation open for the
  * next publish to read, never a ledger ahead of the journal.
  */
-export async function settleLookupJsonWrite(
+export function settleLookupJsonWrite(
 	key: LookupJsonDestinationKey,
 	operationId: string,
 	settlement: LookupJsonSettlement,
 	writes: { readonly writeIds: readonly string[]; readonly answered: boolean },
 ): Promise<string> {
-	return withAppTx(async (tx) => {
-		const revision = await settleLookupJsonOperationInTransaction(
+	return withAppTx((tx) =>
+		settleLookupJsonWriteInTransaction(
 			tx,
 			key,
 			operationId,
 			settlement,
-		);
-		await settleRemoteWritesIn(tx, writes.writeIds, {
-			kind: writes.answered ? "settled" : "unanswered",
-		});
-		return revision;
+			writes,
+		),
+	);
+}
+
+export async function settleLookupJsonWriteInTransaction(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	operationId: string,
+	settlement: LookupJsonSettlement,
+	writes: { readonly writeIds: readonly string[]; readonly answered: boolean },
+): Promise<string> {
+	const revision = await settleLookupJsonOperationInTransaction(
+		tx,
+		key,
+		operationId,
+		settlement,
+	);
+	await settleRemoteWritesIn(tx, writes.writeIds, {
+		kind: writes.answered ? "settled" : "unanswered",
 	});
+	return revision;
 }
 
 /**
@@ -5078,6 +5473,7 @@ export interface HqChangesTaken extends DeploymentFence {
 		readonly read: TargetIdentity;
 		readonly next: TargetIdentity;
 	};
+	readonly caseKeyAliases?: readonly HqCaseKeyObservation[];
 	readonly firstPublish: HqChangesFirstPublish;
 }
 
@@ -5092,7 +5488,13 @@ export type HqChangesRecordAt =
 			readonly tx: Transaction<AppDatabase>;
 			readonly seq: number;
 	  }
-	| { readonly kind: "own"; readonly headSeq: number };
+	| {
+			readonly kind: "own";
+			readonly headSeq: number;
+			readonly writeProjectData?: (
+				tx: Transaction<AppDatabase>,
+			) => Promise<void>;
+	  };
 
 /**
  * Records a bring-in of changes made in CommCare HQ: moves the pair of the
@@ -5121,49 +5523,41 @@ export async function recordHqChangesTaken(
 	at: HqChangesRecordAt,
 	input: HqChangesTaken,
 ): Promise<DeploymentWithResources> {
-	if (at.kind === "own") {
-		return withDeploymentRow(
-			input.scope,
-			input.target,
-			{ ensure: false, expectedEndings: input.expectedEndings },
-			async (tx, row, role) => {
-				if (role !== input.scope.role)
-					throw new HqChangesBaselineMovedError(
-						"project-role",
-						input.scope.role,
-						role,
-					);
-				// The mutation-bearing path checks the head in the commit kernel.
-				// An empty take has no commit to do that for it. A fold advances
-				// this sequence even when the HQ source and claim are unchanged.
-				const head = await tx
-					.selectFrom("apps")
-					.select("mutation_seq")
-					.where("id", "=", input.scope.appId)
-					.executeTakeFirstOrThrow();
-				if (safePersistedSequence(head.mutation_seq) !== at.headSeq)
-					throw new HqChangesBaselineMovedError(
-						"app-head",
-						String(at.headSeq),
-						String(head.mutation_seq),
-					);
-				return recordHqChangesInTransaction(tx, row.id, at.headSeq, input);
-			},
-		);
-	}
-	const { tx } = at;
-	const role = await lockAppForDeploymentWrite(tx, input.scope, "edit");
-	if (role !== input.scope.role)
-		throw new HqChangesBaselineMovedError(
-			"project-role",
-			input.scope.role,
-			role,
-		);
-	const row = await lockDeploymentRow(tx, input.scope, input.target);
-	if (row.endings !== input.expectedEndings) {
-		throw new DeploymentEndedError(row.id, input.expectedEndings, row.endings);
-	}
-	return recordHqChangesInTransaction(tx, row.id, at.seq, input);
+	const record = async (tx: Transaction<AppDatabase>) => {
+		const role = await lockAppForDeploymentWrite(tx, input.scope, "edit");
+		if (role !== input.scope.role)
+			throw new HqChangesBaselineMovedError(
+				"project-role",
+				input.scope.role,
+				role,
+			);
+		const seq = at.kind === "commit" ? at.seq : at.headSeq;
+		if (at.kind === "own") {
+			// The app lock holds this head while the table changes and the paired
+			// baseline commit together. A lookup-only edit advances the Project clock.
+			const head = await tx
+				.selectFrom("apps")
+				.select("mutation_seq")
+				.where("id", "=", input.scope.appId)
+				.executeTakeFirstOrThrow();
+			if (safePersistedSequence(head.mutation_seq) !== seq)
+				throw new HqChangesBaselineMovedError(
+					"app-head",
+					String(seq),
+					String(head.mutation_seq),
+				);
+			await at.writeProjectData?.(tx);
+		}
+		const row = await lockDeploymentRow(tx, input.scope, input.target);
+		if (row.endings !== input.expectedEndings)
+			throw new DeploymentEndedError(
+				row.id,
+				input.expectedEndings,
+				row.endings,
+			);
+		return recordHqChangesInTransaction(tx, row.id, seq, input);
+	};
+	return at.kind === "own" ? withAppTx(record) : record(at.tx);
 }
 
 /** The mapping owns the highest taken save on this continuous claim. A later
@@ -5361,6 +5755,12 @@ async function recordHqChangesInTransaction(
 
 	// 3. Where CommCare HQ keeps the app's menus, forms, keyed creates and files.
 	await writeTakenTargetIdentity(tx, deploymentId, input);
+	await retainHqCaseKeyAliases(
+		tx,
+		deploymentId,
+		input.remoteAppId,
+		input.caseKeyAliases,
+	);
 	if (input.installationReview)
 		await recordInstallationConsent(
 			tx,
@@ -5372,6 +5772,30 @@ async function recordHqChangesInTransaction(
 
 	await notifyAppDeployments(tx, scope.appId);
 	return loadWithinTransaction(tx, deploymentId);
+}
+
+async function retainHqCaseKeyAliases(
+	tx: Transaction<AppDatabase>,
+	deploymentId: string,
+	remoteAppId: string,
+	aliases: readonly HqCaseKeyObservation[] | undefined,
+) {
+	if (aliases?.length) {
+		await tx
+			.insertInto("app_hq_case_key_aliases")
+			.values(
+				aliases.map(({ wirePrefix, localPrefix, originalScope }) => ({
+					deployment_id: deploymentId,
+					remote_app_id: remoteAppId,
+					wire_prefix: wirePrefix,
+					local_prefix: localPrefix,
+					original_scope:
+						originalScope === undefined ? null : JSON.stringify(originalScope),
+				})),
+			)
+			.onConflict((conflict) => conflict.doNothing())
+			.execute();
+	}
 }
 
 /**

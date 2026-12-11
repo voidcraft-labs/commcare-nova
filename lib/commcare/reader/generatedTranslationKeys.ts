@@ -9,6 +9,10 @@
 
 import type { TranslationUnitId } from "@/lib/domain";
 import { generatedAppStringPattern } from "../appStringKeys";
+import {
+	generatedKeyCanShow,
+	generatedStringProducersOf,
+} from "../generatedStringProducers";
 import type { AppStringTable } from "./types";
 
 /** What a generated key's id names. `menu` and `form` are positions, as the id spells them. */
@@ -104,7 +108,14 @@ export type GeneratedKeyVerdict =
 			readonly unit: TranslationUnitId;
 			readonly value: string;
 	  }
-	| { readonly kind: "not-yet" };
+	/** A file key whose override shows a worker a different file than the app's own map. */
+	| { readonly kind: "not-yet" }
+	/**
+	 * A string Nova's build writes that no generated wording owns: a defect of Nova's own, since
+	 * every generated string Nova writes is registered with its output's wording
+	 * (`generatedStringProducers.ts`). `pattern` is the producer's surface pattern.
+	 */
+	| { readonly kind: "unworded"; readonly pattern: string };
 
 /**
  * What CommCare HQ's build of the app as it is stored reads under a held key that names a string
@@ -120,12 +131,16 @@ export type MediaKeyReading =
 	| { readonly kind: "read" };
 
 /**
- * The verdict on each held key, in order, by four rules: a blank value and an id no string of the
- * table has are inert; an id one of the document's generated wording units writes
- * (`table.wordingUnits`) is that unit's wording, whatever its value, so a Nova export reads back
- * as the document that made it; a value equal to the table's string is inert; and any other key,
- * a string Nova writes that no unit words, is not yet held. No key folds into another text: a
- * fold would change every other place that text feeds.
+ * The verdict on each held key, in order: a blank value is inert; an id one of the document's
+ * generated wording units writes (`table.wordingUnits`) is that unit's wording, whatever its
+ * value, so a Nova export reads back as the document that made it; an id only producers whose
+ * string no screen reads can spell (`generatedStringProducers.ts::generatedKeyCanShow`), and an id
+ * no string of the table has, are inert; a value equal to the table's string is inert. Any other
+ * key that holds a file path (a menu's, form's, case list item's or Register button's icon or
+ * recording, or an image map's image) names a file the navigation and case image readings did not
+ * account for, which is not yet held; and Nova writes no other generated string without its
+ * wording, so any other key is the reader's defect (`unworded`). No key folds into another text:
+ * a fold would change every other place that text feeds.
  *
  * A key a media map or an image map writes (`media` answers for it) is judged by what HQ's build
  * reads there instead, since the table holds no such string: HQ's build writes a language's
@@ -143,16 +158,19 @@ export function classifyGeneratedTranslationKeys(
 ): readonly GeneratedKeyVerdict[] {
 	return held.map((one): GeneratedKeyVerdict => {
 		if (one.value === "") return { kind: "inert" };
-		// HQ refers to this technical language code only in its mobile report
-		// table (mobile_ucr.py), never on a screen of a document Nova admits.
-		if (one.id === "lang.current") return { kind: "inert" };
 		const wording =
 			table.wordingUnits && Object.hasOwn(table.wordingUnits, one.id)
 				? table.wordingUnits[one.id]
 				: undefined;
+		// The code appears in every locale table. An admitted app consumes it
+		// only where HQ binds it in a calculated case column.
+		if (one.id === "lang.current" && !wording) return { kind: "inert" };
+		if (!wording && !generatedKeyCanShow(one.id)) return { kind: "inert" };
 		const own: GeneratedKeyVerdict = wording
 			? { kind: "wording", unit: wording, value: one.value }
-			: { kind: "not-yet" };
+			: isFileKey(one.id, table)
+				? { kind: "not-yet" }
+				: { kind: "unworded", pattern: producerPattern(one.id) };
 		const reading = media(one);
 		if (one.id.split(".").at(-2) === "alt_text" && (wording || reading))
 			return wording ? own : { kind: "inert" };
@@ -161,6 +179,9 @@ export function classifyGeneratedTranslationKeys(
 				(reading.kind === "shows" && reading.value === one.value)
 				? { kind: "inert" }
 				: { kind: "not-yet" };
+		// A listed form command consumes this key even though HQ has no
+		// ordinary string to generate under it before a builder adds wording.
+		if (wording && one.id.endsWith(".submit_label")) return own;
 		const strings = table.languages[one.language];
 		if (strings === undefined || !Object.hasOwn(strings, one.id))
 			return { kind: "inert" };
@@ -168,4 +189,20 @@ export function classifyGeneratedTranslationKeys(
 		if (strings[one.id] === one.value) return { kind: "inert" };
 		return own;
 	});
+}
+
+/** Whether `id` holds a file path: a key a media map writes, or an image map's image. */
+function isFileKey(id: string, table: AppStringTable): boolean {
+	return (
+		table.imageLocales?.has(id) === true ||
+		generatedStringProducersOf(id).some(({ row }) => row.kind === "file")
+	);
+}
+
+/** The pattern of the first producer that writes a string under `id`, as the surface spells it. */
+function producerPattern(id: string): string {
+	const writes = generatedStringProducersOf(id).find(
+		({ row }) => row.kind === "wording" || row.kind === "file",
+	);
+	return writes?.pattern ?? generatedAppStringPattern(id) ?? "";
 }

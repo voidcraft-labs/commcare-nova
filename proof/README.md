@@ -645,7 +645,13 @@ and holds each to the effects as written.
    is the reader's one closed list (`lib/commcare/reader/canon.ts::CANONICALIZATIONS`),
    each row proven there to print the same bytes; the lane keeps no second
    list. Every read back is told the document's own case types and language
-   codes, as production's re-read of an app Nova holds is, and names a file
+   codes, as production's re-read of an app Nova holds is, and the overlay
+   keys the publish of Nova's that left the state wrote
+   (`<import>.ownership.json`, `publish_ownership`; nothing for an A HQ
+   made), as production's re-read is told its baseline's, so a Search
+   indexing key that publish left unwritten, as it does in a project space
+   without `CUSTOM_PROPERTIES` (`minimum`), reads as the document's own
+   Search result mode (`lib/commcare/reader/searchResultMode.ts`). It names a file
    by the asset the document's media give the path it was published at, a
    built-in icon at its content path among them, where two assets of the
    document's media went to one path the first of them, as one Project keeps
@@ -1212,6 +1218,22 @@ A failed Android request retains its complete JVM output under
 includes the context before JUnit's assertion, where the upstream test
 application prints a background thread's original exception.
 
+### Matching signed Preview to a native HQ round trip
+
+The signed Postgres journey imports the recorded HQ source through Nova's
+bring-in service, edits it, submits Preview as a worker, and passes the
+result through the production publisher. The recorded native journey sends
+the same app file to pinned HQ, reopens it in the editor, and observes the
+worker and server effects. The signed test compares the entire app file it
+sent and uses the recorded later HQ edit to exercise review and acceptance.
+For service visits and the assigned multilingual grid, these boundaries
+meet in `lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts` and
+the synthetic receipts under `proof/hq-reads/worker-choice-journeys/`.
+The grid's pinned editor and Web Apps observations are in
+`proof/webapps/test_multilingual_grid_lookup_journey.py`. The source file
+download can renumber forms. The proof compares the live application
+resource's identities and checks that the update targets its original app.
+
 ### Replaying one operation on a republished app
 
 An interrupted corpus group can leave an input digest for the operation that was active.
@@ -1766,9 +1788,8 @@ workflow and whether its forms read the search, through
 `lib/doc/searchWorkflowPlan.ts::authoredSearchWorkflow` with Web Apps
 declared), then maps the draw through
 `lib/doc/platformDeclaration.ts::declaredForContent`, the cutover's own
-planner, with no further random call, so a draw that runs on
-neither platform only because of a date-and-time question
-(`fuzz-suite-20260930-8`) declares Web Apps with each such question split.
+planner, with no further random call. The draw `fuzz-suite-20260930-8`
+keeps its inline Search and date-and-time question in its Android declaration.
 The edit kind `setConnectRoles` narrows the app to Android in the batch that
 gives it a Connect role, as the builder commits it.
 `proof/checks/test_corpus.py::test_the_corpus_holds_each_declaration_and_a_narrowing_edit`
@@ -1830,11 +1851,14 @@ reads it. Per document, under its id:
   import and a media upload by how far each moves it. An import that removes
   an unused media mapping can advance the counter twice. A
   control retained before the counter was recorded names none, and only its
-  imports' acknowledgements are held. Beside the first publish's two
-  imports, `create.ownership.json` and `content.ownership.json` hold the
-  overlay keys each body writes (`hqImportApplication`'s `ownership`), which
-  the retained HQ reads copy (`proof/hq-reads/<document>/ownership.json`) and
-  no observation reads. A control retained before the shell create holds
+  imports' acknowledgements are held. Beside each import,
+  `<import>.ownership.json` (`create`, `content`, `republish`, and the edit's
+  `update`) holds the overlay keys its body writes (`hqImportApplication`'s
+  `ownership`, what a deployment's baseline records), which the retained HQ
+  reads copy for the first publish
+  (`proof/hq-reads/<document>/ownership.json`), proof 6 tells its read back of
+  the state that import left (`proof6.py::publish_ownership`, as production's
+  re-read is told its baseline's), and no observation reads. A control retained before the shell create holds
   the legacy layout: no `layout` key, one full `create` that is state A's whole
   app, and `assumedSourceProfile` in place of `assumedSource`. The control
   `targeted-hq-side-state` names that profile with an empty
@@ -2803,7 +2827,10 @@ opened without following a link, every name, type and size checked before a
 byte is read, a held record able to name only a file its directory may
 hold, and a run holding anything else, in any output, refused whole, by
 name, with nothing under `proof/` changed. A new file the lane retains is
-named in the layout in the same change. It runs on the standard library,
+named in the layout in the same change: the lane refuses one the moment a
+test makes it (`proof/matrix/retained.py::Retained.keep`), and
+`proof/matrix/test_layout.py` holds every name `retain.py` keeps to the
+layout. Adopting runs on the standard library,
 with no image. `hq-nova-then-builder` starts from Nova's
 own capture of `targeted-save-to-case-shapes`, so a change to that
 document's capture fails `test_retained.py` on this base and is adopted the
@@ -4970,6 +4997,58 @@ The rules whose readers reach past HQ's build and Core:
   screens alike; Android's is
   `predicates.py::test_a_form_reads_a_group_alike_with_and_without_a_repeat_row_count`.
 
+- **`search-check-grouping`** (`search_check_grouping`): a Search field's
+  check (`search_config.properties[].validations[].test` in `app.json`, the
+  prompt's `validation@test` in a suite) read without the parentheses around
+  the whole test, and without those around a conjunct of its `and` chain that
+  hold no `or` at their top, each with the whitespace inside it. Core builds a
+  parenthesized expression as the expression it holds (`Parser.parseParens`,
+  `ASTNodeAbstractExpr.build`) and evaluates an `and` chain's conjuncts in
+  order to one Boolean however they are grouped (`XPathBoolExpr.evalRaw`);
+  Nova's reader holds Nova's own guard grouped so with no message (`(G)`,
+  `(G1) and (G2)`, and after `true()`), whose publish prints it without the
+  parentheses. It applies before `search-check-true-before-guard`, so
+  `true() and (G)` is read as `G`. A stored test the port of Core's lexer does
+  not read is left whole, among them one holding HQ's hashtags (`#user`,
+  `#session/`); Nova's reader holds no Search check that holds a hashtag, so no
+  publish drops parentheses the rule leaves. Its test writes `case-list-local`'s Search
+  field `code` with Nova's quote guard alone and beside a second clause, with
+  and without parentheses, holds HQ's builds and stored apps apart at the check
+  alone, erased by the rule, and an `or` grouped ahead of the guard kept, and
+  releases `hq-search`'s Clients search with no message as Nova spells the
+  guard, grouped, grouped after `true()`, the whole check grouped after
+  `true()`, and with a clause refusing a capital first letter without and with
+  parentheses, where Formplayer and the Web Apps client accept and refuse the
+  same answers with Core's own message and run the search alike. CommCare
+  Android has no reader of the rule, for the reason the next rule gives.
+
+- **`search-check-true-before-guard`** (`search_check_true_before_guard`): a
+  Search field's check (`search_config.properties[].validations[].test` in
+  `app.json`, the prompt's `validation@test` in a suite) with `true()`
+  conjuncts, bare or in parentheses, ahead of a rest that is a Boolean
+  whatever it reads, read as that rest. Core alone checks a typed answer
+  (`RemoteQuerySessionManager.validateUserAnswers`, `QueryPrompt.isInvalidInput`,
+  which casts the test's value to a Boolean), and evaluates `true() and X` as
+  `X` (`XPathBoolExpr.evalRaw`); Nova's reader holds such a check with no
+  message ahead of its own guard as the rule `true()`, whose publish prints the
+  guard alone. A rest that is no Boolean (a path, a `concat`) is left, since
+  Core would cast its own value. Its test writes `case-list-local`'s Search
+  field `code` with Nova's quote guard as Nova spells it, after `true()`, after
+  `(true())` and after `false()`, holds HQ's builds and stored apps apart at
+  the check alone, erased for the two `true()` spellings and kept for
+  `false()`, and releases `hq-search`'s Clients search in the same four
+  spellings with no message, where Formplayer and the Web Apps client accept a
+  plain name, refuse one with both quote marks with Core's own message and
+  run the search alike under `true()`, and refuse even a plain name under
+  `false()`. CommCare Android has no reader of the rule: it builds Core's
+  `RemoteQuerySessionManager`, whose constructor computes the checks
+  (`refreshInputDependentState`), but nothing in CommCare Android reads their
+  outcome (no call to `getErrors`, `getRequiredPrompts`, `isInvalidInput` or
+  `getValidationMessage`; `QueryRequestActivity` and `QueryRequestUiController`
+  only answer prompts and build the request), so no spelling of a check
+  changes what an Android worker meets. Formplayer reads it
+  (`QueryResponseBean`, `MenuSessionRunnerService`).
+
 Formplayer's traces take the rules for an `instance` (each XML document a
 trace holds).
 
@@ -5449,7 +5528,14 @@ A family is one corpus, and each runs as one chain:
    (`python3 -m proof.native.produce`, `proof/native/produce.py`) and the
    corpus carries what they wrote as `native/`, which the session copies in
    place of producing (`NativeSession.family`), a producer's failure with its
-   output.
+   output. A test outside `proof/native` reads a family the same way
+   (`produce.family_product`), and no test starts Nova's TypeScript or a
+   `scripts/` file itself (`proof/native/test_produce.py` holds it): Nova's
+   code a test runs on what HQ made is a family that bundles it for the
+   image's Node, as `lookup-workbooks`
+   (`proof/native/producers/build-lookup-workbook-tools.mjs`) bundles the
+   assignment workbook writer, the selected-workbook reader and the Office
+   parser that `proof/hq/test_assigned_lookup_runtime.py` runs.
 2. **The HQ step** (`proof/native/steps/`) imports each export into HQ
    (`Application.from_source`) and runs the HQ classes the proof names,
    writing each regenerated artifact beside its input: `<scenario>.hq.xml`,
@@ -5854,7 +5940,7 @@ decoded text and child order.
   "Invalid itemset state", since `refreshItemSetChoices` gives its choice
   pass one round per prompt and the round that lets the choice go is dirty,
   exactly where Preview refuses it for that reason
-  (`searchRunState.ts::searchStartingChoicesFail`, the openings' `refusal`). The evidence is the prompt family's `search-emission.evidence.json`
+  (`searchRunState.ts::refreshSearchChoices`, the openings' `refusal`). The evidence is the prompt family's `search-emission.evidence.json`
   and Core's JUnit report for the class.
 - `function`: two admitted apps. `CsqlFunctionRuntimeTest` feeds emitted
   lookup rows to date, datetime, numeric and date-arithmetic arguments, and
@@ -6053,9 +6139,10 @@ check keeps its separately scoped unread-declaration exception.
 | `menu-screens` | Menus, entry stacks and endpoints equal Nova's over the four documents of menus that show their forms in the menu above and the two of registration from the case list, each of the two also written again with every list's other `afterSubmit` wherever Nova's gate admits it (`<document>-other-returns`), the three whose display conditions read a worker's place (`worker-place-read`, `worker-place-forms` and `worker-place-menus`), and `menu-landings`, built in the producer and admitted by Nova's gate: a case-first menu with a submenu, a case list menu with a submenu, a case-first menu of one form, three menus emitted advanced whose entries ask for the datum each load's tag names: a case list entry beside forms loaded under another tag, two forms a publish keeps under two tags, and two forms kept under the case list entry's own tag, and a menu emitted advanced whose two basic submenus' entries (a case list entry shown in its screen, and a form beside a case list entry on a screen of its own) align with its form, and `pinned-tile`, built in the producer and admitted by Nova's gate: two lists that keep their tile on screen as a parent-select chain's parent and child, a chain whose parent's list does not keep it, a same-type submenu under each kind of list, and a list that keeps it and offers a Search action its forms do not read (`test_menu_above_emission.py`), and each case list's Register action and its return frames equal Nova's, the health shape's media locales among them (`test_register_from_list_emission.py`). Its three controls are built past Nova's gate: `two-registrations-control`, a registration form that also creates a child of its own type at its root, offered from a list, which HQ's own `ModuleValidator.validate_case_list_form` refuses as `case list form not registration` (Nova's reason `several-registrations`); `step-back-control`, which the Core class runs; and `undeclared-worker-field-control`, a menu whose condition reads a worker field the app never declares, which Nova's gate refuses (`undeclared-worker-field`) and the Core class reads. | `MenuScreensRuntimeTest`: on both paths, along each walk of `menu-screens/pinned-tile.tiles.json` (a command chosen, a list's Search action run and answered with the walk's results, or a case chosen where Core asks for one, a search action's result then claimed as posted and its request finished, which rewinds the case into the list's datum, each step reaching the screen Preview reads it on), the tile Core frames (the earliest held datum whose definition names a persistent detail, the walk `MenuSessionRunnerService.getStepToFrame` and `BreadcrumbBarHelper.loadTile` make over `CommCareSession.findDatumDefinition`) is the case and detail Preview pins there (`lib/preview/pinnedCaseTile.ts::previewPinnedCaseTile` over the held cases `CaseListScreen`, `ModuleScreen` and `FormScreen` hand it), and on the details of a list's own case or of a search action's result Android's tile (the frame's, or the case on show with the persistent detail of the datum being chosen, `EntityDetailActivity.requestEntityContext`, which the remote request's `search_case_id` does not name) is what Preview draws there; and, Core's `MenuLoader` lists each screen as Preview shows it (`menu-screens/<document>.screens.json`, from `lib/domain/menuScreens.ts::menuScreenEntries` and `lib/preview/menuProjection.ts::previewScreenEntryVisibility` and `previewCaseListMenuEntry`), in order, as a device reaches the screen: with no case chosen, or, on a screen that chooses a case first, once Core has asked for it and been given each case of its type the device holds (the file's `deviceCases`, whose values meet and miss every form condition that reads the chosen case); for a worker whose role is blank and each role a display condition compares, so every condition is read holding and not (the documents declare `role` as a worker property, so the setup list a publish shows names the field, and in a project space that defines it HQ's restore gives a worker with no value `''`, `user_data.py::UserData.to_dict`); and each row of a submenu shown above that its parent's condition alone hides (`parentHides`) is left off; choosing each menu asks for a case first exactly where Nova says the screen chooses one first and exactly where Preview opens a case list for it (`lib/domain/navigation.ts::moduleLanding`, submenus or not); once a screen's case is chosen Core lists the screen, however many forms it shows; a worker who chooses each case-loading form as its screen offers it (after the case on a screen that chooses its case first, before any case elsewhere), steps back once (`CommCareSession.stepBack`) lands where Preview lands, the menu with the case still held where the form's command sits above the case and the case list where it sits beneath it (`stepBacks`' `oneStepBack`, `menu` exactly where `lib/domain/menuScreens.ts::screenChoosesCaseFirst` has the form chosen after its case, so this holds Core's step back to Nova's screen model; that Preview's screens hold the menu with the case, `CaseListScreen`'s `holdFormMenu` and `ModuleScreen`'s selection, is held by the browser journeys `e2e/tests/app/preview-form-refused.spec.ts` and `preview-menu-held-case.spec.ts`), and stepping on back to its case list and choosing a case again is given the form again exactly where Preview gives it (`afterStepBack`, from `previewCaseListReturn`, `previewCaseListFormRequest` and `previewRequestedForm`): where the form's command sits beneath the case, and never where it sits above it; every form with no destinations lands where Preview lands it (`lib/preview/engine/frameLanding.ts::screenOfFrame` over its after-submit frame), a form of a menu whose forms read the search given an empty result set and its claim as posted, and any other form that asks for a search or a claim failing; and the step-back control (two top-level menus above, each holding one follow-up form, of case types alpha and beta, and an ordinary alpha menu whose form links to the first): after the link's frame and a step back from the form, choosing the ordinary beta menu asks for a form and never for its case, and its form opens on the alpha case the frame left, which is why Nova refuses a frame through a first menu that shares one case. Its own test, `aScreenThatReadsAUserFieldTheDeviceLacksFailsWhereNovaSays`, reads the four worker documents (`worker-place-read`, `worker-place-forms`, `worker-place-menus` and `undeclared-worker-field-control`) on both suites for a list of workers' data: a screen whose condition reads a user field the worker's device lacks (a place key of a worker assigned nowhere, a field the project space does not define) fails whole in Core exactly where Preview refuses it, and every other worker's screens list what Preview lists; each document refuses some screen on both suites (a menu's tile, a case-first menu's form once its case is chosen, a form shown on the first menu, a submenu's form shown in its parent's screen and a submenu's tile, and the control's undeclared field). `RegisterFromListRuntimeTest`: for every host of `menu-screens/<document>.offers.json`, under both values of `afterSubmit` the rules admit for it, the Register action opens the form in its own menu with `return_to` naming the host, and, with the case created and without, the worker lands where Preview lands them (`lib/preview/engine/caseListRegisterAction.ts::caseListActionReturn`), with the new case chosen exactly where that frame selects in the host, and where the form's own after-submit says where that is in force. |
 | `no-matches` | Case list action, entry stacks and menus equal Nova's. | `NoMatchesRuntimeTest`: result-count relevance, registration action and navigation state. |
 | `arithmetic` | None. | `ArithmeticRuntimeTest`: integer quotients, signed remainders, a decimal holding `10` and a literal beyond int4 stored through case processing; zero division keeps Infinity and NaN. |
-| `standard-case-reads` | None. | `StandardCaseReadsRuntimeTest`: identity, name, owner, status, external id and dates read from a selected record and a closed parent in native case storage. |
+| `standard-case-reads` | None. | `StandardCaseReadsRuntimeTest`: identity, name, owner, status, external id and dates read from a selected record and a closed parent in native case storage. `RestoredCaseDayRuntimeTest`, zoned in every device zone and Formplayer setup: a case restored from CommCare HQ's text (`date_opened` as the UTC date, `date_modified` as UTC text with `Z`), through the restore parser and its bulk variant, reads both dates as their UTC day in Nova's form and through `format-date`, `date()` and a comparison with a date, at instants that fall on another day in the zone, since `DateUtils.parseDateTime` keeps the text's date fields and moves only the clock; a case the device writes itself, stamped with its own offset, reads the device's own day until a restore. |
 | `oracle` | None. | `XFormOracleRuntimeTest`, `SuiteOracleRuntimeTest`: Core's verdicts on deliberately corrupted private XML corpora, and detail text evaluation. Not admitted apps. |
 | `predicate` | None. | `PredicateRuntimeTest`: 52 programs built with the unified expression builders, parsed by `conditionSchema`, and emitted through the production suite wire path in the fixture's actual case-list filter context, then evaluated on Core's instance trees. No app admission is claimed. |
+| `function-vectors` | None. | `FunctionVectorRuntimeTest`, zoned in `utc` and `new-york`: every Core function's vectors (`lib/domain/expression/vocabulary/vectors.ts`, written as `vectors.json`: each base call, and each argument replaced by a blank, NaN, two nodes, an empty node-set, text beyond the Basic Multilingual Plane, the Turkish I, a date and time at a daylight saving change, a leap day, a negative half and numeric-looking text) and the bracket's result classes, each parsed by Core's `XPathParseTool` and evaluated over a form instance whose repeats hold its nodes. Core's answers (`core-<zone>.json`: each answer's class and `FunctionUtils.toString` text, a failure's exception class, every character outside printable ASCII escaped so a lone surrogate survives) must equal the committed golden (`core/resources/function-vectors/<zone>.json`) byte for byte; each vector must finish within 20 seconds. Preview's evaluator (`lib/preview/xpath/__tests__/functionVectors.test.ts`) and the case store's compiler (`lib/case-store/sql/__tests__/functionVectors.postgres.test.ts`) are held to the golden, each difference owned by a named lane. A changed vector is recorded by copying the run's `core-<zone>.json` over the golden. |
 | `xpath` | None. | `XPathCarrierCompatibilityTest`: expressions parsed in the fixture's actual `/data/normalized` calculate slot and emitted through the production wire path, evaluated in Core at that same context. Each claimed native function keeps Core's exact dispatch class, and authored arities match Core's parser. Raw `normalize-space()` stays unhandled. |
 
 The XPath producer keeps each native function's authored and canonical
@@ -6172,8 +6259,13 @@ existing jobs:
   they are there when it starts, since the plan waited for them, and where
   the emission failed it finds the failure marker in their place and the
   shard runs the early queue alone. `proof/ci/drained.mjs` ends a shard
-  that starts after every block is claimed. A shard fails only when it cannot
-  run its blocks; whether the proofs hold is the gate's. Its deadline, twice
+  that starts after every block is claimed. A shard fails when it cannot
+  run its blocks, and, after its output is uploaded, when an item it ran
+  failed or a group it claimed was not run (the lane's exit 1): its last step
+  names each failed item its run recorded (`serve.json`'s `failing`). Whether
+  the proofs hold as a whole is the gate's, which reads every shard's output
+  whatever each shard's result, and names every failing item of the run once.
+  Its deadline, twice
   what the plan expects the longest shard to take and never under twenty
   minutes, ends only a stuck shard, which fails the lane ("Timings and what the lane is expected to take").
   Both hosted shard workflows start that clock before checkout. At the work
@@ -7072,7 +7164,7 @@ commit what was run and compared.
 ## Step 1's decisions
 
 The harness is step 1 of the HQ round trip
-(`docs/plans/hq-round-trip/README.md`). Its decisions endure as the lane's
+(`docs/research/2026-09-26-hq-round-trip/`). Its decisions endure as the lane's
 contract, and code cites them by number ("decision 12", "plan decision 19");
 each is stated here as it is built.
 
@@ -7202,7 +7294,14 @@ pinned Core lexer decides names one UTF-16 unit at a time. The complete JDK 17 r
 2,792 initial units. Android API 23 has 2,252, all present on Android APIs 29 and 35. All four
 runtimes add the same 372 continuation-only units. The evidence index records each complete range
 list’s digest, the Core revision, the three system images and their fingerprints
-(`proof/android/lookup_names/runtimes.json`).
+(`proof/android/lookup_names/runtimes.json`). The API 23 probe also reads the complete
+binding paths HQ generates for Basic child case connections. It takes
+`child.home` and `Ωhome`. It rejects `აhome`, `AⅣhome`, and `中home` even though
+all can name XML elements. The installed Android reader separately observes
+`child.home`, `Ωhome`, `აhome` and `AⅣhome` producing the correct local and
+received HQ connections on its runtime. Formplayer fails to open each of the
+non-ASCII cases. These tests distinguish the Android support floor, installed
+Android behavior and the Web Apps form-instance boundary.
 
 Run the probe on the same clean Core checkout as `proof/pins.json`, with JDK 17 as `JAVA_HOME`
 and Core’s Guava 31.1-jre jar in the Gradle cache or passed with `--guava`:

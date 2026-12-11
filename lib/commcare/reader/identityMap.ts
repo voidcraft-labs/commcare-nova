@@ -1,4 +1,3 @@
-import { searchInputGroupsWithMembers } from "@/lib/domain";
 import {
 	type LookupRead,
 	lookupReadType,
@@ -23,9 +22,11 @@ import {
 	type BlueprintDoc,
 	type CaseOperation,
 	type CasePlacement,
+	type Column,
 	type Form,
 	type FormLinkTarget,
 	formLinkEntries,
+	type Module,
 	orderedColumns,
 	ownRecordValue,
 	type Uuid,
@@ -62,6 +63,7 @@ import {
 	hqExpressionField,
 } from "../suite/case-list/orderPlanOptions";
 import { searchRequestKey } from "../suite/case-search/nativeFilters";
+import { searchRowsWire } from "../suite/case-search/searchGroups";
 import { installationProfileKey, type WireIdentity } from "../wireIdentity";
 import { w } from "../xpath/wire/builders";
 import { serializeWire } from "../xpath/wire/serialize";
@@ -132,17 +134,21 @@ function canNameCalculation(
 	return available;
 }
 
-/**
- * Every entity of `doc` that has an external key, with that key, ordered by
- * `externalKeyText`.
- *
- * Total over a document the commit gate admits: it reads no store. A menu the emission plan adds is not an entity and has no
- * entry. Ids are unique among siblings, option values within a select and
- * input names within a module, and the ordinal kinds count among equals, so
- * no two entities of an admitted document share a key; a document that holds
- * two (two worker properties of one slug, say) is refused here rather than
- * mapped to one of them.
- */
+/** An edited starting expression and a legacy address setting can print identically. */
+export function knownAddressDefaultsOf(
+	doc: BlueprintDoc,
+): ReadonlyMap<Uuid, Expression> {
+	return new Map(
+		Object.values(doc.modules).flatMap((module) =>
+			(module.caseListConfig?.searchInputs ?? []).flatMap((input) =>
+				input.kind === "address" && input.default !== undefined
+					? [[input.uuid, input.default] as const]
+					: [],
+			),
+		),
+	);
+}
+
 /** Nova keeps the display/editor name, while HQ keeps the parent request key. */
 export function knownParentPathSearchNamesOf(
 	doc: BlueprintDoc,
@@ -158,6 +164,180 @@ export function knownParentPathSearchNamesOf(
 	);
 }
 
+/** A constant request setting or an explicit match-all row can print like a derived setting. Keep its editor control on reread. */
+export function knownExplicitSearchRowsOf(
+	doc: BlueprintDoc,
+): ReadonlySet<Uuid> {
+	return new Set(
+		Object.values(doc.modules).flatMap((module) =>
+			(module.caseListConfig?.searchFilters ?? []).flatMap((filter) =>
+				("kind" in filter && filter.kind === "match-all") ||
+				("target" in filter &&
+					["requested-type", "related-id-property", "result-order"].includes(
+						filter.target.kind,
+					))
+					? [filter.uuid]
+					: [],
+			),
+		),
+	);
+}
+
+/**
+ * Each calculated sort of `module` by UUID, with the key text and ordinal of
+ * its external key: the syntax key of the text Nova's print writes, its
+ * ordinal counted among equal keys in the list's order. A sort that reads a
+ * table `lookupNaming` cannot name is keyed by its UUID.
+ */
+export function calculatedSortKeys(
+	doc: BlueprintDoc,
+	module: Module,
+	lookupNaming?: LookupWireNaming,
+): ReadonlyMap<Uuid, { readonly key: string; readonly ordinal: number }> {
+	const keys = new Map<Uuid, { key: string; ordinal: number }>();
+	const sorts = module.caseListConfig?.calculatedSorts ?? [];
+	if (sorts.length === 0) return keys;
+	const expressions = moduleExpressionContexts(doc, module.uuid, lookupNaming);
+	const counts = new Map<string, number>();
+	for (const rule of sorts) {
+		if (lookupNaming && !canNameCalculation(rule.expression, lookupNaming)) {
+			keys.set(rule.uuid, {
+				key: JSON.stringify(["unavailable-table", rule.uuid]),
+				ordinal: 0,
+			});
+			continue;
+		}
+		const text = serializeWire(
+			hqCalculatedSortExpression(rule, module, doc, expressions, lookupNaming),
+			{ target: "hq-json", interpolation: "none" },
+		).text;
+		const key = recordSyntaxKey(text);
+		keys.set(rule.uuid, { key, ordinal: nextOrdinal(counts, key) });
+	}
+	return keys;
+}
+
+/**
+ * Each mapping row of `column` by UUID, with the comparison part of its
+ * external key: a row's value, or the syntax key of the condition Nova's
+ * print writes, numbered among equal comparisons (`mappingIdentityAt`). A
+ * condition that reads a table `lookupNaming` cannot name is keyed by the
+ * row's UUID.
+ */
+export function mappingRowKeys(
+	doc: BlueprintDoc,
+	module: Module,
+	column: Column,
+	lookupNaming?: LookupWireNaming,
+): ReadonlyMap<Uuid, string> {
+	const keys = new Map<Uuid, string>();
+	if (column.kind !== "image-map" && column.kind !== "id-mapping") return keys;
+	const counts = new Map<string, number>();
+	for (const row of column.mapping) {
+		const uuid = caseMappingRowUuid(column.uuid, row);
+		let comparison = caseMappingComparison(row);
+		if (row.when) {
+			if (lookupNaming && !canNameCalculation(row.when, lookupNaming))
+				comparison = JSON.stringify(["unavailable-table", uuid]);
+			else {
+				const wire = mappingCondition(
+					column.uuid,
+					row,
+					w.context([w.self()]),
+					{
+						expressions: moduleExpressionContexts(
+							doc,
+							module.uuid,
+							lookupNaming,
+						),
+						lookupNaming,
+						inline: moduleFormsReadSearch(module),
+					},
+					"hq-json",
+				);
+				comparison = JSON.stringify([
+					"condition",
+					recordSyntaxKey(
+						serializeWire(wire, {
+							target: "hq-json",
+							interpolation: "enum-key",
+						}).text,
+					),
+				]);
+			}
+		}
+		keys.set(uuid, mappingIdentityAt(comparison, counts));
+	}
+	return keys;
+}
+
+/**
+ * A reading's identity entries with each calculated sort and each mapping
+ * row keyed as `externalIdentityMap` keys it in `doc`, the reading's own
+ * document. Both keys hold an expression's text, which the reading took from
+ * HQ's source; Nova's publish prints the tree the reading held, which can be
+ * spelled otherwise (a comparison of moments, `instant-comparison`), and a
+ * re-read of that print keys the same sort or row by the printed text. Keyed
+ * by it here, the reading names each sort and row by what Nova writes, as
+ * every later reading of the app does (`externalIdentityMap`).
+ */
+export function entriesAsPrinted(
+	entries: readonly IdentityMapEntry[],
+	doc: BlueprintDoc,
+	lookupNaming?: LookupWireNaming,
+): readonly IdentityMapEntry[] {
+	const sorts = new Map<Uuid, { key: string; ordinal: number }>();
+	const rows = new Map<Uuid, string>();
+	for (const module of Object.values(doc.modules)) {
+		for (const [uuid, key] of calculatedSortKeys(doc, module, lookupNaming))
+			sorts.set(uuid, key);
+		for (const column of module.caseListConfig?.columns ?? [])
+			for (const [uuid, comparison] of mappingRowKeys(
+				doc,
+				module,
+				column,
+				lookupNaming,
+			))
+				rows.set(uuid, comparison);
+	}
+	if (sorts.size === 0 && rows.size === 0) return entries;
+	return sortIdentityMapEntries(
+		entries.map((entry) => {
+			const [owner] = entry.parts;
+			if (entry.kind === "caseListSort" && typeof owner === "string") {
+				const printed = sorts.get(entry.uuid);
+				return printed === undefined
+					? entry
+					: {
+							...externalKey.caseListSort(owner, printed.key, printed.ordinal),
+							uuid: entry.uuid,
+						};
+			}
+			if (entry.kind === "caseMappingRow" && typeof owner === "string") {
+				const printed = rows.get(entry.uuid);
+				return printed === undefined
+					? entry
+					: {
+							...externalKey.caseMappingRow(owner as Uuid, printed),
+							uuid: entry.uuid,
+						};
+			}
+			return entry;
+		}),
+	);
+}
+
+/**
+ * Every entity of `doc` that has an external key, with that key, ordered by
+ * `externalKeyText`.
+ *
+ * Total over a document the commit gate admits: it reads no store. A menu the emission plan adds is not an entity and has no
+ * entry. Ids are unique among siblings, option values within a select and
+ * input names within a module, and the ordinal kinds count among equals, so
+ * no two entities of an admitted document share a key; a document that holds
+ * two (two worker properties of one slug, say) is refused here rather than
+ * mapped to one of them.
+ */
 export function externalIdentityMap(
 	doc: BlueprintDoc,
 	identity: WireIdentity,
@@ -224,46 +404,21 @@ export function externalIdentityMap(
 			);
 		const config = module.caseListConfig;
 		if (config !== undefined) {
-			if (config.calculatedSorts?.length) {
-				const expressions = moduleExpressionContexts(
-					doc,
-					module.uuid,
-					lookupNaming,
-				);
-				const counts = new Map<string, number>();
-				for (const rule of config.calculatedSorts) {
-					if (
-						lookupNaming &&
-						!canNameCalculation(rule.expression, lookupNaming)
-					) {
-						add(
-							externalKey.caseListSort(
-								uniqueId,
-								JSON.stringify(["unavailable-table", rule.uuid]),
-								0,
-							),
-							rule.uuid,
-						);
-						continue;
-					}
-					const wire = hqCalculatedSortExpression(
-						rule,
-						module,
-						doc,
-						expressions,
-						lookupNaming,
-					);
-					const text = serializeWire(wire, {
-						target: "hq-json",
-						interpolation: "none",
-					}).text;
-					const key = recordSyntaxKey(text);
+			const extraOccurrences = new Map<string, number>();
+			for (const extra of config.deviceLookup?.extras ?? []) {
+				const ordinal = nextOrdinal(extraOccurrences, extra.name);
+				if ("uuid" in extra)
 					add(
-						externalKey.caseListSort(uniqueId, key, nextOrdinal(counts, key)),
-						rule.uuid,
+						externalKey.deviceLookupExtra(uniqueId, extra.name, ordinal),
+						extra.uuid,
 					);
-				}
 			}
+			for (const [uuid, { key, ordinal }] of calculatedSortKeys(
+				doc,
+				module,
+				lookupNaming,
+			))
+				add(externalKey.caseListSort(uniqueId, key, ordinal), uuid);
 			const membership = config.detailTabs && detailTabMembership(config);
 			const tabColumns = new Map<Uuid, ExternalKey[]>();
 			const columnCounts = new Map<string, number>();
@@ -313,50 +468,13 @@ export function externalIdentityMap(
 							piece.uuid,
 						);
 				}
-				if (column.kind === "image-map" || column.kind === "id-mapping") {
-					const counts = new Map<string, number>();
-					for (const row of column.mapping) {
-						const uuid = caseMappingRowUuid(column.uuid, row);
-						let comparison = caseMappingComparison(row);
-						if (row.when) {
-							if (lookupNaming && !canNameCalculation(row.when, lookupNaming))
-								comparison = JSON.stringify(["unavailable-table", uuid]);
-							else {
-								const wire = mappingCondition(
-									column.uuid,
-									row,
-									w.context([w.self()]),
-									{
-										expressions: moduleExpressionContexts(
-											doc,
-											module.uuid,
-											lookupNaming,
-										),
-										lookupNaming,
-										inline: moduleFormsReadSearch(module),
-									},
-									"hq-json",
-								);
-								comparison = JSON.stringify([
-									"condition",
-									recordSyntaxKey(
-										serializeWire(wire, {
-											target: "hq-json",
-											interpolation: "enum-key",
-										}).text,
-									),
-								]);
-							}
-						}
-						add(
-							externalKey.caseMappingRow(
-								column.uuid,
-								mappingIdentityAt(comparison, counts),
-							),
-							uuid,
-						);
-					}
-				}
+				for (const [uuid, comparison] of mappingRowKeys(
+					doc,
+					module,
+					column,
+					lookupNaming,
+				))
+					add(externalKey.caseMappingRow(column.uuid, comparison), uuid);
 			}
 			for (const [tabUuid, [first, ...others]] of tabColumns)
 				if (first) add(externalKey.caseDetailTab(first, others), tabUuid);
@@ -376,15 +494,21 @@ export function externalIdentityMap(
 					filter.uuid,
 				);
 			}
-			for (const [position, group] of searchInputGroupsWithMembers(
-				config,
-			).entries())
+			const headings: {
+				group: { uuid: Uuid; key: string; label: string };
+				fields: string[];
+			}[] = [];
+			for (const row of searchRowsWire(
+				config.searchInputs,
+				config.searchInputGroups,
+			)) {
+				if (row.kind === "heading")
+					headings.push({ group: row.group, fields: [] });
+				else headings.at(-1)?.fields.push(searchInputRequestKey(row.input));
+			}
+			for (const [position, { group, fields }] of headings.entries())
 				add(
-					externalKey.searchInputGroup(
-						uniqueId,
-						group.inputs.map(({ name }) => name),
-						position,
-					),
+					externalKey.searchInputGroup(uniqueId, fields, position, group),
 					group.uuid,
 				);
 			for (const input of config.searchInputs)

@@ -26,10 +26,16 @@
 // document under a declaration choice, whose root stays open, still shares
 // the answer of the modules it did not change.
 
-import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
-import { caseWriteValueField } from "./caseWriteViews";
-import { resolveRelationDestination } from "./expression/relationDestination";
+import {
+	advancedCasePropertyNeedsAndroid,
+	BASIC_CASE_PROPERTY_NAME_PATTERN,
+} from "./casePropertyName";
+import {
+	caseNameCalendarDayRead,
+	caseWriteCalendarDayRead,
+	caseWriteValueField,
+} from "./caseWriteViews";
 import type { Expression } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
 import { type Field, isCaptureField, isContainer } from "./fields";
@@ -38,9 +44,9 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationWrite,
+	caseHasSubmittedAttribution,
 	caseOperationRunsPerSelectedCase,
 	type Form,
-	operationCaseType,
 	operationSavesOnlyChanged,
 	orderedCaseOperations,
 	RESERVED_CASE_OPERATION_TYPES,
@@ -57,7 +63,7 @@ import type {
 	SaveToCasePlacement,
 } from "./placements";
 import { isDeeplySettled, isSettled } from "./settled";
-import { isStandardCaseListProperty } from "./standardCaseProperties";
+import { isHeldOnlyCaseWriteName } from "./standardCaseProperties";
 import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 
@@ -277,8 +283,7 @@ export function basicOwnExternalIdDayValue(
 	  }
 	| undefined {
 	if (
-		f.form.type !== "followup" ||
-		f.own?.condition !== undefined ||
+		(f.form.type !== "followup" && f.form.type !== "close") ||
 		f.severalCases ||
 		f.module?.caseType === undefined ||
 		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||
@@ -290,24 +295,20 @@ export function basicOwnExternalIdDayValue(
 	if (value === undefined || uuid === undefined) return;
 	const field = f.doc.fields[uuid];
 	return field?.kind === "datetime" &&
-		field.default_value === undefined &&
-		!f.form.openingAssignments?.some(({ field: target }) => target === uuid) &&
-		f.doc.fieldOrder[f.formUuid]?.includes(uuid) &&
-		f.submittedChildren.get(f.formUuid)?.includes(uuid)
+		f.repeatOf.has(uuid) &&
+		f.repeatOf.get(uuid) === undefined
 		? { field: uuid, value }
 		: undefined;
 }
 
-/** A Basic follow-up can save a root datetime answer's calendar day as its name. */
+/** A Basic follow-up can save one datetime answer's calendar day as its name. */
 export function basicOwnNameCalendarDay(
 	f: CaseSlotFacts,
 	operation: CaseOperation,
 ): Extract<Expression, { kind: "term" }> | undefined {
 	if (
 		operation.action !== "own" ||
-		operation.condition !== undefined ||
-		operation.nameOnlyIfChanged ||
-		f.form.type !== "followup" ||
+		(f.form.type !== "followup" && f.form.type !== "close") ||
 		f.severalCases ||
 		f.module?.caseType === undefined ||
 		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||
@@ -321,116 +322,67 @@ export function basicOwnNameCalendarDay(
 	if (uuid === undefined || value.kind !== "term") return undefined;
 	const field = f.doc.fields[uuid];
 	return field?.kind === "datetime" &&
-		field.default_value === undefined &&
-		!f.form.openingAssignments?.some(({ field: target }) => target === uuid) &&
-		f.doc.fieldOrder[f.formUuid]?.includes(uuid) &&
-		f.submittedChildren.get(f.formUuid)?.includes(uuid)
+		f.repeatOf.has(uuid) &&
+		f.repeatOf.get(uuid) === undefined
 		? value
 		: undefined;
 }
 
-/** The root DateTime source of a day projection eligible for Basic Case Management. */
-function rootBasicPropertyDay(
-	f: CaseSlotFacts,
-	write: CaseOperationWrite,
+/**
+ * The question a held Basic create names its case from, where the name is that
+ * question's calendar day: the registration's own case or a child case. HQ's
+ * build copies the named question into the create block's untyped `case_name`
+ * (`xform.py::XFormCaseBlock.add_create_block`), where Core keeps the day of a
+ * date and time (`Recalculate.wrapData`), so the action names the question
+ * itself. A create Nova places anew keeps the name its Save to Case block
+ * computes.
+ */
+export function basicCreatedNameCalendarDay(
+	f: Pick<CaseSlotFacts, "doc" | "form">,
+	operation: CaseOperation,
 ): Extract<Expression, { kind: "term" }> | undefined {
 	if (
-		f.form.type !== "followup" ||
-		f.own?.condition !== undefined ||
-		f.own?.placement?.kind !== "basic" ||
-		f.own.placement.slot !== "own" ||
-		f.severalCases ||
-		f.module?.caseType === undefined ||
-		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||
-		isStandardCaseListProperty(write.property) ||
-		write.via !== undefined ||
-		write.condition !== undefined ||
-		write.onlyIfChanged === true ||
-		write.value.kind !== "date-coerce"
+		operation.placement?.kind !== "basic" ||
+		(operation.action !== "create" &&
+			(operation.action !== "own" || f.form.type !== "registration"))
 	)
 		return undefined;
-	const value = write.value.value;
-	const uuid = bareRead(value);
-	if (uuid === undefined || value.kind !== "term") return undefined;
-	const field = f.doc.fields[uuid];
-	return field?.kind === "datetime" &&
-		field.default_value === undefined &&
-		!f.form.openingAssignments?.some(({ field: target }) => target === uuid) &&
-		f.doc.fieldOrder[f.formUuid]?.includes(uuid) &&
-		f.submittedChildren.get(f.formUuid)?.includes(uuid)
-		? value
-		: undefined;
+	return caseNameCalendarDayRead(f.doc, operation.name);
 }
 
-/** HQ source only establishes the text property when another form saves a
- * number here. Otherwise the direct update would read back as an ordinary
- * date property, or be refused because the writer types are ambiguous. */
+/** A saved Basic action can name its question directly to write the calendar day. */
 export function basicOwnPropertyCalendarDay(
-	f: CaseSlotFacts,
+	facts: CaseSlotFacts,
 	write: CaseOperationWrite,
-): Extract<Expression, { kind: "term" }> | undefined {
-	const source = rootBasicPropertyDay(f, write);
-	if (source === undefined) return undefined;
-	const type = f.module?.caseType;
-	let hasWholeNumber = false;
-	let relations: ReturnType<typeof caseTypesWithRelations> | undefined;
-	for (const form of Object.values(f.doc.forms)) {
-		for (const operation of form.caseOperations ?? []) {
-			for (const other of operation.writes ?? []) {
-				if (other.property !== write.property) continue;
-				const base =
-					operation.retype ?? operationCaseType(f.doc, form.uuid, operation);
-				if (base === undefined) continue;
-				if (other.via !== undefined) {
-					relations ??= caseTypesWithRelations(f.doc);
-					const reached = resolveRelationDestination(
-						{ kind: "ancestor", via: other.via },
-						base,
-						relations,
-					);
-					if (reached.ok && reached.caseType === type) return undefined;
-					continue;
-				}
-				const choice =
-					operation.action === "create" ? operation.typeChoice : undefined;
-				const alternate = choice?.reapplyPrimaryAtEnd
-					? undefined
-					: choice?.otherwise;
-				if (base !== type && alternate !== type) continue;
-				const field = bareRead(other.value);
-				if (field !== undefined && f.doc.fields[field]?.kind === "int") {
-					hasWholeNumber = true;
-					continue;
-				}
-				if (
-					operation.action !== "own" ||
-					rootBasicPropertyDay(caseSlotFacts(f.doc, form.uuid), other) ===
-						undefined
-				)
-					return undefined;
-			}
-		}
-	}
-	return hasWholeNumber ? source : undefined;
+) {
+	return facts.own?.placement?.kind === "basic"
+		? caseWriteCalendarDayRead(facts.doc, write.value)
+		: undefined;
 }
 
 /** The values a basic slot writes from: the name, the owner and each
  *  write's value, the name first. */
 function slotValues(
 	operation: CaseOperation,
-	own?: CaseSlotFacts,
+	facts?: CaseSlotFacts,
 ): Expression[] {
+	const own = operation.action === "own" ? facts : undefined;
 	return [
 		...(operation.name === undefined
 			? []
-			: [(own && basicOwnNameCalendarDay(own, operation)) ?? operation.name]),
+			: [
+					(own && basicOwnNameCalendarDay(own, operation)) ??
+						(facts && basicCreatedNameCalendarDay(facts, operation)) ??
+						operation.name,
+				]),
 		...(operation.rename === undefined ? [] : [operation.rename]),
 		...(operation.owner === undefined ? [] : [operation.owner]),
 		...(operation.writes ?? []).map(
 			(write) =>
-				(own &&
-					(basicOwnExternalIdDayValue(own, write)?.value ??
-						basicOwnPropertyCalendarDay(own, write))) ??
+				(own && basicOwnExternalIdDayValue(own, write)?.value) ??
+				(facts && operation.placement?.kind === "basic"
+					? caseWriteCalendarDayRead(facts.doc, write.value)
+					: undefined) ??
 				write.value,
 		),
 	];
@@ -759,6 +711,7 @@ export function sharingCloses(
 		if (
 			next === undefined ||
 			next.action !== "close" ||
+			caseHasSubmittedAttribution(next) ||
 			f.positionedOperations.has(next.uuid) ||
 			next.closeCondition !== undefined ||
 			!changesCase(next, create.uuid) ||
@@ -777,20 +730,58 @@ export function sharingCloses(
 
 // ── Eligibility, slot by slot ───────────────────────────────────────────
 
+function writesCasePropertyBasicWorkerCannotRead(
+	operation: CaseOperation,
+): boolean {
+	return (operation.writes ?? []).some(
+		({ property }) =>
+			!BASIC_CASE_PROPERTY_NAME_PATTERN.test(property) &&
+			!advancedCasePropertyNeedsAndroid(property),
+	);
+}
+
+/**
+ * Whether a write saves a name Case Management can't save as a leaf of that
+ * name (`standardCaseProperties.ts::isHeldOnlyCaseWriteName`, held only where
+ * the reading of a Save to Case block marked it): CommCare HQ's build refuses
+ * a reserved word among a form's case updates, its own case's, its subcases'
+ * and the worker's record's alike
+ * (`app_manager/helpers/validators.py::IndexedFormBaseValidator.
+ * check_case_properties` over `FormActions.all_property_names`), and writes
+ * an update named `name` as the case's name
+ * (`app_manager/xform.py::XFormCaseBlock.add_case_updates`).
+ */
+function writesHeldOnlyCaseWriteName(operation: CaseOperation): boolean {
+	return (operation.writes ?? []).some(({ property }) =>
+		isHeldOnlyCaseWriteName(property),
+	);
+}
+
 export const SUBJECT_CANNOT_HOLD: PlacementIneligibility = { reason: "scope" };
 
 export function ownSlotReasons(
 	f: CaseSlotFacts,
 	operation: CaseOperation,
 ): PlacementIneligibility[] {
+	if (caseHasSubmittedAttribution(operation)) return [SUBJECT_CANNOT_HOLD];
 	if (operation.action !== "own") return [SUBJECT_CANNOT_HOLD];
 	const reasons: PlacementIneligibility[] = [];
 	if (f.severalCases) reasons.push({ reason: "several-cases" });
 	reasons.push(
 		...tagged(valueReasons(f, slotValues(operation, f), { kind: "none" })),
 	);
-	if ((operation.writes ?? []).some((write) => write.condition !== undefined))
+	if (
+		(operation.writes ?? []).some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		)
+	)
 		reasons.push({ reason: "write-condition" });
+	// Case Management can edit Android-readable update keys. Vellum can
+	// flag the primary mapping's spelling and still keep it on save.
+	if (writesCasePropertyBasicWorkerCannotRead(operation))
+		reasons.push({ reason: "basic-property-name" });
+	if (writesHeldOnlyCaseWriteName(operation))
+		reasons.push({ reason: "reserved-property-name" });
 	if ((operation.links ?? []).length > 0) reasons.push({ reason: "links" });
 	if (f.registration) {
 		reasons.push(
@@ -830,16 +821,25 @@ export function usercaseSlotReasons(
 	f: CaseSlotFacts,
 	operation: CaseOperation,
 ): PlacementIneligibility[] {
+	if (caseHasSubmittedAttribution(operation)) return [SUBJECT_CANNOT_HOLD];
 	if (!isWorkerRecordUpdate(operation)) return [SUBJECT_CANNOT_HOLD];
 	if (operation.forEach !== undefined) return [SUBJECT_CANNOT_HOLD];
 	const reasons: PlacementIneligibility[] = tagged(
-		valueReasons(f, slotValues(operation), { kind: "none" }),
+		valueReasons(f, slotValues(operation, f), { kind: "none" }),
 	);
 	if (
 		operation.condition !== undefined ||
-		(operation.writes ?? []).some((write) => write.condition !== undefined)
+		operation.ownerCondition !== undefined ||
+		operation.renameCondition !== undefined ||
+		(operation.writes ?? []).some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		)
 	)
 		reasons.push({ reason: "write-condition" });
+	if (writesCasePropertyBasicWorkerCannotRead(operation))
+		reasons.push({ reason: "basic-property-name" });
+	if (writesHeldOnlyCaseWriteName(operation))
+		reasons.push({ reason: "reserved-property-name" });
 	return reasons;
 }
 
@@ -859,7 +859,13 @@ export function subcaseReasons(
 	operation: CaseOperation,
 	context: SubcaseContext,
 ): PlacementIneligibility[] {
+	if (caseHasSubmittedAttribution(operation)) return [SUBJECT_CANNOT_HOLD];
 	if (operation.action !== "create") return [SUBJECT_CANNOT_HOLD];
+	if (
+		operation.retype !== undefined ||
+		operation.retypeExpression !== undefined
+	)
+		return [SUBJECT_CANNOT_HOLD];
 	const repeat = operation.forEach?.repeat;
 	const reasons: PlacementIneligibility[] = [];
 	if (f.severalCases) reasons.push({ reason: "several-cases" });
@@ -874,7 +880,6 @@ export function subcaseReasons(
 	if (
 		links.length !== 1 ||
 		link === undefined ||
-		link.identifier !== "parent" ||
 		link.relationship !== "child" ||
 		!targetsOwnCase(f, link.target)
 	)
@@ -885,24 +890,40 @@ export function subcaseReasons(
 		reasons.push({ reason: "subcase-type" });
 	reasons.push(
 		...tagged(
-			valueReasons(f, slotValues(operation), { kind: "within", repeat }),
+			valueReasons(f, slotValues(operation, f), { kind: "within", repeat }),
 		),
 	);
 	// HQ's `repeat_context` is where the name's question stands.
 	const name =
 		operation.name === undefined
 			? undefined
-			: caseWriteValueField(operation.name);
+			: caseWriteValueField(
+					basicCreatedNameCalendarDay(f, operation) ?? operation.name,
+				);
 	if (name !== undefined && f.repeatOf.get(name.field) !== repeat)
 		reasons.push({ reason: "name-repeat" });
-	if ((operation.writes ?? []).some((write) => write.condition !== undefined))
+	if (
+		(operation.writes ?? []).some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		)
+	)
 		reasons.push({ reason: "write-condition" });
-	reasons.push(
-		...tagged(
-			stateCondition(f, operation.condition, { own: false, repeat }).reasons,
-			"operation",
-		),
-	);
+	if (writesCasePropertyBasicWorkerCannotRead(operation))
+		reasons.push({ reason: "basic-property-name" });
+	if (writesHeldOnlyCaseWriteName(operation))
+		reasons.push({ reason: "reserved-property-name" });
+	const heldInactive =
+		operation.condition?.kind === "match-none" &&
+		operation.placement?.kind === "basic" &&
+		(operation.placement.slot === "subcase" ||
+			operation.placement.slot === "subcase-row");
+	if (!heldInactive)
+		reasons.push(
+			...tagged(
+				stateCondition(f, operation.condition, { own: false, repeat }).reasons,
+				"operation",
+			),
+		);
 	const sharer = context.sharers.get(operation.uuid);
 	if (
 		f.operations.some((op) => op !== sharer && changesCase(op, operation.uuid))
@@ -940,14 +961,21 @@ export type SaveToCaseBlockSegment =
 	| "condition"
 	| "block";
 
-/** A create at the form root keyed by an answer, which stands in a one-row
- *  repeat of its own. */
-export function isKeyedRootCreate(operation: CaseOperation): boolean {
+/** A create keyed by an answer that uses a one-row repeat of its own.
+ * A selected-case row already has repeat timing. Keep its extra wrapper
+ * only when the imported app gave the create one. */
+export function isKeyedRootCreate(
+	operation: CaseOperation,
+	insideSelectedCase = false,
+): boolean {
 	return (
 		operation.action === "create" &&
 		operation.forEach === undefined &&
 		operation.target.kind === "new" &&
-		operation.target.idFrom !== undefined
+		operation.target.idFrom !== undefined &&
+		(!insideSelectedCase ||
+			(operation.placement?.kind === "save-to-case" &&
+				operation.placement.path.length === 5))
 	);
 }
 
@@ -964,12 +992,16 @@ export function ownOrCreateBlockShape(
 		return f.severalCases
 			? ["selected-cases", "selected-case", "operations", "condition", "block"]
 			: ["operations", "block"];
+	const insideSelectedCase =
+		f.severalCases && caseOperationRunsPerSelectedCase(operation);
 	return [
-		...(f.severalCases && caseOperationRunsPerSelectedCase(operation)
+		...(insideSelectedCase
 			? (["selected-cases", "selected-case"] as const)
 			: []),
 		"operations",
-		...(isKeyedRootCreate(operation) ? (["keyed"] as const) : []),
+		...(isKeyedRootCreate(operation, insideSelectedCase)
+			? (["keyed"] as const)
+			: []),
 		"block",
 	];
 }
@@ -987,11 +1019,27 @@ function ownOrCreateSaveToCaseReasons(
 		reasons.push({ reason: "only-if-changed" });
 	if (writes.some((write) => write.via !== undefined))
 		reasons.push({ reason: "via" });
-	if (placement.repeat !== operation.forEach?.repeat)
+	if (!saveToCasePlacementHasScope(f, placement, operation.forEach?.repeat))
 		reasons.push({ reason: "scope" });
 	if (placement.path.length !== ownOrCreateBlockShape(f, operation).length)
 		reasons.push({ reason: "block-shape" });
 	return reasons;
+}
+
+export function saveToCasePlacementHasScope(
+	f: CaseSlotFacts,
+	placement: SaveToCasePlacement,
+	repeat: Uuid | undefined,
+): boolean {
+	if (placement.repeat !== repeat) return false;
+	const parent = placement.parent;
+	if (parent === undefined) return true;
+	const field = f.doc.fields[parent];
+	return (
+		(field?.kind === "group" || field?.kind === "section") &&
+		f.repeatOf.has(parent) &&
+		f.repeatOf.get(parent) === repeat
+	);
 }
 
 function keepsHeldSaveToCase(

@@ -65,6 +65,18 @@ export type JsonObject = { [key: string]: JsonValue };
  * fields every case carries.
  */
 export interface CasesTable {
+	/** Saved ordinary properties that share names with case metadata. */
+	saved_case_properties: ColumnType<
+		Record<string, string>,
+		string | undefined,
+		string
+	>;
+	/** Exact old locally tagged clock strings by property name, for device reads. */
+	legacy_time_tags: ColumnType<
+		Record<string, string>,
+		string | undefined,
+		string
+	>;
 	/** Observed from this case's creation. An older case can still have
 	 * particular live and cleared indexes whose state is known. */
 	index_history_complete: ColumnType<boolean, boolean | undefined, boolean>;
@@ -115,6 +127,13 @@ export interface CasesTable {
 	 * scalar column (`RESERVED_SCALAR_COLUMN_BY_PROPERTY`).
 	 */
 	owner_id: string | null;
+	/** The profile that first materialized this worker case in Nova. A form
+	 * can change the keys HQ uses today without changing that provenance. */
+	worker_profile_origin_id: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
+	>;
 	/** Last worker to submit a change. Historical rows may have no recorded modifier. */
 	modified_by: ColumnType<
 		string | null,
@@ -143,6 +162,20 @@ export interface CasesTable {
 		Date | null,
 		Date | string | null,
 		Date | string | null
+	>;
+
+	/** Worker attributed to the opening case block, if available. */
+	opened_by: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
+	>;
+
+	/** Worker attributed to the latest submitted close, if available. */
+	closed_by: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
 	>;
 
 	/** Closing timestamp, separate from the operational status column that
@@ -305,6 +338,8 @@ export interface CaseIndicesTable {
  * `project_id` — reads reach tenancy by joining through `cases`.
  */
 export interface ParkedCaseValuesTable {
+	/** The original value was a Time before the storage tag cutover. */
+	legacy_time_tag: ColumnType<boolean, boolean | undefined, boolean>;
 	/** Defaulted server-side via `uuidv7()`; application code omits on INSERT. */
 	id: ColumnType<string, string | undefined, never>;
 	app_id: string;

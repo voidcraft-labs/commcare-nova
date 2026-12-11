@@ -58,10 +58,13 @@ function unavailable(): never {
 	);
 }
 
+/** `grant` locks the connection the read acts on, after the membership gate
+ * and member row (lib/lookup/CLAUDE.md § Valid writes). */
 export async function readLookupValueInTransaction(
 	tx: ValueTx,
 	scope: LookupScope,
 	request: LookupValueReadRequest,
+	grant?: (tx: ValueTx) => Promise<unknown>,
 ) {
 	const role = await projectRoleForInTransaction(
 		tx,
@@ -69,6 +72,7 @@ export async function readLookupValueInTransaction(
 		scope.projectId,
 	);
 	if (!role || !roleAllowsApp(role, "view")) return unavailable();
+	await grant?.(tx);
 	const table = await tx
 		.selectFrom("lookup_tables")
 		.selectAll()

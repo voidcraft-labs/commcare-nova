@@ -21,23 +21,46 @@ export interface InventoryAccess {
 	scope: LookupScope;
 	tableId: LookupTableId;
 	grant: ProjectDataGrant;
+	reviewedDestination?: {
+		server: string;
+		domain: string;
+		remoteId: string;
+		connectionDigest: string;
+		reviewId: string;
+		requireReview(tx: Transaction<AppDatabase>): Promise<boolean>;
+	};
+}
+
+/** A transfer can fill in exact row details without consuming the pending
+ * prefix of an ordinary refresh. The visible generation has the normal scope. */
+export function transferInventoryScope(scopeDigest: string): string {
+	return canonicalJsonDigest(["lookup-transfer-inventory", scopeDigest]);
+}
+
+export function handBackInventoryScope(scopeDigest: string): string {
+	return canonicalJsonDigest(["lookup-hand-back-inventory", scopeDigest]);
 }
 
 export async function lockInventoryScope(
 	tx: Transaction<AppDatabase>,
 	access: InventoryAccess,
-	purpose: "read" | "transfer" = "read",
+	purpose: "read" | "transfer" | "hand-back" = "read",
 ) {
-	const { scope, tableId, grant } = access;
+	const { scope, tableId, grant, reviewedDestination } = access;
+	if (
+		reviewedDestination &&
+		(purpose !== "read" || !(await reviewedDestination.requireReview(tx)))
+	)
+		return dataAccessLost();
 	const authority = await authorizeLookupWriteInTransaction(
 		tx,
 		scope,
-		purpose === "transfer" ? "delete" : "edit",
+		purpose === "read" ? "edit" : "delete",
 	);
 	const grantKey = await lockProjectDataGrant(tx, scope.actorId, grant, [
 		...NOVA_MCP_FLOOR_SCOPES,
 		"nova.hq.import",
-		...(purpose === "transfer" ? ["nova.hq.write"] : []),
+		...(purpose === "read" && !reviewedDestination ? [] : ["nova.hq.write"]),
 	]);
 	await lockLookupProjectState(tx, authority);
 	const table = await lockLookupTableForUpdate(
@@ -47,13 +70,24 @@ export async function lockInventoryScope(
 		null,
 		"hq-refresh",
 	);
-	if (
-		!table.hq_remote_id ||
-		!table.hq_server ||
-		!table.hq_domain ||
-		table.hq_taken_over_at !== null
-	)
-		return dataAccessLost();
+	const origin =
+		reviewedDestination !== undefined
+			? {
+					server: reviewedDestination.server,
+					domain: reviewedDestination.domain,
+					remoteId: reviewedDestination.remoteId,
+				}
+			: table.hq_remote_id &&
+					table.hq_server &&
+					table.hq_domain &&
+					(table.hq_taken_over_at !== null) === (purpose === "hand-back")
+				? {
+						server: table.hq_server,
+						domain: table.hq_domain,
+						remoteId: table.hq_remote_id,
+					}
+				: undefined;
+	if (!origin) return dataAccessLost();
 	const member = await sql<{
 		id: string;
 		version: string;
@@ -74,12 +108,13 @@ export async function lockInventoryScope(
 		.executeTakeFirst();
 	if (
 		!settings?.configured ||
-		settings.commcare_server !== table.hq_server ||
-		!settings.approved_domains.some((x) => x.name === table.hq_domain)
+		settings.commcare_server !== origin.server ||
+		!settings.approved_domains.some((x) => x.name === origin.domain)
 	)
 		return dataAccessLost();
 	// The connection's version, which a save of the key renews, never the key.
-	const connectionEpoch = settings.connection_epoch;
+	const connectionEpoch =
+		reviewedDestination?.connectionDigest ?? settings.connection_epoch;
 	const scopeDigest = canonicalJsonDigest([
 		scope.projectId,
 		scope.actorId,
@@ -87,19 +122,16 @@ export async function lockInventoryScope(
 		member.rows[0].version,
 		grantKey,
 		table.id,
-		table.hq_server,
-		table.hq_domain,
-		table.hq_remote_id,
+		origin.server,
+		origin.domain,
+		origin.remoteId,
 		settings.commcare_username,
 		connectionEpoch,
+		...(reviewedDestination ? [reviewedDestination.reviewId] : []),
 	]);
 	return {
 		authority,
-		origin: {
-			server: table.hq_server,
-			domain: table.hq_domain,
-			remoteId: table.hq_remote_id,
-		},
+		origin,
 		table,
 		scopeDigest,
 		connectionEpoch,

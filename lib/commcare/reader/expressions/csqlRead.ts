@@ -23,6 +23,10 @@ import {
 	csqlPositions,
 } from "@/lib/domain/expression/csqlPositions";
 import {
+	isValidWrittenHqGeopoint,
+	parseWrittenHqSearchRadius,
+} from "@/lib/domain/expression/geopoint";
+import {
 	canonicalIntegerText,
 	literalShape,
 	positionedRestoredSearchProperty,
@@ -30,7 +34,16 @@ import {
 import {
 	searchIndexedComparison,
 	searchIndexedValueKind,
+	searchIndexWords,
 } from "@/lib/domain/expression/searchIndexedComparison";
+import {
+	decodedSearchDoubleIsNonFinite,
+	parseSearchJson,
+	printSearchJson,
+	type SearchJson,
+	searchJsonLiteral,
+} from "@/lib/domain/expression/searchJson";
+import { searchCountThreshold } from "@/lib/domain/expression/searchSubcaseCount";
 import {
 	type CheckError,
 	checkExpression,
@@ -46,12 +59,18 @@ import {
 	isConditionArm,
 	type Literal,
 	type PropertyRef,
+	propertyRefSchema,
 	type RelationStep,
 	type SearchInputRef,
 	type Term,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
+import { isPersistableJsonNumber } from "@/lib/domain/jsonNumber";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
+import {
+	isStandardCaseListProperty,
+	SYSTEM_DATETIME_CASE_PROPERTIES,
+} from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import type { FindingDetail } from "@/lib/publish/hqFindings";
@@ -63,6 +82,11 @@ import {
 } from "../../csql/emitter";
 import { csqlClauseWrapper, printCsql } from "../../csql/print";
 import { checkCsqlRepresentability } from "../../csql/representability";
+import {
+	rejectedSearchJsonComparison,
+	rejectedSearchJsonFunction,
+	rejectedSuppliedAncestorIds,
+} from "../../csql/searchJsonComparison";
 import type { CsqlNode } from "../../csql/tree";
 import {
 	EMISSION_REWRITE_IDS,
@@ -70,7 +94,6 @@ import {
 	type EmissionRewriteId,
 } from "../../emissionRewrites";
 import { caseListStepDatumId } from "../../formLinkProjection";
-import { parseHqJsonText } from "../../hq/jsonText";
 import { lookupWireNaming } from "../../lookup/naming";
 import { type SourceTable, tableOf } from "../../sourceKeys";
 import { searchWireShape } from "../../suite/case-search/searchWireShape";
@@ -84,12 +107,15 @@ import {
 	CSQL_QUERY_FUNCTIONS,
 	CSQL_VALUE_FUNCTIONS,
 } from "../../xpath/functionCapabilities";
+import { hqSearchNumberText } from "../../xpath/hqSearchSyntax";
+import type { InstanceFactories } from "../../xpath/instanceSources";
+import { searchIndexStepKey } from "../../xpath/searchIndexStep";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
 import { sameJson } from "../jsonCursor";
 import type { PendingExpression } from "../pendingExpressions";
 import { firstDifference, sameSyntax } from "../syntaxCompare";
-import { readFormSyntax } from "../syntaxRead";
+import { readFormSyntax, readStoredNameSyntax } from "../syntaxRead";
 import { switchOfIfChain, typedRelations } from "./canonical";
 import {
 	agreedComparedTypes,
@@ -104,7 +130,7 @@ import {
 	parseIssueEntry,
 	visitSyntax,
 } from "./findings";
-import { shapedLiteral } from "./folds";
+import { shapedLiteral, usesWrittenSystemDateBound } from "./folds";
 import type { ExpressionReadEnv } from "./index";
 import { bindSlot } from "./readExpression";
 import { typedWhereRequired } from "./temporalLiterals";
@@ -118,8 +144,10 @@ export type SearchRowReading =
 			/** The types the row's comparisons give properties its catalog
 			 *  holds untyped, which the predicate is read and checked under. */
 			readonly types?: readonly ComparedType[];
-			/** The row names a selection by a spelling HQ's search reads as the one Nova
-			 *  prints (`hqSelectionSpelling`), which the first publish writes in its place. */
+			/** The row is read only in a spelling HQ's search reads as the one Nova prints,
+			 *  which the first publish writes in its place: a selection named by
+			 *  `hqSelectionSpelling`, or a choice between fixed pieces of the row moved
+			 *  around its whole clause (`expandFiniteSearchChoice`). */
 			readonly respelled?: true;
 	  }
 	| {
@@ -146,6 +174,7 @@ export type SearchRowReading =
 export interface SearchRowEnv {
 	readonly doc: BlueprintDoc;
 	readonly lookup: LookupDefinitionIndex;
+	readonly factories?: InstanceFactories;
 }
 
 const C = EXPRESSION_CLAIMS;
@@ -216,6 +245,29 @@ function stringOf(node: FormSyntax | undefined): string | undefined {
 
 function sameNode(a: FormSyntax, b: FormSyntax): boolean {
 	return sameSyntax(a, b, { ruleSet: "record" });
+}
+
+function positiveRadiusGuard(
+	rejects: readonly FormSyntax[],
+	radius: FormSyntax,
+): boolean {
+	return rejects.flatMap(disjuncts).some(
+		(conjunction) =>
+			conjunction.length === 1 &&
+			conjunction.some((clause) => {
+				const negation = callOf(clause, "not", 1);
+				const test = negation && bare(negation.args[0] as FormSyntax);
+				if (test?.kind !== "binary" || test.op !== ">") return false;
+				const number = callOf(test.left, "number", 1);
+				const zero = bare(test.right);
+				return (
+					number !== undefined &&
+					zero.kind === "number" &&
+					zero.value === 0 &&
+					sameNode(number.args[0] as FormSyntax, radius)
+				);
+			}),
+	);
 }
 
 /** `if(number(V) = 0, 0, V)`: V. A bare bound's device value is spliced in
@@ -420,8 +472,8 @@ function sameCascadeBranches(
 		)
 	)
 		return false;
-	const leftCsql = readFormSyntax(left.text);
-	const rightCsql = readFormSyntax(right.text);
+	const leftCsql = readFormSyntax(left.text, "hq-search");
+	const rightCsql = readFormSyntax(right.text, "hq-search");
 	return (
 		leftCsql.ok &&
 		rightCsql.ok &&
@@ -536,8 +588,12 @@ interface BindState {
 	 *  parenthesized join of selection tests or of equalities as the one
 	 *  selection or membership Nova prints so. */
 	readonly proposals: boolean;
+	readonly rejects: readonly FormSyntax[];
 	/** The device values bound to a value that reads a lookup table's row. */
 	readonly tableReads: Map<FormSyntax, Expression>;
+	/** The device values that query the device's own data (`deviceQueryRead`),
+	 *  each with the query it reads. */
+	readonly deviceQueries: Map<FormSyntax, string>;
 }
 
 const COMPARISONS: SourceTable<ComparisonKind> = tableOf({
@@ -697,14 +753,64 @@ function bindDevice(node: FormSyntax, state: BindState): Expression {
 					},
 				}
 			: bound.bound.candidate;
-	const query = deviceQuery(value);
-	if (query !== undefined) refuseWith(DEVICE_QUERY, query);
 	if (
 		readsTableRow(value) ||
 		positionedRestoredSearchProperty(value) !== undefined
 	)
 		state.tableReads.set(node, value);
+	const query = deviceQueryRead(value);
+	if (query !== undefined) state.deviceQueries.set(node, query);
 	return value;
+}
+
+/** The chosen-case property read `expression` is (`readChosenCaseProperty`),
+ *  its one condition written either way round: `@case_id = datum` or
+ *  `datum = @case_id`, which Core compares alike. */
+function chosenCaseRead(expression: Expression): boolean {
+	if (readChosenCaseProperty(expression) !== undefined) return true;
+	if (expression.kind !== "project" || expression.of.kind !== "cases")
+		return false;
+	const [condition] = expression.of.where;
+	if (expression.of.where.length !== 1 || condition?.kind !== "eq")
+		return false;
+	return (
+		readChosenCaseProperty({
+			...expression,
+			of: {
+				...expression.of,
+				where: [{ ...condition, left: condition.right, right: condition.left }],
+			},
+		}) !== undefined
+	);
+}
+
+/**
+ * The first query of the device's own data a bound device value reads, as the
+ * entry `a-search-value-that-queries-cases-a-table-or-places` names it: the
+ * restored cases (`casedb`), a lookup table's rows (`table-lookup`) or the
+ * places (`locations`), other than a property of the case chosen in a menu
+ * (`chosenCaseRead`), which the entry leaves out. A row that prints back but
+ * at such values is that entry's (`readParsedSearchFilterRow`).
+ */
+function deviceQueryRead(value: Expression): string | undefined {
+	const chosen = new Set<Expression>();
+	let found: string | undefined;
+	walkExpression(value, {
+		visitExpression(node) {
+			if (found !== undefined) return;
+			if (chosenCaseRead(node) && node.kind === "project") chosen.add(node.of);
+			else if (node.kind === "table-lookup" || node.kind === "table-rows")
+				found = "table-lookup";
+			else if (node.kind === "locations") found = "locations";
+			else if (
+				node.kind === "cases" &&
+				node.source === "casedb" &&
+				!chosen.has(node)
+			)
+				found = "casedb";
+		},
+	});
+	return found;
 }
 
 /** Whether a device value reads a lookup table's row. Nova's Search writes
@@ -721,36 +827,6 @@ function readsTableRow(value: Expression): boolean {
 	return found;
 }
 
-/** The device-data query a value holds, other than the chosen case's property. */
-function deviceQuery(value: Expression): string | undefined {
-	let found: string | undefined;
-	// The query a chosen case's property reads through is that read's own.
-	const chosen = new Set<Expression>();
-	walkExpression(value, {
-		visitExpression(expression) {
-			if (found !== undefined || chosen.has(expression)) return;
-			if (expression.kind === "project") {
-				if (
-					readChosenCaseProperty(expression) !== undefined ||
-					positionedRestoredSearchProperty(expression) !== undefined
-				) {
-					chosen.add(expression.of);
-					return;
-				}
-				found = "project";
-				return;
-			}
-			if (
-				expression.kind === "cases" ||
-				expression.kind === "table-rows" ||
-				expression.kind === "locations"
-			)
-				found = expression.kind;
-		},
-	});
-	return found;
-}
-
 const deviceEnvs = new WeakMap<SearchRowEnv, ExpressionReadEnv>();
 function deviceEnv(env: SearchRowEnv): ExpressionReadEnv {
 	let made = deviceEnvs.get(env);
@@ -760,7 +836,7 @@ function deviceEnv(env: SearchRowEnv): ExpressionReadEnv {
 			sourceNames: new Map(),
 			itextUnits: new Map(),
 			instanceSources: new Map(),
-			factories: {
+			factories: env.factories ?? {
 				namedResults: new Set(
 					Object.values(env.doc.modules).flatMap((menu) =>
 						menu.searchResultsName === undefined
@@ -922,6 +998,7 @@ class CsqlBinder {
 			if (
 				test.kind !== "multi-select-contains" ||
 				test.values.length !== 1 ||
+				test.searchGrouped ||
 				(first !== undefined && !sameJson(first.property, test.property))
 			)
 				return undefined;
@@ -1086,26 +1163,54 @@ class CsqlBinder {
 		if (markerAt(leftAt, this.markers) !== undefined)
 			refuseWith(RUNTIME_NAMES, "csql:hole-as-property");
 		if (leftAt.kind === "call" && leftAt.name === "subcase-count") {
-			const count = this.subcaseCount(leftAt, rowType);
+			const count = this.subcaseCount(leftAt);
 			const right = bare(rightNode);
-			if (right.kind !== "number") {
-				// A Search field's answer bounds the count as the number it
-				// converts to, `double(input)`, the bound Nova's authoring writes.
-				const bound = this.value(rightNode, count, false, rowType);
+			const spelling =
+				right.kind === "number"
+					? {
+							kind: "number" as const,
+							text: hqSearchNumberText(
+								this.csqlText.slice(right.from, right.to),
+							),
+						}
+					: right.kind === "string" &&
+							this.splitMarkers(right.value).every(
+								({ kind }) => kind === "text",
+							)
+						? { kind: "quoted" as const, text: right.value }
+						: undefined;
+			if (spelling !== undefined) {
+				const threshold = searchCountThreshold(spelling);
+				if (threshold === undefined)
+					refuseWith(HQ_REFUSES, "csql:invalid-subcase-count-bound");
 				return {
 					kind,
 					left: count,
-					right:
-						bound.kind === "term" && bound.term.kind === "input"
-							? { kind: "double", value: bound }
-							: bound,
+					right: term({ kind: "literal", value: threshold }),
+					...(spelling.kind === "quoted" || String(threshold) !== spelling.text
+						? { searchCountSpelling: spelling }
+						: {}),
 				};
 			}
-			return {
-				kind,
-				left: count,
-				right: term({ kind: "literal", value: right.value }),
-			};
+			const marker = markerAt(right, this.markers);
+			if (marker || right.kind === "string") {
+				const bound = this.value(rightNode, count, false, rowType);
+				// Recognize the guarded Number conversion that Nova has already published.
+				if (
+					marker?.kind === "choice" &&
+					bareZeroBound(marker.node) &&
+					bound.kind === "term" &&
+					bound.term.kind === "input"
+				)
+					return { kind, left: count, right: { kind: "double", value: bound } };
+				return {
+					kind,
+					left: count,
+					right: { kind: "double", value: bound },
+					searchCountRuntime: right.kind === "string" ? "quoted" : "number",
+				};
+			}
+			refuseWith(HQ_REFUSES, "csql:invalid-subcase-count-bound");
 		}
 		if (leftAt.kind === "call") refuseWith(HQ_REFUSES, "csql:function-on-left");
 		const rightAt = bare(rightNode);
@@ -1133,6 +1238,12 @@ class CsqlBinder {
 			// (`csql/emitter.ts::flagFreeAncestorCaseId`), and the checker
 			// admits a step other than `parent` only where it names one, so
 			// each such step names `v`'s type.
+			if (rejectedSuppliedAncestorIds(right))
+				refuseWith(
+					HQ_REFUSES,
+					"csql:invalid-decoded-json",
+					"csql-fn:unwrap-list",
+				);
 			const valueType = typeOf(right, this.state.context)?.caseIdOf;
 			const steps = ancestorId.map((step) =>
 				step.identifier === "parent" || valueType === undefined
@@ -1147,8 +1258,10 @@ class CsqlBinder {
 				});
 			const left = term({
 				kind: "prop",
-				...(destination === undefined ? {} : { caseType: destination }),
+				...(valueType !== undefined &&
+					destination !== undefined && { caseType: destination }),
 				property: "case_id",
+				...(valueType === undefined && { searchAncestorCaseId: true }),
 			} as PropertyRef);
 			return {
 				kind: "exists",
@@ -1176,25 +1289,6 @@ class CsqlBinder {
 				);
 		}
 		const anchor = this.anchor(leftAt, rowType);
-		const numberToken =
-			rightAt.kind === "negative" ? bare(rightAt.value) : rightAt;
-		if (
-			(kind === "eq" || kind === "neq") &&
-			numberToken.kind === "number" &&
-			Number.isSafeInteger(numberToken.value) &&
-			canonicalIntegerText(
-				String(
-					rightAt.kind === "negative" ? -numberToken.value : numberToken.value,
-				),
-			) === undefined &&
-			this.csqlText.slice(numberToken.from, numberToken.to).includes(".") &&
-			scalarDataType(typeOf(anchor, this.oppositeContext(anchor))?.data) ===
-				"date"
-		) {
-			// HQ keeps float tokens as doubles in the keyword query. The
-			// integral AST value would print as an integer and change its key.
-			refuseWith(M7, "csql:whole-double-for-date-text");
-		}
 		if (
 			this.state.proposals &&
 			kind === "eq" &&
@@ -1203,10 +1297,70 @@ class CsqlBinder {
 			anchor.term.kind === "prop"
 		)
 			return { kind: "is-blank", left: anchor };
+		// A direct equality on a custom property reads the exact keyword.
+		// Keep a quoted timestamp as text. A typed instant would emit Nova's
+		// closed range and include other stored spellings of the second.
+		if (
+			(kind === "eq" || kind === "neq") &&
+			rightAt.kind === "string" &&
+			rightAt.value !== "" &&
+			this.splitMarkers(rightAt.value).every(
+				(piece) => piece.kind === "text",
+			) &&
+			anchor.kind === "term" &&
+			anchor.term.kind === "prop" &&
+			!SYSTEM_DATETIME_CASE_PROPERTIES.has(anchor.term.property)
+		) {
+			const type = scalarDataType(
+				typeOf(anchor, this.oppositeContext(anchor))?.data,
+			);
+			if (
+				type === "datetime" ||
+				(type === "date" && literalShape(rightAt.value)?.type === "datetime")
+			)
+				return {
+					kind,
+					left: anchor,
+					right: term({ kind: "literal", value: rightAt.value }),
+				};
+		}
+		let value = this.value(rightNode, anchor, ORDERINGS.has(op), rowType);
+		const types = this.oppositeContext(anchor);
+		if (value.kind === "value-list" && !value.nativeJson && !value.jsonParts) {
+			const anchorType = scalarDataType(typeOf(anchor, types)?.data);
+			if (
+				(anchor.kind === "term" &&
+					anchor.term.kind === "prop" &&
+					anchor.term.property === "status") ||
+				(anchorType !== undefined &&
+					anchorType !== "text" &&
+					value.items.some(
+						(item) => scalarDataType(typeOf(item, types)?.data) !== anchorType,
+					))
+			)
+				value = { ...value, nativeJson: "array" };
+		}
+		if (
+			value.kind === "value-list" &&
+			rejectedSearchJsonComparison(kind, anchor, value)
+		)
+			refuseWith(
+				HQ_REFUSES,
+				"csql:invalid-decoded-json",
+				"csql-fn:unwrap-list",
+			);
+		const keyword =
+			(kind === "eq" || kind === "neq") &&
+			anchor.kind === "term" &&
+			anchor.term.kind === "prop" &&
+			!SYSTEM_DATETIME_CASE_PROPERTIES.has(anchor.term.property) &&
+			scalarDataType(typeOf(anchor, types)?.data) === "datetime" &&
+			scalarDataType(typeOf(value, types)?.data) === "datetime";
 		return {
 			kind,
 			left: anchor,
-			right: this.value(rightNode, anchor, ORDERINGS.has(op), rowType),
+			right: value,
+			...(keyword && { searchMatch: "keyword" }),
 		};
 	}
 
@@ -1235,8 +1389,8 @@ class CsqlBinder {
 			return undefined;
 		// The value is printed twice, each a hole of its own where it holds a
 		// device value, so the two are compared bound.
-		const lower = this.value(left.right, anchor, false, rowType);
-		const upper = this.value(right.right, anchor, false, rowType);
+		const lower = this.value(left.right, anchor, false, rowType, false);
+		const upper = this.value(right.right, anchor, false, rowType, false);
 		if (!sameJson(lower, upper)) return undefined;
 		return { kind: "eq", left: anchor, right: lower };
 	}
@@ -1299,6 +1453,18 @@ class CsqlBinder {
 		const last = named.attribute
 			? named
 			: { ...named, name: csqlPropertyName(named.name) };
+		const searchStoredKey =
+			!last.attribute &&
+			(RESERVED_CASE_ATTRIBUTES.has(last.name) ||
+				(rowType === undefined &&
+					path.length === 1 &&
+					!isStandardCaseListProperty(last.name)))
+				? { searchStoredKey: true as const }
+				: {};
+		const searchNameAlias =
+			!named.attribute && named.name === "name"
+				? { searchNameAlias: true as const }
+				: {};
 		if (path.length === 1) {
 			if (last.attribute) {
 				if (last.name === "case_type") return term({ kind: "case-row-type" });
@@ -1308,6 +1474,8 @@ class CsqlBinder {
 				kind: "prop",
 				...(rowType === undefined ? {} : { caseType: rowType }),
 				property: last.name,
+				...searchStoredKey,
+				...searchNameAlias,
 			} as PropertyRef);
 		}
 		const steps = path.slice(0, -1);
@@ -1319,6 +1487,8 @@ class CsqlBinder {
 			kind: "prop",
 			...(rowType === undefined ? {} : { caseType: rowType }),
 			property: last.name,
+			...searchStoredKey,
+			...searchNameAlias,
 			via: {
 				kind: "ancestor",
 				via: steps.map((step) => ({ identifier: step.name })) as [
@@ -1335,6 +1505,7 @@ class CsqlBinder {
 		opposite: Expression | undefined,
 		ordering: boolean,
 		rowType: string | undefined,
+		keepSystemDateText = true,
 	): Expression {
 		const at = bare(node);
 		const marker = markerAt(at, this.markers);
@@ -1348,13 +1519,18 @@ class CsqlBinder {
 			);
 		switch (at.kind) {
 			case "string":
-				return this.stringValue(at.value, opposite, ordering);
+				return this.stringValue(
+					at.value,
+					opposite,
+					ordering,
+					keepSystemDateText,
+				);
 			case "number":
-				return term({ kind: "literal", value: at.value });
+				return this.numericValue(at);
 			case "negative": {
 				const inner = bare(at.value);
 				if (inner.kind !== "number") refuseWith(HQ_REFUSES, "csql:arithmetic");
-				return term({ kind: "literal", value: -inner.value });
+				return this.numericValue(inner, true);
 			}
 			case "call":
 				return this.valueCall(at, rowType);
@@ -1369,22 +1545,53 @@ class CsqlBinder {
 		}
 	}
 
+	private numericValue(
+		token: Extract<FormSyntax, { kind: "number" }>,
+		negative = false,
+	) {
+		const spelling = hqSearchNumberText(
+			this.csqlText.slice(token.from, token.to),
+		);
+		const value = negative ? -token.value : token.value;
+		if (
+			isPersistableJsonNumber(value) &&
+			!(Number.isInteger(value) && spelling.includes("."))
+		)
+			return term({ kind: "literal", value });
+		return term({
+			kind: "literal",
+			value: negative ? `-${spelling}` : spelling,
+			serverNumber: true,
+		});
+	}
+
 	/** A string HQ reads: one hole, text and holes, or a literal typed by its shape. */
 	stringValue(
 		value: string,
 		opposite: Expression | undefined,
 		ordering: boolean,
+		keepSystemDateText = true,
 	): Expression {
+		if (value === "") return term({ kind: "literal", value });
 		const pieces = this.splitMarkers(value);
-		// A text compared with the case's own type names a case type, as the
-		// form parser binds it (`expressionAst.ts::choiceFor`).
+		// A known type can retain its identity in equality. Search can also
+		// compare the header with an unregistered text or a range bound.
 		if (
 			pieces.length === 1 &&
 			pieces[0]?.kind === "text" &&
 			opposite?.kind === "term" &&
-			opposite.term.kind === "case-row-type"
+			opposite.term.kind === "case-row-type" &&
+			!ordering &&
+			this.state.context.facts.caseTypes.some(({ name }) => name === value)
 		)
 			return term({ kind: "case-type", caseType: value });
+		if (
+			keepSystemDateText &&
+			usesWrittenSystemDateBound(opposite) &&
+			pieces.length === 1 &&
+			pieces[0]?.kind === "text"
+		)
+			return term({ kind: "literal", value });
 		if (pieces.length === 1 && pieces[0]?.kind === "text")
 			return term(
 				shapedLiteral(
@@ -1490,6 +1697,18 @@ class CsqlBinder {
 								data_type: shape.type,
 							})
 						: this.value(args[0] as FormSyntax, undefined, false, rowType);
+				if (
+					rejectedSearchJsonFunction(inner, at.name) &&
+					!(
+						at.name === "double" &&
+						decodedSearchDoubleIsNonFinite({ kind: "double", value: inner })
+					)
+				)
+					refuseWith(
+						HQ_REFUSES,
+						"csql:invalid-decoded-json",
+						"csql-fn:unwrap-list",
+					);
 				return {
 					kind:
 						at.name === "date"
@@ -1503,12 +1722,27 @@ class CsqlBinder {
 			case "date-add":
 			case "datetime-add": {
 				if (args.length !== 3) unrecognizedRow();
-				const interval = stringOf(args[1]);
+				const writtenInterval = stringOf(args[1]);
+				const interval =
+					writtenInterval !== undefined &&
+					this.splitMarkers(writtenInterval).every(
+						(part) => part.kind === "text",
+					)
+						? (DATE_ADD_INTERVALS as readonly string[]).includes(
+								writtenInterval,
+							)
+							? (writtenInterval as DateAddInterval)
+							: refuseWith(HQ_REFUSES, "csql:invalid-date-shift-interval")
+						: this.value(args[1] as FormSyntax, undefined, false, rowType);
 				if (
-					interval === undefined ||
-					!(DATE_ADD_INTERVALS as readonly string[]).includes(interval)
+					typeof interval !== "string" &&
+					rejectedSearchJsonFunction(interval, "interval")
 				)
-					unrecognizedRow();
+					refuseWith(
+						HQ_REFUSES,
+						"csql:invalid-decoded-json",
+						"csql-fn:unwrap-list",
+					);
 				// A date or a date and time literal Nova stores typed prints
 				// the same text as the untyped one, and only the typed one is
 				// a date to add to.
@@ -1518,24 +1752,36 @@ class CsqlBinder {
 					this.splitMarkers(base.value).every((one) => one.kind === "text")
 						? literalShape(base.value)
 						: undefined;
+				const date =
+					base.kind === "string" &&
+					(baseShape?.type === "date" || baseShape?.type === "datetime")
+						? term({
+								kind: "literal",
+								value: base.value,
+								data_type: baseShape.type,
+							})
+						: this.value(args[0] as FormSyntax, undefined, false, rowType);
+				const quantity = this.value(
+					args[2] as FormSyntax,
+					undefined,
+					false,
+					rowType,
+				);
+				const searchResult = at.name === "date-add" ? "date" : "datetime";
+				const baseType = scalarDataType(typeOf(date, this.state.context)?.data);
+				const quantityType = scalarDataType(
+					typeOf(quantity, this.state.context)?.data,
+				);
 				return {
 					kind: "date-add",
-					date:
-						base.kind === "string" &&
-						(baseShape?.type === "date" || baseShape?.type === "datetime")
-							? term({
-									kind: "literal",
-									value: base.value,
-									data_type: baseShape.type,
-								})
-							: this.value(args[0] as FormSyntax, undefined, false, rowType),
-					interval: interval as DateAddInterval,
-					quantity: this.value(
-						args[2] as FormSyntax,
-						undefined,
-						false,
-						rowType,
-					),
+					date,
+					interval,
+					quantity,
+					...(typeof interval !== "string" ||
+					baseType !== searchResult ||
+					(quantityType !== "int" && quantityType !== "decimal")
+						? { searchResult }
+						: {}),
 				};
 			}
 			case "unwrap-list":
@@ -1545,30 +1791,73 @@ class CsqlBinder {
 		}
 	}
 
-	/** `unwrap-list('<json>')`: the array's strings as literals, a hole inside
-	 *  the array as a value the device works out. */
+	/** HQ decodes JSON before it chooses a term, a set of terms, or a blank
+	 * query. Only strings can carry a device substitution. */
 	valueList(args: readonly FormSyntax[]): Expression {
 		const json = args.length === 1 ? stringOf(args[0]) : undefined;
 		if (json === undefined) unrecognizedRow();
-		let items: unknown;
+		const template = () => {
+			const jsonParts = [""];
+			const items: Expression[] = [];
+			for (const piece of this.splitMarkers(json)) {
+				if (piece.kind === "text")
+					jsonParts[jsonParts.length - 1] += piece.text;
+				else {
+					items.push(bindDevice(piece.node, this.state));
+					jsonParts.push("");
+				}
+			}
+			if (items.length === 0) unrecognizedRow();
+			return { kind: "value-list", items, jsonParts } as const;
+		};
+		let data: SearchJson;
 		try {
-			items = parseHqJsonText(json);
+			data = parseSearchJson(json);
 		} catch (error) {
 			rethrowWorkStop(error);
-			unrecognizedRow();
+			return template();
 		}
-		if (!Array.isArray(items) || items.length === 0) unrecognizedRow();
+		const array =
+			data !== null && typeof data === "object" && data.kind === "array"
+				? data
+				: undefined;
+		const items = array?.items ?? [data];
+		for (const item of items) {
+			if (item === null || typeof item === "boolean") continue;
+			const string = typeof item === "string" ? item : printSearchJson(item);
+			const pieces = this.splitMarkers(string);
+			if (
+				pieces.some(({ kind }) => kind === "hole") &&
+				(typeof item !== "string" || pieces.length !== 1)
+			)
+				return template();
+		}
 		const values = items.map((item) => {
-			if (typeof item !== "string") unrecognizedRow();
+			if (typeof item !== "string") return term(searchJsonLiteral(item));
 			const pieces = this.splitMarkers(item);
 			if (pieces.length === 1 && pieces[0]?.kind === "hole")
 				return bindDevice(pieces[0].node, this.state);
-			if (pieces.some((piece) => piece.kind === "hole")) unrecognizedRow();
-			return term({ kind: "literal", value: item });
+			if (pieces.some((piece) => piece.kind === "hole"))
+				return this.stringValue(item, undefined, false);
+			return term(searchJsonLiteral(item));
 		});
+		const nativeJson = !array
+			? "scalar"
+			: !items.length ||
+					values.some(
+						(item) =>
+							item.kind === "term" &&
+							item.term.kind === "literal" &&
+							(typeof item.term.value !== "string" ||
+								item.term.searchJsonData ||
+								item.term.searchJsonNumber),
+					)
+				? "array"
+				: undefined;
 		return {
 			kind: "value-list",
-			items: values as [Expression, ...Expression[]],
+			items: values,
+			...(nativeJson && { nativeJson }),
 		};
 	}
 
@@ -1606,7 +1895,11 @@ class CsqlBinder {
 						};
 				}
 				const inner = this.query(argument, rowType);
-				if (this.state.proposals && inner.kind === "exists")
+				if (
+					this.state.proposals &&
+					inner.kind === "exists" &&
+					!(inner.via.kind === "ancestor" && inner.via.searchUnqualified)
+				)
 					return {
 						kind: "missing",
 						via: inner.via,
@@ -1623,16 +1916,35 @@ class CsqlBinder {
 			case "phonetic-match":
 			case "fuzzy-date": {
 				if (args.length !== 2) unrecognizedRow();
+				const rawValue = bare(args[1] as FormSyntax);
+				if (
+					(at.name === "starts-with" || at.name === "phonetic-match") &&
+					rawValue.kind === "negative"
+				)
+					refuseWith(HQ_REFUSES, "csql:negative-raw-match-value");
 				const property = this.propertyArgument(args[0] as FormSyntax, rowType);
+				const value = this.value(
+					args[1] as FormSyntax,
+					term(property),
+					false,
+					rowType,
+				);
+				if (
+					(at.name === "fuzzy-match" || at.name === "fuzzy-date") &&
+					rejectedSearchJsonFunction(
+						value,
+						at.name === "fuzzy-match" ? "fuzzy" : "fuzzy-date",
+					)
+				)
+					refuseWith(
+						HQ_REFUSES,
+						"csql:invalid-decoded-json",
+						"csql-fn:unwrap-list",
+					);
 				return {
 					kind: "match",
 					property,
-					value: this.value(
-						args[1] as FormSyntax,
-						term(property),
-						false,
-						rowType,
-					),
+					value,
 					mode: MATCH_MODES.get(at.name) as Extract<
 						Expression,
 						{ kind: "match" }
@@ -1641,16 +1953,56 @@ class CsqlBinder {
 			}
 			case "within-distance": {
 				if (args.length !== 4) unrecognizedRow();
-				const property = this.propertyArgument(args[0] as FormSyntax, rowType);
+				const property = this.propertyArgument(
+					args[0] as FormSyntax,
+					rowType,
+					true,
+				);
+				const normalizedCenter = this.geopointCenter(args[1] as FormSyntax);
 				const center =
-					this.geopointCenter(args[1] as FormSyntax) ??
+					normalizedCenter ??
 					this.value(args[1] as FormSyntax, undefined, false, rowType);
+				const writtenCenter = stringOf(args[1]);
+				const runtimeCenter =
+					writtenCenter !== undefined &&
+					this.splitMarkers(writtenCenter).some(
+						(piece) => piece.kind === "hole",
+					);
+				if (
+					writtenCenter !== undefined &&
+					!runtimeCenter &&
+					!isValidWrittenHqGeopoint(writtenCenter)
+				)
+					refuseWith(HQ_REFUSES, "csql:invalid-geopoint-center");
 				const distanceNode = bare(args[2] as FormSyntax);
+				const distanceText = stringOf(distanceNode);
+				const radiusPieces =
+					distanceText === undefined ? [] : this.splitMarkers(distanceText);
+				const literalRadius =
+					distanceText !== undefined &&
+					radiusPieces.every((piece) => piece.kind === "text");
+				const [radiusPiece] = radiusPieces;
+				const guardedRadius =
+					radiusPieces.length === 1 &&
+					radiusPiece?.kind === "hole" &&
+					positiveRadiusGuard(this.state.rejects, radiusPiece.node);
+				const writtenRadius = distanceText !== undefined && !guardedRadius;
+				if (
+					(literalRadius &&
+						parseWrittenHqSearchRadius(distanceText) === undefined) ||
+					(distanceNode.kind === "number" && distanceNode.value <= 0)
+				)
+					refuseWith(HQ_REFUSES, "csql:invalid-geopoint-radius");
 				const unitText = stringOf(args[3]);
 				return {
 					kind: "within-distance",
 					property,
 					center,
+					...(runtimeCenter &&
+						normalizedCenter === undefined && {
+							centerSpelling: "as-written" as const,
+						}),
+					...(writtenRadius && { radiusSpelling: "as-written" as const }),
 					distance:
 						distanceNode.kind === "number"
 							? distanceNode.value
@@ -1666,7 +2018,7 @@ class CsqlBinder {
 				};
 			}
 			case "subcase-exists":
-				return this.subcaseExists(args, rowType);
+				return this.subcaseExists(args);
 			case "ancestor-exists":
 				return this.ancestorExists(args, rowType);
 			case "subcase-count":
@@ -1697,14 +2049,90 @@ class CsqlBinder {
 			ends === undefined
 				? undefined
 				: callOf(ends.args[0] as FormSyntax, "translate", 3);
-		const value = commas?.args[0];
-		return value === undefined ? undefined : bindDevice(value, this.state);
+		if (
+			!spaces ||
+			!ends ||
+			!commas ||
+			stringOf(spaces.args[1]) !== "\\s+" ||
+			stringOf(spaces.args[2]) !== " " ||
+			stringOf(ends.args[1]) !== "^\\s+|\\s+$" ||
+			stringOf(ends.args[2]) !== "" ||
+			stringOf(commas.args[1]) !== "," ||
+			stringOf(commas.args[2]) !== " "
+		)
+			return undefined;
+		return bindDevice(commas.args[0] as FormSyntax, this.state);
 	}
 
-	propertyArgument(node: FormSyntax, rowType: string | undefined): PropertyRef {
+	propertyArgument(
+		node: FormSyntax,
+		rowType: string | undefined,
+		nativeGpsKey = false,
+	): PropertyRef {
+		const caseType = rowType === undefined ? {} : { caseType: rowType };
+		const quoted = stringOf(node);
+		if (quoted !== undefined) {
+			if (this.splitMarkers(quoted).some((piece) => piece.kind === "hole"))
+				refuseWith(RUNTIME_NAMES, "csql:hole-in-path");
+			return {
+				kind: "prop",
+				...caseType,
+				property: quoted,
+				searchIndexKey: "quoted",
+			};
+		}
+		const step = bare(node);
+		const source = this.csqlText.slice(step.from, step.to);
+		const complexStep =
+			step.kind === "filter" ||
+			step.kind === "call" ||
+			(step.kind === "axis" && step.value.kind === "call");
+		const declaredGps =
+			step.kind === "name" &&
+			this.state.env.doc.caseTypes
+				?.find((candidate) => candidate.name === rowType)
+				?.properties.some(
+					(property) =>
+						property.name === step.name && property.data_type === "geopoint",
+				);
+		const needsExactStep =
+			complexStep ||
+			(nativeGpsKey &&
+				!declaredGps &&
+				(step.kind === "name" || step.kind === "axis")) ||
+			(step.kind === "name" &&
+				(step.wildcard ||
+					step.name.includes(":") ||
+					!propertyRefSchema.safeParse({
+						kind: "prop",
+						...caseType,
+						property: step.name,
+					}).success)) ||
+			(step.kind === "axis" &&
+				(!source.startsWith("@") ||
+					step.value.kind !== "name" ||
+					!RESERVED_CASE_ATTRIBUTES.has(step.value.name)));
+		if (needsExactStep) {
+			if (holdsMarker(source, this.state.prefix))
+				refuseWith(RUNTIME_NAMES, "csql:hole-in-path");
+			const key = searchIndexStepKey(this.csqlText, step);
+			if (key === undefined)
+				refuseWith(HQ_REFUSES, "csql:invalid-query-function-step");
+			const property: PropertyRef = {
+				kind: "prop",
+				...caseType,
+				property: key,
+				searchIndexKey: "step",
+			};
+			return propertyRefSchema.safeParse(property).success
+				? property
+				: { ...property, searchIndexSource: source };
+		}
 		const anchor = this.anchor(node, rowType);
-		if (anchor.kind !== "term" || anchor.term.kind !== "prop")
-			unrecognizedRow();
+		if (anchor.kind !== "term") unrecognizedRow();
+		if (anchor.term.kind === "case-row-type")
+			return { kind: "prop", ...caseType, property: "case_type" };
+		if (anchor.term.kind !== "prop") unrecognizedRow();
 		return anchor.term;
 	}
 
@@ -1718,11 +2146,35 @@ class CsqlBinder {
 		const valueNode = args[1] as FormSyntax;
 		const literal = stringOf(valueNode);
 		const quantifier = name === "selected-all" ? "all" : "any";
+		const rawValue = bare(valueNode);
+		if (rawValue.kind === "negative")
+			refuseWith(HQ_REFUSES, "csql:negative-raw-selection");
+		if (rawValue.kind === "number") {
+			const source = hqSearchNumberText(
+				this.csqlText.slice(rawValue.from, rawValue.to),
+			);
+			return {
+				kind: "multi-select-contains",
+				property,
+				values: [{ kind: "literal", value: source, serverNumber: true }],
+				quantifier,
+				...(name === "selected-all" && { searchGrouped: true }),
+			};
+		}
+
 		if (
 			literal !== undefined &&
 			this.splitMarkers(literal).every((piece) => piece.kind === "text")
 		) {
-			const tokens = literal.split(/\s+/u).filter((token) => token.length > 0);
+			if (name === "selected-all")
+				return {
+					kind: "multi-select-contains",
+					property,
+					values: [{ kind: "literal", value: literal }],
+					quantifier: "all",
+					searchGrouped: true,
+				};
+			const tokens = searchIndexWords(literal);
 			const values =
 				this.state.proposals && tokens.length > 1 ? tokens : [literal];
 			return {
@@ -1784,27 +2236,20 @@ class CsqlBinder {
 		return where.kind === "match-all" ? undefined : where;
 	}
 
-	subcaseExists(
-		args: readonly FormSyntax[],
-		rowType: string | undefined,
-	): Expression {
+	subcaseExists(args: readonly FormSyntax[]): Expression {
 		if (args.length !== 1 && args.length !== 2) unrecognizedRow();
 		const identifier = stringOf(args[0]);
 		if (identifier === undefined) unrecognizedRow();
 		const { caseType, filter } = this.typedFilter(args[1]);
-		const destination =
-			caseType ??
-			relationDestination(this.state.env.doc, rowType, {
-				kind: "subcase",
-				identifier,
-			});
-		const where = this.relationWhere(filter, destination);
+		const where = this.relationWhere(filter, caseType);
 		return {
 			kind: "exists",
 			via: {
 				kind: "subcase",
 				identifier,
-				...(caseType === undefined ? {} : { ofCaseType: caseType }),
+				...(caseType === undefined
+					? { searchUnqualified: true }
+					: { ofCaseType: caseType }),
 			},
 			...(where === undefined ? {} : { where }),
 		};
@@ -1825,47 +2270,107 @@ class CsqlBinder {
 				? { throughCaseType: caseType }
 				: {}),
 		}));
-		const destination =
-			caseType ??
-			relationDestination(this.state.env.doc, rowType, {
-				kind: "ancestor",
-				steps: path.map((step) => step.name),
+		const candidate = filter === undefined ? undefined : bare(filter);
+		const id =
+			candidate?.kind === "binary" && candidate.op === "="
+				? this.path(candidate.left)
+				: undefined;
+		let where: Expression | undefined;
+		if (
+			caseType === undefined &&
+			candidate?.kind === "binary" &&
+			id?.length === 1 &&
+			id[0].attribute &&
+			id[0].name === "case_id"
+		) {
+			const left = term({
+				kind: "prop",
+				property: "case_id",
+				searchAncestorCaseId: true,
 			});
-		const where = this.relationWhere(filter, destination);
+			const right = this.value(candidate.right, left, false, rowType);
+			if (rejectedSuppliedAncestorIds(right))
+				refuseWith(
+					HQ_REFUSES,
+					"csql:invalid-decoded-json",
+					"csql-fn:unwrap-list",
+				);
+			where = { kind: "eq", left, right };
+		} else where = this.relationWhere(filter, caseType);
 		return {
 			kind: "exists",
 			via: {
 				kind: "ancestor",
 				via: steps as [RelationStep, ...RelationStep[]],
+				...((caseType === undefined || steps.length > 1) && {
+					searchUnqualified: true,
+				}),
 			},
 			...(where === undefined ? {} : { where }),
 		};
 	}
 
-	subcaseCount(
-		at: Extract<FormSyntax, { kind: "call" }>,
-		rowType: string | undefined,
-	): Expression {
+	subcaseCount(at: Extract<FormSyntax, { kind: "call" }>): Expression {
 		if (at.args.length !== 1 && at.args.length !== 2) unrecognizedRow();
 		const identifier = stringOf(at.args[0]);
 		if (identifier === undefined) unrecognizedRow();
 		const { caseType, filter } = this.typedFilter(at.args[1]);
-		const destination =
-			caseType ??
-			relationDestination(this.state.env.doc, rowType, {
-				kind: "subcase",
-				identifier,
-			});
-		const where = this.relationWhere(filter, destination);
+		const where = this.relationWhere(filter, caseType);
 		return {
 			kind: "count",
 			via: {
 				kind: "subcase",
 				identifier,
-				...(caseType === undefined ? {} : { ofCaseType: caseType }),
+				...(caseType === undefined
+					? { searchUnqualified: true }
+					: { ofCaseType: caseType }),
 			},
 			...(where === undefined ? {} : { where }),
 		};
+	}
+}
+
+// eulxml preserves prefixes on a FunctionCall but HQ dispatches using its
+// local name. The first argument of these functions remains its literal
+// native path or index key, including any prefixes inside a Step.
+const CSQL_LITERAL_FIRST_ARGUMENT = new Set([
+	"selected",
+	"selected-any",
+	"selected-all",
+	"starts-with",
+	"fuzzy-match",
+	"fuzzy-date",
+	"phonetic-match",
+	"within-distance",
+	"ancestor-exists",
+]);
+
+function hqDispatchSpelling(node: FormSyntax): FormSyntax {
+	switch (node.kind) {
+		case "group":
+		case "negative":
+			return { ...node, value: hqDispatchSpelling(node.value) };
+		case "binary":
+			return {
+				...node,
+				left: hqDispatchSpelling(node.left),
+				right: hqDispatchSpelling(node.right),
+			};
+		case "call": {
+			const colon = node.name.indexOf(":");
+			const name = colon === -1 ? node.name : node.name.slice(colon + 1);
+			return {
+				...node,
+				name,
+				args: node.args.map((arg, index) =>
+					index === 0 && CSQL_LITERAL_FIRST_ARGUMENT.has(name)
+						? arg
+						: hqDispatchSpelling(arg),
+				),
+			};
+		}
+		default:
+			return node;
 	}
 }
 
@@ -1882,7 +2387,11 @@ function bindCsqlParts(
 			const input = bindDevice(only.input, state);
 			if (input.kind !== "term" || input.term.kind !== "input")
 				unrecognizedRow();
-			const clause = bindCsqlParts(only.body, state, rowType);
+			const clause = bindCsqlParts(
+				only.body,
+				{ ...state, rejects: [...state.rejects, ...only.rejects] },
+				rowType,
+			);
 			if (!("kind" in clause)) return clause;
 			return {
 				kind: "when-input-present",
@@ -1893,23 +2402,30 @@ function bindCsqlParts(
 		const assembled = assemble(parts, state.prefix);
 		let read: ReturnType<typeof readFormSyntax>;
 		try {
-			read = readFormSyntax(assembled.text);
+			read = readFormSyntax(assembled.text, "hq-search");
 		} catch (error) {
 			rethrowWorkStop(error);
 			read = { ok: false, issues: [] };
 		}
 		if (!read.ok || read.node === undefined) {
+			// Diagnose the retained native refusal without admitting a parse
+			// from the more permissive device grammar.
+			const diagnostic = readStoredNameSyntax(assembled.text);
+			if (
+				diagnostic.ok &&
+				diagnostic.node &&
+				unparenthesizedCall(diagnostic.node)
+			)
+				refuseWith(UNPARENTHESIZED, "csql:unparenthesized-call");
 			if (assembled.markers.length > 0)
 				refuseWith(RUNTIME_NAMES, "csql:unparsed-with-holes");
 			unrecognizedRow();
 		}
-		if (unparenthesizedCall(read.node))
-			refuseWith(UNPARENTHESIZED, "csql:unparenthesized-call");
 		const markers = new Map(
 			assembled.markers.map((entry) => [entry.marker, entry.part] as const),
 		);
 		return new CsqlBinder(state, markers, assembled.text).query(
-			read.node,
+			hqDispatchSpelling(read.node),
 			rowType,
 		);
 	} catch (stop) {
@@ -1926,10 +2442,15 @@ function bindCsql(
 	parts: readonly SkeletonPart[],
 	context: ExpressionContext,
 	env: SearchRowEnv,
-	options: { readonly text: string; readonly proposals: boolean },
+	options: {
+		readonly text: string;
+		readonly proposals: boolean;
+		readonly rejects?: readonly FormSyntax[];
+	},
 ): {
 	readonly bound: Bound;
 	readonly tableReads: ReadonlyMap<FormSyntax, Expression>;
+	readonly deviceQueries: ReadonlyMap<FormSyntax, string>;
 } {
 	const state: BindState = {
 		context,
@@ -1937,10 +2458,16 @@ function bindCsql(
 		text: options.text,
 		prefix: markerPrefix(constantTexts(parts)),
 		proposals: options.proposals,
+		rejects: options.rejects ?? [],
 		tableReads: new Map(),
+		deviceQueries: new Map(),
 	};
 	const bound = bindCsqlParts(parts, state, rowCaseType(context));
-	return { bound, tableReads: state.tableReads };
+	return {
+		bound,
+		tableReads: state.tableReads,
+		deviceQueries: state.deviceQueries,
+	};
 }
 
 // ── Acceptance ───────────────────────────────────────────────────────
@@ -2155,53 +2682,40 @@ interface GuardsLevel {
 	readonly respelled?: true;
 }
 
-/** A word HQ's search analyses into one token whatever the analyser's rules for other
- *  scripts: ASCII letters, digits and `_`, which the standard tokenizer joins, within its
- *  255-character token limit. */
-const ONE_TOKEN = /^[A-Za-z0-9_]{1,255}$/u;
-
-/**
- * `node` with each selection respelled as Nova prints the same query to HQ's search.
- * HQ's search names one function `selected` and `selected-any`
- * (`xpath_functions/__init__.py::XPATH_QUERY_FUNCTIONS`), an analysed match on the value's
- * words that any one finds (`query_functions.py::_selected_query`, `es/queries.py::match`),
- * and `selected-all` the match all of them find. So `selected-any(p, 'a b')` finds what
- * `(selected(p, 'a') or selected(p, 'b'))` finds, the spelling Nova prints for a fixed value's
- * words (`csql/emitter.ts::selection`), and `selected-all(p, 'a b')` what
- * `(selected(p, 'a') and selected(p, 'b'))` finds where each word is one token. For a value
- * the device works out Nova prints `selected-any` and `selected-all` (`csql/emitter.ts::selection`),
- * so there `selected` is `selected-any`.
- *
- * HQ's index also keeps the case's name under the key `name` beside `case_name`, both the
- * one `name.exact` field (`case_search/const.py::INDEXED_METADATA_BY_KEY`), so a property
- * step `name` is the `case_name` Nova prints. An attribute `@name` is no property step.
- */
+/** Normalizes HQ's two names for the same any-word match. A selected-all
+ * call keeps its grouping because all words must match the same nested value. */
 function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 	const within = (child: FormSyntax) => hqSelectionSpelling(child, prefix);
 	switch (node.kind) {
-		case "name":
-			return !node.wildcard && node.name === "name"
-				? { ...node, name: "case_name" }
-				: node;
 		case "group":
 		case "negative":
 			return { ...node, value: within(node.value) };
-		case "axis":
-			return node.axis === "attribute"
-				? node
-				: { ...node, value: within(node.value) };
-		case "child":
-			return {
-				...node,
-				...(node.left === undefined ? {} : { left: within(node.left) }),
-				step: within(node.step),
-			};
-		case "filter":
-			return { ...node, base: within(node.base), where: within(node.where) };
 		case "binary":
 			return { ...node, left: within(node.left), right: within(node.right) };
 		case "call": {
-			const args = node.args.map(within);
+			const args = node.args.map((arg, index) =>
+				index === 0 && CSQL_LITERAL_FIRST_ARGUMENT.has(node.name)
+					? arg
+					: within(arg),
+			);
+			if (node.name === "unwrap-list" && args.length === 1) {
+				const json = bare(args[0]);
+				if (json.kind === "string") {
+					try {
+						return {
+							...node,
+							args: [
+								{
+									...json,
+									value: printSearchJson(parseSearchJson(json.value)),
+								},
+							],
+						};
+					} catch (error) {
+						rethrowWorkStop(error);
+					}
+				}
+			}
 			const [property, value] = args;
 			const literal =
 				args.length === 2 && value !== undefined ? bare(value) : undefined;
@@ -2213,22 +2727,15 @@ function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 			if (node.name === "selected" && runtime)
 				return { ...node, name: "selected-any", args };
 			if (
-				(node.name !== "selected-any" && node.name !== "selected-all") ||
+				node.name !== "selected-any" ||
 				property === undefined ||
-				literal?.kind !== "string" ||
+				(literal?.kind !== "string" && literal?.kind !== "number") ||
 				runtime
 			)
 				return { ...node, args };
-			const words = literal.value
-				.split(/\s+/u)
-				.filter((word) => word.length > 0);
-			const all = node.name === "selected-all";
-			if (
-				words.length === 0 ||
-				(all && !words.every((word) => ONE_TOKEN.test(word)))
-			)
-				return { ...node, args };
-			if (words.length === 1) return { ...node, name: "selected", args };
+			if (literal.kind === "number") return { ...node, name: "selected", args };
+			const words = searchIndexWords(literal.value);
+			if (words.length <= 1) return { ...node, name: "selected", args };
 			const at = { from: node.from, to: node.to };
 			const tests = words.map(
 				(word): FormSyntax => ({
@@ -2242,7 +2749,7 @@ function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 				(left, right): FormSyntax => ({
 					...at,
 					kind: "binary",
-					op: all ? "and" : "or",
+					op: "or",
 					left,
 					right,
 				}),
@@ -2257,7 +2764,9 @@ function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 /** Guards: the same CSQL and, hole for hole, the same device values, and no
  *  condition the source fails closed under that Nova's wrapper does not. The
  *  device's day Nova splices in is read first as the source's server
- *  `today()`, then as the device's day the source splices in itself. */
+ *  `today()`, then as the device's day the source splices in itself. A device
+ *  value in `unprinted`, a hole or a choice's condition, is left out of the
+ *  comparison. */
 function guards(
 	row: RowSkeleton,
 	tree: CsqlNode,
@@ -2281,18 +2790,45 @@ function guards(
 	}
 	if (tree.k === "presence") return undefined;
 	if (!rejectsHeld(rejects, tree)) return undefined;
+	if (parts.length === 1 && only?.kind === "choice" && tree.k === "choice") {
+		const condition = printed(tree.condition);
+		if (
+			!unprinted.has(only.condition) &&
+			(condition === undefined || !sameNode(only.condition, condition))
+		)
+			return undefined;
+		const chosen = guards(
+			{ parts: only.then, rejects: [] },
+			tree.then,
+			prefix,
+			unprinted,
+		);
+		const other = guards(
+			{ parts: only.otherwise, rejects: [] },
+			tree.else,
+			prefix,
+			unprinted,
+		);
+		if (chosen !== undefined && other !== undefined)
+			return {
+				deviceDay: chosen.deviceDay || other.deviceDay,
+				guarded: chosen.guarded || other.guarded,
+				...(chosen.respelled || other.respelled ? { respelled: true } : {}),
+			};
+	}
 	const source = sourceText(parts, prefix);
 	if (source === undefined) return undefined;
-	const left = readFormSyntax(source.text);
+	const left = readFormSyntax(source.text, "hq-search");
 	if (!left.ok || left.node === undefined) return undefined;
-	const respelling = hqSelectionSpelling(left.node, prefix);
+	const respelling = hqSelectionSpelling(hqDispatchSpelling(left.node), prefix);
 	const candidate = candidateText(tree, prefix);
 	if (!candidate || source.holes.length !== candidate.holes.length)
 		return undefined;
-	const right = readFormSyntax(candidate.text);
+	const right = readFormSyntax(candidate.text, "hq-search");
 	if (!right.ok || right.node === undefined) return undefined;
 	const same = sameNode(left.node, right.node);
-	const respelled = !same && sameNode(respelling, right.node);
+	const respelled =
+		!same && sameNode(respelling, hqSelectionSpelling(right.node, prefix));
 	if (!same && !respelled) return undefined;
 	const sameHoles = source.holes.every((node, index) => {
 		if (unprinted.has(node)) return true;
@@ -2435,15 +2971,119 @@ export function readSearchFilterRow(
 		return unparsed;
 	}
 	if (!read.ok || read.node === undefined) return unparsed;
-	const source = read.node;
+	const reading = readParsedSearchFilterRow(text, read.node, context, env);
+	if (reading.ok) return reading;
+	const finite = expandFiniteSearchChoice(read.node);
+	if (finite === undefined) return reading;
+	const expanded = readParsedSearchFilterRow(text, finite, context, env);
+	// The row reads only with its choice moved around each whole clause,
+	// which is how Nova prints it: the first publish writes that print in
+	// place of the stored text, so the reading says it respelled the row.
+	if (expanded.ok) return { ...expanded, respelled: true };
+	// Once the clauses have fixed syntax, name any narrower cause we find
+	// in them. This also lets early discovery learn about new worker fields.
+	return "claim" in expanded && expanded.claim.entryId !== RUNTIME_NAMES
+		? expanded
+		: reading;
+}
+
+/** A direct Search answer read observes the same snapshot even when a
+ * choice precedes it. A calculated selector can run device functions. */
+function stableSearchAnswerRead(part: FormSyntax): boolean {
+	if (!readsSearchAnswer(part)) return false;
+	let stable = true;
+	visitSyntax(part, (node) => {
+		if (node.kind === "call" && literalInstanceId(node) === undefined)
+			stable = false;
+	});
+	return stable;
+}
+
+/** Move a choice between fixed pieces of Search syntax around its whole
+ * clause. An earlier operand must be fixed text or a stable answer read.
+ * Later device values are checked as ordinary operands in each clause. */
+function expandFiniteSearchChoice(source: FormSyntax): FormSyntax | undefined {
+	let leaves = 0;
+	let clipped = false;
+	const flatten = (part: FormSyntax): readonly FormSyntax[] => {
+		const at = bare(part);
+		return at.kind === "call" && at.name === "concat"
+			? at.args.flatMap(flatten)
+			: [at];
+	};
+	const normalize = (node: FormSyntax): FormSyntax | undefined => {
+		if (clipped) return undefined;
+		const at = bare(node);
+		const whole = callOf(at, "if", 3);
+		if (whole !== undefined) {
+			const [condition, yes, no] = whole.args as [
+				FormSyntax,
+				FormSyntax,
+				FormSyntax,
+			];
+			const left = normalize(yes);
+			const right = normalize(no);
+			return left === undefined && right === undefined
+				? undefined
+				: { ...whole, args: [condition, left ?? yes, right ?? no] };
+		}
+		if (at.kind !== "call" || at.name !== "concat") return;
+		const expand = (parts: readonly FormSyntax[]): FormSyntax | undefined => {
+			if (leaves >= SENT_TEXTS_LIMIT) {
+				clipped = true;
+				return undefined;
+			}
+			const flattened = parts.flatMap(flatten);
+			const index = flattened.findIndex(
+				(part) => part.kind !== "string" && !stableSearchAnswerRead(part),
+			);
+			const part = flattened[index];
+			const choice = part === undefined ? undefined : callOf(part, "if", 3);
+			if (choice === undefined) {
+				leaves++;
+				if (flattened.some((part) => part.kind !== "string"))
+					return { ...at, args: flattened };
+				const value = flattened.map((part) => stringOf(part) ?? "").join("");
+				return { kind: "string", from: at.from, to: at.to, value };
+			}
+			const [condition, yes, no] = choice.args as [
+				FormSyntax,
+				FormSyntax,
+				FormSyntax,
+			];
+			const before = flattened.slice(0, index);
+			const after = flattened.slice(index + 1);
+			const left = expand([...before, yes, ...after]);
+			if (left === undefined) return undefined;
+			const right = expand([...before, no, ...after]);
+			return right === undefined
+				? undefined
+				: { ...choice, args: [condition, left, right] };
+		};
+		const changed = expand(at.args);
+		return changed?.kind === "call" && changed.name === "if"
+			? changed
+			: undefined;
+	};
+	const result = normalize(source);
+	return clipped ? undefined : result;
+}
+
+function readParsedSearchFilterRow(
+	text: string,
+	source: FormSyntax,
+	context: ExpressionContext,
+	env: SearchRowEnv,
+): SearchRowReading {
 	let firstRefusal: Refusal | undefined;
 	// Where the source's wrapper first differs from Nova's own wrapper of a
 	// reading, for the defect line of a row left unrecognized.
 	let differing: FormSyntax = source;
 	let differs = false;
-	// Whether a binding printed back as the source but at device values that
-	// read a lookup table's row, which Nova's print of them does not write.
-	let tableReadDiffers = false;
+	// The query a binding read where it printed back as the source but at
+	// device values that query the device's own data, which Nova's print of
+	// them does not write.
+	let deviceQueryDiffers: string | undefined;
 	const unrecognized = () =>
 		({
 			ok: false,
@@ -2462,9 +3102,14 @@ export function readSearchFilterRow(
 		const rowContext = withPropertyTypes(context, typing);
 		const emission = emissionContext(rowContext, env);
 		for (const proposals of [true, false]) {
-			const { bound: raw, tableReads } = bindCsql(parts, rowContext, env, {
+			const {
+				bound: raw,
+				tableReads,
+				deviceQueries,
+			} = bindCsql(parts, rowContext, env, {
 				text,
 				proposals,
+				rejects: row.rejects,
 			});
 			if ("unrecognized" in raw) {
 				if (last) return unrecognized();
@@ -2480,6 +3125,7 @@ export function readSearchFilterRow(
 			const bound = typedWhereRequired(
 				typedRelations(raw, rowContext),
 				rowContext,
+				{ searchRow: true },
 			);
 			const refusal = refusalOf(bound, rowContext, env);
 			if (refusal !== undefined) {
@@ -2525,8 +3171,30 @@ export function readSearchFilterRow(
 			);
 			// The typed lookup or positional case read supplies at most one
 			// named value. Its print adds the guards missing in the source.
+			// A named first-row lookup inserts a true() identity even when it
+			// is nested inside a scalar call. Compare the full worker expression
+			// after omitting that identity. Keep every other rewrite withheld.
+			const withoutFilterIdentities = () =>
+				tableReads.size === 0
+					? undefined
+					: guards(
+							row,
+							emitCsqlTree(bound, {
+								...withheld,
+								rewrites: {
+									...withheld.rewrites,
+									withhold: new Set(
+										[...DEVICE_REWRITES].filter(
+											(id) => id !== "filter-identities-dropped",
+										),
+									),
+								},
+							}),
+							prefix,
+						);
 			const level =
 				guards(row, tree, prefix) ??
+				withoutFilterIdentities() ??
 				(positionedReads.size > 0
 					? guards(row, tree, prefix, positionedReads)
 					: undefined);
@@ -2535,7 +3203,17 @@ export function readSearchFilterRow(
 					tableReads.size > 0 &&
 					guards(row, tree, prefix, new Set(tableReads.keys())) !== undefined
 				)
-					tableReadDiffers = true;
+					deviceQueryDiffers ??= "table-lookup";
+				else if (
+					deviceQueries.size > 0 &&
+					guards(
+						row,
+						tree,
+						prefix,
+						new Set([...tableReads.keys(), ...deviceQueries.keys()]),
+					) !== undefined
+				)
+					deviceQueryDiffers ??= [...deviceQueries.values()][0];
 				if (!differs) {
 					differing = wrapperDifference(source, bound, emission) ?? source;
 					differs = true;
@@ -2562,17 +3240,18 @@ export function readSearchFilterRow(
 	// row Nova's to explain, whatever another binding was refused for.
 	if (firstRefusal !== undefined && !differs)
 		return { ok: false, claim: rowClaim(firstRefusal, source) };
-	// A table's row the device reads in a spelling Nova's print does not write
-	// (HQ's page writes a row's column as `rows[1]/column`, which Nova prints
-	// under its guard for no rows) is the device query, not a row Nova cannot
-	// explain.
-	if (tableReadDiffers)
+	// A query of the device's data the row reads in a spelling Nova's print
+	// does not write (HQ's page writes a table row's column as `rows[1]/column`,
+	// which Nova prints under its guard for no rows), the row otherwise
+	// printing back, is the device query, not a row Nova cannot explain. A row
+	// that differs elsewhere stays unrecognized, whatever it queries.
+	if (deviceQueryDiffers !== undefined)
 		return {
 			ok: false,
 			claim: rowClaim(
 				{
 					entryId: DEVICE_QUERY,
-					detail: { name: "_xpath_query", reason: "table-lookup" },
+					detail: { name: "_xpath_query", reason: deviceQueryDiffers },
 				},
 				source,
 			),
@@ -2620,14 +3299,19 @@ export function searchRowLevel(
 		const withheld = withDeviceRewritesWithheld(emission, new Set());
 		if (exact(source, predicate, withheld)) return "guards";
 		const tree = emitCsqlTree(predicate, withheld);
-		if (
-			rowSkeletons(source).some(
+		const matchesGuardedRow = (equivalent: FormSyntax) =>
+			rowSkeletons(equivalent).some(
 				(row) =>
 					guards(row, tree, markerPrefix(constantTexts(row.parts))) !==
 					undefined,
-			)
-		)
-			return "guards";
+			);
+		if (matchesGuardedRow(source)) return "guards";
+		const finite = expandFiniteSearchChoice(source);
+		if (finite !== undefined) {
+			if (exact(finite, predicate, emission)) return "exact";
+			if (exact(finite, predicate, withheld) || matchesGuardedRow(finite))
+				return "guards";
+		}
 		const classes = searchRowRuntimeClasses(predicate);
 		if (
 			!classes.includes("first-lookup-cell") &&
@@ -2673,7 +3357,7 @@ export function searchRowCsql(wrapper: FormSyntax):
 			readonly sent: readonly FormSyntax[];
 	  })
 	| undefined {
-	let { parts } = rowSkeleton(wrapper);
+	let { parts } = rowSkeleton(expandFiniteSearchChoice(wrapper) ?? wrapper);
 	let presence = false;
 	// A presence test inside another's body tests a second field: the CSQL is
 	// the innermost body.
@@ -2697,7 +3381,7 @@ export function searchRowCsql(wrapper: FormSyntax):
 	};
 	const sent: FormSyntax[] = [];
 	for (const text of sentTexts(wrapper, marks, holes)) {
-		const read = readFormSyntax(text);
+		const read = readFormSyntax(text, "hq-search");
 		if (read.ok && read.node !== undefined) sent.push(read.node);
 	}
 	return { ...run, holes, presence, sent };
@@ -2733,7 +3417,7 @@ function csqlRun(parts: readonly SkeletonPart[]):
 	| undefined {
 	const prefix = markerPrefix(constantTexts(parts));
 	const assembled = assemble(parts, prefix);
-	const csql = readFormSyntax(assembled.text);
+	const csql = readFormSyntax(assembled.text, "hq-search");
 	if (!csql.ok || csql.node === undefined) return undefined;
 	const holes = new Map<string, FormSyntax>();
 	const choices = new Map<string, Extract<SkeletonPart, { kind: "choice" }>>();
@@ -2955,9 +3639,39 @@ export function holdsHqConvertedComparison(
 			const leftType = typeAt(comparison.left);
 			const rightType = typeAt(comparison.right);
 			if (leftType === undefined || rightType === undefined) return;
+			const equality = comparison.kind === "eq" || comparison.kind === "neq";
+			const numeric = (type: string) => type === "int" || type === "decimal";
+			const temporal = (type: string) => type === "date" || type === "datetime";
+			// The SQL index selector also covers ordinary comparisons that
+			// retain their existing reader claim.
+			if (
+				(numeric(leftType) && numeric(rightType)) ||
+				(equality &&
+					(leftType === "text" || leftType === "single_select") &&
+					(rightType === "text" || rightType === "single_select")) ||
+				(!equality && temporal(leftType) && leftType === rightType) ||
+				(equality && leftType === "datetime" && rightType === "datetime") ||
+				(equality &&
+					(leftType === "time" || leftType === "date") &&
+					leftType === rightType) ||
+				(equality &&
+					leftType === "text" &&
+					numeric(rightType) &&
+					comparison.right.kind === "term" &&
+					comparison.right.term.kind === "literal" &&
+					typeof comparison.right.term.value === "number") ||
+				(equality &&
+					leftType === "int" &&
+					rightType === "text" &&
+					comparison.right.kind === "term" &&
+					comparison.right.term.kind === "literal" &&
+					typeof comparison.right.term.value === "string" &&
+					canonicalIntegerText(comparison.right.term.value) !== undefined)
+			)
+				return;
 			found =
 				searchIndexedComparison(
-					comparison.kind === "eq" || comparison.kind === "neq",
+					equality,
 					comparison.left,
 					leftType,
 					comparison.right,

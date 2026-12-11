@@ -74,6 +74,7 @@ export const ADVANCED_SLOT_NAMES = [
 	"searchWorkflow",
 	"formsReadSearch",
 	"searchOnClear",
+	"resultRecordTypes",
 ] as const;
 
 /** The stored `caseSearchConfig` keys the advanced cluster owns. */
@@ -84,6 +85,7 @@ export const ADVANCED_CONFIG_KEYS = [
 	"excludedOwnerIds",
 	"workflow",
 	"formsReadSearch",
+	"inactiveFormsReadSearch",
 	"searchOnClear",
 ] as const;
 
@@ -91,6 +93,7 @@ export const ADVANCED_CONFIG_KEYS = [
 export const INTERNAL_SLOT_NAMES = [
 	"searchActionEnabled",
 	"projectSearch",
+	"resultRecordTypes",
 ] as const;
 
 export type DisplaySlotName = (typeof DISPLAY_SLOT_NAMES)[number];
@@ -165,6 +168,16 @@ export function pickSearchActionIntent(config: CaseSearchConfig | undefined): {
 	return isOwnerOnlyCaseSearchConfig(config)
 		? { searchActionEnabled: false }
 		: {};
+}
+
+/** Preserve project and imported result settings across display and advanced edits. */
+export function pickSearchDestinationSettings(
+	config: CaseSearchConfig | undefined,
+): Partial<
+	Pick<OrdinaryCaseSearchConfig, "projectSearch" | "resultRecordTypes">
+> {
+	if (config === undefined || isOwnerOnlyCaseSearchConfig(config)) return {};
+	return pickClusterSlots(config, ["projectSearch", "resultRecordTypes"]);
 }
 
 /**
@@ -279,7 +292,7 @@ export const SEARCH_WORKFLOW_DESCRIPTION = `What the menu opens on. searchFirst 
 export const formsReadSearchInputSchema = z.literal(true).nullable();
 
 export const FORMS_READ_SEARCH_DESCRIPTION =
-	"true runs the search as each form in the menu opens, so the forms can read #search/<name> and what the search found, and a case the worker found is claimed when a form is chosen. Only with searchFirst or skipToResults, in a menu whose forms all work on an existing case, or a case list with no forms; it refuses a Search button display condition and previous after submit, and runs only in Web Apps. null turns it off.";
+	"true runs Search in Basic entries that select records from this menu. A follow-up on that route can read #search/<name> and the results. Advanced forms select cases from the worker's device, even when their menu saves this setting for other routes. Ordinary registration and survey forms can stay in the menu and open directly when their entries select no records. Use it with searchFirst or skipToResults in Web Apps. Search button display conditions and previous after submit are unavailable with this setting. null turns it off.";
 
 /** The stored `workflow` for what the SA chose: search first is absent. */
 export function storedSearchWorkflow(
@@ -294,6 +307,13 @@ export function storedSearchWorkflow(
  * input boundary.
  */
 export const setCaseSearchAdvancedBodySchema = z.strictObject({
+	resultRecordTypes: z
+		.literal("primary-only")
+		.nullable()
+		.optional()
+		.describe(
+			"For a standalone Search, offer only the menu's main record type while still requesting the additional types. Use null to offer every type on the menu. Omit to keep the setting.",
+		),
 	requestOrder: searchRequestOrderSchema
 		.nullable()
 		.optional()
@@ -330,9 +350,11 @@ export const setCaseSearchAdvancedBodySchema = z.strictObject({
 		.describe(
 			"Set true to search again when a worker clears Search on a desktop Web Apps screen. Smaller screens and Android keep manual search. Null turns it off. Omit to keep the current setting.",
 		),
-	formsReadSearch: formsReadSearchInputSchema.describe(
-		FORMS_READ_SEARCH_DESCRIPTION,
-	),
+	formsReadSearch: z
+		.union([formsReadSearchInputSchema, z.literal("keep")])
+		.describe(
+			`${FORMS_READ_SEARCH_DESCRIPTION} Use keep to retain the saved choice. A menu opening on the case list keeps it for a later switch to Search first or Results first.`,
+		),
 });
 
 // ── Input schemas — display cluster ─────────────────────────────────

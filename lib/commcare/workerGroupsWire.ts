@@ -28,13 +28,19 @@ export const GROUP_OWNER_ASSERTION = {
 export const GROUP_OWNER_MESSAGE =
 	"This form needs one group to own the new case. Your supervisor can check which case-sharing group or place you belong to.";
 
-// Mirrors xform.py's three autoset predicates. An active explicit owner write
-// or an advanced extension-only open keeps HQ's unowned create and later updates.
+// HQ leaves the create owner to the relationship calculation when a question
+// sets a link's relationship. An explicit owner is emitted as an update.
 export function advancedAutosetsOwner(action: AdvancedOpenCaseAction) {
 	return (
 		!Object.hasOwn(action.case_properties, "owner_id") &&
+		!action.case_indices.some((index) => index.relationship === "question") &&
 		(!action.case_indices.length ||
-			action.case_indices.some((index) => index.relationship !== "extension"))
+			(!action.case_indices.some(
+				({ relationship }) => relationship === "question",
+			) &&
+				action.case_indices.some(
+					({ relationship }) => relationship === "child",
+				)))
 	);
 }
 export function basicAutosetsOwner(actions: FormActions) {

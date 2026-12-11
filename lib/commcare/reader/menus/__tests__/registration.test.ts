@@ -182,14 +182,6 @@ describe("the hidden registration menu", () => {
 			},
 		],
 		[
-			"media on the block",
-			(app: AppJson) => {
-				block(app).media_image = {
-					en: "jr://file/commcare/image/register.png",
-				};
-			},
-		],
-		[
 			"a relevancy other than the search finding nothing",
 			(app: AppJson) => {
 				block(app).relevancy_expression = "true()";
@@ -342,13 +334,20 @@ describe("a stored registration block, read by the first rule that matches", () 
 		);
 	});
 
-	it("refuses a host some form of which needs no case", async () => {
-		const reading = await readMenusOf(always(), (app) => {
-			(app.modules[1]?.forms[0] as JsonObject).requires = "none";
-		});
-		expect(codesOf(reading)).toContain(
-			`${M}/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case`,
+	it("keeps a saved Register action when the list's other command opens without a case", async () => {
+		const ctx = await stagesOver(
+			always(),
+			(app) => {
+				(app.modules[1]?.forms[0] as JsonObject).requires = "none";
+			},
+			THROUGH_MENUS,
 		);
+		const register = draftMenu(ctx, "Registration").forms[0];
+		expect(draftMenu(ctx, "Patients").module.caseListRegistrationForm).toEqual({
+			kind: "always",
+			formUuid: register?.uuid,
+			afterSubmit: "case-list",
+		});
 	});
 
 	it("drops the block on a top-level menu that shows its forms above", async () => {
@@ -365,33 +364,121 @@ describe("a stored registration block, read by the first rule that matches", () 
 		).toBeUndefined();
 	});
 
-	it("refuses the block on a child menu that shows its forms above", async () => {
+	it("accounts for translated media on a Register action hidden by Display Only Forms", async () => {
 		const reading = await readMenusOf(always(), (app) => {
-			const host = app.modules[1] as JsonObject;
+			const host = app.modules[1];
 			host.put_in_root = true;
-			host.root_module_id = (app.modules[0] as JsonObject).unique_id;
+			const action = host.case_list_form as JsonObject;
+			action.media_image = { en: "jr://file/commcare/image/register.png" };
+			action.media_audio = { en: "jr://file/commcare/audio/register.mp3" };
+			app.translations = {
+				en: {
+					"case_list_form.m1.icon": "https://example.invalid/register.png",
+					"case_list_form.m1.audio": "./register.mp3",
+				},
+			};
 		});
-		expect(codesOf(reading)).toContain(
-			`${M}/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case`,
-		);
+		expect(reading.findings).toEqual([]);
+		if (reading.doc === undefined)
+			throw Error("The displayed forms did not read.");
+		expect(
+			moduleNamed(reading.doc, "Patients").caseListRegistrationForm,
+		).toBeUndefined();
 	});
 
-	it("refuses the block on a menu above whose list is a tile", async () => {
-		const reading = await readMenusOf(always(), (app) => {
-			const host = app.modules[1] as JsonObject;
-			host.put_in_root = true;
-			const details = host.case_details as JsonObject;
-			(details.short as JsonObject).case_tile_template = "icon_text_grid";
-		});
-		expect(codesOf(reading)).toContain(
-			`${M}/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile`,
-		);
-	});
+	it.each([
+		[false, false, false],
+		[true, false, true],
+		[true, true, false],
+	])(
+		"keeps a hidden button only if it also returns to the displayed menu (shared form %s, explicit destination %s)",
+		async (sharesForm, explicitDestination, hasReturn) => {
+			const input = buildDoc({
+				modules: [
+					{ name: "Registration", caseType: "patient", forms: [register] },
+					{ name: "Patients", caseType: "patient", forms: [visit] },
+					{
+						name: "Extra visits",
+						caseType: "patient",
+						forms: [{ ...visit, name: "Extra visit" }],
+					},
+				],
+			});
+			const reading = await readMenusOf(input, (app) => {
+				const [registration, parent, host] = app.modules;
+				host.put_in_root = true;
+				host.root_module_id = parent.unique_id;
+				const action = {
+					...block(app, 2),
+					form_id: registration.forms[0].unique_id,
+					post_form_workflow: "default",
+				};
+				host.case_list_form = action;
+				if (sharesForm)
+					parent.case_list_form = {
+						...action,
+						post_form_workflow: "case_list",
+					};
+				if (explicitDestination)
+					registration.forms[0].post_form_workflow = "root";
+			});
+			expect(codesOf(reading)).toEqual([]);
+			const doc = reading.doc as BlueprintDoc;
+			const dormant = moduleNamed(doc, "Extra visits").dormantRegistrationMedia;
+			expect(dormant?.postSubmit).toEqual(hasReturn ? "new-case" : undefined);
+		},
+	);
 
 	it.each([false, true])(
-		"binds the child operation and the selected parent that actually open from each list, advanced = %s",
-		async (advanced) => {
-			const reading = await readMenusOf(caseListActionRolesFixture(advanced));
+		"keeps registration on a Display Only Forms tile, nested = %s",
+		async (nested) => {
+			const reading = await readMenusOf(always(), (app) => {
+				const host = app.modules[1] as JsonObject;
+				host.put_in_root = true;
+				if (nested)
+					host.root_module_id = (app.modules[0] as JsonObject).unique_id;
+				const { short } = host.case_details as { short: JsonObject };
+				short.case_tile_template = "custom";
+				short.columns = [
+					{
+						model: "case",
+						field: "name",
+						header: { en: "Name" },
+						format: "plain",
+						grid_x: 0,
+						grid_y: 0,
+						width: 6,
+						height: 1,
+						horizontal_align: "left",
+						vertical_align: "start",
+						font_size: "medium",
+					},
+				];
+			});
+			expect(codesOf(reading)).toEqual([]);
+			const doc = reading.doc as BlueprintDoc;
+			expect(
+				moduleNamed(doc, "Patients").caseListRegistrationForm,
+			).toMatchObject({
+				kind: "always",
+				formUuid: formNamed(doc, "Register").uuid,
+				afterSubmit: "case-list",
+			});
+		},
+	);
+
+	it.each([
+		{ advanced: false, surveyBesideRegisterList: false },
+		{ advanced: true, surveyBesideRegisterList: false },
+		{ advanced: false, surveyBesideRegisterList: true },
+	])(
+		"binds the child operation and the selected parent from each list (advanced source $advanced, survey beside list $surveyBesideRegisterList)",
+		async ({ advanced, surveyBesideRegisterList }) => {
+			const reading = await readMenusOf(
+				caseListActionRolesFixture(advanced, {
+					surveyBesideRegisterList,
+				}),
+			);
 			expect(codesOf(reading)).toEqual([]);
 			const doc = reading.doc as BlueprintDoc;
 			const child = moduleNamed(doc, "New members").caseListRegistrationForm;
@@ -681,6 +768,50 @@ describe("the rows a block meets after its own registration", () => {
 		});
 	});
 
+	it("refuses a return through a first menu of another type from a registration that holds none of its case", async () => {
+		const household = {
+			...visit,
+			name: "Household visit",
+			fields: [
+				f({
+					kind: "text",
+					id: "notes",
+					caseWrite: { caseType: "household", property: "notes" },
+				}),
+			],
+		};
+		const doc = produce(
+			buildDoc({
+				modules: [
+					{ name: "Households", caseType: "household", forms: [household] },
+					{
+						name: "Follow up",
+						caseType: "patient",
+						forms: [{ ...visit, name: "Check in" }],
+					},
+					{ name: "Registration", caseType: "patient", forms: [register] },
+				],
+			}),
+			(draft) => {
+				const [households, followUp] = draft.moduleOrder;
+				const above = draft.modules[households as string];
+				const host = draft.modules[followUp as string];
+				if (above === undefined || host === undefined) return;
+				above.formsInMenuAbove = true;
+				host.parentModuleUuid = households;
+				host.caseListRegistrationForm = {
+					kind: "always",
+					formUuid: testUuid("reg"),
+					afterSubmit: "case-list",
+				};
+			},
+		);
+		const reading = await readMenusOf(doc);
+		expect(codesOf(reading)).toEqual([
+			"menus-and-case-lists/first-menu-registration-return-without-a-compatible-case",
+		]);
+	});
+
 	it.each(["Patients", "Registration"] as const)(
 		"reads back a list action where %s is an advanced menu, as Nova publishes it",
 		async (name) => {
@@ -764,40 +895,12 @@ describe("the rows a block meets after its own registration", () => {
 			`${M}/case-list-form-missing-not-a-registration-form-toggle-off-or`,
 			`${M}/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile`,
 		],
-		[
-			"a child host above before a form of it that needs no case",
-			(app: AppJson) => {
-				const host = app.modules[1] as AppJson["modules"][number];
-				host.put_in_root = true;
-				host.root_module_id = (app.modules[0] as JsonObject).unique_id;
-				(host.forms[0] as JsonObject).requires = "none";
-			},
-			`${M}/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case`,
-			`${M}/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case`,
-		],
-		[
-			"a host some form of which needs no case before a child registration",
-			(app: AppJson) => {
-				(app.modules[1]?.forms[0] as JsonObject).requires = "none";
-				(app.modules[0] as JsonObject).case_type = "household";
-				const form = app.modules[0]?.forms[0] as JsonObject;
-				const actions = form.actions as JsonObject;
-				actions.subcases = [
-					{
-						doc_type: "OpenSubCaseAction",
-						case_type: "patient",
-						case_name: "/data/name",
-						condition: { doc_type: "FormActionCondition", type: "always" },
-						repeat_context: "",
-					},
-				];
-			},
-			`${M}/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case`,
-			`${M}/case-list-form-pointing-at-a-form-whose-one-registration-of-the-type-is-a-child-case`,
-		],
 	] as const)("takes the earlier row: %s", async (_, edit, earlier, later) => {
 		const ctx = await stagesOver(always(), edit, THROUGH_MENUS);
-		const codes = ctx.close().findings.map((finding) => finding.code);
+		const codes = ctx
+			.close()
+			.findings.filter(({ place }) => "menu" in place && place.menu === 1)
+			.map((finding) => finding.code);
 		if (earlier !== undefined) expect(codes).toContain(earlier);
 		expect(codes).not.toContain(later);
 	});

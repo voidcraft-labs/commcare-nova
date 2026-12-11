@@ -12,8 +12,12 @@
 // tile needs because it draws no header row.
 
 "use client";
-import { renderColumnCell } from "@/components/builder/case-list-config/columnCellRenderer";
+import {
+	renderCalculatedDetailCell,
+	renderColumnCell,
+} from "@/components/builder/case-list-config/columnCellRenderer";
 import { type CaseProperty, tileCellOnlyOnAndroid } from "@/lib/domain";
+import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import { caseColumnLabel } from "@/lib/preview/caseColumnLabel";
 import type { TileGridProjection } from "@/lib/preview/caseTileLayout";
 import {
@@ -23,7 +27,10 @@ import {
 } from "@/lib/preview/caseTileRendering";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
 import { columnRawText } from "@/lib/preview/columnDisplay";
-import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
+import type {
+	CalculatedValue,
+	CaseRowWithCalculated,
+} from "@/lib/preview/engine/caseDataBindingTypes";
 import { usePreviewPlatformRules } from "@/lib/session/hooks";
 
 /**
@@ -39,16 +46,22 @@ import { usePreviewPlatformRules } from "@/lib/session/hooks";
  */
 export type CaseTileSurface = "results" | "persistent" | "detail";
 
-interface CaseTileProps {
+type CaseTileProps = {
 	readonly projection: TileGridProjection;
 	/** The columns the tile carries, in the order the projection placed them. */
 	readonly columns: readonly TileResultsColumn[];
-	readonly row: CaseRowWithCalculated;
 	readonly caseProperties: readonly CaseProperty[];
 	readonly displayContext: ColumnDisplayContext;
 	readonly surface: CaseTileSurface;
 	readonly className?: string;
-}
+	readonly groupedBody?: boolean;
+} & (
+	| { readonly row: CaseRowWithCalculated; readonly fixture?: never }
+	| {
+			readonly row?: never;
+			readonly fixture: Readonly<Record<string, CalculatedValue>>;
+	  }
+);
 
 /** Visible tile content sits above the Results row's stretched primary
  *  button. Ordinary text passes pointer input through to that button;
@@ -71,10 +84,12 @@ export function CaseTile({
 	projection,
 	columns,
 	row,
+	fixture,
 	caseProperties,
 	displayContext,
 	surface,
 	className,
+	groupedBody = false,
 }: CaseTileProps) {
 	const platformRules = usePreviewPlatformRules();
 	const byUuid = new Map<string, TileResultsColumn>(
@@ -94,6 +109,32 @@ export function CaseTile({
 				const entry = byUuid.get(cell.columnUuid);
 				if (entry === undefined) return null;
 				const plan = planTileCell(cell, platformRules);
+				const zeroWidth = tileCellOnlyOnAndroid(
+					entry.column,
+					entry.column.tile,
+				);
+				const androidDrawsZeroWidth =
+					platformRules.searchOnlyTileCell === "drawn";
+				const bodyDrawsZeroWidth =
+					groupedBody && !androidDrawsZeroWidth && zeroWidth;
+				const rawText =
+					zeroWidth || entry.rawValue
+						? entry.column.kind === "calculated"
+							? String((row?.calculated ?? fixture)?.[entry.column.uuid] ?? "")
+							: row && columnRawText(entry.column, row, displayContext.reading)
+						: undefined;
+				const formatContext =
+					platformRules.linkColumnInList === "raw-text"
+						? {
+								...displayContext,
+								tileText: "html" as const,
+								caseImagePresentation:
+									surface === "detail" &&
+									displayContext.caseImagePresentation === "row"
+										? ("row" as const)
+										: ("tile" as const),
+							}
+						: displayContext;
 				const label = caseColumnLabel(
 					entry.column,
 					caseProperties,
@@ -114,8 +155,7 @@ export function CaseTile({
 						{/* A hidden column that still orders the list holds its square
 						 *  and shows nothing: the device's zero-width sort carrier. */}
 						{!entry.valueHidden &&
-							(!tileCellOnlyOnAndroid(entry.column, entry.column.tile) ||
-								platformRules.searchOnlyTileCell === "drawn") && (
+							(!zeroWidth || androidDrawsZeroWidth || bodyDrawsZeroWidth) && (
 								<>
 									{entry.prefixLabel ? (
 										<span>
@@ -125,24 +165,27 @@ export function CaseTile({
 									) : (
 										<span className="sr-only">{label}: </span>
 									)}
-									{tileCellOnlyOnAndroid(entry.column, entry.column.tile) ||
-									entry.rawValue
-										? String(
-												entry.column.kind === "calculated"
-													? (row.calculated[entry.column.uuid] ?? "")
-													: (columnRawText(
-															entry.column,
-															row,
-															displayContext.reading,
-														) ?? ""),
-											)
-										: renderColumnCell(
-												entry.column,
-												row,
-												platformRules.linkColumnInList === "raw-text"
-													? { ...displayContext, tileText: "html" }
-													: displayContext,
-											)}
+									{bodyDrawsZeroWidth ? (
+										<span data-grouped-tile-value="">
+											<PreviewMarkdown
+												rendering={PREVIEW_LABEL_RENDERING}
+												inline
+											>
+												{rawText ?? ""}
+											</PreviewMarkdown>
+										</span>
+									) : rawText !== undefined ? (
+										rawText
+									) : row ? (
+										renderColumnCell(entry.column, row, formatContext)
+									) : (
+										entry.column.kind === "calculated" &&
+										renderCalculatedDetailCell(
+											entry.column,
+											fixture[entry.column.uuid],
+											formatContext,
+										)
+									)}
 								</>
 							)}
 					</div>

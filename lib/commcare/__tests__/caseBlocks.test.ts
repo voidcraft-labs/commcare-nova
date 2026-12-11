@@ -164,6 +164,38 @@ it("binds updates to the supplied selected-case identity, and writes no preload"
 	).toEqual([]);
 });
 
+it("keeps a question-presence guard on a Save to Case create", () => {
+	const doc = caseOperationFixture("sequence");
+	const form = Object.values(doc.forms)[0];
+	const operation = form.caseOperations?.find(
+		({ action }) => action === "create",
+	);
+	const key = Object.values(doc.fields).find(({ id }) => id === "key");
+	if (!operation || !key)
+		throw new Error("The form needs a create and its optional answer.");
+	operation.writes = [
+		{
+			property: "source_id",
+			value: { kind: "term", term: { kind: "field", uuid: key.uuid } },
+			requiresPresentAnswer: true,
+		},
+	];
+	const hq = expandDoc(doc);
+	const zip = new AdmZip(
+		compileCcz(hq, doc.appName, doc, { runtimeTarget: TEST_RUNTIME_TARGET }),
+	);
+	const output = read(zip.readAsText("modules-0/forms-0.xml"));
+	const [write] = output.modelNodes.filter(
+		(node) =>
+			node.name === "bind" &&
+			node.attribs.nodeset?.endsWith("/case/update/source_id"),
+	);
+	expect(write?.attribs).toMatchObject({
+		calculate: "/data/key",
+		relevant: "count(/data/key) > 0",
+	});
+});
+
 // HQ's build writes a row saved only when the answer changed with the
 // comparison `XFormCaseBlock.add_case_updates` adds under
 // `SAVE_ONLY_EDITED_FORM_FIELDS`, and a key through an index into a block of
@@ -274,6 +306,26 @@ it("states a yes-or-no question's own truth as a close condition", () => {
 		relevant: "/data/done",
 	});
 });
+
+it.each(["household.ref", "café"])(
+	"names a child's index element %s, an XML name HQ keeps as the reference ID",
+	(referenceId) => {
+		// HQ's build names the index element by `reference_id`, and Core reads
+		// a dotted or non-ASCII XML name there, so Nova's block does too.
+		const actions = emptyFormActions();
+		actions.open_case.condition = alwaysCondition();
+		actions.open_case.name_update.question_path = "/data/patient_name";
+		actions.subcases = [{ ...subcase(), reference_id: referenceId }];
+		const output = read(addCaseBlocks(host(), actions, "patient"));
+		const visit = child(child(output.data, "subcase_0"), "case");
+		expect(child(child(visit, "index"), referenceId).attribs).toEqual({
+			case_type: "patient",
+		});
+		expect(output.bind(`/data/subcase_0/case/index/${referenceId}`)).toEqual(
+			expect.objectContaining({ calculate: "/data/case/@case_id" }),
+		);
+	},
+);
 
 it("joins parent and child create IDs, merges name requirements, and guards child property writes", () => {
 	const actions = emptyFormActions();

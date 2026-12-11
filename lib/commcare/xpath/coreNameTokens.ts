@@ -66,14 +66,15 @@ function names(length: NameLength): ExternalTokenizer {
 		consume(initial);
 		let token = localName;
 		if (input.next === 58) {
-			// A single colon joins names; the grammar owns "::".
-			const second = length(input, 1, true);
+			// The grammar owns "::", not QName.
+			const start = 1;
+			const second = length(input, start, true);
 			if (second) {
-				input.advance();
+				input.advance(start);
 				consume(second);
 				token = qualifiedName;
-			} else if (!variable && input.peek(1) === 42) {
-				input.advance(2);
+			} else if (!variable && input.peek(start) === 42) {
+				input.advance(start + 1);
 				token = qualifiedWildcard;
 			}
 		}

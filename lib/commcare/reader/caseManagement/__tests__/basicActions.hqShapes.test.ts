@@ -3,6 +3,8 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, type FormSpec, f } from "@/lib/__tests__/docHelpers";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -10,6 +12,7 @@ import {
 	NEW_APP_SETTINGS,
 	plainColumn,
 } from "@/lib/domain";
+import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
 import { formField, term } from "@/lib/domain/expression";
 import {
 	clockKeepingJoin,
@@ -275,7 +278,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 	// it binds with no type, so a Hidden Value bound `xsd:dateTime` saves its
 	// day alone there (Core's `Recalculate.wrapData`), while Nova saves a date
 	// and time through its `nova_datetime_` sibling, which keeps the moment.
-	it("refuses a Hidden Value bound `xsd:dateTime` that an update names straight, and reads it through Nova's sibling", async () => {
+	it("keeps the distinct day and instant saves of a calculated clock", async () => {
 		const doc = buildDoc({
 			caseTypes: [
 				{
@@ -324,7 +327,6 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 				},
 			],
 		});
-		const STRAIGHT = `${F}/a-date-and-time-saved-straight-in-no-shape-nova-keeps`;
 		const throughSibling = await readCases(doc);
 		expect(codes(throughSibling)).toEqual([]);
 		const straight = await readCases(doc, {
@@ -338,7 +340,25 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 					"/data/seen";
 			},
 		});
-		expect(codes(straight)).toContain(STRAIGHT);
+		expect(codes(straight)).toEqual([]);
+		for (const [variant, fieldPath, type] of [
+			[throughSibling, "/data/nova_datetime_seen", "datetime"],
+			[straight, "/data/seen", "date"],
+		] as const) {
+			const whole = await variant.whole;
+			if (whole?.kind !== "read")
+				throw new Error(JSON.stringify(whole?.findings));
+			const held = whole.draft.doc;
+			expect(held.caseTypes?.[0]?.properties).toContainEqual(
+				expect.objectContaining({ name: "seen_at", data_type: type }),
+			);
+			const plan = planFormCaseWire(held, Object.values(held.forms)[0].uuid);
+			expect(plan.kind).toBe("basic");
+			if (plan.kind === "basic")
+				expect(plan.actions.update_case.update.seen_at?.question_path).toBe(
+					fieldPath,
+				);
+		}
 	});
 
 	it("keeps an explicitly typed hidden stamp separate from the day Case Management writes", async () => {
@@ -695,41 +715,22 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 		);
 	});
 
-	const NON_ASCII = `${F}/update-key-holding-a-non-ascii-core-name-character`;
-	it("refuses a key holding a non-ASCII name character, recorded at the map and the keys above it", async () => {
-		const reading = await readCases(app([visit]), {
-			edit: (json) => {
-				const update = actionsOf(json).update_case.update as Record<
-					string,
-					unknown
-				>;
-				update.aΩ = { question_path: "/data/other" };
-			},
+	it("keeps the exact Unicode key in a Basic action", async () => {
+		const reading = await readMenusOf(app([visit]), (json) => {
+			const update = actionsOf(json as AppJson).update_case.update as Record<
+				string,
+				unknown
+			>;
+			update.aΩ = { question_path: "/data/other" };
 		});
-		expect(codes(reading)).toContain(NON_ASCII);
-		// The refusal names the map's own key, whose value is the map, so it is
-		// recorded at the map, where the map's held claim stands too, and where the
-		// lane's manifest check reads the key's use; and at each key above it the
-		// entry names, which its class is a fact about too (`Accounting.findingAt`'s
-		// `#recordAround`). The refusal's own record also names the key it reads.
-		const refusal = [...reading.ctx.close().claims.records()].filter(
-			(one) => one.entry === NON_ASCII,
-		);
-		const at = (where: string, key: string) => ({
-			artifact: "app.json",
-			where: `/modules/0/forms/0/${where}`,
-			key,
-			entry: NON_ASCII,
-			standing: "not-yet",
-		});
-		expect(refusal).toEqual([
-			at("actions", "schema:Form.actions"),
-			at("actions/update_case", "schema:FormActions.update_case"),
-			{
-				...at("actions/update_case/update", "schema:UpdateCaseAction.update"),
-				at: "/modules/0/forms/0/actions/update_case/update/aΩ",
-			},
-		]);
+		expect(codesOf(reading)).toEqual([]);
+		expect(
+			Object.values(reading.doc?.forms ?? {}).flatMap((form) =>
+				(form.caseOperations ?? []).flatMap(
+					(operation) => operation.writes ?? [],
+				),
+			),
+		).toContainEqual(expect.objectContaining({ property: "aΩ" }));
 	});
 
 	describe("a write through an index", () => {
@@ -849,8 +850,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			expect(
 				ownWrites(reading).find((one) => one.property === "size")?.via,
 			).toEqual([{ identifier: "host", throughCaseType: "household" }]);
-			// The household's child case stores a `reference_id` Nova refuses at its own form; the
-			// visit's write through it raises nothing.
+			// The household's registration declares the link used by the visit.
 			const visitFindings = reading.findings.filter(
 				(one) =>
 					one.code.startsWith(`${F}/`) &&
@@ -965,7 +965,197 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			}
 		});
 
-		it("refuses a write through an index no link fixes", async () => {
+		// A case can link to the worker's own record by `user` (a Nova link to
+		// the worker record, or HQ's open action indexing the usercase load).
+		// The record is no authorable type, so the write follows the restored
+		// link, and the submission applies the worker record's key rules.
+		it("holds a save through a user link the app types as the worker's record", async () => {
+			const doc = produce(app([visit]), (draft) => {
+				draft.caseTypes = [
+					{
+						name: "patient",
+						properties: [],
+						relations: [
+							{
+								identifier: "user",
+								targetType: "commcare-user",
+								relationship: "child",
+							},
+						],
+					},
+				];
+			});
+			for (const key of ["user/size", "user/parent/size"]) {
+				const reading = await readCases(doc, {
+					edit: (json) => {
+						const update = actionsOf(json).update_case.update as Record<
+							string,
+							unknown
+						>;
+						update[key] = { question_path: "/data/other" };
+					},
+				});
+				expect(codes(reading), key).toEqual([]);
+				expect(ownWrites(reading), key).toContainEqual(
+					expect.objectContaining({
+						property: "size",
+						via: key
+							.split("/")
+							.slice(0, -1)
+							.map((identifier) => ({ identifier })),
+						fromLinkedRecord: true,
+					}),
+				);
+				expect(
+					entriesAt(
+						reading.ctx.close(),
+						"/modules/0/forms/0/actions/update_case/update",
+					),
+					key,
+				).toContain(
+					key === "user/size"
+						? `${F}/answer-through-the-selected-records-user-link`
+						: `${F}/answer-through-an-ordered-case-link-path`,
+				);
+				if (reading.whole?.kind !== "read")
+					throw new Error(JSON.stringify(reading.whole));
+				const kept = reading.whole.draft.doc;
+				const wire = planFormCaseWire(
+					kept,
+					kept.formOrder[kept.moduleOrder[0]][0],
+				);
+				if (wire.kind !== "basic")
+					throw new Error("Expected basic Case Management.");
+				expect(wire.actions.update_case.update[key]).toMatchObject({
+					question_path: "/data/other",
+				});
+			}
+		});
+
+		// HQ's build writes a key read from an `<upload>` into the reached case
+		// block's `<attachment>` (`XFormCaseBlock.add_case_updates` over
+		// `is_attachment`, which `make_parent_case_block` shares), so a key
+		// through any link is the upload question's row, as one on the case.
+		it.each(["host/photo", "parent/photo", "user/parent/photo"])(
+			"reads an upload saved through `%s` as the upload question's write",
+			async (key) => {
+				const doc = app([
+					{
+						...visit,
+						fields: [...visit.fields, f({ kind: "image", id: "photo" })],
+					},
+				]);
+				const reading = await readCases(doc, {
+					edit: (json) => {
+						const update = actionsOf(json).update_case.update as Record<
+							string,
+							unknown
+						>;
+						update[key] = { question_path: "/data/photo" };
+					},
+				});
+				expect(codes(reading)).toEqual([
+					`${F}/update-from-an-upload-question-attachment-mode`,
+				]);
+			},
+		);
+
+		it("follows a typed parent and user path beside a separate worker write", async () => {
+			const doc = produce(app([workerVisit], [household]), (draft) => {
+				draft.caseTypes ??= [];
+				draft.caseTypes.push({
+					name: "patient",
+					properties: [],
+					relations: [
+						{
+							identifier: "parent",
+							targetType: "household",
+							relationship: "child",
+						},
+					],
+				});
+				draft.caseTypes?.push({
+					name: "household",
+					properties: [],
+					relations: [
+						{
+							identifier: "user",
+							targetType: "district",
+							relationship: "child",
+						},
+					],
+				});
+				draft.caseTypes?.push({ name: "district", properties: [] });
+			});
+			const reading = await readCases(doc, {
+				edit: (json) => {
+					const updates = actionsOf(json).update_case.update as Record<
+						string,
+						unknown
+					>;
+					updates["parent/user/remarks"] = { question_path: "/data/notes" };
+				},
+			});
+			expect(codes(reading)).toEqual([]);
+			expect(ownWrites(reading)).toContainEqual(
+				expect.objectContaining({
+					property: "remarks",
+					fromLinkedRecord: true,
+					via: [{ identifier: "parent" }, { identifier: "user" }],
+				}),
+			);
+			expect(reading.whole?.kind).toBe("read");
+		});
+
+		it.each(["parent", "host"])(
+			"keeps the calendar day and edited mode through %s",
+			async (identifier) => {
+				const doc = app([
+					{
+						...visit,
+						fields: [...visit.fields, f({ id: "seen", kind: "datetime" })],
+					},
+				]);
+				const reading = await readCases(doc, {
+					saveOnlyEditedApplied: true,
+					edit: (json) => {
+						const updates = actionsOf(json).update_case.update as Record<
+							string,
+							unknown
+						>;
+						updates[`${identifier}/visit_day`] = {
+							question_path: "/data/seen",
+							update_mode: "edit",
+						};
+					},
+				});
+				expect(codes(reading)).toEqual([]);
+				expect(ownWrites(reading)).toContainEqual(
+					expect.objectContaining({
+						property: "visit_day",
+						fromLinkedRecord: true,
+						onlyIfChanged: true,
+						via: [{ identifier }],
+						value: expect.objectContaining({ kind: "date-coerce" }),
+					}),
+				);
+				if (reading.whole?.kind !== "read")
+					throw new Error(JSON.stringify(reading.whole));
+				const kept = reading.whole.draft.doc;
+				const formUuid = kept.formOrder[kept.moduleOrder[0]][0];
+				const wire = planFormCaseWire(kept, formUuid);
+				if (wire.kind !== "basic")
+					throw new Error("Expected basic Case Management.");
+				expect(
+					wire.actions.update_case.update[`${identifier}/visit_day`],
+				).toMatchObject({
+					question_path: "/data/seen",
+					update_mode: "edit",
+				});
+			},
+		);
+
+		it("reads a host write without imposing a destination type", async () => {
 			const reading = await readCases(app([visit]), {
 				edit: (json) => {
 					const update = actionsOf(json).update_case.update as Record<
@@ -975,8 +1165,13 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 					update["host/size"] = { question_path: "/data/other" };
 				},
 			});
-			expect(codes(reading)).toContain(
-				`${F}/index-path-through-a-case-type-the-app-does-not-fix`,
+			expect(codes(reading)).toEqual([]);
+			expect(ownWrites(reading)).toContainEqual(
+				expect.objectContaining({
+					property: "size",
+					via: [{ identifier: "host" }],
+					fromLinkedRecord: true,
+				}),
 			);
 		});
 
@@ -1299,58 +1494,171 @@ describe("each use of a basic action claimed under its own row", () => {
 		);
 	});
 
-	it("claims a capture's link under that row", async () => {
-		const VISIT = testUuid("hq-shapes-visit");
-		const PICTURE = testUuid("hq-shapes-picture");
-		const doc = buildDoc(
-			{
-				modules: [
-					{
-						name: "Patients",
-						caseType: "patient",
-						forms: [
-							{
-								uuid: "hq-shapes-visit",
-								name: "Visit",
-								type: "followup",
-								fields: [f({ kind: "image", id: "picture", uuid: PICTURE })],
-							},
-						],
+	it.each([
+		["the registration's own case", "head_name"],
+		["the registration's child case", "first_member"],
+	] as const)(
+		"holds the calendar day of a date and time naming %s",
+		async (_named, question) => {
+			const retained = JSON.parse(
+				readFileSync(
+					"proof/hq-apps/hq-case-management/app-source.json",
+					"utf8",
+				),
+			) as { body: AppJson | string };
+			const raw =
+				typeof retained.body === "string"
+					? (JSON.parse(retained.body) as AppJson)
+					: retained.body;
+			const registration = raw.modules[0].forms[0] as unknown as {
+				unique_id: string;
+			};
+			const attachments = raw._attachments as Record<string, string>;
+			const source = `${registration.unique_id}.xml`;
+			const typed = `nodeset="/data/${question}" type="xsd:string"`;
+			expect(attachments[source]).toContain(typed);
+			attachments[source] = attachments[source].replace(
+				typed,
+				`nodeset="/data/${question}" type="xsd:dateTime"`,
+			);
+			const reading = await readCasesOfBody(raw);
+			if (reading.whole?.kind !== "read")
+				throw new Error(JSON.stringify(reading.whole));
+			holdWhole(reading);
+			expect(entries(reading)).toContain(
+				`${F}/a-datetime-question-s-day-as-the-case-name`,
+			);
+			const doc = reading.whole.draft.doc;
+			const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+			expect(planPlacements(doc, formUuid).inexpressible).toEqual([]);
+			const fieldUuid = Object.values(doc.fields).find(
+				(field) =>
+					field.id === question && doc.fieldParent[field.uuid] === formUuid,
+			)?.uuid;
+			if (fieldUuid === undefined) throw new Error(`No ${question} question`);
+			expect(doc.fields[fieldUuid]?.kind).toBe("datetime");
+			const created = doc.forms[formUuid].caseOperations?.find((one) =>
+				question === "head_name"
+					? one.action === "own"
+					: one.action === "create",
+			);
+			expect(created).toMatchObject({
+				placement: { kind: "basic" },
+				name: {
+					kind: "format-date",
+					pattern: "%Y-%m-%d",
+					date: {
+						kind: "date-coerce",
+						value: { kind: "term", term: { kind: "field", uuid: fieldUuid } },
 					},
-				],
-			},
-			(built) => {
-				built.forms[VISIT] = {
-					...built.forms[VISIT],
-					caseOperations: [
+				},
+			});
+			// The action names the question itself, whose untyped leaf keeps
+			// its day, and HQ's build requires it, as Nova does.
+			const plan = planFormCaseWire(doc, formUuid);
+			if (plan.kind !== "basic") throw new Error("Expected a basic form");
+			const actions = plan.actions;
+			expect(
+				question === "head_name"
+					? actions.open_case.name_update.question_path
+					: actions.subcases[0]?.name_update.question_path,
+			).toBe(`/data/${question}`);
+			expect(caseCreateNameFields(doc, formUuid).has(fieldUuid)).toBe(true);
+			// Splitting the question for Web Apps names the case from the joined
+			// value at the same path.
+			const declaration = reading.whole.draft.declaration;
+			if (declaration.kind !== "choices")
+				throw new Error("Expected platform choices");
+			const split = declaration.choices.find((choice) => choice.split);
+			if (!split) throw new Error("Expected the date and time split");
+			const verdict = mutationCommitVerdict(
+				doc,
+				split.mutations,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const splitPlan = planFormCaseWire(verdict.nextDoc, formUuid);
+			if (splitPlan.kind !== "basic") throw new Error("Expected a basic form");
+			expect(
+				question === "head_name"
+					? splitPlan.actions.open_case.name_update.question_path
+					: splitPlan.actions.subcases[0]?.name_update.question_path,
+			).toBe(`/data/${question}`);
+		},
+	);
+
+	it.each([false, true])(
+		"holds a capture link saved to either record, linked = %s",
+		async (linked) => {
+			const VISIT = testUuid("hq-shapes-visit");
+			const PICTURE = testUuid("hq-shapes-picture");
+			const doc = buildDoc(
+				{
+					modules: [
 						{
-							uuid: testUuid("hq-shapes-own"),
-							id: "patient",
-							action: "own",
-							writes: [
+							name: "Patients",
+							caseType: "patient",
+							forms: [
 								{
-									property: "picture_link",
-									value: term({ kind: "capture-link", field: PICTURE }),
+									uuid: "hq-shapes-visit",
+									name: "Visit",
+									type: "followup",
+									fields: [f({ kind: "image", id: "picture", uuid: PICTURE })],
 								},
 							],
-						} as CaseOperation,
+						},
 					],
-				} as never;
-			},
-		);
-		const reading = await readCases(doc, {
-			expand: {
-				attachmentTarget: {
-					origin: "https://india.commcarehq.org",
-					domain: "clinic",
 				},
-			},
-		});
-		expect(codes(reading)).toEqual([]);
-		expect(entries(reading)).toContain(
-			`${F}/capture-link-write-a-hidden-value-whose-calculate-builds-hq-s`,
-		);
-	});
+				(built) => {
+					built.forms[VISIT] = {
+						...built.forms[VISIT],
+						caseOperations: [
+							{
+								uuid: testUuid("hq-shapes-own"),
+								id: "patient",
+								action: "own",
+								writes: [
+									{
+										property: "picture_link",
+										value: term({ kind: "capture-link", field: PICTURE }),
+										...(linked && {
+											via: [{ identifier: "parent" }],
+											fromLinkedRecord: true,
+										}),
+									},
+								],
+							} as CaseOperation,
+						],
+					} as never;
+				},
+			);
+			const reading = await readCases(doc, {
+				expand: {
+					attachmentTarget: {
+						origin: "https://india.commcarehq.org",
+						domain: "clinic",
+					},
+				},
+			});
+			expect(codes(reading)).toEqual([]);
+			expect(entries(reading)).toContain(
+				`${F}/capture-link-write-a-hidden-value-whose-calculate-builds-hq-s`,
+			);
+			if (reading.whole?.kind !== "read")
+				throw new Error(JSON.stringify(reading.whole));
+			const read = reading.whole.draft.doc;
+			const form = read.forms[read.formOrder[read.moduleOrder[0]][0]];
+			expect(form.caseOperations?.[0]?.writes?.[0]).toMatchObject({
+				property: "picture_link",
+				value: { kind: "term", term: { kind: "capture-link" } },
+				...(linked && {
+					via: [{ identifier: "parent" }],
+					fromLinkedRecord: true,
+				}),
+			});
+			holdWhole(reading);
+		},
+	);
 
 	it("records the respelling of `update_case.condition: never` on a registration", async () => {
 		const reading = await readCases(app([registration]), {
@@ -1551,10 +1859,10 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 
 	it.each([
 		["n名字", `${F}/basic-update-key-with-an-unaddressable-uncased-letter`],
-		["estado_é", `${F}/basic-update-key-with-an-accented-latin-name`],
 		["aⅣ", `${F}/basic-update-key-with-a-roman-numeral`],
-		["aЖ", `${F}/basic-update-key-with-a-cyrillic-letter`],
-		["größe", `${F}/basic-update-key-with-an-accented-latin-name`],
+		// Formplayer's lexer reads a Georgian letter, Android API 23's does not, and
+		// Web Apps saves no non-ASCII case element: no worker writes it.
+		["aა", `${F}/update-key-holding-a-non-ascii-core-name-character`],
 		[
 			"note½",
 			`${F}/update-key-holding-a-character-validate-property-accepts-that-is`,
@@ -1577,24 +1885,30 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		["estado_é", "always", "basic-update-key-with-an-accented-latin-name"],
 		["estado_é", "edit", "basic-update-key-with-an-accented-latin-name"],
 		["aЖ", "edit", "basic-update-key-with-a-cyrillic-letter"],
+		["größe", "always", "basic-update-key-with-an-accented-latin-name"],
 	])(
-		"places the Basic mapping of %s in %s mode under its exact refusal",
+		"keeps the Android Basic mapping of %s in %s mode",
 		async (key, update_mode, entry) => {
-			const reading = await readMenusOf(app([visit]), (json) => {
+			const android = produce(app([visit]), (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+			});
+			const reading = await readMenusOf(android, (json) => {
 				const update = actionsOf(json as AppJson).update_case.update as Record<
 					string,
 					unknown
 				>;
 				update[key] = { question_path: "/data/other", update_mode };
 			});
-			expect(atActions(reading)).toEqual([`${F}/${entry}`]);
-			expect(reading.findings).toContainEqual(
-				expect.objectContaining({
-					code: `${F}/${entry}`,
-					standing: "fix-in-hq",
-					detail: { name: key },
-				}),
-			);
+			expect(atActions(reading)).toEqual([]);
+			expect(reading.outcome.kind).toBe("read");
+			if (reading.outcome.kind !== "read")
+				throw new Error(JSON.stringify(reading.findings));
+			expect(reading.outcome.claims.counts[`${F}/${entry}`]).toBeGreaterThan(0);
+			expect(
+				Object.values(
+					reading.outcome.draft.doc.forms,
+				)[0].caseOperations?.flatMap((operation) => operation.writes ?? []),
+			).toContainEqual(expect.objectContaining({ property: key }));
 		},
 	);
 
@@ -1614,8 +1928,32 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		]);
 	});
 
+	it.each(["always", "edit"] as const)(
+		"keeps an Android-readable secondary Basic property mapping in %s mode",
+		async (update_mode) => {
+			const android = produce(app([visit]), (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+			});
+			const read = await readMenusOf(android, (json) => {
+				const action = actionsOf(json as AppJson).update_case;
+				const updates = action.update as Record<string, unknown>;
+				updates.az = { question_path: "/data/other", update_mode: "always" };
+				updates.aЖ = { question_path: "/data/other", update_mode };
+			});
+			if (read.outcome.kind !== "read")
+				throw Error(JSON.stringify(read.findings));
+			const form = Object.values(read.outcome.draft.doc.forms)[0];
+			const own = form.caseOperations?.find(({ action }) => action === "own");
+			expect(own?.placement).toMatchObject({ kind: "basic", slot: "own" });
+			expect(own?.writes?.map(({ property }) => property)).toEqual([
+				"notes",
+				"az",
+				"aЖ",
+			]);
+		},
+	);
+
 	it.each([
-		"second property",
 		"relative path",
 		"inactive open case",
 		"phone input",
@@ -1624,7 +1962,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		"competing trigger with a bind alias",
 		"competing trigger with a Vellum path",
 	] as const)(
-		"keeps the general Cyrillic finding with a %s",
+		"checks the source mapping the same way for ASCII and Cyrillic with a %s",
 		async (control) => {
 			const source =
 				control === "phone input"
@@ -1636,40 +1974,54 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 							],
 						}
 					: visit;
-			const reading = await readMenusOfUnheld(app([source]), (json) => {
-				const actions = actionsOf(json as AppJson);
-				const updates = actions.update_case.update as Record<string, unknown>;
-				const mapping = { question_path: "/data/other", update_mode: "always" };
-				if (control === "second property") updates.az = mapping;
-				if (control === "inactive open case") {
-					Object.assign(actions.open_case, { name_update: mapping });
-				}
-				if (control.startsWith("competing")) {
-					const attachments = json._attachments as Record<string, string>;
-					for (const [name, xml] of Object.entries(attachments)) {
-						attachments[name] = xml.replace(
-							"</h:body>",
-							control === "competing relative trigger"
-								? '<trigger ref="other"/></h:body>'
-								: control === "competing trigger with a bind alias"
-									? '<trigger bind="notes" ref="/data/other"/></h:body>'
-									: control === "competing trigger with a Vellum path"
-										? '<trigger ref="/data/notes" vellum:ref="/data/other"/></h:body>'
-										: '<trigger ref="/data/other"/></h:body>',
-						);
-					}
-				}
-				updates.aЖ = {
-					question_path: control === "relative path" ? "other" : "/data/other",
-					update_mode: "edit",
-				};
+			const android = produce(app([source]), (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
 			});
+			const read = (key: string) =>
+				readMenusOfUnheld(android, (json) => {
+					const actions = actionsOf(json as AppJson);
+					const updates = actions.update_case.update as Record<string, unknown>;
+					const mapping = {
+						question_path: "/data/other",
+						update_mode: "always",
+					};
+					if (control === "inactive open case") {
+						Object.assign(actions.open_case, { name_update: mapping });
+					}
+					if (control.startsWith("competing")) {
+						const attachments = json._attachments as Record<string, string>;
+						for (const [name, xml] of Object.entries(attachments)) {
+							attachments[name] = xml.replace(
+								"</h:body>",
+								control === "competing relative trigger"
+									? '<trigger ref="other"/></h:body>'
+									: control === "competing trigger with a bind alias"
+										? '<trigger bind="notes" ref="/data/other"/></h:body>'
+										: control === "competing trigger with a Vellum path"
+											? '<trigger ref="/data/notes" vellum:ref="/data/other"/></h:body>'
+											: '<trigger ref="/data/other"/></h:body>',
+							);
+						}
+					}
+					updates[key] = {
+						question_path:
+							control === "relative path" ? "other" : "/data/other",
+						update_mode: "edit",
+					};
+				});
+			const ascii = await read("aZ");
+			const reading = await read("aЖ");
 			expect(reading.outcome.defects).toEqual([]);
 			if (!control.startsWith("competing"))
 				expect(unrecognizedOf(reading.findings)).toEqual([]);
-			expect(atActions(reading)).toEqual([
-				`${F}/update-key-holding-a-non-ascii-core-name-character`,
-			]);
+			expect(atActions(reading)).toEqual(atActions(ascii));
+			expect(reading.outcome.kind).toBe(ascii.outcome.kind);
+			if (reading.outcome.kind === "read")
+				expect(
+					Object.values(
+						reading.outcome.draft.doc.forms,
+					)[0].caseOperations?.flatMap((operation) => operation.writes ?? []),
+				).toContainEqual(expect.objectContaining({ property: "aЖ" }));
 		},
 	);
 
@@ -1720,7 +2072,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		]);
 	});
 
-	it("refuses a write through an index no link fixes once", async () => {
+	it("accepts the whole form with a host write and no destination type hint", async () => {
 		const reading = await readMenusOf(app([visit]), (json) => {
 			const update = actionsOf(json as AppJson).update_case.update as Record<
 				string,
@@ -1728,9 +2080,8 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 			>;
 			update["host/size"] = { question_path: "/data/other" };
 		});
-		expect(atActions(reading)).toEqual([
-			`${F}/index-path-through-a-case-type-the-app-does-not-fix`,
-		]);
+		expect(atActions(reading)).toEqual([]);
+		expect(reading.outcome.kind).toBe("read");
 	});
 
 	it("refuses a child case's extension and its key holding `/` each once", async () => {
@@ -1772,14 +2123,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		]);
 	});
 
-	it("refuses a child case that never opens once, whatever its name and external id read", async () => {
-		// HQ's build writes every `subcases[]` entry, a `never` one with a create
-		// whose relevance is `false()` (`xform.py::XForm._create_casexml`), and
-		// removing the child on HQ's Case Management page removes all of it. The
-		// failure this catches: the check Nova's emitter conjoins onto the
-		// question the child's external id reads (`caseScalarTextGuard.ts`) left
-		// beside the one finding as an `unrecognized` constraint, since the
-		// document leaves the refused child out.
+	it("keeps an inactive child action and its name, writes and index settings", async () => {
 		const KID = testUuid("never-kid");
 		const CODE = testUuid("never-code");
 		const NOTE = testUuid("never-note");
@@ -1876,10 +2220,33 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		};
 		for (const [label, edit] of Object.entries(edits)) {
 			const reading = await readMenusOf(doc, (json) => edit(json as AppJson));
-			expect(
-				reading.findings.map((one) => [one.code, one.place.kind]),
-				label,
-			).toEqual([[`${F}/subcases-condition-never`, "form"]]);
+			if (label === "never, an extension of a host") {
+				// The Case Management editor saves this action as a child
+				// (native inactive-action export proof in test_remaining_save_to_case).
+				expect(codesOf(reading)).toEqual([
+					"forms-and-case-writes/subcases-relationship-extension",
+				]);
+				continue;
+			}
+			expect(reading.findings, label).toEqual([]);
+			if (reading.outcome.kind !== "read") throw new Error(label);
+			const held = Object.values(reading.outcome.draft.doc.forms).find(
+				(form) => form.name === "Visit",
+			);
+			const create = held?.caseOperations?.find(
+				(operation) => operation.action === "create",
+			);
+			expect(create, label).toMatchObject({
+				condition: { kind: "match-none" },
+				placement: { kind: "basic", slot: "subcase", index: 0 },
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "patient",
+					},
+				],
+			});
 		}
 	});
 
@@ -2019,7 +2386,6 @@ describe("a key HQ's server stores apart from a case's properties, wherever a ba
 	// external id wherever a block holds them (`update_strategy.py::_apply_update_action`).
 	// Nova writes both as HQ's server stores them, so a reading holds each as a write of its
 	// key, but `hq_user_id` on the worker's record, which HQ's user-case sync keeps in step.
-	const WORKER_KEY = `${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`;
 
 	/** Every finding a whole reading raises at a form's case actions. */
 	function atActions(reading: Awaited<ReturnType<typeof readMenusOf>>) {
@@ -2243,11 +2609,6 @@ describe("a key HQ's server stores apart from a case's properties, wherever a ba
 					renameKey(site.map(json as AppJson), site.from, stored),
 				);
 				expect(reading.outcome.defects, key).toEqual([]);
-				if (site.where === "the worker's record" && key === "hq_user_id") {
-					expect(atActions(reading), key).toEqual([WORKER_KEY]);
-					expect(reading.doc, key).toBeUndefined();
-					continue;
-				}
 				expect(atActions(reading), key).toEqual([]);
 				expect(writtenProperties(reading.doc), key).toContain(key);
 			}

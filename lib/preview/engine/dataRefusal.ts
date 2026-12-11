@@ -23,11 +23,15 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import type { FormSelectionSource } from "@/lib/domain/formEntryCases";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { PreviewXPathRuntimeError } from "../xpath/runtimeError";
-import { XPathInvalidPathError } from "../xpath/runtimeValues";
+import {
+	XPathInvalidCaseOpenedDateError,
+	XPathInvalidPathError,
+} from "../xpath/runtimeValues";
 import type { XPathRuntimeFailure } from "../xpath/workerProtocol";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { PREVIEW_UNKNOWN_WORKER_KEYS } from "./workerSessionKeys";
@@ -47,6 +51,14 @@ type HiddenCalculationRefusal = {
 
 export type PreviewDataRefusalReason =
 	| { readonly kind: "invalid-case-location" }
+	/** A distance test whose center draws read, at one of its prints, a
+	 * center Core cannot cast to a point
+	 * (`compileCaseDistance.ts::compileCoreDistance`). */
+	| { readonly kind: "invalid-distance-center" }
+	/** A `uuid(n)` longer than Preview makes
+	 * (`vocabulary/uuidLength.ts::PREVIEW_UUID_LENGTH_LIMIT`). */
+	| { readonly kind: "uuid-length-over-limit" }
+	| { readonly kind: "invalid-case-opened-date" }
 	| {
 			readonly kind: "entry-record";
 			readonly selection: string;
@@ -54,6 +66,7 @@ export type PreviewDataRefusalReason =
 	  }
 	| HiddenCalculationRefusal
 	| { readonly kind: "project-search" }
+	| { readonly kind: "search-answers-not-loaded" }
 	/** A value read below an instance that holds nothing, named by its id. */
 	| { readonly kind: "empty-instance"; readonly instanceId: string }
 	/** A case owner moved to the worker's place at a level, for a worker
@@ -68,13 +81,20 @@ export type PreviewDataRefusalReason =
 			readonly tableId: LookupTableId;
 			readonly fieldUuid?: Uuid;
 	  }
-	/** A Search screen of one field whose starting value is a choice the
-	 * field's list does not offer: Core lets such a choice go only in a pass
-	 * it gives a second field, so the screen fails ("Invalid itemset state",
-	 * `RemoteQuerySessionManager.refreshItemSetChoices`). `input` is the
-	 * field's label, or its name where it has none. */
+	/** Core discarded a choice on its final refresh pass. The label identifies
+	 * the field whose last unoffered answer was removed. */
 	| {
 			readonly kind: "unoffered-starting-choice";
+			readonly inputUuid: Uuid;
+			readonly input: string;
+	  }
+	| {
+			readonly kind: "ambiguous-spinner-answer";
+			readonly inputUuid: Uuid;
+			readonly input: string;
+	  }
+	| {
+			readonly kind: "ambiguous-search-choice";
 			readonly inputUuid: Uuid;
 			readonly input: string;
 	  }
@@ -114,17 +134,29 @@ export class PreviewDataRefusal extends Error {
 						? `This form could not find the record for “${reason.selection}”.`
 						: reason.kind === "invalid-case-location"
 							? "A saved case location cannot be read as coordinates."
-							: reason.kind === "empty-instance"
-								? `CommCare refuses this read: the instance “${reason.instanceId}” holds nothing on the device.`
-								: reason.kind === "group-count"
-									? "This form needs exactly one case-sharing group for this worker."
-									: reason.kind === "owner-without-place"
-										? "CommCare refuses this case owner: the worker is assigned no place to move the case to."
-										: reason.kind === "unreadable-starting-range"
-											? "Web Apps could not open the starting dates for this search."
-											: reason.kind === "unoffered-starting-choice"
-												? `CommCare refuses this Search screen: its one field “${reason.input}” starts on a choice its list doesn't offer.`
-												: "CommCare refuses this choice list: its table has no rows.",
+							: reason.kind === "invalid-case-opened-date"
+								? "CommCare cannot read this case’s opening date."
+								: reason.kind === "empty-instance"
+									? `CommCare refuses this read: the instance “${reason.instanceId}” holds nothing on the device.`
+									: reason.kind === "group-count"
+										? "This form needs exactly one case-sharing group for this worker."
+										: reason.kind === "owner-without-place"
+											? "CommCare refuses this case owner: the worker is assigned no place to move the case to."
+											: reason.kind === "unreadable-starting-range"
+												? "Web Apps could not open the starting dates for this search."
+												: reason.kind === "unoffered-starting-choice"
+													? `CommCare could not finish refreshing the choices for “${reason.input}”.`
+													: reason.kind === "ambiguous-spinner-answer"
+														? `Android cannot display several selected choices for “${reason.input}”.`
+														: reason.kind === "ambiguous-search-choice"
+															? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
+															: reason.kind === "search-answers-not-loaded"
+																? "The entry did not load its Search answers."
+																: reason.kind === "uuid-length-over-limit"
+																	? `Preview makes uuid() identifiers of at most ${PREVIEW_UUID_LENGTH_LIMIT} characters.`
+																	: reason.kind === "invalid-distance-center"
+																		? "The center of a distance test cannot be read as coordinates."
+																		: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
 		this.reason = reason;
@@ -141,11 +173,20 @@ export function previewDataRefusalOf(
 	error: unknown,
 ): PreviewDataRefusal | undefined {
 	if (error instanceof PreviewDataRefusal) return error;
-	if (error instanceof XPathInvalidPathError && error.missedIn !== null)
+	if (error instanceof XPathInvalidCaseOpenedDateError)
+		return new PreviewDataRefusal({ kind: "invalid-case-opened-date" });
+	if (error instanceof XPathInvalidPathError && error.missedIn !== null) {
+		if (
+			error.missingInstance &&
+			(error.missedIn === "search-input" ||
+				error.missedIn.startsWith(SEARCH_INPUT_INSTANCE_PREFIX))
+		)
+			return new PreviewDataRefusal({ kind: "search-answers-not-loaded" });
 		return new PreviewDataRefusal({
 			kind: "empty-instance",
 			instanceId: error.missedIn,
 		});
+	}
 	return undefined;
 }
 
@@ -178,14 +219,22 @@ export function readPreviewScreen<T>(read: () => T): PreviewScreenRead<T> {
  * empty data where the worker says so, else the diagnostic runtime error.
  */
 export function workerFailureError(failure: XPathRuntimeFailure): Error {
-	return failure.refusal === undefined
-		? new PreviewXPathRuntimeError(failure.error)
-		: new XPathInvalidPathError(failure.refusal.instanceId);
+	if (failure.refusal === undefined)
+		return new PreviewXPathRuntimeError(failure.error);
+	return "instanceId" in failure.refusal
+		? new XPathInvalidPathError(
+				failure.refusal.instanceId,
+				failure.refusal.missingInstance,
+			)
+		: new XPathInvalidCaseOpenedDateError();
 }
 
 /** What a refusal is about, named from the document and the lookup data. */
 export type PreviewDataRefusalSubject =
 	| { readonly kind: "invalid-case-location" }
+	| { readonly kind: "invalid-distance-center" }
+	| { readonly kind: "uuid-length-over-limit" }
+	| { readonly kind: "invalid-case-opened-date" }
 	| Extract<PreviewDataRefusalReason, { kind: "entry-record" }>
 	| HiddenCalculationRefusal
 	| { readonly kind: "project-search" }
@@ -199,10 +248,14 @@ export type PreviewDataRefusalSubject =
 			readonly fieldUuid?: Uuid;
 	  }
 	| { readonly kind: "search-answers" }
-	/** A Search field of a one-field screen that starts on a choice its list
-	 *  does not offer, by its label. */
+	| { readonly kind: "search-answers-not-loaded" }
+	/** The Search field that lost its choice on the last refresh pass, or whose dates could not open. */
 	| {
-			readonly kind: "starting-choice" | "starting-range";
+			readonly kind:
+				| "starting-choice"
+				| "starting-range"
+				| "ambiguous-spinner-answer"
+				| "ambiguous-search-choice";
 			readonly input: string;
 	  }
 	/** A key of the worker's data the device holds none of: a place key of
@@ -227,7 +280,11 @@ export function previewDataRefusalSubject(
 ): PreviewDataRefusalSubject {
 	if (reason.kind === "entry-record" || reason.kind === "hidden-calculation")
 		return reason;
-	if (reason.kind === "project-search") return reason;
+	if (
+		reason.kind === "project-search" ||
+		reason.kind === "search-answers-not-loaded"
+	)
+		return reason;
 	if (reason.kind === "empty-choice-table") {
 		return {
 			kind: "choices",
@@ -238,10 +295,21 @@ export function previewDataRefusalSubject(
 		};
 	}
 	if (reason.kind === "group-count") return { kind: "group-count" };
-	if (reason.kind === "invalid-case-location") return reason;
+	if (
+		reason.kind === "invalid-case-location" ||
+		reason.kind === "invalid-distance-center" ||
+		reason.kind === "invalid-case-opened-date" ||
+		reason.kind === "uuid-length-over-limit"
+	)
+		return reason;
 	if (reason.kind === "owner-without-place") return { kind: "owner-place" };
 	if (reason.kind === "unreadable-starting-range")
 		return { kind: "starting-range", input: reason.input };
+	if (
+		reason.kind === "ambiguous-spinner-answer" ||
+		reason.kind === "ambiguous-search-choice"
+	)
+		return { kind: reason.kind, input: reason.input };
 	if (reason.kind === "unoffered-starting-choice")
 		return { kind: "starting-choice", input: reason.input };
 	const { instanceId } = reason;

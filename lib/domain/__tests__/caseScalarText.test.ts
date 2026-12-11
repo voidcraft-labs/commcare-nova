@@ -3,6 +3,7 @@ import {
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	normalizeCaseScalarTextValue,
 	prepareCaseScalarTextValue,
+	prepareNativeCaseScalarTextValue,
 } from "@/lib/domain";
 
 const JAVA_TRIM_BOUNDARY = Array.from({ length: 0x21 }, (_, codeUnit) =>
@@ -51,5 +52,18 @@ describe("case scalar text", () => {
 			value: tooLong,
 			reason: "too-long",
 		});
+	});
+
+	it("measures native raw text against both device and receiving columns", () => {
+		const fitsBoth = ` ${"😀".repeat(127)}a`;
+		expect(prepareNativeCaseScalarTextValue(fitsBoth, "reject")).toEqual({
+			ok: true,
+			value: fitsBoth,
+		});
+		for (const text of [`${" ".repeat(255)}a`, "😀".repeat(128)])
+			expect(prepareNativeCaseScalarTextValue(text, "reject")).toMatchObject({
+				ok: false,
+				reason: "too-long",
+			});
 	});
 });

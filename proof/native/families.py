@@ -74,6 +74,9 @@ ZONED_CLASSES = {
     # The date-and-time split's join holds the instant the question held for a
     # wall clock, in a gap and a repeated hour too, as a device reads it.
     "DatetimeSplitRuntimeTest": DEVICE_ZONES,
+    # The function vectors' golden: a zone with no daylight saving and one with it, where a date and time at the
+    # change reads another day number.
+    "FunctionVectorRuntimeTest": (ZONES[0], ZONES[1]),
     "InstantOrderingRuntimeTest": ZONES,
     # A phone writes a date and time as CommCare HQ stores it, UTC, whatever the
     # device's zone: Core prints %Z in it and fixes its epoch at class load.
@@ -81,6 +84,9 @@ ZONED_CLASSES = {
     # A calculated value in a text prints as Preview prints it; the date and
     # time vector reads the device's zone.
     "ProseValueRuntimeTest": DEVICE_ZONES,
+    # The day a restored case's date_opened and last_modified read as, against
+    # an unsynced device write's, on a device and in Web Apps' browser zones.
+    "RestoredCaseDayRuntimeTest": ZONES,
 }
 
 
@@ -115,9 +121,18 @@ FAMILIES = {
         _script("expression", "emit-expression-evidence.ts"),
         _script("form-link", "emit-form-link-evidence.ts"),
         _script("function", "emit-function-evidence.ts"),
+        # The function vectors Core's answers are recorded for (FunctionVectorRuntimeTest), the golden Preview and
+        # the case store are held to.
+        _script("function-vectors", "emit-function-vectors.ts"),
+        # One local archive whose streamed lookup rows put its suite past 16 MiB, which
+        # proof/native/test_large_device_lookup.py installs in Core.
+        _script("large-device-lookup", "emit-large-device-lookup.ts"),
         _script("localization", "emit-localization-evidence.ts"),
         _script("location", "emit-location-evidence.ts"),
         _script("lookup", "emit-lookup-evidence.ts"),
+        # Nova's lookup workbook writer and readers bundled for the image's Node, which
+        # proof/hq/test_assigned_lookup_runtime.py runs on the rows and workbooks HQ makes.
+        Family("lookup-workbooks", ("node", "proof/native/producers/build-lookup-workbook-tools.mjs")),
         _script("media", "emit-media-evidence.ts"),
         _script("menu-screens", "emit-menu-screens-evidence.ts"),
         _script("navigation", "emit-navigation-evidence.ts"),
@@ -168,6 +183,8 @@ CORE_CLASSES = {
     "CoreDateParityRuntimeTest": "expression",
     "CsqlCompositionRuntimeTest": "csql",
     "CsqlFunctionRuntimeTest": "function",
+    # Every Core function's vectors, answered by Core and held to the committed golden in each zone it names.
+    "FunctionVectorRuntimeTest": "function-vectors",
     "CsqlQuoteRuntimeTest": "quote",
     "DatetimeSplitRuntimeTest": "expression",
     "EndpointRuntimeTest": "endpoint",
@@ -198,6 +215,8 @@ CORE_CLASSES = {
     "RelationInstanceRuntimeTest": "relation-instance",
     # The whole-number counts Nova admits, and the fractional carrier they replaced, on one local form.
     "RepeatCountRuntimeTest": "expression",
+    # The calendar day a restored case's dates read as, in each zone (ZONED_CLASSES).
+    "RestoredCaseDayRuntimeTest": "standard-case-reads",
     "RowPredicateCurrentRuntimeTest": "expression",
     "SearchPromptRuntimeTest": "prompt",
     "SearchRuntimeTest": "search",

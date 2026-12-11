@@ -3,9 +3,12 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	type EntryPointTarget,
+	entrySelectionKey,
 	listedFormLinkPause,
 	type Uuid,
 } from "@/lib/domain";
+import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { emissionPlan } from "./emissionPlan";
 import {
 	commonPrefixById,
@@ -24,6 +27,8 @@ import { rethrowWorkStop } from "./workMeter";
 
 export interface EntryPointRequiredSelection {
 	readonly moduleUuid: Uuid;
+	/** The advanced form's manual selection, independent of the list it uses. */
+	readonly selectionUuid?: Uuid;
 	readonly caseType: string;
 	readonly cardinality: "one" | "multiple";
 	readonly maximum: number;
@@ -211,6 +216,31 @@ export function projectEntryPoint(
 			(datum) => datum.id,
 		),
 	);
+	const formChoices = new Map(
+		target.kind !== "form" ||
+			entrySelectionSettings(doc.forms[target.formUuid]) === undefined
+			? []
+			: formCaseSelections(doc, target.formUuid).map(
+					(row) => [row.uuid, row.source] as const,
+				),
+	);
+	const choiceByDatum = new Map(
+		target.kind !== "form"
+			? []
+			: entryDatumIds(doc, context, target.moduleUuid, target.formUuid).flatMap(
+					({ id, refs }) => {
+						const choices = refs.filter(
+							(ref) =>
+								ref.kind === "form-selection" &&
+								formChoices.get(ref.selection)?.kind === "choose",
+						);
+						const [choice] = choices;
+						return choices.length === 1 && choice?.kind === "form-selection"
+							? [[id, choice.selection] as const]
+							: [];
+					},
+				),
+	);
 	const requiredSelections = frame.flatMap((child) => {
 		if (
 			child.type !== "datum" ||
@@ -223,9 +253,11 @@ export function projectEntryPoint(
 			throw new Error("The entry point has an unresolved case selection.");
 		const home = homeCases.get(d.id);
 		const destinationConsumers = home && [...home.destinationModules];
+		const selectionUuid = choiceByDatum.get(d.id);
 		return [
 			{
 				moduleUuid: d.selectionSourceModuleUuid,
+				...(selectionUuid && { selectionUuid }),
 				...(home && {
 					firstMenuConsumers: [d.selectionSourceModuleUuid, ...home.modules],
 				}),
@@ -238,29 +270,43 @@ export function projectEntryPoint(
 			},
 		];
 	});
+	// The HQ claim factory chooses the shape for every argument from the
+	// destination menu. A single case argument has no selected-entities
+	// instance, so a several-case destination makes the native build fail
+	// when that factory tries to read the nonexistent instance.
+	const caseMenu =
+		doc.modules[mod.formsFromMenu?.menuUuid ?? target.moduleUuid];
+	if (
+		caseMenu?.caseListConfig?.selection?.kind === "multiple" &&
+		requiredSelections.some((selection) => selection.cardinality === "one")
+	)
+		throw new Error(
+			"CommCare HQ can’t build this link because it combines a single case argument with a menu that selects several cases.",
+		);
 	for (const child of frame) {
 		if (child.type !== "datum" || !child.datum.query) continue;
 		const query = child.datum.query;
-		// Current HQ to_stack_datum(is_endpoint=True) binds every scalar query to
-		// $case_id, while collections use their next datum's instance identity.
-		if (!query.nextDatumIsCollection && query.nextDatumId !== "case_id")
+		// HQ only injects $case_id for a scalar query with no authored case IDs.
+		if (
+			!query.hasCaseIdFilter &&
+			!query.nextDatumIsCollection &&
+			query.nextDatumId !== "case_id"
+		)
 			throw new Error(
 				"This nested search cannot bind the required parent case reliably. Choose a destination without an ancestor search.",
 			);
-		const argumentId = query.nextDatumIsCollection
-			? query.nextDatumId
-			: "case_id";
+		const argumentId = query.nextDatumId;
 		if (!requiredSelections.some((s) => s.argumentId === argumentId))
 			throw new Error(
 				"This search destination needs an unbound case selection. Choose a form that selects a case.",
 			);
 	}
 	if (
-		new Set(requiredSelections.map((s) => s.moduleUuid)).size !==
+		new Set(requiredSelections.map(entrySelectionKey)).size !==
 		requiredSelections.length
 	)
 		throw new Error(
-			"This entry point requires conflicting selections from the same module.",
+			"This entry point has two arguments with the same selection identity.",
 		);
 	const requiredCreations =
 		target.kind === "form"

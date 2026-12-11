@@ -1,4 +1,5 @@
 import { CaptureSubmissionRejectedError } from "@/lib/case-store";
+import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import type { AppTestScope } from "@/lib/db/appTests";
 import { workerWording } from "@/lib/doc/localizationWorkspace";
 import {
@@ -9,10 +10,13 @@ import {
 	orderedOrganizationLevels,
 	type Uuid,
 } from "@/lib/domain";
-import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { caseMapSources } from "@/lib/domain/caseMap";
-import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
+import { APP_TEST_RECORD_LIMIT } from "@/lib/domain/caseSelectionLimits";
+import { formContentUuid } from "@/lib/domain/formEntryCases";
+import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
+import { formSubmitWording } from "@/lib/domain/formSubmitLabel";
 import {
+	formSubmitWordingId,
 	type GeneratedWordingRole,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
@@ -26,7 +30,8 @@ import {
 	projectLocalizedAppName,
 	projectLocalizedForm,
 } from "@/lib/domain/localizedBlueprintProjection";
-import { PLATFORM_LABELS } from "@/lib/domain/platforms";
+import type { NavigationMedia } from "@/lib/domain/navigationMedia";
+import { PLATFORM_LABELS, type Platform } from "@/lib/domain/platforms";
 import {
 	androidAppName,
 	missingAndroidApps,
@@ -45,8 +50,10 @@ import { caseMapRows, workerMapOffered } from "../caseMap";
 import { caseSelectionRowAction } from "../caseSelectionNavigation";
 import { deviceHomeButtons } from "../deviceHome";
 import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
+import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
+import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
 	SearchChoiceUnavailable,
@@ -65,6 +72,7 @@ import {
 	formReadsSearchScore,
 	formSearchReads,
 } from "../engine/xpathInstances";
+import { previewPlatformRules } from "../platform";
 import {
 	REGISTERED_CASE_NOT_FOUND,
 	startingSearchOutcome,
@@ -78,7 +86,11 @@ import {
 } from "../searchClaims";
 import { searchAfterClear } from "../searchStanding";
 import { projectWorkerModule } from "../workerModule";
-import { type AppTestContext, readAppTestDeviceCaseDatabase } from "./context";
+import {
+	type AppTestContext,
+	appTestFlatSelection,
+	readAppTestDeviceCaseDatabase,
+} from "./context";
 import {
 	appTestDataRefusal,
 	appTestRefusalSentence,
@@ -112,6 +124,7 @@ import {
 	appTestRecords,
 	appTestSearchWorld,
 	appTestStartingSearch,
+	offeredAppTestRows,
 	prepareAppTestRecords,
 } from "./records";
 import { submitAppTest } from "./submission";
@@ -127,6 +140,22 @@ type Scope = AppTestScope & {
 	blueprintDigest: string;
 };
 type Observation = Record<string, unknown>;
+
+/** Choosing a row requires Android to draw it even in a journey without a viewport. */
+function requireAndroidChoiceIcon(
+	context: AppTestContext,
+	platform: Platform,
+	carrier: NavigationMedia | undefined,
+): void {
+	if (
+		previewPlatformRules(platform).addressedMedia === "media-mount" &&
+		previewNavigationMedia(context.doc, context.language).iconAddressAt(carrier)
+	)
+		throw new AppTestActionError(
+			"CommCare for Android cannot open this choice because its icon uses a web address.",
+		);
+}
+
 type FormScreen = Extract<AppTestScreen, { kind: "form" }>;
 type CompletedFormObservation = {
 	readonly screen: FormScreen;
@@ -234,6 +263,8 @@ async function appTestCompletedSearch(
 						new Map(
 							started.search.submitted.map(({ name, value }) => [name, value]),
 						),
+						/* The snapshot names a range's parts as a caller does. */
+						"tool",
 					),
 				],
 				...(needsResults && { results }),
@@ -256,6 +287,7 @@ async function appTestCompletedSearch(
 			new Map(
 				(prior.searchAnswers ?? []).map(({ name, value }) => [name, value]),
 			),
+			"tool",
 		);
 		return {
 			menu: supplier,
@@ -279,6 +311,7 @@ async function appTestCompletedSearch(
 async function readAppTestFlatClose(
 	context: AppTestContext,
 	scope: AppTestScope,
+	state: AppTestSessionState,
 	caseType: string,
 	caseIds: readonly string[],
 	automaticMaximum?: number,
@@ -290,6 +323,7 @@ async function readAppTestFlatClose(
 			caseType,
 			caseIds,
 			automaticMaximum,
+			deviceCasePatch: localDeviceCasePatch(state.deviceCases),
 		});
 		if (!cases)
 			throw new AppTestActionError(
@@ -309,7 +343,7 @@ async function appTestFormContext(
 	state: AppTestSessionState,
 	screen: FormScreen,
 ) {
-	const flatClose = authoredBoundedFlatSelection(
+	const flatClose = appTestFlatSelection(
 		context.doc,
 		screen.moduleUuid,
 		screen.formUuid,
@@ -318,11 +352,27 @@ async function appTestFormContext(
 		const selected = await readAppTestFlatClose(
 			context,
 			scope,
+			state,
 			flatClose.caseType,
 			screen.caseIds,
 			flatClose.selection.autoSelect ? flatClose.previewMaximum : undefined,
 		);
 		screen = { ...screen, entryCases: selected };
+	}
+	if (
+		!screen.entry &&
+		context.doc.forms[
+			formContentUuid(context.doc, screen.formUuid)
+		]?.caseOperations?.some((operation) =>
+			operation.writes?.some((write) => write.fromLinkedRecord),
+		)
+	) {
+		const aliasLinks = await readAliasLinkWitnesses(
+			context.store,
+			scope.appId,
+			screen.entryCases,
+		);
+		if (aliasLinks) screen = { ...screen, aliasLinks };
 	}
 	let searches = screen.searches;
 	let searchResults = screen.searchResults;
@@ -333,30 +383,22 @@ async function appTestFormContext(
 			screen.formUuid,
 			screen.moduleUuid,
 		)) {
-			if (supplier === screen.moduleUuid) {
-				if (read.readsResults && !searchResults)
-					searchResults = (
-						await appTestCompletedSearch(
-							context,
-							scope,
-							state,
-							supplier,
-							true,
-							formReadsSearchScore(context.doc, screen.formUuid),
-						)
-					).results;
-			} else {
-				frames.push(
-					await appTestCompletedSearch(
-						context,
-						scope,
-						state,
-						supplier,
-						read.readsResults,
-						formReadsSearchScore(context.doc, screen.formUuid),
-					),
-				);
-			}
+			const own = supplier === screen.moduleUuid;
+			const needsResults =
+				read.readsResults && (!own || searchResults === undefined);
+			// A no-matches form already carries its exact submitted answers.
+			if (own && screen.searchAnswers !== undefined && !needsResults) continue;
+			const completed = await appTestCompletedSearch(
+				context,
+				scope,
+				state,
+				supplier,
+				needsResults,
+				formReadsSearchScore(context.doc, screen.formUuid),
+			);
+			if (own && completed.results !== undefined)
+				searchResults = completed.results;
+			if (!own || screen.searchAnswers === undefined) frames.push(completed);
 		}
 		searches = frames;
 	}
@@ -367,14 +409,18 @@ async function appTestFormContext(
 				? { ...screen, searches, searchResults }
 				: screen,
 		formContext: {
+			appTest: true as const,
 			identity: context.identity,
 			device: context.device,
+			locationFix: state.locationFix,
 			cases: appTestEntryCases(context, state, screen.entryCases),
+			aliasLinks: screen.aliasLinks,
 			lookup: context.lookup,
 			entry: screen.entry,
 			captureEntry: true,
 			session: {
 				appId: scope.appId,
+				routeModuleUuid: screen.moduleUuid,
 				menuSelections:
 					screen.caseListRegistrationLaunch?.selections ?? state.selections,
 				entryChoices: screen.entryChoices,
@@ -555,18 +601,19 @@ async function observeScreen(
 									questions: drawnSearchInputs(
 										mod.caseListConfig?.searchInputs ?? [],
 										context.rules,
-									)
-										.filter((input) => input.kind !== "hidden")
-										.map((input) => ({
-											name: input.name,
-											label: input.label,
-											type: input.type,
-											hint: input.hint,
-										})),
+									).map((input) => ({
+										name: input.name,
+										label: input.label,
+										type: input.kind === "hidden" ? "text" : input.type,
+										hint: input.kind === "hidden" ? undefined : input.hint,
+									})),
 									answers: search.displayedAnswers,
 									errors: search.errors,
 								},
 					results: read.result,
+					...(screen.checkedCaseIds && {
+						checkedCount: screen.checkedCaseIds.length,
+					}),
 					renderedResults:
 						read.result?.kind === "rows"
 							? {
@@ -591,6 +638,9 @@ async function observeScreen(
 									rows: read.result.rows.map((row) => ({
 										recordId: row.case_id,
 										cells: cells(row),
+										...(screen.checkedCaseIds?.includes(row.case_id) && {
+											checked: true,
+										}),
 									})),
 									groups: read.result.grouped?.groups.map((group) => ({
 										key: group.key,
@@ -621,6 +671,7 @@ async function observeScreen(
 					record: read.result.kind === "row" ? read.result.row : undefined,
 					unavailable: read.result.kind !== "row",
 					fields: read.fields,
+					...(read.records && { records: read.records }),
 					...(read.tabs && { tabs: read.tabs }),
 					canContinue:
 						read.result.kind === "row" &&
@@ -790,8 +841,13 @@ async function observeAppTestWithEvaluation(
 		if (
 			result.observation.screen === "results" ||
 			result.observation.screen === "browse"
-		)
+		) {
 			actions.push("select", "page");
+			if (appTestManualSelection(context, screen)) {
+				actions.push("checkRecords");
+				if (screen.checkedCaseIds?.length) actions.push("continueSelection");
+			}
+		}
 		if (result.observation.registration) actions.push("form");
 	}
 	if (
@@ -830,15 +886,31 @@ async function observeAppTestWithEvaluation(
 							[action, runtimeMessage(context.language, "deviceHomeStart")],
 						];
 					if (screen.kind === "form" && action === "submit") {
-						return [
-							[
-								action,
-								(context.rules.submitLabel === "submit"
-									? controlText(context, screen.formUuid, "submitButton", true)
-									: undefined) ??
-									runtimeMessage(context.language, context.rules.submitLabel),
-							],
-						];
+						const fallback = runtimeMessage(
+							context.language,
+							context.rules.submitLabel,
+						);
+						if (context.rules.submitLabel !== "submit")
+							return [[action, fallback]];
+						const listing = context.doc.modules[screen.moduleUuid]
+							?.formsFromMenu
+							? screen.moduleUuid
+							: undefined;
+						const override = workerWording(
+							context.doc,
+							context.language,
+							formSubmitWordingId(screen.formUuid, listing),
+							true,
+						);
+						const ordinary =
+							listing === undefined
+								? formSubmitWording(
+										context.doc,
+										screen.formUuid,
+										context.language,
+									)
+								: undefined;
+						return [[action, override ?? ordinary ?? fallback]];
 					}
 					if (
 						screen.kind === "details" &&
@@ -965,6 +1037,20 @@ async function postAppTestClaims(
 			: [];
 	const posted = claimableCaseIds([...atResult, ...atForm]);
 	if (posted.length === 0) return { context, state: next };
+	if (
+		context.rules.inlineSearchCaseNotHeld === "refresh-required" &&
+		claimableCaseIds(atForm).length > 0
+	)
+		return {
+			context,
+			state: {
+				...next,
+				screen: appTestEntryScreen(next.platform),
+				history: [],
+				selections: {},
+				afterSubmitStack: EMPTY_AFTER_SUBMIT_STACK,
+			},
+		};
 	const visited = [...before.history, ...next.history].reverse();
 	const sourceFrame = (moduleUuid: Uuid) =>
 		resultSource?.moduleUuid === moduleUuid
@@ -1065,9 +1151,19 @@ async function postAppTestClaims(
 	};
 }
 
-/** Only actions available on the observed screen can advance this worker. A
- *  screen a phone stops on, because a menu reads data the device lacks, is the
- *  worker's refusal, in the words Preview shows it in. */
+function appTestManualSelection(
+	context: AppTestContext,
+	screen: Extract<AppTestScreen, { kind: "records" }>,
+) {
+	if (screen.formEntry || !appTestCanContinue(context, screen))
+		return undefined;
+	const selection = menuWithInheritedCaseSettings(
+		context.doc,
+		screen.moduleUuid,
+	)?.caseListConfig?.selection;
+	return selection?.autoSelect ? undefined : selection;
+}
+
 /** Follow only automatic choices after a fresh navigation step. Back returns
  * the saved user-input boundary without selecting its single row again. */
 async function advanceAutomaticChoices(
@@ -1087,7 +1183,7 @@ async function advanceAutomaticChoices(
 			selection?.autoSelect &&
 			appTestCanContinue(context, screen)
 		) {
-			const maximum = previewCaseSelectionMaximum(selection.maximum);
+			const maximum = Math.min(selection.maximum, APP_TEST_RECORD_LIMIT);
 			const read = await appTestRecords(
 				context,
 				scope,
@@ -1142,6 +1238,49 @@ async function advanceAutomaticChoices(
 		cursor = selectAppTestRecords(context, read.state, [row]);
 	}
 	return cursor;
+}
+
+function appTestRecordSelection(
+	context: AppTestContext,
+	screen: Extract<AppTestScreen, { kind: "records" }>,
+) {
+	const mod = menuWithInheritedCaseSettings(context.doc, screen.moduleUuid);
+	const multiple =
+		!screen.formEntry && caseSelectionCardinality(mod ?? {}) !== "single";
+	const rowAction = caseSelectionRowAction({
+		hasDetails: appTestRecordsHaveDetails(
+			context,
+			screen,
+			mod?.caseListConfig !== undefined &&
+				orderedColumns(mod.caseListConfig, "detail").some(
+					(column) => column.visibleInDetail !== false,
+				),
+		),
+		multiple,
+		canContinue: appTestCanContinue(context, screen),
+	});
+	return { multiple, rowAction };
+}
+
+function appTestOpenDetails(
+	state: AppTestSessionState,
+	screen: Extract<AppTestScreen, { kind: "records" }>,
+	caseId: string,
+): AppTestSessionState {
+	return {
+		...state,
+		screen: {
+			kind: "details",
+			moduleUuid: screen.moduleUuid,
+			caseId,
+			source: {
+				...screen,
+				resultSnapshot: undefined,
+				offeredResultIds: undefined,
+			},
+		},
+		history: [...state.history, appTestHistoryEntry(screen, state.selections)],
+	};
 }
 
 export async function advanceAppTest(
@@ -1239,7 +1378,10 @@ async function advanceAppTestOnScreen(
 				throw new AppTestActionError(
 					"This tab is unavailable for the selected case.",
 				);
-			next = { ...state, screen: { ...screen, tabUuid: action.tabUuid } };
+			next = {
+				...state,
+				screen: { ...screen, tabUuid: action.tabUuid, offset: undefined },
+			};
 			break;
 		}
 		case "routeBack":
@@ -1422,6 +1564,11 @@ async function advanceAppTestOnScreen(
 				throw new AppTestActionError(
 					"This menu is not available on the current screen.",
 				);
+			requireAndroidChoiceIcon(
+				context,
+				state.platform,
+				context.doc.modules[action.moduleUuid],
+			);
 			next = {
 				...state,
 				screen: enterAppTestMenu(context, state, action.moduleUuid),
@@ -1469,6 +1616,12 @@ async function advanceAppTestOnScreen(
 			 * list, whose choice takes the entry's route. A list that asks for
 			 * its parent case asks for it first, then opens. */
 			const entry = appTestCaseListMenuEntry(context, state, named);
+			if (listedEntry !== undefined)
+				requireAndroidChoiceIcon(
+					context,
+					state.platform,
+					context.doc.modules[named]?.caseListMenuItem,
+				);
 			next = {
 				...state,
 				screen: appTestCaseListScreen(context, state, {
@@ -1486,9 +1639,16 @@ async function advanceAppTestOnScreen(
 			break;
 		}
 		case "page": {
-			if (screen.kind !== "records")
+			if (screen.kind !== "records" && screen.kind !== "details")
 				throw new AppTestActionError(
-					"Open a record list before changing pages.",
+					"Open a record list or Details tab before changing pages.",
+				);
+			if (
+				screen.kind === "details" &&
+				!(await appTestDetails(context, scope, state)).records
+			)
+				throw new AppTestActionError(
+					"Open a Details tab that lists records before changing pages.",
 				);
 			next = { ...state, screen: { ...screen, offset: action.offset } };
 			break;
@@ -1505,6 +1665,12 @@ async function advanceAppTestOnScreen(
 				if (listed === undefined)
 					throw new AppTestActionError(
 						"This form is not available on the current menu.",
+					);
+				if (listed.visibility === "shown")
+					requireAndroidChoiceIcon(
+						context,
+						state.platform,
+						context.doc.forms[action.formUuid],
 					);
 				next = {
 					...state,
@@ -1538,6 +1704,10 @@ async function advanceAppTestOnScreen(
 					throw new AppTestActionError(
 						"This form is not offered by the current record list.",
 					);
+				const carrier =
+					context.doc.modules[screen.moduleUuid]?.caseListRegistrationForm;
+				if (registration.arm === "always" && carrier?.kind === "always")
+					requireAndroidChoiceIcon(context, state.platform, carrier);
 				const supplied = caseListActionChoices(
 					context.doc,
 					screen.moduleUuid,
@@ -1584,9 +1754,98 @@ async function advanceAppTestOnScreen(
 				throw new AppTestActionError("Open a menu before choosing a form.");
 			break;
 		}
-		case "select": {
-			if (screen.kind === "records" && !screen.formEntry) {
-				const flatClose = authoredBoundedFlatSelection(
+		case "checkRecords": {
+			const selection =
+				screen.kind === "records"
+					? appTestManualSelection(context, screen)
+					: undefined;
+			if (screen.kind !== "records" || !selection)
+				throw new AppTestActionError(
+					"Open a list where you can check several records.",
+				);
+			const read = await appTestRecords(context, scope, state);
+			const checked = new Set(screen.checkedCaseIds ?? []);
+			if (action.checked) {
+				const rows =
+					read.result?.kind === "rows"
+						? read.result.grouped
+							? read.result.grouped.groups.flatMap((group) =>
+									group.rows.slice(0, 1),
+								)
+							: read.result.rows
+						: [];
+				const visible = new Set(rows.map((row) => row.case_id));
+				for (const id of action.caseIds) {
+					if (!visible.has(id))
+						throw new AppTestActionError(
+							"A record is no longer on this page of results.",
+						);
+					checked.add(id);
+				}
+				if (checked.size > APP_TEST_RECORD_LIMIT)
+					throw new AppTestActionError(
+						"This app test cannot keep that many checked records.",
+					);
+			} else {
+				for (const id of action.caseIds) checked.delete(id);
+			}
+			next = {
+				...read.state,
+				screen: { ...read.state.screen, checkedCaseIds: [...checked] },
+			};
+			break;
+		}
+		case "select":
+		case "continueSelection": {
+			const staged = action.kind === "continueSelection";
+			if (
+				staged &&
+				(screen.kind !== "records" || !appTestManualSelection(context, screen))
+			)
+				throw new AppTestActionError(
+					"Open a list where you can check several records.",
+				);
+			const caseIds =
+				action.kind === "select"
+					? action.caseIds
+					: screen.kind === "records"
+						? (screen.checkedCaseIds ?? [])
+						: [];
+			if (caseIds.length === 0)
+				throw new AppTestActionError("Check at least one record to continue.");
+			if (
+				!staged &&
+				screen.kind === "records" &&
+				screen.resultSnapshot &&
+				screen.offeredResultIds &&
+				appTestRecordSelection(context, screen).rowAction === "detail"
+			) {
+				if (caseIds.length !== 1)
+					throw new AppTestActionError("Choose one record on this screen.");
+				const [caseId] = caseIds;
+				if (!screen.offeredResultIds.includes(caseId))
+					throw new AppTestActionError(
+						"A selected record is not on this page of results.",
+					);
+				// Open the Results row the worker was offered. A fresh Search could
+				// drop that identity or change the records visible inside Details.
+				next = appTestOpenDetails(state, screen, caseId);
+				const { result } = await appTestDetails(context, scope, next);
+				if (result.kind !== "row")
+					throw new AppTestActionError("This record is no longer available.");
+				extra = {
+					selected: [
+						{
+							id: caseId,
+							name: result.row.case_name,
+							values: Object.fromEntries(caseRowToFormPreload(result.row)),
+						},
+					],
+				};
+				break;
+			}
+			if (!staged && screen.kind === "records" && !screen.formEntry) {
+				const flatClose = appTestFlatSelection(
 					context.doc,
 					screen.moduleUuid,
 					context.doc.formOrder[screen.moduleUuid]?.[0],
@@ -1599,11 +1858,12 @@ async function advanceAppTestOnScreen(
 					const selected = await readAppTestFlatClose(
 						context,
 						scope,
+						state,
 						flatClose.caseType,
-						action.caseIds,
+						caseIds,
 					);
 					const rows = new Map(selected.rows.map((row) => [row.case_id, row]));
-					const ordered = action.caseIds.map((id) => {
+					const ordered = caseIds.map((id) => {
 						const row = rows.get(id);
 						if (!row) throw new Error("An admitted flat-close row is missing.");
 						return { ...row, calculated: {} };
@@ -1625,61 +1885,61 @@ async function advanceAppTestOnScreen(
 					break;
 				}
 			}
-			const read = await appTestRecords(context, scope, state);
+			const read = await appTestRecords(
+				context,
+				scope,
+				state,
+				undefined,
+				staged ? APP_TEST_RECORD_LIMIT : undefined,
+			);
 			if (
 				read.result?.kind !== "rows" ||
-				new Set(action.caseIds).size !== action.caseIds.length
+				new Set(caseIds).size !== caseIds.length
 			)
 				throw new AppTestActionError(
 					"Choose distinct records from the visible results.",
 				);
-			const rows = read.result.grouped
-				? read.result.grouped.groups.flatMap((group) => group.rows.slice(0, 1))
-				: read.result.rows;
-			const selected = action.caseIds.map((id) => {
-				const row = rows.find((row) => row.case_id === id);
+			const rows = offeredAppTestRows(read.result);
+			const eligible = new Map(rows.map((row) => [row.case_id, row]));
+			const selected = caseIds.map((id) => {
+				const row = eligible.get(id);
 				if (!row)
 					throw new AppTestActionError(
-						"A selected record is not on this page of results.",
+						staged
+							? "A checked record is no longer available. Uncheck it to continue."
+							: "A selected record is not on this page of results.",
 					);
 				return row;
 			});
 			const recordsScreen = read.state.screen;
-			const mod = context.doc.modules[recordsScreen.moduleUuid];
-			if (!recordsScreen.formEntry && mod.caseListConfig?.selection?.autoSelect)
+			const mod = menuWithInheritedCaseSettings(
+				context.doc,
+				recordsScreen.moduleUuid,
+			);
+			if (
+				!recordsScreen.formEntry &&
+				mod?.caseListConfig?.selection?.autoSelect
+			)
 				throw new AppTestActionError(
 					"This list chooses eligible records automatically.",
 				);
-			const multiple =
-				!recordsScreen.formEntry && caseSelectionCardinality(mod) !== "single";
-			const rowAction = caseSelectionRowAction({
-				hasDetails: appTestRecordsHaveDetails(
-					context,
-					recordsScreen,
-					!!mod.caseListConfig &&
-						orderedColumns(mod.caseListConfig, "detail").some(
-							(column) => column.visibleInDetail !== false,
-						),
-				),
-				multiple,
-				canContinue: appTestCanContinue(context, recordsScreen),
-			});
+			const { multiple, rowAction } = appTestRecordSelection(
+				context,
+				recordsScreen,
+			);
 			if (!multiple && selected.length !== 1)
 				throw new AppTestActionError("Choose one record on this screen.");
 			if (!multiple && rowAction === "detail")
-				next = {
-					...read.state,
-					screen: {
-						kind: "details",
-						moduleUuid: recordsScreen.moduleUuid,
-						caseId: selected[0].case_id,
-						source: recordsScreen,
-					},
-					history: [
-						...state.history,
-						appTestHistoryEntry(read.state.screen, state.selections),
-					],
-				};
+				next = appTestOpenDetails(
+					read.state,
+					screen.kind === "records" &&
+						screen.resultDetails?.some(
+							({ caseId }) => caseId === selected[0].case_id,
+						)
+						? { ...recordsScreen, resultDetails: screen.resultDetails }
+						: recordsScreen,
+					selected[0].case_id,
+				);
 			else if (isCaseListMenuItemList(context, recordsScreen))
 				/* A case list menu entry's list holds no form: the choice takes
 				 * the entry's route from the list with nothing chosen. */
@@ -1700,13 +1960,15 @@ async function advanceAppTestOnScreen(
 				selected.map(previewCaseChoiceOf),
 				recordsScreen,
 			));
-			extra = {
-				selected: selected.map((row) => ({
-					id: row.case_id,
-					name: row.case_name,
-					values: Object.fromEntries(caseRowToFormPreload(row)),
-				})),
-			};
+			extra = staged
+				? { selectedCount: selected.length }
+				: {
+						selected: selected.map((row) => ({
+							id: row.case_id,
+							name: row.case_name,
+							values: Object.fromEntries(caseRowToFormPreload(row)),
+						})),
+					};
 			break;
 		}
 		case "clearSearch": {
@@ -1718,7 +1980,10 @@ async function advanceAppTestOnScreen(
 				(!current.search.hasSubmitted && current.search.draft.length === 0)
 			)
 				throw new AppTestActionError("This screen has no search to clear.");
-			const module = context.doc.modules[screen.moduleUuid];
+			const module = menuWithInheritedCaseSettings(
+				context.doc,
+				screen.moduleUuid,
+			);
 			const alsoSearch =
 				module !== undefined &&
 				searchAfterClear(
@@ -1735,6 +2000,7 @@ async function advanceAppTestOnScreen(
 					searchAnswers: undefined,
 					registeredCaseId: undefined,
 					offset: 0,
+					checkedCaseIds: undefined,
 				},
 			};
 			const read = await appTestRecords(
@@ -1872,8 +2138,17 @@ async function advanceAppTestOnScreen(
 			);
 			context = { ...context, identity: saved.identity };
 			next = saved.state;
+			const submissionConfirmation =
+				saved.effects !== undefined && context.rules.submitLabel === "submit"
+					? formSubmissionConfirmation(
+							context.doc,
+							screen.formUuid,
+							context.language,
+						)
+					: undefined;
 			extra = {
 				savedInTest: saved.effects !== undefined,
+				...(submissionConfirmation !== undefined && { submissionConfirmation }),
 				effects: saved.effects,
 				evidence: {
 					collectionScope: "disposable-case-store",

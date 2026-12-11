@@ -105,6 +105,7 @@ export interface RetainedHqApp {
 		readonly all: RetainedHqAnswer;
 		readonly flagged?: RetainedHqAnswer;
 		readonly caseListActions?: RetainedHqAnswer;
+		readonly advancedCaseSearch?: RetainedHqAnswer;
 	};
 	/** `media.json`, one row a mapped path whose file HQ holds, each with its file read from `media/`. */
 	readonly media: readonly {
@@ -119,6 +120,10 @@ export interface RetainedHqApp {
 	/** HQ's lookup table list, which every first reading asks for, whatever the app reads. */
 	readonly lookupTables: RetainedHqAnswer;
 	/** Where the base holds each: the rows, location and media answers. */
+	readonly workerRestore?: NonNullable<
+		LaneReadInput["projectData"]
+	>["workerRestore"];
+	readonly lookupPages?: Readonly<Record<string, RetainedHqAnswer>>;
 	readonly fixtureRows?: Readonly<Record<string, RetainedHqAnswer>>;
 	/** `lookup-definition-<id>.json` and `fixture-detail-<id>.json`, by CommCare HQ's id: the detail
 	 *  reads of a table whose definition or rows the plain row list cannot carry
@@ -263,6 +268,10 @@ export function loadRetainedHqApp(
 		directory,
 		"project-spaces-case-list-actions.json",
 	);
+	const advancedCaseSearch = optionalAnswer(
+		directory,
+		"project-spaces-advanced-case-search.json",
+	);
 	const mediaRows = (optionalJson(directory, "media.json") ?? []) as readonly {
 		readonly path: string;
 		readonly file: string;
@@ -271,6 +280,15 @@ export function loadRetainedHqApp(
 		readonly mimeType: string;
 		readonly extension: string;
 	}[];
+	const lookupPages = Object.fromEntries(
+		readdirSync(directory)
+			.filter((name) =>
+				/^(?:lookup-page|fixture-page-[0-9a-f]{32})-[1-9][0-9]*\.json$/.test(
+					name,
+				),
+			)
+			.map((name) => [name.slice(0, -5), answer(directory, name)]),
+	);
 	const fixtureRows = Object.fromEntries(
 		Array.from(
 			fixtureRowsFiles(readdirSync(directory).sort()),
@@ -288,6 +306,10 @@ export function loadRetainedHqApp(
 					return id === undefined ? [] : [[id, answer(directory, name)]];
 				}),
 		);
+	const workerRestore = optionalJson(
+		directory,
+		"worker-restore.json",
+	) as RetainedHqApp["workerRestore"];
 	const lookupDefinitions = details("lookup-definition");
 	const fixtureDetails = details("fixture-detail");
 	const locationTypes = optionalAnswer(directory, "location-types.json");
@@ -309,6 +331,7 @@ export function loadRetainedHqApp(
 				all,
 				...(flagged !== undefined && { flagged }),
 				...(caseListActions !== undefined && { caseListActions }),
+				...(advancedCaseSearch !== undefined && { advancedCaseSearch }),
 			},
 		}),
 		media: mediaRows.map((row) => ({
@@ -316,6 +339,8 @@ export function loadRetainedHqApp(
 			bytes: mediaBytes(directory, row.file),
 		})),
 		lookupTables: answer(directory, "lookup-tables.json"),
+		...(workerRestore && { workerRestore }),
+		...(Object.keys(lookupPages).length > 0 && { lookupPages }),
 		...(Object.keys(fixtureRows).length > 0 && { fixtureRows }),
 		...(Object.keys(lookupDefinitions).length > 0 && { lookupDefinitions }),
 		...(Object.keys(fixtureDetails).length > 0 && { fixtureDetails }),
@@ -367,6 +392,8 @@ export function laneInputFor(app: RetainedHqApp): LaneReadInput {
 		projectData: {
 			lookupTables: app.lookupTables,
 			fixtureRows: app.fixtureRows ?? {},
+			...(app.lookupPages && { lookupPages: app.lookupPages }),
+			...(app.workerRestore && { workerRestore: app.workerRestore }),
 			...(app.lookupDefinitions !== undefined && {
 				lookupDefinitions: app.lookupDefinitions,
 			}),

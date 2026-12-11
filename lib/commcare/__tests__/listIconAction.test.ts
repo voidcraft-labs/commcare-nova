@@ -3,10 +3,15 @@
  * both export boundaries. A form's real automatic-submission label is the
  * same witness the HQ Case List editor uses.
  */
+
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	groupedListIconVisits,
+	visitActionModule,
+} from "@/lib/__tests__/listIconVisits";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import { getModuleTool } from "@/lib/agent/tools/getModule";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -19,6 +24,7 @@ import {
 	imageMapColumn,
 	imageMapEntry,
 	NEW_APP_SETTINGS,
+	orderedColumns,
 	plainColumn,
 	proseText,
 	tileCell,
@@ -279,6 +285,22 @@ describe("the forms an icon may submit", () => {
 		expect(iconFindings(doc)).toEqual([
 			'"Record" needs to show on Results for a worker to tap its icon. You can show it on Results or remove the icon\'s action.',
 		]);
+	});
+
+	it("holds a grouped body icon when the heading position supplies a runnable action", () => {
+		const doc = groupedListIconVisits("grouped-action", mediaIds.icon);
+		const module = doc.modules[visitActionModule];
+		const config = module.caseListConfig;
+		if (!config) throw new Error("Expected the grouped list.");
+		const [heading, body] = orderedColumns(config, "list");
+		if (heading.kind !== "image-map" || body.kind !== "image-map")
+			throw new Error("Expected the paired icon fixture.");
+		expect(listIconActionIssue(doc, module, heading)).toBeUndefined();
+		expect(listIconActionIssue(doc, module, body)).toBeUndefined();
+		heading.entryPointUuid = undefined;
+		expect(listIconActionIssue(doc, module, body)).toMatchObject({
+			reason: "grouped-body",
+		});
 	});
 
 	it("passes a grouped tile's header case and refuses an icon in a group's body", () => {

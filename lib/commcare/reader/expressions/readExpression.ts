@@ -15,6 +15,7 @@ import {
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { fieldCaseWriteViews } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { alwaysUnpacksAbsentCompanionResult } from "@/lib/domain/expression/companionResult";
 import {
 	activeRowScope,
 	type ExpressionContext,
@@ -24,41 +25,34 @@ import {
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
-import { literalShape } from "@/lib/domain/expression/ruleSets";
-import { expressionContextAtPath } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
 	type FormNodeRef,
 	isProseSlotRef,
+	isSearchChoiceSlot,
 	type SlotContextRef,
 } from "@/lib/domain/expression/types";
-import { walkExpression } from "@/lib/domain/expression/walk";
 import { formOfField } from "@/lib/domain/fieldForm";
+import { isCaptureFieldKind } from "@/lib/domain/fields";
 import type { SelectOptionsSource } from "@/lib/domain/fields/selectOptionsSource";
 import { CASE_LOADING_FORM_TYPES, operationCaseType } from "@/lib/domain/forms";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
-import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
 import {
 	effectiveCaseSearchConfig,
 	moduleFormsReadSearch,
 } from "@/lib/domain/modules";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
-import { NO_ENTRIES } from "@/lib/domain/records";
 import { userPropertySlugsByUuid } from "@/lib/domain/users";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import { entryValueWire } from "../../advancedEntryValues";
 import { caseOptionsNodeset } from "../../caseOptions";
-import { caseTypeHopMap } from "../../caseTypeDepths";
-import { searchAnswersOf } from "../../emissionPlan";
 import { type RewriteControl, rewriteWithheld } from "../../emissionRewrites";
 import { moduleExpressionContexts } from "../../expressionContext";
 import {
 	caseListStepDatumId,
 	entryDatumIdResolver,
 	entryDatumIds,
-	type FormLinkProjectionContext,
-	formLinkProjectionContext,
 	projectFormLinkSessionExpression,
 	selectedCaseSessionDatum,
 	sessionDataRef,
@@ -80,18 +74,32 @@ import {
 } from "../../lookup/naming";
 import { lookupOptionsNodeset } from "../../lookupOptions";
 import {
+	isSearchChoiceFixture,
+	searchChoiceFixtureSource,
+} from "../../queriedChoices";
+import {
+	CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+	companionOpeningCanHaveResults,
+} from "../../sessionContext";
+import {
+	bindCaseTextVariables,
 	caseTextKeyVariants,
 	caseTextWireKey,
 } from "../../suite/case-list/calculationText";
 import { detailBindings } from "../../suite/case-list/detailBindings";
 import { detailTabConditionWire } from "../../suite/case-list/detailTabCondition";
 import { detailRowExpressionWire } from "../../suite/case-list/detailTabRows";
+import {
+	deviceLookupExtraFormulaWire,
+	deviceLookupResultFormulaWire,
+} from "../../suite/case-list/deviceLookup";
 import { mappingCondition } from "../../suite/case-list/mappingCondition";
 import { emitNormalizedExcludedOwnerIdsExpression } from "../../suite/case-list/nodesetFilter";
 import {
 	hqCalculatedSortExpression,
 	hqExpressionField,
 } from "../../suite/case-list/orderPlanOptions";
+import { resultCalculationExpressionWire } from "../../suite/case-list/resultDetailText";
 import { emitSearchFilterValue } from "../../suite/case-search/nativeFilters";
 import { projectSearchValue } from "../../suite/case-search/projectSearch";
 import { searchPromptWire } from "../../suite/case-search/searchPrompts";
@@ -105,6 +113,10 @@ import {
 import { rethrowWorkStop } from "../../workMeter";
 import { fieldBindType } from "../../xform/bindType";
 import {
+	type AttachmentUrlTarget,
+	captureUrlCalculate,
+} from "../../xform/captureUrlNode";
+import {
 	bindLookupFilterFieldPaths,
 	buildCaseOperations,
 	type CaseOperationPlaces,
@@ -113,17 +125,15 @@ import {
 } from "../../xform/caseOps";
 import { planConstraintCollections } from "../../xform/constraintCollections";
 import { datetimeCaseValue } from "../../xform/datetimeCaseValue";
-import { formCasePropertyRead } from "../../xform/formCaseRead";
-import {
-	type FormExpressionEmission,
-	formExpressionEmission,
-} from "../../xform/formExpressions";
+import { formEmission, linkContextOf } from "../../xform/documentFormEmission";
+import type { FormExpressionEmission } from "../../xform/formExpressions";
 import { FormPath } from "../../xform/formPath";
 import { planGeneratedNodes } from "../../xform/generatedNodes";
 import { itextIdFor } from "../../xform/itextIds";
 import { bindFormSyntax } from "../../xpath/expressionAst";
 import {
 	type FormNodeProjection,
+	formNodeAt,
 	formNodeProjection,
 } from "../../xpath/formNodeProjection";
 import {
@@ -136,6 +146,7 @@ import type {
 	FormReadingHooks,
 } from "../../xpath/formParseScope";
 import {
+	alwaysReadLookupInstances,
 	type FormSyntax,
 	formSyntaxKey,
 	literalInstanceId,
@@ -173,8 +184,14 @@ import {
 	sharedFormSyntax,
 } from "../syntaxRead";
 import type { ReadSourceNames, SourceNodeRef } from "../xform";
+import { attachmentTargetIn } from "../xform/attachmentAddress";
+import { HOLE, matchesTemplateIn } from "../xform/generated";
 import type { SlotPrint } from "./canonical";
-import { visitSyntax } from "./findings";
+import {
+	emptyFingerprintBranches,
+	readsFingerprintValue,
+	visitSyntax,
+} from "./findings";
 import {
 	core,
 	EXPRESSION_FOLDS,
@@ -383,10 +400,15 @@ export function sourceNodeProjection(
 						}
 					: { name };
 		}
+		// A possible carrier in the canonical plan is no evidence a source
+		// actually contains it. The repeat reader supplies its saved node.
+		if (node.kind === "repeat" && node.role === "count-result")
+			return undefined;
 		return own;
 	};
 	return {
 		graph: wire.graph,
+		caseEffectChildren: wire.caseEffectChildren,
 		step,
 		path(node) {
 			const coordinates = wire.graph.path(node);
@@ -397,7 +419,7 @@ export function sourceNodeProjection(
 			let path = FormPath.root(structure.dataRootName);
 			for (const coordinate of coordinates.slice(1)) {
 				const projected = step(coordinate);
-				if (projected === undefined) return undefined;
+				if (projected === undefined || projected.wildcard) return undefined;
 				path = projected.attribute
 					? path.attr(projected.name)
 					: path.child(projected.name);
@@ -420,6 +442,14 @@ interface FoldSites {
 interface SuiteReadSources {
 	readonly sources: ReadonlyMap<string, string>;
 	readonly missingTable?: string;
+	readonly missingSearchFixture?: string;
+}
+
+function readsSearchChoiceProjection(pending: PendingExpression): boolean {
+	return (
+		isSearchChoiceSlot(pending.ref.slot) &&
+		pending.ref.slot !== "search_choice_rows"
+	);
 }
 
 const requiredIds = new WeakMap<PendingExpression, ReadonlySet<string>>();
@@ -439,7 +469,11 @@ export function requiredInstanceIds(
 			const id = literalInstanceId(node);
 			if (
 				id &&
-				(id.value.includes(".") || needsInstanceDeclaration(node, pending.text))
+				(pending.lookupUsesDeclaredInstances ||
+					(readsSearchChoiceProjection(pending) &&
+						isSearchChoiceFixture(id.value)) ||
+					id.value.includes(".") ||
+					needsInstanceDeclaration(node, pending.text))
 			)
 				ids.add(id.value);
 		});
@@ -478,15 +512,18 @@ export function suiteReadSources(
 		slot === undefined
 			? { ok: true as const, text }
 			: interpolateHqXPath(text, slot);
-	const scanned = instanceSourcesAfterScan(
-		pending.suiteSources ?? new Map(),
-		{
-			rendered: runtime.ok ? runtime.text : "",
-		},
-		undefined,
-		env.factories,
-		invalidPreset,
-	);
+	const projection = readsSearchChoiceProjection(pending);
+	const scanned = projection
+		? searchChoiceReadSources(doc, pending)
+		: instanceSourcesAfterScan(
+				pending.suiteSources ?? new Map(),
+				{
+					rendered: runtime.ok ? runtime.text : "",
+				},
+				undefined,
+				env.factories,
+				invalidPreset,
+			);
 	// An actual declaration is stronger than guessing from this slot's
 	// spelling, including a declaration HQ did not put on this entry.
 	let sources = scanned;
@@ -498,15 +535,54 @@ export function suiteReadSources(
 		}
 		sources = resolved;
 	}
-	const missing = [...ids].find(
-		(id) => id.startsWith("item-list:") && !sources.has(id),
-	);
+	let definite = ids;
+	const isFixture = projection
+		? isSearchChoiceFixture
+		: (id: string) => id.startsWith("item-list:");
+	if (pending.lookupUsesDeclaredInstances || projection) {
+		const parsed = sharedFormSyntax(pending.text);
+		definite =
+			parsed.ok && parsed.node
+				? alwaysReadLookupInstances(parsed.node)
+				: new Set();
+		const potentiallyUnused = [...ids].filter(
+			(id) => isFixture(id) && !definite.has(id) && !sources.has(id),
+		);
+		if (potentiallyUnused.length > 0)
+			sources = new Map([
+				...sources,
+				...potentiallyUnused.map(
+					(id) => [id, searchChoiceFixtureSource(id)] as const,
+				),
+			]);
+	}
+	const missing = [...definite].find((id) => isFixture(id) && !sources.has(id));
 	return {
 		sources,
-		...(missing !== undefined && {
-			missingTable: missing.slice("item-list:".length),
-		}),
+		...(missing === undefined
+			? {}
+			: missing.startsWith("item-list:")
+				? { missingTable: missing.slice("item-list:".length) }
+				: { missingSearchFixture: missing }),
 	};
+}
+
+function searchChoiceReadSources(
+	doc: BlueprintDoc,
+	pending: PendingExpression,
+): ReadonlyMap<string, string> {
+	const sources = new Map(pending.suiteSources);
+	if (pending.ref.entity !== "module") return sources;
+	const input = searchInstanceOf(doc.modules[pending.ref.uuid]);
+	// The query manager installs both names when it evaluates the current
+	// choices, even when no suite expression has declared these aliases.
+	sources.set("search-input", "jr://instance/search-input");
+	if (input !== undefined)
+		sources.set(
+			input,
+			`jr://instance/search-input/${input.slice("search-input:".length)}`,
+		);
+	return sources;
 }
 
 /** Only an expression evaluated inside the XForm shares its local declarations.
@@ -574,6 +650,10 @@ function scopeWith(
 		form !== undefined && caseOperationSlot(pending.ref)
 			? operationPlaceReads(doc, form, pending.ref, env)
 			: undefined;
+	const sourceNode =
+		place?.targetPath === undefined || sourceProjection === undefined
+			? undefined
+			: formNodeAt(sourceProjection, place.targetPath);
 	const reached = reachedSlot(doc, pending);
 	const reading: FormReadingHooks = {
 		functions: READ_FUNCTIONS,
@@ -606,6 +686,7 @@ function scopeWith(
 		slot: pending.ref,
 		lookup: env.lookup,
 		...(sourceProjection === undefined ? {} : { sourceProjection }),
+		...(sourceNode === undefined ? {} : { sourceNode }),
 		reading,
 	};
 }
@@ -621,12 +702,12 @@ function reachedSlot(
 	const module = doc.modules[ref.uuid];
 	if (module === undefined || effectiveCaseSearchConfig(module) !== undefined)
 		return undefined;
-	if (ref.slot === "case_list_column_expression") return "column";
+	if (ref.slot === "case_list_column_expression") return true;
 	return ref.slot === "case_list_filter" &&
 		ordinaryDeviceCaseList(doc, ref.uuid) &&
 		mode.target === "hq-json" &&
 		mode.interpolation === "case"
-		? "host-filter"
+		? true
 		: undefined;
 }
 
@@ -666,6 +747,7 @@ function proposeFold(
 			doc: options.doc,
 			operationIdPaths: options.operationIdPaths,
 			withdrawn: options.withdrawn,
+			wasWithdrawn: (id, at) => options.withdrawn.has(foldSite(id, at)),
 			...(options.readsReached === undefined
 				? {}
 				: { readsReached: options.readsReached }),
@@ -729,106 +811,6 @@ function namingOf(env: ExpressionReadEnv): LookupWireNaming {
 		namings.set(env.lookup, naming);
 	}
 	return naming;
-}
-
-/** The entry projection the emitter reads datum ids and links through. */
-const linkContexts = new WeakMap<
-	BlueprintDoc,
-	Map<LookupWireNaming, FormLinkProjectionContext>
->();
-function linkContextOf(
-	doc: BlueprintDoc,
-	naming: LookupWireNaming,
-): FormLinkProjectionContext {
-	let byNaming = linkContexts.get(doc);
-	if (byNaming === undefined) {
-		byNaming = new Map();
-		linkContexts.set(doc, byNaming);
-	}
-	let context = byNaming.get(naming);
-	if (context === undefined) {
-		context = formLinkProjectionContext(doc, {
-			entryMetadataOnly: true,
-			attachmentTarget: null,
-			lookupNaming: naming,
-		});
-		byNaming.set(naming, context);
-	}
-	return context;
-}
-
-/** A form's expression emission as the XForm builder builds it for the
- *  form's source: the form's case reads from its own case, the worker
- *  property slugs, the levels, the tables, the Search answers its forms
- *  read and the ids its entry prints datums under. */
-function formEmission(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	naming: LookupWireNaming,
-	print: {
-		readonly projection?: FormNodeProjection;
-		readonly rewrites?: RewriteControl;
-	},
-): {
-	readonly emission: FormExpressionEmission;
-	readonly bindings: WireTermBindings;
-} {
-	const form = doc.forms[formUuid];
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	if (form === undefined || moduleUuid === undefined)
-		throw new Error(
-			`The form ${formUuid} has no menu to print its expressions in. The reader prints a slot only of a form the provisional document holds.`,
-		);
-	const mod = doc.modules[moduleUuid];
-	const links = linkContextOf(doc, naming);
-	const own = selectedCaseSessionDatum(doc, links, moduleUuid, formUuid);
-	const searchAnswers = searchAnswersOf(
-		doc,
-		moduleUuid,
-		afterEmptySearchRegistrationFormOf(doc, moduleUuid) === formUuid
-			? undefined
-			: formUuid,
-	);
-	let datumId: WireTermBindings["datumId"];
-	const bindings: WireTermBindings = {
-		formCaseProperty: formCasePropertyRead({
-			formType: form.type,
-			caseTypeHops: caseTypeHopMap(doc, mod?.caseType),
-			moduleCaseType: mod?.caseType,
-			...(own !== undefined && own.maxSelectValue === undefined
-				? { selectedCaseId: sessionDataRef(own.id) }
-				: {}),
-		}),
-		userPropertySlugs: userPropertySlugsByUuid(doc),
-		organizationLevels: doc.organizationLevels ?? NO_ENTRIES,
-		lookup: { naming, instanceScope: "xform" },
-		...(searchAnswers === undefined
-			? {}
-			: {
-					searchInputInstanceId: searchAnswers.instanceId,
-					searchAnswerInstances: searchAnswers.answers,
-					searchResultInstances: searchAnswers.instances,
-					searchResultInstance: searchAnswers.resultsInstanceId,
-					searchInputNames: searchAnswers.names,
-				}),
-		datumId: (ref) => {
-			datumId ??= entryDatumIdResolver(
-				entryDatumIds(doc, links, moduleUuid, formUuid),
-			);
-			return datumId(ref);
-		},
-	};
-	return {
-		emission: formExpressionEmission(
-			doc,
-			formUuid,
-			naming,
-			bindings,
-			doc,
-			print,
-		),
-		bindings,
-	};
 }
 
 /** The slots of a form the case operation emitter prints: a Save to Case
@@ -980,8 +962,26 @@ function operationPlaceReads(
 			currentRootedKeys.set(doc, keys);
 		}
 		reads = {
+			targetPath: bindings.caseOperationTargetPath,
 			operationIds: currentRootedReads(bindings.operationIds, keys),
 			fields: currentRootedReads(bindings.formFields, keys),
+			selectedCaseRowId:
+				bindings.selectedCaseRowId === undefined
+					? undefined
+					: keyOfCurrentBinding(bindings.selectedCaseRowId, keys),
+			relativeSelectedCaseRowId: (() => {
+				const id = bindings.selectedCaseRowId;
+				if (id?.k !== "path" || id.root.k !== "current") return undefined;
+				const wire = { ...id, root: { k: "context" } } as const;
+				const text = serializeWire(wire, {
+					target: "xform",
+					constraint: false,
+				}).text;
+				const parsed = readFormSyntax(text);
+				return parsed.ok && parsed.node
+					? formSyntaxKey(core(parsed.node))
+					: undefined;
+			})(),
 		};
 		placeReads.set(bindings, reads);
 	}
@@ -1056,18 +1056,19 @@ function currentRootedReads(
 	const keyed = new Map<string, Uuid>();
 	for (const [uuid, wire] of wires ?? []) {
 		if (wire.k === "path" && wire.root.k !== "current") continue;
-		const text = serializeWire(wire, {
-			target: "xform",
-			constraint: false,
-		}).text;
-		let key = keys.get(text);
-		if (!keys.has(text)) {
-			key = currentRootedKey(text);
-			keys.set(text, key);
-		}
+		const key = keyOfCurrentBinding(wire, keys);
 		if (key !== undefined) keyed.set(key, uuid);
 	}
 	return keyed;
+}
+
+function keyOfCurrentBinding(
+	wire: WireExpr,
+	keys: Map<string, string | undefined>,
+) {
+	const text = serializeWire(wire, { target: "xform", constraint: false }).text;
+	if (!keys.has(text)) keys.set(text, currentRootedKey(text));
+	return keys.get(text);
 }
 
 /** The key of `text`'s parsed syntax where it is read from `current()`. */
@@ -1124,17 +1125,18 @@ function normalizedList(wire: WireExpr): WireExpr {
  * Case Management, which no block holds, has none. The emitter asks the map
  * once per read, in print order, the order a site level counts.
  */
-function relocatedOperationIds(
+function relocatedOperationIdAt(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	ref: SlotContextRef,
-	expression: Expression,
 	types: ExpressionContext,
 	ids: ReadonlyMap<Uuid, WireExpr> | undefined,
 	paths: ReadonlyMap<string, Uuid> | undefined,
 	rewrites: RewriteControl,
-): ReadonlyMap<Uuid, WireExpr> | undefined {
-	if (ids === undefined || paths === undefined || paths.size === 0) return ids;
+):
+	| ((uuid: Uuid, context: ExpressionContext) => WireExpr | undefined)
+	| undefined {
+	if (ids === undefined || paths === undefined || paths.size === 0) return;
 	const absolute = new Map<Uuid, WireExpr>();
 	for (const [text, uuid] of paths) {
 		// The path the case reader built from the block's node names
@@ -1155,50 +1157,33 @@ function relocatedOperationIds(
 			operation.forEach?.repeat === undefined ? [] : [operation.uuid],
 		),
 	);
+	const selectsExistingCase = (operationUuid: Uuid) =>
+		doc.forms[formUuid]?.caseOperations?.find(
+			({ uuid }) => uuid === operationUuid,
+		)?.target?.kind === "expression";
 	const selector =
-		ref.slot === "case_operation_target_expression" ||
+		(ref.slot === "case_operation_target_expression" &&
+			selectsExistingCase(ref.member.operationUuid)) ||
 		ref.slot === "case_operation_link_target_expression";
 	const root = activeRowScope(types);
-	const inRowPredicate = new Set<Uuid>();
-	walkExpression(expression, {
-		visitExpression(node, path) {
-			if (node.kind !== "id-of") return;
-			if (
-				selector ||
-				activeRowScope(expressionContextAtPath(expression, types, path)) !==
-					root
-			)
-				inRowPredicate.add(node.opUuid);
-		},
-	});
-	const relocated: ReadonlyMap<Uuid, WireExpr> = {
-		get size() {
-			return ids.size;
-		},
-		has: (uuid) => ids.has(uuid),
-		get(uuid) {
-			const printed = ids.get(uuid);
-			const spelled = absolute.get(uuid);
-			if (printed === undefined || spelled === undefined) return printed;
-			return rewriteWithheld(
-				rewrites,
-				repeated.has(uuid) && inRowPredicate.has(uuid)
-					? "row-predicate-current"
-					: "default-reads-current",
-			)
-				? spelled
-				: printed;
-		},
-		forEach: (visit, self) => ids.forEach(visit, self),
-		entries: () => ids.entries(),
-		keys: () => ids.keys(),
-		values: () => ids.values(),
-		[Symbol.iterator]: () => ids[Symbol.iterator](),
+	return (uuid, context) => {
+		const printed = ids.get(uuid);
+		const spelled = absolute.get(uuid);
+		if (printed === undefined || spelled === undefined) return printed;
+		const inRowPredicate = selector || activeRowScope(context) !== root;
+		return rewriteWithheld(
+			rewrites,
+			repeated.has(uuid) && inRowPredicate
+				? "row-predicate-current"
+				: "default-reads-current",
+		)
+			? spelled
+			: printed;
 	};
-	return relocated;
 }
 
 interface SlotPrintOptions {
+	readonly attachmentTarget?: AttachmentUrlTarget;
 	readonly projection?: FormNodeProjection;
 	readonly rewrites?: RewriteControl;
 	readonly bindCalculationText?: true;
@@ -1273,6 +1258,9 @@ function printSlotWith(
 						expression,
 						expressions({ slot: ref.slot }),
 						naming,
+						undefined,
+						undefined,
+						rewrites,
 					),
 				);
 			case "module_display_condition":
@@ -1292,6 +1280,7 @@ function printSlotWith(
 						{ kind: "condition", condition: expression },
 						"hq-json",
 						naming,
+						rewrites,
 					),
 				);
 			case "case_list_filter":
@@ -1376,6 +1365,7 @@ function printSlotWith(
 						toWire(expression, {
 							target: "hq-json",
 							root: "casedb",
+							rewrites,
 							types: expressions({ slot: "case_form_context_line" }),
 							bindings: {
 								...detailBindings(doc, mod),
@@ -1399,6 +1389,7 @@ function printSlotWith(
 							expressions,
 							naming,
 							detailBindings(doc, mod),
+							rewrites,
 						),
 					),
 				);
@@ -1413,6 +1404,7 @@ function printSlotWith(
 							"casedb",
 							naming,
 							detailBindings(doc, mod),
+							rewrites,
 						),
 					),
 				);
@@ -1427,6 +1419,29 @@ function printSlotWith(
 						caseListStepDatumId(doc, ref.uuid),
 					),
 				);
+			case "device_lookup_extra_value":
+				return text(
+					deviceLookupExtraFormulaWire(
+						expression,
+						ref.member.extraUuid,
+						expressions,
+						"hq-json",
+						naming,
+						caseListStepDatumId(doc, ref.uuid, "chainId"),
+						rewrites,
+					),
+				);
+			case "device_lookup_result_key":
+				return text(
+					deviceLookupResultFormulaWire(
+						expression,
+						expressions,
+						"hq-json",
+						naming,
+						caseListStepDatumId(doc, ref.uuid, "chainId"),
+						rewrites,
+					),
+				);
 			case "case_list_column_expression": {
 				const column = mod.caseListConfig?.columns.find(
 					(candidate) => candidate.uuid === ref.member.columnUuid,
@@ -1435,8 +1450,32 @@ function printSlotWith(
 					throw new Error(
 						`The column ${ref.member.columnUuid} is no calculated column of its menu.`,
 					);
+				if (ref.member.branch === "search-result") {
+					const result = resultCalculationExpressionWire(expression, {
+						columnUuid: column.uuid,
+						menu: mod,
+						expressions,
+						bindings: {
+							...detailBindings(doc, mod),
+							lookup: { naming, instanceScope: "suite" },
+						},
+						target: "hq-json",
+						branch: "search-result",
+						rewrites,
+					});
+					if (!print.bindCalculationText || !column.texts) return text(result);
+					const variants = caseTextKeyVariants(result, column.texts);
+					const keys = column.texts.map(({ uuid }) =>
+						caseTextWireKey(uuid, variants.get(uuid)),
+					);
+					return bindCalculationText(
+						text(bindCaseTextVariables(result, variants)),
+						keys,
+						column.texts,
+					);
+				}
 				const wire = hqExpressionField(
-					{ ...column, expression },
+					{ ...column, expression, searchResultCalculation: undefined },
 					mod,
 					doc,
 					"details",
@@ -1484,6 +1523,22 @@ function printSlotWith(
 						return text(wire.required?.test);
 					case "search_input_validation_rule":
 						return text(wire.validation?.test);
+					case "search_choice_rows":
+						return text(wire.itemset?.nodeset);
+					case "search_choice_label": {
+						const label = wire.itemset?.label;
+						// The prompt reader owns the translation marker, so the binding
+						// round trip compares the path inside it.
+						return text(
+							label?.k === "call" && label.fn === "jr:itext"
+								? label.args[0]
+								: label,
+						);
+					}
+					case "search_choice_value":
+						return text(wire.itemset?.value);
+					case "search_choice_sort":
+						return text(wire.itemset?.sort);
 					case "search_input_options":
 						return text(
 							wire.itemset === undefined
@@ -1515,6 +1570,7 @@ function printSlotWith(
 						entryDatumIdResolver(
 							entryDatumIds(doc, links, moduleUuid, formUuid),
 						),
+						print.rewrites,
 					),
 				);
 			return text(
@@ -1586,11 +1642,10 @@ function printSlotWith(
 							? place
 							: {
 									...place,
-									operationIds: relocatedOperationIds(
+									operationIdAt: relocatedOperationIdAt(
 										doc,
 										formUuid,
 										ref,
-										expression,
 										types,
 										place.operationIds,
 										operationIdPaths.get(formUuid),
@@ -1738,6 +1793,26 @@ function withSearchSlot<
 				...record,
 				options: { ...(record.options as object), filter: expression },
 			};
+		case "search_choice_rows":
+			return {
+				...record,
+				options: { ...(record.options as object), rows: expression },
+			};
+		case "search_choice_label":
+			return {
+				...record,
+				options: { ...(record.options as object), rowLabel: expression },
+			};
+		case "search_choice_value":
+			return {
+				...record,
+				options: { ...(record.options as object), rowValue: expression },
+			};
+		case "search_choice_sort":
+			return {
+				...record,
+				options: { ...(record.options as object), rowSort: expression },
+			};
 		default:
 			return input;
 	}
@@ -1761,6 +1836,7 @@ export type SlotRefusal =
 	  }
 	| { readonly kind: "syntax" }
 	| { readonly kind: "parse"; readonly issues: readonly FormParseIssue[] }
+	| { readonly kind: "missing-companion-calculation" }
 	| { readonly kind: "no-case-datum" };
 
 export type SlotJudgment =
@@ -1827,14 +1903,31 @@ export function compareOptionsFor(
 	env: ExpressionReadEnv,
 	ruleSet: RuleSet,
 ): CompareOptions {
+	if (pending.ref.slot === "search_input_validation_rule")
+		return { ruleSet, searchAnswerContext: true };
 	const form = slotForm(doc, pending.ref);
 	const xform = slotReadMode(doc, pending.ref).target === "xform";
 	if (form === undefined || !xform) return { ruleSet };
 	const sources = instanceSourcesOf(doc, pending, env);
 	const units = env.itextUnits.get(form);
 	const structure = formStructure(doc, form);
+	const selectedCaseRow =
+		pending.ref.entity === "form" &&
+		pending.ref.slot.startsWith("case_operation_")
+			? operationPlaceReads(doc, form, pending.ref, env)
+			: undefined;
 	return {
 		ruleSet,
+		...(selectedCaseRow?.selectedCaseRowId &&
+			selectedCaseRow.relativeSelectedCaseRowId && {
+				selectedRowPaths: {
+					current: selectedCaseRow.selectedCaseRowId,
+					relative: selectedCaseRow.relativeSelectedCaseRowId,
+				},
+			}),
+		...(pending.ref.slot === "case_operation_write_value" && {
+			preserveCond: true,
+		}),
 		instanceId: (id) => {
 			const bound = instanceForRead(id, sources);
 			switch (bound?.kind) {
@@ -1865,6 +1958,7 @@ export function printedSyntax(
 	candidate: Expression,
 	env: ExpressionReadEnv,
 	rewrites?: RewriteControl,
+	attachmentTarget?: AttachmentUrlTarget,
 ): FormSyntax | undefined {
 	const form = slotForm(doc, pending.ref);
 	const names = form === undefined ? undefined : env.sourceNames.get(form);
@@ -1872,6 +1966,7 @@ export function printedSyntax(
 	try {
 		text = printSlot(doc, pending.ref, candidate, env, {
 			bindCalculationText: true,
+			attachmentTarget,
 			...(form !== undefined && names !== undefined
 				? { projection: sourceNodeProjection(doc, form, names) }
 				: {}),
@@ -1902,6 +1997,7 @@ export function printedSyntax(
  *  bind used. */
 export interface BoundSlot {
 	readonly candidate: Expression;
+	readonly attachmentTarget?: AttachmentUrlTarget;
 	/** `S` of the method: HQ's text as a runtime reads it. */
 	readonly source: FormSyntax;
 	/** The source spelling after adding explicit Core numeric coercions, where certified. */
@@ -1982,184 +2078,55 @@ function catalogNeedsNameDiagnostics(env: ExpressionReadEnv): boolean {
 	return needed;
 }
 
-/** A root Text field used without traversing or filtering the answer node. */
-function rootTextOrderLeaf(
+/** Check all physical entries of this form's content. A case selection alone
+ * does not supply a companion result. A shadow or named opening value can. */
+export function fingerprintQueryAlwaysAbsent(
 	doc: BlueprintDoc,
-	form: Uuid,
-	value: Expression,
-	source: FormSyntax,
+	formUuid: Uuid,
+	env: ExpressionReadEnv,
 ): boolean {
-	return (
-		source.kind === "child" &&
-		!source.descendant &&
-		source.step.kind === "name" &&
-		source.left?.kind === "child" &&
-		!source.left.descendant &&
-		source.left.left === undefined &&
-		source.left.step.kind === "name" &&
-		value.kind === "term" &&
-		value.term.kind === "field" &&
-		value.term.filters === undefined &&
-		doc.fields[value.term.uuid]?.kind === "text" &&
-		doc.fieldParent[value.term.uuid] === form
-	);
-}
-
-/** One root Text answer or a flat concatenation that reads at least one. */
-function rootTextOrderInput(
-	doc: BlueprintDoc,
-	form: Uuid,
-	value: Expression,
-	source: FormSyntax,
-): boolean {
-	if (value.kind !== "concat")
-		return rootTextOrderLeaf(doc, form, value, source);
-	if (
-		source.kind !== "call" ||
-		source.name !== "concat" ||
-		value.parts.length !== source.args.length
-	)
-		return false;
-	if (source.args.every((operand) => operand.kind === "string")) return false;
-	return value.parts.every((part, index) => {
-		const operand = source.args[index];
-		if (operand.kind !== "string")
-			return rootTextOrderLeaf(doc, form, part, operand);
+	const form = doc.forms[formUuid];
+	if (!form) return false;
+	const content = form.shadowOf?.form ?? formUuid;
+	return Object.values(doc.forms).every((candidate) => {
+		if ((candidate.shadowOf?.form ?? candidate.uuid) !== content) return true;
+		if (
+			env.entryFactsRefused.has(candidate.uuid) ||
+			env.computedDatums
+				.get(candidate.uuid)
+				?.has(CASE_LIST_LOOKUP_COUNT_DATA_NAME) ||
+			candidate.computedDatums?.some(
+				({ key }) => key === CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+			)
+		)
+			return false;
+		const menu = moduleUuidOfForm(doc, candidate.uuid);
 		return (
-			part.kind === "term" &&
-			part.term.kind === "literal" &&
-			part.term.value === operand.value
+			menu !== undefined &&
+			!companionOpeningCanHaveResults(doc, menu, candidate.uuid)
 		);
 	});
 }
 
-/** Root text answers ordered against text in a root Hidden Value's
- * calculation. Core coerces each side with exactly the `number()` function.
- * Keep the reference, the comparison and both authored branches. */
-function explicitTextOrder(
-	doc: BlueprintDoc,
-	pending: PendingExpression,
-	expression: Expression,
-	source: FormSyntax,
-):
-	| { readonly candidate: Expression; readonly comparisonSource: FormSyntax }
-	| undefined {
-	const ref = pending.ref;
-	if (
-		ref.entity !== "field" ||
-		ref.slot !== "calculate" ||
-		pending.mode.target !== "xform" ||
-		doc.fields[ref.uuid]?.kind !== "hidden" ||
-		expression.kind !== "if" ||
-		expression.cond.kind !== "lt" ||
-		source.kind !== "call" ||
-		source.name !== "if" ||
-		source.args.length !== 3
-	)
-		return undefined;
-	const { left, right } = expression.cond;
-	const [condition, then, otherwise] = source.args;
-	if (
-		condition.kind !== "binary" ||
-		condition.op !== "<" ||
-		condition.right.kind !== "string" ||
-		then.kind !== "string" ||
-		otherwise.kind !== "string" ||
-		right.kind !== "term" ||
-		right.term.kind !== "literal" ||
-		typeof right.term.value !== "string" ||
-		right.term.value === ""
-	)
-		return undefined;
-	// Other temporal literals have their own ordering and refusal rules.
-	const shape = literalShape(right.term.value)?.type;
-	if (shape === "time" || shape === "datetime") return undefined;
-	const form = formOfField(doc, ref.uuid);
-	if (
-		form === undefined ||
-		doc.fieldParent[ref.uuid] !== form ||
-		!rootTextOrderInput(doc, form, left, condition.left)
-	)
-		return undefined;
-	const numeric = (operand: Expression): Expression => ({
-		kind: "call",
-		fn: "number",
-		args: [operand],
-	});
-	const numericSource = (operand: FormSyntax): FormSyntax => ({
-		kind: "call",
-		name: "number",
-		args: [operand],
-		from: operand.from,
-		to: operand.to,
-	});
-	return {
-		candidate: {
-			...expression,
-			cond: { ...expression.cond, left: numeric(left), right: numeric(right) },
-		},
-		comparisonSource: {
-			...source,
-			args: [
-				{
-					...condition,
-					left: numericSource(condition.left),
-					right: numericSource(condition.right),
-				},
-				then,
-				otherwise,
-			],
-		},
-	};
-}
-
-const fingerprintPath =
-	"instance('commcaresession')/session/data/fingerprintquery";
-const emptyFingerprintGuardKeys = new Set(
-	[1, 2].flatMap((position) => {
-		const parsed = readFormSyntax(
-			`if(count(${fingerprintPath}) = 0, '', string(${fingerprintPath}[${position}]))`,
-		);
-		return parsed.ok && parsed.node !== undefined
-			? [formSyntaxKey(parsed.node)]
-			: [];
-	}),
-);
-
-/** The direct Android survey has no producer for this session datum.
- * Compare the entire guarded shape before reducing it to its fallback. */
-export function missingFingerprintFallback(
+/** A guard can preserve a native fallback now and still observe a companion
+ * value after the builder adds an entry that supplies one. */
+export function guardedFingerprintWithoutSupply(
 	doc: BlueprintDoc,
 	pending: PendingExpression,
 	env: ExpressionReadEnv,
 	syntax: FormSyntax,
-): Extract<FormSyntax, { kind: "string" }> | undefined {
-	const { ref } = pending;
-	const form = slotForm(doc, ref);
+): boolean {
+	if (!pending.text.includes(CASE_LIST_LOOKUP_COUNT_DATA_NAME)) return false;
+	const form = slotForm(doc, pending.ref);
 	if (
 		form === undefined ||
-		form !== env.directFormWithoutSessionSupplier ||
-		ref.entity !== "field" ||
-		ref.slot !== "calculate" ||
-		pending.mode.target !== "xform" ||
-		doc.fields[ref.uuid]?.kind !== "hidden" ||
-		doc.fieldParent[ref.uuid] !== form ||
+		!fingerprintQueryAlwaysAbsent(doc, form, env) ||
 		instanceSourcesOf(doc, pending, env)?.get("commcaresession") !==
 			"jr://instance/session"
 	)
-		return undefined;
-	const node = core(syntax);
-	if (node.kind !== "call" || node.name !== "if" || node.args.length !== 3)
-		return undefined;
-	const [test, fallback, present] = node.args;
-	if (fallback.kind !== "string" || fallback.value === "") return undefined;
-	const normalized = {
-		...node,
-		args: [test, { ...fallback, value: "" }, present],
-	};
-	return emptyFingerprintGuardKeys.has(formSyntaxKey(normalized))
-		? fallback
-		: undefined;
+		return false;
+	const branches = emptyFingerprintBranches(syntax);
+	return branches !== undefined && readsFingerprintValue(branches.skipped);
 }
 
 /** Bind `pending.text` against `doc` with every fold on but the `withdrawn`
@@ -2172,7 +2139,8 @@ export function bindSlot(
 ):
 	| { readonly kind: "refused"; readonly cause: SlotRefusal }
 	| { readonly kind: "bound"; readonly bound: BoundSlot } {
-	const missingTable = suiteReadSources(doc, pending, env)?.missingTable;
+	const suiteSources = suiteReadSources(doc, pending, env);
+	const missingTable = suiteSources?.missingTable;
 	if (missingTable !== undefined) {
 		const { name, claim } = undiscoveredLookupName(missingTable);
 		return {
@@ -2185,6 +2153,16 @@ export function bindSlot(
 			},
 		};
 	}
+	if (suiteSources?.missingSearchFixture !== undefined)
+		return {
+			kind: "refused",
+			cause: {
+				kind: "lookup-name",
+				entryId: "case-search/choice-projection-fixture-is-not-loaded",
+				key: pending.key,
+				name: suiteSources.missingSearchFixture,
+			},
+		};
 	// The source spells identity-bearing names before HQ performs case
 	// interpolation. If HQ would replace a dot, or Core cannot tokenize a
 	// stored XML name, bind that original spelling solely to name the refusal.
@@ -2232,35 +2210,13 @@ export function bindSlot(
 	}
 	const prepared = preparedSource(doc, pending);
 	if (!prepared.ok) return { kind: "refused", cause: prepared.cause };
-	const fallback = missingFingerprintFallback(
-		doc,
-		pending,
-		env,
-		prepared.syntax,
-	);
-	if (fallback !== undefined)
-		return {
-			kind: "bound",
-			bound: {
-				candidate: {
-					kind: "term",
-					term: { kind: "literal", value: fallback.value },
-				},
-				source: prepared.syntax,
-				comparisonSource: fallback,
-				foldSites: [],
-				spans: new Map(),
-			},
-		};
 	const sites: FoldSites = {
 		used: new Set(),
 		spans: new Map(),
 		plain: new Set(),
 	};
-	const native = nativeInstancePaths(
-		prepared.syntax,
-		instanceSourcesOf(doc, pending, env),
-	);
+	const instanceSources = instanceSourcesOf(doc, pending, env);
+	const native = nativeInstancePaths(prepared.syntax, instanceSources);
 	// A value a device works out inside a search row is no slot's whole source.
 	const scope = scopeWith(
 		doc,
@@ -2271,27 +2227,92 @@ export function bindSlot(
 		env.rowValues === true ? undefined : native.syntax,
 		native.localIds,
 	);
+	const attachmentTarget =
+		pending.ref.entity === "field" &&
+		pending.ref.slot === "calculate" &&
+		doc.fields[pending.ref.uuid]?.kind === "hidden"
+			? attachmentTargetIn(native.syntax)
+			: undefined;
+	if (attachmentTarget !== undefined) {
+		const form = slotForm(doc, pending.ref);
+		const root =
+			form === undefined
+				? undefined
+				: (env.sourceNames.get(form)?.root ?? doc.forms[form]?.dataRootName);
+		const capture = matchesTemplateIn(
+			native.syntax,
+			captureUrlCalculate(w.context([w.step(HOLE)]), attachmentTarget, root),
+			HOLE,
+		);
+		if (capture !== undefined) {
+			const bound = bindFormSyntax(prepared.text, scope, capture);
+			const value =
+				bound.ok && bound.expression?.kind === "term"
+					? bound.expression.term
+					: undefined;
+			if (
+				value?.kind === "field" &&
+				!value.role &&
+				!value.filters &&
+				isCaptureFieldKind(doc.fields[value.uuid]?.kind ?? "")
+			) {
+				return {
+					kind: "bound",
+					bound: {
+						candidate: {
+							kind: "term",
+							term: {
+								kind: "capture-link",
+								field: value.uuid,
+								...(value.spelling === undefined
+									? {}
+									: { spelling: value.spelling }),
+							},
+						},
+						source: prepared.syntax,
+						attachmentTarget,
+						foldSites: [],
+						spans: new Map(),
+					},
+				};
+			}
+		}
+	}
 	const parsed = bindFormSyntax(prepared.text, scope, native.syntax);
 	if (!parsed.ok)
 		return { kind: "refused", cause: { kind: "parse", issues: parsed.issues } };
 	if (parsed.expression === undefined)
 		return { kind: "refused", cause: { kind: "syntax" } };
+	if (
+		pending.ref.entity === "field" &&
+		pending.ref.slot === "calculate" &&
+		instanceSources?.get("commcaresession") === "jr://instance/session" &&
+		pending.text.includes(CASE_LIST_LOOKUP_COUNT_DATA_NAME) &&
+		alwaysUnpacksAbsentCompanionResult(parsed.expression)
+	) {
+		const form = slotForm(doc, pending.ref);
+		if (form !== undefined && fingerprintQueryAlwaysAbsent(doc, form, env))
+			return {
+				kind: "refused",
+				cause: { kind: "missing-companion-calculation" },
+			};
+	}
 	// A literal spelled as a date or a date and time is typed where its
 	// position requires the type, as the typed one prints the same text.
 	const context = holdsUntypedTemporalLiteral(parsed.expression)
 		? slotContext(doc, pending.ref, lookupTypes(env))
 		: undefined;
-	const explicit = explicitTextOrder(
+	const typed =
+		context === undefined
+			? parsed.expression
+			: typedWhereRequired(parsed.expression, context);
+	const candidate = retainDeviceDatetimeDefault(
 		doc,
 		pending,
-		parsed.expression,
+		env,
+		typed,
 		prepared.syntax,
 	);
-	const candidate =
-		explicit?.candidate ??
-		(context === undefined
-			? parsed.expression
-			: typedWhereRequired(parsed.expression, context));
 	// A name of plain ASCII letters can still be one a slot refuses (a form's
 	// read of a table tagged __proto__, which HQ's form builder drops).
 	if (env.lookup.size > 0 && catalogNeedsNameDiagnostics(env)) {
@@ -2309,14 +2330,54 @@ export function bindSlot(
 		bound: {
 			candidate,
 			source: prepared.syntax,
-			...(explicit !== undefined && {
-				comparisonSource: explicit.comparisonSource,
-			}),
 			foldSites,
 			spans: sites.spans,
 			...(sites.listedCaseInQuery && { listedCaseInQuery: true }),
 		},
 	};
+}
+
+/** Keep a native starting expression when its own cast preserves a clock
+ * differently from Nova's normalized starting value. */
+function retainDeviceDatetimeDefault(
+	doc: BlueprintDoc,
+	pending: PendingExpression,
+	env: ExpressionReadEnv,
+	expression: Expression,
+	source: FormSyntax,
+): Expression {
+	const ref = pending.ref;
+	if (ref.entity !== "field" || ref.slot !== "default_value") return expression;
+	const field = doc.fields[ref.uuid];
+	if (field?.kind !== "hidden" || field.answerType !== "datetime")
+		return expression;
+	const compare = compareOptionsFor(doc, pending, env, "form");
+	const sameStartingValue = (
+		candidate: Expression,
+		rewrites?: RewriteControl,
+	) => {
+		const printed = printedSyntax(doc, pending, candidate, env, rewrites);
+		return (
+			printed !== undefined &&
+			firstDifference(source, printed, compare) === undefined
+		);
+	};
+	if (sameStartingValue(expression)) return expression;
+	const retained: Expression = {
+		kind: "call",
+		fn: "device-datetime-default",
+		args: [expression],
+	};
+	// The reader already proves that a starting value reads the same answer
+	// through either its absolute path or current(). Compare both cast forms
+	// with that spelling rule so it cannot mask an actual change to the cast.
+	const unrelocated: RewriteControl = {
+		withhold: new Set(["default-reads-current"]),
+	};
+	if (sameStartingValue(expression, unrelocated)) return expression;
+	return sameStartingValue(retained) || sameStartingValue(retained, unrelocated)
+		? retained
+		: expression;
 }
 
 /** Print a bound candidate in its slot of `doc` and compare the print with
@@ -2329,7 +2390,14 @@ export function judgeSlot(
 	rewrites?: RewriteControl,
 ): SlotJudgment {
 	const { candidate, source, foldSites } = bound;
-	const print = printedSyntax(doc, pending, candidate, env, rewrites);
+	const print = printedSyntax(
+		doc,
+		pending,
+		candidate,
+		env,
+		rewrites,
+		bound.attachmentTarget,
+	);
 	if (print === undefined)
 		return { kind: "unprintable", candidate, source, foldSites };
 	const context = slotContext(doc, pending.ref, lookupTypes(env));
@@ -2409,7 +2477,9 @@ export function readExpression(
 /** The lookup column types of the reading's catalog, as the parser's
  *  `formScopeContext` builds them. */
 const typeIndexes = new WeakMap<object, LookupTypeIndex>();
-export function lookupTypes(env: ExpressionReadEnv): LookupTypeIndex {
+export function lookupTypes(
+	env: Pick<ExpressionReadEnv, "lookup">,
+): LookupTypeIndex {
 	let types = typeIndexes.get(env.lookup);
 	if (types === undefined) {
 		types = new Map(

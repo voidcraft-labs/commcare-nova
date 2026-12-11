@@ -11,6 +11,7 @@ import { parser } from "@/lib/commcare/xpath";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { blueprintDocSchema } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { compileCcz } from "../compiler";
 import {
 	entryPointProjectionIssue,
@@ -243,6 +244,25 @@ describe("entry points", () => {
 			["case_id", undefined],
 		]);
 	});
+	it("finds the HQ claim build limit when a several-case destination takes a scalar parent", () => {
+		const doc = endpointWireFixture("child");
+		const target = { kind: "form" as const, moduleUuid: M, formUuid: F };
+		expect(
+			projectEntryPoint(doc, target).requiredSelections.map(
+				({ cardinality }) => cardinality,
+			),
+		).toEqual(["one", "one"]);
+		expect(doc.modules[M].caseListConfig).toBeDefined();
+		const list = doc.modules[M].caseListConfig;
+		if (!list) throw new Error("The child menu needs a case list.");
+		list.selection = { kind: "multiple", maximum: 3 };
+		const finding =
+			"combines a single case argument with a menu that selects several cases";
+		expect(entryPointProjectionIssue(doc, target)).toContain(finding);
+		expect(
+			entryPointProjectionIssue(doc, { kind: "module", moduleUuid: M }),
+		).toContain(finding);
+	});
 	it("preserves multiple selection cardinality and maximum", () => {
 		const p = projectEntryPoint(fixture(true), {
 			kind: "form",
@@ -377,6 +397,45 @@ describe("entry points", () => {
 			}),
 		).readAsText("suite.xml");
 		expect(endpointSuiteSignature(suite, "visit")).toBeDefined();
+	});
+	it("keeps the Search data HQ copies to the endpoint's initial case fixture", () => {
+		const doc = endpointWireFixture("inline");
+		const list = doc.modules[M].caseListConfig;
+		if (!list) throw new Error("Missing the linked menu's case list.");
+		doc.caseTypes = [
+			...(doc.caseTypes ?? []),
+			{ name: "guest", properties: [] },
+		];
+		list.searchFilters = [
+			{
+				uuid: testUuid("fixture-guest-type"),
+				kind: "request-record-type",
+				caseType: "guest",
+			},
+			{
+				uuid: testUuid("fixture-starting-case"),
+				target: { kind: "record-id" },
+				value: term(literal("reserved-patient")),
+			},
+		];
+		const wire = buildEntryPointSuite(doc, formLinkProjectionContext(doc));
+		const xml = serializeXml(wire.endpoints[0]);
+		expect(xml).toContain('datum id="case_id" value="$case_id"');
+		const [endpoint] = parseDocument(xml, { xmlMode: true }).children.filter(
+			isTag,
+		);
+		const [stack] = endpoint.children
+			.filter(isTag)
+			.filter(({ name }) => name === "stack");
+		const [query] = stack.children
+			.filter(isTag)
+			.flatMap((push) => push.children.filter(isTag))
+			.filter(({ name }) => name === "query");
+		expect(query.children.filter(isTag).map(({ attribs }) => attribs)).toEqual([
+			{ key: "case_type", ref: "'patient'" },
+			{ key: "case_type", ref: "'guest'" },
+			{ key: "case_id", ref: "'reserved-patient'" },
+		]);
 	});
 	it("writes a registration's supplied operation ID on the source form and the native endpoint without a claim", () => {
 		const doc = endpointWireFixture("registration-supplied");

@@ -1,9 +1,13 @@
 import { jsonSchema } from "ai";
-import { z } from "zod";
+import type { z } from "zod";
 import { CREATION_IDENTITY_SPECS } from "./creationIdentities";
 import { projectNamedIdentitySchemas } from "./identitySchema";
 import { mapSubschemas, readableToolSchema } from "./readableSchema";
-import { authoringJsonSchema, pruneDefinitions } from "./schema";
+import {
+	authoringJsonSchema,
+	parseAuthoredJsonSchema,
+	pruneDefinitions,
+} from "./schema";
 
 type Json = Record<string, unknown>;
 const record = (value: unknown): Json | undefined =>
@@ -136,7 +140,7 @@ function project(toolName: string, canonical: z.ZodType) {
 	json = describeRecordKeys(json);
 	pruneDefinitions(json);
 	json = readableToolSchema(json);
-	const authored = z.fromJSONSchema(json, { registry: z.registry() });
+	const authored = parseAuthoredJsonSchema(json);
 	return {
 		identitySchema,
 		json,

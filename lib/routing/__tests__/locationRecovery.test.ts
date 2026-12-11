@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { parsePathToLocation } from "../location";
 import { advanceLocationRecovery } from "../locationRecovery";
@@ -94,5 +96,37 @@ describe("location recovery", () => {
 		h.visit([h.form]);
 		h.store.getState().applyMany([{ kind: "removeModule", uuid: h.child }]);
 		expect(h.visit(["missing-bookmark"]).replacement).toEqual({ kind: "home" });
+	});
+	it("keeps the chosen listing route and recovers its parent if that route is removed", () => {
+		const h = fixture();
+		const doc = toPersistableDoc(h.store.getState());
+		const listing = testUuid("listed visit route");
+		h.store.getState().load({
+			...doc,
+			moduleOrder: [...doc.moduleOrder, listing],
+			formOrder: { ...doc.formOrder, [listing]: [] },
+			modules: {
+				...doc.modules,
+				[listing]: {
+					uuid: listing,
+					id: "listed_visits",
+					name: "Listed visits",
+					parentModuleUuid: h.parent,
+					formsFromMenu: { menuUuid: h.child },
+				},
+			},
+		});
+		const path = [listing, "forms", h.form];
+		expect(h.visit(path)).toMatchObject({
+			topology: {
+				location: { kind: "form", moduleUuid: listing, formUuid: h.form },
+			},
+		});
+		expect(h.visit(path).replacement).toBeUndefined();
+		h.store.getState().applyMany([{ kind: "removeModule", uuid: listing }]);
+		expect(h.visit(path).replacement).toEqual({
+			kind: "module",
+			moduleUuid: h.parent,
+		});
 	});
 });

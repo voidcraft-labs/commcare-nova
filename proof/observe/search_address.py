@@ -49,3 +49,28 @@ def built_address_default(archive, expected_default):
     assert default == expected_default and exclude is None, held
     assert storage
     return {"storage": storage, "default": default, "exclude": exclude}
+
+
+def save_search_prompts(project, change):
+    from corehq.apps.app_manager.models.case_search import CaseSearchProperty
+
+    app = operations.held_app(project.unit, project.app_id)
+    source = app.to_json()
+    change(source)
+    menu = app.modules[0]
+    menu.search_config.properties = [CaseSearchProperty.wrap(f) for f in source["modules"][0]["search_config"]["properties"]]
+    app.cloudcare_enabled = source["cloudcare_enabled"]
+    app.save()
+    return menu.unique_id
+
+
+def set_district_choices(project, pairs):
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow
+
+    with project.unit.operation("address-choice-keys", repr(pairs).encode()):
+        table = LookupTable.objects.get(domain=project.unit.domain, tag="districts")
+        rows = LookupTableRow.objects.filter(domain=project.unit.domain, table=table).order_by("sort_key", "id")
+        for row, (code, label) in zip(rows, pairs, strict=True):
+            row.fields["id"] = [Field(value=code, properties={})]
+            row.fields["name"] = [Field(value=label, properties={})]
+            row.save()

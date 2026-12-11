@@ -8,15 +8,15 @@
  * `date` property: its export names the question itself, with no
  * `nova_datetime_` sibling, its reading declares the property `date` and
  * holds the write, and the document read back exports the same update. A
- * moment still goes through its sibling into a `datetime` property, a day
- * beside a moment of one property is a pair of writers no one type holds,
+ * moment still goes through its sibling into a `datetime` property. When
+ * both write the same property, the leaf holds their text,
  * and a day saved as the external ID of its own basic follow-up remains
  * calendar text. Direct writes to the worker's record remain held.
  *
  * Plausible failures: the export keeping the sibling for a day (Nova then
  * saves the moment's text to a date property), the reading typing the
  * property `datetime` (the write then comes back through the sibling), a
- * day and a moment read into one property the gate refuses, and a day as an
+ * calendar day and an instant becoming the same writer, and a day as an
  * external id or a worker property held as a write Nova exports as the
  * moment.
  */
@@ -32,20 +32,28 @@ import {
 import { expandDoc } from "@/lib/commcare/expander";
 import { planPlacements } from "@/lib/commcare/placement";
 import { runValidation } from "@/lib/commcare/validator/runner";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
+import {
+	diffDocsToMutations,
+	HQ_READING_DELTA,
+} from "@/lib/doc/diffDocsToMutations";
+import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { applyMutations } from "@/lib/doc/mutations";
 import type {
 	BlueprintDoc,
 	CaseOperationWrite,
 	CasePropertyDataType,
 } from "@/lib/domain";
+import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { heldAppOf } from "../../held";
 import { readHqApp } from "./heldReading";
-
-const F = "forms-and-case-writes";
 
 type Modules = {
 	forms: {
@@ -113,6 +121,455 @@ async function read(body: Record<string, unknown>) {
 	return readHqApp(await inputFor(body));
 }
 
+function hiddenClockBody(calculation: string, question = false) {
+	const doc = buildDoc({
+		...(question && {
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+		}),
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{
+						name: "seen_on",
+						label: proseText("Visit day"),
+						data_type: "date",
+					},
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [
+							f({
+								kind: "hidden",
+								id: "seen",
+								answerType: "datetime",
+								calculate: { kind: "now" },
+								caseWrite: { caseType: "patient", property: "seen_on" },
+							}),
+							f({ kind: "text", id: "note", label: "Visit note" }),
+							...(question
+								? [f({ kind: "datetime", id: "visit_at", label: "Visit at" })]
+								: []),
+						],
+					},
+				],
+			},
+		],
+	});
+	return exportedBody(doc, {
+		xml: (xml) =>
+			xml.replace(
+				'calculate="now()"',
+				`calculate="${calculation.replaceAll(">", "&gt;")}"`,
+			),
+	});
+}
+
+it.each([
+	["date('2025-04-06T01:30:00.000Z')", false],
+	[
+		"if(string-length(/data/note) > 0, date('2025-04-06T01:30:00.000Z'), now())",
+		false,
+	],
+	["coalesce('', now(), today())", false],
+	["if(false(), date('2025-02-29'), now())", false],
+	["cond(false(), date('2025-02-29'), true(), now(), date('soon'))", false],
+	["coalesce('', now(), date('2025-04-06'))", false],
+	[
+		"date(if(substr('2025-04-05T23:00:00Z', 10, 11) = 'T', '2025-04-06T01:30:00Z', '2025-04-05T23:00:00Z'))",
+		false,
+	],
+	["/data/visit_at", true],
+])(
+	"keeps a calculated Hidden Value's instant in %s and saves its day",
+	async (calculation, question) => {
+		const body = hiddenClockBody(calculation, question);
+		expect(source(body)).not.toContain('calculate="now()"');
+		const result = await read(body);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.draft.doc.caseTypes?.[0]?.properties).toContainEqual(
+			expect.objectContaining({
+				name: "seen_on",
+				data_type: "date",
+			}),
+		);
+		expect(Object.values(result.draft.doc.fields)).toContainEqual(
+			expect.objectContaining({
+				id: "seen",
+				kind: "hidden",
+				answerType: "datetime",
+			}),
+		);
+		const again = exportedBody(result.draft.doc);
+		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
+		expect(source(again)).not.toContain("nova_datetime_seen");
+	},
+);
+
+it.each([
+	["now()", "now()"],
+	["'2025-04-06T01:30:00.000Z'", "'2025-04-06T01:30:00.000Z'"],
+	["'2025-04-05T23:24:47.125-07:00'", "'2025-04-05T23:24:47.125-07:00'"],
+	[
+		"if(/data/note != '', now(), '2025-04-06T01:30:00.000Z')",
+		"if(current()/../note != '', now(), '2025-04-06T01:30:00.000Z')",
+	],
+])(
+	"keeps a direct calendar write from a typed Hidden Value initialized with %s",
+	async (expression, savedExpression) => {
+		const body = hiddenClockBody("now()");
+		const sourceForm = {
+			...body,
+			_attachments: Object.fromEntries(
+				Object.entries(body._attachments as Record<string, string>).map(
+					([file, xml]) => [
+						file,
+						xml
+							.replace(' calculate="now()"', "")
+							.replace(
+								"</model>",
+								`<setvalue event="xforms-ready" ref="/data/seen" value="${expression}"/></model>`,
+							),
+					],
+				),
+			),
+		};
+		const imported = await read(sourceForm);
+		if (imported.kind !== "read")
+			throw new Error(JSON.stringify(imported.findings));
+		const doc = imported.draft.doc;
+		const field = Object.values(doc.fields).find(({ id }) => id === "seen");
+		expect(field).toMatchObject({ kind: "hidden", answerType: "datetime" });
+		if (field?.kind !== "hidden")
+			throw new Error("The Hidden Value should keep its identity.");
+		expect(field.default_value).toMatchObject(
+			expression === "now()"
+				? { kind: "now" }
+				: { kind: "call", fn: "device-datetime-default" },
+		);
+		expect(Object.values(doc.forms)[0]?.caseOperations?.[0]?.writes).toEqual([
+			{ property: "seen_on", value: dateCoerce(term(formField(field.uuid))) },
+		]);
+		const exported = exportedBody(doc);
+		expect(update(exported.modules).seen_on?.question_path).toBe("/data/seen");
+		expect(source(exported).replaceAll("&apos;", "'")).toContain(
+			`value="${savedExpression}"`,
+		);
+		const reopened = await read(exported);
+		if (reopened.kind !== "read")
+			throw new Error(JSON.stringify(reopened.findings));
+		const exportedAgain = exportedBody(reopened.draft.doc);
+		expect(source(exportedAgain).replaceAll("&apos;", "'")).toContain(
+			`value="${savedExpression}"`,
+		);
+	},
+);
+
+it("retains every Basic case property that receives the day of one hidden clock", async () => {
+	const body = hiddenClockBody("now()");
+	const authored = {
+		...body,
+		modules: produce(body.modules as Modules, (draft) => {
+			const writes = draft[0].forms[0].actions.update_case.update;
+			writes.checked_on = { ...writes.seen_on };
+		}),
+	};
+	const imported = await read(authored);
+	if (imported.kind !== "read")
+		throw new Error(JSON.stringify(imported.findings));
+	const doc = imported.draft.doc;
+	const field = Object.values(doc.fields).find(({ id }) => id === "seen");
+	expect(field).toMatchObject({ kind: "hidden", answerType: "datetime" });
+	expect(effectiveCaseTypes(doc)[0]?.properties).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ name: "seen_on", data_type: "date" }),
+			expect.objectContaining({ name: "checked_on", data_type: "date" }),
+		]),
+	);
+	const again = exportedBody(doc);
+	expect(update(again.modules)).toMatchObject({
+		seen_on: { question_path: "/data/seen" },
+		checked_on: { question_path: "/data/seen" },
+	});
+});
+
+it("keeps a direct typed Hidden Value whose calculation returns a clock or the worker's text", async () => {
+	const expression = "if(/data/note = 'clock', now(), /data/note)";
+	const result = await read(hiddenClockBody(expression));
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const doc = result.draft.doc;
+	const hidden = Object.values(doc.fields).find(({ id }) => id === "seen");
+	expect(hidden).toMatchObject({ answerType: "datetime" });
+	if (!hidden) throw new Error("The Hidden Value should keep its identity.");
+	expect(Object.values(doc.forms)[0]?.caseOperations?.[0]?.writes).toEqual([
+		{
+			property: "seen_on",
+			value: term(formField(hidden.uuid)),
+			untypedAnswer: true,
+		},
+	]);
+	const exported = exportedBody(doc);
+	expect(update(exported.modules).seen_on?.question_path).toBe("/data/seen");
+	expect(source(exported)).not.toContain("nova_datetime_seen");
+	const reopened = await read(exported);
+	if (reopened.kind !== "read")
+		throw new Error(JSON.stringify(reopened.findings));
+	expect(
+		Object.values(reopened.draft.doc.forms)[0]?.caseOperations?.[0]
+			?.writes?.[0],
+	).toMatchObject({ property: "seen_on", untypedAnswer: true });
+
+	const operation = Object.values(doc.forms)[0]?.caseOperations?.[0];
+	if (!operation) throw new Error("Case Management should keep its update.");
+	const plan = planFieldCaseWrite(
+		doc,
+		hidden.uuid,
+		{ caseType: "patient", property: "seen_on", onlyIfChanged: true },
+		{
+			replace: {
+				slot: "write",
+				operationUuid: operation.uuid,
+				key: { property: "seen_on" },
+			},
+		},
+	);
+	if (!plan.ok) throw new Error(plan.message);
+	const committed = mutationCommitVerdict(
+		doc,
+		plan.mutations,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!committed.ok) throw new Error(JSON.stringify(committed.findings));
+	const edited = exportedBody(committed.nextDoc);
+	expect(update(edited.modules).seen_on).toMatchObject({
+		question_path: "/data/seen",
+		update_mode: "edit",
+	});
+	expect(source(edited)).not.toContain("nova_datetime_seen");
+});
+
+it("applies and reverses an HQ edit changing the class of a direct case answer", async () => {
+	const authored = hiddenClockBody("now()");
+	const hqEdited = {
+		...authored,
+		_attachments: Object.fromEntries(
+			Object.entries(authored._attachments as Record<string, string>).map(
+				([file, xml]) => [
+					file,
+					xml.replace(
+						'calculate="now()"',
+						`calculate="if(/data/note = 'clock', now(), /data/note)"`,
+					),
+				],
+			),
+		),
+	};
+	const before = await read(authored);
+	const after = await read(hqEdited);
+	if (before.kind !== "read" || after.kind !== "read")
+		throw new Error("Both HQ revisions should be readable.");
+	for (const [from, to, retained] of [
+		[before.draft.doc, after.draft.doc, true],
+		[after.draft.doc, before.draft.doc, null],
+	] as const) {
+		const delta = diffDocsToMutations(from, to, HQ_READING_DELTA);
+		expect(delta).toContainEqual(
+			expect.objectContaining({
+				caseOperationPatch: expect.objectContaining({
+					operation: "update-write",
+					patch: expect.objectContaining({ untypedAnswer: retained }),
+				}),
+			}),
+		);
+		const result = mutationCommitVerdict(
+			from,
+			delta,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!result.ok) throw new Error(JSON.stringify(result.findings));
+		const exported = exportedBody(result.nextDoc);
+		expect(update(exported.modules).seen_on?.question_path).toBe("/data/seen");
+		expect(source(exported)).not.toContain("nova_datetime_seen");
+	}
+});
+
+it.each([
+	"if(1, 'yes', date('soon'))",
+	"if(0, date('soon'), 'yes')",
+	"cond(false(), date('soon'), 'yes')",
+])(
+	"retains a direct saved answer when an invalid date sits in an unreachable branch of %s",
+	async (expression) => {
+		const result = await read(hiddenClockBody(expression));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			update(exportedBody(result.draft.doc).modules).seen_on?.question_path,
+		).toBe("/data/seen");
+	},
+);
+
+it.each([
+	"string(date('soon'))",
+	"concat('clock: ', date('soon'))",
+	"string(date(true()))",
+	"coalesce(/data/note, 7, date('soon'))",
+	"coalesce('pending', date('soon'))",
+	"coalesce(false(), date('soon'))",
+	"coalesce('', now(), date('soon'))",
+])(
+	"keeps the native invalid-date finding when %s evaluates that argument",
+	async (expression) => {
+		const result = await read(hiddenClockBody(expression));
+		expect(result).toMatchObject({
+			kind: "account",
+			findings: expect.arrayContaining([
+				expect.objectContaining({
+					code: "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+				}),
+			]),
+		});
+	},
+);
+
+it.each([false, true])(
+	"keeps a changed-only day from a typed Hidden Value with relevance %s",
+	async (hasRelevance) => {
+		const body = hiddenClockBody("now()");
+		const changed = {
+			...body,
+			modules: produce(body.modules as Modules, (draft) => {
+				const row = draft[0].forms[0].actions.update_case.update.seen_on;
+				row.update_mode = "edit";
+			}),
+			...(hasRelevance && {
+				_attachments: Object.fromEntries(
+					Object.entries(body._attachments as Record<string, string>).map(
+						([file, xml]) => [
+							file,
+							xml.replace(
+								'calculate="now()"',
+								`calculate="now()" relevant="/data/note != ''"`,
+							),
+						],
+					),
+				),
+			}),
+		};
+		const read = await readHqApp(
+			await inputFor(changed, { saveOnlyEditedApplied: true }),
+		);
+		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+		const doc = read.draft.doc;
+		const field = Object.values(doc.fields).find(({ id }) => id === "seen");
+		if (field?.kind !== "hidden")
+			throw new Error("The Hidden Value should keep its identity.");
+		expect(field.relevant !== undefined).toBe(hasRelevance);
+		expect(Object.values(doc.forms)[0]?.caseOperations?.[0]?.writes).toEqual([
+			{
+				property: "seen_on",
+				onlyIfChanged: true,
+				value: dateCoerce(term(formField(field.uuid))),
+			},
+		]);
+		expect(update(exportedBody(doc).modules).seen_on).toMatchObject({
+			question_path: "/data/seen",
+			update_mode: "edit",
+		});
+	},
+);
+
+it.each([
+	"date(true())",
+	"date('soon')",
+	"date('2025-02-29')",
+	"date('2025-04-06T25:00Z')",
+	"date(-2147483649)",
+	"date(2147483648)",
+])(
+	"finds a direct date write whose calculation %s cannot return a calendar value",
+	async (calculation) => {
+		const response = await read(hiddenClockBody(calculation));
+		expect(response.kind).toBe("account");
+		if (response.kind === "account")
+			expect(response.findings).toContainEqual(
+				expect.objectContaining({
+					code: "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+					standing: "fix-in-hq",
+				}),
+			);
+	},
+);
+
+it.each([
+	["name", "root"],
+	["category", "group"],
+	["state", "starting value"],
+	["external_id", "group"],
+] as const)(
+	"keeps a changed-only calendar-day write to %s with a %s question",
+	async (property, variant) => {
+		const field = f({
+			kind: "datetime",
+			id: "seen",
+			label: "When was the visit?",
+			...(variant === "starting value" && { default_value: { kind: "now" } }),
+		});
+		const grouped = variant === "group";
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: grouped
+								? [
+										f({
+											kind: "group",
+											id: "visit_details",
+											label: "Visit details",
+											children: [field],
+										}),
+									]
+								: [field],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc);
+		const path = grouped ? "/data/visit_details/seen" : "/data/seen";
+		update(body.modules)[property] = {
+			question_path: path,
+			update_mode: "edit",
+			doc_type: "ConditionalCaseUpdate",
+		};
+		const result = await readHqApp(
+			await inputFor(body, { saveOnlyEditedApplied: true }),
+		);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			update(exportedBody(result.draft.doc).modules)[property],
+		).toMatchObject({
+			question_path: path,
+			update_mode: "edit",
+		});
+	},
+);
+
 describe("a date-and-time question saved straight to a case", () => {
 	it("is exported to a date property as the question itself, with no sibling", () => {
 		const body = exportedBody(visits("date"));
@@ -162,7 +619,7 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
 	});
 
-	it("beside a moment saved to the same property is a pair of writers no one type holds", async () => {
+	it("keeps a day and a moment as different writes to the same case property", async () => {
 		const body = exportedBody(visits("datetime", 2));
 		const mixed = {
 			...body,
@@ -173,10 +630,409 @@ describe("a date-and-time question saved straight to a case", () => {
 			}),
 		};
 		const outcome = await read(mixed);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
 		expect(
-			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
-		).toEqual([`${F}/any-other-mixed-writer-pair`]);
+			effectiveCaseTypes(outcome.draft.doc)
+				.find(({ name }) => name === "patient")
+				?.properties.find(({ name }) => name === "seen_on"),
+		).toMatchObject({ data_type: "text" });
+		const output = exportedBody(outcome.draft.doc);
+		expect(update(output.modules, 0).seen_on?.question_path).toBe(
+			"/data/nova_datetime_seen",
+		);
+		expect(update(output.modules, 1).seen_on?.question_path).toBe("/data/seen");
 	});
+
+	it("keeps a date question's day beside a date and time saved straight to the same property", async () => {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "case_name", label: proseText("Name") },
+						{ name: "seen_on", label: proseText("Seen"), data_type: "date" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									kind: "datetime",
+									id: "seen",
+									label: "Seen",
+									caseWrite: { caseType: "patient", property: "seen_on" },
+								}),
+							],
+						},
+						{
+							name: "Correct the day",
+							type: "followup",
+							fields: [
+								f({
+									kind: "date",
+									id: "seen_day",
+									label: "Seen on",
+									caseWrite: { caseType: "patient", property: "seen_on" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc);
+		// HQ's form builder names both questions straight.
+		expect(update(body.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		expect(update(body.modules, 1).seen_on?.question_path).toBe(
+			"/data/seen_day",
+		);
+		const outcome = readHqApp(await inputFor(body), { claims: "full" });
+		if (outcome.kind !== "read")
+			throw new Error(
+				`The forms do not come in: ${outcome.findings.map((one) => one.code).join(", ")}`,
+			);
+		// The date and time's write is the held entry's, as a hidden clock's is.
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				entry:
+					"forms-and-case-writes/a-datetime-question-saved-straight-to-a-case",
+				standing: "held",
+			}),
+		);
+		const reading = outcome.draft.doc;
+		expect(
+			reading.caseTypes
+				?.find((type) => type.name === "patient")
+				?.properties.find((property) => property.name === "seen_on")?.data_type,
+		).toBe("date");
+		const again = exportedBody(reading);
+		expect(update(again.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		expect(update(again.modules, 1).seen_on?.question_path).toBe(
+			"/data/seen_day",
+		);
+		// What Nova writes, Nova reads: the republished app comes in again.
+		expect((await read(again)).kind).toBe("read");
+	});
+
+	/** The entries each question path ending in `/<property>/question_path`
+	 *  is claimed under in `outcome`'s full claim log. */
+	function questionPathEntries(
+		outcome: ReturnType<typeof readHqApp>,
+		property: string,
+	): string[] {
+		if (outcome.kind !== "read")
+			throw new Error(
+				`The forms do not come in: ${outcome.findings.map((one) => one.code).join(", ")}`,
+			);
+		return [...outcome.claims.records()]
+			.filter((record) => record.where.endsWith(`/${property}/question_path`))
+			.map((record) => record.entry);
+	}
+
+	const STRAIGHT_DAY =
+		"forms-and-case-writes/a-datetime-question-saved-straight-to-a-case";
+	const ORDINARY_QUESTION =
+		"forms-and-case-writes/update-case-update-property-question";
+
+	it("leaves a date and time's day beside a whole number writer under the ordinary update", async () => {
+		// The held entry is a property every other writer of which gives a day:
+		// here a number question writes `members` too.
+		const envelope = JSON.parse(
+			readFileSync("proof/hq-apps/hq-case-management/app-source.json", "utf8"),
+		) as { body: string };
+		const mixed = JSON.parse(envelope.body) as Record<string, unknown>;
+		update(mixed.modules, 3).members = {
+			question_path: "/data/seen_at",
+			update_mode: "always",
+			doc_type: "ConditionalCaseUpdate",
+		};
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(mixed, { saveOnlyEditedApplied: true }), {
+				claims: "full",
+			}),
+			"members",
+		);
+		expect(entries).toContain(ORDINARY_QUESTION);
+		expect(entries).not.toContain(STRAIGHT_DAY);
+	});
+
+	it("leaves a registration's date and time saved straight to its new case under the ordinary update", async () => {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "case_name", label: proseText("Name") },
+						{ name: "seen_on", label: proseText("Seen"), data_type: "date" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Register",
+							type: "registration",
+							fields: [
+								f({
+									kind: "text",
+									id: "name",
+									label: "Name",
+									caseWrite: { caseType: "patient", property: "case_name" },
+								}),
+								f({
+									kind: "datetime",
+									id: "seen",
+									label: "Seen",
+									caseWrite: { caseType: "patient", property: "seen_on" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc);
+		expect(update(body.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(body), { claims: "full" }),
+			"seen_on",
+		);
+		expect(entries).toContain(ORDINARY_QUESTION);
+		expect(entries).not.toContain(STRAIGHT_DAY);
+	});
+
+	/** A typed hidden clock calculated by `now()`, saved to `seen_on`. */
+	const hiddenClock = f({
+		kind: "hidden",
+		id: "seen",
+		answerType: "datetime",
+		calculate: { kind: "now" },
+		caseWrite: { caseType: "patient", property: "seen_on" },
+	});
+
+	it("claims a hidden clock's day saved straight to its follow-up's own case under the held entry", async () => {
+		const body = hiddenClockBody("now()");
+		expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(body), { claims: "full" }),
+			"seen_on",
+		);
+		expect(entries).toContain(STRAIGHT_DAY);
+		expect(entries).not.toContain(ORDINARY_QUESTION);
+	});
+
+	it("leaves a registration's hidden clock saved straight to its new case under the ordinary update", async () => {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "case_name", label: proseText("Name") },
+						{ name: "seen_on", label: proseText("Seen"), data_type: "date" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Register",
+							type: "registration",
+							fields: [
+								f({
+									kind: "text",
+									id: "name",
+									label: "Name",
+									caseWrite: { caseType: "patient", property: "case_name" },
+								}),
+								hiddenClock,
+							],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc);
+		expect(update(body.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(body), { claims: "full" }),
+			"seen_on",
+		);
+		expect(entries).toContain(ORDINARY_QUESTION);
+		expect(entries).not.toContain(STRAIGHT_DAY);
+	});
+
+	it("leaves a follow-up's hidden clock beside a whole number writer under the ordinary update", async () => {
+		// The held entry is a property every other writer of which gives a day:
+		// here a later follow-up's number question writes `seen_on` too.
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "case_name", label: proseText("Name") },
+						{ name: "seen_on", label: proseText("Seen"), data_type: "date" },
+						{ name: "visits", label: proseText("Visits"), data_type: "int" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [hiddenClock],
+						},
+						{
+							name: "Count",
+							type: "followup",
+							fields: [
+								f({
+									kind: "int",
+									id: "visits",
+									label: "Visits",
+									caseWrite: { caseType: "patient", property: "visits" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const body = exportedBody(doc, {
+			modules: (modules) =>
+				produce(modules as unknown as Modules, (draft) => {
+					const counted = draft[0].forms[1].actions.update_case.update;
+					counted.seen_on = counted.visits;
+					delete counted.visits;
+				}) as unknown as Record<string, unknown>[],
+		});
+		expect(update(body.modules, 0).seen_on?.question_path).toBe("/data/seen");
+		expect(update(body.modules, 1).seen_on?.question_path).toBe("/data/visits");
+		const entries = questionPathEntries(
+			readHqApp(await inputFor(body, { saveOnlyEditedApplied: true }), {
+				claims: "full",
+			}),
+			"seen_on",
+		);
+		expect(entries).toContain(ORDINARY_QUESTION);
+		expect(entries).not.toContain(STRAIGHT_DAY);
+	});
+
+	it.each([
+		{ calculation: "'not applicable'", type: "text", keepsCount: true },
+		{ calculation: "7.5", type: "decimal", keepsCount: true },
+		{ calculation: "'not applicable'", type: "text", keepsCount: false },
+	])(
+		"reconciles a later HQ Hidden Value writing $type to a number (alongside a count: $keepsCount)",
+		async ({ calculation, type, keepsCount }) => {
+			const baseline = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{
+								name: "visits",
+								label: proseText("Visits"),
+								data_type: "int",
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						forms: [
+							{
+								name: "Count the visits",
+								type: "followup",
+								fields: [
+									f({
+										kind: "int",
+										id: "count",
+										...(keepsCount && {
+											caseWrite: { caseType: "patient", property: "visits" },
+										}),
+									}),
+								],
+							},
+							{
+								name: "Record whether visits apply",
+								type: "followup",
+								fields: [
+									f({
+										kind: "hidden",
+										id: "sign",
+										answerType: "untyped",
+										calculate: term({ kind: "literal", value: 7 }),
+										caseWrite: { caseType: "patient", property: "visits" },
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
+			// This question writes a new count without first loading the
+			// individual's last answer as an integer starting value.
+			const count = Object.values(baseline.fields).find(
+				({ id }) => id === "count",
+			);
+			if (count?.kind !== "int") throw new Error("Missing count question");
+			delete count.default_value;
+			const held = heldAppOf(baseline);
+			const unchanged = await readHqApp(
+				await inputFor(exportedBody(baseline), { held }),
+			);
+			if (unchanged.kind !== "read")
+				throw new Error(JSON.stringify(unchanged.findings));
+			expect(
+				unchanged.draft.doc.caseTypes
+					?.find(({ name }) => name === "patient")
+					?.properties.find(({ name }) => name === "visits")?.data_type,
+			).toBe("int");
+			const body = exportedBody(baseline, {
+				xml: (xml) =>
+					xml.replace('calculate="7"', `calculate="${calculation}"`),
+			});
+			expect(source(body, 1)).toContain(`calculate="${calculation}"`);
+			const result = await readHqApp(await inputFor(body, { held }));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(
+				effectiveCaseTypes(result.draft.doc)
+					.find(({ name }) => name === "patient")
+					?.properties.find(({ name }) => name === "visits")?.data_type,
+			).toBe(type);
+			const republished = exportedBody(result.draft.doc);
+			expect(update(republished.modules, 0).visits?.question_path).toBe(
+				keepsCount ? "/data/count" : undefined,
+			);
+			expect(update(republished.modules, 1).visits?.question_path).toBe(
+				"/data/sign",
+			);
+			expect(source(republished, 1)).toContain(
+				`calculate="${calculation.replaceAll("'", "&apos;")}"`,
+			);
+		},
+	);
 
 	it("preserves the same leaf when a whole number and a calendar day alternate", async () => {
 		const envelope = JSON.parse(
@@ -230,9 +1086,17 @@ describe("a date-and-time question saved straight to a case", () => {
 		const refused = await readHqApp(
 			await inputFor(casting, { saveOnlyEditedApplied: true }),
 		);
+		if (refused.kind !== "read")
+			throw new Error(JSON.stringify(refused.findings));
+		const followup =
+			refused.draft.doc.forms[
+				refused.draft.doc.formOrder[refused.draft.doc.moduleOrder[0]][1]
+			];
 		expect(
-			refused.kind === "account" && refused.findings.map(({ code }) => code),
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			followup.openingAssignments?.some(
+				({ property }) => property === "members",
+			),
+		).toBe(true);
 		const opening = produce(mixed, (draft) => {
 			const action = (draft.modules as Modules)[0].forms[3].actions
 				.case_preload;
@@ -241,9 +1105,17 @@ describe("a date-and-time question saved straight to a case", () => {
 		const opened = await readHqApp(
 			await inputFor(opening, { saveOnlyEditedApplied: true }),
 		);
+		if (opened.kind !== "read")
+			throw new Error(JSON.stringify(opened.findings));
+		const withOpening =
+			opened.draft.doc.forms[
+				opened.draft.doc.formOrder[opened.draft.doc.moduleOrder[0]][3]
+			];
 		expect(
-			opened.kind === "account" && opened.findings.map(({ code }) => code),
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			withOpening.openingAssignments?.some(
+				({ property }) => property === "seen_at",
+			),
+		).toBe(true);
 		const linked = produce(mixed, (draft) => {
 			const memberVisit = (draft.modules as Modules)[1].forms[0].actions
 				.update_case.update;
@@ -256,10 +1128,25 @@ describe("a date-and-time question saved straight to a case", () => {
 		const linkedWriter = await readHqApp(
 			await inputFor(linked, { saveOnlyEditedApplied: true }),
 		);
+		if (linkedWriter.kind !== "read")
+			throw new Error(JSON.stringify(linkedWriter.findings));
+		const linkedDoc = linkedWriter.draft.doc;
 		expect(
-			linkedWriter.kind === "account" &&
-				linkedWriter.findings.map(({ code }) => code),
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			effectiveCaseTypes(linkedDoc)
+				.find(({ name }) => name === "household")
+				?.properties.find(({ name }) => name === "members"),
+		).toMatchObject({ data_type: "text" });
+		const soleWriter = produce(doc, (draft) => {
+			const numeric = draft.forms[draft.formOrder[draft.moduleOrder[0]][1]];
+			const own = numeric.caseOperations?.find(
+				({ action }) => action === "own",
+			);
+			if (!own) throw new Error("Expected the numeric form's case update.");
+			own.writes = own.writes?.filter(({ property }) => property !== "members");
+		});
+		expect(update(exportedBody(soleWriter).modules, 3).members).toMatchObject({
+			question_path: "/data/seen_at",
+		});
 		const competing = produce(doc, (draft) => {
 			const member = draft.caseTypes?.find(({ name }) => name === "member");
 			if (!member) throw new Error("Expected the member case type.");
@@ -283,9 +1170,9 @@ describe("a date-and-time question saved straight to a case", () => {
 			});
 		});
 		const timestamp = competing.formOrder[competing.moduleOrder[0]][3];
-		expect(planPlacements(competing, timestamp).inexpressible).not.toHaveLength(
-			0,
-		);
+		expect(planPlacements(competing, timestamp).inexpressible).toHaveLength(0);
+		// The parent relation was removed from the competing form. Its
+		// unresolved link cannot change the household's own update placement.
 	});
 
 	it("keeps a standalone date calculation in Save to Case and lets its question split", () => {
@@ -301,6 +1188,58 @@ describe("a date-and-time question saved straight to a case", () => {
 		operation.placement = plan?.placement;
 		expect(update(exportedBody(doc).modules)).not.toHaveProperty("seen_on");
 		expect(planDatetimeSplit(doc, source)).toMatchObject({ ok: true });
+	});
+
+	it("reads the day a split question's join saves in Save to Case as it was written", async () => {
+		// The split keeps the write's calendar day over the Hidden Value it
+		// leaves, bound `xsd:dateTime`, and the export names it bare in the
+		// row's untyped leaf, where Core keeps its day. Reading that leaf back
+		// gives the same day write, not the Hidden Value's moment.
+		const doc = visits("text");
+		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const question = doc.fieldOrder[formUuid][0];
+		const operation = doc.forms[formUuid].caseOperations?.[0];
+		const write = operation?.writes?.[0];
+		if (!operation || !write) throw new Error("The form saves seen_on.");
+		write.value = dateCoerce(term(formField(question)));
+		operation.placement = planPlacements(doc, formUuid).placements.get(
+			operation.uuid,
+		)?.placement;
+		expect(operation.placement?.kind).toBe("save-to-case");
+		const plan = planDatetimeSplit(doc, question);
+		if (!plan.ok) throw new Error(plan.message);
+		const split = produce(doc, (draft) => {
+			applyMutations(draft, plan.mutations);
+		});
+		expect(split.fields[question]).toMatchObject({
+			kind: "hidden",
+			answerType: "datetime",
+		});
+		const body = exportedBody(split);
+		const outcome = await read(body);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const again = outcome.draft.doc;
+		const joined = Object.values(again.fields).find(({ id }) => id === "seen");
+		expect(joined).toMatchObject({ kind: "hidden", answerType: "datetime" });
+		if (joined === undefined) throw new Error("The join keeps its id.");
+		const writes = Object.values(again.forms).flatMap((form) =>
+			(form.caseOperations ?? []).flatMap((one) => one.writes ?? []),
+		);
+		expect(writes).toContainEqual({
+			property: "seen_on",
+			value: dateCoerce(term(formField(joined.uuid))),
+		});
+		// The row's leaf names the join bare in both exports.
+		const leaf = (xml: string) =>
+			xml
+				.split("<bind ")
+				.filter((bind) => bind.includes('/update/seen_on"'))
+				.map((bind) => bind.slice(0, bind.indexOf(">")));
+		expect(leaf(source(body))).toEqual([
+			expect.stringContaining('calculate="/data/seen"'),
+		]);
+		expect(leaf(source(exportedBody(again)))).toEqual(leaf(source(body)));
 	});
 
 	it("keeps its own external ID calendar day and only offers Android", async () => {
@@ -422,34 +1361,67 @@ describe("a date-and-time question saved straight to a case", () => {
 			update(exportedBody(nameReading.draft.doc).modules, 3),
 		).toHaveProperty("name.question_path", "/data/seen_at");
 	});
-	it("to the worker's record is refused under its own entry", async () => {
-		const body = exportedBody(visits("date"));
-		// HQ's build binds the usercase leaf untyped too, so a device keeps the
-		// day there; Nova's worker properties are text and would get the moment.
-		const toWorker = {
-			...body,
-			modules: produce(body.modules as Modules, (draft) => {
-				const form = draft[0]?.forms[0];
-				if (form === undefined) throw new Error("The menu keeps its form.");
-				form.actions.usercase_update.update.last_seen = {
-					question_path: "/data/seen",
-					update_mode: "always",
-					doc_type: "ConditionalCaseUpdate",
-				};
-				form.actions.usercase_update.condition = {
-					type: "always",
-					question: null,
-					answer: null,
-					operator: "=",
-					doc_type: "FormActionCondition",
-				};
-			}),
-		};
-		const outcome = await read(toWorker);
-		expect(
-			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
-		).toContain(`${F}/a-date-and-time-saved-straight-in-no-shape-nova-keeps`);
-	});
+	it.each(["always", "edit"])(
+		"keeps the worker’s calendar day and its %s mode independently of the case write",
+		async (mode) => {
+			const body = exportedBody(visits("date"));
+			// The worker's property holds text, and its update names the question
+			// directly so Core writes the day.
+			const toWorker = {
+				...body,
+				modules: produce(body.modules as Modules, (draft) => {
+					const form = draft[0]?.forms[0];
+					if (form === undefined) throw new Error("The menu keeps its form.");
+					form.actions.usercase_update.update.last_seen = {
+						question_path: "/data/seen",
+						update_mode: mode,
+						doc_type: "ConditionalCaseUpdate",
+					};
+					form.actions.usercase_update.condition = {
+						type: "always",
+						question: null,
+						answer: null,
+						operator: "=",
+						doc_type: "FormActionCondition",
+					};
+				}),
+			};
+			const outcome = await readHqApp(
+				await inputFor(toWorker, { saveOnlyEditedApplied: true }),
+			);
+			expect(outcome.kind).toBe("read");
+			if (outcome.kind !== "read") return;
+			const doc = outcome.draft.doc;
+			const caseForm = Object.values(doc.forms)[0];
+			const source = Object.values(doc.fields).find(({ id }) => id === "seen");
+			expect(source?.kind).toBe("datetime");
+			if (!source) throw new Error("The original question was lost.");
+			expect(caseForm?.caseOperations).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						placement: { kind: "basic", slot: "usercase" },
+						target: { kind: "worker-record" },
+						writes: [
+							{
+								property: "last_seen",
+								value: dateCoerce(term(formField(source.uuid))),
+								...(mode === "edit" && { onlyIfChanged: true }),
+							},
+						],
+					}),
+				]),
+			);
+			const exported = (exportedBody(doc).modules as Modules)[0]?.forms[0]
+				?.actions;
+			expect(exported?.usercase_update.update.last_seen).toMatchObject({
+				question_path: "/data/seen",
+				update_mode: mode,
+			});
+			expect(exported?.update_case.update.seen_on?.question_path).toBe(
+				"/data/seen",
+			);
+		},
+	);
 });
 
 /**
@@ -599,10 +1571,80 @@ describe("a date-and-time answer copied through a single parent index", () => {
 
 	it("holds a parent day and an own-case moment for the same destination apart", async () => {
 		const result = await read(parentWrite("seen_at"));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const { doc } = result.draft;
 		expect(
-			result.kind === "account"
-				? result.findings.map((finding) => finding.code)
-				: [],
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			effectiveCaseTypes(doc)
+				.find(({ name }) => name === "household")
+				?.properties.find(({ name }) => name === "seen_at"),
+		).toMatchObject({ data_type: "text" });
+		const published = exportedBody(doc);
+		expect(update(published.modules, 3).seen_at?.question_path).toBe(
+			"/data/nova_datetime_seen_at",
+		);
+		expect(
+			(published.modules as Modules)[1].forms[0].actions.update_case.update[
+				"parent/seen_at"
+			]?.question_path,
+		).toBe("/data/status_note");
 	});
 });
+
+it("has a stable production read for the HQ form that saves one clock to two properties", async () => {
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/hidden-timestamp-source-one-clock-two-properties.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane({ ...source, claims: "counts" });
+	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+	const person = effectiveCaseTypes(imported.doc).find(
+		({ name }) => name === "person",
+	);
+	expect(person?.properties).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ name: "visit_day", data_type: "date" }),
+			expect.objectContaining({ name: "checked_day", data_type: "date" }),
+		]),
+	);
+});
+
+it.each([
+	"hidden-timestamp-source-copy-a-clock-answer",
+	"worker-day-always-source",
+	"worker-day-edit-source",
+])(
+	"keeps both platform choices when the pinned editor saves %s",
+	async (capture) => {
+		const source = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${capture}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const original = await readForLane(source);
+		if (original.kind !== "read") throw new Error(JSON.stringify(original));
+		expect(original.offered).toEqual(
+			expect.arrayContaining([
+				{ runsOnlyOn: "android", splitDatetime: false },
+				expect.objectContaining({ splitDatetime: true }),
+			]),
+		);
+		const offered = original.offered.find(({ splitDatetime }) => splitDatetime);
+		if (!offered)
+			throw new Error("The Android question should offer the disclosed split.");
+		const split = await readForLane({ ...source, declaration: offered });
+		if (split.kind !== "read") throw new Error(JSON.stringify(split));
+		expect(split.firstPublish).toContain("date-and-time-questions-split");
+		const clock = Object.values(split.doc.fields).find(
+			({ id }) =>
+				id === (capture.startsWith("worker") ? "seen_at" : "visit_at"),
+		);
+		expect(clock).toMatchObject({
+			kind: "hidden",
+			calculate: { kind: "date-coerce" },
+		});
+	},
+);

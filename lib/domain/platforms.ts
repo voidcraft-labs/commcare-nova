@@ -221,6 +221,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"answer-name-requires-android",
 	"answer-root-name-requires-android",
 	"advanced-index-name-requires-android",
+	"advanced-case-property-name-requires-android",
 	"web-apps-form-behavior",
 	"case-list-android-lookup",
 	"case-list-icon-actions",
@@ -229,16 +230,20 @@ export const PLATFORM_FEATURE_IDS = [
 	"worker-distance",
 	"sort-by-distance",
 	"forms-read-search",
+	"register-after-empty-search",
 	"search-on-clear",
 	"list-first",
 	"several-cases",
 	"form-submit-wording",
+	"form-submission-confirmation",
 	"auto-select-confirm",
 	"search-field-single-date",
 	"search-field-multiple-choice",
 	"connect-app",
 	"case-list-search-text",
 	"case-list-lookup-count",
+	"case-list-lookup-optional-counts",
+	"case-list-lookup-values",
 	"window-width",
 	"location-question",
 	"barcode-question",
@@ -281,6 +286,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"raw-custom-tile-field",
 	"raw-grouped-tile-body-field",
 	"tile-grouping",
+	"web-tile-connection-name",
 	"case-list-empty-text",
 	"case-list-continue-label",
 	"case-list-faster-loading",
@@ -296,11 +302,15 @@ export const PLATFORM_FEATURE_IDS = [
 	"case-map-layers",
 	"search-screen-text",
 	"search-address-picker",
+	"search-choice-translation-label",
 	"search-field-checks",
 	"search-starting-dates",
 	"barcode-search-field",
 	"search-for-blank",
 	"search-field-groups",
+	"search-unmatched-heading",
+	"search-missing-heading-wording",
+	"search-original-validation-context",
 	"hidden-search-field",
 	"search-first",
 	"search",
@@ -323,11 +333,11 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"answer-name-requires-android",
 	"answer-root-name-requires-android",
 	"advanced-index-name-requires-android",
+	"advanced-case-property-name-requires-android",
 	"case-list-icon-actions",
 	"case-list-here",
 	"worker-distance",
 	"sort-by-distance",
-	"forms-read-search",
 	"list-first",
 	"several-cases",
 	"auto-select-confirm",
@@ -339,7 +349,11 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"window-width",
 	"android-app-question",
 	"search-result-detail-text",
-	"raw-grouped-tile-body-field",
+	"web-tile-connection-name",
+	"search-choice-translation-label",
+	"search-unmatched-heading",
+	"search-missing-heading-wording",
+	"search-original-validation-context",
 ] as const satisfies readonly PlatformFeatureId[];
 export type RefusablePlatformFeatureId =
 	(typeof REFUSABLE_PLATFORM_FEATURE_IDS)[number];
@@ -378,18 +392,33 @@ export const PLATFORM_FEATURES: Readonly<
 		},
 	},
 	"advanced-index-name-requires-android": {
-		label: "Advanced connection names with non-ASCII characters",
+		label: "Case Management connection names with non-ASCII characters",
 		channel: "structure",
 		webApps: {
 			reading: "unavailable",
-			note: "it cannot open a form that writes this connection name",
+			note: "it cannot save a form session containing this connection name",
 			remedy: "Use a connection name with ASCII characters.",
 		},
 		android: { reading: "runs" },
 		refusal: {
 			what: "writes a connection name with non-ASCII characters",
-			why: "Web Apps cannot open a form that writes this connection name.",
+			why: "Web Apps cannot save a form session containing this connection name. A root block fails on opening. A repeated block fails when a row is added.",
 			alternative: "use a connection name with ASCII characters",
+		},
+	},
+	"advanced-case-property-name-requires-android": {
+		label: "Advanced case property names with non-ASCII characters",
+		channel: "structure",
+		webApps: {
+			reading: "unavailable",
+			note: "it cannot open a form that writes this property name",
+			remedy: "Use Android for a form that saves this property.",
+		},
+		android: { reading: "runs" },
+		refusal: {
+			what: "writes a case property name with non-ASCII characters",
+			why: "Web Apps cannot open a form that writes this property.",
+			alternative: "run the app on Android",
 		},
 	},
 	"datetime-question": {
@@ -502,16 +531,17 @@ export const PLATFORM_FEATURES: Readonly<
 			note: "a form opened from a link, an entry point or the menu a registration returns to reads each Search field's starting value, not what the worker searched for",
 		},
 		android: {
-			reading: "unavailable",
-			note: "a worker can open only a case the phone already holds",
-			remedy:
-				"You can let the menu search first without its forms reading the search.",
+			reading: "different",
+			note: 'a form opens for a case the phone already holds. Choosing another case ends the session with "Session Refresh Required". The form can read the returned cases. A rule that reaches a Search answer stops the form',
 		},
-		refusal: {
-			what: "has its forms read the search",
-			why: 'On Android a worker can open only a case the phone already holds, and choosing any other case stops with "Session Refresh Required".',
-			alternative:
-				"turn off Forms read the search, so the menu searches first and each form reads the case it opens",
+	},
+	"register-after-empty-search": {
+		label: "Registration after an empty Search",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: {
+			reading: "ignored",
+			note: "an empty search shows a message and offers no registration form",
 		},
 	},
 	"search-on-clear": {
@@ -568,6 +598,12 @@ export const PLATFORM_FEATURES: Readonly<
 			reading: "ignored",
 			note: "workers finish with the device's own button",
 		},
+	},
+	"form-submission-confirmation": {
+		label: "Form submission confirmation",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: { reading: "ignored", note: "standard receipt" },
 	},
 	"auto-select-confirm": {
 		label: "Automatically choosing a record with a confirmation screen",
@@ -653,6 +689,30 @@ export const PLATFORM_FEATURES: Readonly<
 			what: "reads the companion lookup count",
 			why: "Only Android can receive the companion app’s result.",
 			alternative: "take the read out",
+		},
+	},
+	"case-list-lookup-optional-counts": {
+		label: "Optional companion lookup results",
+		channel: "expression",
+		webApps: {
+			reading: "different",
+			note: "the calculation runs without companion results",
+		},
+		android: {
+			reading: "runs",
+			note: "the calculation can use any results the companion returned",
+		},
+	},
+	"case-list-lookup-values": {
+		label: "Opening value and companion results",
+		channel: "expression",
+		webApps: {
+			reading: "different",
+			note: "only the computed opening value is available",
+		},
+		android: {
+			reading: "runs",
+			note: "the opening value comes before any returned counts",
 		},
 	},
 	"case-list-search-text": {
@@ -1103,19 +1163,13 @@ export const PLATFORM_FEATURES: Readonly<
 		},
 	},
 	"raw-grouped-tile-body-field": {
-		label: "An Android-only value below a group heading",
+		label: "A Search Only or address field in a tile group",
 		channel: "structure",
 		webApps: {
-			reading: "unavailable",
-			note: "the value is visible below the group heading",
+			reading: "different",
+			note: "the saved value shows with each case below the heading",
 		},
 		android: { reading: "runs" },
-		refusal: {
-			what: "places an Android-only field below a group heading",
-			why: "Web Apps displays the value there, including saved map locations.",
-			alternative:
-				"move the field into the heading, remove it from the tile, or turn off grouping",
-		},
 	},
 	"case-list-empty-text": {
 		label: "Your own empty case list text",
@@ -1154,6 +1208,22 @@ export const PLATFORM_FEATURES: Readonly<
 		android: {
 			reading: "ignored",
 			note: "the list shows every case as its own tile",
+		},
+	},
+	"web-tile-connection-name": {
+		label: "A grouped tile’s connection name",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: {
+			reading: "unavailable",
+			note: "the worker cannot read this connection name",
+		},
+		refusal: {
+			what: "groups tiles by a connection name Android cannot read",
+			why: "Android parses the grouping when it reads the app's case list.",
+			alternative: "choose a connection name Android can read",
+			pickerLine:
+				"This connection name is available in Web Apps. You can change where the app runs in App settings.",
 		},
 	},
 	"tile-alignment": {
@@ -1266,6 +1336,23 @@ export const PLATFORM_FEATURES: Readonly<
 			},
 		},
 	},
+	"search-choice-translation-label": {
+		label: "Search choices with translation-key labels",
+		channel: "structure",
+		webApps: {
+			reading: "different",
+			note: "the choices keep their saved values and show blank labels",
+		},
+		android: {
+			reading: "unavailable",
+			note: "it cannot display these Search choices",
+		},
+		refusal: {
+			what: "uses translation keys for the labels of a Search field's choices",
+			why: "Android cannot open Search when it shows these choices.",
+			alternative: "use a choice label that returns text",
+		},
+	},
 	"search-screen-text": {
 		label: "Search screen title, subtitle and hints",
 		channel: "structure",
@@ -1324,6 +1411,60 @@ export const PLATFORM_FEATURES: Readonly<
 		android: {
 			reading: "ignored",
 			note: "the Search screen shows the fields in order",
+		},
+	},
+	"search-unmatched-heading": {
+		label: "Search fields with an unmatched heading",
+		channel: "structure",
+		webApps: {
+			reading: "unavailable",
+			note: "the Search screen does not open",
+			remedy: "Put each field under a heading.",
+		},
+		android: {
+			reading: "runs",
+			note: "the Search screen shows the fields in order",
+		},
+		refusal: {
+			what: "has a Search field assigned to a heading the screen does not have",
+			why: "Web Apps does not display this Search screen.",
+			alternative: "put the field under a heading",
+		},
+	},
+	"search-missing-heading-wording": {
+		label: "Search headings with missing wording",
+		channel: "structure",
+		webApps: {
+			reading: "unavailable",
+			note: "the server cannot find the wording for a heading",
+			remedy: "Use a heading with its own wording.",
+		},
+		android: {
+			reading: "runs",
+			note: "the Search screen shows the fields in order",
+		},
+		refusal: {
+			what: "has a Search heading whose wording cannot be found",
+			why: "Formplayer looks for that wording before it opens Search in Web Apps.",
+			alternative: "use a heading with its own wording",
+		},
+	},
+	"search-original-validation-context": {
+		label: "Search checks that call the original context",
+		channel: "expression",
+		webApps: {
+			reading: "unavailable",
+			note: "the server stops Search when it evaluates the check",
+			remedy: "Use the field’s current answer in the check.",
+		},
+		android: {
+			reading: "ignored",
+			note: "the Search screen sends the answer without running the check",
+		},
+		refusal: {
+			what: "uses the original context in a Search check",
+			why: "Formplayer cannot evaluate the saved check.",
+			alternative: "check the field’s current answer",
 		},
 	},
 	"hidden-search-field": {
@@ -1509,8 +1650,19 @@ export function expressionLeafFeature(
 	expression: Expression,
 ): PlatformFeatureId | undefined {
 	if (expression.kind === "here") return "case-list-here";
+	if (
+		expression.kind === "term" &&
+		expression.term.kind === "input" &&
+		expression.term.originalSearchContext
+	)
+		return "search-original-validation-context";
 	if (expression.kind === "case-list-lookup-count")
 		return "case-list-lookup-count";
+	if (
+		expression.kind === "case-list-lookup-counts" &&
+		expression.includesOpeningValue
+	)
+		return "case-list-lookup-values";
 	if (expression.kind === "case-list-search-text")
 		return "case-list-search-text";
 	if (

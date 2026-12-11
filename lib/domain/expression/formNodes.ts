@@ -1,4 +1,5 @@
 import type { Uuid } from "../uuid";
+import { FORM_METADATA_ROLES } from "./formMetadata";
 import type { FormStructure } from "./formStructure";
 import { type FormNodeRef, formNodeKey } from "./types";
 
@@ -6,11 +7,16 @@ import { type FormNodeRef, formNodeKey } from "./types";
 export interface FormNodeStep {
 	readonly name: string;
 	readonly attribute?: true;
+	readonly wildcard?: true;
 }
 
 export interface FormNodeGraph {
 	readonly root: Extract<FormNodeRef, { kind: "form-root" }>;
 	has(node: FormNodeRef): boolean;
+	/** Fixed sibling occurrences, independent of authored repeat rows. */
+	physicalMultiplicity?(node: FormNodeRef): number | undefined;
+	/** A generated row that runs once for each selected case. */
+	selectedCaseRow?(node: FormNodeRef): FormNodeRef | undefined;
 	parent(node: FormNodeRef): FormNodeRef | undefined;
 	children(node: FormNodeRef): readonly FormNodeRef[];
 	/** Root-inclusive coordinates. Count results are declared coordinates even
@@ -19,6 +25,29 @@ export interface FormNodeGraph {
 }
 
 const graphs = new WeakMap<FormStructure, FormNodeGraph>();
+
+/** `node` as the graph stores it: the keys that name it (`formNodeKey`) and
+ *  no other. A caller may pass a field or row read as a node, whose spelling
+ *  and filters name nothing, and a path the graph keeps answers every later
+ *  caller that names the same node. */
+function identityOf(node: FormNodeRef): FormNodeRef {
+	switch (node.kind) {
+		case "field":
+			return {
+				kind: "field",
+				uuid: node.uuid,
+				...(node.role === undefined ? {} : { role: node.role }),
+			};
+		case "repeat-row":
+			return {
+				kind: "repeat-row",
+				repeat: node.repeat,
+				attribute: node.attribute,
+			};
+		default:
+			return node;
+	}
+}
 
 /** The finite instance shape an expression can name. A generated node's
  * owner and role are its identity; names and query-row spelling are projections. */
@@ -39,6 +68,15 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		switch (node.kind) {
 			case "form-root":
 				return node.form === form.formUuid;
+			case "form-child-path":
+				return true;
+			case "form-case-effect":
+				return form.caseOperationRepeats?.has(node.operation) === true;
+			case "form-meta":
+				return (
+					node.form === form.formUuid &&
+					(node.role !== "location" || form.metadataHasLocation === true)
+				);
 			case "field": {
 				const field = form.fields.get(node.uuid);
 				return (
@@ -75,6 +113,50 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		switch (node.kind) {
 			case "form-root":
 				return undefined;
+			case "form-child-path": {
+				const [first, ...rest] = node.steps;
+				return rest.length === 0
+					? node.anchor
+					: { ...node, steps: [first, ...rest.slice(0, -1)] };
+			}
+			case "form-case-effect": {
+				const { facet } = node;
+				switch (facet.role) {
+					case "transaction":
+					case "wrapper":
+					case "related-wrapper": {
+						const repeat = form.caseOperationRepeats?.get(node.operation);
+						return repeat === undefined ? root : fieldNode(repeat);
+					}
+					case "case-id":
+					case "modified-at":
+					case "worker-id":
+					case "create":
+					case "update":
+					case "index":
+					case "close":
+					case "attachment":
+						return { ...node, facet: { role: "transaction" } };
+					case "case-name":
+					case "case-type":
+					case "owner-id":
+						return { ...node, facet: { role: "create" } };
+					case "property":
+						return { ...node, facet: { role: "update" } };
+					case "link":
+						return { ...node, facet: { role: "index" } };
+					case "link-type":
+					case "link-relationship":
+						return { ...node, facet: { role: "link", name: facet.name } };
+					case "file":
+						return { ...node, facet: { role: "attachment" } };
+				}
+				return undefined;
+			}
+			case "form-meta":
+				return node.role === "container"
+					? root
+					: { ...node, role: "container" };
 			case "field": {
 				const field = form.fields.get(node.uuid);
 				if (
@@ -106,7 +188,7 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		if (paths.has(key)) return paths.get(key);
 		const result: FormNodeRef[] = [];
 		const seen = new Set<string>();
-		let current: FormNodeRef | undefined = node;
+		let current: FormNodeRef | undefined = identityOf(node);
 		while (current !== undefined && declared(current)) {
 			const currentKey = formNodeKey(current);
 			if (seen.has(currentKey)) break;
@@ -140,7 +222,17 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		if (path(node) === undefined) return [];
 		switch (node.kind) {
 			case "form-root":
-				return authoredChildren(form.formUuid);
+				return [
+					...authoredChildren(form.formUuid),
+					{ kind: "form-meta", form: form.formUuid, role: "container" },
+				];
+			case "form-meta":
+				return node.role === "container"
+					? FORM_METADATA_ROLES.filter(
+							(role) =>
+								role !== "location" || form.metadataHasLocation === true,
+						).map((role) => ({ ...node, role }))
+					: [];
 			case "field": {
 				const field = form.fields.get(node.uuid);
 				if (field?.activityKind !== undefined) {
@@ -207,6 +299,8 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 					: [];
 			case "repeat":
 			case "repeat-row":
+			case "form-case-effect":
+			case "form-child-path":
 				return [];
 		}
 	}

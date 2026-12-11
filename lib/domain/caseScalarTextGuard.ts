@@ -12,7 +12,11 @@
 
 import type { BlueprintDoc } from "./blueprint";
 import { formCaseWriteViews } from "./caseWriteViews";
-import { type FieldKind, fieldKindCarriesValidation } from "./fields";
+import {
+	type Field,
+	type FieldKind,
+	fieldKindCarriesValidation,
+} from "./fields";
 import type { Uuid } from "./uuid";
 
 /**
@@ -23,7 +27,13 @@ export type CaseScalarTextGuard = "reject" | "allow";
 
 type GuardDoc = Pick<
 	BlueprintDoc,
-	"forms" | "modules" | "formOrder" | "caseTypes" | "fieldParent" | "refIndex"
+	| "forms"
+	| "fields"
+	| "modules"
+	| "formOrder"
+	| "caseTypes"
+	| "fieldParent"
+	| "refIndex"
 >;
 
 /** A case property Nova trims before submitting it to CommCare: the case's
@@ -50,6 +60,21 @@ export function isCaseScalarTextProperty(property: string): boolean {
  */
 export function caseScalarTextGuardIsChecked(kind: FieldKind): boolean {
 	return fieldKindCarriesValidation(kind);
+}
+
+/** An imported case-name question uses the validation the source held. */
+export function caseNameUsesSavedValidation(field: Field): boolean {
+	return (
+		"caseNameUsesSavedValidation" in field &&
+		field.caseNameUsesSavedValidation === true
+	);
+}
+
+export function caseNameUsesSavedRequired(field: Field): boolean {
+	return (
+		"caseNameUsesSavedRequired" in field &&
+		field.caseNameUsesSavedRequired === true
+	);
 }
 
 /** One form's guarded questions, its create-name questions and the
@@ -197,6 +222,27 @@ function deriveFormCaseScalarText(
 			)
 			.map((operation) => operation.uuid),
 	);
+	// The creates a held basic or advanced action names its case in: HQ's
+	// build marks the name's question required there, a calendar day's too
+	// (`xform.py::XFormCaseBlock.add_create_block`).
+	const actionCreates = new Set(
+		(form.caseOperations ?? []).flatMap((operation) =>
+			creates.has(operation.uuid) &&
+			(operation.placement?.kind === "basic" ||
+				operation.placement?.kind === "advanced")
+				? [operation.uuid]
+				: [],
+		),
+	);
+	const retainedNameSiblings = new Set(
+		(form.caseOperations ?? []).flatMap((operation) =>
+			operation.action === "create" &&
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.createScalars?.nameFromTrimmedAnswer
+				? [operation.uuid]
+				: [],
+		),
+	);
 	const written = [...formCaseWriteViews(doc, formUuid)];
 	// The caller's predicates, answered once per operation into plain sets.
 	const operations = [
@@ -224,14 +270,37 @@ function deriveFormCaseScalarText(
 			// case and a child under it, and an advanced form's open and load
 			// actions carry a case of any destination.
 			if (view.destination === "worker-record") continue;
+			if (
+				view.property === "case_name" &&
+				retainedNameSiblings.has(view.operationUuid)
+			)
+				siblings.add(fieldUuid);
 			if (placed !== undefined && !placed.has(view.operationUuid)) continue;
 			if (view.link) continue;
+			// A calendar day is read from the question itself, which takes no
+			// trimmed sibling and no text check; a held action still requires
+			// the question that names the case it creates.
+			if (view.calendarDay) {
+				const field = doc.fields[fieldUuid];
+				if (
+					view.property === "case_name" &&
+					actionCreates.has(view.operationUuid) &&
+					(field === undefined || !caseNameUsesSavedRequired(field))
+				)
+					createNames.add(fieldUuid);
+				continue;
+			}
 			if (!isCaseScalarTextProperty(view.property)) continue;
 			if (readingSibling?.has(view.operationUuid) ?? true)
 				siblings.add(fieldUuid);
 			if (view.property === "case_name") {
 				guards.set(fieldUuid, "reject");
-				if (creates.has(view.operationUuid)) createNames.add(fieldUuid);
+				const field = doc.fields[fieldUuid];
+				if (
+					creates.has(view.operationUuid) &&
+					(field === undefined || !caseNameUsesSavedRequired(field))
+				)
+					createNames.add(fieldUuid);
 			} else if (!guards.has(fieldUuid)) {
 				guards.set(fieldUuid, "allow");
 			}

@@ -1,4 +1,5 @@
 import type { LanguageTag, Uuid } from "@/lib/domain";
+import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import type { XPathRuntimeFailureReason } from "../xpath/workerProtocol";
 import type { SetvalueRefusalDetails } from "./answerCast";
 import type { FormAnswerValue } from "./formAnswerValue";
@@ -70,6 +71,14 @@ export interface FormEvaluationEntry {
 }
 
 export interface FormEvaluationContext {
+	/** A standalone check replayed the named choices through their case lists. */
+	readonly checkedOpening?: {
+		readonly entryKey: string;
+		readonly heldEntryValues?: Readonly<Record<string, string>>;
+	};
+	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
+	/** Set by the server only while evaluating an isolated App Test namespace. */
+	readonly appTest?: true;
 	/** Internal app-test continuation. Ordinary form checks omit both. */
 	entry?: FormEvaluationEntry;
 	captureEntry?: boolean;
@@ -80,6 +89,7 @@ export interface FormEvaluationContext {
 	/** The device the check or journey session runs on: its platform's
 	 *  screens, recalculation, day numbers and session values. */
 	device: PreviewDevice;
+	readonly locationFix?: DeviceLocation;
 	cases: CaseDatabaseSnapshot;
 	lookup: Pick<
 		PreviewLookupData,
@@ -92,6 +102,11 @@ export interface FormEvaluationContext {
 	/** The actual completed Search, or the separately opened manager's raw
 	 * starting answers. The form turns this held state into its instance once. */
 	readonly searches?: readonly CompletedFormSearch[];
+	/** Answers from completed inline queries on the current device route. */
+	readonly earlierSearchAnswers?: ReadonlyMap<
+		string,
+		Readonly<Record<string, string>>
+	>;
 	/** The Search answers a form of a search-first module reads when the
 	 * input supplies none: each Search field's starting value. */
 	searchAnswers?: readonly { name: string; value: string }[];
@@ -101,6 +116,7 @@ export interface FormEvaluationContext {
 	 * records alone. */
 	session?: {
 		readonly appId: string;
+		readonly routeModuleUuid?: Uuid;
 		readonly entryChoices?: readonly import("@/lib/session/types").PreviewEntryChoice[];
 		readonly heldEntryValues?: Readonly<Record<string, string>>;
 		readonly menuSelections: Readonly<

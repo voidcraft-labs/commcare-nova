@@ -1,26 +1,108 @@
 import type { BlueprintDoc } from "./blueprint";
+import { detailTabForColumn } from "./detailTabs";
+import { expressionChildren } from "./expression/children";
+import type { Expression, Term } from "./expression/types";
+import { walkExpression, walkExpressionNodes } from "./expression/walk";
 import {
 	type Column,
+	effectiveCaseSearchConfig,
 	type Module,
 	moduleFormsReadSearch,
 	moduleSearchWorkflow,
 	projectSearchOf,
 	searchInputRequestKey,
 } from "./modules";
+import type { Platform } from "./platforms";
 import type { SearchResultDetailText } from "./searchResultDetailShape";
+import type { Uuid } from "./uuid";
 
 type CalculatedColumn = Extract<Column, { kind: "calculated" }>;
+
+function fixedTruth(expression: Expression): boolean | undefined {
+	if (expression.kind === "match-all") return true;
+	if (expression.kind === "match-none") return false;
+	if (
+		expression.kind === "term" &&
+		expression.term.kind === "literal" &&
+		typeof expression.term.value === "boolean"
+	)
+		return expression.term.value;
+	return undefined;
+}
+
+/** Android has the returned records when drawing a Results row. It never
+ * loads the submitted prompt instance there. Block a column that must read
+ * it. A lazy branch can instead use the returned records, so Preview checks
+ * that branch against the actual row and its result frame. */
+export function searchResultAlwaysReadsAnswer(
+	node: Expression | Term,
+): boolean {
+	if (node.kind === "input" || node.kind === "search-field-nodes") return true;
+	if (node.kind === "if") {
+		const condition = fixedTruth(node.cond);
+		return (
+			searchResultAlwaysReadsAnswer(node.cond) ||
+			(condition === undefined
+				? searchResultAlwaysReadsAnswer(node.then) &&
+					searchResultAlwaysReadsAnswer(node.else)
+				: searchResultAlwaysReadsAnswer(condition ? node.then : node.else))
+		);
+	}
+	if (node.kind === "switch")
+		return (
+			searchResultAlwaysReadsAnswer(node.on) ||
+			(node.cases.every(({ then }) => searchResultAlwaysReadsAnswer(then)) &&
+				searchResultAlwaysReadsAnswer(node.fallback))
+		);
+	if (node.kind === "and" || node.kind === "or") {
+		const proceed = node.kind === "and";
+		for (const clause of node.clauses) {
+			if (searchResultAlwaysReadsAnswer(clause)) return true;
+			if (fixedTruth(clause) !== proceed) break;
+		}
+		return false;
+	}
+	if (node.kind === "call" && node.fn === "cond")
+		return choiceAlwaysReadsAnswer(node.args);
+	// A path with no rows never evaluates its predicate or projected leaf.
+	if (node.kind === "filtered-nodes" || node.kind === "project")
+		return searchResultAlwaysReadsAnswer(node.of);
+	return expressionChildren(node).some(
+		(child) =>
+			child.kind !== "relation" &&
+			(!("slot" in child.role) || child.role.slot !== "where") &&
+			searchResultAlwaysReadsAnswer(child.value),
+	);
+}
+
+function choiceAlwaysReadsAnswer(args: readonly Expression[]): boolean {
+	const [condition, branch, ...remaining] = args;
+	if (!condition) return false;
+	if (!branch) return searchResultAlwaysReadsAnswer(condition);
+	if (searchResultAlwaysReadsAnswer(condition)) return true;
+	const choice = fixedTruth(condition);
+	if (choice === true) return searchResultAlwaysReadsAnswer(branch);
+	if (choice === false) return choiceAlwaysReadsAnswer(remaining);
+	return (
+		searchResultAlwaysReadsAnswer(branch) && choiceAlwaysReadsAnswer(remaining)
+	);
+}
 type ResolvedResultText = { readonly localText: string } & (
 	| { readonly text: string }
 	| {
 			readonly inputName: string;
-			readonly inputUuid: import("./uuid").Uuid;
+			readonly inputUuid?: Uuid;
 			readonly prefix: string;
 			readonly suffix: string;
 			readonly onList?: true;
 			readonly explicitString?: true;
 	  }
 );
+
+function startsWithSearch(module: Module): boolean {
+	const workflow = moduleSearchWorkflow(module);
+	return workflow === "searchFirst" || workflow === "skipToResults";
+}
 
 function literalText(column: CalculatedColumn): string | undefined {
 	const expr = column.expression;
@@ -53,7 +135,7 @@ export function resolveSearchResultDetailRoute(
 	const onList = "onList" in branch && branch.onList === true;
 	if (
 		config === undefined ||
-		moduleSearchWorkflow(module) !== "searchFirst" ||
+		!startsWithSearch(module) ||
 		moduleFormsReadSearch(module) ||
 		projectSearchOf(module) !== undefined ||
 		config.selection !== undefined ||
@@ -83,30 +165,42 @@ export function resolveSearchResultDetailRoute(
 	if ("text" in branch) {
 		return canPrint(branch.text) ? { text: branch.text, localText } : undefined;
 	}
-	if (branch.explicitString && !onList) return;
-	const prompt = config.searchInputs.find(
-		(input) => input.uuid === branch.inputUuid,
+	const explicitString = "explicitString" in branch && branch.explicitString;
+	if (explicitString && !onList) return;
+	const bound = "inputUuid" in branch;
+	const prompt = config.searchInputs.find((input) =>
+		bound
+			? input.uuid === branch.inputUuid
+			: searchInputRequestKey(input) === branch.unboundInputName,
 	);
 	if (
-		(prompt?.kind !== "simple" && prompt?.kind !== "advanced") ||
-		(prompt.type !== "text" &&
-			(onList ||
-				!["date", "date-range", "barcode", "select"].includes(prompt.type))) ||
-		(prompt.hidden &&
-			(onList || prompt.kind !== "simple" || prompt.type !== "text")) ||
-		searchInputRequestKey(prompt) !== prompt.name ||
+		(bound && prompt === undefined) ||
 		!canPrint(branch.prefix) ||
 		!canPrint(branch.suffix)
 	)
 		return;
+	const inputName = bound
+		? prompt && searchInputRequestKey(prompt)
+		: branch.unboundInputName;
+	if (
+		inputName === undefined ||
+		!canPrint(inputName) ||
+		(prompt &&
+			config.searchInputs.some(
+				(other) =>
+					other.uuid !== prompt.uuid &&
+					searchInputRequestKey(other) === inputName,
+			))
+	)
+		return;
 	return {
-		inputName: prompt.name,
-		inputUuid: prompt.uuid,
+		inputName,
+		...(prompt && { inputUuid: prompt.uuid }),
 		prefix: branch.prefix,
 		suffix: branch.suffix,
 		localText,
 		...(onList && { onList }),
-		...(branch.explicitString && { explicitString: true }),
+		...(explicitString && { explicitString: true }),
 	};
 }
 
@@ -114,15 +208,173 @@ function canPrint(text: string): boolean {
 	return !(text.includes("'") && text.includes('"'));
 }
 
-/** Columns and their resolved text prompts in the standalone Results route. */
+export function searchResultCalculationCanRun(
+	module: Module,
+	column: CalculatedColumn,
+): boolean {
+	const result = column.searchResultCalculation;
+	const config = module.caseListConfig;
+	const onList = column.visibleInList !== false && column.notOnList !== true;
+	const onDetail = column.visibleInDetail !== false;
+	if (
+		!result ||
+		!config ||
+		effectiveCaseSearchConfig(module) === undefined ||
+		projectSearchOf(module) ||
+		column.searchResultDetail ||
+		column.sort ||
+		column.rowField ||
+		(config.detailTile && onDetail) ||
+		(config.tile && onList)
+	)
+		return false;
+	return (
+		!result.searchOnly ||
+		(startsWithSearch(module) &&
+			module.caseListMenuItem === undefined &&
+			(onDetail || onList))
+	);
+}
+
+/**
+ * A formula over this menu's Search answers alone: it reads an answer
+ * (`input`, or this Search's own `search-field-nodes`) and never the
+ * results themselves (this Search's own result rows). The ordinary
+ * calculation and the search-only result calculation hold such a formula
+ * alike, and both print it as one wire on a menu whose forms read its
+ * Search: `instance('search-input:results:<name>')` and never
+ * `instance('results:<name>')`, the test the reader makes on that wire
+ * (`reader/caseList/resultDetailText.ts::readSearchResultFormula`).
+ */
+export function readsOnlySearchAnswers(expression: Expression): boolean {
+	let answers = false;
+	let results = false;
+	walkExpression(expression, {
+		visitExpression: (node) => {
+			if (
+				node.kind === "cases" &&
+				node.source === "search-results" &&
+				node.supplier === undefined
+			)
+				results = true;
+		},
+		visitTerm: (term) => {
+			if (
+				term.kind === "input" ||
+				(term.kind === "search-field-nodes" && term.supplier === undefined)
+			)
+				answers = true;
+		},
+	});
+	return answers && !results;
+}
+
+/**
+ * The one stored shape of a calculated column over the Search's answers, on
+ * a menu whose forms read its Search, when the column holds the other one.
+ *
+ * Such a menu lists only what its Search found, in its own case list and its
+ * Details, so a formula over the answers alone (`readsOnlySearchAnswers`)
+ * prints one wire as the ordinary calculation and as the search-only result
+ * calculation (`suite/case-list/columns.ts::buildCalculatedField`) and means
+ * one thing. Which of the two the document holds follows the menu: the
+ * search-only one wherever it can run (`searchResultCalculationCanRun`), the
+ * ordinary one wherever it cannot (a sort, a tile, a case list menu item),
+ * so a later sort, tile or menu item is judged as the ordinary column it
+ * accepted all along. A search-only formula that reads the results has no
+ * ordinary twin and is never returned. Undefined where the column already
+ * holds its shape or is not such a column.
+ */
+export function canonicalSearchAnswerColumn(
+	module: Module,
+	column: Column,
+): CalculatedColumn | undefined {
+	if (
+		column.kind !== "calculated" ||
+		column.searchResultDetail !== undefined ||
+		column.inlineResultProperty === true ||
+		column.loadBehavior !== undefined ||
+		!moduleFormsReadSearch(module) ||
+		detailTabForColumn(module.caseListConfig, column.uuid)?.rowSource !==
+			undefined
+	)
+		return undefined;
+	const result = column.searchResultCalculation;
+	if (result === undefined) {
+		if (!readsOnlySearchAnswers(column.expression)) return undefined;
+		const candidate: CalculatedColumn = {
+			...column,
+			expression: { kind: "term", term: { kind: "literal", value: "" } },
+			searchResultCalculation: {
+				expression: column.expression,
+				searchOnly: true,
+			},
+		};
+		return searchResultCalculationCanRun(module, candidate)
+			? candidate
+			: undefined;
+	}
+	if (
+		result.searchOnly !== true ||
+		!readsOnlySearchAnswers(result.expression) ||
+		searchResultCalculationCanRun(module, column)
+	)
+		return undefined;
+	const { searchResultCalculation: _searchOnly, ...ordinary } = column;
+	return { ...ordinary, expression: result.expression };
+}
+
+export function showsSearchResultOnDetail(
+	column: ResolvedResultText | ResolvedResultCalculation,
+): boolean {
+	return "onDetail" in column
+		? column.onDetail
+		: !("onList" in column && column.onList);
+}
+
+type ResolvedResultCalculation = {
+	readonly inputUuids: readonly Uuid[];
+	readonly onList: boolean;
+	readonly onDetail: boolean;
+};
+
+/** Columns and the submitted values each is allowed to read on Results. */
 export function searchResultDetailColumns(
 	doc: Pick<BlueprintDoc, "appSettings">,
 	module: Module,
+	platform: Platform = "web-apps",
 ) {
+	if (platform === "web-apps" && doc.appSettings.runsOnlyOn !== "web-apps")
+		return [];
 	return (module.caseListConfig?.columns ?? []).flatMap<
-		ResolvedResultText & { columnUuid: Column["uuid"] }
+		(ResolvedResultText | ResolvedResultCalculation) & {
+			columnUuid: Column["uuid"];
+		}
 	>((column) => {
-		if (column.kind !== "calculated" || !column.searchResultDetail) return [];
+		if (column.kind !== "calculated") return [];
+		if (
+			column.searchResultCalculation &&
+			searchResultCalculationCanRun(module, column)
+		) {
+			const inputUuids = new Set<Uuid>();
+			if (platform === "web-apps")
+				walkExpressionNodes(
+					column.searchResultCalculation.expression,
+					(node) => {
+						if (node.kind === "term" && node.term.kind === "input")
+							inputUuids.add(node.term.searchInputUuid);
+					},
+				);
+			return [
+				{
+					columnUuid: column.uuid,
+					inputUuids: [...inputUuids],
+					onList: column.visibleInList !== false && column.notOnList !== true,
+					onDetail: column.visibleInDetail !== false,
+				},
+			];
+		}
+		if (!column.searchResultDetail || platform === "android") return [];
 		const resolved = resolveSearchResultDetailText(
 			doc,
 			module,

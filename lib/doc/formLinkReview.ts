@@ -36,6 +36,7 @@ import {
 	type FormLink,
 	type FormLinkTarget,
 	formLinkSelectionIsCompatible,
+	menuOffersRecordType,
 	menuTargetOffered,
 	moduleUuidOfForm,
 	resolveFormLinkTarget,
@@ -249,7 +250,11 @@ function formLinkTargetVerdictForDatumMode(
 		const possibleFinalCaseTypes = [
 			...possibleFinalSessionCaseTypes(doc, formUuid),
 		];
-		if (possibleFinalCaseTypes.some((caseType) => caseType !== mod.caseType)) {
+		if (
+			possibleFinalCaseTypes.some(
+				(caseType) => !menuOffersRecordType(mod, caseType),
+			)
+		) {
 			return {
 				ok: false,
 				reason: "selection-case-type",

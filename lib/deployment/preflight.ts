@@ -32,12 +32,20 @@ import {
 	type HqFailure,
 	type HqFailureKind,
 } from "@/lib/commcare/hq/failure";
+import { unheldListedSubmitWording } from "@/lib/commcare/hq/listedSubmitWording";
+import { unheldListFirstSearchPositions } from "@/lib/commcare/hq/listFirstSearch";
 import { readHqPlaceInventory } from "@/lib/commcare/hq/locationInventory";
 import {
 	type HqLocation,
 	readHqPlaceExternalId,
 } from "@/lib/commcare/hq/locations";
 import type { HqLookupJsonDefinition } from "@/lib/commcare/hq/lookupJson";
+import {
+	assignedLookupRevisionBinding,
+	type LookupRestoreCursor,
+	readAssignedLookupRevision,
+	readLookupOwnershipRevision,
+} from "@/lib/commcare/hq/lookupRestore";
 import { readSelectedHqLookupRows } from "@/lib/commcare/hq/lookupSource";
 import {
 	type HqLookupTable,
@@ -56,12 +64,14 @@ import {
 	lookupJsonRowContent,
 } from "@/lib/commcare/lookup/jsonRows";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
+import { lookupCarrierDeclarations } from "@/lib/commcare/lookup/naming";
 import type { LookupWorkbook } from "@/lib/commcare/lookup/workbook";
 import {
 	type ExpectedLookupData,
 	inlineWorkbookReceipts,
 } from "@/lib/commcare/lookup/workbookReceipt";
-import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
+import { jrFileRef } from "@/lib/commcare/multimedia/assetWirePath";
+import { projectedBulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import { formsUsingWorkerRecord } from "@/lib/commcare/planPrivileges";
 import { projectSpaceCompatibilityProbePlan } from "@/lib/commcare/projectSpaceCompatibility";
 import { levelsAsPublished } from "@/lib/commcare/reader/worldEntities";
@@ -72,6 +82,7 @@ import {
 	buildProfileLanguageLabel,
 	publishedLanguageCodes,
 } from "@/lib/commcare/targetBuildProfiles";
+import { missingTargetLogoCarriers } from "@/lib/commcare/targetLogoRefs";
 import {
 	COMMCARE_VERSION_FLOOR,
 	compareToVersionFloor,
@@ -116,8 +127,11 @@ import {
 	webAppsCheckMatchesDetail,
 	webAppsCheckNoContentDetail,
 } from "@/lib/publish/webApps";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
 import { appRemoteChange } from "./appRemoteChange";
+import { reviewedAssignedLookupCursor } from "./assignedLookupPublishReview";
+import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
 import { attachmentUrlTarget } from "./attachmentTarget";
 import {
 	confirmationNeededMessage,
@@ -125,7 +139,11 @@ import {
 	settleConfirmations,
 } from "./confirmations";
 import { DeploymentError } from "./errors";
-import { usablePair } from "./hqChanges/reference";
+import {
+	DeploymentFoldBindingChangedError,
+	loadReferenceDocument,
+	usablePair,
+} from "./hqChanges/reference";
 import {
 	type HqMediaPath,
 	type HqMediaRecord,
@@ -162,13 +180,25 @@ import {
 	projectedTargetTree,
 } from "./locationResourcePlan";
 import {
+	checkLookupJsonDefinitionForWrite,
+	readAdoptedLookupJsonRows,
+} from "./lookupJsonExecutor";
+import {
+	type LookupJsonRetainedPolicy,
 	readLookupJsonDestination,
 	readLookupJsonDestinationTableIds,
+	readRetainedLookupDestinationTableIds,
 } from "./lookupJsonLedger";
 import {
 	type LookupJsonLocalRow,
-	lookupJsonDefinitionDigest,
+	remoteMatchesLedger,
+	retainedLookupIndexDiffers,
 } from "./lookupJsonPlan";
+import {
+	retainedLookupOwnerDigest,
+	retainedWorkbookAssignmentDigest,
+	verifyRetainedOwnerEdges,
+} from "./lookupJsonSourceAdoption";
 import {
 	describeUnsupportedLookupContent,
 	type PlannedLookupPush,
@@ -197,10 +227,15 @@ import {
 } from "./remoteChanges";
 import { settleFinishedMediaJobs } from "./remoteWrites";
 import {
+	planRetainedLookupAssignmentChange,
+	type RetainedLookupAssignmentPlan,
+} from "./retainedLookupAssignmentPlan";
+import {
 	placesManagedOn,
 	type SetupArtifactOrganization,
 } from "./setupArtifact";
 import {
+	appFirstGrant,
 	type DeploymentScope,
 	type DeploymentTargetKey,
 	publishManagementGrant,
@@ -210,6 +245,7 @@ import {
 	readSiblingLookupMappings,
 	readTargetIdentity,
 	readWorkbookLookupTags,
+	withDeploymentReadSnapshot,
 } from "./store";
 import { exportIdentityOf, type TargetIdentity } from "./targetIdentity";
 import type {
@@ -445,6 +481,11 @@ export interface LookupPushPlan {
 	readonly expected: ReadonlyMap<string, ExpectedLookupData>;
 	readonly files?: readonly (LookupWorkbook | StreamLookupWorkbook)[];
 	readonly verifiedFiles: ReadonlyMap<string, string>;
+	/** Repeat assigned writes recheck this observation before handing off their workbook. */
+	readonly assignedTargets: ReadonlyMap<
+		string,
+		{ table: HqLookupTable; cursor: LookupRestoreCursor }
+	>;
 	readonly previousVerified?: readonly {
 		novaResourceId: string;
 		remoteId: string;
@@ -467,9 +508,23 @@ export interface LookupJsonPushPlan {
 		readonly tableId: LookupTableId;
 		readonly tag: string;
 		readonly name: string;
+		readonly retainedPolicy?: LookupJsonRetainedPolicy;
+		readonly retainedOwnerDigest?: string;
+		readonly assignmentChange?: RetainedLookupAssignmentPlan;
+		readonly verifiedOwnershipCursor?: LookupRestoreCursor;
+		readonly desiredGlobal?: boolean;
+		readonly adoption?: {
+			readonly remoteId: string;
+			readonly by: string;
+			readonly at: string;
+		};
 		readonly definition: HqLookupJsonDefinition;
 		readonly rows: readonly LookupJsonLocalRow[];
 		readonly pagedBytes?: number;
+		readonly fixtureWitness?: {
+			readonly count: number;
+			readonly digest: string;
+		};
 	}[];
 }
 
@@ -898,13 +953,15 @@ export async function runDeploymentPreflight(
 		input.access.requireInstallationManagement ?? input.requireHqImport,
 	);
 	await installationGrant?.();
-	const authorizeManagedRefresh =
-		installationGrant || input.access.requireOperation
-			? async (tx?: Transaction<AppDatabase>) => {
-					await installationGrant?.(tx);
-					await input.access.requireOperation?.(tx);
-				}
-			: null;
+	/* The refreshes read the app after this grant, so the app row comes
+	 * first: the installation grant locks it for update itself, and
+	 * otherwise `appFirstGrant` locks it shared before the operation's. */
+	const authorizeManagedRefresh = installationGrant
+		? async (tx?: Transaction<AppDatabase>) => {
+				await installationGrant(tx);
+				await input.access.requireOperation?.(tx);
+			}
+		: appFirstGrant(input.access.appId, input.access.requireOperation);
 	const managedHere = await managedDataEdge(
 		input,
 		creds,
@@ -967,10 +1024,9 @@ export async function runDeploymentPreflight(
 	// because it never carried a Nova identity to begin with.
 	/* Where this target keeps the app's entities: the files' paths below,
 	 * and the menu ids the layouts CommCare HQ holds are matched by. */
-	const targetExport = exportIdentityOf(
-		input.doc,
-		input.compiledIdentity ?? (await readTargetIdentity(input.access, target)),
-	);
+	const compiledIdentity =
+		input.compiledIdentity ?? (await readTargetIdentity(input.access, target));
+	const targetExport = exportIdentityOf(input.doc, compiledIdentity);
 	const boundary = await prepareExportBoundary({
 		mode: "hq-upload",
 		streamMedia: true,
@@ -1011,10 +1067,19 @@ export async function runDeploymentPreflight(
 		/* A table CommCare HQ manages in this project space is never written
 		 * there, so the workbook leaves it out. */
 		lookupTarget: target,
+		assignedChoiceTarget: {
+			creds,
+			domain,
+			appId: input.inPlaceUpdate?.remoteId,
+		},
 		/* A table Nova already put there through the JSON resources keeps
 		 * going that way, since a workbook would replace the rows its ledger
 		 * names. */
 		jsonDestinationTableIds: await readLookupJsonDestinationTableIds(
+			await getAppDb(),
+			{ projectId: input.access.projectId, ...target },
+		),
+		retainedJsonTableIds: await readRetainedLookupDestinationTableIds(
 			await getAppDb(),
 			{ projectId: input.access.projectId, ...target },
 		),
@@ -1045,8 +1110,12 @@ export async function runDeploymentPreflight(
 		id: "app-readiness",
 		title: "App readiness",
 		status: "passed",
-		detail: "Everything this app needs to compile is in place.",
-		items: [],
+		detail: boundary.prepared.assignedChoiceNativeLimits?.length
+			? "This app can compile. Some workers have no rows for a lookup question."
+			: "Everything this app needs to compile is in place.",
+		items: (boundary.prepared.assignedChoiceNativeLimits ?? []).map(
+			userFacingError,
+		),
 	});
 
 	/* The app's places and what this publish asks a person to confirm, read
@@ -1277,11 +1346,16 @@ export async function runDeploymentPreflight(
 			),
 		};
 		const verifiedFiles = new Map<string, string>();
+		const assignedTargets = new Map<
+			string,
+			{ table: HqLookupTable; cursor: LookupRestoreCursor }
+		>();
 		lookupPush = {
 			workbook,
 			expected,
 			files,
 			verifiedFiles,
+			assignedTargets,
 			pushes: plan.pushes,
 			names: nameByTableId,
 			authority,
@@ -1329,6 +1403,73 @@ export async function runDeploymentPreflight(
 					refreshedAt: origin.refreshedAt,
 				});
 			};
+			for (const { push, remoteId } of comparedTables) {
+				const table = hqTables.find(
+					(candidate) =>
+						candidate.tag === push.tag && candidate.id === remoteId,
+				);
+				if (!table || table.isGlobal) continue;
+				const baseline = baselineOf(push, remoteId);
+				const since =
+					baseline && baseline.origin !== "unread"
+						? (baseline.canonical as CanonicalLookupTable).assignmentCursor
+						: undefined;
+				let revision =
+					since &&
+					(await readAssignedLookupRevision(creds, domain, table, {
+						binding: assignedLookupRevisionBinding(table),
+						since,
+					}));
+				if (!revision || "success" in revision || revision.changed) {
+					const local = authority.tables.get(push.tableId);
+					const reviewed =
+						local &&
+						(await reviewedAssignedLookupCursor(
+							{
+								projectId: input.access.projectId,
+								actorId: input.access.actorUserId,
+								role: input.access.role,
+							},
+							push.tableId,
+							{ server: creds.server, domain, remoteId, tag: table.tag },
+							authority.connectionDigest,
+							local,
+						));
+					if (reviewed)
+						revision = await readAssignedLookupRevision(creds, domain, table, {
+							binding: assignedLookupRevisionBinding(table),
+							since: reviewed,
+						});
+				}
+				if (!revision || "success" in revision || revision.changed) {
+					const name = nameByTableId.get(push.tableId) ?? push.tag;
+					const status =
+						revision && !("success" in revision) && revision.changed
+							? `CommCare HQ changed the assigned lookup table “${name}” since Nova checked it.`
+							: `Nova couldn’t verify the current assignments for “${name}” in CommCare HQ.`;
+					const detail = `${status} You can start an assignment review on the table’s Project data page, then add a fresh selected-table workbook from CommCare HQ.`;
+					checks.push({
+						id: "project-data",
+						title: "Project data",
+						status: "blocked",
+						detail,
+						items: [],
+					});
+					return {
+						checks,
+						outcome: blockedOutcome(
+							input.now,
+							"hq_resource_state_unknown",
+							detail,
+						),
+						ready: null,
+						projectSpaceCompatibility: null,
+						conflicts: [],
+					};
+				}
+				assignedTargets.set(push.tableId, { table, cursor: revision.cursor });
+			}
+
 			/* The tables are independent, so their rows are read a few at a
 			 * time; the results keep the plan's order, and the first table
 			 * that could not be read is the one the refusal names. */
@@ -1473,11 +1614,15 @@ export async function runDeploymentPreflight(
 		const held: string[] = [];
 		const changed: string[] = [];
 		const unsupported: string[] = [];
+		const unavailable: string[] = [];
 		const workbookMade: string[] = [];
-		const siblings = await readSiblingLookupMappings(
-			input.access,
-			target,
-			jsonTables.map((table) => table.tableId),
+		const ids = jsonTables.map((table) => table.tableId);
+		const [siblings, origins] = await Promise.all([
+			readSiblingLookupMappings(input.access, target, ids),
+			readLookupTableOrigins(input.access, ids),
+		]);
+		const originsById = new Map(
+			origins.map((origin) => [origin.tableId, origin]),
 		);
 		for (const table of jsonTables) {
 			const definition = definitions.get(table.tableId);
@@ -1495,14 +1640,227 @@ export async function runDeploymentPreflight(
 			 * table under the old tag is left as it is. */
 			const ledger =
 				destination.ledger?.tag === table.tag ? destination.ledger : null;
+			const origin = originsById.get(table.tableId);
+			const adoption =
+				origin?.server === target.server &&
+				origin.domain === target.domain &&
+				origin.takenOver &&
+				origin.remoteId === ledger?.remoteTableId
+					? { ...origin.takenOver, remoteId: origin.remoteId }
+					: undefined;
+			const describeAdoptedChange = (
+				parts: readonly string[],
+				observedDigest: string,
+			) =>
+				observed.push({
+					kind: "lookup-table",
+					novaResourceId: table.tableId,
+					name,
+					identity: table.tag,
+					parts,
+					note: null,
+					observedDigest,
+					baselineKnown: true,
+					since: { kind: "published" },
+					canBringIn: false,
+				});
 			const jsonDefinition = lookupJsonDefinition(table);
 			const there =
 				ledger === null
 					? listed.find((candidate) => candidate.tag === table.tag)
 					: listed.find((candidate) => candidate.id === ledger.remoteTableId);
+			const retainedPolicy = destination.retainedPolicy;
+			const rows = boundary.prepared.lookupSnapshot.rowsByTable.get(
+				table.tableId,
+			);
+			const paged = boundary.prepared.pagedJsonRows?.get(table.tableId);
+			let verifiedOwnershipCursor: LookupRestoreCursor | undefined;
+			let assignmentChange: RetainedLookupAssignmentPlan | undefined;
+			const desiredGlobal = retainedPolicy
+				? table.distribution !== "assigned"
+				: undefined;
+			const owners =
+				retainedPolicy &&
+				(await withAppTx(
+					async (tx) => {
+						const digest = await retainedLookupOwnerDigest(
+							tx,
+							input.access.projectId,
+							table.tableId,
+							target,
+						);
+						const same = await verifyRetainedOwnerEdges(
+							tx,
+							input.access.projectId,
+							table.tableId,
+							target,
+							retainedPolicy,
+							digest,
+							desiredGlobal === true,
+						);
+						return { digest, same };
+					},
+					{ isolationLevel: "repeatable read" },
+				));
+			if (retainedPolicy) {
+				if (
+					!there ||
+					there.id !== ledger?.remoteTableId ||
+					(there.isGlobal !== retainedPolicy.global &&
+						!(
+							destination.open?.kind === "update-distribution" &&
+							there.isGlobal === destination.open.isGlobal
+						)) ||
+					(desiredGlobal !== retainedPolicy.global &&
+						!retainedPolicy.assignmentEvidence) ||
+					!owners
+				) {
+					unsupported.push(
+						`“${name}” changed its assignments or table identity. You can review its source table in Project data.`,
+					);
+					continue;
+				}
+				/* The recorded fields are the index CommCare HQ's table has; the
+				 * declarations Nova marks indexed are the one the author set. */
+				if (
+					retainedLookupIndexDiffers(
+						lookupCarrierDeclarations(table).fields,
+						retainedPolicy.indexedFieldSequence,
+					)
+				) {
+					unsupported.push(
+						`“${name}” has a different index in Nova than the table CommCare HQ holds. You can set its index back as it was in Project data.`,
+					);
+					continue;
+				}
+				if (
+					!owners.same &&
+					ledger &&
+					grant &&
+					retainedPolicy.settledOwnerEdges &&
+					retainedPolicy.assignmentEvidence &&
+					(!destination.open ||
+						(destination.open.kind === "update-assignments" &&
+							destination.open.acknowledged &&
+							destination.open.state === "admitted"))
+				) {
+					const inline = new Map(rows?.map((row) => [row.id, row]));
+					assignmentChange =
+						(await planRetainedLookupAssignmentChange({
+							access: {
+								scope: input.access,
+								target,
+								grant,
+								purpose: "publish",
+							},
+							table,
+							readRow: async (id) =>
+								inline.get(id) ?? (await paged?.readFixtureRow(id)),
+						})) ?? undefined;
+				}
+				if (
+					!owners.same &&
+					!assignmentChange &&
+					destination.open?.kind !== "update-assignments"
+				) {
+					unsupported.push(
+						`“${name}” has assignments that need to be reviewed in Project data before publishing.`,
+					);
+					continue;
+				}
+				const restore = {
+					binding: assignedLookupRevisionBinding(there),
+					work: workbookWorkerRestoreBudget,
+					authorizeSend: checkPublishAccess
+						? () => withAppTx(checkPublishAccess)
+						: undefined,
+				};
+				const native = await readLookupOwnershipRevision(
+					creds,
+					domain,
+					there,
+					restore,
+				);
+				if (
+					"success" in native ||
+					JSON.stringify(native.indexedFieldSequence) !==
+						JSON.stringify(retainedPolicy.indexedFieldSequence)
+				) {
+					unavailable.push(
+						`Nova couldn't verify the native index settings for “${name}”.`,
+					);
+					continue;
+				}
+				if (
+					((!retainedPolicy.global || assignmentChange) &&
+						(!retainedPolicy.needsRestoreVerification ||
+							destination.rewriteWindow?.interrupted)) ||
+					(retainedPolicy.global && desiredGlobal === false && there.isGlobal)
+				) {
+					let current =
+						retainedPolicy.ownershipCursor &&
+						(await readLookupOwnershipRevision(creds, domain, there, {
+							...restore,
+							since: retainedPolicy.ownershipCursor,
+						}));
+					if (
+						(!current || "success" in current || current.changed) &&
+						ledger &&
+						definition.rowsRevision !== undefined
+					) {
+						const digest = await withAppTx((tx) =>
+							retainedWorkbookAssignmentDigest(
+								tx,
+								input.access.projectId,
+								table.tableId,
+								target,
+								ledger.rows,
+								retainedPolicy,
+							),
+						);
+						const reviewed =
+							digest &&
+							(await reviewedAssignedLookupCursor(
+								{
+									projectId: input.access.projectId,
+									actorId: input.access.actorUserId,
+									role: input.access.role,
+								},
+								table.tableId,
+								{
+									server: creds.server,
+									domain,
+									remoteId: there.id,
+									tag: there.tag,
+								},
+								credResult.connectionDigest,
+								{
+									definitionRevision: definition.definitionRevision,
+									rowsRevision: definition.rowsRevision,
+								},
+								digest,
+							));
+						if (reviewed)
+							current = await readLookupOwnershipRevision(
+								creds,
+								domain,
+								there,
+								{ ...restore, since: reviewed },
+							);
+					}
+					if (!current || "success" in current || current.changed) {
+						unavailable.push(
+							`Nova couldn't confirm that the row assignments for “${name}” stayed the same. You can check its current workbook in Project data.`,
+						);
+						continue;
+					}
+					verifiedOwnershipCursor = current.cursor;
+				}
+			}
 			/* A table create an earlier publish sent under this tag whose answer
 			 * never came back: the table under the tag may be the one it made,
-			 * which the push settles by the tag before it sends anything. */
+			 * which the push verifies against the selected exact ID before
+			 * it sends anything. */
 			const pendingCreate =
 				destination.open?.kind === "create-table" &&
 				destination.open.tag === table.tag;
@@ -1540,29 +1898,88 @@ export async function runDeploymentPreflight(
 				held.push(
 					`“${domain}” already has a lookup table named ${table.tag}, and Nova didn't put its rows there.`,
 				);
-			else if (ledger !== null && (there === undefined || !there.isGlobal))
+			else if (
+				ledger !== null &&
+				adoption &&
+				there === undefined &&
+				listed.some((candidate) => candidate.tag === table.tag)
+			)
+				held.push(
+					`“${domain}” already has a different lookup table named ${table.tag}.`,
+				);
+			else if (ledger !== null && adoption && there === undefined)
+				describeAdoptedChange(
+					[describeLookupChange({ kind: "deleted" }, table.tag)],
+					ABSENT_RESOURCE_DIGEST,
+				);
+			else if (
+				ledger !== null &&
+				(there === undefined || (!there.isGlobal && !retainedPolicy))
+			)
 				changed.push(
 					there === undefined
 						? `The table Nova put on “${domain}” for “${name}” is no longer there.`
 						: `The table Nova put on “${domain}” for “${name}” now goes only to some workers.`,
 				);
-			else if (
-				ledger !== null &&
-				ledger.definitionDigest !== lookupJsonDefinitionDigest(jsonDefinition)
-			)
-				unsupported.push(
-					`“${name}” has different columns or details than the table Nova put on “${domain}”.`,
+			else if (ledger !== null && there !== undefined) {
+				const standing = await checkLookupJsonDefinitionForWrite(
+					creds,
+					domain,
+					there,
+					destination,
+					jsonDefinition,
 				);
-			const rows = boundary.prepared.lookupSnapshot.rowsByTable.get(
-				table.tableId,
-			);
-			const paged = boundary.prepared.pagedJsonRows?.get(table.tableId);
+				if (standing === "unsupported")
+					unsupported.push(
+						`“${name}” needs a different table definition on “${domain}”.`,
+					);
+				if (standing === "changed")
+					changed.push(
+						`CommCare HQ changed the definition of “${name}” on “${domain}”.`,
+					);
+				if (standing === "ready" && adoption && destination.open === null) {
+					const rows = await readAdoptedLookupJsonRows(
+						creds,
+						domain,
+						there,
+						ledger.rows.length,
+					);
+					if (
+						rows &&
+						!("success" in rows) &&
+						!remoteMatchesLedger(ledger, {
+							id: there.id,
+							tag: there.tag,
+							isGlobal: there.isGlobal,
+							definitionDigest: ledger.definitionDigest,
+							rows,
+						})
+					)
+						describeAdoptedChange(
+							[
+								describeLookupChange({ kind: "rows" }, table.tag),
+								HAND_BACK_OFFERED,
+							],
+							canonicalJsonDigest(rows),
+						);
+				}
+				if (standing === "unavailable")
+					unavailable.push(
+						`Nova couldn’t read the worker fixture for “${name}” on “${domain}”.`,
+					);
+			}
 			if (rows === undefined && paged === undefined)
 				throw new Error("A table that travels as JSON lost its rows.");
 			tables.push({
 				tableId: table.tableId,
 				tag: table.tag,
 				name,
+				adoption,
+				retainedPolicy,
+				retainedOwnerDigest: owners?.digest,
+				assignmentChange,
+				verifiedOwnershipCursor,
+				desiredGlobal,
 				definition: jsonDefinition,
 				rows:
 					paged?.rows ??
@@ -1570,7 +1987,10 @@ export async function runDeploymentPreflight(
 						novaRowId: row.id,
 						content: lookupJsonRowContent(table, row),
 					})),
-				...(paged && { pagedBytes: paged.bytes }),
+				...(paged && {
+					pagedBytes: paged.bytes,
+					fixtureWitness: paged.fixtureWitness,
+				}),
 			});
 		}
 		const stop =
@@ -1592,13 +2012,20 @@ export async function runDeploymentPreflight(
 								detail: `CommCare HQ's table resources can't change a table's columns or details without dropping what CommCare HQ holds about them, so Nova won't change these. You can give the table a new export tag in Project data, so it goes to “${domain}” as a new table and the one there now stays as it is.`,
 								items: unsupported,
 							}
-						: changed.length > 0
+						: unavailable.length > 0
 							? {
 									code: "hq_resource_state_unknown" as const,
-									detail: `Some lookup tables on “${domain}” aren't as Nova left them, so Nova stopped before sending anything. You can look at them in CommCare HQ, or give a table a new export tag in Project data so it goes to “${domain}” as a new table.`,
-									items: changed,
+									detail:
+										"Nova needs a connection that can read the table’s current worker fixture before it changes the definition.",
+									items: unavailable,
 								}
-							: null;
+							: changed.length > 0
+								? {
+										code: "hq_resource_state_unknown" as const,
+										detail: `Some lookup tables on “${domain}” aren't as Nova left them, so Nova stopped before sending anything. You can look at them in CommCare HQ, or give a table a new export tag in Project data so it goes to “${domain}” as a new table.`,
+										items: changed,
+									}
+								: null;
 		if (stop !== null) {
 			checks.push({
 				id: "project-data",
@@ -1626,7 +2053,11 @@ export async function runDeploymentPreflight(
 				tag: definition.tag,
 				definitionRevision: definition.definitionRevision,
 				rowsRevision: definition.rowsRevision,
-				isGlobal: true,
+				isGlobal: table.desiredGlobal ?? true,
+				retainedOwnerDigest: table.retainedOwnerDigest,
+				assignment: boundary.prepared.assignmentWitness?.tables.find(
+					(witness) => witness.tableId === table.tableId,
+				),
 			});
 		}
 		lookupJsonPush = {
@@ -2234,7 +2665,11 @@ export async function runDeploymentPreflight(
 		 * has since saved a file. The upload can replace it, so every file a person
 		 * replaced stops the publish here, before anything is sent. */
 		const published = publishedMediaFiles(
-			bulkUploadAssets(boundary.prepared.doc, boundary.prepared.assets),
+			projectedBulkUploadAssets(
+				boundary.prepared.doc,
+				boundary.prepared.assets,
+				boundary.prepared,
+			),
 		);
 		{
 			const map = read.source.multimediaMap;
@@ -2304,7 +2739,67 @@ export async function runDeploymentPreflight(
 			appBaseline?.origin === "cutover"
 				? read.source.langs.filter((code) => !emittedLanguages.includes(code))
 				: [];
+		let listFirstSearches = unheldListFirstSearchPositions(
+			boundary.prepared.doc,
+			targetExport.identity,
+			read.source,
+		);
+		const publishedDoc = {
+			doc: boundary.prepared.doc,
+			identity: targetExport.identity,
+		};
+		let listedSubmitWordingLoss = unheldListedSubmitWording(
+			publishedDoc,
+			read.source,
+		);
+		const foldSeq = await greatestFoldBaselineSeq(
+			await getAppDb(),
+			input.access.appId,
+		);
+		const canBringIn = usablePair(appBaseline, input.inPlaceUpdate, foldSeq);
+		if (
+			(listFirstSearches.length || listedSubmitWordingLoss.length) &&
+			canBringIn &&
+			appBaseline?.origin !== "unread" &&
+			appBaseline?.novaRevision != null
+		) {
+			const { novaRevision, foldBinding } = appBaseline;
+			const referenceInput = {
+				appId: input.access.appId,
+				novaRevision,
+				binding: foldBinding,
+				head: { doc: input.doc, seq: input.compiledAtSeq },
+			};
+			const reference = await (foldBinding
+				? withDeploymentReadSnapshot(input.access, "edit", ({ db }) =>
+						loadReferenceDocument({ ...referenceInput, db }),
+					)
+				: loadReferenceDocument(referenceInput)
+			).catch((error: unknown) => {
+				if (error instanceof DeploymentFoldBindingChangedError) return null;
+				throw error;
+			});
+			if (reference?.kind === "ok") {
+				const previous = {
+					doc: reference.doc,
+					identity: exportIdentityOf(reference.doc, compiledIdentity).identity,
+				};
+				listFirstSearches = unheldListFirstSearchPositions(
+					publishedDoc.doc,
+					publishedDoc.identity,
+					read.source,
+					previous,
+				);
+				listedSubmitWordingLoss = unheldListedSubmitWording(
+					publishedDoc,
+					read.source,
+					previous,
+				);
+			}
+		}
 		const change = appRemoteChange({
+			listFirstSearchRemoval: listFirstSearches,
+			listedSubmitWordingLoss,
 			legacyLanguageRemoval:
 				legacyLanguagesRemoved.length > 0
 					? `Publishing would remove ${legacyLanguagesRemoved.map(buildProfileLanguageLabel).join(", ")} from this app in CommCare HQ.`
@@ -2346,11 +2841,7 @@ export async function runDeploymentPreflight(
 			languageNames: input.languageNames,
 			mediaChanged:
 				media?.paths.filter((path) => path.standing === "replaced").length ?? 0,
-			canBringIn: usablePair(
-				appBaseline,
-				input.inPlaceUpdate,
-				await greatestFoldBaselineSeq(await getAppDb(), input.access.appId),
-			),
+			canBringIn,
 			/* A shell's baseline accounts for nothing a person chose there
 			 * before its first complete upload. */
 			layoutReplacements: legacyMenuLayoutLines({
@@ -2392,6 +2883,40 @@ export async function runDeploymentPreflight(
 			detail: `Nova read the app on “${domain}” and will update it in place.`,
 			items: [],
 		});
+	}
+
+	const missingLogoCarriers = missingTargetLogoCarriers(
+		boundary.prepared.doc,
+		boundary.prepared.assets,
+		targetApp?.source ?? null,
+		new Set(
+			media?.paths
+				.filter((path) => path.standing !== "recorded")
+				.map((path) => jrFileRef(path.wirePath)),
+		),
+	);
+	if (missingLogoCarriers.length > 0) {
+		const detail =
+			"This app uses a translated image that an uploaded logo delivers. You can bring in the latest CommCare HQ changes or choose another image.";
+		checks.push({
+			id: "app-readiness",
+			title: "Translated images",
+			status: "blocked",
+			detail,
+			items: missingLogoCarriers,
+		});
+		return {
+			checks,
+			outcome: blockedOutcome(
+				input.now,
+				"app_not_ready",
+				detail,
+				missingLogoCarriers,
+			),
+			ready: null,
+			projectSpaceCompatibility,
+			conflicts: [],
+		};
 	}
 
 	// ── 8. Has anything this app publishes changed in CommCare HQ? ──

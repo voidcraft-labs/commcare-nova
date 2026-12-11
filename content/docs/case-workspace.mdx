@@ -31,8 +31,9 @@ data table. For example, a household can have a **Members** tab that CommCare
 shows with one row per open member. A tab can show child cases of a type a form
 of this case type adds, such as members a household form adds, which is what
 CommCare HQ keeps when the app is saved there. A table-backed tab can add fields from the
-table when you choose it. Those fields show the value from each row. The
-running app shows a tab of records by its title for now, without its records.
+table when you choose it. Those fields show the value from each row. Preview opens
+the records for the selected case using the worker’s data. You can move between
+pages when a tab has more records.
 
 **Save tabs** applies the layout in one change. You can preview it by opening a case in the running app. To return to one list of fields, choose **Edit tabs** and **Show fields without tabs**.
 
@@ -50,6 +51,48 @@ selecting a case opens its form. The worker can open the tile to see more.
 For example, a visit can use a directory menu’s layout while continuing to
 show the person chosen for this visit.
 
+## Search existing HQ records by their stored keys
+
+When a Search field brought in from CommCare HQ sends a stored key such as `external-id`, Nova
+keeps that exact key. The key can differ from the name of a standard case
+property. A key such as `@status`, `@case_type`, `@owner_id` or `@case_id`
+matches the record’s own status, type, owner or ID, as CommCare HQ’s search
+index stores them, and Preview matches them the same way. **Send this answer**
+makes the answer available to Search under the field’s name. With it off,
+calculations on the Search screen can still read that answer.
+
+Some Search field names stop the app in CommCare itself, so Nova lets you know
+which field to rename in CommCare HQ before you bring the app in:
+
+- A name with `=`, a `#` with no backslash before it, a line break, or a space
+  at its end. CommCare HQ saves the field’s label under a key built from the
+  name, and CommCare can’t find that label, so the Search screen doesn’t open.
+- A name with `/` that CommCare HQ can’t read as a property of a related
+  record, such as `parent//village`. Any answer to that field stops the search
+  with an error. A **Date Range** field with that name still searches, unless it
+  also offers a search for blank values.
+
+## Start Search with cases the worker already has
+
+A Search field can start with a value from the cases available to the
+worker when Search opens. For example, it can fill in the name of the
+worker's first visit. The expression can filter those cases before choosing
+a position. Preview uses the case data available to the selected worker.
+
+## Calculate values from completed Search results
+
+A calculated field in Results or Details can use the case on screen or the
+cases the completed Search returned. For example, a Details value can show the
+selected case’s name alongside the number of matches. If the search returns
+supporting records for relationships or tabs, you can choose whether they
+count in the calculation. Positions follow the order returned by Search, even
+when you change how the list displays the matches.
+
+A case opened from the ordinary list uses that column’s ordinary calculation.
+In Web Apps, a Search calculation can also read answers the worker submitted
+to Search. Preview a completed Search and an ordinary opening of the same case
+to check the values on both paths.
+
 ## Search with an Android app
 
 In **Results**, **Add lookup** connects a case list to a companion app on the
@@ -63,28 +106,76 @@ CommCare uses the first returned value in your response-name order.
 
 In a list with rows, **Show match confidence** adds a confidence column. Use this for a
 companion that returns keys with confidence levels. Android matches record IDs
-by default. When the list uses one record type, you can also choose the record name or a custom
-text property that holds the companion’s keys. Each available case with a matching
+by default. You can also choose the record name or a property from any record
+type in the list. Each available case with a matching
 value appears with the same confidence, even when several cases share that value.
+The heading is optional. A blank heading still shows each matching case’s
+confidence. On a custom tile list, **Match cases using returned keys** filters
+the tiles the same way. Android hides the confidence heading in the tile layout.
 A blank returned key can match cases where the property is blank or missing.
+If the app comes from CommCare HQ with its results mapping cleared, Nova
+keeps the empty key. Every eligible case can match a blank key in that list.
 If the companion adds fixed text, enter **Text before the key** or **Text after the key**
-to match the complete returned value.
+to match the complete returned value. To build a different key from the case's
+values, choose **Calculation**. Android runs it for each case on the list.
+For example, a calculation can use the portion of a scanned ID after its
+prefix.
 
-In an Android-only form that opens directly from one case list, a calculation
-can read **Companion lookup count**. It counts distinct keys the companion
-returned, including keys outside the worker’s case list. The value is blank
-when there is no identification response and zero when the companion
-returns an empty result. Browser Preview leaves the value blank.
+A lookup calculation can read companion results from earlier case selections.
+Use `count(case-list-lookup-counts())` in a value sent to the companion or in
+the calculation that matches its returned key. This counts the earlier
+selections with a companion response. A selection with no response contributes
+nothing. A response with no keys contributes a count of zero at its position.
 
-A lookup value can be fixed text, a worker value, or the sum of two whole numbers.
-Android sends the sum as text. Devices using the legacy reporting-domain setting
-send the calculation as written, such as `1 + 2`. Choose **Evaluate the values before sending them** to send the result on those devices too.
+An Android-only follow-up can read **Companion lookup count** when one list on
+its selection path can supply the result. For example, a worker can choose a
+household and then find a member using the companion. The count includes
+distinct returned keys outside the worker’s case list. It is blank when the
+worker receives no identification response and zero when the companion returns
+an empty result. Android Preview can read the count after a device returns
+identification results.
+
+A form can read **Number of companion lookup results**. It counts the
+selections that supplied an identification result. A lookup that returned no
+keys still supplies a result. Web Apps has no companion results, so this count
+is zero there. In a formula, `case-list-lookup-counts()` reads the counts in
+selection order. Check how many results exist before using
+`case-list-lookup-counts(1)` or a later position. A position identifies the
+result's place among the results received. A guarded calculation can use its
+fallback when there is no result, including when Web Apps opens the form.
+
+A form's opening values and the conditions and values of its links read the
+same counts as its questions. For example, a link can open another form only
+when `count(case-list-lookup-counts()) > 0`. A case list, a display condition
+and an opening value in a form that keeps one named `fingerprintquery` can't
+read the counts yet.
+
+Values sent to a lookup can include fixed text, worker details and calculations.
+CommCare loads the worker's details for a list only when the list itself reads
+them, so when a value reads the worker's details and nothing else on the list
+does, Nova adds a hidden field that loads them. Workers never see it, and it
+doesn't change what a search matches. A list with a tile layout can't hold that
+field, so on Android it can send the worker's details only when something else
+on the list or its forms loads them, such as a tile cell that shows them. If
+nothing does, Nova points this out before it saves the lookup. Web Apps
+opens the list without the lookup either way. Android sends calculated results as text. Devices using the legacy reporting-domain
+setting send the calculation as written, such as `1 + 2`. Choose **Evaluate the
+values before sending them** to send the result on those devices too.
+Nova keeps saved legacy text from HQ. Android sends that text in the legacy
+mode and skips the argument when it expects a calculation.
 
 You can open the companion when the list first appears or let workers open
 it when they need it. The worker’s device needs the companion installed,
-and the project space needs to support Android case lookup. In browser
-Preview, the action explains how to check it on a device. Web Apps opens the
+and the project space needs to support Android case lookup. To try the lookup
+in Preview, open it on an Android device with the Nova Android Preview
+companion and the lookup app installed. The result comes from the lookup app
+and runs against the chosen Preview worker’s case data. Web Apps opens the
 ordinary case list.
+
+Android prepares the values sent to the lookup when the list opens. The
+available cases and lookup data depend on how the worker reached the list.
+For example, a menu and a direct link to one of its forms can make different
+tables available. Try each route with the Preview worker who will use it.
 
 ## Choose a parent first
 
@@ -110,13 +201,39 @@ In **Cases available**, a search field's rule or a form's display condition,
 choose **The case chosen in** that menu, then the case itself or one of its
 properties, for example to search only the households of the village chosen
 first. Nova keeps the menu itself, so renaming it keeps the rule. In a menu
-whose forms read the search, a case the worker found but didn't already have joins
-their cases when they choose a form, so until then a form's display condition
-reads its properties as blank, on a phone, in Web Apps and in Preview alike.
+whose forms read the search, Web Apps can add a result to the worker's cases
+when they choose a form. On Android the form can open for a case the phone
+already holds. Choosing a result the phone does not hold returns the worker
+to the home screen with **Session Refresh Required**. Preview follows the
+platform you choose.
+
+In **Cases available** on the **Device list**, **Choose by list position** lets
+you show an open case by its position before sorting. Position 1 is first.
+Use **Edit formula** to review or change how the list chooses cases. A formula
+can choose a position, such as 2.9 for the second case, or decide whether each
+case appears. A text result selects no cases. When the list combines the
+formula with an assigned-cases rule, CommCare evaluates both as conditions.
+The **Online search** tab keeps its own conditions.
+
+A **Device list** condition that uses `random()` or `uuid()` draws a new value
+on every check, so each time the list loads it can show different cases. When a worker
+chooses a case, Web Apps checks it against the condition again and may answer
+**Could not select case**, while Android opens the case the list showed.
+Preview follows the platform you choose. CommCare reads some parts of a
+condition more than once, such as the center of a distance test or the
+selection a choice test checks, and draws again at each read. Preview draws as
+often, so a list whose distance test reads a center it can't use stops as a
+phone stops it. To keep the list steady, you can filter on a case property
+instead.
+
+A **Device list** condition that uses `sleep()` keeps the cases its value
+chooses, and a phone waits before it checks each case, so the list takes longer
+to open. A wait below zero stops the list with an error, as CommCare does.
+Preview doesn't pause here: it shows the same cases without waiting.
 
 ## Arrange information in the canvas
 
-Under **Other record types**, choose any other kind of record with a menu in this app. A worker can open those records from the same list, whether they browse their device or search. A follow-up form saves changes to the record they chose and keeps its type.
+Under **Other record types**, choose any other kind of record with a menu in this app. A worker can open those records from the same list, whether they browse their device or search. A follow-up form saves changes to the record they chose and keeps its type. An app brought in from CommCare HQ can still offer a record type after someone changes or removes its separate menu. Nova keeps these choices when HQ keeps them on the list's Settings save. If the save would drop a type, Nova names the affected list and record type.
 
 Under **Search filters**, you can include another record type in the search request alone. A form that reads the search can use those matches. They count toward the project space’s result limit and only appear as choices if the menu also offers their type.
 
@@ -224,7 +341,11 @@ those records.
 
 A **Calculated value** can use wording that changes with the worker’s language. Choose **Translated text** as the display, then **Add translated text**. Enter the phrase and select it as a value in your calculation. The same phrase can appear more than once. Its translations live in **Languages**. Workers see and sort by the result in their own language.
 
+A calculated list or Details column can also read **Language value**. It starts with the worker’s language code. An app can give the calculation a different value for each language in **Languages**, such as a code the calculation uses to choose a message. A language value saved in CommCare HQ comes along when you bring the app in.
+
 For each **Value images** entry, choose **One of the saved choices** or **The entire saved value**. The first matching entry supplies the image. Choose **Show no image** when a rule should hide an icon, even when a later rule also matches. Web Apps can still show its image description. You can also give the image a description for Web Apps. In the entry, describe what the image tells the worker. Other app languages can supply their own wording in **Languages**.
+
+Use the file language selector to change the image for one language. A case list brought in from HQ can have a different file for Results, case details, and Search, even when the screens share a rule. Preview uses the current screen and installation profile. If HQ's release has no file for an image address, the image may be blank and Web Apps can still show its description.
 
 ## Show how far away a case is
 
@@ -335,10 +456,30 @@ Choose the **connection name**, such as `parent`, `site-parent`, or
 connected case its own group. **Connected case type** puts cases with the same
 destination type together, even when they link to different cases. For
 example, visits linked to two different households appear under one heading.
-**Rows in the heading** sets how many of the tile's top rows are drawn once for the
-whole group, from the first case in it; the rows below them are drawn for every
-case. Nova offers only the depths that cut the tile cleanly, with something
-above the line, something below it, and no piece of information crossing it.
+**Connection kind** groups child connections together and extension connections
+together.
+
+Enter `*` as the connection name to consider all direct connections. You can
+filter by the connected case ID, case type, or connection kind. Choose
+**Case value** to compare a property on the case displayed on the tile
+or read another connection on that same case.
+Compare these values with text, with each other, or with several values
+joined together. A blank and a missing case property both read as empty
+text. **Count a case value** can distinguish a saved blank from an absent
+property, or check whether another connection is present.
+**Choose by position** picks the first, second, or a later connection from the
+matches above it, in the order HQ sends them to the worker. To select by a
+calculation, choose **Calculated position**. A result of 2.9 matches the
+second connection. A filter below the calculation checks the connections it kept. If a case still supplies two values for the
+group key, Web Apps stops the list. Preview shows which part of the grouping
+needs attention. In an unindexed Search brought in from HQ, Web Apps reads
+the connection kind of a child link as blank. Preview preserves that reading.
+
+**Rows in the heading** draws fields that start within those rows once per
+group, from its first case. A field that extends below the heading still
+belongs to it. Cover every row to show only the first case's tile. Set the
+count to zero to repeat every field within the group. A negative count shows
+and lets the worker select each case's individual tile, in group order.
 In an app that runs on Web Apps, map location fields and fields marked
 **Show this tile value only on Android** can sit in the heading. Web Apps
 would show their values below the heading, so Nova keeps those fields out
@@ -346,7 +487,7 @@ of the group body.
 
 Four things to know before you turn it on:
 
-- **Choosing a group uses its first case.** With Several cases, each group has
+- **Choosing a group card uses its first case.** With Several cases, each group card has
   one checkbox and adds its first case. The other rows are there to read, not to
   choose. When someone filters the list, a group shows only the cases that
   match, so its first case is the first match: the heading is drawn from it,
@@ -360,6 +501,18 @@ Four things to know before you turn it on:
 - **A form left unfinished for a case with no such connection can't be reopened
   on Android.** CommCare stops when the worker picks it from incomplete forms.
   That is CommCare's own behavior, the same for apps built in CommCare HQ.
+
+A menu under a grouped list reads the group of the case chosen in the list's
+menu, so that menu has to ask for its case before it shows its forms. Where it
+also shows a form that opens without a chosen case, such as a registration
+after its follow-up, or the forms of a submenu that shows them there, Nova
+keeps a submenu of another case type out from under it and says what to
+change. The same holds where the list lets a worker choose several cases. [Organize an app with submenus](/docs/nested-menus) has the
+details.
+
+An action icon in a grouped tile uses the connected case. A body icon runs
+the heading icon’s action at the same position, even when you click it on a
+later row. Web Apps needs a heading action at that position to submit a form.
 
 Grouping is a Web Apps capability. CommCare on Android reads the setting and
 ignores it, so a grouped list there is an ordinary tile list, one tile per case.
@@ -389,7 +542,7 @@ Web Apps loads the whole list later instead and keeps nothing between visits.
 The project space you publish to needs CommCare HQ's case list optimizations
 setting, and Nova checks for it before it publishes.
 
-On a top-level list that uses the worker’s restored cases, a calculated column can count the cases where two text properties match. A filter can compare the full count with a whole-number multiple of that count.
+On a top-level list that uses the worker’s restored cases, a calculated column can count the cases where two text properties match. A filter can compare counts across types, including records in the worker’s restore whose type another app manages.
 
 A basic follow-up brought in from CommCare HQ can keep an authored update and a later Case Management update of the same Text property. Each reads a separate root Text answer. The later answer wins, including an empty answer that clears the property.
 
@@ -397,13 +550,9 @@ A basic follow-up brought in from CommCare HQ can keep an authored update and a 
 
 Open **Case selection** in Results and choose **Several cases** when one form
 should apply the same work to more than one case. Set **Most cases a worker can
-choose** to the largest safe batch for that workflow, from 1 to 100. A single
-Web Apps list can use up to 101 if its only form closes the selected cases.
-A form that leaves the selected cases unchanged can keep a larger limit in a published Web App. Preview opens up to 500 records at once.
-Both forms return to the app home and can have
-Hidden Values with constant calculations. A follow-up that leaves the cases
-unchanged can also collect Text answers. You can require them every time or when another Text answer matches fixed text. A question can appear when an always-visible Text answer matches the text you specify. You can combine these visibility checks with **and** or **or**. Preview can submit the form when
-its selected records fit within the device payload limit. Keeping
+choose** to the largest batch that suits that workflow. Web Apps accepts a
+whole number from 1 through 2,147,483,647. The default is 100. The worker can
+choose cases across pages and continue with the complete selection. Keeping
 **One case** gives the usual Results → Details → form journey. Several cases
 runs only in Web Apps, so Nova offers it in an app that runs only in Web Apps
 ([Where workers use your app](./where-workers-use-your-app.mdx)).
@@ -429,6 +578,13 @@ forms with every eligible case, even when the list would show them on several
 pages. If more cases match than the maximum allows, the app stops before opening
 the form. An empty list still offers its usual search or registration options.
 
+A menu can list a form from another menu. An edit to the form appears in both
+places. For a related-case form, the original menu supplies the record types
+and the order in which records are chosen. A menu listing the form can provide
+its own case columns and filters. When both menus have a parent selection, the
+listing menu can also supply the screen for that immediate parent. Preview uses
+the cases chosen on the route the worker opened.
+
 Use several-case selection only when a follow-up or close form can run over the
 complete set. That form can belong to the module itself. A parent menu that is
 only its case list can also carry the set into a child that uses the same case type, also chooses
@@ -442,7 +598,9 @@ to its file, saved to every selected case when the submitted form provides a
 file. Preview leaves that link empty, so trying the form there leaves every
 selected case's link unchanged. Explicit
 case changes run for every selected case too, and any failure leaves every case
-unchanged.
+unchanged. A case change can use `selected-case-row-id()` in a condition
+to decide which of the selected cases receive a name, owner or other update. A case change can also
+save each selected case's ID as a property on that case.
 
 A formula in that form can read the whole selection: for example,
 `count(instance('selected_cases')/results/value)` shows how many cases the
@@ -454,10 +612,10 @@ read a hidden value that holds the count.
 When a child uses a related case type, Results combines the direct children of
 every selected parent before the worker makes the child's own selection.
 
-A tile can still group cases, but it cannot stay pinned above a several-case
-form: that banner has room for one current case, not a batch. When several-case
-selection is enabled, Nova turns off **Keep the tile on screen once a case is chosen** and explains
-the change before saving it.
+A tile can still group cases. **Keep the tile on screen once a case is chosen**
+takes effect with one-case selection, so the tile stays off a several-case form
+even when the worker selects just one case. Nova keeps the setting for when the
+list returns to one-case selection.
 
 ## Choose which cases people can find
 
@@ -477,27 +635,53 @@ fixed values and current-user information. Case information belongs in the
 field's own match behavior or in **Cases available**, which run against each
 case.
 
-A visible text field's starting value can compare the worker name with fixed
-text using **is more than**. On both platforms this comparison reads the
-operands as numbers, so a name that cannot be read as a number takes the
-fallback branch of the calculation.
+CommCare HQ keeps saved starting values when Advanced Case Search is turned
+off. Its worker build leaves those values out. Nova shows which saved values
+are inactive, keeps them when you publish back to HQ, and leaves them out of
+Preview. Activating a value requires Advanced Case Search in the project space.
 
-An imported Search can read one Text property from the first restored case
-of a case type. Preview can run it when the candidates agree on the value.
-Workers in CommCare use their device’s stored case order.
+When a Search calculation compares text with **is less than** or **is more than**,
+both platforms read the values as numbers. For example, `009` comes before `12`.
+The comparison can include equality. A worker name such as `sam` makes each of
+these comparisons false. The same rule applies in a starting value or a choice filter.
+
+A Search brought in from CommCare HQ can count the cases available to the
+worker, with or without a type or property filter. For example, a field can be
+required in Web Apps when the worker has any active clinic cases. A Search can
+also read a value from a particular position in those cases. Preview uses the
+worker’s current restore order. A device with a different sync history can
+have a different order, so a position can refer to a different case.
 
 **Address search** lets workers choose a place in Web Apps. A text field or
-a multiple-choice field can fill from part of that address. Its
-**Fill from an address** setting lets you pick the address field and the
-parts to try in order. A multiple-choice field adds a choice when exactly one label
-matches. Workers can also enter or change those answers themselves.
+a choice field can fill from part of that address. Its
+**Fill from an address** setting lets you pick an address field and the
+parts to try in order. **Add another address field** lets the same answer
+fill from either picker. Each new address selection uses those same parts. A multiple-choice field adds a choice when exactly one label
+matches. A single-choice field uses the matched option’s displayed position as its saved value. For example, keys `0` and `1` work when both options appear. If a filter leaves only the second option, its position becomes `0`. Web Apps fills the option whose saved value is that position, which can select a different label or clear the field. If there is no unique match or the worker clears the address, Web Apps selects the option coded `-1` when present. Preview shows the same result. In Web Apps, rows with the same choice value share one option and the last row supplies its label. Clearing the address keeps choices already added to a multiple-choice field. Workers can also enter or change those answers themselves.
+
+When several fields share exactly the same address subscription, Web Apps updates them together. This includes the address fields, their saved order, the parts, and any suffix from HQ. Fields brought in with different suffixes keep their selections separate. If any is a text field, every field receives the component text as its value. For a group of choice fields, Web Apps looks for one matching label across the entire group. The first field determines whether Web Apps adds a value to the selection or assigns a position.
+On Android, a single-choice Search field can show only one selected row. If two rows a worker can see together have the same saved value, choosing that value stops the Search screen. The rows can share a value when a filter offers them separately. Web Apps can display shared values in its single-choice field.
+
+A hidden text field can also receive part of an address. In Web Apps, its answer can change which choices another Search field offers. Clearing Search also clears that hidden answer.
 The project space needs advanced case search and the Geocoder plan feature.
+To use an address picker to fill another search field, use a picker name
+without hyphens. The picker can still collect an address when its name
+contains a hyphen.
+
+If an address picker has a blank checkbox, ticking it leaves receiving answers
+as they are. If the worker cleared the picker first, ticking the box can restore
+the last address label without filling the receiving fields again. A receiving
+choice field can show its blank box as checked when another answer refreshes it.
+A hidden receiving field searches for blank only if it's a choice field, because
+only its choices refresh. A hidden text field always sends its answer alone.
+Because CommCare HQ stops a search that sends a blank beside a case owner, a
+hidden owner choice field that a picker's box can tick can't use **Also find
+blank**, in a menu's own search or a project search. When you show a picker's
+blank checkbox, or show a picker that has one, Nova asks first and turns
+**Also find blank** off on each such field in the same change. Preview follows
+the same sequence.
 A text field brought in from CommCare HQ may clear when a worker picks or clears its linked address. Nova keeps this behavior when the saved selector refers to a part the address does not supply. On Android, workers enter the linked fields themselves.
-When you bring in an unlinked address field from CommCare HQ, Nova can keep
-its saved starting text on a Search screen workers fill in, including a
-calculation that joins two fixed pieces of text or adds the signed-in worker’s
-username, user ID, or device ID after a fixed prefix. The address picker opens
-blank in Web Apps and stays out of the Android Search screen.
+An address field can have a starting calculation, including one brought in from CommCare HQ. In Web Apps, Search calculations can read that value as the screen opens. The picker opens blank. When the worker searches from the screen, Web Apps sends the receiving fields’ answers and leaves the address out. Android skips the address field and its starting calculation.
 When you remove an address field, Nova shows the fields that fill from it.
 Review each link and choose a different address field or **No address field**.
 
@@ -507,6 +691,32 @@ replaces the current answer; cancelling keeps it.
 
 On Android, an answer that holds both `'` and `"` finds nothing.
 
+A Search field passed to a form as a parameter can keep the name another
+form or integration expects, including names such as `region/name` and
+`region name`. The field’s label is the wording a worker sees. When the
+field also matches case data, its case property or path identifies what to
+search.
+
+### Calculate Search choices
+
+A choice field can look up choices in a table. Choose **Calculate choices**
+when the field needs a path to a different set of nodes available on the
+worker’s device, or needs to read a label, saved value, or sort value from
+each selected node. The table selected in CommCare HQ stays attached to
+the field when the app goes back to HQ. You can change that selection
+under **Table selected in CommCare HQ**. The choice path controls what
+data the worker reads.
+
+For example, the choice path can select just the district codes in a
+region. The saved value can be the code itself. Use the label and sort
+calculations to control what a worker sees and how the choices are ordered.
+A filter on a selected code can read other columns in the same row.
+When a choice label, saved value, or sort calculation reads another data
+source, the Search entry needs to load it, for example through a starting
+value or another field’s choice rows. If a field brought in from HQ uses translation
+keys and Web Apps shows blank labels, **Use choice labels as text** lets
+the calculation supply the displayed label.
+
 ### Group Search fields
 
 Choose **Add Search heading** on the Search tab, then give the heading a
@@ -514,10 +724,85 @@ name. You can move fields to another heading and change the order of the
 headings. Removing a heading keeps its fields. You can translate a heading
 in **Languages**.
 
-In Web Apps, workers can collapse each group and keep the answers they
-entered. Android shows the same fields in order and omits the headings.
+In Web Apps, workers can collapse a named group and keep the answers they
+entered. A group with a blank heading keeps its fields together without a
+collapse control. Android shows the same fields in order.
+
+Headings brought in from CommCare HQ can share wording with each other or with a Search field.
+The last row supplies the worker labels and any shared field hint. Web Apps
+shows consecutive groups with the same wording entry together. You can see
+the result in Preview and translate the shared wording in **Languages**.
+
+If HQ saved a heading apart from its fields, Nova keeps that layout when
+you edit the wording. Web Apps groups the fields by their saved heading.
+A Search screen brought in from CommCare HQ whose fields refer to a missing heading can
+still run on Android. Assign the fields to a heading to use it in Web Apps.
+
+When you bring an app in, Nova names a Search heading CommCare HQ can't
+build or keep: a heading with no name or no key, a name with a `#` sign or
+a line break, or a key with a character XML can't hold. You can fix the
+heading in CommCare HQ and bring the app in again. Nova can't hold two
+other kinds of heading yet: a name or key HQ saves in a way Web Apps can't
+find, such as one with an `=` sign or a space at the end, and wording saved
+as a number or a list, which Web Apps shows as written.
+
+HQ can also reuse one wording entry for a field label and another field’s
+hint or error message. The later Search row supplies the text workers see.
+Each field keeps its own answer and validation rule.
+
+A Search validation can use `.` to read the answer being checked. Use a
+named Search field reference to read another answer or write a required
+condition. Web Apps runs Search checks. Android sends the answer without
+running them. An Android app can keep a check brought in from CommCare HQ that calls
+`current()`. Use the field's current answer if the check needs to run in Web
+Apps. When publishing adds a check for a value HQ cannot receive, Web Apps
+keeps the field's existing validation message. The publish review identifies
+the added check.
 
 ### Search filters and project space matching
+
+A choice field can use the project space’s matching to find cases by an
+ordinary property on a connected parent or host. When the field allows several
+choices, a case matches if the connected record has any of those values.
+Results and Details can show the answers from that search even when the worker
+has since started changing the fields.
+
+A **Date Range** matches a date on the result case. HQ uses the entire
+request key for that property, even when the saved key includes a parent or
+host link. To match an exact date on a connected record, use a **Date** field.
+An explicit filter can also match the connected record. When a worker includes
+blank answers alongside the range, HQ checks for blanks on the connected record.
+
+A Search brought in from HQ can include an explicit filter that matches every record. Nova keeps each such row in its saved position. Other filters still choose which records the worker sees.
+In a Search filter brought in from HQ, a direct comparison for equality can
+match the exact text already on the case. For example, a saved `007` and a
+saved `7` can match different filters. A numeric range reads both as seven.
+A quoted date and time used for exact matching keeps its spelling, including
+its offset. A date or date-and-time range uses the date index instead.
+Preview follows the saved filter and the way HQ searches the case values.
+A calendar day in a Search filter for **Date opened**, **Date closed**, or
+**Last modified** uses the project space's time zone.
+For legacy dates with a two-digit year, Preview applies HQ’s current
+100-year indexing window when only the saved text is available.
+
+A case can have a saved field named `status` alongside the built-in case
+status. A Search condition brought in from CommCare HQ keeps the distinction. In a Search
+expression, `stored-search-property('status')` reads the saved field, and
+`#case/status` reads whether the case is open or closed. The same distinction
+applies to `case_id`, `case_type`, and `owner_id`. When a saved Search
+uses a step such as `status[1]` as the first argument to a match function,
+HQ looks for an index entry named `status[1]`. Nova keeps that key when you
+edit the rule and publish it again. A distance search on a saved key like
+`home_location[1]` depends on the HQ project space keeping that exact key
+as its case-location property. Check the geospatial settings before using
+the search in another project space. A prefix or phonetic match can also
+read a numeric value. A blank phonetic search matches no cases.
+Similar-word matching can depend on which terms CommCare HQ keeps in its
+index. When that affects the records a worker could see, Preview tells you
+to try an exact word or check the search in CommCare HQ. Distance results in
+Preview use CommCare HQ’s indexed coordinates and distance cutoff. If a
+Search brought in from HQ uses a worker’s location or distance exactly as
+entered, Preview checks the value in the form HQ expects.
 
 Use **Add search filter** when you want to send a value with every search. You
 can find it in **Results**, under **Cases available**, once you choose
@@ -527,6 +812,12 @@ letting them search for a household by name. Choose the information to match,
 enter its starting value, then open the value editor to choose a search answer,
 an earlier selection or information about the worker. You can edit and reorder
 individual filters. Filters for the same information send their values together.
+
+In an advanced search condition, **Count** can use the worker’s restored cases,
+Project lookup rows, or assigned places. The count runs on the worker’s device
+before CommCare HQ searches online. For example, a condition can count the
+districts the worker’s device holds and match cases with that count. The other
+parts of the condition can still compare with fields from the online results.
 To keep particular owners' records out of the online results, or to choose which
 matches arrive first, see [Choose which matches Search sends](#choose-which-matches-search-sends).
 
@@ -539,9 +830,8 @@ forms save as text: the project space finds the cases whose saved text it reads
 as a date in that range, and Preview does the same.
 
 A text field can use project space matching for information on the parent
-case. Fields brought in with two or three parent links search information on the
-grandparent or great-grandparent case. In Web Apps, a single-date Search field
-can also match a date saved on a related case up to seven parent links away. It matches
+case or follow a chain of named links. For example, a field can search for a village on the caregiver linked to a household. In Web Apps, a
+single-date Search field can match a date saved on the case at the end of that chain. It matches
 the exact saved date, so a date and time on that day won't match. Changing the field’s name in Nova keeps
 the information it searches. Preview uses the settings you confirm for the project space. It shows
 when a needed record is absent or the project space matches similar words for
@@ -550,23 +840,41 @@ this field.
 A Search field brought in from CommCare HQ can offer names of open records already on the worker’s
 device. Nova keeps the selected editor table and reads the choices from the worker’s available records.
 
+A child menu’s Search can also use answers from a named parent Search after
+the worker runs it and chooses a case from its results. The parent Search must
+keep its results on the route into the child. A separate Search that returns
+to the list does not carry those answers to the child.
+
 Turn on **Also find blank** to let workers include cases where the field's
 information is blank. In Web Apps a box appears under the field, and workers can
 tick it with or without an answer. Android shows the field without the box. The
 option is offered on a field that searches its own information under the same
 name, with exact matching or a date range, and on a field with project space
-matching on the current case, except one that searches the case owner. A form that
+matching on the current case or a linked case. The case owner has its own matching rule. A form that
 reads the search answer sees the blank before the answer, the way CommCare sends
 it.
 
 Turn on **Hidden in Web Apps** to search with a field's starting value without
-showing the field. Web Apps leaves the field off the Search screen and searches
-with the starting value as it stands. Android still shows the field, where
-workers can change it. A hidden field has no hint, requirement, check or
-**Also find blank**, since nobody in Web Apps can see them, and a hidden text
+showing the field. Web Apps keeps the field and any **Also find blank** box out of view.
+When a worker opens Search, a text field uses the single nonempty part of its
+starting value. For example, `#,#north` starts at `north`, while
+`north#,#south` leaves the field unanswered. A search that opens directly on
+results uses its original starting values. Android shows the field, where
+workers can change it. A hidden field has no hint, requirement or check. A hidden text
 field searches the information of its own name with exact matching or project
 space matching. For a value the search never matches by its name, add a
 **Hidden value** instead.
+
+A Search rule can read a property or record ID from a given position among
+the worker's restored records. It can filter the records before choosing
+the position. Preview uses its own restore order. Two workers with different
+sync histories can get different values from the same position.
+
+In Web Apps, a Search field's requirement or check can count restored records
+across types, or count only records that meet its conditions. For a rule that
+counts or reads restored records, Preview settings can record whether the
+destination's restore contains the worker's profile record. Choose **Absent**
+when the destination's restore excludes it.
 
 Preview uses the selected destination's search settings. A search returns up to
 500 records, or 1,500 when the destination has the higher limit. When a form
@@ -621,9 +929,9 @@ Both the required condition and the check are
 decided on the Search screen itself, so they can look at this field, the other
 search fields (a field that has not been answered reads as blank), fixed
 values, and current-user information. A required condition can also count
-the cases of one type available to the worker on that device. The count can
-include every restored case of that type or only cases whose text property
-matches entered text or another text property on the same case. A **matches a
+all cases on the worker's device. It can count one record type and narrow
+that count by matching a text property against entered text or another
+text property on the same case. A **matches a
 pattern** condition tests the answer against a regular expression. Use `^`
 and `$` when the
 whole answer must fit, which is the natural shape for an ID number or a phone
@@ -642,13 +950,19 @@ Android or Web Apps. Multiple choice offers a selection list in Web Apps. Nova d
 the Search screen, so a fixed yes/no choice is a two-row table you own. A
 multiple-choice field finds cases whose value is any of the chosen answers.
 
-A phone reads every choice field's table as the Search screen opens, before a
-menu that opens on its results runs its search. If the table has no rows, the
-search doesn't open, and Preview shows why in its place. A starting value the
-table doesn't offer is left blank, as a phone leaves it, on a search with more
-than one field. On a search whose only field is that choice field, a phone
-can't set the choice aside, so the search doesn't open either, and Preview
-names the field so you can give it a starting value its table offers.
+On Android, two checkbox rows can have the same saved value. Workers can tick each row separately. When the search reopens with a saved answer, Android checks every row with that value. An Android single-choice field with two offered rows that share a saved value cannot open.
+
+A choice filter can use another Search field's answer. For example, a worker
+can choose a district and then choose a village in that district. Changing the
+district updates the villages and clears a village selection that no longer
+appears. On a multiple-choice field, selections that are still offered stay
+selected.
+
+CommCare reads the choice tables as the Search screen opens. If a table has
+no rows, Preview explains why the search could not open. CommCare refreshes
+the lists in field order and allows one pass per field. If it clears an
+unavailable choice on the last pass, the screen cannot open. This can happen
+on a single-field search whose starting choice is missing from the table.
 
 A search field's rule can also compare a case value with a list of values. A
 case matches when its value is any one of them, and a value in the list can be
@@ -679,9 +993,10 @@ current-user information, and cannot read case information or another search
 field. It can also start with no value: Web Apps keeps it blank, and Android
 shows it empty for the worker to fill in.
 
-In Preview, each new search uses the current worker and data to resolve these
-values. Editing answers keeps the previous search's hidden values until you
-search again.
+In Android Preview, a worker can replace or clear the starting text. Other
+search fields and forms that read the search use the worker’s answer. A value
+kept only for those fields stays out of the request to the project space.
+The last search keeps its answers until the worker searches again.
 
 ### When this menu opens
 
@@ -699,9 +1014,17 @@ first**, the matches of its search as it opens; or **Case list first**, its case
 list, offered only in an app that runs on Android only, because CommCare HQ no
 longer offers it for a menu that searches in Web Apps. Android opens a menu that
 searches on its case list whichever you choose. Under **Search first** or
-**Results first**, **Forms read the search** runs the search again as each of
-the menu's forms opens, so the form reads what was searched for and found; Web
-Apps runs it, and an app that also runs on Android can't use it.
+**Results first**, **Forms read the search** can supply Search answers and
+results to a Basic form that selects a case in Web Apps. On Android, Search
+can supply results to the form route for a case already on the phone. Nova retains an existing **When Search is available**
+condition for the case-list Search action. While forms read Search, opening
+the form and choosing **Search again** follow the inline Search workflow.
+With **Case list first**, an existing inline setting stays
+saved for when the menu opens on Search or its results again, and its
+**Forms read the search** switch stays in view, so you can let it go before
+choosing Search first or Results first. If CommCare HQ
+already saved that preference on a menu with no Search fields or filters, Nova
+keeps it when you publish. The worker opens the case workflow without Search.
 
 Each choice says what workers see:
 
@@ -709,8 +1032,9 @@ Each choice says what workers see:
   what the search finds. Nothing is listed until a search completes, and
   Results then shows only what that search found, with **Search again** at the
   top to start over.
-- **Results first**: workers see the cases the search finds with its starting
-  values, and can search again to narrow them. Coming back to the list from a
+- **Results first**: Web Apps runs the menu's starting search without applying
+  the fields' starting values as filters. A calculation in Details can still
+  read those values. Workers can search again to narrow the list. Coming back to the list from a
   form without submitting it, or with the browser's Back, keeps the search the
   worker ran. In Web Apps the browser's Back to the list runs it with the
   answers the worker last gave that search, as Web Apps keeps only the latest
@@ -730,11 +1054,12 @@ Each choice says what workers see:
   list, or change where this app runs in App settings.** For an Android-only
   app, **Request default search results** keeps that preference when you publish.
   On Android workers still open the search fields and press **Search All Cases**.
-- **Forms read the search**: each form runs the search as it opens, so it can
-  read what was searched for and what was found. In an app that runs on Android
-  the switch says **Not available on Android. You can change where this app runs
-  in App settings.** Where something else in the menu keeps it off, the switch
-  says what and how to change it.
+- **Forms read the search**: a Basic form that opens a case from Search can
+  use the worker’s answers and the cases Search found in Web Apps. Android
+  can open a result the phone already holds and use the returned case records.
+  Android drops the Search answers. A rule that reaches for one stops the
+  form, even when the answer was filled in. A rule that takes a different
+  branch can still use the returned cases.
 
 In Preview, **Search again** returns to the search fields. Choosing a field
 keeps your typing there, even while the screen finishes opening.
@@ -766,6 +1091,11 @@ field, the canvas says the menu opens on the cases the search finds, and
 condition is false, a menu whose forms don't read the search opens on its case
 list.
 
+A condition that counts child cases in online Search follows the relationship
+and child filter saved in CommCare HQ. To find records that have no qualifying
+child, compare the count with **Equals 0**. CommCare treats **At least 0** as
+requiring a qualifying child, and Preview follows that rule.
+
 A Search button condition can count the cases the worker has on their device.
 Choose a record type and add conditions to count only the cases that fit. The
 count uses cases available on that device. It does not count online matches.
@@ -779,16 +1109,20 @@ every form that shows the list returns to it with the chosen case, and Nova
 asks you to change it anywhere else, since the list wouldn't open once the app
 is on CommCare HQ.
 
-**Forms read the search** is offered when every form on the menu works on an
-existing case, or when the menu is a case list with no forms. A menu with a
-registration form on it can't use it, because its first
-screen doesn't choose a case; the one exception is a registration form offered
-only after an empty search (below), which is on no menu. While the menu's forms
-read the search, two settings go away: there is no Search button to show or
-hide, so **When Search is available** has no effect, and **Previous screen** is
-not an after-submit destination for the menu's forms, because the previous
-screen was the search itself. After submitting, those forms return to the menu
-by default, which reopens Search.
+A registration or survey that opens without selecting a case can share a menu
+with forms that read Search. For a form that opens from Search, workers go
+straight to Search, so there’s no Search button to show or hide. **Previous
+screen** is unavailable after submission. The form returns to the menu by
+default and opens Search again.
+
+When you bring in an Advanced menu from CommCare HQ, Nova keeps its inline
+Search setting. Workers opening an Advanced form choose from the cases on
+their device first. CommCare then checks whether the selected case needs
+to sync. Preview follows the same steps.
+
+If an earlier bring-in left out a saved Search setting, publishing lists the
+setting it would remove. Use **Review changes from CommCare HQ** to bring it
+into Nova before publishing to the same app.
 
 A form can read the search that helped a worker choose its parent record. For
 example, a worker might search for a household by village, choose a household,
@@ -802,8 +1136,12 @@ change the **Search results name** in Search’s **More settings**, or in
 the parent search has no answer from that search. A submenu that only groups
 forms does not run a parent search.
 
-A form in a menu whose forms read the search can read what the search found,
-for example how many cases it returned, with
+When a menu has both a registration and a follow-up form, Web Apps first asks
+workers to choose a form. The follow-up opens Search before case selection.
+A registration that starts without choosing a case opens directly.
+
+A form that opens through Search can read what it found, for example how many
+cases it returned, with
 `count(instance('results:inline')/results/case[not(commcare_is_related_case = true())])`.
 CommCare's search returns up to 500 cases, and Preview reads the same 500.
 Cases CommCare adds only to show related details aren't part of what the
@@ -881,8 +1219,13 @@ Search while the form is offered; make it a menu form again or clear the field
 first. Removing such a search field lists the form field that reads it and
 opens it from the review. In Preview, opening the form by its address without a
 completed empty search shows why it is not available and offers **Go to
-Search**. **Forms read the search** runs only in Web Apps, so this form belongs
-to an app that runs only in Web Apps. Publishing to CommCare HQ needs the
+Search**. The registration action after an empty Search runs in Web Apps.
+On Android, workers stay on their Search fields and see that the query found
+no results. They can change their answers and search again.
+You can keep or edit the button’s saved icon and spoken label under
+**Form button on the list**. HQ keeps those files in the app. Web Apps shows
+the button’s text.
+Publishing to CommCare HQ needs the
 project space to allow registration after an empty search (listed in the setup
 artifact).
 
@@ -989,7 +1332,7 @@ runs in another time zone. **Use a calculation** can fill the dates from
 worker information. Preview shows the dates the selected worker will see.
 A date calculation brought in from CommCare HQ can start a day earlier on
 an Android device west of UTC. Choosing fixed dates avoids this shift.
-An imported starting value can show a single date or more than two dates on
+A starting value brought in from CommCare HQ can show a single date or more than two dates on
 Web Apps. If Search asks for a valid range, pick a start and an end and search
 again. You can also change the field’s starting dates in the Builder.
 The running search keeps the dates it opened with while the worker checks the results.
@@ -1022,14 +1365,26 @@ Search action by itself.
 
 A case list can offer a registration form at any time, so people look for a
 case before adding a new one. In Results, under **Form button on the list**,
-choose a registration form from another menu. It stays on its own menu too. You
+choose a registration form. It stays in the menu where it was created. You
 can choose where people go after registering from the list: **Back to this
 list**, or **Continue with the new case**, which goes on to this menu's forms
 for it. Back to this list returns to the list, where the new case now shows, or
 to the menu's forms where people choose a form first there. A form that has its
-own After submit goes there instead. Nova offers this on a list whose menu's
-forms all open an existing case. In Nova's tools this is
-`register_from_case_list` on the menu.
+own After submit goes there instead. A menu can offer Register even when it
+also has forms that open without a case, including its own registration. HQ
+can keep a saved button when its form moves into the same menu. The HQ picker
+offers choices from other menus. People can reach the button through a
+form that asks them to choose a case first or through the case list's own menu
+item. A menu that lists another menu's forms uses that menu's case type.
+When a menu shows its forms in the menu above, people can still open Register
+from a tiled case list. When you bring an app in from CommCare HQ, Nova names a
+list under such a menu whose Register form returns through that menu's case
+when the form has none to give, because CommCare stops with an error once the
+form is sent. A return that would carry a case of another kind or number of
+cases on to another form is one Nova can't hold yet. If several saved Register settings use the same form
+and return to the same menu, CommCare applies them in app menu order. A later
+setting can determine where the worker lands, even when its button is hidden.
+In Nova's tools, use `register_from_case_list` on the menu.
 
 A form can create more than one kind of record. For example, if a form registers a household and its first member, a member list can offer the form and continue with the new member. The setting shows the name of the case change that creates that record. If the form skips that change, the worker returns to an ordinary list. A return that fetches the new record for Search needs that change to run every time. Where the list sits under a household chosen earlier, it comes back under the household the form registered.
 
@@ -1055,24 +1410,62 @@ You can give the entry its own label, icon and spoken label; with
 no label it takes the menu's name. A menu with no forms and no submenus is its case list, so the
 switch stays on until the menu has a form.
 
+An advanced Search brought in from CommCare HQ can keep a list of values or
+a Search answer used inside that list. When a condition compares the ID
+stored on a link, a case can match even if Search has no record at the
+other end of that link. A condition on the linked case’s details still
+needs that case in the index. You can also use a calculated interval in a
+date shift. A shift by months or years needs a whole number.
+A child-case count brought in from CommCare HQ can use a Search answer or calculation as its
+threshold. CommCare HQ reads a quoted threshold as whole-number text and
+truncates a decimal number toward zero. Preview uses the same threshold.
+
 ## Choose which matches Search sends
+
+Search can match an older property value after a form changes the case type.
+A number range reads a retained value such as `007` as 7. A Search rule that
+compares the exact value distinguishes `007` from `7` and leaves both spellings
+as stored.
 
 A broad search can match more records than the worker receives. Under **Search filters**, **Which matches arrive first** sets which records the server sends. Pick a property, how to compare its values and a direction. Comparing a priority as a number puts 2 before 10 in ascending order; compared as text, 10 comes first. You can choose a property that Search indexes from any record type this search requests. Search does not index the record’s location. Add a tie-breaker to decide between records that share a priority. Your list can still show the records it receives in its own order.
 
 This order uses advanced case search in your CommCare HQ project space. If your project space doesn't have it, **Add order as a search filter** sets the same kind of order among the search filters instead. When a search has both, the server applies the filters' orders first, then the one above. An app you bring in from CommCare HQ keeps each order where it was. If an older order repeats a direction sign, publishing keeps the same sort direction.
 
-For a Search that opens on results for one record type without Search fields, related records or a separate order, an order filter can compare one property as **Numbers, dates, then text**. Choose ascending or descending order. Missing values go last. This filter replaces earlier order filters. Later filters still break ties.
+A Search filter can calculate the result order, an additional record type to request, or the name of a property that holds a related record ID. The calculation runs when the worker searches, so the result can depend on their answers. An extra record type can supply data to the form even when the menu does not offer that type for selection. The order of the records returned by HQ can differ from the order displayed by the results list.
 
-To keep particular owners' records out of the online results, add a search filter and choose **Owners to leave out of Search**. Its value names the owner IDs, separated by spaces, and can come from the worker's Search answers. It applies to the online search only: **Assigned cases** still decides which records the device list shows. A search takes one such rule, so name every owner in its value.
+An app you bring in from CommCare HQ can name the related record property with fixed text that isn't one of your properties, such as `name`, `date-opened` or a blank. Nova keeps that text as the filter's value and sends it as saved. CommCare HQ follows only an ID a match saved under exactly that name, so the search adds no related record for the record's own name or a blank, and Preview does the same. A search can name the related record property once. When two search filters both name it, CommCare HQ refuses the search, so keep one of them in CommCare HQ before you bring the app in.
+
+Choose **Saved index key** to order by the name HQ stores in its Search index. For example, a saved property called `status` can have different values from **Case status (open or closed)**. When every match lacks a key, the next term decides the order. HQ keeps the case location on the device and leaves it out of this index.
+
+In a built-in Search, choose **Numbers, dates, then text** to compare one property in that sequence, with missing values last. Each time this comparison appears it replaces every earlier ordering term, including earlier terms in the same filter. Later terms and the separate results order break ties.
+
+To keep particular owners' records out of the online results, add a search filter and choose **Owners to leave out of Search**. Its value names the owner IDs, separated by spaces, and can come from the worker's Search answers. It applies to the online search only: **Assigned cases** still decides which records the device list shows. A search takes one such rule, so name every owner in its value. If you bring in an app with a separate owner rule for Search, Nova keeps the rule on Search and preserves what workers see under **Assigned cases**.
 
 
 ### Choose which records appear and which supply information
 
-Choose additional record types for the menu when workers should be able to open them from its list. Each type needs a menu in your app. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
+Choose additional record types for the menu when workers should be able to open them from its list. For a list brought in from CommCare HQ, Nova can also keep a type whose original menu is gone. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
 
-In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text Search sends for one Text, Date, Date range, Barcode, or single-choice prompt. A hidden Text field that Search matches by name can show its starting value here. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the field under **Submitted Search answer**. You can add text before or after the value, and set the text that appears when the worker opens an ordinary case. A missing value contributes empty text. Choose **Fixed text** to show wording on Search results without reading a field.
+Some apps brought in from CommCare HQ show several record types in the case list and offer only the menu’s main type in Search results. Preview follows those settings. Before publishing, Nova checks whether the destination project space keeps the same choices in Search and when someone saves the menu in CommCare HQ.
 
-A plain calculated column shown only on Results can also show the submitted answer when the menu opens Search first and has no separate case list. Start with an empty text value and choose the prompt under **Submitted Search answer**. You can add text before or after the answer. An unanswered prompt leaves those additions in place.
+In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text Search sends for one Text, Date, Date range, Barcode, single-choice, or multiple-choice prompt. When the worker selects several choices, it shows their saved values in the order the question displays them, separated by `#,#`. A hidden Text or choice field can show its submitted starting value here. When a prompt matches a property on a related case, Details shows the value the worker sent for that prompt. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the field under **Submitted Search answer**. You can add text before or after the value, and set the text that appears when the worker opens an ordinary case. A missing value contributes empty text. Choose **Fixed text** to show wording on Search results without reading a field.
+
+A plain calculated column shown only on Results can also show any of those submitted answers when the menu opens Search first and has no separate case list. Start with an empty text value and choose the prompt under **Submitted Search answer**. You can add text before or after the answer. An unanswered prompt leaves those additions in place. In a mobile-only app, Android keeps the returned cases and cannot display the submitted Search answers in these columns.
+
+A Results or Details calculation brought in from CommCare HQ can use a rule to choose between a
+returned case and a submitted answer. On Android, a branch that uses the
+returned case can run. If the rule reaches for a submitted answer, Android
+stops the screen. Preview shows that stop when it reaches the same rule.
+
+For a plain calculated column in a standalone Web Apps Search, choose **Add calculation for Search results** to combine case information with multiple submitted answers. For example, Results and Details can show the case name and village, then show “Any district” if the worker leaves the district unanswered. **Calculation outside Search** supplies the value when the worker opens the ordinary case list or Details without running Search.
+
+A Search calculation can also count the cases Search returned or read a
+property from the matching result. It uses the values returned by that
+Search, even if a case changes before the worker opens Details.
+
+When the column is reached through Search on every route, choose **Use only after Search** to keep one calculation. **Add calculation outside Search** makes a value available for an ordinary case opening too.
+
+In a menu whose forms read the search, the list shows only what Search found. A calculated column there that reads only the Search answers is kept as a calculation used only after Search, whether you write it in the builder or ask for it in chat. It shows the same value either way. You can still sort that column, draw it on a tile, or list the menu's cases as their own menu item. Nova then keeps it as an ordinary calculation, and keeps it as a calculation used only after Search again once you take that away. A calculation that also reads the cases Search returned works only after Search, so it can't be sorted, drawn on a tile, or shown beside a case list menu item.
 
 Use **Related records** in Search's settings to include the related hierarchy or the records used by Details. **Record ID to follow** includes the case whose ID a matched record holds in a property that Search can read. Related records can supply case details without appearing as selectable matches.
 
@@ -1092,6 +1485,18 @@ appointment 2 ahead of appointment 10. Choose **Whole numbers**, then add the
 case name as the next item to break ties. **Name in Sort by** gives workers a
 way to choose that calculation themselves. Publishing checks that the project
 space can keep calculated order rules.
+
+A calculation that uses `random()` or `uuid()` draws a new value for each case
+every time the list loads, so the cases can come in a different order each
+time. Web Apps loads the list again for every page, so a case can move to
+another page, while Android keeps one order until the list opens again.
+Preview loads the list again for every page. A menu with Search can't order its
+list this way. To keep the order steady, you can order by a property instead.
+
+A calculation that uses `sleep()` orders the cases by the value it gives, and
+a phone waits before it works out each case's value, so the list takes longer
+to open. Preview doesn't pause here: it orders the cases by the same values
+without waiting. A menu with Search can't order its list this way.
 
 In an app that runs only on Android, a location can order cases by distance
 from the worker: open the rule of an item that holds a location and choose
@@ -1135,6 +1540,26 @@ list the same way:
   item and its Value labels, the rule belongs on whichever comes first in
   Results. **Add to order** still lists a choice like that, with the reason it
   can't be added.
+
+If CommCare HQ has a translated **Sort by** name for a calculated order,
+bringing in the app keeps that wording on the list where workers see it.
+Clear the name to hide the choice and add it again to restore its translations.
+The fixed layout with named tile slots can combine several saved rules for
+one displayed value. CommCare chooses the active rule and shows its arrow
+on the first tile field that displays the value. Nova keeps those saved
+rules and their positions when you bring in the app, and Preview uses the
+same active rule. Changes to the default priorities can change which rule
+is active. On Android, a tile item that shares a value with an earlier item
+can still appear in **Sort by** under its own heading. If CommCare gave its
+sort rule to the earlier item, the worker's choice sorts by what this item
+displays. For example, a date shown as day, month and year then orders by the
+displayed text.
+
+
+When a fixed-layout tile displays a saved value in a text slot, its heading
+can have its own translation. Nova keeps that wording when you bring the
+app in, including for a field stored as invisible in CommCare HQ. Preview
+shows it before the value, just as workers see it on the tile.
 
 Workers can also reorder a list themselves from its **Sort by** menu. It lists
 each item Results shows under its heading. An item hidden from Results is
@@ -1188,6 +1613,24 @@ question label. The form needs a deep link that takes one case. The worker
 returns to the same Results.
 
 ## Use the sidebar for properties
+
+An Android-only app can save to Unicode case property names that CommCare
+reads. Nova keeps the exact names when you bring the app in, including names
+on a linked case. CommCare HQ's form editor can show a property-name error on
+the question's first mapping and still save the mapping. You can edit the
+mapping in HQ's Case Management settings.
+
+Some names don't work in Web Apps or on older supported Android versions. Web
+Apps can't save a form that writes a property name with letters outside ASCII,
+and older supported Android versions can't read letters such as Georgian ones.
+When an app saves to such a name, loads a property whose name neither can
+read, or links cases with a name only Web Apps reads, Nova asks you to rename
+it in CommCare HQ before it brings the app in.
+
+CommCare HQ's Data Dictionary can list property names up to 255 characters.
+Forms can save to property names above that limit. HQ accepts property names
+up to 50,000 UTF-8 bytes in a submission. Nova keeps the exact name so the
+form continues to write to the same property.
 
 Select a search field, result item, or detail item to edit its data source,
 label, matching behavior, or formatting in the right sidebar. Returning to a
@@ -1361,6 +1804,29 @@ sides in `date()` to compare days instead. A clock format cannot recover time
 from these built-in
 column values. An event whose time of day workers need to see can use its own
 saved datetime property.
+
+Use **Date opened** in a case change to correct the opening day. A question you
+save there in Nova asks for a date, so a text question can't save there. An app brought in from HQ can already save a timestamp in this field. HQ keeps
+the full timestamp when it can parse it. If a worker opens the updated case or a
+list that shows it before syncing, CommCare can stop on that screen. Preview
+shows the same stop and the next sync uses the date received by the server.
+
+A form built in HQ's form designer can save a question of any kind, such as
+text or a number, to **Date opened**. Nova keeps that write as the form has it.
+When a worker's answer isn't a date, HQ refuses the form when it's submitted, and
+Preview refuses it the same way. A phone finishes the form only when the answer
+is a calendar day, such as 2024-02-29.
+
+Some HQ forms save two values for a case’s name. A case change can set the
+display name that the device sees and separately save a `name` value. HQ uses
+that second value as the display name on the next sync. Nova preserves both
+writes when you bring in and publish the form.
+
+A Case List filter from HQ that reads `name` reads that second value on the
+device, while a search reads `name` as the case's name. When you bring in a
+menu with both, Nova keeps the list's filter and the search's condition apart,
+so each reads what it reads in CommCare. To filter or search by the case's
+name, use `case_name`.
 
 A Results or Details column of record IDs shows each case's own ID on every
 device. A tile list orders by Record ID only while that column is on the tile.

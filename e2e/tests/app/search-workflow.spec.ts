@@ -109,10 +109,11 @@ test("an app on both platforms offers Search first and Results first, and choosi
 	// Web Apps is declared, so a searching menu can't open on its case list.
 	await expect(choice("Case list first")).toBeDisabled();
 	await expect(choiceRow("listFirst")).toContainText(WEB_APPS_LIST_FIRST_LINE);
-	// Android is declared, so the forms can't read the search.
-	await expect(formsReadSearchSwitch).toBeDisabled();
+	// Both platforms run forms that read the search, Android differently
+	// (proof/android/test_case_lists.py), so the switch is offered.
+	await expect(formsReadSearchSwitch).toBeEnabled();
 	await expect(formsReadSearchSwitch).not.toBeChecked();
-	await expect(formsReadSearch).toContainText(ANDROID_PICKER_LINE);
+	await expect(formsReadSearch).not.toContainText(ANDROID_PICKER_LINE);
 
 	const saved = page.waitForResponse((response) => {
 		const request = response.request();
@@ -134,8 +135,9 @@ test("an app on both platforms offers Search first and Results first, and choosi
 		"data-search-workflow",
 		"skipToResults",
 	);
-	// The switch stays under Results first, still withheld by Android.
-	await expect(formsReadSearchSwitch).toBeDisabled();
+	// The switch stays under Results first, still offered.
+	await expect(formsReadSearchSwitch).toBeEnabled();
+	await expect(formsReadSearchSwitch).not.toBeChecked();
 	await expect(choice("Case list first")).toBeDisabled();
 });
 
@@ -680,4 +682,21 @@ test("clearing a completed desktop search requests all matches and keeps the cle
 	await page.goForward();
 	await expect(rows).toHaveCount(2);
 	await expect(answer).toHaveValue("");
+});
+
+test("an Advanced menu opens the restored list from Home with inline Search saved", {
+	tag: "@seed:advanced-inline-search",
+}, async ({ page, scenario }) => {
+	const {
+		advancedInlineSearch: { appId },
+	} = seedFor(scenario, "advanced-inline-search");
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	const preview = page.locator("main[data-preview-scroll-container]");
+	await preview.getByRole("button", { name: "Start", exact: true }).click();
+	await preview.getByRole("button", { name: /^Household visits/ }).click();
+	await expect(
+		preview.getByText("Cedar household", { exact: true }),
+	).toBeVisible();
+	await expect(preview.getByRole("search", { name: "Search" })).toHaveCount(0);
 });

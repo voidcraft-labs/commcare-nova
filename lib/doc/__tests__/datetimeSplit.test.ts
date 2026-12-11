@@ -8,7 +8,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FieldSpec, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import {
 	DATETIME_SPLIT_REFUSAL_MESSAGES,
@@ -400,6 +405,77 @@ describe("the split of other shapes", () => {
 			expectDiffReplays(original, after);
 		},
 	);
+
+	it("splits a grouped question read by a calculated Save to Case name", () => {
+		const clock = uuid("saved-grouped-clock");
+		const form = uuid("saved-grouped-followup");
+		const rename = uuid("saved-grouped-rename");
+		const value: Expression = {
+			kind: "format-date",
+			pattern: "%Y-%m-%d",
+			date: {
+				kind: "date-coerce",
+				value: { kind: "term", term: { kind: "field", uuid: clock } },
+			},
+		};
+		const placement: { kind: "save-to-case"; path: [string, ...string[]] } = {
+			kind: "save-to-case",
+			path: ["operations", "rename_visit"],
+		};
+		const doc = buildDoc({
+			caseTypes: [
+				{ name: "person", properties: [{ name: "case_name", label: "Name" }] },
+			],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: form,
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									kind: "group",
+									id: "visit_details",
+									label: "Visit details",
+									children: [
+										f({
+											kind: "datetime",
+											id: "clock",
+											uuid: clock,
+											label: "When was the visit?",
+										}),
+									],
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		doc.forms[form].caseOperations = [
+			{
+				action: "own",
+				uuid: rename,
+				id: "rename_visit",
+				placement,
+				name: value,
+			},
+		];
+		assertAdmittedDoc(doc);
+		const split = planDatetimeSplit(doc, clock);
+		if (!split.ok) throw new Error(split.message);
+		const next = admitted(doc, split.mutations);
+		expect(next.forms[form].caseOperations).toContainEqual(
+			expect.objectContaining({ uuid: rename, name: value, placement }),
+		);
+		expect(next.fields[clock]?.kind).toBe("hidden");
+	});
 
 	it("splits a question inside a form's section", () => {
 		const inside = uuid("section-inside");

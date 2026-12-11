@@ -1,46 +1,66 @@
-import { HQ_LOOKUP_DEFINITION_MAX_BYTES } from "@/lib/commcare/hq/bounds";
+import {
+	HQ_LOOKUP_DEFINITION_MAX_BYTES,
+	HQ_LOOKUP_DETAIL_MAX_BYTES,
+} from "@/lib/commcare/hq/bounds";
+import { lookupJsonFixtureWitness } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	lookupRowJsonBody,
 	lookupTableJsonBody,
 } from "@/lib/commcare/hq/lookupJson";
+import type { LookupRowId } from "@/lib/domain/lookupIds";
 import type {
 	ArchiveRow,
 	StreamingLookupTable,
 } from "@/lib/lookup/archiveRows";
-import { slotFromStoragePath } from "@/lib/lookup/fixtureValues";
-import { lookupRowContentSchema } from "@/lib/lookup/schema";
+import { LookupError } from "@/lib/lookup/errors";
+import {
+	setFixtureSlotText,
+	slotFromStoragePath,
+} from "@/lib/lookup/fixtureValues";
+import { storedLookupRowContentSchema } from "@/lib/lookup/schema";
+import type { LookupFixtureRow } from "@/lib/lookup/types";
 import { xmlTextIssue } from "../xmlText";
-import { MAX_LOOKUP_FIXTURE_BYTES, MAX_LOOKUP_FIXTURE_ROWS } from "./fixtures";
 import {
 	type LookupJsonRowContent,
 	lookupJsonDefinition,
 	lookupJsonRowContent,
+	lookupJsonRowDigest,
 } from "./jsonRows";
 import type { LookupTableWireNaming } from "./naming";
 import {
 	LOOKUP_RUNTIME_STRING_LIMIT_LINE,
+	lookupRuntimeSlotTooLong,
 	lookupRuntimeStringTooLong,
 } from "./runtimeStrings";
 
 export interface PagedLookupJsonRow {
 	readonly novaRowId: string;
-	readonly content: LookupJsonRowContent;
+	readonly contentDigest: string;
+	readonly readContent: () => Promise<LookupJsonRowContent>;
 }
 
-/** Separate from the workbook threshold. Limit a direct publish's temporary
- * row bodies to the existing bounded fixture workspace. */
-export const PAGED_LOOKUP_JSON_ROWS = MAX_LOOKUP_FIXTURE_ROWS;
-export const PAGED_LOOKUP_JSON_BYTES = MAX_LOOKUP_FIXTURE_BYTES;
+export interface PagedLookupJsonRows {
+	readonly rows: readonly PagedLookupJsonRow[];
+	readonly bytes: number;
+	readonly fixtureWitness: { readonly count: number; readonly digest: string };
+	readonly readFixtureRow: (rowId: LookupRowId) => Promise<LookupFixtureRow>;
+	/** Reproduce the row order of an old downloaded manual manifest. */
+	readonly readOrderedContent: () => AsyncIterable<{
+		novaRowId: LookupRowId;
+		content: LookupJsonRowContent;
+	}>;
+}
 
-const OVER_BUDGET =
-	"The lookup table exceeds the temporary workspace for sending its rows individually.";
+const ROW_TOO_LARGE =
+	"One lookup row is too large for CommCare HQ’s individual row request.";
 
 async function restoreRow(input: ArchiveRow, budget: number) {
 	const row = {
 		id: input.row.id,
 		values: { ...input.row.values },
-		...lookupRowContentSchema.parse({
+		...storedLookupRowContentSchema.parse({
 			attributes: input.row.attributes,
+			dormant: input.row.dormant,
 			occurrences: input.row.occurrences,
 		}),
 	};
@@ -64,63 +84,49 @@ async function restoreRow(input: ArchiveRow, budget: number) {
 		if (seen !== meta.bytes)
 			throw new Error("The lookup value changed while Nova read it.");
 		parts.push(decoder.decode());
-		const value = parts.join("");
 		budget -= seen;
-		if (slot.kind === "cell") row.values[slot.columnId] = value;
-		else if (slot.kind === "attribute" && row.attributes)
-			row.attributes[slot.attributeId] = value;
-		else if (slot.kind === "occurrence" || slot.kind === "property") {
-			const item = row.occurrences?.[slot.columnId]?.[slot.index];
-			if (!item)
-				throw new Error(
-					"A lookup occurrence lost its source during publish preparation.",
-				);
-			if (slot.kind === "occurrence") item.text = value;
-			else item.properties[slot.propertyId] = value;
-		} else
-			throw new Error(
-				"A lookup row detail lost its source during publish preparation.",
-			);
+		setFixtureSlotText(row, slot, parts.join(""));
 	}
 	return row;
 }
 
 /** Consume the complete authorized revision in order. The one request body
  * calculation includes JSON escaping, repeated properties, and the largest
- * native rank. On overflow the iteration stops before opening later pages. */
+ * native rank. On individual request overflow the iteration stops before opening later pages. */
 export async function stagePagedLookupJson(
 	table: StreamingLookupTable,
 	naming: LookupTableWireNaming,
-	budget: { readonly rows: number; readonly bytes: number },
 ): Promise<
-	| { readonly rows: readonly PagedLookupJsonRow[]; readonly bytes: number }
+	| PagedLookupJsonRows
 	| {
 			readonly issue: string;
-			readonly excess?: "workspace" | "definition";
+			readonly excess?: "row" | "definition";
 			problem?: "runtime-value-length";
 	  }
 > {
-	if (table.count > budget.rows)
-		return { issue: OVER_BUDGET, excess: "workspace" };
 	const rows: PagedLookupJsonRow[] = [];
+	const definition = lookupJsonDefinition(naming);
+	const fixture = lookupJsonFixtureWitness(definition);
 	let bytes = Buffer.byteLength(
-		JSON.stringify(lookupTableJsonBody(lookupJsonDefinition(naming))),
+		JSON.stringify(lookupTableJsonBody(definition)),
 	);
+
 	const requestIssue = {
 		issue:
 			"The lookup table definition is too large to verify from CommCare HQ.",
 		excess: "definition" as const,
 	};
 	if (bytes > HQ_LOOKUP_DEFINITION_MAX_BYTES) return requestIssue;
-	if (bytes > budget.bytes) return { issue: OVER_BUDGET, excess: "workspace" };
 	for await (const input of table.reader.rows()) {
-		const remaining = budget.bytes - bytes;
-		const row = await restoreRow(input, remaining);
-		if (!row) return { issue: OVER_BUDGET, excess: "workspace" };
+		const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
+		if (!row) return { issue: ROW_TOO_LARGE, excess: "row" };
 		const content = lookupJsonRowContent(naming, row);
+		const delivered = row.dormant
+			? lookupJsonRowContent(naming, { ...row, dormant: undefined })
+			: content;
 		const values = [
-			...Object.values(content.itemAttributes),
-			...Object.values(content.fields).flatMap((field) =>
+			...Object.values(delivered.itemAttributes),
+			...Object.values(delivered.fields).flatMap((field) =>
 				field.flatMap((item) => [
 					item.value,
 					...Object.values(item.properties),
@@ -132,7 +138,18 @@ export async function stagePagedLookupJson(
 				issue:
 					"A lookup value contains a character that cannot be installed on a worker’s phone.",
 			};
-		if (values.some(lookupRuntimeStringTooLong))
+		if (
+			Object.values(delivered.itemAttributes).some(
+				lookupRuntimeStringTooLong,
+			) ||
+			Object.values(delivered.fields).some((field) =>
+				field.some(
+					(item) =>
+						lookupRuntimeSlotTooLong(item.value, false, true) ||
+						Object.values(item.properties).some(lookupRuntimeStringTooLong),
+				),
+			)
+		)
 			return {
 				issue: LOOKUP_RUNTIME_STRING_LIMIT_LINE,
 				problem: "runtime-value-length",
@@ -146,12 +163,60 @@ export async function stagePagedLookupJson(
 				}),
 			),
 		);
+		if (rowBytes > HQ_LOOKUP_DETAIL_MAX_BYTES)
+			return { issue: ROW_TOO_LARGE, excess: "row" };
 		bytes += rowBytes;
-		if (bytes > budget.bytes)
-			return { issue: OVER_BUDGET, excess: "workspace" };
-		rows.push({ novaRowId: row.id, content });
+		fixture.observe(content);
+		rows.push(pagedRow(table, naming, row.id, lookupJsonRowDigest(content)));
 	}
 	if (rows.length !== table.count)
 		throw new Error("The lookup table changed while Nova prepared its rows.");
-	return { rows, bytes };
+	return {
+		rows,
+		bytes,
+		fixtureWitness: fixture.finish(),
+		readFixtureRow: (rowId) => readFixtureRow(table, rowId),
+		async *readOrderedContent() {
+			for await (const input of table.reader.rows()) {
+				const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
+				if (!row)
+					throw new LookupError(
+						"conflict",
+						"The lookup row changed during preparation.",
+					);
+				yield { novaRowId: row.id, content: lookupJsonRowContent(naming, row) };
+			}
+		},
+	};
+}
+
+async function readFixtureRow(table: StreamingLookupTable, rowId: LookupRowId) {
+	const input = await table.reader.reopenRowById(rowId);
+	const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
+	if (!row || row.id !== rowId)
+		throw new LookupError(
+			"conflict",
+			"The lookup row changed during preparation.",
+		);
+	return row;
+}
+
+/** Keep only identities and digests in the plan. An outbound operation reads
+ * its own row again under the original revision and transport authority. */
+function pagedRow(
+	table: StreamingLookupTable,
+	naming: LookupTableWireNaming,
+	novaRowId: LookupRowId,
+	contentDigest: string,
+): PagedLookupJsonRow {
+	return {
+		novaRowId,
+		contentDigest,
+		async readContent() {
+			return lookupJsonRowContent(
+				naming,
+				await readFixtureRow(table, novaRowId),
+			);
+		},
+	};
 }

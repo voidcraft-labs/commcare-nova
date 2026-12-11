@@ -11,6 +11,7 @@ import {
 	translationUnitsById,
 } from "@/lib/domain";
 import type { Finding } from "@/lib/publish/hqFindings";
+import { localAppStringTable } from "../../../appStrings";
 import { expandDoc } from "../../../expander";
 import {
 	readContext,
@@ -62,6 +63,7 @@ export async function readMenusOf(
 	const outcome = readHqApp({
 		...input,
 		caseListActionsApplied,
+		appStrings: (read) => localAppStringTable(read, []),
 		recordDialect: () => undefined,
 		...(reading === "held" && { held: heldAppOf(doc) }),
 	});

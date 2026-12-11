@@ -80,7 +80,8 @@ const fieldMediaAttachmentSchema = fieldAddressSchema
 			),
 		media: fieldMediaBundleInput(
 			"The image/audio/video to attach. Supply any subset of `image`, " +
-				"`audio`, `video` as asset ids (discover them with list_media_assets), " +
+				"`audio`, `video` as asset ids (discover them with list_media_assets). " +
+				"You can also keep the existing value returned for `image`. Use " +
 				"and on a `label` a `videoInline`: a video Android plays inside the " +
 				"question in place of its image (Web Apps shows none). " +
 				"Pass an empty object `{}` to clear every reference on this slot; " +

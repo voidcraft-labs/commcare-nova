@@ -70,6 +70,7 @@ export function expressionChildPath(
 					"table-rows",
 					"locations",
 					"worker-groups",
+					"filtered-nodes",
 				].includes(parentKind)
 					? [parentKind]
 					: []),
@@ -88,6 +89,7 @@ export function expressionChildPath(
 				"not",
 				"when-input-present",
 				"project",
+				"filtered-nodes",
 				"negate",
 			].includes(parentKind)
 				? [parentKind]
@@ -204,6 +206,7 @@ export function expressionChildren(
 			break;
 		case "date-add":
 			operand("date", node.date);
+			if (typeof node.interval !== "string") operand("interval", node.interval);
 			operand("quantity", node.quantity);
 			break;
 		case "date-coerce":
@@ -248,6 +251,10 @@ export function expressionChildren(
 		case "locations":
 			items("where", node.where);
 			break;
+		case "filtered-nodes":
+			operand("of", node.of);
+			items("where", node.where);
+			break;
 		case "project":
 			operand("of", node.of);
 			operand("value", node.value);
@@ -260,10 +267,12 @@ export function expressionChildren(
 		case "acting-user":
 		case "unowned":
 		case "case-text":
+		case "detail-language":
 		case "itext":
 		case "here":
 		case "case-list-search-text":
 		case "case-list-lookup-count":
+		case "case-list-lookup-counts":
 		case "selected-cases":
 		case "form-case":
 		case "capture-link":
@@ -271,16 +280,22 @@ export function expressionChildren(
 		case "session-user":
 		case "session-user-property":
 		case "session-context":
+		case "session-context-nodes":
 		case "table-column":
 		case "fixed-location":
 		case "owner-location-at-level":
 		case "literal":
 		case "choice":
 		case "case-type":
+		case "restored-links":
+		case "choice-row-node":
+		case "search-field-nodes":
+		case "restored-property":
 		case "search-result-field":
 		case "case-row-type":
 		case "case-index":
 		case "session-datum":
+		case "selected-case-row-id":
 		case "location-level":
 		case "worker-group-field":
 		case "location-field":

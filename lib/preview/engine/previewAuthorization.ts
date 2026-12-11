@@ -1,20 +1,28 @@
 import { uuidSchema as workerUuidSchema } from "@/lib/domain/uuid";
 import "server-only";
+import { createHash } from "node:crypto";
+import {
+	assertAndroidPreviewProject,
+	getPreviewSession,
+} from "@/lib/auth/androidPreviewSession";
 import { type AppCapability, roleAllowsApp } from "@/lib/auth/projectRoles";
 import { getSession } from "@/lib/auth-utils";
-import { type CaseStore, withProjectContext } from "@/lib/case-store";
+import {
+	type CaseStore,
+	type ReadOnlyWorkerProfile,
+	withProjectContext,
+} from "@/lib/case-store";
 import {
 	resolveAppScope,
 	resolveAuthorizedAppSnapshot,
 } from "@/lib/db/appAccess";
 import {
-	storedUsercaseProperties,
+	readOnlyUsercase,
 	syncUsercaseRow,
 	workerFromPersona,
 } from "@/lib/db/syncUsercaseRow";
-import { previewProjectSpaceFor } from "@/lib/deployment/previewSpace";
+import { previewRestoreSettingsFor } from "@/lib/deployment/previewSpace";
 import {
-	mergeOwnRecords,
 	ownRecordValue,
 	type PersistableDoc,
 	personasOf,
@@ -30,11 +38,13 @@ import {
 	previewAsMe,
 	previewAsPersona,
 	type ResolvedPreviewIdentity,
+	withoutWorkerProfileRecords,
 } from "./identity";
 import {
 	defaultPreviewDevice,
 	type PreviewDevice,
 	previewDeviceInput,
+	withRecordedWorkerRestore,
 } from "./previewDevice";
 import { resolveRestoreScope, type WorkerRestoreScope } from "./restoreScope";
 import type { PreviewLookupScope } from "./workerLookupScope";
@@ -65,6 +75,31 @@ export async function resolvePreviewIdentity(
 	if (persona === undefined)
 		return previewAsMe(session.user, doc, projectSpace);
 	return previewAsPersona(session.user, persona, doc, projectSpace);
+}
+
+/**
+ * The Project store of a running worker's read that resolves no persona and
+ * no device. The Android Preview host's app-bound session reads it as a
+ * member's session does, held to the Project the host was opened for. `null`
+ * means no authenticated worker.
+ */
+export async function resolveWorkerCaseStore(
+	appId: string,
+	required: AppCapability,
+): Promise<CaseStore | null> {
+	const session = await getPreviewSession(appId);
+	const identity = previewAsMe(session?.user);
+	if (!session || identity === null) return null;
+	const { projectId } = await resolveAppScope(
+		appId,
+		identity.actorUserId,
+		required,
+	);
+	assertAndroidPreviewProject(session, projectId);
+	return schemaHealingCaseStore(
+		await withProjectContext(projectId, identity.actorUserId, identity.ownerId),
+		{ appId },
+	);
 }
 
 /**
@@ -133,10 +168,18 @@ export async function resolveAuthorizedPreviewContext(args: {
 	/** The device Preview runs on, client input parsed by
 	 *  `previewDeviceInput`; a supplied device implies a blueprint load. */
 	readonly device?: unknown;
+	/** Only a worker-facing Preview action can authorize the app-bound host
+	 * cookie, and every action the running app reaches passes it: the Android
+	 * Preview host holds no other session. The builder's own surfaces (the
+	 * identity menu's claim count and release, sample data, Case data, the
+	 * persona removal count) leave it unset and read the member's session. */
+	readonly workerSession?: true;
 }): Promise<AuthorizedPreviewContext> {
 	const suppliedDevice =
 		args.device === undefined ? undefined : previewDeviceInput(args.device);
-	const session = await getSession();
+	const session = await (args.workerSession
+		? getPreviewSession(args.appId)
+		: getSession());
 	const memberIdentity = previewAsMe(session?.user);
 	if (!session || memberIdentity === null) return { kind: "unauthenticated" };
 
@@ -162,6 +205,7 @@ export async function resolveAuthorizedPreviewContext(args: {
 			memberIdentity.actorUserId,
 			args.required,
 		));
+	assertAndroidPreviewProject(session, access.projectId);
 	const blueprint = snapshot?.app.blueprint;
 	if (needsBlueprint && blueprint === undefined) {
 		throw new Error("The app changed while Preview was loading it.");
@@ -172,7 +216,7 @@ export async function resolveAuthorizedPreviewContext(args: {
 	 * while the browser's copy carries it would make one expression answer
 	 * two ways depending on which side evaluated it — the hardest kind of
 	 * difference to notice, because both halves look right alone. */
-	const projectSpace = await previewProjectSpaceFor(
+	const { projectSpace, workerRecords } = await previewRestoreSettingsFor(
 		{
 			appId: args.appId,
 			projectId: access.projectId,
@@ -216,15 +260,38 @@ export async function resolveAuthorizedPreviewContext(args: {
 	/* The device is checked against the same locked snapshot as the persona:
 	 * a platform the committed app no longer declares, or a language it no
 	 * longer holds, refuses rather than reading as another device. */
-	const admitted = admitPreviewDevice(blueprint, suppliedDevice);
+	const admitted = admitPreviewDevice(
+		blueprint,
+		withRecordedWorkerRestore(suppliedDevice, workerRecords),
+	);
 	if (admitted.kind !== "device") return admitted;
 	const device = admitted.device;
 
+	// Keep the order of the same authenticated worker's device across opens and
+	// syncs. A tab's install ID also distinguishes separate Web Apps sessions.
+	const deviceRestoreKey =
+		session?.session?.id && suppliedDevice !== undefined
+			? createHash("sha256")
+					.update(
+						JSON.stringify([
+							"preview-restore-v1",
+							session.session.id,
+							identity.actorUserId,
+							identity.ownerId,
+							identity.personaUuid ?? null,
+							device.platform,
+							device.androidDeviceId,
+							device.searchConfiguration?.withoutWorkerProfileRecords === true,
+						]),
+					)
+					.digest("hex")
+			: undefined;
 	const store = schemaHealingCaseStore(
 		await withProjectContext(
 			access.projectId,
 			identity.actorUserId,
 			identity.ownerId,
+			deviceRestoreKey,
 		),
 		{ appId: args.appId },
 	);
@@ -240,14 +307,21 @@ export async function resolveAuthorizedPreviewContext(args: {
 	// rather than to a broken screen. A member whose role cannot write case
 	// data (a viewer) never attempts the create: they read the row where one
 	// exists and the derived record where none does.
-	const identityOnRecord = await withMaterializedUsercase({
-		appId: args.appId,
-		identity,
-		blueprint,
-		store,
-		mayCreate: roleAllowsApp(access.role, "edit"),
-	});
+	const workerRecord: {
+		identity: ResolvedPreviewIdentity;
+		profile?: ReadOnlyWorkerProfile;
+	} =
+		workerRecords === false
+			? { identity: withoutWorkerProfileRecords(identity) }
+			: await withMaterializedUsercase({
+					appId: args.appId,
+					identity,
+					blueprint,
+					store,
+					mayCreate: roleAllowsApp(access.role, "edit"),
+				});
 
+	const identityOnRecord = workerRecord.identity;
 	const restoreScope = await resolveRestoreScope({
 		projectId: access.projectId,
 		appId: args.appId,
@@ -259,7 +333,10 @@ export async function resolveAuthorizedPreviewContext(args: {
 		identity: identityOnRecord,
 		...(session?.session?.id && { sessionId: session.session.id }),
 		device,
-		restoreScope,
+		restoreScope:
+			workerRecord.profile === undefined
+				? restoreScope
+				: { ...restoreScope, readOnlyWorkerProfile: workerRecord.profile },
 		store,
 		scope: {
 			projectId: access.projectId,
@@ -360,15 +437,18 @@ async function withMaterializedUsercase(args: {
 	readonly blueprint: PersistableDoc | undefined;
 	readonly store: CaseStore;
 	readonly mayCreate: boolean;
-}): Promise<ResolvedPreviewIdentity> {
+}): Promise<{
+	identity: ResolvedPreviewIdentity;
+	profile?: ReadOnlyWorkerProfile;
+}> {
 	const { appId, identity, blueprint, store, mayCreate } = args;
-	if (blueprint === undefined) return identity;
+	if (blueprint === undefined) return { identity };
 	const persona =
 		identity.personaUuid === undefined
 			? undefined
 			: ownRecordValue(personasOf(blueprint), identity.personaUuid);
-	// Previewing as the signed-in member: they are a worker too, and HQ gives
-	// every worker a usercase. The session's username is the honest name — a
+	// Previewing as the signed-in member: in a restore with worker records,
+	// they have one too. The session's username is the honest name — a
 	// member is a Nova account rather than a worker the app defines, so there
 	// is nothing else to call them.
 	const memberName = identity.session.context.username ?? identity.ownerId;
@@ -385,33 +465,32 @@ async function withMaterializedUsercase(args: {
 	const authored =
 		persona === undefined ? {} : personaUserData(persona, blueprint);
 	try {
-		const stored = mayCreate
-			? (
-					await syncUsercaseRow(store, {
-						appId,
-						worker,
-						authored,
-						doc: blueprint,
-						projectSpace: null,
-						// Existence only. Keeping the row in step is the commit path's
-						// job, and a diff here would overwrite whatever a form last
-						// wrote onto the record with the persona's own blank for that
-						// property.
-						ensureOnly: true,
-					})
-				).stored
-			: await storedUsercaseProperties(store, {
-					appId,
-					workerId: worker.id,
-					doc: blueprint,
-				});
-		if (stored === undefined) return identity;
-		// `case_name` is a column rather than a property, so the row's
-		// properties never carry it and the derived record is the only place it
-		// lives. Layering the row OVER the record keeps it.
+		const profile = {
+			appId,
+			worker,
+			authored,
+			doc: blueprint,
+			projectSpace: null,
+		};
+		if (!mayCreate) {
+			const read = await readOnlyUsercase(store, profile);
+			return {
+				identity:
+					read.stored === undefined
+						? identity
+						: { ...identity, usercase: read.stored },
+				profile: read.profile,
+			};
+		}
+		// A Preview open ensures existence. Persona edits synchronize the
+		// profile so opening again keeps changes made by a form.
+		const { stored } = await syncUsercaseRow(store, {
+			...profile,
+			ensureOnly: true,
+		});
 		return {
-			...identity,
-			usercase: mergeOwnRecords(identity.usercase, stored),
+			identity:
+				stored === undefined ? identity : { ...identity, usercase: stored },
 		};
 	} catch (err) {
 		log.warn("[preview] usercase row read failed", {
@@ -419,6 +498,6 @@ async function withMaterializedUsercase(args: {
 			workerId: worker.id,
 			error: err instanceof Error ? err.message : String(err),
 		});
-		return identity;
+		return { identity };
 	}
 }

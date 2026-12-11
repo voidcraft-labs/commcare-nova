@@ -34,9 +34,12 @@ import {
 	menuWithInheritedCaseSettings,
 } from "./listedForms";
 import { menuFormUuidsOf, type PreparedMenuForm } from "./menuForms";
-import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import {
-	caseSelectionMaximum,
+	moduleParent,
+	projectedModulePreorder,
+	workerModuleOrder,
+} from "./moduleHierarchy";
+import {
 	moduleHasCaseListMenuItem,
 	moduleShowsFormsInMenuAbove,
 } from "./modules";
@@ -47,7 +50,9 @@ import type { Uuid } from "./uuid";
 export type MenuScreenSource = Pick<
 	BlueprintDoc,
 	"modules" | "moduleOrder" | "forms" | "formOrder" | "caseTypes"
->;
+> & {
+	readonly appSettings?: Pick<BlueprintDoc["appSettings"], "retainedMenuOrder">;
+};
 
 /** A screen a worker chooses from: the app's first menu, or one menu's own screen. */
 export type MenuScreen =
@@ -55,7 +60,12 @@ export type MenuScreen =
 	| { readonly kind: "menu"; readonly moduleUuid: Uuid };
 
 export type MenuScreenEntry =
-	| { readonly kind: "menu"; readonly moduleUuid: Uuid }
+	| {
+			readonly kind: "menu";
+			readonly moduleUuid: Uuid;
+			/** Where an earlier contributing menu supplies the tile’s media and badge. */
+			readonly presentedBy?: Uuid;
+	  }
 	| {
 			readonly kind: "form";
 			readonly moduleUuid: Uuid;
@@ -71,12 +81,21 @@ export function menuScreenKey(screen: MenuScreen): string {
 		: `menu:${screen.moduleUuid}`;
 }
 
-/** The module's parent, where it names one that exists. */
-function existingParent(
-	doc: MenuScreenSource,
+/** HQ places a shortcut with no saved parent under its source's parent
+ * while it has its own screen. A shortcut that displays only forms uses its
+ * own saved parent. This controls placement, while case and workflow frames
+ * keep using the saved parent their HQ builders read. */
+export function workerMenuParent(
+	doc: Pick<BlueprintDoc, "modules">,
 	moduleUuid: Uuid,
 ): Uuid | undefined {
-	const parentUuid = doc.modules[moduleUuid]?.parentModuleUuid;
+	const module = doc.modules[moduleUuid];
+	const source = module?.formsFromMenu?.menuUuid;
+	const parentUuid =
+		module?.parentModuleUuid ??
+		(source !== undefined && !moduleShowsFormsInMenuAbove(module)
+			? doc.modules[source]?.parentModuleUuid
+			: undefined);
 	return parentUuid !== undefined && doc.modules[parentUuid] !== undefined
 		? parentUuid
 		: undefined;
@@ -100,7 +119,7 @@ export function menuScreenOf(
 	moduleUuid: Uuid,
 ): MenuScreen {
 	if (!isAbove(doc, moduleUuid)) return { kind: "menu", moduleUuid };
-	const parentUuid = existingParent(doc, moduleUuid);
+	const parentUuid = workerMenuParent(doc, moduleUuid);
 	if (parentUuid !== undefined && !isAbove(doc, parentUuid))
 		return { kind: "menu", moduleUuid: parentUuid };
 	return FIRST_MENU;
@@ -113,7 +132,7 @@ export function menuTileScreenOf(
 ): MenuScreen | undefined {
 	if (doc.modules[moduleUuid] === undefined || isAbove(doc, moduleUuid))
 		return undefined;
-	const parentUuid = existingParent(doc, moduleUuid);
+	const parentUuid = workerMenuParent(doc, moduleUuid);
 	if (parentUuid === undefined || isAbove(doc, parentUuid)) return FIRST_MENU;
 	return { kind: "menu", moduleUuid: parentUuid };
 }
@@ -133,7 +152,7 @@ function screensOf(doc: MenuScreenSource): Screens {
 		if (list === undefined) into.set(key, [value]);
 		else list.push(value);
 	};
-	for (const moduleUuid of projectedModulePreorder(doc)) {
+	for (const moduleUuid of workerModuleOrder(doc)) {
 		const own = menuScreenKey(menuScreenOf(doc, moduleUuid));
 		push(contributors, own, moduleUuid);
 		const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
@@ -166,6 +185,7 @@ function screenPartsSettled(doc: MenuScreenSource): boolean {
 	if (
 		!settled(doc.modules) ||
 		!settled(doc.moduleOrder) ||
+		!settled(doc.appSettings?.retainedMenuOrder) ||
 		!settled(doc.forms) ||
 		!settled(doc.formOrder)
 	)
@@ -190,7 +210,8 @@ const screensByParts = new WeakMap<
 
 function knownScreens(doc: MenuScreenSource): Screens {
 	const byOrder = screensByParts.get(doc.modules);
-	const byForms = byOrder?.get(doc.moduleOrder);
+	const sequence = doc.appSettings?.retainedMenuOrder ?? doc.moduleOrder;
+	const byForms = byOrder?.get(sequence);
 	const byFormOrder = byForms?.get(doc.forms);
 	const known = byFormOrder?.get(doc.formOrder);
 	if (known !== undefined) return known;
@@ -199,7 +220,7 @@ function knownScreens(doc: MenuScreenSource): Screens {
 	const order = byOrder ?? new WeakMap();
 	if (byOrder === undefined) screensByParts.set(doc.modules, order);
 	const forms = byForms ?? new WeakMap();
-	if (byForms === undefined) order.set(doc.moduleOrder, forms);
+	if (byForms === undefined) order.set(sequence, forms);
 	const formOrder = byFormOrder ?? new WeakMap();
 	if (byFormOrder === undefined) forms.set(doc.forms, formOrder);
 	formOrder.set(doc.formOrder, screens);
@@ -269,7 +290,7 @@ export function conditionModulesOf(
 	doc: MenuScreenSource,
 	moduleUuid: Uuid,
 ): Uuid[] {
-	const parentUuid = existingParent(doc, moduleUuid);
+	const parentUuid = workerMenuParent(doc, moduleUuid);
 	return isAbove(doc, moduleUuid) && parentUuid !== undefined
 		? [moduleUuid, parentUuid]
 		: [moduleUuid];
@@ -286,7 +307,7 @@ export function menuAbove(
 			readonly moduleUuid: Uuid;
 			readonly name: string;
 	  } {
-	const parentUuid = existingParent(doc, moduleUuid);
+	const parentUuid = workerMenuParent(doc, moduleUuid);
 	if (parentUuid === undefined || isAbove(doc, parentUuid))
 		return { kind: "first-menu" };
 	return {
@@ -632,35 +653,6 @@ export function formSuppliesFirstMenuCase(
 
 export function firstMenuOpensOneCase(doc: EntrySelectionSource): boolean {
 	return firstMenuSelection(doc) !== undefined;
-}
-
-/** Android keeps a commandless frame's datum when opening the next command,
- * even if that command loads a different case type under the same name.
- * MenuScreensRuntimeTest exercises this with an alpha case and a beta form.
- * Unrelated datum names and independently named selections remain safe. */
-export function firstMenuCaseOpensAnotherType(
-	doc: EntrySelectionSource,
-): boolean {
-	const shared = firstMenuSelection(doc);
-	if (!shared) return false;
-	const { choice, view } = shared;
-	const caseType = view.modules[choice.module]?.caseType;
-	const collides = (entry: DatumEntry) =>
-		entrySelections(view, entry).some(
-			(other) =>
-				other.key === choice.key &&
-				(view.modules[other.module]?.caseType !== caseType ||
-					caseSelectionMaximum(view.modules[other.module]) !==
-						caseSelectionMaximum(view.modules[choice.module])),
-		);
-	return view.moduleOrder.some(
-		(module) =>
-			(view.formOrder[module] ?? []).some((form) =>
-				collides({ kind: "form", module, form }),
-			) ||
-			(moduleHasCaseListMenuItem(view.modules[module]) &&
-				collides({ kind: "browse", module })),
-	);
 }
 
 /** Whether a module's form and case list entries are off the menu: a module

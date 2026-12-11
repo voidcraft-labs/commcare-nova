@@ -11,6 +11,7 @@ export type AuthorableIdentityFamily =
 	| "select-option"
 	| "case-list-column"
 	| "case-list-sort"
+	| "device-lookup-extra"
 	| "case-detail-tab"
 	| "case-mapping-row"
 	| "installation-profile"
@@ -154,8 +155,17 @@ export function classifyIdentity(
 		(tool === "edit_form_entry" && property === "parentFormUuid")
 	)
 		return "form";
-	if (pointer.endsWith("/source/under/relationship/question")) return "field";
-	if (pointer.endsWith("/addressReceiver/source")) return "search-input";
+	if (
+		pointer.endsWith("/source/under/relationship/question") ||
+		pointer.endsWith("/links/*/relationshipQuestion")
+	)
+		return "field";
+	if (
+		pointer.endsWith("/addressReceiver/source") ||
+		pointer.endsWith("/addressReceiver/subscriptions/*/event/source") ||
+		pointer.endsWith("/addressReceiver/subscriptions/*/event/otherSources/*")
+	)
+		return "search-input";
 	if (pointer.endsWith("/searchResultDetail/inputUuid")) return "search-input";
 	if (tool === "edit_form_entry") {
 		if (
@@ -229,7 +239,9 @@ export function classifyIdentity(
 		property === "confirmedModuleUuids" ||
 		property === "parentCaseModuleUuid" ||
 		(property === "supplier" &&
-			discriminators.some((kind) => kind === "cases" || kind === "input")) ||
+			discriminators.some((kind) =>
+				["cases", "input", "search-field-nodes"].includes(kind),
+			)) ||
 		(property === "module" &&
 			discriminators.some((kind) =>
 				[
@@ -267,6 +279,7 @@ export function classifyIdentity(
 			discriminators.some((kind) =>
 				[
 					"form-root",
+					"form-meta",
 					"connect-learn",
 					"connect-assessment",
 					"connect-delivery",
@@ -335,6 +348,7 @@ export function classifyIdentity(
 	if (
 		property === "columnUuid" ||
 		property === "columnUuids" ||
+		property === "alternatePropertyColumns" ||
 		// A named tile position holds the field placed there.
 		property === "namedSlots" ||
 		property === "resultsColumnOrder" ||
@@ -345,7 +359,8 @@ export function classifyIdentity(
 	if (
 		property === "searchInputUuid" ||
 		property === "searchInputUuids" ||
-		property === "searchInputOrder"
+		property === "searchInputOrder" ||
+		pointer.endsWith("/searchGroups/*/sharedLabelWith")
 	) {
 		return "search-input";
 	}
@@ -356,6 +371,11 @@ export function classifyIdentity(
 	)
 		return "case-list-sort";
 	if (property === "tabUuid") return "case-detail-tab";
+	if (
+		tool === "configure_case_list" &&
+		pointer === "/deviceLookup/extras/*/uuid"
+	)
+		return "device-lookup-extra";
 	if (tool === "configure_case_list" && property === "groupUuid")
 		return "search-input-group";
 	if (property === "orderFields" && tool === "set_case_detail_tabs")
@@ -394,7 +414,11 @@ export function classifyIdentity(
 		property === "operationUuid" ||
 		property === "caseCreationUuids" ||
 		property === "afterOperationUuid" ||
-		property === "opUuid"
+		property === "opUuid" ||
+		(property === "operation" &&
+			discriminators.some(
+				(kind) => kind === "new-child-case" || kind === "form-case-effect",
+			))
 	) {
 		return "case-operation";
 	}

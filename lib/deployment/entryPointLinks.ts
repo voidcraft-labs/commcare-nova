@@ -17,7 +17,9 @@ import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
 import { getHqCredentials } from "@/lib/db/settings";
 import {
 	type BlueprintDoc,
+	type EntrySelectionIdentity,
 	entryPointInventory,
+	matchSuppliedEntrySelections,
 	type SuppliedCaseCreation,
 	suppliedCreationIssue,
 } from "@/lib/domain";
@@ -39,35 +41,39 @@ function refuse(message: string): never {
 /** HQ splits collection arguments on commas; there is no escaping convention. */
 export function entryPointArguments(
 	entry: PublishedEntryPoint,
-	selections: readonly { moduleUuid: string; caseIds: readonly string[] }[],
+	selections: readonly (EntrySelectionIdentity & {
+		readonly caseIds: readonly string[];
+	})[],
 	creations: readonly SuppliedCaseCreation[] = [],
 ): URLSearchParams {
 	const args = new URLSearchParams();
-	if (
-		selections.length !== entry.requiredSelections.length ||
-		new Set(selections.map((s) => s.moduleUuid)).size !== selections.length
-	)
+	const supplied = matchSuppliedEntrySelections(
+		entry.requiredSelections,
+		selections,
+	);
+	if (!supplied)
 		refuse(
-			"Choose a case selection for every required module, without extra or repeated selections.",
+			"Choose one case selection for every argument this deep link takes, without extra or repeated selections.",
 		);
-	for (const required of entry.requiredSelections) {
-		const ids = selections.find(
-			(s) => s.moduleUuid === required.moduleUuid,
-		)?.caseIds;
+	for (const [index, required] of entry.requiredSelections.entries()) {
+		const ids = supplied[index]?.caseIds;
 		if (
 			!ids ||
 			ids.length === 0 ||
-			ids.length > required.maximum ||
 			(required.cardinality === "one" && ids.length !== 1)
 		)
 			refuse(
-				`Choose ${required.cardinality === "one" ? "one case" : `between one and ${required.maximum} cases`} for each required selection.`,
+				`Choose ${required.cardinality === "one" ? "one case" : "at least one case"} for each required selection.`,
 			);
+		if (ids.some((id) => id.trim().length === 0))
+			refuse("Choose nonempty case IDs.");
 		if (
-			ids.some((id) => id.trim().length === 0 || id.includes(",")) ||
-			new Set(ids).size !== ids.length
+			required.cardinality === "multiple" &&
+			ids.some((id) => id.includes(","))
 		)
-			refuse("Case IDs must be nonempty, distinct, and contain no commas.");
+			refuse(
+				"Choose case IDs with no commas for a link that takes several cases.",
+			);
 		args.set(required.argumentId, ids.join(","));
 	}
 	const requiredCreations = entry.requiredCreations ?? [];
@@ -83,6 +89,12 @@ export function entryPointArguments(
 		if (!input) refuse("Provide every new case ID before creating the link.");
 		args.set(required.argumentId, input.caseId);
 	}
+	// HQ's public redirect uses quote_plus, and the Web Apps client
+	// decodes percent escapes without turning a plus back into a space.
+	if ([...args.values()].some((value) => value.includes(" ")))
+		refuse(
+			"CommCare HQ changes spaces to plus signs in public links. Use case IDs without spaces for this link.",
+		);
 	if (!entry.argumentOrder) return args;
 	const ordered = new URLSearchParams();
 	for (const key of entry.argumentOrder) {
@@ -104,7 +116,9 @@ export async function getEntryPointLink(input: {
 	/** Sequence from the same authorized snapshot as doc, never client asserted. */
 	sourceSequence: number;
 	entryPointUuid: string;
-	selections: readonly { moduleUuid: string; caseIds: readonly string[] }[];
+	selections: readonly (EntrySelectionIdentity & {
+		readonly caseIds: readonly string[];
+	})[];
 	creations?: readonly SuppliedCaseCreation[];
 }): Promise<EntryPointLink> {
 	const { scope, target } = input;

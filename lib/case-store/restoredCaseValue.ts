@@ -1,12 +1,23 @@
-import type { CasePropertyDataType, CaseType } from "@/lib/domain";
+import type { CaseType } from "@/lib/domain";
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
+import {
+	restoredCasePropertyText,
+	restoredLegacyWallClock,
+} from "@/lib/domain/restoredCaseText";
 import type { JsonValue } from "./sql/database";
 import type { CaseRow, DeviceCaseDatabase } from "./store";
 
+export { restoredCasePropertyText, restoredLegacyWallClock };
+
 type RestoredRow = Pick<
 	CaseRow,
-	"case_id" | "owner_id" | "modified_by" | "properties" | "decimalProperties"
+	| "case_id"
+	| "owner_id"
+	| "modified_by"
+	| "properties"
+	| "decimalProperties"
+	| "legacy_time_tags"
 >;
 
 /** Carry the stored types needed to spell numeric JSON values when the row
@@ -44,7 +55,9 @@ export function withSnapshotDecimals<
 		]),
 	);
 	return rows.map((row) => {
-		const decimals = byType.get(row.case_type);
+		const decimals =
+			byType.get(row.case_type) ??
+			byType.get(normalizeCaseScalarTextValue(row.case_type));
 		return decimals === undefined ? row : withDeviceDecimals(row, decimals);
 	});
 }
@@ -86,22 +99,6 @@ export function restoredCaseValue(
 	if (typeof stored === "number" && row.decimalProperties?.includes(key))
 		return openJdk17DoubleToString(stored);
 	return typeof stored === "string"
-		? normalizeCaseScalarTextValue(stored)
+		? normalizeCaseScalarTextValue(restoredLegacyWallClock(row, key, stored))
 		: stored;
-}
-
-export function restoredCasePropertyText(
-	value: JsonValue,
-	dataType: CasePropertyDataType | undefined,
-): string {
-	if (value === null) return "";
-	if (Array.isArray(value)) return value.map(String).join(" ");
-	if (typeof value === "object") return JSON.stringify(value);
-	/* Case XML stores custom properties as lexical element text. JSONB keeps
-	 * Nova's authored scalar type, but casedb is the post-serialization device
-	 * instance: numbers and booleans therefore arrive as strings just like
-	 * values parsed from an XML restore. */
-	return dataType === "decimal" && typeof value === "number"
-		? openJdk17DoubleToString(value)
-		: String(value);
 }

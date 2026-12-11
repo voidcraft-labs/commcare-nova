@@ -81,6 +81,7 @@ import { sessionManagementGrant } from "@/lib/deployment/sessionManagementGrant"
 import {
 	type DeploymentConfirmationKey,
 	deploymentConfirmationKeySchema,
+	lookupPublishContinuationSchema,
 	type RemoteChangeDiscard,
 } from "@/lib/deployment/types";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -246,6 +247,7 @@ export async function POST(req: NextRequest) {
 			confirm?: unknown;
 			confirmWebApps?: unknown;
 			confirmInstallationProfiles?: unknown;
+			lookupContinuation?: unknown;
 			acceptPlacementMoves?: unknown;
 			viewer?: unknown;
 		} | null;
@@ -323,7 +325,13 @@ export async function POST(req: NextRequest) {
 		};
 		const doc = hydratePersistedBlueprint(app.blueprint as PersistableDoc);
 		const appId = body.appId;
+		const lookupContinuation = lookupPublishContinuationSchema
+			.optional()
+			.safeParse(body.lookupContinuation);
+		if (!lookupContinuation.success)
+			throw new ApiError("Choose a valid lookup publish continuation.", 400);
 		const outcome = await publishAppToHq({
+			lookupContinuation: lookupContinuation.data,
 			dataGrant: { kind: "session", sessionId: session.session.id },
 			requireHqImport: null,
 			scope,

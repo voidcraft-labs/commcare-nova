@@ -1,38 +1,55 @@
 /**
- * A Save to Case block's `update/<key>` whose key Nova holds as no write.
- *
- * Contract: HQ's form builder writes any property name its grammar takes into
- * a block (Vellum `saveToCase.js::validatePropertyNameChars`, no reserved
- * words), HQ's build checks no block's keys (`helpers/validators.py::
- * IndexedFormBaseValidator.check_case_properties` reads only the actions'), and
- * HQ's server applies the block's `<update>` as any other's
- * (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`):
- * `name` renames the case, and every other key, a word HQ reserves among
- * them, is kept as a property. Nova holds none of those as a write
- * (`standardCaseProperties.ts::FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`), so
- * each is one finding at the block, under the entry that says why, and no
- * operation; a key Nova holds (`external_id`, `location_id`, which becomes the
- * case's location column, `hq_user_id`, which is also copied to its external
- * id, a plain name) is read as the write it is, with no finding, into a document the commit gate admits. A
- * block of the worker's record holds its keys to the worker properties
- * instead (`workerRecordKeys.test.ts`). A block refused for one node of it (a
- * reserved row, an `<attachment>`, a `<case>` no Save to Case role marks) is
- * refused whole, its guard with it, and the refusal's record stands at that
- * node, where the lane's parity decides the class, and not at the block's
- * node or the guard's, which the lane holds.
- *
- * The plausible failure: a block writing `status` read as a
- * plain write with no finding, into a document the commit gate refuses
- * (what the reader did before); a block refused whole recorded at its own node
- * and its guard's, where the lane holds a Save to Case node.
+ * HQ's Form Designer saves ordinary case properties alongside header fields.
+ * Keep a saved leaf at its own path, and report an unsupported block structure
+ * at the precise XML node that caused the finding.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	committed,
+	readingOf,
+} from "@/lib/deployment/hqChanges/__tests__/hqChangeReadings";
+import { planFromDocuments } from "@/lib/deployment/hqChanges/plan";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
+import { readBackDifferences } from "@/lib/deployment/reading/readBack";
+import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
-import { formField, term } from "@/lib/domain/expression";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { planKindConversion } from "@/lib/doc/kindConversionCascade";
+import {
+	LOOKUP_CONTEXT_UNAVAILABLE,
+	type LookupValidationContext,
+} from "@/lib/doc/lookupReferences";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import type { Mutation } from "@/lib/doc/types";
+import {
+	type BlueprintDoc,
+	type CaseOperation,
+	fieldCaseWriteViews,
+	lookupColumnIdSchema,
+	lookupTableIdSchema,
+} from "@/lib/domain";
+import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
+import {
+	coalesce,
+	type Expression,
+	eq,
+	formField,
+	literal,
+	tableLookup,
+	term,
+	today,
+} from "@/lib/domain/expression";
+import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
+import { USERCASE_CASE_TYPE } from "@/lib/domain/workerRecordTarget";
+import { parseLookupRevision } from "@/lib/lookup/schema";
+import { lookupTypeIndex } from "../../../validator/lookupTypeContext";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import type { ClaimRecord } from "../../accounting";
@@ -43,6 +60,10 @@ import { readHqApp } from "./heldReading";
 
 const FORM = testUuid("block-keys-form");
 const NOTE = testUuid("block-keys-note");
+const NAME = testUuid("block-keys-name");
+/** The kinds of question, besides text, a Save to Case block in CommCare HQ's
+ *  form builder can save to the recorded opening day. */
+type WrittenKind = "int" | "decimal" | "date" | "datetime" | "time";
 /** The property the emitted block writes, renamed in the source to each key. */
 const WRITTEN = "sizzz";
 
@@ -52,14 +73,20 @@ const ATTACHMENT = "questions/attachment-inside-a-savetocase-block";
 const HAND_WRITTEN =
 	"questions/hand-written-case-block-without-vellum-role-incl-a-root-data";
 
-function app(written = WRITTEN): BlueprintDoc {
+/** The app whose case change writes `written` from the question "note" of
+ *  `kind`. A question of another kind than text leaves the case's name to a
+ *  text question of its own. */
+function app(
+	written = WRITTEN,
+	kind: "text" | WrittenKind = "text",
+): BlueprintDoc {
 	const create: CaseOperation = {
 		uuid: testUuid("block-keys-photo"),
 		id: "photo",
 		action: "create",
 		caseType: "photo",
 		target: { kind: "new" },
-		name: term(formField(NOTE)),
+		name: term(formField(kind === "text" ? NOTE : NAME)),
 		writes: [{ property: written, value: term(formField(NOTE)) }],
 	};
 	return buildDoc(
@@ -78,7 +105,12 @@ function app(written = WRITTEN): BlueprintDoc {
 							uuid: "block-keys-form",
 							name: "Visit",
 							type: "followup",
-							fields: [f({ kind: "text", id: "note", uuid: NOTE })],
+							fields: [
+								...(kind === "text"
+									? []
+									: [f({ kind: "text", id: "case_name", uuid: NAME })]),
+								f({ kind, id: "note", uuid: NOTE }),
+							],
 						},
 					],
 				},
@@ -100,8 +132,9 @@ async function readWith(
 	key: string,
 	written = WRITTEN,
 	edit: (xml: string) => string = (xml) => xml,
+	kind: "text" | WrittenKind = "text",
 ) {
-	const doc = app(written);
+	const doc = app(written, kind);
 	const body = exportedBody(doc, {
 		xml: (xml) => edit(xml.replaceAll(WRITTEN, key)),
 		modules: (modules) =>
@@ -146,34 +179,319 @@ function placesOf(
 	return [...places].sort();
 }
 
-describe("a Save to Case block's update key Nova holds as no write", () => {
-	for (const [key, entry] of [
-		["status", RESERVED],
-		["date_opened", RESERVED],
-		["closed", RESERVED],
-		["user_id", RESERVED],
-		["name", RESERVED],
-	] as const)
-		it(`is one finding for \`${key}\` at the block, and no operation`, async () => {
+it.each([
+	"date_opened",
+	"name",
+	"actions",
+	"case_id",
+	"case_type_id",
+	"closed",
+	"closed_by",
+	"closed_on",
+	"commtrack",
+	"computed_",
+	"computed_modified_on_",
+	"create",
+	"date",
+	"date_modified",
+	"doc_type",
+	"domain",
+	"index",
+	"indices",
+	"initial_processing_complete",
+	"last_modified",
+	"modified_by",
+	"modified_on",
+	"opened_by",
+	"opened_on",
+	"owner-id",
+	"parent",
+	"referrals",
+	"server_modified_on",
+	"server_opened_on",
+	"status",
+	"type",
+	"user_id",
+	"userid",
+	"version",
+	"xform_id",
+	"xform_ids",
+])("carries a Save to Case write to %s", async (property) => {
+	const result = await readWith(property);
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	expect(
+		result.draft.doc.forms[FORM].caseOperations?.flatMap(
+			(operation) => operation.writes ?? [],
+		),
+	).toContainEqual(expect.objectContaining({ property }));
+	const verdict = mutationCommitVerdict(
+		result.draft.doc,
+		[],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+});
+
+// CommCare HQ's form builder saves a question of any kind to the recorded
+// opening day. HQ's server parses what the worker gives as an ISO 8601 date
+// and refuses the submission when it can't, and Core keeps only a calendar day
+// (`proof/editors/test_save_to_case_type_expression.py::
+// test_saved_opened_on_update_keeps_native_worker_and_server_date_rules`), so
+// Nova holds the write as written, and the gate admits the reading.
+it.each<WrittenKind>(["int", "decimal", "date", "datetime", "time"])(
+	"carries a Save to Case write of a %s question to date_opened",
+	async (kind) => {
+		const result = await readWith("date_opened", WRITTEN, (xml) => xml, kind);
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			fieldCaseWriteViews(result.draft.doc, NOTE).map((view) => view.property),
+		).toEqual(["date_opened"]);
+	},
+);
+
+// The reading marks the write (`CaseOperationWrite.reservedName`) exactly
+// where a case change of Nova's own couldn't save it, a question whose kind
+// gives no day, so the gate's verdict reads the document alone, and a write
+// Nova's emission prints reads back as it was: marked where it was marked,
+// unmarked where it was not.
+it.each<[WrittenKind, boolean]>([
+	["int", true],
+	["decimal", true],
+	["time", true],
+	["date", false],
+])(
+	"marks a Save to Case write of a %s question to date_opened only where Nova's own change can't save it (%s)",
+	async (kind, marked) => {
+		const result = await readWith("date_opened", WRITTEN, (xml) => xml, kind);
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const doc = result.draft.doc;
+		const written = (from: BlueprintDoc) =>
+			(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
+				(operation.writes ?? []).filter(
+					(write) => write.property === "date_opened",
+				),
+			);
+		expect(written(doc).map((write) => write.reservedName === true)).toEqual([
+			marked,
+		]);
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(written(back.draft.doc)).toEqual(written(doc));
+		expect(
+			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	},
+);
+
+it("keeps the empty relationship action Vellum saves beside a property named index", async () => {
+	const result = await readWith("index", WRITTEN, (xml) =>
+		xml.replace("</update>", "</update><index/>"),
+	);
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const create = result.draft.doc.forms[FORM].caseOperations?.find(
+		(operation) => operation.placement?.kind === "save-to-case",
+	);
+	expect(create).toMatchObject({
+		placement: { kind: "save-to-case", emptyIndex: true },
+		writes: [{ property: "index" }],
+	});
+});
+
+describe("claims for Save to Case blocks", () => {
+	// Every name the gate reserves for an operation's write but the block's own
+	// facets: the native proof (`proof/editors/test_save_to_case_type_expression.py::
+	// test_saved_case_keys_can_hold_properties_beside_case_metadata`) saves each
+	// one in a block, and Core and CommCare HQ both apply it.
+	const reservedRows = [...FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES].filter(
+		(key) => !["case_type", "case_name", "owner_id"].includes(key),
+	);
+	it.each(reservedRows)(
+		"holds the saved %s leaf under the reserved-key entry, at the leaf alone, and prints it again",
+		async (key) => {
 			const outcome = await readWith(key);
 			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account")
-				throw new Error(`A block writing ${key} was held.`);
-			const codes = outcome.findings.map((one) => one.code);
-			expect(codes).toEqual([entry]);
-			expect(outcome.findings[0]?.place).toMatchObject({
-				kind: "question",
-				path: "nova_operations/photo",
-			});
-			expect(outcome.findings[0]?.detail).toMatchObject({ name: key });
-		});
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(placesOf(outcome, RESERVED)).toEqual([
+				`xform:model/instance//* ${key}[1]`,
+			]);
+			expect(
+				[...outcome.claims.records()]
+					.filter((one) => one.entry === RESERVED)
+					.map((one) => one.standing),
+			).toEqual(["held"]);
+			const again = exportedBody(outcome.draft.doc);
+			const forms = Object.values(again._attachments as Record<string, string>);
+			expect(forms.some((xml) => xml.includes(`<${key}/>`))).toBe(true);
+			expect(
+				forms.some((xml) => xml.includes(`/photo/case/update/${key}"`)),
+			).toBe(true);
+		},
+	);
 
-	it("records the refusal at the row whose key is reserved, and not at the block or its guard", async () => {
-		const outcome = await readWith("date_opened");
-		expect(placesOf(outcome, RESERVED)).toEqual([
-			"xform:model/instance//* date_opened[1]",
-		]);
-	});
+	// A reserved leaf is held only on the write the reading marks, which no
+	// editor can add (`CaseOperationWrite.reservedName`): the gate admits the
+	// reading, its publish writes the leaf again, and the app read back from
+	// that publish holds the same marked write.
+	it.each([...reservedRows, "name"])(
+		"marks the saved %s leaf as held, admits it, and reads it back marked",
+		async (key) => {
+			const outcome = await readWith(key);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = outcome.draft.doc;
+			const written = (from: BlueprintDoc) =>
+				(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
+					(operation.writes ?? []).filter((write) => write.property === key),
+				);
+			expect(written(doc)).toEqual([
+				expect.objectContaining({ property: key, reservedName: true }),
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+			expect(back.defects).toEqual([]);
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(written(back.draft.doc)).toEqual(written(doc));
+			expect(
+				readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+			).toEqual([]);
+		},
+	);
+
+	it.each(["date_opened", "name", WRITTEN])(
+		"claims no saved %s leaf under the reserved-key entry",
+		async (key) => {
+			const outcome = await readWith(key);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(placesOf(outcome, RESERVED)).toEqual([]);
+		},
+	);
+
+	it.each(["status", "last_modified"])(
+		"claims the bind and the saved %s leaf",
+		async (key) => {
+			const outcome = await readWith(key);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const claims = [...outcome.claims.records()];
+			expect(
+				claims.some(
+					(claim) =>
+						claim.key === "xform:model/instance//*" &&
+						claim.where.endsWith(`}${key}[1]`),
+				),
+			).toBe(true);
+			expect(
+				claims.some(
+					(claim) =>
+						claim.key === "xform:model/bind" && claim.where.includes("/bind["),
+				),
+			).toBe(true);
+		},
+	);
+
+	// Which case a block saves to is the case it reaches, whatever type label
+	// it was saved with (neither runtime reads the label), so a saved
+	// reserved leaf of a block labelled as the worker's record that updates
+	// the form's own case is held under the reserved-key entry, as the same
+	// block with its own label is.
+	it.each(["patient", USERCASE_CASE_TYPE])(
+		"claims a saved status leaf of a block labelled %s that updates the form's own case under the reserved-key entry",
+		async (label) => {
+			const base = app();
+			const create = base.forms[FORM]?.caseOperations?.[0];
+			if (create === undefined) throw new Error("The app holds no create.");
+			const doc = produce(base, (draft) => {
+				const form = draft.forms[FORM];
+				if (form === undefined) return;
+				form.caseOperations = [
+					{ ...create, writes: [] } as CaseOperation,
+					{
+						uuid: testUuid("block-keys-touch"),
+						id: "touch",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [{ property: WRITTEN, value: term(formField(NOTE)) }],
+					} as CaseOperation,
+				];
+			});
+			const from =
+				'<touch vellum:role="SaveToCase" vellum:case_type="patient">';
+			const body = exportedBody(doc, {
+				xml: (xml) => {
+					if (!xml.includes(from)) return xml;
+					return xml
+						.replace(
+							from,
+							`<touch vellum:role="SaveToCase" vellum:case_type="${label}">`,
+						)
+						.replaceAll(WRITTEN, "status");
+				},
+				// HQ's save map beside the source holds the block's label as well.
+				modules: (modules) => {
+					const edited = JSON.parse(
+						JSON.stringify(modules).replaceAll(WRITTEN, "status"),
+					) as Array<{
+						forms: Array<{
+							case_references_data: {
+								save: Record<string, { case_type?: string }>;
+							};
+						}>;
+					}>;
+					const rows = Object.entries(
+						edited[0]?.forms[0]?.case_references_data.save ?? {},
+					).filter(([path]) => path.endsWith("/touch"));
+					expect(rows).toHaveLength(1);
+					for (const [, row] of rows) row.case_type = label;
+					return edited as unknown as Record<string, unknown>[];
+				},
+			});
+			expect(
+				Object.values(body._attachments as Record<string, string>).some((xml) =>
+					xml.includes(`vellum:case_type="${label}">`),
+				),
+			).toBe(true);
+			const outcome = readHqApp(
+				await inputFor(body, {
+					resolver: matchingResolver(
+						"app-1",
+						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+					),
+					held: heldAppOf(doc),
+				}),
+				{ claims: "full" },
+			);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(
+				[...outcome.claims.records()].filter(
+					(one) =>
+						one.entry === RESERVED &&
+						one.key === "xform:model/instance//*" &&
+						one.where.endsWith("}status[1]"),
+				),
+			).toHaveLength(1);
+		},
+	);
 
 	it("records an attachment's refusal at the attachment, and not at the block or its guard", async () => {
 		const outcome = await readWith(WRITTEN, WRITTEN, (xml) => {
@@ -185,25 +503,6 @@ describe("a Save to Case block's update key Nova holds as no write", () => {
 		expect(placesOf(outcome, ATTACHMENT)).toEqual([
 			"xform:model/instance//* attachment[1]",
 		]);
-	});
-
-	it("records nothing of a refused block's reach (its binds, setvalues and wrapper) under the refusal's key, which names none of them", async () => {
-		const outcome = await readWith("date_opened");
-		expect(outcome.defects).toEqual([]);
-		const recorded = [
-			...new Set(
-				[...outcome.claims.records()]
-					.filter((one) => one.entry === RESERVED && one.key !== null)
-					.map((one) => {
-						const last = one.where.split("/").pop() ?? "";
-						return `${one.key} ${last.slice(last.lastIndexOf("}") + 1)}`;
-					}),
-			),
-		];
-		// The block's binds, its id's setvalue and its `nova_operations` wrapper are part of the
-		// refusal, and the lane names each by a key the refusal's entry does not name
-		// (`xform:model/bind`, `xform:setvalue`, `xform:model/instance/*/*`).
-		expect(recorded).toEqual(["xform:model/instance//* date_opened[1]"]);
 	});
 
 	it("records a case block with no Save to Case role at its case, and not at the node around it or its guard", async () => {
@@ -297,5 +596,293 @@ describe("a Save to Case block's update key Nova holds as no write", () => {
 		).toEqual(["external_id"]);
 		const verdict = mutationCommitVerdict(read, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+	});
+});
+
+// A held write keeps the reading's mark only while it needs it: the edit that
+// lets it be admitted unmarked drops the mark in its own batch
+// (`mutations/index.ts::dropUnneededCaseWriteMarks`, the rule the reader
+// settles by), so the document never holds a mark the reading of its own
+// publish would not, and undo puts it back with the edit.
+describe("a held opening day after an edit", () => {
+	const openingDays = (from: BlueprintDoc) =>
+		(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
+			(operation.writes ?? []).filter(
+				(write) => write.property === "date_opened",
+			),
+		);
+	/** The marked reading of a time question saved to date_opened. */
+	async function heldTime(): Promise<BlueprintDoc> {
+		const result = await readWith("date_opened", WRITTEN, (xml) => xml, "time");
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			openingDays(result.draft.doc).map((write) => write.reservedName),
+		).toEqual([true]);
+		return result.draft.doc;
+	}
+	/** The batch that gives the held write `value`, as an editor sends it. */
+	function valueEdit(doc: BlueprintDoc, value: Expression) {
+		const operation = doc.forms[FORM]?.caseOperations?.find((one) =>
+			(one.writes ?? []).some((write) => write.property === "date_opened"),
+		);
+		if (operation === undefined) throw new Error("Missing the held change.");
+		const plan = planCaseOperationUpdate(doc, FORM, {
+			...operation,
+			writes: (operation.writes ?? []).map((write) =>
+				write.property === "date_opened" ? { ...write, value } : write,
+			),
+		} as CaseOperation);
+		if (!plan.ok) throw new Error(plan.reason);
+		return plan.mutations;
+	}
+	/** The batch that turns the held question into a date question. */
+	function toDate(doc: BlueprintDoc): readonly Mutation[] {
+		const field = doc.fields[NOTE];
+		if (field === undefined) throw new Error("Missing the held question.");
+		const plan = planKindConversion({ doc, field, toKind: "date" });
+		if (!plan.ok) throw new Error(`Blocked by ${plan.blocker.id}.`);
+		return plan.mutations;
+	}
+	/** `doc`'s opening days are what the reading of its publish holds. */
+	async function readsBackAsItIs(doc: BlueprintDoc) {
+		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(openingDays(back.draft.doc)).toEqual(openingDays(doc));
+		expect(
+			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	}
+
+	it.each<[string, (doc: BlueprintDoc) => readonly Mutation[]]>([
+		["its question becomes a date question", toDate],
+		["its value becomes today's date", (doc) => valueEdit(doc, today())],
+	])(
+		"drops the mark when %s, and the document is the reading of its publish",
+		async (_label, edit) => {
+			const doc = await heldTime();
+			const edited = committed(doc, edit(doc));
+			expect(openingDays(edited)).toHaveLength(1);
+			expect(openingDays(edited)[0]).not.toHaveProperty("reservedName");
+			await readsBackAsItIs(edited);
+		},
+	);
+
+	it("keeps the mark when its value becomes another question that gives no day", async () => {
+		const doc = await heldTime();
+		const edited = committed(doc, valueEdit(doc, term(formField(NAME))));
+		expect(openingDays(edited)).toEqual([
+			expect.objectContaining({
+				value: term(formField(NAME)),
+				reservedName: true,
+			}),
+		]);
+		await readsBackAsItIs(edited);
+	});
+
+	it("puts the mark back when the edit that dropped it is undone", async () => {
+		const doc = await heldTime();
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		store.getState().startTracking();
+		store.getState().applyMany(admitMutationBatch([...toDate(doc)]));
+		expect(openingDays(store.getState())[0]).not.toHaveProperty("reservedName");
+		const inverse = store.getState().undoBatch();
+		if (inverse === undefined) throw new Error("Expected an undo step.");
+		const verdict = mutationCommitVerdict(
+			{
+				...toPersistableDoc(store.getState()),
+				fieldParent: store.getState().fieldParent,
+			} as BlueprintDoc,
+			inverse,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		store.getState().undo();
+		expect(toPersistableDoc(store.getState()).forms).toEqual(
+			toPersistableDoc(doc).forms,
+		);
+		expect(toPersistableDoc(store.getState()).fields).toEqual(
+			toPersistableDoc(doc).fields,
+		);
+	});
+
+	const TABLE = lookupTableIdSchema.parse(
+		"00000000-0000-7000-8000-0000000000b1",
+	);
+	const TEXT_COLUMN = lookupColumnIdSchema.parse(
+		"10000000-0000-7000-8000-0000000000b1",
+	);
+	const DAY_COLUMN = lookupColumnIdSchema.parse(
+		"10000000-0000-7000-8000-0000000000b2",
+	);
+	/** A Project whose table "visits" holds a text and a date column. */
+	const TABLES: LookupValidationContext = {
+		kind: "available",
+		projectId: "project",
+		projectRevision: parseLookupRevision("1"),
+		definitions: [
+			{
+				id: TABLE,
+				name: "Visits",
+				tag: "visits",
+				definitionRevision: parseLookupRevision("1"),
+				columns: [
+					{
+						id: TEXT_COLUMN,
+						wireName: "note",
+						label: "Note",
+						dataType: "text",
+					},
+					{
+						id: DAY_COLUMN,
+						wireName: "day",
+						label: "Day",
+						dataType: "date",
+					},
+				],
+			},
+		],
+	};
+	const readOf = (column: typeof TEXT_COLUMN) =>
+		tableLookup(TABLE, column, eq(formField(NAME), literal("visit")));
+
+	// The reducer holds no Project's tables: a value that reads a column it
+	// can't type keeps its mark, which the gate, typing the column as text,
+	// still needs.
+	it("keeps the mark when its value becomes a read of a table's text column", async () => {
+		const doc = await heldTime();
+		const verdict = mutationCommitVerdict(
+			doc,
+			admitMutationBatch(
+				JSON.parse(JSON.stringify(valueEdit(doc, readOf(TEXT_COLUMN)))),
+			),
+			TABLES,
+		);
+		expect(verdict.ok ? [] : verdict.findings.map((one) => one.code)).toEqual(
+			[],
+		);
+		if (!verdict.ok) return;
+		expect(openingDays(verdict.nextDoc)).toEqual([
+			expect.objectContaining({
+				value: readOf(TEXT_COLUMN),
+				reservedName: true,
+			}),
+		]);
+	});
+
+	// The reader holds the reading's tables, so it judges the column's type
+	// exactly, as the gate does.
+	it("judges a value that reads a table by the column's type where the tables are given", async () => {
+		const doc = await heldTime();
+		const withValue = (marked: boolean, value: Expression) =>
+			produce(doc, (draft) => {
+				for (const operation of draft.forms[FORM]?.caseOperations ?? [])
+					for (const write of operation.writes ?? [])
+						if (write.property === "date_opened") {
+							write.value = value;
+							if (marked) write.reservedName = true;
+							else delete write.reservedName;
+						}
+			});
+		const types = lookupTypeIndex(TABLES);
+		const flips = (from: BlueprintDoc, given?: typeof types) =>
+			caseWriteMarkFlips(from, FORM, () => true, given).map(
+				(flip) => flip.held,
+			);
+		expect(flips(withValue(false, readOf(TEXT_COLUMN)), types)).toEqual([true]);
+		expect(flips(withValue(true, readOf(DAY_COLUMN)), types)).toEqual([false]);
+		expect(flips(withValue(true, readOf(TEXT_COLUMN)), types)).toEqual([]);
+		expect(flips(withValue(false, readOf(DAY_COLUMN)), types)).toEqual([]);
+		// Without the tables neither way is told.
+		expect(flips(withValue(false, readOf(TEXT_COLUMN)))).toEqual([]);
+		expect(flips(withValue(true, readOf(DAY_COLUMN)))).toEqual([]);
+	});
+
+	// A question patch that writes no form can still settle one: a Hidden
+	// Value read inside the held value comes to give a day.
+	it("puts the mark back when a Hidden Value's new value dropped it and is undone", async () => {
+		const HIDDEN = testUuid("block-keys-hidden");
+		const held = await heldTime();
+		const withHidden = committed(held, [
+			{
+				kind: "addField",
+				parentUuid: FORM,
+				field: {
+					uuid: HIDDEN,
+					kind: "hidden",
+					id: "visit_day",
+					calculate: term(literal("later")),
+				},
+			} as Mutation,
+		]);
+		const value = coalesce(term(formField(HIDDEN)), term(formField(HIDDEN)));
+		const doc = committed(withHidden, valueEdit(withHidden, value));
+		expect(openingDays(doc)).toEqual([
+			expect.objectContaining({ value, reservedName: true }),
+		]);
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		store.getState().startTracking();
+		store.getState().applyMany(
+			admitMutationBatch([
+				{
+					kind: "updateField",
+					uuid: HIDDEN,
+					targetKind: "hidden",
+					patch: { calculate: today() },
+				},
+			]),
+		);
+		expect(openingDays(store.getState())[0]).not.toHaveProperty("reservedName");
+		const inverse = store.getState().undoBatch();
+		if (inverse === undefined) throw new Error("Expected an undo step.");
+		const verdict = mutationCommitVerdict(
+			{
+				...toPersistableDoc(store.getState()),
+				fieldParent: store.getState().fieldParent,
+			} as BlueprintDoc,
+			inverse,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		store.getState().undo();
+		expect(toPersistableDoc(store.getState()).forms).toEqual(
+			toPersistableDoc(doc).forms,
+		);
+		expect(toPersistableDoc(store.getState()).fields).toEqual(
+			toPersistableDoc(doc).fields,
+		);
+	});
+
+	it("shows nothing for it when changes are brought in from CommCare HQ", async () => {
+		const edited = committed(await heldTime(), toDate(await heldTime()));
+		const published = await readingOf(edited, edited);
+		expect(
+			planFromDocuments({
+				ref: edited,
+				now: edited,
+				base: published,
+				theirs: await readingOf(edited, edited),
+				renamesSince: [],
+			}).kind,
+		).toBe("nothing");
+		const renamed = produce(edited, (draft) => {
+			draft.appName = "Renamed in CommCare HQ";
+		});
+		const theirs = await readingOf(renamed, edited);
+		const plan = planFromDocuments({
+			ref: edited,
+			now: edited,
+			base: published,
+			theirs,
+			renamesSince: [],
+		});
+		if (plan.kind !== "changes") throw new Error(`The plan is ${plan.kind}.`);
+		expect(plan.target.appName).toBe("Renamed in CommCare HQ");
+		expect(openingDays(plan.target)).toEqual(openingDays(edited));
+		expect(openingDays(theirs)).toEqual(openingDays(edited));
 	});
 });

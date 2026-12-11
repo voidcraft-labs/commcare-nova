@@ -67,21 +67,51 @@ def resource_entries(manifest, table):
             yield key, f"/{pointer_token(tag)}/{member}", DOTTED_ENTRY
 
 
-def _objects(document, answer, resource):
-    """None for an observed refusal; an absent, malformed or partial success cannot settle this use."""
-    if not isinstance(answer, dict):
-        raise observations.RecordIncomplete(f"{document}'s authored read lacks {resource}.")
-    if not isinstance(answer.get("status"), int):
-        raise observations.RecordIncomplete(f"{document}'s authored read lacks a status for {resource}.")
-    if answer["status"] != 200:
-        return None
-    body = observations.answer_json(answer)
-    if not isinstance(body, dict) or not isinstance(body.get("objects"), list):
-        raise observations.RecordIncomplete(f"{document}'s authored read lacks {resource} objects.")
-    meta = body.get("meta", {})
-    if meta.get("next") or len(body["objects"]) != meta.get("total_count", len(body["objects"])):
-        raise observations.RecordIncomplete(f"{document}'s authored read lacks all pages of {resource}.")
-    return body["objects"]
+def _paged_objects(document, first, resource, pages=None, prefix="lookup-page"):
+    """Follow each separately observed response. Missing pages cannot settle a claim."""
+    found, seen, answer, total = [], set(), first, None
+    while True:
+        if not isinstance(answer, dict) or not isinstance(answer.get("status"), int):
+            raise observations.RecordIncomplete(f"{document}'s authored read lacks {resource} at offset {len(found)}.")
+        if answer["status"] != 200:
+            return None, answer["status"]
+        body = observations.answer_json(answer)
+        if not isinstance(body, dict) or not isinstance(body.get("objects"), list):
+            raise observations.RecordIncomplete(f"{document}'s authored read lacks {resource} objects.")
+        meta, rows = body.get("meta", {}), body["objects"]
+        offset = len(found)
+        if not offset:
+            total = meta.get("total_count", len(rows))
+        ids = [row["id"] for row in rows if "id" in row]
+        if (meta.get("offset", offset) != offset or meta.get("total_count", total) != total
+                or len(set(ids)) != len(ids) or seen.intersection(ids)):
+            raise observations.RecordIncomplete(f"{document}'s authored read of {resource} moved at offset {offset}.")
+        found.extend(rows)
+        seen.update(ids)
+        if not meta.get("next") and len(found) == total:
+            return found, 200
+        if not meta.get("next") or not rows or len(found) >= total:
+            raise observations.RecordIncomplete(f"{document}'s authored read lacks all pages of {resource}.")
+        answer = (pages or {}).get(f"{prefix}-{len(found)}")
+
+
+def _objects(document, first, resource, pages=None, prefix="lookup-page"):
+    rows, _ = _paged_objects(document, first, resource, pages, prefix)
+    return rows
+
+
+def observed_lookup_field_names(data):
+    """The field names the authorized HQ definitions returned."""
+    if not data or not data.get("lookupTables"):
+        return ()
+    tables = _objects("Search lookup fields", data["lookupTables"], "lookup tables", data.get("lookupPages"))
+    if tables is None:
+        return ()
+    return ({
+        table["tag"]: frozenset(field["field_name"] for field in table["fields"])
+        for table in tables
+        if isinstance(table.get("fields"), list)
+    },)
 
 
 def _hq_name(name, limit):
@@ -129,13 +159,12 @@ def _needs_details(table, rows):
     )
 
 
-def _held_rows(document, table, observations_by_tag, details):
+def _held_rows(document, table, rows, details):
     """The table's rows where every value of them is one Nova holds, each row's detail where the reader reads one,
     and every row holds every row attribute the table names (HQ's restore raises on one that does not,
     ``to_xml``'s ``FixtureTypeCheckError``); None where they are not."""
     tag = table["tag"]
-    rows = _objects(document, observations_by_tag.get(tag), f"{tag} rows")
-    if rows is None or len(rows) > 5000:
+    if rows is None:
         return None
     for row in rows:
         for field in row["fields"].values():
@@ -179,25 +208,27 @@ def content_entries(table, rows):
 def differences(document, manifest, tags, reads, claims):
     """A referenced and admissible resource receives exactly its observed name-class claims."""
     data = reads.get("projectData", {})
-    definitions = _objects(document, data.get("lookupTables"), "the lookup definition list") if tags else []
+    pages = data.get("lookupPages", {})
+    definitions = _objects(document, data.get("lookupTables"), "the lookup definition list", pages) if tags else []
     references = [table for table in definitions or [] if table["tag"] in tags]
     row_reads = data.get("fixtureRows", {})
     # A permission or availability failure while fetching any referenced table stops the whole request.
     # A repeatable 500 from HQ itself is attributed to that table's rows by the production transport.
+    collected = {}
     accessible = True
     for table in references:
-        answer = row_reads.get(table["tag"])
-        if not isinstance(answer, dict) or not isinstance(answer.get("status"), int):
-            raise observations.RecordIncomplete(f"{document}'s authored read lacks {table['tag']} rows.")
-        status = answer["status"]
+        tag = table["tag"]
+        rows, status = _paged_objects(document, row_reads.get(tag), f"{tag} rows", pages, f"fixture-page-{table.get('id')}")
+        collected[tag] = rows
         if status != 200 and (status < 500 or status in (502, 503, 504)):
             accessible = False
+            break
     details = data.get("fixtureDetails") or {}
     expected = {}
     for table in references:
         if not (accessible and _held_definition(table)):
             continue
-        rows = _held_rows(document, table, row_reads, details)
+        rows = _held_rows(document, table, collected[table["tag"]], details)
         if rows is None:
             continue
         for key, where, entry in (*resource_entries(manifest, table), *content_entries(table, rows)):
@@ -320,3 +351,49 @@ def changed_form_condition_refusals(base, variant):
                 issues.add(("lookup-model:TypeField.name", INTERPOLATED_COLUMN))
         for key, entry in sorted(issues):
             yield key, where, entry
+
+def address_receiver_options(source, data):
+    """Read full-table Search options from the global rows served by HQ. A filtered
+    worker fixture needs its own observation of the reachable answer state."""
+    observed = {}
+    if not data:
+        return observed
+    tables = None
+    for mi, module in enumerate(source.get("modules", ())):
+        config = module.get("search_config") or {}
+        for pi, prompt in enumerate(config.get("properties") or ()):
+            if prompt.get("input_") != "select1" or not prompt.get("receiver_expression"):
+                continue
+            item = prompt.get("itemset") or {}
+            instance = item.get("instance_id") or ""
+            if not instance.startswith("item-list:"):
+                continue
+            tag = instance.removeprefix("item-list:")
+            if item.get("nodeset") != f"instance('{instance}')/{tag}_list/{tag}":
+                continue
+            if tables is None:
+                tables = _objects("Search address receiver", data.get("lookupTables"), "lookup tables", data.get("lookupPages")) or []
+            table = next((row for row in tables if row["tag"] == tag and row.get("is_global")), None)
+            if table is None:
+                continue
+            columns = {definition["field_name"] for definition in table["fields"]}
+            value, label = item.get("value"), item.get("label")
+            sort = item.get("sort") or label
+            if not {value, label, sort} <= columns:
+                continue
+            rows = _objects("Search address receiver", data["fixtureRows"].get(tag), f"{tag} rows",
+                            data.get("lookupPages"), f"fixture-page-{table.get('id')}")
+            if rows is None:
+                continue
+            options = []
+            for row in rows:
+                values = [_cell_values(row["fields"].get(column)) for column in (value, label, sort)]
+                if not all(v and len(v) == 1 for v in values):
+                    break
+                options.append(tuple(v[0].strip(" \t\r\n") for v in values))
+            else:
+                options.sort(key=lambda r: r[2].encode("utf-16-be"))
+                observed[f"/modules/{mi}/search_config/properties/{pi}/receiver_expression"] = [
+                    (key, text) for key, text, _ in options
+                ]
+    return observed

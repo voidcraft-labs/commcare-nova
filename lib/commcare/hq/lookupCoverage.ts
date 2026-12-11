@@ -1,5 +1,7 @@
+import { hqFixtureElementText } from "@/lib/commcare/lookup/hqFixtureText";
 import "server-only";
 
+import type { LookupJsonRowContent } from "@/lib/commcare/lookup/jsonRows";
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -7,6 +9,7 @@ import {
 	type CommCareCredentials,
 	HQ_MALFORMED_ANSWER,
 } from "./http";
+import type { HqLookupJsonDefinition } from "./lookupJson";
 import {
 	cleanLookupFixtureField,
 	type LookupWorker,
@@ -16,9 +19,7 @@ import {
 	type WorkerLookupRow,
 } from "./lookupRestore";
 import {
-	type LookupSourceReadOptions,
 	readSelectedLookupDetails,
-	streamHqLookupTable,
 	verifyHqLookupDefinition,
 } from "./lookupSource";
 import type { HqFixtureRow, HqLookupRows, HqLookupTable } from "./lookupTables";
@@ -29,8 +30,8 @@ import { HQ_LIST_MOVED } from "./readCollection";
  * emitted for [], one empty element for a missing field. XML 1.0 normalizes
  * raw text CR/CRLF to LF; ElementTree escapes attribute line breaks. */
 export function lookupDeviceRow(
-	table: HqLookupTable,
-	row: HqFixtureRow,
+	table: Pick<HqLookupTable, "fields" | "itemAttributes">,
+	row: Pick<HqFixtureRow, "fields" | "itemAttributes">,
 ): WorkerLookupRow | null {
 	const attributes: [string, string][] = [];
 	for (const name of table.itemAttributes) {
@@ -47,11 +48,60 @@ export function lookupDeviceRow(
 				: value;
 		return occurrences.map((item) => ({
 			name,
-			text: item.value.replace(/\r\n?/g, "\n"),
+			text: hqFixtureElementText(item.value),
 			properties: item.properties,
 		}));
 	});
 	return { attributes: recordFromEntries(attributes), fields };
+}
+
+/** Hash the ordered worker-visible projection while a publish stages its rows. */
+export function lookupJsonFixtureWitness(definition: HqLookupJsonDefinition) {
+	const observer = lookupDeviceWitness();
+	const table = {
+		fields: definition.fields.map(({ name }) => name),
+		itemAttributes: definition.itemAttributes,
+	};
+	return {
+		observe(row: LookupJsonRowContent) {
+			const projected = lookupDeviceRow(table, row);
+			if (!projected)
+				throw new Error("A lookup row lost a declared attribute.");
+			observer.observe(projected);
+		},
+		finish: observer.finish,
+	};
+}
+
+/** Observe the index schema missing from the JSON list, bound to the same
+ * selected table and its complete ordered row contents. */
+export async function readGlobalLookupIndex(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	rows: readonly HqFixtureRow[],
+	binding: string,
+	cancel?: AbortSignal,
+) {
+	const observed = await readGlobalLookupRestoreWitness(creds, domain, table, {
+		binding,
+		cancel,
+	});
+	if ("success" in observed) return observed;
+	const inventory = lookupDeviceWitness();
+	for (const row of rows) {
+		const device = lookupDeviceRow(table, row);
+		if (!device) return HQ_LIST_MOVED;
+		inventory.observe(device);
+	}
+	const expected = inventory.finish();
+	if (expected.count !== observed.count || expected.digest !== observed.digest)
+		return HQ_LIST_MOVED;
+	return (
+		(await verifyHqLookupDefinition(creds, domain, table, cancel)) ?? {
+			indexedFields: observed.indexedFields,
+		}
+	);
 }
 
 /** Complete a global table that HQ's ordered fixture list cannot serialize.
@@ -70,7 +120,10 @@ export async function readVerifiedGlobalLookupRows(
 		readonly cancel?: AbortSignal;
 	},
 ): Promise<
-	| (HqLookupRows & { readonly indexedFields: readonly string[] })
+	| (HqLookupRows & {
+			readonly indexedFields: readonly string[];
+			readonly indexedFieldSequence: readonly string[];
+	  })
 	| CommCareApiError
 > {
 	if (
@@ -118,7 +171,9 @@ export async function readVerifiedGlobalLookupRows(
 				)
 					return HQ_LIST_MOVED;
 			}
-			const digest = canonicalJsonDigest([details.rows, sample.indexedFields]);
+			const indexedFieldSequence =
+				sample.indexedFieldSequence ?? sample.indexedFields;
+			const digest = canonicalJsonDigest([details.rows, indexedFieldSequence]);
 			if (
 				first &&
 				(first.digest !== digest || sample.workerId !== first.workerId)
@@ -138,6 +193,7 @@ export async function readVerifiedGlobalLookupRows(
 					bytes: details.bytes,
 					totalCount: details.rows.length,
 					indexedFields: sample.indexedFields,
+					indexedFieldSequence,
 				};
 			}
 			first = { digest, workerId: sample.workerId };
@@ -146,81 +202,4 @@ export async function readVerifiedGlobalLookupRows(
 		}
 	}
 	throw new Error("Missing verified lookup observation.");
-}
-
-/** Refresh the authority for transferring one completed global generation. The
- * immutable generation's ordered upstream digest binds the administrative identities,
- * lexical fields and sort sequence. A complete native fixture independently verifies
- * current global visibility, device values, multiplicity and the observed index flags. */
-export async function readGlobalGenerationTransferWitness(
-	creds: CommCareCredentials,
-	domain: string,
-	table: HqLookupTable,
-	options: Pick<
-		LookupSourceReadOptions,
-		"cancel" | "maxBytes" | "maxRequests" | "deadlineMs" | "authorizePage"
-	> & {
-		binding: string;
-		expected: {
-			throughDigest: string;
-			definitionDigest: string;
-			count: number;
-		};
-	},
-) {
-	if (!table.isGlobal) return HQ_MALFORMED_ANSWER;
-	const observe = () =>
-		readGlobalLookupRestoreWitness(creds, domain, table, {
-			binding: options.binding,
-			cancel: options.cancel,
-		});
-	await options.authorizePage?.();
-	const before = await observe();
-	if ("success" in before) return before;
-	if (before.count !== options.expected.count) return HQ_LIST_MOVED;
-	const device = lookupDeviceWitness();
-	let representable = true;
-	const result = await streamHqLookupTable(creds, domain, table, {
-		...options,
-		stage: async () => true,
-		verifyRow(row) {
-			const projection = lookupDeviceRow(table, row);
-			if (!projection) representable = false;
-			else device.observe(projection);
-		},
-	});
-	if ("success" in result) return result;
-	const measured = device.finish();
-	if (
-		!representable ||
-		result.definitionDigest !== options.expected.definitionDigest ||
-		result.throughDigest !== options.expected.throughDigest ||
-		result.totalCount !== before.count ||
-		measured.count !== before.count ||
-		measured.digest !== before.digest
-	)
-		return HQ_LIST_MOVED;
-	await options.authorizePage?.();
-	const after = await observe();
-	if ("success" in after) return after;
-	if (
-		before.count !== after.count ||
-		before.digest !== after.digest ||
-		before.workerId !== after.workerId ||
-		canonicalJsonDigest(before.indexedFields) !==
-			canonicalJsonDigest(after.indexedFields)
-	)
-		return HQ_LIST_MOVED;
-	const moved = await verifyHqLookupDefinition(
-		creds,
-		domain,
-		table,
-		options.cancel,
-	);
-	return (
-		moved ?? {
-			indexedFields: after.indexedFields,
-			throughDigest: result.throughDigest,
-		}
-	);
 }

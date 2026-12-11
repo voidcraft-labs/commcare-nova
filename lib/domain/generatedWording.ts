@@ -9,7 +9,13 @@ import {
 	caseMappingTextUnit,
 } from "./caseMappingRows";
 import { columnPropertyCaseType } from "./columnRelation";
-import { makeTranslationUnitId, type TranslationUnitId } from "./localization";
+import { walkExpressionNodes } from "./expression/walk";
+import { menuFormUuidsOf } from "./listedForms";
+import {
+	effectiveAppLocalization,
+	makeTranslationUnitId,
+	type TranslationUnitId,
+} from "./localization";
 import {
 	CASE_LIST_EMPTY_TEXT_DEFAULT,
 	CASE_LIST_SELECT_TEXT_DEFAULT,
@@ -18,11 +24,13 @@ import {
 	DEFAULT_CASE_SEARCH_TITLE,
 	effectiveCaseSearchConfig,
 	moduleHasCaseListMenuItem,
-	searchInputGroupsWithMembers,
+	searchGroupLabelShares,
+	searchHeadingWordingKeys,
 } from "./modules";
 import { projectProseTemplate } from "./prose";
 import {
 	caseListWordingUnitId,
+	searchInputGroupHintUnitId,
 	searchInputGroupLabelUnitId,
 	type TranslationUnit,
 	type TranslationUnitOwner,
@@ -31,12 +39,15 @@ import type { Uuid } from "./uuid";
 
 export const generatedWordingRoles = {
 	caseRows: "Case list wording",
+	caseSortName: "Case list sort name",
+	searchSortName: "Search results sort name",
 	caseDetails: "Case detail wording",
 	caseDetailTabTitle: "Case detail tab title",
 	searchRows: "Search results wording",
 	searchDetails: "Search result detail wording",
 	searchDetailTabTitle: "Search result detail tab title",
 	registrationMenuTitle: "Registration menu title",
+	detailLanguage: "Language value for calculated case columns",
 	caseTitle: "Case details title",
 	appDisplayName: "App name workers see",
 	homescreenTitle: "Home screen title",
@@ -54,6 +65,7 @@ export const generatedWordingRoles = {
 	searchTitle: "Search screen title",
 	searchDescription: "Search screen description",
 	searchGroupHeading: "Search group heading",
+	searchGroupLookupWording: "Shared Search heading wording",
 	promptLabel: "Search field label",
 	promptHint: "Search field hint",
 	promptRequired: "Search field required message",
@@ -74,6 +86,23 @@ export function generatedWordingId(
 	...slot: string[]
 ): TranslationUnitId {
 	return makeTranslationUnitId("generated", owner, role, ...slot);
+}
+
+/** Formplayer looks up Submit wording using the active command. A listed
+ * route has its own wording and does not inherit the source command's label. */
+export function formSubmitWordingId(formUuid: Uuid, listingMenu?: Uuid) {
+	return generatedWordingId(
+		formUuid,
+		"submitButton",
+		...(listingMenu ? [listingMenu] : []),
+	);
+}
+
+export function calculatedSortWordingId(sortUuid: Uuid, search: boolean) {
+	return generatedWordingId(
+		sortUuid,
+		search ? "searchSortName" : "caseSortName",
+	);
 }
 
 export function detailTabWordingId(tabUuid: Uuid, search: boolean) {
@@ -119,6 +148,17 @@ export function columnWordingRole(
 }
 
 type WordingUnit = Omit<TranslationUnit, "sourceFingerprint" | "contentPolicy">;
+
+function containsDetailLanguage(
+	expression: import("./expression/types").Expression | undefined,
+) {
+	let found = false;
+	if (expression)
+		walkExpressionNodes(expression, (node) => {
+			if (node.kind === "detail-language") found = true;
+		});
+	return found;
+}
 
 /** Inventory the independently configurable outputs at their owning controls.
  * A missing override follows its ordinary slot in the selected language. */
@@ -178,6 +218,28 @@ export function generatedWordingUnits(
 	const app = { kind: "app" } as const;
 	let relationTypes: ReturnType<typeof caseTypesWithRelations> | undefined;
 
+	const localization = effectiveAppLocalization(doc.localization);
+	const readsDetailLanguage = Object.values(doc.modules).some(
+		({ caseListConfig }) =>
+			caseListConfig?.columns.some(
+				(column) =>
+					column.kind === "calculated" &&
+					[column.expression, column.searchResultCalculation?.expression].some(
+						(expression) => containsDetailLanguage(expression),
+					),
+			) ||
+			caseListConfig?.calculatedSorts?.some(({ expression }) =>
+				containsDetailLanguage(expression),
+			),
+	);
+	add(
+		!readsDetailLanguage,
+		app,
+		"app",
+		"detailLanguage",
+		[doc.appName],
+		localization.wireCodes[localization.sourceLanguage],
+	);
 	add(false, app, "app", "caseTitle", [doc.appName], "Case");
 	// The two strings CommCare HQ's build writes from the app's name: the name a phone and Web Apps
 	// show, and the home screen title, which no runtime shows. Each words the name of its own.
@@ -313,6 +375,20 @@ export function generatedWordingUnits(
 				base,
 			);
 		}
+		for (const rule of mod.caseListConfig?.calculatedSorts ?? []) {
+			const base = makeTranslationUnitId("case-sort", rule.uuid, "label");
+			for (const searchView of [false, true])
+				add(
+					!rule.label ||
+						(searchView && (!search || search.formsReadSearch === true)),
+					owner,
+					rule.uuid,
+					searchView ? "searchSortName" : "caseSortName",
+					[...path, "Default order", rule.label ?? "Calculated order"],
+					rule.label ?? "",
+					base,
+				);
+		}
 		for (const column of mod.caseListConfig?.columns ?? []) {
 			const own = {
 				kind: "case-list-column",
@@ -419,7 +495,7 @@ export function generatedWordingUnits(
 			const id = makeTranslationUnitId("module", moduleUuid, slot);
 			const original = all.get(id);
 			add(
-				!search || !original,
+				!search || (role === "searchTitle" && !original),
 				owner,
 				moduleUuid,
 				role,
@@ -429,21 +505,54 @@ export function generatedWordingUnits(
 					: role === "searchTitle"
 						? DEFAULT_CASE_SEARCH_TITLE
 						: "",
-				id,
+				original?.id,
 			);
 		}
-		if (mod.caseListConfig)
-			for (const group of searchInputGroupsWithMembers(mod.caseListConfig)) {
+		const groupShares = new Map(
+			(mod.caseListConfig === undefined
+				? []
+				: searchGroupLabelShares(mod.caseListConfig)
+			).map((share) => [share.group, share]),
+		);
+		const sharedFields = new Map(
+			[...groupShares.values()].map((share) => [share.field.uuid, share]),
+		);
+		const searchGroups = new Map(
+			mod.caseListConfig?.searchInputGroups?.map((group) => [
+				group.uuid,
+				group,
+			]),
+		);
+		for (const group of mod.caseListConfig?.searchInputGroups ?? []) {
+			const share = groupShares.get(group.uuid);
+			const base =
+				share !== undefined && !share.headingWins
+					? makeTranslationUnitId("search-input", share.field.uuid, "label")
+					: searchInputGroupLabelUnitId(group.uuid);
+			add(
+				!search,
+				{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
+				group.uuid,
+				"searchGroupHeading",
+				[...path, "Search", group.label],
+				share !== undefined && !share.headingWins
+					? share.field.label
+					: group.label,
+				base,
+			);
+		}
+		if (mod.caseListConfig !== undefined)
+			for (const [key, group] of searchHeadingWordingKeys(mod.caseListConfig))
 				add(
-					!search || group.inputs.length === 0,
+					!search,
 					{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
-					group.uuid,
-					"searchGroupHeading",
+					moduleUuid,
+					"searchGroupLookupWording",
 					[...path, "Search", group.label],
-					group.label,
-					searchInputGroupLabelUnitId(group.uuid),
+					"",
+					undefined,
+					key,
 				);
-			}
 		for (const input of mod.caseListConfig?.searchInputs ?? []) {
 			const hidden = !search || input.kind === "hidden";
 			const field = {
@@ -469,18 +578,45 @@ export function generatedWordingUnits(
 						? makeTranslationUnitId("system", "search-required", "default")
 						: id;
 				const original = all.get(base);
+				const share = sharedFields.get(input.uuid);
+				const heading =
+					slot === "hint" && share?.headingWins
+						? searchGroups.get(share.winningHeading)
+						: undefined;
+				const effectiveBase =
+					heading === undefined
+						? base
+						: heading.hint === undefined
+							? undefined
+							: searchInputGroupHintUnitId(heading.uuid);
+				const source = heading === undefined ? original?.source : heading.hint;
 
 				add(
-					hidden || !original,
+					!search ||
+						(hidden && slot === "required-message") ||
+						!original ||
+						(slot === "label" && share !== undefined),
 					field,
 					input.uuid,
 					role,
 					fieldPath,
-					typeof original?.source === "string" ? original.source : "",
-					base,
+					typeof source === "string" ? source : "",
+					effectiveBase,
 				);
 			}
 		}
+		if (mod.formsFromMenu)
+			for (const formUuid of menuFormUuidsOf(doc, moduleUuid))
+				add(
+					false,
+					owner,
+					formUuid,
+					"submitButton",
+					[...path, doc.forms[formUuid].name],
+					"",
+					undefined,
+					moduleUuid,
+				);
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
 			if (!form) continue;

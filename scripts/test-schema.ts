@@ -26,7 +26,8 @@ import {
  *     `createLocation`,
  *     `updateLocation`, `addFields`, `addAutomations`, `updateAutomation`,
  *     `addCaseOperations`, `updateCaseOperation`, `getCaseOperations`,
- *     `removeCaseOperation`, `moveCaseOperation`, `updateCaseProperty`,
+ *     `removeCaseOperation`, `moveCaseOperation`, `getCaseProperty`,
+ *     `removeCaseProperties`, `updateCaseProperty`,
  *     `setFieldOptionsSource`,
  *     `configureCaseList`, `configureCaseSelection`, `addCaseListColumns`, `updateCaseListColumn`,
  *     `removeCaseListColumn`, `reorderCaseListColumns`,
@@ -83,7 +84,11 @@ import { updateCaseOperationTool } from "../lib/agent/tools/case-operations/upda
 import { configureProjectSearchTool } from "../lib/agent/tools/case-search-config/configureProjectSearch";
 import { setCaseSearchAdvancedTool } from "../lib/agent/tools/case-search-config/setCaseSearchAdvanced";
 import { setCaseSearchDisplayTool } from "../lib/agent/tools/case-search-config/setCaseSearchDisplay";
-import { updateCasePropertyTool } from "../lib/agent/tools/caseProperties";
+import {
+	getCasePropertyTool,
+	removeCasePropertiesTool,
+	updateCasePropertyTool,
+} from "../lib/agent/tools/caseProperties";
 import { configureConnectTool } from "../lib/agent/tools/configureConnect";
 import { createFormTool } from "../lib/agent/tools/createForm";
 import { createModuleTool } from "../lib/agent/tools/createModule";
@@ -278,6 +283,19 @@ const SCHEMA_TESTS: readonly SchemaTest[] = [
 		schema: setCaseTypeParentTool.inputSchema,
 		prompt:
 			"Use setCaseTypeParent to add the supervisor link from visit to worker.",
+	},
+	{
+		name: "getCaseProperty",
+		description: getCasePropertyTool.description,
+		schema: getCasePropertyTool.inputSchema,
+		prompt: "Use getCaseProperty to read the patient record property age.",
+	},
+	{
+		name: "removeCaseProperties",
+		description: removeCasePropertiesTool.description,
+		schema: removeCasePropertiesTool.inputSchema,
+		prompt:
+			"Use removeCaseProperties to remove the unused patient record properties old_score and legacy_id together.",
 	},
 	{
 		name: "updateCaseProperty",
@@ -710,7 +728,7 @@ const SCHEMA_TESTS: readonly SchemaTest[] = [
 		description: setMenuMediaTool.description,
 		schema: setMenuMediaTool.inputSchema,
 		prompt:
-			"Use setMenuMedia with four items in one call: set moduleUuid 11111111-1111-4111-8111-111111111111 icon to the built-in household icon, formUuid 22222222-2222-4222-8222-222222222222 under that moduleUuid to the built-in register icon, that module's case list item (target case-list-menu-item) to the built-in household icon, and the Register button on that module's case list (target case-list-registration) to the built-in register icon. Clear every audio label (null).",
+			"Use setMenuMedia with four items in one call: set moduleUuid 11111111-1111-4111-8111-111111111111 icon to the built-in household icon, formUuid 22222222-2222-4222-8222-222222222222 under that moduleUuid to the built-in register icon, that module's case list item (target case-list-menu-item) to the built-in household icon, and the Register button on that module's case list (target case-list-registration) to the built-in register icon. Clear the module’s audio label with null. Set useDefaultFile.icon true on the module and leave the other audio labels as they are.",
 	},
 	{
 		name: "setAppLogo",

@@ -5,6 +5,7 @@
  * each `_xpath_query` conjunct placed (`rows.ts`), and the whole menu's
  * search written back by the production projection (`settings.ts`).
  */
+
 import { type Draft, produce } from "immer";
 import {
 	type BlueprintDoc,
@@ -29,25 +30,34 @@ import {
 } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
+import { sourceOffersAdditionalCaseTypes } from "../../hq/advancedCaseSearchSetting";
+import { inactiveInlineSearchSettings } from "../../hq/listFirstSearch";
 import {
 	isProjectSearchId,
 	isProjectSearchParameter,
 } from "../../hq/projectSearch";
 import { searchButtonUndeclaredInstances } from "../../suite/case-search/buttonCondition";
-import { readSearchFilterTarget } from "../../suite/case-search/nativeFilters";
 import {
+	literalDateRangeSearchTarget,
+	readSearchFilterTarget,
+} from "../../suite/case-search/nativeFilters";
+import {
+	defaultOrderIndexClass,
+	invalidOrderRows,
+	readBuiltInOrderRows,
 	readDedicatedOrder,
-	readDiscardedOrderText,
-	readIndexResetOrderText,
 	readRequestOrderText,
 	requestOrderText,
-	requestOrderTextRefusal,
-	unmappedSingleOrderComparison,
 } from "../../suite/case-search/requestOrder";
 import { simpleArmNeedsXPathQueryEmission } from "../../suite/case-search/simpleArmDerivation";
 import { rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
-import { appCodes, sourceCode, translatedTexts } from "../caseList/columns";
+import {
+	appCodes,
+	sourceCode,
+	sourceText,
+	translatedTexts,
+} from "../caseList/columns";
 import { caseListReadings, sameState } from "../caseList/details";
 import { dateSortDeclarations } from "../caseList/order";
 import { noteProperty } from "../caseManagement/catalog";
@@ -71,15 +81,22 @@ import {
 import { externalKey } from "../identity";
 import { isJsonObject, type JsonCursor, objectMembers } from "../jsonCursor";
 import { manifestFindingOf } from "../languages";
-import { pendingPlaceholder } from "../pendingExpressions";
+import {
+	type PendingExpression,
+	pendingPlaceholder,
+} from "../pendingExpressions";
 import { whereText } from "../place";
 import { readProjectionInputs } from "../projectionInputs";
 import {
 	applyExpressionCircumstance,
 	applyExpressionClaim,
+	claimsDeferred,
+	dropDeferredClaims,
 	provisionalDocument,
+	recordExpressionRewrite,
 	refusalDeferred,
 	replaceDeferredRefusal,
+	settleDeferredClaims,
 	settleDeferredRefusal,
 	settleDeferredRefusals,
 } from "../provisional";
@@ -102,9 +119,13 @@ import {
 } from "./rows";
 import {
 	claimUndeclaredSearchKeys,
+	guardEnding,
 	holdsText,
 	hqAutoSelects,
 	ownersWithoutClauseRegistration,
+	partOfGuard,
+	projectedRuntimeGuards,
+	readAdditionalSearchRecordTypes,
 	readSearchResultsName,
 	readSearchSettings,
 	registerListOwner,
@@ -115,7 +136,12 @@ import {
 	spelledAsShown,
 	withoutNormalizeSpace,
 } from "./settings";
-import { offersSearch, readSearchWorkflow, searchPlace } from "./workflow";
+import {
+	offersSearch,
+	readSearchWorkflow,
+	searchPlace,
+	WORKFLOW_CLAIMS,
+} from "./workflow";
 
 export { classifySearchRows } from "./rows";
 
@@ -142,6 +168,7 @@ export const SEARCH_CLAIMS = defineClaims("search", {
 	inactive: derived(ROUND_TRIP, "schema:CaseSearch"),
 	rows: take(ROWS_HELD, "schema:CaseSearch.default_properties"),
 	rowProperty: take(ROWS_HELD, "schema:DefaultCaseSearchProperty.property"),
+	rowValue: take(ROWS_HELD, "schema:DefaultCaseSearchProperty.defaultValue"),
 	zeroInput: take(`${S}match-all-match-none`, "csql-fn:match-all"),
 	markers: take(MARKERS, "schema:CaseSearch.default_properties"),
 	markerProperty: take(MARKERS, "schema:DefaultCaseSearchProperty.property"),
@@ -188,11 +215,19 @@ export const SEARCH_CLAIMS = defineClaims("search", {
 		`${S}default-filter-resets-order-with-index-fallback`,
 		"schema:DefaultCaseSearchProperty.defaultValue",
 	),
-	sortReserved: refuse(
+	sortReserved: take(
 		`${S}a-server-order-naming-a-property-nova-reserves`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
-	sortDeviceOnly: refuse(
+	sortReservedValue: take(
+		`${S}a-server-order-naming-a-property-nova-reserves`,
+		"schema:DefaultCaseSearchProperty.defaultValue",
+	),
+	sortDeviceOnlyValue: take(
+		`${S}a-server-order-naming-a-property-only-devices-hold`,
+		"schema:DefaultCaseSearchProperty.defaultValue",
+	),
+	sortDeviceOnly: take(
 		`${S}a-server-order-naming-a-property-only-devices-hold`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
@@ -200,16 +235,21 @@ export const SEARCH_CLAIMS = defineClaims("search", {
 		`${S}default-order-with-an-unmapped-comparison`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
-	sortKey: refuse(
-		`${S}default-properties-entry-keyed-commcare-sort-x-commcare-custom`,
+	runtimeKey: take(
+		`${S}a-commcare-sort-x-commcare-custom-related-case-property-or-case`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
-	runtimeKey: refuse(
-		`${S}a-commcare-sort-x-commcare-custom-related-case-property-or-case`,
+	/** A literal request setting no typed filter names, kept as the value the device sends. */
+	literalRequestValue: take(
+		`${S}default-properties-entry-keyed-commcare-sort-x-commcare-custom`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
 	relatedTwice: refuse(
 		`${S}an-x-commcare-custom-related-case-property-entry-together-with`,
+		"schema:DefaultCaseSearchProperty.property",
+	),
+	relatedInTwoFilters: refuse(
+		`${S}x-commcare-custom-related-case-property-in-two-default-filters`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
 	requestRelatedPropertyDeviceOnly: refuse(
@@ -314,6 +354,25 @@ interface SearchReading {
 
 const READINGS = new WeakMap<ReadContext, Map<Uuid, SearchReading>>();
 
+/** Search request operands need Project data before the CSQL row can bind. */
+export function* searchRowDependencySlots(
+	ctx: ReadContext,
+): Iterable<PendingExpression> {
+	for (const reading of READINGS.get(ctx)?.values() ?? [])
+		for (const row of reading.rows)
+			yield {
+				ref: {
+					entity: "module",
+					uuid: reading.module.uuid,
+					slot: "case_search_filter",
+				},
+				text: row.text,
+				mode: { target: "hq-json", interpolation: "none" },
+				place: row.cursor.place,
+				key: "csql-key:_xpath_query",
+			};
+}
+
 /** Whether a row's text is Nova's zero-input value, the literal `'match-all()'`. */
 function isZeroInputText(text: unknown): boolean {
 	if (typeof text !== "string") return false;
@@ -341,20 +400,21 @@ const NAMING_KEYS = new Set([
 ]);
 
 /**
- * The finding for a default filter keyed by anything but a row or a zero-input marker. The two
- * refusals of a request key come before the rows that hold the key: a value computed at runtime,
- * and the related-case property arriving beside `custom_related_case_property`, which HQ's request
+ * The finding for a default filter keyed by anything but a row or a zero-input marker. The
+ * refusals of a request key come before the rows that hold the key: the related-case property
+ * arriving beside `custom_related_case_property`, or in two default filters, which HQ's request
  * then carries twice (`case_search/models.py::CaseSearchRequestConfig`).
  */
 function keyFinding(
 	key: string,
-	value: string,
 	ownersExpression: boolean,
 	relatedPropertySet: boolean,
+	relatedFilters: number,
 ) {
-	if (NAMING_KEYS.has(key) && !isLiteralValue(value)) return C.runtimeKey;
 	if (key === "x_commcare_custom_related_case_property" && relatedPropertySet)
 		return C.relatedTwice;
+	if (key === "x_commcare_custom_related_case_property" && relatedFilters > 1)
+		return C.relatedInTwoFilters;
 	if (key === "commcare_blacklisted_owner_ids")
 		return ownersExpression ? C.ownersTwice : undefined;
 	if (
@@ -365,8 +425,6 @@ function keyFinding(
 		return undefined;
 	if (key === "x_commcare_endpoint_id") return C.endpointKey;
 	if (key === "x_commcare_data_registry") return C.registryKey;
-	if (key === "commcare_sort" || key.startsWith("x_commcare_"))
-		return C.sortKey;
 	return undefined;
 }
 
@@ -399,10 +457,8 @@ function readDefaultFilters(
 	const filters: SearchFilter[] = [];
 	const stored = cursor.peek("default_properties");
 	const entries = objectMembers(stored) ?? [];
-	const dedicatedOrder = cursor.peek("custom_sort_properties");
 	const prompts = cursor.peek("properties");
-	const builtInOrderOnly =
-		module.json.peek("doc_type") === "Module" &&
+	const builtInReceiver =
 		!cursor.peek("case_search_endpoint_id") &&
 		!cursor.peek("data_registry") &&
 		// Answers can replace the sort or send it to a different HQ receiver.
@@ -411,19 +467,18 @@ function readDefaultFilters(
 				!(objectMembers(prompts) ?? []).some(
 					(prompt) =>
 						prompt.is_group !== true &&
+						prompt.exclude !== true &&
 						typeof prompt.name === "string" &&
 						BUILT_IN_ORDER_REQUEST_OVERRIDES.has(prompt.name),
 				))) &&
-		(dedicatedOrder === undefined ||
-			(Array.isArray(dedicatedOrder) && dedicatedOrder.length === 0)) &&
 		entries.every(
 			(entry) =>
-				entry.property === "commcare_sort" || entry.property === "_xpath_query",
+				entry.property !== "x_commcare_endpoint_id" &&
+				entry.property !== "x_commcare_data_registry",
 		);
 	const orderEntries = entries.filter(
 		(entry) => entry.property === "commcare_sort",
 	);
-	const singleBuiltInOrder = builtInOrderOnly && orderEntries.length === 1;
 	const literalSortText = (value: unknown): string | undefined => {
 		if (typeof value !== "string") return undefined;
 		const syntax = readFormSyntax(value);
@@ -431,35 +486,27 @@ function readDefaultFilters(
 			? syntax.node.value
 			: undefined;
 	};
-	const blankList = (value: unknown) =>
-		value === undefined || (Array.isArray(value) && value.length === 0);
-	const literalOrders = orderEntries.map((entry) =>
+	const orderRows = entries.flatMap((entry, index) =>
+		entry.property === "commcare_sort" ? [index] : [],
+	);
+	const texts = orderEntries.map((entry) =>
 		literalSortText(entry.defaultValue),
 	);
-	const resetPositions = literalOrders.flatMap((text, index) =>
-		text !== undefined && readIndexResetOrderText(text) ? [index] : [],
+	const parsedRows =
+		builtInReceiver && texts.every((v): v is string => v !== undefined)
+			? readBuiltInOrderRows(texts)
+			: undefined;
+	const invalidRows = new Set<number>();
+	if (
+		builtInReceiver &&
+		texts.every((text): text is string => text !== undefined)
+	) {
+		for (const position of invalidOrderRows(texts))
+			invalidRows.add(orderRows[position]);
+	}
+	const ordersByRow = new Map(
+		orderRows.map((index, position) => [index, parsedRows?.[position]]),
 	);
-	const resetPosition = resetPositions[0] ?? -1;
-	const carriesIndexReset =
-		builtInOrderOnly &&
-		Array.isArray(stored) &&
-		stored.length === entries.length &&
-		blankList(prompts) &&
-		blankList(cursor.peek("additional_case_types")) &&
-		blankList(cursor.peek("additional_registry_cases")) &&
-		!holdsText(cursor, "custom_related_case_property") &&
-		cursor.peek("include_all_related_cases") !== true &&
-		cursor.peek("auto_launch") === true &&
-		cursor.peek("default_search") === true &&
-		cursor.peek("inline_search") !== true &&
-		resetPositions.length === 1 &&
-		literalOrders.every(
-			(text, index) =>
-				text !== undefined &&
-				(readRequestOrderText(text) ||
-					readIndexResetOrderText(text) ||
-					(index < resetPosition && readDiscardedOrderText(text))),
-		);
 	const markersOnly =
 		!hasPrompts &&
 		entries.length > 0 &&
@@ -472,7 +519,12 @@ function readDefaultFilters(
 		!hasPrompts &&
 		entries.length === 1 &&
 		entries[0]?.property === "_xpath_query" &&
-		isZeroInputText(entries[0]?.defaultValue);
+		isZeroInputText(entries[0]?.defaultValue) &&
+		!ctx.input.held?.explicitSearchRows.has(
+			ctx.input.resolver.uuidOf(
+				externalKey.searchFilter(module.uniqueId, "_xpath_query", 0),
+			),
+		);
 	const list = cursor.list(
 		"default_properties",
 		"DefaultCaseSearchProperty",
@@ -483,6 +535,11 @@ function readDefaultFilters(
 		"blacklisted_owner_ids_expression",
 	);
 	const relatedPropertySet = holdsText(cursor, "custom_related_case_property");
+	// Core sends every default filter's value, blank or not (`ValueQueryData.getValues`), so two
+	// filters under this key always reach HQ as two values.
+	const relatedFilters = entries.filter(
+		(entry) => entry.property === "x_commcare_custom_related_case_property",
+	).length;
 	const rows: SearchRow[] = [];
 	const requestTypes: string[] = [];
 	let relatedIdProperty: string | undefined;
@@ -531,32 +588,36 @@ function readDefaultFilters(
 			return;
 		}
 		if (property !== "_xpath_query") {
-			// A literal order is held among the filters, where it arrived; one
-			// naming a property Nova reserves is refused under its own entry.
-			let sortRefusal: ReturnType<typeof requestOrderTextRefusal>;
+			// A literal order stays among the filters at its original position.
+			const heldCalculation =
+				NAMING_KEYS.has(property) &&
+				ctx.input.held?.explicitSearchRows.has(
+					ctx.input.resolver.uuidOf(
+						externalKey.searchFilter(
+							module.uniqueId,
+							property,
+							names.get(property)?.length ?? 0,
+						),
+					),
+				) === true;
+			let indexClass: ReturnType<typeof defaultOrderIndexClass>;
 			let unmappedComparison = false;
-			if (property === "commcare_sort") {
+			if (property === "commcare_sort" && !heldCalculation) {
 				const text = literalSortText(value);
-				const reset =
-					text !== undefined && carriesIndexReset
-						? readIndexResetOrderText(text)
-						: undefined;
 				const parsedOrder =
 					text === undefined ? undefined : readRequestOrderText(text);
-				sortRefusal =
-					text === undefined ? undefined : requestOrderTextRefusal(text);
-				unmappedComparison =
-					text !== undefined &&
-					singleBuiltInOrder &&
-					unmappedSingleOrderComparison(text);
-				const discarded =
-					text !== undefined &&
-					carriesIndexReset &&
-					reset === undefined &&
-					parsedOrder === undefined
-						? readDiscardedOrderText(text)
-						: undefined;
-				const order = reset ?? parsedOrder?.order ?? discarded;
+				indexClass =
+					text === undefined ? undefined : defaultOrderIndexClass(text);
+				unmappedComparison = invalidRows.has(index);
+				const parsedRow = ordersByRow.get(index);
+				const order = parsedRow?.some((term) => term.comparison === "discarded")
+					? parsedRow
+					: (parsedOrder?.order ?? parsedRow);
+				const usesFallback = order?.some(
+					(term) =>
+						term.comparison === "indexed-fallback" ||
+						term.comparison === "discarded",
+				);
 				if (order !== undefined) {
 					const removedSuffix = parsedOrder?.removedSuffix;
 					const occurrence = names.get(property)?.length ?? 0;
@@ -573,14 +634,20 @@ function readDefaultFilters(
 						ok = false;
 						return;
 					}
-					const keyClaim =
-						reset === undefined && discarded === undefined
-							? C.defaultOrder
-							: C.defaultOrderFallback;
-					const valueClaim =
-						reset === undefined && discarded === undefined
-							? C.defaultOrderValue
-							: C.defaultOrderFallbackValue;
+					const keyClaim = usesFallback
+						? C.defaultOrderFallback
+						: indexClass === "reserved"
+							? C.sortReserved
+							: indexClass === "device-only"
+								? C.sortDeviceOnly
+								: C.defaultOrder;
+					const valueClaim = usesFallback
+						? C.defaultOrderFallbackValue
+						: indexClass === "reserved"
+							? C.sortReservedValue
+							: indexClass === "device-only"
+								? C.sortDeviceOnlyValue
+								: C.defaultOrderValue;
 					row.take("property", keyClaim, String).value;
 					row.take("defaultValue", valueClaim, String).value;
 					accounting.claimEntry(
@@ -614,29 +681,42 @@ function readDefaultFilters(
 				}
 			}
 			// The row's value is the filter the refusal names, and stands under its finding.
+			const calculatedSetting =
+				NAMING_KEYS.has(property) &&
+				(heldCalculation ||
+					!isLiteralValue(value) ||
+					(property === "commcare_sort" && !unmappedComparison));
 			const claim =
-				sortRefusal === "reserved"
-					? C.sortReserved
-					: sortRefusal === "device-only"
-						? C.sortDeviceOnly
-						: unmappedComparison
-							? C.unmappedOrderComparison
-							: keyFinding(
-									property,
-									value,
-									ownersExpression,
-									relatedPropertySet,
-								);
+				calculatedSetting &&
+				!(
+					property === "x_commcare_custom_related_case_property" &&
+					(relatedPropertySet || relatedFilters > 1)
+				)
+					? undefined
+					: unmappedComparison
+						? C.unmappedOrderComparison
+						: keyFinding(
+								property,
+								ownersExpression,
+								relatedPropertySet,
+								relatedFilters,
+							);
 			if (claim === undefined) {
-				if (
-					property === "case_type" ||
-					property === "x_commcare_custom_related_case_property"
-				) {
-					const parsed = readFormSyntax(value);
-					const name =
-						parsed.ok && parsed.node?.kind === "string"
-							? parsed.node.value
-							: undefined;
+				const parsed = readFormSyntax(value);
+				const name =
+					parsed.ok && parsed.node?.kind === "string"
+						? parsed.node.value
+						: undefined;
+				// HQ follows the ID saved under the literal name among each match's own saved
+				// properties (`utils.py::get_expanded_case_results`, `get_case_property(...,
+				// dynamic_only=True)`). A name Nova's catalog can hold is that property; any other
+				// literal stays the value the device sends, which finds no saved ID Nova holds.
+				const relatedName =
+					property === "x_commcare_custom_related_case_property" &&
+					name !== undefined &&
+					(isDeviceOnlyCaseProperty(name) ||
+						authoredCasePropertyNameSchema.safeParse(name).success);
+				if (!calculatedSetting && (property === "case_type" || relatedName)) {
 					if (
 						property === "x_commcare_custom_related_case_property" &&
 						name !== undefined &&
@@ -656,10 +736,7 @@ function readDefaultFilters(
 						property === "case_type" ? C.caseTypeKey : C.requestRelatedProperty;
 					const valid =
 						name !== undefined &&
-						(property === "case_type"
-							? CASE_TYPE_PATTERN.test(name)
-							: authoredCasePropertyNameSchema.safeParse(name).success &&
-								relatedIdProperty === undefined);
+						(property === "case_type" ? CASE_TYPE_PATTERN.test(name) : true);
 					if (!valid || name === undefined) {
 						accounting.circumstance("unrecognized", row.place, {
 							name: "schema:DefaultCaseSearchProperty.defaultValue",
@@ -698,7 +775,9 @@ function readDefaultFilters(
 					}
 					return;
 				}
-				const target = readSearchFilterTarget(property);
+				const target =
+					readSearchFilterTarget(property) ??
+					literalDateRangeSearchTarget(property);
 				const occurrence = names.get(property)?.length ?? 0;
 				addName(property, row);
 				if (target === undefined) {
@@ -714,19 +793,34 @@ function readDefaultFilters(
 					ok = false;
 					return;
 				}
-				const claim =
-					target.kind === "excluded-owners"
-						? C.ownersKey
-						: target.kind === "include-related-records"
-							? C.requestRelatedRecords
-							: "ancestors" in target && target.ancestors
-								? C.ancestorKey
-								: target.kind === "record-name" ||
-										target.kind === "attribute" ||
-										target.kind === "property"
-									? C.plainKey
-									: C.projectKey;
+				const literalSetting =
+					(property === "commcare_sort" ||
+						property === "x_commcare_custom_related_case_property") &&
+					isLiteralValue(value);
+				const claim = literalSetting
+					? C.literalRequestValue
+					: calculatedSetting
+						? C.runtimeKey
+						: target.kind === "excluded-owners"
+							? C.ownersKey
+							: target.kind === "include-related-records"
+								? C.requestRelatedRecords
+								: "ancestors" in target && target.ancestors
+									? C.ancestorKey
+									: target.kind === "record-name" ||
+											target.kind === "attribute" ||
+											target.kind === "property"
+										? C.plainKey
+										: C.projectKey;
 				row.take("property", claim, String).value;
+				if (target.kind === "result-order") {
+					accounting.claimEntry(
+						{ json: row, key: "property" },
+						claim.entry,
+						"csql-key:commcare_sort",
+						row.place,
+					);
+				}
 				if (property === "owner_id")
 					accounting.claimEntry(
 						{ json: row, key: "property" },
@@ -802,14 +896,34 @@ function readDefaultFilters(
 			"csql-key:_xpath_query",
 			row.place,
 		);
-		// Nova's zero-input row: a search with no fields and no filter.
-		if (zeroInput)
+		// A literal match-all may stand alone or among any number of other request rows.
+		if (isZeroInputText(value)) {
 			accounting.claimEntry(
 				{ json: row, key: "defaultValue" },
 				C.zeroInput.entry,
 				"csql-fn:match-all",
 				row.place,
 			);
+			if (!zeroInput) {
+				const occurrence = names.get(property)?.length ?? 0;
+				const uuid = accounting.identity(
+					ctx.identities.claim(
+						externalKey.searchFilter(module.uniqueId, property, occurrence),
+						`${module.uniqueId}/search/filter/${index}`,
+					),
+					row.place,
+					"schema:DefaultCaseSearchProperty.property",
+				);
+				if (uuid === undefined) {
+					ok = false;
+					return;
+				}
+				row.take("defaultValue", C.rowValue, String).value;
+				addName(property, row);
+				filters.push({ uuid, kind: "match-all" });
+				return;
+			}
+		}
 		rows.push({ index, text: value, cursor: row });
 	});
 	return {
@@ -1014,10 +1128,26 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 			searchPlace(module),
 		);
 		const offers = offersSearch(cursor);
+		const inactiveInline = inactiveInlineSearchSettings(
+			module.json.peek("search_config"),
+		);
+		const keptInlineKeys = inactiveInline
+			? ["inline_search", "auto_launch", "default_search"]
+			: [];
+		if (inactiveInline) {
+			const claims = WORKFLOW_CLAIMS.noSearchRows;
+			cursor.take("inline_search", claims.inlineSearch, Boolean).value;
+			cursor.take("auto_launch", claims.autoLaunch, Boolean).value;
+			cursor.take("default_search", claims.defaultSearch, Boolean).value;
+			ctx.writeDraft(() => {
+				module.module.heldInactiveSearchInline = inactiveInline;
+			});
+		}
 		// A menu with no case type lists no cases: a search it does not offer is its shell's,
 		// claimed as inactive, and one it offers is left unclaimed, which the accounting names.
 		if (module.module.caseType === undefined) {
 			if (!offers) {
+				readAdditionalSearchRecordTypes(ctx, module, cursor, false);
 				const name = readSearchResultsName(
 					ctx,
 					module,
@@ -1027,7 +1157,11 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 				deriveInactiveSearch(
 					module,
 					cursor,
-					name.claimed ? new Set(["instance_name"]) : new Set(),
+					new Set([
+						"additional_case_types",
+						...(name.claimed ? ["instance_name"] : []),
+						...keptInlineKeys,
+					]),
 				);
 				recordInactiveSearchRespellings(ctx, cursor);
 			}
@@ -1036,7 +1170,11 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 		const config: Partial<OrdinaryCaseSearchConfig> = {};
 		if (!offers) {
 			const settings = readSearchSettings(ctx, module, cursor, false, config);
-			deriveInactiveSearch(module, cursor, settings.claimed);
+			deriveInactiveSearch(
+				module,
+				cursor,
+				new Set([...settings.claimed, ...keptInlineKeys]),
+			);
 			recordInactiveSearchRespellings(ctx, cursor);
 			if (
 				settings.owners !== undefined &&
@@ -1079,7 +1217,7 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 			...filters.filters.flatMap((row) => ("order" in row ? row.order : [])),
 			...(readDedicatedOrder(cursor.peek("custom_sort_properties")) ?? []),
 		]
-			.filter((term) => term.comparison !== "discarded")
+			.filter((term) => term.comparison !== "discarded" && !term.literalKey)
 			.map((term) => term.property)
 			.filter((property) => !CASE_NODE_ATTRIBUTE_PROPERTIES.has(property));
 		const properties = [
@@ -1195,6 +1333,15 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 			filters.coveredSettings,
 		);
 		const search: OrdinaryCaseSearchConfig = { ...config, ...(workflow ?? {}) };
+		// Standalone Search owns a flag-dependent remote selection datum.
+		// An inline form entry uses the menu's list datum with all its types.
+		if (
+			ctx.input.advancedCaseSearchApplied === false &&
+			search.formsReadSearch !== true &&
+			search.projectSearch === undefined &&
+			sourceOffersAdditionalCaseTypes(ctx.input.source.raw, module.uniqueId)
+		)
+			search.resultRecordTypes = "primary-only";
 		// Search fields turn the search on with Nova's own settings, as a settings object that holds
 		// none does (`effectiveCaseSearchConfig`), so a search with fields and no setting is read
 		// with no settings object (`emptySearchSettingsBesideFieldsAreAbsent`).
@@ -1702,9 +1849,11 @@ function settleEachSearch(ctx: ReadContext, app: DraftApp): void {
 		const reading = readings.get(module.uuid);
 		if (reading === undefined) continue;
 		if (!reading.whole || ctx.doc.modules[module.uuid] === undefined) {
-			for (const prompt of reading.prompts)
+			for (const prompt of reading.prompts) {
 				if (prompt.validationRule !== undefined)
 					settleDeferredRefusal(ctx, prompt.validationRule);
+				toldGuardAsRead(ctx, prompt);
+			}
 			coverUnsettledRows(ctx, reading);
 			continue;
 		}
@@ -1719,9 +1868,215 @@ function settleEachSearch(ctx: ReadContext, app: DraftApp): void {
 		if (!reading.usesProjectSearch) fieldsOverAnotherType(ctx, reading);
 		placed.push(reading);
 	}
-	settleUntoldChecks(ctx, placed);
-	for (const reading of placed)
+	const settled = settleToldChecks(ctx, placed);
+	settleUntoldChecks(ctx, settled);
+	for (const reading of settled)
 		settleSearchSettings(ctx, reading.module, reading.cursor, reading.prompts);
+}
+
+/** A told check read as its message tells: Nova's guard alone, or the field's rule before it. */
+function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
+	if (prompt.toldGuard === undefined) return;
+	prompt.toldGuard.recordText(true);
+	if (prompt.validationRule === undefined)
+		prompt.toldGuard.check.derived("test", PROMPT_CLAIMS.validationGuard);
+	else settleDeferredClaims(ctx, prompt.validationRule);
+}
+
+/**
+ * A check whose message names a guard's sentence (`prompts.ts::PromptReading.toldGuard`) is
+ * Nova's guard, alone or after the field's rule, only where it is the guard Nova's publish joins
+ * to that field (`settings.ts::projectedRuntimeGuards`): the stored test ends with that guard's
+ * clauses and the sentence is that guard's, or the guard read alone holds part of its clauses,
+ * which the first publish completes (`settings.ts::partOfGuard`). Nova guards no field of a project search, whose
+ * answers HQ sends as they are, and no field of a menu's own Search whose answer the search's
+ * query never quotes; a field it does guard may hold a check whose clauses or sentence are
+ * another's. Wherever the message's word is not borne out, the guard's clauses and sentence are
+ * the field's own, and CommCare runs the check whole: Web Apps refuses an answer it fails before
+ * searching (`RemoteQuerySessionManager.validateUserAnswers`, the same on every search), and
+ * Android runs no check. So the check is read as one whose message names no guard is
+ * (`settleUntoldChecks`), held where Nova types it and refused for its own reason where not:
+ * - on a field Nova doesn't guard, the whole test is the rule and the whole text its message;
+ * - on a field Nova guards whose test holds none of the guard's clauses in place, the whole test
+ *   is the rule, the message as told where the sentence is that guard's (the publish joins the
+ *   guard to the rule and prints the stored text), else the whole text kept as the field's own
+ *   (`keepMessage`), the guard joined at the first publish (`search-value-guards`);
+ * - on a field Nova guards whose test holds the guard's clauses under another sentence, or in
+ *   another place, the clauses before and around them are the rule, placed as stored, with the
+ *   whole text kept as the field's own.
+ * Returns `readings` with each check read so holding its rule's registration where the rule is
+ * held (`PromptReading.validationRule`, which a guard read alone had none of) and, where its
+ * message is the whole text, that text, the one the settle compares the projection's with
+ * (`PromptReading.validationText`).
+ */
+function settleToldChecks(
+	ctx: ReadContext,
+	readings: readonly SearchReading[],
+): SearchReading[] {
+	return readings.map((reading) => {
+		const told = reading.prompts.filter(
+			(prompt) => prompt.toldGuard !== undefined,
+		);
+		const mod = ctx.doc?.modules[reading.module.uuid];
+		if (told.length === 0 || ctx.doc === undefined || mod === undefined)
+			return reading;
+		const guards = projectedRuntimeGuards(ctx, ctx.doc, mod, told);
+		const settled = new Map<PromptReading, PromptReading>();
+		for (const prompt of told) {
+			const own = prompt.toldGuard;
+			if (own === undefined) continue;
+			const index = prompt.validationRule;
+			// A rule the expression stage refused stands refused for its own reason, guard or not.
+			const ruleHeld = index === undefined || claimsDeferred(ctx, index);
+			const stored = own.check.peek("test");
+			const guard = guards.get(prompt.cursor.pointer);
+			const ending =
+				guard === undefined || typeof stored !== "string"
+					? undefined
+					: guardEnding(stored, guard.test);
+			const named = guard?.message.key === own.key;
+			if (
+				!ruleHeld ||
+				typeof stored !== "string" ||
+				(ending !== undefined &&
+					named &&
+					ending.guardPositions === undefined &&
+					ending.whole === (index === undefined)) ||
+				// Part of the guard alone, whose first publish adds the rest (`search-value-guards`).
+				(guard !== undefined &&
+					named &&
+					index === undefined &&
+					partOfGuard(stored, guard.test))
+			) {
+				toldGuardAsRead(ctx, prompt);
+				continue;
+			}
+			// The sentence is the guard's Nova joins, whose clauses the publish joins to the rule.
+			const messageAsTold =
+				guard !== undefined &&
+				ending === undefined &&
+				named &&
+				index !== undefined;
+			const held = readToldCheck(ctx, reading.module, prompt, own, index, {
+				rule: ending?.rule ?? stored,
+				messageAsTold,
+				keepMessage: guard !== undefined && !messageAsTold,
+				...(ending?.rule !== undefined &&
+					ending.guardPositions !== undefined && {
+						guardPositions: ending.guardPositions,
+					}),
+			});
+			settled.set(prompt, {
+				...prompt,
+				...(held !== undefined && { validationRule: held }),
+				...(!messageAsTold && { validationText: own.texts }),
+			});
+		}
+		if (settled.size === 0) return reading;
+		return {
+			...reading,
+			prompts: reading.prompts.map((prompt) => settled.get(prompt) ?? prompt),
+		};
+	});
+}
+
+/**
+ * `prompt`'s told check read as its field's own (`settleToldChecks`): `rule`, the source's text of
+ * the stored test or of its clauses around Nova's guard, as the field's one rule, its claims made
+ * at the check's test, with the message as told apart from the guard's sentence
+ * (`messageAsTold`) or the whole stored text, kept as the field's own beside Nova's guard where
+ * `keepMessage`. Returns the rule's registration where the rule is held.
+ */
+function readToldCheck(
+	ctx: ReadContext,
+	module: DraftModule,
+	prompt: PromptReading,
+	told: NonNullable<PromptReading["toldGuard"]>,
+	ruleIndex: number | undefined,
+	how: {
+		readonly rule: string;
+		readonly messageAsTold: boolean;
+		readonly keepMessage: boolean;
+		readonly guardPositions?: number[];
+	},
+): number | undefined {
+	const held = ctx.doc;
+	if (held === undefined) return undefined;
+	told.recordText(how.messageAsTold);
+	const at = { json: told.check, key: "test" };
+	if (ruleIndex !== undefined) {
+		dropDeferredClaims(ctx, ruleIndex);
+		// The expression stage's records of the rule told apart describe a tree no longer held.
+		const path = `${told.check.pointer}/test`;
+		const rewrites = ctx.facts.rewrites;
+		for (let i = rewrites.length - 1; i >= 0; i--)
+			if (rewrites[i]?.pointer === path) rewrites.splice(i, 1);
+	}
+	const registration = { ...told.whole, text: how.rule };
+	const index = ruleIndex ?? ctx.pending.register(registration, at);
+	const trial = withCandidate(held, (draft) => {
+		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
+			(one) => one.uuid === prompt.uuid,
+		);
+		if (field && field.kind !== "hidden" && !field.validation)
+			field.validation = { rule: pendingPlaceholder("condition") };
+	});
+	const result = readExpressions(trial, [registration], expressionEnvOf(ctx));
+	const claims = result.claims.filter((claim) => claim.source === 0);
+	for (const claim of claims) applyExpressionClaim(ctx, claim, at);
+	for (const row of result.circumstances)
+		if (row.source === 0) applyExpressionCircumstance(ctx, row, at);
+	const expression = result.bound[0];
+	if (expression === undefined) return undefined;
+	const level = result.levels.get(0);
+	ctx.pending.replaceOutcome(index, {
+		expression,
+		claims,
+		claim: claims.find((claim) => claim.key === registration.key),
+		...(level === undefined ? {} : { level }),
+	});
+	for (const { source, ...rewrite } of result.rewrites)
+		if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
+	const asRead = held.modules[module.uuid]?.caseListConfig?.searchInputs.find(
+		(one) => one.uuid === prompt.uuid,
+	);
+	const message = how.messageAsTold
+		? asRead?.kind === "hidden"
+			? undefined
+			: asRead?.validation?.message
+		: sourceText(ctx, told.texts);
+	ctx.doc = withCandidate(result.doc, (draft) => {
+		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
+			(one) => one.uuid === prompt.uuid,
+		);
+		if (field === undefined || field.kind === "hidden") return;
+		field.validation = {
+			rule: expression as never,
+			...(message !== undefined &&
+				message !== "" && {
+					message,
+					...(how.keepMessage && { keepMessage: true as const }),
+				}),
+			...(how.guardPositions !== undefined && {
+				guardPositions: how.guardPositions,
+			}),
+		};
+	});
+	// A told message names a guard's sentence, so it is never blank.
+	if (!how.messageAsTold && message !== "")
+		ctx.translations.set(
+			makeTranslationUnitId("search-input", prompt.uuid, "validation-message"),
+			"text",
+			translatedTexts(ctx, told.texts),
+		);
+	if (ruleIndex === undefined)
+		ctx.searchChecks.push({
+			moduleUuid: module.uuid,
+			inputUuid: prompt.uuid,
+			check: told.check,
+			place: searchPlace(module),
+		});
+	return index;
 }
 
 /** Match a customized guard by its actual generated test after all search rows are placed.
@@ -1768,6 +2123,11 @@ function settleUntoldChecks(
 	if (!source) return;
 	for (const [key, group] of groups) {
 		const sentence = group[0].ending.message.message;
+		const knownJoin = group.some(({ ending, texts }) =>
+			ending.whole
+				? !!texts[source]
+				: texts[source]?.endsWith(` ${sentence}`) === true,
+		);
 		const texts = recordFromEntries(
 			codes.flatMap((code) => {
 				const alone = group.find(
@@ -1781,7 +2141,7 @@ function settleUntoldChecks(
 				return text ? [[code, text] as const] : [];
 			}),
 		);
-		if (Object.keys(texts).length > 0)
+		if (knownJoin && Object.keys(texts).length > 0)
 			ctx.translations.set(
 				makeTranslationUnitId("system", "search-validation", key),
 				"text",
@@ -1804,53 +2164,74 @@ function settleUntoldChecks(
 			const usesNativeMessage =
 				(ending.whole || rule !== undefined) &&
 				codes.every((code) => (stored[code] ?? "") === "");
-			let kept =
+			const joined =
+				knownJoin && codes.every((code) => ownMessages[code]?.trim());
+			const keepOwnMessage =
+				rule !== undefined &&
+				!joined &&
+				codes.every((code) => stored[code]?.trim());
+			const fieldMessages = keepOwnMessage ? stored : ownMessages;
+			const kept =
 				usesNativeMessage ||
 				(ending.whole
 					? codes.every(
 							(code) => stored[code] !== "" && stored[code] === texts[code],
 						)
-					: !!rule && codes.every((code) => ownMessages[code]?.trim()));
+					: rule !== undefined && (joined || keepOwnMessage));
 			if (kept && rule) {
 				const registration = ctx.pending.list()[index];
 				const { deferRefusal: _defer, ...own } = registration;
+				// The first attempt may have removed the unbound validation. Reopen
+				// its slot without changing the surrounding Search field.
+				const trial = withCandidate(held, (draft) => {
+					const field = draft.modules[
+						module.uuid
+					]?.caseListConfig?.searchInputs.find(
+						(one) => one.uuid === prompt.uuid,
+					);
+					if (field && field.kind !== "hidden" && !field.validation)
+						field.validation = { rule: pendingPlaceholder("condition") };
+				});
 				const result = readExpressions(
-					held,
+					trial,
 					[{ ...own, text: rule }],
 					expressionEnvOf(ctx),
 				);
-				if (!result.bound[0]) kept = false;
-				else {
-					ctx.doc = result.doc;
-					for (const claim of result.claims)
-						if (claim.source === 0) applyExpressionClaim(ctx, claim, point);
+				const expression = result.bound[0];
+				if (expression === undefined) {
+					// The text can be retained. Report only the authored rule's
+					// failure so the transport and its message don't hide it.
+					settleDeferredRefusal(ctx, index);
+					continue;
 				}
+				ctx.doc = result.doc;
+				const claims = result.claims.filter((claim) => claim.source === 0);
+				const level = result.levels.get(0);
+				ctx.pending.replaceOutcome(index, {
+					expression,
+					claims,
+					claim: claims.find((claim) => claim.key === own.key),
+					...(level === undefined ? {} : { level }),
+				});
+				for (const claim of claims) applyExpressionClaim(ctx, claim, point);
+				for (const { source, ...rewrite } of result.rewrites)
+					if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
 			}
+			// A check with no message in any language is always kept with Core's own
+			// message (`usesNativeMessage`: `guardEnding` gives every ending a whole
+			// guard or a rule), so a check left here holds text in some language that
+			// Nova cannot read as its own message beside the guard's. A check with no
+			// message that Nova's publish would print otherwise is the settings'
+			// own finding (`settings.ts::settleSearchSettings`).
 			if (!kept) {
 				const place = searchPlace(module);
-				if (Object.values(stored).every((text) => text === "")) {
-					const claim = SETTING_CLAIMS.checkWithoutMessageGuarded;
-					const detail = { name: prompt.name };
-					ctx.accounting.findingAt(
-						claim,
-						place,
-						`${prompt.cursor.pointer}/validations`,
-						detail,
-					);
-					settleDeferredRefusal(
-						ctx,
-						index,
-						manifestFindingOf(claim, place, detail),
-					);
-				} else {
-					const detail = { name: "schema:Assertion.text" };
-					ctx.accounting.circumstance("unrecognized", place, detail);
-					settleDeferredRefusal(
-						ctx,
-						index,
-						circumstanceFinding("unrecognized", place, detail),
-					);
-				}
+				const detail = { name: "schema:Assertion.text" };
+				ctx.accounting.circumstance("unrecognized", place, detail);
+				settleDeferredRefusal(
+					ctx,
+					index,
+					circumstanceFinding("unrecognized", place, detail),
+				);
 				if (rule) untoldRuleRefusal(ctx, held, index, rule);
 				continue;
 			}
@@ -1861,8 +2242,13 @@ function settleUntoldChecks(
 				if (!input || input.kind === "hidden") return;
 				if (ending.whole && !usesNativeMessage) delete input.validation;
 				else if (input.validation) {
+					if (ending.guardPositions !== undefined)
+						input.validation.guardPositions = ending.guardPositions;
 					if (usesNativeMessage) delete input.validation.message;
-					else input.validation.message = ownMessages[source];
+					else {
+						input.validation.message = fieldMessages[source];
+						if (keepOwnMessage) input.validation.keepMessage = true;
+					}
 				}
 			});
 			if (!ending.whole && !usesNativeMessage)
@@ -1873,7 +2259,7 @@ function settleUntoldChecks(
 						"validation-message",
 					),
 					"text",
-					translatedTexts(ctx, ownMessages),
+					translatedTexts(ctx, fieldMessages),
 				);
 			replaceDeferredRefusal(ctx, index);
 			if (ending.whole)

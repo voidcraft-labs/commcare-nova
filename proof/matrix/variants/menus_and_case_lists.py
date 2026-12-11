@@ -103,6 +103,25 @@ def conditional_registration_returning_to_search(authoring, app_id):
     })
 
 
+def child_menu_reading_a_grouped_root_case(authoring, app_id):
+    """Follow-ups' list laid out as a tile grouped by each case's parent, with Tools under it showing its survey in
+    Follow-ups' menu, and Calculators at the top level. HQ's build carries Follow-ups' group of parents into the
+    survey's entry, and Follow-ups, listing that survey beside its follow-up, asks for no case first."""
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/4/root_module_id", None),
+        ("/modules/3/root_module_id", {"$menu": 2}),
+        ("/modules/3/put_in_root", True),
+        ("/modules/2/case_details/short/case_tile_template", "custom"),
+        *_tile_cells(2, 0, 0),
+        (
+            "/modules/2/case_details/short/case_tile_group",
+            {"index_identifier": "parent", "header_rows": 1, "doc_type": "CaseTileGroupConfig"},
+        ),
+    )
+
+
 def child_menu_registering_its_root_s_case_type(authoring, app_id):
     """Tools made a list of households under Follow-ups, whose first form chooses a household, its own form registering
     one."""
@@ -458,6 +477,14 @@ def callout_with_unspaced_integer_sum(authoring, app_id):
     named_callout(authoring, app_id, value="1+2")
 
 
+def callout_without_a_name(authoring, app_id):
+    """Patients' fixed-text lookup with an empty name, as HQ's import keeps it: the Case List page asks for a
+    name (``case_list_lookup.html``, a required input), and HQ's build then writes the lookup with none
+    (``suite_xml/sections/details.py``, ``name=detail.lookup_name or None``)."""
+    fixed_text_callout(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_name", "")
+
+
 def callout_with_partly_spaced_integer_sum(authoring, app_id):
     """The legacy worker spelling with just one space remains held for review."""
     named_callout(authoring, app_id, value="1+ 2")
@@ -479,6 +506,20 @@ def fixed_text_callout(authoring, app_id):
     )
 
 
+def fixed_text_callout_with_stray_spaces(authoring, app_id):
+    """Patients' fixed-text lookup whose name and action keep a stray space as HQ's import stores them. Android reads
+    both untrimmed (``CalloutParser.parse``), draws no name on a case list's lookup
+    (``EntitySelectSearchUI.setupActionImage``) and starts the Intent the action names as written
+    (``EntitySelectCalloutSetup.buildCalloutIntent``)."""
+    fixed_text_callout(authoring, app_id)
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/0/case_details/short/lookup_action", "org.example.SCAN "),
+        ("/modules/0/case_details/short/lookup_name", " Scan a card"),
+    )
+
+
 def fixed_text_callout_with_worker_name(authoring, app_id):
     """Patients' lookup passes the signed-in worker's username beside a fixed argument."""
     fixed_text_callout(authoring, app_id)
@@ -486,6 +527,18 @@ def fixed_text_callout_with_worker_name(authoring, app_id):
         {"key": "mode", "value": "'scan'"},
         {"key": "worker", "value": "instance('commcaresession')/session/context/username"},
     ])
+
+
+def fixed_text_callout_with_worker_name_and_session(authoring, app_id):
+    """A worker-name column makes the opening command load the session."""
+    fixed_text_callout_with_worker_name(authoring, app_id)
+    pointer = "/modules/0/case_details/short/columns/0"
+    _set_each(
+        authoring,
+        app_id,
+        (f"{pointer}/field", "instance('commcaresession')/session/context/username"),
+        (f"{pointer}/useXpathExpression", True),
+    )
 
 
 def fixed_text_callout_with_count(authoring, app_id, *, indexed=True):
@@ -551,6 +604,42 @@ def fixed_text_callout_with_affixed_property_confidence(authoring, app_id):
     fixed_text_callout_with_confidence(authoring, app_id)
     ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_field_template",
                  "concat('Key: ', scan_id, '-v1')")
+
+
+def callout_with_ordered_protocol_rows(authoring, app_id):
+    """Android keeps repeated argument and evaluation rows when the editor saves."""
+    fixed_text_callout(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_extras", [
+        {"key": "force_xpath_parsing", "value": "'yes'"},
+        {"key": "mode", "value": "properties/mode"},
+        {"key": "force_xpath_parsing", "value": "yes"},
+        {"key": "mode", "value": "3  *  4"},
+        {"key": "tag", "value": "concat( 'visit-', substr('north', 0, 2) )"},
+        {"key": "region", "value": "North district"},
+    ])
+
+
+def callout_with_calculated_result_key(authoring, app_id):
+    """The Android companion matches the value of an expression on a case row."""
+    callout_with_ordered_protocol_rows(authoring, app_id)
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/0/case_details/short/lookup_display_results", True),
+        ("/modules/0/case_details/short/lookup_field_template",
+         "concat('id:', substring-after(scan_id, '-'))"),
+        ("/modules/0/case_details/short/lookup_field_header", {"en": "Match"}),
+    )
+
+
+def callout_with_cleared_result_key(authoring, app_id):
+    fixed_text_callout_with_confidence(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_field_template", None)
+
+
+def callout_with_whitespace_result_key(authoring, app_id):
+    fixed_text_callout_with_confidence(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_field_template", " ")
 
 
 def case_id_callout_without_result_heading(authoring, app_id):
@@ -1021,6 +1110,51 @@ def registration_under_a_first_menu_with_different_case_types(authoring, app_id)
     _second_case_type_on_another_command(authoring, app_id)
 
 
+def registration_of_another_type_under_a_first_menu(authoring, app_id):
+    """Follow-ups under the households' first menu following patients, its Register opening a patient from a
+    registration whose session holds no household, the households' own Register cleared, as HQ's validator
+    asks of a host whose type the form does not register."""
+    registration_under_a_display_only_menu_sharing_its_case(authoring, app_id)
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/1/case_list_form/form_id", None),
+        ("/modules/0/case_type", "patient"),
+        ("/modules/2/case_type", "patient"),
+    )
+
+
+_CONDITION_ALWAYS = {"type": "always", "question": None, "answer": None, "operator": "=", "doc_type": "FormActionCondition"}
+
+
+def registration_of_another_type_opening_a_household_under_a_first_menu(authoring, app_id):
+    """The registration above, opening a household beside its patient: HQ gives that subcase a new-case datum of
+    the household type (``entries.py::EntriesHelper.get_new_case_id_datums_meta``), which the return matches to the
+    households' first-menu ``case_id`` by type (``workflow.py::_find_best_match``) and carries ahead of Follow-ups'
+    patient list."""
+    registration_of_another_type_under_a_first_menu(authoring, app_id)
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/forms/0/actions/subcases/-",
+        {
+            "case_type": "household",
+            "name_update": {
+                "question_path": "/data/head_name",
+                "update_mode": "always",
+                "doc_type": "ConditionalCaseUpdate",
+            },
+            "repeat_context": "",
+            "relationship": "child",
+            "condition": _CONDITION_ALWAYS,
+            "reference_id": "parent",
+            "case_properties": {},
+            "close_condition": {**_CONDITION_ALWAYS, "type": "never"},
+            "doc_type": "OpenSubCaseAction",
+        },
+    )
+
+
 
 def search_only_column_in_a_tile(authoring, app_id):
     """Follow-ups' list laid out as a tile, its search-only village column given a cell."""
@@ -1316,12 +1450,36 @@ def tile_grouped_by_an_invalid_index(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "-my-parent", with_body=True)
 
 
+def tile_grouped_by_an_unclosed_filter(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "parent[", with_body=True)
+
+
 def tile_grouped_by_a_dotted_index(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "my.parent", with_body=True)
 
 
+def tile_grouped_by_web_apps_connection(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "ʰ/@relationship", with_body=True)
+
+
+def tile_grouped_by_missing_connection_attribute(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "my.parent/@nonexistent", with_body=True)
+
+
+def tile_grouped_by_missing_filtered_attribute(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "*[@relationship = 'child'][2]/@routeLabel", with_body=True)
+
+
+def tile_grouped_by_last_position(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "*[last()]/@relationship", with_body=True)
+
+
 def tile_grouped_by_a_spaced_index(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "my parent", with_body=True)
+
+
+def tile_grouped_by_a_parent_step_after_the_index(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "../case_name", with_body=True)
 
 
 def tile_grouped_by_an_index_path(authoring, app_id):
@@ -1344,7 +1502,56 @@ def tile_grouped_by_an_index_relationship(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "parent/@relationship", with_body=True)
 
 
-def _tile_grouped_by_index(authoring, app_id, identifier, *, with_body):
+def tile_grouped_by_the_current_case_s_name(authoring, app_id):
+    """The parent connection groups a case only where the case's own name is Ada, as HQ's Case List page saves a
+    connection test on the case's fields (``proof/webapps/test_tiles.py``, the case-property selector)."""
+    _tile_grouped_by_index(authoring, app_id, "parent[../../case_name = 'Ada']", with_body=True)
+
+
+def tile_grouped_by_a_child_connection(authoring, app_id):
+    """The parent connection groups a case only where it is a child connection."""
+    _tile_grouped_by_index(authoring, app_id, "parent[@relationship = 'child']", with_body=True)
+
+
+def tile_grouped_by_the_first_connection_s_kind(authoring, app_id):
+    """Cases grouped by the kind of their first connection, whatever its name."""
+    _tile_grouped_by_index(authoring, app_id, "*[1]/@relationship", with_body=True)
+
+
+def tile_grouped_by_a_connection_that_has_a_kind(authoring, app_id):
+    """Cases grouped by their parent connection where it carries a kind, a test on the attribute's presence
+    (``parent[@relationship]``) that HQ's Case List page keeps as typed (``views/modules.py``,
+    ``CaseTileGroupConfig.index_identifier``)."""
+    _tile_grouped_by_index(authoring, app_id, "parent[@relationship]", with_body=True)
+
+
+def tile_heading_above_the_core_integer(authoring, app_id):
+    """A grouped tile whose heading counts one row more than Core's signed integer holds."""
+    _tile_grouped_by_index(authoring, app_id, "parent", with_body=True, header_rows=2_147_483_648)
+
+
+def tile_heading_below_the_core_integer(authoring, app_id):
+    """A grouped tile whose heading counts one row less than Core's signed integer holds."""
+    _tile_grouped_by_index(authoring, app_id, "parent", with_body=True, header_rows=-2_147_483_649)
+
+
+def tile_heading_at_the_core_integer_maximum(authoring, app_id):
+    """A grouped tile whose heading counts the most rows Core's signed integer holds."""
+    _tile_grouped_by_index(authoring, app_id, "parent", with_body=True, header_rows=2_147_483_647)
+
+
+def detail_selection_switches_unset(authoring, app_id):
+    """Patients' list with both selection switches unset, as HQ's Case List page saves them when its request
+    names neither (``views/modules.py::_update_short_details``)."""
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/0/case_details/short/multi_select", None),
+        ("/modules/0/case_details/short/auto_select", None),
+    )
+
+
+def _tile_grouped_by_index(authoring, app_id, identifier, *, with_body, header_rows=None):
     header = {
         "model": "case",
         "field": "name",
@@ -1383,7 +1590,11 @@ def _tile_grouped_by_index(authoring, app_id, identifier, *, with_body):
         ),
         (
             "/modules/1/case_details/short/case_tile_group",
-            {"doc_type": "CaseTileGroupConfig", "header_rows": 1 if with_body else 2, "index_identifier": identifier},
+            {
+                "doc_type": "CaseTileGroupConfig",
+                "header_rows": header_rows if header_rows is not None else 1 if with_body else 2,
+                "index_identifier": identifier,
+            },
         ),
     )
 
@@ -1519,6 +1730,23 @@ def follow_ups_shown_above_offering_registration(authoring, app_id):
             },
         ),
     )
+
+
+def dormant_registration_carries_menu_icon(authoring, app_id):
+    """Choose a registration image in HQ, hide the action, and name its file on an active menu."""
+    registration = _held(authoring, app_id)["modules"][0]["forms"][0]["unique_id"]
+    displayed = "jr://file/commcare/image/matrix-menu.png"
+    carried = "jr://file/commcare/image/matrix-register.png"
+    _pages.upload_picture(authoring, app_id, displayed)
+    _pages.upload_picture(authoring, app_id, carried)
+    _pages.save_module_attributes(authoring, app_id, 0, [("media_image", displayed)], "menu picture")
+    _pages.save_module_attributes(authoring, app_id, 1, [
+        ("case_list_form_id", registration),
+        ("case_list_post_form_workflow", "default"),
+        ("case_list_form_media_image", carried),
+    ], "register picture")
+    _pages.save_module_attributes(authoring, app_id, 1, [("put_in_root", "true")], "Display Only Forms")
+    _pages.save_ui_translations(authoring, app_id, {"en": {"modules.m0.icon": carried}})
 
 
 def formless_menu_showing_its_list(authoring, app_id):

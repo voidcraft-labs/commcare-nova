@@ -1,3 +1,4 @@
+import { verifiedGlobalChoiceFindings } from "@/lib/deployment/globalChoiceFixture";
 import { installationReviewNames } from "../targetIdentity";
 import "server-only";
 
@@ -22,6 +23,7 @@ import "server-only";
 
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { createHqSourceFlagReader } from "@/lib/commcare/client";
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import {
 	type HqAlignedModule,
 	readHqAppForReading,
@@ -30,7 +32,11 @@ import type { HqAppSource, HqMediaMapItem } from "@/lib/commcare/hq/appSource";
 import type { HqAppsSeen } from "@/lib/commcare/hq/apps";
 import { HQ_BRING_IN_READING_MAX_XML_NODES } from "@/lib/commcare/hq/bounds";
 import { sourceUsesCaseListActionSetting } from "@/lib/commcare/hq/caseListActionSetting";
-import { type HqFailure, hqReadCircumstance } from "@/lib/commcare/hq/failure";
+import {
+	classifyHqFailure,
+	type HqFailure,
+	hqReadCircumstance,
+} from "@/lib/commcare/hq/failure";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import {
 	publishedCaseBlocks,
@@ -51,7 +57,6 @@ import {
 	type ClaimRecord,
 	serializeClaimLog,
 } from "@/lib/commcare/reader/accounting";
-
 import { mintingResolver } from "@/lib/commcare/reader/identity";
 import { placeOrder } from "@/lib/commcare/reader/place";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
@@ -128,6 +133,11 @@ import {
 import { type AcceptedReading, acceptReadingSteps } from "./acceptance";
 import { adoptionExportBoundary } from "./adoptionBoundary";
 import { Pieces } from "./pieces";
+import {
+	readChoiceFixtures,
+	readingFixtureDigest,
+	readingLookupDeclarations,
+} from "./projectData/choiceFixtures";
 
 export { Pieces } from "./pieces";
 
@@ -155,11 +165,11 @@ import {
 	type HqMediaPlan,
 	hqMediaReferencesOf,
 	mediaLeftOutOf,
-	narrowDeclarationsByMedia,
 	planReadingMedia,
 	type ReadingMediaPlan,
 	readingMediaFindings,
 	readingMediaIndex,
+	readingMediaResolutionMightChange,
 	readingMediaRows,
 } from "./projectData/media";
 import {
@@ -199,6 +209,7 @@ export interface GatherInput {
 	 *  create publishes them (`mediaStore.ts::projectMediaStaging`), which the create discards
 	 *  when it ends. */
 	readonly stageMedia: MediaStaging | null;
+	readonly choiceScratch?: DisposableStack;
 	/** Stage and file-count events. `gatherReading` never emits `done` or `failed`. */
 	readonly onEvent: (event: ReadingEvent) => void;
 	readonly cancel?: AbortSignal;
@@ -220,6 +231,7 @@ export interface Fetched {
 	 *  holds none. */
 	readonly saveOnlyEditedApplied?: boolean;
 	readonly caseListActionsApplied?: boolean;
+	readonly advancedCaseSearchApplied?: boolean;
 }
 
 /** A clean read, held in memory for the length of one request and never stored. */
@@ -527,6 +539,7 @@ function readerInputFor(
 		| "data"
 		| "saveOnlyEditedApplied"
 		| "caseListActionsApplied"
+		| "advancedCaseSearchApplied"
 	>,
 	plan: ReadingMediaPlan | null,
 ): ReaderInput {
@@ -542,6 +555,7 @@ function readerInputFor(
 		lookup: fetched.data.lookups,
 		organization: fetched.data.organization,
 		sourceProjectFactories: fetched.data.sourceProjectFactories,
+		sourceSearchIndexingAvailable: fetched.data.sourceSearchIndexingAvailable,
 		suiteDetails: fetched.data.suiteDetails,
 		media: readingMediaIndex({ source: fetched.source, appId, plan }),
 		appStrings: readingAppStrings(readerLookupContext(fetched.data)),
@@ -551,6 +565,9 @@ function readerInputFor(
 		}),
 		...(fetched.caseListActionsApplied !== undefined && {
 			caseListActionsApplied: fetched.caseListActionsApplied,
+		}),
+		...(fetched.advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied: fetched.advancedCaseSearchApplied,
 		}),
 	};
 }
@@ -1256,6 +1273,7 @@ export async function gatherReading(
 		readingId: input.readingId,
 		appId: input.appId,
 		stageMedia: input.stageMedia,
+		choiceScratch: input.choiceScratch,
 		onEvent,
 		...(input.cancel !== undefined && { cancel: input.cancel }),
 		creds: credentials.creds,
@@ -1285,8 +1303,9 @@ export async function gatherFromHq(input: GatherFromHqInput): Promise<{
 	readonly claims: GatherClaims | null;
 }> {
 	const pieces = new Pieces(input.cancel);
+	const local = new DisposableStack();
 	try {
-		return await gatherFromHqWith(input, pieces);
+		return await gatherFromHqWith(input, pieces, input.choiceScratch ?? local);
 	} catch (error) {
 		if (!(error instanceof WorkCancelled)) throw error;
 		/* A reading whose caller cancelled it stops at its next step, and answers as a read of
@@ -1300,6 +1319,8 @@ export async function gatherFromHq(input: GatherFromHqInput): Promise<{
 			}),
 			claims: null,
 		};
+	} finally {
+		local.dispose();
 	}
 }
 
@@ -1318,6 +1339,7 @@ type GatherFromHqInput = Omit<GatherInput, "actor"> &
 async function gatherFromHqWith(
 	input: GatherFromHqInput,
 	pieces: Pieces,
+	scratch: DisposableStack,
 ): Promise<{
 	readonly result: GatherResult;
 	readonly facts: GatherFacts;
@@ -1398,6 +1420,14 @@ async function gatherFromHqWith(
 		return answer(accountOf([atApp("too-large")], appName, false));
 
 	const readFlag = createHqSourceFlagReader(creds, key.domain, { cancel });
+	let advancedCaseSearchApplied: boolean | undefined;
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
+		const flag = await readFlag("advanced-case-search");
+		if (flag.kind === "not-a-member")
+			return answer(stopOf(atApp("not-a-member")));
+		if (flag.kind === "failed") return answer(failedRead(flag.failure));
+		advancedCaseSearchApplied = flag.kind === "applied";
+	}
 	let caseListActionsApplied: boolean | undefined;
 	if (sourceUsesCaseListActionSetting(source.raw)) {
 		const flag = await readFlag("no-matches-registration");
@@ -1442,6 +1472,7 @@ async function gatherFromHqWith(
 			pieces,
 			modules,
 			places,
+			readFlag,
 			...(cancel !== undefined && { cancel }),
 		});
 	const projectData = await readData("when-source-reads");
@@ -1462,6 +1493,9 @@ async function gatherFromHqWith(
 		data: current,
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 	});
 	let run = await runReader(
 		pieces,
@@ -1533,19 +1567,56 @@ async function gatherFromHqWith(
 	}
 
 	const draft = first.draft;
+	/* A first bring-in offers every platform the app's content runs on. */
+	const choiceFixtures = await readChoiceFixtures(
+		creds,
+		data,
+		reads,
+		draft,
+		scratch,
+		cancel,
+		PLATFORMS,
+	);
+	if ("success" in choiceFixtures) {
+		const index = choiceFixtures.invalidFixtureIndex;
+		if (index)
+			return answer(
+				accountOf(
+					[
+						circumstanceFinding(
+							"table-index-unusable",
+							{ kind: "lookup-table", tag: index.table },
+							{ name: index.field },
+						),
+					],
+					appName,
+					false,
+				),
+			);
+		return answer(failedRead(classifyHqFailure(choiceFixtures, "lookup-rows")));
+	}
+	data = choiceFixtures.data;
 	tally.expressionRounds = draft.facts.expressionRounds;
+	const lookupChoices = await readingLookupDeclarations(data, reads, draft);
+	if (lookupChoices.needsMobileAccess(PLATFORMS))
+		return answer(stopOf(atApp("cannot-read-worker-data")));
+	const allowed = lookupChoices.declarations();
 	const planned = await pieces.at("the project data plan").run(() => {
 		const projectFindings = readingProjectDataFindingsFor(
 			data,
 			reads,
 			draft.doc,
 			mintingResolver(appId),
+			lookupChoices.findings,
 		);
 		const media = planReadingMedia({
 			source,
 			appId,
 			references: hqMediaReferencesOf(draft.facts),
-			runsOn: declaredBy(proposedChoice(choicesOf(draft)).runsOnlyOn),
+			runsOn: declaredBy(
+				proposedChoice(allowed.kind === "choices" ? allowed : choicesOf(draft))
+					.runsOnlyOn,
+			),
 		});
 		return { projectFindings, ...media };
 	});
@@ -1714,7 +1785,7 @@ export async function checkFetched(input: {
 	readonly actorUserId?: string;
 	readonly actorRole?: string;
 }): Promise<{
-	readonly result: Exclude<GatherResult, { kind: "stop" }>;
+	readonly result: GatherResult;
 	readonly facts: GatherFacts;
 }> {
 	const pieces = new Pieces();
@@ -1754,7 +1825,7 @@ async function checkWith(
 	tally: Tally,
 	scope: LogScope,
 ): Promise<{
-	readonly result: Exclude<GatherResult, { kind: "stop" }>;
+	readonly result: GatherResult;
 	readonly mediaClaims: readonly HqMediaClaim[];
 	/** What the reading met outside its source's keys, once the reader's outcome is judged; null
 	 *  before. */
@@ -1769,7 +1840,7 @@ async function checkWith(
 	let settled: Omit<SettledReads, "data"> | null = null;
 	let claims: ClaimLog | null = null;
 	const none = (
-		result: Exclude<GatherResult, { kind: "stop" }>,
+		result: GatherResult,
 		mediaClaims: readonly HqMediaClaim[] = [],
 	) => ({ result, mediaClaims, settled, claims });
 
@@ -1783,13 +1854,8 @@ async function checkWith(
 		);
 
 	/* 8.1 The reader once more, only where it must. */
-	const missing = plan.files.some(
-		(file) =>
-			Object.hasOwn(plan.verdicts, file.key) &&
-			plan.verdicts[file.key]?.kind === "missing",
-	);
 	let read: ReaderRun;
-	if (input.first !== undefined && !missing)
+	if (input.first !== undefined && !readingMediaResolutionMightChange(plan))
 		read = { kind: "outcome", outcome: input.first };
 	else {
 		read = await runReader(
@@ -1799,6 +1865,14 @@ async function checkWith(
 		);
 		if (read.kind === "outcome") claims = read.outcome.claims;
 	}
+	const lookupChoices =
+		read.kind === "outcome" && read.outcome.kind === "read"
+			? await readingLookupDeclarations(
+					data,
+					projectDataReadsOf(data, read.outcome),
+					read.outcome.draft,
+				)
+			: undefined;
 	const stage = await pieces.at("the stage").run(() => {
 		if (read.kind === "contract")
 			return { kind: "contract" as const, broke: read.broke };
@@ -1819,23 +1893,29 @@ async function checkWith(
 				],
 			};
 		const draft = outcome.draft;
+		if (!lookupChoices)
+			throw new Error("Missing lookup assessment for a completed reading.");
+		const allowed = lookupChoices.declarations();
+		const allowedDraft =
+			allowed.kind === "choices" ? { ...draft, declaration: allowed } : draft;
 		const hqPlan = planReadingMedia({
 			source,
 			appId,
 			references: hqMediaReferencesOf(draft.facts),
-			runsOn: declaredBy(proposedChoice(choicesOf(draft)).runsOnlyOn),
+			runsOn: declaredBy(proposedChoice(choicesOf(allowedDraft)).runsOnlyOn),
 		}).media;
 		const projectFindings = readingProjectDataFindingsFor(
 			data,
 			reads,
 			draft.doc,
 			mintingResolver(appId),
+			lookupChoices.findings,
 		);
 		/* 8.2 The files' findings. */
 		const files = readingMediaFindings({
 			media: hqPlan,
 			plan,
-			runsOn: offeredPlatforms(draft),
+			runsOn: offeredPlatforms(allowedDraft),
 		});
 		return {
 			kind: "read" as const,
@@ -1844,6 +1924,7 @@ async function checkWith(
 			reads,
 			hqPlan,
 			projectFindings,
+			lookupChoices,
 			files,
 		};
 	});
@@ -1881,6 +1962,8 @@ async function checkWith(
 		claims: [...hqPlan.claims, ...files.claims],
 	};
 	/* `files.findings` holds what the source alone says of the files too. */
+	if (stage.lookupChoices.needsMobileAccess(files.playsOn))
+		return none(stopOf(atApp("cannot-read-worker-data")));
 	const projectAndFiles = [...projectFindings, ...files.findings];
 	const findings = [
 		...unsummarizedBeside(unsummarized, projectAndFiles),
@@ -1896,7 +1979,7 @@ async function checkWith(
 			judgedPlan.claims,
 		);
 	}
-	const choices = narrowDeclarationsByMedia(draft.declaration, files.playsOn);
+	const choices = stage.lookupChoices.declarations(files.playsOn);
 	if (choices.kind !== "choices")
 		throw new Error(
 			"Every declaration was narrowed away by the files with no finding to say so. readingMediaFindings gives media-not-played-where-app-runs exactly where none is left; look at lib/deployment/reading/projectData/media.ts.",
@@ -1920,6 +2003,12 @@ async function checkWith(
 				...files.findings,
 			]),
 			lookup,
+			verifiedSources: (doc) =>
+				verifiedGlobalChoiceFindings(
+					data.sourceWorkerFixtures,
+					doc,
+					lookup.definitions,
+				),
 			mediaClaims: judgedPlan.claims,
 			media: { files: mediaFiles, rows: readingMediaRows(plan) },
 			heldExpansions: pieces.expansions,
@@ -1971,6 +2060,9 @@ async function checkWith(
 			plan,
 			judgedPlan,
 			playsOn: files.playsOn,
+			excludedTables: stage.lookupChoices.excludedTables,
+			permissionTables: stage.lookupChoices.permissionTables,
+			searchFindings: stage.lookupChoices.searchFindings,
 			choices,
 			accepted,
 			lookup,
@@ -2006,6 +2098,9 @@ async function checkWith(
 		);
 		return reviewDigestOf({
 			v: 3,
+			...(data.sourceIndices?.size && {
+				choiceFixtures: readingFixtureDigest(data),
+			}),
 			authority: {
 				appId,
 				...key,
@@ -2084,6 +2179,9 @@ function* reviewOf(input: {
 	readonly plan: ReadingMediaPlan;
 	readonly judgedPlan: HqMediaPlan;
 	readonly playsOn: readonly Platform[];
+	readonly excludedTables: ReadonlyMap<Platform, readonly Finding[]>;
+	readonly searchFindings: ReadonlyMap<Platform, readonly Finding[]>;
+	readonly permissionTables: ReadonlyMap<Platform, ReadonlySet<string>>;
 	readonly choices: Extract<DeclarationChoices, { kind: "choices" }>;
 	readonly accepted: Extract<AcceptedReading, { ok: true }>;
 	readonly lookup: LookupFixtureDataSnapshot;
@@ -2150,10 +2248,16 @@ function* reviewOf(input: {
 	const draftChoices = choicesOf(draft);
 	const proposalStands =
 		preselectedAt >= 0 &&
-		choices.choices[preselectedAt] ===
-			draftChoices.choices[draftChoices.proposed];
+		choices.choices[preselectedAt].runsOnlyOn ===
+			draftChoices.choices[draftChoices.proposed].runsOnlyOn &&
+		choices.choices[preselectedAt].split ===
+			draftChoices.choices[draftChoices.proposed].split;
+	/* "The app can run in Web Apps too, and you can choose that here" holds
+	 * only where the choices offered here run both platforms: a lookup table
+	 * or a file that keeps Web Apps out narrows these choices, not the draft's,
+	 * which judged the content alone. */
 	const runsOnWhy: ReadingReview["runsOnWhy"] =
-		proposalStands && draftChoices.narrowedByHq
+		proposalStands && choices.narrowedByHq
 			? "web-apps-off-in-hq"
 			: proposalStands && draftChoices.keepsWebApps
 				? "keeps-web-apps"
@@ -2172,6 +2276,17 @@ function* reviewOf(input: {
 			platform,
 			features: PLATFORM_FEATURE_IDS.filter((feature) => uses.has(feature)),
 			media: !input.playsOn.includes(platform),
+			...(input.searchFindings.has(platform) && {
+				searchFindings: input.searchFindings.get(platform),
+			}),
+			...(input.permissionTables.get(platform)?.size && {
+				workerAccessTables: [
+					...(input.permissionTables.get(platform) ?? []),
+				].sort(),
+			}),
+			...(input.excludedTables.get(platform)?.length && {
+				tableFindings: input.excludedTables.get(platform),
+			}),
 		};
 	});
 

@@ -128,6 +128,18 @@ describe("caseOperationSchema", () => {
 				links: [link],
 			},
 			{
+				action: "create",
+				target: { kind: "new" },
+				name: literal("Visit"),
+				rename: literal("Renamed"),
+			},
+			{
+				action: "create",
+				target: { kind: "new" },
+				name: literal("Visit"),
+				retype: "archived_visit",
+			},
+			{
 				action: "update",
 				target: { kind: "session" },
 				owner: { kind: "acting-user" },
@@ -155,18 +167,6 @@ describe("caseOperationSchema", () => {
 				action: "create",
 				target: { kind: "session" },
 				name: literal("Visit"),
-			},
-			{
-				action: "create",
-				target: { kind: "new" },
-				name: literal("Visit"),
-				rename: literal("Renamed"),
-			},
-			{
-				action: "create",
-				target: { kind: "new" },
-				name: literal("Visit"),
-				retype: "archived_visit",
 			},
 			{ action: "update", target: { kind: "new" } },
 			{

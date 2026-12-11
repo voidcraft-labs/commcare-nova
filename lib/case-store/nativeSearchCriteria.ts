@@ -17,6 +17,42 @@ export interface SearchMatcherFacts {
 	readonly ignoreLiterals: readonly string[];
 }
 
+/** A related case ID compares the terminal connection's stored ID directly. */
+function ancestorIdMatch(
+	parameter: CaseSearchParameter,
+	values: readonly string[],
+): Extract<CaseSearchCriterion, { kind: "index" }> | undefined {
+	const { target, field } = parameter;
+	if (
+		target.kind !== "attribute" ||
+		target.attribute !== "id" ||
+		!target.ancestors
+	)
+		return undefined;
+	const path = target.ancestors.map((step) => step.identifier);
+	return {
+		kind: "index",
+		field,
+		identifier: path[path.length - 1],
+		ancestors: path.slice(0, -1),
+		matchStoredId: true,
+		values,
+	};
+}
+
+function blankBesideRange(parameter: CaseSearchParameter): CaseSearchCriterion {
+	const { target, key } = parameter;
+	if (!("ancestors" in target) || !target.ancestors)
+		return { kind: "missing-property", key };
+	return (
+		ancestorIdMatch(parameter, [""]) ?? {
+			kind: "native",
+			parameter: { ...parameter, parentPathPrompt: true, values: [""] },
+			fuzzy: false,
+		}
+	);
+}
+
 /** Resolve native request keys after the authorized target's settings have
  * been loaded. Argument errors arise at HQ's request, even on an empty store.
  * Unknown index membership is decided per eligible row in SQL instead. */
@@ -71,6 +107,12 @@ export function resolveNativeSearchCriteria(
 			});
 			continue;
 		}
+		if (
+			target.kind === "property" &&
+			target.literalRangeOnly &&
+			(!hasRange || multiBlank)
+		)
+			throw invalid();
 		if (hasRange) {
 			const range = rangePrefix.exec(nonblank[0]);
 			if (
@@ -87,7 +129,7 @@ export function resolveNativeSearchCriteria(
 				key,
 				start: range[1],
 				end: range[2],
-				...(multiBlank && { blankTarget: target }),
+				...(multiBlank && { blankMatch: blankBesideRange(parameter) }),
 			});
 			continue;
 		}
@@ -118,21 +160,12 @@ export function resolveNativeSearchCriteria(
 				: stripped.some((v) => v.includes("'")))
 		)
 			throw invalid();
-		if (
-			target.kind === "attribute" &&
-			target.attribute === "id" &&
-			target.ancestors
-		) {
-			// HQ's ancestor @case_id equality walks reverse links directly,
-			// including cleared ids. It never looks up a case whose id is "".
-			const path = target.ancestors.map((step) => step.identifier);
-			out.push({
-				kind: "index",
-				field,
-				identifier: path[path.length - 1],
-				ancestors: path.slice(0, -1),
-				values: multiBlank ? [...stripped, ""] : stripped,
-			});
+		const linkedId = ancestorIdMatch(
+			parameter,
+			multiBlank ? [...stripped, ""] : stripped,
+		);
+		if (linkedId) {
+			out.push(linkedId);
 			continue;
 		}
 		if (target.kind === "link") {
@@ -145,20 +178,26 @@ export function resolveNativeSearchCriteria(
 			});
 			continue;
 		}
-		if (parameter.parentPathPrompt && facts.fuzzy) {
-			out.push({
-				kind: "unavailable",
-				reason: { kind: "parent-fuzzy-unavailable", field },
-			});
-			continue;
-		}
+		const separateAncestorBlank =
+			parameter.parentPathPrompt === true && multiBlank;
+		// CSQL compares the entire list to "closed" and gets false. A
+		// separate explicit blank term still tests for a missing status.
+		const matches =
+			target.kind === "attribute" &&
+			target.attribute === "status" &&
+			target.ancestors &&
+			stripped.length > 1
+				? ["open"]
+				: stripped;
 		out.push({
 			kind: "native",
 			parameter: {
 				...parameter,
-				values: multiBlank ? [...stripped, ""] : stripped,
+				values:
+					multiBlank && !separateAncestorBlank ? [...matches, ""] : matches,
 			},
 			fuzzy: facts.fuzzy,
+			...(separateAncestorBlank && { alsoMissingAncestor: true }),
 		});
 	}
 	return out;

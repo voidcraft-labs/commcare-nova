@@ -310,6 +310,14 @@ it.each(operationScenarios)(
 				);
 			}
 			if (scenario === "retype") {
+				expect(at("rename_promoted")).toBe(
+					`${base}/nova_condition_rename_promoted/rename_promoted`,
+				);
+				expect(
+					xpathEvidence(
+						bind(`${base}/nova_condition_rename_promoted`).relevant,
+					),
+				).toEqual(xpathEvidence("/data/enabled = 'yes'"));
 				expect(at("nova_close")).toBe(
 					`${base}/nova_condition_close/nova_close`,
 				);
@@ -540,7 +548,7 @@ it.each(operationScenarios)(
 	},
 );
 
-it("refuses the old repeated-key update fixture at admission", () => {
+it("admits the repeated-key update fixture for emission", () => {
 	const doc = caseOperationFixture("query");
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	const form = Object.values(doc.forms).find((form) => form.caseOperations);
@@ -557,11 +565,26 @@ it("refuses the old repeated-key update fixture at admission", () => {
 		runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(
 			(finding) => finding.code,
 		),
-	).toEqual([
-		"CASE_OPERATION_EXECUTION_ORDER",
-		"CASE_OPERATION_EXECUTION_ORDER",
-		"CASE_OPERATION_EXECUTION_ORDER",
-	]);
+	).toEqual([]);
+	const { data, model } = sourceOf(doc);
+	const scope = "/data/items/item/nova_operations";
+	const group = child(child(child(data, "items"), "item"), "nova_operations");
+	const blocks = blocksUnder(group, scope);
+	expect(
+		[...blocks.keys()].filter((name) => !name.startsWith("nova_guard_")),
+	).toEqual(sequence);
+	const caseIdBind = (operation: string) => {
+		const path = blocks.get(operation)?.path;
+		if (path === undefined) throw new Error(`No block for ${operation}`);
+		return one(
+			bindsOf(model).filter(
+				({ attribs }) => attribs.nodeset === `${path}/case/@case_id`,
+			),
+		).attribs.calculate;
+	};
+	expect(caseIdBind("create_visit")).toContain("nova-case-v1:");
+	for (const consumer of sequence.slice(1))
+		expect(caseIdBind(consumer)).toContain("create_visit/case/@case_id");
 });
 
 /** The form source HQ receives for the fixture's operation form. */

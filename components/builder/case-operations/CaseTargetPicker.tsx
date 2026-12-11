@@ -50,6 +50,8 @@ export interface TargetChoiceContext {
 	readonly newOnly: boolean;
 	/** Whether "no case" is legal: an unlink, on a link target only. */
 	readonly allowsNone: boolean;
+	/** This connection can read the submitting worker's own case. */
+	readonly offerWorkerRecord?: true;
 	/**
 	 * A target this slot may not point at because it names the operation's
 	 * OWN case: a case cannot connect to itself
@@ -61,7 +63,7 @@ export interface TargetChoiceContext {
 /** Whether two targets name the same case identity, for the self-check. */
 function sameTarget(left: CaseTarget, right: CaseTarget): boolean {
 	if (left.kind !== right.kind) return false;
-	if (left.kind === "session") return true;
+	if (left.kind === "session" || left.kind === "worker-record") return true;
 	if (left.kind === "op" && right.kind === "op") {
 		return left.opUuid === right.opUuid;
 	}
@@ -159,6 +161,11 @@ export function CaseTargetPicker({
 		: (selfReason(sessionTarget, context) ??
 			context.sessionUnavailableReason ??
 			rejectedReason(sessionTarget, effectiveVerdict));
+	const workerRecordTarget = { kind: "worker-record" } as const;
+	const workerRecordReason = context.offerWorkerRecord
+		? (selfReason(workerRecordTarget, context) ??
+			rejectedReason(workerRecordTarget, effectiveVerdict))
+		: undefined;
 	const expressionTarget = value?.kind === "expression" ? value : undefined;
 	const expressionReason = context.newOnly
 		? undefined
@@ -231,6 +238,18 @@ export function CaseTargetPicker({
 									disabled={sessionReason !== undefined}
 									onClick={() => onChange(sessionTarget)}
 								/>
+								{context.offerWorkerRecord && (
+									<Choice
+										active={value?.kind === "worker-record"}
+										title="The worker's record"
+										detail={
+											workerRecordReason ??
+											"Connect to the case CommCare keeps for the submitting worker"
+										}
+										disabled={workerRecordReason !== undefined}
+										onClick={() => onChange(workerRecordTarget)}
+									/>
+								)}
 								{context.priorCreates.map((create) => {
 									const target = { kind: "op", opUuid: create.uuid } as const;
 									const reason =

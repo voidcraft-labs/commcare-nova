@@ -196,6 +196,11 @@ describe("the entry of a registration emitted advanced", () => {
 			[
 				datumRefKey({ kind: "new-case" }),
 				datumRefKey({ kind: "new-child-case", caseType: "patient" }),
+				datumRefKey({
+					kind: "new-child-case",
+					caseType: "patient",
+					operation: PATIENT,
+				}),
 			].sort(),
 		);
 	});

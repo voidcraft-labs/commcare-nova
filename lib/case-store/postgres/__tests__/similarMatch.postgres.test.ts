@@ -23,8 +23,17 @@ import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
+import type { AppDatabase } from "@/lib/db/pg";
 import type { CaseType } from "@/lib/domain";
-import { match, not, prop } from "@/lib/domain/expression/builders";
+import {
+	dateCoerce,
+	datetimeCoerce,
+	literal,
+	match,
+	not,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
@@ -41,9 +50,7 @@ interface Vectors {
 		readonly searches: readonly {
 			readonly query: string;
 			readonly matches: readonly string[];
-			readonly preview?:
-				| "fuzzy-expansion-unavailable"
-				| "fuzzy-text-unavailable";
+			readonly preview?: "fuzzy-expansion-unavailable";
 		}[];
 	}[];
 }
@@ -54,6 +61,124 @@ const VECTORS = JSON.parse(
 		"utf8",
 	),
 ) as Vectors;
+
+it("applies HQ's Python casing across ignored, cased and supplementary characters", async () => {
+	const samples = [
+		["AΣ", "aς"],
+		["AΣς", "aσς"],
+		["AΣʼΜ İ", "aσʼμ i̇"],
+		["A\u0301Σ\u0345 B", "a\u0301ς\u0345 b"],
+		["\u0345Σ", "\u0345σ"],
+		["Α.Σ.Μ", "α.σ.μ"],
+		["𐐀Σ", "𐐨ς"],
+		["ᲉꟋ", "ᲉꟋ"],
+	];
+	const result = await sql<{ lowered: string }>`
+		select nova_hq_python_lower(value) as lowered
+		from unnest(${samples.map(([value]) => value)}::text[])
+		with ordinality as sample(value, ordinal) order by ordinal
+	`.execute(dbHandle.db);
+	expect(result.rows.map(({ lowered }) => lowered)).toEqual(
+		samples.map(([, target]) => target),
+	);
+});
+
+// HQ spells a computed number for Elasticsearch with Python's `str(float)`,
+// the shortest decimal that reads back as the same double. A power of two
+// reads back from a narrower interval below it than above, so at some
+// lengths the nearest decimal misses and its neighbour above reads back.
+// Every expected spelling here is CPython 3's `repr` of the value: the 46
+// powers of two where the nearest decimal misses, and ordinary values on
+// both sides of the fixed and exponent forms.
+it("spells a computed number as Python's str(float) does", async () => {
+	const samples: [number, string][] = [
+		[2 ** -1017, "7.120236347223045e-307"],
+		[2 ** -1007, "7.291122019556398e-304"],
+		[2 ** -957, "8.209073602596753e-289"],
+		[2 ** -921, "5.641232424577593e-278"],
+		[2 ** -808, "5.858190679279809e-244"],
+		[2 ** -791, "7.678447687145631e-239"],
+		[2 ** -788, "6.142758149716505e-238"],
+		[2 ** -778, "6.290184345309701e-235"],
+		[2 ** -705, "5.940911144672375e-213"],
+		[2 ** -695, "6.083493012144512e-210"],
+		[2 ** -662, "5.225680706521042e-200"],
+		[2 ** -652, "5.351097043477547e-197"],
+		[2 ** -549, "5.426657103235053e-166"],
+		[2 ** -509, "5.966672584960166e-154"],
+		[2 ** -496, "4.887898181599368e-150"],
+		[2 ** -489, "6.256509672447191e-148"],
+		[2 ** -383, "5.075883674631299e-116"],
+		[2 ** -366, "6.653062250012736e-111"],
+		[2 ** -296, "7.854549544476363e-90"],
+		[2 ** -140, "7.174648137343064e-43"],
+		[2 ** -97, "6.310887241768095e-30"],
+		[2 ** -77, "6.617444900424222e-24"],
+		[2 ** -44, "5.684341886080802e-14"],
+		[2 ** -24, "5.960464477539063e-08"],
+		[2 ** 89, "6.189700196426902e+26"],
+		[2 ** 122, "5.316911983139664e+36"],
+		[2 ** 132, "5.444517870735016e+39"],
+		[2 ** 172, "5.986310706507379e+51"],
+		[2 ** 182, "6.129982163463556e+54"],
+		[2 ** 275, "6.070840288205404e+82"],
+		[2 ** 305, "6.518515124270356e+91"],
+		[2 ** 345, "7.167183174968974e+103"],
+		[2 ** 378, "6.156563468186638e+113"],
+		[2 ** 398, "6.455624695217272e+119"],
+		[2 ** 405, "8.263199609878108e+121"],
+		[2 ** 481, "6.243497100631985e+144"],
+		[2 ** 534, "5.623642243178996e+160"],
+		[2 ** 544, "5.758609657015292e+163"],
+		[2 ** 554, "5.896816288783659e+166"],
+		[2 ** 574, "6.183260036827614e+172"],
+		[2 ** 594, "6.483618076376552e+178"],
+		[2 ** 710, "5.386379163185535e+213"],
+		[2 ** 803, "5.334411546303884e+241"],
+		[2 ** 863, "6.150157786156811e+259"],
+		[2 ** 896, "5.282945311356653e+269"],
+		[2 ** 976, "6.386688990511104e+293"],
+		[0.1, "0.1"],
+		[0.3, "0.3"],
+		[1e16, "1e+16"],
+		[1.5e-5, "1.5e-05"],
+		[123, "123.0"],
+		[-2.5, "-2.5"],
+		[5e-324, "5e-324"],
+		[1.7976931348623157e308, "1.7976931348623157e+308"],
+		[0.0001, "0.0001"],
+		[1e-5, "1e-05"],
+		[1234567890123456, "1234567890123456.0"],
+	];
+	const result = await sql<{ spelled: string }>`
+		select nova_hq_python_double(value) as spelled
+		from unnest(${samples.map(([value]) => value)}::float8[])
+		with ordinality as sample(value, ordinal) order by ordinal
+	`.execute(dbHandle.db);
+	expect(result.rows.map(({ spelled }) => spelled)).toEqual(
+		samples.map(([, spelled]) => spelled),
+	);
+});
+
+it("splits native index words at UTF-16 boundaries and uses the pinned Java case map", async () => {
+	const a = "a".repeat(254);
+	const text = `Ᲊ ΑΣ İ A B A\u001CB ${a}𐐀B ${"x".repeat(257)}`;
+	const actual = await sql<{ tokens: string[] }>`
+		select nova_hq_index_words(${text}) as tokens
+	`.execute(dbHandle.db);
+	expect(actual.rows[0]?.tokens).toEqual([
+		"Ᲊ",
+		"ασ",
+		"i",
+		"a b",
+		"a",
+		"b",
+		`${a}𐐨`,
+		"b",
+		"x".repeat(255),
+		"xx",
+	]);
+});
 
 const APP_ID = "app-similar-match";
 const PROJECT = "project-similar-match";
@@ -184,6 +309,68 @@ describe("a similar-match search finds what CommCare HQ finds", () => {
 			}
 		},
 	);
+	it("does not certify eligible near terms against an unobserved linked HQ index", async () => {
+		await insert([
+			{ id: "possible", properties: { [VECTORS.property]: "Smith" } },
+		]);
+		const db = dbHandle.db as unknown as Kysely<AppDatabase>;
+		const deployment = await db
+			.insertInto("app_deployments")
+			.values({
+				app_id: APP_ID,
+				project_id: PROJECT,
+				server: "india",
+				domain: "linked-search",
+				state: "uploaded",
+				phases: JSON.stringify({}),
+				created_by: WORKER,
+				resume_phase: null,
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		await db
+			.insertInto("app_deployment_resources")
+			.values({
+				deployment_id: deployment.id,
+				kind: "app",
+				nova_resource_id: APP_ID,
+				remote_id: "b".repeat(32),
+				ownership: "adopted",
+				adopted_by: WORKER,
+				adopted_at: new Date("2026-12-04T00:00:00Z"),
+			})
+			.execute();
+		await expect(search(VECTORS.property, "smithe")).resolves.toEqual({
+			kind: "fuzzy-expansion-unavailable",
+			field: VECTORS.property,
+		});
+		await expect(search(VECTORS.property, "Smith")).resolves.toEqual([
+			"possible",
+		]);
+		await expect(search(VECTORS.property, "García")).resolves.toEqual([]);
+	});
+
+	it("counts saved multi-choice token lists in the index expansion limit", async () => {
+		const group = VECTORS.groups.find(({ id }) => id === "expansion-101");
+		if (!group) throw new Error("Missing native expansion case");
+		await insert(
+			group.records.map(({ id, value }) => ({
+				id,
+				properties: { [VECTORS.property]: value },
+			})),
+		);
+		await sql`update cases set properties = jsonb_build_object(
+			${VECTORS.property}::text, jsonb_build_array(properties ->> ${VECTORS.property})
+		) where app_id = ${APP_ID}`.execute(dbHandle.db);
+		const query = group.searches.find(
+			({ preview }) => preview === "fuzzy-expansion-unavailable",
+		)?.query;
+		if (!query) throw new Error("Missing native expansion query");
+		await expect(search(VECTORS.property, query)).resolves.toEqual({
+			kind: "fuzzy-expansion-unavailable",
+			field: VECTORS.property,
+		});
+	});
 });
 
 describe("on production-shaped data", () => {
@@ -235,4 +422,32 @@ describe("on production-shaped data", () => {
 		expect(searches).toBeGreaterThan(150);
 		expect(undecided).toEqual([]);
 	});
+});
+
+it("uses the native query-time text of a date or datetime in a fuzzy match", async () => {
+	const property = VECTORS.property;
+	await insert([
+		{ id: "date", properties: { [property]: "2026-04-07" } },
+		{ id: "datetime", properties: { [property]: "2026-04-07T09:00:00+00:00" } },
+		{ id: "other", properties: { [property]: "unrelated" } },
+	]);
+	for (const [expected, value] of [
+		["date", dateCoerce(term(literal("2026040709")))],
+		["datetime", datetimeCoerce(term(literal("2026-04-07T10:00:00+01:00")))],
+	] as const) {
+		const rows = await store().query({
+			appId: APP_ID,
+			caseType: PATIENT.name,
+			reading: SEARCH_READING,
+			caseTypeSchemas: new Map([[PATIENT.name, PATIENT]]),
+			predicate: match(prop(PATIENT.name, property), value, "fuzzy"),
+			limit: 1000,
+			searchPopulation: {
+				heldBy: { ownerIds: [WORKER] },
+				request: { maximum: 500 },
+			},
+		});
+		expect(rows.some((row) => row.case_id === expected)).toBe(true);
+		expect(rows.some((row) => row.case_id === "other")).toBe(false);
+	}
 });

@@ -21,9 +21,15 @@
 
 import {
 	jrFileRef,
+	type ResolvedMediaAsset,
 	wirePathFor,
 } from "@/lib/commcare/multimedia/assetWirePath";
 import {
+	placedMediaRef,
+	withPlacedMediaFiles,
+} from "@/lib/commcare/multimedia/placedFiles";
+import {
+	type BlueprintDoc,
 	type CaseListComparator,
 	type CaseListOrderPlan,
 	type CaseListShortField,
@@ -31,10 +37,16 @@ import {
 	type CaseProperty,
 	type Column,
 	caseListSingleFieldOrder,
-	type MediaAssetId,
+	caseListSortPick,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	type IconRef,
+	iconCatalogEntry,
+	parseBuiltinIconSlug,
+} from "@/lib/domain/builtinIcons";
 import { caseSortDistanceValue } from "@/lib/domain/caseListOrder";
+import { isMediaKind } from "@/lib/domain/multimedia";
 import {
 	type CaseListSortChoice,
 	LIST_ORDER,
@@ -48,6 +60,7 @@ import {
 } from "@/lib/preview/columnDisplay";
 import { xpathToString } from "@/lib/preview/xpath/coerce";
 import { XPathDate } from "@/lib/preview/xpath/types";
+import type { AssetMetaRow } from "@/lib/session/store";
 import type {
 	CalculatedValue,
 	CaseRowWithCalculated,
@@ -64,7 +77,56 @@ export interface CaseListFilterField {
  * The `jr://file/` path a device holds for an image a mapping shows, or
  * `undefined` while Preview has not read the image's media row.
  */
-export type ImageReference = (assetId: MediaAssetId) => string | undefined;
+export type ImageReference = (
+	assetId: IconRef,
+	sourcePath?: string,
+) => string | undefined;
+
+/** Resolve the same physical aliases as the local installation archive.
+ * While any referenced row is loading, the casing and collision verdict is
+ * provisional, so the filter waits for the complete metadata. */
+export function installedImageReferences(
+	doc: BlueprintDoc,
+	ids: readonly IconRef[],
+	rows: Readonly<Record<string, AssetMetaRow | null | undefined>>,
+): ImageReference {
+	const manifest = new Map<IconRef, ResolvedMediaAsset>();
+	let loaded = true;
+	for (const id of ids) {
+		const slug = parseBuiltinIconSlug(id);
+		const catalog = slug && iconCatalogEntry(slug);
+		const row = catalog
+			? {
+					contentHash: catalog.contentHash,
+					extension: ".png",
+					kind: "image" as const,
+					status: "ready",
+				}
+			: rows[id];
+		if (!row) {
+			if (row === undefined) loaded = false;
+			continue;
+		}
+		if (row.status !== "ready" || !isMediaKind(row.kind)) continue;
+		manifest.set(id, {
+			assetId: id,
+			contentHash: row.contentHash,
+			extension: row.extension,
+			kind: row.kind,
+			mimeType: "application/octet-stream",
+			wirePath: wirePathFor(row.contentHash, row.extension),
+		});
+	}
+	const placed = loaded ? withPlacedMediaFiles(doc, manifest) : manifest;
+	return (id, sourcePath) => {
+		if (sourcePath !== undefined) {
+			if (!loaded) return undefined;
+			return placedMediaRef(id, sourcePath, placed);
+		}
+		const asset = placed.get(id);
+		return asset && jrFileRef(asset.wirePath);
+	};
+}
 
 /** The path an export writes for an uploaded image a project space holds no
  *  path of its own for: `jr://file/commcare/`, its content hash and its
@@ -135,9 +197,13 @@ export function columnDeviceText(
 			const entry = column.mapping[Number(position)];
 			if (entry === undefined) return "";
 			// Core retains a blank app-string as a nonbreaking space. No matching arm is the empty string.
-			return entry.assetId === undefined
+			const projected = context.imageFile?.(entry, column.uuid);
+			const image = projected ? projected.reference : entry.assetId;
+			return image === undefined
 				? "\u00a0"
-				: (imageReference(entry.assetId) ?? "");
+				: typeof image === "string"
+					? (imageReference(image, projected?.sourcePath) ?? "")
+					: image.address;
 		}
 		case "calculated":
 			return calculatedDeviceText(
@@ -268,6 +334,7 @@ function sortKeyText(
 		case "mapping-label":
 		case "overdue-marker":
 		case "interval-text":
+		case "display-text":
 			return projectColumnDisplay(column, row, context).text;
 		case "calculated":
 			return column.kind === "calculated"
@@ -374,8 +441,9 @@ function pickOrderTerms(
 				comparator: order.comparator,
 			},
 		];
+	const { column: source } = caseListSortPick(plan, column);
 	const carrier = plan.carriers.find(
-		(candidate) => candidate.column === column,
+		(candidate) => candidate.column === source,
 	);
 	if (carrier !== undefined)
 		return [
@@ -390,7 +458,7 @@ function pickOrderTerms(
 			},
 		];
 	const field = plan.fields.find(
-		(candidate) => candidate.column.uuid === column,
+		(candidate) => candidate.column.uuid === source,
 	);
 	return field === undefined
 		? []

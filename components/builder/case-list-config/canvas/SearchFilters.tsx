@@ -36,6 +36,7 @@ import {
 	CANONICAL_STANDARD_CASE_PROPERTY_LABELS,
 	isDeviceOnlyCaseProperty,
 } from "@/lib/domain/standardCaseProperties";
+import { showToast } from "@/lib/ui/toastStore";
 import { newUuid } from "../uuid";
 import { SearchResultOrder } from "./SearchResultOrder";
 
@@ -97,10 +98,7 @@ export function SearchFilters({
 	const resetIndex = searchOrderResetPosition(filters);
 	const canUseFallback =
 		module !== undefined && moduleAllowsSearchIndexFallback(module);
-	const fallbackProperties = relatedProperties.filter(
-		(property) =>
-			!Object.hasOwn(CANONICAL_STANDARD_CASE_PROPERTY_LABELS, property),
-	);
+	const fallbackProperties = orderProperties.map(({ value }) => value);
 	const [adding, setAdding] = useState(false);
 	const [text, setText] = useState("");
 	const [chosen, setChosen] = useState<SearchFilterTarget>({
@@ -114,6 +112,15 @@ export function SearchFilters({
 			label: "Include related records when a value is present",
 			target: { kind: "include-related-records" },
 		},
+		{
+			label: "Calculated record type to request",
+			target: { kind: "requested-type" },
+		},
+		{
+			label: "Calculated name of a related record ID property",
+			target: { kind: "related-id-property" },
+		},
+		{ label: "Calculated result order", target: { kind: "result-order" } },
 		{ label: "Record ID", target: { kind: "record-id" } },
 		{ label: "Record owner", target: { kind: "owner" } },
 		{
@@ -275,20 +282,31 @@ export function SearchFilters({
 				<SearchResultOrder
 					order={search?.requestOrder ?? []}
 					properties={orderProperties}
-					onChange={(order) =>
+					onChange={(order) => {
+						// The menu's request order holds no index fallback. A term the
+						// order cannot hold is said, never thrown from the handler.
+						const parsed = order.length
+							? searchRequestOrderSchema.safeParse(order)
+							: undefined;
+						if (parsed !== undefined && !parsed.success) {
+							showToast(
+								"error",
+								"This order wasn't saved",
+								parsed.error.issues[0]?.message,
+							);
+							return;
+						}
 						commitMany([
 							{
 								kind: "updateModule",
 								uuid: moduleUuid,
 								patch: {},
 								caseSearchConfigPatch: {
-									requestOrder: order.length
-										? searchRequestOrderSchema.parse(order)
-										: null,
+									requestOrder: parsed?.data ?? null,
 								},
 							},
-						])
-					}
+						]);
+					}}
 				/>
 			</fieldset>
 			{filters.map((row, index) => (
@@ -306,11 +324,7 @@ export function SearchFilters({
 						<SearchResultOrder
 							order={row.order}
 							properties={orderProperties}
-							fallbackProperties={
-								canUseFallback && (resetIndex === -1 || resetIndex === index)
-									? fallbackProperties
-									: []
-							}
+							fallbackProperties={canUseFallback ? fallbackProperties : []}
 							onChange={(order) =>
 								onEdit(
 									order.length
@@ -350,6 +364,8 @@ export function SearchFilters({
 								constraint={{ accepts: "any" }}
 							/>
 						</>
+					) : row.kind === "match-all" ? (
+						<p>Include every record matched by the other filters</p>
 					) : row.kind === "request-record-type" ? (
 						settingPicker(
 							"Record type to include in the search request",

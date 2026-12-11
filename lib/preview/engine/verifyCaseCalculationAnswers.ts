@@ -15,6 +15,8 @@ import {
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
 import { xpathToString } from "../xpath/coerce";
 import { evaluateInIsolatedDeviceZone } from "../xpath/coreDays";
@@ -43,6 +45,7 @@ import type { ResolvedPreviewIdentity } from "./identity";
 import { openingCaseAssignments } from "./openingCaseAssignments";
 import { openingSearchAnswers } from "./openingSearchAnswers";
 import type { PreviewDevice } from "./previewDevice";
+import { searchInputInstanceValues } from "./runtimeBindings";
 import {
 	replayAllowedMs,
 	SubmissionCheckTooLongError,
@@ -57,11 +60,15 @@ export interface CaseCalculationVerification {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly entryUuid: Uuid;
+	readonly entryKey?: string;
 	readonly answers: SubmissionOperationAnswers;
 	readonly consumedFields: ReadonlySet<Uuid>;
 	readonly opening: FormOpeningProjection;
 	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly device: PreviewDevice;
+	/** The phone's fix the submission carries; the replay's form reads it as
+	 *  the worker's form did. */
+	readonly locationFix?: DeviceLocation;
 	readonly identity: ResolvedPreviewIdentity;
 	readonly viewerTimeZone?: string;
 }
@@ -123,24 +130,40 @@ function buildCaseCalculationEngine(
 	const input = buildEngineInput(doc, entryUuid, language ?? null);
 	if (!input) return undefined;
 	const module = moduleUuidOfForm(doc, entryUuid);
-	const search = args.searchFrames?.find((frame) => frame.menu === module);
+	const knownSearches = new Map(
+		opening.endpointSearches?.map((frame) => [frame.menu, frame] as const),
+	);
+	for (const frame of args.searchFrames ?? [])
+		if (!knownSearches.has(frame.menu)) knownSearches.set(frame.menu, frame);
+	const search = module && knownSearches.get(module);
 	const lookup = restoreOpeningLookup(opening.lookup);
 	const caseDatabase = restoreOpeningCases(opening.cases);
-	const searchAnswers = search
-		? new Map(search.answers)
-		: opening.startingSearchAnswers
-			? new Map(opening.startingSearchAnswers)
-			: module &&
-				openingSearchAnswers({
-					doc,
-					form: entryUuid,
-					module,
-					device,
-					identity,
-					lookup,
-					cases: caseDatabase,
-					parentChoices: opening.parentChoices,
-				});
+	const menu = module && menuWithInheritedCaseSettings(doc, module);
+	let searchAnswers: ReadonlyMap<string, string> | undefined;
+	if (search) {
+		const supplied = new Map(search.answers);
+		searchAnswers = opening.endpointSearches?.some(
+			(frame) => frame.menu === module,
+		)
+			? searchInputInstanceValues(
+					menu ? (menu.caseListConfig?.searchInputs ?? []) : [],
+					supplied,
+				)
+			: supplied;
+	} else if (opening.startingSearchAnswers) {
+		searchAnswers = new Map(opening.startingSearchAnswers);
+	} else if (module) {
+		searchAnswers = openingSearchAnswers({
+			doc,
+			form: entryUuid,
+			module,
+			device,
+			identity,
+			lookup,
+			cases: caseDatabase,
+			parentChoices: opening.parentChoices,
+		});
+	}
 	const record = formEntryRecord(doc, entryUuid);
 	const own = opening.primaryCaseIds[0];
 	const caseData =
@@ -173,9 +196,17 @@ function buildCaseCalculationEngine(
 		caseDatabase,
 		{
 			stagedAsync: true,
+			entryKey: args.entryKey,
+			...(opening.openingCheckpoint && {
+				restoredEntry: {
+					checkpoint: opening.openingCheckpoint,
+					preserveAllValues: true,
+				},
+			}),
 			viewerTimeZone: zone,
 			workerWidgetClock,
 			device,
+			...(args.locationFix !== undefined && { locationFix: args.locationFix }),
 			sessionData: opening.sessionData,
 			selectedCases:
 				opening.selectedCases ??
@@ -185,15 +216,20 @@ function buildCaseCalculationEngine(
 					opening.primaryCaseIds,
 					opening.parentChoices ?? {},
 				),
-			searches: args.searchFrames,
+			caseListLookupCounts: opening.caseListLookupCounts,
+			searches: [...knownSearches.values()],
 			searchResults: search?.results,
 			searchAnswers,
 		},
 	);
-	if (opening.caseCreateIds !== undefined)
+	if (
+		opening.openingCheckpoint === undefined &&
+		(opening.caseCreateIds !== undefined || opening.startedAt !== undefined)
+	)
 		engine.restoreEntryCheckpoint({
 			...engine.entryCheckpoint(),
 			caseCreateIds: opening.caseCreateIds,
+			startedAt: opening.startedAt,
 		});
 	return engine;
 }

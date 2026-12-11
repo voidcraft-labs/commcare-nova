@@ -21,6 +21,11 @@ import {
 import { prop, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { advancedFixture } from "../../../__tests__/advancedPlacementFixture";
+import {
+	groupedRootChildFixture,
+	groupedRootChildRefused,
+	groupedRootChildScenarios,
+} from "../../../__tests__/groupedRootChildFixture";
 import { caseListLabelAsBuilt } from "../modules";
 import {
 	codesOf,
@@ -131,14 +136,15 @@ describe("a menu read back from Nova's emission", () => {
 		);
 	});
 
-	it("refuses an order that separates a child from its parent", async () => {
+	it("retains an order that separates a child from its parent", async () => {
 		const reading = await readMenusOf(nested(app()), (json) => {
 			const [first, second, third] = json.modules;
 			json.modules = [first, third, second] as typeof json.modules;
 		});
-		expect(codesOf(reading)).toContain(
-			"menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent",
-		);
+		expect(codesOf(reading)).toEqual([]);
+		const doc = reading.doc as BlueprintDoc;
+		const [first, second, third] = doc.moduleOrder;
+		expect(doc.appSettings.retainedMenuOrder).toEqual([first, third, second]);
 	});
 
 	it("keeps a case list menu item's own label", async () => {
@@ -674,6 +680,22 @@ describe("shapes CommCare HQ stores that Nova refuses", () => {
 				finding.code.endsWith("its-root-s-first-form-chooses"),
 			)?.place,
 		).toMatchObject({ kind: "form" });
+	});
+
+	it("refuses a child menu reading a grouped root's case where the root asks for no case, and reads one it asks for", async () => {
+		const code = `${M}/child-menu-reading-a-grouped-root-case-its-root-never-asks-for`;
+		for (const scenario of groupedRootChildScenarios) {
+			const reading = await readMenusOf(groupedRootChildFixture(scenario));
+			if (!groupedRootChildRefused.has(scenario)) {
+				expect(codesOf(reading), scenario).toEqual([]);
+				continue;
+			}
+			expect(codesOf(reading), scenario).toEqual([code]);
+			expect(reading.findings[0]?.place, scenario).toMatchObject({
+				kind: "menu",
+				menu: 1,
+			});
+		}
 	});
 });
 

@@ -34,11 +34,11 @@ export type {
 	ExpressionCompileContext,
 } from "./compileExpression";
 export {
+	compileCaseDatumNodeTest,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileRecordColumnValue,
-	compileSubmittedDecimalValue,
-	compileSubmittedTextValue,
+	compileSubmissionValue,
 } from "./compileExpression";
 export type { IntervalTextKey } from "./compileIntervalText";
 export { compileIntervalText } from "./compileIntervalText";
@@ -48,7 +48,7 @@ export type {
 } from "./compileLookup";
 export type { PredicateCompileContext } from "./compilePredicate";
 export {
-	compileFuzzyQueries,
+	compileListFilter,
 	compilePredicate,
 	expressionContextFor,
 } from "./compilePredicate";
@@ -66,7 +66,10 @@ export type {
 	RestoreScopeArgs,
 	RestoreScopeQuery,
 } from "./compileRestoreScope";
-export { buildRestoreScope } from "./compileRestoreScope";
+export {
+	buildRestoreScope,
+	searchRelatedLiveScope,
+} from "./compileRestoreScope";
 export type {
 	FormFieldBindingValue,
 	TermBindings,
@@ -86,3 +89,5 @@ export type {
 	ParkedCaseValuesTable,
 } from "./database";
 export { POSTGRES_CAST_FOR_DATA_TYPE } from "./dataTypeTokens";
+export type { SubqueryDb } from "./statementDb";
+export { subqueriesOf } from "./statementDb";

@@ -14,6 +14,7 @@ import { INSTALLATION_REVIEW_TOKEN } from "@/lib/publish/installationReviewToken
 
 import { z } from "zod";
 import type { PreviewTargetFacts } from "@/lib/collab/previewTargetFactsFrame";
+import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
 import {
 	COMMCARE_SERVER_IDS,
 	COMMCARE_SERVERS,
@@ -198,6 +199,8 @@ export const DEPLOYMENT_FAILURE_CODES = [
 	"hq_resource_state_unknown",
 	/** A lookup publish saved a settled checkpoint before the app upload. */
 	"hq_lookup_publish_checkpoint",
+	/** Continue after coordinating an update window for a shared lookup table. */
+	"hq_lookup_coordination_needed",
 	/**
 	 * The target already holds a resource under a name this app needs, and
 	 * Nova did not create it. Nova never takes one over on its own.
@@ -340,6 +343,8 @@ export type DeploymentPhaseOutcomes = Readonly<
 	Record<DeploymentPhase, DeploymentPhaseOutcome | null>
 >;
 
+export const lookupPublishContinuationSchema = z.uuidv4();
+
 /**
  * Why THIS publish attempt did not land.
  *
@@ -351,6 +356,8 @@ export type DeploymentPhaseOutcomes = Readonly<
  * answer instead.
  */
 export interface DeploymentAttemptRefusal {
+	/** Echoed only by a caller continuing this lookup publish. */
+	readonly lookupContinuation?: string;
 	/** The phase this attempt stopped in. Publishing drives only these three. */
 	readonly phase: DrivenDeploymentPhase;
 	readonly failure: DeploymentFailure;
@@ -905,6 +912,8 @@ export type AppBaseline =
 /** A lookup table as CommCare HQ returned it, without its row values. */
 export interface CanonicalLookupTable {
 	readonly source?: LookupSourceFacts;
+	/** A private native restore cursor on which a repeat assigned-table write can rely. */
+	readonly assignmentCursor?: LookupRestoreCursor;
 	readonly remoteId: string;
 	readonly tag: string;
 	readonly isGlobal: boolean;

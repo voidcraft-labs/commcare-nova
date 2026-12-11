@@ -63,8 +63,10 @@ import {
 	serializeXForm,
 } from "@/lib/commcare/xform/domSplice";
 import { FormPath } from "@/lib/commcare/xform/formPath";
+import { FORM_METADATA_ROLES } from "@/lib/domain/expression/formMetadata";
 import { w } from "../xpath/wire/builders";
 import { InstanceSink, sessionInstance } from "../xpath/wire/instances";
+import { formMetaNames } from "./metaNames";
 
 /**
  * The three sibling groups `buildMetaBlock` produces for `addMetaBlock` to
@@ -109,15 +111,16 @@ function buildMetaBlock(
 		"orx:meta",
 		{ "xmlns:cc": "http://commcarehq.org/xforms" },
 		[
-			el("orx:deviceID", {}),
-			el("orx:timeStart", {}),
-			el("orx:timeEnd", {}),
-			el("orx:username", {}),
-			el("orx:userID", {}),
-			el("orx:instanceID", {}),
-			el("cc:appVersion", {}),
-			el("orx:drift", {}),
-			...(captureLocation ? [el("cc:location", {})] : []),
+			...FORM_METADATA_ROLES.flatMap((role) =>
+				role === "location" && !captureLocation
+					? []
+					: [
+							el(
+								`${role === "app-version" || role === "location" ? "cc" : "orx"}:${formMetaNames[role]}`,
+								{},
+							),
+						],
+			),
 		],
 	);
 
@@ -361,7 +364,10 @@ export function addMetaBlock(
  *  compiler's one parse of a form carries it through every step. */
 export function addMetaBlockTo(
 	doc: ReturnType<typeof parseXForm>,
-	options: { readonly captureLocation?: boolean } = {},
+	options: {
+		readonly captureLocation?: boolean;
+		readonly observe?: WireElementContext["observe"];
+	} = {},
 ): void {
 	const captureLocation = options.captureLocation === true;
 	const dataEl = findDataElement(doc, "addMetaBlock");
@@ -369,6 +375,7 @@ export function addMetaBlockTo(
 	const context: WireElementContext = {
 		mode: { target: "xform", constraint: false, formRootName: dataEl.name },
 		instances,
+		observe: options.observe,
 	};
 	const meta = buildMetaBlock(captureLocation, context);
 

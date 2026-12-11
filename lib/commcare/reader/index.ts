@@ -8,6 +8,8 @@ import { bindCaseListActionTargets } from "./menus/registration";
  */
 import "server-only";
 
+import { isSearchChoiceSlot } from "@/lib/domain/expression/types";
+import { searchInputOptions } from "@/lib/domain/modules";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
 import { inventoryIndex } from "../surface/inventory";
 import {
@@ -27,11 +29,14 @@ import {
 	compareEntryFacts,
 	compareEntryFactsSteps,
 	readCaseManagement,
+	registerScalarConstraints,
 	settleCaseManagement,
 	settleCaseManagementSteps,
+	settleScalarConstraints,
 	writeCaseOperations,
 } from "./caseManagement";
 import { createReadContext, type ReadContext } from "./context";
+import { observeLookupValueDetails } from "./expressions/lookupDetailReads";
 import {
 	instanceSourcesOf,
 	preparedSource,
@@ -53,9 +58,11 @@ import {
 } from "./provisional";
 import {
 	readSearches,
+	searchRowDependencySlots,
 	settleSearchButtonConditions,
 	settleSearches,
 } from "./search";
+import { readSearchResultMode } from "./searchResultMode";
 import { readStructure } from "./structure";
 import { readStoredNameSyntax } from "./syntaxRead";
 import type {
@@ -77,6 +84,7 @@ import { finishText } from "./xform/prose";
 
 export { knownFormOpenings } from "./caseManagement/openingAssignments";
 export { heldAppOf } from "./held";
+export { knownUnwrittenSearchIndexingOf } from "./searchResultMode";
 export type * from "./types";
 
 /** One stage of a reading: reads what it claims, writes the drafts, the facts or the document. */
@@ -119,6 +127,7 @@ const REGISTRATION_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 		(ctx) => compareEntryFactsSteps(ctx, ctx.draft),
 	],
 	[(ctx) => registerLinkExpressions(ctx, ctx.draft)],
+	[registerScalarConstraints],
 ];
 
 const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
@@ -135,8 +144,10 @@ const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 		(ctx) => settleMenusSteps(ctx, ctx.draft),
 	],
 	[(ctx) => settleSearchButtonConditions(ctx, ctx.draft)],
+	[settleScalarConstraints],
 	[finishText],
 	[finishForms],
+	[readSearchResultMode],
 	[assembleDocument, assembleDocumentSteps],
 ];
 
@@ -227,11 +238,14 @@ export function* readHqLookupTagsSteps(
 	options: ReaderOptions = {},
 ): Generator<void, ReadonlySet<string>, void> {
 	const tags = new Set<string>();
+	const tagsById = new Map<string, string>();
 	const lookup = {
 		...input.lookup,
 		table(tag: string) {
 			tags.add(tag);
-			return input.lookup.table(tag);
+			const table = input.lookup.table(tag);
+			if (table) tagsById.set(table.tableId, tag);
+			return table;
 		},
 	};
 	// Resolve potential conditional declarations during discovery, then request a
@@ -266,7 +280,7 @@ export function* readHqLookupTagsSteps(
 	function* collect(ctx: ReadContext): Generator<void, void, void> {
 		const doc = provisionalDocument(ctx);
 		const env = expressionEnvOf(ctx);
-		const pending = ctx.pending.list();
+		const pending = [...ctx.pending.list(), ...searchRowDependencySlots(ctx)];
 		const formByUuid = new Map(
 			ctx.draft.modules.flatMap((menu) =>
 				menu.forms.map((form) => [form.uuid, form.xmlns] as const),
@@ -288,6 +302,44 @@ export function* readHqLookupTagsSteps(
 				for (const id of instanceIdsIn(raw.node)) ids.add(id);
 			}
 			const sources = instanceSourcesOf(doc, registration, env);
+			if (input.observeLookupValueDetail && prepared.ok) {
+				const ref = registration.ref;
+				const field = ref.entity === "field" ? doc.fields[ref.uuid] : undefined;
+				const choices =
+					ref.slot === "lookup_options_source" &&
+					field &&
+					"optionsSource" in field
+						? field.optionsSource
+						: undefined;
+				const searchInputUuid =
+					ref.entity === "module" &&
+					(ref.slot === "search_input_options" ||
+						isSearchChoiceSlot(ref.slot)) &&
+					"member" in ref &&
+					"searchInputUuid" in ref.member
+						? ref.member.searchInputUuid
+						: undefined;
+				const searchInput =
+					searchInputUuid === undefined
+						? undefined
+						: doc.modules[ref.uuid]?.caseListConfig?.searchInputs?.find(
+								(input) => input.uuid === searchInputUuid,
+							);
+				const tableId =
+					choices?.kind === "lookup"
+						? choices.tableId
+						: searchInput && searchInputOptions(searchInput)?.tableId;
+				const rowTag = tableId && tagsById.get(tableId);
+				observeLookupValueDetails(
+					prepared.syntax,
+					(id) => {
+						const source = instanceForRead(id, sources);
+						return source?.kind === "table" ? source.tag : undefined;
+					},
+					input.observeLookupValueDetail,
+					rowTag,
+				);
+			}
 			const scopes = registration.suiteNavigation ?? registration.suiteDetails;
 			for (const id of ids) {
 				if (

@@ -59,6 +59,9 @@ import * as previewWebActivity from "./20261208100000_preview_web_activity";
 import * as allowClearedCaseName from "./20261208200000_allow_cleared_case_name";
 import * as preserveEmptyCaseDates from "./20261208500000_preserve_empty_case_dates";
 import * as hqRoundTripComplete from "./20261209000000_hq_round_trip_complete";
+import * as retainHqReviewCoordinates from "./20261210050000_retain_hq_review_coordinates";
+import * as keepRecoveredCaseKeys from "./20261210065000_keep_recovered_case_keys";
+import * as holdTargetCaseNamespaces from "./20261210075000_hold_target_case_namespaces";
 // Case-store migration set + provider.
 //
 // Static (import-based) `MigrationProvider` rather than Kysely's
@@ -145,10 +148,53 @@ import * as authoringWorkspaceFold from "./20261208000003_authoring_workspace_fo
 import * as formOpeningData from "./20261208010000_form_opening_data";
 import * as casesLocationId from "./20261208030000_cases_location_id";
 import * as linkedCaseProperties from "./20261210000000_linked_case_properties";
-
 import * as caseModifier from "./20261210005000_case_modifier";
 import * as deviceDecimalText from "./20261210005100_device_decimal_text";
 import * as deviceDateText from "./20261210005200_device_date_text";
+import * as coreNumberText from "./20261210010000_core_number_text";
+import * as submittedPropertyValues from "./20261210020000_submitted_property_values";
+
+import * as previewCaseSelections from "./20261210030001_preview_case_selections";
+import * as androidPreviewCallouts from "./20261210030002_android_preview_callouts";
+import * as deviceReceiptOrder from "./20261210040000_device_receipt_order";
+import * as workerProfileOrigin from "./20261210055000_worker_profile_origin";
+import * as deviceFloatMath from "./20261210060000_device_float_math";
+import * as deviceUtf16Text from "./20261210070000_device_utf16_text";
+import * as submittedCloseWorker from "./20261210080000_submitted_close_worker";
+import * as previewRestoreOrder from "./20261210090000_preview_restore_order";
+import * as savedCaseProperties from "./20261210100000_saved_case_properties";
+
+import * as hqPhoneticSearch from "./20261211000000_hq_phonetic_search";
+import * as hqFuzzySearchText from "./20261211001000_hq_fuzzy_search_text";
+import * as lookupJsonComparison from "./20261211002000_lookup_json_comparison";
+import * as hqGeoSearch from "./20261211003000_hq_geo_search";
+import * as lookupJsonDefinitionWrites from "./20261211004000_lookup_json_definition_writes";
+import * as lookupRewriteCoordination from "./20261211005000_lookup_rewrite_coordination";
+import * as assignedLookupPublishReviews from "./20261211006000_assigned_lookup_publish_reviews";
+import * as lookupWorkbookUploads from "./20261211007000_lookup_workbook_uploads";
+import * as lookupWorkbookOwnerObservations from "./20261211008000_lookup_workbook_owner_observations";
+import * as lookupWorkbookOwnerNames from "./20261211009000_lookup_workbook_owner_names";
+import * as workbookOwnerDirectorySnapshots from "./20261211010000_workbook_owner_directory_snapshots";
+import * as workbookRecheckProgress from "./20261211011000_workbook_recheck_progress";
+import * as workbookRecoveryReview from "./20261211012000_workbook_recovery_review";
+import * as lookupFixtureLayout from "./20261211013000_lookup_fixture_layout";
+import * as lookupSourcePropertyValues from "./20261211014000_lookup_source_property_values";
+import * as lookupDormantRowValues from "./20261211015000_lookup_dormant_row_values";
+import * as lookupExactInventoryProgress from "./20261211016000_lookup_exact_inventory_progress";
+import * as lookupRetainedDestination from "./20261211017000_lookup_retained_destination";
+import * as lookupNativeDistribution from "./20261211018000_lookup_native_distribution";
+import * as lookupRetainedOwnerEdges from "./20261211019000_lookup_retained_owner_edges";
+import * as lookupAssignmentJournal from "./20261211020000_lookup_assignment_journal";
+import * as caseMath from "./20261211021000_case_math";
+import * as caseUtf16Rewrite from "./20261211022000_case_utf16_rewrite";
+import * as caseStringSequences from "./20261211023000_case_string_sequences";
+import * as caseVerhoeff from "./20261211024000_case_verhoeff";
+import * as caseCompressedIds from "./20261211025000_case_compressed_ids";
+import * as caseJsonProperty from "./20261211026000_case_json_property";
+import * as deviceLoneSurrogate from "./20261211030000_device_lone_surrogate";
+import * as deviceTextArgument from "./20261211031000_device_text_argument";
+import * as deviceRaisingFunctionsPerRow from "./20261211032000_device_raising_functions_per_row";
+import * as caseExtensionHosts from "./20261211033000_case_extension_hosts";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -307,6 +353,56 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210005000_case_modifier": caseModifier,
 	"20261210005100_device_decimal_text": deviceDecimalText,
 	"20261210005200_device_date_text": deviceDateText,
+	"20261210010000_core_number_text": coreNumberText,
+	"20261210020000_submitted_property_values": submittedPropertyValues,
+	"20261210030001_preview_case_selections": previewCaseSelections,
+	"20261210030002_android_preview_callouts": androidPreviewCallouts,
+	"20261210040000_device_receipt_order": deviceReceiptOrder,
+	"20261210050000_retain_hq_review_coordinates": retainHqReviewCoordinates,
+	"20261210055000_worker_profile_origin": workerProfileOrigin,
+	"20261210060000_device_float_math": deviceFloatMath,
+	"20261210065000_keep_recovered_case_keys": keepRecoveredCaseKeys,
+	"20261210070000_device_utf16_text": deviceUtf16Text,
+	"20261210075000_hold_target_case_namespaces": holdTargetCaseNamespaces,
+	"20261210080000_submitted_close_worker": submittedCloseWorker,
+	"20261210090000_preview_restore_order": previewRestoreOrder,
+	"20261210100000_saved_case_properties": savedCaseProperties,
+	"20261211000000_hq_phonetic_search": hqPhoneticSearch,
+	"20261211001000_hq_fuzzy_search_text": hqFuzzySearchText,
+	"20261211002000_lookup_json_comparison": lookupJsonComparison,
+	"20261211003000_hq_geo_search": hqGeoSearch,
+	"20261211004000_lookup_json_definition_writes": lookupJsonDefinitionWrites,
+	"20261211005000_lookup_rewrite_coordination": lookupRewriteCoordination,
+	"20261211006000_assigned_lookup_publish_reviews":
+		assignedLookupPublishReviews,
+	"20261211007000_lookup_workbook_uploads": lookupWorkbookUploads,
+	"20261211008000_lookup_workbook_owner_observations":
+		lookupWorkbookOwnerObservations,
+	"20261211009000_lookup_workbook_owner_names": lookupWorkbookOwnerNames,
+	"20261211010000_workbook_owner_directory_snapshots":
+		workbookOwnerDirectorySnapshots,
+	"20261211011000_workbook_recheck_progress": workbookRecheckProgress,
+	"20261211012000_workbook_recovery_review": workbookRecoveryReview,
+	"20261211013000_lookup_fixture_layout": lookupFixtureLayout,
+	"20261211014000_lookup_source_property_values": lookupSourcePropertyValues,
+	"20261211015000_lookup_dormant_row_values": lookupDormantRowValues,
+	"20261211016000_lookup_exact_inventory_progress":
+		lookupExactInventoryProgress,
+	"20261211017000_lookup_retained_destination": lookupRetainedDestination,
+	"20261211018000_lookup_native_distribution": lookupNativeDistribution,
+	"20261211019000_lookup_retained_owner_edges": lookupRetainedOwnerEdges,
+	"20261211020000_lookup_assignment_journal": lookupAssignmentJournal,
+	"20261211021000_case_math": caseMath,
+	"20261211022000_case_utf16_rewrite": caseUtf16Rewrite,
+	"20261211023000_case_string_sequences": caseStringSequences,
+	"20261211024000_case_verhoeff": caseVerhoeff,
+	"20261211025000_case_compressed_ids": caseCompressedIds,
+	"20261211026000_case_json_property": caseJsonProperty,
+	"20261211030000_device_lone_surrogate": deviceLoneSurrogate,
+	"20261211031000_device_text_argument": deviceTextArgument,
+	"20261211032000_device_raising_functions_per_row":
+		deviceRaisingFunctionsPerRow,
+	"20261211033000_case_extension_hosts": caseExtensionHosts,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

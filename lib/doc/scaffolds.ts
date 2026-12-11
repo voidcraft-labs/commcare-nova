@@ -21,6 +21,7 @@ import { anchorForIndex } from "@/lib/doc/mutations/sequence";
 import {
 	asUuid,
 	type BlueprintDoc,
+	CASE_CLAIM_CASE_TYPE,
 	CASE_SCALAR_PROPERTY_NAMES,
 	type CaseListConfig,
 	type CaseOperation,
@@ -47,8 +48,12 @@ import {
 	formCaseSelections,
 	menuEmittedAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
+import { possibleCaseOperationWriteTypes } from "@/lib/domain/caseTypeFormula";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
-import { sharedEntryValues } from "@/lib/domain/formEntryCases";
+import {
+	replacementFormSelection,
+	sharedEntryValues,
+} from "@/lib/domain/formEntryCases";
 import { addModuleMutation } from "./addModuleMutation";
 import type { CaseTypeRetirement } from "./caseTypeRetirement";
 import { orderedFormUuids } from "./fieldWalk";
@@ -212,8 +217,11 @@ export function caseOperationCatalogMutations(
 	doc: BlueprintDoc,
 	operation: CaseOperation,
 	ownCaseType?: string,
+	directTargetTypes?: ReadonlySet<string>,
 ): Mutation[] {
-	return catalogMutationsForOperations(doc, [{ operation, ownCaseType }]);
+	return catalogMutationsForOperations(doc, [
+		{ operation, ownCaseType, directTargetTypes },
+	]);
 }
 
 /**
@@ -232,6 +240,7 @@ export function catalogMutationsForOperations(
 	entries: readonly {
 		readonly operation: CaseOperation;
 		readonly ownCaseType?: string;
+		readonly directTargetTypes?: ReadonlySet<string>;
 	}[],
 ): Mutation[] {
 	const caseTypes = doc.caseTypes ?? [];
@@ -247,15 +256,22 @@ export function catalogMutationsForOperations(
 		declared.set(caseType, new Set());
 		mutations.push({ kind: "declareCaseType", caseType });
 	};
-	for (const { operation, ownCaseType } of entries) {
+	for (const { operation, ownCaseType, directTargetTypes } of entries) {
+		if (operation.action === "create" && operation.typeExpression !== undefined)
+			continue;
 		const operationType =
 			operation.action === "own" ? ownCaseType : operation.caseType;
 		if (operationType === undefined) continue;
-		ensureType(operationType);
+		if (operationType !== "" && operationType !== CASE_CLAIM_CASE_TYPE)
+			ensureType(operationType);
 		if (operation.retype !== undefined) ensureType(operation.retype);
 		for (const link of operation.links ?? []) ensureType(link.targetType);
 
 		const writtenType = operation.retype ?? operationType;
+		const allocatedWriteTypes =
+			directTargetTypes === undefined
+				? undefined
+				: possibleCaseOperationWriteTypes(operation, directTargetTypes);
 		for (const write of operation.writes ?? []) {
 			if (CASE_SCALAR_PROPERTY_NAMES.has(write.property)) continue;
 			const destination = resolveRelationDestination(
@@ -265,12 +281,16 @@ export function catalogMutationsForOperations(
 				writtenType,
 				caseTypes,
 			);
-			if (!destination.ok || destination.caseType === USERCASE_CASE_TYPE)
+			if (
+				!destination.ok ||
+				destination.caseType === USERCASE_CASE_TYPE ||
+				destination.caseType === CASE_CLAIM_CASE_TYPE
+			)
 				continue;
-			ensureType(destination.caseType);
-			const properties = declared.get(destination.caseType) as Set<string>;
-			if (properties.has(write.property)) continue;
-			properties.add(write.property);
+			const destinations =
+				write.via === undefined && allocatedWriteTypes !== undefined
+					? allocatedWriteTypes
+					: [destination.caseType];
 			// A question's answer saved as it is seeds the new entry's type
 			// from the question's kind, as a field's "Saves to" always has: a
 			// select's choices then belong to a select property.
@@ -281,15 +301,21 @@ export function catalogMutationsForOperations(
 					: doc.fields[source.field];
 			const dataType =
 				field === undefined ? undefined : caseDataTypeForFieldKind(field.kind);
-			mutations.push({
-				kind: "addCaseProperty",
-				caseType: destination.caseType,
-				property: {
-					name: write.property,
-					label: proseText(humanizeId(write.property)),
-					...(dataType !== undefined && { data_type: dataType }),
-				},
-			});
+			for (const caseType of destinations) {
+				ensureType(caseType);
+				const properties = declared.get(caseType);
+				if (!properties || properties.has(write.property)) continue;
+				properties.add(write.property);
+				mutations.push({
+					kind: "addCaseProperty",
+					caseType,
+					property: {
+						name: write.property,
+						label: proseText(humanizeId(write.property)),
+						...(dataType !== undefined && { data_type: dataType }),
+					},
+				});
+			}
 		}
 	}
 	return mutations;
@@ -834,12 +860,9 @@ export function sharedFormMutations(
 		...(computedDatums?.length && { computedDatums }),
 		shadowOf: {
 			form: parent.uuid,
-			selections: formCaseSelections(doc, parentUuid).map((row) => ({
-				kind: "replace",
-				selection: row.uuid,
-				caseType: row.caseType,
-				source: row.source,
-			})),
+			selections: formCaseSelections(doc, parentUuid).map(
+				replacementFormSelection,
+			),
 		},
 	};
 	const after = anchorForIndex(doc.formOrder[menu] ?? [], options.index);

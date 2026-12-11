@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import copy
 import json
+
+import pytest
 from pathlib import Path
 
 from lxml import etree
@@ -228,7 +230,8 @@ def test_native_json_keeps_a_segmented_value_beyond_the_workbook_cell_limit(hq):
         assert _rows(state, table.id.hex)[-1][2]["name"] == [(field["field_value"], {})]
 
 
-def test_manual_json_install_then_native_app_import_reads_exact_lookup_value(hq, core_runner, documents, tmp_path):
+@pytest.mark.parametrize("line_breaks", [False, True], ids=["exact-limit", "xml-line-ends"])
+def test_manual_json_install_then_native_app_import_reads_exact_lookup_value(hq, core_runner, documents, tmp_path, line_breaks):
     """A fresh destination keeps the JSON-installed data through manual app import and native runtime."""
     import base64
     from dataclasses import replace
@@ -251,7 +254,7 @@ def test_manual_json_install_then_native_app_import_reads_exact_lookup_value(hq,
         manual_app = archive.read(app_path)
 
     # HQ JSON and JavaRosa can both carry this value past the workbook ceiling.
-    value = "s" * 65_535
+    value = "界" * 10922 + "\r\n\r\n" + "界" * 10922 if line_breaks else "s" * 65_535
     configuration = replace(
         document.exports["minimum"].configuration.hq(),
         domain="manual-lookup-json",
@@ -320,7 +323,8 @@ def test_manual_json_install_then_native_app_import_reads_exact_lookup_value(hq,
         assert [answer["result"] for answer in observed["answers"]] == ["ok", "ok"], observed
         visit_type, site, description = [item["value"] for item in observed["values"]]
         assert (visit_type, site) == ("follow_up", "home")
-        assert len(description) == len(value) and description == value
+        expected = value.replace("\r\n", "\n")
+        assert len(description) == len(expected) and description == expected
 
 
 def test_native_read_checks_lookup_edit_permission_and_the_api_keys_role(hq):

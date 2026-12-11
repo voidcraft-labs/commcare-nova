@@ -153,18 +153,24 @@ describe("setCaseListFilter", () => {
 			),
 		],
 	] as const)(
-		"rejects a host comparison inside a %s condition atomically",
+		// A top-level device list reads the host's restored record wherever the
+		// condition compares it (`filterTypeCheck.ts::filterTypeCheck`).
+		"keeps a host comparison inside a %s condition on the device list",
 		async (_kind, filter) => {
 			const h = fixtureWithConfig();
-			const before = h.currentDoc();
-			const rejected = await h.runTool(setCaseListFilterTool, {
+			const saved = await h.runTool(setCaseListFilterTool, {
 				moduleUuid: MOD_A,
 				surface: "list",
 				filter,
 			});
-			expect(rejected.mutations).toEqual([]);
-			expect(rejected.result).toHaveProperty("error");
-			expect(h.currentDoc()).toEqual(before);
+			expect(saved.result).toMatchObject({ ok: true, kind: filter.kind });
+			expect(saved.mutations).toHaveLength(1);
+			const after = h.currentDoc();
+			expect(after.modules[MOD_A].caseListConfig).toHaveProperty(
+				"filter",
+				filter,
+			);
+			expect(after.modules[MOD_A]).not.toHaveProperty("caseSearchConfig");
 		},
 	);
 

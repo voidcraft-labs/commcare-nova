@@ -39,13 +39,20 @@ import { produce } from "immer";
 import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import { type IconRef, isBuiltinIconRef } from "./builtinIcons";
 import { type Field, isContainer } from "./fields";
-import { caseListColumnTextShows } from "./modules";
+import {
+	caseImageMapAssets,
+	caseListColumnTextShows,
+	dormantRegistrationMedia,
+	type Module,
+} from "./modules";
 import {
 	MEDIA_ROLE_KIND,
 	MEDIA_ROLES,
 	type Media,
 	type MediaAssetId,
 	type MediaRole,
+	type RetainedFormMediaRole,
+	retainedFormMediaRoleSchema,
 } from "./multimedia";
 import type { NavigationMedia } from "./navigationMedia";
 import type { Uuid } from "./uuid";
@@ -75,7 +82,10 @@ const MEDIA_BUNDLE_KEYS: ReadonlyArray<MediaRole> = MEDIA_ROLES;
  * group's or repeat's label carry no media (`fields/base.ts`), and
  * `required_msg_media` is deliberately absent.
  */
-export type FieldMediaBundleKey = "label_media" | "help_media";
+export type FieldMediaBundleKey =
+	| "label_media"
+	| "help_media"
+	| RetainedFormMediaRole;
 
 /**
  * Where a media reference lives in the blueprint. The discriminator
@@ -90,6 +100,11 @@ export type MediaRefLocation = {
 	readonly language?: string;
 	readonly formerLanguage?: true;
 	readonly translationOverride?: true;
+	readonly iconPackagedByLogo?: true;
+	/** A file a menu's saved Register block names while the menu does not
+	 *  show it (`modules.ts::dormantRegistrationMedia` keeps the block from
+	 *  being emitted). Only {@link walkAuthoredAssetRefs} yields these. */
+	readonly keptNotShown?: true;
 } & (
 	| { readonly kind: "app_logo" }
 	| {
@@ -234,7 +249,14 @@ function* menuFiles(
 			yield {
 				assetId: slots.iconOverride,
 				slotKind: "image",
-				location: { ...icon, language, translationOverride: true },
+				location: {
+					...icon,
+					language,
+					translationOverride: true,
+					...(slots.iconPackagedByLogo && {
+						iconPackagedByLogo: true as const,
+					}),
+				},
 			};
 		if (slots.audioLabelOverride)
 			yield {
@@ -282,13 +304,16 @@ export function* walkAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 			{ kind: "case_list_icon", ...menu },
 			{ kind: "case_list_audio_label", ...menu },
 		);
-		if (mod.caseListRegistrationForm?.kind === "always") {
+		if (mod.caseListRegistrationForm) {
 			yield* menuFiles(
 				mod.caseListRegistrationForm,
 				{ kind: "case_list_registration_icon", ...menu },
 				{ kind: "case_list_registration_audio_label", ...menu },
 			);
 		}
+		const dormant = dormantRegistrationMedia(mod, doc.forms);
+		if (dormant !== undefined)
+			yield* dormantRegistrationFileRefs(dormant.filesByCode, menu, true);
 		const lookupIcon = mod.caseListConfig?.deviceLookup?.icon;
 		if (lookupIcon !== undefined) {
 			yield {
@@ -303,20 +328,20 @@ export function* walkAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 			if (column.kind !== "image-map") continue;
 			for (let rowIndex = 0; rowIndex < column.mapping.length; rowIndex++) {
 				const row = column.mapping[rowIndex];
-				if (row.assetId === undefined) continue;
-				yield {
-					assetId: row.assetId,
-					slotKind: "image",
-					location: {
-						kind: "image_map_mapping",
-						moduleUuid,
-						moduleName,
-						columnUuid: column.uuid,
-						columnHeader: column.header,
-						rowIndex,
-						rowValue: row.value ?? `Rule ${rowIndex + 1}`,
-					},
-				};
+				for (const assetId of caseImageMapAssets(row))
+					yield {
+						assetId,
+						slotKind: "image",
+						location: {
+							kind: "image_map_mapping",
+							moduleUuid,
+							moduleName,
+							columnUuid: column.uuid,
+							columnHeader: column.header,
+							rowIndex,
+							rowValue: row.value ?? `Rule ${rowIndex + 1}`,
+						},
+					};
 			}
 		}
 
@@ -423,6 +448,15 @@ function* walkFieldMediaSlots(
 			ctx,
 		);
 	}
+	for (const role of retainedFormMediaRoleSchema.options) {
+		yield* yieldBundleSlots(
+			field.retainedMedia?.[role],
+			role,
+			fieldUuid,
+			fieldId,
+			ctx,
+		);
+	}
 }
 
 /**
@@ -523,6 +557,39 @@ export function bulkUploadAssetIds(doc: BlueprintDoc): Set<IconRef> {
 	return carried;
 }
 
+/** The files a menu's saved Register block names, one reference per file. */
+function* dormantRegistrationFileRefs(
+	filesByCode: NonNullable<Module["dormantRegistrationMedia"]>["filesByCode"],
+	menu: { readonly moduleUuid: Uuid; readonly moduleName: string },
+	shown: boolean,
+): Generator<AssetRef> {
+	const state = shown ? {} : { keptNotShown: true as const };
+	for (const [code, files] of Object.entries(filesByCode)) {
+		if (files.icon)
+			yield {
+				assetId: files.icon,
+				slotKind: "image",
+				location: {
+					kind: "case_list_registration_icon",
+					...menu,
+					language: code,
+					...state,
+				},
+			};
+		if (files.audioLabel)
+			yield {
+				assetId: files.audioLabel,
+				slotKind: "audio",
+				location: {
+					kind: "case_list_registration_audio_label",
+					...menu,
+					language: code,
+					...state,
+				},
+			};
+	}
+}
+
 /**
  * Collect the de-duplicated set of every media `MediaAssetId` referenced
  * anywhere in the blueprint — a thin wrapper over `walkAssetRefs` for
@@ -541,25 +608,21 @@ export function collectAssetRefs(doc: BlueprintDoc): Set<IconRef> {
 }
 
 /**
- * Every asset id PRESENT in the doc — the superset {@link collectAssetRefs} would
- * yield if nothing were render-gated. It adds the one gated slot the gated walk
- * omits: image-map rows on fully off-screen, unsorted saved columns. Those don't
- * render today (so the validator/manifest rightly ignore them), but they
- * PERSIST in the doc and {@link remapAssetRefs} rewrites them un-gated — so a
- * move must copy + repoint them too, or making the carrier active later would
- * surface a dangling cross-Project ref. This is the move's (and the reverse-
- * index's) collection basis; the gated `collectAssetRefs` stays the emit/
+ * Every asset id PRESENT in the doc: the ids of {@link walkAuthoredAssetRefs},
+ * a superset of {@link collectAssetRefs}. Carriers that do not render today
+ * (image-map rows on fully off-screen, unsorted saved columns; a menu's saved
+ * Register files while `modules.ts::dormantRegistrationMedia` keeps them
+ * from being emitted) are left out
+ * of emission, so the validator and manifest rightly ignore them, but they
+ * PERSIST in the doc and {@link remapAssetRefs} rewrites them ungated. A move
+ * must copy and repoint them too, or making the carrier active later would
+ * surface a dangling cross-Project ref. This is the move's (and the reverse
+ * index's) collection basis; the gated `collectAssetRefs` stays the emit and
  * validate basis.
  */
 export function collectAuthoredAssetRefs(doc: BlueprintDoc): Set<IconRef> {
-	const ids = collectAssetRefs(doc);
-	for (const mod of Object.values(doc.modules)) {
-		for (const column of mod.caseListConfig?.columns ?? []) {
-			if (column.kind !== "image-map") continue;
-			for (const row of column.mapping)
-				if (row.assetId !== undefined) ids.add(row.assetId);
-		}
-	}
+	const ids = new Set<IconRef>();
+	for (const ref of walkAuthoredAssetRefs(doc)) ids.add(ref.assetId);
 	return ids;
 }
 
@@ -591,26 +654,41 @@ export function* walkAuthoredAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 		const mod = doc.modules[moduleUuid];
 		if (!mod) continue;
 		const moduleName = mod.name;
+		// The menu's saved Register files stay in the document while something
+		// keeps them from being emitted (the menu mounts a Register action of
+		// its own or offers a registration form); the emitted walk yields them
+		// only while they are emitted. Removing the block's form removes the
+		// block (`mutations/helpers.ts::dropCaseListRegistrationsNaming`).
+		const stored = mod.dormantRegistrationMedia;
+		if (
+			stored !== undefined &&
+			dormantRegistrationMedia(mod, doc.forms) === undefined
+		)
+			yield* dormantRegistrationFileRefs(
+				stored.filesByCode,
+				{ moduleUuid, moduleName },
+				false,
+			);
 		for (const column of mod.caseListConfig?.columns ?? []) {
 			if (column.kind !== "image-map" || caseListColumnTextShows(column)) {
 				continue;
 			}
 			for (let rowIndex = 0; rowIndex < column.mapping.length; rowIndex++) {
 				const row = column.mapping[rowIndex];
-				if (row.assetId === undefined) continue;
-				yield {
-					assetId: row.assetId,
-					slotKind: "image",
-					location: {
-						kind: "image_map_mapping",
-						moduleUuid,
-						moduleName,
-						columnUuid: column.uuid,
-						columnHeader: column.header,
-						rowIndex,
-						rowValue: row.value ?? `Rule ${rowIndex + 1}`,
-					},
-				};
+				for (const assetId of caseImageMapAssets(row))
+					yield {
+						assetId,
+						slotKind: "image",
+						location: {
+							kind: "image_map_mapping",
+							moduleUuid,
+							moduleName,
+							columnUuid: column.uuid,
+							columnHeader: column.header,
+							rowIndex,
+							rowValue: row.value ?? `Rule ${rowIndex + 1}`,
+						},
+					};
 			}
 		}
 	}
@@ -669,6 +747,8 @@ export function remapAssetRefs(
 		}
 	};
 	return produce(doc, (draft) => {
+		for (const placement of draft.appSettings.retainedMediaPlacements ?? [])
+			placement.asset = remapUploaded(placement.asset);
 		if (draft.logo) draft.logo = remapUploaded(draft.logo);
 
 		for (const moduleUuid of draft.moduleOrder) {
@@ -677,14 +757,30 @@ export function remapAssetRefs(
 			remapNavigation(mod);
 			remapNavigation(mod.caseListMenuItem);
 			const lookup = mod.caseListConfig?.deviceLookup;
-			if (lookup?.icon !== undefined) lookup.icon = remapUploaded(lookup.icon);
-			if (mod.caseListRegistrationForm?.kind === "always")
+			if (lookup?.icon !== undefined) lookup.icon = remapIcon(lookup.icon);
+			if (mod.caseListRegistrationForm)
 				remapNavigation(mod.caseListRegistrationForm);
+			for (const files of Object.values(
+				mod.dormantRegistrationMedia?.filesByCode ?? {},
+			)) {
+				if (files.icon) files.icon = remapIcon(files.icon);
+				if (files.audioLabel)
+					files.audioLabel = remapUploaded(files.audioLabel);
+			}
 			for (const column of mod.caseListConfig?.columns ?? []) {
 				if (column.kind !== "image-map") continue;
 				for (const row of column.mapping) {
-					if (row.assetId !== undefined)
-						row.assetId = remapUploaded(row.assetId);
+					if (row.assetId !== undefined) row.assetId = remapIcon(row.assetId);
+					for (const [code, image] of Object.entries(row.filesByCode ?? {}))
+						if (
+							row.filesByCode &&
+							typeof image === "string" &&
+							image !== "blank"
+						)
+							row.filesByCode[code] = remapIcon(image);
+					for (const files of Object.values(row.imageOverrides ?? {}))
+						for (const [code, image] of Object.entries(files))
+							if (typeof image === "string") files[code] = remapIcon(image);
 				}
 			}
 		}
@@ -706,6 +802,8 @@ function remapFieldMedia(
 ): void {
 	if ("label_media" in field) remapMediaBundle(field.label_media, remap);
 	if ("help_media" in field) remapMediaBundle(field.help_media, remap);
+	for (const bundle of Object.values(field.retainedMedia ?? {}))
+		remapMediaBundle(bundle, remap);
 	if (
 		(field.kind === "single_select" || field.kind === "multi_select") &&
 		field.optionsSource.kind === "inline"
@@ -728,7 +826,7 @@ function remapMediaBundle(
 	]) {
 		for (const role of MEDIA_BUNDLE_KEYS) {
 			const assetId = values[role];
-			if (assetId) values[role] = remap(assetId);
+			if (assetId && !isBuiltinIconRef(assetId)) values[role] = remap(assetId);
 		}
 	}
 }
@@ -791,7 +889,9 @@ function carrierName(ref: AssetRef): string {
 			return `the lookup button icon on module "${loc.moduleName}"`;
 		case "case_list_registration_icon":
 		case "case_list_registration_audio_label":
-			return `the Register button on ${loc.moduleName}'s case list`;
+			return loc.keptNotShown
+				? `the Register files from CommCare HQ that ${loc.moduleName}'s case list keeps and does not show now`
+				: `the Register button on ${loc.moduleName}'s case list`;
 		case "form_icon":
 			return `the icon on form "${loc.formName}" (module "${loc.moduleName}")`;
 		case "form_audio_label":
@@ -812,6 +912,14 @@ function bundleSlotLabel(bundleKey: FieldMediaBundleKey): string {
 			return "label";
 		case "help_media":
 			return "help";
+		case "constraintMsg":
+			return "validation message";
+		case "add-empty-caption":
+			return "first repeat button";
+		case "add-caption":
+			return "repeat button";
+		default:
+			return bundleKey;
 	}
 }
 

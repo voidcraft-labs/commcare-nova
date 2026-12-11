@@ -6,26 +6,31 @@
  * Web Apps binds the tap in the case list only (`menus/views.js::CaseView`,
  * `iconClick`): it reads the endpoint from the field's `endpoint_action`
  * (`detail_screen.py::EnumImage.action`, `background="true"`), passes the
- * tapped row's id as the endpoint's one argument, and in a grouped tile passes
- * the group's index target for a header cell and the group's first case for a
- * body cell, since the grouped view keeps only the first case of each group
- * (`CaseTileGroupedListView.initialize`).
+ * tapped row's id as the endpoint's one argument. In a grouped tile the
+ * body template uses `.group-row` while the handler checks `.group-rows`.
+ * The header cell at the same index supplies the action and Web Apps passes
+ * the group key (`CaseTileGroupedView.getFieldIndexFromEvent`).
  */
 import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	type Column,
+	columnOnList,
 	type EntryPointInventoryItem,
 	type EntryPointTarget,
 	effectiveCaseTypes,
 	entryPointByUuid,
 	entryPointInventory,
+	groupedTileHeaderForBodyColumn,
 	type Module,
+	menuOffersRecordType,
 	moduleEntriesOffTheMenu,
+	orderedColumns,
 	tileCellFor,
 	type Uuid,
 } from "@/lib/domain";
 import { relationDestinationCaseType } from "@/lib/domain/expression/rewrite";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { declaredPlatforms } from "@/lib/domain/platforms";
 import { type FormCaseWirePlan, planFormCaseWire } from "./casePlacementPlan";
 import {
@@ -36,10 +41,7 @@ import { formSubmitsOnOpenFromAQuestionLabel } from "./xform/behaviorTexts";
 
 type ImageMapColumn = Extract<Column, { kind: "image-map" }>;
 
-/** The case type a tap on this column's icon passes, or `undefined` where no
- * one case is passed: a body cell of a grouped tile, which passes the group's
- * first case whichever member it is drawn beside, or a header cell whose
- * group's index names no case type. */
+/** The declared type of a list row or a case at the end of the group link. */
 export function listIconCaseType(
 	doc: BlueprintDoc,
 	module: Module,
@@ -47,8 +49,8 @@ export function listIconCaseType(
 ): string | undefined {
 	const layout = module.caseListConfig?.tile;
 	const grouping = layout?.grouping;
-	if (!grouping) return module.caseType;
-	if (grouping.key === "case-type") return undefined;
+	if (!grouping || grouping.headerRows < 0) return module.caseType;
+	if (grouping.key !== undefined) return undefined;
 	const cell = tileCellFor(column, layout);
 	if (!cell || cell.y >= grouping.headerRows) return undefined;
 	return relationDestinationCaseType(
@@ -56,6 +58,56 @@ export function listIconCaseType(
 		module.caseType,
 		effectiveCaseTypes(doc),
 	);
+}
+
+function groupedBodyIconHeader(
+	module: Module,
+	column: ImageMapColumn,
+): (ImageMapColumn & { readonly entryPointUuid: Uuid }) | undefined {
+	const config = module.caseListConfig;
+	const layout = config?.tile;
+	const group = layout?.grouping;
+	const cell = tileCellFor(column, layout);
+	if (
+		!config ||
+		!group ||
+		!cell ||
+		group.headerRows < 0 ||
+		cell.y < group.headerRows
+	)
+		return undefined;
+	const columns = orderedColumns(config, "list");
+	const heading: Uuid[] = [];
+	const body: Uuid[] = [];
+	for (const field of columns) {
+		const placement = columnOnList(field)
+			? tileCellFor(field, layout)
+			: undefined;
+		if (placement)
+			(placement.y < group.headerRows ? heading : body).push(field.uuid);
+	}
+	const headerUuid = groupedTileHeaderForBodyColumn(heading, body, column.uuid);
+	const header = columns.find(({ uuid }) => uuid === headerUuid);
+	return header?.kind === "image-map" && header.entryPointUuid
+		? { ...header, entryPointUuid: header.entryPointUuid }
+		: undefined;
+}
+
+function groupedIconPosition(
+	module: Module,
+	column: Column,
+): "heading" | "body" | undefined {
+	const layout = module.caseListConfig?.tile;
+	const grouping = layout?.grouping;
+	const cell = tileCellFor(column, layout);
+	if (
+		!grouping ||
+		grouping.headerRows < 0 ||
+		grouping.key !== undefined ||
+		!cell
+	)
+		return undefined;
+	return cell.y < grouping.headerRows ? "heading" : "body";
 }
 
 /** HQ's `Form.requires_case` and `AdvancedForm.requires_case`: whether the
@@ -93,9 +145,14 @@ export function createListIconDestination(doc: BlueprintDoc) {
 	return (
 		caseType: string | undefined,
 		item: EntryPointInventoryItem,
+		typeComesFromGroup = false,
 	): ListIconDestination | undefined => {
 		const { target, entryPoint } = item;
-		if (caseType === undefined || target.kind !== "form") return undefined;
+		if (
+			(caseType === undefined && !typeComesFromGroup) ||
+			target.kind !== "form"
+		)
+			return undefined;
 		const form = doc.forms[target.formUuid];
 		if (!form) return undefined;
 		if (!formSubmitsOnOpenFromAQuestionLabel(doc, form.uuid)) return undefined;
@@ -123,7 +180,11 @@ export function createListIconDestination(doc: BlueprintDoc) {
 			selections.length !== 1 ||
 			selection === undefined ||
 			selection.cardinality !== "one" ||
-			selection.caseType !== caseType
+			(caseType !== undefined &&
+				!menuOffersRecordType(
+					menuWithInheritedCaseSettings(doc, selection.moduleUuid),
+					caseType,
+				))
 		)
 			return undefined;
 		return {
@@ -148,11 +209,16 @@ export function listIconDestinations(
 		declaredPlatforms(doc).includes("android")
 	)
 		return [];
+	const position = groupedIconPosition(module, column);
 	const caseType = listIconCaseType(doc, module, column);
-	if (caseType === undefined) return [];
+	const header = position === "body" && groupedBodyIconHeader(module, column);
+	if (position === "body" && !header) return [];
 	const resolve = createListIconDestination(doc);
 	return entryPointInventory(doc).flatMap((item) => {
-		const destination = resolve(caseType, item);
+		const destination = header
+			? (resolve(module.caseType, item) ??
+				resolve(listIconCaseType(doc, module, header), item, true))
+			: resolve(caseType, item, position === "heading");
 		return destination ? [destination] : [];
 	});
 }
@@ -181,7 +247,7 @@ export function listIconActionSentence(
 		case "not-on-results":
 			return `${subject} needs to show on Results for a worker to tap its icon. You can show it on Results or remove the icon's action.`;
 		case "grouped-body":
-			return `${subject} is in the body of a grouped tile, where Web Apps passes the group's first case whichever icon a worker taps. You can move the icon to the group's header, remove the grouping, or remove the icon's action.`;
+			return `${subject} is in the body of a grouped tile. Web Apps uses the heading icon at the same position and sends the group’s case. You can add the matching heading action or move this icon to the heading.`;
 		case "grouped-by-case-type":
 			return `${subject} needs a specific case for its action. You can group by connected case and place the icon in the heading, turn off grouping, or remove the icon's action.`;
 		case "no-destination":
@@ -210,9 +276,22 @@ export function listIconActionIssue(
 	if (module.caseListConfig?.tile?.grouping?.key === "case-type")
 		return { reason: "grouped-by-case-type" };
 	const caseType = listIconCaseType(doc, module, column);
-	if (caseType === undefined) return { reason: "grouped-body" };
+	const position = groupedIconPosition(module, column);
 	const item = entryPointByUuid(doc, column.entryPointUuid);
-	if (item === undefined || !createListIconDestination(doc)(caseType, item))
+	const resolve = createListIconDestination(doc);
+	if (position === "body") {
+		const header = groupedBodyIconHeader(module, column);
+		const target = header && entryPointByUuid(doc, header.entryPointUuid);
+		const groupCaseType = header && listIconCaseType(doc, module, header);
+		if (!header || !target || !resolve(groupCaseType, target, true))
+			return { reason: "grouped-body" };
+		if (
+			item &&
+			(resolve(module.caseType, item) || resolve(groupCaseType, item, true))
+		)
+			return undefined;
+	}
+	if (item === undefined || !resolve(caseType, item, position === "heading"))
 		return {
 			reason: "no-destination",
 			caseType,

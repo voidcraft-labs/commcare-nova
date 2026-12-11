@@ -42,9 +42,8 @@
  * every frame built through the first menu, read it. A batch that turns it
  * takes the absolute gate, whatever edit did it.
  *
- * A Search button condition's verdict reads every entry that shows its list
- * (`suite/case-search/buttonCondition.ts`), so a menu that holds one joins
- * every footprint.
+ * Search button conditions and calculated choices can depend on the fixture
+ * declarations of a shared entry, so their menus join every footprint.
  */
 
 import { formHoldsPlacement } from "@/lib/doc/heldIdentity";
@@ -53,7 +52,6 @@ import type { BlueprintDoc, Mutation, Uuid } from "@/lib/doc/types";
 import {
 	afterEmptySearchRegistrationFormOf,
 	effectiveCaseSearchConfig,
-	firstMenuCaseOpensAnotherType,
 	firstMenuOpensOneCase,
 	formLinkEntries,
 	menuScreenContributors,
@@ -247,13 +245,11 @@ export function incrementalValidationScope(
 	if (
 		nextDoc !== doc &&
 		(inferenceFingerprint(doc) !== inferenceFingerprint(nextDoc) ||
-			firstMenuOpensOneCase(doc) !== firstMenuOpensOneCase(nextDoc) ||
-			firstMenuCaseOpensAnotherType(doc) !==
-				firstMenuCaseOpensAnotherType(nextDoc))
+			firstMenuOpensOneCase(doc) !== firstMenuOpensOneCase(nextDoc))
 	)
 		return undefined;
 	addScreenContributors(doc, nextDoc, scope);
-	addSearchButtonConditions(nextDoc, scope);
+	addSearchInstanceConsumers(nextDoc, scope);
 	if (
 		doc.modules !== nextDoc.modules ||
 		doc.moduleOrder !== nextDoc.moduleOrder ||
@@ -291,9 +287,10 @@ export function incrementalValidationScope(
  *  reads (`suite/case-search/buttonCondition.ts::searchButtonUndeclaredInstances`),
  *  and that reads the whole app: each form's after-submit and display
  *  condition, each menu's selection and the filters of the menus it selects
- *  through, the list's columns. So every menu that holds such a condition
- *  re-runs its rules on every batch; menus rarely hold one. */
-function addSearchButtonConditions(
+ *  through, the list's columns. A calculated choice projection can depend on
+ *  a fixture that another part of the same generated entry loads. Both
+ *  consumers re-run their module rules when any entry can change. */
+function addSearchInstanceConsumers(
 	nextDoc: BlueprintDoc,
 	scope: MutableScope,
 ): void {
@@ -301,8 +298,11 @@ function addSearchButtonConditions(
 		const module = nextDoc.modules[moduleUuid];
 		if (
 			module !== undefined &&
-			effectiveCaseSearchConfig(module)?.searchButtonDisplayCondition !==
-				undefined
+			(effectiveCaseSearchConfig(module)?.searchButtonDisplayCondition !==
+				undefined ||
+				module.caseListConfig?.searchInputs.some(
+					(input) => "options" in input && input.options.kind === "query",
+				))
 		)
 			scope.moduleUuids.add(moduleUuid);
 	}
@@ -334,6 +334,14 @@ function mutationFootprint(
 	mutations: readonly Mutation[],
 ): MutableScope | undefined {
 	if (mutations.length === 0) return undefined;
+	const hasMixedRecordLists = Object.values(doc.modules).some(
+		(menu) =>
+			menu.caseListConfig?.additionalCaseTypes?.length ||
+			effectiveCaseSearchConfig(menu)?.searchOnClear === "inactive" ||
+			menu.caseListConfig?.searchInputs.some(
+				(input) => input.startingValueInactive === true,
+			),
+	);
 	const scope: MutableScope = {
 		moduleUuids: new Set(),
 		formUuids: new Set(),
@@ -367,7 +375,6 @@ function mutationFootprint(
 			case "updateColumn":
 			case "removeColumn":
 			case "moveColumn":
-			case "addSearchInput":
 			case "moveSearchInput":
 				scope.moduleUuids.add(mutation.moduleUuid);
 				break;
@@ -375,7 +382,9 @@ function mutationFootprint(
 			 * identity: an input's kind types every read of it there, and
 			 * removing one can leave a dangling read on that form. */
 			case "updateSearchInput":
+			case "addSearchInput":
 			case "removeSearchInput": {
+				if (hasMixedRecordLists) return undefined;
 				scope.moduleUuids.add(mutation.moduleUuid);
 				const registrationForm = afterEmptySearchRegistrationFormOf(
 					doc,
@@ -386,6 +395,16 @@ function mutationFootprint(
 				break;
 			}
 			case "setCaseListMeta":
+				// A companion result can share a native slot with a form's
+				// opening value through any of its menu routes.
+				if (Object.hasOwn(mutation.patch, "deviceLookup")) return undefined;
+				if (
+					Object.hasOwn(mutation.patch, "additionalCaseTypes") ||
+					(hasMixedRecordLists &&
+						(Object.hasOwn(mutation.patch, "searchFilters") ||
+							Object.hasOwn(mutation.patch, "searchCondition")))
+				)
+					return undefined;
 				if (
 					Object.hasOwn(mutation.patch, "selection") &&
 					!addCaseSelectionDependencies(doc, mutation.uuid, scope)
@@ -454,8 +473,10 @@ function mutationFootprint(
 				if (
 					mutation.caseSearchConfigPatch !== undefined ||
 					mutation.caseSearchConfigOperation !== undefined
-				)
+				) {
+					if (hasMixedRecordLists) return undefined;
 					addModuleSearchReaders(doc, mutation.uuid, scope);
+				}
 				break;
 			}
 

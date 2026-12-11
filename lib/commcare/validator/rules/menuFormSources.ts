@@ -74,13 +74,12 @@ export function menuFormSources(doc: BlueprintDoc): ValidationError[] {
 				"case-settings",
 				{ owner: owner.name },
 			);
-		const ownerParent = owner.parentModuleUuid;
 		if (
-			(parent?.formsFromMenu?.menuUuid ?? route.parentModuleUuid) !==
-			ownerParent
+			parent?.formsFromMenu &&
+			parent.formsFromMenu.menuUuid !== owner.parentModuleUuid
 		)
 			issue(
-				`“${route.name}” needs the same parent as “${owner.name}”, or the menu that lists its parent's forms.`,
+				`“${route.name}” needs to follow a submenu of the form source for “${parent.name}”.`,
 				"parent",
 				{ owner: owner.name },
 			);

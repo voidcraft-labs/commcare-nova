@@ -38,6 +38,7 @@ import {
 	caseListRegistrationFormInModule,
 } from "../../validator/rules/case-search/caseListRegistration";
 import { caseListReturnFirstMenuCase } from "../../validator/rules/formsInMenuAbove";
+import { rethrowWorkStop } from "../../workMeter";
 import { serializeWire } from "../../xpath/wire/serialize";
 import { withCandidate } from "../candidate";
 import {
@@ -49,16 +50,23 @@ import {
 	take,
 } from "../claims";
 import type { DraftApp, DraftForm, DraftModule, ReadContext } from "../context";
+import { levelControl } from "../expressions/printLevel";
+import { printSlot } from "../expressions/readExpression";
 import {
 	recordTextRewrite,
 	refuseLineEndKey,
 	refuseUnheldText,
 } from "../heldText";
-import { isJsonObject, objectMembers, sameJson } from "../jsonCursor";
+import {
+	isJsonObject,
+	type JsonCursor,
+	objectMembers,
+	sameJson,
+} from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
 import { keptMediaPaths } from "../projectionInputs";
 import { sameXPathText } from "../syntaxCompare";
-import { firstMenuCaseView } from "./heldPlatform";
+import { expressionEnvOf } from "../xform";
 import {
 	appLanguageCodes,
 	caseListPlaceOf,
@@ -76,7 +84,13 @@ import {
 	withReadTranslations,
 	writeBuiltLabel,
 } from "./modules";
-import { readNavMedia, shownBlockMedia } from "./navMedia";
+import {
+	readDormantRegistrationMedia,
+	readNavMedia,
+	registrationSuppliesOtherMedia,
+	shownBlockMedia,
+	tileMountsRegister,
+} from "./navMedia";
 
 const M = "menus-and-case-lists";
 
@@ -107,16 +121,36 @@ const REGISTRATION = {
 		drop,
 		"case-list-form-on-a-top-level-put-in-root-module-whose-case-list",
 	),
+	dormantWithMedia: blockClaims(
+		take,
+		"case-list-form-on-a-display-only-menu-supplying-another-locale",
+	),
+	dormantLabel: drop(
+		`${M}/case-list-form-on-a-top-level-put-in-root-module-whose-case-list`,
+		"schema:CaseListForm.label",
+	),
+	dormantRelevancy: drop(
+		`${M}/case-list-form-on-a-top-level-put-in-root-module-whose-case-list`,
+		"schema:CaseListForm.relevancy_expression",
+	),
+	dormantShareAudio: drop(
+		`${M}/case-list-form-on-a-top-level-put-in-root-module-whose-case-list`,
+		"schema:CaseListForm.use_default_audio_for_all",
+	),
+	dormantShareImage: drop(
+		`${M}/case-list-form-on-a-top-level-put-in-root-module-whose-case-list`,
+		"schema:CaseListForm.use_default_image_for_all",
+	),
 	childAbove: blockClaims(
-		refuse,
+		take,
 		"case-list-form-on-a-child-put-in-root-module-whose-parent-s-case",
 	),
 	tileAbove: blockClaims(
-		refuse,
+		take,
 		"case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile",
 	),
-	notCaseFirst: blockClaims(
-		refuse,
+	mixedForms: blockClaims(
+		take,
 		"case-list-form-on-a-module-whose-forms-do-not-all-require-a-case",
 	),
 	advanced: blockClaims(
@@ -139,8 +173,16 @@ const REGISTRATION = {
 		`${M}/case-list-form-on-a-host-under-a-menu-that-shares-the-first-menu-s-case`,
 		"schema:Module.case_list_form",
 	),
+	/** The return reads a first-menu case the registration's session does not hold: CommCare
+	 *  stops there with an error once the form is sent. */
 	sharesFirstMenuCase: refuse(
 		`${M}/first-menu-registration-return-without-a-compatible-case`,
+		"schema:Module.case_list_form",
+	),
+	/** The return carries a first-menu case the registration's session holds, under its ID
+	 *  or of its type, into a host of another type or a command that reads it differently. */
+	carriesFirstMenuCase: refuse(
+		`${M}/first-menu-registration-return-carrying-a-case-into-another-command`,
 		"schema:Module.case_list_form",
 	),
 	parentFollowUp: blockClaims(
@@ -344,6 +386,13 @@ function formsReadSearch(host: JsonObject): boolean {
 	return config.inline_search === true && config.auto_launch === true;
 }
 
+/** A shortcut owns its list but inherits its record type and select mode. */
+function savedCaseSettings(ctx: ReadContext, menu: JsonObject): JsonObject {
+	return menu.doc_type === "ShadowModule"
+		? (rawModuleById(ctx, menu.source_module_id) ?? NO_ENTRIES)
+		: menu;
+}
+
 /** The case type the host's parent selection names, where it names one. */
 function hostParentType(
 	ctx: ReadContext,
@@ -357,18 +406,13 @@ function hostParentType(
 		(select.relationship !== "parent" && select.relationship != null)
 	)
 		return undefined;
-	const type = textOf(rawModuleById(ctx, select.module_id)?.case_type);
+	const parent = rawModuleById(ctx, select.module_id);
+	const type = textOf(parent && savedCaseSettings(ctx, parent).case_type);
 	return type === "" ||
-		(select.relationship === "parent" && type === host.case_type)
+		(select.relationship === "parent" &&
+			type === savedCaseSettings(ctx, host).case_type)
 		? undefined
 		: type;
-}
-
-/** Whether the media maps of a block hold any path. */
-function holdsMedia(block: JsonObject): boolean {
-	const any = (value: unknown) =>
-		isJsonObject(value) && Object.values(value).some((path) => !blank(path));
-	return any(block.media_image) || any(block.media_audio);
 }
 
 /** Whether a value is blank as HQ stores an unset one: absent, null, empty text, or an empty
@@ -510,8 +554,7 @@ function hiddenMenuShape(
 		typeof relevancy === "string" &&
 		sameXPathText(relevancy, noMatchesText(host)) &&
 		(block.post_form_workflow === "case_list" ||
-			block.post_form_workflow === "default") &&
-		!holdsMedia(block)
+			block.post_form_workflow === "default")
 	);
 }
 
@@ -649,6 +692,45 @@ function fold(
 	});
 }
 
+/** The menu ID shared by a pulled-up module and every module whose forms
+ * stand on the same screen. Root has no module ID. Invalid chains stand apart. */
+function savedRegisterMenu(
+	ctx: ReadContext,
+	module: JsonObject,
+): JsonObject | "root" | undefined {
+	const seen = new Set<JsonObject>();
+	let current: JsonObject | undefined = module;
+	while (current && current.put_in_root === true) {
+		if (seen.has(current)) return;
+		seen.add(current);
+		const id: unknown = current.root_module_id;
+		if (blank(id)) return "root";
+		current = rawModuleById(ctx, id);
+	}
+	return current;
+}
+
+/** A hidden row button still contributes a return frame when another
+ * reachable button can supply the same menu ID. */
+function sharesRegisterReturn(
+	ctx: ReadContext,
+	module: JsonObject,
+	formId: unknown,
+): boolean {
+	const screen = savedRegisterMenu(ctx, module);
+	return (
+		screen !== undefined &&
+		rawModules(ctx).some(
+			(host) =>
+				host !== module &&
+				(host.put_in_root !== true || tileMountsRegister(host)) &&
+				isJsonObject(host.case_list_form) &&
+				host.case_list_form.form_id === formId &&
+				savedRegisterMenu(ctx, host) === screen,
+		)
+	);
+}
+
 /**
  * First of the menu readings (`readMenus`): every host's `case_list_form` by the
  * first row that holds. A hidden menu read as a registration after an empty
@@ -694,7 +776,8 @@ export function readCaseListRegistration(
 	for (const { host, block, named } of candidates) {
 		const cls = host.docType;
 		const json = stored[host.index] ?? NO_ENTRIES;
-		const caseType = textOf(json.case_type);
+		const settings = savedCaseSettings(ctx, json);
+		const caseType = textOf(settings.case_type);
 		const listPlace = caseListPlaceOf(host);
 		const refuseBlock = (claim: Readonly<Record<MenuClass, Claim<"refuse">>>) =>
 			host.json.refuse("case_list_form", claim[cls], undefined, listPlace);
@@ -725,19 +808,29 @@ export function readCaseListRegistration(
 			refuseBlock(REGISTRATION.missing);
 			continue;
 		}
-		if (json.put_in_root === true) {
-			const details = isJsonObject(json.case_details)
-				? json.case_details
-				: NO_ENTRIES;
-			const short = isJsonObject(details.short) ? details.short : NO_ENTRIES;
-			if (!blank(short.case_tile_template)) refuseBlock(REGISTRATION.tileAbove);
-			else if (!blank(json.root_module_id))
-				refuseBlock(REGISTRATION.childAbove);
+		const hasExplicitFrame =
+			["root", "module", "parent_module", "previous_screen"].includes(
+				textOf(form.post_form_workflow),
+			) ||
+			(form.post_form_workflow === "form" &&
+				(objectMembers(form.form_links) ?? []).length > 0);
+		const mountsTileAction = tileMountsRegister(json);
+		if (json.put_in_root === true && !mountsTileAction) {
+			const sharesReturn =
+				source.kind !== "parent" &&
+				!hasExplicitFrame &&
+				sharesRegisterReturn(ctx, json, block.form_id);
+			if (sharesReturn || registrationSuppliesOtherMedia(ctx, block))
+				readDormantRegistration(
+					ctx,
+					host,
+					named.form,
+					block,
+					(sharesReturn
+						? REGISTRATION.childAbove
+						: REGISTRATION.dormantWithMedia)[cls],
+				);
 			else host.json.drop("case_list_form", REGISTRATION.topLevelAbove[cls]);
-			continue;
-		}
-		if (!rawForms(json).every((one) => formChoosesCase(one))) {
-			refuseBlock(REGISTRATION.notCaseFirst);
 			continue;
 		}
 		if (cls === "AdvancedModule" && caseListModuleRulesBreak(json)) {
@@ -753,29 +846,30 @@ export function readCaseListRegistration(
 
 		// An authored form destination takes precedence over the list's return.
 		// A dormant list choice supplies no scalar case to a collection.
-		const hasOwnFrame =
-			source.kind === "parent" ||
-			["root", "module", "parent_module", "previous_screen"].includes(
-				textOf(form.post_form_workflow),
-			) ||
-			(form.post_form_workflow === "form" &&
-				(objectMembers(form.form_links) ?? []).length > 0);
+		const hasOwnFrame = source.kind === "parent" || hasExplicitFrame;
 		if (
 			block.post_form_workflow !== "case_list" &&
-			selectsSeveral(json) &&
+			selectsSeveral(settings) &&
 			!hasOwnFrame
 		) {
 			refuseBlock(REGISTRATION.multiSelectDefault);
 			continue;
 		}
 		if (hiddenHost === host) {
-			readHidden(ctx, host, named.module, named.form, form, block);
+			const media = readHidden(
+				ctx,
+				host,
+				named.module,
+				named.form,
+				form,
+				block,
+			);
 			blocks.push({
 				host,
 				kind: "after-empty-search",
 				form: named.form,
 				hidden: named.module,
-				media: false,
+				media,
 			});
 			continue;
 		}
@@ -788,13 +882,79 @@ export function readCaseListRegistration(
 						? REGISTRATION.advanced
 						: hiddenHost !== undefined
 							? REGISTRATION.anotherList
-							: REGISTRATION.always;
-		const media = readAlways(ctx, host, named.form, form, block, claim[cls]);
+							: rawForms(settings).some((one) => !formChoosesCase(one))
+								? REGISTRATION.mixedForms
+								: REGISTRATION.always;
+		const media = readAlways(
+			ctx,
+			host,
+			named.form,
+			form,
+			block,
+			json.put_in_root === true && mountsTileAction
+				? REGISTRATION.tileAbove[cls]
+				: claim[cls],
+		);
 		blocks.push({ host, kind: "always", form: named.form, media, source });
 	}
 }
 
+/** Display Only Forms suppresses this button, while a shared return or
+ * another visible control can still use the saved settings. */
+function readDormantRegistration(
+	ctx: ReadContext,
+	host: DraftModule,
+	form: DraftForm,
+	block: JsonObject,
+	claim: Claim<"take">,
+): void {
+	const cursor = host.json.object(
+		"case_list_form",
+		"CaseListForm",
+		claim,
+		caseListPlaceOf(host),
+	);
+	cursor.take("form_id", REGISTRATION.alwaysFormId, (value) => value).value;
+	cursor.take("post_form_workflow", REGISTRATION.workflow, (value) => value)
+		.value;
+	cursor.drop("label", REGISTRATION.dormantLabel);
+	cursor.drop("relevancy_expression", REGISTRATION.dormantRelevancy);
+	cursor.drop("use_default_image_for_all", REGISTRATION.dormantShareImage);
+	cursor.drop("use_default_audio_for_all", REGISTRATION.dormantShareAudio);
+	if (Array.isArray(block.custom_icons) && block.custom_icons.length > 0)
+		cursor.drop("custom_icons", REGISTRATION.customIcons);
+	const filesByCode = readDormantRegistrationMedia(ctx, cursor, host);
+	ctx.writeDraft(() => {
+		Object.assign(host.module, {
+			dormantRegistrationMedia: {
+				formUuid: form.uuid,
+				postSubmit:
+					block.post_form_workflow === "case_list" ? "case-list" : "new-case",
+				filesByCode,
+			},
+		});
+	});
+}
+
 /** The `after-empty-search` arm: the block read, the hidden menu folded. */
+function readRegistrationMedia(
+	ctx: ReadContext,
+	cursor: JsonCursor,
+	block: JsonObject,
+) {
+	if (Array.isArray(block.custom_icons) && block.custom_icons.length > 0)
+		cursor.drop("custom_icons", REGISTRATION.customIcons);
+	return readNavMedia(
+		ctx,
+		cursor,
+		{
+			image: "case_list_registration_icon",
+			audio: "case_list_registration_audio_label",
+		},
+		cursor.place,
+	);
+}
+
 function readHidden(
 	ctx: ReadContext,
 	host: DraftModule,
@@ -802,7 +962,7 @@ function readHidden(
 	form: DraftForm,
 	stored: JsonObject,
 	block: JsonObject,
-): void {
+): boolean {
 	const newCase = block.post_form_workflow === "default";
 	const cursor = host.json.object(
 		"case_list_form",
@@ -819,6 +979,7 @@ function readHidden(
 		(value) => value,
 	).value;
 	const label = readLabel(ctx, cursor, host, stored.name);
+	const media = readRegistrationMedia(ctx, cursor, block);
 	fold(ctx, host, menu, form);
 	ctx.writeDraft(() => {
 		Object.assign(host.module, {
@@ -827,9 +988,11 @@ function readHidden(
 				formUuid: form.uuid,
 				...(newCase && { afterSubmit: "new-case" }),
 				...(label === undefined ? {} : { label }),
+				...media,
 			},
 		});
 	});
+	return media.icon !== undefined || media.audioLabel !== undefined;
 }
 
 /** The `always` arm. Answers whether a media map's asset was read. */
@@ -898,18 +1061,8 @@ function readAlways(
 			name: "schema:CaseListForm.relevancy_expression",
 		});
 	} else cursor.drop("relevancy_expression", REGISTRATION.relevancyInert);
-	if (Array.isArray(block.custom_icons) && block.custom_icons.length > 0)
-		cursor.drop("custom_icons", REGISTRATION.customIcons);
 	const label = readLabel(ctx, cursor, host, stored.name);
-	const media = readNavMedia(
-		ctx,
-		cursor,
-		{
-			image: "case_list_registration_icon",
-			audio: "case_list_registration_audio_label",
-		},
-		cursor.place,
-	);
+	const media = readRegistrationMedia(ctx, cursor, block);
 	ctx.writeDraft(() => {
 		Object.assign(host.module, {
 			caseListRegistrationForm: {
@@ -996,10 +1149,10 @@ export function settleCaseListActionConditions(ctx: ReadContext): void {
 type HqModuleJson = HqApplication["modules"][number];
 
 /** The gate's two registration rules over the document, each finding at a host this reading
- *  read a block for: the shared first-menu case is its entry's, any other `unrecognized`.
- *  `doc` is the document as the first menu's chosen case is judged (`heldPlatform.ts`): on
- *  Web Apps alone, a Register return Android alone refuses keeps the reading there
- *  (`menus/index.ts::settleMenuFrames`). */
+ *  read a block for: the shared first-menu case is its entries', by whether the registration's
+ *  session holds anything for it, any other `unrecognized`. The gate judges a Register return
+ *  through the first menu one way wherever the app runs
+ *  (`formsInMenuAbove.ts::caseListReturnFirstMenuCase`), so the reading does too. */
 function gateFindings(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
@@ -1039,9 +1192,12 @@ function gateFindings(
 				"parent-shares-first-menu-case",
 		);
 		if (shared !== undefined)
-			ctx.accounting.finding(
-				REGISTRATION.sharesFirstMenuCase,
+			ctx.accounting.findingAt(
+				caseListReturnFirstMenuCase(doc, block.host.uuid)?.unread === true
+					? REGISTRATION.sharesFirstMenuCase
+					: REGISTRATION.carriesFirstMenuCase,
 				caseListPlaceOf(block.host),
+				`${block.host.json.pointer}/case_list_form`,
 			);
 		else
 			ctx.accounting.circumstance("unrecognized", caseListPlaceOf(block.host), {
@@ -1051,19 +1207,53 @@ function gateFindings(
 	return refused;
 }
 
-/** Each host whose Register return a reading of an app Nova holds on Web Apps alone admitted
- *  and Android refuses, refused at its list where no declaration the reading offers leaves
- *  Android out. */
-export function refuseRegisterReturnsOnAndroid(
+/**
+ * Whether a list action's condition the expression stage held at a level other than exact
+ * (`expressions/printLevel.ts`) is the stored one, as a menu's display condition is
+ * (`index.ts::heldAtLevel`): the document still holds the tree the stage stored, the slot's own
+ * print with no control is the expansion's, and its print at the held level is the stored text.
+ * The reading has recorded each rewrite the level withholds (a comparison of moments,
+ * `instant-comparison`).
+ */
+function conditionHeldAtLevel(
 	ctx: ReadContext,
-	hosts: readonly Uuid[],
-): void {
-	for (const uuid of hosts) {
-		const host = ctx.draft.modules.find((module) => module.uuid === uuid);
-		if (host === undefined) continue;
-		const place = caseListPlaceOf(host);
-		if (ctx.accounting.hasFindingAt(place)) continue;
-		ctx.accounting.finding(REGISTRATION.sharesFirstMenuCase, place);
+	doc: BlueprintDoc,
+	host: Uuid,
+	stored: unknown,
+	ours: unknown,
+): boolean {
+	if (typeof stored !== "string" || typeof ours !== "string") return false;
+	const index = CONDITIONS.get(ctx)?.get(host);
+	if (index === undefined) return false;
+	const { expression, level } = ctx.pending.outcome(index);
+	const slot = doc.modules[host]?.caseListRegistrationForm;
+	if (
+		expression === undefined ||
+		level === undefined ||
+		slot?.kind !== "always" ||
+		slot.showWhen?.kind !== "condition" ||
+		!sameJson(slot.showWhen.condition, expression)
+	)
+		return false;
+	const ref = {
+		entity: "module",
+		uuid: host,
+		slot: "case_list_action_condition",
+	} as const;
+	const env = expressionEnvOf(ctx);
+	try {
+		return (
+			sameXPathText(printSlot(doc, ref, expression, env), ours) &&
+			sameXPathText(
+				printSlot(doc, ref, expression, env, {
+					rewrites: levelControl(level),
+				}),
+				stored,
+			)
+		);
+	} catch (error) {
+		rethrowWorkStop(error);
+		return false;
 	}
 }
 
@@ -1087,8 +1277,7 @@ export function settleRegistrations(
 	const doc = ctx.doc;
 	const blocks = READINGS.get(ctx) ?? [];
 	if (doc === undefined || blocks.length === 0) return;
-	const judged = firstMenuCaseView(ctx, doc);
-	const refused = gateFindings(ctx, judged, blocks);
+	const refused = gateFindings(ctx, doc, blocks);
 	const langs = appLanguageCodes(ctx);
 	const stored = rawModules(ctx);
 	for (const block of blocks) {
@@ -1158,7 +1347,14 @@ export function settleRegistrations(
 		}
 		if (ctx.input.caseListActionsApplied === true) {
 			if (
-				!sameValue(source.relevancy_expression, emitted.relevancy_expression)
+				!sameValue(source.relevancy_expression, emitted.relevancy_expression) &&
+				!conditionHeldAtLevel(
+					ctx,
+					doc,
+					block.host.uuid,
+					source.relevancy_expression,
+					emitted.relevancy_expression,
+				)
 			) {
 				unrecognized("schema:CaseListForm.relevancy_expression");
 				continue;
@@ -1180,9 +1376,7 @@ export function settleRegistrations(
 				continue;
 			}
 		}
-		if (
-			caseListReturnFirstMenuCase(judged, block.host.uuid)?.conflict === false
-		) {
+		if (caseListReturnFirstMenuCase(doc, block.host.uuid)?.conflict === false) {
 			const claim = REGISTRATION.sharedFirstMenuCase;
 			ctx.accounting.claimEntryClass(
 				{ json: block.host.json, key: "case_list_form" },

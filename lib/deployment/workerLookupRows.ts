@@ -1,20 +1,26 @@
 import { v7 } from "uuid";
-import type { LookupWorkerProjection } from "@/lib/commcare/hq/lookupRestore";
+import {
+	cleanLookupFixtureField,
+	collapseRepeatedLookupFields,
+	type WorkerLookupRow,
+} from "@/lib/commcare/hq/lookupRestore";
 import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
 import { LookupError } from "@/lib/lookup/errors";
+import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type {
+	LookupColumn,
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
 
 /** Bind the authorized device fixture by schema, never by matching values
  * to inventory rows. Row identities are local to this one worker snapshot. */
-export function bindWorkerFixtureRows(
-	definition: LookupTableDefinition,
-	projection: Pick<LookupWorkerProjection, "rows">,
-): LookupFixtureRow[] {
+export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 	const columns = new Map(
-		definition.columns.map((column) => [column.wireName, column]),
+		definition.columns.map((column) => [
+			cleanLookupFixtureField(column.wireName),
+			column,
+		]),
 	);
 	const attributes = new Map(
 		definition.attributes?.map((member) => [member.wireName, member]),
@@ -24,7 +30,10 @@ export function bindWorkerFixtureRows(
 			"managed_in_hq",
 			`The worker's copy of “${definition.name}” has different columns or details. You can refresh the table in Project data and open the app again.`,
 		);
-	return projection.rows.map((incoming) => {
+	const layout = lookupPhysicalDeclarations(definition).fields?.map(
+		({ name }) => cleanLookupFixtureField(name),
+	);
+	return (incoming: WorkerLookupRow) => {
 		const attributesById: NonNullable<LookupFixtureRow["attributes"]> = {};
 		const occurrences: NonNullable<LookupFixtureRow["occurrences"]> = {};
 		const row: LookupFixtureRow = {
@@ -42,39 +51,64 @@ export function bindWorkerFixtureRows(
 			throw mismatch();
 		const byColumn = new Map<string, (typeof incoming.fields)[number][]>();
 		let previous = -1;
-		for (const field of incoming.fields) {
+		const normalized = layout
+			? collapseRepeatedLookupFields(layout, incoming.fields)
+			: incoming.fields;
+		if (!normalized) throw mismatch();
+		for (const field of normalized) {
 			const column = columns.get(field.name);
 			if (!column) throw mismatch();
 			const position = definition.columns.indexOf(column);
-			if (position < previous) throw mismatch();
+			if (!layout && position < previous) throw mismatch();
 			previous = position;
 			const group = byColumn.get(field.name) ?? [];
 			group.push(field);
 			byColumn.set(field.name, group);
 		}
 		for (const column of definition.columns) {
-			const fields = byColumn.get(column.wireName) ?? [];
+			const fields =
+				byColumn.get(cleanLookupFixtureField(column.wireName)) ?? [];
 			if (
+				column.dataType === "text" &&
 				!column.repeated &&
 				fields.length === 1 &&
 				Object.keys(fields[0].properties).length === 0
 			) {
-				// HQ source columns always have text type, whatever their spelling.
-				if (column.dataType !== "text") throw mismatch();
 				row.values[column.id] = fields[0].text;
 				continue;
 			}
-			occurrences[column.id] = fields.map((field) => {
-				const props = Object.entries(field.properties).map(([name, value]) => {
-					const member = column.properties?.find(
-						(property) => property.wireName === name,
-					);
-					if (!member) throw mismatch();
-					return [member.id, value] as const;
-				});
-				return { text: field.text, properties: Object.fromEntries(props) };
-			});
+			// The restore contains text even for a Nova column declared numeric or
+			// temporal. Keep the wire occurrence and its spelling in the worker copy.
+			occurrences[column.id] = fields.map((field) =>
+				bindHqLookupOccurrence(column, field),
+			);
 		}
 		return row;
-	});
+	};
+}
+
+/** HQ can still send an occurrence detail after taking its name out of the
+ * definition. Declared properties keep their IDs. The residual attributes
+ * stay in the physical occurrence that HQ sends to that worker. */
+export function bindHqLookupOccurrence(
+	column: LookupColumn,
+	field: { text: string; properties: Readonly<Record<string, string>> },
+) {
+	const declared = new Map(
+		column.properties?.map((property) => [property.wireName, property.id]),
+	);
+	const properties: [string, string][] = [];
+	const restored: [string, string][] = [];
+	for (const [name, value] of Object.entries(field.properties)) {
+		const id = declared.get(name);
+		if (id !== undefined) properties.push([id, value]);
+		else restored.push([name, value]);
+	}
+	return {
+		text: field.text,
+		properties: Object.fromEntries(properties),
+		...(restored.length
+			? { restoredAttributes: Object.fromEntries(restored) }
+			: {}),
+	};
 }

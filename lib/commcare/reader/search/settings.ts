@@ -6,7 +6,8 @@
  * `search_config` must equal the stored one key by key after the inert
  * claims and the same-state rows.
  */
-import type { BlueprintDoc, Expression, Module, Uuid } from "@/lib/domain";
+import { hasAdditionalCaseTypeSettings } from "@/lib/commcare/hq/advancedCaseSearchSetting";
+import type { BlueprintDoc, Expression, Module } from "@/lib/domain";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { caseTypeNameSchema } from "@/lib/domain/expression/types";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
@@ -14,9 +15,9 @@ import {
 	type CaseListConfig,
 	DEFAULT_CASE_SEARCH_TITLE,
 	emptyCaseListConfig,
+	firstAdditionalRecordTypeLostOnEditorSave,
 	NO_SEARCH_SCREEN_TITLE,
 	type OrdinaryCaseSearchConfig,
-	type SearchInputDef,
 	searchResultsNameSchema,
 } from "@/lib/domain/modules";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
@@ -35,15 +36,18 @@ import {
 } from "../../hqJson/caseList";
 import { HqXPath, hqXPathText } from "../../hqJson/xpath";
 import { emitExcludedOwnerFilterExpression } from "../../suite/case-list/nodesetFilter";
-import { searchGuardedFieldNames } from "../../suite/case-search/moduleXPathQuery";
 import { includeSearchHierarchy } from "../../suite/case-search/relatedCaseProjection";
 import {
-	dedicatedOrderRefusal,
+	dedicatedOrderIndexClass,
 	readDedicatedOrder,
 } from "../../suite/case-search/requestOrder";
 import { normalizeSpace } from "../../suite/wire";
 import { rethrowWorkStop } from "../../workMeter";
-import { type FormSyntax, formSyntaxKey } from "../../xpath/formSyntax";
+import {
+	type FormSyntax,
+	formSyntaxKey,
+	visitSyntax,
+} from "../../xpath/formSyntax";
 import { w } from "../../xpath/wire/builders";
 import { withCandidate } from "../candidate";
 import {
@@ -118,11 +122,6 @@ export const SETTING_CLAIMS = defineClaims("search.settings", {
 	buttonNotOnTheList: refuse(
 		`${S}search-button-display-condition-reading-what-the-case-list-does-not-load`,
 		"schema:CaseSearch.search_button_display_condition",
-	),
-	/** A check whose native test cannot keep the guard and its runtime message together. */
-	nameCheckAllowsBothQuotes: refuse(
-		`${S}name-check-allows-both-quote-delimiters`,
-		"schema:Assertion.test",
 	),
 	checkWithoutMessageGuarded: refuse(
 		`${S}a-check-with-no-message-on-a-field-nova-s-search-guards`,
@@ -228,11 +227,11 @@ export const SETTING_CLAIMS = defineClaims("search.settings", {
 		`${S}custom-sort-properties-property-name-sort-type-exact-date`,
 		"schema:CaseSearch.custom_sort_properties",
 	),
-	customSortReserved: refuse(
+	customSortReserved: take(
 		`${S}a-server-order-naming-a-property-nova-reserves`,
 		"schema:CaseSearch.custom_sort_properties",
 	),
-	customSortDeviceOnly: refuse(
+	customSortDeviceOnly: take(
 		`${S}a-server-order-naming-a-property-only-devices-hold`,
 		"schema:CaseSearch.custom_sort_properties",
 	),
@@ -829,10 +828,75 @@ export interface SettingsReading {
 	readonly ownersWithoutClause?: true;
 }
 
-/**
- * Reads the search's settings into `config`, the menu's search config being built. On a menu
- * that offers no search only the owner exclusion is read.
- */
+/** HQ keeps the additional types on a survey even while it offers no list. */
+export function readAdditionalSearchRecordTypes(
+	ctx: ReadContext,
+	module: DraftModule,
+	cursor: JsonCursor,
+	offers: boolean,
+): boolean {
+	if (!cursor.used("additional_case_types")) return true;
+	const key = "additional_case_types";
+	const values = cursor.peek(key);
+	const place = searchPlace(module);
+	if (!widensTheList(values, module)) {
+		cursor.drop(key, T.additionalOwnType);
+		if (offers)
+			sameState(
+				ctx,
+				T.additionalOwnType.entry,
+				`${cursor.pointer}/${key}`,
+				"list-settings-respelled",
+			);
+		return true;
+	}
+	if (
+		!Array.isArray(values) ||
+		!values.every((value) => caseTypeNameSchema.safeParse(value).success)
+	) {
+		ctx.accounting.circumstance("unrecognized", place, {
+			name: "schema:CaseSearch.additional_case_types",
+		});
+		return false;
+	}
+	const choices = new Set(
+		ctx.draft.modules.map((menu) => menu.module.caseType),
+	);
+	const additional = [...new Set(values)]
+		.filter((type) => type !== module.module.caseType)
+		.sort();
+	const missing = firstAdditionalRecordTypeLostOnEditorSave(
+		additional,
+		choices,
+	);
+	if (
+		missing !== undefined &&
+		hasAdditionalCaseTypeSettings(
+			module.docType,
+			module.json.peek("case_type"),
+		) &&
+		ctx.input.advancedCaseSearchApplied !== false
+	) {
+		cursor.refuse(key, T.additionalTypeWithoutMenu, { name: missing });
+		return false;
+	}
+	cursor.take(key, T.additionalTypes, () => additional).value;
+	if (offers && values.includes(module.module.caseType))
+		sameState(
+			ctx,
+			T.additionalTypes.entry,
+			`${cursor.pointer}/${key}`,
+			"list-settings-respelled",
+		);
+	ctx.writeDraft(() => {
+		const target = module.module as { caseListConfig?: CaseListConfig };
+		target.caseListConfig ??= emptyCaseListConfig();
+		target.caseListConfig.additionalCaseTypes = additional;
+	});
+	return true;
+}
+
+/** Reads the shared list facts and the Search settings the menu uses. */
 export function readSearchSettings(
 	ctx: ReadContext,
 	module: DraftModule,
@@ -856,56 +920,10 @@ export function readSearchSettings(
 					"list-settings-respelled",
 				);
 		}
-	// The menu's own list shows the additional types whether or not it searches
-	// (`entries.py::EntriesHelper.get_datum_meta_module`, `additional_types`).
 	if (cursor.used("additional_case_types")) {
 		claimed.add("additional_case_types");
-		if (widensTheList(cursor.peek("additional_case_types"), module)) {
-			const values = cursor.peek("additional_case_types");
-			if (
-				Array.isArray(values) &&
-				values.every((value) => caseTypeNameSchema.safeParse(value).success)
-			) {
-				const additional = [...new Set(values as string[])]
-					.filter((type) => type !== module.module.caseType)
-					.sort();
-				const choices = new Set(
-					ctx.draft.modules.map((menu) => menu.module.caseType),
-				);
-				const missing = additional.find((type) => !choices.has(type));
-				if (missing !== undefined) {
-					cursor.refuse("additional_case_types", T.additionalTypeWithoutMenu, {
-						name: missing,
-					});
-					ok = false;
-				} else {
-					cursor.take(
-						"additional_case_types",
-						T.additionalTypes,
-						() => additional,
-					).value;
-					ctx.writeDraft(() => {
-						const target = module.module as { caseListConfig?: CaseListConfig };
-						target.caseListConfig ??= emptyCaseListConfig();
-						target.caseListConfig.additionalCaseTypes = additional;
-					});
-				}
-			} else {
-				ctx.accounting.circumstance("unrecognized", place, {
-					name: "schema:CaseSearch.additional_case_types",
-				});
-				ok = false;
-			}
-		} else {
-			cursor.drop("additional_case_types", T.additionalOwnType);
-			if (offers)
-				sameState(
-					ctx,
-					T.additionalOwnType.entry,
-					`${cursor.pointer}/additional_case_types`,
-					"list-settings-respelled",
-				);
-		}
+		if (!readAdditionalSearchRecordTypes(ctx, module, cursor, offers))
+			ok = false;
 	}
 	const registerButtonCondition = () => {
 		const key = "search_button_display_condition";
@@ -1184,14 +1202,8 @@ export function readSearchSettings(
 	if (cursor.used("custom_sort_properties")) {
 		const stored = cursor.peek("custom_sort_properties");
 		const order = readDedicatedOrder(stored);
-		const refusal = dedicatedOrderRefusal(stored);
-		if (order === undefined && refusal !== undefined) {
-			cursor.refuse(
-				"custom_sort_properties",
-				refusal === "reserved" ? T.customSortReserved : T.customSortDeviceOnly,
-			);
-			ok = false;
-		} else if (order === undefined) {
+		const indexClass = dedicatedOrderIndexClass(stored);
+		if (order === undefined) {
 			const detail = { name: "schema:CaseSearch.custom_sort_properties" };
 			ctx.accounting.circumstance("unrecognized", place, detail);
 			ctx.accounting.cover(
@@ -1203,7 +1215,11 @@ export function readSearchSettings(
 			const members = cursor.list(
 				"custom_sort_properties",
 				"CaseSearchCustomSortProperty",
-				T.customSort,
+				indexClass === "reserved"
+					? T.customSortReserved
+					: indexClass === "device-only"
+						? T.customSortDeviceOnly
+						: T.customSort,
 			);
 			for (const row of members) {
 				row.takeClass(T.sortTerm).value;
@@ -1251,7 +1267,8 @@ export function readSearchSettings(
 			cursor.refuse("search_on_clear", T.searchOnClearAuto);
 			ok = false;
 		} else if (cursor.take("search_on_clear", T.searchOnClear, Boolean).value) {
-			config.searchOnClear = true;
+			config.searchOnClear =
+				ctx.input.advancedCaseSearchApplied === false ? "inactive" : true;
 		}
 	}
 
@@ -1359,9 +1376,20 @@ function printed(value: unknown): unknown {
 const BLANK = (value: unknown) =>
 	value === undefined || value === null || value === "" || value === false;
 
-function sameXPathValue(a: unknown, b: unknown): boolean {
+function sameXPathValue(
+	a: unknown,
+	b: unknown,
+	searchAnswerContext?: true,
+): boolean {
 	if (BLANK(a) || BLANK(b)) return BLANK(a) && BLANK(b);
-	return typeof a === "string" && typeof b === "string" && sameXPathText(a, b);
+	return (
+		typeof a === "string" &&
+		typeof b === "string" &&
+		sameXPathText(a, b, {
+			ruleSet: "record",
+			searchAnswerContext,
+		})
+	);
 }
 
 /** Whether a reading holds two stored text maps of role `role` alike in each app language
@@ -1464,29 +1492,40 @@ function promptDifference(
 	stored: JsonObject,
 	ours: JsonObject,
 	firstValidation: Readonly<Record<string, string>> | undefined,
+	markValidationDifference: () => void,
 ): string | undefined {
 	const storedGroup = stored.is_group === true;
 	if (storedGroup !== (ours.is_group === true))
 		return "schema:CaseSearchProperty.is_group";
-	if (storedGroup)
-		return sameTexts(
-			codes,
-			source,
-			"search-input-group-label",
-			stored.label,
-			ours.label,
-		)
-			? undefined
-			: "schema:CaseSearchProperty.label";
+	if (storedGroup) {
+		for (const [key, role] of [
+			["label", "search-input-group-label"],
+			["hint", "search-input-group-hint"],
+		] as const)
+			if (!sameTexts(codes, source, role, stored[key], ours[key]))
+				return `schema:CaseSearchProperty.${key}`;
+		return undefined;
+	}
 	// Group keys change with row placement in the Case List editor. The
 	// first pass already proved every field belongs to its preceding heading.
-
+	const addressInputSpelling =
+		(stored.appearance === "address" || BLANK(stored.appearance)) &&
+		stored.input_ === "address" &&
+		ours.appearance === "address" &&
+		BLANK(ours.input_);
 	for (const key of PROMPT_PLAIN_KEYS)
-		if (!(BLANK(stored[key]) && BLANK(ours[key])) && stored[key] !== ours[key])
+		if (
+			!(addressInputSpelling && key === "input_") &&
+			!(BLANK(stored[key]) && BLANK(ours[key])) &&
+			stored[key] !== ours[key]
+		)
 			return `schema:CaseSearchProperty.${key}`;
+	// A barcode appearance is read only on a field with no input type (`prompts.ts::readPrompt`):
+	// beside one, no runtime reads it, and the reading drops it. The input types already agree.
 	if (
+		BLANK(stored.input_) &&
 		(stored.appearance === "barcode_scan") !==
-		(ours.appearance === "barcode_scan")
+			(ours.appearance === "barcode_scan")
 	)
 		return "schema:CaseSearchProperty.appearance";
 	for (const [key, role] of PROMPT_TEXT_KEYS)
@@ -1545,11 +1584,16 @@ function promptDifference(
 	const valB = Array.isArray(ours.validations)
 		? ours.validations.filter(isJsonObject)
 		: [];
-	if (valA.length !== valB.length)
+	if (valA.length !== valB.length) {
+		markValidationDifference();
 		return "schema:CaseSearchProperty.validations";
+	}
 	for (const [index, one] of valA.entries()) {
 		const other = valB[index] as JsonObject;
-		if (!sameXPathValue(one.test, other.test)) return "schema:Assertion.test";
+		if (!sameXPathValue(one.test, other.test, true)) {
+			markValidationDifference();
+			return "schema:Assertion.test";
+		}
 		// The first validation's text as the reading holds it where it read one
 		// (`prompts.ts::PromptReading.validationText`: a message held apart from the guard's text
 		// joined after it), else each stored text held whole.
@@ -1574,8 +1618,10 @@ function promptDifference(
 					)
 				: ourHeld === undefined ||
 					codes.some((code) => held[code] !== ourHeld[code])
-		)
+		) {
+			markValidationDifference();
 			return "schema:Assertion.text";
+		}
 	}
 	return undefined;
 }
@@ -1616,6 +1662,23 @@ function searchSlotTree(
 	);
 	if (input === undefined) return undefined;
 	switch (ref.slot) {
+		case "search_choice_rows":
+		case "search_choice_label":
+		case "search_choice_value":
+		case "search_choice_sort": {
+			if (!("options" in input) || input.options?.kind !== "query")
+				return undefined;
+			switch (ref.slot) {
+				case "search_choice_rows":
+					return input.options.rows;
+				case "search_choice_label":
+					return input.options.rowLabel;
+				case "search_choice_value":
+					return input.options.rowValue;
+				default:
+					return input.options.rowSort;
+			}
+		}
 		case "search_input_hidden_value":
 			return input.kind === "hidden" ? input.value : undefined;
 		case "search_input_default":
@@ -1672,72 +1735,6 @@ function heldSearchLevels(ctx: ReadContext, mod: Module): SearchConfigRewrites {
 	};
 }
 
-function callArgs(
-	node: FormSyntax,
-	name: string,
-	count: number,
-): readonly FormSyntax[] | undefined {
-	const expression = core(node);
-	return expression.kind === "call" &&
-		expression.name === name &&
-		expression.args.length === count
-		? expression.args
-		: undefined;
-}
-
-/** Core checks only a nonempty answer. A lowercase ASCII rule on this same
- * input already rejects an answer containing either quote. Accept only the
- * exact direct-input guard we generate after that rule. A computed value,
- * another field's answer, or any additional requirement needs its own proof.
- */
-function redundantQuoteCheck(
-	field: SearchInputDef,
-	stored: unknown,
-	printed: unknown,
-): boolean {
-	if (field.kind === "hidden" || field.validation?.message !== undefined)
-		return false;
-	const rule = field.validation?.rule;
-	if (
-		rule?.kind !== "matches-pattern" ||
-		rule.pattern !== "^[a-z]+$" ||
-		rule.left.kind !== "term" ||
-		rule.left.term.kind !== "input" ||
-		rule.left.term.searchInputUuid !== field.uuid ||
-		typeof stored !== "string" ||
-		typeof printed !== "string"
-	)
-		return false;
-	const before = readFormSyntax(stored);
-	const after = readFormSyntax(printed);
-	if (!before.ok || !before.node || !after.ok || !after.node) return false;
-	const merged = core(after.node);
-	if (
-		merged.kind !== "binary" ||
-		merged.op !== "and" ||
-		!sameSyntax(merged.left, before.node)
-	)
-		return false;
-	const [text] = callArgs(merged.left, "regex", 2) ?? [];
-	// Core reads the input via its node-set-to-value conversion, as printed
-	// by the expression emitter. The typed rule above already binds its UUID.
-	const answer = text && (callArgs(text, "if", 3)?.[1] ?? text);
-	const [rejection] = callArgs(merged.right, "not", 1) ?? [];
-	if (!answer || !rejection) return false;
-	const parts = clauses(rejection, "and");
-	if (parts.length !== 3) return false;
-	const [present] = callArgs(parts[0], "count", 1) ?? [];
-	if (!present || !sameSyntax(present, answer)) return false;
-	const quotes = parts.slice(1).map((part) => {
-		const [value, quote] = callArgs(part, "contains", 2) ?? [];
-		const literal = quote && core(quote);
-		return value && sameSyntax(value, answer) && literal?.kind === "string"
-			? literal.value
-			: undefined;
-	});
-	return quotes.includes("'") && quotes.includes('"');
-}
-
 /** The surface key of the first difference between the stored search and the projection's,
  *  `default_properties` aside (the rows are held by `rows.ts`). Each expression slot prints at
  *  the level the reading held it (`heldSearchLevels`), so a slot held with a rewrite withheld is
@@ -1754,8 +1751,10 @@ function searchDifference(
 	mod: Module,
 	stored: JsonCursor,
 	prompts: readonly PromptReading[],
+	runtimeGuards: ReadonlyMap<string, RuntimeGuardAssertion>,
 	fields?: Map<string, string | undefined>,
 	addedGuards?: Set<string>,
+	validationDifferences?: Set<string>,
 ): string | undefined {
 	const inputs = readProjectionInputs(ctx);
 	const ours = printed(
@@ -1828,6 +1827,13 @@ function searchDifference(
 	const uuidAt = new Map(
 		prompts.map((prompt) => [prompt.cursor.pointer, prompt.uuid]),
 	);
+	const toldKeys = new Map(
+		prompts.flatMap(({ cursor, toldGuard, validationRule }) =>
+			toldGuard === undefined || validationRule === undefined
+				? []
+				: [[cursor.pointer, toldGuard.key] as const],
+		),
+	);
 	const savedReceivers = new Map(
 		prompts.flatMap(({ cursor, canonicalReceiver }) =>
 			canonicalReceiver === undefined
@@ -1880,19 +1886,57 @@ function searchDifference(
 				}
 			}
 		}
+		const guard = runtimeGuards.get(prompt.pointer);
+		const before = stored[0];
+		const after = ours[0];
+		// A message told apart from this guard's sentence over a test with none of the guard's
+		// clauses in place prints with the sentence joined after it, as stored, and the guard
+		// joined to the test (`index.ts::settleToldChecks`); the text's comparison checks it.
+		const toldApart =
+			guard !== undefined &&
+			toldKeys.get(prompt.pointer) === guard.message.key &&
+			typeof before?.test === "string" &&
+			guardEnding(before.test, guard.test) === undefined;
 		if (
 			field &&
+			field.kind !== "hidden" &&
+			field.validation !== undefined &&
+			(field.validation.message === undefined ||
+				field.validation.keepMessage === true ||
+				toldApart) &&
+			guard !== undefined &&
 			stored.length === 1 &&
 			ours.length === 1 &&
-			stored[0] &&
-			ours[0] &&
-			redundantQuoteCheck(field, stored[0].test, ours[0].test)
+			typeof before?.test === "string" &&
+			typeof after?.test === "string"
 		) {
-			addedGuards?.add(prompt.pointer);
-			projected = {
-				...projected,
-				validations: [{ ...ours[0], test: stored[0].test }],
-			};
+			const original = guardEnding(before.test, guard.test);
+			const emitted = guardEnding(after.test, guard.test);
+			// `guardEnding` reads the clauses through every group, so Nova's guard held in
+			// parentheses (`(G)`, `(G1) and (G2)`) is whole on both sides and publishes
+			// without them, the respelling the lane's `search-check-grouping` erases.
+			const alreadyGuarded =
+				(original?.whole === true && emitted?.whole === true) ||
+				(original?.rule !== undefined &&
+					emitted?.rule !== undefined &&
+					sameXPathValue(original.rule, emitted.rule, true)) ||
+				(emitted?.whole === true &&
+					field.validation.message === undefined &&
+					trueAheadOfGuard(before.test, after.test));
+			const addedGuard =
+				original === undefined &&
+				((emitted?.whole === true &&
+					sameXPathValue(before.test, "true()", true)) ||
+					(emitted?.rule !== undefined &&
+						sameXPathValue(emitted.rule, before.test, true)) ||
+					addsOnlyMissingGuardClauses(before.test, after.test, guard.test));
+			if (alreadyGuarded || addedGuard) {
+				if (addedGuard) addedGuards?.add(prompt.pointer);
+				projected = {
+					...projected,
+					validations: [{ ...after, test: before.test }],
+				};
+			}
 		}
 		const savedReceiver = savedReceivers.get(prompt.pointer);
 		const key =
@@ -1905,6 +1949,7 @@ function searchDifference(
 						prompt.one,
 						projected,
 						validationTexts.get(prompt.pointer),
+						() => validationDifferences?.add(prompt.pointer),
 					);
 		fields?.set(prompt.pointer, key);
 		if (key !== undefined && fields === undefined) return key;
@@ -1919,19 +1964,9 @@ function searchDifference(
 	return undefined;
 }
 
-/**
- * For each of `prompts`, where the stored test of its first validation is Nova's runtime guard, or
- * ends with it as its last top-level conjuncts, the field's own rule before it: the guard is the
- * one the projection joins to the field's check (`searchPrompts.ts::buildValidation`), printed by
- * the production projection of `mod` with the fields holding no check of their own, compared
- * conjunct by conjunct as parsed trees. `rule` is the source's text of the conjuncts before the
- * guard, where one node of the stored test holds them all (`a and b and G`, `(a or b) and G`); it
- * is absent where the guard is the whole test, or where the guard's conjuncts and the rule's share
- * a group (`a and (b and G)`), whose rule no text of the source spells alone. Undefined where the
- * test does not end with the guard. A field's check prints into its own property alone, so the
- * menu is printed once for every field asked, with all of their checks taken off. The guard reads
- * the menu's rows, so it is asked once they are placed.
- */
+/** Recover the authored clauses and any non-default placement of the
+ * transport checks. All fields are printed once without their validations
+ * to ask the production writer which guard each input needs. */
 export function runtimeGuardEndings(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
@@ -1939,37 +1974,58 @@ export function runtimeGuardEndings(
 	prompts: readonly PromptReading[],
 ): ReadonlyMap<
 	PromptReading,
-	| {
-			readonly rule?: string;
-			readonly whole: boolean;
-			readonly message: SearchRuntimeValidationMessage;
-	  }
-	| undefined
+	GuardedValidation & { message: SearchRuntimeValidationMessage }
 > {
 	const endings = new Map<
 		PromptReading,
-		| {
-				readonly rule?: string;
-				readonly whole: boolean;
-				readonly message: SearchRuntimeValidationMessage;
-		  }
-		| undefined
+		GuardedValidation & { message: SearchRuntimeValidationMessage }
 	>();
-	const asked = prompts.flatMap((prompt) => {
+	const guards = projectedRuntimeGuards(ctx, doc, mod, prompts);
+	for (const prompt of prompts) {
 		const validations = prompt.cursor.peek("validations");
 		const first = Array.isArray(validations) ? validations[0] : undefined;
 		const stored = isJsonObject(first) ? first.test : undefined;
-		return typeof stored === "string" ? [{ prompt, stored }] : [];
+		const guard = guards.get(prompt.cursor.pointer);
+		if (typeof stored !== "string" || guard === undefined) continue;
+		const ending = guardEnding(stored, guard.test);
+		if (ending) endings.set(prompt, { ...ending, message: guard.message });
+	}
+	return endings;
+}
+
+interface GuardedValidation {
+	readonly rule?: string;
+	readonly whole: boolean;
+	readonly guardPositions?: number[];
+}
+
+interface RuntimeGuardAssertion {
+	readonly test: string;
+	readonly message: SearchRuntimeValidationMessage;
+}
+
+/** Ask the production projection for just the generated check on each field. */
+export function projectedRuntimeGuards(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	mod: Module,
+	prompts: readonly PromptReading[],
+): ReadonlyMap<string, RuntimeGuardAssertion> {
+	const guards = new Map<string, RuntimeGuardAssertion>();
+	const asked = prompts.filter((prompt) => {
+		const validations = prompt.cursor.peek("validations");
+		const first = Array.isArray(validations) ? validations[0] : undefined;
+		return isJsonObject(first) && typeof first.test === "string";
 	});
-	if (asked.length === 0) return endings;
-	const uuids = new Set(asked.map(({ prompt }) => prompt.uuid));
+	if (asked.length === 0) return guards;
+	const uuids = new Set(asked.map((prompt) => prompt.uuid));
 	const unchecked = withCandidate(doc, (draft) => {
 		for (const one of draft.modules[mod.uuid]?.caseListConfig?.searchInputs ??
 			[])
 			if (uuids.has(one.uuid) && one.kind !== "hidden") delete one.validation;
 	});
 	const without = unchecked.modules[mod.uuid];
-	if (without === undefined) return endings;
+	if (without === undefined) return guards;
 	const inputs = readProjectionInputs(ctx);
 	let properties: readonly unknown[];
 	try {
@@ -1984,11 +2040,12 @@ export function runtimeGuardEndings(
 		properties = Array.isArray(ours.properties) ? ours.properties : [];
 	} catch (error) {
 		rethrowWorkStop(error);
-		return endings;
+		return guards;
 	}
-	for (const { prompt, stored } of asked) {
+	for (const prompt of asked) {
 		const property = properties.find(
-			(one) => isJsonObject(one) && one.name === prompt.name,
+			(one) =>
+				isJsonObject(one) && one.is_group !== true && one.name === prompt.name,
 		);
 		const printedChecks = isJsonObject(property)
 			? property.validations
@@ -2000,43 +2057,230 @@ export function runtimeGuardEndings(
 		const message = SEARCH_RUNTIME_VALIDATION_MESSAGES.find(
 			(one) => one.message === texts?.en,
 		);
-		const ending =
-			typeof guard === "string" ? guardEnding(stored, guard) : undefined;
-		if (ending && message) endings.set(prompt, { ...ending, message });
+		if (typeof guard === "string" && message)
+			guards.set(prompt.cursor.pointer, { test: guard, message });
 	}
-	return endings;
+	return guards;
 }
 
-/** Where `stored` ends with `guard` as its last top-level conjuncts, the rule before it (see
- *  `runtimeGuardEndings`); undefined where it does not. */
-function guardEnding(
+/** Whether every top-level condition of `stored` is one of `guard`'s and `guard` has more: a
+ *  field holding part of Nova's guard, whose first publish adds the rest (`searchDifference`). */
+export function partOfGuard(stored: string, guard: string): boolean {
+	const held = readFormSyntax(stored);
+	const generated = readFormSyntax(guard);
+	if (!held.ok || !held.node || !generated.ok || !generated.node) return false;
+	const old = clauses(held.node, "and");
+	const runtime = clauses(generated.node, "and");
+	return (
+		old.length < runtime.length &&
+		old.every((clause) => runtime.some((one) => sameSyntax(clause, one)))
+	);
+}
+
+/** Match each transport clause against a distinct top-level condition. */
+export function guardEnding(
 	stored: string,
 	guard: string,
-): { readonly rule?: string; readonly whole: boolean } | undefined {
-	const storedSyntax = readFormSyntax(stored);
-	const guardSyntax = readFormSyntax(guard);
-	if (
-		!storedSyntax.ok ||
-		!guardSyntax.ok ||
-		storedSyntax.node === undefined ||
-		guardSyntax.node === undefined
-	)
+): GuardedValidation | undefined {
+	const saved = readFormSyntax(stored);
+	const generated = readFormSyntax(guard);
+	if (!saved.ok || !saved.node || !generated.ok || !generated.node)
 		return undefined;
-	const storedClauses = clauses(storedSyntax.node, "and");
-	const guardClauses = clauses(guardSyntax.node, "and");
-	const offset = storedClauses.length - guardClauses.length;
-	const ends =
+	const held = clauses(saved.node, "and");
+	const runtime = clauses(generated.node, "and");
+	const offset = held.length - runtime.length;
+	const suffix =
 		offset >= 0 &&
-		guardClauses.every((clause, at) => {
-			const one = storedClauses[offset + at];
-			return one !== undefined && sameSyntax(one, clause);
-		});
-	if (!ends) return undefined;
-	if (offset === 0) return { whole: true };
-	const rule = leadingClauses(storedSyntax.node, guardClauses.length);
-	return rule === undefined
-		? { whole: false }
-		: { whole: false, rule: stored.slice(rule.from, rule.to) };
+		runtime.every((clause, index) => sameSyntax(clause, held[offset + index]));
+	const matching = new Set<number>();
+	const positions = runtime.map((clause, index) => {
+		if (suffix) return offset + index;
+		const at = held.findIndex(
+			(held, i) => !matching.has(i) && sameSyntax(held, clause),
+		);
+		if (at !== -1) matching.add(at);
+		return at;
+	});
+	if (positions.includes(-1)) return undefined;
+	const own = held.filter((_, index) =>
+		suffix ? index < offset : !matching.has(index),
+	);
+	const leading = suffix
+		? leadingClauses(saved.node, runtime.length)
+		: undefined;
+	return {
+		whole: own.length === 0,
+		...(own.length > 0 && {
+			rule:
+				leading === undefined
+					? own
+							.map(({ from, to }) => `(${stored.slice(from, to)})`)
+							.join(" and ")
+					: stored.slice(leading.from, leading.to),
+		}),
+		...(!suffix && { guardPositions: positions }),
+	};
+}
+
+/**
+ * Whether the stored check `stored`, without the grouping Core reads as no difference
+ * (`withoutGrouping`), is one or more `true()` conjuncts ahead of `guard`, Nova's guard written
+ * exactly as Nova's publish prints it. Core evaluates `true() and G` as `G` (commcare-core
+ * `XPathBoolExpr.evalRaw`: a true left side gives the right side's value, and
+ * `QueryPrompt.isInvalidInput` casts it to a Boolean; every clause of Nova's guard is a
+ * `not(...)`), and Nova's publish of a check with no message whose rule is `true()` prints the
+ * guard alone (`searchPrompts.ts::buildValidation`), so the check holds as written and its publish
+ * drops the grouping and the leading `true()` conjuncts, the respellings the lane's spelling rules
+ * `search-check-grouping` and `search-check-true-before-guard` erase, in that order. Only those: a
+ * `true()` after the guard, or the guard in another order, is written otherwise.
+ */
+function trueAheadOfGuard(stored: string, guard: string): boolean {
+	const ungrouped = withoutGrouping(stored);
+	const read = readFormSyntax(ungrouped);
+	if (!read.ok || !read.node) return false;
+	const conjuncts = writtenConjuncts(read.node);
+	const rest = conjuncts.findIndex((conjunct) => {
+		const at = core(conjunct);
+		return !(at.kind === "call" && at.name === "true" && at.args.length === 0);
+	});
+	const last = conjuncts.at(-1);
+	return (
+		rest > 0 &&
+		last !== undefined &&
+		ungrouped.slice(conjuncts[rest].from, last.to) === guard
+	);
+}
+
+/** The characters Core's lexer skips between tokens (`Lexer.lex`). */
+const CHECK_WHITESPACE: ReadonlySet<string> = new Set([
+	" ",
+	"\n",
+	"\t",
+	"\f",
+	"\r",
+]);
+
+/**
+ * `text` with the parentheses the lane's spelling rule `search-check-grouping` leaves out of a
+ * Search field's check (`proof/rules/search_check_grouping.py::without_grouping`), the same cuts
+ * over the same groups: the parentheses around the whole check, and those around a conjunct of
+ * its `and` chain, or of a conjunct opened so, while what they hold is no `or`; each with the
+ * whitespace inside it, one space standing where a cut would join two tokens. Core builds a
+ * parenthesized expression as the expression it holds (commcare-core `Parser.parseParens`,
+ * `ASTNodeAbstractExpr.build`) and evaluates an `and` chain's conjuncts in order to one Boolean
+ * however they are grouped (`XPathBoolExpr.evalRaw`), so the check means what it meant.
+ * A text holding a character outside ASCII other than inside a string literal is left as it
+ * stands, as the rule's lexer leaves one (`proof/rules/_xpath.py::spans`, which reads a string
+ * literal's characters unread and every other character as ASCII alone).
+ */
+export function withoutGrouping(text: string): string {
+	const read = readFormSyntax(text);
+	if (!read.ok || !read.node) return text;
+	const literals: [number, number][] = [];
+	visitSyntax(read.node, (node) => {
+		if (node.kind === "string") literals.push([node.from, node.to]);
+	});
+	for (let index = 0; index < text.length; index++)
+		if (
+			text.charCodeAt(index) > 0x7f &&
+			!literals.some(([from, to]) => from <= index && index < to)
+		)
+			return text;
+	const removed: {
+		readonly from: number;
+		readonly to: number;
+		readonly value: FormSyntax;
+	}[] = [];
+	const conjuncts = (node: FormSyntax): void => {
+		if (node.kind !== "binary" || node.op !== "and") return;
+		conjunct(node.left);
+		conjunct(node.right);
+	};
+	const conjunct = (node: FormSyntax): void => {
+		let at = node;
+		while (
+			at.kind === "group" &&
+			!(at.value.kind === "binary" && at.value.op === "or")
+		) {
+			removed.push(at);
+			at = at.value;
+		}
+		conjuncts(at);
+	};
+	let top = read.node;
+	while (top.kind === "group") {
+		removed.push(top);
+		top = top.value;
+	}
+	conjuncts(top);
+	if (removed.length === 0) return text;
+	const cuts = removed
+		.flatMap(
+			(group) =>
+				[
+					[group.from, group.value.from],
+					[group.value.to, group.to],
+				] as const,
+		)
+		.sort((left, right) => left[0] - right[0]);
+	const merged: [number, number][] = [];
+	for (const [from, to] of cuts) {
+		const last = merged.at(-1);
+		if (last !== undefined && from <= last[1]) last[1] = Math.max(last[1], to);
+		else merged.push([from, to]);
+	}
+	let out = "";
+	let at = 0;
+	for (const [from, to] of merged) {
+		out += text.slice(at, from);
+		if (
+			from > 0 &&
+			to < text.length &&
+			!CHECK_WHITESPACE.has(text[from - 1] ?? "") &&
+			!CHECK_WHITESPACE.has(text[to] ?? "")
+		)
+			out += " ";
+		at = to;
+	}
+	return out + text.slice(at);
+}
+
+/** The conjuncts of an `and` chain as written: a group stays one conjunct, unlike `clauses`. */
+function writtenConjuncts(node: FormSyntax): FormSyntax[] {
+	return node.kind === "binary" && node.op === "and"
+		? [...writtenConjuncts(node.left), ...writtenConjuncts(node.right)]
+		: [node];
+}
+
+/** Only missing transport clauses may follow the source's own assertion. */
+function addsOnlyMissingGuardClauses(
+	before: string,
+	after: string,
+	guard: string,
+): boolean {
+	const saved = readFormSyntax(before);
+	const emitted = readFormSyntax(after);
+	const generated = readFormSyntax(guard);
+	if (
+		!saved.ok ||
+		!saved.node ||
+		!emitted.ok ||
+		!emitted.node ||
+		!generated.ok ||
+		!generated.node
+	)
+		return false;
+	const old = clauses(saved.node, "and");
+	const next = clauses(emitted.node, "and");
+	const missing = clauses(generated.node, "and").filter(
+		(guard) => !old.some((held) => sameSyntax(held, guard)),
+	);
+	const expected = [...old, ...missing];
+	return (
+		missing.length > 0 &&
+		next.length === expected.length &&
+		expected.every((clause, index) => sameSyntax(clause, next[index]))
+	);
 }
 
 /** The node of `node`'s `and` chain that holds every conjunct but the last `count`, where one
@@ -2124,6 +2368,43 @@ export function settleSearchSettings(
 			settings.relatedRecords = storedIncludes ? "hierarchy" : "details";
 		});
 	}
+	const checkedPrompts = prompts.filter(
+		({ validationRule }) => validationRule !== undefined,
+	);
+	const runtimeGuards = projectedRuntimeGuards(
+		ctx,
+		start,
+		start.modules[module.uuid] as Module,
+		checkedPrompts,
+	);
+	const ownMessageIds = new Set(
+		checkedPrompts.flatMap((prompt) => {
+			const guard = runtimeGuards.get(prompt.cursor.pointer);
+			const validations = prompt.cursor.peek("validations");
+			const first = Array.isArray(validations) ? validations[0] : undefined;
+			// A message told apart from this guard's sentence is the field's own before it, which
+			// the publish joins the sentence to (`index.ts::settleToldChecks`).
+			const toldApart = prompt.toldGuard?.key === guard?.message.key;
+			return guard !== undefined &&
+				!toldApart &&
+				isJsonObject(first) &&
+				typeof first.test === "string" &&
+				guardEnding(first.test, guard.test) === undefined
+				? [prompt.uuid]
+				: [];
+		}),
+	);
+	if (ownMessageIds.size > 0)
+		start = withCandidate(start, (draft) => {
+			for (const field of draft.modules[module.uuid]?.caseListConfig
+				?.searchInputs ?? [])
+				if (
+					field.kind !== "hidden" &&
+					field.validation?.message !== undefined &&
+					ownMessageIds.has(field.uuid)
+				)
+					field.validation.keepMessage = true;
+		});
 	const ruled = prompts.flatMap((prompt) => {
 		const entry = start.modules[module.uuid]?.caseListConfig?.searchInputs.find(
 			(one) => one.uuid === prompt.uuid,
@@ -2167,6 +2448,7 @@ export function settleSearchSettings(
 		doc: BlueprintDoc,
 		fields?: Map<string, string | undefined>,
 		addedGuards?: Set<string>,
+		validationDifferences?: Set<string>,
 	): string | undefined => {
 		try {
 			return searchDifference(
@@ -2175,8 +2457,10 @@ export function settleSearchSettings(
 				doc.modules[module.uuid] as Module,
 				cursor,
 				prompts,
+				runtimeGuards,
 				fields,
 				addedGuards,
+				validationDifferences,
 			);
 		} catch (error) {
 			rethrowWorkStop(error);
@@ -2201,6 +2485,7 @@ export function settleSearchSettings(
 		}
 	};
 	const chosen = new Map<string, number>();
+	const asReadValidationDifferences = new Set<string>();
 	let asRead: string | undefined;
 	for (const variant of RULE_VARIANTS) {
 		const open = ruled.filter(
@@ -2214,6 +2499,7 @@ export function settleSearchSettings(
 			withRules(start, () => variant),
 			fields,
 			addedGuards,
+			variant === 0 ? asReadValidationDifferences : undefined,
 		);
 		if (variant === 0) {
 			asRead = difference;
@@ -2246,70 +2532,26 @@ export function settleSearchSettings(
 			readerDefect.emissionThrew(place, "projectCaseListForHq"),
 		);
 	else if (first !== undefined && !ctx.accounting.hasFindingAt(place)) {
-		const guarded = checksWithoutMessageTheSearchGuards(
-			start,
-			module.uuid,
-			prompts,
-		);
+		const guarded = prompts.filter(({ cursor, uuid }) => {
+			const input = list?.searchInputs.find((one) => one.uuid === uuid);
+			return (
+				asReadValidationDifferences.has(cursor.pointer) &&
+				runtimeGuards.has(cursor.pointer) &&
+				input?.kind !== "hidden" &&
+				input?.validation !== undefined &&
+				input.validation.message === undefined
+			);
+		});
 		if (guarded.length === 0)
 			ctx.accounting.circumstance("unrecognized", place, { name: first });
-		for (const prompt of guarded) {
-			const input = list?.searchInputs.find((one) => one.uuid === prompt.uuid);
-			const rule =
-				input?.kind === "simple" &&
-				input.type === "text" &&
-				input.property === "case_name"
-					? input.validation?.rule
-					: undefined;
-			const admitsBothQuotes =
-				rule?.kind === "matches-pattern" &&
-				rule.left.kind === "term" &&
-				rule.left.term.kind === "input" &&
-				(rule.pattern === "^.+$" ||
-					rule.pattern === "^[a-z].*$" ||
-					(rule.pattern === "^[a-z]+$" &&
-						rule.left.term.searchInputUuid !== prompt.uuid));
+		for (const prompt of guarded)
 			ctx.accounting.findingAt(
-				admitsBothQuotes
-					? T.nameCheckAllowsBothQuotes
-					: T.checkWithoutMessageGuarded,
+				T.checkWithoutMessageGuarded,
 				place,
 				`${prompt.cursor.pointer}/validations`,
 				{ name: prompt.name },
 			);
-		}
 	}
-}
-
-/**
- * A native check with no message can share the runtime sentence when its
- * authored rule and existing guard project to the same native test. This
- * names the remaining checked shapes whose projected test cannot match.
- */
-function checksWithoutMessageTheSearchGuards(
-	doc: BlueprintDoc,
-	moduleUuid: Uuid,
-	prompts: readonly PromptReading[],
-): readonly PromptReading[] {
-	const inputs = doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
-	const messageless = prompts.filter((prompt) => {
-		const input = inputs.find((one) => one.uuid === prompt.uuid);
-		return (
-			input !== undefined &&
-			input.kind !== "hidden" &&
-			input.validation !== undefined &&
-			input.validation.message === undefined
-		);
-	});
-	if (messageless.length === 0) return [];
-	let guarded: ReadonlySet<string>;
-	try {
-		guarded = searchGuardedFieldNames(doc, moduleUuid);
-	} catch (error) {
-		rethrowWorkStop(error);
-		return [];
-	}
-	return messageless.filter((prompt) => guarded.has(prompt.name));
 }
 
 /**

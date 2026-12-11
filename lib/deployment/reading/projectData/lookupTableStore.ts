@@ -108,6 +108,7 @@ function failsEveryTime(error: CommCareApiError): boolean {
 export async function readHqLookupTablesForReading(input: {
 	readonly creds: CommCareCredentials;
 	readonly domain: string;
+	readonly detailedTags?: ReadonlySet<string>;
 	readonly referencedTags: (
 		listed: readonly HqLookupTable[],
 	) => Promise<ReadonlySet<string>>;
@@ -144,12 +145,18 @@ export async function readHqLookupTablesForReading(input: {
 	for (const table of list) {
 		if (!candidates.has(table.tag)) continue;
 		candidates.delete(table.tag);
+		const requireRowDetails = input.detailedTags?.has(table.tag);
+		const observed = {
+			table,
+			...(requireRowDetails && { requireRowDetails: true as const }),
+		};
 		const bound = Math.min(HQ_LOOKUP_TABLE_ROWS_MAX_BYTES, remaining);
 		const readRows = () =>
 			readSelectedHqLookupRows(creds, domain, table, {
 				cancel,
 				maxRows: HQ_LOOKUP_INLINE_READ_MAX_ROWS,
 				maxBytes: bound,
+				requireDetail: requireRowDetails,
 			});
 		let answer = await readRows();
 		if (
@@ -161,7 +168,7 @@ export async function readHqLookupTablesForReading(input: {
 			answer = await readRows();
 			if ("success" in answer) {
 				if (failsEveryTime(first) && failsEveryTime(answer)) {
-					tables.push({ kind: "rows-unreadable", table });
+					tables.push({ kind: "rows-unreadable", ...observed });
 					continue;
 				}
 				return { ...answer, request: "lookup-rows" };
@@ -172,20 +179,20 @@ export async function readHqLookupTablesForReading(input: {
 			if (answer.by === "rows") {
 				tables.push({
 					kind: "over-row-limit",
-					table,
+					...observed,
 					totalCount: answer.totalCount,
 				});
 				continue;
 			}
-			tables.push({ kind: "over-byte-limit", table });
+			tables.push({ kind: "over-byte-limit", ...observed });
 			continue;
 		}
 		remaining -= answer.bytes;
 		tables.push({
 			kind: "read",
-			table,
+			...observed,
 			rows: answer.rows,
-			canonical: canonicalLookupTable(table, answer.rows),
+			canonical: canonicalLookupTable(table, answer.rows, requireRowDetails),
 		});
 	}
 	return { tables, listed: list.map((table) => table.tag) };

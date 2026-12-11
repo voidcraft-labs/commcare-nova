@@ -67,10 +67,14 @@ export function menuBadgeExpression(
 	lookupNaming?: LookupWireNaming,
 	selectedCaseDatumId?: string,
 	datumId?: (ref: DatumRef) => string | undefined,
+	/** The rewrites a reader's print leaves out or reports; absent, the
+	 *  emitter's own print. */
+	rewrites?: RewriteControl,
 ): WireExpr {
 	return toWire(expression, {
 		target: "suite",
 		types,
+		rewrites,
 		bindings: {
 			...(datumId !== undefined && { datumId }),
 			...(selectedCaseDatumId !== undefined && {

@@ -26,6 +26,20 @@ export const lookupValueSlotSchema = z.discriminatedUnion("kind", [
 	}),
 ]);
 export type LookupValueSlot = z.infer<typeof lookupValueSlotSchema>;
+/** Extra leaves come from an authenticated HQ row and have no authoring endpoint. */
+export type LookupFixtureValueSlot =
+	| LookupValueSlot
+	| {
+			kind: "source-property";
+			columnId: z.infer<typeof lookupColumnIdSchema>;
+			index: number;
+			sourceName: string;
+	  };
+export type LookupStorageValueSlot =
+	| LookupFixtureValueSlot
+	| { kind: "dormant-attribute"; name: string }
+	| { kind: "dormant-value"; name: string; index: number }
+	| { kind: "dormant-detail"; name: string; index: number; detail: string };
 export const VALUE_CHUNK_BYTES = 32 * 1024;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const offset = z.number().int().nonnegative();
@@ -69,7 +83,7 @@ export type LookupValueReadRequest = z.infer<
 export type LookupValueEditRequest = z.infer<
 	typeof lookupValueEditRequestSchema
 >;
-export function valueSlotPath(slot: LookupValueSlot): string[] {
+export function valueSlotPath(slot: LookupStorageValueSlot): string[] {
 	switch (slot.kind) {
 		case "cell":
 			return ["cell", slot.columnId];
@@ -79,5 +93,18 @@ export function valueSlotPath(slot: LookupValueSlot): string[] {
 			return ["occurrence", slot.columnId, String(slot.index)];
 		case "property":
 			return ["property", slot.columnId, String(slot.index), slot.propertyId];
+		case "source-property":
+			return [
+				"source-property",
+				slot.columnId,
+				String(slot.index),
+				slot.sourceName,
+			];
+		case "dormant-attribute":
+			return ["dormant-attribute", slot.name];
+		case "dormant-value":
+			return ["dormant-value", slot.name, String(slot.index)];
+		case "dormant-detail":
+			return ["dormant-detail", slot.name, String(slot.index), slot.detail];
 	}
 }

@@ -1,25 +1,46 @@
-import { type LookupRead, readColumnId } from "@/lib/domain/lookupRead";
+import {
+	type LookupPropertyRef,
+	type LookupRead,
+	readColumnId,
+} from "@/lib/domain/lookupRead";
+import { ownRecordValue } from "@/lib/domain/records";
+import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type {
 	LookupColumn,
 	LookupFixtureRow,
 	LookupMember,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { w } from "../xpath/wire/builders";
 import type { WireStep } from "../xpath/wire/tree";
 import { lookupFixtureCellText } from "./cellText";
 import type { LookupTableWireNaming } from "./naming";
-import type { FixtureAtom } from "./row";
+import type { FixtureAtom, FixtureReadAtom } from "./row";
+
+/** Core's TreeElementParser trims fixture element text and preserves attributes. */
+export function deviceAtomText(atom: FixtureReadAtom): string {
+	return atom.slot === undefined ||
+		atom.slot.kind === "attribute" ||
+		atom.slot.kind === "property" ||
+		atom.slot.kind === "source-property"
+		? atom.text
+		: javaTrim(atom.text);
+}
 
 export interface ResolvedLookupRead {
 	readonly label: string;
 	readonly column?: LookupColumn;
 	readonly member?: LookupMember;
+	readonly declarationCount?: number;
 }
 
 /** Bind a reader only inside its owning table and column. */
 export function resolveLookupRead(
-	table: Pick<LookupTableDefinition, "columns" | "attributes">,
+	table: Pick<
+		LookupTableDefinition,
+		"columns" | "attributes" | "fixtureLayout" | "hq"
+	>,
 	read: LookupRead,
 ): ResolvedLookupRead | undefined {
 	if (typeof read !== "string" && "attributeId" in read) {
@@ -31,18 +52,33 @@ export function resolveLookupRead(
 	const id = readColumnId(read);
 	const column = table.columns.find((value) => value.id === id);
 	if (!column) return undefined;
-	if (typeof read === "string") return { label: column.label, column };
-	if (!column.repeated && (read.where || read.propertyId)) return undefined;
+	const declarationCount = lookupPhysicalDeclarations(table).fields?.filter(
+		({ name }) => name === column.wireName,
+	).length;
+	const resolved = {
+		label: column.label,
+		column,
+		...(declarationCount && { declarationCount }),
+	};
+	if (typeof read === "string") return resolved;
 	if (
-		read.where &&
+		!column.repeated &&
+		(typeof read.where?.propertyId === "string" ||
+			typeof read.propertyId === "string")
+	)
+		return undefined;
+	if (
+		typeof read.where?.propertyId === "string" &&
 		!column.properties?.some((p) => p.id === read.where?.propertyId)
 	)
 		return undefined;
+	if (typeof read.propertyId === "object")
+		return { ...resolved, label: read.propertyId.sourceName };
 	if (read.propertyId !== undefined) {
 		const member = column.properties?.find((p) => p.id === read.propertyId);
-		return member && { label: member.label, member, column };
+		return member && { ...resolved, label: member.label, member };
 	}
-	return { label: column.label, column };
+	return resolved;
 }
 
 /** The field position is applied after its detail filter, before projecting
@@ -51,11 +87,16 @@ export function* lookupReadCandidates(
 	row: LookupFixtureRow,
 	read: LookupRead,
 	resolved: ResolvedLookupRead,
-): Generator<{ predicate?: FixtureAtom; output?: FixtureAtom }> {
+): Generator<{
+	position: number;
+	predicate?: FixtureReadAtom;
+	output?: FixtureReadAtom;
+}> {
 	if (typeof read !== "string" && "attributeId" in read) {
 		const text = row.attributes?.[read.attributeId];
 		if (text !== undefined)
 			yield {
+				position: 0,
 				output: {
 					slot: { kind: "attribute", attributeId: read.attributeId },
 					text,
@@ -67,30 +108,53 @@ export function* lookupReadCandidates(
 	if (!column) throw new Error("The selected data column is unavailable.");
 	const columnId = column.id;
 	const items = row.occurrences?.[columnId];
+	const copies = resolved.declarationCount ?? 1;
 	if (!items) {
-		if (typeof read === "string" || (!read.propertyId && !read.where))
-			yield {
-				output: {
-					slot: { kind: "cell", columnId },
-					text: lookupFixtureCellText(column.dataType, row.values[columnId]),
-				},
+		if (typeof read === "string" || (!read.propertyId && !read.where)) {
+			const output: FixtureAtom = {
+				slot: { kind: "cell", columnId },
+				text: lookupFixtureCellText(column.dataType, row.values[columnId]),
 			};
+			for (let position = 0; position < copies; position++)
+				yield { position, output };
+		}
 		return;
 	}
-	for (const [index, item] of items.entries()) {
+	for (let position = 0; position < items.length * copies; position++) {
+		const index = position % items.length;
+		const item = items[index];
 		if (
 			typeof read !== "string" &&
 			read.positionBeforeFilter &&
-			index + 1 !== read.occurrence
+			position + 1 !== read.occurrence
 		)
 			continue;
-		const property = (
-			propertyId: NonNullable<LookupColumn["properties"]>[number]["id"],
-		): FixtureAtom | undefined => {
-			const text = item.properties[propertyId];
+		const property = (ref: LookupPropertyRef): FixtureReadAtom | undefined => {
+			const propertyId =
+				typeof ref === "string"
+					? ref
+					: column.properties?.find(
+							({ wireName }) => wireName === ref.sourceName,
+						)?.id;
+			if (propertyId !== undefined) {
+				const text = item.properties[propertyId];
+				return text === undefined
+					? undefined
+					: { slot: { kind: "property", columnId, index, propertyId }, text };
+			}
+			if (typeof ref === "string") return undefined;
+			const text = ownRecordValue(item.restoredAttributes, ref.sourceName);
 			return text === undefined
 				? undefined
-				: { slot: { kind: "property", columnId, index, propertyId }, text };
+				: {
+						text,
+						slot: {
+							kind: "source-property",
+							sourceName: ref.sourceName,
+							columnId: column.id,
+							index,
+						},
+					};
 		};
 		const predicate =
 			typeof read !== "string" && read.where
@@ -104,7 +168,7 @@ export function* lookupReadCandidates(
 						slot: { kind: "occurrence" as const, columnId, index },
 						text: item.text,
 					};
-		yield { predicate, output };
+		yield { position, predicate, output };
 	}
 }
 export function lookupReadPosition(read: LookupRead) {
@@ -123,7 +187,7 @@ export function* lookupReadNodes(
 	row: LookupFixtureRow,
 	read: LookupRead,
 	resolved: ResolvedLookupRead,
-): Generator<FixtureAtom> {
+): Generator<FixtureReadAtom> {
 	const wanted = lookupReadPosition(read);
 	const equals = lookupReadFilter(read);
 	let position = 0;
@@ -149,7 +213,17 @@ export function lookupReadText(
 		throw new Error(
 			`“${resolved.label}” matches several values in one row. You can choose a position or a detail that identifies one value.`,
 		);
-	return first.value.text;
+	return deviceAtomText(first.value);
+}
+
+function lookupPropertyWireName(
+	table: Pick<LookupTableWireNaming, "memberNameFor">,
+	columnId: NonNullable<ReturnType<typeof readColumnId>>,
+	ref: LookupPropertyRef,
+) {
+	return typeof ref === "string"
+		? table.memberNameFor(columnId, ref)
+		: ref.sourceName;
 }
 
 export function lookupReadSteps(
@@ -164,7 +238,9 @@ export function lookupReadSteps(
 		predicates.push(
 			w.eq(
 				w.context([
-					w.attr(table.memberNameFor(read.columnId, read.where.propertyId)),
+					w.attr(
+						lookupPropertyWireName(table, read.columnId, read.where.propertyId),
+					),
 				]),
 				w.str(read.where.equals),
 			),
@@ -176,6 +252,8 @@ export function lookupReadSteps(
 	}
 	const steps = [w.step(table.wireNameFor(read.columnId), predicates)];
 	if (read.propertyId !== undefined)
-		steps.push(w.attr(table.memberNameFor(read.columnId, read.propertyId)));
+		steps.push(
+			w.attr(lookupPropertyWireName(table, read.columnId, read.propertyId)),
+		);
 	return steps;
 }

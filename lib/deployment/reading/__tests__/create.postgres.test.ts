@@ -34,7 +34,7 @@ import {
 import { parseAppMaterializationReceipt } from "@/components/chat/chatLifecycle";
 import { decrypt } from "@/lib/commcare/encryption";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
-import { commitGuardedBatch, softDeleteApp } from "@/lib/db/apps";
+import { commitGuardedBatch, loadApp, softDeleteApp } from "@/lib/db/apps";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { walkAssetRefs } from "@/lib/domain/mediaRefs";
@@ -52,8 +52,9 @@ import {
 } from "@/lib/storage/media";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { birthAdoptedApp } from "../../__tests__/adoptedBirth";
+import { bringInHqChanges, reviewHqChanges } from "../../hqChanges";
 import { nextPublishAction, publishedRemoteApp } from "../../resources";
-import { readDeploymentsForApp } from "../../store";
+import { readAppBaseline, readDeploymentsForApp } from "../../store";
 import { broughtInAppId } from "../appId";
 import type { AdoptionBirth } from "../birth";
 import { createFromReview } from "../create";
@@ -73,6 +74,7 @@ import {
 	fixtureResource,
 	fixtureSource,
 	fixtureSourceWithXml,
+	navigationSource,
 	reviewOf,
 	seedFixtureConnection,
 	serveAnswer,
@@ -801,6 +803,119 @@ describe("createFromReview", () => {
 				sql`SELECT count(*)::text AS count FROM media_assets WHERE project_id = ${PROJECT}`,
 			),
 		).toBe(1);
+	});
+
+	it("adopts separate HQ installation paths into one Project asset and records both paths through HQ Review", async () => {
+		const defaultPath = "commcare/image/menuicon.png";
+		const alternatePath = "commcare/image/formicon.png";
+		const source = changedAnswer(
+			withIcons(navigationSource(), ["menuicon", "formicon"]),
+			(body) => {
+				const [menu] = body.modules as Record<string, unknown>[];
+				const [form] = menu.forms as Record<string, unknown>[];
+				const map = body.multimedia_map as Record<
+					string,
+					Record<string, unknown>
+				>;
+				form.media_image = { fr: `jr://file/${alternatePath}` };
+				map[`jr://file/${alternatePath}`].multimedia_id = "menuicon";
+				body.langs = ["en", "fr"];
+				body.build_profiles = {
+					english: { name: "English", langs: ["en"], doc_type: "BuildProfile" },
+					both: {
+						name: "English and French",
+						langs: ["en", "fr"],
+						doc_type: "BuildProfile",
+					},
+				};
+				body.translations = {
+					en: { "modules.m0.icon": `jr://file/${alternatePath}` },
+				};
+				return body;
+			},
+		);
+		const answer = await withHttpPeer(async (peer) => {
+			serveFixtureApp(peer, { source, app: "navigation", times: 2 });
+			servePng(peer, "menuicon", 2);
+			const review = await read();
+			expect(
+				review.review.runsOn.find((choice) => choice.preselected)
+					?.removesFiles ?? [],
+			).toEqual([]);
+			return create(createInputFor(KEY, review));
+		});
+		const receipt = receiptOf(answer);
+		const doc = hydratePersistedBlueprint(receipt.blueprint);
+		const assetIds = new Set([...walkAssetRefs(doc)].map((ref) => ref.assetId));
+		expect(assetIds.size).toBe(1);
+		expect(
+			new Set(
+				doc.appSettings.retainedMediaPlacements?.map((file) => file.sourcePath),
+			),
+		).toEqual(
+			new Set([`jr://file/${defaultPath}`, `jr://file/${alternatePath}`]),
+		);
+		const baseline = await h
+			.db()
+			.selectFrom("app_deployment_baselines")
+			.innerJoin(
+				"app_deployments",
+				"app_deployments.id",
+				"app_deployment_baselines.deployment_id",
+			)
+			.select("media_files")
+			.where("app_deployments.app_id", "=", receipt.appId)
+			.executeTakeFirstOrThrow();
+		const adoptedFiles = {
+			[defaultPath]: "menuicon",
+			[alternatePath]: "menuicon",
+		};
+		expect(baseline.media_files).toEqual(adoptedFiles);
+
+		const scope = {
+			appId: receipt.appId,
+			projectId: PROJECT,
+			actorUserId: ACTOR,
+			role: "owner" as const,
+		};
+		const target = { server: KEY.server, domain: KEY.domain };
+		const edited = changedAnswer(source, (body) => ({
+			...body,
+			name: "Reviewed title from HQ",
+		}));
+		const hq = <T>(request: () => Promise<T>) =>
+			withHttpPeer(async (peer) => {
+				serveFixtureApp(peer, { source: edited, app: "navigation" });
+				return request();
+			});
+		const listed = await hq(() =>
+			reviewHqChanges(scope, target, { onEvent: () => {} }),
+		);
+		if (listed.kind !== "changes") throw new Error(JSON.stringify(listed));
+		expect(listed.publishChanges).toEqual([]);
+		const taken = await hq(() =>
+			bringInHqChanges(
+				scope,
+				target,
+				{
+					readingId: listed.readingId,
+					reviewDigest: listed.reviewDigest,
+					tableChoices: {},
+				},
+				{ onEvent: () => {} },
+			),
+		);
+		expect(taken.kind).toBe("brought-in");
+		expect((await readAppBaseline(scope, target))?.mediaFiles).toEqual(
+			adoptedFiles,
+		);
+		const app = await loadApp(receipt.appId);
+		if (!app) throw new Error("The adopted app could not be reopened.");
+		const after = hydratePersistedBlueprint(app.blueprint);
+		expect(after.appName).toBe("Reviewed title from HQ");
+		expect(after.appSettings.retainedMediaPlacements).toEqual(
+			doc.appSettings.retainedMediaPlacements,
+		);
 	});
 
 	it("names the file the Project already holds where it holds the same bytes", async () => {

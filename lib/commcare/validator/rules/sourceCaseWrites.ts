@@ -20,6 +20,7 @@ import { sourceBlockCaseWrites } from "@/lib/commcare/xform/sourceCaseWrites";
 import {
 	type BlueprintDoc,
 	isCaseOperationIdentifier,
+	isCaseOperationProperty,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -53,6 +54,10 @@ export function casePropertyNameFormBuilderCannotKeep(
 		formUuid,
 		linkContext,
 	)) {
+		// A name no case property takes is `CASE_OPERATION_UNKNOWN_PROPERTY`'s
+		// one finding; this rule speaks only to a name HQ's form builder alone
+		// can't keep.
+		if (!isCaseOperationProperty(write.property)) continue;
 		const problem = sourceWritePropertyProblem(write.property);
 		if (problem === undefined) continue;
 		const location = {

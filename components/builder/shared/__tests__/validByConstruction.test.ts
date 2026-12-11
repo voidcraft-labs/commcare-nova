@@ -26,6 +26,7 @@ import {
 } from "@/lib/domain/__tests__/chosenCaseFixture";
 import {
 	ANY_CONSTRAINT,
+	admitsCallAt,
 	type ComparisonKind,
 	checkExpression,
 	comparisonObjectConstraint,
@@ -35,6 +36,7 @@ import {
 	type ExpressionSlotRef,
 	eq,
 	expressionContextAtPath,
+	functionCallSeed,
 	gt,
 	gte,
 	input,
@@ -49,6 +51,7 @@ import {
 	matchAll,
 	matchModesFor,
 	neq,
+	offeredCalls,
 	prop,
 	type ScalarType,
 	serverOnlySearchSlot,
@@ -81,6 +84,7 @@ import {
 	isAuthorableExpressionKind,
 } from "../expressionEditorSchemas";
 import { planPreservedExpressionReplacement } from "../expressionReplacement";
+import { changeFunction } from "../functionCallModel";
 import { defaultExpressionForSlot } from "../primitives/ExpressionPicker";
 import {
 	caseRowTypeAdmission,
@@ -198,7 +202,10 @@ describe("valid by construction — match admission ⟺ checker", () => {
 		for (const t of REAL_TYPES) {
 			const subject = prop("ct", `p_${t}`);
 			for (const mode of MATCH_MODES) {
-				const admitted = matchModesFor(t).has(mode);
+				const admitted = matchModesFor(
+					t,
+					serverOnlySearchSlot(CTX.profile),
+				).has(mode);
 				// A non-empty term value: the shape the editor's
 				// `matchValueConstraint` enforces. Builder order is
 				// `match(property, value, mode)`.
@@ -379,9 +386,11 @@ describe("valid by construction — Case type", () => {
 							: { admitted: false, reason: verdict.reason };
 					},
 				);
-				// Equality is offered and its committed rule is admitted; an
-				// ordering is refused (case types can't be ordered).
-				expect(admission.admitted, `${carrier} ${kind}`).toBe(kind !== "gt");
+				// HQ indexes the case type as a keyword and a nested value.
+				// Its numeric range is only available in server Search.
+				expect(admission.admitted, `${carrier} ${kind}`).toBe(
+					kind !== "gt" || serverOnlySearchSlot(context.profile),
+				);
 				if (kind !== "gt") {
 					expect(next).toMatchObject({
 						right: {
@@ -454,9 +463,12 @@ describe("valid by construction — Negative of, Where you are now, a list of va
 			expect(isAuthorableExpressionKind("value-list", ctx), carrier).toBe(
 				serverOnlySearchSlot(context.profile),
 			);
-			// "Where you are now" has a handler only in a calculated column.
+			// "Where you are now" is offered exactly where the checker finds
+			// a handler for it.
 			expect(isAuthorableExpressionKind("here", ctx), carrier).toBe(
-				context.profile.here,
+				!checkExpression({ kind: "here" }, context).errors.some(
+					(error) => error.reason === "here",
+				),
 			);
 			// "Negative of" stands beside Math wherever a number may go.
 			expect(isAuthorableExpressionKind("negate", ctx), carrier).toBe(
@@ -596,5 +608,71 @@ describe("valid by construction — Negative of, Where you are now, a list of va
 		expect(expressionCardSchemas["value-list"].label).toBe("A list of values");
 		expect(expressionCardSchemas.negate.label).toBe("Negative of");
 		expect(expressionCardSchemas.here.label).toBe("Where you are now");
+	});
+});
+
+describe("valid by construction — a function", () => {
+	const CARRIERS = [
+		"case-filter",
+		"search-case-filter",
+		"search-predicate",
+		"calculated-column",
+		"global-condition",
+		"selected-case-condition",
+		"global-value",
+		"operation-owner",
+		"operation-condition",
+		"operation-write",
+		"search-required",
+	] as const;
+
+	it("offers the function card exactly where a function stands, seeded with one the gate admits", () => {
+		for (const carrier of CARRIERS) {
+			const ctx = expressionEditorFixture(carrier, CHOICE_VOCABULARY).context;
+			const context = ctx.expressionContext;
+			const admits = admitsCallAt(context);
+			const offered = offeredCalls(context, admits);
+			expect(isAuthorableExpressionKind("call", ctx), carrier).toBe(
+				offered.length > 0,
+			);
+			if (offered.length === 0) continue;
+			const seed = defaultExpressionForSlot(
+				expressionCardSchemas.call,
+				ctx,
+				ANY_CONSTRAINT,
+				"value",
+				(next) =>
+					admits(next)
+						? { admitted: true }
+						: { admitted: false, reason: "refused here" },
+			);
+			expect(seed.kind, carrier).toBe("call");
+			expect(admits(seed), carrier).toBe(true);
+			// Every function the card's menu lists is admitted where it stands,
+			// changed to from the seed.
+			if (seed.kind !== "call") continue;
+			for (const offer of offered)
+				expect(
+					admits(changeFunction(seed, offer.name)),
+					`${carrier}: ${offer.name}`,
+				).toBe(true);
+		}
+	});
+
+	it("refuses, in the checker's words, a function its place does not offer", () => {
+		const ctx = expressionEditorFixture(
+			"global-condition",
+			CHOICE_VOCABULARY,
+		).context;
+		const context = ctx.expressionContext;
+		const offered = new Set(
+			offeredCalls(context, admitsCallAt(context)).map((offer) => offer.name),
+		);
+		expect(offered.has("round")).toBe(false);
+		const verdict = expressionEditVerdict(
+			eq(functionCallSeed("round"), term(literal(1))),
+			context,
+		);
+		expect(verdict.ok).toBe(false);
 	});
 });

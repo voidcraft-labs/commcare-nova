@@ -235,7 +235,10 @@ const MAX_LEVEL_PAGES = 11;
 export async function listHqLocationTypes(
 	creds: CommCareCredentials,
 	domain: string,
-	options: { readonly cancel?: AbortSignal } = {},
+	options: {
+		readonly cancel?: AbortSignal;
+		readonly authorizePage?: () => Promise<void>;
+	} = {},
 ): Promise<readonly HqLocationType[] | CommCareApiError> {
 	if (!isValidDomainSlug(domain)) return INVALID_DOMAIN_SLUG;
 	const list = await readHqCollection(creds, {
@@ -247,6 +250,7 @@ export async function listHqLocationTypes(
 		row: (value) => (isHqObject(value) ? value : null),
 		identity: (value) => String(value.id),
 		cancel: options.cancel,
+		authorizePage: options.authorizePage,
 	});
 	if ("success" in list) return list;
 	/* Every place is judged against these levels, so a list past Nova's
@@ -372,7 +376,10 @@ function parentLevelCode(
 export function listHqLocations(
 	creds: CommCareCredentials,
 	domain: string,
-	options?: { readonly cancel?: AbortSignal },
+	options?: {
+		readonly cancel?: AbortSignal;
+		readonly authorizePage?: () => Promise<void>;
+	},
 ): Promise<readonly HqLocation[] | CommCareApiError>;
 /**
  * With `stopPast`: `past-limit` where the project space holds more places
@@ -386,12 +393,20 @@ export function listHqLocations(
 export function listHqLocations(
 	creds: CommCareCredentials,
 	domain: string,
-	options: { readonly cancel?: AbortSignal; readonly stopPast: number },
+	options: {
+		readonly cancel?: AbortSignal;
+		readonly authorizePage?: () => Promise<void>;
+		readonly stopPast: number;
+	},
 ): Promise<readonly HqLocation[] | HqPastLimit | CommCareApiError>;
 export async function listHqLocations(
 	creds: CommCareCredentials,
 	domain: string,
-	options: { readonly cancel?: AbortSignal; readonly stopPast?: number } = {},
+	options: {
+		readonly cancel?: AbortSignal;
+		readonly authorizePage?: () => Promise<void>;
+		readonly stopPast?: number;
+	} = {},
 ): Promise<readonly HqLocation[] | HqPastLimit | CommCareApiError> {
 	if (!isValidDomainSlug(domain)) return INVALID_DOMAIN_SLUG;
 	const { cancel, stopPast } = options;
@@ -406,6 +421,7 @@ export async function listHqLocations(
 		row: (value) => (isHqObject(value) ? value : null),
 		identity: (value) => String(value.location_id),
 		cancel,
+		authorizePage: options.authorizePage,
 	});
 	if ("success" in list) return list;
 	if ("kind" in list)
@@ -507,8 +523,12 @@ export async function listHqLocationObservations(
 	domain: string,
 	levels: readonly HqLocationType[],
 	cancel?: AbortSignal,
+	authorizePage?: () => Promise<void>,
 ): Promise<readonly HqLocation[] | CommCareApiError> {
-	const places = await listHqLocations(creds, domain, { cancel });
+	const places = await listHqLocations(creds, domain, {
+		cancel,
+		authorizePage,
+	});
 	if ("success" in places) return places;
 	let joinedSuccessfully = false;
 	let joinedBytes = 0;
@@ -527,6 +547,7 @@ export async function listHqLocationObservations(
 					: null,
 			identity: (row) => String(row.location_id),
 			cancel,
+			authorizePage,
 		});
 		if ("success" in list) return list;
 		if ("kind" in list)

@@ -186,16 +186,12 @@ export function convertOfficeDocument(
  * returns only the literal cells of a workbook containing the two selected sheets. */
 export async function readSelectedWorkbookGrids(
 	bytes: Buffer,
-	selectedSheet: string,
+	tag: string,
 	signal?: AbortSignal,
 ): Promise<unknown> {
-	if (
-		!selectedSheet ||
-		selectedSheet.length > 31 ||
-		selectedSheet.includes("\0") ||
-		selectedSheet.toLowerCase() === "types"
-	)
+	// The worker resolves the actual Excel title from the original HQ tag.
+	if (!tag || [...tag].length > 32 || tag.includes("\0") || tag === "types")
 		throw failure();
-	const result = await parser.convert(bytes, { selectedSheet }, signal);
+	const result = await parser.convert(bytes, { selectedSheet: tag }, signal);
 	return JSON.parse(result.markdown);
 }

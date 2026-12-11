@@ -98,6 +98,8 @@ import type { Uuid } from "./uuid";
  *     owning case type comes from context (the module's `caseType`,
  *     or a relation walk's destination).
  *   - `case-type-ref` — names a case type by bare name.
+ *   - `case-tile-grouping` — connection predicates that read names on the
+ *     case the tile shows. The allowable case types come from the list.
  */
 const REFERENCE_SURFACE_KINDS = [
 	"expression",
@@ -109,8 +111,13 @@ const REFERENCE_SURFACE_KINDS = [
 	"worker-property-ref",
 	"case-property-ref",
 	"case-type-ref",
+	"case-tile-grouping",
 ] as const;
 export type ReferenceSurfaceKind = (typeof REFERENCE_SURFACE_KINDS)[number];
+type FormAndFieldReferenceKind = Exclude<
+	ReferenceSurfaceKind,
+	"case-tile-grouping"
+>;
 
 /**
  * One reference-carrying slot on a `Field`. `path` is the key path
@@ -130,7 +137,7 @@ export interface FieldReferenceSlot {
 	readonly entity: "field";
 	readonly slot: string;
 	readonly path: string;
-	readonly kind: ReferenceSurfaceKind;
+	readonly kind: FormAndFieldReferenceKind;
 	readonly appliesTo: readonly FieldKind[];
 	readonly repeatModes?: readonly RepeatMode[];
 }
@@ -147,7 +154,7 @@ export interface FormReferenceSlot {
 	readonly entity: "form";
 	readonly slot: string;
 	readonly path: string;
-	readonly kind: ReferenceSurfaceKind;
+	readonly kind: FormAndFieldReferenceKind;
 	readonly formTypes: readonly FormType[];
 }
 
@@ -174,10 +181,6 @@ export interface ModuleReferenceSlot {
 	readonly columnKinds?: readonly ColumnKind[];
 	readonly searchInputKinds?: readonly SearchInputArmKind[];
 	readonly searchInputWidgets?: readonly SearchInputWidget[];
-	readonly searchInputWidgetExceptions?: readonly {
-		readonly kind: SearchInputArmKind;
-		readonly widget: SearchInputWidget;
-	}[];
 }
 
 export type ReferenceSlot =
@@ -478,6 +481,34 @@ export const FIELD_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "field",
+		slot: "choice_rows",
+		path: "optionsSource.rows",
+		kind: "expression",
+		appliesTo: SELECT_KINDS,
+	},
+	{
+		entity: "field",
+		slot: "choice_row_label",
+		path: "optionsSource.rowLabel",
+		kind: "expression",
+		appliesTo: SELECT_KINDS,
+	},
+	{
+		entity: "field",
+		slot: "choice_row_value",
+		path: "optionsSource.rowValue",
+		kind: "expression",
+		appliesTo: SELECT_KINDS,
+	},
+	{
+		entity: "field",
+		slot: "choice_row_sort",
+		path: "optionsSource.rowSort",
+		kind: "expression",
+		appliesTo: SELECT_KINDS,
+	},
+	{
+		entity: "field",
 		slot: "lookup_options_source",
 		path: "optionsSource",
 		kind: "options-source",
@@ -639,6 +670,62 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_skipped_retype_guard_type",
+		path: "caseOperations[].placement.skippedRetypeGuardType",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_fixed_retype_guard_type",
+		path: "caseOperations[].placement.fixedRetypeGuardType",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_fixed_type_guard_type",
+		path: "caseOperations[].placement.fixedGuardTypes.type",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_fixed_individual_retype_guard_type",
+		path: "caseOperations[].placement.fixedGuardTypes.retype",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_fixed_text_guard_type",
+		path: "caseOperations[].placement.fixedGuardTypes.text",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_skipped_individual_type_guard_type",
+		path: "caseOperations[].placement.skippedGuardTypes.type",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_skipped_individual_retype_guard_type",
+		path: "caseOperations[].placement.skippedGuardTypes.retype",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_skipped_individual_text_guard_type",
+		path: "caseOperations[].placement.skippedGuardTypes.text",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_target_op",
 		path: "caseOperations[].target.opUuid",
 		kind: "entity-uuid",
@@ -676,6 +763,20 @@ export const FORM_REFERENCE_SLOTS = [
 		entity: "form",
 		slot: "case_operation_close_condition",
 		path: "caseOperations[].closeCondition",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_modified_at",
+		path: "caseOperations[].modifiedAt",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_modified_by",
+		path: "caseOperations[].modifiedBy",
 		kind: "expression",
 		formTypes: FORM_TYPES,
 	},
@@ -723,6 +824,34 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_type_expression",
+		path: "caseOperations[].typeExpression",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_retype_expression",
+		path: "caseOperations[].retypeExpression",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_guard_type_expression",
+		path: "caseOperations[].guardTypeExpressions[].value",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_retype_condition",
+		path: "caseOperations[].retypeCondition",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_alternate_type",
 		path: "caseOperations[].typeChoice.otherwise",
 		kind: "case-type-ref",
@@ -732,6 +861,13 @@ export const FORM_REFERENCE_SLOTS = [
 		entity: "form",
 		slot: "case_operation_rename",
 		path: "caseOperations[].rename",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_rename_condition",
+		path: "caseOperations[].renameCondition",
 		kind: "expression",
 		formTypes: FORM_TYPES,
 	},
@@ -773,6 +909,20 @@ export const FORM_REFERENCE_SLOTS = [
 		path: "caseOperations[].placement.repeat",
 		// A held Save to Case placement's repeat, the operation's `forEach`
 		// repeat by the validator's `scope` rule.
+		kind: "entity-uuid",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_placement_parent",
+		path: "caseOperations[].placement.parent",
+		kind: "entity-uuid",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "own_close_placement_parent",
+		path: "ownClosePlacement.parent",
 		kind: "entity-uuid",
 		formTypes: FORM_TYPES,
 	},
@@ -825,6 +975,12 @@ export const FORM_REFERENCE_SLOTS = [
 // ── Module slots ──────────────────────────────────────────────────
 
 export const MODULE_REFERENCE_SLOTS = [
+	{
+		entity: "module",
+		slot: "case_tile_group_field",
+		path: "caseListConfig.tile.grouping",
+		kind: "case-tile-grouping",
+	},
 	{
 		entity: "module",
 		slot: "listed_forms_source",
@@ -1030,6 +1186,13 @@ export const MODULE_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "module",
+		slot: "case_list_column_expression",
+		path: "caseListConfig.columns[].searchResultCalculation.expression",
+		kind: "expression",
+		columnKinds: ["calculated"],
+	},
+	{
+		entity: "module",
 		slot: "case_list_result_detail_input",
 		path: "caseListConfig.columns[].searchResultDetail.inputUuid",
 		kind: "entity-uuid",
@@ -1082,6 +1245,18 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_request_related_property",
 		path: "caseListConfig.searchFilters[].property",
 		kind: "case-property-ref",
+	},
+	{
+		entity: "module",
+		slot: "device_lookup_extra_value",
+		path: "caseListConfig.deviceLookup.extras[].formula",
+		kind: "expression",
+	},
+	{
+		entity: "module",
+		slot: "device_lookup_result_key",
+		path: "caseListConfig.deviceLookup.resultFormula",
+		kind: "expression",
 	},
 	{
 		entity: "module",
@@ -1141,8 +1316,7 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_input_default",
 		path: "caseListConfig.searchInputs[].default",
 		kind: "expression",
-		searchInputKinds: ["simple", "advanced", "parameter"],
-		searchInputWidgetExceptions: [{ kind: "parameter", widget: "date-range" }],
+		searchInputKinds: ["simple", "advanced", "parameter", "address"],
 	},
 	{
 		entity: "module",
@@ -1156,6 +1330,38 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_input_options",
 		path: "caseListConfig.searchInputs[].options",
 		kind: "options-source",
+		searchInputKinds: ["simple", "advanced", "parameter"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_rows",
+		path: "caseListConfig.searchInputs[].options.rows",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced", "parameter"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_label",
+		path: "caseListConfig.searchInputs[].options.rowLabel",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced", "parameter"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_value",
+		path: "caseListConfig.searchInputs[].options.rowValue",
+		kind: "expression",
+		searchInputKinds: ["simple", "advanced", "parameter"],
+		searchInputWidgets: ["select"],
+	},
+	{
+		entity: "module",
+		slot: "search_choice_sort",
+		path: "caseListConfig.searchInputs[].options.rowSort",
+		kind: "expression",
 		searchInputKinds: ["simple", "advanced", "parameter"],
 		searchInputWidgets: ["select"],
 	},
@@ -1354,6 +1560,8 @@ export function expressionSlotKey(ref: SlotContextRef): string {
 	if ("identifier" in member) {
 		return JSON.stringify([...base, member.operationUuid, member.identifier]);
 	}
+	if ("guard" in member)
+		return JSON.stringify([...base, member.operationUuid, member.guard]);
 	if ("operationUuid" in member) {
 		return JSON.stringify([...base, member.operationUuid]);
 	}
@@ -1361,9 +1569,16 @@ export function expressionSlotKey(ref: SlotContextRef): string {
 		return JSON.stringify([...base, member.columnUuid, member.rowUuid]);
 	if ("tabUuid" in member) return JSON.stringify([...base, member.tabUuid]);
 	if ("columnUuid" in member) {
-		return JSON.stringify([...base, member.columnUuid]);
+		return JSON.stringify([
+			...base,
+			member.columnUuid,
+			...("branch" in member && member.branch !== undefined
+				? [member.branch]
+				: []),
+		]);
 	}
 	if ("sortUuid" in member) return JSON.stringify([...base, member.sortUuid]);
+	if ("extraUuid" in member) return JSON.stringify([...base, member.extraUuid]);
 	if ("filterUuid" in member)
 		return JSON.stringify([...base, member.filterUuid]);
 	if ("parameterUuid" in member)
@@ -1407,12 +1622,25 @@ function expressionRefForEntry(
 			case "module_badge":
 			case "module_display_condition":
 			case "case_list_action_condition":
+			case "device_lookup_result_key":
 			case "case_list_filter":
 			case "case_form_context_line":
 			case "case_search_filter":
 			case "search_button_display_condition":
 			case "excluded_owner_ids":
 				return { entity: "module", uuid, slot: entry.slot };
+			case "device_lookup_extra_value": {
+				const extra =
+					mod.caseListConfig?.deviceLookup?.extras[indices[0] ?? -1];
+				return extra && "uuid" in extra
+					? {
+							entity: "module",
+							uuid,
+							slot: entry.slot,
+							member: { extraUuid: extra.uuid },
+						}
+					: undefined;
+			}
 			case "case_list_mapping_condition": {
 				const column = mod.caseListConfig?.columns[indices[0] ?? -1];
 				if (column?.kind !== "id-mapping" && column?.kind !== "image-map")
@@ -1470,7 +1698,13 @@ function expressionRefForEntry(
 							entity: "module",
 							uuid,
 							slot: entry.slot,
-							member: { columnUuid: column.uuid },
+							member: {
+								columnUuid: column.uuid,
+								...(entry.path ===
+									"caseListConfig.columns[].searchResultCalculation.expression" && {
+									branch: "search-result" as const,
+								}),
+							},
 						};
 			}
 			case "project_search_parameter": {
@@ -1487,6 +1721,10 @@ function expressionRefForEntry(
 			case "search_input_default":
 			case "search_input_predicate":
 			case "search_input_options":
+			case "search_choice_rows":
+			case "search_choice_label":
+			case "search_choice_value":
+			case "search_choice_sort":
 			case "search_input_required_when":
 			case "search_input_validation_rule":
 			case "search_input_hidden_value": {
@@ -1578,9 +1816,15 @@ function expressionRefForEntry(
 		case "case_operation_name":
 		case "case_operation_owner":
 		case "case_operation_type_condition":
+		case "case_operation_type_expression":
+		case "case_operation_retype_expression":
+		case "case_operation_retype_condition":
 		case "case_operation_owner_condition":
 		case "case_operation_later_owner":
 		case "case_operation_later_owner_condition":
+		case "case_operation_modified_at":
+		case "case_operation_modified_by":
+		case "case_operation_rename_condition":
 		case "case_operation_rename": {
 			const operation = form.caseOperations?.[indices[0] ?? -1];
 			return operation === undefined
@@ -1590,6 +1834,18 @@ function expressionRefForEntry(
 						uuid,
 						slot: entry.slot,
 						member: { operationUuid: operation.uuid },
+					};
+		}
+		case "case_operation_guard_type_expression": {
+			const operation = form.caseOperations?.[indices[0] ?? -1];
+			const formula = operation?.guardTypeExpressions?.[indices[1] ?? -1];
+			return operation === undefined || formula === undefined
+				? undefined
+				: {
+						entity: "form",
+						uuid,
+						slot: entry.slot,
+						member: { operationUuid: operation.uuid, guard: formula.guard },
 					};
 		}
 		case "case_operation_write_value":
@@ -2230,6 +2486,9 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	"androidApp.send[].name": "config",
 	"androidApp.receive[].name": "config",
 	repeat_mode: "discriminator",
+	// That a count-bound repeat keeps HQ's calculated count node in its
+	// submission: one literal, naming nothing.
+	countCarrier: "config",
 	// A query repeat's held placement: a closed enum, naming nothing.
 	placement: "config",
 	// A query repeat's chosen row timing and a Hidden Value's chosen answer
@@ -2242,6 +2501,8 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	fieldList: "config",
 	plainLabel: "config",
 	plainHelp: "config",
+	caseNameUsesSavedValidation: "config",
+	caseNameUsesSavedRequired: "config",
 	keypad: "config",
 	choiceLayout: "config",
 	inputWidth: "config",
@@ -2283,6 +2544,7 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	"optionsSource.options[].plainLabel": "config",
 	label_media: "media",
 	help_media: "media",
+	retainedMedia: "media",
 	"optionsSource.kind": "discriminator",
 	"optionsSource.status": "config",
 	// Across a worker's whole restore these names may belong to several
@@ -2312,6 +2574,9 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseSelections[].name": "display-text",
 	"caseSelections[].tag": "wire-token",
 	"caseSelections[].caseType": "selection-source",
+	"caseSelections[].automaticDetailsMenu.kind": "discriminator",
+	"caseSelections[].automaticDetailsMenu.module": "selection-source",
+	"caseSelections[].automaticDetailsMenu.id": "wire-token",
 	"caseSelections[].source.kind": "discriminator",
 	"caseSelections[].source.module": "selection-source",
 	"caseSelections[].source.selection": "selection-source",
@@ -2335,6 +2600,9 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"shadowOf.selections[].name": "display-text",
 	"shadowOf.selections[].tag": "wire-token",
 	"shadowOf.selections[].caseType": "selection-source",
+	"shadowOf.selections[].automaticDetailsMenu.kind": "discriminator",
+	"shadowOf.selections[].automaticDetailsMenu.module": "selection-source",
+	"shadowOf.selections[].automaticDetailsMenu.id": "wire-token",
 	"shadowOf.selections[].source.kind": "discriminator",
 	"shadowOf.selections[].source.module": "selection-source",
 	"shadowOf.selections[].source.selection": "selection-source",
@@ -2361,7 +2629,17 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"openingAssignments[].via": "opening-assignment",
 	"openingAssignments[].property": "opening-assignment",
 	heldBasicOpening: "config",
+	heldOpeningOrder: "config",
+	"caseChangeGroups[].group": "wire-token",
+	"caseChangeGroups[].parent": "config",
+	"caseChangeGroups[].defaultPosition": "config",
+	"caseChangeGroups[].beforeDataField": "config",
+	"caseChangeGroups[].beforeControlField": "config",
+	"caseChangeGroups[].selectedRowGroups[].group": "wire-token",
+	"caseChangeGroups[].selectedRowGroups[].children[]": "wire-token",
 	"submitLabel.text": "display-text",
+	"submissionConfirmation.text": "display-text",
+	"submissionConfirmation.otherAccountLanguages": "display-text",
 	// An owned entry point declares identity and an external name; it has no expression or foreign reference.
 	"entryPoint.uuid": "identity",
 	"entryPoint.id": "declaration",
@@ -2397,6 +2675,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].uuid": "identity",
 	"caseOperations[].id": "declaration",
 	"caseOperations[].action": "discriminator",
+	"caseOperations[].guardTypeExpressions[].guard": "discriminator",
 	"caseOperations[].closeAfter": "config",
 	"caseOperations[].target.kind": "discriminator",
 	"caseOperations[].target.shareKeyAcrossRows": "config",
@@ -2404,11 +2683,19 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].links[].target.kind": "discriminator",
 	"caseOperations[].links[].target.shareKeyAcrossRows": "config",
 	"caseOperations[].links[].relationship": "config",
+	"caseOperations[].links[].keepTargetId": "config",
 	"caseOperations[].writes[].onlyIfChanged": "config",
 	"caseOperations[].writes[].fromLinkedRecord": "config",
+	"caseOperations[].writes[].nativeScalar": "config",
+	"caseOperations[].writes[].untypedAnswer": "config",
+	"caseOperations[].writes[].reservedName": "config",
+	"caseOperations[].writes[].requiresPresentAnswer": "config",
 	"caseOperations[].nameOnlyIfChanged": "config",
 	"caseOperations[].keepNameText": "config",
 	"caseOperations[].ownerAfterCreate.keepOwnerTextAfterWrites": "config",
+	"caseOperations[].ownerAfterCreate.nativeUpdate.position": "config",
+	"caseOperations[].ownerAfterCreate.nativeUpdate.raw": "config",
+	"caseOperations[].ownerAfterCreate.nativeUpdate.guarded": "config",
 	"caseOperations[].renameOnlyIfChanged": "config",
 	"caseOperations[].ownerOnlyIfChanged": "config",
 	// Imported case-type calculations contain literal pieces only.
@@ -2427,6 +2714,43 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.index": "config",
 	"caseOperations[].placement.path": "wire-token",
 	"caseOperations[].placement.editorCaseType": "wire-token",
+	"caseOperations[].placement.directSelectionId": "config",
+	"caseOperations[].placement.runsPerSelectedCase": "config",
+	"caseOperations[].placement.keepTargetId": "config",
+	"caseOperations[].placement.noImplicitUpdate": "config",
+	"caseOperations[].placement.emptyIndex": "config",
+	"caseOperations[].placement.rawRename": "config",
+	"caseOperations[].placement.noRenameGuard": "config",
+	"caseOperations[].placement.renameRequiresPresentAnswer": "config",
+	"caseOperations[].placement.renameIndex": "config",
+	"caseOperations[].placement.nativeOwnerUpdate.position": "config",
+	"caseOperations[].placement.nativeOwnerUpdate.raw": "config",
+	"caseOperations[].placement.nativeOwnerUpdate.guarded": "config",
+	"caseOperations[].placement.nativeOwnerUpdate.requiresPresentAnswer":
+		"config",
+	"caseOperations[].placement.noRetypeKeyGuard": "config",
+	"caseOperations[].placement.keepRetypeKeyGuard": "config",
+	"caseOperations[].placement.retypeIndex": "config",
+	"caseOperations[].placement.keyedCaseOrigin.caseType": "wire-token",
+	"caseOperations[].placement.keyedCaseOrigin.prefix": "wire-token",
+	"caseOperations[].placement.keyedCaseOrigin.newNamespace": "config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyAnchor.formUuid": "config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyAnchor.operationUuid":
+		"config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyAnchor.caseType":
+		"wire-token",
+	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].formUuid":
+		"config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].operationUuid":
+		"config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].caseType":
+		"wire-token",
+	"caseOperations[].placement.blankModifier": "config",
+	"caseOperations[].placement.createScalars.omitOwner": "config",
+	"caseOperations[].placement.createScalars.rawName": "config",
+	"caseOperations[].placement.createScalars.nameFromTrimmedAnswer": "config",
+	"caseOperations[].placement.createScalars.rawOwner": "config",
+	"caseOperations[].placement.createScalars.noTextGuard": "config",
 	// An advanced action's tag is the element name HQ writes its block at
 	// (`case_<tag>`); `row` is a flag.
 	"caseOperations[].placement.tag": "wire-token",
@@ -2437,6 +2761,8 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	audioLabel: "media",
 	mediaByLanguage: "media",
 	mediaByFormerCode: "media",
+	"sharedMediaInAllLanguages.icon": "config",
+	"sharedMediaInAllLanguages.audioLabel": "config",
 	// A badge's kind selects text or a calculation; its text is display text
 	// with its own translation unit. The calculation is the `form_badge` slot.
 	"badge.kind": "discriminator",
@@ -2469,6 +2795,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	audioLabel: "media",
 	mediaByLanguage: "media",
 	mediaByFormerCode: "media",
+	"sharedMediaInAllLanguages.icon": "config",
+	"sharedMediaInAllLanguages.audioLabel": "config",
 	// A badge's kind selects text or a calculation; its text is display text
 	// with its own translation unit. The calculation is the `module_badge` slot.
 	"badge.kind": "discriminator",
@@ -2480,6 +2808,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListMenuItem.audioLabel": "media",
 	"caseListMenuItem.mediaByLanguage": "media",
 	"caseListMenuItem.mediaByFormerCode": "media",
+	"caseListMenuItem.sharedMediaInAllLanguages.icon": "config",
+	"caseListMenuItem.sharedMediaInAllLanguages.audioLabel": "config",
 	// The case list registration form: `kind` selects when the list offers
 	// it, `label` is the Register action's text, its icon and spoken label
 	// are media, `afterSubmit` is where a worker goes after registering, and
@@ -2492,7 +2822,17 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListRegistrationForm.audioLabel": "media",
 	"caseListRegistrationForm.mediaByLanguage": "media",
 	"caseListRegistrationForm.mediaByFormerCode": "media",
+	"caseListRegistrationForm.sharedMediaInAllLanguages.icon": "config",
+	"caseListRegistrationForm.sharedMediaInAllLanguages.audioLabel": "config",
 	"caseListRegistrationForm.afterSubmit": "config",
+	// A saved Register block kept for its files while the action itself is
+	// suppressed. `modules.ts::dormantRegistrationMedia` reads the block only
+	// while its form exists, so a removed form leaves it inert and no edit
+	// follows the form's UUID; its return is a closed enum and its files are
+	// media.
+	"dormantRegistrationMedia.formUuid": "config",
+	"dormantRegistrationMedia.postSubmit": "config",
+	"dormantRegistrationMedia.filesByCode": "media",
 	// The two Results/Details sequences are lists of column uuids — identity,
 	// not a reference a rename or a case-type retirement would follow.
 	"caseListConfig.listColumnOrder[]": "identity",
@@ -2506,6 +2846,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.deviceLookup.action": "wire-token",
 	"caseListConfig.deviceLookup.automatic": "config",
 	"caseListConfig.deviceLookup.evaluateExtras": "config",
+	"caseListConfig.deviceLookup.evaluationControls[].before": "config",
+	"caseListConfig.deviceLookup.evaluationControls[].value": "wire-token",
 	// Computed extras are fixed arithmetic or reads of the signed worker's
 	// name and ID. They do not name authored properties.
 	"caseListConfig.deviceLookup.extras[].expression.kind": "discriminator",
@@ -2523,6 +2865,11 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.deviceLookup.extras[].expression.term.kind": "discriminator",
 	"caseListConfig.deviceLookup.extras[].expression.term.field": "wire-token",
 	"caseListConfig.deviceLookup.extras[].compactSum": "wire-token",
+	"caseListConfig.deviceLookup.extras[].savedSpelling": "wire-token",
+	"caseListConfig.deviceLookup.extras[].shadowedText": "wire-token",
+	"caseListConfig.deviceLookup.extras[].legacyText": "wire-token",
+	"caseListConfig.deviceLookup.extras[].legacyLiteral": "config",
+	"caseListConfig.deviceLookup.extras[].uuid": "identity",
 	"caseListConfig.deviceLookup.extras[].name": "wire-token",
 	"caseListConfig.deviceLookup.extras[].value": "data-literal",
 	"caseListConfig.deviceLookup.icon": "media",
@@ -2537,7 +2884,9 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].readFrom": "discriminator",
 	"caseListConfig.columns[].showOwner": "config",
 	"caseListConfig.columns[].header": "display-text",
+	"caseListConfig.columns[].searchResultCalculation.searchOnly": "config",
 	"caseListConfig.columns[].searchResultDetail.onList": "config",
+	"caseListConfig.columns[].searchResultDetail.unboundInputName": "config",
 	"caseListConfig.columns[].searchResultDetail.explicitString": "config",
 	"caseListConfig.columns[].searchResultDetail.prefix": "display-text",
 	"caseListConfig.columns[].searchResultDetail.suffix": "display-text",
@@ -2553,6 +2902,10 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].sort.blanks": "config",
 	"caseListConfig.columns[].sort.comparator": "config",
 	"caseListConfig.columns[].sort.menuPosition": "config",
+	"caseListConfig.columns[].sort.savedFieldSort.direction": "config",
+	"caseListConfig.columns[].sort.savedFieldSort.priority": "config",
+	"caseListConfig.columns[].sort.savedFieldSort.blanks": "config",
+	"caseListConfig.columns[].sort.savedFieldSort.comparator": "config",
 	// The name a hidden column's sort rule gives it in Sort by.
 	"caseListConfig.columns[].sort.label": "display-text",
 	// An independent default-order calculation: its expression is the
@@ -2564,6 +2917,10 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.calculatedSorts[].blanks": "config",
 	"caseListConfig.calculatedSorts[].comparator": "config",
 	"caseListConfig.calculatedSorts[].label": "display-text",
+	"caseListConfig.calculatedSorts[].inactiveLabel": "display-text",
+	"caseListConfig.calculatedSorts[].savedLabelTexts.source": "display-text",
+	"caseListConfig.calculatedSorts[].savedLabelTexts.texts": "display-text",
+	"caseListConfig.savedNamedTileSortRows[]": "identity",
 	// A Details tab: its identity, its title (a translation unit of its own),
 	// and the column uuids it starts at and orders by, which are identity
 	// like the two display sequences. Its condition, row source and child
@@ -2578,6 +2935,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.detailTile.cells": "config",
 	"caseListConfig.tile.namedSlots": "identity",
 	"caseListConfig.tile.rawSlots[]": "config",
+	"caseListConfig.tile.alternatePropertyColumns[]": "identity",
 	// Which source shows the selected case above a form and whether it
 	// expands; its menu and its line are reference slots.
 	"caseListConfig.contextAboveForm.kind": "discriminator",
@@ -2604,7 +2962,11 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	// `caseOperations[].links[].identifier` is a wire token.
 	"caseListConfig.tile.grouping.identifier": "wire-token",
 	"caseListConfig.tile.grouping.key": "config",
+	"caseListConfig.tile.grouping.test": "config",
+	"caseListConfig.tile.grouping.predicates": "config",
 	"caseListConfig.tile.grouping.headerRows": "config",
+	"caseListConfig.lookupHeadingSources.source": "display-text",
+	"caseListConfig.lookupHeadingSources.texts": "display-text",
 	"caseListConfig.columns[].tile.x": "config",
 	"caseListConfig.columns[].tile.y": "config",
 	"caseListConfig.columns[].tile.width": "config",
@@ -2628,12 +2990,15 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].mapping[].value": "data-literal",
 	"caseListConfig.columns[].mapping[].label": "display-text",
 	"caseListConfig.columns[].mapping[].assetId": "media",
+	"caseListConfig.columns[].mapping[].filesByCode": "media",
+	"caseListConfig.columns[].mapping[].imageOverrides": "media",
 	"caseListConfig.columns[].threshold": "config",
 	"caseListConfig.columns[].unit": "config",
 	"caseListConfig.columns[].display": "discriminator",
 	"caseListConfig.columns[].text": "display-text",
 	"caseListConfig.searchInputs[].uuid": "identity",
 	"caseListConfig.searchInputs[].kind": "discriminator",
+	"caseListConfig.searchInputs[].options.labelAsTranslationId": "config",
 	"caseListConfig.searchInputs[].matching": "config",
 	"caseListConfig.searchInputs[].allowBlank": "config",
 	"caseListConfig.searchInputs[].sendAnswer": "config",
@@ -2645,15 +3010,47 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].addressReceiver.source":
 		"search-input-connection",
 	"caseListConfig.searchInputs[].addressReceiver.topic": "wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.selector": "wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.parts[]": "wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.fields": "wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.component": "wire-token",
 	"caseListConfig.searchInputs[].addressReceiver.suffix": "wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.trailingSpace": "wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].before":
+		"wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.kind":
+		"discriminator",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.source":
+		"search-input-connection",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.otherSources[]":
+		"search-input-connection",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.eventName":
+		"wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.namespace":
+		"wire-token",
+	"caseListConfig.searchInputs[].addressReceiver.subscriptions[].event.name":
+		"wire-token",
 	"caseListConfig.searchInputGroups[].uuid": "identity",
 	"caseListConfig.searchInputGroups[].label": "display-text",
+	"caseListConfig.searchInputGroups[].hint": "display-text",
+	"caseListConfig.searchInputGroups[].labelFallbacks": "display-text",
+	"caseListConfig.searchInputGroups[].hintFallbacks": "display-text",
+	"caseListConfig.searchInputGroups[].sharedHeadingKey": "config",
+	"caseListConfig.searchInputGroups[].savedGroupKey": "wire-token",
+	"caseListConfig.searchInputGroups[].savedLabelKey": "wire-token",
+	"caseListConfig.searchInputs[].savedGroupKey": "wire-token",
+	"caseListConfig.searchInputGroups[].afterInput": "search-input-connection",
+	"caseListConfig.searchInputGroups[].validationCaptionInput":
+		"search-input-connection",
+	"caseListConfig.searchInputGroups[].sharedLabelWith":
+		"search-input-connection",
 	"caseListConfig.searchFilters[].uuid": "identity",
 	"caseSearchConfig.relatedRecords": "config",
 	"caseListConfig.searchFilters[].target.kind": "discriminator",
+	// A date range sent under its request key alone, and the key a Search
+	// request sends the value under: a flag and a CommCare request name.
+	"caseListConfig.searchFilters[].target.literalRangeOnly": "config",
+	"caseListConfig.searchFilters[].target.requestKey": "wire-token",
 	"caseListConfig.searchFilters[].target.attribute": "config",
 	"caseListConfig.searchFilters[].target.identifier": "config",
 	"caseListConfig.searchFilters[].target.ancestors[].identifier": "config",
@@ -2665,12 +3062,16 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].required.message": "display-text",
 	"caseListConfig.searchInputs[].required.noMessage": "config",
 	"caseListConfig.searchInputs[].validation.message": "display-text",
+	"caseListConfig.searchInputs[].startingValueInactive": "config",
+	"caseListConfig.searchInputs[].validation.keepMessage": "config",
+	"caseListConfig.searchInputs[].validation.guardPositions": "config",
 	"caseSearchConfig.projectSearch.defaults[].name": "config",
 	"caseSearchConfig.projectSearch.defaults[].uuid": "identity",
 	"caseSearchConfig.searchActionEnabled": "config",
 	"caseListConfig.searchFilters[].target.placement": "config",
 	"caseSearchConfig.requestOrder[].comparison": "config",
 	"caseSearchConfig.requestOrder[].recordName": "config",
+	"caseSearchConfig.requestOrder[].literalKey": "config",
 	"caseSearchConfig.requestOrder[].implicitComparison": "config",
 	"caseSearchConfig.requestOrder[].implicitDirection": "config",
 	"caseSearchConfig.requestOrder[].direction": "config",
@@ -2679,12 +3080,17 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchFilters[].order[].recordName": "config",
 	"caseListConfig.searchFilters[].order[].implicitComparison": "config",
 	"caseListConfig.searchFilters[].order[].implicitDirection": "config",
+	"caseListConfig.searchFilters[].order[].literalKey": "config",
 	"caseListConfig.searchFilters[].order[].savedComparison": "config",
 	"caseListConfig.searchFilters[].order[].savedDirectionSigns": "config",
 	"caseListConfig.searchFilters[].order[].savedSuffix": "config",
 	"caseListConfig.searchFilters[].order[].direction": "config",
 	"caseSearchConfig.workflow": "config",
 	"caseSearchConfig.formsReadSearch": "config",
+	"caseSearchConfig.inactiveFormsReadSearch": "config",
+	"heldInactiveSearchInline.opensSearchFirst": "config",
+	"heldInactiveSearchInline.showsDefaultResults": "config",
+	"caseSearchConfig.resultRecordTypes": "config",
 	"caseSearchConfig.searchOnClear": "config",
 	"caseSearchConfig.searchScreenTitle": "display-text",
 	"caseSearchConfig.searchScreenSubtitle": "display-text",

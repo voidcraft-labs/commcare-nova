@@ -1,5 +1,5 @@
 import android from "./androidNameRanges.json";
-import { PLATFORMS, type Platform } from "./platforms";
+import type { Platform } from "./platforms";
 import web from "./portableNameRanges.json";
 
 /** Inclusive start/end pairs generated from the worker's character table. */
@@ -20,20 +20,22 @@ function containsUnit(pairs: readonly number[], unit: number): boolean {
 /** API 23 is the oldest supported Android client. Both workers parse with
  * Core's Lexer, but ART and Formplayer's JVM classify some units differently.
  * The Core probe in proof/android/lookup_names exercises those runtimes. */
-function tableFor(platforms: readonly Platform[]) {
-	return platforms.includes("android") ? android : web;
+function tableFor(platforms: readonly Platform[] | undefined) {
+	return platforms === undefined || platforms.includes("android")
+		? android
+		: web;
 }
 
 export function isPortableNameStart(
 	unit: number,
-	platforms: readonly Platform[] = PLATFORMS,
+	platforms?: readonly Platform[],
 ): boolean {
 	return containsUnit(tableFor(platforms).initial, unit);
 }
 
 export function isPortableNameContinuation(
 	unit: number,
-	platforms: readonly Platform[] = PLATFORMS,
+	platforms?: readonly Platform[],
 ): boolean {
 	const table = tableFor(platforms);
 	return (
@@ -44,7 +46,7 @@ export function isPortableNameContinuation(
 
 export function isPortableName(
 	name: string,
-	platforms: readonly Platform[] = PLATFORMS,
+	platforms?: readonly Platform[],
 ): boolean {
 	if (name.length === 0 || !isPortableNameStart(name.charCodeAt(0), platforms))
 		return false;

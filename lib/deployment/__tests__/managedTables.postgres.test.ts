@@ -1,4 +1,7 @@
-import { publishFromSession as publishAppToHq } from "@/lib/deployment/__tests__/publishWithGrant";
+import {
+	publishFromSession as publishAppToHq,
+	publishSession,
+} from "@/lib/deployment/__tests__/publishWithGrant";
 /**
  * A lookup table CommCare HQ manages, through a publish and through the
  * services a person reaches it by (Refresh, Manage in Nova, the hand-back),
@@ -12,10 +15,14 @@ import { publishFromSession as publishAppToHq } from "@/lib/deployment/__tests__
 import { sql } from "kysely";
 import type { MockAgent } from "undici";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readHttpRequestBody } from "@/__tests__/helpers/httpPeer";
 import { decrypt } from "@/lib/commcare/encryption";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
+import { readHandBackInventoryStatus } from "@/lib/lookup/generations/read";
+import { cancelInventory } from "@/lib/lookup/generations/store";
 import { readManagedTableReview } from "@/lib/lookup/managed";
 import {
 	getLookupManifest,
@@ -23,13 +30,13 @@ import {
 	updateLookupRow,
 } from "@/lib/lookup/service";
 import type { LookupScope } from "@/lib/lookup/types";
+import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import {
 	CONNECT_TO_REFRESH_TABLE,
 	cannotReadManagedTables,
 	HAND_BACK_OFFERED,
 	MANAGED_DATA_CHANGED,
 	MANAGED_TABLE_HANDED_BACK_AFTER_CREATE,
-	MANAGED_TABLE_NO_COLUMNS,
 	MANAGEMENT_NEEDS_ADMIN,
 	MANAGEMENT_REVIEW_MOVED,
 	managedColumnGoneItem,
@@ -42,6 +49,7 @@ import {
 	managedTakeOverPastInlineRead,
 } from "@/lib/publish/managedData";
 import { PLAN_FEATURE_IDS } from "@/lib/publish/planFeatures";
+import { readLookupJsonDestination } from "../lookupJsonLedger";
 import {
 	LOOKUP_TABLE_NOT_FOUND,
 	letHqManageLookupTable,
@@ -50,11 +58,12 @@ import {
 	refreshManagedLookupTable,
 } from "../managedData";
 import type { PublishOutcome } from "../service";
-import type { DeploymentConfirmationKey } from "../types";
+import type { DeploymentConfirmationKey, RemoteChangeDiscard } from "../types";
 import {
 	acceptImport,
 	connect,
 	HOST,
+	hqRowsOf,
 	hqSaves,
 	type ManagedCopy,
 	makeManagedCopy,
@@ -63,6 +72,8 @@ import {
 	refuseRows,
 	rowsPath,
 	type ServedTable,
+	serveAdoptedTable,
+	servedLookupFieldDeclarations,
 	serveRows,
 	serveSource,
 	serveTableList,
@@ -191,7 +202,10 @@ async function handBackAsReviewed(
 	return letHqManageLookupTable(scope, tableId, await reviewDigestOf(tableId));
 }
 
-function publish(doc: BlueprintDoc): Promise<PublishOutcome> {
+function publish(
+	doc: BlueprintDoc,
+	discardRemoteChanges?: readonly RemoteChangeDiscard[],
+): Promise<PublishOutcome> {
 	return publishAppToHq({
 		requireHqImport: null,
 		scope: {
@@ -206,6 +220,7 @@ function publish(doc: BlueprintDoc): Promise<PublishOutcome> {
 		reloadHead: reloadHeadFor(APP, PUBLISHER),
 		appName: doc.appName,
 		confirm: CONFIRM_ALL,
+		discardRemoteChanges,
 	});
 }
 
@@ -391,35 +406,317 @@ describe("Manage in Nova, and the publish after it", () => {
 		});
 	});
 
-	it("pushes the table as adopted by the person who took it over, at that moment", async () => {
-		const { doc, copy } = await seedApp();
-		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
-		if (!taken.ok) throw new Error(taken.message);
+	it("reviews and preserves HQ row details that the ordinary list hid before taking ownership", async () => {
+		const current: ServedTable = {
+			...facilities,
+			rows: facilities.rows.map((row) => ({
+				...row,
+				old_field: "  previous value  ",
+			})),
+			dormantRow: {
+				attribute: "old_row",
+				field: "old_field",
+				value: "  previous value  ",
+			},
+		};
+		const { copy } = await seedApp(current);
+		const rows = () =>
+			h
+				.db()
+				.selectFrom("lookup_rows")
+				.select(["id", "hq_row_id", "content"])
+				.where("table_id", "=", copy.tableId)
+				.orderBy("order_key")
+				.execute();
+		const before = await rows();
+		const initial = await reviewDigestOf(copy.tableId);
+		const transfer = (digest: string, detailedList = false) =>
+			withManagedPeer(async (peer) => {
+				serveTransferEvidence(peer, DOMAIN, current, detailedList);
+				return manageLookupTableInNova(ADMIN_LOOKUP, copy.tableId, digest);
+			});
+		expect(await transfer(initial)).toMatchObject({
+			ok: false,
+			reason: "review-moved",
+			message: expect.stringContaining("full row details"),
+		});
+		expect((await copyOf(copy)).hq?.managedBy).toBe("commcare-hq");
+		const refreshed = await rows();
+		expect(refreshed).toEqual(
+			before.map((row) => ({
+				...row,
+				content: {
+					dormant: {
+						attributes: { old_row: "  previous value  " },
+						fields: {
+							old_field: [
+								{ value: "  previous value  ", properties: { note: "kept" } },
+							],
+						},
+					},
+				},
+			})),
+		);
+		const reviewed = await reviewDigestOf(copy.tableId);
+		expect(reviewed).not.toBe(initial);
+		expect(await transfer(reviewed, true)).toMatchObject({
+			ok: true,
+			table: { hq: { managedBy: "nova" } },
+		});
+		expect(await rows()).toEqual(refreshed);
+	});
+
+	it.each([0, 2] as const)(
+		"transfers repeated global declarations without a workbook when %s are indexed",
+		async (count) => {
+			await members();
+			const repeated: ServedTable = {
+				...facilities,
+				fields: ["name", "name"],
+				rows: [{}, { name: "North" }],
+				indexedNamesInRestore: Array<string>(count).fill("name"),
+			};
+			const copy = await makeManagedCopy(h, ADMIN_LOOKUP, repeated, TARGET);
+			const review = await reviewDigestOf(copy.tableId);
+			const outcome = await withManagedPeer(async (peer) => {
+				serveTransferEvidence(peer, DOMAIN, repeated);
+				return manageLookupTableInNova(ADMIN_LOOKUP, copy.tableId, review);
+			});
+			expect(outcome).toMatchObject({
+				ok: true,
+				table: { hq: { managedBy: "nova" } },
+			});
+			const held = await h
+				.db()
+				.selectFrom("lookup_tables")
+				.select(["fixture_layout", "worker_access"])
+				.where("id", "=", copy.tableId)
+				.executeTakeFirstOrThrow();
+			const declaration = {
+				columnId: copy.columns.name,
+				indexed: count === 2,
+				properties: [],
+			};
+			expect(held).toEqual({
+				fixture_layout: { fields: [declaration, declaration] },
+				worker_access: "all",
+			});
+		},
+	);
+
+	it("updates an indexed table by its native row ID and verifies the indexed worker restore", async () => {
+		const indexed = { ...facilities, indexedNamesInRestore: ["code"] };
+		const { doc, copy } = await seedApp(indexed);
 		await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
+			serveTransferEvidence(peer, DOMAIN, indexed);
+			expect(
+				await manageLookupTableInNova(
+					ADMIN_LOOKUP,
+					copy.tableId,
+					await reviewDigestOf(copy.tableId),
+				),
+			).toMatchObject({ ok: true });
+		});
+		const loaded = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
+		await updateLookupRow(EDITOR_LOOKUP, {
+			tableId: copy.tableId,
+			expectedTableRevision: loaded.tableRevision,
+			rowId: loaded.rows[0].id,
+			values: {
+				[copy.columns.code]: "001",
+				[copy.columns.name]: "North clinic",
+			},
+		});
+		await withManagedPeer(async (peer) => {
+			const hq = peer.get(HOST);
+			const api = `/a/${DOMAIN}/api`;
+			const rows = hqRowsOf(indexed).map(({ id, fields }, index) => ({
+				id,
+				fixture_type: indexed.tag,
+				data_type_id: indexed.id,
+				sort_key: index,
+				item_attributes: {},
+				fields: Object.fromEntries(
+					Object.entries(fields).map(([key, value]) => [
+						key,
+						{ field_list: [{ field_value: value, properties: {} }] },
+					]),
+				),
+			}));
+			serveTableList(peer, DOMAIN, [indexed], HOST, true);
+			hq.intercept({ path: `${api}/lookup_table/v1/${indexed.id}/` })
+				.reply(200, {
+					id: indexed.id,
+					tag: indexed.tag,
+					is_global: true,
+					fields: servedLookupFieldDeclarations(indexed),
+					item_attributes: [],
+				})
+				.persist();
+			hq.intercept({
+				path: `${api}/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
+			})
+				.reply(200, { objects: [] })
+				.persist();
+			hq.intercept({ path: ROWS })
+				.reply(() => ({
+					statusCode: 200,
+					data: {
+						meta: { next: null, total_count: rows.length },
+						objects: rows,
+					},
+				}))
+				.persist();
+			for (const row of rows)
+				hq.intercept({ path: `${api}/lookup_table_item/v1/${row.id}/` })
+					.reply(() => ({ statusCode: 200, data: row }))
+					.persist();
+
+			const changed = rows[0];
+			hq.intercept({
+				path: `${api}/lookup_table_item/v2/${changed.id}/`,
+				method: "PUT",
+			}).reply(async (request) => {
+				const write = JSON.parse(
+					(await readHttpRequestBody(request)).toString("utf8"),
+				);
+				expect(write).toEqual({
+					data_type_id: indexed.id,
+					sort_key: changed.sort_key,
+					item_attributes: {},
+					fields: {
+						code: { field_list: [{ field_value: "001", properties: {} }] },
+						name: {
+							field_list: [{ field_value: "North clinic", properties: {} }],
+						},
+					},
+				});
+				changed.fields = write.fields;
+				return { statusCode: 204, data: "" };
+			});
+			const full = `/a/${DOMAIN}/phone/restore/?overwrite_cache=true`;
+			const base = (cursor: string, fixtures: string) =>
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>editor-id</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">${DOMAIN}</data></user_data></Registration><fixture id="user-groups" user_id="editor-id"><groups/></fixture>${fixtures}</OpenRosaResponse>`;
+			hq.intercept({ path: full })
+				.reply(() => ({
+					statusCode: 200,
+					data: base(
+						"indexed-full",
+						`<schema id="item-list:facilities"><indices><index>code</index></indices></schema><fixture id="item-list:facilities" user_id="editor-id" indexed="true"><facilities_list>${rows.map(({ fields }) => `<facilities><code>${fields.code.field_list[0].field_value}</code><name>${fields.name.field_list[0].field_value}</name></facilities>`).join("")}</facilities_list></fixture>`,
+					),
+				}))
+				.persist();
+			hq.intercept({ path: `${full}&since=indexed-full` })
+				.reply(200, base("indexed-verified", ""))
+				.persist();
 			acceptImport(peer, DOMAIN, 201);
 			serveSource(peer, DOMAIN, "source-shell");
-			takeWorkbook(peer, DOMAIN);
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
 			serveSource(peer, DOMAIN, "source-shell");
 			acceptImport(peer, DOMAIN, 200);
 			serveSource(peer, DOMAIN, "source-after-create-then-update");
 			const outcome = await publish(doc);
 			expect(outcome.landed, JSON.stringify(outcome)).toBe(true);
-			expect(publishRequests(peer)).toEqual([
-				`GET ${TABLES}`,
-				`GET ${ROWS}`,
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([
 				`POST ${IMPORT}`,
-				`GET ${SOURCE}`,
-				`POST ${WORKBOOK}`,
-				`GET ${TABLES}`,
-				`GET ${ROWS}`,
-				`GET ${SOURCE}`,
+				`PUT ${api}/lookup_table_item/v2/${changed.id}/`,
 				`POST ${IMPORT}`,
-				`GET ${SOURCE}`,
 			]);
+		});
+		const destination = await readLookupJsonDestination(h.db(), {
+			projectId: PROJECT,
+			...TARGET,
+			tableId: copy.tableId,
+		});
+		expect(destination.retainedPolicy).toMatchObject({
+			global: true,
+			indexedDeclarations: [0],
+			indexedFieldSequence: ["code"],
+			ownershipCursor: { continuationToken: "indexed-verified" },
+		});
+		expect(
+			destination.retainedPolicy?.needsRestoreVerification,
+		).toBeUndefined();
+		expect(destination.ledger?.rows.map((row) => row.remoteId)).toEqual(
+			hqRowsOf(indexed).map((row) => row.id),
+		);
+	});
+
+	it("stops before sending anything where the index was changed in Nova on a table that keeps CommCare HQ's index", async () => {
+		/* The table goes on through CommCare HQ's JSON resources, which cannot
+		 * set an index (`lookupJson.ts`): sending its rows would leave CommCare
+		 * HQ's table indexed as it was, not as the author set it. */
+		const indexed = { ...facilities, indexedNamesInRestore: ["code"] };
+		const { doc, copy } = await seedApp(indexed);
+		await withManagedPeer(async (peer) => {
+			serveTransferEvidence(peer, DOMAIN, indexed);
+			expect(
+				await manageLookupTableInNova(
+					ADMIN_LOOKUP,
+					copy.tableId,
+					await reviewDigestOf(copy.tableId),
+				),
+			).toMatchObject({ ok: true });
+		});
+		const loaded = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
+		await h
+			.db()
+			.transaction()
+			.execute(async (tx) =>
+				applyLookupAuthoringBatchInTransaction(
+					tx,
+					await authorizeLookupWriteInTransaction(tx, EDITOR_LOOKUP, "edit"),
+					{
+						updateTables: [
+							{
+								tableId: copy.tableId,
+								expectedTableRevision: loaded.tableRevision,
+								columnOperations: [
+									{
+										kind: "update",
+										columnId: copy.columns.name,
+										indexed: true,
+									},
+								],
+							},
+						],
+					},
+				),
+			);
+		await withManagedPeer(async (peer) => {
+			serveTableList(peer, DOMAIN, [indexed], HOST, true);
+			expect(refusal(await publish(doc))).toMatchObject({
+				phase: "preflight",
+				failure: {
+					code: "hq_table_content_unsupported",
+					details: [
+						"“facilities” has a different index in Nova than the table CommCare HQ holds. You can set its index back as it was in Project data.",
+					],
+				},
+			});
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([]);
+		});
+	});
+
+	it("pushes the table as adopted by the person who took it over, at that moment", async () => {
+		const { doc, copy } = await seedApp();
+		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
+		if (!taken.ok) throw new Error(taken.message);
+		await withManagedPeer(async (peer) => {
+			serveAdoptedTable(peer, DOMAIN, facilities);
+			acceptImport(peer, DOMAIN, 201);
+			serveSource(peer, DOMAIN, "source-shell");
+			serveSource(peer, DOMAIN, "source-shell");
+			acceptImport(peer, DOMAIN, 200);
+			serveSource(peer, DOMAIN, "source-after-create-then-update");
+			const outcome = await publish(doc);
+			expect(outcome.landed, JSON.stringify(outcome)).toBe(true);
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([`POST ${IMPORT}`, `POST ${IMPORT}`]);
 		});
 		const [mapping] = await lookupMappings();
 		expect(mapping).toMatchObject({
@@ -441,8 +738,7 @@ describe("Manage in Nova, and the publish after it", () => {
 			rows: [{ code: "001", name: "North (renamed in HQ)" }],
 		};
 		await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [moved]);
-			serveRows(peer, DOMAIN, moved);
+			serveAdoptedTable(peer, DOMAIN, moved, false);
 			const stopped = refusal(await publish(doc));
 			expect(stopped.failure.code).toBe("hq_changed");
 			expect(stopped.remoteChanges).toEqual([
@@ -453,7 +749,134 @@ describe("Manage in Nova, and the publish after it", () => {
 				}),
 			]);
 			expect(stopped.remoteChanges[0]?.parts.at(-1)).toBe(HAND_BACK_OFFERED);
-			expect(publishRequests(peer)).toEqual([`GET ${TABLES}`, `GET ${ROWS}`]);
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([]);
+		});
+	});
+
+	it("applies an exact review of an edited HQ row while retaining both original row IDs", async () => {
+		const { doc, copy } = await seedApp();
+		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
+		if (!taken.ok) throw new Error(taken.message);
+		const moved = {
+			...facilities,
+			rows: [{ code: "001", name: "Edited in HQ" }, facilities.rows[1]],
+		};
+		const discard = await withManagedPeer(async (peer) => {
+			serveAdoptedTable(peer, DOMAIN, moved, false);
+			const stopped = refusal(await publish(doc));
+			expect(stopped.failure.code).toBe("hq_changed");
+			const [change] = stopped.remoteChanges;
+			expect(change.requiresReview).toBeUndefined();
+			return {
+				kind: change.kind,
+				novaResourceId: change.novaResourceId,
+				observedDigest: change.observedDigest,
+			};
+		});
+		await withManagedPeer(async (peer) => {
+			serveAdoptedTable(
+				peer,
+				DOMAIN,
+				{
+					...moved,
+					rows: [{ code: "001", name: "Changed again" }, moved.rows[1]],
+				},
+				false,
+			);
+			const stopped = refusal(await publish(doc, [discard]));
+			expect(stopped.remoteChanges[0].observedDigest).not.toBe(
+				discard.observedDigest,
+			);
+			expect(
+				publishRequests(peer).every((request) => request.startsWith("GET ")),
+			).toBe(true);
+		});
+		await withManagedPeer(async (peer) => {
+			const hq = peer.get(HOST);
+			const api = `/a/${DOMAIN}/api`;
+			const rows = hqRowsOf(moved).map(({ id, fields }, index) => ({
+				id,
+				fixture_type: facilities.tag,
+				data_type_id: facilities.id,
+				sort_key: index,
+				item_attributes: {},
+				fields: Object.fromEntries(
+					Object.entries(fields).map(([key, value]) => [
+						key,
+						{ field_list: [{ field_value: value, properties: {} }] },
+					]),
+				),
+			}));
+			const updated: string[] = [];
+			serveTableList(peer, DOMAIN, [facilities], HOST, true);
+			hq.intercept({ path: `${api}/lookup_table/v1/${facilities.id}/` })
+				.reply(200, {
+					id: facilities.id,
+					tag: facilities.tag,
+					is_global: true,
+					fields: servedLookupFieldDeclarations(facilities),
+					item_attributes: [],
+				})
+				.persist();
+			hq.intercept({
+				path: `${api}/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
+			})
+				.reply(200, { objects: [] })
+				.persist();
+			hq.intercept({ path: ROWS })
+				.reply(() => ({
+					statusCode: 200,
+					data: {
+						meta: { next: null, total_count: rows.length },
+						objects: rows,
+					},
+				}))
+				.persist();
+			for (const row of rows)
+				hq.intercept({ path: `${api}/lookup_table_item/v1/${row.id}/` })
+					.reply(() => ({
+						statusCode: 200,
+						data: row,
+					}))
+					.persist();
+			hq.intercept({
+				path: `${api}/lookup_table_item/v2/${rows[0].id}/`,
+				method: "PUT",
+			}).reply(async (request) => {
+				const write = JSON.parse(
+					(await readHttpRequestBody(request)).toString("utf8"),
+				);
+				expect(write).toMatchObject({
+					data_type_id: facilities.id,
+					sort_key: rows[0].sort_key,
+					fields: {
+						name: { field_list: [{ field_value: "North", properties: {} }] },
+					},
+				});
+				rows[0].fields = write.fields;
+				updated.push(rows[0].id);
+				return { statusCode: 204, data: "" };
+			});
+			acceptImport(peer, DOMAIN, 201);
+			serveSource(peer, DOMAIN, "source-shell");
+			serveSource(peer, DOMAIN, "source-shell");
+			acceptImport(peer, DOMAIN, 200);
+			serveSource(peer, DOMAIN, "source-after-create-then-update");
+			const outcome = await publish(doc, [discard]);
+			expect(outcome.landed, JSON.stringify(outcome)).toBe(true);
+			expect(updated).toEqual([hqRowsOf(facilities)[0].id]);
+			const mapped = await h
+				.db()
+				.selectFrom("lookup_json_destination_rows")
+				.select("remote_row_id")
+				.where("table_id", "=", copy.tableId)
+				.orderBy("sort_key")
+				.execute();
+			expect(mapped.map((row) => row.remote_row_id)).toEqual(
+				hqRowsOf(facilities).map((row) => row.id),
+			);
 		});
 	});
 
@@ -484,13 +907,12 @@ describe("Manage in Nova, and the publish after it", () => {
 		});
 	});
 
-	it("stops before the workbook where the table was handed back while the publish got ready", async () => {
+	it("stops before lookup delivery where the table was handed back while the publish got ready", async () => {
 		const { doc, copy } = await seedApp();
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
 		if (!taken.ok) throw new Error(taken.message);
 		await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
+			serveAdoptedTable(peer, DOMAIN, facilities);
 			// Preflight has passed when the empty app is made: the hand-back
 			// lands in that moment, as a second tab's would.
 			acceptImport(peer, DOMAIN, 201, {
@@ -511,12 +933,9 @@ describe("Manage in Nova, and the publish after it", () => {
 					message: MANAGED_TABLE_HANDED_BACK_AFTER_CREATE,
 				},
 			});
-			expect(publishRequests(peer)).toEqual([
-				`GET ${TABLES}`,
-				`GET ${ROWS}`,
-				`POST ${IMPORT}`,
-				`GET ${SOURCE}`,
-			]);
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([`POST ${IMPORT}`]);
 		});
 		expect(await lookupMappings()).toEqual([]);
 	});
@@ -526,13 +945,9 @@ describe("Manage in Nova, and the publish after it", () => {
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
 		if (!taken.ok) throw new Error(taken.message);
 		await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
+			serveAdoptedTable(peer, DOMAIN, facilities);
 			acceptImport(peer, DOMAIN, 201);
 			serveSource(peer, DOMAIN, "source-shell");
-			takeWorkbook(peer, DOMAIN);
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
 			serveSource(peer, DOMAIN, "source-shell");
 			acceptImport(peer, DOMAIN, 200);
 			serveSource(peer, DOMAIN, "source-after-create-then-update");
@@ -746,11 +1161,6 @@ describe("Refresh from CommCare HQ, through its service", () => {
 			{ reason: "needs-paged-refresh", message: managedTablePastInlineRead },
 		],
 		[
-			"a table with no columns",
-			{ ...facilities, fields: [], rows: [] },
-			{ reason: "unsupported", message: MANAGED_TABLE_NO_COLUMNS },
-		],
-		[
 			"a character XML can't carry",
 			{ ...facilities, rows: [{ code: "001", name: "North\u0002" }] },
 			{
@@ -775,24 +1185,30 @@ describe("Refresh from CommCare HQ, through its service", () => {
 		},
 	);
 
-	it("refuses the hand-back of a table that now holds no columns, leaving Nova's copy as it was", async () => {
-		const { copy } = await seedApp();
-		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
-		if (!taken.ok) throw new Error(taken.message);
-		const before = await copyOf(copy);
-		const bare = { ...facilities, fields: [], rows: [] };
-		const outcome = await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [bare]);
-			serveRows(peer, DOMAIN, bare);
-			return handBackAsReviewed(ADMIN_LOOKUP, copy.tableId);
-		});
-		expect(outcome).toEqual({
-			ok: false,
-			reason: "unsupported",
-			message: MANAGED_TABLE_NO_COLUMNS,
-		});
-		expect(await copyOf(copy)).toEqual(before);
-	});
+	it.each(["refresh", "hand-back"] as const)(
+		"keeps the rows after the source removes the last column during %s",
+		async (mode) => {
+			const { copy } = await seedApp();
+			if (mode === "hand-back") {
+				const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
+				if (!taken.ok) throw new Error(taken.message);
+			}
+			const before = await copyOf(copy);
+			const bare = { ...facilities, fields: [], rows: [{}, {}, {}] };
+			const outcome = await withManagedPeer(async (peer) => {
+				serveTableList(peer, DOMAIN, [bare]);
+				serveRows(peer, DOMAIN, bare);
+				return mode === "hand-back"
+					? handBackAsReviewed(ADMIN_LOOKUP, copy.tableId)
+					: refreshManagedLookupTable(EDITOR_LOOKUP, copy.tableId);
+			});
+			expect(outcome).toMatchObject({ ok: true });
+			const after = await copyOf(copy);
+			expect(after.hq?.managedBy).toBe("commcare-hq");
+			expect(after.hq?.remoteId).toBe(before.hq?.remoteId);
+			expect(after.rows).toEqual([{}, {}, {}]);
+		},
+	);
 
 	/** CommCare HQ's first page of `facilities`' rows, naming more rows than one inline read takes. */
 	function servePastInlineRead(peer: MockAgent) {
@@ -810,7 +1226,7 @@ describe("Refresh from CommCare HQ, through its service", () => {
 			});
 	}
 
-	it("refuses the hand-back of a table past one inline read in CommCare HQ without sending the person to sign in or refresh", async () => {
+	it("leaves the table in Nova when an internal caller has no grant for a paged hand-back", async () => {
 		const { copy } = await seedApp();
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
 		if (!taken.ok) throw new Error(taken.message);
@@ -826,6 +1242,180 @@ describe("Refresh from CommCare HQ, through its service", () => {
 		});
 		expect(await copyOf(copy)).toEqual(before);
 	});
+
+	it("makes a paused hand-back cancellable by its signing-in administrator", async () => {
+		const { copy } = await seedApp();
+		expect(await manageAsReviewed(ADMIN_LOOKUP, copy.tableId)).toMatchObject({
+			ok: true,
+		});
+		const before = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
+		const access = {
+			scope: ADMIN_LOOKUP,
+			tableId: copy.tableId,
+			grant: await publishSession(ADMIN),
+		};
+		await withManagedPeer(async (peer) => {
+			servePastInlineRead(peer);
+			serveTableList(peer, DOMAIN, [facilities]);
+			peer
+				.get(HOST)
+				.intercept({
+					path: `/a/${DOMAIN}/phone/restore/?overwrite_cache=true`,
+				})
+				.reply(403, "The restore permission changed.");
+			expect(
+				await letHqManageLookupTable(
+					ADMIN_LOOKUP,
+					copy.tableId,
+					await reviewDigestOf(copy.tableId),
+					access.grant,
+				),
+			).toMatchObject({ ok: false, reason: "unavailable" });
+		});
+		const pending = await readHandBackInventoryStatus(access);
+		expect(pending).toMatchObject({ rowsRead: 0 });
+		if (!pending) throw new Error("The interrupted read was not retained.");
+		const other = {
+			...access,
+			scope: { ...EDITOR_LOOKUP, role: "owner" },
+			grant: await publishSession(PUBLISHER),
+		};
+		expect(await readHandBackInventoryStatus(other)).toBeNull();
+		await cancelInventory(other, pending.generationId, true);
+		expect(await readHandBackInventoryStatus(access)).toEqual(pending);
+		await cancelInventory(access, pending.generationId, true);
+		expect(await readHandBackInventoryStatus(access)).toBeNull();
+		expect(await getLookupTable(EDITOR_LOOKUP, copy.tableId)).toEqual(before);
+	});
+
+	it("returns a large table to HQ with original row identities only after both staged reads", async () => {
+		const { copy } = await seedApp();
+		expect(await manageAsReviewed(ADMIN_LOOKUP, copy.tableId)).toMatchObject({
+			ok: true,
+		});
+		const before = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
+		const expanded = {
+			...facilities,
+			rows: [
+				...facilities.rows,
+				...Array.from({ length: 4999 }, (_, i) => ({
+					code: String(i + 3),
+					name: `Facility ${i + 3}`,
+				})),
+			],
+		};
+		const rows = hqRowsOf(expanded);
+		const grant = await publishSession(ADMIN);
+		await withManagedPeer(async (peer) => {
+			const hq = peer.get(HOST);
+			const api = `/a/${DOMAIN}/api`;
+			serveTableList(peer, DOMAIN, [expanded], HOST, true);
+			const seen = new Map<string, number>();
+			const pageLimit = 1000;
+			hq.intercept({
+				path: (path) => path === ROWS || path.startsWith(`${ROWS}&offset=`),
+			})
+				.reply(({ path }) => {
+					const offset = Number(
+						new URL(path, HOST).searchParams.get("offset") ?? 0,
+					);
+					const page = rows.slice(offset, offset + pageLimit);
+					return {
+						statusCode: 200,
+						data: {
+							meta: {
+								offset,
+								next: offset + page.length < rows.length ? "more" : null,
+								total_count: rows.length,
+							},
+							objects: page.map(({ id, fields }) => ({
+								id,
+								fields,
+								fixture_type: expanded.tag,
+							})),
+						},
+					};
+				})
+				.persist();
+			hq.intercept({ path: `${api}/lookup_table/v1/${expanded.id}/` })
+				.reply(200, {
+					id: expanded.id,
+					tag: expanded.tag,
+					is_global: true,
+					item_attributes: [],
+					fields: servedLookupFieldDeclarations(expanded),
+				})
+				.persist();
+			const byId = new Map(
+				rows.map((row, index) => [row.id, [row.fields, index] as const]),
+			);
+			hq.intercept({
+				path: (path) => path.startsWith(`${api}/lookup_table_item/v1/`),
+			})
+				.reply(({ path }) => {
+					const id = path.split("/").at(-2) ?? "";
+					const entry = byId.get(id);
+					if (!entry)
+						throw new Error("The requested native row does not exist.");
+					seen.set(id, (seen.get(id) ?? 0) + 1);
+					const [fields, sortKey] = entry;
+					return {
+						statusCode: 200,
+						data: {
+							id,
+							data_type_id: expanded.id,
+							sort_key: sortKey,
+							item_attributes: {},
+							fields: Object.fromEntries(
+								Object.entries(fields).map(([field, value]) => [
+									field,
+									{ field_list: [{ field_value: value, properties: {} }] },
+								]),
+							),
+						},
+					};
+				})
+				.persist();
+			const restore = (cursor: string, includeFixture: boolean) =>
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>editor-id</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">${DOMAIN}</data></user_data></Registration><fixture id="user-groups" user_id="editor-id"><groups/></fixture>${includeFixture ? `<fixture id="item-list:facilities" user_id="editor-id"><facilities_list>${rows.map(({ fields }) => `<facilities><code>${fields.code}</code><name>${fields.name}</name></facilities>`).join("")}</facilities_list></fixture>` : ""}</OpenRosaResponse>`;
+			const full = `/a/${DOMAIN}/phone/restore/?overwrite_cache=true`;
+			hq.intercept({ path: full }).reply(200, restore("from-hq", true));
+			hq.intercept({ path: `${full}&since=from-hq` }).reply(
+				200,
+				restore("still-hq", false),
+			);
+			const outcome = await letHqManageLookupTable(
+				ADMIN_LOOKUP,
+				copy.tableId,
+				await reviewDigestOf(copy.tableId),
+				grant,
+			);
+			expect(outcome).toMatchObject({
+				ok: true,
+				table: { hq: { managedBy: "commcare-hq" } },
+			});
+			expect(seen.size).toBe(5001);
+			expect(new Set(seen.values())).toEqual(new Set([2]));
+		});
+		const held = await h
+			.db()
+			.selectFrom("lookup_tables")
+			.select(["active_generation_id", "hq_taken_over_at", "row_count"])
+			.where("id", "=", copy.tableId)
+			.executeTakeFirstOrThrow();
+		expect(held.row_count).toBe(5001);
+		expect(held.hq_taken_over_at).toBeNull();
+		expect(held.active_generation_id).toEqual(expect.any(String));
+		const { rows: kept } = await sql<{
+			row_id: string;
+			source_id: string;
+		}>`SELECT row_id, source_id FROM lookup_generation_rows
+			WHERE table_id=${copy.tableId} AND generation_id=${held.active_generation_id}
+			ORDER BY ordinal LIMIT 2`.execute(h.db());
+		expect(kept).toEqual(
+			before.rows.map(({ id }, i) => ({ row_id: id, source_id: rows[i].id })),
+		);
+	}, 180_000);
 
 	it("refuses a takeover of a copy whose table grew past one inline read by sending the person to refresh it first", async () => {
 		const { copy } = await seedApp();

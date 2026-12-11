@@ -1935,6 +1935,125 @@ def save_to_case_type_expression(authoring, app_id):
     _computed_type_references(authoring, app_id, guard_type="household")
 
 
+def save_to_case_type_expression_beside_label(authoring, app_id):
+    """The create's case type calculated ``concat('house', 'hold')`` beside the saved label ``household``, which
+    HQ's form builder clears as it reads the calculation and neither runtime reads."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-type-expression-beside-label",
+        (
+            STC_TYPE_BIND,
+            f'<bind nodeset="{MAKE}/create/case_type" calculate="concat(&apos;house&apos;, &apos;hold&apos;)"/>',
+            1,
+        ),
+    )
+    _computed_type_references(authoring, app_id, guard_type="household")
+
+
+def save_to_case_type_choice_beside_label(authoring, app_id):
+    """The create's case type chosen by an answer beside the saved label ``household``."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-type-choice-beside-label",
+        (
+            STC_TYPE_BIND,
+            f'<bind nodeset="{MAKE}/create/case_type" calculate="if(/data/age &gt; 5, &apos;household&apos;, &apos;visit&apos;)"/>',
+            1,
+        ),
+    )
+
+
+def save_to_case_type_beside_another_label(authoring, app_id):
+    """The create's type the quoted ``household`` beside the saved label ``visit``, which HQ's form builder
+    replaces with the quoted type as it opens the form."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-type-beside-another-label",
+        (
+            'make_household vellum:role="SaveToCase" vellum:case_type="household"',
+            'make_household vellum:role="SaveToCase" vellum:case_type="visit"',
+            1,
+        ),
+    )
+
+
+def save_to_case_label_without_type(authoring, app_id):
+    """The create's saved label ``household`` with no calculation of its type, so a device submits the empty
+    ``case_type`` the form's data holds, and HQ's form builder writes the label's type on its next save."""
+    _save_to_case(authoring, app_id, "save-to-case-label-without-type", (STC_TYPE_BIND, "", 1))
+
+
+def save_to_case_label_beside_unparsed_type(authoring, app_id):
+    """The create's saved label ``household`` beside a type calculation no XPath grammar reads (an unclosed
+    ``concat(``), from which Nova reads no type."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-label-beside-unparsed-type",
+        (STC_TYPE_BIND, f'<bind nodeset="{MAKE}/create/case_type" calculate="concat(&apos;house&apos;, "/>', 1),
+    )
+
+
+TOUCH = f"{OPS}/touch_household/case"
+
+
+def save_to_case_refused_type_choice(authoring, app_id):
+    """The create choosing ``household`` or ``visit`` by an answer, with Nova's guard that restores
+    ``household`` at the end, and a later Save to Case update of the case it creates: Nova holds a choice of
+    two types only where no later change assumes the new case's type (``CASE_OPERATION_TYPE_CHOICE_INVALID``)."""
+    touch = (
+        '<touch_household vellum:role="SaveToCase" vellum:case_type="household">'
+        f'<case case_id="" date_modified="" user_id="" {CASE_XMLNS}><update><head/></update></case>'
+        "</touch_household>"
+    )
+    touch_binds = (
+        f'<bind nodeset="{TOUCH}/update/head" calculate="/data/full_name"/>'
+        f'<bind type="xsd:dateTime" nodeset="{TOUCH}/@date_modified" calculate="/data/meta/timeEnd"/>'
+        f'<bind nodeset="{TOUCH}/@user_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{TOUCH}/@case_id" calculate="current()/../../../make_household/case/@case_id"/>'
+    )
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-refused-type-choice",
+        ('make_household vellum:role="SaveToCase" vellum:case_type="household"',
+         'make_household vellum:role="SaveToCase" vellum:case_type=""', 1),
+        (STC_TYPE_BIND,
+         f'<bind nodeset="{MAKE}/create/case_type" calculate="if(/data/age &gt; 5, &apos;household&apos;, &apos;visit&apos;)"/>',
+         1),
+        ("</nova_guard_make_household_text></nova_operations>",
+         f"</nova_guard_make_household_text>{touch}</nova_operations>", 1),
+        (STC_ID_SETVALUE, touch_binds + STC_ID_SETVALUE, 1),
+    )
+    # The source upload and the reference rows together reproduce a Vellum save.
+    ops.set_json(authoring, app_id, "/modules/0/forms/0/case_references_data/save", {
+        f"{OPS}/make_household": {
+            "doc_type": "CaseSaveReference",
+            "case_type": "",
+            "properties": ["head", "case_type", "case_name", "owner_id"],
+            "create": True,
+            "close": False,
+        },
+        f"{OPS}/nova_guard_make_household_text": {
+            "doc_type": "CaseSaveReference",
+            "case_type": "household",
+            "properties": ["case_type"],
+            "create": False,
+            "close": False,
+        },
+        f"{OPS}/touch_household": {
+            "doc_type": "CaseSaveReference",
+            "case_type": "household",
+            "properties": ["head"],
+            "create": False,
+            "close": False,
+        },
+    })
+
+
 def _computed_type_references(authoring, app_id, *, guard_type):
     # The source upload and the reference rows together reproduce a Vellum save.
     ops.set_json(authoring, app_id, "/modules/0/forms/0/case_references_data/save", {
@@ -2054,11 +2173,23 @@ def save_to_case_type_outside_grammar(authoring, app_id):
 
 
 def save_to_case_reserved_key(authoring, app_id):
-    """The create's update row ``head`` renamed ``date_opened``, a word a case keeps for its own facts."""
+    """The create's update row ``head`` renamed ``status``, a word a case keeps for its own facts, which HQ's server
+    keeps as a property of that name and Core as the leaf."""
     _save_to_case(
         authoring,
         app_id,
         "save-to-case-reserved-key",
+        ("<update><head/></update>", "<update><status/></update>", 1),
+        (f"{MAKE}/update/head", f"{MAKE}/update/status", 1),
+    )
+
+
+def save_to_case_opened_date_key(authoring, app_id):
+    """The create's update row ``head`` renamed ``date_opened``, the case's opening day."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-opened-date-key",
         ("<update><head/></update>", "<update><date_opened/></update>", 1),
         (f"{MAKE}/update/head", f"{MAKE}/update/date_opened", 1),
     )
@@ -2327,6 +2458,124 @@ def save_to_case_link_to_itself(authoring, app_id):
     _save_to_case_link(authoring, app_id, "save-to-case-link-to-itself", "parent", value=f"{MAKE}/@case_id")
 
 
+# A Save to Case question HQ's form builder saves with a field it requires left empty (it warns, and saves), at the
+# form's root as the form builder places one: its data before ``intro``, its binds and setvalues before the form's
+# own setvalues. Core refuses each whenever the form submits it (``CaseXmlParser.parse``, ``createCase``).
+SAVE_VISIT = "/data/save_visit/case"
+VISIT_HEADER = (
+    f'<bind nodeset="{SAVE_VISIT}/@date_modified" calculate="/data/meta/timeEnd" type="xsd:dateTime"/>'
+    f'<bind nodeset="{SAVE_VISIT}/@user_id" calculate="/data/meta/userID"/>'
+)
+VISIT_ID = f'<setvalue event="xforms-ready" ref="{SAVE_VISIT}/@case_id" value="uuid()"/>'
+
+
+def _root_save_to_case(authoring, app_id, what, case_type, inner, model):
+    """The first form with the Save to Case question ``save_visit`` of ``case_type`` at its root, its case holding
+    ``inner`` and its binds and setvalues ``model``."""
+    data = (
+        f'<save_visit vellum:role="SaveToCase" vellum:case_type="{case_type}"><case case_id="" date_modified=""'
+        f' user_id="" {CASE_XMLNS}>{inner}</case></save_visit>'
+    )
+    _change(
+        authoring,
+        app_id,
+        what,
+        ("<intro />", data + "\n\t\t\t\t\t<intro />", 1),
+        (FIRST_SETVALUE, model + FIRST_SETVALUE, 1),
+    )
+
+
+def save_to_case_update_with_an_empty_case_id(authoring, app_id):
+    """An update of a ``household`` whose Case ID is left empty: its bind has no calculation."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-update-with-an-empty-case-id",
+        "household",
+        "<update><head/></update>",
+        f'<bind nodeset="{SAVE_VISIT}/update/head" calculate="/data/full_name"/>'
+        + VISIT_HEADER
+        + f'<bind nodeset="{SAVE_VISIT}/@case_id"/>',
+    )
+
+
+def save_to_case_with_no_case_action(authoring, app_id):
+    """A Save to Case question with no case action chosen: an empty case and no bind."""
+    _root_save_to_case(authoring, app_id, "save-to-case-with-no-case-action", "", "", "")
+
+
+def save_to_case_with_an_empty_date_modified(authoring, app_id):
+    """An update of the ``household`` ``household-01`` whose Date Modified is left empty."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-with-an-empty-date-modified",
+        "household",
+        "<update><head/></update>",
+        f'<bind nodeset="{SAVE_VISIT}/update/head" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@date_modified" type="xsd:dateTime"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@user_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@case_id" calculate="&apos;household-01&apos;"/>',
+    )
+
+
+def save_to_case_create_without_a_name(authoring, app_id):
+    """A create of a ``household`` whose Case Name is left empty: no ``case_name`` element and no bind."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-without-a-name",
+        "household",
+        "<create><case_type/><owner_id/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_type" calculate="&apos;household&apos;"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/owner_id" calculate="/data/meta/userID"/>' + VISIT_HEADER + VISIT_ID,
+    )
+
+
+def save_to_case_create_without_a_type(authoring, app_id):
+    """A create whose Case Type is left empty: an empty label, no ``case_type`` element and no bind."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-without-a-type",
+        "",
+        "<create><case_name/><owner_id/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_name" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/owner_id" calculate="/data/meta/userID"/>' + VISIT_HEADER + VISIT_ID,
+    )
+
+
+def save_to_case_create_without_an_owner_or_user(authoring, app_id):
+    """A create of a ``household`` with no Owner ID whose User ID is left empty."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-without-an-owner-or-user",
+        "household",
+        "<create><case_type/><case_name/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_type" calculate="&apos;household&apos;"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/case_name" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@date_modified" calculate="/data/meta/timeEnd" type="xsd:dateTime"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@user_id"/>' + VISIT_ID,
+    )
+
+
+def save_to_case_create_with_another_element(authoring, app_id):
+    """A create of a ``household`` holding ``head`` beside its type, name and owner, as a person writes one by
+    hand (HQ's form builder moves it to the update on its next save)."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-with-another-element",
+        "household",
+        "<create><case_type/><case_name/><owner_id/><head/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_type" calculate="&apos;household&apos;"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/case_name" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/owner_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/head" calculate="/data/full_name"/>' + VISIT_HEADER + VISIT_ID,
+    )
+
+
 def save_to_case_without_role(authoring, app_id):
     """The create's block with its ``vellum:role`` removed, a case block written by hand."""
     _save_to_case(
@@ -2444,6 +2693,44 @@ def itemset_filter_outside_predicate(authoring, app_id):
     )
 
 
+def _choice_instance_source(authoring, app_id, source):
+    from lxml import etree
+
+    nodeset = f"instance('{source}')/zones/zone"
+
+    def change(root, _form):
+        itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
+        for key in itemset.attrib:
+            if key == "nodeset" or key.endswith("}nodeset"):
+                itemset.set(key, nodeset)
+        if source == "unserved_fixture":
+            model, = root.xpath("//*[local-name()='model']")
+            etree.SubElement(model, f"{{{etree.QName(model).namespace}}}instance",
+                             id=source, src="jr://fixture/unserved_fixture")
+
+    ops.set_form_source(authoring, app_id, 0, 0, change, what="choice-source-without-worker-data")
+    return nodeset
+
+
+def itemset_unscanned_instance(authoring, app_id):
+    _choice_instance_source(authoring, app_id, "item-list:meeting.1")
+
+
+def itemset_over_bound_question(authoring, app_id):
+    """A named main-instance itemset source reclassifies the visible question as a repeat."""
+    from lxml import etree
+
+    def change(root, _form):
+        itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
+        for key in list(itemset.attrib):
+            if key == "nodeset" or key.endswith("}nodeset"):
+                itemset.set(key, "/data/farmer_name")
+        for projection in itemset:
+            if etree.QName(projection).localname in {"label", "value"}:
+                projection.set("ref", ".")
+    ops.set_form_source(authoring, app_id, 0, 0, change, what="itemset-over-visible-question")
+
+
 def itemset_filter_position_of_scalar(authoring, app_id):
     """The Core position function with an argument expects a nodeset."""
     _change(
@@ -2549,6 +2836,16 @@ def cross_type_case_choice_columns(authoring, app_id):
     for property_name, value in (("labelRef", "survey_phase"), ("sortRef", "case_name")):
         saved = ops.builder_save(authoring, app_id, 0, 0, edit={
             "way": "itemset-property", "path": "/data/district", "property": property_name, "value": value,
+        })
+        assert not saved.question_errors(), saved.question_errors()
+
+
+def choices_for_answer_across_case_types(authoring, app_id):
+    """Choose restored services matching a form answer, then save their service code."""
+    _filter_available_cases_in_vellum(authoring, app_id, "survey_ready = /data/farmer_name")
+    for prop, value in (("labelRef", "case_name"), ("valueRef", "service_code"), ("sortRef", "survey_phase")):
+        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-property", "path": "/data/district", "property": prop, "value": value,
         })
         assert not saved.question_errors(), saved.question_errors()
 
@@ -3063,8 +3360,67 @@ def save_to_case_worker_in_query_repeat(authoring, app_id):
     _edit(authoring, app_id, "save-to-case-worker-in-query-repeat", transform)
 
 
+CHECK_NOTE_CLOSE = "ref=\"jr:itext('checks/check_note-label')\" />\n\t\t\t\t</input>"
+
+
+def _checks_in_members(text):
+    """``text`` with the counted repeat ``checks`` moved into each row of the counted repeat ``members``, as the
+    form builder writes a repeat dragged into another."""
+    text = _moved(text, '<checks jr:template="">', "</checks>", "<member_name />")
+    text = _moved(text, CHECKS_OPEN[: -len("\n\t\t\t<repeat")], CHECKS_CLOSE, MEMBER_NAME_CLOSE)
+    return _replaced(
+        text, [("/data/checks", "/data/members/checks", None), ("#form/checks", "#form/members/checks", None)]
+    )
+
+
+def save_to_case_worker_in_nested_repeat(authoring, app_id):
+    """In each row of the counted repeat ``checks``, moved into each row of ``members``, a Save to Case update of
+    the worker's record (``commcare-user``) saving the row's ``check_note``."""
+    group = "/data/members/checks/nova_operations"
+    read = "current()/../../../../../check_note"
+    block = _block(
+        "worker", "commcare-user", "<update><last_check/></update>", WORKER_CASE,
+        [("update/last_check", f'relevant="count({read}) &gt; 0" calculate="{read}"')],
+        group=group,
+    )
+
+    def transform(text):
+        return _with_blocks(_checks_in_members(text), [block], data_before="</checks>",
+                            binds_before=FIRST_SETVALUE, group_after=CHECK_NOTE_CLOSE, group=group)
+
+    _edit(authoring, app_id, "save-to-case-worker-in-nested-repeat", transform)
+
+
+def save_to_case_worker_under_nested_repeat_condition(authoring, app_id):
+    """The nested repeated worker update, inside a condition of its own in each inner row."""
+    group = "/data/members/checks/nova_operations"
+    condition = f"{group}/nova_condition_worker"
+    read = "current()/../../../../../../check_note"
+    data, binds = _block(
+        "worker", "commcare-user", "<update><last_check/></update>", WORKER_CASE,
+        [("update/last_check", f'relevant="count({read}) &gt; 0" calculate="{read}"')],
+        group=condition,
+    )
+
+    def transform(text):
+        text = _with_blocks(
+            _checks_in_members(text),
+            [(f"<nova_condition_worker>{data}</nova_condition_worker>",
+              f'<bind nodeset="{condition}" relevant="/data/weight &gt; 0"/>' + binds)],
+            data_before="</checks>",
+            binds_before=FIRST_SETVALUE,
+            group_after=CHECK_NOTE_CLOSE,
+            group=group,
+        )
+        return _replaced(text, [(f'<group ref="{group}"/>',
+                                 f'<group ref="{group}"><group ref="{condition}"/></group>', 1)])
+
+    _edit(authoring, app_id, "save-to-case-worker-under-nested-repeat-condition", transform)
+
+
 def nest_save_to_case_worker_query_repeat(authoring, app_id):
-    """Move the query repeat carrying the worker change inside the members repeat."""
+    """Add the worker change, then move its query repeat inside the members repeat."""
+    save_to_case_worker_in_query_repeat(authoring, app_id)
     note_end = ROUNDS_CLOSE.split("</repeat>", 1)[0].rstrip()
     group = '<group ref="/data/rounds/item/nova_operations"/>'
     with_block = note_end + "\n" + group + ROUNDS_CLOSE[len(note_end):]
@@ -3135,6 +3491,15 @@ def save_to_case_other_type(authoring, app_id):
         app_id,
         "save-to-case-other-type",
         _block("again", "household", "<update><seen/></update>", MENU_CASE, [("update/seen", "calculate=\"'yes'\"")]),
+    )
+
+
+def save_to_case_keep_native_rename(authoring, app_id):
+    """The editor keeps the name calculation with its spaces on a selected case."""
+    _followup(
+        authoring, app_id, "save-to-case-keep-native-rename",
+        _block("rename", "case", "<update><case_name/></update>", MENU_CASE,
+               [("update/case_name", 'calculate="concat(&apos;  &apos;, &apos;Reopened  &apos;)"')]),
     )
 
 
@@ -3431,6 +3796,63 @@ def save_to_case_keyed_by_number_from_outside_its_row(authoring, app_id):
     )
 
 
+LATER_OWNER_IN_REPEAT_BIND = (
+    '<bind nodeset="/data/members/nova_operations/kid/case/update/owner_id" relevant="/data/age &gt; 18" '
+    'calculate="/data/full_name"/>'
+)
+
+
+def _later_owner_in_repeat(authoring, app_id, what, model):
+    """A ``visit`` created in each row of ``members``, its owner the worker and its later owner, in the same
+    block, ``full_name`` as it is where ``age`` is over 18: an ``owner_id`` row the person adds under the create in
+    HQ's form builder (``saveToCase.js::parseBindElement`` reads it as a create property, ``getBindList`` writes it
+    as ``update/owner_id`` with its ``relevant``), which the guard Nova writes does not check."""
+    data = _replaced(
+        KEYED_IN_REPEAT_DATA,
+        [("<owner_id/></create></case></kid>", "<owner_id/></create><update><owner_id/></update></case></kid>", 1)],
+    )
+    model = _replaced(
+        model,
+        [
+            (
+                '<bind type="xsd:dateTime" nodeset="/data/members/nova_operations/kid/case/@date_modified"',
+                LATER_OWNER_IN_REPEAT_BIND
+                + '<bind type="xsd:dateTime" nodeset="/data/members/nova_operations/kid/case/@date_modified"',
+                1,
+            )
+        ],
+    )
+    _edit(
+        authoring,
+        app_id,
+        what,
+        lambda text: _transplanted(
+            text, data, model, KEYED_IN_REPEAT_BODY, data_before="</members>", body_after=MEMBER_NAME_CLOSE,
+        ),
+    )
+
+
+def save_to_case_later_owner_on_a_repeat_create(authoring, app_id):
+    """The later owner on a create of a fresh ``visit`` in each row (``uuid()``)."""
+    keyed_id = _between(
+        KEYED_IN_REPEAT_MODEL,
+        'calculate="if(string-length(current()/../../../../member_name)',
+        'member_name), &apos;&apos;)"/>',
+    )
+    _later_owner_in_repeat(
+        authoring,
+        app_id,
+        "save-to-case-later-owner-on-a-repeat-create",
+        KEYED_IN_REPEAT_MODEL.replace(keyed_id, 'calculate="uuid()"/>', 1),
+    )
+
+
+def save_to_case_later_owner_on_a_keyed_create(authoring, app_id):
+    """The later owner on a create keyed by each row's ``member_name`` (``nova-case-v1:``), which a later row or
+    submission can name again."""
+    _later_owner_in_repeat(authoring, app_id, "save-to-case-later-owner-on-a-keyed-create", KEYED_IN_REPEAT_MODEL)
+
+
 def save_to_case_keyed_beside_worker(authoring, app_id):
     """A ``visit`` created in each row of ``members`` under an id ``member_name`` keys, in a form whose Case
     Management also writes the worker's record (``usercase_update``, set on the form's actions)."""
@@ -3487,26 +3909,57 @@ def save_to_case_keyed_beside_root_close(authoring, app_id):
     _edit(authoring, app_id, "save-to-case-keyed-beside-root-close", change)
 
 
+def _keyed_case_name_before_repeat(authoring, app_id, name):
+    from lxml import etree
+
+    case_ns = "{http://commcarehq.org/case/transaction/v2}"
+
+    def change(root, _form):
+        [block] = root.xpath("//*[local-name()='shut']/*[local-name()='case']")
+        block.clear(keep_tail=True)
+        for attribute in ("case_id", "date_modified", "user_id"):
+            block.set(attribute, "")
+        etree.SubElement(etree.SubElement(block, f"{case_ns}update"), f"{case_ns}case_name")
+        [bind] = root.xpath("//*[local-name()='bind'][@nodeset='/data/nova_operations/shut/case/close']")
+        bind.attrib.clear()
+        bind.set("nodeset", "/data/nova_operations/shut/case/update/case_name")
+        bind.set("calculate", f"'{name}'")
+
+    ops.set_form_source(authoring, app_id, 0, 0, change, what="write the name before the repeated case opens")
+
+
+def save_to_case_keyed_beside_root_rename(authoring, app_id):
+    """An earlier change and repeated create can write different names to the same case."""
+    save_to_case_keyed_beside_root_close(authoring, app_id)
+    _keyed_case_name_before_repeat(authoring, app_id, "Root name")
+
+
 # hq-case-management's follow-up forms: the first writes the worker's record (``usercase_update``), the third the
 # household's ``note`` under a condition.
 
 
-def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen", *, value="'yes'"):
-    """Add a root Save to Case worker update beside the basic managed block."""
-    block = _block(
-        "worker",
-        "commcare-user",
-        f"<update><{property_name}/></update>",
-        WORKER_CASE,
-        [(f"update/{property_name}", f'calculate="{value}"')],
-    )
+def basic_subcase_without_primary_case(authoring, app_id):
+    """The saved Basic form opens a subcase without choosing or opening its parent."""
+    for action in ("open_case", "update_case", "case_preload"):
+        ops.set_json(authoring, app_id, f"/modules/0/forms/0/actions/{action}/condition/type", "never")
+
+
+def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen", *, value="'yes'", more=()):
+    """Add authored worker updates beside the Basic Case Management block."""
+    blocks = [
+        _block(
+            name, "commcare-user", f"<update><{property_name}/></update>", WORKER_CASE,
+            [(f"update/{property_name}", attributes)],
+        )
+        for name, attributes in [("worker", f'calculate="{value}"'), *more]
+    ]
     _edit(
         authoring,
         app_id,
         "save-to-case-worker-twice",
         lambda text: _with_blocks(
             text,
-            [block],
+            blocks,
             data_before="<members />",
             binds_before="<itext>",
             group_after="<h:body>",
@@ -3515,6 +3968,42 @@ def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen", *, 
         form=1,
     )
 
+
+def save_to_case_date_opened_from_a_number_and_text(authoring, app_id):
+    """hq-case-management's two household follow-ups each given a Save to Case update of the chosen household's
+    ``date_opened``: the first from its whole number ``members``, the second from its free text ``visit_note``. The
+    form builder takes the row's name (``Vellum/src/saveToCase.js::validatePropertyNameChars``), and HQ's build asks
+    of a Save to Case block only that a create name its case type and case name
+    (``helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references``)."""
+    for form, question, anchor in ((1, "/data/members", "<members />"), (2, "/data/visit_note", "<visited />")):
+        block = _block(
+            "opened", "household", "<update><date_opened/></update>", MENU_CASE,
+            [("update/date_opened", f'calculate="{question}"')],
+        )
+        _edit(
+            authoring, app_id, "save-to-case-date-opened",
+            lambda text, block=block, anchor=anchor: _with_blocks(
+                text, [block], data_before=anchor, binds_before="<itext>", group_after="<h:body>",
+            ),
+            form=form,
+        )
+
+
+def save_to_case_close_worker_record(authoring, app_id):
+    """An explicit close on the entered worker's existing record."""
+    block = _block(
+        "worker", "commcare-user", "<close/>", WORKER_CASE,
+        [("close", 'relevant="/data/members &gt; 0"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-close-worker-record",
+        lambda text: _with_blocks(
+            text, [block], data_before="<members />", binds_before="<itext>",
+            group_after="<h:body>",
+            instances=('<instance src="jr://instance/casedb" id="casedb" />', SESSION_INSTANCE),
+        ),
+        form=1,
+    )
 
 def save_to_case_worker_overlapping(authoring, app_id):
     save_to_case_worker_twice(authoring, app_id, "last_visit_note")
@@ -3552,6 +4041,74 @@ def save_to_case_positioned_beside_own(authoring, app_id, *, first_value="/data/
     )
 
 
+def save_to_case_external_id_beside_own(authoring, app_id):
+    """In hq-case-management's third follow-up form, the form's Case Management tab saves the household's
+    ``external_id`` from ``visit_note`` beside its ``note``, and a Save to Case update of the household writes
+    ``external_id`` from ``new_member`` in the form before HQ's appended block."""
+    from proof.matrix.bases import _pages
+
+    _pages.save_case_management(
+        authoring, app_id, 0, 2,
+        diff={"update_case": {"add": {"external_id": [{"question_path": "/data/visit_note", "update_mode": "always"}]}}},
+        what="external id beside an authored block",
+    )
+    block = _block(
+        "again", "household", "<update><external_id/></update>", MENU_CASE,
+        [("update/external_id", 'calculate="/data/new_member"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-external-id-beside-own",
+        lambda text: _with_blocks(
+            text, [block], data_before="<visited />", binds_before="<itext>", group_after="<h:body>"
+        ),
+        form=2,
+    )
+
+
+def _positioned_expression_block(authoring, app_id, *, advanced, direct):
+    """A Save to Case block among the form's questions, in a section ``when_needed`` shown unless the chosen answer
+    is ``skip``, that updates the property Case Management also saves (``note`` on hq-case-management's third
+    follow-up, ``notes`` of the member an hq-advanced "Member visits" load updates) of the case an expression names:
+    ``overlap-other`` or ``overlap-different-type`` for those answers and otherwise the case the menu chose; with
+    ``direct``, the chosen case itself, and the block closes it where the answer is ``same``. HQ's build appends
+    Case Management's own update after it (``app_manager/xform.py::XForm._create_casexml``)."""
+    menu, form = (1, 0) if advanced else (0, 2)
+    case_type, property_name = ("member", "notes") if advanced else ("household", "note")
+    choice_path = "/data/notes" if advanced else "/data/new_member"
+    datum = "case_id_load_member1" if advanced else "case_id"
+    selected_id = f"instance('commcaresession')/session/data/{datum}"
+    expression = selected_id if direct else (
+        f"if({choice_path} = 'other', 'overlap-other', if({choice_path} = 'different', 'overlap-different-type',"
+        f" {selected_id}))"
+    )
+    update = f"<update><{property_name}/></update>"
+    binds = [(f"update/{property_name}", f'calculate="concat(\'Authored: \', {choice_path})"')]
+    if direct:
+        update += "<close/>"
+        binds.append(("close", f'relevant="{choice_path} = \'same\'"'))
+    data, binds = _block("earlier", case_type, update, expression, binds, group="/data/when_needed")
+    marker = "<notes />" if advanced else "<new_member />"
+    gate = f"""<bind nodeset="/data/when_needed" relevant="{choice_path} != 'skip'"/>"""
+    _change(
+        authoring, app_id, "position an update inside a relevant section",
+        (marker, f"<when_needed>{data}</when_needed>\n{marker}", 1),
+        ("<itext>", f"{gate}{binds}\n<itext>", 1),
+        ("</instance>\n", f"</instance>\n{SESSION_INSTANCE}\n", 1),
+        ("<h:body>", '<h:body>\n<group ref="/data/when_needed"/>', 1),
+        menu=menu, form=form,
+    )
+
+
+def save_to_case_positioned_expression_beside_own(authoring, app_id):
+    """``_positioned_expression_block`` on hq-case-management's third follow-up, beside Basic Case Management."""
+    _positioned_expression_block(authoring, app_id, advanced=False, direct=False)
+
+
+def save_to_case_positioned_expression_beside_advanced_load(authoring, app_id):
+    """``_positioned_expression_block`` on hq-advanced's "Member visits", beside the member load's update."""
+    _positioned_expression_block(authoring, app_id, advanced=True, direct=False)
+
+
 def save_to_case_own_case_beside_a_fixed_write(authoring, app_id):
     save_to_case_own_case_beside(authoring, app_id, first_value="'fixed'")
 
@@ -3566,6 +4123,161 @@ def save_to_case_computed_write_beside_own(authoring, app_id):
 
 def save_to_case_positioned_computed_write_beside_own(authoring, app_id):
     save_to_case_positioned_beside_own(authoring, app_id, first_value="concat('Member: ', /data/new_member)")
+
+
+# The case hq-case-management's registration opens, by the session datum HQ gives it
+# (``models/forms.py::FormBase.session_var_for_action``, ``case_id_new_<menu case type>_0``).
+REGISTERED_CASE = "instance('commcaresession')/session/data/case_id_new_household_0"
+
+
+def _save_to_case_before_managed_registration_create(authoring, app_id, what, inner, rows):
+    """In hq-case-management's registration, whose Case Management also saves ``head_name`` to the new household's
+    ``note``, a Save to Case block holding ``inner`` for the case the form opens. HQ appends the managed create after
+    the form's own blocks, so the block reaches that case before it exists, as
+    ``proof/formplayer/test_own_case_overlap.py::test_registration_cannot_update_its_new_case_before_the_managed_create``
+    builds and runs it."""
+    from proof.matrix.bases import _pages
+
+    _pages.save_case_management(
+        authoring, app_id, 0, 0,
+        diff={"update_case": {"add": {"note": [{"question_path": "/data/head_name", "update_mode": "always"}]}}},
+        what="save the name to the managed registration note",
+    )
+    block = _block("registration_note", "household", inner, REGISTERED_CASE, rows)
+    _edit(
+        authoring, app_id, what,
+        lambda text: _with_blocks(
+            text, [block], data_before="<head_name />", binds_before="<itext>", group_after="<h:body>",
+        ),
+    )
+
+
+def save_to_case_updates_the_registration_case_before_its_create(authoring, app_id):
+    _save_to_case_before_managed_registration_create(
+        authoring, app_id, "save a registration note to the case the form opens",
+        "<update><note/></update>", [("update/note", 'calculate="/data/household_ref"')],
+    )
+
+
+def save_to_case_closes_the_registration_case_before_its_create(authoring, app_id):
+    _save_to_case_before_managed_registration_create(
+        authoring, app_id, "close the case the form opens before it is made", "<close/>", [],
+    )
+
+
+def save_to_case_close_and_update_before_advanced_load(authoring, app_id):
+    """The Advanced managed load saves notes after the source's update and close."""
+    block = _block(
+        "earlier", "member", "<update><notes/></update><close/>",
+        "instance('commcaresession')/session/data/case_id_load_member1",
+        [("update/notes", 'calculate="concat(\'Authored: \', /data/notes)"'),
+         ("close", 'relevant="/data/notes = \'same\'"')],
+    )
+    _edit(
+        authoring, app_id, "update the selected member and close it conditionally",
+        lambda text: _with_blocks(text, [block], data_before="<notes />", binds_before="<itext>",
+                                  group_after="<h:body>"),
+        menu=1,
+    )
+
+
+def save_to_case_update_after_a_keyed_create_of_another_type(authoring, app_id):
+    """In hq-case-management's "Members" follow-up form, a Save to Case create of a ``visit`` keyed by the
+    ``status_note`` answer, then a Save to Case update of the member the menu chose writing ``outcome``: the key can
+    name the chosen member, which the create then gives the type ``visit`` before the update writes it."""
+    _keyed_create_then_member_update(
+        authoring, app_id, "save-to-case-update-after-a-keyed-create-of-another-type",
+        TYPE_CHANGE_DATA[: TYPE_CHANGE_DATA.index("<again ")],
+        TYPE_CHANGE_MODEL[: TYPE_CHANGE_MODEL.index('<bind nodeset="/data/nova_operations/again/')],
+    )
+
+
+def _keyed_create_then_member_update(authoring, app_id, what, data, model):
+    """``data`` and ``model``, the keyed ``visit`` create's, in the "Members" follow-up form, with the Save to Case
+    update of the member the menu chose writing ``outcome`` after them, every read of ``full_name`` read of
+    ``status_note``."""
+    later_data, later_binds = _block(
+        "later", "member", "<update><outcome/></update>", MENU_CASE,
+        [("update/outcome", 'calculate="/data/status_note"')],
+    )
+    data = (data + later_data + "</nova_operations>").replace("/data/full_name", "/data/status_note")
+    model = (model + later_binds).replace("/data/full_name", "/data/status_note")
+    _change(
+        authoring, app_id, what,
+        ("<status_note />", data + "\n<status_note />", 1),
+        ("<itext>", model + "\n<itext>", 1),
+        ("<h:body>", "<h:body>\n" + TYPE_CHANGE_BODY, 1),
+        ("</instance>\n", f"</instance>\n{SESSION_INSTANCE}\n", 1),
+        menu=1,
+    )
+
+
+def save_to_case_worker_rows_beside_a_shared_entry_s_worker_load(authoring, app_id):
+    """In hq-advanced's "Member visits" form, a Save to Case update of the worker's record (``commcare-user``) in
+    each row of a counted repeat ``rows``, writing ``notes`` (``row-<position>``); then a second entry of that form
+    in a new advanced menu "Worker visits" (its own form deleted), added as the add-form button posts a shared form
+    (``views/forms.py::new_form``, ``form_type`` ``shadow``) and saved on its settings and Advanced Case Management
+    pages, which chooses the household and loads
+    the signed-in worker's own record (``auto_select`` ``usercase``) under the member's tag. The form's own write
+    of the member's ``notes`` (``load_member1``) is then, in that entry, a write of the worker's record after the
+    rows' updates of it (``models/forms.py::ShadowForm._merge_actions`` keeps the parent's ``case_properties``)."""
+    import json
+
+    from corehq.apps.app_manager.models import AdvancedFormActions, AutoSelectCase, LoadUpdateAction
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_advanced import new_advanced_module
+
+    rows = "/data/rows"
+    data, binds = _block(
+        "worker", "commcare-user", "<update><notes/></update>", WORKER_CASE,
+        [("update/notes", 'relevant="count(current()/../../../../../row_label) &gt; 0" '
+                          'calculate="current()/../../../../../row_label"')],
+        group=f"{rows}/nova_operations",
+    )
+    _change(
+        authoring, app_id, "save-to-case-worker-rows-beside-a-shared-entry-s-worker-load",
+        ("<notes />", f'<notes />\n<row_count /><rows jr:template=""><row_label /><nova_operations>{data}'
+                      "</nova_operations></rows>", 1),
+        ("<itext>", '<bind nodeset="/data/row_count" type="xsd:int"/>'
+                    f'<bind nodeset="{rows}/row_label" calculate="concat(&apos;row-&apos;, position(..))"/>'
+                    f"{binds}\n<itext>", 1),
+        ("</h:body>", '<input ref="/data/row_count"><label>Rows</label></input>'
+                      f'<group ref="{rows}"><label>Rows</label><repeat nodeset="{rows}" jr:count="/data/row_count"'
+                      f' jr:noAddRemove="true()"><group ref="{rows}/nova_operations"/></repeat></group>\n</h:body>', 1),
+        ("</instance>\n", '</instance>\n<instance src="jr://instance/casedb" id="casedb" />\n'
+                          f"{SESSION_INSTANCE}\n", 1),
+        menu=1,
+    )
+    # The entry stands alone in a menu of its own: Core asks a menu's entries for the first datum they all miss
+    # by its id (``CommCareSession.getDataNeededByAllEntries``), and the parent's choice of the member and the
+    # entry's load of the worker share ``case_id_load_member1``.
+    new_advanced_module(authoring, app_id, "Worker visits")
+
+    def member_type(app):
+        app.get_module(3).case_type = "member"
+
+    _pages.change_app_model(authoring, app_id, "worker-visits-type", member_type)
+    parent = operations.held_app(authoring.state, app_id).get_module(1).get_form(0)
+    _pages.new_form(authoring, app_id, 3, form_type="shadow")
+    _pages.delete_form(authoring, app_id, 3, 0)
+    _pages.save_form_attributes(authoring, app_id, 3, 0, [
+        ("name", "Visit as the worker"), ("shadow_parent", parent.unique_id),
+    ], "shared entry loading the worker")
+    household = LoadUpdateAction.wrap(parent.actions.load_update_cases[0].to_json())
+    worker = LoadUpdateAction(
+        case_type="commcare-user", case_tag="load_member1",
+        auto_select=AutoSelectCase(mode="usercase", value_source="", value_key=""),
+    )
+    pairs = [
+        ("actions", json.dumps(AdvancedFormActions(load_update_cases=[household, worker]).to_json())),
+        ("arbitrary_datums", "[]"),
+    ]
+    with authoring.step("build:shared-entry-worker-load", json.dumps(pairs).encode()):
+        entry = operations.held_app(authoring.state, app_id).get_module(3).get_form(0)
+        body, content_type = ops.form_body(pairs)
+        ops.post(authoring, "edit_advanced_form_actions", [app_id, entry.unique_id], body, content_type,
+                 "Visit as the worker")
 
 
 # More questions ------------------------------------------------------------------------------------------------------
@@ -4485,12 +5197,62 @@ def save_to_case_worker_overlapping_computed_text(authoring, app_id):
     save_to_case_worker_twice(authoring, app_id, "last_visit_note", value="concat('Earlier: ', /data/visit_note)")
 
 
+def save_to_case_retype_keeps_numeric_text(authoring, app_id):
+    """The numeric writer can leave either numeric-looking or unparsed text on the retyped case."""
+    _save_to_case_retype_converts(authoring, app_id, required=False)
+    _change(
+        authoring, app_id, "save-to-case-retype-keeps-numeric-text",
+        ('again/case/update/kept" calculate="/data/visit_date"',
+         'again/case/update/kept" calculate="/data/age" relevant="/data/age &gt; 18"', 1),
+    )
+
+
+def save_to_case_choice_to_decimal(authoring, app_id):
+    """A choice code stays on the retyped case until its decimal writer is relevant."""
+    save_to_case_retype_keeps_numeric_text(authoring, app_id)
+    _change(
+        authoring, app_id, "save-to-case-choice-to-decimal",
+        ('mk/case/update/kept" calculate="/data/full_name"', 'mk/case/update/kept" calculate="/data/colour"', 1),
+        ('again/case/update/kept" calculate="/data/age"', 'again/case/update/kept" calculate="/data/weight"', 1),
+    )
+
+
+def save_to_case_text_to_choice(authoring, app_id):
+    save_to_case_retype_keeps_numeric_text(authoring, app_id)
+    _change(authoring, app_id, "save-to-case-text-to-choice",
+            ('again/case/update/kept" calculate="/data/age"', 'again/case/update/kept" calculate="/data/colour"', 1))
+
+
+def save_to_case_choice_to_text(authoring, app_id):
+    save_to_case_choice_to_decimal(authoring, app_id)
+    _change(authoring, app_id, "save-to-case-choice-to-text",
+            ('again/case/update/kept" calculate="/data/weight"', 'again/case/update/kept" calculate="/data/full_name"', 1))
+
+
 def save_to_case_retype_converts_with_a_conditional_write(authoring, app_id):
     _save_to_case_retype_converts(authoring, app_id, required=False)
     _change(
         authoring, app_id, "save-to-case-retype-converts-with-a-conditional-write",
         ('again/case/update/kept" calculate="/data/visit_date"',
          'again/case/update/kept" calculate="/data/visit_date" relevant="/data/age &gt; 18"', 1),
+    )
+
+
+def save_to_case_number_retyped_as_a_date(authoring, app_id):
+    """A patient's Whole number ``kept`` stays on the case its update makes a visit, whose writer is a Date."""
+    _save_to_case_retype_converts(authoring, app_id, required=False)
+    _change(
+        authoring, app_id, "save-to-case-number-retyped-as-a-date",
+        ('mk/case/update/kept" calculate="/data/full_name"', 'mk/case/update/kept" calculate="/data/age"', 1),
+    )
+
+
+def save_to_case_date_retyped_as_a_number(authoring, app_id):
+    """A patient's Date ``kept`` stays on the case its update makes a visit, whose writer is a Whole number."""
+    save_to_case_date_as_text(authoring, app_id)
+    _change(
+        authoring, app_id, "save-to-case-date-retyped-as-a-number",
+        ('again/case/update/kept" calculate="/data/full_name"', 'again/case/update/kept" calculate="/data/age"', 1),
     )
 
 
@@ -4522,4 +5284,202 @@ def save_to_case_keyed_beside_a_close_of_another_type(authoring, app_id):
         ('shut vellum:role="SaveToCase" vellum:case_type="visit"',
          'shut vellum:role="SaveToCase" vellum:case_type="household"', 1),
         ("@case_type = 'visit']/@case_id", "@case_type = 'household']/@case_id", 1),
+    )
+
+
+# The residual shapes of not-yet and refused entries: each a shape a person can make in CommCare HQ that Nova's
+# reader still names under its entry, beside the narrower held entries that took the shapes these rows once made.
+
+
+def save_to_case_case_element_beyond_nova_s_shape(authoring, app_id):
+    """The Save to Case create of a ``household`` with an element ``note`` in its ``case`` beside its ``create`` and
+    ``update``: Core's ``CaseXmlParser.parse`` and HQ's server skip an element no case action names, and Nova's
+    emitter writes none, so the block is outside the shape Nova writes."""
+    _save_to_case(
+        authoring, app_id, "save-to-case-case-element-beyond-nova-s-shape",
+        (STC_UPDATE + "</case></make_household>", STC_UPDATE + "<note/></case></make_household>", 1),
+    )
+
+
+def save_to_case_update_of_a_household_any_property_selects(authoring, app_id):
+    """In hq-questions' survey, a Save to Case update ``later`` writing ``seen`` to the ``household`` that a query of
+    the worker's cases selects by any of its properties holding the ``full_name`` answer
+    (``instance('casedb')/casedb/case[@case_type = 'household' and * = /data/full_name]/@case_id``). The wildcard
+    child test names no property, and every case property an expression of Nova's reads is a ``(caseType,
+    property)`` pair, so no typed case ID says what this one selects."""
+    block = _block(
+        "later", "household", "<update><seen/></update>",
+        "instance('casedb')/casedb/case[@case_type = 'household' and * = /data/full_name]/@case_id",
+        [("update/seen", "calculate=\"'yes'\"")],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-update-of-a-household-any-property-selects",
+        lambda text: _with_blocks(
+            text, [block], data_before="<intro />", binds_before=FIRST_SETVALUE, group_after="<h:body>", instances=(),
+        ),
+    )
+
+
+def save_to_case_keyed_by_the_worker_s_id(authoring, app_id):
+    """In each row of hq-questions' repeat ``members``, a ``visit`` created under Nova's keyed case ID
+    (``nova-case-v1:`` and a key), its key the worker's ID (``/data/meta/userID``), which is no question of the form:
+    every row creates the one case of that worker."""
+    _edit(
+        authoring, app_id,
+        "save-to-case-keyed-by-the-worker-s-id",
+        lambda text: _transplanted(
+            text, KEYED_IN_REPEAT_DATA,
+            KEYED_IN_REPEAT_MODEL.replace("current()/../../../../member_name", "/data/meta/userID"),
+            KEYED_IN_REPEAT_BODY, data_before="</members>", body_after=MEMBER_NAME_CLOSE,
+        ),
+    )
+
+
+def save_to_case_worker_record_retype(authoring, app_id):
+    """In hq-questions' survey, a Save to Case update of the worker's record (``commcare-user``) whose
+    ``case_type`` row gives it the type ``patient``."""
+    block = _block(
+        "worker", "commcare-user", "<update><case_type/></update>", WORKER_CASE,
+        [("update/case_type", "calculate=\"'patient'\"")],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-worker-record-retype",
+        lambda text: _with_blocks(
+            text, [block], data_before="<intro />", binds_before=FIRST_SETVALUE, group_after="<h:body>",
+        ),
+    )
+
+
+def save_to_case_menu_case_labelled_a_claim(authoring, app_id):
+    """In hq-case-management's third household follow-up, a Save to Case update of the household the menu chose,
+    writing ``visit_seen``, whose case type the form builder holds as ``commcare-case-claim``: neither runtime reads
+    a block's ``vellum:case_type``, so the update changes the household."""
+    data, binds = _block(
+        "touch", "commcare-case-claim", "<update><visit_seen/></update>", MENU_CASE,
+        [("update/visit_seen", "calculate=\"'yes'\"")],
+    )
+    _change(
+        authoring, app_id, "save-to-case-menu-case-labelled-a-claim",
+        ("</data>", "<nova_operations>" + data + "</nova_operations></data>", 1),
+        ("<itext>", binds + "<itext>", 1),
+        ("<h:body>", '<h:body><group ref="/data/nova_operations"/>', 1),
+        ("</instance>\n", "</instance>\n" + SESSION_INSTANCE + "\n", 1),
+        menu=0, form=2,
+    )
+
+
+def save_to_case_keyed_create_writes_a_date_the_later_update_writes_as_text(authoring, app_id):
+    """``save_to_case_update_after_a_keyed_create_of_another_type`` with the keyed ``visit`` create also writing
+    ``outcome`` as today's date: the later update of the member the menu chose writes ``outcome`` as text, and the
+    key can name that member, which the create makes a ``visit``, a type that holds ``outcome`` as a date."""
+    date_modified = '<bind type="xsd:dateTime" nodeset="/data/nova_operations/nova_keyed_mk/mk/case/@date_modified"'
+    data = _replaced(
+        TYPE_CHANGE_DATA[: TYPE_CHANGE_DATA.index("<again ")],
+        [("</create></case></mk>", "</create><update><outcome/></update></case></mk>", 1)],
+    )
+    model = _replaced(
+        TYPE_CHANGE_MODEL[: TYPE_CHANGE_MODEL.index('<bind nodeset="/data/nova_operations/again/')],
+        [(
+            date_modified,
+            '<bind nodeset="/data/nova_operations/nova_keyed_mk/mk/case/update/outcome" calculate="today()"/>'
+            + date_modified,
+            1,
+        )],
+    )
+    _keyed_create_then_member_update(
+        authoring, app_id, "save-to-case-keyed-create-writes-a-date-the-later-update-writes-as-text", data, model,
+    )
+
+
+def save_to_case_link_ahead_of_an_update_that_links_again(authoring, app_id):
+    """In hq-case-management's third household follow-up, two Save to Case blocks of the household the
+    ``new_member`` answer names: the first only links it (``parent``) to the household the menu chose, the second
+    writes its ``visit_flag`` and links it (``parent``) to the household the ``visit_note`` answer names. A device
+    applies the blocks in the form's order (Core's ``CaseXmlParser``), so it keeps the second link until the worker
+    syncs; HQ's server applies one case's blocks by their first action, an update before a link
+    (``casexml/apps/case/xform.py::order_updates``, ``const.py::CASE_ACTIONS``), so it keeps the first."""
+    index = '<index><parent case_type="household" relationship="child"/></index>'
+    first = _block(
+        "link_first", "household", index, "/data/new_member", [("index/parent", f'calculate="{MENU_CASE}"')],
+    )
+    second = _block(
+        "link_again", "household", "<update><visit_flag/></update>" + index, "/data/new_member",
+        [("update/visit_flag", 'calculate="/data/visit_note"'), ("index/parent", 'calculate="/data/visit_note"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-link-ahead-of-an-update-that-links-again",
+        lambda text: _with_blocks(
+            text, [first, second], data_before="<visited />", binds_before="<itext>", group_after="<h:body>",
+        ),
+        form=2,
+    )
+
+
+def save_to_case_write_beside_an_own_save_to_case_block(authoring, app_id):
+    """hq-case-management's "Members" follow-up, its Case Management tab saved without the ``status_note`` update
+    (``form_action_diff.py::merge_case_mappings``, ``delete``), and two Save to Case updates of the member the menu
+    chose: the first writes ``status_note`` where the answer is ``yes``, in the shape Nova writes the form's own
+    change when Case Management cannot state it (a guarded write); the second writes ``status_note`` again where
+    the answer is ``no``. HQ's build makes no Case Management update then
+    (``app_manager/xform.py::XForm._create_casexml``)."""
+    from proof.matrix.bases import _pages
+
+    _pages.save_case_management(
+        authoring, app_id, 1, 0,
+        diff={"update_case": {"delete": {"status_note": [
+            {"question_path": "/data/status_note", "update_mode": "always"},
+        ]}}},
+        what="drop the status note update",
+    )
+    own = _block(
+        "member", "member", "<update><status_note/></update>", MENU_CASE,
+        [("update/status_note",
+          'relevant="count(/data/status_note) &gt; 0 and /data/status_note = &apos;yes&apos;"'
+          ' calculate="/data/status_note"')],
+    )
+    again = _block(
+        "again", "member", "<update><status_note/></update>", MENU_CASE,
+        [("update/status_note",
+          'relevant="/data/status_note = &apos;no&apos;" calculate="concat(&apos;Again: &apos;, /data/status_note)"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-write-beside-an-own-save-to-case-block",
+        lambda text: _with_blocks(
+            text, [own, again], data_before="<status_note />", binds_before="<itext>", group_after="<h:body>",
+        ),
+        menu=1,
+    )
+
+
+def save_to_case_worker_update_beside_an_advanced_worker_load(authoring, app_id):
+    """hq-advanced's "Member visits" form with the worker's record loaded by an auto-selected load after the
+    member, as the Advanced Case Management page appends one (``case_config_ui.js::addFormAction``, mode
+    ``usercase``), saving ``last_visit_seen``, and a Save to Case update of the worker's record (``commcare-user``)
+    writing ``notes`` at the form's root. The walked shape, such updates each in a repeat
+    (``proof/editors/test_save_to_case_worker_condition.py``, ``managed``), is held; a root block has no exhibit
+    run on Core and HQ's server case processing."""
+    from proof.matrix.variants.forms_and_case_writes import _VISIT_LOADS, _visit_loads, _worker_load
+
+    ops.set_json(authoring, app_id, _VISIT_LOADS, [*_visit_loads(authoring, app_id), _worker_load()])
+    block = _block(
+        "worker", "commcare-user", "<update><notes/></update>", WORKER_CASE,
+        [("update/notes", 'calculate="concat(&apos;Authored: &apos;, /data/notes)"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-worker-update-beside-an-advanced-worker-load",
+        lambda text: _with_blocks(
+            text, [block], data_before="<notes />", binds_before="<itext>", group_after="<h:body>",
+            instances=('<instance src="jr://instance/casedb" id="casedb" />', SESSION_INSTANCE),
+        ),
+        menu=1,
+    )
+
+
+def itemset_over_cases_matching_any_property(authoring, app_id):
+    """The district select's choices read from the worker's ``household`` cases any of whose properties holds
+    ``north`` (``[* = 'north']``), which Core's name test matches against every child of a case
+    (``XPathPathExpr``, ``TreeElement.getChildrenWithName``)."""
+    _case_itemset(
+        authoring, app_id, "itemset-over-cases-matching-any-property",
+        "[@case_type = &apos;household&apos;][* = &apos;north&apos;]",
     )

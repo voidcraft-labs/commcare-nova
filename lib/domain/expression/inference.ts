@@ -14,10 +14,8 @@
  *   typed writer of the first property it saves to. Writers that agree on no
  *   one type, a Hidden Value whose results do not, or Hidden Values that do
  *   not fit what the property's other writers agree on, are saved as text
- *   where every type is one text holds (`ruleSets.ts::joinsAsText`) and no
- *   question that opens on the property's value casts it (a casting reader:
- *   a field whose starting value is the property's value, `fieldPreload`,
- *   under an answer class in `CASTING_PROPERTY_TYPES`).
+ *   where every type is one text holds (`ruleSets.ts::joinsAsText`).
+ *   A receiving question casts the particular value it opens on.
  * - `O`: each case-operation write's opinion: its destination's type when the
  *   value is write-assignable to it (`ruleSets.ts::isWriteAssignable`), else
  *   the value's type.
@@ -59,13 +57,18 @@ import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
 } from "../casePropertyTypes";
+import { possibleCaseOperationWriteTypes } from "../caseTypeFormula";
 import { caseDataTypeForFieldKind } from "../caseTypes";
+import {
+	caseWriteCalendarDayRead,
+	fieldCaseWriteViews,
+} from "../caseWriteViews";
 import { formOfField } from "../fieldForm";
 import type { Field, HiddenField } from "../fields";
 import { fieldValueType, keepsHiddenClock } from "../fieldValueType";
+import { firstModulesListingForms } from "../formMembership";
 import { openingAssignmentPropertyType } from "../formOpeningAssignments";
 import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
-import { moduleUuidOfForm } from "../postSubmit";
 import { proseText } from "../prose";
 import {
 	CASE_LOCATION_PROPERTY,
@@ -94,9 +97,11 @@ import {
 import {
 	ANY_TYPE,
 	type CheckPath,
+	copiedNumericOutput,
 	inferRecordQuery,
 	isValueStorageAssignable,
 	type NodeType,
+	numericCopyDestination,
 	type ScalarHeld,
 	scalarDataType,
 	typeOf,
@@ -134,6 +139,8 @@ export interface HiddenOpinion {
 	readonly property: string;
 	readonly source: HiddenValueSource | undefined;
 	readonly outputs: readonly HiddenWriterOutput[];
+	/** Every nonblank calculation result is held as a native date. */
+	readonly holdsCalendarValues: boolean;
 	/** The agreed type of its typed outputs, `int` and `decimal` agreeing on
 	 * `decimal` and `text` and `single_select` on `text`; undefined when it
 	 * has none or they disagree. A starting value that reads the case,
@@ -176,9 +183,8 @@ export interface PropertyAgreement {
 	 * their own. */
 	readonly writersDisagree?: true;
 	/** The question whose starting value is this property's value under an
-	 * answer class that casts it, which kept writers that agree on no one
-	 * type from being saved as text: that question would stop on the
-	 * others' values. */
+	 * answer class that casts it. Its cast can fail on a particular value
+	 * even when the property's writers can share text storage. */
 	readonly castBy?: CastingReader;
 }
 
@@ -194,6 +200,8 @@ export interface ExpressionInference {
 	 * `P`, the standard properties, and properties only writers name. Only
 	 * declared case types appear. */
 	readonly caseTypes: readonly CaseType[];
+	/** The worker case as affected by each entry's actual operation destinations. */
+	readonly workerCaseType: CaseType;
 	/** `H`: a Hidden Value's data type. One that writes a property takes the
 	 * property's type where its expression's type is unknown or
 	 * storage-assignable to it; otherwise its expression's type, yes/no
@@ -401,6 +409,7 @@ function directHiddenDayWriter(
 	const field = doc.fields[writer.field];
 	if (
 		!keepsHiddenClock(field) ||
+		!writer.holdsCalendarValues ||
 		RESERVED_CASE_OPERATION_TYPES.has(writer.caseType) ||
 		isStandardCaseListProperty(writer.property) ||
 		isWritableStandardCaseProperty(writer.property) ||
@@ -419,21 +428,19 @@ function directHiddenDayWriter(
 		form.openingAssignments?.some(({ field }) => field === writer.field)
 	)
 		return false;
-	const writes = (form.caseOperations ?? []).flatMap((operation) =>
-		(operation.writes ?? [])
-			.filter(({ value }) => writerOfValue(doc, value)?.uuid === writer.field)
-			.map((write) => ({ operation, write })),
-	);
-	if (writes.length !== 1) return false;
-	const [{ operation, write }] = writes;
-	return (
-		operation.action === "own" &&
-		(operation.placement === undefined ||
-			operation.placement.kind === "basic") &&
-		write.property === writer.property &&
-		write.via === undefined &&
-		write.condition === undefined &&
-		write.onlyIfChanged !== true
+	return (form.caseOperations ?? []).some(
+		(operation) =>
+			operation.action === "own" &&
+			(operation.placement === undefined ||
+				operation.placement.kind === "basic") &&
+			operation.writes?.some(
+				(write) =>
+					write.property === writer.property &&
+					write.via === undefined &&
+					write.condition === undefined &&
+					write.onlyIfChanged !== true &&
+					writerOfValue(doc, write.value)?.uuid === writer.field,
+			),
 	);
 }
 
@@ -661,6 +668,7 @@ interface FieldWriter {
 	readonly field: Field;
 	readonly caseType: string;
 	readonly property: string;
+	readonly projectedType?: "date" | "text";
 }
 interface HiddenWriterSite {
 	readonly field: HiddenField;
@@ -768,6 +776,7 @@ class Inference {
 		// Process ordinary content first so a replacement writer cannot change the
 		// question's bind on the one XForm all of its entries share.
 		const forms = Object.values(doc.forms);
+		const owningModule = firstModulesListingForms(doc.formOrder);
 		for (const entry of [
 			...forms.filter((form) => !form.shadowOf),
 			...forms.filter((form) => form.shadowOf),
@@ -775,7 +784,7 @@ class Inference {
 			const form = entry.shadowOf ? doc.forms[entry.shadowOf.form] : entry;
 			if (!form || form.shadowOf) continue;
 			const formUuid = form.uuid;
-			const moduleUuid = moduleUuidOfForm(doc, formUuid as Uuid);
+			const moduleUuid = owningModule(formUuid) as Uuid | undefined;
 			const currentCaseType =
 				moduleUuid === undefined
 					? undefined
@@ -784,22 +793,35 @@ class Inference {
 			for (const operation of orderedCaseOperations(form)) {
 				// The form's own change has no stored case type: it changes the
 				// case of the form's module.
-				const originalType =
-					operation.retype ?? operation.caseType ?? currentCaseType;
-				const operationType = entry.shadowOf
-					? (operation.retype ??
-						entryOperationCaseType(doc, entry.uuid, operation))
+				const originalType = operation.caseType ?? currentCaseType;
+				const startingType = entry.shadowOf
+					? entryOperationCaseType(doc, entry.uuid, operation)
 					: originalType;
-				if (entry.shadowOf && operationType === originalType) {
+				const operationType = operation.retype ?? startingType;
+				if (
+					entry.shadowOf &&
+					operationType === (operation.retype ?? originalType) &&
+					(operation.retypeCondition === undefined ||
+						startingType === originalType)
+				) {
 					if (operation.action === "create") operationIds.add(operation.uuid);
 					continue;
 				}
 				if (operationType === undefined) continue;
+				const calculatedType =
+					(operation.action === "create" &&
+						operation.typeExpression !== undefined) ||
+					operation.retypeExpression !== undefined;
+				const directTypes = possibleCaseOperationWriteTypes(
+					operation,
+					startingType,
+				);
 				const writes: {
 					readonly property: string;
 					readonly value: Expression;
 					readonly caseType: string;
 					readonly name: boolean;
+					readonly untypedAnswer?: true;
 				}[] = [];
 				if ("name" in operation && isExpression(operation.name))
 					writes.push({
@@ -828,19 +850,24 @@ class Inference {
 					if (write.via !== undefined && write.property === "owner_id")
 						continue;
 					const types =
-						operation.action === "create" &&
-						operation.typeChoice !== undefined &&
-						!operation.typeChoice.reapplyPrimaryAtEnd &&
 						write.via === undefined
-							? [destination.caseType, operation.typeChoice.otherwise]
+							? (directTypes ?? [])
 							: [destination.caseType];
-					for (const caseType of types)
+					for (const caseType of types) {
+						if (
+							caseType === "" ||
+							(calculatedType &&
+								!this.declaredTypes.some(({ name }) => name === caseType))
+						)
+							continue;
 						writes.push({
 							property: write.property,
 							value: write.value,
 							caseType,
 							name: write.via !== undefined && write.property === "case_name",
+							...(write.untypedAnswer && { untypedAnswer: true }),
 						});
+					}
 				}
 				for (const write of writes) {
 					const key = propertyKey(write.caseType, write.property);
@@ -848,16 +875,34 @@ class Inference {
 						caseType: write.caseType,
 						property: write.property,
 					};
-					const field = writerOfValue(doc, write.value);
+					const day = caseWriteCalendarDayRead(doc, write.value);
+					const field = writerOfValue(doc, day ?? write.value);
 					// A question's whole value saved as is: its kind types the
 					// property. A Hidden Value is the typed writer of the first
 					// property it saves to.
 					if (
 						field !== undefined &&
-						(field.kind !== "hidden" || !hiddenWrites.has(field.uuid))
+						(write.untypedAnswer ||
+							day !== undefined ||
+							field.kind !== "hidden" ||
+							!hiddenWrites.has(field.uuid))
 					) {
-						if (field.kind === "hidden") hiddenWrites.set(field.uuid, target);
-						fieldWriters.push({ field, ...target });
+						if (
+							field.kind === "hidden" &&
+							day === undefined &&
+							!write.untypedAnswer
+						)
+							hiddenWrites.set(field.uuid, target);
+						fieldWriters.push({
+							field,
+							...target,
+							...(write.untypedAnswer && { projectedType: "text" as const }),
+							...(day !== undefined && {
+								projectedType: isWritableStandardCaseProperty(write.property)
+									? "text"
+									: "date",
+							}),
+						});
 						this.written.set(key, target);
 						continue;
 					}
@@ -1065,7 +1110,7 @@ class Inference {
 				fieldValueType(
 					site.field,
 					caseTypes,
-					site.write === undefined ? [] : [site.write],
+					fieldCaseWriteViews(this.doc, site.field.uuid),
 				) === "datetime",
 			]),
 		);
@@ -1133,6 +1178,10 @@ class Inference {
 						clockLost: lost,
 					}),
 				),
+				holdsCalendarValues:
+					analysis?.outputs.every(
+						({ blank, node }) => blank || scalarHeldOf(node) === "date",
+					) === true,
 				opinion: analysis?.opinion,
 				outputsDisagree: analysis?.outputsDisagree ?? false,
 				wholeType: analysis?.expressionType,
@@ -1140,6 +1189,12 @@ class Inference {
 		}
 		return {
 			caseTypes,
+			workerCaseType: usercaseCaseType(
+				this.doc,
+				[...this.written.values()].flatMap(({ caseType, property }) =>
+					caseType === USERCASE_CASE_TYPE ? [property] : [],
+				),
+			),
 			hiddenTypes,
 			hiddenHeld: held,
 			clockLost,
@@ -1239,6 +1294,23 @@ class Inference {
 		);
 		if (ctx === undefined) return unknown;
 		const expression = site.expression;
+		// A Vellum Hidden Value with no explicit bind type carries whichever
+		// leaf was chosen. Its case destination can still take its numeric
+		// declaration from the freshly answered branches.
+		const write = site.write;
+		const transparent =
+			site.field.answerType === undefined ||
+			site.field.answerType === "untyped";
+		const destinationType =
+			write &&
+			this.declaredTypes
+				.find((type) => type.name === write.caseType)
+				?.properties.find((property) => property.name === write.property)
+				?.data_type;
+		const numericDestination =
+			write && site.source === "calculate" && transparent
+				? numericCopyDestination(expression, ctx, destinationType)
+				: undefined;
 		const whole = typeOf(expression, ctx);
 		const outputs: (HiddenWriterOutput & { node: NodeType | undefined })[] = [];
 		visitAssignmentOutputs(expression, [], (output, path) => {
@@ -1249,7 +1321,12 @@ class Inference {
 				node,
 				blank,
 				isoDateText: isIsoDateText(output),
-				type: blank ? undefined : hiddenAssignmentType(site, node, true),
+				type: blank
+					? undefined
+					: numericDestination &&
+							copiedNumericOutput(output, ctx, numericDestination)
+						? numericDestination
+						: hiddenAssignmentType(site, node, true),
 				clockLost: node?.clockLost === true,
 			});
 		});
@@ -1310,15 +1387,31 @@ class Inference {
 		caseTypes: readonly CaseType[],
 		hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>,
 	): CasePropertyDataType | undefined {
+		const destination = caseTypes
+			.find((caseType) => caseType.name === write.caseType)
+			?.properties.find(
+				(property) => property.name === write.property,
+			)?.data_type;
+		const context = recordQueryContext({
+			caseTypes,
+			currentCaseType: write.currentCaseType,
+			formFieldTypes: this.formFieldTypes(write.form, hidden),
+			calculationOf: (id) => {
+				const field = this.doc.fields[id];
+				return field?.kind === "hidden" &&
+					isExpression(field.calculate) &&
+					formOfField(this.doc, id) === write.form
+					? field.calculate
+					: undefined;
+			},
+			formFieldHeld: this.operationHeld,
+			operationIds: write.operationIds,
+		});
 		const outcome = inferRecordQuery(
 			write.value,
-			recordQueryContext({
-				caseTypes,
-				currentCaseType: write.currentCaseType,
-				formFieldTypes: this.formFieldTypes(write.form, hidden),
-				formFieldHeld: this.operationHeld,
-				operationIds: write.operationIds,
-			}),
+			context,
+			"value",
+			numericCopyDestination(write.value, context, destination),
 		);
 		const resolved = scalarDataType(outcome.type?.data);
 		if (
@@ -1332,11 +1425,7 @@ class Inference {
 		// not redefine the destination's type. A text literal can initialize a
 		// single-choice property, an integer can enter a decimal one, and an
 		// ISO date text a date one.
-		const destination = caseTypes
-			.find((caseType) => caseType.name === write.caseType)
-			?.properties.find(
-				(property) => property.name === write.property,
-			)?.data_type;
+
 		return destination !== undefined &&
 			isWriteAssignable(resolved, destination, writesIsoDateText(write.value))
 			? destination
@@ -1405,10 +1494,10 @@ class Inference {
 			if (!byType.has(type)) byType.set(type, origin);
 		};
 		for (const writer of this.fieldWriters)
-			if (writer.field.kind !== "hidden")
+			if (writer.field.kind !== "hidden" || writer.projectedType !== undefined)
 				add(
 					propertyKey(writer.caseType, writer.property),
-					caseDataTypeForFieldKind(writer.field.kind),
+					writer.projectedType ?? caseDataTypeForFieldKind(writer.field.kind),
 					{ kind: "field", field: writer.field.uuid },
 				);
 		this.operationWrites.forEach((write, index) => {
@@ -1444,26 +1533,20 @@ class Inference {
 			entry.fields.push(site.field.uuid);
 		}
 		const result = new Map<string, PropertyAgreement>();
-		/** The text its writers' types join on, or the casting reader that
-		 * keeps them apart; undefined where text holds no one of them. */
+		/** Storage keeps the text each writer submits. A receiving question
+		 * does its own cast against the particular value it opens on. */
 		const join = (
 			key: string,
 			types: Iterable<CasePropertyDataType>,
-		):
-			| { readonly joined: PropertyAgreement }
-			| { readonly castBy: CastingReader }
-			| undefined => {
+		): PropertyAgreement | undefined => {
 			const named = [...new Set(types)];
 			if (!joinsAsText(named)) return undefined;
 			const castBy = this.castingReader(key, previous);
-			return castBy !== undefined
-				? { castBy }
-				: {
-						joined: {
-							type: "text",
-							origin: { kind: "joined", types: [...named].sort() },
-						},
-					};
+			return {
+				type: "text",
+				origin: { kind: "joined", types: [...named].sort() },
+				...(castBy && { castBy }),
+			};
 		};
 		const resolve = (caseType: string, property: string): void => {
 			const key = propertyKey(caseType, property);
@@ -1495,17 +1578,17 @@ class Inference {
 				const agreed = agreedStorageType(opinions.keys());
 				const origin = agreed === undefined ? undefined : opinions.get(agreed);
 				if (agreed === undefined || origin === undefined) {
-					const joined = join(key, opinions.keys());
+					const joined = join(key, [
+						...opinions.keys(),
+						...(hiddenEntry?.types ?? []),
+					]);
 					result.set(
 						key,
-						joined !== undefined && "joined" in joined
-							? joined.joined
-							: {
-									type: undefined,
-									origin: undefined,
-									writersDisagree: true,
-									...(joined === undefined ? {} : { castBy: joined.castBy }),
-								},
+						joined ?? {
+							type: undefined,
+							origin: undefined,
+							writersDisagree: true,
+						},
 					);
 					return;
 				}
@@ -1535,12 +1618,7 @@ class Inference {
 					}
 					const joined = join(key, every);
 					if (joined !== undefined) {
-						result.set(
-							key,
-							"joined" in joined
-								? joined.joined
-								: { type: agreed, origin, castBy: joined.castBy },
-						);
+						result.set(key, joined);
 						return;
 					}
 				}
@@ -1560,14 +1638,7 @@ class Inference {
 			}
 			const joined =
 				hiddenEntry === undefined ? undefined : join(key, hiddenEntry.types);
-			result.set(
-				key,
-				joined === undefined
-					? { type: undefined, origin: undefined }
-					: "joined" in joined
-						? joined.joined
-						: { type: undefined, origin: undefined, castBy: joined.castBy },
-			);
+			result.set(key, joined ?? { type: undefined, origin: undefined });
 		};
 		for (const { caseType, property } of this.written.values())
 			resolve(caseType, property);
@@ -1712,13 +1783,17 @@ class Inference {
 			if (type !== undefined) types.add(type);
 		};
 		for (const writer of this.fieldWriters) {
-			if (writer.field.kind !== "hidden") {
+			if (
+				writer.field.kind !== "hidden" ||
+				writer.projectedType !== undefined
+			) {
 				// A visible question's kind is its opinion, and the property's
 				// agreed type where that type stores it, as an operation's is: an
 				// integer question beside a decimal property adds `decimal`, and
 				// one beside a property its writers are saved to as text adds
 				// `text`.
-				const kindType = caseDataTypeForFieldKind(writer.field.kind);
+				const kindType =
+					writer.projectedType ?? caseDataTypeForFieldKind(writer.field.kind);
 				const destination = state.properties.get(
 					propertyKey(writer.caseType, writer.property),
 				)?.type;

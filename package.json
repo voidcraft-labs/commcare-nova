@@ -151,6 +151,7 @@
 		"unified": "^11.0.5",
 		"uuid": "^14.0.0",
 		"xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+		"yauzl": "3.4.0",
 		"yazl": "3.3.1",
 		"zod": "^4.6.7",
 		"zustand": "^5.1.0"
@@ -174,6 +175,7 @@
 		"@types/pg": "^8.23.1",
 		"@types/react": "19.3.1",
 		"@types/react-dom": "19.3.0",
+		"@types/yauzl": "3.4.0",
 		"@types/yazl": "3.3.1",
 		"@typescript/native-preview": "^7.0.0-dev.20260707.2",
 		"agent-react-devtools": "0.4.0",

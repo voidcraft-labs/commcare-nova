@@ -41,6 +41,7 @@ import { expandDoc } from "../../../expander";
 import { lookupWireNaming } from "../../../lookup/naming";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { inputFor } from "../../__tests__/novaExport";
+import { withPublishedKeyOrigins } from "../../__tests__/publishedDocuments";
 import { retainedSourceBody } from "../../__tests__/readerInput";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
 import { heldAppOf } from "../../held";
@@ -197,7 +198,7 @@ async function caseDifference(
 		doc,
 	);
 	const difference = firstDifference(
-		caseFacts(want),
+		caseFacts(withPublishedKeyOrigins(want)),
 		caseFacts(outcome.draft.doc),
 	);
 	if (difference !== "") return difference;

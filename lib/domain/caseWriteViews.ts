@@ -20,11 +20,15 @@ import { entryOperationCaseType } from "./advancedEntryDatums";
 // changed in place.
 
 import type { BlueprintDoc, CaseType } from "./blueprint";
+import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
+import { columnPropertyScope } from "./columnRelation";
+import { isClockKeepingDate } from "./expression/datePattern";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression, RelationStep } from "./expression/types";
 import { formOfField } from "./fieldForm";
 import {
 	type CaseOperation,
+	type CaseOperationWrite,
 	type CaseWriteKey,
 	type CaseWriteVia,
 	caseWriteKeyOf,
@@ -35,6 +39,72 @@ import {
 } from "./forms";
 import { entityTargetKey, indexedReferencingSlots } from "./referenceIndex";
 import type { Uuid } from "./uuid";
+
+/** HQ follows this literal path on the worker's restored case. The app's
+ * relationship catalog describes links its forms create and can never list
+ * every target already present in a project. */
+export function linkedWritePropertyScope(
+	doc: BlueprintDoc,
+	form: Uuid,
+	operation: CaseOperation,
+	write: CaseOperationWrite,
+	caseTypes: readonly CaseType[],
+) {
+	const types = new Set(
+		caseTypes
+			.filter((type) =>
+				type.properties.some((property) => property.name === write.property),
+			)
+			.map((type) => type.name),
+	);
+	for (const entry of Object.values(doc.forms)) {
+		if (entry.uuid !== form && entry.shadowOf?.form !== form) continue;
+		const origin = entryOperationCaseType(doc, entry.uuid, operation);
+		for (const type of columnPropertyScope(write, origin, caseTypes).types)
+			types.add(type);
+	}
+	return { types: [...types], open: true };
+}
+
+/** Link prefixes the basic Case Management editor keeps. */
+export function isCaseWriteConnection(identifier: string): boolean {
+	return (
+		identifier === "parent" || identifier === "host" || identifier === "user"
+	);
+}
+
+/** An advanced load accepts the HQ property-path grammar on each link.
+ * The name also appears in the submitted form and the worker's lookup. */
+export function isAdvancedWriteConnection(identifier: string): boolean {
+	return (
+		/^[A-Za-z][\p{L}\p{N}_-]*$/u.test(identifier) &&
+		isAdvancedCaseIndexIdentifier(identifier)
+	);
+}
+
+export function isLinkedRecordWritePath(
+	via: CaseWriteVia | undefined,
+): via is CaseWriteVia {
+	return (
+		!!via?.length &&
+		via.every(
+			(step) =>
+				isAdvancedWriteConnection(step.identifier) &&
+				step.throughCaseType === undefined,
+		)
+	);
+}
+
+/** The emitted update key follows these links by name. A type on a
+ * cataloged parent or host step supplies authoring context only. */
+export function followsRestoredWritePath(write: CaseOperationWrite): boolean {
+	return (
+		write.fromLinkedRecord === true ||
+		write.via?.every(
+			({ identifier }) => identifier === "parent" || identifier === "host",
+		) === true
+	);
+}
 
 /** The basic linked write whose native case block remains even when no answer is present. */
 export function isParentUserWritePath(
@@ -108,6 +178,9 @@ export interface FieldCaseWriteView {
 	readonly onlyIfChanged: boolean;
 	/** The value is `capture-link`, not a bare read. */
 	readonly link: boolean;
+	/** An explicit projection of the question's calendar day. */
+	readonly calendarDay?: true;
+	readonly untypedAnswer?: true;
 	readonly destination: FieldCaseWriteDestination;
 }
 
@@ -176,7 +249,13 @@ const VIEW_SLOT_IDS: ReadonlySet<string> = new Set([
 
 type ViewDoc = Pick<
 	BlueprintDoc,
-	"forms" | "formOrder" | "modules" | "caseTypes" | "fieldParent" | "refIndex"
+	| "forms"
+	| "fields"
+	| "formOrder"
+	| "modules"
+	| "caseTypes"
+	| "fieldParent"
+	| "refIndex"
 >;
 
 const NO_VIEWS: readonly FieldCaseWriteView[] = [];
@@ -250,6 +329,51 @@ export function caseWriteValueField(
 	return undefined;
 }
 
+/** A case write can save a capture link directly or copy its calculated
+ * Hidden Value. A chain of bare Hidden Value reads keeps the same link. */
+export function captureLinkSavedBy(
+	doc: Pick<BlueprintDoc, "fields">,
+	value: Expression,
+): Uuid | undefined {
+	const seen = new Set<Uuid>();
+	for (let source = caseWriteValueField(value); source; ) {
+		if (source.link) return source.field;
+		if (seen.has(source.field)) return;
+		const field = doc.fields[source.field];
+		if (field?.kind !== "hidden") return;
+		seen.add(source.field);
+		source = caseWriteValueField(field.calculate);
+	}
+}
+
+/** An untyped HQ action leaf reads this datetime question directly and
+ * keeps its calendar day. An authored expression can name the same
+ * projection explicitly without requiring a generated question. */
+export function caseWriteCalendarDayRead(
+	doc: Pick<BlueprintDoc, "fields">,
+	value: Expression,
+): Extract<Expression, { kind: "term" }> | undefined {
+	if (value.kind !== "date-coerce" || value.value.kind !== "term") return;
+	const source = caseWriteValueField(value.value);
+	const field = source && !source.link ? doc.fields[source.field] : undefined;
+	if (
+		field?.kind === "datetime" ||
+		(field?.kind === "hidden" &&
+			(field.answerType === "datetime" ||
+				(field.calculate !== undefined && isClockKeepingDate(field.calculate))))
+	)
+		return value.value;
+}
+
+/** A Case Management name sourced from the calendar day of a Date and time answer. */
+export function caseNameCalendarDayRead(
+	doc: Pick<BlueprintDoc, "fields">,
+	value: Expression | undefined,
+): Extract<Expression, { kind: "term" }> | undefined {
+	if (value?.kind !== "format-date" || value.pattern !== "%Y-%m-%d") return;
+	return caseWriteCalendarDayRead(doc, value.date);
+}
+
 /** The questions and physical property types a worker saves through this
  * entry. The editor keeps one set of definitions on the parent. */
 export function entryCaseWriteViews(doc: BlueprintDoc, entryUuid: Uuid) {
@@ -291,7 +415,9 @@ function deriveFormViews(
 			slot: "name" | "owner",
 			value: Expression | undefined,
 		): void => {
-			const read = caseWriteValueField(value);
+			const day =
+				slot === "name" ? caseNameCalendarDayRead(doc, value) : undefined;
+			const read = caseWriteValueField(day ?? value);
 			if (read === undefined) return;
 			add(
 				{
@@ -305,6 +431,7 @@ function deriveFormViews(
 							? operation.nameOnlyIfChanged
 							: operation.ownerOnlyIfChanged) === true,
 					link: read.link,
+					...(day !== undefined && { calendarDay: true }),
 					destination,
 				},
 				read.field,
@@ -313,7 +440,8 @@ function deriveFormViews(
 		slotView("name", operation.name);
 		slotView("owner", operation.owner);
 		for (const write of operation.writes ?? []) {
-			const read = caseWriteValueField(write.value);
+			const day = caseWriteCalendarDayRead(doc, write.value);
+			const read = caseWriteValueField(day ?? write.value);
 			if (read === undefined) continue;
 			const key = caseWriteKeyOf(write);
 			let caseType = operationType;
@@ -340,6 +468,8 @@ function deriveFormViews(
 					...(key.via === undefined ? {} : { via: key.via }),
 					onlyIfChanged: write.onlyIfChanged === true,
 					link: read.link,
+					...(day !== undefined && { calendarDay: true }),
+					...(write.untypedAnswer && { untypedAnswer: true }),
 					destination: key.via === undefined ? destination : "ancestor",
 				},
 				read.field,

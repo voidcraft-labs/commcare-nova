@@ -1,6 +1,7 @@
 "use client";
 
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
+import { NavigationDefaultFileSwitch } from "@/components/builder/media/NavigationDefaultFileSwitch";
 import { useNavigationFileLens } from "@/components/builder/media/useNavigationFileLens";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useModule, useStoredModule } from "@/lib/doc/hooks/useEntity";
@@ -66,6 +67,8 @@ export function ModuleAppearanceSection({
 						</span>
 						<SingleAssetSlot
 							value={lens.icon}
+							emptyReading={lens.emptyIconReading}
+							clearEmptyLabel={lens.clearIconAddressLabel}
 							reading={lens.reading("icon")}
 							removalLabel={lens.removalLabel("icon")}
 							kind="image"
@@ -79,7 +82,19 @@ export function ModuleAppearanceSection({
 										uuid,
 										language: lens.language,
 										icon: icon ?? null,
-										audioLabel: lens.audioLabel ?? null,
+									},
+								])
+							}
+						/>
+						<NavigationDefaultFileSwitch
+							slot="icon"
+							lens={lens}
+							onChange={(checked) =>
+								commitMany([
+									{
+										kind: "setModuleMedia",
+										uuid,
+										useDefaultFile: { icon: checked },
 									},
 								])
 							}
@@ -92,6 +107,8 @@ export function ModuleAppearanceSection({
 						<SingleAssetSlot
 							value={lens.audioLabel}
 							reading={lens.reading("audioLabel")}
+							emptyReading={lens.emptyAudioReading}
+							clearEmptyLabel={lens.clearAudioAddressLabel}
 							removalLabel={lens.removalLabel("audioLabel")}
 							kind="audio"
 							slotKey={`module:${moduleUuid}:audioLabel:${lens.language}`}
@@ -102,8 +119,20 @@ export function ModuleAppearanceSection({
 										kind: "setModuleMedia",
 										uuid,
 										language: lens.language,
-										icon: lens.icon ?? null,
 										audioLabel: audioLabel ?? null,
+									},
+								])
+							}
+						/>
+						<NavigationDefaultFileSwitch
+							slot="audioLabel"
+							lens={lens}
+							onChange={(checked) =>
+								commitMany([
+									{
+										kind: "setModuleMedia",
+										uuid,
+										useDefaultFile: { audioLabel: checked },
 									},
 								])
 							}

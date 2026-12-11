@@ -453,7 +453,9 @@ test("native released links preserve external selection order and recheck before
 		appId: "native-publishing",
 		server: "india",
 		domain: "alpha",
-		selections: [{ caseIds: ["hq-second", "hq-first"] }],
+		// Each line is sent as written: Formplayer splits the argument at commas
+		// and keeps every character of each ID, so blank lines alone are dropped.
+		selections: [{ caseIds: [" hq-second ", "hq-first"] }],
 	});
 	await page.evaluate(() => navigator.clipboard.writeText("keep clipboard"));
 	await page.getByRole("button", { name: "Copy HQ link", exact: true }).click();

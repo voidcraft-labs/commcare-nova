@@ -8,6 +8,8 @@
  */
 import { describe, expect, it } from "vitest";
 import * as copy from "../bringInCopy";
+import { CIRCUMSTANCE_COPY } from "../hqFindingCopy";
+import { circumstanceFinding } from "../hqFindings";
 
 type Copy = typeof copy;
 type FunctionName = {
@@ -209,5 +211,31 @@ describe("bringInCopy", () => {
 		const several = everyString().filter((text) => sentenceCount(text) >= 2);
 		expect(several.length).toBeGreaterThan(0);
 		for (const text of several) expect(text).toMatch(/[.!?]$/);
+	});
+
+	it("says what keeps a lookup table from a platform as that table's own finding", () => {
+		const place = { kind: "lookup-table", tag: "villages" } as const;
+		const findings = [
+			circumstanceFinding("table-choice-filter-unverified", place, {
+				name: "villages (the field code)",
+			}),
+			circumstanceFinding("table-value-too-long", place, {
+				name: "villages (the field name)",
+			}),
+		];
+		const block = copy.platformOutBlock({
+			platform: "web-apps",
+			features: [],
+			tableFindings: findings,
+			media: false,
+		});
+		expect(block.lead).toBe(
+			"This app can't run in Web Apps because of what it uses:",
+		);
+		expect(block.features).toEqual([
+			`The lookup table villages · “villages (the field code)” · ${CIRCUMSTANCE_COPY["table-choice-filter-unverified"].title}`,
+			`The lookup table villages · “villages (the field name)” · ${CIRCUMSTANCE_COPY["table-value-too-long"].title}`,
+		]);
+		expect(block.features.join(" ")).not.toContain("cannot be used together");
 	});
 });

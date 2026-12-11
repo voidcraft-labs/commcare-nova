@@ -17,12 +17,30 @@ describe("Nova standard case-property vocabulary", () => {
 		"status",
 		"current_status",
 		"client-code",
+		"aЖ١",
+		"aéⅣ",
 		"toString",
 	])("accepts the authored property name %s exactly", (name) => {
 		expect(authoredCasePropertyNameSchema.parse(name)).toBe(name);
 	});
 
-	it.each(["name", "external-id", "date-opened"])(
+	it("authors the display name as case_name and keeps a saved `name` leaf in the catalog", () => {
+		// A saved form can write `name` as a property the device keeps beside
+		// the display name, so the catalog reads it; authoring refers to the
+		// display name as case_name (`casePropertyName.ts`).
+		expect(authoredCasePropertyNameSchema.safeParse("name").success).toBe(
+			false,
+		);
+		expect(
+			casePropertySchema.safeParse({
+				name: "name",
+				label: proseText("Value"),
+				data_type: "text",
+			}).success,
+		).toBe(true);
+	});
+
+	it.each(["external-id", "date-opened"])(
 		"rejects the retired CCHQ spelling %s instead of normalizing it",
 		(name) => {
 			expect(authoredCasePropertyNameSchema.safeParse(name).success).toBe(
@@ -36,6 +54,14 @@ describe("Nova standard case-property vocabulary", () => {
 				}).success,
 			).toBe(false);
 		},
+	);
+
+	it.each(["a中", "aǅ", "a𐐀", "a¼", "á", "a.b"])(
+		"keeps an unreadable or invalid property name out of the authored catalog: %s",
+		(name) =>
+			expect(authoredCasePropertyNameSchema.safeParse(name).success).toBe(
+				false,
+			),
 	);
 
 	it("materializes only Nova's exact standard names", () => {

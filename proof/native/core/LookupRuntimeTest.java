@@ -58,6 +58,20 @@ public class LookupRuntimeTest {
         if (value != null) result.setValue(new StringData(value));
         return result;
     }
+    @Test public void fixtureIndexNamesUseTheNativeIndexGrammar() throws Exception {
+        for (String field : Arrays.asList("region", "north-east", "région")) {
+            TreeElement indices = node("indices", null);
+            indices.addChild(node("index", field));
+            if (field.equals("région")) {
+                Exception failure = assertThrows(org.javarosa.xml.util.InvalidStructureException.class,
+                        () -> new org.commcare.cases.instance.FixtureIndexSchema(indices, "item-list:district"));
+                assertTrue(failure.getMessage(), failure.getMessage().contains("invalid index: 'région'"));
+            } else {
+                assertEquals(Collections.singleton(field),
+                        new org.commcare.cases.instance.FixtureIndexSchema(indices, "item-list:district").getSingleIndices());
+            }
+        }
+    }
     private final class Runtime extends CommCareInstanceInitializer {
         final MockUserDataSandbox sandbox;
         final String username;

@@ -285,6 +285,8 @@ def test_a_reference_is_the_id_the_app_holds_at_its_position_when_set_and_the_id
     assert not retain.holds("a", ops.resolve_references({"$form": [0, 0]}, retain.served_ids(stored, doubled)))
     assert retain.hold_key(["module", {"$menu": 1}], stored) == '["module","m1"]'
     assert retain.hold_key('["form","x00"]', stored) == '["form","x00"]'
+    appended = {"modules": [*stored["modules"], {"unique_id": "added-menu"}]}
+    assert retain.hold_key(["module", {"$menu": len(stored["modules"])}], stored, appended) == '["module","added-menu"]'
     # A form's xmlns is what the stored app and the read both hold for it, wherever the read moves its id.
     assert ops.resolve_references({"$xmlns": [0, 0]}, ops.ids_at(stored)) == "x00"
     assert ops.resolve_references({"$xmlns": [0, 0]}, resolve) == "x00"
@@ -336,8 +338,9 @@ def _position_problems(variant, base_source, monkeypatch):
     """What ``variant`` names by position that its base, as retained, does not hold where the change is made: each
     change made in order over a copy of the base's source, a set-json's references resolved against the app as it
     stands (``ops.set_json``) and against the base (``retain.served_ids``, ``hold_key``), a named change's
-    ``ops.set_json`` and ``ops.set_form_source`` positions against the app as it stands. A named change that goes
-    on into HQ's own code ends what the source can say of the row's later positions."""
+    ``ops.set_json`` and ``ops.set_form_source`` positions against the app as it stands, and a holds key's menu past
+    the base's last, which the change appends, against the app the changes leave. A named change that goes on into
+    HQ's own code ends what the source can say of the row's later positions."""
     from proof.matrix import ops
 
     document = {"doc": copy.deepcopy(base_source)}
@@ -384,12 +387,23 @@ def _position_problems(variant, base_source, monkeypatch):
         patched.setattr(proof.hq, "operations", held, raising=False)
         try:
             base_ids = ops.ids_at(base_source)
+            appended = []
+
+            def held_before(kind, position, key):
+                # A form in a holds key is the variant's own read's, which may hold it only after the change, and so
+                # is a menu past the base's last, which the change appends (``retain.hold_key``): that menu is
+                # judged where the changes are made, below.
+                if kind == "form":
+                    return None
+                if kind == "menu" and position[0] >= len(base_source["modules"]):
+                    appended.append(key)
+                    return None
+                return base_ids(kind, position)
+
             for hold in variant.holds:
                 if not isinstance(hold["key"], str):
-                    # A form in a holds key is the variant's own read's, which may hold it only after the change
-                    # (``retain.hold_key``).
                     ops.resolve_references(
-                        hold["key"], lambda kind, position: None if kind == "form" else base_ids(kind, position)
+                        hold["key"], lambda kind, position, key=hold["key"]: held_before(kind, position, key)
                     )
             for change in variant.changes():
                 if change["op"] != "set-json":
@@ -407,6 +421,16 @@ def _position_problems(variant, base_source, monkeypatch):
                         " position is set as the app then holds it and judged as the base holds it"
                     )
                 place(change["pointer"], now)
+            made = ops.ids_at(document["doc"])
+            for key in appended:
+                ops.resolve_references(
+                    key,
+                    lambda kind, position: (
+                        made(kind, position)
+                        if kind == "menu" and position[0] >= len(base_source["modules"])
+                        else None
+                    ),
+                )
         except ops.ValueNotSet as error:
             problems.append(str(error))
         except _ReachesHq:
@@ -434,6 +458,25 @@ def test_every_position_a_row_names_is_one_its_base_holds_where_the_change_is_ma
     assert not wrong, (
         f"These rows of proof/matrix/variants.json name a menu or form their base does not hold there:\n{named}"
     )
+
+
+def test_a_holds_menu_past_the_base_s_last_is_one_the_change_appends(monkeypatch):
+    """Contract: a holds key may name the menu a row's change appends past the base's last, as ``retain.hold_key``
+    resolves it against the variant's own read, and the position check judges that menu against the app the changes
+    leave, never against the base, which cannot hold it. The plausible failure: judging every holds menu against the
+    base, which fails a row naming the menu its change adds, or skipping it, which passes a row naming a menu no
+    change adds."""
+    base_source = {"modules": [{"unique_id": "m0", "forms": []}]}
+
+    def row(position):
+        return types.SimpleNamespace(
+            holds=[{"key": ["module", {"$menu": position}], "pointer": "/caseType", "value": "clinic"}],
+            changes=lambda: [{"op": "set-json", "pointer": "/modules/-", "value": {"unique_id": "m1", "forms": []}}],
+        )
+
+    assert _position_problems(row(1), base_source, monkeypatch) == []
+    (problem,) = _position_problems(row(2), base_source, monkeypatch)
+    assert "The menu at [2] is none the app holds" in problem
 
 
 def _advanced_menus(value, pointer):

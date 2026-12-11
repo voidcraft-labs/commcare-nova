@@ -5,8 +5,18 @@ import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
 import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
-import type { SearchFilter, SearchFilterTarget } from "@/lib/domain/modules";
+import {
+	isLiteralSearchIndexPropertyName,
+	SEARCH_INPUT_NAME_PATTERN,
+	type SearchFilter,
+	type SearchFilterTarget,
+} from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
+import { type FormSyntax, readFormSyntax } from "../../xpath/formSyntax";
+import {
+	searchIndexStepKey,
+	serializeSearchNode,
+} from "../../xpath/searchIndexStep";
 import { requestOrderText } from "./requestOrder";
 import { isReservedSearchInputName } from "./reservedInputNames";
 
@@ -27,6 +37,12 @@ const keyToAttribute = new Map<string, Attribute>(
 /** The native request key decides both the matcher and the grouping of values. */
 export function searchFilterKey(target: SearchFilterTarget): string {
 	switch (target.kind) {
+		case "requested-type":
+			return "case_type";
+		case "related-id-property":
+			return "x_commcare_custom_related_case_property";
+		case "result-order":
+			return "commcare_sort";
 		case "include-related-records":
 			return "x_commcare_include_all_related_cases";
 		case "record-id":
@@ -34,6 +50,7 @@ export function searchFilterKey(target: SearchFilterTarget): string {
 		case "record-name":
 		case "attribute":
 		case "property": {
+			if (target.requestKey !== undefined) return target.requestKey;
 			const leaf =
 				target.kind === "record-name"
 					? "name"
@@ -60,6 +77,8 @@ export function searchFilterKey(target: SearchFilterTarget): string {
 export function searchRequestKey(filter: SearchFilter): string {
 	if ("target" in filter) return searchFilterKey(filter.target);
 	switch (filter.kind) {
+		case "match-all":
+			return "_xpath_query";
 		case "order":
 			return "commcare_sort";
 		case "request-record-type":
@@ -69,10 +88,72 @@ export function searchRequestKey(filter: SearchFilter): string {
 	}
 }
 
+/** Settings which a worker can supply to HQ's built-in case search. */
+export function isBuiltInSearchSetting(key: string): boolean {
+	return (
+		key === "case_type" ||
+		key === "commcare_sort" ||
+		key === "x_commcare_custom_related_case_property" ||
+		key === "x_commcare_include_all_related_cases"
+	);
+}
+
+/** HQ's request builder parses a related key as CSQL and compares the
+ * serialized steps to literal index keys. Preserve the request spelling
+ * separately when the parser removes spaces or parentheses. */
+function relatedSearchPath(key: string):
+	| {
+			property: string;
+			ancestors: [{ identifier: string }, ...{ identifier: string }[]];
+	  }
+	| undefined {
+	const parsed = readFormSyntax(key, "hq-search");
+	if (!parsed.ok || !parsed.node) return undefined;
+	const ungroup = (node: FormSyntax): FormSyntax =>
+		node.kind === "group" ? ungroup(node.value) : node;
+	const path = ungroup(parsed.node);
+	if (path.kind !== "child" || !path.left || path.descendant) return undefined;
+	const property = searchIndexStepKey(key, path.step);
+	if (property === undefined) return undefined;
+
+	// HQ walks a path of Steps. When the leftmost node is something else,
+	// it uses the complete prefix as one literal index identifier.
+	const steps: FormSyntax[] = [];
+	let base = ungroup(path.left);
+	while (base.kind === "child" && !base.descendant && base.left) {
+		steps.push(base.step);
+		base = ungroup(base.left);
+	}
+	const connectionNodes =
+		searchIndexStepKey(key, base) === undefined
+			? [path.left]
+			: [base, ...steps.reverse()];
+	const identifiers = connectionNodes.map((node) =>
+		serializeSearchNode(key, node),
+	);
+	if (identifiers.some((value) => value === undefined)) return undefined;
+	const [first, ...rest] = identifiers as string[];
+	return first === undefined
+		? undefined
+		: {
+				property,
+				ancestors: [
+					{ identifier: first },
+					...rest.map((identifier) => ({ identifier })),
+				],
+			};
+}
+
 export function readSearchFilterTarget(
 	key: string,
 ): SearchFilterTarget | undefined {
 	switch (key) {
+		case "case_type":
+			return { kind: "requested-type" };
+		case "x_commcare_custom_related_case_property":
+			return { kind: "related-id-property" };
+		case "commcare_sort":
+			return { kind: "result-order" };
 		case "x_commcare_include_all_related_cases":
 			return { kind: "include-related-records" };
 		case "case_id":
@@ -86,33 +167,96 @@ export function readSearchFilterTarget(
 		case "commcare_project":
 			return { kind: "project-space" };
 	}
-	if (key.startsWith("indices.")) {
+	if (key.startsWith("indices.") && !key.includes("/")) {
 		const identifier = key.slice("indices.".length);
 		return XML_ELEMENT_NAME_PATTERN.test(identifier)
 			? { kind: "link", identifier }
 			: undefined;
 	}
 	if (isReservedSearchInputName(key)) return undefined;
-	const parts = key.split("/");
-	const property = parts.pop();
-	if (!property || !parts.every((step) => XML_ELEMENT_NAME_PATTERN.test(step)))
-		return undefined;
-	const [first, ...rest] = parts;
-	const path =
-		first === undefined
-			? {}
-			: {
-					ancestors: [
-						{ identifier: first },
-						...rest.map((identifier) => ({ identifier })),
-					] as [{ identifier: string }, ...{ identifier: string }[]],
-				};
+	const related = key.includes("/") ? relatedSearchPath(key) : undefined;
+	if (key.includes("/") && !related) return undefined;
+	const property = related?.property ?? key;
+	const path = related
+		? {
+				ancestors: related.ancestors,
+				...([
+					...related.ancestors.map((step) => step.identifier),
+					property,
+				].join("/") === key
+					? {}
+					: { requestKey: key }),
+			}
+		: {};
 	if (property === "name") return { kind: "record-name", ...path };
 	const attribute = keyToAttribute.get(property);
 	if (attribute) return { kind: "attribute", attribute, ...path };
-	if (!authoredCasePropertyNameSchema.safeParse(property).success)
+	if (
+		!related &&
+		!authoredCasePropertyNameSchema.safeParse(property).success &&
+		!isLiteralSearchIndexPropertyName(property)
+	)
 		return undefined;
 	return { kind: "property", property, ...path };
+}
+
+/** A bare native request key that matches stored case data outside Nova's typed catalog:
+ * a property key Nova's catalog cannot name, or one of the record's own details HQ's
+ * search index keeps beside its properties under an `@` key (`@case_id`, `@case_type`,
+ * `@owner_id`, `@status`; `case_search/const.py::INDEXED_METADATA_BY_KEY`), which HQ
+ * matches as it matches a property (`utils.py::CaseSearchQueryBuilder._get_query`). */
+export function isNativeLiteralSearchProperty(key: string): boolean {
+	const target = readSearchFilterTarget(key);
+	return target?.kind === "attribute"
+		? target.ancestors === undefined
+		: isLiteralSearchIndexPropertyName(key) && target?.kind === "property";
+}
+
+/** A Search field can send an indexed name on the record reached by a
+ * saved link, independently of Nova's editable case-property catalog. */
+export function isNativeRelatedSearchParameter(key: string): boolean {
+	const target = readSearchFilterTarget(key);
+	return !!target && "ancestors" in target && !!target.ancestors;
+}
+
+/** A related key HQ places before `= "<answer>"` and compiles as more than one condition
+ * (`case_search/utils.py::CaseSearchQueryBuilder._get_query`): the key itself joins
+ * conditions with `and` or `or`, and the answer completes only the last. */
+export function searchKeyJoinsConditions(key: string): boolean {
+	const parsed = readFormSyntax(key, "hq-search");
+	return (
+		parsed.ok &&
+		parsed.node?.kind === "binary" &&
+		(parsed.node.op === "and" || parsed.node.op === "or")
+	);
+}
+
+/** A related key HQ places before `= "<answer>"` and compiles as a count of related records
+ * (`case_search/utils.py::CaseSearchQueryBuilder._get_query`): the key is one `subcase-count`
+ * call, so the comparison's left side is that call, which HQ compiles before any property
+ * comparison (`filter_dsl.py::build_filter_from_ast`, `_is_subcase_count`), and the answer is
+ * the count it compares with (`xpath_functions/subcase_functions.py::_extract_subcase_query_parts`:
+ * `int(case_count)`). */
+export function searchKeyCountsRelatedRecords(key: string): boolean {
+	const parsed = readFormSyntax(key, "hq-search");
+	if (!parsed.ok || !parsed.node) return false;
+	let node = parsed.node;
+	while (node.kind === "group") node = node.value;
+	return node.kind === "call" && node.name === "subcase-count";
+}
+
+/** HQ reads a range using the complete request key, without parsing its path. */
+export function isLiteralRelatedDateRangeKey(key: string): boolean {
+	return key.includes("/") && SEARCH_INPUT_NAME_PATTERN.test(key);
+}
+
+/** A malformed CSQL path can still be a literal date-range request key. */
+export function literalDateRangeSearchTarget(
+	key: string,
+): Extract<SearchFilterTarget, { kind: "property" }> | undefined {
+	return isLiteralRelatedDateRangeKey(key)
+		? { kind: "property", property: key, literalRangeOnly: true }
+		: undefined;
 }
 
 /** Both exports and the HQ reader use this screen's actual scope: an input,
@@ -157,10 +301,12 @@ export function emitSearchRequestValue(
 				datumId,
 			)
 		: w.str(
-				filter.kind === "order"
-					? requestOrderText(filter.order)
-					: filter.kind === "request-record-type"
-						? filter.caseType
-						: filter.property,
+				filter.kind === "match-all"
+					? "match-all()"
+					: filter.kind === "order"
+						? requestOrderText(filter.order)
+						: filter.kind === "request-record-type"
+							? filter.caseType
+							: filter.property,
 			);
 }

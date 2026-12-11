@@ -608,3 +608,36 @@ describe("normalizeRelationEvaluationScopes — fail-closed shapes", () => {
 		);
 	});
 });
+
+describe("normalizeRelationEvaluationScopes — a Search index key read through a relation", () => {
+	it("keeps the native step the key was written with", () => {
+		// A key whose canonical spelling is no name keeps the step it was
+		// written with (`searchIndexSource`); the emitter prints that step.
+		const related = {
+			kind: "prop" as const,
+			caseType: "household",
+			property: "region[1]",
+			searchIndexKey: "step" as const,
+			searchIndexSource: "region[ 1 ]",
+			via: PATIENTS,
+		};
+		const authored = expressionSchema.parse(eq(related, literal("north")));
+		const normalized = normalizeRelationEvaluationScopes(authored, CONTEXT);
+		expect(normalized).toEqual(
+			exists(
+				PATIENTS,
+				eq(
+					{
+						kind: "prop",
+						caseType: "patient",
+						property: "region[1]",
+						searchIndexKey: "step",
+						searchIndexSource: "region[ 1 ]",
+					},
+					literal("north"),
+				),
+			),
+		);
+		expect(expressionSchema.safeParse(normalized).success).toBe(true);
+	});
+});

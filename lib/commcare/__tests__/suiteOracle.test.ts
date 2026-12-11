@@ -167,6 +167,57 @@ describe("suite wire parser checks and explicit static joins", () => {
 		).toEqual([]);
 		expect(codes(suiteWire(fixture + detail + entryWire()))).toEqual([]);
 	});
+	it("reads only companion extras Android evaluates and accepts the declaring direct route", () => {
+		const lookup = (extras: string) =>
+			detailWire(
+				fieldWire() +
+					`<lookup action="org.example.SCAN"><text>Scan</text>${extras}</lookup>`,
+			);
+		const extra = (key: string, value: string) =>
+			`<extra key="${key}" value="${value}"/>`;
+		const select =
+			'<session><datum id="d" nodeset="/x" value="./@id" detail-select="d"/></session>';
+		const entries = entryWire(select) + entryWire(select, "second");
+		const table = "instance('item-list:regions')/regions_list/regions";
+		expect(
+			codes(
+				suiteWire(
+					lookup(
+						extra("regions", `count(${table})`) +
+							extra("regions", "'North'") +
+							extra("unused", `if(false(), count(${table}), 11)`),
+					) + entries,
+				),
+			),
+		).toEqual([]);
+		expect(
+			codes(suiteWire(lookup(extra("regions", `count(${table})`)) + entries)),
+		).toContain("SUITE_MISSING_INSTANCE");
+		for (const required of [
+			`if(true(), count(${table}), 0)`,
+			`if(1 = 1, count(${table}), 0)`,
+			`cond(0 > 1, 0, 2 >= 1, count(${table}), 1)`,
+			`if(1 = 1, count(${table}), count(${table}) + 1)`,
+		]) {
+			expect(
+				codes(suiteWire(lookup(extra("regions", required)) + entries)),
+			).toContain("SUITE_MISSING_INSTANCE");
+		}
+		expect(
+			codes(
+				suiteWire(
+					lookup(extra("regions", `count(${table})`)) +
+						entryWire(select) +
+						entryWire(
+							'<instance id="item-list:regions" src="jr://fixture/item-list:regions"/>' +
+								select,
+							"second",
+						) +
+						'<fixture id="item-list:regions"><regions_list/></fixture>',
+				),
+			),
+		).toEqual([]);
+	});
 	it("reports duplicate declarations in the actual entry and menu scopes", () => {
 		expect(
 			codes(
@@ -224,6 +275,38 @@ describe("suite wire parser checks and explicit static joins", () => {
 			"SUITE_MISSING_INSTANCE",
 		]);
 	});
+	// Core evaluates if, cond, and, or lazily (`XPathIfFunc::evalBody`,
+	// `XPathCondFunc::evalBody`, `XPathBoolExpr::evalRaw`) and a path fails
+	// only when it is evaluated (`XPathPathExpr::eval`), so a choice read no
+	// branch reaches needs no declaration. One a branch can reach does.
+	it.each([
+		[`name[if(true(), true(), count(${expression}) &gt; 0)]`, []],
+		[`name[if(false(), count(${expression}) &gt; 0, true())]`, []],
+		[
+			`name[cond(true(), true(), count(${expression}) &gt; 0, false(), true())]`,
+			[],
+		],
+		[`name[false() and count(${expression}) &gt; 0]`, []],
+		[`name[true() or count(${expression}) &gt; 0]`, []],
+		[
+			`name[if(@id = 'a', count(${expression}) &gt; 0, true())]`,
+			["SUITE_MISSING_INSTANCE"],
+		],
+		[
+			`name[true() and count(${expression}) &gt; 0]`,
+			["SUITE_MISSING_INSTANCE"],
+		],
+		[
+			`name[cond(@id = 'a', true(), count(${expression}) &gt; 0)]`,
+			["SUITE_MISSING_INSTANCE"],
+		],
+	])(
+		"joins a search prompt's choice label %s only where a branch reaches it",
+		(label, expected) => {
+			const query = `<session><query url="https://example.org/search" storage-instance="results"><prompt key="q" input="q"><display><text>Question</text></display><itemset nodeset="/items/item"><label ref="${label}"/><value ref="@id"/></itemset></prompt></query></session>`;
+			expect(codes(suiteWire(fixture + entryWire(query)))).toEqual(expected);
+		},
+	);
 	it("joins assertion and nested detail reads to their actual loading entry", () => {
 		const assertion = `<assertions><assert test="${expression}"><text>Required</text></assert></assertions>`;
 		expect(
@@ -244,7 +327,7 @@ describe("suite wire parser checks and explicit static joins", () => {
 			"SUITE_MISSING_INSTANCE",
 		]);
 	});
-	it("resolves case-list lookup extras in every entry that loads the detail", () => {
+	it("resolves case-list lookup extras on the entry that declares the fixture", () => {
 		const session =
 			'<session><datum id="d" nodeset="/x" value="./@id" detail-select="d"/></session>';
 		const detail = detailWire(
@@ -265,7 +348,7 @@ describe("suite wire parser checks and explicit static joins", () => {
 						entryWire(session, "second"),
 				),
 			),
-		).toEqual(["SUITE_MISSING_INSTANCE"]);
+		).toEqual([]);
 		const parsingSwitch = detail.replace(
 			'key="worker"',
 			'key="force_xpath_parsing"',
@@ -275,6 +358,44 @@ describe("suite wire parser checks and explicit static joins", () => {
 				suiteWire(fixture + parsingSwitch + entryWire(declaration + session)),
 			),
 		).toEqual(["SUITE_UNREAD_INSTANCE"]);
+	});
+
+	it("uses the menu command only for the companion on a common selection step", () => {
+		const session =
+			'<session><datum id="choose" nodeset="/x" value="./@id" detail-select="d"/></session>';
+		const detail = detailWire(
+			fieldWire() +
+				'<lookup action="org.example.LOOKUP"><extra key="worker" value="' +
+				expression +
+				'"/></lookup>',
+		);
+		const app = fixture + entryWire(session);
+		expect(
+			codes(
+				suiteWire(
+					app + detail + menu(command() + declaration, "m", expression),
+				),
+			),
+		).toEqual([]);
+		const ordinaryRead = detail.replace(
+			"</detail>",
+			`<group function="${expression}"/></detail>`,
+		);
+		expect(
+			codes(
+				suiteWire(
+					app + ordinaryRead + menu(command() + declaration, "m", expression),
+				),
+			),
+		).toEqual(["SUITE_MISSING_INSTANCE"]);
+		const next =
+			'<session><datum id="different" nodeset="/x" value="./@id" detail-select="d"/></session>';
+		const mixed =
+			app +
+			entryWire(next, "second") +
+			detail +
+			menu(command() + command("second") + declaration, "m", expression);
+		expect(codes(suiteWire(mixed))).toEqual(["SUITE_MISSING_INSTANCE"]);
 	});
 
 	it("counts detail grouping and relevance as reads in each referring entry", () => {

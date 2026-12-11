@@ -1,4 +1,5 @@
 import { recordFromEntries } from "@/lib/domain/records";
+import { lookupDeclarationProperties } from "../lookup/declarations";
 import { withHqRequestDeadline } from "./deadline";
 import { multipartFileStream } from "./uploadStream";
 import "server-only";
@@ -69,6 +70,11 @@ export interface HqLookupTable {
 	readonly isGlobal: boolean;
 	/** Field names in CommCare HQ's stored order. */
 	readonly fields: readonly string[];
+	/** HQ can repeat field or detail declarations while a row keeps one value list per name. */
+	readonly exactFieldDeclarations?: readonly {
+		readonly name: string;
+		readonly properties: readonly string[];
+	}[];
 	/** Each field's property names, in HQ's order, keyed by field name. */
 	readonly fieldProperties: Readonly<Record<string, readonly string[]>>;
 	/** The row attributes the table's definition names, in HQ's order. */
@@ -123,6 +129,9 @@ function stringList(value: unknown): readonly string[] | null {
 		: null;
 }
 
+/** The property names of one stored field, shared by all its declarations. */
+export { lookupDeclarationProperties } from "../lookup/declarations";
+
 /**
  * One table of `fixtures/resources/v0_1.py::LookupTableResource`, or null
  * where it is not what that resource serves. Nothing is read with a default:
@@ -169,8 +178,16 @@ export function toHqLookupTable(raw: unknown): HqLookupTable | null {
 		fields.push(name);
 		properties.push([name, own]);
 	}
-	const fieldProperties: Record<string, readonly string[]> =
-		recordFromEntries(properties);
+	const declarations = properties.map(([name, properties]) => ({
+		name,
+		properties,
+	}));
+	const fieldProperties = lookupDeclarationProperties(declarations);
+	const needsExactDeclarations =
+		new Set(fields).size < fields.length ||
+		declarations.some(
+			({ properties }) => new Set(properties).size < properties.length,
+		);
 	const itemAttributes = stringList(raw.item_attributes);
 	if (itemAttributes === null) return null;
 	return {
@@ -178,6 +195,7 @@ export function toHqLookupTable(raw: unknown): HqLookupTable | null {
 		tag: raw.tag,
 		isGlobal: raw.is_global,
 		fields,
+		...(needsExactDeclarations && { exactFieldDeclarations: declarations }),
 		fieldProperties,
 		itemAttributes,
 	};
@@ -195,7 +213,10 @@ export function toHqLookupTable(raw: unknown): HqLookupTable | null {
 export async function listHqLookupTables(
 	creds: CommCareCredentials,
 	domain: string,
-	options: { readonly cancel?: AbortSignal } = {},
+	options: {
+		readonly cancel?: AbortSignal;
+		readonly authorizePage?: () => Promise<void>;
+	} = {},
 ): Promise<readonly HqLookupTable[] | CommCareApiError> {
 	if (!isValidDomainSlug(domain)) return INVALID_DOMAIN_SLUG;
 
@@ -209,6 +230,7 @@ export async function listHqLookupTables(
 		identity: (table) => table.id,
 		keepRefusedBody: true,
 		cancel: options.cancel,
+		authorizePage: options.authorizePage,
 	});
 	if ("success" in list) return list;
 	/* A list past Nova's bound cannot establish which tags are free, so it is

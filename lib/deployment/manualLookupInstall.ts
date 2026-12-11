@@ -4,6 +4,10 @@ import { sql, type Transaction } from "kysely";
 import { ApiError } from "@/lib/apiError";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
+import {
+	assignedLookupRevisionBinding,
+	readLookupOwnershipRevision,
+} from "@/lib/commcare/hq/lookupRestore";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
 	lookupJsonDefinition,
@@ -24,8 +28,16 @@ import {
 import { authorizeAssignmentExport } from "@/lib/export/privateAssignments";
 import type { ManualLookupManifest } from "@/lib/publish/manualLookupManifest";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { reviewedAssignedLookupCursor } from "./assignedLookupPublishReview";
+import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
+import { checkLookupJsonDefinitionForWrite } from "./lookupJsonExecutor";
 import { readLookupJsonDestination } from "./lookupJsonLedger";
-import { lookupJsonDefinitionDigest } from "./lookupJsonPlan";
+import { lookupJsonLocalRowDigest } from "./lookupJsonPlan";
+import {
+	retainedLookupOwnerDigest,
+	retainedWorkbookAssignmentDigest,
+	verifyRetainedOwnerEdges,
+} from "./lookupJsonSourceAdoption";
 import type { LookupJsonPushPlan } from "./preflight";
 import {
 	lookupJsonWritePermissionFailure,
@@ -60,7 +72,10 @@ function tablesToInstall(
 					novaRowId: row.id,
 					content: lookupJsonRowContent(naming, row),
 				})),
-			...(paged && { pagedBytes: paged.bytes }),
+			...(paged && {
+				pagedBytes: paged.bytes,
+				fixtureWitness: paged.fixtureWitness,
+			}),
 		};
 	});
 }
@@ -69,13 +84,26 @@ export function manualLookupManifest(
 	appId: string,
 	prepared: PreparedExportBoundary,
 ): ManualLookupManifest {
+	const tables = tablesToInstall(prepared);
 	return {
-		version: 1,
+		version: 2,
 		appId,
 		documentRevision: prepared.compiledAtSeq,
 		dataRevision: prepared.lookupSnapshot.projectRevision,
-		digest: canonicalJsonDigest(tablesToInstall(prepared)),
+		digest: installationPlanDigest(tables),
 	};
+}
+
+function installationPlanDigest(tables: LookupJsonPushPlan["tables"]) {
+	return canonicalJsonDigest(
+		tables.map(({ rows, fixtureWitness: _witness, ...table }) => ({
+			...table,
+			rows: rows.map((row) => ({
+				novaRowId: row.novaRowId,
+				contentDigest: lookupJsonLocalRowDigest(row),
+			})),
+		})),
+	);
 }
 
 function changed(): never {
@@ -91,6 +119,7 @@ export async function installManualLookupData(input: {
 	target: DeploymentTargetKey;
 	manifest: ManualLookupManifest;
 	confirm?: string;
+	lookupContinuation?: string;
 }) {
 	const { actorUserId, grant, target, manifest } = input;
 	const access = await resolveAppAccess(manifest.appId, actorUserId, "edit");
@@ -164,14 +193,14 @@ export async function installManualLookupData(input: {
 		}),
 	});
 	if (!prepared.ok) return changed();
-	const expected = manualLookupManifest(scope.appId, prepared.prepared);
 	if (
-		expected.dataRevision !== manifest.dataRevision ||
-		expected.digest !== manifest.digest
+		prepared.prepared.lookupSnapshot.projectRevision !== manifest.dataRevision
 	)
 		return changed();
-	const tables = tablesToInstall(prepared.prepared);
-	if (!tables.length) return changed();
+	const downloadTables = tablesToInstall(prepared.prepared);
+	if (installationPlanDigest(downloadTables) !== manifest.digest)
+		return changed();
+	if (!downloadTables.length) return changed();
 	const current = await readDeployment(scope, target);
 	const expectedEndings = current?.deployment.endings ?? 0;
 
@@ -184,20 +213,49 @@ export async function installManualLookupData(input: {
 			409,
 		);
 	const db = await getAppDb();
-	for (const table of tables) {
-		const { ledger, open } = await readLookupJsonDestination(db, {
+	const tables: LookupJsonPushPlan["tables"][number][] = [];
+	const authorizeSend = () =>
+		withAppTx(async (tx) => {
+			await checkRevision(tx);
+			if (
+				(await authorizeAssignmentExport(
+					tx,
+					scope,
+					grant,
+					target,
+					"publish",
+					connection.connectionDigest,
+				)) !== grantBinding
+			)
+				return changed();
+		});
+	for (const table of downloadTables) {
+		const destination = await readLookupJsonDestination(db, {
 			projectId: scope.projectId,
 			...target,
 			tableId: table.tableId,
 		});
+		const { ledger, open, retainedPolicy } = destination;
 		const held = remote.find((item) => item.tag === table.tag);
+		const sameTag = ledger?.tag === table.tag;
+		const standing =
+			sameTag && held
+				? await checkLookupJsonDefinitionForWrite(
+						connection.creds,
+						target.domain,
+						held,
+						destination,
+						table.definition,
+					)
+				: undefined;
+		if (standing === "unavailable")
+			throw new ApiError(
+				`Nova needs a connection that can read the current worker fixture for “${table.name}”.`,
+				409,
+			);
 		if (
-			(ledger?.tag === table.tag &&
-				(held?.id !== ledger.remoteTableId ||
-					!held.isGlobal ||
-					ledger.definitionDigest !==
-						lookupJsonDefinitionDigest(table.definition))) ||
-			(ledger?.tag !== table.tag &&
+			(sameTag && standing !== "ready") ||
+			(!sameTag &&
 				held &&
 				!(open?.kind === "create-table" && open.tag === table.tag))
 		)
@@ -205,14 +263,147 @@ export async function installManualLookupData(input: {
 				`CommCare HQ already holds “${table.name}” differently. You can review the table in that project space.`,
 				409,
 			);
+		const retainedOwnerDigest =
+			retainedPolicy &&
+			(await withAppTx(
+				async (tx) => {
+					const digest = await retainedLookupOwnerDigest(
+						tx,
+						scope.projectId,
+						table.tableId,
+						target,
+					);
+					return (await verifyRetainedOwnerEdges(
+						tx,
+						scope.projectId,
+						table.tableId,
+						target,
+						retainedPolicy,
+						digest,
+						retainedPolicy.global,
+					))
+						? digest
+						: undefined;
+				},
+				{ isolationLevel: "repeatable read" },
+			));
+		if (retainedPolicy) {
+			if (
+				!ledger ||
+				!held ||
+				held.id !== ledger.remoteTableId ||
+				retainedPolicy.indexedDeclarations.length > 0 ||
+				(!retainedPolicy.global && !retainedPolicy.assignmentEvidence) ||
+				!retainedOwnerDigest
+			)
+				return changed();
+			const restore = {
+				binding: assignedLookupRevisionBinding(held),
+				authorizeSend,
+				work: workbookWorkerRestoreBudget,
+			};
+			const full = await readLookupOwnershipRevision(
+				connection.creds,
+				target.domain,
+				held,
+				restore,
+			);
+			if ("success" in full || full.indexedFieldSequence.length > 0)
+				return changed();
+			if (!retainedPolicy.global && !retainedPolicy.needsRestoreVerification) {
+				let standing =
+					retainedPolicy.ownershipCursor &&
+					(await readLookupOwnershipRevision(
+						connection.creds,
+						target.domain,
+						held,
+						{
+							...restore,
+							since: retainedPolicy.ownershipCursor,
+						},
+					));
+				if (!standing || "success" in standing || standing.changed) {
+					const definition = prepared.prepared.lookupSnapshot.definitions.find(
+						({ id }) => id === table.tableId,
+					);
+					const ownerDigest = await withAppTx((tx) =>
+						retainedWorkbookAssignmentDigest(
+							tx,
+							scope.projectId,
+							table.tableId,
+							target,
+							ledger.rows,
+							retainedPolicy,
+						),
+					);
+					const reviewed =
+						ownerDigest &&
+						definition?.rowsRevision !== undefined &&
+						(await reviewedAssignedLookupCursor(
+							{
+								projectId: scope.projectId,
+								actorId: actorUserId,
+								role: scope.role,
+							},
+							table.tableId,
+							{ ...target, remoteId: held.id, tag: held.tag },
+							connection.connectionDigest,
+							{
+								definitionRevision: definition.definitionRevision,
+								rowsRevision: definition.rowsRevision,
+							},
+							ownerDigest,
+						));
+					if (reviewed)
+						standing = await readLookupOwnershipRevision(
+							connection.creds,
+							target.domain,
+							held,
+							{ ...restore, since: reviewed },
+						);
+				}
+				if (!standing || "success" in standing || standing.changed)
+					throw new ApiError(
+						"You can review the current row assignments in Project data before installing this table.",
+						409,
+					);
+			}
+		}
+		const origin = prepared.prepared.lookupSnapshot.definitions.find(
+			({ id }) => id === table.tableId,
+		)?.hq;
+		const adoption =
+			origin?.server === target.server &&
+			origin.domain === target.domain &&
+			origin.remoteId === ledger?.remoteTableId &&
+			origin.takenOverBy &&
+			origin.takenOverAt
+				? {
+						remoteId: origin.remoteId,
+						by: origin.takenOverBy,
+						at: origin.takenOverAt,
+					}
+				: undefined;
+		tables.push(
+			retainedPolicy
+				? {
+						...table,
+						adoption,
+						retainedPolicy,
+						retainedOwnerDigest,
+						desiredGlobal: true,
+					}
+				: table,
+		);
 	}
 
 	const confirmation = canonicalJsonDigest([
-		expected,
+		manifest,
 		target,
 		expectedEndings,
 		grantBinding,
 		connection.connectionDigest,
+		tables.map(({ retainedOwnerDigest }) => retainedOwnerDigest ?? null),
 	]);
 	if (input.confirm === undefined)
 		return {
@@ -235,9 +426,12 @@ export async function installManualLookupData(input: {
 			definitionRevision: table.definitionRevision,
 			rowsRevision: table.rowsRevision,
 			isGlobal: true,
+			retainedOwnerDigest: tables.find(({ tableId }) => tableId === table.id)
+				?.retainedOwnerDigest,
 		});
 	}
 	if (intents.size !== tables.length) return changed();
+	const lookupContinuation = input.lookupContinuation ?? crypto.randomUUID();
 	const result = await pushLookupTablesJson(
 		{ ...scope, requireOperation },
 		target,
@@ -256,16 +450,20 @@ export async function installManualLookupData(input: {
 		{ expectedEndings },
 		undefined,
 		[],
-		true,
+		{ manualInstall: true, continuation: lookupContinuation },
 	);
-	if (result.failure)
-		return {
-			status:
-				result.failure.code === "hq_lookup_publish_checkpoint"
-					? ("checkpoint" as const)
-					: ("stopped" as const),
-			message: result.failure.message,
-		};
+	if (result.failure) {
+		if (
+			result.failure.code === "hq_lookup_publish_checkpoint" ||
+			result.failure.code === "hq_lookup_coordination_needed"
+		)
+			return {
+				status: "checkpoint" as const,
+				message: result.failure.message,
+				lookupContinuation,
+			};
+		return { status: "stopped" as const, message: result.failure.message };
+	}
 	await withAppTx(async (tx) => {
 		await checkRevision(tx);
 		if (

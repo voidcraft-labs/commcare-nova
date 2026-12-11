@@ -28,6 +28,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+	caseNodeTestSchema,
 	conditionSchema,
 	expressionSchema,
 	formLinkDatumNameSchema,
@@ -152,6 +153,7 @@ const NON_REPEAT_KINDS = fieldKinds.filter(
 );
 
 const EXPRESSION_SCHEMAS = new Set<z.ZodType>([
+	caseNodeTestSchema,
 	expressionSchema,
 	formLogicSchema,
 	conditionSchema,
@@ -360,7 +362,7 @@ describe("registry shape invariants", () => {
 	it("slot ids and paths are unique within each entity", () => {
 		// The otherwise link takes a destination's target and carried-value
 		// slots at its own paths, and a second entry's choices take a form's
-		// choice slot at theirs; no other slot id is held twice.
+		// choice slot at theirs. A column’s Search branch shares the calculation slot.
 		const sharedLinkSlots = new Set([
 			"form_link_target",
 			"form_link_datum_name",
@@ -374,6 +376,10 @@ describe("registry shape invariants", () => {
 						!(
 							s.slot === "form_selection_source" &&
 							s.path.startsWith("shadowOf.")
+						) &&
+						!(
+							s.slot === "case_list_column_expression" &&
+							s.path.endsWith(".searchResultCalculation.expression")
 						),
 				)
 				.map((s) => s.slot);
@@ -568,10 +574,7 @@ describe("module slots — paths resolve with the promised shape", () => {
 					(slot?.searchInputKinds?.includes(armKind) ?? false) &&
 					(slot?.searchInputWidgets === undefined ||
 						(armWidget !== undefined &&
-							slot.searchInputWidgets.includes(armWidget))) &&
-					!slot?.searchInputWidgetExceptions?.some(
-						({ kind, widget }) => kind === armKind && widget === armWidget,
-					);
+							slot.searchInputWidgets.includes(armWidget)));
 				const property = arm.shape[key];
 				const canHoldValue =
 					property !== undefined && !(unwrap(property) instanceof z.ZodNever);

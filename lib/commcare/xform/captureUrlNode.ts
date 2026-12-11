@@ -28,6 +28,9 @@ import type { WireExpr } from "../xpath/wire/tree";
 import { FormPath } from "./formPath";
 import type { GeneratedNodePlan } from "./generatedNodes";
 
+/** Preview’s attribute on the exact capture occurrence the worker attached. */
+export const PREVIEW_CAPTURE_NAME_ATTRIBUTE = "nova-preview-capture-name";
+
 /**
  * The two halves of an attachment URL that the deployment target supplies.
  *
@@ -41,6 +44,10 @@ export interface AttachmentUrlTarget {
 	readonly origin: string;
 	readonly domain: string;
 }
+
+export type CaptureUrlTarget =
+	| AttachmentUrlTarget
+	| { readonly previewAttachmentPrefix: string };
 
 /**
  * The form instance's own submission id.
@@ -62,10 +69,9 @@ export interface AttachmentUrlTarget {
  * resolves calculates by dependency graph after the document is whole, not
  * in document order.
  */
-const META_INSTANCE_ID = w.form(["meta", "instanceID"]);
 
 /** The path segment of HQ's machine-readable attachment endpoint. */
-const FORM_ATTACHMENT_API_PATH = "/api/form_attachment/v1/";
+export const FORM_ATTACHMENT_API_PATH = "/api/form_attachment/v1/";
 
 /**
  * The node carrying a capture's case-bound URL.
@@ -106,16 +112,36 @@ export function captureUrlNodePath(
  */
 export function captureUrlCalculate(
 	capturePath: FormPath | WireExpr,
-	target: AttachmentUrlTarget,
+	target: CaptureUrlTarget,
+	formRootName = capturePath instanceof FormPath
+		? capturePath.segments()[0].name
+		: "data",
 ): WireExpr {
 	const capture =
 		capturePath instanceof FormPath ? capturePath.toWire() : capturePath;
+	if ("previewAttachmentPrefix" in target) {
+		if (capture.k !== "path")
+			throw new Error("A capture must resolve to a form path.");
+		const attached = w.append(capture, [
+			w.attr(PREVIEW_CAPTURE_NAME_ATTRIBUTE),
+		]);
+		return w.call("if", [
+			w.and(w.ne(attached, w.str("")), w.eq(capture, attached)),
+			w.call("concat", [w.str(target.previewAttachmentPrefix), attached]),
+			w.str(""),
+		]);
+	}
 	const prefix = w.str(
 		`${target.origin}/a/${target.domain}${FORM_ATTACHMENT_API_PATH}`,
 	);
 	return w.call("if", [
 		w.eq(capture, w.str("")),
 		w.str(""),
-		w.call("concat", [prefix, META_INSTANCE_ID, w.str("/"), capture]),
+		w.call("concat", [
+			prefix,
+			w.form(["meta", "instanceID"], "absolute", formRootName),
+			w.str("/"),
+			capture,
+		]),
 	]);
 }

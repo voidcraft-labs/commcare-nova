@@ -104,6 +104,8 @@ export const userControlledRepeatSchema = repeatBase.extend({
 export const countBoundRepeatSchema = repeatBase.extend({
 	repeat_mode: z.literal("count_bound"),
 	repeat_count: formLogicSchema,
+	/** HQ's existing calculated count node is part of the submitted form. */
+	countCarrier: z.literal("retained").optional(),
 });
 
 /**

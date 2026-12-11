@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { automationMessageTemplateSchema } from "@/lib/domain/automations";
 import {
+	ALL_ICON_SLUGS,
 	FORM_ICON_SLUGS,
 	formIconRefSchema,
+	iconRefSchema,
 	MODULE_ICON_SLUGS,
 	moduleIconRefSchema,
 } from "@/lib/domain/builtinIcons";
@@ -10,6 +12,10 @@ import * as expressions from "@/lib/domain/expression/types";
 import { localizedValueSchema } from "@/lib/domain/localization";
 import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import { proseTemplateSchema } from "@/lib/domain/prose";
+import {
+	XML_NCNAME_PATTERN,
+	XML_NCNAME_UTF16_PATTERN,
+} from "@/lib/domain/xmlName";
 import { AuthoringInputError } from "./errors";
 
 export type AuthoringValueFamily =
@@ -18,9 +24,11 @@ export type AuthoringValueFamily =
 	| "localized"
 	| "xpath"
 	| "condition"
+	| "caseNodeTest"
 	| "value"
 	| "reference"
 	| "relationship"
+	| "icon"
 	| "moduleIcon"
 	| "formIcon"
 	| "datum";
@@ -38,6 +46,7 @@ const families = new Map<object, AuthoringValueFamily>([
 	[localizedValueSchema._zod.def, "localized"],
 	[expressions.formLogicSchema._zod.def, "xpath"],
 	[expressions.conditionSchema._zod.def, "condition"],
+	[expressions.caseNodeTestSchema._zod.def, "caseNodeTest"],
 	[expressions.valueSchema._zod.def, "value"],
 	[expressions.tableLookupExpressionSchema._zod.def, "value"],
 	[expressions.idOfSchema._zod.def, "value"],
@@ -45,6 +54,7 @@ const families = new Map<object, AuthoringValueFamily>([
 	[expressions.unownedSchema._zod.def, "value"],
 	[expressions.relationPathSchema._zod.def, "relationship"],
 	[expressions.formLinkDatumNameSchema._zod.def, "datum"],
+	[iconRefSchema._zod.def, "icon"],
 	[(moduleIconRefSchema as z.core.$ZodType)._zod.def, "moduleIcon"],
 	[(formIconRefSchema as z.core.$ZodType)._zod.def, "formIcon"],
 	...[
@@ -106,6 +116,11 @@ const valueSchemas = {
 	condition: z
 		.union([z.string(), z.boolean()])
 		.describe("Condition, such as #case/age >= 18."),
+	caseNodeTest: z
+		.union([z.string(), z.boolean(), z.number()])
+		.describe(
+			"Case list test. A condition chooses which records appear. A number chooses a one-based position before display sorting. A server Search condition uses a condition instead.",
+		),
 	value: z
 		.union([z.string(), z.number(), z.boolean()])
 		.describe(
@@ -119,6 +134,9 @@ const valueSchemas = {
 		.describe(
 			"Record relationship: children('Visit'), ancestor('parent'), or self().",
 		),
+	icon: z
+		.union([z.enum(ALL_ICON_SLUGS), mediaAssetIdSchema])
+		.describe("A built-in icon name or an uploaded image's asset id."),
 	moduleIcon: z
 		.union([z.enum(MODULE_ICON_SLUGS), mediaAssetIdSchema])
 		.describe("A built-in topic icon name, or an uploaded image's asset id."),
@@ -330,13 +348,24 @@ export function authoringJsonSchema(schema: z.core.$ZodType): Json {
 	return json;
 }
 
+/** Zod reconstructs JSON Schema patterns without a Unicode flag. Keep
+ * the standard Unicode pattern on the published grammar and use the exact
+ * code-unit equivalent in the local authored-value parser. */
+export function parseAuthoredJsonSchema(json: Json): z.ZodType {
+	const compatible: Json = JSON.parse(
+		JSON.stringify(json, (key, value: unknown) =>
+			key === "pattern" && value === XML_NCNAME_PATTERN.source
+				? XML_NCNAME_UTF16_PATTERN.source
+				: value,
+		),
+	);
+	return z.fromJSONSchema(compatible, { registry: z.registry() });
+}
+
 export function authoringSchema(schema: z.core.$ZodType): z.ZodType {
 	const prior = projected.get(schema);
 	if (prior) return prior;
-	// A private registry avoids overwriting the canonical domain's named schemas.
-	const result = z.fromJSONSchema(authoringJsonSchema(schema), {
-		registry: z.registry(),
-	});
+	const result = parseAuthoredJsonSchema(authoringJsonSchema(schema));
 	projected.set(schema, result);
 	return result;
 }

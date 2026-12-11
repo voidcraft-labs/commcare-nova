@@ -44,6 +44,7 @@ import {
 	runtimeMessage,
 } from "@/lib/preview/runtimeMessages";
 import { useEditMode, usePreviewPersonaUuid } from "@/lib/session/hooks";
+import { AndroidScreenMediaScope } from "./AndroidScreenMediaScope";
 
 export interface PanelProps {
 	readonly surface: DataRefusalSurface;
@@ -353,7 +354,7 @@ export function PreviewDataRefusalScope({
 	const lookup = usePreviewLookupStatus();
 	const worker = useSelectedPreviewIdentity();
 	const mode = useEditMode();
-	const { language } = useBuilderLanguage();
+	const { language, profileUuid } = useBuilderLanguage();
 	return (
 		<PreviewDataRefusalBoundary
 			surface={surface}
@@ -370,7 +371,15 @@ export function PreviewDataRefusalScope({
 			resetKeys={[screenKey, lookup, worker, mode]}
 			doc={doc}
 		>
-			{children}
+			<AndroidScreenMediaScope
+				enabled={mode === "preview"}
+				screenKey={screenKey}
+				worker={worker}
+				language={language}
+				profileUuid={profileUuid}
+			>
+				{children}
+			</AndroidScreenMediaScope>
 		</PreviewDataRefusalBoundary>
 	);
 }

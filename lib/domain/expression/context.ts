@@ -5,6 +5,12 @@ import type { BlueprintDoc, CaseType } from "../blueprint";
 import { caseListLookupCountSource } from "../caseListLookupCount";
 import type { CasePropertyDataType } from "../casePropertyTypes";
 import {
+	possibleCaseOperationWriteTypes,
+	severalTypesOfBlockWrites,
+	textHeldBesideNumber,
+	textHoldDeclaration,
+} from "../caseTypeFormula";
+import {
 	caseDataTypeForFieldKind,
 	caseRefAcceptMap,
 	reachableCaseTypes,
@@ -23,6 +29,8 @@ import { formOfField } from "../fieldForm";
 import type { SelectOption } from "../fields";
 import { resolveFormLinkTarget } from "../formLinkTargets";
 import {
+	CASE_LOADING_FORM_TYPES,
+	caseOperationRunsPerSelectedCase,
 	caseWriteKeyOf,
 	operationCaseType,
 	orderedCaseOperations,
@@ -35,18 +43,22 @@ import type {
 	LookupMemberId,
 	LookupTableId,
 } from "../lookupIds";
+import { readColumnId } from "../lookupRead";
 import {
 	afterEmptySearchRegistrationFormOf,
 	caseListsOffering,
 } from "../menuForms";
 import { formRouteBeforeCase } from "../menuScreens";
 import {
+	caseSelectionCardinality,
 	effectiveCaseSearchConfig,
-	isSearchAnswerInput,
 	moduleFormsReadSearch,
+	moduleOwnFormsReadSearch,
 	parentPathSearchRequestKey,
 	projectSearchOf,
+	requestedRecordTypes,
 	SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES,
+	searchInputRequestKey,
 	searchInputRuntimeValueType,
 } from "../modules";
 import {
@@ -66,6 +78,8 @@ import {
 	type FormReferenceSlot,
 } from "../referenceSlots";
 import {
+	CASE_DEVICE_NAME_PROPERTY,
+	CASE_OPENED_DAY_PROPERTY,
 	isFacetWriteThroughIndex,
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
 	standardCasePropertyDisplayLabel,
@@ -74,6 +88,7 @@ import { formTranslationUnits } from "../translationUnits";
 import { userPropertySlugsByUuid } from "../users";
 import type { Uuid } from "../uuid";
 import { expressionChildren } from "./children";
+import type { FormNodeGraph } from "./formNodes";
 import {
 	type FormStructure,
 	type FormStructureField,
@@ -82,9 +97,18 @@ import {
 import { inferExpressionTypes } from "./inference";
 import { type RuleSet, type SlotProfile, slotProfile } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
+import { simplifyForEmission } from "./simplify";
 import type { Held, ScalarHeld, ScalarType } from "./typeChecker";
 import { expressionRowScope } from "./typeChecker";
-import { datumRefKey, type FormNodeRef, type SlotContextRef } from "./types";
+import {
+	datumRefKey,
+	type Expression,
+	type FormNodeRef,
+	formReadNode,
+	isQueriedChoiceSlot,
+	isSearchChoiceSlot,
+	type SlotContextRef,
+} from "./types";
 
 export type LookupTypeIndex = ReadonlyMap<
 	LookupTableId,
@@ -122,8 +146,137 @@ export interface SearchInputDecl {
 	readonly supplierId?: string;
 	readonly uuid: Uuid;
 	readonly name: string;
+	readonly wireName?: string;
 	readonly data_type?: CasePropertyDataType;
 }
+/** Whether the question can evaluate any of its three projection paths.
+ * A row ruled out by a predicate never supplies a label, code or sort key. */
+export function choiceRowsAlwaysEmpty(ctx: ExpressionContext): boolean {
+	if (
+		ctx.slot.entity !== "field" ||
+		ctx.slot.slot === "choice_rows" ||
+		!isQueriedChoiceSlot(ctx.slot.slot)
+	)
+		return false;
+	const source = ctx.form?.expressionAt({
+		entity: "field",
+		uuid: ctx.slot.uuid,
+		slot: "choice_rows",
+	});
+	if (
+		source?.kind !== "cases" &&
+		source?.kind !== "locations" &&
+		source?.kind !== "table-rows" &&
+		source?.kind !== "worker-groups" &&
+		source?.kind !== "filtered-nodes"
+	)
+		return false;
+	return source.where.some((p) => {
+		const simplified = simplifyForEmission(p);
+		return (
+			simplified.kind === "match-none" ||
+			(simplified.kind === "term" &&
+				simplified.term.kind === "literal" &&
+				(simplified.term.value === false ||
+					(typeof simplified.term.value === "number" &&
+						simplified.term.value < 1)))
+		);
+	});
+}
+/** Predicates select a subset of the same XML nodes, including their attributes. */
+export function projectedNodeKind(
+	source: Expression,
+):
+	| "link"
+	| "group-detail"
+	| "value"
+	| "lookup-count"
+	| "lookup-value"
+	| "search-field"
+	| "session-context" {
+	while (source.kind === "filtered-nodes") source = source.of;
+	if (source.kind === "case-list-lookup-counts")
+		return source.includesOpeningValue ? "lookup-value" : "lookup-count";
+	const leaf =
+		source.kind === "project"
+			? source.value
+			: source.kind === "term"
+				? source.term
+				: undefined;
+	if (
+		leaf?.kind === "case-index" ||
+		(leaf?.kind === "restored-links" && !leaf.detail)
+	)
+		return "link";
+	if (
+		leaf?.kind === "worker-group-field" &&
+		typeof leaf.field === "object" &&
+		leaf.field.detail === "value"
+	)
+		return "group-detail";
+	if (leaf?.kind === "input" || leaf?.kind === "search-field-nodes")
+		return "search-field";
+	if (leaf?.kind === "session-context-nodes") return "session-context";
+	return "value";
+}
+/** The lookup row and value that supplied a projected node. A table
+ * attribute has no value details of its own, but still has a parent row. */
+function projectedTableColumn(source: Expression) {
+	while (source.kind === "filtered-nodes") source = source.of;
+	const leaf =
+		source.kind === "project"
+			? source.value
+			: source.kind === "term"
+				? source.term
+				: undefined;
+	if (leaf?.kind !== "table-column") return undefined;
+	const read = leaf.columnId;
+	const valueDetail =
+		typeof read !== "string" &&
+		"propertyId" in read &&
+		read.propertyId !== undefined;
+	return {
+		tableId: leaf.tableId,
+		columnId: valueDetail ? undefined : readColumnId(read),
+		parentRowDepth: valueDetail ? (2 as const) : (1 as const),
+	};
+}
+
+function projectedRestoredCase(source: Expression): boolean {
+	while (source.kind === "filtered-nodes") source = source.of;
+	return (
+		source.kind === "project" &&
+		source.of.kind === "cases" &&
+		source.of.source === "casedb" &&
+		(source.value.kind === "restored-property" ||
+			source.value.kind === "case-row-type" ||
+			(source.value.kind === "prop" && source.value.via === undefined))
+	);
+}
+
+export function isOpeningValueRead(expression: Expression): boolean {
+	while (expression.kind === "filtered-nodes") expression = expression.of;
+	return (
+		expression.kind === "term" &&
+		expression.term.kind === "session-datum" &&
+		expression.term.datum.kind === "entry-value"
+	);
+}
+
+export function withProjectedNode(
+	ctx: ExpressionContext,
+	source: Expression,
+): ExpressionContext {
+	return {
+		...ctx,
+		rows: [],
+		contextNode: undefined,
+		projectedNode: projectedNodeKind(source),
+		projectedLookupColumn: projectedTableColumn(source),
+		projectedRestoredCase: projectedRestoredCase(source),
+	};
+}
+
 export interface CaseRowScope {
 	readonly kind: "case";
 	readonly root: "casedb" | "results" | "results:inline";
@@ -158,6 +311,7 @@ export interface ExpressionFacts {
 	readonly organizationLevels: Readonly<Record<string, OrganizationLevel>>;
 	readonly locationProperties: ReadonlyMap<Uuid, LocationProperty>;
 	readonly moduleCaseTypes: ReadonlyMap<Uuid, string>;
+	readonly moduleSearchRecordTypes?: ReadonlyMap<Uuid, readonly string[]>;
 	readonly projectSearchMenus?: ReadonlySet<Uuid>;
 	readonly moduleUuids: ReadonlySet<Uuid>;
 	readonly operationCaseTypes: ReadonlyMap<Uuid, string>;
@@ -246,18 +400,36 @@ function ancestorHopsUnresolvedOf(
 }
 /** The actual slot stays fixed while rows and the lexical form node rebind. */
 export interface ExpressionContext {
+	/** A visible inline control reached on every Web Apps opening. */
+	readonly alwaysPresentedStartingChoice?: true;
+	/** The form initializes this choice at entry, including if it is invisible. */
+	readonly initializesChoiceOnEntry?: true;
+	/** A list-owned expression reads this menu’s named inline query. */
+	readonly searchResultsName?: string;
+	/** Completed inline queries whose answers remain visible on this Search. */
+	readonly searchChoiceSuppliers?: ReadonlyMap<Uuid, string>;
+	/** The query instance a companion formula can read when its result list is open. */
+	readonly companionSearchStorage?: "results" | `results:${string}`;
+	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
+	readonly projectedLookupColumn?: ReturnType<typeof projectedTableColumn>;
+	readonly projectedRestoredCase?: boolean;
 	readonly slot: SlotContextRef;
 	readonly ruleSet: RuleSet;
 	readonly profile: SlotProfile;
 	readonly facts: ExpressionFacts;
 	readonly form?: FormExpressionFacts;
+	/** The supplied form projection, for nodes present only in a native build. */
+	readonly formNodeGraph?: FormNodeGraph;
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
+	readonly inFormStepTest?: true;
 	readonly rows: readonly RowScope[];
 	readonly lookupTables: LookupTypeIndex;
 	readonly supplies: EntryDatumSupplies;
 	readonly targetSupplies?: EntryDatumSupplies;
 	readonly caseListLookupCountSource?: Uuid;
+	/** A guard established these bounds on the unfiltered companion sequence. */
+	readonly companionCountBounds?: readonly [minimum: number, maximum: number];
 	readonly detailConditionFixtures?: ReadonlySet<LookupTableId | "places">;
 	/** A value of a server search condition that a device works out before
 	 * the search runs (`searchRuntimeValues.ts`): the slot names no device
@@ -305,6 +477,7 @@ export interface RecordQueryContext {
 		 * `hiddenHeld`), the one the gate reads, so a yes or no Hidden Value
 		 * stands as a condition here as it does there. Absent is the class
 		 * its type gives. */
+		readonly calculationOf?: (id: Uuid) => Expression | undefined;
 		readonly formFieldHeld: ReadonlyMap<Uuid, ScalarHeld>;
 		readonly knownInputs: readonly SearchInputDecl[];
 		readonly operationIds: ReadonlySet<Uuid>;
@@ -397,16 +570,14 @@ export function untypedExpressionFacts(
 		moduleSearchInputs: new Map(
 			Object.values(doc.modules).map((module) => [
 				module.uuid,
-				(module.caseListConfig?.searchInputs ?? [])
-					.filter(isSearchAnswerInput)
-					.map((input) => ({
-						uuid: input.uuid,
-						name: input.name,
-						...(parentPathSearchRequestKey(input) !== undefined && {
-							matchingOnly: true as const,
-						}),
-						data_type: searchInputRuntimeValueType(input),
-					})),
+				(module.caseListConfig?.searchInputs ?? []).map((input) => ({
+					uuid: input.uuid,
+					name: input.name,
+					...(parentPathSearchRequestKey(input) !== undefined && {
+						matchingOnly: true as const,
+					}),
+					data_type: searchInputRuntimeValueType(input),
+				})),
 			]),
 		),
 		userPropertySlugs: userPropertySlugsByUuid(doc),
@@ -422,6 +593,23 @@ export function untypedExpressionFacts(
 				.filter((module) => projectSearchOf(module) !== undefined)
 				.map((module) => module.uuid),
 		),
+		moduleSearchRecordTypes: new Map(
+			Object.values(doc.modules).flatMap((module) => {
+				const menu = menuWithInheritedCaseSettings(doc, module.uuid);
+				if (menu?.caseType === undefined) return [];
+				return [
+					[
+						module.uuid,
+						menu.caseListConfig?.searchFilters?.some(
+							(filter) =>
+								"target" in filter && filter.target.kind === "requested-type",
+						)
+							? []
+							: requestedRecordTypes(menu.caseType, menu.caseListConfig),
+					] as const,
+				];
+			}),
+		),
 		moduleCaseTypes: new Map(
 			Object.values(doc.modules).flatMap((module) => {
 				const value = menuWithInheritedCaseSettings(doc, module.uuid)?.caseType;
@@ -433,8 +621,7 @@ export function untypedExpressionFacts(
 	return result;
 }
 
-/** A project service returns its own rows. Ordinary search guarantees one
- * record type and can add related cases beside the actual matches. */
+/** A project service returns its own rows rather than a declared type roster. */
 export function readsProjectSearchResults(
 	ctx: ExpressionContext,
 	supplier?: Uuid,
@@ -442,6 +629,18 @@ export function readsProjectSearchResults(
 	const source = supplier ?? ctx.supplies.searchResults?.module;
 	return (
 		source !== undefined && ctx.facts.projectSearchMenus?.has(source) === true
+	);
+}
+
+/** Types of the records requested by the supplying Search. Related-only
+ * records can have other types and are handled by the caller. */
+export function searchResultTypesFor(ctx: ExpressionContext, supplier?: Uuid) {
+	const source = supplier ?? ctx.supplies.searchResults?.module;
+	if (source === undefined || readsProjectSearchResults(ctx, source)) return [];
+	const primary = ctx.facts.moduleCaseTypes.get(source);
+	return (
+		ctx.facts.moduleSearchRecordTypes?.get(source) ??
+		(primary === undefined ? [] : [primary])
 	);
 }
 
@@ -492,7 +691,9 @@ export function recordQueryContext(input: {
 	readonly currentCaseType?: string;
 	readonly lookupTables?: LookupTypeIndex;
 	readonly lookupTableId?: LookupTableId;
+	readonly locationRow?: boolean;
 	readonly formFieldTypes?: RecordQueryContext["bindings"]["formFieldTypes"];
+	readonly calculationOf?: RecordQueryContext["bindings"]["calculationOf"];
 	readonly formFieldHeld?: RecordQueryContext["bindings"]["formFieldHeld"];
 	readonly knownInputs?: readonly SearchInputDecl[];
 	readonly organizationLevels?: Readonly<Record<string, OrganizationLevel>>;
@@ -513,13 +714,15 @@ export function recordQueryContext(input: {
 			userPropertySlugs: input.userPropertySlugs ?? new Map(),
 			organizationLevels: input.organizationLevels ?? {},
 		},
-		rows:
-			input.lookupTableId === undefined
+		rows: input.locationRow
+			? [row, { kind: "location" }]
+			: input.lookupTableId === undefined
 				? [row]
 				: [{ kind: "table", tableId: input.lookupTableId, capturedCase: row }],
 		lookupTables: input.lookupTables ?? new Map(),
 		bindings: {
 			formFieldTypes: input.formFieldTypes ?? new Map(),
+			calculationOf: input.calculationOf,
 			formFieldHeld: input.formFieldHeld ?? new Map(),
 			knownInputs: input.knownInputs ?? [],
 			operationIds: input.operationIds ?? new Set(),
@@ -637,20 +840,18 @@ function buildFormFacts(
 		...new Set([structure.moduleUuid, ...supplied]),
 	].flatMap((uuid) => {
 		const owner = doc.modules[uuid];
-		return (owner?.caseListConfig?.searchInputs ?? [])
-			.filter(isSearchAnswerInput)
-			.map((input) => ({
-				uuid: input.uuid,
-				name: input.name,
-				...(parentPathSearchRequestKey(input) !== undefined && {
-					matchingOnly: true as const,
-				}),
-				data_type: searchInputRuntimeValueType(input),
-				...(uuid !== structure.moduleUuid && {
-					supplier: uuid,
-					supplierId: menuNames?.get(uuid),
-				}),
-			}));
+		return (owner?.caseListConfig?.searchInputs ?? []).map((input) => ({
+			uuid: input.uuid,
+			name: input.name,
+			...(parentPathSearchRequestKey(input) !== undefined && {
+				matchingOnly: true as const,
+			}),
+			data_type: searchInputRuntimeValueType(input),
+			...(uuid !== structure.moduleUuid && {
+				supplier: uuid,
+				supplierId: menuNames?.get(uuid),
+			}),
+		}));
 	});
 	return {
 		...structure,
@@ -670,7 +871,7 @@ function buildFormFacts(
 				opensFromAnotherList: true,
 			}),
 		formsReadSearchModule:
-			module !== undefined && moduleFormsReadSearch(module),
+			module !== undefined && moduleOwnFormsReadSearch(module),
 		unitShowsAnswer: (unitId) =>
 			formTranslationUnits(doc, structure.formUuid).get(unitId)?.showsAnswer ===
 			true,
@@ -814,19 +1015,23 @@ export function slotContext(
 			? undefined
 			: menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (module === undefined || moduleUuid === undefined) return undefined;
-	const searchInputs = (module.caseListConfig?.searchInputs ?? [])
-		.filter(isSearchAnswerInput)
-		.map((input) => ({
+	const searchInputs = (module.caseListConfig?.searchInputs ?? []).map(
+		(input) => ({
 			uuid: input.uuid,
 			name: input.name,
 			...(parentPathSearchRequestKey(input) !== undefined && {
 				matchingOnly: true as const,
 			}),
 			data_type: searchInputRuntimeValueType(input),
-		}));
+		}),
+	);
 	let profile: SlotProfile;
+	let companionSearchStorage: ExpressionContext["companionSearchStorage"];
+	let searchChoiceSuppliers: ExpressionContext["searchChoiceSuppliers"];
 	let caseTexts: ExpressionContext["caseTexts"];
 	let rows: RowScope[] = [];
+	let projectedNode: ExpressionContext["projectedNode"];
+	let projectedLookupColumn: ExpressionContext["projectedLookupColumn"];
 	let sourceNode: FormNodeRef | undefined;
 	let supplies: EntryDatumSupplies = { refs: [] };
 	let targetSupplies: EntryDatumSupplies | undefined;
@@ -896,6 +1101,54 @@ export function slotContext(
 						: { kind: "value" },
 			{ searchInputs: form.searchInputs },
 		);
+		if (isQueriedChoiceSlot(slot.slot)) {
+			if (field.choices?.kind !== "query") return undefined;
+			profile = slotProfile(
+				"form",
+				"form",
+				["XF", "PV"],
+				slot.slot === "choice_rows"
+					? { kind: "value", many: true }
+					: { kind: "value" },
+				{ searchInputs: form.searchInputs },
+			);
+			if (slot.slot !== "choice_rows") {
+				const base = slotContext(
+					doc,
+					{ entity: "field", uuid: slot.uuid, slot: "choice_rows" },
+					lookupTables,
+					options,
+				);
+				const source = form.expressionAt({
+					entity: "field",
+					uuid: slot.uuid,
+					slot: "choice_rows",
+				});
+				if (!source || !base) return undefined;
+				projectedNode = projectedNodeKind(source);
+				projectedLookupColumn = projectedTableColumn(source);
+				let nodes = source;
+				while (nodes.kind === "filtered-nodes") nodes = nodes.of;
+				// A projection selects the leaf. Filters retain that leaf's identity.
+				const row =
+					nodes.kind === "project"
+						? undefined
+						: expressionRowScope(nodes, base);
+				rows = row ? [row] : [];
+				const leaf =
+					nodes.kind === "project"
+						? nodes.value
+						: nodes.kind === "term"
+							? nodes.term
+							: undefined;
+				sourceNode =
+					leaf?.kind === "field" ||
+					leaf?.kind === "repeat-row" ||
+					leaf?.kind === "form-node"
+						? formReadNode(leaf)
+						: undefined;
+			}
+		}
 		if (slot.slot === "lookup_options_source") {
 			const choices = field.choices;
 			if (choices?.kind !== "lookup" && choices?.kind !== "cases")
@@ -1107,6 +1360,8 @@ export function slotContext(
 				slot.slot === "case_operation_owner_condition" ||
 				slot.slot === "case_operation_later_owner_condition" ||
 				slot.slot === "case_operation_type_condition" ||
+				slot.slot === "case_operation_retype_condition" ||
+				slot.slot === "case_operation_rename_condition" ||
 				slot.slot === "case_operation_write_condition";
 			const target =
 				(slot.slot === "case_operation_target_expression" &&
@@ -1115,8 +1370,8 @@ export function slotContext(
 			// A write lands on the operation's case after any retype, or through
 			// `via` on the case above it; the form's own change saves to its
 			// module's case.
-			const operationType =
-				operation.retype ?? operationCaseType(doc, slot.uuid, operation);
+			const startingType = operationCaseType(doc, slot.uuid, operation);
+			const operationType = operation.retype ?? startingType;
 			const viaDestination =
 				write?.via === undefined || operationType === undefined
 					? undefined
@@ -1125,50 +1380,115 @@ export function slotContext(
 							operationType,
 							doc.caseTypes ?? [],
 						);
-			const destinationType =
-				viaDestination === undefined
-					? operationType
-					: viaDestination.ok
-						? viaDestination.caseType
-						: undefined;
 			// A facet, and the name or owner of a case above saved through
 			// `via`, take an identifier's text.
+			const property = "property" in member ? member.property : undefined;
 			const facetText =
-				!("property" in member) ||
+				property === undefined ||
 				(write !== undefined && isFacetWriteThroughIndex(write));
-			const destinations: CasePropertyDataType[] = facetText
-				? ["text"]
-				: destinationType === undefined
-					? []
-					: [
-							...new Set([
-								...(doc.caseTypes
-									?.find((type) => type.name === destinationType)
-									?.properties.flatMap((property) =>
-										property.name === member.property &&
-										property.data_type !== undefined
-											? [property.data_type]
-											: [],
-									) ?? []),
-								...(inferExpressionTypes(doc)
-									.writerOpinions.get(destinationType)
-									?.get(member.property) ?? []),
-							]),
+			const destinationTypes =
+				write?.via === undefined
+					? possibleCaseOperationWriteTypes(operation, startingType)
+					: viaDestination?.ok
+						? new Set([viaDestination.caseType])
+						: new Set<string>();
+			const calculatesType =
+				(operation.action === "create" &&
+					operation.typeExpression !== undefined) ||
+				operation.retypeExpression !== undefined;
+			const destinations = new Set<CasePropertyDataType>();
+			const openingDate =
+				property === CASE_OPENED_DAY_PROPERTY && write !== undefined;
+			const savedNameLeaf =
+				property === CASE_DEVICE_NAME_PROPERTY && write !== undefined;
+			// A `name` or `date_opened` leaf the reading of a Save to Case block
+			// marked holds its value as the block saves it
+			// (`CaseOperationWrite.reservedName`). The mark is the document's own
+			// fact, so a publish recording where the change is kept leaves the
+			// slot as it was.
+			const savedScalar =
+				(openingDate || savedNameLeaf) && write?.reservedName === true;
+			if (facetText || savedNameLeaf) destinations.add("text");
+			else if (openingDate) destinations.add("date");
+			else if (destinationTypes === undefined && calculatesType)
+				destinations.add("text");
+			else if (property !== undefined) {
+				for (const type of destinationTypes ?? []) {
+					const declared = doc.caseTypes
+						?.find(({ name }) => name === type)
+						?.properties.find(({ name }) => name === property);
+					const inferred = inferExpressionTypes(doc)
+						.writerOpinions.get(type)
+						?.get(property);
+					if (declared?.data_type !== undefined)
+						destinations.add(declared.data_type);
+					for (const opinion of inferred ?? []) destinations.add(opinion);
+					if (calculatesType && declared === undefined && !inferred?.size)
+						destinations.add("text");
+				}
+			}
+			// A block whose own type change, or whose create's chosen type, may
+			// leave its case under a type that declares the property a number
+			// beside one that holds it as text: its text keeps its text on each.
+			const severalTypes =
+				write?.via === undefined && property !== undefined
+					? severalTypesOfBlockWrites(operation, startingType)
+					: undefined;
+			const textBesideNumber =
+				severalTypes !== undefined &&
+				property !== undefined &&
+				textHeldBesideNumber(
+					[...severalTypes].map((type) => {
+						const declared = doc.caseTypes
+							?.find(({ name }) => name === type)
+							?.properties.find(({ name }) => name === property);
+						const inferred = [
+							...(inferExpressionTypes(doc)
+								.writerOpinions.get(type)
+								?.get(property) ?? []),
 						];
+						const opinion = inferred.length === 1 ? inferred[0] : undefined;
+						return declared === undefined
+							? opinion
+							: declared.data_type === undefined &&
+									(declared.options?.length ?? 0) === 0 &&
+									opinion !== undefined
+								? opinion
+								: textHoldDeclaration(declared);
+					}),
+				);
 			profile = slotProfile(
 				"record",
 				"submission",
 				["XF", "PG"],
 				condition
 					? { kind: "condition" }
-					: {
-							kind: "assignment",
-							destinations,
-							...(facetText && {
-								identifierText: true as const,
-							}),
-						},
+					: slot.slot === "case_operation_modified_at" || savedScalar
+						? { kind: "value" }
+						: slot.slot === "case_operation_type_expression" ||
+								slot.slot === "case_operation_retype_expression" ||
+								slot.slot === "case_operation_guard_type_expression"
+							? { kind: "value", type: "text" }
+							: slot.slot === "case_operation_target_expression" &&
+									operation.placement?.kind === "save-to-case" &&
+									operation.placement.keepTargetId
+								? { kind: "value" }
+								: {
+										kind: "assignment",
+										destinations: [...destinations],
+										...(facetText && {
+											identifierText: true as const,
+										}),
+										...(textBesideNumber && {
+											textBesideNumber: true as const,
+										}),
+									},
 				{
+					...(CASE_LOADING_FORM_TYPES.has(saved.type) &&
+						caseSelectionCardinality(module) === "multiple" &&
+						caseOperationRunsPerSelectedCase(operation) && {
+							selectedCaseRowType: module.caseType,
+						}),
 					operationIds: new Set(
 						target
 							? []
@@ -1180,6 +1500,10 @@ export function slotContext(
 					ownerValues:
 						slot.slot === "case_operation_owner" ||
 						slot.slot === "case_operation_later_owner",
+					actingUser:
+						slot.slot === "case_operation_owner" ||
+						slot.slot === "case_operation_later_owner" ||
+						slot.slot === "case_operation_modified_by",
 					captureLinkWholeValue: slot.slot === "case_operation_write_value",
 				},
 			);
@@ -1249,6 +1573,9 @@ export function slotContext(
 			)
 		)
 			return undefined;
+		const searchResultCalculation =
+			slot.slot === "case_list_column_expression" &&
+			slot.member.branch === "search-result";
 		const orderValue =
 			slot.slot === "case_list_sort_expression" ||
 			slot.slot === "case_list_mapping_condition" ||
@@ -1271,6 +1598,7 @@ export function slotContext(
 			"case_search_filter",
 			"case_list_column_expression",
 			"case_list_sort_expression",
+			"device_lookup_result_key",
 			"search_input_predicate",
 		].includes(slot.slot);
 		if (caseSlot && module.caseType === undefined) return undefined;
@@ -1296,37 +1624,49 @@ export function slotContext(
 			"case_list_column_expression",
 			"case_list_sort_expression",
 			"search_input_predicate",
+			"search_input_options",
 			"excluded_owner_ids",
 			"project_search_parameter",
 			"search_input_required_when",
 			"search_input_validation_rule",
 		].includes(slot.slot);
 		const searchable = effectiveCaseSearchConfig(module) !== undefined;
+		const deviceLookup =
+			slot.slot === "device_lookup_result_key" ||
+			slot.slot === "device_lookup_extra_value";
+		if ((deviceLookup || searchResultCalculation) && searchable)
+			companionSearchStorage = moduleFormsReadSearch(module)
+				? `results:${module.searchResultsName ?? "inline"}`
+				: "results";
 		const targets: readonly import("./profiles").ExpressionTarget[] =
-			slot.slot === "case_list_mapping_condition"
-				? ["SU", "HQ", "PG", "PV"]
-				: slot.slot === "case_detail_tab_rows" ||
-						slot.slot === "case_detail_tab_filter" ||
-						slot.slot === "case_detail_tab_condition" ||
-						slot.slot === "case_form_context_line"
-					? ["HQ", "SU", "PV", "PG"]
-					: slot.slot === "search_input_predicate" ||
-							slot.slot === "case_search_filter"
-						? ["CS", "PG"]
-						: slot.slot === "case_list_filter"
-							? searchable &&
-								module.caseListConfig?.searchCondition === undefined
-								? ["SU", "HQ", "CS", "PG"]
-								: ["SU", "HQ", "PG"]
-							: orderValue
-								? searchable
-									? ["SU", "HQ", "CS", "PG", "PV"]
-									: ["SU", "HQ", "PG", "PV"]
-								: slot.slot === "excluded_owner_ids"
-									? ["SU", "CS", "PG"]
-									: ["SU", "HQ", "PV"];
+			deviceLookup
+				? ["HQ", "SU"]
+				: slot.slot === "case_list_mapping_condition" || searchResultCalculation
+					? ["SU", "HQ", "PG", "PV"]
+					: slot.slot === "case_detail_tab_rows" ||
+							slot.slot === "case_detail_tab_filter" ||
+							slot.slot === "case_detail_tab_condition" ||
+							slot.slot === "case_form_context_line"
+						? ["HQ", "SU", "PV", "PG"]
+						: slot.slot === "search_input_predicate" ||
+								slot.slot === "case_search_filter"
+							? ["CS", "PG"]
+							: slot.slot === "case_list_filter"
+								? searchable &&
+									module.caseListConfig?.searchCondition === undefined
+									? ["SU", "HQ", "CS", "PG"]
+									: ["SU", "HQ", "PG"]
+								: orderValue
+									? searchable
+										? ["SU", "HQ", "CS", "PG", "PV"]
+										: ["SU", "HQ", "PG", "PV"]
+									: slot.slot === "excluded_owner_ids"
+										? ["SU", "CS", "PG"]
+										: ["SU", "HQ", "PV"];
+		// The companion's two formulas run directly in JavaRosa. They
+		// have no form answers. The result key alone has a current case row.
 		profile = slotProfile(
-			"record",
+			deviceLookup ? "form" : "record",
 			caseSlot ? "case" : "global",
 			targets,
 			condition ? { kind: "condition" } : { kind: "value" },
@@ -1334,12 +1674,23 @@ export function slotContext(
 				...(slot.slot === "module_badge" ||
 				slot.slot === "module_display_condition"
 					? { caseData: true }
-					: {}),
-				searchInputs: admitsInputs ? searchInputs : [],
-				patternMatching:
-					slot.slot === "search_input_required_when" ||
-					slot.slot === "search_input_validation_rule",
-				here: orderValue,
+					: deviceLookup
+						? { formAnswers: false, caseData: true }
+						: {}),
+				detailLanguage:
+					slot.slot === "case_list_column_expression" ||
+					slot.slot === "case_list_sort_expression",
+				searchInputs:
+					companionSearchStorage !== undefined
+						? (module.caseListConfig?.searchInputs ?? []).map((input) => ({
+								uuid: input.uuid,
+								name: input.name,
+								wireName: searchInputRequestKey(input),
+								data_type: searchInputRuntimeValueType(input),
+							}))
+						: admitsInputs
+							? searchInputs
+							: [],
 			},
 		);
 		if (slot.slot === "excluded_owner_ids")
@@ -1350,7 +1701,8 @@ export function slotContext(
 					kind: "case",
 					root:
 						slot.slot === "search_input_predicate" ||
-						slot.slot === "case_search_filter"
+						slot.slot === "case_search_filter" ||
+						searchResultCalculation
 							? "results"
 							: "casedb",
 					caseType: module.caseType,
@@ -1364,7 +1716,10 @@ export function slotContext(
 				{ kind: "case", root: "casedb", caseType: tab.rowSource.caseType },
 			];
 		}
-		if (slot.slot === "case_list_column_expression") {
+		if (
+			slot.slot === "case_list_column_expression" &&
+			!searchResultCalculation
+		) {
 			const tab = detailTabForColumn(
 				module.caseListConfig,
 				slot.member.columnUuid,
@@ -1420,6 +1775,9 @@ export function slotContext(
 				module: moduleUuid,
 			});
 		if (
+			searchResultCalculation ||
+			slot.slot === "device_lookup_extra_value" ||
+			slot.slot === "device_lookup_result_key" ||
 			slot.slot === "case_detail_tab_rows" ||
 			slot.slot === "case_detail_tab_filter" ||
 			slot.slot === "case_detail_tab_condition" ||
@@ -1431,6 +1789,11 @@ export function slotContext(
 			// selector. An inline search also supplies the rows from which its
 			// worker just chose a case on every path into its detail.
 			supplies = detailEntrySupplies(doc, moduleUuid);
+			if (companionSearchStorage !== undefined)
+				supplies = {
+					...supplies,
+					searchResults: { module: moduleUuid },
+				};
 		}
 		if (
 			slot.slot === "search_input_predicate" ||
@@ -1442,6 +1805,81 @@ export function slotContext(
 				kind: "search",
 				module: moduleUuid,
 			});
+		if (isSearchChoiceSlot(slot.slot)) {
+			if (
+				input === undefined ||
+				!("options" in input) ||
+				input.options?.kind !== "query"
+			)
+				return undefined;
+			supplies = entryDatumSupplies(doc, {
+				kind: "search",
+				module: moduleUuid,
+			});
+			const ownName = moduleFormsReadSearch(module)
+				? (module.searchResultsName ?? "inline")
+				: undefined;
+			searchChoiceSuppliers = new Map(
+				loadedSearchModules(supplies).flatMap((supplier) => {
+					const name = doc.modules[supplier].searchResultsName ?? "inline";
+					return name === ownName ? [] : [[supplier, name] as const];
+				}),
+			);
+			const addresses = searchChoiceSuppliers.size
+				? searchSupplierAddresses(doc.modules)
+				: undefined;
+			const earlierInputs = [...searchChoiceSuppliers.keys()].flatMap(
+				(supplier) =>
+					(doc.modules[supplier].caseListConfig?.searchInputs ?? []).map(
+						(input) => ({
+							uuid: input.uuid,
+							name: input.name,
+							supplier,
+							supplierId: addresses?.get(supplier),
+							data_type: searchInputRuntimeValueType(input),
+							...(parentPathSearchRequestKey(input) !== undefined && {
+								matchingOnly: true as const,
+							}),
+						}),
+					),
+			);
+			profile = slotProfile(
+				"form",
+				"global",
+				["SU", "HQ", "PV"],
+				slot.slot === "search_choice_rows"
+					? { kind: "value", many: true }
+					: { kind: "value" },
+				{
+					formAnswers: false,
+					caseData: true,
+					searchInputs: [...searchInputs, ...earlierInputs],
+				},
+			);
+			if (
+				slot.slot !== "search_choice_rows" &&
+				"member" in slot &&
+				"searchInputUuid" in slot.member
+			) {
+				const source = input.options.rows;
+				const base = slotContext(
+					doc,
+					{ ...slot, slot: "search_choice_rows", member: slot.member },
+					lookupTables,
+					options,
+				);
+				if (!base) return undefined;
+				projectedNode = projectedNodeKind(source);
+				projectedLookupColumn = projectedTableColumn(source);
+				let selected = source;
+				while (selected.kind === "filtered-nodes") selected = selected.of;
+				const row =
+					selected.kind === "project"
+						? undefined
+						: expressionRowScope(selected, base);
+				rows = row ? [row] : [];
+			}
+		}
 		if (slot.slot === "search_input_options") {
 			if (
 				input === undefined ||
@@ -1463,7 +1901,8 @@ export function slotContext(
 					"search_input_required_when",
 					"search_input_validation_rule",
 				].includes(slot.slot) &&
-				(input.kind === "hidden" || input.kind === "address")
+				(input.kind === "hidden" ||
+					(input.kind === "address" && slot.slot !== "search_input_default"))
 			)
 				return undefined;
 			if (
@@ -1473,9 +1912,6 @@ export function slotContext(
 			)
 				profile = {
 					...profile,
-					...(input.kind === "simple" &&
-						input.type === "text" &&
-						input.hidden !== true && { searchTextDefault: true }),
 					expectation: {
 						kind: "value",
 						type: SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES[input.type],
@@ -1488,6 +1924,19 @@ export function slotContext(
 		// The case list's search text is session data a form's questions and
 		// Connect settings read; a record slot has no spelling of it.
 		caseListSearchText: profile.ruleSet === "form" && profile.scope === "form",
+		// The companion lookup counts are nodes of the session instance Core
+		// builds from the entry's frame (`SessionInstanceBuilder.addUserQueryData`),
+		// so every expression evaluated on that frame reads them: the form's own
+		// logic, its opening values as the session computes them
+		// (`CommCareSession.setComputedDatum`) and its links after it submits
+		// (`CommCareSession.finishExecuteAndPop`).
+		caseListLookupCounts:
+			profile.ruleSet === "form" &&
+			(profile.scope === "form" ||
+				(slot.entity === "form" &&
+					(slot.slot === "form_entry_value" ||
+						slot.slot === "form_link_condition" ||
+						slot.slot === "form_link_datum_xpath"))),
 		// The window width reaches only a request that loads a menu or a list:
 		// every module slot and a form's display condition, never a slot a form
 		// evaluates (questions, Connect, case operations, links, choice filters).
@@ -1500,8 +1949,52 @@ export function slotContext(
 		profile.caseListSearchText && formUuid !== undefined
 			? caseListLookupCountSource(doc, formUuid)
 			: undefined;
+	let alwaysPresentedStartingChoice = false;
+	let initializesChoiceOnEntry = false;
+	if (
+		slot.entity === "field" &&
+		slot.slot === "default_value" &&
+		form !== undefined
+	) {
+		const start = form.fields.get(slot.uuid);
+		if (start?.choices !== undefined) {
+			let visible =
+				start.choices.kind === "inline" &&
+				!start.receivesOpeningAssignment &&
+				form.controlOrder === undefined;
+			let current: FormStructureField | undefined = start;
+			const seen = new Set<Uuid>();
+			while (current && !seen.has(current.uuid)) {
+				seen.add(current.uuid);
+				const field = doc.fields[current.uuid];
+				if (!field || field.kind === "repeat") break;
+				if (
+					"relevant" in field &&
+					field.relevant !== undefined &&
+					field.relevant.kind !== "match-all"
+				)
+					visible = false;
+				if (current.parent === form.formUuid) {
+					alwaysPresentedStartingChoice = visible;
+					initializesChoiceOnEntry = true;
+					break;
+				}
+				current = form.fields.get(current.parent);
+			}
+		}
+	}
 	return {
 		slot,
+		...(alwaysPresentedStartingChoice && {
+			alwaysPresentedStartingChoice: true,
+		}),
+		...(initializesChoiceOnEntry && { initializesChoiceOnEntry: true }),
+		...(slot.entity === "module" &&
+			module.searchResultsName !== undefined && {
+				searchResultsName: module.searchResultsName,
+			}),
+		...(companionSearchStorage !== undefined && { companionSearchStorage }),
+		...(searchChoiceSuppliers?.size && { searchChoiceSuppliers }),
 		...(lookupCountSource && { caseListLookupCountSource: lookupCountSource }),
 		...(slot.entity === "module" &&
 			slot.slot === "case_detail_tab_condition" &&
@@ -1515,6 +2008,8 @@ export function slotContext(
 				runsOnSearchResults: true,
 			}),
 		profile,
+		...(projectedNode && { projectedNode }),
+		...(projectedLookupColumn && { projectedLookupColumn }),
 		facts,
 		...(form === undefined ? {} : { form }),
 		...(sourceNode === undefined

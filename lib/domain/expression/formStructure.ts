@@ -8,7 +8,9 @@ import {
 	type FormType,
 	formBehaviorTextsOf,
 	formLinkEntries,
+	orderedCaseOperations,
 } from "../forms";
+import { capturesDeviceLocation } from "../locationCapture";
 import type { LookupTableId } from "../lookupIds";
 import { moduleUuidOfForm } from "../postSubmit";
 import type { QueryRepeatPlacement, RowTiming } from "../queryRepeatPlacement";
@@ -33,6 +35,7 @@ export type FormStructureChoices =
 	  }
 	| { readonly kind: "cases"; readonly caseType: string }
 	| { readonly kind: "available-cases" }
+	| { readonly kind: "query" }
 	| { readonly kind: "lookup"; readonly tableId: LookupTableId };
 
 /** The declarations a form expression can bind, without expression text or a
@@ -43,6 +46,7 @@ export interface FormStructureField {
 	readonly kind: FieldKind;
 	readonly parent: Uuid;
 	readonly repeatMode?: RepeatMode;
+	readonly retainsCountCarrier?: true;
 	readonly activityKind?: ConnectActivity["kind"];
 	/** A query repeat's held placement (its stored `placement`), absent where
 	 * it holds none. */
@@ -50,6 +54,7 @@ export interface FormStructureField {
 	readonly rowTiming?: RowTiming;
 	/** A Hidden Value's value slot, absent where it holds neither. Where both slots are present, the calculation supplies the final answer. */
 	readonly hiddenValueSource?: "calculate" | "default_value";
+	readonly receivesOpeningAssignment?: true;
 	readonly textInput?: Pick<TextField, "keypad" | "addressLookup">;
 	readonly choices?: FormStructureChoices;
 	readonly proseSlots?: readonly (
@@ -63,10 +68,12 @@ export interface FormStructureField {
 }
 
 export interface FormStructure extends FormBehaviorTexts {
+	readonly metadataHasLocation?: boolean;
 	readonly dataRootName?: string;
 	readonly formUuid: Uuid;
 	readonly moduleUuid: Uuid;
 	readonly type: FormType;
+	readonly caseOperationRepeats?: ReadonlyMap<Uuid, Uuid | undefined>;
 	readonly fields: ReadonlyMap<Uuid, FormStructureField>;
 	/** Submitted data order. Worker controls follow controlOrder where it differs. */
 	readonly fieldOrder: ReadonlyMap<Uuid, readonly Uuid[]>;
@@ -103,6 +110,7 @@ export function formStructure(
 	if (form === undefined || moduleUuid === undefined) return undefined;
 	const layout = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
 	const fields = new Map<Uuid, FormStructureField>();
+	const assigned = new Set(form.openingAssignments?.map(({ field }) => field));
 	const controlOrder = layout.independent
 		? new Map<Uuid, readonly Uuid[]>()
 		: undefined;
@@ -123,6 +131,7 @@ export function formStructure(
 				uuid,
 				id: field.id,
 				kind: field.kind,
+				...(assigned.has(uuid) && { receivesOpeningAssignment: true as const }),
 				...(field.kind === "connect_activity" && {
 					activityKind: field.activity.kind,
 				}),
@@ -155,6 +164,11 @@ export function formStructure(
 				}),
 				...(field.kind === "repeat" ? { repeatMode: field.repeat_mode } : {}),
 				...(field.kind === "repeat" &&
+					field.repeat_mode === "count_bound" &&
+					field.countCarrier === "retained" && {
+						retainsCountCarrier: true as const,
+					}),
+				...(field.kind === "repeat" &&
 				field.repeat_mode === "query_bound" &&
 				field.placement !== undefined
 					? { heldQueryPlacement: field.placement }
@@ -181,7 +195,7 @@ export function formStructure(
 										? { kind: "cases" as const, caseType: choices.caseType }
 										: choices.kind === "lookup"
 											? { kind: "lookup" as const, tableId: choices.tableId }
-											: { kind: "available-cases" as const },
+											: { kind: choices.kind },
 						}),
 			});
 			if (["group", "section", "repeat"].includes(field.kind)) visit(uuid);
@@ -189,7 +203,14 @@ export function formStructure(
 	};
 	visit(formUuid);
 	const result: FormStructure = {
+		caseOperationRepeats: new Map(
+			orderedCaseOperations(form).map(({ uuid, forEach }) => [
+				uuid,
+				forEach?.repeat,
+			]),
+		),
 		formUuid,
+		metadataHasLocation: capturesDeviceLocation(doc, form),
 		...(form.dataRootName !== undefined && { dataRootName: form.dataRootName }),
 		moduleUuid,
 		type: form.type,

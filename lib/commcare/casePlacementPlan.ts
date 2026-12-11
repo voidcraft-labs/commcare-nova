@@ -1,8 +1,8 @@
 import {
 	bareRead,
+	basicCreatedNameCalendarDay,
 	basicOwnExternalIdDayValue,
 	basicOwnNameCalendarDay,
-	basicOwnPropertyCalendarDay,
 	caseSlotFacts,
 } from "@/lib/domain/basicCaseSlots";
 import { formCaseEntryPlan } from "./formCaseEntryPlan";
@@ -45,6 +45,10 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { chainLoadOfTarget } from "@/lib/domain/advancedEntryDatums";
+import {
+	caseNameCalendarDayRead,
+	caseWriteCalendarDayRead,
+} from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import type { Expression } from "@/lib/domain/expression/types";
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
@@ -86,15 +90,16 @@ import type {
 } from "./types";
 import { DERIVED_WIRE_IDENTITY, type WireIdentity } from "./wireIdentity";
 import {
-	type AttachmentUrlTarget,
+	type CaptureUrlTarget,
 	captureUrlNodePath,
 } from "./xform/captureUrlNode";
 import {
 	authoredCaseChangePaths,
+	type CaseOperationSite,
 	collectFieldLocations,
 } from "./xform/caseOps";
 import { datetimeCaseValuePath } from "./xform/datetimeCaseValue";
-import { FormPath } from "./xform/formPath";
+import { descendFormPathIntoField, FormPath } from "./xform/formPath";
 import {
 	advancedOwnerNodeValue,
 	planGeneratedNodes,
@@ -145,6 +150,152 @@ export interface AppendedBlockName {
 	/** `case`, `subcase_<i>`, `commcare_usercase` or `case_<tag>`. */
 	readonly name: string;
 	readonly placement: CasePlacement;
+}
+
+/** Operations for the case blocks HQ appends to the primary instance root,
+ * in the same order as the compiled actions. A subcase already carried by
+ * source uses its source position, even when HQ also manages its settings. */
+export function appendedRootCaseOperations(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+	plan: FormCaseWirePlan,
+	placements: ReadonlyMap<PlacementSubjectKey, PlannedPlacement>,
+): readonly Uuid[] {
+	const subcases =
+		plan.kind === "basic"
+			? new Map(
+					planBasicSubcases(doc, formUuid).map((subcase) => [
+						subcase.index,
+						subcase,
+					]),
+				)
+			: undefined;
+	return plan.appendedNames.flatMap(({ scope, placement }) => {
+		if (scope.segments().length !== 1) return [];
+		if (placement.kind === "advanced")
+			return operations.flatMap(({ uuid }) => {
+				const assigned = placements.get(uuid)?.placement;
+				return assigned?.kind === "advanced" && assigned.tag === placement.tag
+					? [uuid]
+					: [];
+			});
+		if (placement.kind !== "basic") return [];
+		if (placement.slot === "subcase") {
+			const subcase = subcases?.get(placement.index);
+			if (!subcase || subcase.inSource) return [];
+			return [
+				subcase.operationUuid,
+				...operations.flatMap(({ uuid }) =>
+					placements.get(uuid)?.sharesWith === subcase.operationUuid
+						? [uuid]
+						: [],
+				),
+			];
+		}
+		if (placement.slot === "own") {
+			const own = operations.find(({ action }) => action === "own");
+			if (own === undefined) return [];
+			const assigned = placements.get(own.uuid)?.placement;
+			return assigned?.kind === "basic" && assigned.slot === "own"
+				? [own.uuid]
+				: [];
+		}
+		if (placement.slot !== "usercase") return [];
+		const worker = operations.find(({ uuid }) => {
+			const assigned = placements.get(uuid)?.placement;
+			return assigned?.kind === "basic" && assigned.slot === "usercase";
+		});
+		return worker === undefined ? [] : [worker.uuid];
+	});
+}
+
+/** Physical primary transaction of each HQ-managed case change. The
+ * append plan supplies the wrapper or row, and the source Save to Case
+ * emitter supplies the corresponding authored positions. */
+export function managedCaseOperationSites(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	plan: FormCaseWirePlan,
+): readonly CaseOperationSite[] {
+	const form = doc.forms[formUuid];
+	if (form === undefined) return [];
+	const operations = orderedCaseOperations(form);
+	const placements = planPlacements(doc, formUuid).placements;
+	const subcases =
+		plan.kind === "basic" ? planBasicSubcases(doc, formUuid) : [];
+	let nextSubcase = 0;
+	return plan.appendedNames.flatMap(({ scope, name, placement }) => {
+		let operation: CaseOperation | undefined;
+		let casePath: FormPath;
+		if (placement.kind === "advanced") {
+			operation = operations.find(({ uuid }) => {
+				const assigned = placements.get(uuid);
+				return (
+					assigned?.sharesWith === undefined &&
+					assigned?.placement.kind === "advanced" &&
+					assigned.placement.tag === placement.tag
+				);
+			});
+			casePath = placement.row
+				? scope.child("case")
+				: scope.child(name).child("case");
+		} else if (placement.kind === "basic") {
+			if (placement.slot === "subcase" || placement.slot === "subcase-row") {
+				const subcase = subcases[nextSubcase++];
+				if (subcase === undefined || subcase.inSource) return [];
+				operation = operations.find(
+					({ uuid }) => uuid === subcase.operationUuid,
+				);
+			} else if (placement.slot === "own") {
+				operation = operations.find(({ action }) => action === "own");
+			} else if (placement.slot === "usercase") {
+				operation = operations.find(({ uuid }) => {
+					const assigned = placements.get(uuid)?.placement;
+					return assigned?.kind === "basic" && assigned.slot === "usercase";
+				});
+			}
+			casePath =
+				name === "case" ? scope.child(name) : scope.child(name).child("case");
+		} else return [];
+		if (operation === undefined) return [];
+		const primary: CaseOperationSite = {
+			operation: operation.uuid,
+			casePath,
+			creates:
+				operation.action === "create" ||
+				(operation.action === "own" && form.type === "registration"),
+		};
+		// Each linked update gets a separate native transaction. Use the
+		// operation that writes it even if other operations share its load.
+		const parent = placement.kind === "advanced" ? casePath.parent() : scope;
+		const related: CaseOperationSite[] = [];
+		for (const candidate of operations) {
+			const assignment = placements.get(candidate.uuid);
+			if (
+				candidate.uuid !== operation.uuid &&
+				assignment?.sharesWith !== operation.uuid
+			)
+				continue;
+			const chains = new Set<string>();
+			for (const write of candidate.writes ?? []) {
+				const via = write.via?.map(({ identifier }) => identifier);
+				if (via === undefined) continue;
+				const key = via.join("/");
+				if (chains.has(key)) continue;
+				chains.add(key);
+				let path = parent.child("parents");
+				for (const identifier of via) path = path.child(identifier);
+				related.push({
+					operation: candidate.uuid,
+					casePath: path.child("case"),
+					creates: false,
+					via,
+				});
+			}
+		}
+		return [primary, ...related];
+	});
 }
 
 /**
@@ -203,7 +354,9 @@ export interface PlanFormCaseWireOptions {
 	 * project space to build an address from, so a basic slot's link write
 	 * is withheld rather than emitted against a guess.
 	 */
-	readonly attachmentTarget?: AttachmentUrlTarget | null;
+	readonly attachmentTarget?: CaptureUrlTarget | null;
+	/** Preview keeps the same case actions and supplies its own attachment URLs. */
+	readonly captures?: true;
 	/** Plans the form as a basic form whatever its menu's kind
 	 *  (`placement.ts::PlanPlacementsOptions.moduleKind`). */
 	readonly moduleKind?: "basic";
@@ -214,10 +367,7 @@ export interface PlanFormCaseWireOptions {
 
 const plans = new WeakMap<
 	BlueprintDoc,
-	Map<
-		string,
-		Map<WireIdentity, Map<AttachmentUrlTarget | null, FormCaseWirePlan>>
-	>
+	Map<string, Map<WireIdentity, Map<boolean, FormCaseWirePlan>>>
 >();
 
 /** The wire plan of `formUuid`'s case changes. */
@@ -226,7 +376,8 @@ export function planFormCaseWire(
 	formUuid: Uuid,
 	options: PlanFormCaseWireOptions = {},
 ): FormCaseWirePlan {
-	const target = options.attachmentTarget ?? null;
+	const captures =
+		options.captures === true || options.attachmentTarget != null;
 	let forms = plans.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
@@ -239,22 +390,22 @@ export function planFormCaseWire(
 		byIdentity = new Map();
 		forms.set(formKey, byIdentity);
 	}
-	let byTarget = byIdentity.get(identity);
-	if (byTarget === undefined) {
-		byTarget = new Map();
-		byIdentity.set(identity, byTarget);
+	let byCaptureSetting = byIdentity.get(identity);
+	if (byCaptureSetting === undefined) {
+		byCaptureSetting = new Map();
+		byIdentity.set(identity, byCaptureSetting);
 	}
-	const known = byTarget.get(target);
+	const known = byCaptureSetting.get(captures);
 	if (known !== undefined) return known;
-	const plan = buildPlan(doc, formUuid, target, options.moduleKind, identity);
-	byTarget.set(target, plan);
+	const plan = buildPlan(doc, formUuid, captures, options.moduleKind, identity);
+	byCaptureSetting.set(captures, plan);
 	return plan;
 }
 
 function buildPlan(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-	attachmentTarget: AttachmentUrlTarget | null,
+	captures: boolean,
 	moduleKind: "basic" | undefined,
 	identity: WireIdentity,
 ): FormCaseWirePlan {
@@ -330,7 +481,7 @@ function buildPlan(
 			);
 		const path = fieldPath(source.field);
 		if (source.link) {
-			if (attachmentTarget === null) return null;
+			if (!captures) return null;
 			return captureUrlNodePath(nodes, source.field, path).toXPath();
 		}
 		// A case name or an external id reads the question's trimmed sibling
@@ -357,6 +508,17 @@ function buildPlan(
 		)
 			return datetimeCaseValuePath(nodes, source.field, path).toXPath();
 		return path.toXPath();
+	};
+	/** The question a basic create's `name_update` names: a calendar day's
+	 *  own question, read as it is (`basicCreatedNameCalendarDay`), else the
+	 *  name's question by `questionPath`. */
+	const createNamePath = (operation: CaseOperation): string | null => {
+		if (operation.name === undefined) return null;
+		const day = basicCreatedNameCalendarDay({ doc, form }, operation);
+		const field = day === undefined ? undefined : bareRead(day);
+		return field === undefined
+			? questionPath(operation.name, "case_name")
+			: fieldPath(field).toXPath();
 	};
 	const condition = (
 		expression: Expression | undefined,
@@ -447,12 +609,10 @@ function buildPlan(
 				formKind === "basic" && operation.action === "own"
 					? caseSlotFacts(doc, formUuid)
 					: undefined;
-			const calendarDay = facts && basicOwnPropertyCalendarDay(facts, write);
+			const calendarDay = caseWriteCalendarDayRead(doc, write.value);
 			const day =
-				facts === undefined
-					? undefined
-					: (basicOwnExternalIdDayValue(facts, write)?.field ??
-						(calendarDay === undefined ? undefined : bareRead(calendarDay)));
+				(facts && basicOwnExternalIdDayValue(facts, write)?.field) ??
+				(calendarDay && bareRead(calendarDay));
 			put(
 				key,
 				write.value,
@@ -542,7 +702,7 @@ function buildPlan(
 				own: true,
 				repeat: undefined,
 			});
-			const namePath = questionPath(own.name, "case_name");
+			const namePath = createNamePath(own);
 			if (namePath !== null)
 				actions.open_case.name_update.question_path = namePath;
 		}
@@ -589,11 +749,12 @@ function buildPlan(
 		const repeat = op.forEach?.repeat;
 		const close = sharingClose.get(op.uuid);
 		const caseProperties = updateMap(op);
+		const identifier = op.links?.[0]?.identifier;
 		return {
 			doc_type: "OpenSubCaseAction",
 			case_type: op.caseType,
 			name_update: {
-				question_path: questionPath(op.name, "case_name") ?? "",
+				question_path: createNamePath(op) ?? "",
 				update_mode: "always",
 			},
 			// HQ's build names the index `parent` when the action holds none
@@ -601,7 +762,8 @@ function buildPlan(
 			// 'parent'`); the empty id keeps the bytes every Nova app holds. An
 			// app brought in that stores `parent` is stored anew at its first
 			// publish with the same index built (`case-settings-respelled`).
-			reference_id: "",
+			reference_id:
+				identifier === undefined || identifier === "parent" ? "" : identifier,
 			case_properties: caseProperties,
 			repeat_context: repeat === undefined ? "" : scopeOf(repeat).toXPath(),
 			// A several-case form's field-written child keeps its subcase with
@@ -613,7 +775,10 @@ function buildPlan(
 				close === undefined || subcase.inSource
 					? neverCondition()
 					: condition(close.condition, { own: false, repeat }),
-			condition: condition(op.condition, { own: false, repeat }),
+			condition:
+				op.condition?.kind === "match-none"
+					? neverCondition()
+					: condition(op.condition, { own: false, repeat }),
 		};
 	});
 
@@ -642,7 +807,8 @@ function buildPlan(
 	const writesOwnBlock =
 		opensCase ||
 		(CASE_LOADING_FORM_TYPES.has(form.type) &&
-			actions.update_case.condition.type !== "never" &&
+			(actions.update_case.condition.type !== "never" ||
+				actions.close_case.condition.type !== "never") &&
 			!severalCasesForm(doc, form, moduleUuid));
 	if (writesOwnBlock)
 		appendedNames.push({
@@ -786,15 +952,21 @@ function advancedPlan(input: AdvancedPlanInput): AdvancedFormCaseWirePlan {
 		else if (openOfTag.has(ownClose.placement.tag)) ownOpenClose = stated;
 	}
 
-	const load_update_cases = advanced.loads.map(
-		(load, i): LoadUpdateAction => ({
+	const load_update_cases = advanced.loads.map((load, i): LoadUpdateAction => {
+		const retained =
+			load.selection?.source.kind === "choose"
+				? undefined
+				: load.selection?.automaticDetailsMenu;
+		return {
 			doc_type: "LoadUpdateAction",
 			case_type: load.caseType,
 			case_tag: load.tag,
 			details_module:
-				load.listModule === null
-					? null
-					: identity.moduleUniqueId(load.listModule),
+				load.listModule !== null
+					? identity.moduleUniqueId(load.listModule)
+					: retained?.kind === "menu"
+						? identity.moduleUniqueId(retained.module)
+						: (retained?.id ?? null),
 			case_properties: loadProperties[i] ?? {},
 			preload: openingMap(
 				openingAssignmentsInRunOrder(
@@ -846,8 +1018,8 @@ function advancedPlan(input: AdvancedPlanInput): AdvancedFormCaseWirePlan {
 			load_case_from_fixture: null,
 			show_product_stock: false,
 			product_program: "",
-		}),
-	);
+		};
+	});
 
 	/** The tag of the action a link names: a chain load, or an earlier
 	 *  create's open action. */
@@ -930,6 +1102,9 @@ function advancedPlan(input: AdvancedPlanInput): AdvancedFormCaseWirePlan {
 			}),
 		);
 		const caseType = open.caseType;
+		const calendarNameRead = caseNameCalendarDayRead(doc, op.name);
+		const calendarNameField =
+			calendarNameRead === undefined ? undefined : bareRead(calendarNameRead);
 
 		appendedNames.push({
 			scope,
@@ -945,7 +1120,10 @@ function advancedPlan(input: AdvancedPlanInput): AdvancedFormCaseWirePlan {
 			case_type: caseType,
 			case_tag: open.tag,
 			name_update: {
-				question_path: questionPath(op.name, "case_name") ?? "",
+				question_path:
+					calendarNameField === undefined
+						? (questionPath(op.name, "case_name") ?? "")
+						: fieldPath(calendarNameField).toXPath(),
 				update_mode: "always",
 			},
 			case_properties: caseProperties,
@@ -1011,6 +1189,7 @@ export function saveToCaseBlocks(
 ): readonly SaveToCaseBlock[] {
 	const blocks: SaveToCaseBlock[] = [];
 	const authored = authoredCaseChangePaths(doc, formUuid);
+	const fields = collectFieldLocations(doc, formUuid);
 	const { placements } = planPlacements(
 		doc,
 		formUuid,
@@ -1026,7 +1205,9 @@ export function saveToCaseBlocks(
 			key === "own-close"
 				? { kind: "own-close" }
 				: { kind: "operation", operationUuid: key };
-		const repeat = planned.placement.repeat;
+		const parent = planned.placement.parent ?? planned.placement.repeat;
+		const path = parent === undefined ? undefined : fields.get(parent)?.path;
+		const field = parent === undefined ? undefined : doc.fields[parent];
 		const authoredPath =
 			subject.kind === "operation"
 				? authored.get(subject.operationUuid)?.path
@@ -1034,10 +1215,9 @@ export function saveToCaseBlocks(
 		blocks.push({
 			subject,
 			scope:
-				repeat === undefined
+				path === undefined || field === undefined
 					? FormPath.root(doc.forms[formUuid]?.dataRootName)
-					: (repeatRowPath(doc, formUuid, repeat) ??
-						FormPath.root(doc.forms[formUuid]?.dataRootName)),
+					: descendFormPathIntoField(field, path),
 			path: planned.placement.path,
 			held: planned.held,
 			...(authoredPath !== undefined && { authoredPath }),

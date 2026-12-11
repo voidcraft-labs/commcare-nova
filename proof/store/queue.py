@@ -187,13 +187,13 @@ EVERY = "every"
 # products, whole. A package names ``reader`` exactly where its test modules or conftests reach
 # ``proof.checks.readerbundle`` (``proof/lane/test_blocks.py``): its stored verdict then stands for the bundle it ran.
 PACKAGE_DATA = {
-    "proof/android": {"documents": ("proof/android/conftest.py", "DOCUMENTS")},
+    "proof/android": {"documents": ("proof/android/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/checks": {"documents": EVERY, "reader": EVERY},
     "proof/connect": {"documents": ("proof/connect/conftest.py", "DOCUMENTS")},
     "proof/diagnostics": {"documents": ("proof/diagnostics/test_native.py", "DOCUMENTS")},
     "proof/editors": {"documents": ("proof/editors/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/formplayer": {"documents": ("proof/formplayer/conftest.py", "DOCUMENTS"), "reader": EVERY},
-    "proof/hq": {"documents": ("proof/hq/conftest.py", "DOCUMENTS"), "native": EVERY},
+    "proof/hq": {"documents": ("proof/hq/conftest.py", "DOCUMENTS"), "native": EVERY, "reader": EVERY},
     "proof/lane": {"documents": EVERY, "native": EVERY},
     "proof/matrix": {"documents": ("proof/matrix/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/native": {
@@ -201,7 +201,7 @@ PACKAGE_DATA = {
         "native": EVERY,
         "reader": EVERY,
     },
-    "proof/rules": {"documents": ("proof/rules/conftest.py", "DOCUMENTS")},
+    "proof/rules": {"documents": ("proof/rules/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/store": {"documents": EVERY},
     "proof/views": {"documents": ("proof/views/conftest.py", "DOCUMENTS")},
     "proof/webapps": {"documents": ("proof/webapps/conftest.py", "DOCUMENTS"), "reader": EVERY},
@@ -253,6 +253,71 @@ def test_functions(path: Path) -> list[str]:
         if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
             tests += [item.name for item in node.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))]
     return [name for name in tests if name.startswith("test_")]
+
+
+def _marked_readers(decorators) -> tuple[str, ...] | None:
+    """The readers a test's own ``reader`` mark names (``proof.lane.readers.MARK``), none where it names every
+    one; ``None`` where the test carries no such mark."""
+    for decorator in decorators:
+        mark = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if not (
+            isinstance(mark, ast.Attribute)
+            and mark.attr == lane_readers.MARK
+            and isinstance(mark.value, ast.Attribute)
+            and mark.value.attr == "mark"
+        ):
+            continue
+        arguments = decorator.args if isinstance(decorator, ast.Call) else ()
+        return tuple(a.value for a in arguments if isinstance(a, ast.Constant) and isinstance(a.value, str))
+    return None
+
+
+def test_readers(path: Path) -> dict[str, frozenset[str]]:
+    """The served readers each test of a module starts, as its source states them, by the rule the collection
+    deselects by (``proof/conftest.py``): the readers of each reader-starting fixture it asks for by name
+    (``proof.lane.readers.FIXTURES``) with those its ``reader`` mark names, or, asking for none, the readers its
+    mark names with those each brings (every reader where the mark names none). A test that states neither starts
+    none here. One that reaches a reader through another fixture is still deselected by the collection, and the
+    gate then names its group as queued with no item (``proof.checks.sharding.verify``)."""
+    tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+    functions = [(node, ()) for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            functions += [
+                (item, node.decorator_list)
+                for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+            ]
+    found = {}
+    for function, inherited in functions:
+        if not function.name.startswith("test_"):
+            continue
+        asked = [*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs]
+        started = [lane_readers.FIXTURES[a.arg] for a in asked if a.arg in lane_readers.FIXTURES]
+        marked = _marked_readers(function.decorator_list)
+        if marked is None:
+            marked = _marked_readers(inherited)
+        if started:
+            found[function.name] = frozenset().union(*started) | lane_readers.with_brought(marked or ())
+        elif marked is not None:
+            found[function.name] = lane_readers.with_brought(marked) if marked else lane_readers.EVERY
+        else:
+            found[function.name] = frozenset()
+    return found
+
+
+def collects(name: str, readers: frozenset[str], proof_dir: Path = PROOF_DIR) -> bool:
+    """Whether a run that names ``readers`` collects an item of the package group ``name``, for the groups a
+    ``proof.checks.sharding.SPLIT`` module makes: a test it splits off, where the run names every reader the test
+    starts (``test_readers``), and the module's own group, where it names those of any test left in it. Every
+    other group is held to its package (``proof.lane.readers.PACKAGES``)."""
+    module, _, test = name.removeprefix("proof/").partition("::")
+    if module not in sharding.SPLIT:
+        return True
+    starts = test_readers(proof_dir / module)
+    if test:
+        return starts.get(test, frozenset()) <= readers
+    return any(needs <= readers for left, needs in starts.items() if left not in sharding.SPLIT[module])
 
 
 def package_groups(proof_dir: Path = PROOF_DIR) -> list[str]:
@@ -746,11 +811,13 @@ def queue_value(
 
 def queued_packages(builder: Builder, proof_dir: Path = PROOF_DIR) -> list[str]:
     """The package groups with a test module, but those of a package whose every test starts a reader the run
-    leaves out (``proof.lane.readers.PACKAGES``), of which such a run collects nothing."""
+    leaves out (``proof.lane.readers.PACKAGES``) and those a split module makes of tests that all start one
+    (``collects``), of which such a run collects nothing."""
     return [
         name
         for name in package_groups(proof_dir)
         if lane_readers.PACKAGES.get(lane_blocks.package_of(name), frozenset()) <= builder.readers
+        and collects(name, builder.readers, proof_dir)
     ]
 
 

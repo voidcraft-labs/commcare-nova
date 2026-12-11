@@ -1,0 +1,42 @@
+{
+	"appId": "d753ed80-c0a3-11f1-a219-7d68152e67a4",
+	"domain": "nova-proof",
+	"username": "matrix-lookup-publisher@example.org",
+	"answers": {
+		"/a/nova-proof/api/web-user/v1/?limit=100": {
+			"status": 200,
+			"headers": {
+				"Content-Type": "application/json; charset=utf-8"
+			},
+			"body": "{\"meta\": {\"limit\": 100, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 2}, \"objects\": [{\"assigned_location_ids\": [], \"default_phone_number\": null, \"email\": \"\", \"eulas\": \"[]\", \"first_name\": \"\", \"id\": \"40b0bc4f273945d797ad6a3c688ad1cc\", \"is_active_in_domain\": true, \"is_admin\": false, \"last_name\": \"\", \"permissions\": {\"access_all_locations\": true, \"access_api\": true, \"access_default_login_as_user\": false, \"access_mobile_endpoints\": true, \"access_release_management\": false, \"access_web_apps\": false, \"commcare_analytics_roles\": false, \"commcare_analytics_roles_list\": [], \"doc_type\": \"HqPermissions\", \"download_reports\": false, \"edit_apps\": true, \"edit_billing\": false, \"edit_commcare_analytics\": false, \"edit_commcare_users\": true, \"edit_data\": true, \"edit_data_dict\": false, \"edit_file_dropzone\": false, \"edit_groups\": false, \"edit_linked_configurations\": false, \"edit_locations\": false, \"edit_locked_questions_in_apps\": false, \"edit_messaging\": false, \"edit_motech\": false, \"edit_public_webforms\": false, \"edit_reports\": false, \"edit_shared_exports\": false, \"edit_ucrs\": false, \"edit_user_profile\": true, \"edit_user_profile_list\": [], \"edit_user_tableau_config\": false, \"edit_users_in_groups\": false, \"edit_users_in_locations\": false, \"edit_web_users\": true, \"limited_login_as\": false, \"login_as_all_users\": false, \"manage_attendance_tracking\": false, \"manage_data_registry\": false, \"manage_data_registry_list\": [], \"manage_domain_alerts\": false, \"report_an_issue\": true, \"view_apps\": false, \"view_commcare_analytics\": false, \"view_commcare_users\": true, \"view_data_dict\": false, \"view_data_registry_contents\": false, \"view_data_registry_contents_list\": [], \"view_file_dropzone\": false, \"view_groups\": false, \"view_locations\": false, \"view_report_list\": [], \"view_reports\": false, \"view_roles\": false, \"view_tableau\": false, \"view_tableau_list\": [], \"view_user_tableau_config\": false, \"view_web_users\": false, \"web_apps_list\": []}, \"phone_numbers\": [], \"primary_location_id\": \"\", \"profile\": \"\", \"resource_uri\": \"/a/nova-proof/api/web-user/v1/40b0bc4f273945d797ad6a3c688ad1cc/\", \"role\": \"API matrix-lookup-publisher@example.org\", \"tableau_role\": null, \"user_data\": {\"commcare_profile\": \"\"}, \"username\": \"matrix-lookup-publisher@example.org\"}, {\"assigned_location_ids\": [], \"default_phone_number\": null, \"email\": \"\", \"eulas\": \"[]\", \"first_name\": \"\", \"id\": \"190508378a8a457aa09ff5bb0a226c9a\", \"is_active_in_domain\": true, \"is_admin\": false, \"last_name\": \"\", \"permissions\": {\"access_all_locations\": true, \"access_api\": true, \"access_default_login_as_user\": false, \"access_mobile_endpoints\": true, \"access_release_management\": false, \"access_web_apps\": false, \"commcare_analytics_roles\": false, \"commcare_analytics_roles_list\": [], \"doc_type\": \"HqPermissions\", \"download_reports\": false, \"edit_apps\": true, \"edit_billing\": false, \"edit_commcare_analytics\": false, \"edit_commcare_users\": false, \"edit_data\": false, \"edit_data_dict\": false, \"edit_file_dropzone\": false, \"edit_groups\": false, \"edit_linked_configurations\": false, \"edit_locations\": true, \"edit_locked_questions_in_apps\": false, \"edit_messaging\": false, \"edit_motech\": false, \"edit_public_webforms\": false, \"edit_reports\": false, \"edit_shared_exports\": false, \"edit_ucrs\": false, \"edit_user_profile\": true, \"edit_user_profile_list\": [], \"edit_user_tableau_config\": false, \"edit_users_in_groups\": false, \"edit_users_in_locations\": false, \"edit_web_users\": false, \"limited_login_as\": false, \"login_as_all_users\": false, \"manage_attendance_tracking\": false, \"manage_data_registry\": false, \"manage_data_registry_list\": [], \"manage_domain_alerts\": false, \"report_an_issue\": true, \"view_apps\": false, \"view_commcare_analytics\": false, \"view_commcare_users\": false, \"view_data_dict\": false, \"view_data_registry_contents\": false, \"view_data_registry_contents_list\": [], \"view_file_dropzone\": false, \"view_groups\": false, \"view_locations\": false, \"view_report_list\": [], \"view_reports\": false, \"view_roles\": false, \"view_tableau\": false, \"view_tableau_list\": [], \"view_user_tableau_config\": false, \"view_web_users\": false, \"web_apps_list\": []}, \"phone_numbers\": [], \"primary_location_id\": \"\", \"profile\": \"\", \"resource_uri\": \"/a/nova-proof/api/web-user/v1/190508378a8a457aa09ff5bb0a226c9a/\", \"role\": \"API matrix-reader@example.org\", \"tableau_role\": null, \"user_data\": {\"commcare_profile\": \"\"}, \"username\": \"matrix-reader@example.org\"}]}"
+		},
+		"/a/nova-proof/api/domain_usernames/v1/?limit=1000": {
+			"status": 200,
+			"headers": {
+				"Content-Type": "application/json"
+			},
+			"body": "{\"meta\": {\"limit\": 1000, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 4}, \"objects\": [{\"user_id\": \"proof-worker-id\", \"user_name\": \"proof-worker\"}, {\"user_id\": \"40b0bc4f273945d797ad6a3c688ad1cc\", \"user_name\": \"matrix-lookup-publisher@example.org\"}, {\"user_id\": \"190508378a8a457aa09ff5bb0a226c9a\", \"user_name\": \"matrix-reader@example.org\"}, {\"user_id\": \"proof-web-user\", \"user_name\": \"proof-editor@example.com\"}]}"
+		},
+		"/a/nova-proof/api/user/v1/proof-worker-id/": {
+			"status": 400,
+			"headers": {
+				"Content-Type": "application/json"
+			},
+			"body": "{\"error\": \"The object 'CommCareUser(username=proof-worker@nova-proof.commcarehq.org)' has an empty attribute 'email' and doesn't allow a default or null value.\"}"
+		},
+		"/a/nova-proof/phone/restore/?as=proof-worker%40nova-proof.commcarehq.org&overwrite_cache=true": {
+			"status": 200,
+			"headers": {
+				"Content-Type": "text/xml; charset=utf-8"
+			},
+			"body": "<OpenRosaResponse xmlns=\"http://openrosa.org/http/response\"><message nature=\"ota_restore_success\">Successfully restored account proof-worker!</message><Sync xmlns=\"http://commcarehq.org/sync\"><restore_id>edfa4480c0a311f1858e2787a00e69b2</restore_id></Sync><Registration xmlns=\"http://openrosa.org/user/registration\"><username>proof-worker</username><password /><uuid>proof-worker-id</uuid><date /><user_data><data key=\"commcare_first_name\" /><data key=\"commcare_last_name\" /><data key=\"commcare_phone_number\" /><data key=\"commcare_profile\" /><data key=\"commcare_project\">nova-proof</data><data key=\"commcare_user_type\">commcare</data></user_data></Registration><fixture id=\"user-groups\" user_id=\"proof-worker-id\"><groups /></fixture><fixture id=\"item-list:crop-types\" user_id=\"proof-worker-id\"><crop-types_list><crop-types><id>maize</id><name>Maize</name></crop-types><crop-types><id>beans</id><name>Beans</name></crop-types></crop-types_list></fixture><fixture id=\"item-list:districts\" user_id=\"proof-worker-id\"><districts_list><districts><id>d1</id><name>Upper valley</name></districts><districts><id>d2</id><name>Lower valley</name></districts></districts_list></fixture><fixture id=\"item-list:seasons\" user_id=\"proof-worker-id\"><seasons_list><seasons><id>long</id><name>Long rains</name></seasons><seasons><id>short</id><name>Short rains</name></seasons></seasons_list></fixture><schema id=\"item-list:villages\"><indices><index>district</index></indices></schema><fixture id=\"item-list:villages\" user_id=\"proof-worker-id\" indexed=\"true\"><villages_list><villages><id>v1</id><name>Kalama</name><district>d1</district></villages><villages><id>v3</id><name>Rusumo</name><district>d2</district></villages></villages_list></fixture></OpenRosaResponse>"
+		},
+		"/a/nova-proof/api/lookup_table/v1/8c87c5c4fc3446ca88742cca2fec13f3/": {
+			"status": 200,
+			"headers": {
+				"Content-Type": "application/json; charset=utf-8"
+			},
+			"body": "{\"fields\": [{\"field_name\": \"id\", \"properties\": []}, {\"field_name\": \"name\", \"properties\": []}, {\"field_name\": \"district\", \"properties\": []}], \"id\": \"8c87c5c4fc3446ca88742cca2fec13f3\", \"is_global\": false, \"item_attributes\": [], \"resource_uri\": \"\", \"tag\": \"villages\"}"
+		}
+	}
+}

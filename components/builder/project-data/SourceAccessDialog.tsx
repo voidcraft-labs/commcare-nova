@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/shadcn/button";
+import { Checkbox } from "@/components/shadcn/checkbox";
 import {
 	Dialog,
 	DialogBody,
@@ -13,12 +14,16 @@ import {
 import { Input } from "@/components/shadcn/input";
 import {
 	attestSourceWorkbookAction,
+	beginSourceLookupWorkbookCheckAction,
+	discardSourceWorkbookAction,
 	inspectInlineSourceRowAction,
 	inspectManagedLookupWorkerAction,
 	readSourceWorkbookReceiptAction,
 } from "@/lib/deployment/managedInventoryActions";
 import type { SourceWorkbookReceipt } from "@/lib/deployment/managedLookupObservation";
 import type { LookupTableSnapshot } from "@/lib/lookup/types";
+import { CONFIRM_HQ_WORKBOOK_DOWNLOAD } from "@/lib/publish/managedData";
+import { useSelectedWorkbookUpload } from "./uploadSelectedLookupWorkbook";
 
 type Inspection = Extract<
 	Awaited<ReturnType<typeof inspectManagedLookupWorkerAction>>,
@@ -34,6 +39,10 @@ export function SourceAccessDialog({
 }) {
 	const [name, setName] = useState("");
 	const [file, setFile] = useState<File | null>(null);
+	const [uploadId, setUploadId] = useState<string | null>(null);
+	const [workbookReview, setWorkbookReview] = useState<string | null>(null);
+	const [downloadConfirmed, setDownloadConfirmed] = useState(false);
+	const [refreshInventory, setRefreshInventory] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
 	const [receipt, setReceipt] = useState<SourceWorkbookReceipt | null>(null);
@@ -48,14 +57,22 @@ export function SourceAccessDialog({
 	const version = useRef(0);
 	const projectId = table.projectId,
 		id = table.id;
+	const uploadWorkbook = useSelectedWorkbookUpload(projectId, id);
 	useEffect(() => {
 		const token = ++version.current;
 		const load = async () => {
 			try {
 				const result = await readSourceWorkbookReceiptAction(projectId, id);
 				if (token !== version.current) return;
-				if (result.ok) setReceipt(result.receipt);
-				else setError(result.message);
+				if (result.ok) {
+					setReceipt(result.receipt);
+					if (result.recovery) {
+						setUploadId(result.recovery.uploadId);
+						setWorkbookReview(result.recovery.review);
+						setDownloadConfirmed(true);
+						setRefreshInventory(true);
+					}
+				} else setError(result.message);
 			} catch {
 				if (token === version.current)
 					setError(
@@ -68,7 +85,7 @@ export function SourceAccessDialog({
 			++version.current;
 		};
 	}, [projectId, id]);
-	const run = async (mode: "worker" | "workbook") => {
+	const run = async (mode: "worker" | "workbook" | "open-workbook") => {
 		const token = ++version.current;
 		setPending(true);
 		setError("");
@@ -83,13 +100,63 @@ export function SourceAccessDialog({
 				if (token !== version.current) return;
 				if (result.ok) setInspection(result.inspection);
 				else setError(result.message);
-			} else if (file) {
-				const form = new FormData();
-				form.set("workbook", file);
-				const result = await attestSourceWorkbookAction(projectId, id, form);
+			} else if (mode === "open-workbook") {
+				if (uploadId && workbookReview) {
+					const discarded = await discardSourceWorkbookAction(
+						projectId,
+						id,
+						uploadId,
+						workbookReview,
+					);
+					if (token !== version.current) return;
+					if (!discarded.ok) {
+						setError(discarded.message);
+						return;
+					}
+					setUploadId(null);
+					setWorkbookReview(null);
+					setFile(null);
+				}
+				const result = await beginSourceLookupWorkbookCheckAction(
+					projectId,
+					id,
+				);
 				if (token !== version.current) return;
-				if (result.ok) setReceipt(result.receipt);
-				else setError(result.message);
+				if (result.ok) {
+					setWorkbookReview(result.token);
+					setDownloadConfirmed(false);
+					setRefreshInventory(false);
+					setFile(null);
+					setUploadId(null);
+				} else setError(result.message);
+			} else if ((file || uploadId) && workbookReview && downloadConfirmed) {
+				let selectedUpload = uploadId;
+				if (!selectedUpload) {
+					if (!file) return;
+					const uploaded = await uploadWorkbook(
+						{ purpose: "inspect", review: workbookReview },
+						file,
+					);
+					if (token !== version.current) return;
+					if (!uploaded.ok) {
+						setError(uploaded.message);
+						return;
+					}
+					selectedUpload = uploaded.uploadId;
+					setUploadId(selectedUpload);
+				}
+				const result = await attestSourceWorkbookAction(projectId, id, {
+					uploadId: selectedUpload,
+					sourceReviewToken: workbookReview,
+					confirmedCurrentWorkbook: true,
+					...(refreshInventory && { refreshInventory: true }),
+				});
+				if (token !== version.current) return;
+				if (result.ok) {
+					setReceipt(result.receipt);
+					setWorkbookReview(null);
+					setUploadId(null);
+				} else setError(result.message);
 			}
 		} catch {
 			if (token === version.current)
@@ -253,23 +320,89 @@ export function SourceAccessDialog({
 							its rows, indexes and named workers, groups and places against the
 							source project space.
 						</p>
-						<label htmlFor="source-workbook" className="text-sm">
-							Selected-table workbook (.xlsx, up to 768 KiB)
-						</label>
-						<Input
-							id="source-workbook"
-							type="file"
-							accept=".xlsx"
-							disabled={pending}
-							onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-						/>
-						<Button
-							variant="outline"
-							disabled={!file || pending}
-							onClick={() => void run("workbook")}
-						>
-							Check and record workbook
-						</Button>
+						{workbookReview ? (
+							<>
+								<label htmlFor="source-workbook" className="text-sm">
+									Selected-table workbook (.xlsx)
+								</label>
+								<Input
+									id="source-workbook"
+									type="file"
+									accept=".xlsx"
+									disabled={pending}
+									onChange={(e) => {
+										setFile(e.target.files?.[0] ?? null);
+										setUploadId(null);
+										setDownloadConfirmed(false);
+									}}
+								/>
+								{uploadId && !file && (
+									<p className="text-sm text-nova-text-secondary">
+										Nova kept the confirmed workbook for this check.
+									</p>
+								)}
+								<label
+									htmlFor="source-workbook-confirmed"
+									className="flex items-start gap-2 text-sm"
+								>
+									<Checkbox
+										id="source-workbook-confirmed"
+										checked={downloadConfirmed}
+										disabled={(!file && !uploadId) || pending}
+										onCheckedChange={(checked) =>
+											setDownloadConfirmed(checked === true)
+										}
+									/>
+									{CONFIRM_HQ_WORKBOOK_DOWNLOAD}
+								</label>
+								<label
+									htmlFor="source-workbook-refresh"
+									className="flex items-start gap-2 text-sm"
+								>
+									<Checkbox
+										id="source-workbook-refresh"
+										checked={refreshInventory}
+										disabled={
+											!downloadConfirmed ||
+											pending ||
+											(uploadId !== null && !file)
+										}
+										onCheckedChange={(checked) =>
+											setRefreshInventory(checked === true)
+										}
+									/>
+									Refresh the source inventory with this workbook
+								</label>
+								<Button
+									variant="outline"
+									disabled={
+										(!file && !uploadId) || !downloadConfirmed || pending
+									}
+									onClick={() => void run("workbook")}
+								>
+									{uploadId && refreshInventory
+										? "Resume workbook check"
+										: "Check and record workbook"}
+								</Button>
+								{uploadId && (
+									<Button
+										variant="ghost"
+										disabled={pending}
+										onClick={() => void run("open-workbook")}
+									>
+										Discard and start a new check
+									</Button>
+								)}
+							</>
+						) : (
+							<Button
+								variant="outline"
+								disabled={pending}
+								onClick={() => void run("open-workbook")}
+							>
+								Start workbook check
+							</Button>
+						)}
 						{receipt && (
 							<p role="status" className="text-sm">
 								Workbook checked {new Date(receipt.observedAt).toLocaleString()}

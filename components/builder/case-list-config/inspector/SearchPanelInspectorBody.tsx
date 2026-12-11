@@ -363,7 +363,11 @@ export function SearchPanelInspectorBody({
 						<ConditionSlotSetting
 							expressionContext={expressionContext}
 							title="When Search is available"
-							description="Offer the Search action only when a condition matches"
+							description={
+								formsReadSearch
+									? "This saved condition applies when Forms read the search is turned off."
+									: "Offer the Search action only when a condition matches"
+							}
 							value={value?.searchButtonDisplayCondition}
 							onChange={setDisplayCondition}
 							onEdit={onEditDisplayCondition}

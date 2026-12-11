@@ -7,7 +7,7 @@
 
 import {
 	caseDatetimeValue,
-	storageTimeValue,
+	paddedTimeOfDay,
 } from "@/lib/domain/temporalValues";
 import type {
 	CasePropertyDataType,
@@ -207,7 +207,7 @@ export function replacementDraftToValue(
 		case "time": {
 			const clock = parseClockTime(text);
 			if (clock === null) return { ok: false };
-			return { ok: true, value: storageTimeValue(clock) };
+			return { ok: true, value: paddedTimeOfDay(clock) };
 		}
 		case "datetime": {
 			// The draft carries `<calendar date>T<typed time>`; either half

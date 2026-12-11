@@ -30,6 +30,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
@@ -66,6 +68,39 @@ def _person(case_id="c-new", date_modified=DATE_MODIFIED):
 def _visit(case_id, parent_id=None):
     index = f'<index><parent case_type="person">{parent_id}</parent></index>' if parent_id else ""
     return _case(case_id, _create("visit", "B") + index)
+
+
+def test_hq_normalizes_datetime_case_ids_and_link_targets_together(hq, core_runner):
+    device_id = "2013-03-09T06:30:09.007+03"
+    equivalent = "2013-03-09T03:30:09.007Z"
+    received_id = "2013-03-09T03:30:09.007000Z"
+    with hq_check(CONFIGURATION) as (state, _):
+        result = operations.process_case_blocks(state, _submission(
+            _person(device_id), _visit("visitor", equivalent),
+            _case(equivalent, "<update><note>Matched the original case</note></update>"),
+        ))
+
+    assert result.refusal is None
+    assert [row["@case_id"] for row in result.case_blocks] == [received_id, "visitor", received_id]
+    assert set(result.touched) == {received_id, "visitor"}
+    assert result.touched[received_id].case.case_json["note"] == "Matched the original case"
+    [link] = result.touched["visitor"].case.indices
+    assert link.referenced_id == received_id
+
+
+def test_hq_preserves_case_text_with_out_of_range_datetime_offsets(hq, core_runner):
+    texts = ("2025-04-06T00:24+2400", "2025-04-06T00:24-24:00",
+             "2025-04-06T00:24+2500", "2025-04-06T00:24-2500")
+    with hq_check(CONFIGURATION) as (state, _):
+        result = operations.process_case_blocks(state, _submission(*(
+            _case(text, _create("person", text)) for text in texts
+        ), _visit("linked-visitor", texts[0])))
+
+    assert result.refusal is None
+    assert [row["@case_id"] for row in result.case_blocks] == [*texts, "linked-visitor"]
+    assert {text: result.touched[text].case.name for text in texts} == {text: text for text in texts}
+    [link] = result.touched["linked-visitor"].case.indices
+    assert link.referenced_id == texts[0]
 
 
 def test_an_empty_case_id_is_refused_as_hq_refuses_it(hq, core_runner):
@@ -134,6 +169,40 @@ def test_unicode_index_identifiers_keep_their_exact_case_target(hq, core_runner)
                         for index in updated.live_indices} == {
                     (name, "person", "c-parent") for name in identifiers if name != "parént"
                 }
+
+
+def test_hq_persists_a_255_character_index_and_rejects_a_longer_one(hq, core_runner):
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.exceptions import CaseNotFound, CaseSaveError
+    from corehq.form_processor.models import CommCareCase
+    from django.db import DataError
+
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+
+    limit = "p" * 255
+
+    def child(case_id, identifier):
+        index = f'<index><{identifier} case_type="person">boundary-parent</{identifier}></index>'
+        return _case(case_id, _create("visit", "Index boundary") + index)
+
+    with hq_check(CONFIGURATION) as (state, _):
+        with hq_redis.shared(None), state.committing():
+            with state.operation("case-index-length-boundary", b"case-index-length-boundary"):
+                submit_case_blocks([_person("boundary-parent"), child("at-limit", limit)],
+                                   state.domain, user_id="u-1", device_id="proof")
+                current = CommCareCase.objects.get_case("at-limit", state.domain)
+                [edge] = current.live_indices
+                assert (edge.identifier, edge.referenced_id) == (limit, "boundary-parent")
+                with pytest.raises(CaseSaveError, match="value too long") as failure:
+                    submit_case_blocks([child("past-limit", limit + "p")],
+                                       state.domain, user_id="u-1", device_id="proof")
+                assert isinstance(failure.value.__context__, DataError)
+                with pytest.raises(CaseNotFound):
+                    CommCareCase.objects.get_case("past-limit", state.domain)
+                write_evidence("case-index-length-boundary", {
+                    "storedIdentifier": edge.identifier, "rejectedLength": 256, "failure": str(failure.value),
+                })
 
 
 def test_a_date_modified_that_is_not_a_date_is_refused(hq, core_runner):

@@ -7,20 +7,24 @@ import {
 	not,
 	or,
 } from "./builders";
+import { caseDatumTestAlwaysBoolean } from "./caseDatumNodeTest";
 import { literalInstantText } from "./instantOperand";
 import { mapExpressionAst } from "./mapAst";
 import type { Expression } from "./types";
 /** Record emission's boolean simplifier. Authored trees remain untouched. */
-export function simplifyForEmission(expression: Expression): Expression {
+export function simplifyForEmission(
+	expression: Expression,
+	slot?: "case-datum",
+): Expression {
 	return mapExpressionAst(expression, {
 		mapExpression: (node) => {
 			switch (node.kind) {
 				case "and":
-					return simplifyLogical(node.clauses, "and");
+					return simplifyLogical(node.clauses, "and", slot);
 				case "or":
-					return simplifyLogical(node.clauses, "or");
+					return simplifyLogical(node.clauses, "or", slot);
 				case "not":
-					return not(simplifyForEmission(node.clause));
+					return not(simplifyForEmission(node.clause, slot));
 				case "is-blank": {
 					if (node.left.kind === "term" && node.left.term.kind === "literal")
 						return node.left.term.value === null || node.left.term.value === ""
@@ -58,10 +62,21 @@ export function simplifyForEmission(expression: Expression): Expression {
 function simplifyLogical(
 	clauses: readonly Expression[],
 	kind: "and" | "or",
+	slot: "case-datum" | undefined,
 ): Expression {
+	// Removing an identity from `number and true()` could expose the number
+	// as the result of a native XPath bracket, changing which rows it selects.
+	if (
+		slot === "case-datum" &&
+		clauses.length > 1 &&
+		clauses.some((clause) => !caseDatumTestAlwaysBoolean(clause))
+	)
+		return kind === "and"
+			? and(clauses[0], clauses[1], ...clauses.slice(2))
+			: or(clauses[0], clauses[1], ...clauses.slice(2));
 	const kept: Expression[] = [];
 	for (const clause of clauses) {
-		const simple = simplifyForEmission(clause);
+		const simple = simplifyForEmission(clause, slot);
 		if (kind === "and" ? isMatchNone(simple) : isMatchAll(simple))
 			return kind === "and" ? matchNone() : matchAll();
 		if (kind === "and" ? isMatchAll(simple) : isMatchNone(simple)) continue;
@@ -76,9 +91,10 @@ function simplifyLogical(
 }
 export function effectiveFilterForEmission(
 	filter: Expression | undefined,
+	slot?: "case-datum",
 ): Expression | undefined {
 	if (filter === undefined) return undefined;
-	const simplified = simplifyForEmission(filter);
+	const simplified = simplifyForEmission(filter, slot);
 	return isMatchAll(simplified) ? undefined : simplified;
 }
 export function displayConditionForEmission(

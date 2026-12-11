@@ -40,10 +40,7 @@ import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useMaterializableCaseTypes } from "@/lib/doc/hooks/useCaseTypes";
-import {
-	useForm as useFormEntity,
-	useModule as useModuleEntity,
-} from "@/lib/doc/hooks/useEntity";
+import { useForm as useFormEntity } from "@/lib/doc/hooks/useEntity";
 import { useEffectivePostSubmit } from "@/lib/doc/hooks/useFormLinkFacts";
 import { useHasFieldsInForm } from "@/lib/doc/hooks/useHasFieldsInForm";
 import { useFormSubmitWording } from "@/lib/doc/hooks/useLocalization";
@@ -57,7 +54,6 @@ import {
 	effectivePostSubmit,
 	type FormLink,
 	type FormType,
-	formContentUuid,
 	makeTranslationUnitId,
 	materializableCaseTypes as materializableCaseTypesFromDoc,
 	moduleFormsReadSearch,
@@ -67,13 +63,19 @@ import {
 } from "@/lib/domain";
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
-import { unhandledKindMessage } from "@/lib/domain/expression/errors";
-import { generatedWordingId } from "@/lib/domain/generatedWording";
-import type { LanguageTag } from "@/lib/domain/localization";
+import { selectedCaseEffectTargets } from "@/lib/domain/entryCaseIdentity";
 import {
-	capturesDeviceLocation,
-	type DeviceLocation,
-} from "@/lib/domain/locationCapture";
+	entryDatumSupplies,
+	loadedSearchModules,
+} from "@/lib/domain/entryDatumSupplies";
+import { unhandledKindMessage } from "@/lib/domain/expression/errors";
+import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
+import {
+	formSubmitWordingId,
+	generatedWordingId,
+} from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import type { LanguageTag } from "@/lib/domain/localization";
 import {
 	afterSubmitFrameLanding,
 	afterSubmitRoute,
@@ -83,6 +85,7 @@ import {
 	carriedCasesFromPatch,
 	carriedFormChoices,
 	type PreviewAfterSubmitFrame,
+	type PreviewRegistrationReturnFrame,
 	previewMenuSelectionsAfterTargetCases,
 	previewTargetHasSelectedCase,
 	settleAfterSubmitRoute,
@@ -90,13 +93,11 @@ import {
 import {
 	afterSubmitPath,
 	completeAfterSubmit,
-	completeAfterSubmitWithOwnFrame,
 	EMPTY_AFTER_SUBMIT_STACK,
 	type PendingAfterSubmitFrame,
 } from "@/lib/preview/afterSubmitStack";
 import {
-	caseListActionCreatedDatum,
-	caseListActionReturn,
+	caseListActionReturns,
 	formOpensSearchScreen,
 	readFormSearchAnswers,
 	registeredCaseOnDevice,
@@ -179,7 +180,7 @@ import {
 	useCaseDataReplacementRevision,
 } from "@/lib/preview/hooks/caseDataInvalidation";
 import { showFrameFirstMenu } from "@/lib/preview/hooks/showFrameFirstMenu";
-import { useCaseData, useCases } from "@/lib/preview/hooks/useCaseDataBinding";
+import { useCaseData } from "@/lib/preview/hooks/useCaseDataBinding";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
 import { useEngineEntry } from "@/lib/preview/hooks/useEngineEntry";
 import { useFormEngine } from "@/lib/preview/hooks/useFormEngine";
@@ -187,6 +188,7 @@ import {
 	usePresentationFormIsSectioned,
 	usePresentationHasFields,
 } from "@/lib/preview/hooks/usePresentationDocument";
+import { usePreviewEntryAutoCases } from "@/lib/preview/hooks/usePreviewEntryAutoCases";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import {
 	usePreviewStandingSearchState,
@@ -204,6 +206,7 @@ import {
 	previewCaseListReturn,
 	previewMenuCaseContext,
 	previewSelectionsBefore,
+	searchListParentCase,
 } from "@/lib/preview/menuProjection";
 import type { PreviewDraft } from "@/lib/preview/previewFormRecords";
 import { refusalCopy, runtimeMessage } from "@/lib/preview/runtimeMessages";
@@ -245,7 +248,7 @@ import type {
 	PreviewCaseListRegistrationEntry,
 } from "@/lib/session/types";
 import { onNewFocusIntent } from "@/lib/ui/hooks/useDeferredFocus";
-import { showToast } from "@/lib/ui/toastStore";
+import { showToast, toastStore } from "@/lib/ui/toastStore";
 import {
 	type FormLayoutHandle,
 	FormLayoutProvider,
@@ -396,6 +399,8 @@ function describeSubmissionRejection(
 ): string {
 	switch (rejection.kind) {
 		case "expression":
+			if (rejection.reason === "several-values")
+				return `Nothing was saved. A calculation in ${rejection.operationId} found several case values where it expected one. An app editor can review the calculation’s filter.`;
 			return `Nothing was saved: a calculation in ${rejection.operationId} could not run. An app editor can review ${rejection.slot} and its source answers.`;
 		case "selection": {
 			switch (rejection.reason) {
@@ -410,7 +415,6 @@ function describeSubmissionRejection(
 				case "case-type-mismatch":
 					return "Nothing was saved: one of the selected cases no longer belongs to this case list. Return to Results and choose the cases again.";
 				case "program-selection-mismatch":
-				case "authored-key-create-not-supported":
 				case "session-link-not-supported":
 					return "Nothing was saved: this form has a case action that cannot run over several selected cases. Ask an app editor to review the form's case actions.";
 			}
@@ -420,6 +424,8 @@ function describeSubmissionRejection(
 			return rejection.reason === "blank"
 				? "Nothing was saved: a case automation on this form needs its identifying answer filled in before it can create or find its case."
 				: `Nothing was saved: a case automation's identifying answer is too long (the limit is ${rejection.maxKeyLength} characters). Shorten it and submit again.`;
+		case "authored-key-conflict":
+			return "Nothing was saved. Older Preview cases share this identifying answer. An app editor can review the cases before this form updates one of them.";
 		case "text-value": {
 			const facet =
 				rejection.facet === "owner"
@@ -503,6 +509,8 @@ interface SubmissionContextSnapshot {
 interface SubmittedContextSnapshot extends SubmissionContextSnapshot {
 	readonly run: string;
 	readonly receiptRun: string;
+	readonly journalGeneration: string;
+	readonly recordSelection: FormOpeningProjection["recordSelection"];
 	/** One immutable authoring revision. Links, printing, datum projection, and
 	 * target routing must never mix it with a collaborator's later edit. */
 	readonly doc: BlueprintDoc;
@@ -597,10 +605,13 @@ function SearchBeforeForm({
 	const appId = useAppId();
 	const navigate = useNavigate();
 	const caseTypes = useMaterializableCaseTypes();
-	const parentCase = parentCaseConstraint(
-		source.doc,
+	/* The parent case the menu's list sent with its Search in this form's
+	 * entry, as that list sends it. */
+	const parentCase = searchListParentCase(
+		source,
 		menu,
-		previewMenuCaseContext(source, menu, selections).parentCase,
+		selections,
+		screen.moduleUuid,
 	);
 	const heldAnswers = props.projection?.completedSearchAnswers?.[menu];
 	const keptFrame = props.projection?.calculationSearches?.find(
@@ -611,6 +622,7 @@ function SearchBeforeForm({
 		appId,
 		doc: source.doc,
 		moduleUuid: menu,
+		route: screen.moduleUuid,
 		searchState: search,
 		keptFrame,
 		parentCase,
@@ -714,23 +726,81 @@ export function FormScreen(props: FormScreenProps) {
 	const { screen, draft } = props;
 	const source = usePreviewMenuSource();
 	const mode = useEditMode();
+	const endpointSearches =
+		props.opening?.projection.endpointSearches ?? NO_SEARCH_FRAMES;
 	const needed = useMemo(
 		() =>
 			mode !== "preview" || draft
 				? []
 				: [
 						...formSearchReads(source.doc, screen.formUuid, screen.moduleUuid),
-					].filter(([menu]) => menu !== screen.moduleUuid),
-		[draft, mode, screen.formUuid, screen.moduleUuid, source.doc],
+					].filter(
+						([menu]) =>
+							menu !== screen.moduleUuid &&
+							!endpointSearches.some((frame) => frame.menu === menu),
+					),
+		[
+			draft,
+			endpointSearches,
+			mode,
+			screen.formUuid,
+			screen.moduleUuid,
+			source.doc,
+		],
 	);
 	return needed.length ? (
 		<SearchBeforeForm
 			{...props}
 			pending={needed}
-			completed={NO_SEARCH_FRAMES}
+			completed={endpointSearches}
 		/>
 	) : (
-		<ReadyFormScreen {...props} searches={NO_SEARCH_FRAMES} />
+		<ReadyFormScreen {...props} searches={endpointSearches} />
+	);
+}
+
+function SelectedCaseEffectNotice({
+	projection,
+}: {
+	projection: FormOpeningProjection;
+}) {
+	const selected = Object.values(projection.selectedCases ?? {}).find((ids) =>
+		ids.some((id) => id.includes(" ")),
+	);
+	if (selected === undefined) return null;
+	const targets = [...new Set(selectedCaseEffectTargets(selected))].filter(
+		Boolean,
+	);
+	const cases = new Map(
+		projection.cases.rows.map((row) => [row.case_id, row.case_name]),
+	);
+	const available = targets.filter((target) => cases.has(target));
+	return (
+		<div
+			role="status"
+			className="mx-6 mt-4 space-y-1 rounded-lg border border-pv-input-border bg-pv-surface px-3 py-2 text-sm text-nova-text-secondary"
+		>
+			<p>
+				Web Apps splits selected case IDs at spaces. The case changes that run
+				for each selection use these IDs.
+			</p>
+			{available.length > 0 && (
+				<ul className="list-disc pl-4">
+					{available.map((id) => (
+						<li key={id}>
+							{cases.get(id) || id}
+							{cases.get(id) ? ` (${id})` : ""}
+						</li>
+					))}
+				</ul>
+			)}
+			{available.length !== targets.length && (
+				<p>
+					Preview needs every case in the worker’s restored data before it can
+					submit this form.
+				</p>
+			)}
+		</div>
 	);
 }
 
@@ -833,7 +903,10 @@ function ReadyFormScreen({
 	const selectedUuid =
 		loc.kind === "form" && routeMatchesScreen ? loc.selectedUuid : undefined;
 
-	const mod = useModuleEntity(moduleUuid);
+	const mod = useMemo(
+		() => menuWithInheritedCaseSettings(menuSource.doc, moduleUuid),
+		[menuSource.doc, moduleUuid],
+	);
 	const form = useFormEntity(formUuid);
 	const contentUuid = form?.shadowOf?.form ?? formUuid;
 	const entryRecord = formEntryRecord(menuSource.doc, formUuid);
@@ -853,6 +926,9 @@ function ReadyFormScreen({
 	 * module's search context says whether that search found nothing. The
 	 * admitted answers are what `#search/<name>` reads in the engine. */
 	const searchState = usePreviewStandingSearchState(moduleUuid);
+	const endpointSearch = opening?.projection.endpointSearches?.find(
+		(frame) => frame.menu === moduleUuid,
+	);
 	const setPreviewSearchState = useSetPreviewStandingSearchState();
 	/* A submission ends the searches the form was opened under on the screen
 	 * it lands on: Web Apps clears the query data of the address it pushes
@@ -879,7 +955,16 @@ function ReadyFormScreen({
 	 * the completed search's, or each Search field's starting value when a
 	 * link or an entry point opened it with no search behind it. */
 	const hostSearchInputs = mod?.caseListConfig?.searchInputs;
-	const formsReadSearch = mod !== undefined && moduleFormsReadSearch(mod);
+	const formsReadSearch =
+		formUuid !== undefined &&
+		moduleUuid !== undefined &&
+		loadedSearchModules(
+			entryDatumSupplies(menuSource.doc, {
+				kind: "form",
+				module: moduleUuid,
+				form: formUuid,
+			}),
+		).includes(moduleUuid);
 	const openedByLink =
 		previewCaseTarget?.formUuid === formUuid &&
 		previewCaseTarget.openedByLink === true;
@@ -889,6 +974,7 @@ function ReadyFormScreen({
 	 * captures its search answers once, at activation. */
 	const readsSearchDefaults =
 		mode === "preview" &&
+		endpointSearch === undefined &&
 		formOpensSearchScreen({
 			admission: noMatchesAdmission,
 			formsReadSearch,
@@ -927,7 +1013,10 @@ function ReadyFormScreen({
 	 * the screen's state and shown in place of the form, never an error
 	 * leaving the render. */
 	const searchAnswersRead = useMemo(() => {
-		if (mode !== "preview") return undefined;
+		if (mode !== "preview" || !platformRules.keepsSearchAnswersAfterQuery)
+			return undefined;
+		if (endpointSearch)
+			return { kind: "read", value: new Map(endpointSearch.answers) } as const;
 		const heldAnswers =
 			moduleUuid && projection?.completedSearchAnswers?.[moduleUuid];
 		if (
@@ -968,6 +1057,8 @@ function ReadyFormScreen({
 		});
 	}, [
 		mode,
+		platformRules.keepsSearchAnswersAfterQuery,
+		endpointSearch,
 		opening?.projection.startingSearchAnswers,
 		noMatchesAdmission,
 		hostSearchInputs,
@@ -1004,8 +1095,9 @@ function ReadyFormScreen({
 				?.readsResults === true,
 		[mode, mod, formUuid, menuSource.doc, moduleUuid],
 	);
+	const endpointResults = endpointSearch?.results;
 	const searchResultsRefused =
-		readsSearchResults && searchState?.kind !== "completed";
+		readsSearchResults && !endpointResults && searchState?.kind !== "completed";
 	const searchParentCase = useMemo(
 		() =>
 			parentCaseConstraint(
@@ -1016,7 +1108,7 @@ function ReadyFormScreen({
 		[menuSource.doc, moduleUuid, menuCaseContext.parentCase],
 	);
 	const searchResults = useSearchResultsSnapshot({
-		enabled: readsSearchResults,
+		enabled: readsSearchResults && endpointResults === undefined,
 		formUuid,
 		appId,
 		doc: menuSource.doc,
@@ -1030,9 +1122,10 @@ function ReadyFormScreen({
 		),
 	});
 	const searchResultsSnapshot =
-		searchResults.state.kind === "data"
+		endpointResults ??
+		(searchResults.state.kind === "data"
 			? searchResults.state.snapshot
-			: undefined;
+			: undefined);
 	const searchResultsReady =
 		!readsSearchResults || searchResultsSnapshot !== undefined;
 	const formNameUnitId = makeTranslationUnitId(
@@ -1041,9 +1134,17 @@ function ReadyFormScreen({
 		"name",
 	);
 	const localizedFormName = useLocalizedText(formNameUnitId);
-	const submitLabel = useFormSubmitWording(formUuid, language.language);
+	const listingMenu = menuSource.doc.modules[moduleUuid]?.formsFromMenu
+		? moduleUuid
+		: undefined;
+	const submitLabel = useFormSubmitWording(
+		listingMenu ? undefined : formUuid,
+		language.language,
+	);
 	const submitWording = useWorkerWordingOverride(
-		generatedWordingId(formUuid ?? "missing", "submitButton"),
+		formUuid
+			? formSubmitWordingId(formUuid, listingMenu)
+			: generatedWordingId("missing", "submitButton"),
 	);
 	const formNameEditor = useTranslationUnitEditor(formNameUnitId);
 
@@ -1078,10 +1179,13 @@ function ReadyFormScreen({
 			menuCaseContext.parentCase,
 		);
 	}, [autoSelectCase, menuSource.doc, moduleUuid, menuCaseContext.parentCase]);
-	const autoCases = useCases({
+	const autoCases = usePreviewEntryAutoCases({
+		doc: menuSource.doc,
+		moduleUuid,
 		appId,
-		caseType: autoSelectCase ? mod?.caseType : undefined,
+		enabled: autoSelectCase,
 		parentCase: autoSelectParentCase,
+		menuSelections: menuCaseSelections,
 		requestScopeKey: `${moduleUuid ?? ""}\u0000${formUuid ?? ""}\u0000${restoreScopeKey}`,
 	});
 	const autoRow =
@@ -1322,16 +1426,20 @@ function ReadyFormScreen({
 							boundCases: effectiveCases ?? [],
 							menuSelections: menuCaseSelections,
 							...resumedOpening?.entrySession,
+							routeModuleUuid: moduleUuid,
 							openedEntryKey: draft.entryKey,
 							resumedCheckpoint: resumedOpening?.checkpoint,
 						}
 					: {
 							appId,
+							routeModuleUuid: moduleUuid,
 							boundCases: effectiveCases ?? [],
 							heldEntryValues,
 							openedEntryKey: opening?.entry,
+							openingCheckpoint: opening?.projection.openingCheckpoint,
 							openingIdentity: opening?.projection.workerIdentity,
 							openingLookup: openedLookup,
+							caseListLookupCounts: opening?.projection.caseListLookupCounts,
 							searches,
 							entryChoices,
 							menuSelections: menuCaseSelections,
@@ -1346,9 +1454,12 @@ function ReadyFormScreen({
 		[
 			appId,
 			mode,
+			moduleUuid,
 			effectiveCases,
 			heldEntryValues,
 			opening?.entry,
+			opening?.projection.openingCheckpoint,
+			opening?.projection.caseListLookupCounts,
 			opening?.projection.workerIdentity,
 			draft,
 			resumedOpening,
@@ -1370,7 +1481,7 @@ function ReadyFormScreen({
 			(caseBindingReady &&
 				searchResultsReady &&
 				!searchResultsRefused &&
-				searchDefaultsReady &&
+				(searchDefaultsReady || !platformRules.keepsSearchAnswersAfterQuery) &&
 				searchDefaultsRefusal === undefined),
 		entrySession,
 	);
@@ -1395,20 +1506,6 @@ function ReadyFormScreen({
 	const reloadLookupData = usePreviewLookupReload();
 	const entryKey =
 		engineEntry.formUuid === formUuid ? engineEntry.entryKey : undefined;
-	// Polling starts at form entry. Changing the simulated phone affects the next entry.
-	const [sensor, setSensor] = useState<{
-		entryKey?: string;
-		fix?: DeviceLocation;
-	}>({});
-	if (sensor.entryKey !== entryKey) {
-		setSensor({
-			entryKey,
-			fix:
-				entryKey === undefined
-					? undefined
-					: session.getState().previewLocationFix,
-		});
-	}
 	const engineReady =
 		engineEntry.formUuid === formUuid &&
 		engineEntry.ready &&
@@ -2011,17 +2108,8 @@ function ReadyFormScreen({
 		readonly announceWrite: () => void;
 	}): Promise<void> => {
 		const { submitted, result, isCurrent, settleAttempt } = args;
-		/* The device now holds what the entry wrote until it syncs, a case it
-		 * closed among it; each later signed opening of this run reads it
-		 * (`formOpeningAction.ts`). */
 		const post = session.getState();
 		const listReturn = post.previewEntryPointLaunch?.listIconReturn;
-		if (
-			submitted.entryKey !== undefined &&
-			!result.receiptOutsideRun &&
-			submitted.run === post.previewSessionId
-		)
-			post.notePreviewSubmission(submitted.receiptRun, submitted.entryKey);
 		/* The searches as the submission found them, which a landing that
 		 * keys a menu's search to the registered case carries on. */
 		const searchesAtSubmit = session.getState().previewSearchStates;
@@ -2085,140 +2173,141 @@ function ReadyFormScreen({
 			setPreviewAtDeviceHome(true);
 			return;
 		}
-		/* Both list actions return through the frames for the host that
-		 * opened this entry. The form's own navigation takes precedence. */
-		const hostUuid = submitted.caseListRegistrationLaunch?.hostModuleUuid;
-		const createdDatum =
-			hostUuid && submitted.formUuid
-				? caseListActionCreatedDatum(
-						submitted.doc,
-						hostUuid,
-						submitted.formUuid,
-					)
-				: undefined;
-		const registeredCaseId =
-			createdDatum === undefined
-				? undefined
-				: submitted.entrySession?.data[createdDatum];
-		const createdCase =
-			registeredCaseId && hostUuid
-				? registeredCaseOnDevice(
-						result.caseDatabasePatch,
-						registeredCaseId,
-						submitted.doc.modules[hostUuid]?.caseType,
-					)
-				: undefined;
-		const registrationLanding =
-			submitted.formUuid === undefined
-				? undefined
-				: caseListActionReturn(
-						submitted.doc,
-						submitted.formUuid,
-						submitted.caseListRegistrationLaunch,
-						createdCase?.caseId,
-					);
-		if (
-			registrationLanding !== undefined &&
-			submitted.caseListRegistrationLaunch !== undefined
-		) {
-			const hostModuleUuid =
-				submitted.caseListRegistrationLaunch.hostModuleUuid;
+		/** Install only the values that were captured when the return frame was pushed. */
+		const applyRegistrationReturn = (
+			frame: PreviewRegistrationReturnFrame,
+		): void => {
 			retireCompletedTask();
 			announceWrite();
 			const current = session.getState().previewMenuCaseSelections;
-			const next = selectionsAfterRegistrationReturn(
-				current,
-				registrationLanding,
-				hostModuleUuid,
-				submitted.doc.modules[hostModuleUuid]?.caseType ?? "",
-				createdCase,
-				submitted.moduleCaseType && submitted.cases
-					? { caseType: submitted.moduleCaseType, cases: submitted.cases }
-					: undefined,
-				(operationUuid, caseType) => {
-					const datumId = registrationLanding.createdSelections?.find(
-						(row) => row.operationUuid === operationUuid,
-					)?.datumId;
-					const caseId =
-						datumId === undefined
-							? undefined
-							: submitted.entrySession?.data[datumId];
-					return caseId === undefined
-						? undefined
-						: registeredCaseOnDevice(
-								result.caseDatabasePatch,
-								caseId,
-								caseType,
-							);
-				},
-			);
 			for (const moduleUuid of Object.keys(current))
-				if (next[moduleUuid] === undefined)
+				if (frame.selections[moduleUuid] === undefined)
 					setPreviewMenuCaseSelection(moduleUuid as Uuid, undefined);
-			for (const [moduleUuid, selection] of Object.entries(next))
+			for (const [moduleUuid, selection] of Object.entries(frame.selections))
 				setPreviewMenuCaseSelection(moduleUuid as Uuid, selection);
-			/* Where the frame runs a menu's search again keyed to the
-			 * registered case (a host whose forms read the search), that
-			 * search now holds that case alone: its Results list it, or
-			 * nothing where the form created no case. In Web Apps a form the
-			 * worker opens past it runs the search again from its starting
-			 * values and looks the case up in what it finds
-			 * (`searchesFromStart`). */
-			if (registeredCaseId !== undefined)
-				for (const moduleUuid of registrationLanding.newCaseSearchModuleUuids)
-					setPreviewSearchState(
-						moduleUuid,
-						recordRegisteredCase(
-							searchesAtSubmit[moduleUuid],
-							registeredCaseId,
-							createdCase !== undefined,
-							registrationLanding.endsOnSearchOf !== moduleUuid,
-							submittedPlatform,
-						),
-					);
+			for (const [moduleUuid, search] of frame.searches)
+				setPreviewSearchState(moduleUuid, search);
 			setPreviewSelectedCase(undefined);
-			/* The return frame is pushed and opens like any other frame, so
-			 * what was pending stays only while the worker is on its path. */
-			const landingScreen = registrationLanding.screen;
-			if (
-				submitted.formUuid !== undefined &&
-				submitted.moduleUuid !== undefined
-			)
-				session.getState().setPreviewAfterSubmitStack(
-					completeAfterSubmitWithOwnFrame(
-						session.getState().previewAfterSubmitStack,
-						submittedEntryPath({
-							doc: submitted.doc,
-							moduleUuid: submitted.moduleUuid,
-							formUuid: submitted.formUuid,
-							caseIdsOf: (moduleUuid) =>
-								current[moduleUuid]?.cases.map((choice) => choice.caseId) ?? [],
-						}),
-						landingScreen.kind === "first-menu"
-							? []
-							: afterSubmitPath(
-									submitted.doc,
-									{ moduleUuid: landingScreen.moduleUuid },
-									Object.entries(next).map(([moduleUuid, selection]) => ({
-										moduleUuid: moduleUuid as Uuid,
-										caseIds: selection.cases.map((choice) => choice.caseId),
-									})),
-								),
-						platformRules.afterSubmitFrames,
-					),
-				);
 			settleAttempt({ kind: "idle" });
 			forgetCompletedPages();
 			const home = firstMenuSelections(
-				registrationLanding.firstMenuCases,
-				next,
+				frame.firstMenuCases,
+				frame.selections,
 				platformRules,
 			);
 			if (home) showFrameFirstMenu(navigate, session, home);
-			if (landingScreen.kind !== "first-menu")
-				navigate.openModule(landingScreen.moduleUuid);
+			if (frame.screen.kind !== "first-menu")
+				navigate.openModule(frame.screen.moduleUuid);
 			else if (!home) navigate.goHome();
-			return;
+		};
+
+		const chosenCase = (datumId: string, caseType: string) => {
+			const caseId = submitted.entrySession?.data[datumId];
+			return caseId === undefined
+				? undefined
+				: registeredCaseOnDevice(result.caseDatabasePatch, caseId, caseType);
+		};
+		const returns =
+			submitted.formUuid === undefined
+				? []
+				: caseListActionReturns(
+						submitted.doc,
+						submitted.formUuid,
+						submitted.caseListRegistrationLaunch,
+						(datumId, caseType) => chosenCase(datumId, caseType)?.caseId,
+					);
+		if (returns.length > 0 && submitted.formUuid && submitted.moduleUuid) {
+			const current = session.getState().previewMenuCaseSelections;
+			const pushed: PendingAfterSubmitFrame<PreviewAfterSubmitFrame>[] =
+				returns.map(
+					({ hostModuleUuid, caseType, registeredDatumId, landing }) => {
+						const registeredCaseId =
+							registeredDatumId === undefined
+								? undefined
+								: submitted.entrySession?.data[registeredDatumId];
+						const created =
+							registeredDatumId === undefined
+								? undefined
+								: chosenCase(registeredDatumId, caseType);
+						const selections = selectionsAfterRegistrationReturn(
+							current,
+							landing,
+							hostModuleUuid,
+							caseType,
+							created,
+							submitted.moduleCaseType && submitted.cases
+								? { caseType: submitted.moduleCaseType, cases: submitted.cases }
+								: undefined,
+							(operationUuid, type) => {
+								const datum = landing.createdSelections?.find(
+									(one) => one.operationUuid === operationUuid,
+								);
+								return datum === undefined
+									? undefined
+									: chosenCase(datum.datumId, type);
+							},
+						);
+						const searches =
+							registeredCaseId === undefined
+								? []
+								: landing.newCaseSearchModuleUuids.map(
+										(moduleUuid) =>
+											[
+												moduleUuid,
+												recordRegisteredCase(
+													searchesAtSubmit[moduleUuid],
+													registeredCaseId,
+													created !== undefined,
+													landing.endsOnSearchOf !== moduleUuid,
+													submittedPlatform,
+												),
+											] as const,
+									);
+						return {
+							route: {
+								route: {
+									kind: "registration",
+									screen: landing.screen,
+									firstMenuCases: landing.firstMenuCases,
+									selections,
+									searches,
+								},
+							},
+							landing:
+								landing.screen.kind === "first-menu"
+									? []
+									: afterSubmitPath(
+											submitted.doc,
+											{ moduleUuid: landing.screen.moduleUuid },
+											Object.entries(selections).map(
+												([moduleUuid, selection]) => ({
+													moduleUuid: moduleUuid as Uuid,
+													caseIds: selection.cases.map(
+														(choice) => choice.caseId,
+													),
+												}),
+											),
+										),
+						};
+					},
+				);
+			const completed = completeAfterSubmit(
+				session.getState().previewAfterSubmitStack,
+				submittedEntryPath({
+					doc: submitted.doc,
+					moduleUuid: submitted.moduleUuid,
+					formUuid: submitted.formUuid,
+					caseIdsOf: (moduleUuid) =>
+						current[moduleUuid]?.cases.map((choice) => choice.caseId) ?? [],
+				}),
+				pushed,
+				platformRules.afterSubmitFrames,
+			);
+			session.getState().setPreviewAfterSubmitStack(completed.state);
+			if (completed.next?.route.kind === "registration") {
+				applyRegistrationReturn(completed.next.route);
+				return;
+			}
 		}
 		/* A form without destinations, with nothing pending, goes straight to
 		 * its after-submit destination: its one frame is the stack. */
@@ -2381,6 +2470,7 @@ function ReadyFormScreen({
 					result.kind === "registration" ? result.caseId : undefined,
 				),
 				caseDatabase: refreshedCaseDatabase,
+				caseListLookupCounts: submitted.entrySession?.caseListLookupCounts,
 				lookupData: controller.previewLookupDataSnapshot,
 				...(submitted.entrySession?.searches === undefined
 					? {}
@@ -2455,6 +2545,8 @@ function ReadyFormScreen({
 					sourceFormType: submitted.formType,
 					sourceFormUuid,
 					submittedCases: submitted.cases,
+					fromEndpointArguments:
+						submitted.recordSelection?.endpoint !== undefined,
 					resultCaseIds,
 					caseDatabase: refreshedCaseDatabase,
 				});
@@ -2579,6 +2671,10 @@ function ReadyFormScreen({
 				return;
 			}
 			const { route } = next;
+			if (route.kind === "registration") {
+				applyRegistrationReturn(route);
+				return;
+			}
 			const linkedCaseCollection = next.collection;
 			const linkedCaseCollections =
 				linkedCaseCollection === undefined ? [] : [linkedCaseCollection];
@@ -2773,16 +2869,36 @@ function ReadyFormScreen({
 					forgetCompletedPages();
 					openModuleLanding(navigate, route.moduleUuid, route.landing);
 					return;
-				case "form":
+				case "form": {
 					forgetCompletedPages(route.formUuid);
 					applyCaseSelections();
 					/* The target's case binding is rewritten BEFORE the push, so
 					 * the form mounts already bound (or already bound to nothing)
 					 * rather than auto-selecting a case for one render. */
 					setPreviewSelectedCase(undefined);
+					const saved = submitted.recordSelection;
+					const recordSelection =
+						linkedCaseCollection &&
+						saved &&
+						submitted.entryKey &&
+						submitted.moduleUuid
+							? {
+									id: saved.id,
+									revision: saved.revision,
+									endpoint: saved.endpoint,
+									fixtureDigest: saved.fixtureDigest,
+									sourceModule: saved.sourceModule ?? submitted.moduleUuid,
+									linkedFrom: {
+										entry: submitted.entryKey,
+										form: sourceFormUuid,
+										module: submitted.moduleUuid,
+									},
+								}
+							: undefined;
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
 						...carriedFormChoices(route.caseSelections),
+						...(recordSelection && { recordSelection }),
 						openedByLink: true,
 						...(linkedCaseCollection !== undefined
 							? { cases: linkedCaseCollection.cases }
@@ -2809,6 +2925,7 @@ function ReadyFormScreen({
 					settleAttempt({ kind: "idle" });
 					navigate.openForm(route.moduleUuid, route.formUuid);
 					return;
+				}
 				/* Neither is ever pushed: each fails as its frame is routed. */
 				case "unresolvable":
 				case "pending":
@@ -3078,15 +3195,17 @@ function ReadyFormScreen({
 				...submittedBase,
 				run: submittedRun,
 				receiptRun,
+				journalGeneration: start.previewJournalGeneration,
+				recordSelection: opening?.projection.recordSelection,
 				formType: submittedForm?.type,
 				destination:
 					submittedBase.formUuid === undefined
 						? undefined
 						: effectivePostSubmit(doc, submittedBase.formUuid),
 				moduleCaseType:
-					submittedBase.moduleUuid === undefined
+					submittedBase.formUuid === undefined
 						? undefined
-						: doc.modules[submittedBase.moduleUuid]?.caseType,
+						: formEntryRecord(doc, submittedBase.formUuid).caseType,
 				links: submittedForm?.formLinks,
 				doc,
 				caseDatabase: controller.previewCaseDatabaseSnapshot,
@@ -3245,16 +3364,7 @@ function ReadyFormScreen({
 				 * `owner_id` stamped on every case this submission creates, so
 				 * dropping it here would quietly give a persona's work to the
 				 * signed-in member while every read still looked persona-scoped. */
-				const recordFix =
-					platformRules.automaticLocation &&
-					sensor.entryKey === submittedEntryKey &&
-					sensor.fix !== undefined &&
-					capturesDeviceLocation(
-						finalDoc,
-						finalDoc.forms[
-							formContentUuid(finalDoc, mutation.formUuid as Uuid)
-						],
-					);
+				const locationFix = controller.submissionLocationFix(submittedEntryKey);
 				if (
 					platformRules.appHome === "device-home" &&
 					(showSavedForms || draft)
@@ -3293,7 +3403,15 @@ function ReadyFormScreen({
 						} as const;
 					receiptTransition = resumed;
 				}
-				const packed = await packSubmissionWorkerHistory(mutation);
+				let submittedMutation:
+					| typeof mutation
+					| import("@/lib/preview/engine/caseDataBindingTypes").StoredSelectionSubmission =
+					mutation;
+				if (opening?.projection.recordSelection && "caseIds" in mutation) {
+					const { caseIds: _caseIds, ...payload } = mutation;
+					submittedMutation = { ...payload, selectionFromOpening: true };
+				}
+				const packed = await packSubmissionWorkerHistory(submittedMutation);
 				if (!isCurrent() || !controller.isValidationCurrent(validation))
 					return "stale";
 				return await submitFormAction(
@@ -3301,7 +3419,7 @@ function ReadyFormScreen({
 						...packed.mutation,
 						...(entrySupplies && { entrySupplies }),
 						...(opening && { formOpening: opening.binding }),
-						...(recordFix && { locationFix: sensor.fix }),
+						...(locationFix !== undefined && { locationFix }),
 					},
 					submittedAppId,
 					finalBlueprintDigest,
@@ -3316,6 +3434,7 @@ function ReadyFormScreen({
 						: undefined,
 					submitted.run,
 					receiptTransition,
+					submitted.journalGeneration,
 					packed.historyData,
 				);
 			};
@@ -3327,6 +3446,22 @@ function ReadyFormScreen({
 						controller.attachmentPathDisposition(instancePath),
 				},
 			);
+			if (
+				typeof result !== "string" &&
+				"deviceJournal" in result &&
+				result.deviceJournal &&
+				!result.receiptOutsideRun
+			) {
+				const state = session.getState();
+				if (submitted.run === state.previewSessionId)
+					state.notePreviewSubmission(
+						submitted.receiptRun,
+						submitted.journalGeneration,
+						submittedEntryKey,
+						result.deviceJournal,
+					);
+			}
+
 			if (!isCurrent()) {
 				if (
 					result !== "stale" &&
@@ -3419,6 +3554,21 @@ function ReadyFormScreen({
 					.setPreviewSubmissionLocation(result.submissionLocation);
 				if (result.activities?.length)
 					onSubmittedActivities?.(result.activities);
+				if (
+					platformRules.submitLabel === "submit" &&
+					submitted.formUuid !== undefined &&
+					isCurrent()
+				) {
+					const confirmation = formSubmissionConfirmation(
+						submitted.doc,
+						submitted.formUuid,
+						language.language,
+					);
+					if (confirmation !== undefined)
+						toastStore.addForActiveProject("info", "", confirmation, {
+							messageFormat: "markdown",
+						});
+				}
 				if (platformRules.appHome === "device-home" && showSavedForms) {
 					const current = session.getState();
 					current.savePreviewFormRecord(
@@ -4210,6 +4360,10 @@ function ReadyFormScreen({
 				</div>
 			) : null}
 
+			{mode === "preview" && projection?.complete && (
+				<SelectedCaseEffectNotice projection={projection} />
+			)}
+
 			{mode === "preview" && opening?.activityNotice ? (
 				<div
 					role="status"
@@ -4415,7 +4569,8 @@ function ReadyFormScreen({
 														platformRules.submitLabel,
 													)
 												: (submitWording ??
-													(form.submitLabel !== undefined
+													(listingMenu === undefined &&
+													form.submitLabel !== undefined
 														? (submitLabel ?? "Submit")
 														: runtimeMessage(language.language, "submit")))}
 									</button>

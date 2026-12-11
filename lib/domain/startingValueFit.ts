@@ -4,8 +4,9 @@
  * A question's starting value is a setvalue, which casts the text the value
  * gives through the question's own answer class as the form opens
  * (`SetValueAction.java::processAction`). An integer question's class reads
- * it with `Integer.parseInt` (`IntegerData.java::cast`), which throws on
- * `2.5` and stops the form. A choice question with written choices then
+ * it with `Integer.parseInt` (`IntegerData.java::cast`), which throws on the
+ * text `2.5` and stops the form. A numeric result is narrowed before the cast
+ * (`Recalculate.wrapData`). A choice question with written choices then
  * attaches the text to one of them (`Selection.java::attachChoice`, which
  * Web Apps calls from `PromptToJson.java::parseQuestionAnswer`), and throws
  * where the text names no choice. A property's agreed type says what its
@@ -24,15 +25,6 @@ import type { PersistableDoc } from "./blueprint";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { inferExpressionTypes } from "./expression/inference";
 import type { Field } from "./fields";
-
-/** Whether a question of `field`'s kind would stop the form opening on a
- *  value of type `type`: a whole-number question on a decimal one. */
-export function wholeNumberStartsOnDecimal(
-	field: Pick<Field, "kind">,
-	type: string | undefined,
-): boolean {
-	return field.kind === "int" && type === "decimal";
-}
 
 /**
  * Whether a choice question with written choices could open on a value of
@@ -84,7 +76,7 @@ export function startingValueMisfitOfType(
 	type: CasePropertyDataType | undefined,
 ): StartingValueMisfit | undefined {
 	if (type === undefined) return undefined;
-	if (wholeNumberStartsOnDecimal(field, type))
+	if (field.kind === "int" && type === "decimal")
 		return { kind: "whole-number-on-decimal" };
 	if (!choiceStartsOutsideItsChoices(field, type)) return undefined;
 	return type === "multi_select"

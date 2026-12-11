@@ -10,6 +10,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { ownRecordValue } from "@/lib/domain/records";
 import {
 	HAND_BACK_OVERTAKEN,
 	handBackWhilePublishing,
@@ -31,6 +32,7 @@ import { LookupError, LookupPastInlineCopyError } from "./errors";
 import { formatLookupBytesOverCap } from "./format";
 import { availableBulkSlot, lockLookupBudget } from "./generations/budget";
 import { materializeGeneration } from "./generations/materialize";
+import type { InventoryRow } from "./generations/row";
 import type { InventoryAccess } from "./generations/scope";
 import {
 	type TransferGenerationEvidence,
@@ -56,9 +58,10 @@ import {
 	parseLookupRevision,
 	storedLookupRowValuesSchema,
 } from "./schema";
+import { retainedFixtureLayout } from "./source";
 import {
 	installSourceAssignments,
-	type SourceRowAssignment,
+	type SourceAssignments,
 } from "./sourceAssignments";
 import type {
 	LookupAuthoringBatchReceipt,
@@ -207,7 +210,7 @@ function sameIds(left: readonly string[], right: readonly string[]): boolean {
  * Throw `LookupReviewMovedError` where the locked table, or the apps that read
  * it now, are not what was reviewed. Runs under the table's `FOR UPDATE` lock.
  */
-async function holdReviewed(
+export async function holdManagedTableReview(
 	tx: Transaction<AppDatabase>,
 	table: StoredLookupTable,
 	reviewed: LookupTableReviewedRevisions | ManagedTableReviewed,
@@ -370,11 +373,6 @@ export async function readManagedTableReview(
 
 /** The content's fields, each a wire name Nova takes, none repeated. */
 function checkContent(tag: string, content: ManagedLookupContent): void {
-	if (content.fields.length === 0 && !content.attributes?.length) {
-		invalid(
-			`The lookup table ${tag} has no fields or row details, so Nova can't hold it.`,
-		);
-	}
 	if (
 		content.rowDetails &&
 		(content.rows.length !== content.rowDetails.length ||
@@ -644,6 +642,7 @@ export async function createManagedLookupTablesInTransaction(
 				rich.attributes,
 				values,
 				content.rowDetails?.[index] ?? {},
+				true,
 			),
 		);
 		prepared.push({
@@ -901,6 +900,8 @@ export async function refreshManagedLookupTableInTransaction(
 		 * reading gave them, so it writes what the reading read or refuses.
 		 */
 		readonly olderReadYields: boolean;
+		/** Locked private storage verified against the source before promotion. */
+		readonly verifiedGeneration?: { id: string; count: number; bytes: string };
 		/** Column ids for fields the table has no column for; minted where absent. */
 		readonly newColumnIds?: Readonly<Record<string, LookupColumnId>>;
 		readonly newMemberIds?: ManagedLookupMemberIds;
@@ -908,12 +909,6 @@ export async function refreshManagedLookupTableInTransaction(
 		| {
 				/** The table is managed in CommCare HQ already. */
 				readonly mode: "refresh";
-				/** Locked, verified private storage being promoted on this transaction. */
-				readonly verifiedGeneration?: {
-					id: string;
-					count: number;
-					bytes: string;
-				};
 				/** The revisions a reading saw, where a person's answer rests on them. */
 				readonly reviewed?: LookupTableReviewedRevisions;
 		  }
@@ -926,8 +921,7 @@ export async function refreshManagedLookupTableInTransaction(
 ): Promise<ManagedRefreshReceipt> {
 	const tableId = lookupTableIdSchema.parse(input.tableId);
 	const { content, origin, at, mode } = input;
-	const generation =
-		input.mode === "refresh" ? input.verifiedGeneration : undefined;
+	const generation = input.verifiedGeneration;
 	checkOrigin(origin);
 	const canonical = managedCanonicalSchema.parse(origin.canonical);
 	await lockLookupProjectState(tx, scope);
@@ -955,7 +949,7 @@ export async function refreshManagedLookupTableInTransaction(
 		);
 	}
 	if (input.reviewed !== undefined) {
-		await holdReviewed(tx, table, input.reviewed);
+		await holdManagedTableReview(tx, table, input.reviewed);
 	}
 	/* A hand-back waits while a publish's workbook carrying the table may
 	 * still write Nova's copy over CommCare HQ's: the workbook's admission
@@ -993,62 +987,23 @@ export async function refreshManagedLookupTableInTransaction(
 		table.hq_canonical === null
 			? undefined
 			: managedCanonicalSchema.parse(table.hq_canonical);
+	if (
+		sameOrigin &&
+		table.hq_remote_id === origin.remoteId &&
+		previousCanonical?.source?.requireRowDetails &&
+		!canonical.source?.requireRowDetails
+	)
+		throw new LookupReviewMovedError();
 	const sourceChanged = !deepEqual(previousCanonical?.source, canonical.source);
-	if (canonical.source?.inventory === "unavailable") {
-		if (!managedInHq || !sameOrigin || table.hq_remote_id !== origin.remoteId)
-			throw new LookupError(
-				"conflict",
-				"This source has no complete row snapshot. You can refresh it before transferring management.",
-			);
-		// Keep the last complete physical rows and their member identities. The
-		// source state gates all current reads; an unknown inventory is never
-		// an empty generation. The canonical source names the current schema.
-
-		if (
-			previousCanonical &&
-			(!deepEqual(previousCanonical.fields, canonical.fields) ||
-				!deepEqual(
-					previousCanonical.itemAttributes ?? [],
-					canonical.itemAttributes ?? [],
-				))
-		)
-			throw new LookupError(
-				"conflict",
-				"The source definition changed while its rows were unavailable. You can refresh with a complete inventory to update this table.",
-			);
-		const changed =
-			sourceChanged || previousCanonical?.digest !== canonical.digest;
-		const revision = changed
-			? await advanceLookupProjectRevision(tx, scope.projectId)
-			: undefined;
-		const updated = await updateLockedLookupTable(
-			tx,
-			scope.projectId,
-			tableId,
-			{
-				hq_canonical: JSON.stringify(origin.canonical),
-				hq_refreshed_at: at,
-				hq_refreshed_by: scope.actorId,
-				...(revision
-					? {
-							definition_revision: revision,
-							rows_revision: revision,
-							updated_by: scope.actorId,
-							updated_at: at,
-						}
-					: {}),
-			},
+	const definitionOnly = canonical.source?.inventory === "unavailable";
+	if (
+		definitionOnly &&
+		(!managedInHq || !sameOrigin || table.hq_remote_id !== origin.remoteId)
+	)
+		throw new LookupError(
+			"conflict",
+			"This source has no complete row snapshot. You can refresh it before transferring management.",
 		);
-		if (revision)
-			await notifyCommittedLookupMutation(tx, scope.projectId, revision);
-		return {
-			changed: changed ? "definition" : "nothing",
-			addedColumns: [],
-			removedColumns: [],
-			keptGoneColumns: [],
-			...lookupTableRevisions(updated),
-		};
-	}
 
 	if (
 		mode === "refresh" &&
@@ -1099,7 +1054,7 @@ export async function refreshManagedLookupTableInTransaction(
 	);
 	for (const column of stored) {
 		if (fieldSet.has(column.wire_name)) continue;
-		if (keptIds.has(column.id)) {
+		if (keptIds.has(column.id) || definitionOnly) {
 			kept.push({
 				column,
 				apps: await appsReadingColumn(
@@ -1184,9 +1139,11 @@ export async function refreshManagedLookupTableInTransaction(
 			rich.attributes,
 			values,
 			content.rowDetails?.[index] ?? {},
+			true,
 		),
 	);
-	if (!generation) await holdCaps(tx, table.tag, content, rows, contents);
+	if (!generation && !definitionOnly)
+		await holdCaps(tx, table.tag, content, rows, contents);
 	checkCells(table.tag, rich.columns, rows);
 
 	// Which columns read as gone from CommCare HQ is part of the definition
@@ -1323,8 +1280,20 @@ export async function refreshManagedLookupTableInTransaction(
 		definitionChanged = true;
 	for (const column of rich.columns) {
 		const before = byWireName.get(column.wireName);
-		const repeated = column.repeated ?? false;
-		if (before && before.repeated !== repeated && keptIds.has(before.id)) {
+		// A definition alone cannot show that a formerly repeated field has become scalar.
+		const repeated =
+			column.repeated ?? (definitionOnly && before?.repeated === true);
+		const holdsSameScalar =
+			before?.repeated === false &&
+			repeated &&
+			ownRecordValue(content.fieldDetails, column.wireName)?.singleValue ===
+				true;
+		if (
+			before &&
+			before.repeated !== repeated &&
+			keptIds.has(before.id) &&
+			!holdsSameScalar
+		) {
 			const blockingApps = await appsReadingColumn(
 				tx,
 				scope.projectId,
@@ -1352,6 +1321,47 @@ export async function refreshManagedLookupTableInTransaction(
 			definitionChanged = true;
 		}
 	}
+	if (definitionOnly) {
+		// A schema change can be bound from HQ's definition. Keep the last physical
+		// row generation for recovery, including identities under fields now gone.
+		// All current worker reads must use the source while inventory is unavailable.
+		const changed =
+			definitionChanged || previousCanonical?.digest !== canonical.digest;
+		const revision = changed
+			? await advanceLookupProjectRevision(tx, scope.projectId)
+			: undefined;
+		const updated = await updateLockedLookupTable(
+			tx,
+			scope.projectId,
+			tableId,
+			{
+				column_count: columnCount,
+				hq_canonical: JSON.stringify(origin.canonical),
+				hq_refreshed_at: at,
+				hq_refreshed_by: scope.actorId,
+				...(revision && {
+					definition_revision: revision,
+					rows_revision: revision,
+					updated_by: scope.actorId,
+					updated_at: at,
+				}),
+			},
+		);
+		if (revision)
+			await notifyCommittedLookupMutation(tx, scope.projectId, revision);
+		return {
+			...lookupTableRevisions(updated),
+			changed: changed ? "definition" : "nothing",
+			addedColumns,
+			removedColumns: [],
+			keptGoneColumns: kept.map(({ column, apps }) => ({
+				id: lookupColumnIdSchema.parse(column.id),
+				wireName: column.wire_name,
+				apps,
+			})),
+		};
+	}
+
 	if (generation) {
 		if (
 			content.rows.length ||
@@ -1366,6 +1376,13 @@ export async function refreshManagedLookupTableInTransaction(
 				tx,
 			);
 		if (!complete.rows.length) throw new LookupReviewMovedError();
+		if (mode === "adopt") {
+			await tx
+				.deleteFrom("lookup_rows")
+				.where("project_id", "=", scope.projectId)
+				.where("table_id", "=", tableId)
+				.execute();
+		}
 		const revision = await advanceLookupProjectRevision(tx, scope.projectId);
 		const updated = await updateLockedLookupTable(
 			tx,
@@ -1373,6 +1390,14 @@ export async function refreshManagedLookupTableInTransaction(
 			tableId,
 			{
 				active_generation_id: generation.id,
+				...(mode === "adopt" && {
+					hq_brought_in_at: table.hq_brought_in_at ?? at,
+					hq_brought_in_by: table.hq_brought_in_by ?? scope.actorId,
+					hq_taken_over_at: null,
+					hq_taken_over_by: null,
+					worker_access: "all" as const,
+					fixture_layout: null,
+				}),
 				rows_revision: revision,
 				row_count: generation.count,
 				data_bytes: generation.bytes,
@@ -1564,6 +1589,7 @@ export async function refreshManagedLookupTableInTransaction(
 					hq_brought_in_at: table.hq_brought_in_at ?? at,
 					hq_brought_in_by: table.hq_brought_in_by ?? scope.actorId,
 					worker_access: "all" as const,
+					fixture_layout: null,
 					hq_taken_over_at: null,
 					hq_taken_over_by: null,
 				}
@@ -1630,22 +1656,29 @@ export interface PublishedLookupTableLock {
 /**
  * Lock the tables a publish's workbook carries, in the lookup writers' order:
  * the publisher's `edit`, read on this transaction under the membership gate,
- * the Project's lookup state, then each table `FOR UPDATE` in id order. It
- * changes nothing and advances no revision: the caller records the workbook
- * it is about to send under these locks, which a hand-back of the same table
- * takes too. A table gone since is left out.
+ * then `grant` (the session or credential the caller acts on, whose rows come
+ * after the gate and the member row), the Project's lookup state, then each
+ * table `FOR UPDATE` in id order. It changes nothing and advances no
+ * revision: the caller records the workbook it is about to send under these
+ * locks, which a hand-back of the same table takes too. A table gone since is
+ * left out.
  */
 export async function lockLookupTablesForPublishInTransaction(
 	tx: Transaction<AppDatabase>,
 	publisher: { readonly projectId: string; readonly actorId: string },
 	tableIds: readonly string[],
+	grant?: (tx: Transaction<AppDatabase>) => Promise<void>,
 ): Promise<readonly PublishedLookupTableLock[]> {
-	if (tableIds.length === 0) return [];
+	if (tableIds.length === 0 && grant === undefined) return [];
 	const { projectId } = publisher;
-	await lockLookupProjectState(
+	const authority = await authorizeLookupWriteInTransaction(
 		tx,
-		await authorizeLookupWriteInTransaction(tx, publisher, "edit"),
+		publisher,
+		"edit",
 	);
+	await grant?.(tx);
+	if (tableIds.length === 0) return [];
+	await lockLookupProjectState(tx, authority);
 	const ids = [...new Set(tableIds)]
 		.map((id) => lookupTableIdSchema.parse(id))
 		.sort();
@@ -1700,11 +1733,22 @@ export async function takeOverManagedLookupTableInTransaction(
 	at: Date,
 	observed?: {
 		readonly indexedFields: readonly string[];
+		readonly indexedDeclarations?: readonly number[];
 		readonly sourceDigest: string;
-		readonly assignments?: readonly SourceRowAssignment[];
+		readonly assignmentCursor?: {
+			readonly sourceDigest: string;
+			readonly workerId: string;
+			readonly baseToken: string;
+			readonly continuationToken: string;
+		};
+		readonly assignments?: SourceAssignments;
+		readonly beforeCustody?: () => Promise<void>;
+		/** Global HQ tables can retain dormant row assignments from the workbook. */
+		readonly globalWorkbook?: true;
 		readonly generation?: {
 			access: InventoryAccess;
 			evidence: TransferGenerationEvidence;
+			observe?: (novaRowId: string, nativeRow: InventoryRow) => Promise<void>;
 		};
 	},
 ): Promise<LookupTableRevisions> {
@@ -1730,12 +1774,13 @@ export async function takeOverManagedLookupTableInTransaction(
 			`Nova can't manage the table ${table.tag} in place of CommCare HQ: ${formBuilderTagCollisionSentence(reserved.collision)} It stays managed in CommCare HQ, and apps keep reading it as they do.`,
 		);
 	await assertWorkbookEditAvailable(tx, tableId);
-	await holdReviewed(tx, table, reviewed);
+	await holdManagedTableReview(tx, table, reviewed);
 	const original = managedCanonicalSchema.parse(table.hq_canonical);
 	const source = original.source;
+	const assigned = !!observed?.assignments && !observed.globalWorkbook;
 	if (
 		source &&
-		(source.distribution !== (observed?.assignments ? "assigned" : "global") ||
+		(source.distribution !== (assigned ? "assigned" : "global") ||
 			source.inventory !== "complete" ||
 			(source.storage === "generation") !== !!observed?.generation)
 	)
@@ -1758,6 +1803,18 @@ export async function takeOverManagedLookupTableInTransaction(
 			[...indexed].some((name) => !names.includes(name))
 		)
 			throw new LookupReviewMovedError();
+		if (observed.indexedDeclarations) {
+			const distinct = new Set(observed.indexedDeclarations);
+			const fromDeclarations = new Set(
+				observed.indexedDeclarations.map((ordinal) => names[ordinal]),
+			);
+			if (
+				distinct.size !== observed.indexedDeclarations.length ||
+				fromDeclarations.size !== indexed.size ||
+				[...fromDeclarations].some((name) => !indexed.has(name))
+			)
+				throw new LookupReviewMovedError();
+		}
 		if (names.length)
 			await tx
 				.updateTable("lookup_columns")
@@ -1769,6 +1826,14 @@ export async function takeOverManagedLookupTableInTransaction(
 				.where("wire_name", "in", names)
 				.execute();
 	}
+	const [definition] = (
+		await readLookupDefinitionsInTransaction(tx, scope.projectId, [tableId])
+	).definitions;
+	if (!definition) throw new LookupReviewMovedError();
+	const fixtureLayout = retainedFixtureLayout(
+		definition,
+		observed?.indexedDeclarations,
+	);
 	let materializedBytes: string | undefined;
 	if (observed?.generation) {
 		const { access, evidence } = observed.generation;
@@ -1782,7 +1847,7 @@ export async function takeOverManagedLookupTableInTransaction(
 			const current = await transferGeneration(
 				tx,
 				access,
-				observed.assignments ? "assigned" : "global",
+				assigned ? "assigned" : "global",
 			);
 			if (!deepEqual(current.evidence, evidence))
 				throw new LookupReviewMovedError();
@@ -1790,10 +1855,6 @@ export async function takeOverManagedLookupTableInTransaction(
 		await verify();
 		const budget = await lockLookupBudget(tx, scope.projectId);
 		await availableBulkSlot(tx, scope.projectId, budget.bulk_slots);
-		const [definition] = (
-			await readLookupDefinitionsInTransaction(tx, scope.projectId, [tableId])
-		).definitions;
-		if (!definition) throw new LookupReviewMovedError();
 		materializedBytes = await materializeGeneration(
 			tx,
 			{
@@ -1804,12 +1865,18 @@ export async function takeOverManagedLookupTableInTransaction(
 			scope.actorId,
 			definition,
 			evidence.count,
+			observed.generation.observe,
 		);
 		await verify();
 		await sql`UPDATE lookup_generations SET state='retired' WHERE project_id=${scope.projectId} AND table_id=${tableId} AND id=${evidence.generationId}`.execute(
 			tx,
 		);
 	}
+	// Custody ends every source read for this table, including other actors'
+	// paused refreshes that no longer have an HQ-managed table to resume.
+	await sql`UPDATE lookup_generations SET state='retired'
+		WHERE project_id=${scope.projectId} AND table_id=${tableId}
+		AND state IN ('staging','paused')`.execute(tx);
 	if (observed?.assignments)
 		await installSourceAssignments(
 			tx,
@@ -1817,22 +1884,26 @@ export async function takeOverManagedLookupTableInTransaction(
 			tableId,
 			observed.assignments,
 		);
+	await observed?.beforeCustody?.();
 	const projectRevision = await advanceLookupProjectRevision(
 		tx,
 		scope.projectId,
 	);
 	const updated = await updateLockedLookupTable(tx, scope.projectId, tableId, {
+		...(fixtureLayout && { fixture_layout: JSON.stringify(fixtureLayout) }),
 		...(observed
 			? {
-					worker_access: observed.assignments
-						? ("assigned" as const)
-						: ("all" as const),
+					worker_access: assigned ? ("assigned" as const) : ("all" as const),
 					hq_canonical: JSON.stringify({
 						...original,
+						...(observed.assignmentCursor !== undefined && {
+							assignmentCursor: observed.assignmentCursor,
+						}),
 						source: {
 							inventory: "complete",
-							distribution: observed.assignments ? "assigned" : "global",
+							distribution: assigned ? "assigned" : "global",
 							indexEvidence: observed.assignments ? "workbook" : "restore",
+							...(source?.requireRowDetails && { requireRowDetails: true }),
 						},
 					}),
 				}

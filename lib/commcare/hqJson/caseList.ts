@@ -4,10 +4,8 @@ import {
 } from "../suite/case-list/calculationText";
 import { detailBindings } from "../suite/case-list/detailBindings";
 import {
-	deviceLookupExtraWire,
-	lookupCaseKeyWire,
-	lookupEvaluateExtrasControl,
-	lookupEvaluateExtrasWire,
+	deviceLookupArgumentRows,
+	deviceLookupResultWire,
 } from "../suite/case-list/deviceLookup";
 
 // lib/commcare/hqJson/caseList.ts
@@ -101,7 +99,10 @@ import {
 	translatedDistanceProperty,
 } from "@/lib/domain";
 import { caseContextLine } from "@/lib/domain/caseFormContext";
-import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
+import {
+	caseMappingRowUuid,
+	caseMappingTextUnit,
+} from "@/lib/domain/caseMappingRows";
 import {
 	detailTabForColumn,
 	detailTabSearchChildType,
@@ -132,6 +133,7 @@ import {
 	type AssetManifest,
 	requireAssetRef,
 } from "../multimedia/assetWirePath";
+import { placedMediaRef } from "../multimedia/placedFiles";
 import { detailTabConditionWire } from "../suite/case-list/detailTabCondition";
 import { detailTabOrderField } from "../suite/case-list/detailTabOrder";
 import { detailRowExpressionWire } from "../suite/case-list/detailTabRows";
@@ -142,6 +144,7 @@ import { namedTileWireSlot } from "../suite/case-list/namedTile";
 import {
 	emitExcludedOwnerFilterExpression,
 	emitNormalizedExcludedOwnerIdsExpression,
+	joinCaseDatumWireFilters,
 } from "../suite/case-list/nodesetFilter";
 import {
 	type ColumnRewrites,
@@ -151,6 +154,7 @@ import {
 	hqCalculatedSortExpression,
 	hqEnumPlaceholder,
 	hqExpressionField,
+	shortListPropertyText,
 } from "../suite/case-list/orderPlanOptions";
 import { SORT_DIRECTION_WIRE_MAP } from "../suite/case-list/sortKeys";
 import { tileGroupSourceIdentifier } from "../suite/case-list/tileGroup";
@@ -168,7 +172,7 @@ import {
 } from "../suite/case-search/projectSearch";
 import { includeSearchHierarchy } from "../suite/case-search/relatedCaseProjection";
 import { projectRequestOrder } from "../suite/case-search/requestOrder";
-import { groupedSearchWire } from "../suite/case-search/searchGroups";
+import { searchRowsWire } from "../suite/case-search/searchGroups";
 import {
 	type RuntimeCsqlPromptValidation,
 	type SearchPromptAssertion,
@@ -314,6 +318,7 @@ function projectColumnBody(
 			ctx.lookupNaming,
 			ctx.expressions,
 			ctx.columnRewrites?.(column.uuid),
+			ctx.columnRewrites?.(column.uuid, "search-result"),
 		);
 	const expressionField = () => hqXPath(expressionWire());
 	if (column.kind === "calculated") {
@@ -331,13 +336,17 @@ function projectColumnBody(
 		const base = detailColumn(
 			direct ??
 				(source
-					? hqColumnFieldText(
-							columnFieldText(source),
-							ctx.columnFieldWord?.(
-								column.uuid,
-								screen === "results" ? "short" : "long",
-							),
-						)
+					? screen === "results"
+						? shortListPropertyText(
+								mod,
+								column,
+								columnFieldText(source),
+								ctx.columnFieldWord,
+							)
+						: hqColumnFieldText(
+								columnFieldText(source),
+								ctx.columnFieldWord?.(column.uuid, "long"),
+							)
 					: field),
 			headerRecord,
 		);
@@ -372,13 +381,17 @@ function projectColumnBody(
 	const base = attribute
 		? detailColumn(hqXPath(columnPropertyPath(column)), headerRecord)
 		: detailColumn(
-				hqColumnFieldText(
-					columnFieldText(column),
-					ctx.columnFieldWord?.(
-						column.uuid,
-						screen === "results" ? "short" : "long",
-					),
-				),
+				screen === "results"
+					? shortListPropertyText(
+							mod,
+							column,
+							columnFieldText(column),
+							ctx.columnFieldWord,
+						)
+					: hqColumnFieldText(
+							columnFieldText(column),
+							ctx.columnFieldWord?.(column.uuid, "long"),
+						),
 				headerRecord,
 			);
 	const propertyCaseType = columnPropertyCaseType(
@@ -476,6 +489,28 @@ function projectColumnBody(
 			// 'image'`). A map with no entries names no path, so it is the
 			// image column with a manifest and without one.
 			if (!imageMapShowsImages(column, ctx.mediaOn)) return base;
+			const imagePath = (
+				entry: (typeof column.mapping)[number],
+				language?: string,
+			) => {
+				const asset =
+					language === undefined
+						? entry.assetId
+						: entry.filesByCode?.[language];
+				if (asset === undefined || asset === "blank") return "";
+				if (typeof asset !== "string") return asset.address;
+				const source = localization.retainedMediaSourcePath({
+					kind: "case-image",
+					owner: column.uuid,
+					row: caseMappingRowUuid(column.uuid, entry),
+					language,
+				});
+				const assets = ctx.assets ?? new Map();
+				return (
+					placedMediaRef(asset, source, assets) ??
+					requireAssetRef(asset, assets, "projectColumnToDetail image-map")
+				);
+			};
 			const keys = mappingKeys(column.mapping);
 			// Only the case list runs an icon's action, so the case detail
 			// keeps the image (`menus-and-case-lists/16pp-…`).
@@ -499,16 +534,15 @@ function projectColumnBody(
 							caseMappingTextUnit(column.uuid, entry, "image-description"),
 						),
 					}),
-					value: repeatForLanguages(
-						localization.languages,
-						entry.assetId === undefined
-							? ""
-							: requireAssetRef(
-									entry.assetId,
-									ctx.assets ?? new Map(),
-									"projectColumnToDetail image-map",
+					value:
+						entry.filesByCode === undefined
+							? repeatForLanguages(localization.languages, imagePath(entry))
+							: Object.fromEntries(
+									Object.keys(entry.filesByCode).map((code) => [
+										code,
+										imagePath(entry, code),
+									]),
 								),
-					),
 				})),
 			};
 		}
@@ -569,7 +603,15 @@ function projectColumnForShortDetail(
 	ctx: ColumnProjectionContext,
 ): WireDetailColumn<HqXPath> {
 	const { column } = field;
-	const joinText = hqJoinText(field, ctx.columnFieldWord);
+	const joinText =
+		field.property === undefined
+			? field.joinText
+			: shortListPropertyText(
+					ctx.mod,
+					column,
+					field.property,
+					ctx.columnFieldWord,
+				);
 	const projected: WireDetailColumn<HqXPath> = field.hidden
 		? {
 				...detailColumn(
@@ -583,6 +625,7 @@ function projectColumnForShortDetail(
 									ctx.lookupNaming,
 									ctx.expressions,
 									ctx.columnRewrites?.(column.uuid),
+									ctx.columnRewrites?.(column.uuid, "search-result"),
 								),
 							)
 						: joinText,
@@ -613,21 +656,6 @@ function projectColumnForShortDetail(
 		);
 	}
 	return projected;
-}
-
-/** A short field's join text as HQ stores it: a property column's in HQ's word
- *  on the list (`hqColumnFieldText`), any other as the order plan prints it. */
-function hqJoinText(
-	field: CaseListShortField,
-	columnFieldWord: ColumnFieldWordOf | undefined,
-): string {
-	const { column } = field;
-	return column.kind === "calculated" || columnStoredAsExpression(column)
-		? field.joinText
-		: hqColumnFieldText(
-				field.joinText,
-				columnFieldWord?.(column.uuid, "short"),
-			);
 }
 
 // ============================================================
@@ -701,13 +729,22 @@ function projectSortElements(
 			key: carrier.key,
 			comparator: carrier.comparator,
 		})),
+		...(plan.shadowedElements ?? []).map(
+			({ column, rule, key, comparator }) => ({
+				rule,
+				key,
+				comparator,
+				word: columnFieldWord?.(column, "short"),
+			}),
+		),
 	].filter((entry) => entry.rule.written);
 	const ordinary = written.map(({ rule, key, comparator, word }) => ({
 		order: rule.order,
 		value: {
 			field:
 				rule.element.kind === "property"
-					? hqColumnFieldText(rule.element.property, word)
+					? (rule.propertyJoinText ??
+						hqColumnFieldText(rule.element.property, word))
 					: `_cc_calculated_${rule.element.position}`,
 			type: sortElementType(rule, key, comparator, dataTypeOf),
 			direction: SORT_DIRECTION_WIRE_MAP[rule.direction],
@@ -743,9 +780,7 @@ function projectSortElements(
 					display:
 						sort.label === undefined
 							? { [localization.languages[0] ?? "en"]: "" }
-							: localization.textMap(
-									makeTranslationUnitId("case-sort", sort.uuid, "label"),
-								),
+							: localization.calculatedSortTextMap(sort),
 					sort_calculation: wire,
 				},
 			};
@@ -755,6 +790,11 @@ function projectSortElements(
 		(a, b) => a.order - b.order,
 	);
 	const byOrder = new Map(effective.map((row) => [row.order, row.value]));
+	if (plan.savedRows)
+		return plan.savedRows.flatMap((order) => {
+			const value = byOrder.get(order);
+			return value === undefined ? [] : [value];
+		});
 	return [
 		...plan.introductionOrders.flatMap((order) => {
 			const value = byOrder.get(order);
@@ -809,9 +849,8 @@ function sortElementType(
  * string
  * stored at `case_details.short.filter` (CCHQ's getter
  * `module.case_list_filter` reads through to this slot). Either rule can be
- * present on its own. An absent list filter / `match-all` plus no owner
- * expression collapses to `null` — CCHQ omits the slot when no availability
- * rule is authored.
+ * present on its own. An absent filter and no owner expression write
+ * `null`. The explicitly authored rule `true()` stays in the editor.
  *
  * The compiled XPath is identical to the bracketed bodies of the
  * suite-XML nodeset filters at `lib/commcare/suite/case-list/nodesetFilter.ts`;
@@ -847,10 +886,11 @@ export function projectCaseListFilter(
 	const substituted =
 		filter === undefined ? undefined : substituteUnansweredSearchInputs(filter);
 	const effective =
-		substituted !== undefined &&
-		rewriteWithheld(rewrites, "filter-identities-dropped")
+		filter?.kind === "match-all" ||
+		(substituted !== undefined &&
+			rewriteWithheld(rewrites, "filter-identities-dropped"))
 			? substituted
-			: effectiveFilterForEmission(substituted);
+			: effectiveFilterForEmission(substituted, "case-datum");
 	const authoredFilter =
 		effective === undefined
 			? undefined
@@ -874,10 +914,8 @@ export function projectCaseListFilter(
 					lookupNaming,
 				);
 
-	if (authoredFilter === undefined)
-		return ownerFilter === undefined ? null : hqXPath(ownerFilter, "case");
-	if (ownerFilter === undefined) return hqXPath(authoredFilter, "case");
-	return hqXPath(w.and(authoredFilter, ownerFilter), "case");
+	const joined = joinCaseDatumWireFilters(authoredFilter, ownerFilter);
+	return joined === undefined ? null : hqXPath(joined, "case");
 }
 
 /**
@@ -926,6 +964,12 @@ export interface CaseListRewrites {
 	readonly column?: ColumnRewrites;
 	readonly sort?: (uuid: Uuid) => RewriteControl | undefined;
 	readonly filter?: () => RewriteControl | undefined;
+	/** A detail tab's display condition, by the tab's UUID. */
+	readonly tab?: (uuid: Uuid) => RewriteControl | undefined;
+	/** A child-record tab's row filter, by the tab's UUID. */
+	readonly tabFilter?: (uuid: Uuid) => RewriteControl | undefined;
+	/** The case's line above its forms. */
+	readonly contextLine?: () => RewriteControl | undefined;
 }
 
 // ============================================================
@@ -1069,20 +1113,25 @@ function projectSearchProperties(
 			rewrites,
 			inputs,
 		);
-	if (!config?.searchInputGroups) return inputs.map(project);
-
-	const out: CaseSearchProperty<HqXPath>[] = [];
-	for (const group of groupedSearchWire(inputs, config.searchInputGroups)) {
-		out.push({
-			name: group.key,
+	return searchRowsWire(inputs, config?.searchInputGroups).map((row) => {
+		if (row.kind === "field") {
+			const { input, groupKey } = row;
+			return {
+				...project(input),
+				...(groupKey !== undefined && { group_key: groupKey }),
+			};
+		}
+		const { group } = row;
+		return {
+			name: group.labelKey,
 			is_group: true,
 			group_key: group.key,
-			label: localization.textMapFor(group.labelUnit),
-		});
-		for (const input of group.inputs)
-			out.push({ ...project(input), group_key: group.key });
-	}
-	return out;
+			label: localization.searchGroupTextMap(group, "label"),
+			...(group.hint !== undefined && {
+				hint: localization.searchGroupTextMap(group, "hint"),
+			}),
+		};
+	});
 }
 
 /**
@@ -1198,7 +1247,8 @@ function buildSearchConfigDocument(
 		wire === undefined ? undefined : searchInputInstanceId(wire);
 
 	if (caseSearchConfig !== undefined) {
-		if (caseSearchConfig.searchOnClear === true) config.search_on_clear = true;
+		if (caseSearchConfig.searchOnClear !== undefined)
+			config.search_on_clear = true;
 		// Use Nova's shared friendly default so a fresh search never inherits
 		// CCHQ's blank or case-type-derived chrome on either wire path. A
 		// search with no title is blank in every language that holds none of
@@ -1355,7 +1405,9 @@ function buildSearchConfigDocument(
 	if (wire !== undefined) {
 		config.auto_launch = wire.autoLaunch;
 		config.default_search = wire.defaultSearch;
-		config.inline_search = wire.inlineSearch;
+		config.inline_search =
+			wire.inlineSearch ||
+			(!wire.autoLaunch && caseSearchConfig?.inactiveFormsReadSearch === true);
 	}
 	if (
 		wire !== undefined &&
@@ -1505,6 +1557,7 @@ export function projectCaseListForHq(
 						ctx.mediaOn,
 						lookupNaming,
 						listRewrites?.column,
+						columnFieldWord,
 					),
 				);
 	const longSourceColumns = (
@@ -1599,6 +1652,7 @@ export function projectCaseListForHq(
 			toWire(expression, {
 				target: "hq-json",
 				root: "casedb",
+				rewrites: listRewrites?.contextLine?.(),
 				types: expressions({ slot: "case_form_context_line" }),
 				bindings: {
 					...detailBindings(doc, mod),
@@ -1636,6 +1690,7 @@ export function projectCaseListForHq(
 							expressions,
 							lookupNaming,
 							detailBindings(doc, mod),
+							listRewrites?.tabFilter?.(tab.uuid),
 						),
 					),
 				}),
@@ -1664,6 +1719,7 @@ export function projectCaseListForHq(
 						"casedb",
 						lookupNaming,
 						detailBindings(doc, mod),
+						listRewrites?.tab?.(tab.uuid),
 					),
 				),
 			}),
@@ -1702,42 +1758,47 @@ export function projectCaseListForHq(
 	}
 	const deviceLookup = caseListConfig?.deviceLookup;
 	if (deviceLookup !== undefined) {
+		const datumId = caseListStepDatumId(doc, mod.uuid, "chainId");
 		pair.short.lookup_enabled = true;
 		pair.short.lookup_action = deviceLookup.action;
 		pair.short.lookup_name = deviceLookup.label;
 		if (deviceLookup.icon !== undefined && assets !== undefined)
-			pair.short.lookup_image = requireAssetRef(
-				deviceLookup.icon,
-				assets,
-				"case-list lookup icon",
-			);
+			pair.short.lookup_image =
+				placedMediaRef(
+					deviceLookup.icon,
+					localization.retainedMediaSourcePath({
+						kind: "lookup",
+						owner: mod.uuid,
+					}),
+					assets,
+				) ??
+				requireAssetRef(deviceLookup.icon, assets, "case-list lookup icon");
 		if (deviceLookup.resultHeading !== undefined) {
 			pair.short.lookup_display_results = true;
-			pair.short.lookup_field_header = localization.textMap(
+			pair.short.lookup_field_header = localization.lookupHeadingTextMap(
 				caseListWordingUnitId(mod.uuid, "lookup"),
 			);
 			pair.short.lookup_field_template = hqXPath(
-				lookupCaseKeyWire(
-					deviceLookup.resultProperty,
-					deviceLookup.resultKeyAffixes,
+				deviceLookupResultWire(
+					deviceLookup,
+					expressions,
+					"hq-json",
+					lookupNaming,
+					datumId,
 				),
 			);
 		}
 		pair.short.lookup_autolaunch = deviceLookup.automatic === true;
-		pair.short.lookup_extras = [
-			...deviceLookup.extras.map((extra) => ({
-				key: extra.name,
-				value: hqXPath(deviceLookupExtraWire(extra)),
-			})),
-			...(deviceLookup.evaluateExtras === true
-				? [
-						{
-							key: lookupEvaluateExtrasControl.key,
-							value: hqXPath(lookupEvaluateExtrasWire()),
-						},
-					]
-				: []),
-		];
+		pair.short.lookup_extras = deviceLookupArgumentRows(
+			deviceLookup,
+			expressions,
+			"hq-json",
+			lookupNaming,
+			datumId,
+		).map((row) => ({
+			key: row.key,
+			value: "protocolText" in row ? row.protocolText : hqXPath(row.expression),
+		}));
 		pair.short.lookup_responses = deviceLookup.responses.map((key) => ({
 			key,
 		}));

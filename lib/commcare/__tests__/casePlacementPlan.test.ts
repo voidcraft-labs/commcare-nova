@@ -20,12 +20,18 @@ import {
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
 import { planPlacements } from "@/lib/commcare/placement";
+import { checkFormLogicSlot } from "@/lib/commcare/validator/formLogicFindings";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { FormPath } from "@/lib/commcare/xform/formPath";
+import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
+import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
+import { rewriteCasePropertyCarriers } from "@/lib/doc/casePropertyRenames";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { eq } from "@/lib/domain/expression/builders";
+import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { Expression } from "@/lib/domain/expression/types";
+import { TriggerDag } from "@/lib/preview/engine/triggerDag";
 import { expandDoc } from "../expander";
 import { formCaseEntryPlan } from "../formCaseEntryPlan";
 import { basicActionsWriteWorker } from "../session";
@@ -195,6 +201,198 @@ describe("planFormCaseWire", () => {
 		expect(datums).toEqual([]);
 	});
 
+	it("names both linked transaction chains through a shared physical prefix", () => {
+		const { doc, formUuid } = placementFixture("followup", {
+			operations: () => [
+				own({
+					writes: [
+						{
+							property: "outcome",
+							value: read("status"),
+							via: [{ identifier: "parent" }],
+						},
+						{
+							property: "outcome",
+							value: read("name"),
+							via: [{ identifier: "parent" }, { identifier: "host" }],
+						},
+					],
+				}),
+			],
+		});
+		const form = formStructure(doc, formUuid);
+		if (form === undefined) throw new Error("Missing the follow-up form");
+		const projection = formNodeProjection(doc, form, { surface: "wire" });
+		const property = (via: string[]) => ({
+			kind: "form-case-effect" as const,
+			operation: OWN,
+			via,
+			facet: { role: "property" as const, name: "outcome" },
+		});
+		const nearest = property(["parent"]);
+		const farthest = property(["parent", "host"]);
+		expect(projection.path(nearest)?.toXPath()).toBe(
+			"/data/parents/parent/case/update/outcome",
+		);
+		expect(projection.path(farthest)?.toXPath()).toBe(
+			"/data/parents/parent/host/case/update/outcome",
+		);
+		const prefix = projection.graph.path(nearest)?.[2];
+		expect(prefix).toBeDefined();
+		expect(projection.graph.path(farthest)?.[2]).toEqual(prefix);
+		expect(
+			prefix &&
+				projection.graph
+					.children(prefix)
+					.map((node) => projection.step(node)?.name),
+		).toEqual(["case", "host"]);
+		const slot = {
+			entity: "field",
+			uuid: U("flag"),
+			slot: "relevant",
+		} as const;
+		const readUnder = (source: string) => {
+			const result = parseFormExpression(source, {
+				doc,
+				slot,
+				lookup: new Map(),
+			});
+			if (!result.ok || result.expression === undefined)
+				throw new Error(JSON.stringify(result));
+			return result.expression;
+		};
+		const counted = readUnder("count(/data/parents/parent) > 0");
+		expect(checkFormLogicSlot(doc, slot, counted)).toEqual([]);
+		const many = readUnder("string(/data/parents/parent) = 'yes'");
+		expect(checkFormLogicSlot(doc, slot, many)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ code: "XPATH_MANY_VALUES" }),
+			]),
+		);
+		expect(
+			checkFormLogicSlot(
+				doc,
+				slot,
+				readUnder("string(/data/parents/parent[1]) = 'yes'"),
+			),
+		).toEqual([]);
+
+		const edited = structuredClone(doc);
+		const operation = edited.forms[formUuid].caseOperations?.[0];
+		if (operation?.writes === undefined)
+			throw new Error("Missing both case writes");
+		operation.writes = operation.writes.slice(1);
+		expect(checkFormLogicSlot(edited, slot, counted)).toEqual([]);
+		expect(checkFormLogicSlot(edited, slot, many)).toEqual([]);
+	});
+
+	it("renames an update leaf and the formula and predicate that read it together", () => {
+		const { doc, formUuid } = placementFixture("followup", {
+			operations: () => [
+				own({ writes: [{ property: "age", value: read("age") }] }),
+			],
+		});
+		const field = doc.fields[U("flag")];
+		if (field.kind !== "hidden")
+			throw new Error("Missing the observing formula");
+		const slot = {
+			entity: "field",
+			uuid: field.uuid,
+			slot: "calculate",
+		} as const;
+		const parsed = parseFormExpression("string(/data/case/update/age[1])", {
+			doc,
+			slot,
+			lookup: new Map(),
+		});
+		if (!parsed.ok || parsed.expression === undefined)
+			throw new Error(JSON.stringify(parsed));
+		const edited = structuredClone(doc);
+		edited.fields[field.uuid] = { ...field, calculate: parsed.expression };
+		rewriteCasePropertyCarriers(edited, (type, property) =>
+			type === "patient" && property === "age" ? "age_at_visit" : undefined,
+		);
+		const updated = edited.fields[field.uuid];
+		if (updated.kind !== "hidden" || updated.calculate === undefined)
+			throw new Error("Missing the rewritten formula");
+		expect(
+			edited.forms[formUuid].caseOperations?.[0]?.writes?.[0]?.property,
+		).toBe("age_at_visit");
+		expect(updated.calculate).toMatchObject({
+			kind: "call",
+			args: [
+				{
+					term: {
+						node: { facet: { name: "age_at_visit" } },
+						filters: [{ step: { facet: { name: "age_at_visit" } } }],
+					},
+				},
+			],
+		});
+		expect(checkFormLogicSlot(edited, slot, updated.calculate)).toEqual([]);
+	});
+
+	it("reports the missing name when a candidate registration's formula still reads its case ID", () => {
+		const { doc } = placementFixture("registration", {
+			operations: () => [own()],
+		});
+		const expression: Expression = {
+			kind: "eq",
+			left: {
+				kind: "term",
+				term: {
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: OWN,
+						facet: { role: "case-id" },
+					},
+					spelling: "absolute",
+				},
+			},
+			right: { kind: "term", term: { kind: "literal", value: "" } },
+		};
+		const slot = { entity: "field", uuid: U("age"), slot: "relevant" } as const;
+		expect(checkFormLogicSlot(doc, slot, expression)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ code: "INVALID_REF" }),
+			]),
+		);
+		const field = doc.fields[slot.uuid];
+		if (field.kind !== "int") throw new Error("Missing the age question");
+		doc.fields[slot.uuid] = { ...field, relevant: expression };
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ code: "CASE_CREATE_NAME_MISSING" }),
+			]),
+		);
+	});
+
+	it("detects a question's trigger loop through its generated case update", () => {
+		const { doc, formUuid } = placementFixture("followup", {
+			operations: () => [
+				own({ writes: [{ property: "age", value: read("age") }] }),
+			],
+		});
+		const field = doc.fields[U("age")];
+		if (field.kind !== "int") throw new Error("Missing the age question");
+		const formula = parseFormExpression("count(/data/case/update/age) > 0", {
+			doc,
+			slot: { entity: "field", uuid: field.uuid, slot: "relevant" },
+			lookup: new Map(),
+		});
+		if (!formula.ok || formula.expression === undefined)
+			throw new Error(JSON.stringify(formula));
+		doc.fields[field.uuid] = { ...field, relevant: formula.expression };
+		expect(new TriggerDag().reportCycles([], doc, formUuid)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					path: ["/data/age", "/data/case/update/age", "/data/age"],
+				}),
+			]),
+		);
+	});
+
 	it("closes a close form's case in its own action where Case Management states it", () => {
 		const { doc, formUuid } = placementFixture("close", {
 			operations: () => [own()],
@@ -224,6 +422,33 @@ describe("planFormCaseWire", () => {
 				held: false,
 			},
 		]);
+		const slot = {
+			entity: "field",
+			uuid: U("flag"),
+			slot: "relevant",
+		} as const;
+		const formula = parseFormExpression(
+			"/data/nova_operations/nova_condition_close/nova_close/case/@case_id != ''",
+			{ doc, slot, lookup: new Map() },
+		);
+		expect(formula).toMatchObject({
+			ok: true,
+			expression: {
+				kind: "neq",
+				left: {
+					kind: "term",
+					term: {
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: OWN,
+							part: "own-close",
+							facet: { role: "case-id" },
+						},
+					},
+				},
+			},
+		});
 	});
 
 	it("saves the worker's record in its own action", () => {

@@ -380,6 +380,25 @@ describe("the HQ app file's tables managed in CommCare HQ", () => {
 		).toBe(false);
 	});
 
+	it("names the Lookup Tables plan feature for a streamed workbook alone", () => {
+		const path = "lookup-tables-for-acme-health.xlsx";
+		const steps = hqImportFileGuide({
+			appName: "Tracker",
+			doc,
+			assets: NO_MEDIA,
+			lookupWorkbook: undefined,
+			extraWorkbooks: [{ path, tables: SECOND.tables }],
+			managedLookupWorkbooks: [],
+			managedLookupTables: [],
+			attachmentTarget: null,
+			lookupNaming: undefined,
+		});
+		expect(planFeatureLines(steps)).toEqual(
+			expect.arrayContaining([expect.stringMatching(/^ {2}- Lookup Tables: /)]),
+		);
+		expect(renderManualImportGuide(steps)).toContain(path);
+	});
+
 	it("writes the first workbook and the managed one under a name that carries its project space", () => {
 		const archive = archiveOf(ONE_TABLE, [HEALTH]);
 		const zip = new AdmZip(archive);

@@ -287,7 +287,7 @@ class Asked:
 
 
 # What ``HqViews`` keeps of what Formplayer asked, each a list in the order it was asked.
-_KEPT = ("asked", "exchanges", "submissions", "searches", "claims", "restores", "noted")
+_KEPT = ("asked", "exchanges", "submissions", "searches", "case_fixtures", "claims", "restores", "noted")
 
 
 @dataclass
@@ -308,6 +308,7 @@ class HqViews:
     searches: list = field(default_factory=list)
     # A focused native witness can retain the raw service response alongside the request.
     capture_search_fixtures: bool = False
+    case_fixtures: list = field(default_factory=list)
     claims: list = field(default_factory=list)
     # Each restore HQ answered, whole: the ids it holds are the app's and HQ's, never Formplayer's.
     restores: list = field(default_factory=list)
@@ -412,11 +413,16 @@ class HqViews:
                     files=tuple((name, content) for name, content in parts if name != "xml_submission_file"),
                 )
             )
-        elif url_name in SEARCHES or url_name == CLAIM:
+        elif url_name in SEARCHES or url_name in {CLAIM, "case_fixture"}:
             read = parse_qs(request.body.decode("utf-8"), keep_blank_values=True)
             kept = Search(path=request.path, params=tuple((key, tuple(values)) for key, values in sorted(read.items())),
-                          fixture=response_body if self.capture_search_fixtures and url_name in SEARCHES else None)
-            (self.claims if url_name == CLAIM else self.searches).append(kept)
+                          fixture=response_body if self.capture_search_fixtures and url_name != CLAIM else None)
+            if url_name == "case_fixture":
+                self.case_fixtures.append(kept)
+            elif url_name == CLAIM:
+                self.claims.append(kept)
+            else:
+                self.searches.append(kept)
 
     def failures(self) -> list:
         """Every request an HQ view raised on."""
@@ -461,11 +467,11 @@ def cases_in_id_order():
 # What HQ holds for a session -------------------------------------------------------------------
 
 
-def worker_username(domain: str) -> str:
+def worker_username(domain: str, username: str = casedata.USERNAME) -> str:
     """The lane's worker's full username, as HQ names a mobile worker of ``domain``."""
     from corehq.apps.users.util import format_username
 
-    return format_username(casedata.USERNAME, domain)
+    return format_username(username, domain)
 
 
 def default_roles(unit):
@@ -502,7 +508,7 @@ def create_worker(unit, database):
     with setup_clock:
         worker = CommCareUser.create(
             unit.domain,
-            worker_username(unit.domain),
+            worker_username(unit.domain, database.username),
             PASSWORD,
             created_by=None,
             created_via=None,
@@ -532,13 +538,19 @@ def case_block(case, database):
         external_id=case.external_id,
         date_opened=casedata._datetime(case.opened_on),
         date_modified=casedata._datetime(case.modified_on),
-        update=dict(case.properties),
+        update={key: value for key, value in case.properties if not key.startswith("_")},
         index={
             identifier: IndexAttrs(referenced_type, referenced_id, relationship)
             for identifier, referenced_type, referenced_id, relationship in case.indices
         },
     )
-    return ElementTree.tostring(block.as_xml(), encoding="unicode")
+    xml = block.as_xml()
+    # The test convenience builder reserves leading underscores for its
+    # serialization directives. The receiver accepts them as update elements.
+    for key, value in case.properties:
+        if key.startswith("_"):
+            ElementTree.SubElement(xml.find("update"), key).text = value
+    return ElementTree.tostring(xml, encoding="unicode")
 
 
 def save_cases(unit, database, worker):

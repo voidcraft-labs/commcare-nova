@@ -15,6 +15,7 @@ import type { CommCareServer } from "@/lib/deployment";
 import type { DeploymentView } from "@/lib/deployment/actions";
 import type { RemoteChangeDiscard } from "@/lib/deployment/types";
 import type { Uuid } from "@/lib/doc/types";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import type { MediaKind } from "@/lib/domain/multimedia";
 import type { PreviewAfterSubmitFrame } from "@/lib/preview/afterSubmitRouting";
 import type { AfterSubmitStackState } from "@/lib/preview/afterSubmitStack";
@@ -97,7 +98,17 @@ export type SidebarState = { open: boolean; stashed: boolean | undefined };
  * blank link and must never auto-select; one and many cases use the same
  * ordered collection. It is cleared on every preview-mode toggle.
  */
+export interface PreviewAndroidLookupReceipt {
+	readonly moduleUuid: Uuid;
+	readonly receipt: Uuid;
+	readonly command?: CalloutCommand;
+}
+
 export interface PreviewCaseChoice {
+	readonly androidLookup?: PreviewAndroidLookupReceipt;
+	/** The local frame saw this many distinct returned keys. The server
+	 * reconstructs the count from its receipt when it runs the next lookup. */
+	readonly androidLookupCount?: number;
 	readonly caseId: string;
 	/** The type of the selected row in a menu that offers more than one kind of record. */
 	readonly caseType?: string;
@@ -124,6 +135,8 @@ export interface PreviewEntryChoice extends PreviewCaseChoice {
 }
 
 export interface PreviewCaseTarget {
+	recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	recordSelectionCount?: number;
 	entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	opening?: import("@/lib/preview/engine/formOpeningSnapshot").FormOpeningState;
 	entryChoices?: readonly PreviewEntryChoice[];
@@ -149,6 +162,11 @@ export interface PreviewCaseTarget {
 	 * last search, as Web Apps rebuilds a linked form's query step
 	 * (`caseListRegistration.ts::formSearchAnswers`). */
 	openedByLink?: true;
+	/** A Web Apps link whose menu's Search screen refused data the worker's
+	 * device lacks as the link rebuilt it (`entryPointLaunchAction.ts`): the
+	 * link stops at that query step, so the form's place shows the refusal
+	 * and the form never opens. */
+	searchRefusal?: import("@/lib/preview/engine/dataRefusal").PreviewDataRefusalReason;
 	/** The worker chose the form from a menu after its case: the session
 	 * holds the case beneath the form's command, so a step back off the form
 	 * lands on that menu with the case held and a second on a case list that
@@ -294,6 +312,7 @@ export type PreviewSearchState =
 			readonly answers: PreviewSearchAnswers;
 			readonly matchCount: number;
 			readonly resultReceipt?: string;
+			readonly resultDetailReceipt?: string;
 			/** The document `resultReceipt` was kept for
 			 *  (`searchResultReceipt.ts::searchDocumentDigest`). A form opens on
 			 *  a response only for the document it ran on, so after an edit the
@@ -347,6 +366,9 @@ export type PreviewSearchState =
 			 * reference on a screen it did not fully build
 			 * (`EntityScreen.initListSubScreen`). */
 			readonly listsNoRow?: true;
+			/** Formplayer returned to this query's empty Results when a link
+			 * could not select one of its supplied cases. */
+			readonly unavailableEndpointCaseId?: string;
 			/** The menu's default search, which the list ran as it opened:
 			 *  no answer the worker gave, so history taking it back runs the
 			 *  default search again, whatever answers were given since
@@ -415,6 +437,11 @@ export interface PreviewSelectedCase {
  * not change the selection's owner.
  */
 export interface PreviewMenuCaseSelection {
+	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	readonly recordSelectionCount?: number;
+	/** The menu that supplied a physical selection before the frame's first
+	 * command, when another menu consumes that same datum. */
+	readonly firstMenuSupplier?: Uuid;
 	caseType: string;
 	cases: readonly (PreviewCaseChoice & {
 		/** Flattened selected-row values for case-scoped form visibility. */

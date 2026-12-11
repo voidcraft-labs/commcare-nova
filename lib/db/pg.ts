@@ -488,6 +488,11 @@ export interface LookupTablesTable {
 	updated_by: string;
 	created_at: Timestamp;
 	updated_at: Timestamp;
+	fixture_layout: JSONColumnType<
+		Readonly<Record<string, unknown>> | null,
+		string | null | undefined,
+		string | null
+	>;
 	/** Where the table came from in CommCare HQ. The first eight are all set
 	 * or all null (`lookup_tables_hq_origin_whole`); the server is one of the
 	 * deployment ledger's names. */
@@ -734,6 +739,7 @@ export interface AppDeploymentsTable {
 export interface AppDeploymentResourcesTable {
 	/** Changes when a take adopts different target facts on this claim. */
 	review_generation: ColumnType<string | null, never, string | null>;
+	/** Latest taken content revision of this mapping, retained across release and restore. */
 	reviewed_nova_revision: ColumnType<
 		string | number | null,
 		never,
@@ -920,6 +926,7 @@ export interface AppDeploymentKeyedCaseIdsTable {
 	nova_operation_uuid: string;
 	case_type: string;
 	case_id_prefix: string;
+	local_case_id_prefix: Generated<string | null>;
 	recorded_at: Timestamp;
 }
 
@@ -937,11 +944,41 @@ export interface LookupJsonDestinationsTable {
 	domain: string;
 	table_id: LookupTableId;
 	tag: string;
-	/** CommCare HQ's id of the table; null until its create is found by its tag. */
+	/** CommCare HQ's id of the table, null until the journal identifies its create. */
 	remote_table_id: string | null;
 	definition_digest: string;
+	retained_policy: ColumnType<
+		import("@/lib/deployment/lookupJsonLedger").LookupJsonRetainedPolicy | null,
+		string | null | undefined,
+		string | null
+	>;
 	/** Moves with every acknowledged write, so a plan made over an older ledger is stale. */
 	revision: ColumnType<string, number | string | undefined, number | string>;
+	/** A bounded comparison may finish across several requests. */
+	inventory_comparison: ColumnType<
+		import("@/lib/deployment/lookupJsonLedger").LookupJsonComparison | null,
+		string | null | undefined,
+		string | null
+	>;
+	/** A verified fixture awaiting its refresh or removal of the rowless creation witness. */
+	pending_fixture_activation: ColumnType<
+		| import("@/lib/deployment/lookupJsonLedger").LookupJsonFixtureActivation
+		| null,
+		string | null | undefined,
+		string | null
+	>;
+	/** Older destinations may already be serving workers. */
+	may_have_live_readers: Generated<boolean>;
+	/** One explicit no-edit and no-sync window for the exact rewrite. */
+	rewrite_window: ColumnType<
+		import("@/lib/deployment/lookupJsonLedger").LookupJsonRewriteWindow | null,
+		string | null | undefined,
+		string | null
+	>;
+	/** Authorization to continue one already compared write batch. */
+	write_batch_binding: string | null;
+	/** A complete observation from an unfinished multi-table publish. */
+	verified_publish_binding: string | null;
 	created_by: string;
 	created_at: Timestamp;
 	updated_at: Timestamp;
@@ -957,6 +994,11 @@ export interface LookupJsonDestinationRowsTable {
 	remote_row_id: string;
 	sort_key: number;
 	digest: string;
+	retained_owner_edges: ColumnType<
+		unknown,
+		string | null | undefined,
+		string | null
+	>;
 }
 
 /** `lookup_json_operations`: one JSON request, journaled before it is sent. */
@@ -968,7 +1010,7 @@ export interface LookupJsonOperationsTable {
 	table_id: LookupTableId;
 	app_id: string;
 	actor_user_id: string;
-	/** 'create-table' | 'create-row' | 'update-row' | 'delete-row', reasserted on read. */
+	/** Journal operation type, decoded by the destination ledger. */
 	kind: string;
 	row_id: LookupRowId | null;
 	remote_id: string | null;
@@ -1039,6 +1081,23 @@ export interface HqRemoteWritesTable {
 		string | null | undefined,
 		string | null
 	>;
+}
+
+export interface AppHqCaseKeyAliasesTable {
+	deployment_id: string;
+	remote_app_id: string;
+	wire_prefix: string;
+	local_prefix: string;
+	original_scope: ColumnType<unknown, string | null, never>;
+}
+
+export interface AppRecoveredCaseKeysTable {
+	app_id: string;
+	prefix: string;
+	form_uuid: string;
+	operation_uuid: string;
+	case_type: string;
+	anchor: boolean;
 }
 
 /**
@@ -2006,6 +2065,12 @@ export interface FormSubmissionIntentsTable {
 	/** Null exists only inside the transaction while the envelope executes. */
 	result: JSONColumnType<Record<string, unknown> | null, string | null, string>;
 	created_at: Timestamp;
+	/** Null for historical receipts and submissions outside a device run. */
+	device_journal_order: ColumnType<
+		string | null,
+		number | null | undefined,
+		number | null
+	>;
 }
 
 /** One bounded fixed-minute initiation counter per Project actor. */
@@ -2117,6 +2182,8 @@ export interface AppDatabase {
 	app_deployment_identities: AppDeploymentIdentitiesTable;
 	app_deployment_media_paths: AppDeploymentMediaPathsTable;
 	app_deployment_keyed_case_ids: AppDeploymentKeyedCaseIdsTable;
+	app_recovered_case_keys: AppRecoveredCaseKeysTable;
+	app_hq_case_key_aliases: AppHqCaseKeyAliasesTable;
 	app_deployment_column_field_words: AppDeploymentColumnFieldWordsTable;
 	app_deployment_search_bindings: {
 		deployment_id: string;
@@ -2138,6 +2205,16 @@ export interface AppDatabase {
 		state: JSONColumnType<Record<string, unknown>, string, never>;
 	};
 	project_space_resource_baselines: ProjectSpaceResourceBaselinesTable;
+	assigned_lookup_publish_reviews: {
+		project_id: string;
+		table_id: LookupTableId;
+		server: string;
+		domain: string;
+		actor_id: string;
+		review_id: string;
+		expires_at: ColumnType<Date, Date, Date>;
+		evidence: JSONColumnType<Record<string, unknown>, string, string>;
+	};
 	app_migration_notices: AppMigrationNoticesTable;
 	app_migration_notice_key_readers: AppMigrationNoticeKeyReadersTable;
 	app_migration_notice_dismissals: AppMigrationNoticeDismissalsTable;

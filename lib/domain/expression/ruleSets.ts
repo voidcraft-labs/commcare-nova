@@ -15,8 +15,8 @@ import {
 	MATCH_MODES,
 	type MatchMode,
 	restoredCasePosition,
-	type Term,
 } from "./types";
+import { type ExpressionSlotName, siteFacts } from "./vocabulary/sites";
 import { walkExpression } from "./walk";
 
 export const ANY_TYPE = "_any" as const;
@@ -51,6 +51,37 @@ export const MATCH_PROPERTY_TYPES_BY_MODE: Record<
 	"fuzzy-date": MATCH_PROPERTY_TYPES_FUZZY_DATE,
 	"starts-with": MATCH_PROPERTY_TYPES_TEXT_SHAPED,
 };
+
+const SEARCH_NUMERIC_MATCH_VALUES: ReadonlySet<ResolvedType> = new Set([
+	...MATCH_PROPERTY_TYPES_TEXT_SHAPED,
+	"int",
+	"decimal",
+]);
+
+const SEARCH_FUZZY_MATCH_VALUES: ReadonlySet<ResolvedType> = new Set([
+	...SEARCH_NUMERIC_MATCH_VALUES,
+	"date",
+	"datetime",
+]);
+
+/** Fuzzy match unwraps query-time functions, including those that return ISO date text. */
+export function matchValueTypes(
+	mode: MatchMode,
+	searchOnly: boolean,
+): ReadonlySet<ResolvedType> {
+	if (!searchOnly || mode === "fuzzy-date")
+		return MATCH_PROPERTY_TYPES_BY_MODE[mode];
+	return mode === "fuzzy"
+		? SEARCH_FUZZY_MATCH_VALUES
+		: SEARCH_NUMERIC_MATCH_VALUES;
+}
+
+export function permitsBlankMatchValue(
+	mode: MatchMode,
+	searchOnly: boolean,
+): boolean {
+	return searchOnly && mode !== "fuzzy-date";
+}
 
 export function describe(t: ScalarType): string {
 	return t === ANY_TYPE ? "null" : t;
@@ -100,10 +131,8 @@ export function agreedStorageType(
  * Whether writers of `types` that agree on no one type
  * (`agreedStorageType`) can be saved as text: every one of them is a type a
  * text property holds as the text a device submits for it
- * (`casePropertyTypes.ts::TEXT_JOINED_DATA_TYPES`). Whether they are is the
- * property's decision, since a question that opens on the property's value
- * as a number or a date would stop on the others' text
- * (`inference.ts`, the casting readers).
+ * (`casePropertyTypes.ts::TEXT_JOINED_DATA_TYPES`). A question that preloads
+ * a value casts it through its own answer class when it opens.
  */
 export function joinsAsText(types: Iterable<CasePropertyDataType>): boolean {
 	const named = [...new Set(types)];
@@ -247,32 +276,152 @@ export function isRestoredCaseTypeQuery(expression: Expression): boolean {
 	);
 }
 
-/** A Search value reads one property from one position among restored cases of a type. */
-export function positionedRestoredSearchProperty(expression: Expression):
-	| {
-			readonly caseType: string;
-			readonly property: string;
-			readonly position: number;
-	  }
-	| undefined {
+/** A collection rooted in the worker’s restore, including a positional selection. */
+export function isWorkerRestoredCaseQuery(
+	expression: Expression,
+): expression is Extract<Expression, { kind: "cases" }> {
+	return (
+		expression.kind === "cases" &&
+		expression.source === "casedb" &&
+		expression.supplier === undefined
+	);
+}
+
+/** Values selected from the worker’s restore, including filters on a property node. */
+export function isWorkerRestoredCaseSelection(expression: Expression): boolean {
+	while (expression.kind === "filtered-nodes") expression = expression.of;
+	return isWorkerRestoredCaseQuery(
+		expression.kind === "project" ? expression.of : expression,
+	);
+}
+
+/** A collection whose count can be computed independently of device order. */
+export function isRestoredCaseCountSource(
+	expression: Expression,
+): expression is Extract<Expression, { kind: "cases" }> {
+	return (
+		isWorkerRestoredCaseQuery(expression) &&
+		restoredCasePosition(expression) === undefined
+	);
+}
+
+/** A property as it exists on each case inside the completed Search. */
+export function searchResultPropertyRows(expression: Expression) {
 	if (
 		expression.kind !== "project" ||
 		expression.of.kind !== "cases" ||
-		expression.of.where.length !== 1 ||
+		expression.of.source !== "search-results" ||
 		expression.value.kind !== "prop" ||
-		expression.value.via !== undefined ||
-		expression.value.readReached === true
+		expression.value.listedCase ||
+		expression.value.via
 	)
 		return;
-	const caseType = restoredCaseType(expression.of);
-	const position = restoredCasePosition(expression.of);
+	return { rows: expression.of, value: expression.value };
+}
+
+/** A direct property node on each stored case, in the supplying instance’s order. */
+export function caseSequencePropertyRows(expression: Expression) {
+	if (expression.kind !== "project" || expression.of.kind !== "cases") return;
+	const leaf = expression.value;
 	if (
-		caseType === undefined ||
-		position === undefined ||
-		expression.value.caseType !== caseType
+		(leaf.kind === "prop" && !leaf.via && !leaf.listedCase) ||
+		(leaf.kind === "restored-property" &&
+			expression.of.source === "casedb" &&
+			leaf.name !== "index" &&
+			leaf.name !== "attachment")
+	)
+		return { rows: expression.of, value: leaf };
+}
+
+export function caseSequenceArgumentIndexes(fn: string, arity: number) {
+	if (fn === "index-of" || fn === "distinct-values") return [0];
+	if ((fn === "join" && arity === 2) || (fn === "join-chunked" && arity === 3))
+		return [fn === "join" ? 1 : 2];
+	if (fn === "checklist" && arity === 3) return [2];
+	if (fn === "weighted-checklist" && arity === 4) return [2, 3];
+	return [];
+}
+
+/** Some functions consume the complete set of matching property nodes. */
+export function searchResultCollectionArgument(expression: Expression) {
+	if (expression.kind !== "call") return;
+	const { fn, args } = expression;
+	const index =
+		fn === "join" && args.length === 2
+			? 1
+			: ["sum", "min", "max"].includes(fn) && args.length === 1
+				? 0
+				: undefined;
+	if (index === undefined) return;
+	const projection = searchResultPropertyRows(args[index]);
+	if (projection) return { index, projection };
+}
+
+/** Select one native roster position or the unique match for an ID. */
+export function singleSearchResultProperty(expression: Expression) {
+	const projected = searchResultPropertyRows(expression);
+	if (!projected) return;
+	if (
+		projected.rows.currentSearchResultRow ||
+		restoredCasePosition(projected.rows) !== undefined
+	)
+		return projected;
+	function selectsId(test: Expression): boolean {
+		if (test.kind === "and") return test.clauses.some(selectsId);
+		if (test.kind !== "eq") return false;
+		return [
+			[test.left, test.right],
+			[test.right, test.left],
+		].some(
+			([key, value]) =>
+				key.kind === "term" &&
+				key.term.kind === "prop" &&
+				key.term.property === "case_id" &&
+				!key.term.listedCase &&
+				!key.term.via &&
+				value.kind === "term" &&
+				((value.term.kind === "prop" && value.term.listedCase) ||
+					value.term.kind === "input" ||
+					(value.term.kind === "literal" &&
+						typeof value.term.value === "string" &&
+						(value.term.data_type === undefined ||
+							value.term.data_type === "text"))),
+		);
+	}
+	if (projected.rows.where.some(selectsId)) return projected;
+}
+
+/** One case from a literal position in the full restore or in one case type. */
+export function positionedRestoredSearchCase(expression: Expression) {
+	if (
+		expression.kind !== "cases" ||
+		expression.source !== "casedb" ||
+		expression.supplier !== undefined
 	)
 		return;
-	return { caseType, property: expression.value.property, position };
+	const position = restoredCasePosition(expression);
+	if (position === undefined) return;
+	return { position, caseType: restoredCaseType(expression) };
+}
+
+/** A Search value reads one property from one position in the worker's restore. */
+export function positionedRestoredSearchProperty(expression: Expression) {
+	if (expression.kind !== "project") return;
+	const selection = positionedRestoredSearchCase(expression.of);
+	if (selection === undefined) return;
+	const value = expression.value;
+	switch (value.kind) {
+		case "restored-property":
+			return { ...selection, property: value.name };
+		case "case-row-type":
+			return { ...selection, property: "case_type" };
+		case "case-index":
+			return { ...selection, property: value.identifier };
+		case "prop":
+			return value.via === undefined && value.readReached !== true
+				? { ...selection, property: value.property }
+				: undefined;
+	}
 }
 
 type RestoredCaseMatchValue =
@@ -306,22 +455,10 @@ function restoredCaseTextComparison(
 	};
 }
 
-export function restoredSearchIndexMatch(expression: Expression) {
-	const match = restoredCaseTextComparison(expression, false);
-	return match?.right.kind === "case-index" &&
-		match.right.caseType === match.caseType
-		? {
-				caseType: match.caseType,
-				property: match.property,
-				identifier: match.right.identifier,
-			}
-		: undefined;
-}
-
 export function restoredCasePropertyMatch(
 	expression: Expression,
 	allowInequality = false,
-): (RestoredColumnCountMatch & { caseType: string }) | undefined {
+): (RestoredCaseTextMatch & { caseType: string }) | undefined {
 	const matched = restoredCaseTextComparison(expression, allowInequality);
 	if (matched === undefined) return;
 	const { right, caseType, property, comparison } = matched;
@@ -350,19 +487,13 @@ export function restoredCasePropertyMatch(
 		};
 }
 
-export function isSearchRequiredCaseQuery(expression: Expression): boolean {
-	return (
-		isRestoredCaseTypeQuery(expression) ||
-		restoredCasePropertyMatch(expression) !== undefined ||
-		restoredSearchIndexMatch(expression) !== undefined
-	);
-}
-
-export function readsSearchRequiredCaseQuery(expression: Expression): boolean {
+export function readsSearchConstraintCaseQuery(
+	expression: Expression,
+): boolean {
 	let reads = false;
 	walkExpression(expression, {
 		visitExpression(node) {
-			if (isSearchRequiredCaseQuery(node)) reads = true;
+			if (isWorkerRestoredCaseQuery(node)) reads = true;
 		},
 	});
 	return reads;
@@ -378,10 +509,17 @@ export function countsOwnRestoredType(
 		expression.kind === "count" &&
 		expression.where === undefined &&
 		!isRelationPath(expression.via) &&
+		isRestoredCaseCountSource(expression.via) &&
 		isRestoredCaseTypeQuery(expression.via) &&
 		restoredCaseType(expression.via) === caseType
 	);
 }
+
+type RestoredCaseTextMatch = {
+	property: string;
+	comparison: "eq" | "neq";
+	match: RestoredCaseMatchValue;
+};
 
 export type RestoredColumnCountMatch = {
 	property: string;
@@ -409,13 +547,6 @@ export function restoredColumnCountMatch(
 		};
 }
 
-export function isRestoredColumnCaseQuery(expression: Expression): boolean {
-	return (
-		isRestoredCaseTypeQuery(expression) ||
-		restoredCasePropertyMatch(expression, true) !== undefined
-	);
-}
-
 /** A whole-list threshold counts only restored candidates of the list’s own type. */
 export function sameTypeRestoredThreshold(
 	expression: Expression,
@@ -438,103 +569,49 @@ export function sameTypeRestoredThreshold(
 		: undefined;
 }
 
-/** A device-list rule can compare its restored population with a multiple
- * or a whole number divided by the same count. The candidate row is in the
- * restored population, so the denominator cannot be zero. */
-export function sameTypeRestoredScaledComparison(
-	expression: Expression,
-	caseType: string | undefined,
-): boolean {
-	if (
-		expression.kind !== "gt" ||
-		!countsOwnRestoredType(expression.left, caseType) ||
-		expression.right.kind !== "arith" ||
-		(expression.right.op !== "*" && expression.right.op !== "div") ||
-		!countsOwnRestoredType(expression.right.right, caseType)
-	)
-		return false;
-	const factor = expression.right.left;
-	return (
-		factor.kind === "term" &&
-		factor.term.kind === "literal" &&
-		factor.term.data_type === undefined &&
-		typeof factor.term.value === "number" &&
-		Number.isInteger(factor.term.value) &&
-		factor.term.value >= 0 &&
-		factor.term.value <= 2_147_483_647
-	);
-}
-
-export function readsRestoredCaseTypeQuery(
-	expression: Expression,
-	isQuery = isRestoredCaseTypeQuery,
-): boolean {
+export function readsRestoredCaseCount(expression: Expression): boolean {
 	let reads = false;
 	walkExpression(expression, {
 		visitExpression(node) {
-			if (isQuery(node)) reads = true;
+			if (
+				node.kind === "count" &&
+				!isRelationPath(node.via) &&
+				isRestoredCaseCountSource(node.via)
+			)
+				reads = true;
 		},
 	});
 	return reads;
 }
 
-/** Core numerically coerces two text columns on the same fixture row. */
-export function searchChoiceColumnOrder(
-	kind: ComparisonKind,
-	left: Expression,
-	right: Expression,
-): boolean {
-	return (
-		(kind === "gt" || kind === "lt" || kind === "gte" || kind === "lte") &&
-		left.kind === "term" &&
-		left.term.kind === "table-column" &&
-		right.kind === "term" &&
-		right.term.kind === "table-column" &&
-		left.term.tableId === right.term.tableId
-	);
+/** A worker computes these Search values on-device (the sites whose record
+ * calls are the worker's Search scalars, `vocabulary/sites.ts`). HQ
+ * evaluates the server query in other slots with its own comparison rules. */
+export function workerSearchValue(slot: ExpressionSlotName): boolean {
+	return siteFacts(slot).calls === "worker-search";
 }
 
-/** A fixture-row text comparison can append fixed text before Core's coercion. */
-export function searchChoiceSuffixedColumn(
+/** XPathCmpExpr converts both scalar operands to numbers in either order.
+ * Keep the ordinary date and instant contracts for typed calendar values. */
+export function ordersSearchText(
+	slot: ExpressionSlotName,
 	kind: ComparisonKind,
-	left: Expression,
-	right: Expression,
+	left?: ScalarType,
+	right?: ScalarType,
 ): boolean {
-	if (right.kind !== "concat" || right.parts.length !== 2) return false;
-	const [column, suffix] = right.parts;
+	const numericText = (type?: ScalarType) =>
+		type === "text" ||
+		type === "int" ||
+		type === "decimal" ||
+		type === ANY_TYPE;
 	return (
-		searchChoiceColumnOrder(kind, left, column) &&
-		suffix.kind === "term" &&
-		suffix.term.kind === "literal" &&
-		suffix.term.data_type === undefined &&
-		typeof suffix.term.value === "string" &&
-		suffix.term.value !== ""
+		kind !== "eq" &&
+		kind !== "neq" &&
+		workerSearchValue(slot) &&
+		numericText(left) &&
+		numericText(right) &&
+		(left === "text" || right === "text")
 	);
-}
-
-/** A choice can order a text column against the length of another text
- * value on the same fixture row. Core compares the column numerically. */
-export function searchChoiceLengthColumn(
-	kind: ComparisonKind,
-	left: Expression,
-	right: Expression,
-): Extract<Term, { kind: "table-column" }> | undefined {
-	if (
-		right.kind !== "call" ||
-		right.fn !== "string-length" ||
-		right.args.length !== 1
-	)
-		return undefined;
-	const column = right.args[0];
-	return left.kind === "term" &&
-		left.term.kind === "table-column" &&
-		typeof left.term.columnId === "string" &&
-		column.kind === "term" &&
-		column.term.kind === "table-column" &&
-		typeof column.term.columnId === "string" &&
-		searchChoiceColumnOrder(kind, left, column)
-		? column.term
-		: undefined;
 }
 
 /** Core coerces these session operands before comparing them. */
@@ -582,6 +659,8 @@ export function searchSessionContextPairOrder(
 
 export function literalType(lit: Literal): ResolvedType {
 	if (lit.data_type) return lit.data_type;
+	if (lit.serverNumber && typeof lit.value === "string")
+		return lit.value.includes(".") ? "decimal" : "int";
 	if (lit.value === null) return ANY_TYPE;
 	switch (typeof lit.value) {
 		case "string":
@@ -721,8 +800,10 @@ export function comparisonOperatorsFor(
 
 export function matchModesFor(
 	t: ResolvedType | undefined,
+	serverSearch = false,
 ): ReadonlySet<MatchMode> {
-	if (t === undefined || t === ANY_TYPE) return new Set(MATCH_MODES);
+	if (serverSearch || t === undefined || t === ANY_TYPE)
+		return new Set(MATCH_MODES);
 	return new Set(
 		MATCH_MODES.filter((m) => MATCH_PROPERTY_TYPES_BY_MODE[m].has(t)),
 	);
@@ -775,7 +856,7 @@ export function valueExpressionKindResultClass(
 	}
 }
 
-export type RecordPosition = "condition" | "value";
+export type RecordPosition = "condition" | "value" | "case-node-test";
 /**
  * Whether `expression` stands in a record `position`. A condition stands
  * where a condition belongs and a value where a value belongs; `if` and
@@ -801,6 +882,7 @@ export function recordPositionVerdict(
 			readonly reason: "value-expected" | "condition-expected";
 	  } {
 	const kind = expression.kind;
+	if (position === "case-node-test") return { ok: true };
 	if (kind === "if" || kind === "switch") return { ok: true };
 	if (kind === "term" && position === "condition" && conditionRead)
 		return { ok: true };

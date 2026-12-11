@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from lxml import etree
+import pytest
 
 from proof.formplayer import apps
 from proof.formplayer.walk import questions, screen_kind
@@ -135,6 +136,67 @@ def test_form_link_opens_both_assigned_records_without_another_choice(
         assert CommCareCase.objects.get_case(second, served.domain).get_case_property("second_note") == value
         evidence("form-link-assigned-choices", {"first": first, "second": second, "form": paired["title"],
                                                 "instance": served.hq.submissions[-1].instance.decode("utf-8")})
+
+
+@pytest.mark.parametrize("same", [False, True], ids=["different-cases", "same-case"])
+def test_endpoint_keeps_each_selection_from_the_same_case_list(
+    hq, core_runner, formplayer_runner, formplayer_documents, editor_driver, evidence, same,
+):
+    from types import SimpleNamespace
+
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.registry import Declaration
+
+    doc = formplayer_documents[DOCUMENT]
+    database = document_case_database(doc)
+    people = [row for row in database.cases if row.case_type == "person"]
+    first = people[0]
+    second = first if same else people[1]
+    control = people[2]
+    with apps.published(doc, core_runner, "maximum") as published:
+        unit, app_id = published.unit, published.app_id
+        authoring = Authoring(unit, {}, DOCUMENT, editor_driver, unit.operation)
+        _pages.save_form_attributes(
+            authoring, app_id, 0, 0, [("session_endpoint_id", "two_people")],
+            "give the two separate choices a form link",
+        )
+        review = republish_linked_form(
+            authoring, SimpleNamespace(id="linked-choices-hq", declaration=Declaration("web-apps"),
+                                       owner_rule_choices={}),
+            app_id, 0, 0, "/data/note", "two-independent-link-arguments",
+            capture_source=lambda value: evidence("independent-link-reader-source", value),
+        )
+        with apps.served(published, formplayer_runner, database=database) as served, served.run("open-linked-pair"):
+            web = apps.web(formplayer_runner, served)
+            form = web.navigate([], route="get_endpoint", endpoint_id="two_people", endpoint_args={
+                "case_id_first": first.case_id, "case_id_second": second.case_id,
+            })
+            assert screen_kind(form) == "form" and form["title"] == "Visit two people", form
+
+            def notes(row):
+                saved = CommCareCase.objects.get_case(row.case_id, served.domain)
+                return tuple(saved.get_case_property(key) for key in ("first_note", "second_note"))
+
+            before = {row.case_id: notes(row) for row in people}
+            expected = dict(before)
+            expected[first.case_id] = ("Linked visit", expected[first.case_id][1])
+            expected[second.case_id] = (expected[second.case_id][0], "Linked visit")
+            note, = (q for q in questions(form["tree"]) if q.get("type") == "question")
+            web.answer(form["session_id"], note["ix"], "Linked visit")
+            sent = web.submit(form["session_id"], {note["ix"]: "Linked visit"})
+            assert sent["status"] == "success", sent
+            [submission] = served.hq.submissions
+            payload = etree.fromstring(submission.instance)
+            values = [payload.findtext("{*}" + name) for name in ("first_record", "starting_record")]
+            assert values == [first.name, second.name]
+            after = {row.case_id: notes(row) for row in people}
+            assert after == expected and after[control.case_id] == before[control.case_id]
+            evidence("endpoint-independent-choices", {"before": before, "after": after, "preloads": values})
+        review()
 
 
 def test_reordered_shared_entries_submit_the_parents_namespace_and_write_the_selected_patient(

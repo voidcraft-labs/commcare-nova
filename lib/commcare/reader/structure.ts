@@ -206,7 +206,7 @@ const FORM = defineClaims("structure.form", {
 	...perClass(
 		"submitNotificationLabel",
 		FORM_CLASSES,
-		account,
+		take,
 		`${F}/submit-notification-label`,
 		"submit_notification_label",
 	),
@@ -351,6 +351,10 @@ const FORM_TYPE = defineClaims("structure.formType", {
 const MODULES = defineClaims("structure", {
 	modules: take(
 		"application-and-settings/modules",
+		"schema:Application.modules",
+	),
+	storedOrder: take(
+		"menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent",
 		"schema:Application.modules",
 	),
 });
@@ -812,7 +816,41 @@ function readFormKeys(
 	json.account("version", claim("version"));
 	json.account("validation_cache", claim("validationCache"));
 	json.account("comment", claim("comment"));
-	json.account("submit_notification_label", claim("submitNotificationLabel"));
+	const notificationKey = "submit_notification_label";
+	const confirmation = json.peek(notificationKey);
+	const languages = applicationReading(ctx)?.languages;
+	const notificationClaim = claim<"take">("submitNotificationLabel");
+	if (!json.used(notificationKey))
+		json.takeDefault(notificationKey, notificationClaim);
+	else if (
+		isJsonObject(confirmation) &&
+		languages?.source !== undefined &&
+		Object.values(confirmation).every((value) => typeof value === "string")
+	) {
+		read(json.take(notificationKey, notificationClaim, (raw) => raw));
+		const targets = new Map<LanguageTag, LocalizedValue>();
+		const other: Array<[string, string]> = [];
+		for (const [code, value] of Object.entries(confirmation)) {
+			if (typeof value !== "string" || code === languages.source) continue;
+			const tag = languages.tagOf.get(code);
+			if (tag === undefined) other.push([code, value]);
+			else targets.set(tag, value);
+		}
+		const text = confirmation[languages.source];
+		ctx.writeDraft(() => {
+			draft.form.submissionConfirmation = {
+				...(typeof text === "string" && { text }),
+				...(other.length > 0 && {
+					otherAccountLanguages: recordFromEntries(other),
+				}),
+			};
+		});
+		ctx.translations.set(
+			makeTranslationUnitId("form", draft.uuid, "submission-confirmation"),
+			"text",
+			targets,
+		);
+	}
 	json.account(
 		"show_count",
 		json.peek("show_count") === true
@@ -823,7 +861,6 @@ function readFormKeys(
 	if (submitLabelIsDefault(configured)) {
 		json.account("submit_label", claim("submitLabelDefault"));
 	} else if (isJsonObject(configured)) {
-		const languages = applicationReading(ctx)?.languages;
 		if (
 			languages?.source !== undefined &&
 			Object.entries(configured).every(
@@ -917,6 +954,20 @@ interface FormCandidate {
 	xmlns: string | undefined;
 }
 
+/** Ordinary HQ parent edits can leave children anywhere in the saved sequence. */
+function hasSeparatedMenuOrder(
+	menus: NonNullable<ReturnType<typeof objectMembers>>,
+): boolean {
+	const ids = new Set(menus.map((menu) => menu.unique_id));
+	let branch: unknown;
+	for (const menu of menus) {
+		const parent = menu.root_module_id;
+		if (!parent || !ids.has(parent)) branch = menu.unique_id;
+		else if (branch !== parent) return true;
+	}
+	return false;
+}
+
 /**
  * Stage 2. Reads `modules` in HQ's order beside the aligned read, gives each
  * menu and form of a type Nova does not hold its one finding, settles
@@ -942,7 +993,7 @@ export function readStructure(ctx: ReadContext): void {
 	const cursors = ctx.app.list(
 		"modules",
 		moduleClassOf,
-		MODULES.modules,
+		hasSeparatedMenuOrder(menus) ? MODULES.storedOrder : MODULES.modules,
 		(index, value) =>
 			menuPlace(index, isJsonObject(value) ? textIn(value.name, first) : ""),
 	);

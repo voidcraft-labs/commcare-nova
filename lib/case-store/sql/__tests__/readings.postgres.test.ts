@@ -13,9 +13,11 @@ import {
 	arith,
 	between,
 	coalesce,
+	concat,
 	count,
 	dateAdd,
 	dateCoerce,
+	dateLiteral,
 	datetimeLiteral,
 	eq,
 	formatDate,
@@ -24,6 +26,8 @@ import {
 	ifExpr,
 	isIn,
 	literal,
+	multiSelectAll,
+	multiSelectAny,
 	prop,
 	relationStep,
 	selfPath,
@@ -31,13 +35,18 @@ import {
 	switchExpr,
 	term,
 } from "@/lib/domain/expression/builders";
+import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
+import type { RestoredColumnCountMatch } from "@/lib/domain/expression/ruleSets";
 import {
 	CASEDB_READING,
 	type CaseReading,
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
+import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
+import { up as migrateSubmittedPropertyValues } from "../../migrations/20261210020000_submitted_property_values";
+import { nativeSearchPropertyText } from "../../postgres/nativeSearchMatching";
 import { PostgresCaseStore } from "../../postgres/store";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import {
@@ -45,6 +54,8 @@ import {
 	type ExpressionCompileContext,
 } from "../compileExpression";
 import { compilePredicate } from "../compilePredicate";
+import { restoredTypeRows } from "../compileRelationPath";
+import { compileStoredText } from "../compileTerm";
 import { expect, makeCaseRow, test } from "./setup";
 
 const APP = "app-expression-compiler";
@@ -84,6 +95,337 @@ function context(
 		compilePredicate: (predicate, ctx) => compilePredicate(predicate, ctx),
 	};
 }
+
+test("indexes and restores a legacy case with no status as open", async ({
+	db,
+}) => {
+	await seed(db);
+	for (const [caseId, status] of [
+		[CHILD, null],
+		[SECOND, "closed"],
+	] as const)
+		await db
+			.updateTable("cases")
+			.where("app_id", "=", APP)
+			.where("case_id", "=", caseId)
+			.set({ status })
+			.execute();
+
+	const status = term(prop("visit", "status"));
+	const rows = await db
+		.selectFrom("cases as c")
+		.select([
+			"c.case_id",
+			nativeSearchPropertyText("@status").as("indexed"),
+			compileExpression(status, context(db, "UTC", "search")).as("search"),
+			compileExpression(status, context(db, "UTC", "results")).as("results"),
+			compileExpression(status, context(db, "UTC", "casedb")).as("restored"),
+		])
+		.where("c.app_id", "=", APP)
+		.where("c.case_type", "=", "visit")
+		.orderBy("c.case_id")
+		.execute();
+
+	expect(rows).toEqual([
+		{
+			case_id: CHILD,
+			indexed: "open",
+			search: "open",
+			results: "open",
+			restored: "open",
+		},
+		{
+			case_id: SECOND,
+			indexed: "closed",
+			search: "closed",
+			results: "closed",
+			restored: "closed",
+		},
+	]);
+});
+
+test("keeps the explicit offset in device reads and compares Time leaves as text", async ({
+	db,
+}) => {
+	const bare = "10:00:00.000";
+	const utc = `${bare}Z`;
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: CHILD,
+				case_type: "visit",
+				properties: JSON.stringify({ wall: bare, explicit: utc, legacy: utc }),
+				legacy_time_tags: JSON.stringify({ legacy: utc }),
+			}),
+		)
+		.execute();
+	const ctx = {
+		...context(db, "Asia/Kolkata"),
+		caseTypeSchemas: new Map([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: ["wall", "explicit", "legacy"].map((name) => ({
+						name,
+						label: proseText(name),
+						data_type: "time" as const,
+					})),
+				},
+			],
+		]),
+	};
+	const read = (property: string) => term(prop("visit", property));
+	const short = term({ ...literal("10:00"), data_type: "time" });
+	const result = await db
+		.selectFrom("cases as c")
+		.where("c.case_id", "=", CHILD)
+		.select([
+			compileExpression(read("explicit"), ctx).as("explicit"),
+			compileExpression(read("legacy"), ctx).as("legacy"),
+			sql<boolean>`${compilePredicate(eq(read("wall"), read("explicit")), ctx)}`.as(
+				"utc_matches",
+			),
+			sql<boolean>`${compilePredicate(eq(read("wall"), read("legacy")), ctx)}`.as(
+				"legacy_matches",
+			),
+			sql<boolean>`${compilePredicate(eq(read("wall"), short), ctx)}`.as(
+				"literal_matches",
+			),
+			compileExpression(
+				ifExpr(eq(read("wall"), read("legacy")), short, read("wall")),
+				ctx,
+			).as("literal_branch"),
+		])
+		.executeTakeFirstOrThrow();
+	expect(result).toEqual({
+		explicit: utc,
+		legacy: bare,
+		utc_matches: false,
+		legacy_matches: true,
+		literal_matches: false,
+		literal_branch: "10:00",
+	});
+	for (const match of [
+		{ kind: "text", value: bare },
+		{ kind: "property", value: "wall" },
+	] as const) {
+		const matches = (property: string) =>
+			restoredTypeRows(ctx, "visit", undefined, {
+				property,
+				comparison: "eq",
+				match,
+			})
+				.select("restored_type_case.case_id")
+				.execute();
+		expect(await matches("legacy")).toEqual([{ case_id: CHILD }]);
+		expect(await matches("explicit")).toEqual([]);
+	}
+});
+
+test("reads retained choice, text, date and decimal values using the restored type", async ({
+	db,
+}) => {
+	await db
+		.insertInto("cases")
+		.values([
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: CHILD,
+				case_type: " visit ",
+				properties: JSON.stringify({
+					choices: " red blue ",
+					former_choices: ["red", "blue"],
+					seen_on: "unknown",
+					date_copy: "unknown",
+					choice_copy: ["red", "blue"],
+					decimal_value: 1,
+				}),
+			}),
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: SECOND,
+				case_type: "visit",
+				properties: JSON.stringify({
+					choices: ["red", "blue"],
+					former_choices: "red blue",
+					seen_on: "2024-02-29",
+					date_copy: "2024-02-28",
+					choice_copy: "blue red",
+					decimal_value: "01",
+				}),
+			}),
+		])
+		.execute();
+	const properties = [
+		["choices", "multi_select"],
+		["choice_copy", "multi_select"],
+		["former_choices", "text"],
+		["seen_on", "date"],
+		["date_copy", "date"],
+		["decimal_value", "decimal"],
+	] as const;
+	const ctx = {
+		...context(db, "UTC"),
+		caseTypeSchemas: new Map<string, CaseType>([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: properties.map(([name, data_type]) => ({
+						name,
+						data_type,
+						label: proseText(name),
+					})),
+				},
+			],
+		]),
+	};
+	const visibleCount = async (
+		property: string,
+		match: RestoredColumnCountMatch["match"],
+	) =>
+		restoredTypeRows(ctx, "visit", "restored_type_case", {
+			property,
+			comparison: "eq",
+			match,
+		})
+			.select("restored_type_case.case_id")
+			.orderBy("restored_type_case.case_id")
+			.execute();
+	const both = [{ case_id: CHILD }, { case_id: SECOND }];
+	expect(
+		await visibleCount("choices", { kind: "text", value: "red blue" }),
+	).toEqual(both);
+	expect(
+		await visibleCount("choices", {
+			kind: "property",
+			value: "former_choices",
+		}),
+	).toEqual(both);
+	expect(
+		await visibleCount("decimal_value", { kind: "text", value: "1.0" }),
+	).toEqual([{ case_id: CHILD }]);
+	const formerChoices = prop("visit", "former_choices");
+	const seenOn = prop("visit", "seen_on");
+	const rows = await db
+		.selectFrom("cases as c")
+		.select([
+			"c.case_id",
+			compileExpression(term(formerChoices), ctx).as("former_choices"),
+			sql`${compilePredicate(multiSelectAll(prop("visit", "choices"), literal("red"), literal("blue")), ctx)}`.as(
+				"selected",
+			),
+			sql`(${compilePredicate(eq(seenOn, dateLiteral("2024-02-29")), ctx)}) is true`.as(
+				"valid_date",
+			),
+			sql`${compilePredicate(eq(seenOn, prop("visit", "date_copy")), ctx)}`.as(
+				"equal_dates",
+			),
+			sql`${compilePredicate(eq(prop("visit", "choices"), prop("visit", "choice_copy")), ctx)}`.as(
+				"equal_choices",
+			),
+			compileStoredText(prop("visit", "decimal_value"), ctx).as(
+				"decimal_spelling",
+			),
+		])
+		.where("c.app_id", "=", APP)
+		.orderBy("c.case_id")
+		.execute();
+	expect(rows).toEqual([
+		{
+			case_id: CHILD,
+			former_choices: "red blue",
+			selected: true,
+			valid_date: false,
+			equal_dates: true,
+			equal_choices: true,
+			decimal_spelling: "1.0",
+		},
+		{
+			case_id: SECOND,
+			former_choices: "red blue",
+			selected: true,
+			valid_date: true,
+			equal_dates: false,
+			equal_choices: false,
+			decimal_spelling: "01",
+		},
+	]);
+});
+
+// A blank value of a selection prints as `selected(P, '')`, which Core holds
+// where P is blank (`XPathSelectedFunc.multiSelected` tests whether
+// `" " + P + " "` contains two spaces in a row), over a restored case and over
+// a search result alike. The plausible failure: the blank value dropped, so
+// `any` misses a blank selection and `all` keeps a case a device leaves out.
+test("tests a blank value of a selection as Core's selected(P, '') does", async ({
+	db,
+}) => {
+	await db
+		.insertInto("cases")
+		.values([
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: CHILD,
+				case_type: "visit",
+				properties: JSON.stringify({ choices: "" }),
+			}),
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: SECOND,
+				case_type: "visit",
+				properties: JSON.stringify({ choices: ["red"] }),
+			}),
+		])
+		.execute();
+	const choices = prop("visit", "choices");
+	for (const reading of ["casedb", "results"] as const) {
+		const ctx = {
+			...context(db, "UTC", reading),
+			caseTypeSchemas: new Map<string, CaseType>([
+				[
+					"visit",
+					{
+						name: "visit",
+						properties: [
+							{
+								name: "choices",
+								data_type: "multi_select",
+								label: proseText("choices"),
+							},
+						],
+					},
+				],
+			]),
+		};
+		const rows = await db
+			.selectFrom("cases as c")
+			.select([
+				"c.case_id",
+				sql`${compilePredicate(multiSelectAny(choices, literal("green"), literal(null)), ctx)}`.as(
+					"any_or_blank",
+				),
+				sql`${compilePredicate(multiSelectAll(choices, literal("red"), literal(null)), ctx)}`.as(
+					"all_and_blank",
+				),
+			])
+			.where("c.app_id", "=", APP)
+			.orderBy("c.case_id")
+			.execute();
+		expect(rows, reading).toEqual([
+			{ case_id: CHILD, any_or_blank: true, all_and_blank: false },
+			{ case_id: SECOND, any_or_blank: false, all_and_blank: false },
+		]);
+	}
+});
 
 async function seed(db: ExpressionCompileContext["db"]) {
 	await db
@@ -134,6 +476,91 @@ async function seed(db: ExpressionCompileContext["db"]) {
 		)
 		.execute();
 }
+
+test("a case selected by ID exposes literal children and metadata attributes on the selected row", async ({
+	db,
+}) => {
+	await seed(db);
+	await db
+		.updateTable("cases")
+		.where("case_id", "=", PARENT)
+		.set({
+			case_name: "Other household",
+			owner_id: "real-owner",
+			external_id: "external-7",
+			opened_on: INSTANT,
+			modified_on: INSTANT,
+			properties: JSON.stringify({
+				owner_id: "business-owner",
+				name: "business-name",
+				current_status: "legacy-state",
+				category: "current-category",
+				patient_type: "old-category",
+				score: "007",
+			}),
+		})
+		.execute();
+	const ctx = context(db, "America/Los_Angeles");
+	const read = (name: string, attribute = false) =>
+		compileExpression(
+			{
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							term({ kind: "prop", property: "case_id" }),
+							name === "score"
+								? {
+										kind: "concat",
+										parts: [
+											term(literal(PARENT.slice(0, -1))),
+											term(literal(PARENT.slice(-1))),
+										],
+									}
+								: literal(PARENT),
+						),
+					],
+				},
+				value: {
+					kind: "restored-property",
+					name,
+					...(attribute && { attribute: true }),
+				},
+			},
+			ctx,
+		);
+	const leaves: readonly (readonly [string, boolean, string])[] = [
+		["case_name", false, "Other household"],
+		["name", false, "business-name"],
+		["case_type", true, "household"],
+		["owner_id", true, "real-owner"],
+		["owner_id", false, "business-owner"],
+		["external_id", true, "external-7"],
+		["external_id", false, "external-7"],
+		["category", true, "current-category"],
+		["state", true, "legacy-state"],
+		// These are restored UTC days, including through a calculated case ID.
+		["date_opened", false, "2026-09-30"],
+		["last_modified", false, "2026-09-30"],
+		["score", false, "007"],
+	];
+	const result = await db
+		.selectFrom("cases as c")
+		.where("c.case_id", "=", CHILD)
+		.select(
+			leaves.map(([name, attribute], index) =>
+				sql<string>`(${read(name, attribute)})::text`.as(`leaf${index}`),
+			),
+		)
+		.executeTakeFirstOrThrow();
+	expect(result).toEqual(
+		Object.fromEntries(
+			leaves.map(([, , expected], index) => [`leaf${index}`, expected]),
+		),
+	);
+});
 
 test("renders binary64 at the same boundaries as the device number printer", async ({
 	db,
@@ -331,8 +758,9 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 	};
 	expect(await read("casedb", "case-id")).toBe(caseId);
 	expect(await read("results", "case-id")).toBe("7");
-	for (const type of ["int", "decimal", "date", "time", "datetime"] as const)
+	for (const type of ["int", "decimal", "date", "datetime"] as const)
 		expect(await read("casedb", "case-id", type)).toBeNull();
+	expect(await read("casedb", "case-id", "time")).toBe(caseId);
 	expect(await read("casedb", "case-id", "multi_select")).toEqual([
 		"",
 		"record-7",
@@ -362,6 +790,21 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 		})
 		.execute();
 	expect(await read("casedb", "owner_id", "text", "stored")).toBe("7.0");
+	await migrateSubmittedPropertyValues(db);
+	expect(await read("casedb", "owner_id", "text", "stored")).toBe("7.0");
+	await db
+		.updateTable("case_type_schemas")
+		.where("app_id", "=", APP)
+		.where("case_type", "=", "visit")
+		.set({
+			schema: JSON.stringify({
+				type: "object",
+				additionalProperties: false,
+				properties: { userid: schemaForDataType("int") },
+			}),
+		})
+		.execute();
+	expect(await read("casedb", "owner_id", "text", "authored")).toBe("7");
 	await db
 		.deleteFrom("case_type_schemas")
 		.where("app_id", "=", APP)
@@ -444,6 +887,71 @@ test("reads retained values while a Decimal declaration becomes Whole number", a
 	}
 });
 
+test("compares restored numeric leaves by text until the XPath operator requests a number", async ({
+	db,
+}) => {
+	await seed(db);
+	await db
+		.updateTable("cases")
+		.set({
+			properties: JSON.stringify({
+				small: "1.0E-4",
+				submitted: "7",
+				legacy: 7,
+			}),
+		})
+		.where("case_id", "=", CHILD)
+		.execute();
+	await db
+		.updateTable("cases")
+		.set({
+			properties: JSON.stringify({
+				small: "0.0001",
+				submitted: "7",
+				legacy: "7",
+			}),
+		})
+		.where("case_id", "=", SECOND)
+		.execute();
+	const caseTypeSchemas = new Map<string, CaseType>([
+		[
+			"visit",
+			{
+				name: "visit",
+				properties: ["small", "submitted", "legacy"].map((name) => ({
+					name,
+					label: proseText(name),
+					data_type: "decimal",
+				})),
+			},
+		],
+	]);
+	const ids = async (
+		predicate: Parameters<typeof compilePredicate>[0],
+		reading: CaseReading,
+	) => {
+		const compiled = compilePredicate(predicate, {
+			...context(db, "UTC", reading),
+			caseTypeSchemas,
+		});
+		const rows = await db
+			.selectFrom("cases as c")
+			.select("case_id")
+			.where("case_type", "=", "visit")
+			.where(compiled)
+			.orderBy("case_id")
+			.execute();
+		return rows.map(({ case_id }) => case_id);
+	};
+	const small = prop("visit", "small");
+	const submitted = prop("visit", "submitted");
+	const legacy = prop("visit", "legacy");
+	expect(await ids(gt(small, literal(0)), "casedb")).toEqual([SECOND]);
+	expect(await ids(gt(small, literal(0)), "search")).toEqual([CHILD, SECOND]);
+	expect(await ids(eq(submitted, legacy), "casedb")).toEqual([SECOND]);
+	expect(await ids(eq(legacy, literal(7)), "casedb")).toEqual([CHILD, SECOND]);
+});
+
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({
 	db,
 	pgClient,
@@ -480,13 +988,29 @@ test("each reading gives the system dates the class its runtime holds them in, a
 			])
 			.executeTakeFirstOrThrow();
 	};
-	// A device's casedb holds both as the worker's day: 22:00 on 1 January
-	// in New York.
+	// The restored date_opened has the calendar day written by HQ, even
+	// when the original instant was on the previous day in New York.
 	expect(await read("casedb")).toEqual({
-		opened: "2026-01-01",
+		opened: "2026-01-02",
 		openedType: "date",
 		modifiedType: "date",
 	});
+	// The restored last change reads as the day HQ's `date_modified` text
+	// carries, 2 January, though its instant is 22:00 on 1 January in New
+	// York: Core's `DateUtils.parseDateTime` keeps the text's date fields and
+	// moves only the clock into the device's zone, so casedb's `DateData`
+	// rounds to the UTC day (native: `RestoredCaseDayRuntimeTest`).
+	const casedbModified = compileExpression(
+		modified,
+		context(db, "America/New_York", "casedb"),
+	);
+	expect(
+		await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", caseId)
+			.select(sql<string>`${casedbModified}::text`.as("modified"))
+			.executeTakeFirstOrThrow(),
+	).toEqual({ modified: "2026-01-02" });
 	// HQ's results instance writes `date_opened` as the UTC day and
 	// `last_modified` as its instant text.
 	expect(await read("results")).toEqual({
@@ -499,8 +1023,8 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	expect((await read("search")).modifiedType).toBe("timestamp with time zone");
 
 	// Against an instant, a casedb day is its midnight in the viewer's zone:
-	// 1 January 00:00 in New York is 05:00 UTC.
-	const viewerMidnight = term(datetimeLiteral("2026-01-01T05:00:00Z"));
+	// 2 January 00:00 in New York is 05:00 UTC.
+	const viewerMidnight = term(datetimeLiteral("2026-01-02T05:00:00Z"));
 	const verdicts = await db
 		.selectFrom("cases as c")
 		.where("c.case_id", "=", caseId)
@@ -522,7 +1046,7 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	expect(verdicts).toEqual({
 		atOrAfter: true,
 		after: false,
-		instantAfter: true,
+		instantAfter: false,
 	});
 
 	const closed = term(prop("visit", "closed_on"));
@@ -549,9 +1073,9 @@ test("casedb calculations read calendar metadata through self, parent and nested
 	await seed(db);
 	// SQL session timezone must never decide the worker's calendar date.
 	await pgClient.query("SET LOCAL TIME ZONE 'Asia/Kolkata'");
-	for (const [zone, day, rawClock] of [
-		["America/Los_Angeles", "2026-09-29", "2026-09-29 23:57"],
-		["UTC", "2026-09-30", "2026-09-30 06:57"],
+	for (const [zone, rawClock] of [
+		["America/Los_Angeles", "2026-09-29 23:57"],
+		["UTC", "2026-09-30 06:57"],
 	]) {
 		const ctx = context(db, zone);
 		const opened = term(prop("visit", "date_opened"));
@@ -564,7 +1088,7 @@ test("casedb calculations read calendar metadata through self, parent and nested
 		);
 		const inCalendarDay = eq(
 			formatDate(opened, "%Y-%m-%d %H:%M"),
-			term(literal(`${day} 00:00`)),
+			term(literal("2026-09-30 00:00")),
 		);
 		const columns = {
 			opened: formatDate(opened, "%Y-%m-%d %H:%M"),
@@ -597,16 +1121,424 @@ test("casedb calculations read calendar metadata through self, parent and nested
 				),
 			])
 			.executeTakeFirstOrThrow();
-		expect(row.opened).toBe(`${day} 00:00`);
-		expect(row.parent).toBe(`${day} 00:00`);
-		expect(row.branch).toBe(day);
+		expect(row.opened).toBe("2026-09-30 00:00");
+		expect(row.parent).toBe("2026-09-30 00:00");
+		expect(row.branch).toBe("2026-09-30");
 		expect(Number(row.count)).toBe(2);
-		expect(row.tomorrow).toBe(
-			`${zone === "UTC" ? "2026-10-01" : "2026-09-30"} 00:00`,
-		);
+		expect(row.tomorrow).toBe("2026-10-01 00:00");
 		expect(row.custom).toBe(rawClock);
 		expect(row.stored).toBe(rawClock);
 		expect(row.type).toBe("date");
+	}
+});
+
+async function expectCaseCalculationFailure(
+	expression: Expression,
+	ctx: ExpressionCompileContext,
+	code: string,
+) {
+	const { db } = ctx;
+	await sql`savepoint case_calculation_failure`.execute(db);
+	try {
+		await expect(
+			db
+				.selectNoFrom(compileExpression(expression, ctx).as("calculation"))
+				.execute(),
+		).rejects.toMatchObject({ code });
+	} finally {
+		await sql`rollback to savepoint case_calculation_failure`.execute(db);
+		await sql`release savepoint case_calculation_failure`.execute(db);
+	}
+}
+
+test("reads JSONObject strings through record slots and composed case expressions", async ({
+	db,
+}) => {
+	await seed(db);
+	const cases = [
+		['{"value":"Ada","nested":[{},null]}', "value", "Ada"],
+		["{name:Ada;number:1,} trailing", "name", "Ada"],
+		["{name:'Ada\\'s case',arr:[ , 1]}", "name", "Ada's case"],
+		["{name:'Ada',arr:[1,,2]}", "name", ""],
+		["{name:'Ada',embedded:{other:1,other:2}}", "name", ""],
+		["{name:'Ada',name:0}", "name", ""],
+		["{true:'yes'}", "true", "yes"],
+		["{value:FALSE}", "value", ""],
+		["{value:null}", "value", ""],
+		["{value:01}", "value", "01"],
+		["{value:01.0}", "value", ""],
+		["{value:1.0f}", "value", ""],
+		["{value:1e9999}", "value", ""],
+		["{9223372036854775807:'long'}", "9223372036854775807", "long"],
+		["{-.5:'decimal',-0.00:'zero'}", "-0.5", "decimal"],
+		["{-0.00:'zero'}", "-0.0", "zero"],
+		["{1e2:'exponent'}", "1E+2", "exponent"],
+		["{0x1.0p2:'hex'}", "4.0", "hex"],
+		["{name:'\\uD83D\\uDE00'}", "name", "😀"],
+		["{name:'\\uD83D'}", "name", "1"],
+		["{name:'\\u0000'}", "name", "1"],
+		["{\\uD83D:'bad'}", "name", ""],
+		["['outside']", "0", ""],
+	];
+	for (const reading of ["casedb", "results"] as const) {
+		const ctx = context(db, "UTC", reading);
+		const selected = await ctx.db
+			.selectNoFrom(
+				cases.map(([source, name], i) => {
+					const read: Expression = {
+						kind: "call",
+						fn: "json-property",
+						args: [term(literal(source)), term(literal(name))],
+					};
+					const calculation: Expression =
+						source.endsWith("uD83D'}") || source.endsWith("u0000'}")
+							? { kind: "call", fn: "string-length", args: [read] }
+							: read;
+					return sql<string>`(${compileExpression(calculation, ctx)})::text`.as(
+						`json_${i}`,
+					);
+				}),
+			)
+			.executeTakeFirstOrThrow();
+		expect(Object.values(selected)).toEqual(cases.map(([, , value]) => value));
+	}
+});
+
+test("rewrites complete and intermediate UTF-16 strings in calculated case columns", async ({
+	db,
+}) => {
+	await seed(db);
+	const ctx = context(db, "UTC", "results");
+	const text = (value: string) => term(literal(value));
+	const num = (value: number) => term(literal(value));
+	const call = (
+		fn: Extract<Expression, { kind: "call" }>["fn"],
+		...args: Expression[]
+	): Expression => ({
+		kind: "call",
+		fn,
+		args,
+	});
+	const substring = (from: number, to: number) =>
+		call("substr", text("A😀B"), num(from), num(to));
+	const compressedId = (
+		value: number,
+		growth: string,
+		lead: string,
+		body: string,
+		width: number,
+	) =>
+		call(
+			"id-compress",
+			num(value),
+			text(growth),
+			text(lead),
+			text(body),
+			num(width),
+		);
+	const examples = [
+		[call("substring-before", text("north/north/south"), text("/")), "north"],
+		[
+			call("substring-after", text("north/north/south"), text("/")),
+			"north/south",
+		],
+		[call("substring-before", text("east"), text("")), ""],
+		[call("substring-after", text("east"), text("")), "east"],
+		[call("substring-after", text("east"), text("absent")), "east"],
+		[call("substring-before", text("aĀa"), text("愁")), ""],
+		[call("translate", text("aaa"), text("aa"), text("b")), ""],
+		[call("translate", text("abc"), text("aac"), text("pqr")), "pbr"],
+		[call("translate", text("😀🚂😀"), text("😀"), text("🚂")), "🚂🚂🚂"],
+		[call("count-selected", text(" a  b  ")), "3"],
+		[call("count-selected", text("    ")), "0"],
+		// index-of gives '' where it finds nothing: text, which Core counts.
+		[call("count-selected", call("index-of", text("b a"), text("none"))), "0"],
+		// A selection between a number and text is Core's text of the value
+		// it chose, never a cast of the text to a number.
+		[
+			{
+				kind: "coalesce",
+				values: [
+					{ kind: "arith", op: "div", left: num(0), right: num(0) },
+					text("b"),
+				],
+			},
+			"b",
+		],
+		[{ kind: "coalesce", values: [num(-0.5), text("b")] }, "-0.5"],
+		[call("selected-at", text(" a  b  "), num(0)), ""],
+		[call("selected-at", text(" a  b  "), num(2.9)), "b"],
+		[call("is-selected", text("A B"), text("\tB\n")), "true"],
+		[call("is-selected", text("AB B"), text("A")), "false"],
+		[call("sort", text("😀 A \ue000")), "A 😀 \ue000"],
+		[call("sort-by", text("b a c"), text("1 1 0")), "c a b"],
+		[
+			call("sort-by", text("b a c b"), text("1 1 0 1"), { kind: "match-none" }),
+			"b b a c",
+		],
+		[call("sort", text("b a"), text("false")), "a b"],
+		[call("join-chunked", text("/"), num(-2), text("😀A"), text("B")), "😀/AB"],
+		[call("join-chunked", text("/"), num(0), text(""), text("A")), "A"],
+		[call("boolean", text("false")), "true"],
+		[call("boolean", text("")), "false"],
+		[call("boolean", num(0.0000000000001)), "false"],
+		[call("boolean", num(-0.00000000001)), "true"],
+		[call("boolean-from-string", text("TRUE")), "true"],
+		[call("boolean-from-string", text("  true ")), "false"],
+		[call("boolean-from-string", num(1)), "true"],
+		[call("contains", text("A😀B"), substring(1, 2)), "true"],
+		[call("contains", text("aĀa"), text("愁")), "false"],
+		[call("ends-with", text("A😀B"), text("😀B")), "true"],
+		[call("ends-with", text("a"), text("aa")), "false"],
+		[call("ends-with", text(""), text("")), "true"],
+		[call("checksum", text("verhoeff"), text("")), "0"],
+		[call("checksum", text("verhoeff"), text("41310785898")), "4"],
+		[call("checksum", text("verhoeff"), text("٤١٣1０7٨5٨9٨")), "4"],
+		[call("checksum", text("verhoeff"), num(236)), "3"],
+		[compressedId(0, "CD", "AB", "ABCDE", 1), "AA"],
+		[compressedId(9, "CD", "AB", "ABCDE", 1), "BE"],
+		[compressedId(10.9, "CD", "AB", "ABCDE", 1.9), "DAA"],
+		[compressedId(0, "CD", "A", "", 0), "A"],
+		[call("string-length", compressedId(1, "😀", "A", "", 0)), "2"],
+		[call("string-length", compressedId(1, "CD", "A", "01", 63)), "64"],
+		[
+			call(
+				"checksum",
+				{ kind: "concat", parts: [text("ver"), text("hoeff")] },
+				text("７"),
+			),
+			"0",
+		],
+		[call("checklist", num(0), num(0)), "true"],
+		[
+			call(
+				"checklist",
+				num(1.9),
+				num(1.9),
+				text("false"),
+				num(0),
+				num(1e-13),
+				text(""),
+			),
+			"true",
+		],
+		[call("checklist", num(-2), num(-1), num(19), num(20)), "true"],
+		[call("checklist", num(0), text("bad"), text("yes")), "false"],
+		[
+			call(
+				"weighted-checklist",
+				num(-2),
+				num(-2),
+				{ kind: "match-all" },
+				num(-2),
+				{ kind: "match-none" },
+				text("bad"),
+			),
+			"true",
+		],
+		[call("weighted-checklist", num(0), num(3), num(1), text("bad")), "false"],
+		[
+			call(
+				"weighted-checklist",
+				num(1),
+				num(1),
+				num(1),
+				num(1e16),
+				num(1),
+				num(-1e16),
+				num(1),
+				num(1),
+			),
+			"true",
+		],
+		[call("index-of", text(" a  b a "), text("")), "0"],
+		[call("index-of", text(" a  b a "), text("a")), "1"],
+		[call("index-of", text(" a  b a "), text("none")), ""],
+		[call("number", call("index-of", text("b a"), text("a"))), "1"],
+		[call("number", call("index-of", text("b a"), text("none"))), "NaN"],
+		[call("join", text("/")), ""],
+		[call("join", text("/"), text("b  a ")), "b  a "],
+		[
+			call("join", text("/"), call("distinct-values", text(" b  a b "))),
+			"/b/a",
+		],
+		[
+			call("index-of", call("distinct-values", text("b  a b c")), text("c")),
+			"2",
+		],
+
+		[
+			call(
+				"string-length",
+				call("substring-before", text("A😀B"), substring(2, 3)),
+			),
+			"2",
+		],
+		[
+			{
+				kind: "concat",
+				parts: [
+					call("substring-after", substring(1, 2), text("")),
+					substring(2, 3),
+				],
+			},
+			"😀",
+		],
+	] satisfies [Expression, string][];
+	for (const reading of ["casedb", "results"] as const) {
+		const columns = examples.map(([expression], index) =>
+			sql<string>`(${compileExpression(expression, { ...ctx, reading })})::text`.as(
+				`value_${index}`,
+			),
+		);
+		const result = await db.selectNoFrom(columns).executeTakeFirstOrThrow();
+		expect(Object.values(result)).toEqual(
+			examples.map(([, expected]) => expected),
+		);
+	}
+	for (const invalid of [
+		call("checksum", text("Verhoeff"), text("236")),
+		call("checksum", text("verhoeff"), text("𝟚36")),
+		call("checksum", text("verhoeff"), num(66671496237)),
+		// index-of finds a number here, which Core's count-selected fails on.
+		call("count-selected", call("index-of", text("b a"), text("a"))),
+		// A number, a yes or no or a date where Core reads text fails every
+		// row, as Core fails it (`XPathCountSelectedFunc.java::evalBody`,
+		// `XPathSelectedFunc.java::multiSelected`,
+		// `FunctionUtils.java::getSequence`).
+		call("count-selected", num(5)),
+		call("count-selected", {
+			kind: "arith",
+			op: "div",
+			left: num(0),
+			right: num(0),
+		}),
+		call("count-selected", call("boolean", text("a"))),
+		call("count-selected", { kind: "today" }),
+		call("is-selected", text("1 2"), num(1)),
+		call("is-selected", num(12), text("12")),
+		call("selected-at", num(5), num(0)),
+		call("index-of", num(5), text("5")),
+		call("join", text(" "), call("distinct-values", num(5))),
+	]) {
+		await expectCaseCalculationFailure(invalid, ctx, "22023");
+	}
+	await expectCaseCalculationFailure(
+		compressedId(0, "AB", "BC", "01", 1),
+		ctx,
+		"22023",
+	);
+	await expectCaseCalculationFailure(
+		compressedId(1, "CD", "A", "01", 64),
+		ctx,
+		"22012",
+	);
+});
+
+// Core divides binary64 values (`XPathArithExpr.java::evalRaw`): a nonzero
+// by zero is an infinity, and zero by zero or any remainder by zero is NaN,
+// which SQL carries as null. Postgres raises "division by zero" instead, so
+// a reading that divides without the guard fails the whole query.
+test("divides by zero as Core does in every reading", async ({ db }) => {
+	await seed(db);
+	const num = (value: number) => term(literal(value));
+	const examples = [
+		[arith("div", num(1), num(0)), "Infinity"],
+		[arith("div", num(-1), num(0)), "-Infinity"],
+		[arith("div", num(0), num(0)), null],
+		[arith("mod", num(5), num(0)), null],
+		[arith("mod", num(0), num(0)), null],
+		[arith("mod", num(7), num(3)), "1"],
+		[arith("quotient", num(7), num(0)), "Infinity"],
+		[arith("quotient", num(-7), num(0)), "-Infinity"],
+		[arith("quotient", num(0), num(0)), null],
+		[arith("quotient", num(7), num(2)), "3"],
+	] satisfies [Expression, string | null][];
+	for (const reading of ["casedb", "results", "search"] as const) {
+		const ctx = context(db, "UTC", reading);
+		const result = await db
+			.selectNoFrom(
+				examples.map(([expression], index) =>
+					sql<string>`(${compileExpression(expression, ctx)})::text`.as(
+						`value_${index}`,
+					),
+				),
+			)
+			.executeTakeFirstOrThrow();
+		expect(Object.values(result), reading).toEqual(
+			examples.map(([, expected]) => expected),
+		);
+	}
+});
+
+test("calculated case columns keep Core numeric results in lists and Search Details", async ({
+	db,
+}) => {
+	await seed(db);
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: "actor",
+		ownerId: "owner",
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	const num = (value: number) => term(literal(value));
+	const call = (
+		fn: Extract<Expression, { kind: "call" }>["fn"],
+		...args: Expression[]
+	): Expression => ({
+		kind: "call",
+		fn,
+		args,
+	});
+	const cases: [Expression, string][] = [
+		[call("pow", num(-2), num(3)), "-8"],
+		[call("min", num(7), num(3), num(9)), "3"],
+		[call("max", num(7), num(3), num(9)), "9"],
+		[call("sqrt", num(9)), "3"],
+		[call("exp", num(0)), "1"],
+		[call("log", num(1)), "0"],
+		[call("log10", num(100)), "2"],
+		[call("sin", num(0)), "0"],
+		[call("cos", num(0)), "1"],
+		[call("tan", num(0)), "0"],
+		[call("asin", num(0)), "0"],
+		[call("acos", num(1)), "0"],
+		[call("atan", num(0)), "0"],
+		[call("atan2", num(0), num(1)), "0"],
+		[call("round", arith("*", call("pi"), num(1000))), "3142"],
+		[call("sqrt", num(-1)), "NaN"],
+		[call("log", num(0)), "-Infinity"],
+		[call("exp", num(1000)), "Infinity"],
+		[call("pow", num(1), arith("div", num(1), num(0))), "NaN"],
+		[
+			arith(
+				"div",
+				num(1),
+				call("min", num(0), arith("*", num(-0.00001), num(0))),
+			),
+			"-Infinity",
+		],
+	];
+	const columns = cases.map(([expression], index) =>
+		calculatedColumn(
+			testUuid(`case-math-${index}`),
+			"Math result",
+			concat(expression),
+		),
+	);
+	const query = {
+		appId: APP,
+		caseType: "visit",
+		caseTypeSchemas: SCHEMAS,
+		calculated: columns,
+		caseIds: [CHILD],
+	};
+	for (const reading of [CASEDB_READING, SEARCH_READING]) {
+		const [row] = await store.query({ ...query, reading });
+		expect(columns.map(({ uuid }) => row.calculated[uuid])).toEqual(
+			cases.map(([, result]) => result),
+		);
 	}
 });
 
@@ -647,7 +1579,7 @@ test("one store read gives its filter and its columns their own readings, in ord
 		bindings: { viewerTimeZone: "America/Los_Angeles" },
 		calculated: [day, clock],
 		// A plain `date_opened` key sorts by the columns' reading; under
-		// casedb both cases opened on the worker's 29 September, so they
+		// casedb both cases restored with 30 September, so they
 		// tie and the name decides (by their instants B opened first).
 		sort: [
 			{
@@ -663,12 +1595,12 @@ test("one store read gives its filter and its columns their own readings, in ord
 	const browse = await store.query({ ...base, reading: CASEDB_READING });
 	expect(browse.map((row) => row.case_id)).toEqual([CHILD, SECOND]);
 	expect(browse.map((row) => row.calculated[day.uuid])).toEqual([
-		"2026-09-29",
-		"2026-09-29",
+		"2026-09-30",
+		"2026-09-30",
 	]);
 	expect(browse.map((row) => row.calculated[clock.uuid])).toEqual([
-		"2026-09-29 00:00",
-		"2026-09-29 00:00",
+		"2026-09-30 00:00",
+		"2026-09-30 00:00",
 	]);
 	// The stored row keeps its instant.
 	expect(browse[0].opened_on).toEqual(INSTANT);
@@ -699,11 +1631,11 @@ test("one store read gives its filter and its columns their own readings, in ord
 		grouped.groups
 			.flatMap((group) => group.rows)
 			.map((row) => row.calculated[day.uuid]),
-	).toEqual(["2026-09-29", "2026-09-29"]);
+	).toEqual(["2026-09-30", "2026-09-30"]);
 
 	// The same filter: a casedb day promotes to the viewer's midnight
-	// (29 September 07:00 UTC), which is not after 30 September 06:45 UTC;
-	// HQ's search compares the stored instants.
+	// (30 September 07:00 UTC), which is after 30 September 06:45 UTC
+	// for both cases. HQ's search compares the stored instants.
 	const afterQuarterTo = gt(
 		opened,
 		term(datetimeLiteral("2026-09-30T06:45:00Z")),
@@ -713,7 +1645,7 @@ test("one store read gives its filter and its columns their own readings, in ord
 		reading: CASEDB_READING,
 		predicate: afterQuarterTo,
 	});
-	expect(browseFiltered).toEqual([]);
+	expect(browseFiltered.map((row) => row.case_id)).toEqual([CHILD, SECOND]);
 	const searchFiltered = await store.query({
 		...base,
 		reading: SEARCH_READING,
@@ -743,12 +1675,12 @@ test("mixed temporal branches promote casedb metadata at viewer midnight rather 
 	const custom = term(prop("visit", "attempt_at"));
 	const yes = eq(term(literal(1)), term(literal(1)));
 	for (const [expression, clock, instant] of [
-		[ifExpr(yes, opened, custom), "00:00", "2026-09-29T07:00:00.000Z"],
-		[coalesce(opened, custom), "00:00", "2026-09-29T07:00:00.000Z"],
+		[ifExpr(yes, opened, custom), "00:00", "2026-09-30T07:00:00.000Z"],
+		[coalesce(opened, custom), "00:00", "2026-09-30T07:00:00.000Z"],
 		[
 			switchExpr(term(literal(1)), [switchCase(literal(1), opened)], custom),
 			"00:00",
-			"2026-09-29T07:00:00.000Z",
+			"2026-09-30T07:00:00.000Z",
 		],
 		[ifExpr(yes, custom, opened), "23:57", "2026-09-30T06:57:00.123Z"],
 	] as const) {
@@ -770,8 +1702,13 @@ test("mixed temporal branches promote casedb metadata at viewer midnight rather 
 			])
 			.executeTakeFirstOrThrow();
 		expect(row.value).toEqual(new Date(instant));
-		expect(row.formatted).toBe(`2026-09-29 ${clock}`);
-		expect(row.tomorrow).toBe(`2026-09-30 ${clock}`);
+		const calendar = clock === "00:00";
+		expect(row.formatted).toBe(
+			`${calendar ? "2026-09-30" : "2026-09-29"} ${clock}`,
+		);
+		expect(row.tomorrow).toBe(
+			`${calendar ? "2026-10-01" : "2026-09-30"} ${clock}`,
+		);
 	}
 });
 
@@ -782,14 +1719,14 @@ test("casedb comparisons use viewer midnight in direct and nested predicates ind
 	await db
 		.updateTable("cases")
 		.set({
-			properties: JSON.stringify({ attempt_at: "2026-09-29T00:00:00-07:00" }),
+			properties: JSON.stringify({ attempt_at: "2026-09-30T00:00:00-07:00" }),
 		})
 		.where("case_id", "=", CHILD)
 		.execute();
 	const ctx = context(db, "America/Los_Angeles");
 	const opened = term(prop("visit", "date_opened"));
 	const custom = term(prop("visit", "attempt_at"));
-	const midnight = datetimeLiteral("2026-09-29T07:00:00Z");
+	const midnight = datetimeLiteral("2026-09-30T07:00:00Z");
 	for (const zone of ["UTC", "Asia/Kolkata"]) {
 		await sql`select set_config('TimeZone', ${zone}, true)`.execute(db);
 		const row = await db
@@ -838,4 +1775,161 @@ test("casedb comparisons use viewer midnight in direct and nested predicates ind
 	}
 	// This pins Nova's typed SQL semantics. Native raw DateData-vs-string
 	// generalized equality has a separate, retained upstream boundary.
+});
+
+test("consumes present case property nodes in restore order and sealed Results order", async ({
+	db,
+}) => {
+	await seed(db);
+	for (const [id, properties] of [
+		[CHILD, { phone: "a b", marked: "", weight: "9" }],
+		[SECOND, { phone: "b" }],
+		[PARENT, { phone: "a b", marked: "007", weight: "-2" }],
+	] as const) {
+		await db
+			.updateTable("cases")
+			.where("case_id", "=", id)
+			.set({ properties: JSON.stringify(properties) })
+			.execute();
+	}
+	const call = (
+		fn: Extract<Expression, { kind: "call" }>["fn"],
+		...args: Expression[]
+	): Expression => ({ kind: "call", fn, args });
+	const text = (value: string) => term(literal(value));
+	const projection = (
+		source: "casedb" | "search-results",
+		property: string,
+		first?: true,
+	): Expression => ({
+		kind: "project",
+		of: { kind: "cases", source, where: [], ...(first && { first }) },
+		value: { kind: "prop", property },
+	});
+	const local = projection("casedb", "phone");
+	const results = projection("search-results", "phone");
+	const localOrder = [PARENT, CHILD, SECOND] as const;
+	const resultOrder = [SECOND, PARENT, CHILD] as const;
+	const localContext = {
+		...context(db, "UTC"),
+		caseDatumSourceOrder: sql<{
+			id: string;
+			ordinal: number;
+		}>`(select id, ordinal
+			from unnest(${localOrder}::text[]) with ordinality as held(id, ordinal))`,
+	};
+	const resultContext = {
+		...context(db, "UTC", "results"),
+		searchResultIds: resultOrder,
+	};
+	const shown = (expr: Expression, ctx: ExpressionCompileContext) =>
+		compileExpression(expr, ctx);
+	const output = await db
+		.selectNoFrom([
+			shown(call("join", text("/"), local), localContext).as("local"),
+			shown(call("join", text("/"), results), resultContext).as("results"),
+			shown(
+				call("join", text("/"), call("distinct-values", results)),
+				resultContext,
+			).as("unique"),
+			shown(call("index-of", results, text("a b")), resultContext).as(
+				"position",
+			),
+			shown(call("index-of", local, text("a")), localContext).as("missing"),
+			shown(
+				call("join", text("/"), projection("casedb", "marked")),
+				localContext,
+			).as("restored"),
+			shown(
+				call(
+					"index-of",
+					projection("casedb", "date_opened"),
+					text("2026-09-30"),
+				),
+				localContext,
+			).as("date"),
+			shown(
+				call(
+					"index-of",
+					call("distinct-values", projection("casedb", "date_opened")),
+					text("2026-09-30"),
+				),
+				localContext,
+			).as("dateText"),
+			shown(
+				call("join", text("/"), projection("search-results", "marked")),
+				resultContext,
+			).as("present"),
+			shown(
+				call(
+					"checklist",
+					term(literal(1)),
+					term(literal(1)),
+					projection("casedb", "marked"),
+				),
+				localContext,
+			).as("checked"),
+			shown(
+				call(
+					"weighted-checklist",
+					term(literal(-2)),
+					term(literal(-2)),
+					projection("search-results", "marked"),
+					projection("search-results", "weight"),
+				),
+				resultContext,
+			).as("weighted"),
+			shown(
+				call(
+					"weighted-checklist",
+					term(literal(5)),
+					term(literal(5)),
+					projection("casedb", "marked", true),
+					term(literal(5)),
+				),
+				localContext,
+			).as("firstFlag"),
+		])
+		.executeTakeFirstOrThrow();
+	expect(output).toEqual({
+		local: "a b/a b/b",
+		results: "b/a b/a b",
+		unique: "b/a b",
+		position: "1",
+		missing: "",
+		restored: "007/",
+		date: "",
+		dateText: "0",
+		present: "007/",
+		checked: true,
+		weighted: true,
+		firstFlag: true,
+	});
+	await expectCaseCalculationFailure(
+		call(
+			"weighted-checklist",
+			term(literal(0)),
+			term(literal(0)),
+			projection("casedb", "marked"),
+			projection("casedb", "phone"),
+		),
+		localContext,
+		"22023",
+	);
+	await expectCaseCalculationFailure(
+		call(
+			"weighted-checklist",
+			term(literal(5)),
+			term(literal(5)),
+			projection("casedb", "marked"),
+			term(literal(5)),
+		),
+		localContext,
+		"21000",
+	);
+	await expectCaseCalculationFailure(
+		call("weighted-checklist", term(literal(-1)), term(literal(-1))),
+		localContext,
+		"22023",
+	);
 });

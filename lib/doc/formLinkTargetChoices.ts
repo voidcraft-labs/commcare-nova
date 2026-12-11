@@ -160,12 +160,10 @@ export interface MenuAboveWithheldDestination {
 	readonly reason:
 		| "menu-forms-in-menu-above"
 		| "parent-forms-in-menu-above"
-		| "menu-opens-with-first-menu-case"
-		| "previous-carries-other-case-type";
+		| "menu-opens-with-first-menu-case";
 }
 
 const MENU_ABOVE_WITHHELD: readonly MenuAboveWithheldDestination[] = [
-	{ destination: "previous", reason: "previous-carries-other-case-type" },
 	{ destination: "module", reason: "menu-forms-in-menu-above" },
 	{ destination: "module", reason: "menu-opens-with-first-menu-case" },
 	{ destination: "parentMenu", reason: "parent-forms-in-menu-above" },

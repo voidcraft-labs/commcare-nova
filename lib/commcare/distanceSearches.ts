@@ -12,9 +12,9 @@
  * `data_dictionary/util.py::get_gps_properties`). Nova cannot set that type:
  * the data dictionary takes changes only from a signed-in person
  * (`data_dictionary/views.py::update_case_property`), and Nova cannot read
- * the project's geospatial settings either. So every property a search
- * measures distance on is named for a person to type, read from the same
- * clauses the wire sends (`composeXPathQueryClauses`), on every read.
+ * the project's geospatial settings either. The setup guide names every
+ * property a search measures distance on from the same clauses the wire
+ * sends and explains which saved keys rely on the geospatial setting.
  */
 
 import {

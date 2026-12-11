@@ -27,11 +27,6 @@
 //      said only where the app runs on Android. That Android shows every
 //      case as its own tile is the `tile-grouping` platform note.
 //
-// The heading depth offers only depths that cut the tile cleanly —
-// `tileGroupHeaderRowChoices`, the same arithmetic the validator refuses
-// on — so an author never reaches a rejected commit to discover a depth
-// was unavailable.
-
 "use client";
 
 import { useId, useRef, useState } from "react";
@@ -53,15 +48,21 @@ import {
 	type CaseTileLayout,
 	type CaseType,
 	caseTileGroupingIdentifierSchema,
+	caseTileHeaderRowsSchema,
 	orderedColumns,
 	type TileCell,
 	tileCellFor,
-	tileCellOnlyOnAndroid,
+	tileConnectionNeedsWebApps,
 	tileGroupHeaderRowChoices,
 	type Uuid,
 } from "@/lib/domain";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
 import { useMissingConnectionCount } from "@/lib/preview/hooks/useCaseDataBinding";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
+import { PositionOperand, TileConnectionTest } from "./TileConnectionTest";
 import { groupingReopenNotice } from "./tileModel";
 
 /** What a new grouping starts as: the connection nearly every case list
@@ -94,28 +95,16 @@ export function TileGroupingSection({
 	// keeps a stored cell but is not on the tile, so it must not widen
 	// this arithmetic either.
 	const cells: TileCell[] = [];
-	const androidOnlyCells: TileCell[] = [];
-	const webApps = platforms.includes("web-apps");
 	for (const column of orderedColumns(config, "list")) {
 		const cell = tileCellFor(column, tile);
 		if (cell === undefined) continue;
 		cells.push(cell);
-		if (webApps && tileCellOnlyOnAndroid(column, cell))
-			androidOnlyCells.push(cell);
 	}
-	const choices = tileGroupHeaderRowChoices(cells, androidOnlyCells);
+	const choices = tileGroupHeaderRowChoices(cells);
 	const groupingKeyId = useId();
 	const reopenNotice = groupingReopenNotice(grouping, platforms);
-
-	if (choices.length === 0 && grouping === undefined) {
-		return (
-			<p className="text-[13px] leading-relaxed text-nova-text-muted">
-				{tileGroupHeaderRowChoices(cells).length > 0
-					? "To group these cases, move fields that show only on Android into the heading, with another field below it."
-					: "To group cases, the tile needs a line across it that no field crosses, with something above the line and something below it. Move or resize a field to open one up."}
-			</p>
-		);
-	}
+	const connection =
+		grouping?.identifier === "*" ? "matching" : grouping?.identifier;
 
 	return (
 		<div className="space-y-3">
@@ -139,6 +128,7 @@ export function TileGroupingSection({
 					<ConnectionNameField
 						value={grouping.identifier}
 						caseType={caseType}
+						includesAndroid={platforms.includes("android")}
 						onCommit={(identifier) =>
 							onGroupingChange({ ...grouping, identifier })
 						}
@@ -148,11 +138,15 @@ export function TileGroupingSection({
 						<Select
 							value={grouping.key ?? "case"}
 							onValueChange={(key) => {
-								if (key !== "case" && key !== "case-type") return;
+								if (
+									key !== "case" &&
+									key !== "case-type" &&
+									key !== "relationship"
+								)
+									return;
 								onGroupingChange({
-									identifier: grouping.identifier,
-									headerRows: grouping.headerRows,
-									...(key === "case-type" && { key }),
+									...grouping,
+									key: key === "case" ? undefined : key,
 								});
 							}}
 						>
@@ -164,35 +158,95 @@ export function TileGroupingSection({
 								<SelectValue>
 									{grouping.key === "case-type"
 										? "Connected case type"
-										: "Connected case"}
+										: grouping.key === "relationship"
+											? "Connection kind"
+											: "Connected case"}
 								</SelectValue>
 							</SelectTrigger>
 							<SelectContent align="start">
 								<SelectItem value="case">Connected case</SelectItem>
 								<SelectItem value="case-type">Connected case type</SelectItem>
+								<SelectItem value="relationship">Connection kind</SelectItem>
 							</SelectContent>
 						</Select>
 					</Field>
+					{grouping.predicates?.map((predicate, index) => {
+						const predicates = grouping.predicates ?? [];
+						const replace = (next: CaseTileConnectionPredicate | undefined) => {
+							const updated = predicates.toSpliced(
+								index,
+								1,
+								...(next === undefined ? [] : [next]),
+							);
+							onGroupingChange({
+								...grouping,
+								predicates: updated.length ? updated : undefined,
+							});
+						};
+						return predicate.kind === "position" ||
+							predicate.kind === "each-position" ||
+							predicate.kind === "calculate-position" ? (
+							<TileConnectionPosition
+								// biome-ignore lint/suspicious/noArrayIndexKey: Filters are edited at the same ordered position.
+								key={index}
+								selection={predicate}
+								onChange={replace}
+							/>
+						) : (
+							<TileConnectionTest
+								// biome-ignore lint/suspicious/noArrayIndexKey: Typing changes the filter without moving it.
+								key={index}
+								value={predicate}
+								onChange={replace}
+							/>
+						);
+					})}
+					<TileConnectionTest
+						value={grouping.test}
+						onChange={(test) => onGroupingChange({ ...grouping, test })}
+					/>
+					<button
+						type="button"
+						className="text-sm text-nova-text underline"
+						onClick={() =>
+							onGroupingChange({
+								...grouping,
+								predicates: [
+									...(grouping.predicates ?? []),
+									...(grouping.test ? [grouping.test] : []),
+									{ kind: "position", position: 1 },
+								],
+								test: undefined,
+							})
+						}
+					>
+						Choose by position
+					</button>
 					<HeadingDepthField
+						key={grouping.headerRows}
 						value={grouping.headerRows}
-						choices={choices}
 						onChange={(headerRows) =>
 							onGroupingChange({ ...grouping, headerRows })
 						}
 					/>
 					<p className="text-[13px] leading-relaxed text-nova-text-muted">
-						Choosing a group opens its first case. The rows below the heading
-						are there to read.
+						{grouping.headerRows < 0
+							? "Each case has its own tile and opens on its own. The list keeps connected cases together in its order."
+							: "Choosing a group opens its first case. The rows below the heading are there to read."}
 					</p>
 					<div className="text-[13px] leading-relaxed text-nova-text-muted">
 						<p>
-							Cases with no {grouping.identifier} connection appear together in
-							one group.
+							Cases with no{" "}
+							{grouping.test || grouping.predicates ? "matching " : ""}
+							{grouping.identifier === "*" ? "" : `${connection} `}connection
+							appear together in one group.
 						</p>
 						<MissingConnectionCount
 							appId={appId}
 							caseType={caseType?.name}
 							identifier={grouping.identifier}
+							test={grouping.test}
+							predicates={grouping.predicates}
 						/>
 					</div>
 					<PlatformNoteRow features={noteFeatures} />
@@ -207,6 +261,76 @@ export function TileGroupingSection({
 	);
 }
 
+function TileConnectionPosition({
+	selection,
+	onChange,
+}: {
+	readonly selection: Extract<
+		CaseTileConnectionPredicate,
+		{ kind: "position" | "each-position" | "calculate-position" }
+	>;
+	readonly onChange: (
+		predicate: CaseTileConnectionPredicate | undefined,
+	) => void;
+}) {
+	const id = useId();
+	return (
+		<Field>
+			<FieldLabel htmlFor={id}>Position among matching connections</FieldLabel>
+			<Select
+				value={selection.kind}
+				onValueChange={(kind) => {
+					if (kind === "each-position") onChange({ kind });
+					else if (kind === "position") onChange({ kind, position: 1 });
+					else if (kind === "calculate-position")
+						onChange({ kind, value: "position" });
+				}}
+			>
+				<SelectTrigger id={id}>
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem value="position">Specific position</SelectItem>
+					<SelectItem value="each-position">Every connection</SelectItem>
+					<SelectItem value="calculate-position">
+						Calculated position
+					</SelectItem>
+				</SelectContent>
+			</Select>
+			{selection.kind === "position" && (
+				<Input
+					aria-label="Specific position"
+					type="number"
+					defaultValue={selection.position}
+					onBlur={(event) => {
+						const value = event.currentTarget.valueAsNumber;
+						if (Number.isFinite(value) && value !== selection.position)
+							onChange({ kind: "position", position: value || 0 });
+						else event.currentTarget.value = String(selection.position);
+					}}
+				/>
+			)}
+			{selection.kind === "calculate-position" && (
+				<PositionOperand
+					label="Position calculation"
+					value={selection.value}
+					onChange={(value) => onChange({ ...selection, value })}
+				/>
+			)}
+			<FieldDescription>
+				Connections start at 1. This choice applies after the filters above it.
+			</FieldDescription>
+			<button
+				type="button"
+				className="text-sm text-nova-text underline"
+				onClick={() => onChange(undefined)}
+			>
+				Remove position
+			</button>
+		</Field>
+	);
+}
+
 /**
  * The saved name of the connection to group by, the same field
  * `shared/primitives/RelationPathBuilder.tsx` uses for the same thing,
@@ -218,17 +342,23 @@ export function TileGroupingSection({
 function ConnectionNameField({
 	value,
 	caseType,
+	includesAndroid,
 	onCommit,
 }: {
 	readonly value: string;
 	readonly caseType: CaseType | undefined;
+	readonly includesAndroid: boolean;
 	readonly onCommit: (next: string) => void;
 }) {
 	const id = useId();
 	const [draft, setDraft] = useState(value);
 	const skipNextBlurCommit = useRef(false);
 	const normalized = draft.trim();
-	const valid = caseTileGroupingIdentifierSchema.safeParse(normalized).success;
+	const validName =
+		normalized === "*" ||
+		caseTileGroupingIdentifierSchema.safeParse(normalized).success;
+	const supported = !includesAndroid || !tileConnectionNeedsWebApps(normalized);
+	const valid = validName && supported;
 	const guidanceId = `${id}-guidance`;
 	const errorId = `${id}-error`;
 	const commit = () => {
@@ -276,71 +406,56 @@ function ConnectionNameField({
 			/>
 			<FieldDescription id={guidanceId}>
 				{parentType === undefined
-					? "Use the saved name that distinguishes this connection, such as parent or host"
-					: `Use the saved name that distinguishes this connection. These cases are connected to ${parentType} through parent.`}
+					? "Use a saved connection name such as parent or host, or * to consider all connections."
+					: `These cases are connected to ${parentType} through parent. Enter * to consider all connections.`}
 			</FieldDescription>
 			{!valid && (
 				<p id={errorId} role="alert" className="text-sm text-nova-rose">
-					Start with a letter or underscore. Use letters, numbers, underscores,
-					hyphens, or periods.
+					{validName
+						? "Android cannot read this connection name. You can choose a supported name or use Web Apps only."
+						: "Start with a supported letter or underscore. Use letters, numbers, underscores, hyphens, or periods."}
 				</p>
 			)}
 		</Field>
 	);
 }
 
-/**
- * How many of the tile's top rows the heading takes. Only depths that
- * cut the tile cleanly are offered: a depth that split a field would be
- * refused at commit, and a field split across the line is drawn wholly
- * in the heading, from the group's first case, so every other case's
- * value in it would disappear.
- */
 function HeadingDepthField({
 	value,
-	choices,
 	onChange,
 }: {
 	readonly value: number;
-	readonly choices: readonly number[];
 	readonly onChange: (next: number) => void;
 }) {
 	const id = useId();
 	return (
 		<Field>
 			<FieldLabel htmlFor={id}>Rows in the heading</FieldLabel>
-			<Select
-				value={String(value)}
-				onValueChange={(next) => {
-					const parsed = Number(next);
-					if (Number.isInteger(parsed) && parsed !== value) onChange(parsed);
+			<Input
+				id={id}
+				type="number"
+				defaultValue={value}
+				onBlur={(event) => {
+					const raw = event.currentTarget.valueAsNumber;
+					const count = caseTileHeaderRowsSchema.safeParse(
+						Object.is(raw, -0) ? 0 : raw,
+					);
+					if (
+						count.success &&
+						event.currentTarget.value !== "" &&
+						count.data !== value
+					)
+						onChange(count.data);
+					else event.currentTarget.value = String(value);
 				}}
-			>
-				<SelectTrigger
-					id={id}
-					aria-label="Rows in the heading"
-					className="h-11 w-full"
-				>
-					<SelectValue>{rowLabel(value)}</SelectValue>
-				</SelectTrigger>
-				<SelectContent align="start">
-					{choices.map((choice) => (
-						<SelectItem key={choice} value={String(choice)}>
-							{rowLabel(choice)}
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
+			/>
 			<FieldDescription>
-				The top rows are drawn once for the whole group, from its first case.
-				The rows below them are drawn for every case.
+				A field belongs to the heading when its top row is inside it. Zero keeps
+				every field in the body. A negative value shows individual tiles in
+				group order.
 			</FieldDescription>
 		</Field>
 	);
-}
-
-function rowLabel(rows: number): string {
-	return rows === 1 ? "Top row" : `Top ${rows} rows`;
 }
 
 /**
@@ -355,18 +470,34 @@ function MissingConnectionCount({
 	appId,
 	caseType,
 	identifier,
+	test,
+	predicates,
 }: {
 	readonly appId: string;
 	readonly caseType: string | undefined;
 	readonly identifier: string;
+	readonly test?: CaseTileConnectionTest;
+	readonly predicates?: readonly CaseTileConnectionPredicate[];
 }) {
-	const { state } = useMissingConnectionCount({ appId, caseType, identifier });
+	const { state } = useMissingConnectionCount({
+		appId,
+		caseType,
+		identifier,
+		test,
+		predicates,
+	});
+	const connection =
+		identifier === "*"
+			? "matching"
+			: test || predicates
+				? `matching ${identifier}`
+				: identifier;
 	if (state.kind === "count") {
 		return (
 			<p className="mt-1">
 				{state.count === 0
-					? `Every case has a ${identifier} connection right now.`
-					: `${state.count.toLocaleString()} ${state.count === 1 ? "case has" : "cases have"} no ${identifier} connection right now.`}
+					? `Every case has a ${connection} connection right now.`
+					: `${state.count.toLocaleString()} ${state.count === 1 ? "case has" : "cases have"} no ${connection} connection right now.`}
 			</p>
 		);
 	}
@@ -382,7 +513,7 @@ function MissingConnectionCount({
 	) {
 		return (
 			<p className="mt-1">
-				How many cases have no {identifier} connection is not available right
+				How many cases have no {connection} connection is not available right
 				now.
 			</p>
 		);

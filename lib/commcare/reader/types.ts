@@ -1,4 +1,5 @@
 import type { LookupReadNames } from "../lookup/readPath";
+import type { CaseImageLocale } from "../suite/case-list/types";
 /**
  * What the reader of CommCare HQ's apps takes and gives: its input, the
  * draft a clean reading gives, the account a reading with a finding gives, and
@@ -14,7 +15,6 @@ import type {
 	LookupColumnId,
 	LookupTableId,
 	MediaKind,
-	Platform,
 	TranslationUnitId,
 	Uuid,
 	WireStringSource,
@@ -57,6 +57,12 @@ export interface ReaderInput {
 		details: readonly string[],
 		id: string,
 	) => void;
+	/** Discovery of a physical detail that may require HQ's full row resource. */
+	readonly observeLookupValueDetail?: (
+		tag: string,
+		column: string,
+		property: string,
+	) => void;
 	/** The app's id, derived from the reading's id. */
 	readonly appId: string;
 	/** The project space the source was read from, for a capture's link. */
@@ -75,6 +81,15 @@ export interface ReaderInput {
 		InstanceFactories,
 		"locations" | "mobileReports"
 	>;
+	/** HQ only writes custom profile properties for builds in an enabled space. */
+	readonly sourceSearchIndexingAvailable?: boolean;
+	/** What Nova already holds about the app's Search indexing key that no export carries: that
+	 *  its last publish here left `cc-index-case-search-results` unwritten and HQ held none
+	 *  after it, with the Search result mode of the document it published
+	 *  (`searchResultMode.ts::knownUnwrittenSearchIndexingOf`). A source that still holds no key
+	 *  reads as that mode. Absent where Nova wrote the key, and for an app Nova has never
+	 *  published there. */
+	readonly knownUnwrittenSearchIndexing?: ReaderUnwrittenSearchIndexing;
 	/** Discovery before fetching source project settings. No declaration is inferred from observing a read. */
 	readonly observeFactory?: (
 		kind: ConditionalFactory,
@@ -106,6 +121,27 @@ export interface ReaderInput {
 	readonly saveOnlyEditedApplied?: boolean;
 	/** Authenticated source setting for case-list action conditions and parent follow-ups. */
 	readonly caseListActionsApplied?: boolean;
+	/** Authenticated source setting for Settings saves and which Search types are selectable. */
+	readonly advancedCaseSearchApplied?: boolean;
+	/** A shared Preview key remains shared after HQ removes one of its blocks. */
+	readonly knownSharedCaseKeys?: ReadonlyMap<
+		string,
+		readonly import("@/lib/domain/placements").KeyedCaseScope[]
+	>;
+	/** Verified wire-to-logical case keys. Put the current HQ baseline's
+	 * keys before any retired aliases. Distinct active wires stay distinct. */
+	readonly knownKeyedCaseOrigins?: ReadonlyMap<string, string>;
+	/** Local keys already used by the Nova document, even on unpublished forms. */
+	readonly occupiedCaseKeyOrigins?: ReadonlySet<string>;
+	readonly knownKeyedCaseMembership?: ReadonlyMap<
+		Uuid,
+		{ readonly caseType: string; readonly prefix: string }
+	>;
+	readonly knownNewCaseNamespaces?: ReadonlySet<string>;
+	readonly knownKeyedCaseAnchors?: ReadonlyMap<
+		string,
+		import("@/lib/domain/placements").KeyedCaseScope
+	>;
 	/** What Nova already holds about the app it re-reads that no export carries, every part of
 	 *  it from the one document Nova holds (`held.ts::heldAppOf`). Absent for an app Nova has
 	 *  never held: a first reading is told none of it. */
@@ -133,6 +169,15 @@ export interface ReaderHeldApp {
 	/** Names chosen in Nova, which HQ holds only as record tags. The presence
 	 * of a form here also retains an intentionally empty set of choices. */
 	readonly formEntryChoices: ReadonlyMap<Uuid, ReadonlyMap<string, string>>;
+	/** Explicit filter identities whose wire value could also represent an implicit setting
+	 *  (`identityMap.ts::knownExplicitSearchRowsOf`). */
+	readonly explicitSearchRows: ReadonlySet<Uuid>;
+	/** Calculated address defaults that may print like a retained text setting
+	 *  (`identityMap.ts::knownAddressDefaultsOf`). */
+	readonly addressDefaults: ReadonlyMap<
+		Uuid,
+		import("@/lib/domain/expression/types").Expression
+	>;
 	/** Editor names of parent Search fields identified by the native request key. */
 	readonly parentPathSearchNames: ReadonlyMap<Uuid, string>;
 	/** Names people gave their logical searches. HQ carries only the destination id. */
@@ -142,12 +187,16 @@ export interface ReaderHeldApp {
 	 *  that language whatever the app names it, since the code is the language's identity on
 	 *  CommCare HQ; any other code is read by `languageIdentityForHqCode`. */
 	readonly languageCodes: ReaderKnownLanguageCodes;
-	/** Where the app runs, from the held document's `appSettings.runsOnlyOn`, which no export
-	 *  carries: HQ's Web Apps setting is on for an app on Web Apps alone and for one on both
-	 *  platforms alike. Where it is `web-apps`, the reading judges what each platform does with
-	 *  the first menu's chosen case as Web Apps does, and offers Web Apps alone where Android
-	 *  would refuse it (`firstMenuCaseOnAndroid.ts`). Undefined for an app held for both. */
-	readonly runsOnlyOn: Platform | undefined;
+	/** Where the held document runs (`appSettings.runsOnlyOn`): a list whose lookup Android
+	 *  cannot open is held for an app Nova holds on Web Apps alone, which ignores the lookup
+	 *  (`caseList/details.ts::lookupSessionIsMissing`). */
+	readonly runsOnlyOn: BlueprintDoc["appSettings"]["runsOnlyOn"];
+}
+
+/** The Search result mode of the document Nova last published to an app, where that publish
+ *  left HQ's indexing key unwritten. */
+export interface ReaderUnwrittenSearchIndexing {
+	readonly searchResultMode: BlueprintDoc["appSettings"]["searchResultMode"];
 }
 
 /** The language each CommCare HQ code of an app Nova holds names, by the code. */
@@ -248,6 +297,7 @@ export interface ReaderMediaIndex {
 
 /** The local app strings of a document, by language code, with each string's source. */
 export interface AppStringTable {
+	readonly imageLocales?: ReadonlyMap<string, CaseImageLocale>;
 	readonly languages: Readonly<
 		Record<string, Readonly<Record<string, string>>>
 	>;
@@ -389,6 +439,13 @@ export interface ReadFacts {
 		readonly short?: string;
 		readonly long?: string;
 	}[];
+	/** Named calculations' physical order before earlier duplicate sort rows are folded. */
+	readonly calculatedSortOwners?: readonly {
+		readonly uuid: Uuid;
+		readonly menu: number;
+		readonly row: number;
+		readonly pointer: string;
+	}[];
 	/** The rematched link owning a physical form_links row. HQ's array order and
 	 * scrubbed destination IDs can both change between reads of the same app. */
 	readonly formLinkOwners: readonly {
@@ -459,6 +516,7 @@ export const FIRST_PUBLISH_READING_RECORDS = [
 	"names-respelled",
 	"text-spaces-dropped",
 	"legacy-search-group-wording-rekeyed",
+	"calculated-sort-wording-rekeyed",
 	"media-maps-respelled",
 	"badge-respelled",
 	"form-text-characters-written-as-outputs",
@@ -492,6 +550,12 @@ export interface SameStateRewrite {
 	readonly entry: string;
 	readonly path: string;
 	readonly register: SameStateRegister;
+	/** The other stored values the same one application of the rule changes, as JSON Pointers
+	 *  over the same app: a case list whose earlier sort rows HQ's build leaves out moves each
+	 *  later row up, so the change stands at every such row, from one cause. The change's places
+	 *  hold them (`firstPublishChanges.ts::recordedPlaces`); a review names the cause once, at
+	 *  `path`. */
+	readonly alsoAt?: readonly string[];
 	/** Inputs the first publish drops at this place, by source identity. A
 	 * later comparison distinguishes another fixture or another default at
 	 * the same form or field. No such evidence is stored in the blueprint. */
@@ -510,6 +574,8 @@ export interface ReadFormFacts {
 	readonly xmlns: string;
 	/** Every generated node folded, by purpose, owner, path and the name the source gave it. */
 	readonly generated: readonly ReadGeneratedNode[];
+	/** Source case-name actions that first publish points to a pre-existing trimmed sibling. */
+	readonly retargetedCaseNames?: readonly string[];
 	/** The data path of every control, leaf or container, whose `appearance` was accounted under
 	 *  an entry of standing `inert`, in body order. */
 	readonly inertAppearances: readonly string[];

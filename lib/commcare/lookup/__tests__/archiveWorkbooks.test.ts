@@ -7,11 +7,12 @@ import type {
 import { planLargeWorkbooks } from "../archiveWorkbooks";
 import {
 	buildLookupFixtures,
-	lookupFixtureBudgetExcess,
 	MAX_LOOKUP_FIXTURE_BYTES,
 	MAX_LOOKUP_FIXTURE_CELLS,
 } from "../fixtures";
 import { lookupWireNaming } from "../naming";
+import { stagePagedLookupJson } from "../pagedJsonRows";
+import { lookupRuntimeRowFindings } from "../runtimeStrings";
 import {
 	measureStreamedLookupFixtures,
 	plannedLookupFixtureBudget,
@@ -31,6 +32,7 @@ function data(tag: string, value: string): StreamingLookupTable {
 			async *rows() {
 				yield item;
 			},
+			reopenRowById: async () => item,
 			reopenRow: async (position: number) => {
 				if (position !== 1) throw new Error("Unexpected row.");
 				return item;
@@ -38,6 +40,54 @@ function data(tag: string, value: string): StreamingLookupTable {
 		},
 	};
 }
+
+it("stages a continued JSON lookup above the former whole-table limits without retaining row bodies", async () => {
+	const definition = wireTable("villages", [{ name: "code", type: "text" }]);
+	const naming = lookupWireNaming([definition]).tableFor(definition.id);
+	const count = 10_001;
+	const value = "x".repeat(2048);
+	const rowAt = (index: number): ArchiveRow => ({
+		row: wireRow(definition, `village-${index}`, { code: `${value}${index}` }),
+		external: new Map(),
+		read: () => undefined,
+	});
+	const reopened: string[] = [];
+	const last = rowAt(count - 1);
+	const staged = await stagePagedLookupJson(
+		{
+			definition,
+			count,
+			reader: {
+				check: async () => {},
+				async *rows() {
+					for (let i = 0; i < count; i++) yield rowAt(i);
+				},
+				reopenRow: async (position) => rowAt(position - 1),
+				async reopenRowById(id) {
+					reopened.push(id);
+					if (last.row.id !== id)
+						throw new Error("Unexpected row being transmitted.");
+					return last;
+				},
+			},
+		},
+		naming,
+	);
+	if ("issue" in staged) throw new Error(staged.issue);
+	expect(staged.rows).toHaveLength(count);
+	expect(staged.bytes).toBeGreaterThan(16 * 1024 * 1024);
+	expect(reopened).toEqual([]);
+	const tail = staged.rows.at(-1);
+	expect(tail).toEqual({
+		novaRowId: last.row.id,
+		contentDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+		readContent: expect.any(Function),
+	});
+	await expect(tail?.readContent()).resolves.toMatchObject({
+		fields: { code: [{ value: `${value}${count - 1}` }] },
+	});
+	expect(reopened).toEqual([last.row.id]);
+});
 
 it("emits complete text-only workbook sheets and a suite fixture read by independent XML and ZIP parsers", async () => {
 	const one = data("areas", "<007>"),
@@ -92,8 +142,93 @@ it("emits complete text-only workbook sheets and a suite fixture read by indepen
 	expect(JSON.parse(parse.stdout.toString())).toEqual(["<007>", "李 & María"]);
 });
 
+it("streams a single assigned workbook larger than a worker fixture", async () => {
+	const definition = {
+		...wireTable("clinics", [{ name: "name", type: "text" }]),
+		workerAccess: "assigned" as const,
+	};
+	const count = 1100;
+	const payload = "x".repeat(31_995);
+	const rows = Array.from({ length: count }, (_, index) => {
+		const suffix = String(index).padStart(5, "0");
+		return wireRow(definition, `clinic-${index}`, { name: payload + suffix });
+	});
+	const rowAt = (index: number): ArchiveRow => ({
+		row: rows[index],
+		external: new Map(),
+		read: () => undefined,
+	});
+	const table: StreamingLookupTable = {
+		definition,
+		count,
+		reader: {
+			check: async () => {},
+			async *rows() {
+				for (let index = 0; index < count; index++) yield rowAt(index);
+			},
+			reopenRow: async (position) => rowAt(position - 1),
+			reopenRowById: async (id) =>
+				rowAt(rows.findIndex((row) => row.id === id)),
+		},
+	};
+	const owners = new Map(
+		rows.map(({ id }, i) => [
+			id,
+			{
+				users: [i < count / 2 ? "north" : "south"],
+				groups: [],
+				locations: [],
+			},
+		]),
+	);
+	const plan = await planLargeWorkbooks(
+		[table],
+		new Map([[definition.id, owners]]),
+	);
+	expect(plan.alternatives).toEqual([]);
+	expect(plan.files).toHaveLength(1);
+	const [file] = plan.files;
+	expect(file.totalWorkbookRows).toBe(1103);
+	expect(file.expected.get(definition.id)).toMatchObject({
+		count,
+		isGlobal: false,
+	});
+	const chunks = [];
+	for await (const chunk of file.open()) chunks.push(chunk);
+	const parsed = spawnSync(
+		"python3",
+		[
+			"-c",
+			`
+import io, json, sys, zipfile, xml.etree.ElementTree as ET
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as book:
+    assert book.testzip() is None
+    ns = {'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    with book.open('xl/worksheets/sheet2.xml') as data:
+        observed = {}
+        for _, row in ET.iterparse(data, events=['end']):
+            if row.tag != '{' + ns['s'] + '}row' or row.attrib['r'] == '1':
+                continue
+            _, _, value, user = [text.text or '' for text in row.findall('s:c/s:is/s:t', ns)]
+            assert len(value) == 32000
+            witness = observed.setdefault(user, [0, value[-5:], value[-5:]])
+            witness[0] += 1
+            witness[2] = value[-5:]
+            row.clear()
+    print(json.dumps(observed))
+`,
+		],
+		{ input: Buffer.concat(chunks) },
+	);
+	expect(parsed.status, parsed.stderr.toString()).toBe(0);
+	expect(JSON.parse(parsed.stdout.toString())).toEqual({
+		north: [550, "00000", "00549"],
+		south: [550, "00550", "01099"],
+	});
+}, 30_000);
+
 it("keeps the native string limit separate from aggregate fixture and workbook limits", async () => {
-	const accepted = data("valid", "s".repeat(65_535));
+	const accepted = data("valid", `${"s".repeat(65_535)} `);
 	// This cell fits Excel, but its Java modified UTF-8 representation does not.
 	const refused = data("too_long", "🌱".repeat(10_923));
 	const naming = lookupWireNaming([accepted.definition, refused.definition]);
@@ -117,6 +252,37 @@ it("keeps the native string limit separate from aggregate fixture and workbook l
 	expect(workbook.files).toEqual([]);
 	expect(workbook.alternatives).toMatchObject([{ runtimeValueTooLong: true }]);
 });
+
+it.each([
+	{
+		description: "workbook",
+		text: "界".repeat(10922) + "\r\n\r\n" + "界".repeat(10922),
+	},
+	{
+		description: "JSON",
+		text: "a".repeat(32766) + "\r\n\r\n" + "z".repeat(32766),
+	},
+])(
+	"checks the actual worker string for a Nova-managed table delivered through $description",
+	async ({ description, text }) => {
+		const table = data("districts", text);
+		const { row } = await table.reader.reopenRow(1);
+		expect(lookupRuntimeRowFindings(table.definition, [row])).toMatchObject([
+			{ code: "LOOKUP_CELL_TEXT_UNREPRESENTABLE" },
+		]);
+		expect(lookupRuntimeRowFindings(table.definition, [row], true)).toEqual([]);
+		const { files, alternatives } = await planLargeWorkbooks([table]);
+		if (description === "workbook") {
+			expect(files).toHaveLength(1);
+			expect(alternatives).toEqual([]);
+		} else {
+			expect(files).toEqual([]);
+			expect(
+				alternatives.map((a) => [a.carrier.kind, a.runtimeValueTooLong]),
+			).toEqual([["json", undefined]]);
+		}
+	},
+);
 
 it("retains the exact reason when a destination workbook would change a row", async () => {
 	const table = data("areas", " 007 ");
@@ -187,7 +353,7 @@ it("keeps assigned or indexed tables on their verified destination when the work
 	}
 });
 
-it("stops measuring streamed fixtures as soon as cells or escaped XML cross the device limit", async () => {
+it("measures streamed cells and escaped bytes across the former aggregate limits", async () => {
 	const inline = data("inline", "existing");
 	const streamed = data("paged", "placeholder");
 	const naming = lookupWireNaming([inline.definition, streamed.definition]);
@@ -215,10 +381,8 @@ it("stops measuring streamed fixtures as soon as cells or escaped XML cross the 
 		},
 		[streamed],
 	);
-	expect(cells.incomplete).toBe(true);
-	expect(lookupFixtureBudgetExcess(cells.budget)).toMatchObject([
-		{ axis: "cells", actual: MAX_LOOKUP_FIXTURE_CELLS + 1 },
-	]);
+	expect(cells.incomplete).toBe(false);
+	expect(cells.budget.totalCells).toBe(MAX_LOOKUP_FIXTURE_CELLS + 1);
 
 	let consumed = 0;
 	const chunk = Buffer.alloc(16_384, "&");
@@ -242,9 +406,7 @@ it("stops measuring streamed fixtures as soon as cells or escaped XML cross the 
 		},
 	};
 	const bytes = await measureStreamedLookupFixtures(planned, [page]);
-	expect(bytes.incomplete).toBe(true);
-	expect(lookupFixtureBudgetExcess(bytes.budget)).toMatchObject([
-		{ axis: "bytes", allowed: MAX_LOOKUP_FIXTURE_BYTES },
-	]);
-	expect(consumed).toBeLessThan(400 * chunk.byteLength);
+	expect(bytes.incomplete).toBe(false);
+	expect(bytes.budget.totalBytes).toBeGreaterThan(MAX_LOOKUP_FIXTURE_BYTES);
+	expect(consumed).toBe(400 * chunk.byteLength);
 });

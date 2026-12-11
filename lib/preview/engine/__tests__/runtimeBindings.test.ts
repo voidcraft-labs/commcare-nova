@@ -13,7 +13,11 @@ import {
 import { afterAll, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
-import { compilePredicate, type Database } from "@/lib/case-store/sql";
+import {
+	compilePredicate,
+	type Database,
+	subqueriesOf,
+} from "@/lib/case-store/sql";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
 import { composeXPathQueryEmission } from "@/lib/commcare/suite/case-search/xpathQuery";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
@@ -112,16 +116,16 @@ describe("searchInputValues wire bridge", () => {
 	it("encodes a Map to a plain object and back without loss", () => {
 		const bag = new Map([
 			["last_name", "OBrien"],
-			["dob:from", "2000-01-01"],
-			["dob:to", "2020-12-31"],
+			["=from:dob", "2000-01-01"],
+			["=to:dob", "2020-12-31"],
 		]);
 		const wire = searchInputValuesToWire(bag);
 		// Plain object, not a Map — this is the property that keeps the
 		// Server Action call off the multipart wire.
 		expect(wire).toEqual({
 			last_name: "OBrien",
-			"dob:from": "2000-01-01",
-			"dob:to": "2020-12-31",
+			"=from:dob": "2000-01-01",
+			"=to:dob": "2020-12-31",
 		});
 		expect(wire instanceof Map).toBe(false);
 		expect(searchInputValuesFromWire(wire)).toEqual(bag);
@@ -143,21 +147,21 @@ describe("searchInputValues wire bridge", () => {
 		const values = withSearchInputExpressionValues(
 			[range],
 			new Map([
-				["visit_dates:from", "2025-01-02"],
-				["visit_dates:to", "2025-03-04"],
+				["=from:visit_dates", "2025-01-02"],
+				["=to:visit_dates", "2025-03-04"],
 			]),
 		);
 
 		expect(Object.fromEntries(values)).toEqual({
-			"visit_dates:from": "2025-01-02",
-			"visit_dates:to": "2025-03-04",
+			"=from:visit_dates": "2025-01-02",
+			"=to:visit_dates": "2025-03-04",
 			visit_dates: "__range__2025-01-02__2025-03-04",
 		});
 	});
 
 	it.each([
-		["lower", new Map([["visit_dates:from", "2025-01-02"]])],
-		["upper", new Map([["visit_dates:to", "2025-03-04"]])],
+		["lower", new Map([["=from:visit_dates", "2025-01-02"]])],
+		["upper", new Map([["=to:visit_dates", "2025-03-04"]])],
 	] as const)(
 		"keeps the bare daterange key absent for a %s-only range",
 		(_side, raw) => {
@@ -186,8 +190,8 @@ describe("searchInputValues wire bridge", () => {
 			[range],
 			new Map([
 				["patient_name", "Zzz"],
-				["visit_dates:from", "2025-01-02"],
-				["visit_dates:to", "2025-03-04"],
+				["=from:visit_dates", "2025-01-02"],
+				["=to:visit_dates", "2025-03-04"],
 			]),
 		);
 		expect(Object.fromEntries(values)).toEqual({
@@ -197,22 +201,59 @@ describe("searchInputValues wire bridge", () => {
 		expect(
 			searchInputInstanceValues(
 				[range],
-				new Map([["visit_dates:from", "2025-01-02"]]),
+				new Map([["=from:visit_dates", "2025-01-02"]]),
 			).size,
 		).toBe(0);
+	});
+
+	it("restores the tool's range bounds without consuming a real field with a suffix", () => {
+		const range = simpleSearchInputDef(
+			testUuid("range"),
+			"visit",
+			"Visit period",
+			"date-range",
+			"visit_date",
+		);
+		const note = simpleSearchInputDef(
+			testUuid("note"),
+			"visit:from",
+			"Visit note",
+			"text",
+			"note",
+		);
+		const submitted = new Map([
+			["visit:from", "2025-01-02"],
+			["visit:to", "2025-03-04"],
+		]);
+		expect(searchInputInstanceValues([range], submitted, "tool")).toEqual(
+			new Map([["visit", "__range__2025-01-02__2025-03-04"]]),
+		);
+		const both = new Map([
+			["visit:from", "worker note"],
+			["=from:visit", "2025-01-02"],
+			["visit:to", "2025-03-04"],
+		]);
+		expect(searchInputInstanceValues([range, note], both, "tool")).toEqual(
+			new Map([
+				["visit:from", "worker note"],
+				["visit", "__range__2025-01-02__2025-03-04"],
+			]),
+		);
 	});
 });
 
 const PATIENT = "patient";
 
-const SQL_DB = new Kysely<Database>({
-	dialect: {
-		createAdapter: () => new PostgresAdapter(),
-		createDriver: () => new DummyDriver(),
-		createIntrospector: (db) => new PostgresIntrospector(db),
-		createQueryCompiler: () => new PostgresQueryCompiler(),
-	},
-});
+const SQL_DB = subqueriesOf(
+	new Kysely<Database>({
+		dialect: {
+			createAdapter: () => new PostgresAdapter(),
+			createDriver: () => new DummyDriver(),
+			createIntrospector: (db) => new PostgresIntrospector(db),
+			createQueryCompiler: () => new PostgresQueryCompiler(),
+		},
+	}),
+);
 
 afterAll(async () => {
 	await SQL_DB.destroy();
@@ -740,8 +781,8 @@ describe("composeRuntimeFilter — range mode", () => {
 			inputs,
 			new Map(
 				Object.entries({
-					"dob:from": "2000-01-01",
-					"dob:to": "2010-12-31",
+					"=from:dob": "2000-01-01",
+					"=to:dob": "2010-12-31",
 				}),
 			),
 			PATIENT,
@@ -777,8 +818,8 @@ describe("composeRuntimeFilter — range mode", () => {
 			inputs,
 			new Map(
 				Object.entries({
-					"visit_dates:from": "2025-01-01",
-					"visit_dates:to": "2025-06-30",
+					"=from:visit_dates": "2025-01-01",
+					"=to:visit_dates": "2025-06-30",
 				}),
 			),
 			PATIENT,
@@ -827,8 +868,8 @@ describe("composeRuntimeFilter — range mode", () => {
 		const result = composeRuntimeFilter(
 			inputs,
 			new Map([
-				["visit_window:from", "2025-01-01"],
-				["visit_window:to", "2025-06-30"],
+				["=from:visit_window", "2025-01-01"],
+				["=to:visit_window", "2025-06-30"],
 			]),
 			PATIENT,
 			datetimeSchemas,
@@ -861,7 +902,7 @@ describe("composeRuntimeFilter — range mode", () => {
 		expect(() =>
 			composeRuntimeFilter(
 				inputs,
-				new Map(Object.entries({ "visit_dates:from": "2025-01-01" })),
+				new Map(Object.entries({ "=from:visit_dates": "2025-01-01" })),
 				PATIENT,
 				CASE_TYPE_SCHEMAS,
 			),
@@ -885,7 +926,7 @@ describe("composeRuntimeFilter — range mode", () => {
 		expect(() =>
 			composeRuntimeFilter(
 				inputs,
-				new Map(Object.entries({ "visit_dates:to": "2025-06-30" })),
+				new Map(Object.entries({ "=to:visit_dates": "2025-06-30" })),
 				PATIENT,
 				CASE_TYPE_SCHEMAS,
 			),
@@ -925,8 +966,8 @@ describe("composeRuntimeFilter — range mode", () => {
 				inputs,
 				new Map(
 					Object.entries({
-						"visit_dates:from": "2025-",
-						"visit_dates:to": "xx",
+						"=from:visit_dates": "2025-",
+						"=to:visit_dates": "xx",
 					}),
 				),
 				PATIENT,
@@ -953,8 +994,8 @@ describe("composeRuntimeFilter — range mode", () => {
 				inputs,
 				new Map(
 					Object.entries({
-						"visit_dates:from": "2024-13-45",
-						"visit_dates:to": "2024-02-30",
+						"=from:visit_dates": "2024-13-45",
+						"=to:visit_dates": "2024-02-30",
 					}),
 				),
 				PATIENT,
@@ -978,8 +1019,8 @@ describe("composeRuntimeFilter — range mode", () => {
 				inputs,
 				new Map(
 					Object.entries({
-						"visit_dates:from": "2025-01-01",
-						"visit_dates:to": "junk",
+						"=from:visit_dates": "2025-01-01",
+						"=to:visit_dates": "junk",
 					}),
 				),
 				PATIENT,
@@ -1003,8 +1044,8 @@ describe("composeRuntimeFilter — range mode", () => {
 				inputs,
 				new Map(
 					Object.entries({
-						"visit_dates:from": "2025-07-01",
-						"visit_dates:to": "2025-06-30",
+						"=from:visit_dates": "2025-07-01",
+						"=to:visit_dates": "2025-06-30",
 					}),
 				),
 				PATIENT,
@@ -1198,8 +1239,8 @@ describe("composeRuntimeFilter — advanced arm substitution", () => {
 		const result = composeRuntimeFilter(
 			[advanced],
 			new Map([
-				["visit_dates:from", "2025-01-02"],
-				["visit_dates:to", "2025-03-04"],
+				["=from:visit_dates", "2025-01-02"],
+				["=to:visit_dates", "2025-03-04"],
 			]),
 			PATIENT,
 		);
@@ -1918,8 +1959,8 @@ describe("composeRuntimeFilter — mixed-arm composition", () => {
 			[simple, advanced],
 			new Map(
 				Object.entries({
-					"visit_dates:from": "2025-01-01",
-					"visit_dates:to": "2025-12-31",
+					"=from:visit_dates": "2025-01-01",
+					"=to:visit_dates": "2025-12-31",
 					q: "alice",
 				}),
 			),
@@ -2384,7 +2425,7 @@ describe("search for blank", () => {
 				[village],
 				new Map([
 					["village", "Kibera"],
-					["village:blank", "true"],
+					["=blank:village", "true"],
 				]),
 				PATIENT,
 			),
@@ -2395,7 +2436,7 @@ describe("search for blank", () => {
 		expect(
 			composeRuntimeFilter(
 				[village],
-				new Map([["village:blank", "true"]]),
+				new Map([["=blank:village", "true"]]),
 				PATIENT,
 			),
 		).toEqual(isBlank(property));
@@ -2424,7 +2465,7 @@ describe("search for blank", () => {
 				[plain],
 				new Map([
 					["village", "Kibera"],
-					["village:blank", "true"],
+					["=blank:village", "true"],
 				]),
 				PATIENT,
 			),
@@ -2434,7 +2475,7 @@ describe("search for blank", () => {
 	it("gives a condition and a form the blank joined before the answer", () => {
 		const both = new Map([
 			["village", "Kibera"],
-			["village:blank", "true"],
+			["=blank:village", "true"],
 		]);
 		expect(
 			withSearchInputExpressionValues([village], both).get("village"),
@@ -2442,7 +2483,7 @@ describe("search for blank", () => {
 		expect(
 			searchInputInstanceValues(
 				[village],
-				new Map([["village:blank", "true"]]),
+				new Map([["=blank:village", "true"]]),
 			),
 		).toEqual(new Map([["village", ""]]));
 		expect(searchInputInstanceValues([village], both)).toEqual(
@@ -2462,8 +2503,8 @@ describe("search for blank", () => {
 		const range = composeRuntimeFilter(
 			[visit],
 			new Map([
-				["dob:from", "2000-01-01"],
-				["dob:to", "2000-12-31"],
+				["=from:dob", "2000-01-01"],
+				["=to:dob", "2000-12-31"],
 			]),
 			PATIENT,
 			CASE_TYPE_SCHEMAS,
@@ -2472,9 +2513,9 @@ describe("search for blank", () => {
 			composeRuntimeFilter(
 				[visit],
 				new Map([
-					["dob:from", "2000-01-01"],
-					["dob:to", "2000-12-31"],
-					["dob:blank", "true"],
+					["=from:dob", "2000-01-01"],
+					["=to:dob", "2000-12-31"],
+					["=blank:dob", "true"],
 				]),
 				PATIENT,
 				CASE_TYPE_SCHEMAS,

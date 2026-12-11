@@ -120,7 +120,11 @@ export function BuilderFormEngineProvider({
 		const searchRuntime = createBrowserXPathRuntime({
 			requestTimeoutMilliseconds: 30_000,
 		});
-		const c = new EngineController(runtime, searchRuntime);
+		const c = new EngineController(
+			runtime,
+			searchRuntime,
+			() => session?.getState().previewLocationFix,
+		);
 		c.setFaultReporter((fault, thrown) => {
 			const safeError = sanitizedEngineFaultError(fault, thrown);
 			reportClientError(

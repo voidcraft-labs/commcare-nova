@@ -12,6 +12,7 @@ import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { DERIVED_WIRE_IDENTITY } from "@/lib/commcare/wireIdentity";
 import type { BlueprintDoc } from "@/lib/domain";
 import { NEW_APP_SETTINGS } from "@/lib/domain/blueprint";
+import { projectSpaceAdvisoryUse } from "@/lib/publish/projectSpaceCompatibility";
 import { hqImportApplication } from "../importApplication";
 
 const TARGET = { server: "production", domain: "field-ops" } as const;
@@ -200,6 +201,76 @@ describe("hqImportApplication", () => {
 			"no",
 		);
 	});
+
+	it.each([
+		{ mode: "unindexed", current: "no", adopted: "no", copied: undefined },
+		{
+			mode: "unindexed",
+			current: "yes",
+			adopted: undefined,
+			copied: undefined,
+		},
+		{
+			mode: "indexing-unavailable",
+			current: "yes",
+			adopted: "yes",
+			copied: undefined,
+		},
+		{ mode: undefined, current: "yes", adopted: "yes", copied: "yes" },
+	] as const)(
+		"projects the $mode Search mode to the original app and a new target",
+		(values) => {
+			const doc = buildDoc({
+				appName: "Visits",
+				appSettings: { ...NEW_APP_SETTINGS, searchResultMode: values.mode },
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListMenuItem: {},
+						caseSearchConfig: {},
+					},
+				],
+			});
+			const property = "cc-index-case-search-results";
+			const foreignValue = "Keep this";
+			const source = shellSource({
+				profile: {
+					custom_properties: {
+						[property]: values.current,
+						"cc-custom-label": foreignValue,
+					},
+				},
+			});
+			const compatibility = {
+				advisories: [
+					{
+						...projectSpaceAdvisoryUse("large-search-performance", []),
+						state: "available",
+						message: "",
+					},
+				],
+			} as const;
+			const original = hqImportApplication({
+				...adoptedUpdate(doc, source),
+				compatibility,
+			});
+			const newTarget = hqImportApplication({
+				...update(doc, source),
+				compatibility,
+			});
+			for (const [sent, expected] of [
+				[original, values.adopted],
+				[newTarget, values.copied],
+			] as const) {
+				const saved = (sent.application.profile ?? source.profile)
+					.custom_properties;
+				expect(saved?.[property]).toBe(expected);
+				expect(saved?.["cc-custom-label"]).toBe(foreignValue);
+				expect(sent.ownership.profileCustomProperties).toContain(property);
+			}
+		},
+	);
 
 	describe("logo_refs", () => {
 		const pathOnly = { path: "jr://file/commcare/abc.png" };

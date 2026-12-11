@@ -29,12 +29,16 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import { advancedKindBlockers } from "@/lib/domain/advancedModule";
+import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
 import {
 	formField,
 	literal,
 	term,
 	unowned,
 } from "@/lib/domain/expression/builders";
+import { buildEngineInput } from "@/lib/preview/engine/engineInput";
+import { FormEngine } from "@/lib/preview/engine/formEngine";
 import {
 	advancedFixture,
 	chosen,
@@ -50,7 +54,11 @@ import { planFormCaseWire } from "../../../casePlacementPlan";
 import { expandDoc } from "../../../expander";
 import { planPlacements } from "../../../placement";
 import { targetWireIdentity } from "../../../wireIdentity";
+import { buildXForm } from "../../../xform/builder";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
+import { readContext } from "../../__tests__/readerInput";
+import { readerDefect } from "../../defects";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import {
 	codesOf,
@@ -59,10 +67,12 @@ import {
 	readMenusOf as readMenusOfDoc,
 } from "../../menus/__tests__/menuReading";
 import {
+	guardAdvancedKind,
 	judgeLoads,
 	type StoredLoad,
 	settleAdvancedMenu,
 } from "../advancedActions";
+import { knownCaseTypesOf } from "../knownCaseTypes";
 import {
 	type AppJson,
 	findingCodes,
@@ -276,6 +286,93 @@ const registration = (extra: CaseOperation[] = []) =>
 			...extra,
 		],
 	});
+
+it("keeps a Date and time registration name in Advanced Case Management", async () => {
+	const { doc } = registration();
+	const reading = await readCases(doc, {
+		edit: (app) => {
+			const [open] = actionsOf(app).open_cases;
+			open.name_update = {
+				...(open.name_update as Record<string, unknown>),
+				question_path: "/data/name",
+			};
+		},
+		editSource: (xml) =>
+			xml.replace(
+				/<bind(?=[\s>])[^>]*\bnodeset="\/data\/name"[^>]*>/g,
+				(bind) => bind.replace('type="xsd:string"', 'type="xsd:dateTime"'),
+			),
+	});
+	if (reading.whole?.kind !== "read")
+		throw new Error(JSON.stringify(findingCodes(reading)));
+	const adopted = reading.whole.draft.doc;
+	const form = formNamed(adopted, "Under test");
+	expect(form.caseOperations?.[0]).toMatchObject({
+		action: "own",
+		name: {
+			kind: "format-date",
+			pattern: "%Y-%m-%d",
+			date: {
+				kind: "date-coerce",
+				value: { kind: "term", term: { kind: "field" } },
+			},
+		},
+	});
+	const emitted = planFormCaseWire(adopted, form.uuid);
+	if (emitted.kind !== "advanced")
+		throw new Error("Expected Advanced placement");
+	expect(emitted.actions.open_cases[0]?.name_update.question_path).toBe(
+		"/data/name",
+	);
+	// HQ's build requires an answer to the question an open action names its
+	// case from (`xform.py::XFormCaseBlock.add_create_block`, which
+	// `_create_casexml_advanced` calls), a day's too, so Nova's export and
+	// Preview require it as well; a Hidden Value takes no `required`.
+	const nameField = Object.values(adopted.fields).find(
+		(field) =>
+			field.id === "name" && adopted.fieldParent[field.uuid] === form.uuid,
+	)?.uuid;
+	if (nameField === undefined) throw new Error("No name question");
+	expect(caseCreateNameFields(adopted, form.uuid).has(nameField)).toBe(true);
+	const menu = Object.keys(adopted.formOrder).find((uuid) =>
+		adopted.formOrder[uuid as Uuid]?.includes(form.uuid),
+	);
+	const moduleCaseType =
+		menu === undefined ? undefined : adopted.modules[menu as Uuid]?.caseType;
+	const nameBind = (doc: BlueprintDoc) =>
+		buildXForm(doc, form.uuid, {
+			xmlns: "urn:advanced-day-name",
+			moduleCaseType,
+		}).match(/<bind\b[^>]*\bnodeset="\/data\/name"[^>]*>/)?.[0];
+	expect(nameBind(adopted)).toContain('required="true()"');
+	const input = buildEngineInput(adopted, form.uuid, null);
+	if (!input) throw new Error("Expected Preview to open the registration");
+	const engine = new FormEngine(input);
+	expect(engine.getState("/data/name").required).toBe(true);
+	expect(engine.validateAll()).toBe(false);
+	const hidden = produce(adopted, (draft) => {
+		draft.fields[nameField] = { uuid: nameField, id: "name", kind: "hidden" };
+	});
+	expect(nameBind(hidden)).toBeDefined();
+	expect(nameBind(hidden)).not.toContain("required=");
+	const declaration = reading.whole.draft.declaration;
+	if (declaration.kind !== "choices")
+		throw new Error("Expected platform choices");
+	const split = declaration.choices.find((choice) => choice.split);
+	if (!split) throw new Error("Expected the date and time split to be offered");
+	const splitVerdict = mutationCommitVerdict(
+		adopted,
+		split.mutations,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!splitVerdict.ok) throw new Error(JSON.stringify(splitVerdict.findings));
+	const reread = await readCases(splitVerdict.nextDoc);
+	if (reread.whole?.kind !== "read")
+		throw new Error(JSON.stringify(findingCodes(reread)));
+	expect(
+		formNamed(reread.whole.draft.doc, "Under test").caseOperations?.[0],
+	).toMatchObject({ name: { kind: "format-date", pattern: "%Y-%m-%d" } });
+});
 
 const kid: CaseOperation = {
 	uuid: OP("kid"),
@@ -495,6 +592,66 @@ describe("an advanced form's loads and open actions", () => {
 		},
 	);
 
+	const NO_WORKER = "load-index-name-no-worker-runs-in-the-list-filter";
+	const RUNS = "load-index-name-a-worker-runs-that-nova-does-not-hold";
+	it.each([
+		["me\u0301trique", NO_WORKER],
+		["mét·rique", NO_WORKER],
+		["1parent", NO_WORKER],
+		["", NO_WORKER],
+		["my parent", NO_WORKER],
+		["აprobe", RUNS],
+		["ʰparent", RUNS],
+		["*", NO_WORKER],
+		["my/parent", NO_WORKER],
+		["@relationship", NO_WORKER],
+		["parent ", RUNS],
+		[" ʰparent", RUNS],
+		["parent[1]", RUNS],
+		["parent or true()", RUNS],
+		["µparent", RUNS],
+		["ns:*", RUNS],
+	])(
+		"reads the chosen load's connection %j as %s, once",
+		async (identifier, entry) => {
+			// HQ's build writes the name only into the load's case list filter,
+			// `[index/<name>=…]`, so the name does what that filter does: no
+			// worker runs one that does not parse, `index/*` (Core's case index
+			// lookup stops), a path past an index or an attribute of the index
+			// element (the list stops at a node no case holds); every other
+			// filter lists cases (`proof/formplayer/test_advanced_index_unicode.py`).
+			const { doc } = advancedFixture({
+				formType: "registration",
+				heldKind: true,
+				operations: () => [
+					{
+						uuid: OP("own"),
+						id: "household",
+						action: "own",
+						name: read("name"),
+					},
+				],
+				configure: (built) => {
+					built.modules[MEMBERS] = {
+						...built.modules[MEMBERS],
+						heldKind: "advanced",
+					};
+				},
+			});
+			const reading = await readMenusOf(doc, (app) => {
+				const actions = app.modules[1].forms[0].actions as {
+					load_update_cases: Record<string, unknown>[];
+				};
+				const member = actions.load_update_cases[1] as Record<string, unknown>;
+				member.case_index = {
+					...(member.case_index as object),
+					reference_id: identifier,
+				};
+			});
+			expect(codesOf(reading)).toEqual([`${F}/${entry}`]);
+		},
+	);
+
 	it("gates the authored Unicode write on Android and keeps ASCII producer names on both platforms", () => {
 		const { doc, formUuid } = registration([kid]);
 		const edit = (before: BlueprintDoc, identifier: string) => {
@@ -691,7 +848,7 @@ describe("an advanced form's loads and open actions", () => {
 		["Øst→", "index-identifier-invalid-xml-local-name"],
 		["mét·rique", "index-identifier-unaddressable-in-worker-xpath"],
 		["µprobe", "index-identifier-invalid-xml-local-name"],
-		["აprobe", "index-identifier-outside-an-xml-element-name"],
+		["აprobe", "repeat-open-index-unavailable-on-either-worker"],
 	])(
 		"refuses the unsupported open index %s for %s",
 		async (identifier, code) => {
@@ -710,13 +867,19 @@ describe("an advanced form's loads and open actions", () => {
 	);
 
 	it.each([
-		[undefined, { type: "always" }],
-		["web-apps", { type: "always" }],
-		["android", { type: "always" }],
-		[undefined, { type: "if", question: "/data/age", answer: "3" }],
+		[undefined, { type: "always" }, "child"],
+		["web-apps", { type: "always" }, "child"],
+		["android", { type: "always" }, "child"],
+		[undefined, { type: "if", question: "/data/age", answer: "3" }, "child"],
+		[
+			undefined,
+			{ type: "if", question: "/data/age", answer: "3" },
+			"extension",
+		],
+		[undefined, { type: "always" }, "question"],
 	] as const)(
-		"offers the runtime reason for the top-level connection with platform %s and condition %j",
-		async (runsOnlyOn, openCondition) => {
+		"offers the runtime reason for the top-level connection with platform %s and condition %j and relationship %s",
+		async (runsOnlyOn, openCondition, relationship) => {
 			const { doc } = memberFollowup();
 			if (runsOnlyOn !== undefined) doc.appSettings.runsOnlyOn = runsOnlyOn;
 			const reading = await readCases(doc, {
@@ -737,7 +900,10 @@ describe("an advanced form's loads and open actions", () => {
 									doc_type: "CaseIndex",
 									tag: parent.case_tag,
 									reference_id: "აprobe",
-									relationship: "child",
+									relationship,
+									...(relationship === "question" && {
+										relationship_question: "/data/name",
+									}),
 								},
 							],
 						},
@@ -750,6 +916,56 @@ describe("an advanced form's loads and open actions", () => {
 					code: `${F}/root-open-index-unavailable-on-either-worker`,
 					standing: "fix-in-hq",
 					detail: { name: "აprobe" },
+				}),
+			);
+		},
+	);
+
+	it.each([
+		["აprobe", true],
+		["Ωprobe", false],
+	] as const)(
+		"refuses the never-run open's connection %s only where no worker reads it",
+		async (identifier, refused) => {
+			// HQ's build writes the index element and its bind whatever the open
+			// condition (`xform.py::XFormCaseBlock.add_index_ref`): Web Apps saves the
+			// instance as ASCII and Android API 23 cannot lex a Georgian letter.
+			const { doc } = memberFollowup();
+			const reading = await readCases(doc, {
+				edit: (app) => {
+					const actions = actionsOf(app);
+					const parent = actions.load_update_cases[0] as { case_tag: string };
+					actions.open_cases = [
+						{
+							doc_type: "AdvancedOpenCaseAction",
+							case_tag: "open_new_member",
+							case_type: "member",
+							name_update: { question_path: "/data/age" },
+							repeat_context: "",
+							open_condition: { type: "never" },
+							close_condition: { type: "never" },
+							case_indices: [
+								{
+									doc_type: "CaseIndex",
+									tag: parent.case_tag,
+									reference_id: identifier,
+									relationship: "child",
+								},
+							],
+						},
+					];
+				},
+			});
+			const entry = `${F}/index-identifier-outside-an-xml-element-name`;
+			if (!refused) {
+				expect(findingCodes(reading)).not.toContain(entry);
+				return;
+			}
+			expect(reading.findings).toContainEqual(
+				expect.objectContaining({
+					code: entry,
+					standing: "fix-in-hq",
+					detail: { name: identifier },
 				}),
 			);
 		},
@@ -769,7 +985,7 @@ describe("an advanced form's loads and open actions", () => {
 				},
 			});
 			expect(findingCodes(reading)).toContain(
-				`${F}/index-identifier-outside-an-xml-element-name`,
+				`${F}/repeat-open-index-unavailable-on-either-worker`,
 			);
 
 			const baseline = await readCases(doc);
@@ -983,8 +1199,6 @@ describe("an advanced form's loads and open actions", () => {
 		const ILLEGAL = `${F}/update-key-failing-hq-s-grammar-or-in-case-reserved-words-json`;
 		const NON_CORE = `${F}/update-key-holding-a-character-validate-property-accepts-that-is`;
 		const NON_ASCII = `${F}/update-key-holding-a-non-ascii-core-name-character`;
-		// HQ's user-case sync keeps `hq_user_id` in step with the worker.
-		const WORKER_KEY = `${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`;
 		const CASES: readonly (readonly [string, string])[] = [
 			["dob+1", ILLEGAL],
 			["status", ILLEGAL],
@@ -1037,8 +1251,6 @@ describe("an advanced form's loads and open actions", () => {
 			for (const [key, entry] of [
 				["status", ILLEGAL],
 				["mood\n", NON_CORE],
-				// The worker's record keeps `hq_user_id` in step with the worker.
-				["hq_user_id", WORKER_KEY],
 			] as const) {
 				// The key replaces the load's one write, which would leave it writing nothing.
 				const reading = await readMenusOf(doc, (app) => {
@@ -1051,6 +1263,22 @@ describe("an advanced form's loads and open actions", () => {
 				expect(reading.outcome.defects, key).toEqual([]);
 				expect(codesOf(reading), key).toEqual([entry]);
 			}
+			const readWorkerKey = await readMenusOf(doc, (app) => {
+				const load = workerLoad(app);
+				const [value] = Object.values(
+					load.case_properties as Record<string, unknown>,
+				);
+				load.case_properties = { hq_user_id: value };
+			});
+			expect(codesOf(readWorkerKey)).toEqual([]);
+			const workerWrite =
+				readWorkerKey.doc &&
+				formNamed(readWorkerKey.doc, "Under test").caseOperations?.find(
+					(operation) =>
+						operation.action === "update" &&
+						operation.target.kind === "worker-record",
+				);
+			expect(workerWrite?.writes).toMatchObject([{ property: "hq_user_id" }]);
 		});
 
 		const lastLoad = (app: MenuAppJson) => {
@@ -1118,16 +1346,54 @@ describe("an advanced form's loads and open actions", () => {
 						key,
 					).toEqual([]);
 				}
-				// A name in Nova's grammar past its length is unrecognized at its map.
-				const long = await writing(doc, "a".repeat(256), stored);
-				expect(long.outcome.defects).toEqual([]);
-				expect(codesOf(long)).toEqual([
-					`unrecognized:${
-						surface === "a load's"
-							? "schema:LoadUpdateAction.case_properties"
-							: "schema:AdvancedOpenCaseAction.case_properties"
-					}`,
-				]);
+			});
+
+		for (const [surface, fixture, stored] of [
+			["a load's", () => memberFollowup().doc, lastLoad],
+			["an open action's", () => registration().doc, ownOpen],
+		] as const)
+			it(`keeps ${surface} write keys beyond the Data Dictionary limit`, async () => {
+				for (const length of [255, 256, 1024]) {
+					const key = "a".repeat(length);
+					const reading = await writing(fixture(), key, stored);
+					expect(reading.outcome.defects).toEqual([]);
+					expect(codesOf(reading)).toEqual([]);
+					expect(
+						Object.values(reading.doc?.forms ?? {}).flatMap((form) =>
+							(form.caseOperations ?? []).flatMap(({ writes }) =>
+								(writes ?? []).map(({ property }) => property),
+							),
+						),
+					).toContain(key);
+				}
+			});
+
+		// A non-ASCII key Android reads is a write Nova keeps as written, under its own row,
+		// so a reading of an app made in CommCare HQ counts the entry the lane's
+		// variants exhibit. An ASCII key is the pair, counted under no such row.
+		const ANDROID_KEY = `${F}/advanced-case-property-unicode-name`;
+		for (const [surface, fixture, stored] of [
+			["a load's", () => memberFollowup().doc, lastLoad],
+			["an open action's", () => registration().doc, ownOpen],
+		] as const)
+			it(`claims ${surface} Android-readable Unicode key under its own row and keeps the write`, async () => {
+				const plain = await writing(fixture(), "size_note", stored);
+				expect(codesOf(plain)).toEqual([]);
+				expect(plain.outcome.claims.counts[ANDROID_KEY] ?? 0).toBe(0);
+				for (const key of ["aЖ١", "aéΩ"]) {
+					const reading = await writing(fixture(), key, stored);
+					expect(reading.outcome.defects, key).toEqual([]);
+					expect(codesOf(reading), key).toEqual([]);
+					expect(reading.outcome.claims.counts[ANDROID_KEY], key).toBe(1);
+					expect(
+						Object.values(reading.doc?.forms ?? {}).flatMap((form) =>
+							(form.caseOperations ?? []).flatMap(({ writes }) =>
+								(writes ?? []).map(({ property }) => property),
+							),
+						),
+						key,
+					).toContain(key);
+				}
 			});
 
 		// HQ's build writes a key whose question is an `<upload>` into the block's
@@ -1192,6 +1458,25 @@ describe("an advanced form's loads and open actions", () => {
 					expect(reading.findings[0]?.detail?.name, key).toBe(key);
 				}
 			});
+
+		// HQ's build writes the reached case's block with the same attachment
+		// test (`make_parent_case_block` → `add_case_updates`), so a key through
+		// a link from an upload is the upload question's write too. The first
+		// load is chosen under no other, so its page admits a `/` key.
+		const firstLoad = (app: MenuAppJson) =>
+			actionsOf(app).load_update_cases[0] as Record<string, unknown>;
+		it.each(["host/size", "user/parent/size"])(
+			"reads a first load's `%s` from an upload question as the upload question's write",
+			async (key) => {
+				const reading = await fromPhoto(
+					withPhoto(memberFollowup()),
+					key,
+					firstLoad,
+				);
+				expect(reading.outcome.defects).toEqual([]);
+				expect(codesOf(reading)).toEqual([UPLOAD]);
+			},
+		);
 
 		it("reads the worker's load whose one write is from an upload question as that write's finding alone, never as a load writing nothing", async () => {
 			const { doc, formUuid } = memberFollowup([
@@ -1309,7 +1594,13 @@ describe("an advanced form's loads and open actions", () => {
 				(form) => form.openingAssignments ?? [],
 			);
 			const row = rows.find((assignment) => assignment.field === name?.uuid);
-			return row && { source: row.source.kind, property: row.property };
+			return (
+				row && {
+					source: row.source.kind,
+					property: row.property,
+					...(row.via && { via: row.via }),
+				}
+			);
 		};
 		const householdName = { source: "selection", property: "case_name" };
 		/** Visits chosen under Members, which holds households chosen under a household:
@@ -1408,11 +1699,29 @@ describe("an advanced form's loads and open actions", () => {
 			}
 		});
 
-		it("refuses a name HQ's grammar takes and Nova's document cannot hold on its load, never failing the whole reading", async () => {
-			// HQ's `validate_property` admits any Unicode letter and a hyphen in an
-			// index step; Nova's case-property and index grammars do not.
-			const { doc } = memberFollowup();
-			for (const property of ["prénom", "my-index/village"]) {
+		it.each([
+			["prénom", { source: "selection", property: "prénom" }],
+			["p中", undefined],
+			[
+				"my-index/village",
+				{
+					source: "selection",
+					property: "village",
+					via: [{ identifier: "my-index" }],
+				},
+			],
+			[
+				"clinique-é/name",
+				{
+					source: "selection",
+					property: "case_name",
+					via: [{ identifier: "clinique-é" }],
+				},
+			],
+		])(
+			"reads an exact preload name %s if the worker can reach it",
+			async (property, expected) => {
+				const { doc } = memberFollowup();
 				const reading = await readMenusOf(doc, (app) => {
 					const load = actionsOf(app).load_update_cases[0] as Record<
 						string,
@@ -1420,11 +1729,12 @@ describe("an advanced form's loads and open actions", () => {
 					>;
 					load.preload = { "/data/name": property };
 				});
-				expect(reading.outcome.defects, property).toEqual([]);
-				expect(codesOf(reading).length, property).toBeGreaterThan(0);
-				expect(nameAssignment(reading.doc), property).toBeUndefined();
-			}
-		});
+				expect(reading.outcome.defects).toEqual([]);
+				expect(nameAssignment(reading.doc)).toEqual(expected);
+				if (expected) expect(codesOf(reading)).toEqual([]);
+				else expect(codesOf(reading).length).toBeGreaterThan(0);
+			},
+		);
 
 		it("reads one on the load next to the own where the load before it shares its type", async () => {
 			const { doc } = visitUnderTwoHouseholds();
@@ -1669,8 +1979,203 @@ describe("an advanced form's loads and open actions", () => {
 		);
 	});
 
-	it("raises one finding at an advanced menu Nova would write basic", async () => {
-		// Two index names between members and households: no one chain index.
+	it.each(["parent", "outside.enrollment", "métrique"])(
+		"keeps the named parent choice %s independent of the app's writers",
+		async (identifier) => {
+			const { doc } = memberFollowup();
+			const reading = await readCases(doc, {
+				edit: (app) => {
+					const parent = actionsOf(app).load_update_cases.at(-1)?.case_index;
+					Object.assign(parent as object, { reference_id: identifier });
+				},
+			});
+			if (reading.whole?.kind !== "read")
+				throw new Error(JSON.stringify(findingCodes(reading)));
+			const adopted = reading.whole.draft.doc;
+			const menu = Object.values(adopted.modules).find(
+				(module) => module.name === doc.modules[MEMBERS]?.name,
+			);
+			expect(menu?.parentCaseLink).toEqual({
+				parentUuid: menu?.parentCaseModuleUuid,
+				identifier,
+			});
+			expect(
+				actionsOf(
+					expandDoc(adopted) as unknown as AppJson,
+				).load_update_cases.at(-1)?.case_index,
+			).toMatchObject({ reference_id: identifier });
+		},
+	);
+
+	it("keeps each named choice when the intermediate menu has its own route", async () => {
+		const { doc } = advancedFixture({
+			formType: "followup",
+			menu: "visits",
+			configure: (built) => {
+				built.modules[VISITS].parentCaseModuleUuid = MEMBERS;
+			},
+			operations: () => [
+				{
+					uuid: OP("own"),
+					id: "visit",
+					action: "own",
+					writes: [{ property: "remark", value: read("name") }],
+				},
+			],
+		});
+		const reading = await readCases(doc, {
+			edit: (app) => {
+				const loads = actionsOf(app).load_update_cases;
+				if (loads.length !== 3) throw new Error("Expected three source loads");
+				Object.assign(loads[1].case_index as object, {
+					reference_id: "external.enrollment",
+				});
+				Object.assign(loads[2].case_index as object, {
+					reference_id: "external.referral",
+				});
+			},
+		});
+		if (reading.whole?.kind !== "read")
+			throw new Error(JSON.stringify(findingCodes(reading)));
+		const adopted = reading.whole.draft.doc;
+		const form = formNamed(adopted, "Under test");
+		expect(form.caseSelections?.map((choice) => choice.source)).toMatchObject([
+			{ kind: "choose" },
+			{ kind: "choose", under: { identifier: "external.enrollment" } },
+			{ kind: "choose", under: { identifier: "external.referral" } },
+		]);
+	});
+
+	it("does not prepend the parent of the form's first chosen list", async () => {
+		const { doc } = advancedFixture({
+			formType: "followup",
+			menu: "visits",
+			configure: (built) => {
+				built.modules[MEMBERS].heldKind = "advanced";
+				built.modules[VISITS].parentCaseModuleUuid = MEMBERS;
+				built.formOrder[VISITS] = [built.formOrder[VISITS].at(-1) as Uuid];
+			},
+			operations: () => [
+				{
+					uuid: OP("own"),
+					id: "visit",
+					action: "own",
+					writes: [{ property: "remark", value: read("name") }],
+				},
+			],
+		});
+		const reading = await readCases(doc, {
+			edit: (app) => {
+				const loads = actionsOf(app).load_update_cases;
+				loads.shift();
+				const [member, visit] = loads;
+				member.case_tag = "load_member0";
+				member.case_index = {
+					doc_type: "CaseIndex",
+					tag: null,
+					reference_id: null,
+				};
+				visit.case_tag = "load_visit1";
+				Object.assign(visit.case_index as object, { tag: member.case_tag });
+			},
+		});
+		if (reading.whole?.kind !== "read")
+			throw new Error(JSON.stringify(findingCodes(reading)));
+		const adopted = reading.whole.draft.doc;
+		const form = formNamed(adopted, "Under test");
+		expect(
+			formCaseSelections(adopted, form.uuid).map(({ caseType }) => caseType),
+		).toEqual(["member", "visit"]);
+	});
+
+	it("keeps a separately declared relationship kind that the menu does not test", async () => {
+		const { doc, formUuid } = memberFollowup();
+		doc.modules[MEMBERS].parentCaseLink = {
+			parentUuid: HOUSEHOLDS,
+			identifier: "parent",
+		};
+		const known = knownCaseTypesOf(doc);
+		expect(known.targetOf("member", "parent")).toEqual({
+			caseType: "household",
+			relationship: "child",
+		});
+		const outcome = await readCases(doc, {
+			input: (input) => ({ ...input, held: heldAppOf(doc) }),
+		});
+		if (outcome.whole?.kind !== "read")
+			throw new Error(JSON.stringify(findingCodes(outcome)));
+		expect(
+			outcome.whole.draft.doc.caseTypes?.find(({ name }) => name === "member"),
+		).toMatchObject({
+			parent_type: "household",
+			relationship: "child",
+		});
+		const withWriter = produce(doc, (draft) => {
+			draft.forms[formUuid].caseOperations?.push({
+				uuid: OP("write-parent"),
+				id: "create_member",
+				action: "create",
+				caseType: "member",
+				target: { kind: "new" },
+				name: read("name"),
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "household",
+						target: { kind: "expression", expr: chosen(HOUSEHOLDS) },
+					},
+				],
+			});
+		});
+		expect(
+			knownCaseTypesOf(withWriter).targetOf("member", "parent"),
+		).toBeUndefined();
+	});
+
+	/** `doc` with a member create linked to its household under each of two
+	 *  names in every follow-up: no one chain index, the `chain-index` blocker. */
+	const withTwoLinkNames = (doc: BlueprintDoc): BlueprintDoc => ({
+		...doc,
+		forms: {
+			...doc.forms,
+			...Object.fromEntries(
+				Object.entries(doc.forms).map(([uuid, form]) => [
+					uuid,
+					form.type === "registration" || form.type === "survey"
+						? form
+						: {
+								...form,
+								caseOperations: [
+									...(form.caseOperations ?? []),
+									...(["parent", "household"] as const).map(
+										(identifier): CaseOperation => ({
+											uuid: OP(`link-${uuid}-${identifier}`),
+											id: `link_${identifier}`,
+											action: "create",
+											caseType: "member",
+											target: { kind: "new" },
+											name: read("name"),
+											links: [
+												{
+													identifier,
+													targetType: "household",
+													target: { kind: "session" },
+													relationship: "child",
+												},
+											],
+										}),
+									),
+								],
+							},
+				]),
+			),
+		},
+	});
+
+	/** The members follow-up whose update names the household by `household`,
+	 *  read, with its members menu. */
+	const membersRead = async () => {
 		const { doc } = memberFollowup([
 			{
 				uuid: OP("parent"),
@@ -1687,56 +2192,65 @@ describe("an advanced form's loads and open actions", () => {
 		);
 		if (members === undefined)
 			throw new Error("The app holds the members menu.");
-		const blocked = {
-			...doc,
-			forms: {
-				...doc.forms,
-				...Object.fromEntries(
-					Object.entries(doc.forms).map(([uuid, form]) => [
-						uuid,
-						form.type === "registration" || form.type === "survey"
-							? form
-							: {
-									...form,
-									caseOperations: [
-										...(form.caseOperations ?? []),
-										...(["parent", "household"] as const).map(
-											(identifier): CaseOperation => ({
-												uuid: OP(`link-${uuid}-${identifier}`),
-												id: `link_${identifier}`,
-												action: "create",
-												caseType: "member",
-												target: { kind: "new" },
-												name: read("name"),
-												links: [
-													{
-														identifier,
-														targetType: "household",
-														target: { kind: "session" },
-														relationship: "child",
-													},
-												],
-											}),
-										),
-									],
-								},
-					]),
-				),
+		return { doc, reading, members };
+	};
+
+	// No source CommCare HQ holds reaches a kind blocker no entry refuses
+	// (`advancedModuleKind.retained.test.ts`): a document the settle leaves
+	// blocked is the reader's own defect, so the reading still refuses it. Each
+	// guard runs on a fresh context over the same input, whose books hold only
+	// what the guard raises.
+	it("makes an advanced menu Nova would write basic the reader's defect", async () => {
+		const { doc, reading, members } = await membersRead();
+		const blocked = withTwoLinkNames(doc);
+		const menu = { ...members, uuid: MEMBERS };
+		expect(
+			advancedKindBlockers(blocked, MEMBERS).map((one) => one.kind),
+		).toEqual(["chain-index"]);
+		const ctx = readContext(reading.ctx.input);
+		// The menu's own settle claims nothing for a menu sent back basic.
+		settleAdvancedMenu(ctx, blocked, menu);
+		expect(ctx.accounting.findings()).toEqual([]);
+		guardAdvancedKind(ctx, blocked, menu);
+		expect(
+			ctx.accounting
+				.findings()
+				.map((one) => [one.code, one.place, one.detail.name]),
+		).toEqual([["unrecognized", members.place, "schema:AdvancedModule"]]);
+		const { defects } = ctx.close();
+		expect(defects).toEqual([
+			{
+				place: members.place,
+				name: "schema:AdvancedModule",
+				why: readerDefect.advancedKindUnplaced(members.place, "chain-index"),
 			},
-		};
-		const before = reading.ctx.accounting.findings().length;
-		settleAdvancedMenu(reading.ctx, blocked, { ...members, uuid: MEMBERS });
-		const raised = reading.ctx.accounting.findings().slice(before);
-		expect(raised.map((one) => one.code)).toEqual([
-			"menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one",
 		]);
+	});
+
+	it("leaves a blocked advanced menu to a finding standing in it", async () => {
+		const { doc, reading, members } = await membersRead();
+		const form = members.forms[0];
+		if (form === undefined) throw new Error("The members menu holds a form.");
+		const ctx = readContext(reading.ctx.input);
+		// A finding at the menu's form: the reading is already an account.
+		ctx.accounting.circumstance("unrecognized", form.place, {
+			name: "schema:AdvancedForm",
+		});
+		guardAdvancedKind(ctx, withTwoLinkNames(doc), {
+			...members,
+			uuid: MEMBERS,
+		});
+		expect(ctx.accounting.findings().map((one) => one.place)).toEqual([
+			form.place,
+		]);
+		expect(ctx.close().defects).toEqual([]);
 	});
 
 	for (const [why, change, expected] of [
 		[
-			"whose forms read the search",
+			"with a retained inline-search setting",
 			{ caseSearchConfig: { formsReadSearch: true } },
-			["menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one"],
+			[],
 		],
 		[
 			"whose case list menu item is narrowed (its cases are chosen after a parent's)",
@@ -1915,8 +2429,8 @@ describe("an advanced form's loads and open actions", () => {
 
 describe("a chain through a basic menu", () => {
 	it("reads the chain of an advanced menu chosen under a basic menu with its own parent selection, where the selections are the only evidence of the parent types", async () => {
-		// No form links a member to a household or a visit to a member: the two parent types are
-		// the catalog's, and the menus' parent selections are all a reading has of them.
+		// The Basic menu follows child connections. The Advanced form follows the
+		// exact names in its own loads, even when those are the only type evidence.
 		const followup = (name: string, caseType: string) => ({
 			name,
 			type: "followup" as const,
@@ -1975,22 +2489,35 @@ describe("a chain through a basic menu", () => {
 				if (visits !== undefined) visits.heldKind = "advanced";
 			},
 		);
-		const reading = await readMenusOf(doc);
+		// A first reading: nothing Nova holds tells it the parent types, so the
+		// selections and the loads are all it has of them.
+		const reading = await readMenusOf(doc, undefined, true, "first");
 		expect(menuCodes(reading)).toEqual([]);
 		const read = reading.doc as BlueprintDoc;
 		const named = (name: string) =>
 			Object.values(read.modules).find((one) => one.name === name);
 		expect(named("Visits")?.heldKind).toBe("advanced");
-		expect(named("Visits")?.parentCaseModuleUuid).toBe(named("Members")?.uuid);
 		expect(named("Members")?.parentCaseModuleUuid).toBe(
 			named("Households")?.uuid,
 		);
-		const parentOf = (name: string) =>
-			read.caseTypes?.find((type) => type.name === name)?.parent_type;
-		expect([parentOf("member"), parentOf("visit")]).toEqual([
-			"household",
-			"member",
-		]);
+		expect(
+			read.caseTypes?.find((type) => type.name === "member"),
+		).toMatchObject({
+			parent_type: "household",
+		});
+		expect(read.caseTypes?.find((type) => type.name === "visit")).toMatchObject(
+			{
+				relations: [{ identifier: "parent", targetType: "member" }],
+			},
+		);
+		// A re-read of the app Nova holds keeps the parent its catalog declares.
+		const held = await readMenusOf(doc);
+		expect(menuCodes(held)).toEqual([]);
+		expect(
+			(held.doc as BlueprintDoc).caseTypes?.find(
+				(type) => type.name === "visit",
+			),
+		).toMatchObject({ parent_type: "member" });
 		// The loads the reading's chain gives are the ones the source stores, tag by tag.
 		const visitsUuid = named("Visits")?.uuid as string;
 		const form = read.formOrder[visitsUuid]?.[0];
@@ -1999,7 +2526,11 @@ describe("a chain through a basic menu", () => {
 		if (visitsForm === undefined) throw new Error("The source holds the form.");
 		const stored = (
 			visitsForm.actions as {
-				load_update_cases: { case_tag: string; case_type: string }[];
+				load_update_cases: {
+					case_tag: string;
+					case_type: string;
+					case_index?: { reference_id?: string; tag?: string };
+				}[];
 			}
 		).load_update_cases;
 		expect(
@@ -2007,8 +2538,17 @@ describe("a chain through a basic menu", () => {
 				planned.actions.load_update_cases.map((load) => [
 					load.case_tag,
 					load.case_type,
+					load.case_index?.reference_id,
+					load.case_index?.tag,
 				]),
-		).toEqual(stored.map((load) => [load.case_tag, load.case_type]));
+		).toEqual(
+			stored.map((load) => [
+				load.case_tag,
+				load.case_type,
+				load.case_index?.reference_id,
+				load.case_index?.tag,
+			]),
+		);
 		expect(stored.map((load) => load.case_type)).toEqual([
 			"household",
 			"member",
@@ -2055,6 +2595,159 @@ function memberOpen(
 }
 
 describe("an open action's index beside the form's parent selection", () => {
+	it.each([
+		["a Text", "name"],
+		["a Number", "age"],
+		["a Single choice", "status"],
+	] as const)(
+		"holds a named link's relationship from %s answer under the text-or-choice answer entry",
+		async (_kind, id) => {
+			// HQ's build binds the index's relationship to the answer whatever the
+			// question's type (`xform.py::XForm._create_casexml_advanced`).
+			const { doc } = memberFollowup();
+			const reading = await readCases(doc, {
+				edit: (app) => {
+					const actions = actionsOf(app);
+					const opened = memberOpen(
+						String(actions.load_update_cases[0]?.case_tag),
+						"child",
+					);
+					opened.case_indices = [
+						{
+							tag: actions.load_update_cases[0]?.case_tag,
+							reference_id: "host",
+							relationship: "question",
+							relationship_question: `/data/${id}`,
+							doc_type: "CaseIndex",
+						},
+					];
+					actions.open_cases = [opened];
+				},
+			});
+			expect(actionFindings(reading)).toEqual([]);
+			if (reading.whole?.kind !== "read")
+				throw new Error(JSON.stringify(findingCodes(reading)));
+			const held = reading.whole.draft.doc;
+			const form = formNamed(held, "Under test");
+			const field = held.fieldOrder[form.uuid].find(
+				(uuid) => held.fields[uuid].id === id,
+			);
+			const create = form.caseOperations?.find(
+				({ action }) => action === "create",
+			);
+			expect(create?.links).toMatchObject([
+				{
+					identifier: "host",
+					targetType: "household",
+					relationshipQuestion: field,
+				},
+			]);
+			const claimed = [...reading.ctx.close().claims.records()]
+				.filter(
+					({ key, where }) =>
+						where.includes("/open_cases/") &&
+						(key === "schema:CaseIndex.relationship" ||
+							key === "schema:CaseIndex.relationship_question"),
+				)
+				.map(({ key, entry }) => ({ key, entry }));
+			expect(claimed).toEqual([
+				{
+					key: "schema:CaseIndex.relationship",
+					entry: `${F}/advanced-open-relationship-from-text-or-choice-answer`,
+				},
+				{
+					key: "schema:CaseIndex.relationship_question",
+					entry: `${F}/advanced-open-relationship-from-text-or-choice-answer`,
+				},
+			]);
+		},
+	);
+
+	it("retains two independent question-driven links on a conditional Advanced case creation", async () => {
+		const { doc } = memberFollowup();
+		const reading = await readMenusOf(doc, (app) => {
+			const actions = actionsOf(app);
+			const opened = memberOpen(
+				String(actions.load_update_cases[0]?.case_tag),
+				"child",
+			);
+			opened.open_condition = {
+				type: "if",
+				question: "/data/status",
+				answer: "yes",
+				operator: "=",
+				doc_type: "FormActionCondition",
+			};
+			opened.case_indices = [
+				{
+					reference_id: "sponsor",
+					tag: actions.load_update_cases[1]?.case_tag,
+					relationship_question: "/data/name",
+				},
+				{
+					reference_id: "referrer",
+					tag: actions.load_update_cases[0]?.case_tag,
+					relationship_question: "/data/owner_q",
+				},
+			].map((link) => ({
+				...link,
+				relationship: "question",
+				doc_type: "CaseIndex",
+			}));
+			actions.open_cases = [opened];
+		});
+		expect(reading.outcome.defects).toEqual([]);
+		expect(codesOf(reading)).toEqual([]);
+		if (!reading.doc)
+			throw new Error("Expected the question-driven links to read.");
+		const held = reading.doc;
+		const form = formNamed(held, "Under test");
+		const fields = new Map(
+			held.fieldOrder[form.uuid].map((uuid) => [held.fields[uuid].id, uuid]),
+		);
+		const create = form.caseOperations?.find(
+			({ action }) => action === "create",
+		);
+		expect(create?.links).toMatchObject([
+			{
+				identifier: "sponsor",
+				targetType: "member",
+				relationshipQuestion: fields.get("name"),
+			},
+			{
+				identifier: "referrer",
+				targetType: "household",
+				relationshipQuestion: fields.get("owner_q"),
+			},
+		]);
+		const type = held.caseTypes?.find(({ name }) => name === create?.caseType);
+		expect(type?.relations).toEqual(
+			expect.arrayContaining([
+				{ identifier: "sponsor", targetType: "member", relationship: "child" },
+				{
+					identifier: "sponsor",
+					targetType: "member",
+					relationship: "extension",
+				},
+				{
+					identifier: "referrer",
+					targetType: "household",
+					relationship: "child",
+				},
+				{
+					identifier: "referrer",
+					targetType: "household",
+					relationship: "extension",
+				},
+			]),
+		);
+		expect(create?.condition).toBeDefined();
+		const wire = planFormCaseWire(held, form.uuid);
+		expect(
+			wire.kind === "advanced" && wire.actions.open_cases[0]?.case_indices,
+		).toEqual(actionsOf(reading.app).open_cases[0]?.case_indices);
+	});
+
 	it("keeps the form's parent selection beside a parent index to another type or as an extension", async () => {
 		// A follow-up chooses the member under the selected household. The
 		// open action can independently write a different child or extension index.

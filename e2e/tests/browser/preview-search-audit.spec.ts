@@ -4,6 +4,33 @@ import { componentPeer } from "../../lib/componentPeer";
 import { expect, test } from "../../lib/fixtures";
 import type {} from "../../lib/preview-search-client";
 
+test("Search headings using one saved key collapse together and keep their answers", async ({
+	page,
+}) => {
+	const peer = await componentPeer("e2e/lib/preview-search-client.tsx");
+	try {
+		await page.goto(`${peer.origin}/?platform=web-apps&repeated-headings`);
+		const headings = page.getByRole("button", { name: "Visit details" });
+		const barcode = page.getByLabel("Barcode", { exact: true });
+		await barcode.fill("90210");
+		await headings.first().click();
+		await expect(barcode).toBeHidden();
+		await expect(page.getByLabel("Registered from")).toBeHidden();
+		await expect(page.getByLabel("Patient name")).toBeVisible();
+		await headings.last().press("Enter");
+		await expect(page.getByLabel("Registered from")).toBeVisible();
+		await expect(barcode).toHaveValue("90210");
+	} finally {
+		try {
+			if (!page.isClosed())
+				await page.evaluate(() => window.previewSearchAudit?.dispose());
+		} finally {
+			await page.close();
+			await peer.close();
+		}
+	}
+});
+
 test("Search calendars follow the worker language while authoring defaults and date answers remain intact", async ({
 	page,
 }, testInfo) => {
@@ -49,8 +76,8 @@ test("Search calendars follow the worker language while authoring defaults and d
 			)
 			.toEqual({
 				case_name: "Ada",
-				"registered:from": "2024-01-02",
-				"registered:to": "2024-01-31",
+				"=from:registered": "2024-01-02",
+				"=to:registered": "2024-01-31",
 			});
 		await page.getByRole("button", { name: "Español", exact: true }).click();
 		await from.click();
@@ -131,7 +158,7 @@ test("Search date ranges remain usable on a narrow screen and submit the actual 
 		await page.getByRole("button", { name: /January 2nd, 2024/ }).click();
 		await page.getByRole("button", { name: "Search", exact: true }).click();
 		await expect(page.getByLabel("Submitted search")).toHaveText(
-			'{"case_name":"Ada","registered:to":"2024-01-31","registered:from":"2024-01-02"}',
+			'{"case_name":"Ada","=to:registered":"2024-01-31","=from:registered":"2024-01-02"}',
 		);
 		expect(
 			await page.evaluate(
@@ -349,8 +376,8 @@ test("workers can replace a readable three-date starting value on the search scr
 				JSON.parse(await page.getByLabel("Submitted search").innerText()),
 			)
 			.toEqual({
-				"registered:from": "2024-01-02",
-				"registered:to": "2024-01-15",
+				"=from:registered": "2024-01-02",
+				"=to:registered": "2024-01-15",
 			});
 	} finally {
 		await peer.close();
@@ -374,7 +401,7 @@ test("Web Apps offers a search for blank under a field that allows it, and Andro
 			.poll(async () =>
 				JSON.parse(await page.getByLabel("Submitted search").innerText()),
 			)
-			.toEqual({ case_name: "Amina", "case_name:blank": "true" });
+			.toEqual({ case_name: "Amina", "=blank:case_name": "true" });
 		await page.goto(`${peer.origin}/?platform=android&blank`);
 		await expect(
 			page.getByLabel("Patient name", { exact: true }),
@@ -439,16 +466,27 @@ test("Web Apps searches with a hidden field's starting value without drawing it,
 			page.getByLabel("Patient name", { exact: true }),
 		).toBeVisible();
 		await expect(page.getByLabel("Region", { exact: true })).toHaveCount(0);
+		await expect(page.getByLabel("Local zone", { exact: true })).toHaveCount(0);
 		await page.getByRole("button", { name: "Search", exact: true }).click();
 		await expect
 			.poll(async () =>
 				JSON.parse(await page.getByLabel("Submitted search").innerText()),
 			)
-			.toEqual({ region: "north" });
+			.toEqual({ region: "north", zone: "east" });
 		await page.goto(`${peer.origin}/?platform=android&hidden`);
 		const region = page.getByLabel("Region", { exact: true });
 		await expect(region).toHaveValue("north");
 		await region.fill("south");
+		const local = page.getByLabel("Local zone", { exact: true });
+		await expect(local).toHaveValue("east");
+		await local.fill("west");
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect
+			.poll(async () =>
+				JSON.parse(await page.getByLabel("Submitted search").innerText()),
+			)
+			.toEqual({ region: "south", zone: "west" });
+		await local.fill("");
 		await page.getByRole("button", { name: "Search", exact: true }).click();
 		await expect
 			.poll(async () =>
@@ -509,6 +547,97 @@ test("A chosen address fills Search through its linked field and never sends the
 		await page.goto(`${peer.origin}/?platform=android&address`);
 		await expect(address).toHaveCount(0);
 		await expect(name).toBeEditable();
+
+		await page.goto(`${peer.origin}/?platform=web-apps&address-blank`);
+		await address.fill("Visit Road");
+		await page.getByRole("option", { name: "18 Visit Road" }).click();
+		await expect(address).toHaveValue("18 Visit Road, Example Town");
+		await page.getByRole("button", { name: "Clear the address" }).click();
+		await expect(address).toHaveValue("");
+		const pickerBlank = page.locator('[data-search-for-blank="address"]');
+		const receiverBlank = page.locator('[data-search-for-blank="region"]');
+		await pickerBlank.check();
+		await expect(address).toHaveValue("18 Visit Road, Example Town");
+		await expect(name).toHaveValue("");
+		await expect(receiverBlank).not.toBeChecked();
+		await name.fill("Worker entry");
+		await expect(receiverBlank).not.toBeChecked();
+		await name.blur();
+		await expect(receiverBlank).toBeChecked();
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect
+			.poll(async () =>
+				JSON.parse(await page.getByLabel("Submitted search").innerText()),
+			)
+			.toEqual({ case_name: "Worker entry", "=blank:region": "true" });
+
+		await page.goto(`${peer.origin}/?platform=web-apps&address-blank=text`);
+		const nameBlank = page.locator('[data-search-for-blank="case_name"]');
+		await pickerBlank.check();
+		await expect(nameBlank).not.toBeChecked();
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect(
+			page.getByText("Enter a patient name or include blank names."),
+		).toBeVisible();
+		await expect(nameBlank).toBeChecked();
+		await name.fill("Worker entry");
+		await name.blur();
+		await expect(
+			page.getByText("Enter a patient name or include blank names."),
+		).toHaveCount(0);
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect
+			.poll(async () =>
+				JSON.parse(await page.getByLabel("Submitted search").innerText()),
+			)
+			.toEqual({
+				case_name: "Worker entry",
+				"=blank:case_name": "true",
+				"=blank:region": "true",
+			});
+
+		// Two fields Web Apps does not draw take the address and search for blank.
+		// The picker's box ticks both, and Web Apps sends what each field's own box
+		// shows once the field draws again: a choice field draws again after the
+		// next answer and sends its blank, a text field never does and sends its
+		// value alone (`hiddenSearchFieldSendsBlank`).
+		await page.goto(`${peer.origin}/?platform=web-apps&address-blank=hidden`);
+		await pickerBlank.check();
+		await address.fill("Visit Road");
+		await page.getByRole("option", { name: "18 Visit Road" }).click();
+		await expect(address).toHaveValue("18 Visit Road, Example Town");
+		await name.fill("Worker entry");
+		await name.blur();
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		const hiddenBlanks = async () => {
+			const sent = JSON.parse(
+				await page.getByLabel("Submitted search").innerText(),
+			) as Record<string, string>;
+			return {
+				case_name: sent.case_name,
+				area: sent.area,
+				areaBlank: sent["=blank:area"],
+				sectorBlank: sent["=blank:sector"],
+			};
+		};
+		await expect.poll(hiddenBlanks).toEqual({
+			case_name: "Worker entry",
+			area: "Example Town",
+			areaBlank: undefined,
+			sectorBlank: "true",
+		});
+		// Android draws no address picker and no blank box.
+		await page.goto(`${peer.origin}/?platform=android&address-blank=hidden`);
+		await expect(address).toHaveCount(0);
+		await name.fill("Worker entry");
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect
+			.poll(async () =>
+				Object.keys(
+					JSON.parse(await page.getByLabel("Submitted search").innerText()),
+				),
+			)
+			.toEqual(["case_name"]);
 	} finally {
 		try {
 			if (!page.isClosed())

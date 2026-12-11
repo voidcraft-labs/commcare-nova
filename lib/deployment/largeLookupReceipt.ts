@@ -8,6 +8,7 @@ import {
 	streamHqLookupTable,
 } from "@/lib/commcare/hq/lookupSource";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
+import { lookupHqFieldDeclarations } from "@/lib/commcare/lookup/declarations";
 import type { ExpectedLookupData } from "@/lib/commcare/lookup/workbookReceipt";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -27,12 +28,7 @@ export function matchesRecordedLookup(
 		seen.rowsDigest === expected.digest &&
 		seen.isGlobal === expected.isGlobal &&
 		canonicalJsonDigest(seen.fields) ===
-			canonicalJsonDigest(
-				expected.fields.map((name) => ({
-					name,
-					properties: expected.fieldProperties[name] ?? [],
-				})),
-			) &&
+			canonicalJsonDigest(lookupHqFieldDeclarations(expected)) &&
 		canonicalJsonDigest(seen.itemAttributes) ===
 			canonicalJsonDigest(expected.attributes)
 	);
@@ -51,16 +47,16 @@ export async function readLookupReceipt(
 	const unknown = { kind: "unverified-target" as const };
 	if (
 		table.isGlobal !== expected.isGlobal ||
-		canonicalJsonDigest([table.fields, table.itemAttributes]) !==
-			canonicalJsonDigest([expected.fields, expected.attributes])
+		canonicalJsonDigest([
+			lookupHqFieldDeclarations(table),
+			table.itemAttributes,
+		]) !==
+			canonicalJsonDigest([
+				lookupHqFieldDeclarations(expected),
+				expected.attributes,
+			])
 	)
 		return unknown;
-	for (const field of expected.fields)
-		if (
-			canonicalJsonDigest(table.fieldProperties[field] ?? []) !==
-			canonicalJsonDigest(expected.fieldProperties[field] ?? [])
-		)
-			return unknown;
 	if (authorize) {
 		const answer = await observeLargeLookup(creds, domain, table, authorize);
 		if (!("canonical" in answer)) return answer;

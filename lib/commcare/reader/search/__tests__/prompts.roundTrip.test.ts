@@ -508,6 +508,53 @@ describe("Search fields over a table and over dates", () => {
 		},
 	});
 
+	it("exports and reads a choice filter bound to another prompt's identity", async () => {
+		const inputs: SearchInputDef[] = [
+			{
+				uuid: uuid(8),
+				name: "area",
+				label: "Area",
+				kind: "simple",
+				type: "text",
+				property: "notes",
+			},
+			{
+				uuid: uuid(9),
+				name: "notes",
+				label: "District",
+				kind: "simple",
+				type: "select",
+				property: "notes",
+				options: {
+					kind: "lookup",
+					tableId: TABLE,
+					valueColumnId: CODE,
+					labelColumnId: NAME,
+					filter: eq(tableColumn(TABLE, REGION), input(uuid(8))),
+				},
+			},
+		];
+		const doc = patients([plainColumn(uuid(1), "case_name", "Name")], {
+			searchInputs: inputs,
+			search: {},
+		});
+		const reading = await readLists(doc, {
+			lookupNaming: naming,
+			input: withTable,
+		});
+		const properties = reading.app.modules[0]?.search_config.properties as {
+			itemset?: { nodeset: string };
+		}[];
+		expect(properties[1]?.itemset?.nodeset).toContain(
+			"instance('search-input:results')",
+		);
+		expect(reading.findings).toEqual([]);
+		expect(
+			(comparableList(listOf(reading)) as { searchInputs: unknown[] })
+				.searchInputs,
+		).toEqual(asRead(inputs, reading));
+	});
+
 	for (const { type, label, filter } of [
 		{
 			type: "select",
@@ -887,11 +934,8 @@ describe("a stored validation that carries Nova's runtime guard under a message 
 	// (`searchPrompts.ts::buildValidation`). A message an author edited in HQ so no language ends
 	// with the guard's text tells nothing of the guard, so the check is registered whole and its
 	// refusal waits for the settle, which finds the stored test ending with the guard Nova's
-	// projection joins to the field (`settings.ts::runtimeGuardEndings`). Nova prints the guard's
-	// sentence after the field's message in the source language, so what keeps the field out is
-	// the message. The failure it catches: a check whose reads no whole level prints, ending in
-	// `expression-not-written-back`; and the field refused as a check outside what Nova types,
-	// which blames the guard Nova wrote.
+	// projection joins to the field (`settings.ts::runtimeGuardEndings`). Its authored message
+	// stays verbatim and an error in the rule reports the rule's own finding.
 	const edited = (properties: Record<string, unknown>[]) => {
 		const status = properties[2] as {
 			validations: { text: Record<string, string> }[];
@@ -913,14 +957,28 @@ describe("a stored validation that carries Nova's runtime guard under a message 
 			: [];
 	};
 
-	it("joined after the field's own rule is unrecognized at the message, with no defect", async () => {
+	it("preserves an HQ-edited message joined after the field's own rule", async () => {
 		const body = exportedBody(localizationWireFixture("prompts"));
 		const modules = body.modules as {
 			search_config: { properties: Record<string, unknown>[] };
 		}[];
 		edited(modules[0]?.search_config.properties ?? []);
-		expect(await findingsOf(body)).toEqual([
-			["unrecognized", "schema:Assertion.text", "search"],
+		const source = modules[0]?.search_config.properties[2] as {
+			validations: { test: string }[];
+		};
+		const read = readHqApp(await inputFor(body));
+		expect(read.defects).toEqual([]);
+		if (read.kind !== "read") throw Error(JSON.stringify(read.findings));
+		const status = expandDoc(
+			read.draft.doc,
+		).modules[0]?.search_config?.properties.find(
+			(prompt) => prompt.name === "status",
+		);
+		expect(status?.validations).toEqual([
+			{
+				test: source.validations[0].test,
+				text: { es: "algo", en: "Use lowercase." },
+			},
 		]);
 	});
 
@@ -955,68 +1013,101 @@ describe("a stored validation that carries Nova's runtime guard under a message 
 		);
 	});
 
-	// Every finding a reading can decide is reported in one pass: the message keeps the field out,
-	// and so does an authored rule before the guard that Nova cannot hold, so the reading names
-	// both, the rule's refusal as it stands when the rule is the whole test. The failure it
-	// catches: the message's finding alone, with the rule's own cause dropped with the guard's.
-	it("joined after a rule Nova cannot hold names the message and the rule's own refusal", async () => {
-		const rule = "instance('casedb')/casedb/case[@case_id = 'a']/name = 'y'";
-		const withTest = (test: (stored: string) => string) => {
+	// The same authored rule has the same reading with or without Nova's transport guard.
+	it.each([
+		["instance('casedb')/casedb/case[@case_id = 'a']/name = 'y'", true],
+		["unavailable-native-call('y')", false],
+	] as const)(
+		"separates an edited message from its authored rule %s",
+		async (rule, valid) => {
+			const withTest = (test: (stored: string) => string) => {
+				const body = exportedBody(localizationWireFixture("prompts"));
+				const modules = body.modules as {
+					search_config: { properties: Record<string, unknown>[] };
+				}[];
+				const properties = modules[0]?.search_config.properties ?? [];
+				edited(properties);
+				const status = properties[2] as { validations: { test: string }[] };
+				const validation = status.validations[0];
+				if (validation === undefined) throw new Error("No stored validation.");
+				validation.test = test(validation.test);
+				return body;
+			};
+			const guarded = withTest((stored) => {
+				const read = readFormSyntax(stored);
+				const node = read.ok ? read.node : undefined;
+				if (node?.kind !== "binary" || node.op !== "and")
+					throw new Error("Nova's check is no rule joined with its guard.");
+				return `${rule} and ${stored.slice(node.right.from, node.right.to)}`;
+			});
+			if (valid) {
+				for (const body of [guarded, withTest(() => rule)]) {
+					const read = readHqApp(await inputFor(body));
+					expect(read.defects).toEqual([]);
+					if (read.kind !== "read") throw Error(JSON.stringify(read.findings));
+					const status = expandDoc(
+						read.draft.doc,
+					).modules[0]?.search_config?.properties.find(
+						(prompt) => prompt.name === "status",
+					);
+					expect(status?.validations?.[0]?.test).toContain(
+						"case[@case_id = 'a']/name = 'y'",
+					);
+					expect(status?.validations?.[0]?.text).toEqual({
+						es: "algo",
+						en: "Use lowercase.",
+					});
+				}
+				return;
+			}
+			const alone = await findingsOf(withTest(() => rule));
+			expect(alone.length).toBeGreaterThan(0);
+			expect(alone.map(([, name]) => name)).not.toContain(
+				"schema:Assertion.text",
+			);
+			expect(await findingsOf(guarded)).toEqual(alone);
+		},
+	);
+
+	// The control: a check with no guard of Nova's whose rule is refused keeps its own refusal.
+	it.each([
+		["instance('casedb')/casedb/case[@case_id = 'a']/name = 'y'", true],
+		["unavailable-native-call('y')", false],
+	] as const)(
+		"reads the authored rule %s after an ordinary Search answer check",
+		async (rule, valid) => {
+			const guarded = (name: string) =>
+				`if(count(instance('search-input:results')/input/field) > 0, instance('search-input:results')/input/field[@name = '${name}'], '')`;
 			const body = exportedBody(localizationWireFixture("prompts"));
 			const modules = body.modules as {
 				search_config: { properties: Record<string, unknown>[] };
 			}[];
-			const properties = modules[0]?.search_config.properties ?? [];
-			edited(properties);
-			const status = properties[2] as { validations: { test: string }[] };
-			const validation = status.validations[0];
-			if (validation === undefined) throw new Error("No stored validation.");
-			validation.test = test(validation.test);
-			return body;
-		};
-		const guarded = withTest((stored) => {
-			const read = readFormSyntax(stored);
-			const node = read.ok ? read.node : undefined;
-			if (node?.kind !== "binary" || node.op !== "and")
-				throw new Error("Nova's check is no rule joined with its guard.");
-			return `${rule} and ${stored.slice(node.right.from, node.right.to)}`;
-		});
-		const alone = await findingsOf(withTest(() => rule));
-		expect(alone.length).toBeGreaterThan(0);
-		expect(alone.map(([, name]) => name)).not.toContain(
-			"schema:Assertion.text",
-		);
-		expect(await findingsOf(guarded)).toEqual(
-			expect.arrayContaining([
-				["unrecognized", "schema:Assertion.text", "search"],
-				...alone,
-			]),
-		);
-		expect((await findingsOf(guarded)).length).toBe(alone.length + 1);
-	});
-
-	// The control: a check with no guard of Nova's whose rule is refused keeps its own refusal.
-	it("leaves a refused rule that ends with no guard its own refusal", async () => {
-		const guarded = (name: string) =>
-			`if(count(instance('search-input:results')/input/field) > 0, instance('search-input:results')/input/field[@name = '${name}'], '')`;
-		const body = exportedBody(localizationWireFixture("prompts"));
-		const modules = body.modules as {
-			search_config: { properties: Record<string, unknown>[] };
-		}[];
-		const first = modules[0]?.search_config.properties[0] as Record<
-			string,
-			unknown
-		>;
-		first.validations = [
-			{
-				test: `${guarded("case_name")} != 'x' and instance('casedb')/casedb/case[@case_id = 'a']/name = 'y'`,
-				text: { es: "No x", en: "Not x" },
-			},
-		];
-		const findings = await findingsOf(body);
-		expect(findings.map(([, name]) => name)).not.toContain(
-			"schema:Assertion.text",
-		);
-		expect(findings.length).toBeGreaterThan(0);
-	});
+			const first = modules[0]?.search_config.properties[0] as Record<
+				string,
+				unknown
+			>;
+			first.validations = [
+				{
+					test: `${guarded("case_name")} != 'x' and ${rule}`,
+					text: { es: "No x", en: "Not x" },
+				},
+			];
+			if (valid) {
+				const read = readHqApp(await inputFor(body));
+				expect(read.defects).toEqual([]);
+				if (read.kind !== "read") throw Error(JSON.stringify(read.findings));
+				const prompt = expandDoc(read.draft.doc).modules[0]?.search_config
+					?.properties[0];
+				expect(prompt?.validations?.[0]?.test).toContain(
+					"case[@case_id = 'a']/name = 'y'",
+				);
+				return;
+			}
+			const findings = await findingsOf(body);
+			expect(findings.map(([, name]) => name)).not.toContain(
+				"schema:Assertion.text",
+			);
+			expect(findings.length).toBeGreaterThan(0);
+		},
+	);
 });

@@ -160,6 +160,10 @@ export interface ReadingReview {
 		readonly platform: Platform;
 		/** The distinct features of `platformUses.ts::unavailableUses` for that platform, in table order. */
 		readonly features: readonly PlatformFeatureId[];
+		/** Each lookup table's own finding that keeps the app off the platform. */
+		readonly tableFindings?: readonly Finding[];
+		readonly workerAccessTables?: readonly string[];
+		readonly searchFindings?: readonly Finding[];
 		/** A referenced file does not play there. */
 		readonly media: boolean;
 	}[];

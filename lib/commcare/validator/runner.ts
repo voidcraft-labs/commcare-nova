@@ -1,4 +1,9 @@
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { type LookupWireNaming, lookupWireNaming } from "../lookup/naming";
+import {
+	validateQueriedChoiceSources,
+	validateQueriedSearchChoiceSources,
+} from "./rules/queriedChoiceSource";
 /**
  * Validation runner — single entry point for structured blueprint validation.
  *
@@ -45,14 +50,29 @@ import { validateLookupReferences } from "./lookupReferences";
 import { lookupTypeIndex } from "./lookupTypeContext";
 import { sharedRecordFinding } from "./recordFindings";
 import { APP_RULES } from "./rules/app";
+import {
+	lookupSessionVerdict,
+	validateCaseListDeviceLookupSession,
+} from "./rules/case-list/caseListDeviceLookupSession";
 import { runFieldRules } from "./rules/field";
 import { entryPlanContext, runFormRules } from "./rules/form";
+import { groupedRootCaseNeverChosen } from "./rules/groupedRootCase";
 import { MEDIA_ASSET_RULES } from "./rules/media";
 import { MODULE_RULES } from "./rules/module";
 import {
 	parentSelectionConflicts,
 	rootSelectionTakesNewCase,
 } from "./rules/parentSelection";
+import { selectPreloadWriterOptions } from "./rules/selectPreloadWriterOptions";
+
+/** Audit values that may need attention when they actually reach an inline
+ * select. A worker's route, relevance and platform determine the verdict. */
+export function inspectSelectStartingValueRisks(
+	doc: BlueprintDoc,
+	lookupContext: LookupValidationContext,
+): readonly ValidationError[] {
+	return selectPreloadWriterOptions(doc, lookupTypeIndex(lookupContext));
+}
 
 /** Optional context for a validation run. */
 export interface RunValidationOptions {
@@ -120,6 +140,9 @@ const SCOPE_EXEMPT_CODES: ReadonlySet<ValidationErrorCode> = new Set([
 	// A child form's entry reads its root menu's first form, so a batch in
 	// the root can strand a form of the child.
 	"NESTED_MENU_NEW_CASE_TAKES_ROOT_CASE",
+	// A submenu's entry reads its root menu's first form and every form of
+	// the root's screen, so a batch in the root can strand the submenu.
+	"NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN",
 	"NO_MODULES",
 	"EMPTY_APP_NAME",
 	"APP_TEXT_UNREPRESENTABLE",
@@ -130,6 +153,7 @@ const SCOPE_EXEMPT_CODES: ReadonlySet<ValidationErrorCode> = new Set([
 	"CASE_LIST_REGISTRATION_FORM_NOT_IN_MODULE",
 	// The case list registration app rule reads a form in another module for
 	// the `always` arm, and owns each of these codes whole, both arms alike.
+	"DORMANT_REGISTRATION_MEDIA_INVALID",
 	"CASE_LIST_REGISTRATION_NOT_REGISTRATION",
 	"CASE_LIST_REGISTRATION_REQUIRES_CREATED_RESULT",
 	"CASE_LIST_REGISTRATION_MULTIPLE_RETURN",
@@ -146,7 +170,6 @@ const SCOPE_EXEMPT_CODES: ReadonlySet<ValidationErrorCode> = new Set([
 	"SELECT_PRELOAD_WRITE_NOT_AN_OPTION",
 	"SELECT_DEFAULT_VALUES_UNBOUNDED",
 	"SELECT_DEFAULT_NOT_AN_OPTION",
-	"WHOLE_NUMBER_STARTS_ON_DECIMAL",
 	"BLUEPRINT_ENTITY_UUID_DUPLICATE",
 	"AUTOMATION_INVALID",
 	"TRANSLATION_UNIT_UNKNOWN",
@@ -306,13 +329,19 @@ export function* structuralValidationSteps(
 	let walked = 0;
 	const scope = options?.scope;
 	const lookupTables = lookupTypeIndex(lookupContext);
+	let queryNaming: LookupWireNaming | undefined;
+	const naming = () =>
+		(queryNaming ??= lookupWireNaming(
+			lookupContext.kind === "available" ? lookupContext.definitions : [],
+		));
 
 	// App rules always run — see SCOPE_EXEMPT_CODES for why.
 	for (const rule of APP_RULES) {
-		errors.push(...rule(doc, lookupTables));
+		errors.push(...rule(doc));
 	}
 
 	const entryPlan = entryPlanContext(doc);
+	const lookupSession = lookupSessionVerdict(doc);
 	for (const moduleUuid of doc.moduleOrder) {
 		const mod =
 			menuWithInheritedCaseSettings(doc, moduleUuid) ?? doc.modules[moduleUuid];
@@ -321,6 +350,10 @@ export function* structuralValidationSteps(
 		// The scope filter restricts WHICH entities are walked — the perf
 		// point is skipping the work, not post-filtering its output.
 		if (inModuleScope) {
+			errors.push(
+				...validateQueriedSearchChoiceSources(doc, moduleUuid, naming),
+				...validateCaseListDeviceLookupSession(doc, moduleUuid, lookupSession),
+			);
 			for (const rule of MODULE_RULES) {
 				errors.push(...rule(mod, moduleUuid, doc, lookupTables));
 			}
@@ -334,6 +367,7 @@ export function* structuralValidationSteps(
 			walked += 1;
 			errors.push(
 				...runFormRules(doc, formUuid, moduleUuid, entryPlan, lookupTables),
+				...validateQueriedChoiceSources(doc, formUuid, moduleUuid, naming),
 			);
 			const order = doc.fieldOrder[formUuid] ?? [];
 			if (order.length > 0) {
@@ -368,6 +402,7 @@ export function* structuralValidationSteps(
 	if (lookupFindings.length === 0) {
 		whole.push(...parentSelectionConflicts(doc, lookupContext));
 		whole.push(...rootSelectionTakesNewCase(doc, lookupContext));
+		whole.push(...groupedRootCaseNeverChosen(doc, lookupContext));
 	}
 
 	yield;

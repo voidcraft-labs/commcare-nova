@@ -224,7 +224,27 @@ interface TranslationEntry {
 
 A generated search message has a stable unit even when the current searches never print its guard. Its default belongs to the generator. A customized source-language message lives in `generatedSourceWording`, with the same authorship, review and fingerprints as any other translation. Changing source moves the existing entry between the source and target maps. A reading can omit an unused guard. An HQ change review keeps the saved message, including when it takes the published reference over a separate unpublished edit.
 
-Each independently worded worker output uses the generating control’s UUID and a closed output role. Case columns distinguish the case list, case details, search results and search result details. Detail tabs keep separate wording in case details and standalone search result details, with the ordinary tab title as their shared fallback. A menu or form text badge keeps its generated worker wording separate from the ordinary badge text. Form commands listed in several menus reuse the source form’s wording. Changing the badge to a calculation suppresses that wording until the control has a text badge again. An Android companion lookup heading belongs to the module whose case list owns the lookup. The case and standalone Search short details share this one output and follow the ordinary results heading when its wording has no override. Turning off the lookup or its results keeps the saved wording dormant. A Search group heading uses the group UUID and follows its ordinary Search label. The route that owns the Search owns the group, including a route that lists forms from another menu or selects a parent. Its generated locale key follows the group’s current position. A unique legacy key with its own explicitly labeled group and no competing stored destination moves with both exact source paths recorded for the first publish. An old positional key beyond the saved Search rows can move under the same rule. A stored key shared with a field cannot stand for both roles. Web Apps reads the heading and Android presents the prompts in order. An option’s semantic identity or image mapping value distinguishes its output within the column. The optional source wording and each target language’s translation entries share the existing metadata and mutation gate. A control’s output identity survives edits to its underlying label. Each authoring read also returns the fingerprint of the current original wording. Copied and AI translations retain the wording they were prepared against. Changing the original marks those translations out of date, including after approval. A directly authored output in another language remains attached to the control. Clearing its entry follows the ordinary slot in the selected language or the generator’s default. Removing the control prunes its entries.
+Each independently worded worker output uses the generating control’s UUID and a closed output role. Case columns distinguish the case list, case details, search results and search result details. Detail tabs keep separate wording in case details and standalone search result details, with the ordinary tab title as their shared fallback. A menu or form text badge keeps its generated worker wording separate from the ordinary badge text. Form commands listed in several menus reuse the source form’s badge wording.
+Web Apps reads Submit wording from the active command, so a listed route holds
+a separate wording unit keyed by the listing menu and source form UUIDs.
+A listed route with no saved override shows Web Apps’ standard Submit control.
+The route’s wire key uses its current menu position and the form’s current
+position in the source menu. Changing the badge to a calculation suppresses that wording until the control has a text badge again. An Android companion lookup heading belongs to the module whose case list owns the lookup. The case and standalone Search short details share this one output and follow the ordinary results heading when its wording has no override. Turning off the lookup or its results keeps the saved wording dormant. A Search group heading uses the group UUID and follows its ordinary Search label. The route that owns the Search owns the group, including a route that lists forms from another menu or selects a parent. Its generated locale key follows the group’s current position. A unique legacy key with its own explicitly labeled group and no competing stored destination moves with both exact source paths recorded for the first publish. An old positional key beyond the saved Search rows can move under the same rule. If a heading shares a saved key with a Search field, Nova holds the field’s identity and emits one shared key at the field’s current name. Multiple headings can share one saved key, even when they are separated by groups with other keys. Nova keeps each physical heading and assigns an independent identity to the shared key. The last physical row supplies the wording, including a blank hint. Web Apps joins consecutive fields whose group key is the same. A blank heading keeps its fields together without drawing a header. Android presents the prompts in the same order. An option’s semantic identity or image mapping value distinguishes its output within the column. The optional source wording and each target language’s translation entries share the existing metadata and mutation gate. A control’s output identity survives edits to its underlying label. Each authoring read also returns the fingerprint of the current original wording. Copied and AI translations retain the wording they were prepared against. Changing the original marks those translations out of date, including after approval. A directly authored output in another language remains attached to the control. Clearing its entry follows the ordinary slot in the selected language or the generator’s default. Removing the control prunes its entries.
+
+A form's Web Apps submission confirmation is separate from its submit button
+and from an app-string override. The released form supplies the Markdown
+receipt to HQ's submission receiver. HQ finds the last form with the submitted
+namespace, then tries the worker's account language and the build's default
+language. Missing and blank text fall through to the ordinary receipt. The
+app's language picker and the account language can differ. HQ keeps a saved
+receipt for an account language after removing that language from the app.
+Nova keeps the saved text and emits it under the same external code, including
+a code outside the app languages' code grammar, which a worker's account
+language can still name. Preview
+uses its selected language as the account language and shows the custom
+receipt only after the authorized submission commits. Android uses its own
+receipt.
+
 
 A temporarily hidden Results or Details column keeps its saved output wording,
 including source and translation review metadata. Disabling Search also keeps
@@ -238,7 +258,43 @@ and platform controls, while the wording editor keeps the raw authored text. Aut
 uses the source language’s effective wording for a customized output.
 An inherited control continues to use its ordinary translated text.
 
-HQ’s generated locale keys contain changing positions. The reader resolves each exact key against the document’s current generator, and the emitter projects a saved override back through that generator after applying ordinary translations. A key with no output or a blank value stays inert. For navigation files, compare a repeated value with the language’s own map entry because an installation may exclude the full app’s fallback language. Keep an override only while the carrier holds its ordinary media and the source packages the override’s exact path in the same language through a menu, a form or a case-list image. An ordinary icon or recording on a basic form can also supply a basic menu in another language when every installation that shows the override includes a carrier language. Two packaged paths to the same file fold to the strict ordinary slot, so publishing and reading again give the same document. Agreeing outputs of one ordinary text slot retain the existing fold. Runtime catalog text and language-selector names keep their target ownership.
+HQ’s generated locale keys contain changing positions. The reader resolves each exact key against the document’s current generator, and the emitter projects a saved override back through that generator after applying ordinary translations. A key with no output or a blank value stays inert. An active Search screen has a generated description even when its ordinary description is empty. A Search field hidden in Web Apps can still have a label on Android. Their overrides keep the same output identities as the description or field moves. For navigation files, compare a repeated value with the language’s own map entry because an installation may exclude the full app’s fallback language. Generated icon and audio overrides keep the exact saved address. Android resolves
+its media mount and local file aliases to the installed path. The installation
+includes the file only when an ordinary carrier supplies it. Web Apps receives
+the saved address and uses its own media lookup.
+A network icon address stays on the navigation item’s generated locale.
+The ordinary image activates the icon slot and keeps its existing package
+entry. Android’s list and grid menus load recognized HTTP and HTTPS addresses
+on the main thread. The installed CommCare app’s Android policy denies that
+request, including mixed-case HTTP and HTTPS schemes. The address is retained
+in the installation. Android Preview shows the stop only when the current
+language resolves a network icon on a visible choice of the current screen.
+Other screens and languages continue with their own icons. Web Apps passes a direct lowercase HTTP
+address to the browser and consults the released media map for other values.
+For an address outside the media map, the Android reference mounts and the
+network schemes, the reader holds the exact locale value without adopting
+an asset. The menu falls back to its ordinary display when no image loads.
+A failed request for a direct HTTP icon leaves the reserved image area
+blank. Switching the item back to its shared icon removes the override.
+
+Case list image mappings keep the files keyed by their saved language codes.
+An ordinary mapping still shares one asset. A localized mapping projects
+its saved file for the requested code, then consults the full app's
+language order. A saved blank stops that lookup. If the named locale has
+no image, the worker consults the default locale from its installation
+profile. The default takes the first nonblank locale value in that
+profile's order. HQ calculates which files to package from the ordinary
+maps before applying the locale fallback, so the reader tracks file
+packaging separately from the localization it will show. The Builder
+edits one language's mapping file at a time.
+
+An audio address saved as generated locale text replaces the ordinary recording
+in that language. It stays on the owning navigation item as text. Android list
+menus play local files, and a grid long press hands an HTTP or HTTPS address to
+the player. Formplayer sends Web Apps the selected address. Its list plays a
+direct HTTP address or looks up a different address in the released media map.
+A missing map entry leaves a visible audio control without a source.
+An ordinary form or menu file can carry it for the full installation, including an entry under a language the app no longer offers. Named installation profiles package ordinary navigation media only for their selected languages. A case-list lookup image or an uploaded HQ logo supplies the file across profiles. When a translated menu needs a logo to supply the file, publishing checks that the destination still holds that logo and its mapped media. Two packaged paths to the same file fold to the strict ordinary slot, so publishing and reading again give the same document. Agreeing outputs of one ordinary text slot retain the existing fold. Runtime catalog text and language-selector names keep their target ownership.
 
 A stale translation retains its original text, provenance and fingerprint. If a source-language change leaves that language with different wording on the device, its optional `workerFallback` carries the effective value and the fingerprint against which it was carried. A later source edit expires that fallback. Languages shows the worker wording beside the editable draft. Reviewing, replacing or clearing the draft retires its fallback. A stale translation becoming the source is reviewed first, with the exact phrase reachable from the HQ change review.
 

@@ -125,6 +125,7 @@ function referenceSlots(
 		["name", operation.name],
 		["owner", operation.owner],
 		["rename", operation.rename],
+		["condition", operation.renameCondition],
 	] as const) {
 		if (expression !== undefined && expressionReferences(expression, uuid)) {
 			slots.push({ kind });

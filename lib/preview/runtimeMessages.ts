@@ -1,3 +1,4 @@
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import type { LanguageTag } from "@/lib/domain/localization";
 import type {
 	RefusingAnswerType,
@@ -91,7 +92,8 @@ const english = {
 	selectionSkipped:
 		"{count} selected. {skipped} not selected because the limit is {maximum}.",
 	selectionUnavailable:
-		"The selected cases are no longer available. Choose cases again.",
+		"The selected cases could not be confirmed. You can review or clear your choices.",
+	clearCaseSelection: "Clear selection",
 	selectionChanged:
 		"Selected cases no longer available: {count}. Review the selection before continuing.",
 	selectionCheckFailed: "The selected cases could not be checked. Try again.",
@@ -255,6 +257,8 @@ const english = {
 	addressSearchMinimum:
 		"You can type at least {count} characters to see places",
 	addressNoResults: "No matching places",
+	addressLookupUnavailable:
+		"Address search is unavailable. Try again in a moment.",
 	addressChooseFromList: "Choose an address from the list",
 	clearAddress: "Clear the address",
 	locationGuidance:
@@ -311,16 +315,29 @@ const english = {
 		"Search field “{input}” gets its choices from “{table}”, which has no rows, so a phone won't open this search. You can add rows to “{table}” in Project data.",
 	dataRefusalSearchAnswers:
 		"{subject} a search answer that was left blank, so a phone stops here. You can search again with that answer filled in.",
+	dataRefusalSearchAnswersNotLoaded:
+		"{subject} a Search answer. This screen didn’t receive the Search answers. You can check how it opens and where its rules get their answers.",
 	dataRefusalStartingRange:
 		"Web Apps couldn’t open the starting dates for “{input}”. You can choose two dates or change its calculation in Search fields.",
+	dataRefusalSpinner:
+		"Android found several choices selected in “{input}”. This picker can show only one. You can check the saved values and the choices available to this worker.",
+	dataRefusalAmbiguousSearchChoice:
+		"One of the choice calculations in “{input}” read several values for a choice. You can choose a calculation that reads one label, saved value, or sort value per choice.",
 	dataRefusalStartingChoice:
-		"Search field “{input}” starts on a choice its list doesn't offer. CommCare sets such a choice aside only on a search with more than one field, so a phone won't open this search. You can give “{input}” a starting value its list offers.",
+		"Search field “{input}” starts on a choice its list doesn't offer. CommCare could not finish updating the lists. You can check the starting answers and the filters that determine which choices appear.",
 	dataRefusalWorkerPersona:
 		"{subject} worker information {worker} doesn't have, so a phone stops here. If it reads {worker}'s place, you can give {worker} a place under Users and personas in App setup.",
 	dataRefusalWorkerMe:
 		"{subject} worker information you don't have, so a phone stops here. If it reads your place, you can preview as a persona who has a place.",
 	dataRefusalCaseLocation:
 		"A saved case location has coordinates a phone can’t read. A project editor can correct the location in the case data or choose another way to order the list.",
+	dataRefusalDistanceCenter:
+		"A distance test in this list’s filter reads its center again for each check, and one reading had coordinates a phone can’t read. A phone stops the list here too. You can check the calculation that gives the center.",
+	uuidLengthTitle: "Preview stops at this identifier",
+	uuidLengthBody:
+		"{subject} uuid() with a length over {limit} characters. Preview builds these identifiers on Nova’s servers, once for every case, so it makes them up to {limit} characters. A phone makes the longer one. You can choose a shorter length in the calculation.",
+	dataRefusalCaseOpenedDate:
+		"CommCare couldn’t read a case’s Date opened. You can check that the form saves a calendar date, then sync to read the case again.",
 	dataRefusalEntryRecord:
 		"We couldn’t find the record for “{selection}” on this worker’s device. You can check where the form gets that record or choose a worker who has it.",
 	dataRefusalOther:
@@ -494,7 +511,8 @@ const spanish: Record<RuntimeMessage, string> = {
 	selectionSkipped:
 		"Seleccionados: {count}. Sin seleccionar: {skipped}, porque el límite es {maximum}.",
 	selectionUnavailable:
-		"Los registros seleccionados ya no están disponibles. Puede seleccionar otros registros.",
+		"No se pudieron confirmar los registros seleccionados. Puede revisar o borrar la selección.",
+	clearCaseSelection: "Borrar selección",
 	selectionChanged:
 		"Registros que ya no están disponibles: {count}. Puede revisar la selección antes de continuar.",
 	selectionCheckFailed:
@@ -665,6 +683,8 @@ const spanish: Record<RuntimeMessage, string> = {
 	addressSearching: "Buscando",
 	addressSearchMinimum: "Puedes buscar con al menos {count} caracteres",
 	addressNoResults: "No hay lugares que coincidan",
+	addressLookupUnavailable:
+		"La búsqueda de direcciones no está disponible. Vuelve a intentarlo en un momento.",
 	addressChooseFromList: "Elige una dirección de la lista",
 	clearAddress: "Borrar la dirección",
 	locationGuidance:
@@ -724,16 +744,29 @@ const spanish: Record<RuntimeMessage, string> = {
 		"El campo de búsqueda «{input}» toma sus opciones de «{table}», que no tiene filas, así que un teléfono no abrirá esta búsqueda. Puede añadir filas a «{table}» en los datos del proyecto.",
 	dataRefusalSearchAnswers:
 		"{subject} una respuesta de búsqueda que quedó en blanco, así que un teléfono se detiene aquí. Puede buscar de nuevo con esa respuesta.",
+	dataRefusalSearchAnswersNotLoaded:
+		"{subject} una respuesta de búsqueda. Esta pantalla no recibió las respuestas de la búsqueda. Puede revisar cómo se abre y de dónde obtienen las respuestas sus reglas.",
 	dataRefusalStartingRange:
 		"Web Apps no pudo abrir las fechas iniciales de «{input}». Puede elegir dos fechas o cambiar el cálculo en los campos de búsqueda.",
+	dataRefusalSpinner:
+		"Android encontró varias opciones seleccionadas en «{input}». Este campo solo permite una. Puede revisar los valores guardados y las opciones disponibles para esta persona.",
+	dataRefusalAmbiguousSearchChoice:
+		"Un cálculo de opciones en «{input}» leyó varios valores para una opción. Puede usar un cálculo que lea una sola etiqueta, un solo valor guardado o un solo valor de orden por opción.",
 	dataRefusalStartingChoice:
-		"El campo de búsqueda «{input}» empieza con una opción que su lista no ofrece. CommCare deja de lado esa opción solo en una búsqueda de más de un campo, así que un teléfono no abrirá esta búsqueda. Puede darle a «{input}» un valor inicial que su lista ofrezca.",
+		"El campo de búsqueda «{input}» empieza con una opción que su lista no ofrece. CommCare no pudo terminar de actualizar las listas. Puede revisar las respuestas iniciales y los filtros que deciden qué opciones aparecen.",
 	dataRefusalWorkerPersona:
 		"{subject} información del trabajador que {worker} no tiene, así que un teléfono se detiene aquí. Si lee el lugar de {worker}, puede darle un lugar a {worker} en Usuarios y personas, en la configuración de la app.",
 	dataRefusalWorkerMe:
 		"{subject} información del trabajador que usted no tiene, así que un teléfono se detiene aquí. Si lee su lugar, puede ver la vista previa como una persona que tenga un lugar.",
 	dataRefusalCaseLocation:
 		"Una ubicación guardada tiene coordenadas que el teléfono no puede leer. Una persona con permiso para editar el proyecto puede corregir la ubicación en los datos del caso o elegir otro orden para la lista.",
+	dataRefusalDistanceCenter:
+		"Una prueba de distancia en el filtro de esta lista lee su centro de nuevo en cada comprobación, y una lectura tenía coordenadas que el teléfono no puede leer. Un teléfono también detiene la lista aquí. Puede revisar el cálculo que da el centro.",
+	uuidLengthTitle: "La vista previa se detiene en este identificador",
+	uuidLengthBody:
+		"{subject} uuid() con una longitud de más de {limit} caracteres. La vista previa crea estos identificadores en los servidores de Nova, uno por cada caso, así que los crea de hasta {limit} caracteres. Un teléfono crea el más largo. Puede elegir una longitud menor en el cálculo.",
+	dataRefusalCaseOpenedDate:
+		"CommCare no pudo leer la fecha de apertura de un caso. Puede comprobar que el formulario guarde una fecha de calendario y luego sincronizar para volver a leer el caso.",
 	dataRefusalEntryRecord:
 		"No encontramos el registro para «{selection}» en el dispositivo de este trabajador. Puede revisar de dónde obtiene ese registro el formulario o elegir a un trabajador que lo tenga.",
 	dataRefusalOther:
@@ -993,6 +1026,19 @@ export function dataRefusalCopy(
 			return { title, body: body("dataRefusalGroupCount") };
 		case "invalid-case-location":
 			return { title, body: body("dataRefusalCaseLocation") };
+		case "invalid-distance-center":
+			return { title, body: body("dataRefusalDistanceCenter") };
+		case "uuid-length-over-limit":
+			return {
+				title: runtimeMessage(language, "uuidLengthTitle"),
+				body: body("uuidLengthBody", {
+					limit: PREVIEW_UUID_LENGTH_LIMIT.toLocaleString(
+						runtimeDateLocale(language),
+					),
+				}),
+			};
+		case "invalid-case-opened-date":
+			return { title, body: body("dataRefusalCaseOpenedDate") };
 		case "owner-place":
 			return {
 				title,
@@ -1024,10 +1070,24 @@ export function dataRefusalCopy(
 			};
 		case "search-answers":
 			return { title, body: body("dataRefusalSearchAnswers") };
+		case "search-answers-not-loaded":
+			return { title, body: body("dataRefusalSearchAnswersNotLoaded") };
 		case "starting-range":
 			return {
 				title,
 				body: body("dataRefusalStartingRange", { input: subject.input }),
+			};
+		case "ambiguous-spinner-answer":
+			return {
+				title,
+				body: body("dataRefusalSpinner", { input: subject.input }),
+			};
+		case "ambiguous-search-choice":
+			return {
+				title,
+				body: body("dataRefusalAmbiguousSearchChoice", {
+					input: subject.input,
+				}),
 			};
 		case "starting-choice":
 			return {

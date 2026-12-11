@@ -5,6 +5,7 @@ import {
 	concat,
 	dateCoerce,
 	type Expression,
+	literal,
 	matchAll,
 	now,
 	prop,
@@ -51,7 +52,11 @@ describe("search starting-value admission", () => {
 		},
 	);
 	it.each([
-		{ type: "text", value: today(), valid: false },
+		// Core converts a Search prompt's evaluated starting value to text
+		// before the widget reads it
+		// (`RemoteQuerySessionManager::initUserInputValues`), so a text widget
+		// takes a date as well as its text.
+		{ type: "text", value: today(), valid: true },
 		{ type: "text", value: concat(today()), valid: true },
 		{ type: "date", value: now(), valid: false },
 		{ type: "date", value: dateCoerce(now()), valid: true },
@@ -87,11 +92,16 @@ describe("search starting-value admission", () => {
 	});
 	it("retains each failing input identity in one candidate", () => {
 		const inputs = ["first", "second"].map((name) =>
-			simpleSearchInputDef(testUuid(name), name, name, "text", "case_name", {
-				default: today(),
+			simpleSearchInputDef(testUuid(name), name, name, "date", "date_opened", {
+				default: now(),
 			}),
 		);
-		const result = findings(withSearchInputs(admittedCaseListDoc(), inputs));
+		const doc = withSearchInputs(admittedCaseListDoc(), inputs);
+		// A single-date Search field runs in Web Apps alone.
+		const result = findings({
+			...doc,
+			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
+		});
 		expect(
 			result.map((error) => ({
 				code: error.code,
@@ -103,5 +113,36 @@ describe("search starting-value admission", () => {
 				id: input.uuid,
 			})),
 		);
+	});
+});
+
+describe("starting values that need the project space's Search setting", () => {
+	// An active starting value needs the setting on and an inactive one needs
+	// it off, for the whole project space.
+	it("names the menu itself when its own fields need the setting both on and off", () => {
+		const [active, held] = ["active", "inactive"].map((name) =>
+			simpleSearchInputDef(
+				testUuid(`start-${name}`),
+				name,
+				name,
+				"text",
+				"case_name",
+				{ default: term(literal("Ada")) },
+			),
+		);
+		const inactive = { ...held, startingValueInactive: true as const };
+		const doc = withSearchInputs(admittedCaseListDoc(), [active, inactive]);
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const conflicts = findings(doc).filter(
+			(error) => error.details?.reason === "incompatible-search-record-types",
+		);
+		expect(
+			conflicts.map((error) => [error.message, error.details?.menuUuid]),
+		).toEqual([
+			[
+				`Search in “${menu.name}” needs one project space setting both on and off. Review its record types, starting values, and behavior after Clear.`,
+				menu.uuid,
+			],
+		]);
 	});
 });

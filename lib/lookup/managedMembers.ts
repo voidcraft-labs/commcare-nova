@@ -33,15 +33,10 @@ export async function bindManagedMembers(
 		})),
 	];
 	const plans = groups.flatMap(({ owner, names, ids }) => {
-		if (new Set(names).size !== names.length)
-			throw new LookupError(
-				"invalid_input",
-				"The source repeats a detail name in the same definition. You can correct its definition and refresh.",
-			);
 		const stored = new Map(
 			previous.get(owner)?.map((member) => [member.wireName, member]),
 		);
-		return names.map((name, position) => {
+		return [...new Set(names)].map((name, position) => {
 			if (!lookupMemberDraftSchema.shape.wireName.safeParse(name).success)
 				throw new LookupError(
 					"invalid_input",

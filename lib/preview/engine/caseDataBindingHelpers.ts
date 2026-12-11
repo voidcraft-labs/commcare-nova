@@ -1,10 +1,13 @@
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
-import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { dateRetypeOverwrite } from "@/lib/domain/caseRetype";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import type { ConnectSubmissionProgram } from "@/lib/domain/connectSubmissionFacts";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import { operationFormFieldRefs } from "./caseOperationInputs";
+import {
+	datumOwnerPredicate,
+	joinDatumOwnerPredicate,
+} from "./completedSearchRequest";
 import { verifySubmissionCaseCalculations } from "./evaluateForm";
 import {
 	type CaseCalculationVerification,
@@ -41,9 +44,10 @@ import type { CompletedFormSearch } from "./xpathInstances";
 
 import "server-only";
 
+import { version as uuidVersion, validate as validateUuid } from "uuid";
+import { detailTabOrderPriorities } from "@/lib/commcare/suite/case-list/detailTabOrder";
 import { workerDistanceValueId } from "@/lib/domain";
 import {
-	caseWriteLabelSavesEmpty,
 	entryOperationCaseType,
 	formEntryRecord,
 	menuEmittedAdvanced,
@@ -59,9 +63,23 @@ import {
 	externalIdCalendarDayField,
 } from "@/lib/domain/basicCaseSlots";
 import { caseContextLine } from "@/lib/domain/caseFormContext";
-import { columnReadsDetailTabRow } from "@/lib/domain/detailTabs";
+import { caseColumnRestingKey } from "@/lib/domain/caseListOrder";
+import {
+	caseNameUsesSavedRequired,
+	caseNameUsesSavedValidation,
+} from "@/lib/domain/caseScalarTextGuard";
+import {
+	availableDetailTabs,
+	columnReadsDetailTabRow,
+} from "@/lib/domain/detailTabs";
+import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
+import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
+import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
+import { operationGuardKinds } from "@/lib/domain/forms";
+import { locationPropertiesOf } from "@/lib/domain/organization";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { needsDevicePrimaryTree } from "./deviceInstanceTemplate";
 import type { FormOpeningProjection } from "./formOpeningSnapshot";
 import {
 	restoreOpeningCases,
@@ -84,12 +102,16 @@ import type {
 	CaseOperationProgram,
 	CaseQueryReading,
 	CaseRow,
+	CaseRowWithCalculated,
 	CaseStore,
 	SortKey as CaseStoreSortKey,
+	DeviceCaseDatabase,
+	EnvelopeCaseOperation,
 	LookupTableSchemas,
 	OpeningReadSet,
 	OperationScopeIterations,
 	OrdinarySubmissionAction,
+	QueryArgs,
 	RelatedRead,
 	RestoreScope,
 	SearchPopulation,
@@ -104,6 +126,7 @@ import {
 } from "@/lib/case-store/errors";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
 import {
+	appendedRootCaseOperations,
 	formSharingPlan,
 	planFormCaseWire,
 } from "@/lib/commcare/casePlacementPlan";
@@ -111,19 +134,19 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import {
-	basicOwnTextOverlap,
-	basicWorkerTextOverlap,
-} from "@/lib/commcare/placement";
+import { planPlacements } from "@/lib/commcare/placement";
+import { advancedLoadDatumId } from "@/lib/commcare/session";
+import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
+import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
+import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
 import type { AppDoc } from "@/lib/db/types";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseEffectLayout,
-	caseOperationConditionalGuardUuids,
 	caseOperationDependencyUuids,
-	caseOperationExpressionSnapshotTypes,
 	caseOperationRepeatScopes,
 } from "@/lib/doc/caseOperationOrder";
 import { deepEqual } from "@/lib/doc/deepEqual";
@@ -137,6 +160,7 @@ import {
 	type CaseListSortKey,
 	type CaseOperation,
 	type CaseOperationWrite,
+	type CasePlacement,
 	type CaseProperty,
 	type CaseTileGrouping,
 	type CaseType,
@@ -144,6 +168,7 @@ import {
 	type ColumnVia,
 	caseListColumnRuns,
 	caseListSingleFieldOrder,
+	caseListSortPick,
 	caseOperationRunsPerSelectedCase,
 	caseSelectionCardinality,
 	caseSelectionMaximum,
@@ -151,18 +176,21 @@ import {
 	caseWriteValueField,
 	columnPropertyCaseType,
 	creationLaunchSchema,
+	DATE_COUNT_DAYS,
 	entryPointByUuid,
 	type Form,
 	type FormType,
 	isCaptureFieldKind,
 	isParentUserWritePath,
-	isSearchAnswerInput,
+	type LanguageTag,
 	type Module,
 	orderedCaseOperations,
+	orderedColumns,
 	organizationLevelsOf,
 	ownCaseOperationHasEffects,
 	type PersistableDoc,
 	parentUserWriteCaseTypes,
+	searchInputRequestKey,
 	searchInputRuntimeValueType,
 	suppliedCreationIssue,
 	TIME_SINCE_UNIT_DAYS,
@@ -174,19 +202,22 @@ import {
 	captureContentType,
 	committedCapturePath,
 } from "@/lib/domain/captureFormats";
+import {
+	captureLinkSavedBy,
+	caseWriteCalendarDayRead,
+} from "@/lib/domain/caseWriteViews";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
 import {
 	ancestorPath,
 	concat,
+	dateCoerce,
 	eq,
+	formatDate,
 	ifExpr,
 	isBlank,
-	isIn,
 	literal,
 	multiSelectAny,
-	not,
-	or,
 	prop,
 	relationStep,
 	switchCase,
@@ -200,6 +231,7 @@ import {
 } from "@/lib/domain/expression/context";
 import { compilerBugMessage } from "@/lib/domain/expression/errors";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
+import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { isExpression } from "@/lib/domain/expression/types";
@@ -227,7 +259,10 @@ import type {
 	SubmissionOperationAnswers,
 	SubmissionWireMutation,
 } from "./caseDataBindingTypes";
-import type { CaseListOrderLocale } from "./caseListOrder";
+import {
+	type CaseListOrderLocale,
+	previewCaseListOrderLocale,
+} from "./caseListOrder";
 import { operationOwnerMovesToPlace } from "./dataRefusal";
 import { entryCreatedCaseKeys } from "./entrySessionData";
 import { previewSessionValues, type ResolvedPreviewIdentity } from "./identity";
@@ -257,7 +292,7 @@ export const SAMPLE_CASE_DEFAULT_COUNT = 30;
  * every one of a list with no tile layout, hidden ones included, since each
  * is a field of the short detail. A calculation no runtime evaluates remains
  * fully valid but contributes no query projection. */
-function caseCalculation(
+export function caseCalculation(
 	column: Extract<Column, { kind: "calculated" }>,
 	locale?: CaseListOrderLocale,
 ): Expression {
@@ -285,6 +320,8 @@ function runtimeCalculatedColumns(
 	config: CaseListConfig | undefined,
 	locale?: CaseListOrderLocale,
 	scope: CaseListCalculationScope = "record",
+	resultSearchAnswers?: ReadonlyMap<Uuid, string | null>,
+	order?: CaseListOrderPlan,
 ) {
 	if (!config) return undefined;
 	const columns = config.columns.filter(
@@ -295,10 +332,19 @@ function runtimeCalculatedColumns(
 			!columnReadsDetailTabRow(config, column),
 	);
 	return [
-		...columns.map((column) => ({
-			...column,
-			expression: caseCalculation(column, locale),
-		})),
+		...columns.map((column) => {
+			const result = column.searchResultCalculation;
+			return result && resultSearchAnswers && scope === "completed-search"
+				? {
+						...column,
+						expression: caseCalculation(
+							{ ...column, expression: result.expression },
+							locale,
+						),
+						resultSearchAnswers,
+					}
+				: { ...column, expression: caseCalculation(column, locale) };
+		}),
 		...config.columns.flatMap((column) =>
 			(column.kind === "id-mapping" || column.kind === "image-map") &&
 			caseListColumnRuns(column, config)
@@ -319,7 +365,11 @@ function runtimeCalculatedColumns(
 					)
 				: [],
 		),
-		...(config.calculatedSorts ?? []).map((rule) => ({
+		...(
+			order?.calculations.map(({ sort }) => sort) ??
+			config.calculatedSorts ??
+			[]
+		).map((rule) => ({
 			uuid: rule.uuid,
 			expression: rule.expression,
 			deviceText: true as const,
@@ -424,10 +474,14 @@ function caseReadCore(
 		readonly bindings?: TermBindings;
 		readonly lookupTableSchemas?: LookupTableSchemas;
 		readonly restoreScope?: RestoreScope;
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 		readonly searchPopulation?: SearchPopulation;
 		readonly caseListConfig?: CaseListConfig;
 	},
 	predicate: Expression | undefined,
+	datumNodeTest?: Expression,
+	openCaseDatum = args.restoreScope !== undefined ||
+		args.caseListConfig !== undefined,
 ) {
 	return {
 		appId: args.appId,
@@ -440,39 +494,34 @@ function caseReadCore(
 		bindings: args.bindings,
 		lookupTableSchemas: args.lookupTableSchemas,
 		predicate,
-		knownInputs: args.caseListConfig?.searchInputs
-			.filter(isSearchAnswerInput)
-			.map((input) => ({
-				uuid: input.uuid,
-				name: input.name,
-				data_type: searchInputRuntimeValueType(input),
-			})),
+		...(openCaseDatum && { openCaseDatum: true as const }),
+		...(datumNodeTest === undefined ? {} : { datumNodeTest }),
+		knownInputs: args.caseListConfig?.searchInputs.map((input) => ({
+			uuid: input.uuid,
+			name: input.name,
+			data_type: searchInputRuntimeValueType(input),
+		})),
 		restoreScope: args.restoreScope,
+		deviceCasePatch: args.deviceCasePatch,
 		searchPopulation: args.searchPopulation,
 	};
 }
 
 function runningCasePredicate(args: Parameters<typeof readCases>[1]) {
-	return composeQueryPredicate(
-		args.caseListConfig,
-		args.inputValues,
-		args.caseType,
-		args.caseTypeSchemas,
-		args.excludedOwnerIds,
-		args.authoredExcludedOwnerIds,
-		args.parentCase,
-		args.searchCsql,
-		args.searchPopulation?.request?.parameters,
-		args.searchPopulation?.request?.unsentPrompts,
-	);
+	return composeQueryPredicate({
+		...args,
+		parameters: args.searchPopulation?.request?.parameters,
+		unsentPrompts: args.searchPopulation?.request?.unsentPrompts,
+	});
 }
 
 /** The worker's entire Results query before its transport page. */
 export function runningCaseSelectionQuery(
 	args: Parameters<typeof readCases>[1],
 ) {
+	const { predicate, datumNodeTest } = runningCasePredicate(args);
 	return {
-		...caseReadCore(args, runningCasePredicate(args).predicate),
+		...caseReadCore(args, predicate, datumNodeTest),
 		sort: buildCaseStoreSortKeys(
 			args.order,
 			args.caseType,
@@ -565,8 +614,33 @@ async function emptyCaseResult(
  * sort order, and empty-state semantics all see the truthful population.
  */
 export async function readCases(
+	...args: Parameters<typeof readCaseListPopulation>
+): Promise<LoadCasesResult> {
+	const result = await readCaseListPopulation(...args);
+	const request = args[1];
+	if (
+		request.reading.columns === "casedb" &&
+		!request.datumOrder &&
+		result.kind === "rows" &&
+		result.rows.some((row) => row.deviceInvalidOpenedOn)
+	)
+		return {
+			kind: "data-refused",
+			reason: { kind: "invalid-case-opened-date" },
+		};
+	return result;
+}
+
+async function readCaseListPopulation(
 	store: Pick<CaseStore, "query" | "count" | "queryGrouped"> &
-		Partial<Pick<CaseStore, "querySearchResults" | "queryAutomaticSelection">>,
+		Partial<
+			Pick<
+				CaseStore,
+				| "querySearchResults"
+				| "queryAutomaticSelection"
+				| "queryAndroidCalloutMatches"
+			>
+		>,
 	args: {
 		appId: string;
 		caseType: string;
@@ -579,6 +653,11 @@ export async function readCases(
 		 *  pages it by groups, Android draws an ordinary list in sort order,
 		 *  paged and counted by cases. */
 		tileGrouping: "grouped" | "flat";
+		searchResultStorage?: "xml" | "indexed";
+		androidMatches?: {
+			readonly recordKey?: import("@/lib/case-store/store").AndroidCalloutRecordKey;
+			readonly values: ReadonlyMap<string, string>;
+		};
 		caseIds?: readonly string[];
 		caseTypeSchemas?: ReadonlyMap<string, CaseType>;
 		caseListConfig?: CaseListConfig;
@@ -588,6 +667,7 @@ export async function readCases(
 		order?: CaseStoreOrder;
 		parentCase?: ParentCaseSelection;
 		inputValues?: SearchInputValues;
+		resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
 		/** A search's `_xpath_query` rows, folded with what the device worked
 		 *  out (`searchCsqlRuntime.ts::foldSearchCsql`). Present, they stand
 		 *  for the search condition and the advanced inputs' predicates, and
@@ -603,6 +683,7 @@ export async function readCases(
 		lookupTableSchemas?: LookupTableSchemas;
 		excludedOwnerIds?: readonly string[];
 		authoredExcludedOwnerIds?: readonly string[];
+		listOwnerClause?: boolean;
 		page?: { offset: number; limit: number };
 		/** Read in the device's datum order and skip screen-only calculations. */
 		datumOrder?: true;
@@ -615,6 +696,7 @@ export async function readCases(
 		 * the tenant, because neither is standing at a device.
 		 */
 		restoreScope?: RestoreScope;
+		deviceCasePatch?: DeviceCaseDatabase;
 		/**
 		 * Read as a search does: the Project's open cases, each row saying
 		 * whether the searching worker's restore holds it. Never with
@@ -623,20 +705,56 @@ export async function readCases(
 		 */
 		searchPopulation?: SearchPopulation;
 	},
-	retainSearchResult?:
-		| {
-				kind: "instance";
-				keep: (
-					instance: import("@/lib/case-store/store").SearchResultInstance,
-				) => Promise<string>;
-		  }
-		| {
-				kind: "detail";
-				keep: (offeredPrimaryIds: readonly string[]) => Promise<string>;
-		  },
+	retainSearchResult?: {
+		projectRows?: (
+			rows: readonly CaseRowWithCalculated[],
+			instance: import("@/lib/case-store/store").SearchResultInstance,
+		) => Promise<CaseRowWithCalculated[]>;
+		keepInstance?: (
+			instance: import("@/lib/case-store/store").SearchResultInstance,
+		) => string | undefined | Promise<string | undefined>;
+		keepDetail?: (
+			offeredPrimaryIds: readonly string[],
+			rows: readonly CaseRowWithCalculated[],
+			resultInstanceReceipt: string | undefined,
+		) => Promise<string>;
+	},
 ): Promise<LoadCasesResult> {
 	const composedQuery = runningCasePredicate(args);
 	const page = normalizeCaseListPage(args.page);
+	if (args.androidMatches !== undefined) {
+		if (!store.queryAndroidCalloutMatches)
+			throw new Error("This case store has no Android companion reader.");
+		const matched = await store.queryAndroidCalloutMatches(
+			{
+				...runningCaseSelectionQuery(args),
+				calculated: runtimeCalculatedColumns(
+					args.caseListConfig,
+					args.order?.locale,
+					args.searchPopulation?.request ? "completed-search" : "record",
+					args.resultSearchAnswers,
+					args.order?.plan,
+				),
+				related: runtimeRelatedReads(args.caseListConfig, args.caseType),
+				limit: page?.limit,
+				offset: page?.offset,
+			},
+			args.androidMatches.recordKey,
+			args.androidMatches.values,
+		);
+		if (matched.totalCount === 0)
+			return {
+				kind: "empty",
+				constraintSource: composedQuery.constraintSource,
+			};
+		return {
+			kind: "rows",
+			rows: matched.rows,
+			totalCount: matched.totalCount,
+			...(page && { pageSize: page.limit, pageOffset: matched.offset }),
+			constraintSource: composedQuery.constraintSource,
+		};
+	}
 	// Grouping is a property of a BOUNDED running-list read. An unpaged
 	// caller (the form auto-selection candidate read) wants the complete
 	// candidate set and has no list to draw, so it stays on the flat path
@@ -664,7 +782,11 @@ export async function readCases(
 		if (!store.querySearchResults)
 			throw new Error("This case store has no completed-search reader.");
 		const query = {
-			...caseReadCore(args, composedQuery.predicate),
+			...caseReadCore(
+				args,
+				composedQuery.predicate,
+				composedQuery.datumNodeTest,
+			),
 			...(args.datumOrder
 				? { datumOrder: true as const }
 				: {
@@ -675,8 +797,10 @@ export async function readCases(
 						),
 						calculated: runtimeCalculatedColumns(
 							args.caseListConfig,
-							undefined,
+							args.order?.locale,
 							"completed-search",
+							args.resultSearchAnswers,
+							args.order?.plan,
 						),
 						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 					}),
@@ -690,34 +814,60 @@ export async function readCases(
 		const groupBy = grouping && {
 			indexIdentifier: grouping.identifier,
 			indexGroupKey: grouping.key,
+			indexTest: grouping.test,
+			indexPredicates: grouping.predicates,
+			...(args.searchResultStorage === "xml" && {
+				unindexedSearchResults: true as const,
+			}),
 		};
-		const found = retainSearchResult
-			? await store.querySearchResults(
-					query,
-					groupBy,
-					retainSearchResult.kind === "instance" ? true : "offered-primary-ids",
-				)
-			: await store.querySearchResults(query, groupBy);
+		const capture =
+			retainSearchResult?.keepInstance || retainSearchResult?.projectRows
+				? retainSearchResult.keepDetail
+					? ("instance-and-offered-primary-ids" as const)
+					: true
+				: retainSearchResult?.keepDetail
+					? ("offered-primary-ids" as const)
+					: undefined;
+		const found =
+			capture === undefined
+				? await store.querySearchResults(query, groupBy)
+				: await store.querySearchResults(query, groupBy, capture);
+		let rows = found.rows;
+		if (retainSearchResult?.projectRows && rows.length > 0) {
+			if (!found.instance)
+				throw new Error(
+					"The result columns did not receive the captured search.",
+				);
+			rows = await retainSearchResult.projectRows(rows, found.instance);
+		}
 		let resultReceipt: string | undefined;
-		if (retainSearchResult?.kind === "instance") {
+		let resultDetailReceipt: string | undefined;
+		if (retainSearchResult?.keepInstance) {
 			if (found.instance === undefined)
 				throw new Error("The bounded search did not capture its response.");
-			resultReceipt = await retainSearchResult.keep(found.instance);
+			resultReceipt = await retainSearchResult.keepInstance(found.instance);
 		}
-		if (retainSearchResult?.kind === "detail") {
+		if (retainSearchResult?.keepDetail) {
 			if (found.offeredPrimaryIds === undefined)
 				throw new Error(
 					"The bounded search did not identify its offered cases.",
 				);
 			if (found.offeredPrimaryIds.length > 0)
-				resultReceipt = await retainSearchResult.keep(found.offeredPrimaryIds);
+				resultDetailReceipt = await retainSearchResult.keepDetail(
+					found.offeredPrimaryIds,
+					rows,
+					resultReceipt,
+				);
 		}
 		const common = {
 			constraintSource: composedQuery.constraintSource,
 			searchMatchCount: found.primaryCount,
-			...(resultReceipt !== undefined && { resultReceipt }),
+			...((resultReceipt ?? resultDetailReceipt) !== undefined && {
+				resultReceipt: resultReceipt ?? resultDetailReceipt,
+			}),
+			...(resultDetailReceipt !== undefined && { resultDetailReceipt }),
 		};
-		if (!found.rows.length) {
+		if (!rows.length) {
 			// The empty state may explain what clearing a worker's answers
 			// would reveal. This second query can require a different cutoff
 			// or matcher. Its uncertainty does not invalidate the actual read.
@@ -741,7 +891,7 @@ export async function readCases(
 		return {
 			kind: "rows",
 			...common,
-			rows: found.rows,
+			rows,
 			totalCount: found.totalRows,
 			...(page &&
 				(found.grouped
@@ -760,7 +910,11 @@ export async function readCases(
 	if (grouping !== undefined && page !== undefined) {
 		return readGroupedCases(store, args, composedQuery, page, grouping);
 	}
-	const countArgs = caseReadCore(args, composedQuery.predicate);
+	const countArgs = caseReadCore(
+		args,
+		composedQuery.predicate,
+		composedQuery.datumNodeTest,
+	);
 	if (args.automaticMaximum !== undefined) {
 		if (!store.queryAutomaticSelection || page !== undefined)
 			throw new Error(
@@ -800,7 +954,11 @@ export async function readCases(
 				);
 	const queryAtOffset = (offset: number) =>
 		store.query({
-			...caseReadCore(args, composedQuery.predicate),
+			...caseReadCore(
+				args,
+				composedQuery.predicate,
+				composedQuery.datumNodeTest,
+			),
 			...(args.datumOrder
 				? { datumOrder: true as const }
 				: {
@@ -808,6 +966,9 @@ export async function readCases(
 						calculated: runtimeCalculatedColumns(
 							args.caseListConfig,
 							args.order?.locale,
+							"record",
+							undefined,
+							args.order?.plan,
 						),
 						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 					}),
@@ -876,10 +1037,11 @@ async function casesOutsideRestore(
 	// note's whole job is to say how much the restore left out, which only a
 	// tenant-wide count of the same query can answer. Destructured rather
 	// than omitted so the deviation is a statement instead of a gap.
-	const { restoreScope: _wholeTenant, ...tenantWide } = caseReadCore(
-		args,
-		composedQuery.predicate,
-	);
+	const {
+		restoreScope: _wholeTenant,
+		deviceCasePatch: _localChanges,
+		...tenantWide
+	} = caseReadCore(args, composedQuery.predicate, composedQuery.datumNodeTest);
 	const everything = await store.count(tenantWide);
 	const outside = everything - restricted;
 	return outside > 0 ? outside : undefined;
@@ -913,15 +1075,26 @@ async function readGroupedCases(
 ): Promise<LoadCasesResult> {
 	const queryAtOffset = (groupOffset: number) =>
 		store.queryGrouped({
-			...caseReadCore(args, composedQuery.predicate),
+			...caseReadCore(
+				args,
+				composedQuery.predicate,
+				composedQuery.datumNodeTest,
+			),
 			sort: buildCaseStoreSortKeys(args.order, args.caseType),
 			calculated: runtimeCalculatedColumns(
 				args.caseListConfig,
 				args.order?.locale,
+				"record",
+				undefined,
+				args.order?.plan,
 			),
 			related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 			indexIdentifier: grouping.identifier,
 			...(grouping.key !== undefined && { indexGroupKey: grouping.key }),
+			...(grouping.test !== undefined && { indexTest: grouping.test }),
+			...(grouping.predicates !== undefined && {
+				indexPredicates: grouping.predicates,
+			}),
 			groupOffset,
 			groupLimit: page.limit,
 		});
@@ -968,7 +1141,7 @@ async function readGroupedCases(
  * for future denser layouts without making the client the resource authority. */
 const CASE_LIST_PAGE_LIMIT_CEILING = 100;
 
-function normalizeCaseListPage(
+export function normalizeCaseListPage(
 	page: { readonly offset: number; readonly limit: number } | undefined,
 ): { readonly offset: number; readonly limit: number } | undefined {
 	if (page === undefined) return undefined;
@@ -1000,30 +1173,28 @@ async function countAuthoredCasePopulation(
 		readonly bindings?: TermBindings;
 		readonly lookupTableSchemas?: LookupTableSchemas;
 		readonly authoredExcludedOwnerIds?: readonly string[];
+		readonly listOwnerClause?: boolean;
 		readonly restoreScope?: RestoreScope;
 		readonly searchPopulation?: SearchPopulation;
 		readonly searchCsql?: SearchCsqlQuery;
 	},
 ): Promise<number> {
-	const authoredQuery = composeQueryPredicate(
-		args.caseListConfig,
-		undefined,
-		args.caseType,
-		args.caseTypeSchemas,
-		args.authoredExcludedOwnerIds,
-		args.authoredExcludedOwnerIds,
-		args.parentCase,
-		args.searchCsql === undefined
-			? undefined
-			: {
-					query: args.searchCsql.authored ?? { kind: "match-all" },
-					authored: args.searchCsql.authored,
-					readsAnswers: false,
-					unfoldedDeviceRead: false,
-				},
-	);
+	const authoredQuery = composeQueryPredicate({
+		...args,
+		inputValues: undefined,
+		excludedOwnerIds: args.authoredExcludedOwnerIds,
+		searchCsql:
+			args.searchCsql === undefined
+				? undefined
+				: {
+						query: args.searchCsql.authored ?? { kind: "match-all" },
+						authored: args.searchCsql.authored,
+						readsAnswers: false,
+						unfoldedDeviceRead: false,
+					},
+	});
 	return store.count({
-		...caseReadCore(args, authoredQuery.predicate),
+		...caseReadCore(args, authoredQuery.predicate, authoredQuery.datumNodeTest),
 		...(args.searchPopulation?.request && {
 			searchPopulation: {
 				...args.searchPopulation,
@@ -1067,37 +1238,48 @@ async function countAuthoredCasePopulation(
  */
 interface ComposedCaseQuery {
 	readonly predicate: Expression | undefined;
+	readonly datumNodeTest?: Expression;
 	readonly constraintSource: CaseQueryConstraintSource;
 }
 
-function composeQueryPredicate(
-	caseListConfig: CaseListConfig | undefined,
-	inputValues: SearchInputValues | undefined,
-	caseType: string,
-	caseTypeSchemas: ReadonlyMap<string, CaseType> | undefined,
-	excludedOwnerIds: readonly string[] | undefined,
-	authoredExcludedOwnerIds: readonly string[] | undefined = excludedOwnerIds,
-	parentCase?: ParentCaseSelection,
-	searchCsql?: SearchCsqlQuery,
-	parameters?: readonly import("@/lib/case-store/searchRequest").CaseSearchParameter[],
-	unsentPrompts: readonly string[] = [],
-): ComposedCaseQuery {
+function composeQueryPredicate({
+	caseListConfig,
+	inputValues,
+	caseType,
+	caseTypeSchemas,
+	excludedOwnerIds,
+	authoredExcludedOwnerIds = excludedOwnerIds,
+	parentCase,
+	searchCsql,
+	parameters,
+	unsentPrompts = [],
+	listOwnerClause = false,
+}: {
+	caseListConfig?: CaseListConfig;
+	inputValues?: SearchInputValues;
+	caseType: string;
+	caseTypeSchemas?: ReadonlyMap<string, CaseType>;
+	excludedOwnerIds?: readonly string[];
+	authoredExcludedOwnerIds?: readonly string[];
+	parentCase?: ParentCaseSelection;
+	searchCsql?: SearchCsqlQuery;
+	parameters?: readonly import("@/lib/case-store/searchRequest").CaseSearchParameter[];
+	unsentPrompts?: readonly string[];
+	listOwnerClause?: boolean;
+}): ComposedCaseQuery {
 	const clauses: Expression[] = [];
+	let datumNodeTest: Expression | undefined;
 	let hasAuthoredConstraint = parameters?.some((p) => !p.readsAnswers) ?? false;
 	let hasWorkerConstraint = parameters?.some((p) => p.readsAnswers) ?? false;
 	/* A field the request matches by its own key, or whose prompt a default
 	 * search left out of it, adds no clause of its own here. */
-	const sentKeys = new Set([
-		...(parameters?.map((p) => p.key) ?? []),
-		...unsentPrompts,
-	]);
+	const sentKeys = new Set(parameters?.map(({ key }) => key));
+	const unsentNames = new Set(unsentPrompts);
 	if (parentCase !== undefined) {
 		hasAuthoredConstraint = true;
 	}
 	const knownInputUuids = new Set(
-		caseListConfig?.searchInputs
-			.filter(isSearchAnswerInput)
-			.map((input) => input.uuid) ?? [],
+		caseListConfig?.searchInputs.map((input) => input.uuid) ?? [],
 	);
 	const emptyExpressionInputValues =
 		caseListConfig === undefined
@@ -1134,9 +1316,10 @@ function composeQueryPredicate(
 						caseListConfig.searchInputs,
 					)
 				: caseListConfig?.filter;
-		const baseFilter = effectiveFilterForEmission(authoredFilter);
+		const baseFilter = effectiveFilterForEmission(authoredFilter, "case-datum");
 		if (baseFilter !== undefined) {
-			clauses.push(baseFilter);
+			if (needsCaseDatumNodeTest(baseFilter)) datumNodeTest = baseFilter;
+			else clauses.push(baseFilter);
 			const filterWithoutWorkerValues =
 				caseListConfig?.filter !== undefined &&
 				emptyExpressionInputValues !== undefined
@@ -1149,6 +1332,7 @@ function composeQueryPredicate(
 					: caseListConfig?.filter;
 			const baseFilterWithoutWorkerValues = effectiveFilterForEmission(
 				filterWithoutWorkerValues,
+				"case-datum",
 			);
 			// Expression ASTs are canonical JSON-shaped values. A changed effective
 			// filter means submitted prompt values added narrowing the worker can
@@ -1174,7 +1358,11 @@ function composeQueryPredicate(
 	if (inputValues !== undefined && answeredInputs.length > 0) {
 		const runtimeFilter = effectiveFilterForEmission(
 			composeRuntimeFilter(
-				answeredInputs.filter((input) => !sentKeys.has(input.name)),
+				answeredInputs.filter(
+					(input) =>
+						!sentKeys.has(searchInputRequestKey(input)) &&
+						!unsentNames.has(input.name),
+				),
 				inputValues,
 				caseType,
 				caseTypeSchemas,
@@ -1193,23 +1381,20 @@ function composeQueryPredicate(
 	];
 	const ownerIds = normalizeOwnerIds(excludedOwnerIds);
 	const authoredOwnerIds = normalizeOwnerIds(authoredExcludedOwnerIds);
+	let ownerPredicate: Expression | undefined;
 	if (ownerIds.length > 0) {
 		hasAuthoredConstraint ||= authoredOwnerIds.length > 0;
 		hasWorkerConstraint ||=
 			JSON.stringify(ownerIds) !== JSON.stringify(authoredOwnerIds);
-		const [firstOwnerId, ...otherOwnerIds] = ownerIds;
-		clauses.push(
-			or(
-				isBlank(prop(caseType, "owner_id")),
-				not(
-					isIn(
-						prop(caseType, "owner_id"),
-						literal(firstOwnerId),
-						...otherOwnerIds.map((ownerId) => literal(ownerId)),
-					),
-				),
-			),
-		);
+		ownerPredicate = datumOwnerPredicate(caseType, ownerIds);
+	}
+	if (datumNodeTest !== undefined && listOwnerClause) {
+		// HQ puts its owner test after the authored expression in the same
+		// bracket. Even when the owner check allows everyone, `and` coerces
+		// the first operand to truth instead of testing it as a position.
+		datumNodeTest = joinDatumOwnerPredicate(datumNodeTest, ownerPredicate);
+	} else if (ownerPredicate !== undefined) {
+		clauses.push(ownerPredicate);
 	}
 	// A worker value can also REMOVE an authored/default owner exclusion. That
 	// loosening cannot itself cause an empty result, but it is still worker-
@@ -1234,6 +1419,7 @@ function composeQueryPredicate(
 					});
 	return {
 		predicate,
+		datumNodeTest,
 		constraintSource: hasWorkerConstraint
 			? "worker-search"
 			: hasAuthoredConstraint
@@ -1297,6 +1483,7 @@ export async function readFilterPreview(
 		bindings?: TermBindings;
 		lookupTableSchemas?: LookupTableSchemas;
 		excludedOwnerIds?: readonly string[];
+		listOwnerClause?: boolean;
 		limit?: number;
 		/** The list's order, so the sample is the list's first rows. */
 		order?: CaseStoreOrder;
@@ -1310,21 +1497,18 @@ export async function readFilterPreview(
 	// filter falls through to the unfiltered scan) and reuse it for both
 	// the row sample and the count, so the two SELECTs are guaranteed to
 	// compile the identical WHERE clause.
-	const predicate = composeQueryPredicate(
-		args.caseListConfig,
-		undefined,
-		args.caseType,
-		args.caseTypeSchemas,
-		args.excludedOwnerIds,
-	).predicate;
+	const { predicate, datumNodeTest } = composeQueryPredicate(args);
 
 	// Row sample. Calculated columns are projected by the case store so
 	// callers receive the same row shape as the running case list.
 	const rows = await store.query({
-		...caseReadCore(args, predicate),
+		...caseReadCore(args, predicate, datumNodeTest),
 		calculated: runtimeCalculatedColumns(
 			args.caseListConfig,
 			args.order?.locale,
+			"record",
+			undefined,
+			args.order?.plan,
 		),
 		related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 		sort: buildCaseStoreSortKeys(args.order, args.caseType),
@@ -1333,7 +1517,9 @@ export async function readFilterPreview(
 
 	// Count of all matching rows, through the same `compilePredicate`
 	// stack with the same predicate.
-	const totalCount = await store.count(caseReadCore(args, predicate));
+	const totalCount = await store.count(
+		caseReadCore(args, predicate, datumNodeTest),
+	);
 
 	return { kind: "rows", rows, totalCount };
 }
@@ -1443,7 +1629,8 @@ function buildCaseStoreSortKeys(
 		),
 	);
 	const picked = (order.choice?.picks ?? []).flatMap((pick) => {
-		if (unavailableIds.has(pick.column)) return [];
+		const { column } = caseListSortPick(order.plan, pick.column);
+		if (unavailableIds.has(column)) return [];
 		const alone = caseListSingleFieldOrder(
 			order.plan,
 			pick.column,
@@ -1476,7 +1663,7 @@ function sortKeysForRule(
 	blanks: "first" | "last",
 	caseType: string,
 	columns: ReadonlyMap<string, Column>,
-	order: CaseStoreOrder,
+	order: Pick<CaseStoreOrder, "caseTypes" | "caseProperties" | "locale">,
 ): CaseStoreSortKey[] {
 	const source =
 		"property" in key
@@ -1628,6 +1815,30 @@ function sortKeysForRule(
 	}
 	if (column.kind === "calculated") return [];
 	const raw = read(column.field, column.via);
+	if (key.kind === "display-text" && column.kind === "date")
+		return [
+			expressionKey(
+				ifExpr(
+					isBlank(raw),
+					textLiteral(""),
+					formatDate(dateCoerce(term(raw)), column.pattern),
+				),
+				"text",
+			),
+		];
+	if (key.kind === "display-text" && column.kind === "worker-distance")
+		return [
+			{
+				kind: "distance",
+				...displayOwner,
+				mode: "display",
+				expression: term(raw),
+				valueId: caseSortDistanceValue(column.uuid),
+				comparator: "text",
+				direction,
+				blanks,
+			},
+		];
 	if (key.kind === "mapping-label" || key.kind === "mapping-position") {
 		if (column.kind !== "id-mapping" && column.kind !== "image-map") return [];
 		return [
@@ -1637,6 +1848,9 @@ function sortKeysForRule(
 				expression: term(raw),
 				direction,
 				blanks,
+				...(key.kind === "mapping-label" &&
+					column.kind === "id-mapping" &&
+					column.behavior !== "first-match" && { allLabels: true as const }),
 				rows: column.mapping.map((row, index) => {
 					const result =
 						key.kind === "mapping-label" && column.kind === "id-mapping"
@@ -1644,7 +1858,9 @@ function sortKeysForRule(
 							: String(index);
 					if (row.when) return { match: "condition", when: row.when, result };
 					const entire =
-						key.kind === "mapping-label" ||
+						(key.kind === "mapping-label" &&
+							column.kind === "id-mapping" &&
+							column.behavior === "first-match") ||
 						("match" in row && row.match === "exact");
 					return {
 						match: entire ? "exact" : "selected",
@@ -1660,9 +1876,18 @@ function sortKeysForRule(
 			? [expressionKey(linkDisplayValue(column), "text")]
 			: [];
 	}
-	if (column.kind !== "interval" && column.kind !== "overdue-marker") return [];
+	if (
+		column.kind !== "interval" &&
+		column.kind !== "overdue-marker" &&
+		column.kind !== "date-count"
+	)
+		return [];
 	const divisorDays =
-		column.kind === "interval" ? TIME_SINCE_UNIT_DAYS[column.unit] : 1;
+		column.kind === "interval"
+			? TIME_SINCE_UNIT_DAYS[column.unit]
+			: column.kind === "date-count"
+				? DATE_COUNT_DAYS[column.period]
+				: 1;
 	return [
 		{
 			kind: "interval-text",
@@ -1672,11 +1897,18 @@ function sortKeysForRule(
 			...(column.via !== undefined && {
 				relation: { via: column.via },
 			}),
-			display: column.kind === "interval" ? column.display : "flag",
+			display:
+				column.kind === "interval"
+					? column.display
+					: column.kind === "date-count"
+						? "count"
+						: "flag",
 			thresholdDays:
 				column.kind === "interval"
 					? column.threshold * divisorDays
-					: column.afterDays,
+					: column.kind === "overdue-marker"
+						? column.afterDays
+						: 0,
 			divisorDays,
 			text:
 				column.kind === "interval" ? order.locale.intervalText(column) : "*",
@@ -1756,9 +1988,11 @@ export async function readCaseData(
 		 * up-rule), so the chain cannot leave the restore.
 		 */
 		restoreScope?: RestoreScope;
+		deviceCasePatch?: DeviceCaseDatabase;
 		/** Read a case chosen from a search's Results as the search found it
 		 *  (`readCases`' contract); its row says whether the worker holds it. */
 		searchPopulation?: SearchPopulation;
+		detailResultSnapshot?: QueryArgs["detailResultSnapshot"];
 	},
 ): Promise<LoadCaseDataResult> {
 	const contextLine = caseContextLine(args.caseListConfig?.contextAboveForm);
@@ -1766,8 +2000,14 @@ export async function readCaseData(
 		...caseReadCore(
 			args,
 			eq(prop(args.caseType, "case_id"), literal(args.caseId)),
+			undefined,
+			false,
 		),
 		parentCases: args.parentCase,
+		...(args.detailResultSnapshot && {
+			caseIds: [args.caseId],
+			detailResultSnapshot: args.detailResultSnapshot,
+		}),
 		calculated: [
 			...(runtimeCalculatedColumns(args.caseListConfig, args.locale) ?? []),
 			...(args.contextModuleUuid && contextLine
@@ -1780,6 +2020,11 @@ export async function readCaseData(
 	});
 	const found = rows[0];
 	if (found === undefined) return { kind: "missing" };
+	if (args.reading.columns === "casedb" && found.deviceInvalidOpenedOn)
+		return {
+			kind: "data-refused",
+			reason: { kind: "invalid-case-opened-date" },
+		};
 	return {
 		kind: "row",
 		row: found,
@@ -1788,7 +2033,192 @@ export async function readCaseData(
 			args.appId,
 			found,
 			args.ancestorDepth,
+			args.deviceCasePatch,
 		),
+	};
+}
+
+/** The tab is relevant to the selected case. Its fields and order then read
+ * each record on its own page, under the same worker and query population. */
+export async function readDetailRecordsPage(
+	store: Pick<CaseStore, "readDetailCaseRows" | "readDetailFixtureRows">,
+	args: {
+		readonly doc: BlueprintDoc;
+		readonly module: Module;
+		readonly language: LanguageTag;
+		readonly selected: QueryArgs;
+		readonly resultSnapshot?: import("@/lib/case-store/store").DetailSearchSnapshot;
+		readonly row: CaseRowWithCalculated;
+		readonly tabId: Uuid;
+		readonly omitBlankRows?: boolean;
+		readonly loadPlaces?: () => Promise<
+			readonly import("@/lib/organization/footprint").LocationFixtureRow[]
+		>;
+		readonly offset: number;
+		readonly limit: number;
+	},
+): Promise<import("./caseDataBindingTypes").DetailRecordPage | undefined> {
+	const { doc, module, language, selected, row, tabId, offset, limit } = args;
+	const config = module.caseListConfig;
+	if (!config) return;
+	const columns = orderedColumns(config, "detail").filter(
+		({ visibleInDetail }) => visibleInDetail !== false,
+	);
+	const span = availableDetailTabs(config, columns, row.calculated)?.find(
+		({ tab }) => tab.uuid === tabId,
+	);
+	if (!span?.tab.rowSource) return;
+	const source =
+		span.tab.rowSource.kind === "children"
+			? span.tab.rowSource
+			: span.tab.rowSource.rows;
+	if (
+		source.kind !== "children" &&
+		source.kind !== "cases" &&
+		source.kind !== "locations" &&
+		source.kind !== "table-rows"
+	)
+		return;
+	const fields = columns.slice(span.start, span.end);
+	const first = fields[0];
+	const scope = first && detailColumnRowScope(doc, module, first);
+	const caseType = scope?.kind === "case" ? scope.caseType : selected.caseType;
+	if (!caseType) return;
+	const locale = previewCaseListOrderLocale(doc, caseType, language);
+	const catalog = [...(selected.caseTypeSchemas?.values() ?? [])];
+	const properties =
+		catalog.find(({ name }) => name === caseType)?.properties ?? [];
+	const hidden = new Set(config.detailTile ? [] : span.tab.orderFields);
+	const byId = new Map(fields.map((column) => [column.uuid, column]));
+	const physical = detailTabOrderPriorities(span.tab, module, doc);
+	const implicit = fields.find(
+		(column) => !hidden.has(column.uuid) && column.header !== "",
+	);
+	const ordering =
+		!config.detailTile && physical.size
+			? [...physical.keys()].flatMap((id) => {
+					const field = byId.get(id);
+					return field ? [field] : [];
+				})
+			: implicit
+				? [implicit]
+				: [];
+	const sort = ordering.flatMap((column) => {
+		const raw: CaseListSortKey =
+			column.kind === "calculated"
+				? { kind: "calculated", column: column.uuid }
+				: {
+						kind: "property",
+						property: column.field,
+						via: column.via,
+						readFrom: column.readFrom,
+						workerPropertyUuid: column.workerPropertyUuid,
+						showOwner: column.showOwner,
+					};
+		const { restingKey, restingComparator } = caseColumnRestingKey(
+			column,
+			hidden.has(column.uuid),
+			(field) => {
+				const owner = columnPropertyCaseType(field, caseType, catalog);
+				return catalog
+					.find(({ name }) => name === owner)
+					?.properties.find(({ name }) => name === field.field);
+			},
+			true,
+		);
+		return sortKeysForRule(
+			restingKey ?? raw,
+			restingComparator,
+			"asc",
+			restingKey === undefined ? "first" : "last",
+			caseType,
+			byId,
+			{ caseTypes: catalog, caseProperties: properties, locale },
+		);
+	});
+	const detail = {
+		...config,
+		columns: fields.map((field) =>
+			field.kind === "calculated" ? { ...field, rowField: undefined } : field,
+		),
+		detailTabs: undefined,
+		calculatedSorts: undefined,
+	};
+	const calculated = runtimeCalculatedColumns(detail, locale) ?? [];
+	const related = runtimeRelatedReads(detail, caseType) ?? [];
+	const visibleWhenAny = args.omitBlankRows
+		? fields.flatMap((column): RelatedRead[] => {
+				if (column.kind === "calculated") {
+					const base = calculated.find(({ uuid }) => uuid === column.uuid);
+					return base ? [{ uuid: base.uuid, expression: base.expression }] : [];
+				}
+				const id =
+					column.kind === "worker-distance"
+						? workerDistanceValueId(column.uuid)
+						: column.uuid;
+				const base = related.find(({ uuid }) => uuid === id);
+				return [
+					base ?? { uuid: id, expression: term(prop(caseType, column.field)) },
+				];
+			})
+		: undefined;
+	if (source.kind === "table-rows" || source.kind === "locations") {
+		if (source.kind === "locations" && !args.loadPlaces)
+			throw new Error("The worker’s place fixture is unavailable.");
+		const rows = await store.readDetailFixtureRows({
+			selected,
+			resultSnapshot: args.resultSnapshot,
+			caseId: row.case_id,
+			source:
+				source.kind === "table-rows"
+					? source
+					: {
+							kind: "places",
+							expression: source,
+							rows: (await args.loadPlaces?.()) ?? [],
+							levels: organizationLevelsOf(doc),
+							properties: Object.keys(locationPropertiesOf(doc)),
+						},
+			offset,
+			limit: limit + 1,
+			calculated,
+			visibleWhenAny,
+			sort,
+		});
+		return {
+			kind: "fixture",
+			offset,
+			rows: rows.slice(0, limit),
+			hasMore: rows.length > limit,
+		};
+	}
+	const rows = await store.readDetailCaseRows({
+		selected,
+		resultSnapshot: args.resultSnapshot,
+		caseId: row.case_id,
+		source,
+		caseType,
+		offset,
+		limit: limit + 1,
+		calculated,
+		related,
+		visibleWhenAny,
+		sort,
+	});
+	return {
+		kind: "cases",
+		caseType,
+		reading:
+			source.kind === "cases"
+				? source.source === "search-results"
+					? "results"
+					: "casedb"
+				: selected.reading.columns === "results"
+					? "results"
+					: "casedb",
+		offset,
+		rows: rows.slice(0, limit),
+		hasMore: rows.length > limit,
 	};
 }
 
@@ -1844,6 +2274,7 @@ async function walkAncestors(
 	appId: string,
 	anchor: CaseRow,
 	depth: number,
+	deviceCasePatch?: DeviceCaseDatabase,
 ): Promise<CaseRow[]> {
 	const maxDepth = Number.isFinite(depth)
 		? Math.min(Math.max(0, Math.floor(depth)), ANCESTOR_WALK_DEPTH_CEILING)
@@ -1856,6 +2287,7 @@ async function walkAncestors(
 			const parents = await store.traverse({
 				appId,
 				caseId: current.case_id,
+				...(deviceCasePatch && { deviceCasePatch }),
 				via: ancestorPath(relationStep("parent")),
 			});
 			const parent = parents[0];
@@ -2007,6 +2439,7 @@ export interface BuiltSubmissionOperations {
 		ApplySubmissionArgs["submissionReceipt"]
 	>;
 	readonly captureIntent?: NonNullable<ApplySubmissionArgs["captureIntent"]>;
+	readonly selectionOpening?: OpeningReadSet;
 }
 
 function canonicalJson(value: unknown): string {
@@ -2097,7 +2530,9 @@ function caseOperationAnswerScopes(
 	formUuid: Uuid,
 	answers: SubmissionOperationAnswers,
 	operations: readonly CaseOperation[],
+	ownConditions: readonly Expression[],
 	appendedRoot: readonly Uuid[] | undefined,
+	placements: ReadonlyMap<Uuid, CasePlacement>,
 	consumedFields: ReadonlySet<Uuid>,
 	verifiedClasses:
 		| ReadonlyMap<SubmissionAnswerEntry, "number" | "string">
@@ -2113,11 +2548,23 @@ function caseOperationAnswerScopes(
 			Uuid,
 			NonNullable<SubmissionAnswerEntry["calculatedClass"]>
 		>();
+		const untypedAnswerClasses = new Map<
+			Uuid,
+			NonNullable<SubmissionAnswerEntry["untypedAnswerClass"]>
+		>();
 		for (const entry of entries) {
-			const { fieldUuid, value, absent, calculatedClass } = entry;
+			const { fieldUuid, value, absent, calculatedClass, untypedAnswerClass } =
+				entry;
 			const field = asUuid(fieldUuid);
 			formFields.set(field, value);
 			if (absent) absentFields.add(field);
+			if (
+				untypedAnswerClass === "date" ||
+				untypedAnswerClass === "number" ||
+				untypedAnswerClass === "boolean" ||
+				untypedAnswerClass === "string"
+			)
+				untypedAnswerClasses.set(field, untypedAnswerClass);
 			if (
 				absent ||
 				typeof value !== "string" ||
@@ -2147,6 +2594,7 @@ function caseOperationAnswerScopes(
 		return {
 			formFields,
 			...(absentFields.size > 0 && { absentFields }),
+			...(untypedAnswerClasses.size > 0 && { untypedAnswerClasses }),
 			...(calculatedClasses.size > 0 && { calculatedClasses }),
 		};
 	};
@@ -2163,6 +2611,25 @@ function caseOperationAnswerScopes(
 			"The submitted form is missing answers for a repeat its committed case operations run over. Reload the form and submit again.",
 		);
 
+	const seenRowKeys = new Set<string>();
+	for (const { repeat } of repeats) {
+		const scope = supplied.get(repeat);
+		if (scope?.rowKeys === undefined) continue;
+		if (
+			!Array.isArray(scope.rowKeys) ||
+			scope.rowKeys.length !== scope.iterations.length
+		)
+			throw new CaptureSubmissionRejectedError(
+				"The submitted form could not match its case IDs to repeat rows. Reload the form and submit again.",
+			);
+		for (const key of scope.rowKeys) {
+			if (!validateUuid(key) || uuidVersion(key) !== 4 || seenRowKeys.has(key))
+				throw new CaptureSubmissionRejectedError(
+					"The submitted form could not match its case IDs to repeat rows. Reload the form and submit again.",
+				);
+			seenRowKeys.add(key);
+		}
+	}
 	for (const { repeat, parentRepeat } of repeats) {
 		if (
 			parentRepeat === undefined &&
@@ -2172,16 +2639,14 @@ function caseOperationAnswerScopes(
 				"The submitted form could not match its nested repeat rows. Reload the form and submit again.",
 			);
 	}
-	const scopes: OperationScopeIterations[] = [
-		{ iterations: [bindings(answers.root)] },
-		...repeats.map(({ repeat }) => ({
-			repeat,
-			iterations: (supplied.get(repeat)?.iterations ?? []).map(bindings),
-		})),
-	];
-	const layout = caseEffectLayout(doc, formUuid, operations, appendedRoot);
-	if (!layout && !repeats.some((scope) => scope.parentRepeat !== undefined))
-		return { scopes };
+	const layout = caseEffectLayout(
+		doc,
+		formUuid,
+		operations,
+		appendedRoot,
+		false,
+		placements,
+	);
 
 	const children = new Map<Uuid | undefined, Uuid[]>();
 	const rows = new Map<Uuid, Map<number, number[]>>();
@@ -2197,6 +2662,12 @@ function caseOperationAnswerScopes(
 		siblings.push(repeat);
 		children.set(parentRepeat, siblings);
 		const count = scope.iterations.length;
+		const instancePositions = scope.instancePositions;
+		if (
+			instancePositions !== undefined &&
+			(!Array.isArray(instancePositions) || instancePositions.length !== count)
+		)
+			throw invalid();
 		const parents =
 			parentRepeat === undefined ? undefined : supplied.get(parentRepeat);
 		if (
@@ -2225,11 +2696,136 @@ function caseOperationAnswerScopes(
 					throw invalid();
 			}
 			const siblings = byParent.get(parent) ?? [];
+			if (instancePositions !== undefined) {
+				const position = instancePositions[iteration];
+				const previous = siblings.at(-1);
+				if (
+					!Number.isSafeInteger(position) ||
+					position < 0 ||
+					(previous !== undefined && position <= instancePositions[previous])
+				)
+					throw invalid();
+			}
 			siblings.push(iteration);
 			byParent.set(parent, siblings);
 		}
 		rows.set(repeat, byParent);
 	}
+	const form =
+		repeats.length > 0 ? formExpressionFacts(doc, formUuid) : undefined;
+	const parents = new Map(
+		repeats.map(({ repeat, parentRepeat }) => [repeat, parentRepeat]),
+	);
+	const readsByScope = new Map<
+		Uuid | undefined,
+		ReadonlyMap<Uuid, readonly Uuid[]>
+	>();
+	const readsFrom = (scope: Uuid | undefined) => {
+		const cached = readsByScope.get(scope);
+		if (cached !== undefined) return cached;
+		const reads = new Map<Uuid, readonly Uuid[]>();
+		const path =
+			scope === undefined ? [] : (form?.fields.get(scope)?.repeats ?? []);
+		const context = scope === undefined ? [] : [...path, scope];
+		if (form !== undefined) {
+			for (const field of operationFormFieldRefs(
+				operations,
+				scope,
+				ownConditions,
+			)) {
+				const repeats = form.fields.get(field)?.repeats;
+				const last = repeats?.at(-1);
+				if (
+					repeats &&
+					last !== undefined &&
+					!context.includes(last) &&
+					scalarRepeatPathFrom(form, repeats, context)
+				)
+					reads.set(field, repeats);
+			}
+		}
+		readsByScope.set(scope, reads);
+		return reads;
+	};
+	const boundAnswers = (
+		entries: readonly SubmissionAnswerEntry[],
+		scope: Uuid | undefined,
+		index: number,
+	) => {
+		const reads = readsFrom(scope);
+		if (reads.size === 0) return bindings(entries);
+		const enclosing = new Map<Uuid, number>();
+		for (
+			let repeat = scope, row = index;
+			repeat !== undefined;
+			repeat = parents.get(repeat)
+		) {
+			enclosing.set(repeat, row);
+			row = supplied.get(repeat)?.parentIterations?.[row] ?? 0;
+		}
+		const resolve = (field: Uuid, path: readonly Uuid[]) => {
+			let parent = 0;
+			for (const repeat of path) {
+				const seen = enclosing.get(repeat);
+				if (seen !== undefined) {
+					parent = seen;
+					continue;
+				}
+				const children = rows.get(repeat)?.get(parent) ?? [];
+				if (children.length > 1) throw invalid();
+				if (children.length === 0)
+					return { fieldUuid: field, value: "", absent: true as const };
+				parent = children[0];
+			}
+			const last = path.at(-1) as Uuid;
+			return supplied
+				.get(last)
+				?.iterations[parent]?.find(({ fieldUuid }) => fieldUuid === field);
+		};
+		const derived = [...reads].flatMap(([field, path]) => {
+			const found = resolve(field, path);
+			return found === undefined ? [] : [found];
+		});
+		return bindings([
+			...entries.filter(({ fieldUuid }) => !reads.has(asUuid(fieldUuid))),
+			...derived,
+		]);
+	};
+	// Each instance gets the ordinal within its actual siblings, followed
+	// by those of its enclosing rows. The supplied arrays are flattened by
+	// repeat definition, so a flattened index cannot stand for position().
+	const positions = new Map<Uuid, ReadonlyMap<Uuid, number>[]>();
+	for (const { repeat, parentRepeat } of [...repeats].reverse()) {
+		const offsets: ReadonlyMap<Uuid, number>[] = [];
+		const enclosing =
+			parentRepeat === undefined ? undefined : positions.get(parentRepeat);
+		for (const [parent, siblings] of rows.get(repeat) ?? []) {
+			for (const [offset, iteration] of siblings.entries()) {
+				const row = new Map(enclosing?.[parent]);
+				row.set(
+					repeat,
+					supplied.get(repeat)?.instancePositions?.[iteration] ?? offset,
+				);
+				offsets[iteration] = row;
+			}
+		}
+		positions.set(repeat, offsets);
+	}
+	const scopes: OperationScopeIterations[] = [
+		{ iterations: [boundAnswers(answers.root, undefined, 0)] },
+		...repeats.map(({ repeat }) => ({
+			repeat,
+			iterations: (supplied.get(repeat)?.iterations ?? []).map(
+				(entries, index) => ({
+					...boundAnswers(entries, repeat, index),
+					repeatPositions: positions.get(repeat)?.[index],
+					rowKey: supplied.get(repeat)?.rowKeys?.[index],
+				}),
+			),
+		})),
+	];
+	if (!layout && !repeats.some((scope) => scope.parentRepeat !== undefined))
+		return { scopes };
 
 	if (layout)
 		return {
@@ -2297,6 +2893,9 @@ function authoredCaseEffectOrder(
 					});
 					break;
 				}
+				case "relevant-group":
+					walk(node.children, repeat, iteration, answers);
+					break;
 				case "repeat":
 					for (const row of rows.get(node.repeat)?.get(iteration) ?? []) {
 						const entries = supplied.get(node.repeat)?.iterations[row] ?? [];
@@ -2355,6 +2954,8 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly startedAt?: string;
+	readonly firstMenuSupplier?: Uuid;
 	readonly datums?: Readonly<Record<string, string>>;
 	readonly reads: OpeningReadSet;
 	readonly createIds?: Readonly<Record<string, string>>;
@@ -2590,20 +3191,23 @@ function programSlot(slot: string): boolean {
 	);
 }
 
+function bindProgramChoices(
+	value: Expression,
+	options: ReturnType<typeof expressionFacts>["options"],
+) {
+	return mapExpressionAst(value, {
+		mapTerm: (term) =>
+			term.kind === "choice"
+				? { kind: "literal", value: choiceValue(term, options) }
+				: term,
+	});
+}
+
 /**
  * SQL executes a committed program without the form's option catalog. Resolve
  * static choice identities once, in that same committed snapshot, to the saved
  * option values the device compares. The registry covers every operation slot
  * and the form's open and close conditions.
- *
- * A write whose value is `capture-link` leaves the program. The link a capture
- * saves is `<origin>/a/<domain>/api/form_attachment/v1/<instance id>/<name>`,
- * and a Preview submission has no CommCare HQ form behind any of it: the bytes
- * live in Nova's own submission-scoped lane, `meta/instanceID` names no form
- * on any project space, and the address would resolve to nothing. Writing a
- * plausible-looking address would put a broken link in real case data, so the
- * property stays unwritten and a column over it reads empty, which is the truth
- * about what Preview knows (`content/docs/attachments.mdx`).
  */
 function committedProgramForm(
 	doc: BlueprintDoc,
@@ -2621,27 +3225,10 @@ function committedProgramForm(
 		{ entity: "form", uuid: formUuid },
 		(value, ref) => {
 			if (!programSlot(ref.slot) || !isExpression(value)) return value;
-			return mapExpressionAst(value, {
-				mapTerm: (term) =>
-					term.kind === "choice"
-						? { kind: "literal", value: choiceValue(term, options) }
-						: term,
-			});
+			return bindProgramChoices(value, options);
 		},
 	);
-	const operations = orderedCaseOperations(form).map((operation) => {
-		const writes = operation.writes?.filter(
-			(write) =>
-				!(
-					write.value.kind === "term" &&
-					write.value.term.kind === "capture-link"
-				),
-		);
-		if (writes === undefined || writes.length === operation.writes?.length)
-			return operation;
-		const { writes: _captured, ...rest } = operation;
-		return writes.length === 0 ? rest : { ...rest, writes };
-	}) as CaseOperation[];
+	const operations = orderedCaseOperations(form);
 	return {
 		operations,
 		...(form?.openCondition === undefined
@@ -2743,8 +3330,46 @@ function* deriveCaseOperationProgram(
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const ordinaryAction = committedSelection(form, record, mutation);
+	const actualTypes = record.calculatedId === true;
+	const opening = args.opening;
+	let openingRows:
+		| readonly { case_id: string; case_type: string }[]
+		| undefined;
+	if (opening && actualTypes) {
+		const ids = new Set(opening.primaryCaseIds);
+		openingRows = opening.cases.rows.filter(({ case_id }) => ids.has(case_id));
+	} else if (opening?.firstMenuSupplier || opening?.recordSelection) {
+		openingRows = opening.cases.rows;
+	} else if (
+		args.testOpening &&
+		(args.testOpening.firstMenuSupplier || actualTypes)
+	) {
+		openingRows = args.testOpening.reads.cases.rows;
+	}
+	const ordinaryAction = committedSelection(
+		form,
+		record,
+		mutation,
+		openingRows,
+	);
 	const sites = connectActivitySites(doc, formUuid);
+	const openingReads: OpeningReadSet | undefined = args.opening
+		? {
+				currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
+				...(args.identity.withoutWorkerProfileRecords && {
+					withoutWorkerProfileRecords: true,
+				}),
+				aliasLinks: args.opening.aliasLinks,
+				submittedCaseIds: args.opening.submittedCaseIds,
+				androidEndpointBlankCases: args.opening.androidEndpointBlankCases,
+				cases: restoreOpeningCases(args.opening.cases),
+				locations: args.opening.cases.locations,
+			}
+		: args.testOpening?.reads;
+	const selectionOnly =
+		openingReads && ordinaryAction.kind === "followup"
+			? { selectionOpening: openingReads }
+			: {};
 	const ordinaryStructure = {
 		...(sites.length || mutation.activities !== undefined
 			? { connect: { sites, occurrences: mutation.activities } }
@@ -2778,7 +3403,7 @@ function* deriveCaseOperationProgram(
 				)
 			: committed.operations;
 	if (operations.length === 0 && mutation.entrySupplies === undefined)
-		return ordinaryStructure;
+		return { ...ordinaryStructure, ...selectionOnly };
 	const entryCaseKeys = entryNamedCreates(doc, entryUuid);
 	const suppliedCaseIds = new Map<Uuid, string>();
 	if (mutation.entrySupplies !== undefined) {
@@ -2809,7 +3434,8 @@ function* deriveCaseOperationProgram(
 			suppliedCaseIds.set(creation.operationUuid, creation.caseId);
 		}
 	}
-	if (operations.length === 0) return ordinaryStructure;
+	if (operations.length === 0)
+		return { ...ordinaryStructure, ...selectionOnly };
 	/* A client that sent no answers sent none for any question: a form whose
 	 * operations read none (an own case that only touches the case it
 	 * loaded) needs none, and one whose operations read a question, or run
@@ -2817,20 +3443,59 @@ function* deriveCaseOperationProgram(
 	 * client that sent too few, before any empty binding could blank-write a
 	 * property. */
 
-	const guards = caseOperationConditionalGuardUuids(doc, formUuid, operations);
-	const snapshotTypes = caseOperationExpressionSnapshotTypes(
+	const plannedPlacements = planPlacements(doc, formUuid).placements;
+	const {
+		guards,
+		expressionSnapshotTypes: snapshotTypes,
+		directTargetTypes,
+	} = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
 		operations,
+		plannedPlacements,
 	);
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
-	const ownCaseType = record.caseType;
+	const sharedLeaves =
+		own !== undefined &&
+		(ordinaryAction.kind === "followup" || ordinaryAction.kind === "close") &&
+		ordinaryAction.selection.kind === "multiple"
+			? sharedCaseUpdateLeaves(
+					doc,
+					formUuid,
+					own,
+					planGeneratedNodes(doc, formUuid),
+				)
+			: undefined;
+	const caseWire = planFormCaseWire(doc, formUuid, { captures: true });
+	const advancedPlacements =
+		caseWire.kind === "advanced" ? plannedPlacements : undefined;
+	const advancedLoads = new Map(
+		caseWire.kind === "advanced"
+			? caseWire.actions.load_update_cases.map(
+					(load) => [load.case_tag, load] as const,
+				)
+			: [],
+	);
+	const advancedOpen = new Map(
+		caseWire.kind === "advanced"
+			? caseWire.actions.open_cases.map(
+					(open) => [open.case_tag, open] as const,
+				)
+			: [],
+	);
+	const openedSessionData = args.opening?.sessionData;
+	const authoredCaseChanges = new Set(
+		caseWire.saveToCase.flatMap(({ subject }) =>
+			subject.kind === "operation" ? [subject.operationUuid] : [],
+		),
+	);
+	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
 	const ownCase =
-		own === undefined || ownCaseType === undefined || form.type === "survey"
+		own === undefined || record.caseType === undefined || form.type === "survey"
 			? undefined
 			: {
-					caseType: ownCaseType,
+					caseType: record.caseType,
 					formType: form.type,
 					...(form.type === "registration" &&
 					committed.openCondition !== undefined
@@ -2849,10 +3514,15 @@ function* deriveCaseOperationProgram(
 	 * operation that names the case it creates inherits that condition, as a
 	 * consumer of any conditional create inherits its producer's. */
 	const ownOpenCondition = ownCase?.openCondition;
-	const overlap =
-		entryUuid === formUuid ? basicOwnTextOverlap(doc, formUuid) : undefined;
-	const workerOverlap =
-		entryUuid === formUuid ? basicWorkerTextOverlap(doc, formUuid) : undefined;
+
+	const appendedRoot = appendedRootCaseOperations(
+		doc,
+		formUuid,
+		operations,
+		caseWire,
+		plannedPlacements,
+	);
+
 	/* A question's answer saved as it is to the own case of a form that
 	 * updates it, or to the worker's record, saves nothing while the question
 	 * takes no part in the submission, as the wire's `count(path) > 0`
@@ -2877,7 +3547,7 @@ function* deriveCaseOperationProgram(
 			: undefined;
 	const basicOwnDaySlot =
 		entryUuid === formUuid &&
-		form.type === "followup" &&
+		(form.type === "followup" || form.type === "close") &&
 		facts?.moduleUuid !== undefined &&
 		!menuEmittedAdvanced(doc, facts.moduleUuid) &&
 		basicCaseSlots(doc, formUuid).ownBasic;
@@ -2899,12 +3569,14 @@ function* deriveCaseOperationProgram(
 		if (
 			absentRootFields.size === 0 ||
 			operation.writes === undefined ||
-			keepsAbsentAnswerWrites(operation)
+			operation.forEach !== undefined
 		)
 			return operation;
 		const writes = operation.writes.filter((write) => {
 			// HQ emits the linked case block even if its answer leaf is absent.
-			if (write.fromLinkedRecord) return true;
+			if (write.via !== undefined) return true;
+			if (!write.requiresPresentAnswer && keepsAbsentAnswerWrites(operation))
+				return true;
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
 			if (
@@ -2917,10 +3589,15 @@ function* deriveCaseOperationProgram(
 					propertyDay === undefined ? undefined : bareRead(propertyDay);
 				if (field !== undefined) return !absentRootFields.has(field);
 			}
-			const answer = caseWriteValueField(write.value);
+			const savesToWorker =
+				operation.action === "update" &&
+				operation.target.kind === "worker-record";
+			const answer = caseWriteValueField(
+				write.requiresPresentAnswer || savesToWorker
+					? (caseWriteCalendarDayRead(doc, write.value) ?? write.value)
+					: write.value,
+			);
 			return (
-				(overlap?.own === operation.uuid &&
-					overlap.property === write.property) ||
 				answer === undefined ||
 				answer.link ||
 				!absentRootFields.has(answer.field as string)
@@ -2930,7 +3607,7 @@ function* deriveCaseOperationProgram(
 			? operation
 			: { ...operation, writes };
 	};
-	let relationCatalog: ReturnType<typeof appCaseRelationCatalog> | undefined;
+	const formFacts = formExpressionFacts(doc, formUuid);
 	const envelopeOperations = operations.map((committedOperation) => {
 		const actualType = entryOperationCaseType(
 			doc,
@@ -2965,8 +3642,8 @@ function* deriveCaseOperationProgram(
 						committedOperation.caseType !== actualType
 					? { ...committedOperation, caseType: actualType }
 					: committedOperation;
-		const route = boundOperation.writes?.find((write) =>
-			isParentUserWritePath(write.via),
+		const route = boundOperation.writes?.find(
+			(write) => !write.fromLinkedRecord && isParentUserWritePath(write.via),
 		);
 		const parentUserCaseTypes =
 			route &&
@@ -2978,7 +3655,54 @@ function* deriveCaseOperationProgram(
 			throw new CaptureSubmissionRejectedError(
 				"The linked cases no longer match this form. Reopen it to load the current case types.",
 			);
-		let operation = withoutAbsentAnswerWrites(boundOperation);
+		const placement = advancedPlacements?.get(
+			committedOperation.uuid,
+		)?.placement;
+		const load =
+			placement?.kind === "advanced"
+				? advancedLoads.get(placement.tag)
+				: undefined;
+		const advancedWorkerLoad = load?.auto_select?.mode === "usercase";
+		const nativeUpdateAnswerLeaves =
+			load !== undefined ||
+			(boundOperation.action === "own" &&
+				form.type !== "registration" &&
+				caseWire.kind === "basic" &&
+				!ownSaveToCase);
+		// HQ's native case actions emit count(answer) > 0 on their direct
+		// update leaves, even on an Open and on a non-primary load.
+		const withNativePresence =
+			placement?.kind === "advanced" && boundOperation.writes
+				? {
+						...boundOperation,
+						writes: boundOperation.writes.map((write) => {
+							const source =
+								caseWriteCalendarDayRead(doc, write.value) ?? write.value;
+							return caseWriteValueField(source)?.link === false
+								? { ...write, requiresPresentAnswer: true as const }
+								: write;
+						}),
+					}
+				: boundOperation;
+		let operation = withoutAbsentAnswerWrites(withNativePresence);
+		if (advancedWorkerLoad && operation.action === "update") {
+			const omitted = (value: Expression | undefined) => {
+				const field = value === undefined ? undefined : bareRead(value);
+				return field !== undefined && absentRootFields.has(field);
+			};
+			operation = {
+				...operation,
+				...(omitted(operation.rename) && {
+					rename: undefined,
+					renameOnlyIfChanged: undefined,
+				}),
+				...(omitted(operation.owner) && {
+					owner: undefined,
+					ownerOnlyIfChanged: undefined,
+				}),
+			};
+		}
+
 		const calendarName = nameDayField(boundOperation);
 		if (
 			operation.action === "own" &&
@@ -2987,30 +3711,6 @@ function* deriveCaseOperationProgram(
 		) {
 			const { name: _name, ...otherEffects } = operation;
 			operation = otherEffects;
-		}
-		const emptyTextWrites = new Set<number>();
-		if (workerOverlap?.managed === operation.uuid) {
-			const index = operation.writes?.findIndex(
-				(write) => write.property === workerOverlap.property,
-			);
-			if (index !== undefined && index >= 0) emptyTextWrites.add(index);
-		}
-		if (operation.action === "own" && form.type === "followup") {
-			for (const [index, write] of (operation.writes ?? []).entries()) {
-				const answer = caseWriteValueField(write.value);
-				const field =
-					answer === undefined ? undefined : doc.fields[answer.field];
-				if (
-					(overlap?.own === operation.uuid &&
-						overlap.property === write.property) ||
-					(write.via === undefined &&
-						answer?.link === false &&
-						field?.kind === "label" &&
-						caseWriteLabelSavesEmpty(field.askForConfirmation, field.banner))
-				) {
-					emptyTextWrites.add(index);
-				}
-			}
 		}
 		const guardConditions = [...(guards.get(operation.uuid) ?? [])]
 			.map((uuid) => operationsByUuid.get(uuid)?.condition)
@@ -3039,31 +3739,131 @@ function* deriveCaseOperationProgram(
 			actualType,
 			blueprint.caseTypes ?? [],
 		);
-		const linkedRecordTypes = new Map<string, Set<string>>();
-		for (const write of operation.writes ?? []) {
-			if (!actualType || !write.fromLinkedRecord || !write.via) continue;
-			relationCatalog ??= appCaseRelationCatalog(doc);
-			const { identifier } = write.via[0];
-			linkedRecordTypes.set(
-				identifier,
-				new Set(
-					relationCatalog
-						.edges(actualType, identifier)
-						.map((edge) => edge.targetType),
-				),
-			);
-		}
 
+		const indexDatums =
+			placement?.kind === "advanced"
+				? advancedOpen.get(placement.tag)?.case_indices
+				: undefined;
+		const nativeEntryLinkIds = new Map<number, string>();
+		if (openedSessionData !== undefined) {
+			for (const [index, link] of (indexDatums ?? []).entries()) {
+				if (!advancedLoads.has(link.tag)) continue;
+				// Native Open Case indexes read the original tag. HQ only
+				// adjusts the ID read by the load's own Update or Close.
+				const datum = advancedLoadDatumId(link.tag);
+				if (Object.hasOwn(openedSessionData, datum))
+					nativeEntryLinkIds.set(index, openedSessionData[datum]);
+			}
+		}
+		const loadKeys =
+			load === undefined ? [] : Object.keys(load.case_properties);
+		const advancedLoadBlock: EnvelopeCaseOperation["advancedLoadBlock"] =
+			load === undefined
+				? undefined
+				: loadKeys.some((key) => !key.includes("/"))
+					? "update"
+					: loadKeys.length > 0 || load.close_condition.type !== "never"
+						? "childless"
+						: "omitted";
+		const targetTypes = directTargetTypes.get(operation.uuid);
+		const usesSavedNameRules = (value: Expression | undefined) => {
+			if (value === undefined || authoredCaseChanges.has(operation.uuid))
+				return false;
+			const fieldUuid = bareRead(value);
+			const field = fieldUuid === undefined ? undefined : doc.fields[fieldUuid];
+			return (
+				field !== undefined &&
+				(caseNameUsesSavedValidation(field) || caseNameUsesSavedRequired(field))
+			);
+		};
+		const creates =
+			operation.action === "create" ||
+			(operation.action === "own" && form.type === "registration");
+		const rename =
+			operation.action === "own" && form.type !== "registration"
+				? operation.name
+				: operation.action === "create" || operation.action === "update"
+					? operation.rename
+					: undefined;
+		const blankNameWrites = new Set(
+			operation.writes?.flatMap(({ property, value, via }, index) =>
+				property === "case_name" &&
+				via !== undefined &&
+				usesSavedNameRules(value)
+					? [index]
+					: [],
+			),
+		);
+		const heldTextWrites = textHeldBesideNumberWriteIndexes(
+			doc,
+			formUuid,
+			operation,
+		);
 		return {
 			operation,
 			guardConditions,
+			...(blankNameWrites.size > 0 && {
+				allowBlankNameWrites: blankNameWrites,
+			}),
+			...(heldTextWrites.size > 0 && {
+				textHeldBesideNumberWrites: heldTextWrites,
+			}),
+			...(creates &&
+				usesSavedNameRules(operation.name) && {
+					allowBlankCreateName: true as const,
+				}),
+			...(usesSavedNameRules(rename) && {
+				allowBlankRename: true as const,
+			}),
+			...(placement !== undefined && { physicalPlacement: placement }),
+			...(nativeEntryLinkIds.size > 0 && { nativeEntryLinkIds }),
+			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
+			...(advancedWorkerLoad && { advancedWorkerLoad: true as const }),
+			...(nativeUpdateAnswerLeaves && {
+				nativeUpdateAnswerLeaves: true as const,
+			}),
+			...(authoredCaseChanges.has(operation.uuid) &&
+				boundOperation.action !== "own" &&
+				operationGuardKinds(boundOperation).length > 0 && {
+					assignsTypeInGuard: true as const,
+				}),
+			...(operation.action === "own" && sharedLeaves),
+			...(boundOperation.action === "own" &&
+				(ownSaveToCase ||
+					boundOperation.name !== undefined ||
+					boundOperation.owner !== undefined ||
+					boundOperation.writes?.some((write) => write.via === undefined)) && {
+					declaresOwnUpdate: true as const,
+				}),
+			...(targetTypes !== undefined && { directTargetTypes: targetTypes }),
 			expressionSnapshotTypes: {
 				...(snapshot?.target !== undefined && { target: snapshot.target }),
 				links: snapshot?.links ?? new Map<number, string>(),
 			},
+			captureLinkWrites: new Map(
+				(operation.writes ?? []).flatMap((write, index) => {
+					const capture = captureLinkSavedBy(doc, write.value);
+					const answer = caseWriteValueField(write.value);
+					return capture === undefined || answer === undefined
+						? []
+						: [
+								[
+									index,
+									{
+										capture,
+										answer: answer.field,
+										direct: answer.link,
+										...(answer.link &&
+											!authoredCaseChanges.has(operation.uuid) && {
+												omitIfHidden: true as const,
+											}),
+										repeats: formFacts?.fields.get(capture)?.repeats ?? [],
+									},
+								] as const,
+							];
+				}),
+			),
 			...(viaCaseTypes.size > 0 && { viaCaseTypes }),
-			...(linkedRecordTypes.size > 0 && { linkedRecordTypes }),
-			...(emptyTextWrites.size > 0 && { emptyTextWrites }),
 			...(calendarName !== undefined && { basicOwnNameDay: true as const }),
 			...(dateOverwrite !== undefined &&
 				(dateOverwrite.mayBeEmpty
@@ -3079,13 +3879,13 @@ function* deriveCaseOperationProgram(
 	});
 
 	const answers = mutation.operationAnswers ?? { root: [], repeats: [] };
-	const scheduledOperations = envelopeOperations.map(
-		({ operation }) => operation,
-	);
 	const ownConditions = [
 		ownCase?.openCondition,
 		ownCase?.closeCondition,
 	].filter((condition): condition is Expression => condition !== undefined);
+	const scheduledOperations = envelopeOperations.map(
+		({ operation }) => operation,
+	);
 	const referencedByScope = new Map(
 		[
 			...new Set([
@@ -3106,18 +3906,30 @@ function* deriveCaseOperationProgram(
 		formUuid,
 		answers,
 		scheduledOperations,
-		overlap?.appended,
+		ownConditions,
+		appendedRoot,
+		new Map(
+			envelopeOperations.flatMap(({ operation, physicalPlacement }) =>
+				physicalPlacement === undefined
+					? []
+					: [[operation.uuid, physicalPlacement] as const],
+			),
+		),
 		consumedFields,
 		verifyOpeningCalculations && !args.serverEvaluatedAnswers
 			? yield {
 					doc,
 					formUuid,
 					entryUuid,
+					entryKey: mutation.entryKey,
 					answers,
 					consumedFields,
 					opening: args.opening,
 					searchFrames: args.searchFrames,
 					device: args.device,
+					...(mutation.locationFix !== undefined && {
+						locationFix: mutation.locationFix,
+					}),
 					identity: args.identity,
 					viewerTimeZone: args.viewerTimeZone,
 				}
@@ -3166,6 +3978,17 @@ function* deriveCaseOperationProgram(
 		throw new CaptureSubmissionRejectedError(
 			"This form needs one group to own its new cases. You can check this worker's groups and places, then open it again.",
 		);
+	const calculations = new Map<Uuid, Expression>();
+	for (const [id, field] of formFacts?.fields ?? []) {
+		if (field.hiddenValueSource !== "calculate") continue;
+		const calc = doc.fields[id];
+		if (calc?.kind === "hidden" && calc.calculate)
+			calculations.set(
+				id,
+				bindProgramChoices(calc.calculate, expressionFacts(doc).options),
+			);
+	}
+	const startedAt = args.opening?.startedAt ?? args.testOpening?.startedAt;
 	const openingDatums = args.opening?.datums ?? args.testOpening?.datums;
 	const openingCreateIds =
 		args.opening?.caseCreateIds ?? args.testOpening?.createIds;
@@ -3173,9 +3996,14 @@ function* deriveCaseOperationProgram(
 		...ordinaryStructure,
 		program: {
 			formUuid,
+			...(startedAt !== undefined && { formStartedAt: startedAt }),
 			operations: envelopeOperations,
 			...(ownCase === undefined ? {} : { ownCase }),
 			...(entryCaseKeys.size > 0 && { entryCaseKeys }),
+			...(formFacts !== undefined &&
+				needsDevicePrimaryTree(doc, formFacts) && {
+					derivesSelectedCaseIds: true as const,
+				}),
 			...(sharing &&
 				group && {
 					groupDefaults: {
@@ -3194,6 +4022,10 @@ function* deriveCaseOperationProgram(
 			}),
 			...(suppliedCaseIds.size > 0 && { suppliedCaseIds }),
 			scopes,
+			...(formFacts && {
+				formNodeGraph: formNodeProjection(doc, formFacts, { surface: "wire" })
+					.graph,
+			}),
 			...(scopeOrder && { scopeOrder }),
 			...(effectOrder && { effectOrder }),
 			...(mutation.kind === "followup" || mutation.kind === "close"
@@ -3204,35 +4036,31 @@ function* deriveCaseOperationProgram(
 			...(args.workerPlaceIds === undefined
 				? {}
 				: { workerPlaceIds: args.workerPlaceIds }),
+			formFieldCalculations: calculations,
 			formFieldTypes: new Map(
-				[...(formExpressionFacts(doc, formUuid)?.fields ?? [])].map(
-					([uuid, field]) => [uuid, field.type],
-				),
+				[...(formFacts?.fields ?? [])].map(([uuid, field]) => [
+					uuid,
+					field.type,
+				]),
+			),
+			formFieldKinds: new Map(
+				[...(formFacts?.fields ?? [])].map(([uuid, field]) => [
+					uuid,
+					field.kind,
+				]),
 			),
 			dayNumberEpoch: previewPlatformRules(args.device.platform).dayNumberEpoch,
 			formFieldHeld: new Map(
-				[...(formExpressionFacts(doc, formUuid)?.fields ?? [])].flatMap(
-					([uuid, field]) =>
-						typeof field.held === "string" && field.held !== "sequence"
-							? [[uuid, field.held] as const]
-							: [],
+				[...(formFacts?.fields ?? [])].flatMap(([uuid, field]) =>
+					typeof field.held === "string" && field.held !== "sequence"
+						? [[uuid, field.held] as const]
+						: [],
 				),
 			),
 			...(openingDatums && {
 				entryDatums: new Map(Object.entries(openingDatums)),
 			}),
-			...(args.opening && {
-				openingReads: {
-					currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
-					...(args.opening.submittedCaseIds?.length && {
-						submittedCaseIds: args.opening.submittedCaseIds,
-					}),
-					cases: restoreOpeningCases(args.opening.cases),
-					locations: args.opening.cases.locations ?? [],
-				},
-			}),
-			...(!args.opening &&
-				args.testOpening && { openingReads: args.testOpening.reads }),
+			...(openingReads && { openingReads }),
 			sessionUser: new Map(Object.entries(session.user)),
 			sessionUserAbsent: { readsBlank: PREVIEW_UNKNOWN_WORKER_KEYS },
 			userPropertySlugs: new Map(Object.entries(session.userPropertySlugs)),
@@ -3254,6 +4082,7 @@ function committedSelection(
 	form: Form,
 	record: ReturnType<typeof formEntryRecord>,
 	mutation: SubmissionMutation,
+	openingRows?: readonly { case_id: string; case_type: string }[],
 ): OrdinarySubmissionAction {
 	if (form.type === "survey") return { kind: "none" };
 	if (form.type === "registration") return { kind: "registration" };
@@ -3272,9 +4101,17 @@ function committedSelection(
 			"The submitted form no longer matches its menu. Reload the form and submit again.",
 		);
 	}
+	const selectedIds = new Set(mutation.caseIds);
 	return {
 		kind: form.type,
 		caseIds: mutation.caseIds,
+		...(openingRows && {
+			openedRecordTypes: new Map(
+				openingRows
+					.filter((row) => selectedIds.has(row.case_id))
+					.map((row) => [row.case_id, row.case_type]),
+			),
+		}),
 		caseType,
 		additionalCaseTypes: menu?.caseListConfig?.additionalCaseTypes,
 		selection:
@@ -3339,7 +4176,8 @@ function entryNamedCreates(
 		]),
 	);
 	const newCaseKey = entryNewCaseKeyNumbering();
-	for (const datum of planFormCaseWire(doc, formUuid).datums) {
+	for (const datum of planFormCaseWire(doc, formUuid, { captures: true })
+		.datums) {
 		if (datum.ref.kind !== "new-case" && datum.ref.kind !== "new-child-case")
 			continue;
 		const key = newCaseKey(datum.ref);
@@ -3403,6 +4241,7 @@ export function submissionEnvelopeArgs(
 			submissionLocation: built.submissionLocation,
 		}),
 		ordinary: built.ordinaryAction,
+		...(built.selectionOpening && { selectionOpening: built.selectionOpening }),
 		...operations,
 		...submissionReceipt,
 		...captureIntent,
@@ -3637,21 +4476,47 @@ export function schemaHealingCaseStore(
 ): CaseStore {
 	const heal = <T>(run: () => Promise<T>): Promise<T> =>
 		withSchemaHeal(args, run);
+	const createPreviewSelection = store.createPreviewSelection?.bind(store);
+	const readWorkerRecord = store.readWorkerRecord?.bind(store);
+	const syncWorkerProfile = store.syncWorkerProfile?.bind(store);
+	const queryAndroidCalloutMatches =
+		store.queryAndroidCalloutMatches?.bind(store);
 	return {
 		query: (a) => heal(() => store.query(a)),
+		readDetailCaseRows: (a) => heal(() => store.readDetailCaseRows(a)),
+		readDetailFixtureRows: (a) => heal(() => store.readDetailFixtureRows(a)),
+		...(queryAndroidCalloutMatches && {
+			queryAndroidCalloutMatches: (
+				...input: Parameters<typeof queryAndroidCalloutMatches>
+			) => heal(() => queryAndroidCalloutMatches(...input)),
+		}),
 		readFlatCloseSelection: (a) => heal(() => store.readFlatCloseSelection(a)),
+		...(createPreviewSelection && {
+			createPreviewSelection: (
+				...input: Parameters<typeof createPreviewSelection>
+			) => heal(() => createPreviewSelection(...input)),
+		}),
 		queryAutomaticSelection: (...args) =>
 			heal(() => store.queryAutomaticSelection(...args)),
-		// Un-healed: this raw restore read does not consult a case-type schema,
-		// compile typed properties, or write. It therefore cannot raise the
-		// missing/stale-schema signals the wrapper remedies.
+		// The restore and its device order do not consult case-type schemas.
+		// They cannot raise the missing/stale signals the wrapper remedies.
 		holdsDeviceCases: (a) => store.holdsDeviceCases(a),
+		readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 		readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 		readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
+		readPhysicalCaseLinks: (a) => store.readPhysicalCaseLinks(a),
+		...(readWorkerRecord && { readWorkerRecord }),
+		...(syncWorkerProfile && {
+			syncWorkerProfile: (a) => heal(() => syncWorkerProfile(a)),
+		}),
 		readSearchResultInstance: (a) =>
 			heal(() => store.readSearchResultInstance(a)),
+		readEndpointCaseFixture: (a) =>
+			heal(() => store.readEndpointCaseFixture(a)),
 		querySearchResults: (...args) =>
 			heal(() => store.querySearchResults(...args)),
+		readSubmittedCaseDatabaseJournal: (a) =>
+			store.readSubmittedCaseDatabaseJournal(a),
 		readSubmittedCaseDatabasePatch: (a) =>
 			store.readSubmittedCaseDatabasePatch(a),
 		queryGrouped: (a) => heal(() => store.queryGrouped(a)),

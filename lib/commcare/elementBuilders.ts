@@ -73,9 +73,14 @@ type XPathAttribute<Name extends string> = Name extends XPathElementName
 	: never;
 type RawAttributes<Name extends string> = Record<string, string> &
 	Partial<Record<XPathAttribute<Name>, never>>;
+export type ObserveWireElement = (
+	element: Element,
+	expressions: Readonly<Record<string, WireExpr | undefined>>,
+) => void;
 export interface WireElementContext {
 	readonly mode: WireMode;
 	readonly instances: InstanceSink;
+	readonly observe?: ObserveWireElement;
 	/** A nested detail's visibility expression consumes a declaration made
 	 * by its physical entry. HQ does not declare an instance from it. */
 	readonly detailConditionReads?: InstanceSink;
@@ -149,13 +154,31 @@ export function xel<const Name extends XPathElementName>(
 		);
 		if (printed === undefined) continue;
 		attributes[attribute] = printed.text;
+		if (printed.usesDetailLanguage) {
+			if (
+				name !== "xpath" ||
+				attribute !== "function" ||
+				context.mode.target !== "suite"
+			)
+				throw new Error(
+					"A calculated case column’s language value requires a suite XPath variable.",
+				);
+			children = [
+				...children,
+				el("variable", { name: "lang" }, [
+					el("locale", { id: "lang.current" }),
+				]),
+			];
+		}
 		// HQ collects a nested detail's nodeset, variables and field expressions.
 		// Its relevance can only read instances already supplied by the entry.
 		if (name === "detail" && attribute === "relevant")
 			context.detailConditionReads?.add(printed.instances);
 		else context.instances.add(printed.instances);
 	}
-	return new Element(name, attributes, children);
+	const element = new Element(name, attributes, children);
+	context.observe?.(element, xpath);
+	return element;
 }
 
 /**

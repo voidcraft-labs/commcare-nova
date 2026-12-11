@@ -1,6 +1,10 @@
 import type { CaseOperation, Expression, Uuid } from "@/lib/domain";
+import {
+	expressionChildren,
+	formPositionField,
+	isExpression,
+} from "@/lib/domain/expression";
 import type { Term } from "@/lib/domain/expression/types";
-import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 
 /**
  * Every form field the operations bound to ONE multiplicity scope read.
@@ -16,10 +20,23 @@ export function operationFormFieldRefs(
 	ownConditions: readonly Expression[],
 ): ReadonlySet<Uuid> {
 	const refs = new Set<Uuid>();
-	/* `field` is a TERM kind, not a Expression kind — walking expression
-	 * nodes only ever sees the `{ kind: "term" }` wrapper around it. */
-	const note = (term: Term) => {
-		if (term.kind === "field") refs.add(term.uuid);
+	const readAnswers = (node: Expression | Term, inPathFilter = false): void => {
+		if (node.kind === "field" && (!inPathFilter || node.spelling === "current"))
+			refs.add(node.uuid);
+		if (node.kind === "capture-link") refs.add(node.field);
+
+		// position(repeat) reads an ordinal. A bracket's ordinary reads use
+		// its candidate's answer bag. Only current() reads the origin's bag.
+		const positionArgument = isExpression(node)
+			? formPositionField(node)
+			: undefined;
+		if (positionArgument !== undefined) return;
+		for (const child of expressionChildren(node))
+			if (child.kind !== "relation")
+				readAnswers(
+					child.value,
+					inPathFilter || child.role.kind === "form-step-filter",
+				);
 	};
 	for (const operation of operations) {
 		if (repeatUuid !== "all" && operation.forEach?.repeat !== repeatUuid)
@@ -40,7 +57,12 @@ export function operationFormFieldRefs(
 			operation.name,
 			operation.owner,
 			operation.ownerAfterCreate?.value,
+			operation.modifiedAt,
+			operation.modifiedBy,
 			operation.rename,
+			operation.retypeExpression,
+			...(operation.guardTypeExpressions ?? []).map(({ value }) => value),
+			operation.action === "create" ? operation.typeExpression : undefined,
 			...(operation.target?.kind === "expression" ||
 			(operation.target?.kind === "new" && operation.target.expr !== undefined)
 				? [operation.target.expr]
@@ -50,7 +72,7 @@ export function operationFormFieldRefs(
 			),
 			...(operation.writes ?? []).map((write) => write.value),
 		]) {
-			if (expression !== undefined) walkExpressionTerms(expression, note);
+			if (expression !== undefined) readAnswers(expression);
 		}
 		for (const predicate of [
 			operation.condition,
@@ -60,16 +82,18 @@ export function operationFormFieldRefs(
 				: undefined,
 			operation.ownerCondition,
 			operation.ownerAfterCreate?.condition,
+			operation.renameCondition,
+			operation.retypeCondition,
 			...(operation.writes ?? []).flatMap((write) =>
 				write.condition === undefined ? [] : [write.condition],
 			),
 		]) {
-			if (predicate !== undefined) walkExpressionTerms(predicate, note);
+			if (predicate !== undefined) readAnswers(predicate);
 		}
 	}
 	// The form's open and close conditions run once, at the root.
 	if (repeatUuid === undefined || repeatUuid === "all") {
-		for (const condition of ownConditions) walkExpressionTerms(condition, note);
+		for (const condition of ownConditions) readAnswers(condition);
 	}
 	return refs;
 }

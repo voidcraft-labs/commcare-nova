@@ -115,6 +115,9 @@ export function sortPropertyOwnership(
 	const firstByJoinText = new Map<string, Uuid>();
 	const sameValue = new Set<Uuid>();
 	for (const rule of plan.authored) {
+		// HQ keeps distinct positional keys even when they address the same
+		// raw XPath. Named tiles expose the result of that join in Preview.
+		if (config.tile?.namedSlots && rule.element.kind === "positional") continue;
 		const first = firstByJoinText.get(rule.joinText);
 		if (first === undefined) {
 			firstByJoinText.set(rule.joinText, rule.column);
@@ -148,6 +151,9 @@ export function sortPropertyOwnership(
 		const landing = landingField(plan, rule.landsOn);
 		if (landing === undefined || landing.column.uuid === rule.column) continue;
 		const first = landing.column;
+		// A named tile keeps positional sort elements on the stored column.
+		// HQ and Preview both apply the comparison to the field it lands on.
+		if (config.tile?.namedSlots && rule.element.kind === "positional") continue;
 		if (
 			landing.key !== undefined &&
 			caseListSortKeysMatch(

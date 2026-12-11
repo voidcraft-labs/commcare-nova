@@ -84,6 +84,7 @@ import { w } from "@/lib/commcare/xpath/wire/builders";
 import { typedInstantValue } from "@/lib/commcare/xpath/wire/instant";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
@@ -134,6 +135,7 @@ import {
 	retiredSearchFilterNotices,
 } from "@/lib/publish/firstPublishChangeIds";
 import { connectDeliverRename } from "@/proof/targeted/documents/connectApps";
+import { independentCaseOrder } from "@/proof/targeted/documents/sortKeys";
 import {
 	type AdoptedMediaFile,
 	adoptedAppBaselineWrite,
@@ -1846,6 +1848,39 @@ describe("where each change stands", () => {
 		expect(all.length).toBe(one.length * count);
 		expect(all.every(([key]) => key.length === 64)).toBe(true);
 	});
+	it("reports a case name newly pointed at a trimmed value already used for the external ID", async () => {
+		const reading = await readAs(
+			registrationDoc(),
+			onMenu((menu) => {
+				const form = menu.forms[0];
+				const actions = form.actions as Record<string, unknown>;
+				const open = actions.open_case as Record<string, unknown>;
+				open.name_update = {
+					...(open.name_update as Record<string, unknown>),
+					question_path: "/data/name",
+				};
+				open.external_id = "/data/nova_trimmed_name";
+			}),
+		);
+		const facts = factsOf(reading);
+		expect(
+			facts.generated.added.some(({ purpose }) => purpose === "trimmed"),
+		).toBe(false);
+		expect(firstPublishChangesFor(facts).ids).toContain("case-names-checked");
+		const subjects = publishChangeSubjects(facts, ["case-names-checked"]).get(
+			"case-names-checked",
+		);
+		expect([...(subjects?.values() ?? [])]).toEqual([
+			"/form/0.0/xform/data/name",
+		]);
+		const name = Object.values(facts.doc.fields).find(
+			({ id }) => id === "name",
+		);
+		expect(name).toBeDefined();
+		expect(name).not.toHaveProperty("caseNameUsesSavedValidation");
+		expect(name).not.toHaveProperty("caseNameUsesSavedRequired");
+	});
+
 	it("bounds each case writer subject and keeps unrelated actions and attachments out of its approval", async () => {
 		const facts = await PAIRS["case-names-checked"].on();
 		const read = (input: FirstPublishFacts) => [
@@ -3094,6 +3129,21 @@ const PAIRS: Readonly<
 		},
 		{ appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE) },
 	),
+	"calculated-sort-wording-rekeyed": editedPair(
+		() => hydratePersistedBlueprint(independentCaseOrder().doc),
+		{
+			...onMenu((menu) => {
+				const rows = menu.case_details.short.sort_elements;
+				rows.unshift({ ...rows[0] });
+			}),
+			root: {
+				translations: {
+					en: { "m0.case_short.case__3.header": "Visit priority" },
+				},
+			},
+		},
+		{ appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE) },
+	),
 	// A row that reads no field on a menu whose forms read the search.
 	"search-filter-joined-to-list": editedPair(
 		() => searched({ formsReadSearch: true }, notesIs("open")),
@@ -3293,12 +3343,19 @@ const PAIRS: Readonly<
 		off: async () => factsOf(await readAs(followUpDoc(), menuBadged(null), {})),
 	},
 	// A menu's icon stored under one language and shown in every language by
-	// HQ's "use for all" switch, which Nova writes as the file under each
-	// language. A map stored under one language alone, with no switch, is
-	// read as that language's file and the other's fallback, and written back
-	// as it was stored.
+	// Older HQ apps use null for an empty navigation dict. A saved image map
+	// and its language switch stay intact.
 	"media-maps-respelled": {
 		on: async () =>
+			factsOf(
+				await readAs(
+					twoLanguageDoc(),
+					onMenu((menu) => {
+						menu.media_image = null;
+					}),
+				),
+			),
+		off: async () =>
 			factsOf(
 				await readAs(
 					twoLanguageDoc(),
@@ -3309,17 +3366,8 @@ const PAIRS: Readonly<
 					MENU_ICON_INPUT,
 				),
 			),
-		off: async () =>
-			factsOf(
-				await readAs(
-					twoLanguageDoc(),
-					onMenu((menu) => {
-						menu.media_image = { en: MENU_ICON, es: MENU_ICON };
-					}),
-					MENU_ICON_INPUT,
-				),
-			),
 	},
+
 	// A menu's name with a space at its start, which every device shows.
 	"text-spaces-dropped": editedPair(
 		followUpDoc,
@@ -3684,6 +3732,100 @@ describe("each entry", () => {
 			},
 		};
 		expect(applies(id, android)).toBe(false);
+	});
+
+	it("places a list's left-out earlier sort row at the row left out and at each row it moves up", {
+		timeout: 60_000,
+	}, async () => {
+		// HQ's build keeps the later of two rows over `name`, so the stored row
+		// at 2 moves up to 1: one cause, two stored rows the first publish changes.
+		const row = (field: string, direction = "ascending") => ({
+			doc_type: "SortElement",
+			field,
+			type: "plain",
+			direction,
+			blanks: "first",
+			display: {},
+			sort_calculation: "",
+		});
+		const facts = await editedPair(
+			() => patients([plainColumn(uuid(1), "case_name", "Name")]),
+			onMenu((menu) => {
+				menu.case_details.short.sort_elements = [
+					row("notes"),
+					row("name"),
+					row("name", "descending"),
+				];
+			}),
+		).on();
+		const [placed] = firstPublishChangePlaces(facts, [
+			"list-settings-respelled",
+		]);
+		expect(placed?.places).toEqual(
+			expect.arrayContaining([
+				"/menu/0/case_details/short/sort_elements/1",
+				"/menu/0/case_details/short/sort_elements/2",
+			]),
+		);
+		expect(placed?.places).not.toContain(
+			"/menu/0/case_details/short/sort_elements/0",
+		);
+		expect(
+			facts.facts.sameStateRewrites.filter(
+				(record) => record.register === "list-settings-respelled",
+			),
+		).toHaveLength(1);
+	});
+
+	it("lists a list's left-out earlier sort row again when HQ later edits a row it moves up, not only the first", {
+		timeout: 60_000,
+	}, async () => {
+		// The row over `name` at 1 is left out, so the rows at 2 and 3 move up:
+		// one record at 1, with 2 and 3 beside it. HQ's later edit of the row
+		// at 3 alone changes what the first publish writes over.
+		const row = (field: string, direction = "ascending") => ({
+			doc_type: "SortElement",
+			field,
+			type: "plain",
+			direction,
+			blanks: "first",
+			display: {},
+			sort_calculation: "",
+		});
+		const doc = patients([plainColumn(uuid(1), "case_name", "Name")]);
+		const subjects = async (lastDirection: string) => {
+			const facts = factsOf(
+				await readAs(
+					doc,
+					onMenu((menu) => {
+						menu.case_details.short.sort_elements = [
+							row("notes"),
+							row("name"),
+							row("name", "descending"),
+							row("age", lastDirection),
+						];
+					}),
+				),
+			);
+			const records = facts.facts.sameStateRewrites.filter(
+				(record) => record.register === "list-settings-respelled",
+			);
+			expect(records).toHaveLength(1);
+			expect(records[0]?.alsoAt).toContain(
+				"/modules/0/case_details/short/sort_elements/3",
+			);
+			return [
+				...(publishChangeSubjects(facts, ["list-settings-respelled"])
+					.get("list-settings-respelled")
+					?.keys() ?? []),
+			].sort();
+		};
+		const before = await subjects("ascending");
+		// The same stored list read again names the same subjects.
+		expect(await subjects("ascending")).toEqual(before);
+		const after = await subjects("descending");
+		expect(after.length).toBe(before.length);
+		expect(after).not.toEqual(before);
 	});
 
 	it("records a label whose instance( CommCare HQ's build reads, held as text in the source, at the pointer of its form", {

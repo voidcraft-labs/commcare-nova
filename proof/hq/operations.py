@@ -614,11 +614,12 @@ API_USER_PASSWORD = "nova-proof-api-user"
 
 
 def seed_api_user(
-    state, username: str, *, member=True, edit_apps=True, access_api=True, edit_locations=False, edit_data=False
+    state, username: str, *, member=True, edit_apps=True, access_api=True, edit_locations=False, edit_data=False,
+    mobile_access=False, edit_commcare_users=False, view_commcare_users=False, edit_web_users=False,
 ) -> ApiCredential:
     """A web user with an active API key, made by HQ's own models: a member of the state's project space under a
-    role holding exactly ``edit_apps``, ``access_api``, ``edit_locations`` and ``edit_data`` as given, or, with
-    ``member`` false, a member of none. Returns the key's credential."""
+    role holding the permissions given, or, with ``member`` false, a member of none.
+    Returns the key's credential."""
     from corehq.apps.users.models import HqPermissions, WebUser
     from corehq.apps.users.models_role import UserRole
 
@@ -627,7 +628,10 @@ def seed_api_user(
             state.domain,
             f"API {username}",
             permissions=HqPermissions(
-                edit_apps=edit_apps, access_api=access_api, edit_locations=edit_locations, edit_data=edit_data
+                edit_apps=edit_apps, access_api=access_api, edit_locations=edit_locations, edit_data=edit_data,
+                **({"access_mobile_endpoints": True} if mobile_access else {}),
+                edit_commcare_users=edit_commcare_users, view_commcare_users=view_commcare_users,
+                edit_web_users=edit_web_users,
             ),
         )
         WebUser.create(state.domain, username, API_USER_PASSWORD, None, None, role_id=role.get_id)
@@ -710,11 +714,12 @@ def lookup_tables_in_id_order():
         yield
 
 
-def lookup_tables_read(state, credential: ApiCredential) -> HqAnswer:
+def lookup_tables_read(state, credential: ApiCredential, *, offset=0, limit=100) -> HqAnswer:
     """``fixtures/resources/v0_1.py::LookupTableResource``'s list, as Nova's ``listHqLookupTables`` reads it, in the
     order of its tables' ids (``lookup_tables_in_id_order``)."""
     with lookup_tables_in_id_order():
-        return api_request(state, "GET", f"/a/{state.domain}/api/lookup_table/v1/?limit=100", credential=credential)
+        query = f"?limit={limit}" + (f"&offset={offset}" if offset else "")
+        return api_request(state, "GET", f"/a/{state.domain}/api/lookup_table/v1/{query}", credential=credential)
 
 
 def fixture_rows_read(state, table_id, credential: ApiCredential, *, query="") -> HqAnswer:
@@ -723,6 +728,46 @@ def fixture_rows_read(state, table_id, credential: ApiCredential, *, query="") -
     resolved against the first page's address."""
     path = f"/a/{state.domain}/api/fixture/v1/"
     return api_request(state, "GET", f"{path}{query or f'?fixture_type_id={table_id}'}", credential=credential)
+
+
+def lookup_pages(state, credential, table_id=None):
+    """Read HQ's definition or fixture list at the same successive offsets as the production reader.
+    Return its first answer, the individual continuation answers, and the objects for detail reads.
+    A refused continuation remains an actual retained answer at its offset.
+    """
+    pages, objects = {}, []
+    offset = 0
+    while True:
+        if table_id is None:
+            answer = lookup_tables_read(state, credential, offset=offset, limit=1000)
+            key = f"lookup-page-{offset}"
+        else:
+            query = f"?fixture_type_id={table_id}" + (f"&offset={offset}" if offset else "")
+            answer = fixture_rows_read(state, table_id, credential, query=query)
+            key = f"fixture-page-{table_id}-{offset}"
+        if offset:
+            pages[key] = answer
+        else:
+            first = answer
+        if answer.status != 200:
+            break
+        body = json.loads(answer.body)
+        rows, meta = body["objects"], body["meta"]
+        if meta.get("offset", offset) != offset:
+            raise AssertionError(f"HQ returned the wrong offset for {key}")
+        objects.extend(rows)
+        if not meta.get("next"):
+            break
+        if not rows or len(objects) >= meta["total_count"]:
+            raise AssertionError(f"HQ named another page without advancing its list at {key}")
+        offset = len(objects)
+    return first, pages, objects
+
+
+def global_lookup_restore(state, credential):
+    """The full restore on the same API grant used to read the table list."""
+    answer = api_request(state, "GET", f"/a/{state.domain}/phone/restore/?overwrite_cache=true", credential=credential)
+    return {"username": credential.username, "answer": answer.retained()}
 
 
 def lookup_detail_targets(table, rows):
@@ -737,7 +782,7 @@ def lookup_detail_targets(table, rows):
         or any(field.get("properties") for field in table["fields"])
         or any(not isinstance(value, str) for row in rows for value in row["fields"].values())
     ):
-        return []
+        return [("lookupDefinition", "lookup_table", table["id"])] if table.get("is_global") else []
     return [("lookupDefinition", "lookup_table", table["id"])] + [
         ("fixtureDetail", "lookup_table_item", row["id"]) for row in rows
     ]
@@ -950,6 +995,17 @@ def _working_suite_expressions(source):
             icons = owner.get("custom_icons") or []
             if icons and isinstance(icons[0], dict):
                 yield icons[0].get("xpath")
+        for prompt in (module.get("search_config") or {}).get("properties") or []:
+            itemset = prompt.get("itemset") if isinstance(prompt, dict) else None
+            if isinstance(itemset, dict):
+                for part in ("label", "value", "sort"):
+                    yield itemset.get(part)
+        short = (module.get("case_details") or {}).get("short") or {}
+        if short.get("lookup_enabled"):
+            yield short.get("lookup_field_template")
+            for extra in short.get("lookup_extras") or []:
+                if isinstance(extra, dict):
+                    yield extra.get("value")
         for screen in ("short", "long"):
             columns = ((module.get("case_details") or {}).get(screen) or {}).get("columns") or []
             for column in columns:
@@ -979,6 +1035,15 @@ def source_factory_answers(state, app_id, credential, source):
     if suite_reads:
         for profile in (None, *(supplied.get("build_profiles") or {})):
             resources.add(("suite.xml", profile or ""))
+    profile = (supplied.get("profile") or {}).get("custom_properties") or {}
+    if profile.get("cc-index-case-search-results") == "yes" and any(
+        search.get("properties") or search.get("default_properties")
+        for module in supplied.get("modules") or []
+        if isinstance(module, dict) and isinstance(search := module.get("search_config"), dict)
+    ):
+        flag = toggles.CUSTOM_PROPERTIES
+        path = f"/api/user_domains/v1/?limit=100&feature_flag={flag.slug}"
+        yield path, api_request(state, "GET", path, credential=credential)
     encoded = "&#" in source.body
     for flag, required in (
         (toggles.HIERARCHICAL_LOCATION_FIXTURE, "locations" in source.body),

@@ -52,7 +52,6 @@ export const ACCOUNT_CHECK_AGAIN_LINE =
 
 export const SUBJECT_LABELS: Readonly<Record<Subject, string>> = {
 	"advanced-forms": "Advanced forms",
-	"advanced-menus": "Advanced menus",
 	"after-submit": "After a form is sent",
 	"android-app-dependencies": "Android app dependencies",
 	"answer-groups": "Groups that hold answers",
@@ -125,7 +124,6 @@ export const SUBJECT_LABELS: Readonly<Record<Subject, string>> = {
 	"search-default-filters": "Search filters",
 	"search-expressions": "Search expressions",
 	"search-fields": "Search fields",
-	"search-group-display-key": "Search heading and field label",
 	"search-setup": "Search setup",
 	"shadow-forms": "Shadow forms",
 	"supply-features": "CommCare Supply",
@@ -154,14 +152,11 @@ export const FINDING_COPY: Readonly<
 	>
 > = {
 	"advanced-forms": {
-		"not-yet":
-			"This uses a way of loading or opening cases in an advanced form, which Nova can't hold yet.",
-	},
-	"advanced-menus": {
-		"not-yet":
-			"This advanced menu is set up in a way Nova would change when it publishes, so Nova can't hold it yet.",
+		"not-yet": "This Advanced form is set up in a way Nova can't hold yet.",
 	},
 	"after-submit": {
+		"not-yet":
+			"Where this form goes after it is sent is something Nova can't hold yet.",
 		never:
 			"This uses a destination after the form is sent, which Nova doesn't bring in.",
 	},
@@ -208,19 +203,17 @@ export const FINDING_COPY: Readonly<
 	},
 	"case-list-registration": {
 		never:
-			"The form offered from a case list here returns through the first menu with a case the form doesn't give, or one another form reads as a different kind of case, which Nova doesn't bring in.",
+			"The form offered from a case list here returns with a search for the case it may not create, which Nova doesn't bring in.",
+		"not-yet":
+			"The form offered from a case list here returns through the first menu carrying a case another form reads as a different kind or number of cases, which Nova can't hold yet.",
 	},
-	"case-list-setup": {
-		"not-yet": "This case list is set up in a way Nova can't hold yet.",
-	},
+	"case-list-setup": {},
 	"case-list-sorting": {
 		never:
 			"This orders the case list by a value whose kind Nova can't tell, which Nova doesn't bring in.",
 	},
 	"case-preloads": {},
 	"case-property-names": {
-		never:
-			"A form here saves to a case property named like one of a case's own details, such as status or date_opened, which Nova doesn't bring in.",
 		"not-yet": "A case property name here is one Nova can't hold yet.",
 	},
 	"case-sharing": {},
@@ -260,8 +253,8 @@ export const FINDING_COPY: Readonly<
 			"This condition reads a value that the worker’s menu cannot use. In CommCare HQ, choose a condition that uses the information available on that menu, then bring the app in again.",
 	},
 	"display-only-forms": {
-		never:
-			"A case chosen on the first menu here would reach a form or case list that reads a different kind of case, or a different number of them, under the same name, which Nova doesn't bring in.",
+		"not-yet":
+			"A case chosen on the first menu here would reach a form or case list that reads a different number of cases under the same name, which Nova can't hold yet.",
 	},
 	expressions: {
 		never:
@@ -301,10 +294,7 @@ export const FINDING_COPY: Readonly<
 	},
 	"menu-display": {},
 	"menu-settings": {},
-	"menu-structure": {
-		never:
-			"The menus here are in an order that separates a menu from the one above it.",
-	},
+	"menu-structure": {},
 	"mirror-menus": {
 		never:
 			"This uses the older kind of mirror menu, which Nova doesn't bring in.",
@@ -349,13 +339,7 @@ export const FINDING_COPY: Readonly<
 		"not-yet": "This uses a search expression, which Nova can't hold yet.",
 	},
 	"search-fields": {
-		never:
-			"Nova couldn’t read this Search group or its heading. In CommCare HQ, give the group a heading and check that each field is assigned to the right group. Then bring the app in again.",
 		"not-yet": "A search field here is set up in a way Nova can't hold yet.",
-	},
-	"search-group-display-key": {
-		never:
-			"One label is used for both a Search heading and a field here. You can recreate the heading in CommCare HQ, check the headings and field labels, then bring the app in again.",
 	},
 	"search-setup": {
 		never: "This uses a search setting, which Nova doesn't bring in.",
@@ -393,7 +377,6 @@ export const FINDING_COPY: Readonly<
 
 /** What is set up, ending in its verb: "Case sharing is", "A question's choices are". */
 export const FIX_IN_HQ_STEMS: Readonly<Partial<Record<Subject, string>>> = {
-	"advanced-menus": "This menu’s Advanced form entry is",
 	"advanced-forms": "The cases this advanced form loads or opens are",
 	"after-submit": "Where this form goes after it is sent is",
 	"android-app-dependencies": "The Android apps this app depends on are",
@@ -439,7 +422,6 @@ export const FIX_IN_HQ_STEMS: Readonly<Partial<Record<Subject, string>>> = {
 	"search-fields": "A search field is",
 	"search-setup": "The search is",
 	"shadow-forms": "A shadow form is",
-	"translation-overrides": "An overriding translation is",
 	"worker-record": "A use of the worker's own record is",
 };
 
@@ -585,38 +567,63 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
  * get past it. `findingLine` adds the name itself ("In CommCare HQ: …").
  */
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
-	"case-search/name-check-allows-both-quote-delimiters":
-		"CommCare HQ rejects a Search name that includes both single and double quotation marks. In CommCare HQ, you can add a check to the Name prompt that explains which characters workers can use.",
+	// HQ's Case Search editor never lets a person type a group's name or key:
+	// case_claim.js::search_properties.subscribe names each group
+	// group_header_<its row> and gives every field the key of the group above
+	// it whenever the list of rows changes, and ::_getProperties saves that,
+	// leaving out a field with a blank name. So adding a field and removing it
+	// again renames every group (proof/webapps/
+	// test_search_group_language_fallback.py walks it for each shape whose
+	// settings open; a group with no name stops the settings from opening).
+	"case-search/search-group-layout-unreadable":
+		"CommCare HQ can't build this Search group, or its Case Search editor can't keep it. Where this menu's Case Search settings open in CommCare HQ, you can add a search field and remove it again, and CommCare HQ names each group afresh. Save there, then bring the app in again.",
+	"questions/a-savetocase-retype-of-the-worker-s-record":
+		"A Save to Case question here gives the worker's own record a new case type. The next time the mobile worker is saved, CommCare HQ makes them a new, empty record, and what this form saved stays on the old one. In CommCare HQ, you can remove the case_type update from this Save to Case question.",
+	"menus-and-case-lists/first-menu-registration-return-without-a-compatible-case":
+		"After the form offered from this case list is sent, CommCare stops with an error, because the return reads the first menu's case and the form never has one. In CommCare HQ, you can give this menu and the registration form the first menu's case type, or move this menu out from under the first menu.",
+	"forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare":
+		"CommCare stops this form because a Hidden Value tries to convert an input it can't read as a date. Check the input to date() in the Hidden Value's calculation in CommCare HQ.",
+	"forms-and-case-writes/form-requires-none-with-child-cases-but-no-open":
+		"Saving this form in CommCare HQ’s Case Management makes workers select an existing case. To open an independent case, move the create into a Save to Case question.",
+	"forms-and-case-writes/subcases-reference-id-invalid-xml-name":
+		"CommCare HQ can't build the child case connection with this name, which isn't one XML name. In CommCare HQ, you can give the connection a name such as parent_record.",
+
+	"menus-and-case-lists/null-entry-in-case-columns":
+		"One of this menu’s column entries is missing its definition. CommCare HQ can’t open the Case List editor or build the app with that entry. You can restore a revision with valid columns in CommCare HQ and try again.",
+	"menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for":
+		"Workers can’t open this menu’s forms on Web Apps or Android. The menu it sits under groups the cases in its list and its first form opens a chosen case, so this menu needs that case’s group, but the menu above shows its forms before a case is chosen: a form it lists opens without that case, or a menu showing its forms there needs the group first. In CommCare HQ, you can have every form the menu above lists open its chosen case (move the others to another menu, and give each menu that shows its forms there, this one too if it does, its own screen), start the menu above with a form that opens without a chosen case, stop grouping that list, or move this menu out from under it.",
+	"menus-and-case-lists/case-tile-group-uses-last-position":
+		"CommCare cannot use last() to open the grouped case list. In CommCare HQ’s Case List settings, you can choose a named connection or select it by a specific position.",
+	"menus-and-case-lists/case-tile-group-by-missing-connection-attribute":
+		"CommCare cannot open the grouped list because case connections have no attribute with this name. In CommCare HQ’s Case List settings, you can group by the connection itself, its case type or its relationship.",
 	"case-search/address-receiver-uses-a-reserved-component-name":
 		"The address picker does not provide this part of an address. In CommCare HQ, you can choose an address part such as city or region for this field.",
 	"forms-and-case-writes/root-open-index-unavailable-on-either-worker":
 		"Web Apps cannot open this form because of the case link's name. Older supported Android versions cannot read the link. In CommCare HQ, you can choose a name that starts with an ASCII letter or underscore and uses only those characters and digits.",
 	"forms-and-case-writes/repeat-open-index-unavailable-on-either-worker":
 		"This repeat creates a case link with a name Web Apps cannot save and Android cannot read. In CommCare HQ, you can use ordinary letters, digits or underscores for the link name.",
+	"forms-and-case-writes/index-identifier-outside-an-xml-element-name":
+		"Web Apps can't open this form because of the case link's name, and older supported Android versions can't read the link. This happens even when the case is never opened, because CommCare HQ adds the link to the form either way. In CommCare HQ, you can choose a link name that starts with an ASCII letter or underscore and uses only those characters and digits.",
+	"expressions-and-data/search-input-results-read-before-a-search-loads-it":
+		"This reads the worker's Search answers in a place CommCare reads before it has loaded them. In Web Apps the case list or the chosen case stops. On Android the case list doesn't load, or the worker sees an error and the form can't be saved. In CommCare HQ, you can read the answers in the search results instead, such as in a calculated column, or remove the read.",
+	"expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge":
+		"This menu's display condition or badge reads the worker's Search answers, which CommCare hasn't loaded when it lists the app's menus. Web Apps shows none of the app's menus, and Android shows the worker an error in place of them. In CommCare HQ, you can remove the read from the condition or badge, or read the answers in the search results instead.",
+	"forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter":
+		"Web Apps and Android can't use the case list this form chooses its case from, because of the case link name it follows. CommCare reads the name as part of that list's filter, and with this name the app doesn't install or the list doesn't load: the name is blank, holds characters CommCare can't read there, or is a star (*), a path or an attribute (@). In CommCare HQ, you can choose a link name that starts with a letter or underscore and uses only letters, digits or underscores, such as parent.",
+	"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character":
+		"Neither Web Apps nor older supported Android versions can use this case property name here. Web Apps can't save a form that writes a property name with letters outside ASCII. Older supported Android versions can't read some of this name's letters, and Web Apps can't either when the form only loads or reads the property. In CommCare HQ, you can choose a name made of unaccented letters, digits, underscores or hyphens. If existing cases use this property, you can move their values before switching the form to the new name.",
 	"forms-and-case-writes/basic-update-key-with-a-roman-numeral":
 		"The form builder marks this Case Property name as an error because it contains a Roman numeral character. In CommCare HQ, you can choose a name with ordinary letters or digits. If existing cases use this property, move its values before switching the mapping.",
-	"forms-and-case-writes/whole-number-starting-answer-from-free-text":
-		"A follow-up saves free text to the property this whole-number question starts from. A word saved there can stop the form from opening. In CommCare HQ, you can store the free text in a different property or change where the number starts.",
 	"menus-and-case-lists/standalone-search-result-list-answer-without-web-apps":
 		"Android keeps the Search results without the answers that produced them. Remove this calculated column in CommCare HQ, or use this feature in a Web Apps-only app.",
 	"menus-and-case-lists/detail-max-select-value-above-101-on-android-only-app":
 		"Android cannot open the form from this several-case list. In CommCare HQ’s Case List settings, you can let workers choose one case at a time, or open the workflow in Web Apps if they need to choose several.",
 	"menus-and-case-lists/case-tile-group-path-through-a-scalar-index":
 		"A case tile’s group tries to read inside a case connection. Choose the connection itself in CommCare HQ’s Case List settings, save, then bring the app in again.",
-	"forms-and-case-writes/basic-update-key-with-a-cyrillic-letter":
-		"The form builder marks this Case Property name as an error because it contains a Cyrillic letter. In CommCare HQ, you can choose a name such as last_visit. If existing cases use this property, move its values before switching the mapping.",
-	"forms-and-case-writes/basic-update-key-with-an-accented-latin-name":
-		"The form builder marks this question’s accented Case Property name as an error. You can choose a property with unaccented letters in CommCare HQ. If existing cases use the accented property, move those values before switching the mapping.",
-	"application-and-settings/translations-generated-menu-audio-outside-installation-languages":
-		"A translated menu title uses a recording that a named installation leaves out. You can include the language that supplies the recording, or attach it in a language the installation already includes.",
-	"application-and-settings/translations-generated-menu-icon-outside-installation-languages":
-		"A translated menu icon uses a file that a named installation leaves out. You can include the language that supplies the file in that installation, or attach the icon in the language the installation already includes.",
-	"application-and-settings/translations-generated-menu-icon-only-in-media-map":
-		"A translation points to a menu icon that CommCare HQ leaves out of the release. You can attach the intended icon in that language, or clear the translation to use the menu’s usual icon.",
 	"expressions-and-data/bare-fingerprint-query-without-a-supplier":
 		"This Hidden Value reads a lookup count the form never receives, so the form cannot open on Android. In CommCare HQ, you can remove the calculation or check for a result before reading the count.",
-	"application-and-settings/translations-generated-menu-icon-without-mapping":
-		"A translation points to a missing menu icon file. You can attach the intended icon in that language, or clear the translation to use the menu’s usual icon.",
+	"questions/a-savetocase-create-with-no-case-type-or-no-case-name":
+		"A Save to Case question here creates a case with its Case Type or Case Name left empty, so CommCare stops every submission of the form, and once CommCare HQ's form builder saves the form, CommCare HQ won't build the app. You can fill in the Case Type and Case Name in CommCare HQ, or remove the question.",
 	"questions/video-inline-as-the-only-content-of-a-help-text":
 		"The inline video in this question’s help cannot play. Add help text and attach the file as a regular video, or move the inline video to the question label.",
 	"expressions-and-data/non-ascii-lookup-name-in-a-condition-hq-checks":
@@ -629,21 +636,29 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"A form here reads a lookup table tagged __proto__. CommCare HQ's form builder drops that table from the form when it saves it, and CommCare HQ then won't build the form. Reading the table from a case list, a column or a display condition instead keeps it working.",
 	"expressions-and-data/non-ascii-lookup-name-a-form-reads":
 		"A form here reads a lookup table whose export tag holds a letter outside unaccented a to z. CommCare HQ's form builder loses that table from the form when it saves, and CommCare HQ then won't build the form. Renaming the tag in CommCare HQ to unaccented letters, digits, _, . and - fixes it.",
-	"menus-and-case-lists/advanced-inline-search-without-entry-query":
-		"Opening this Advanced form opens the ordinary case list and skips Search. In CommCare HQ, you can make Search a separate step before the form.",
 };
 
 const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	"forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing":
+		"After this form is sent, it goes on to a form that opens a case of the kind this form creates in Save to Case. CommCare HQ's link doesn't hand the new case on, so Web Apps asks the worker to choose a case and Android opens that form on the case this form opened with. Nova can't hold this yet. In CommCare HQ, you can link to the destination's menu instead, so workers choose the case there.",
+	"forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under":
+		"This form's case list chooses several cases, and after it is sent, its link reads the ID CommCare HQ gives a case this form makes. CommCare HQ creates no case under that ID in a form like this, so Web Apps asks the worker to choose a case where the link opens the next form. Nova can't hold this yet. In CommCare HQ, you can link to the next form's menu instead, so workers choose the case there.",
+	"forms-and-case-writes/automatic-form-link-reading-the-form-s-own-case-of-another-type":
+		"After this form is sent, it goes on to a form that opens a different kind of case, with no case named on the link. CommCare HQ's link hands on the case this form opened with in its place, so Web Apps asks the worker to choose a case and Android opens that form on the case this form opened with. Nova can't hold this yet. In CommCare HQ, you can link to the destination's menu instead, so workers choose the case there.",
+	"expressions-and-data/session-data-fingerprintquery":
+		"This reads how many results an Android companion lookup returned in a place or a spelling Nova can't hold yet: a case list, a later selection, a display condition, an opening value in a form that keeps one named fingerprintquery, or a path written other than session/data/fingerprintquery with a position or filter only at its end. Written that way in a form or its links, the read comes in to Nova.",
+	"application-and-settings/translations-generated-key-anything-else":
+		"In one language, the app's translations name an image or recording here that Nova can't hold yet, such as a case list image whose address holds a NUL character.",
+	"application-and-settings/translations-generated-navigation-file-not-packaged":
+		"In one language, the app's translations name an icon or recording here that Nova can't hold yet. For example, its address holds a NUL character or starts as a web address that doesn't parse, or the item's own file is one Nova leaves out of the app.",
 	"forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or":
-		"This change follows a case link named user. A direct user link can carry this change when the app declares one ordinary destination case type. You can check which case type the case-opening form links to in CommCare HQ. If the change belongs on the worker’s own case, use the worker record action.",
+		"This change follows a case link named user that starts at, or reaches, a record CommCare keeps for case claims or case ownership. Nova can’t save through that link yet. In CommCare HQ, you can save the change from a form that opens the linked case itself. If the change belongs on the worker’s own case, use the worker record action.",
 	"forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix":
 		"This change needs a link that identifies one destination case. In CommCare HQ, you can declare one destination case type for each link in the case-opening form. If the path can still reach more than one case of that type, select the destination case directly.",
 	"forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case":
-		"This change saves through a link from a loaded record. In CommCare HQ, you can choose the starting record first and declare the destination of each parent or host link, or of one direct user link to a different ordinary case type when saving a regular property. For other links, select the destination record directly. If the change belongs on the worker’s own case, use the worker record action.",
-	"questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat":
-		"This form saves to the worker’s record from inside two repeats. In CommCare HQ, you can move the inner repeat to the form’s top level or save a single worker update after the repeats.",
-	"questions/savetocase-update-owner-condition":
-		"This condition changes the case’s owner. A value calculated from an answer can assign the case to an ID that belongs to no worker or group. In CommCare HQ, you can keep the submitting worker as owner, or use a condition that assigns a valid worker or group ID and checks that same assignment.",
+		"This change saves through a link that starts at the worker’s own record, uses a link name Nova can’t write yet, or reaches a record CommCare keeps for case claims or case ownership. In CommCare HQ, you can save the change from the selected case that holds the link, or select the destination record directly.",
+	"forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold":
+		"This form chooses its case through a case link name Nova can't hold yet. If you'd like to bring the app in now, you can choose a link name in CommCare HQ made of letters, digits or underscores that Web Apps and Android both read, such as parent.",
 	"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum":
 		"This case list sends a saved calculation to its Android companion. Depending on how Android is set up, the companion receives the calculation as written or its result. Nova can't hold both behaviors yet.",
 };
@@ -749,6 +764,8 @@ function manifestSentence(
 			);
 		return fixInHqSentence(subject, cause);
 	}
+	if (code === "questions/close-the-worker-record-in-save-to-case")
+		return "This form can close a worker’s own record. Nova brings in updates to worker records. You can review the close in CommCare HQ.";
 	const sentence =
 		(standing === "not-yet" ? NOT_YET_ENTRY_SENTENCES[code] : undefined) ??
 		FINDING_COPY[subject][standing];
@@ -808,6 +825,11 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		title: "Your account isn't part of this project space",
 		body: "CommCare HQ says your account is no member of {space}, so Nova can't read its apps.",
 		next: "You can ask an admin of {space} to add you, or choose another project space.",
+	},
+	"cannot-read-worker-data": {
+		title: "CommCare HQ refused access to worker data",
+		body: "Nova needs to read the lookup data that CommCare sends to a worker in {space}. CommCare HQ refused that request.",
+		next: "An admin of {space} can check Mobile App Access for your account. Then you can try again.",
 	},
 	"cannot-edit-apps": {
 		title: "Your account can't edit apps here",
@@ -939,30 +961,45 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		body: "The app points at {name}, and no platform that can run the rest of this app plays that file's format.",
 		next: "You can replace it in CommCare HQ with a PNG or JPEG picture, an MP3 sound or an H.264 MP4 video, then check again.",
 	},
+	"table-index-unusable": {
+		title: "CommCare cannot load this table’s index",
+		body: "CommCare HQ indexed the field {name}. CommCare cannot install a lookup index with this name on the worker’s device.",
+		next: "You can turn off indexing for this field in the lookup workbook in CommCare HQ, then check again.",
+	},
 	"table-rows-unreadable": {
 		title: "CommCare HQ couldn't send this table's rows",
 		body: "CommCare HQ listed the lookup table {name} and then couldn't send its rows. A row that holds a field with no value is one cause Nova knows of.",
 		next: "You can open the table in CommCare HQ and fill in or remove that row, then check again.",
+	},
+	"table-value-too-long": {
+		title: "CommCare cannot load a lookup value this long",
+		body: "A value in {name} exceeds CommCare’s storage limit on a worker’s device.",
+		next: "You can shorten it in CommCare HQ, then check again.",
+	},
+	"case-property-name-too-long": {
+		title: "CommCare HQ cannot receive this case property name",
+		body: "A case change writes a property whose name exceeds CommCare HQ’s 50,000-byte XML name limit.",
+		next: "You can shorten the property name in CommCare HQ, then check again.",
 	},
 	"table-cell-unrepresentable": {
 		title: "A lookup table holds a character CommCare can't carry",
 		body: "The lookup table {name} in {space} holds a character CommCare can't carry in a value.",
 		next: "You can take that character out in CommCare HQ, then check again.",
 	},
+	"android-search-choice-duplicate": {
+		title: "Android cannot display the selected answer",
+		body: "The Search field {name} in {space} offers two rows with the same saved value. When a worker picks that value, Android tries to select both rows and stops.",
+		next: "You can change the saved values or filter the choices so the rows are offered separately.",
+	},
+	"table-choice-filter-unverified": {
+		title: "A choice filter needs verification",
+		body: "A question reads {name} in {space}. Nova could not verify which rows a worker can reach together.",
+		next: "You can review the filter and its source rows in CommCare HQ.",
+	},
 	"table-choices-unusable": {
 		title: "A lookup table's rows can't be a question's choices",
-		body: "A question takes its choices from the lookup table {name} in {space}, and that table has no rows there, or has a row whose value is blank, starts or ends with a space or appears twice, or whose label is blank.",
+		body: "A question takes its choices from the lookup table {name} in {space}, and that table has no rows there, has a filter that cannot read a single value from a row, or has a reachable choice with a missing label, an empty code, whitespace in its code, several values for one column, or a code offered twice together.",
 		next: "You can change those rows in CommCare HQ, then check again.",
-	},
-	"table-has-no-fields": {
-		title: "A lookup table has no fields",
-		body: "The lookup table {name} in {space} has no fields, and Nova holds a lookup table only with at least one.",
-		next: "You can add a field to it in CommCare HQ, then check again.",
-	},
-	"table-field-repeated": {
-		title: "A lookup table has two fields of one name",
-		body: "The lookup table {name} in {space} has more than one field of that name, and Nova holds each field of a table under a name of its own.",
-		next: "You can rename or remove one of them in CommCare HQ, then check again.",
 	},
 	"no-platform-runs-everything": {
 		title: "No one platform runs this whole app",

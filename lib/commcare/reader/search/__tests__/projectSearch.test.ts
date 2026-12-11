@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { expandDoc, expandedFormSources } from "@/lib/commcare/expander";
 import { commtrackReasons } from "@/lib/commcare/planPrivileges";
+import { requiredProjectSpaceCapabilities } from "@/lib/commcare/projectSpaceCompatibility";
 import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
 import { plainColumn, projectSearchOf } from "@/lib/domain/modules";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
@@ -72,4 +73,105 @@ it("reads repeated service parameters as ordered values and publishes them under
 		}
 	}
 	expect(() => expandDoc(doc)).toThrow("Choose a project space");
+});
+
+it("keeps opaque parameter names on a project-supplied search", async () => {
+	const source = patients([plainColumn(uuid(1), "case_name", "Name")], {
+		search: {},
+	});
+	const names = ["parent/name", "visit/date window"];
+	const read = await readLists(source, {
+		edit(app) {
+			const config = app.modules[0].search_config;
+			config.case_search_endpoint_id = 17;
+			config.properties = names.map((name) => ({
+				doc_type: "CaseSearchProperty",
+				name,
+				label: { en: name },
+			}));
+		},
+	});
+	expect(closedCodes(read)).toEqual([]);
+	const doc = read.ctx.doc;
+	if (!doc) throw new Error("Expected the project Search to read.");
+	const menu = doc.modules[doc.moduleOrder[0]];
+	const service = projectSearchOf(menu);
+	if (!service) throw new Error("Expected an endpoint-bound Search.");
+	expect(menu.caseListConfig?.searchInputs.map(({ name }) => name)).toEqual(
+		names,
+	);
+	expect(
+		requiredProjectSpaceCapabilities(doc).map(({ id }) => id),
+	).not.toContain("related-case-search");
+	const emitted = expandDoc(doc, {
+		identity: targetWireIdentity(
+			[],
+			[],
+			[{ searchUuid: service.searchUuid, endpointId: 17 }],
+		),
+	});
+	expect(
+		emitted.modules[0].search_config.properties.map(({ name }) => name),
+	).toEqual(names);
+});
+
+it("keeps an address picker and its recipient on a project-supplied search", async () => {
+	const source = patients([plainColumn(uuid(1), "case_name", "Name")], {
+		search: {},
+	});
+	const read = await readLists(source, {
+		edit(app) {
+			const config = app.modules[0].search_config;
+			config.case_search_endpoint_id = 17;
+			config.properties = [
+				{
+					doc_type: "CaseSearchProperty",
+					name: "home",
+					label: { en: "Address" },
+					appearance: "address",
+					exclude: true,
+				},
+				{
+					doc_type: "CaseSearchProperty",
+					name: "district",
+					label: { en: "District" },
+					receiver_expression: "home-region",
+				},
+			];
+		},
+	});
+	expect(closedCodes(read)).toEqual([]);
+	const doc = read.ctx.doc;
+	const menu = read.ctx.draft.modules[0];
+	if (!doc || !menu) throw new Error("Expected an address-assisted search.");
+	const inputs = doc.modules[menu.uuid].caseListConfig?.searchInputs;
+	expect(inputs).toMatchObject([
+		{ kind: "address", name: "home", excludeFromRequest: true },
+		{
+			kind: "parameter",
+			name: "district",
+			sendAnswer: true,
+			addressReceiver: {
+				kind: "address",
+				source: inputs?.[0].uuid,
+				parts: ["region"],
+			},
+		},
+	]);
+	const search = projectSearchOf(doc.modules[menu.uuid]);
+	if (!search) throw new Error("Expected the original service binding.");
+	const config = expandDoc(doc, {
+		identity: targetWireIdentity(
+			[],
+			[],
+			[{ searchUuid: search.searchUuid, endpointId: 17 }],
+		),
+	}).modules[0].search_config;
+	expect(config).toMatchObject({
+		case_search_endpoint_id: 17,
+		properties: [
+			{ name: "home", appearance: "address", exclude: true },
+			{ name: "district", receiver_expression: "home-region" },
+		],
+	});
 });

@@ -131,7 +131,8 @@ export function searchInputRuntimeQuoteErrors(
 				const nativeMessage =
 					input &&
 					input.kind !== "hidden" &&
-					input.validation?.message === undefined
+					(input.validation?.message === undefined ||
+						input.validation.keepMessage === true)
 						? searchInputValidationMessage(input)
 						: undefined;
 				errors.set(name, wording ?? nativeMessage ?? validation.message);
@@ -307,6 +308,7 @@ function runtimeRejectionApplies(
 		...(environment.lookup === undefined
 			? []
 			: lookupXPathInstances(environment.lookup, {
+					fixtureIteration: session.fixtureIteration,
 					includeFixtureAliases: true,
 				})),
 	]);

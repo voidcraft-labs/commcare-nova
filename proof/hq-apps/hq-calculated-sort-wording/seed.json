@@ -1,0 +1,22 @@
+{
+	"catalog": [
+		{
+			"name": "patient",
+			"parent_type": null,
+			"relationship": null,
+			"index_identifier": null,
+			"properties": [
+				{
+					"name": "visits",
+					"data_type": "int",
+					"options": []
+				}
+			]
+		}
+	],
+	"values": {},
+	"userData": [],
+	"worker": {
+		"location": null
+	}
+}

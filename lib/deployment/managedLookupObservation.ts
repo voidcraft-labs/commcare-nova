@@ -58,6 +58,7 @@ const receiptSchema = z.strictObject({
 	rows: z.number().int().min(0),
 	assignedRows: z.number().int().min(0),
 	indexedFields: z.array(z.string()),
+	indexedDeclarations: z.array(z.number().int().nonnegative()).optional(),
 	workbookDigest: z.string(),
 	definitionDigest: z.string(),
 	contentDigest: z.string(),
@@ -95,6 +96,110 @@ export interface SelectedWorkbookEvidence {
 	signal: AbortSignal;
 }
 
+type SelectedWorkbookTarget = {
+	credentials: CommCareCredentials;
+	domain: string;
+	tag: string;
+	remoteId: string;
+	binding: string;
+	signal: AbortSignal;
+};
+
+/** Verify the full row and owner worksheet against an exact HQ table.
+ * The caller owns its memory lease and current Project/HQ authorization. */
+export async function withObservedSelectedWorkbook<T>(
+	bytes: Buffer,
+	target: SelectedWorkbookTarget,
+	use: (
+		evidence: Omit<SelectedWorkbookEvidence, "scopeDigest" | "revision">,
+	) => Promise<T>,
+): Promise<T> {
+	const { credentials, domain, tag, remoteId, binding, signal } = target;
+	if (bytes.length > sourceWorkbookBytes || !bytes.length) throw rejected();
+	let workbook: z.infer<typeof selectedLookupSheets>;
+	try {
+		workbook = selectedLookupSheets.parse(
+			await readSelectedWorkbookGrids(bytes, tag, signal),
+		);
+	} catch {
+		throw rejected();
+	}
+	const ids = lookupWorkbookCandidates(workbook);
+	const list = await listHqLookupTables(credentials, domain, {
+		cancel: signal,
+	});
+	if ("success" in list) throw rejected();
+	const peers = list.filter((candidate) => candidate.tag === tag);
+	const [table] = peers;
+	if (peers.length !== 1 || !table || table.id !== remoteId) throw rejected();
+	const cap = HQ_LOOKUP_TABLE_ROWS_MAX_BYTES;
+	let observed = await readSelectedHqLookupRows(credentials, domain, table, {
+		maxBytes: cap,
+		maxRows: ids.length,
+		cancel: signal,
+	});
+	if (
+		"success" in observed &&
+		observed.status === 500 &&
+		!observed.edgeRefusal &&
+		observed.cause === undefined &&
+		table.isGlobal
+	) {
+		observed = await readVerifiedGlobalLookupRows(credentials, domain, table, {
+			binding: binding,
+			candidates: ids,
+			maxBytes: cap,
+			cancel: signal,
+		});
+	}
+	if ("success" in observed || "kind" in observed) throw rejected();
+	try {
+		const workbookFacts = observeLookupWorkbook(table, observed.rows, workbook);
+		const principals = await lookupWorkbookPrincipals(
+			credentials,
+			domain,
+			workbookFacts.owners,
+			signal,
+		);
+		const owners = bindWorkbookOwners(workbookFacts, principals);
+		if (await verifyHqLookupDefinition(credentials, domain, table, signal))
+			throw rejected();
+		const receipt: SourceWorkbookReceipt = {
+			source: "selected-workbook",
+			tag: table.tag,
+			domain,
+			server: credentials.server,
+			remoteId: table.id,
+			observedAt: new Date().toISOString(),
+			rows: observed.rows.length,
+			assignedRows: owners.filter((row) =>
+				Object.values(row.owners).some((list) => list.length > 0),
+			).length,
+			indexedFields: workbookFacts.indexedFields,
+			...(workbookFacts.indexedDeclarations && {
+				indexedDeclarations: workbookFacts.indexedDeclarations,
+			}),
+			workbookDigest: workbookFacts.workbookDigest,
+			definitionDigest: lookupSourceDefinitionDigest(
+				credentials,
+				domain,
+				table,
+			),
+			contentDigest: canonicalLookupTable(table, observed.rows).digest,
+		};
+		return await use({
+			receipt,
+			owners,
+			rows: observed.rows,
+			table,
+			credentials,
+			signal,
+		});
+	} finally {
+		giveBackHeld("text", observed.bytes);
+	}
+}
+
 /** A fresh upload stays within the selected source memory lease. An action using
  * this evidence must obtain its own current grant before any disclosure or write. */
 export async function withFreshSelectedWorkbook<T>(
@@ -120,113 +225,32 @@ export async function withFreshSelectedWorkbook<T>(
 				grant.creds.username !== initial.username
 			)
 				throw rejected();
-			let workbook: z.infer<typeof selectedLookupSheets>;
-			try {
-				workbook = selectedLookupSheets.parse(
-					await readSelectedWorkbookGrids(bytes, local.tag, lease.signal),
-				);
-			} catch {
-				throw rejected();
-			}
-			const ids = lookupWorkbookCandidates(workbook);
-			const list = await listHqLookupTables(grant.creds, domain, {
-				cancel: lease.signal,
-			});
-			if ("success" in list) throw rejected();
-			const peers = list.filter((candidate) => candidate.tag === local.tag);
-			const [table] = peers;
-			if (peers.length !== 1 || !table || table.id !== local.hq_remote_id)
-				throw rejected();
-			const cap = HQ_LOOKUP_TABLE_ROWS_MAX_BYTES;
-			let observed = await readSelectedHqLookupRows(
-				grant.creds,
-				domain,
-				table,
-				{ maxBytes: cap, maxRows: ids.length, cancel: lease.signal },
-			);
-			if (
-				"success" in observed &&
-				observed.status === 500 &&
-				!observed.edgeRefusal &&
-				observed.cause === undefined &&
-				table.isGlobal
-			) {
-				observed = await readVerifiedGlobalLookupRows(
-					grant.creds,
-					domain,
-					table,
-					{
-						binding: initial.scopeDigest,
-						candidates: ids,
-						maxBytes: cap,
-						cancel: lease.signal,
-					},
-				);
-			}
-			if ("success" in observed || "kind" in observed) throw rejected();
-			try {
-				const workbookFacts = observeLookupWorkbook(
-					table,
-					observed.rows,
-					workbook,
-				);
-				const principals = await lookupWorkbookPrincipals(
-					grant.creds,
-					domain,
-					workbookFacts.owners,
-					lease.signal,
-				);
-				const owners = bindWorkbookOwners(workbookFacts, principals);
-				if (
-					await verifyHqLookupDefinition(
-						grant.creds,
-						domain,
-						table,
-						lease.signal,
-					)
-				)
-					throw rejected();
-				const receipt: SourceWorkbookReceipt = {
-					source: "selected-workbook",
-					tag: table.tag,
-					domain,
-					server: grant.creds.server,
-					remoteId: table.id,
-					observedAt: new Date().toISOString(),
-					rows: observed.rows.length,
-					assignedRows: owners.filter((row) =>
-						Object.values(row.owners).some((list) => list.length > 0),
-					).length,
-					indexedFields: workbookFacts.indexedFields,
-					workbookDigest: workbookFacts.workbookDigest,
-					definitionDigest: lookupSourceDefinitionDigest(
-						grant.creds,
-						domain,
-						table,
-					),
-					contentDigest: canonicalLookupTable(table, observed.rows).digest,
-				};
-				const current = await withAppTx((tx) =>
-					lockInventoryScope(tx, access, purpose),
-				);
-				if (
-					current.scopeDigest !== initial.scopeDigest ||
-					current.revision !== initial.revision
-				)
-					return sourceChanged();
-				return await use({
-					receipt,
-					owners,
-					rows: observed.rows,
-					table,
+			return withObservedSelectedWorkbook(
+				bytes,
+				{
 					credentials: grant.creds,
-					scopeDigest: initial.scopeDigest,
-					revision: initial.revision,
+					domain,
+					tag: local.tag,
+					remoteId: local.hq_remote_id,
+					binding: initial.scopeDigest,
 					signal: lease.signal,
-				});
-			} finally {
-				giveBackHeld("text", observed.bytes);
-			}
+				},
+				async (evidence) => {
+					const current = await withAppTx((tx) =>
+						lockInventoryScope(tx, access, purpose),
+					);
+					if (
+						current.scopeDigest !== initial.scopeDigest ||
+						current.revision !== initial.revision
+					)
+						return sourceChanged();
+					return use({
+						...evidence,
+						scopeDigest: initial.scopeDigest,
+						revision: initial.revision,
+					});
+				},
+			);
 		});
 	} catch (error) {
 		if (error instanceof LookupWorkbookMismatch) throw rejected();

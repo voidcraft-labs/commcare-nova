@@ -38,8 +38,12 @@
 import {
 	type BlueprintDoc,
 	effectiveSimpleSearchModeKind,
+	hiddenSearchFieldBlankPickers,
 	type Module,
 	multiSelectSearchInputRefusal,
+	OWNER_BLANK_REFUSAL,
+	projectParameterBlankRefusal,
+	type SearchInputDef,
 	type SimpleSearchInputDef,
 	searchForBlankRefusal,
 	type Uuid,
@@ -58,6 +62,13 @@ export function searchInputViaModeCompatibility(
 	const errors: ValidationError[] = [];
 	for (let i = 0; i < inputs.length; i++) {
 		const input = inputs[i];
+		// A project search's field sends its answer under its own name, so only
+		// the owner's search for blank is refused there.
+		if (input.kind === "parameter" && input.allowBlank === true) {
+			const reason = projectParameterBlankRefusal(input, inputs);
+			if (reason !== undefined)
+				errors.push(searchForBlankError(mod, moduleUuid, inputs, i, reason));
+		}
 		if (input.kind !== "simple") continue;
 		// Resolve the effective mode kind, applying the same default
 		// the runtime preview applies. The `date-range` type's default
@@ -81,46 +92,24 @@ export function searchInputViaModeCompatibility(
 		// as "the property is blank". `searchForBlankRefusal` is the one home of
 		// which shapes ride the bare prompt that match runs on.
 		const blankRefusal =
-			input.allowBlank === true ? searchForBlankRefusal(input) : undefined;
+			input.allowBlank === true
+				? searchForBlankRefusal(input, inputs)
+				: undefined;
 		if (blankRefusal !== undefined)
 			errors.push(
-				validationError(
-					"CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY",
-					"module",
-					`Search input "${input.label || input.name}" (input #${i + 1}, name "${input.name}") on module "${mod.name}" lets workers search for blank, but ${blankRefusal.charAt(0).toLowerCase()}${blankRefusal.slice(1)} The blank rides beside the answer under the prompt's own key, and only CommCare HQ's match of that key against the property it names reads it as "the property is blank"; a field matched through \`_xpath_query\` reads the blank as part of its answer and finds nothing. Turn off \`allowBlank\`, or make the field search its own property by its own name with exact matching or a date range.`,
-					{ moduleUuid, moduleName: mod.name },
-					{
-						slot: `caseListConfig.searchInputs[${i}].allowBlank`,
-						inputName: input.name,
-						inputUuid: input.uuid,
-						reason: blankRefusal,
-					},
-				),
+				searchForBlankError(mod, moduleUuid, inputs, i, blankRefusal),
 			);
-		// A `multi-select` prompt stores every chosen value in one
-		// `#,#`-joined answer. Only CCHQ's bare-prompt route splits
-		// that answer into repeated query parameters (an any-of match on
-		// the property named by the prompt key). The `_xpath_query`
-		// route compares one string, so every shape that would need it
-		// (a related case, a prompt named differently from its property,
-		// or an attribute-backed property such as `status`) has no
-		// faithful wire form. `multiSelectSearchInputRefusal` is the one home
-		// of that decision, so the builder withholds exactly these shapes.
-		if (
-			takesMultipleSearchChoices(input.type) &&
-			multiSelectSearchInputRefusal(input) !== undefined
-		) {
+		// HQ splits a joined choice answer on the bare-prompt route, including a
+		// physical parent path. An authored XPath condition sees one string.
+		const multiSelectRefusal = takesMultipleSearchChoices(input.type)
+			? multiSelectSearchInputRefusal(input)
+			: undefined;
+		if (multiSelectRefusal !== undefined) {
 			errors.push(
 				validationError(
 					"CASE_LIST_MULTI_SELECT_INPUT_NEEDS_DIRECT_MATCH",
 					"module",
-					`Search input "${input.label || input.name}" (input #${i + 1}, name "${input.name}") on module "${mod.name}" lets workers pick several values, but it ${
-						viaIsCrossWalk
-							? `reads a related case's property "${input.property}"`
-							: nameDiverges
-								? `targets the case property "${input.property}" under a different name`
-								: `targets "${input.property}", which CommCare stores as case metadata rather than a case property`
-					}. CommCare matches a multiple-choice answer only when the prompt is named after a plain property on the searched case itself, so this shape has no search that honors every chosen value. Name the input "${input.property}" and search the current case, switch it to a single-choice \`select\`, or convert it to the advanced arm and author the predicate.`,
+					`Search input "${input.label || input.name}" (input #${i + 1}, name "${input.name}") on module "${mod.name}" lets workers pick several values. ${multiSelectRefusal}`,
 					{ moduleUuid, moduleName: mod.name },
 					{
 						slot: `caseListConfig.searchInputs[${i}]`,
@@ -128,6 +117,7 @@ export function searchInputViaModeCompatibility(
 						inputUuid: input.uuid,
 						viaKind: via?.kind ?? "absent",
 						nameDiverges: nameDiverges ? "true" : "false",
+						reason: multiSelectRefusal,
 					},
 				),
 			);
@@ -160,6 +150,56 @@ export function searchInputViaModeCompatibility(
 		}
 	}
 	return errors;
+}
+
+/**
+ * The finding for a Search field that lets workers search for blank where the
+ * blank can't ride (`searchForBlankRefusal`, `projectParameterBlankRefusal`).
+ * A hidden field searches for blank only because a shown address picker's box
+ * ticks it (`hiddenSearchFieldBlankPickers`), so its finding names that box,
+ * the true cause, and the detail `blankPicker` carries the picker's label.
+ */
+function searchForBlankError(
+	mod: Module,
+	moduleUuid: Uuid,
+	inputs: readonly SearchInputDef[],
+	index: number,
+	reason: string,
+): ValidationError {
+	const input = inputs[index];
+	if (input.kind !== "simple" && input.kind !== "parameter")
+		throw new Error(
+			"Only a simple or project search field searches for blank.",
+		);
+	const picker =
+		input.hidden === true
+			? hiddenSearchFieldBlankPickers(input, inputs)[0]
+			: undefined;
+	const pickerLabel =
+		picker === undefined ? undefined : picker.label || picker.name;
+	const owner = reason === OWNER_BLANK_REFUSAL;
+	const descriptor = `Search input "${input.label || input.name}" (input #${index + 1}, name "${input.name}") on module "${mod.name}"`;
+	const lowered = `${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
+	const message =
+		pickerLabel !== undefined
+			? `${descriptor} is hidden and lets workers search for blank, and in Web Apps the blank checkbox of address field "${pickerLabel}" ticks it once its choices refresh, but ${lowered} Turn off \`allowBlank\` on this field, or turn off \`allowBlank\` on address field "${pickerLabel}" or hide that field.`
+			: owner
+				? `${descriptor} lets workers search for blank, but ${lowered} Turn off \`allowBlank\` on this field.`
+				: `${descriptor} lets workers search for blank, but ${lowered} The blank rides beside the answer under the prompt's own key, and only CommCare HQ's match of that key against the property it names reads it as "the property is blank"; a field matched through \`_xpath_query\` reads the blank as part of its answer and finds nothing. Turn off \`allowBlank\`, or make the field search its own property by its own name with exact matching or a date range.`;
+	return validationError(
+		"CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY",
+		"module",
+		message,
+		{ moduleUuid, moduleName: mod.name },
+		{
+			slot: `caseListConfig.searchInputs[${index}].allowBlank`,
+			inputName: input.name,
+			inputUuid: input.uuid,
+			reason,
+			...(pickerLabel !== undefined && { blankPicker: pickerLabel }),
+			...(owner && { ownerFilter: "true" }),
+		},
+	);
 }
 
 /**

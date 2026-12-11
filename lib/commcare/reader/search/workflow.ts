@@ -7,7 +7,7 @@
 import type { OrdinaryCaseSearchConfig } from "@/lib/domain/modules";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import { searchWireShape } from "../../suite/case-search/searchWireShape";
-import { type Claim, defineClaims, drop, refuse, take } from "../claims";
+import { type Claim, defineClaims, refuse, take } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
 import { isJsonObject, type JsonCursor } from "../jsonCursor";
 
@@ -68,12 +68,16 @@ export const WORKFLOW_CLAIMS = {
 			),
 		},
 	),
+	noSearchRows: defineClaims(
+		"search.workflow.noSearchRows",
+		triple("inline-preference-without-search-rows"),
+	),
 	other: defineClaims("search.workflow.other", {
 		classic: refuse(
 			`${S}workflow-legacy-classic-auto-launch-false-in-an-app-with`,
 			"schema:CaseSearch.auto_launch",
 		),
-		inlineWithoutLaunch: drop(
+		inlineWithoutLaunch: take(
 			`${S}inline-search-true-with-auto-launch-false`,
 			"schema:CaseSearch.inline_search",
 		),
@@ -96,7 +100,7 @@ export function searchPlace(module: DraftModule): HqPlace {
 /** The workflow slots one menu's booleans read into. */
 export type SearchWorkflow = Pick<
 	OrdinaryCaseSearchConfig,
-	"workflow" | "formsReadSearch"
+	"workflow" | "formsReadSearch" | "inactiveFormsReadSearch"
 >;
 
 /** Whether a menu offers search: `properties` or `default_properties` not empty
@@ -167,7 +171,8 @@ export function readSearchWorkflow(
 			...(inline && { formsReadSearch: true as const }),
 		};
 	} else {
-		if (inline) config.drop("inline_search", W.other.inlineWithoutLaunch);
+		if (inline)
+			config.take("inline_search", W.other.inlineWithoutLaunch, Boolean).value;
 		if (ctx.input.source.cloudcareEnabled) {
 			// `auto_launch: false` is the model's default, which no claim records.
 			ctx.accounting.finding(W.other.classic, config.place);
@@ -178,6 +183,7 @@ export function readSearchWorkflow(
 		config.take("default_search", claims.defaultSearch, Boolean).value;
 		workflow = {
 			workflow: defaultSearch ? "listFirstWithDefaultResults" : "listFirst",
+			...(inline && { inactiveFormsReadSearch: true as const }),
 		};
 	}
 	// The booleans the projection writes for the reading are the stored ones.
@@ -185,7 +191,7 @@ export function readSearchWorkflow(
 	if (
 		shape.autoLaunch !== autoLaunch ||
 		shape.defaultSearch !== defaultSearch ||
-		shape.inlineSearch !== (autoLaunch && inline)
+		(shape.inlineSearch || workflow.inactiveFormsReadSearch === true) !== inline
 	) {
 		ctx.accounting.circumstance("unrecognized", config.place, {
 			name: "schema:CaseSearch.auto_launch",

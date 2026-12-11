@@ -11,6 +11,7 @@ import {
 	type Module,
 	NEW_APP_SETTINGS,
 	plainColumn,
+	type Uuid,
 } from "@/lib/domain";
 import {
 	formField,
@@ -129,6 +130,36 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 		expect(plan.capabilities[0]?.featureFlags[0]?.namespace).toBe("domain");
 		expect(plan.advisories[0]?.advisory.id).toBe("large-search-performance");
 	});
+
+	it.each([
+		["parameter", "parent/name", true, true],
+		["hidden", "parent/village", true, true],
+		["parameter", "parent/village", false, false],
+		["parameter", "parent/@case_id", true, false],
+	] as const)(
+		"checks related lookups for %s %s sending %s",
+		(kind, name, sends, required) => {
+			const patient = module({ caseSearchConfig: {} });
+			const config = patient.caseListConfig;
+			if (!config) throw new Error("The fixture needs a case list.");
+			const base = {
+				uuid: testUuid("related-parameter"),
+				name,
+				label: "Related record",
+			};
+			config.searchInputs = [
+				kind === "hidden"
+					? { ...base, kind, ...(sends && { sendAnswer: true }) }
+					: { ...base, kind, type: "text", sendAnswer: sends },
+			];
+			const capabilities = requiredProjectSpaceCapabilities(
+				doc({ modules: { [patient.uuid]: patient } }),
+			);
+			expect(capabilities.some(({ id }) => id === "related-case-search")).toBe(
+				required,
+			);
+		},
+	);
 
 	it("adds advanced Search only for a field starting value", () => {
 		const nameColumn = plainColumn(
@@ -418,6 +449,8 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 		const linkDoc = (
 			options: {
 				readonly via?: typeof parentVia;
+				readonly fromLinkedRecord?: true;
+				readonly hiddenLink?: Uuid;
 				readonly patientColumns?: Column[];
 				readonly householdColumns?: Column[];
 				readonly fields?: readonly Field[];
@@ -457,7 +490,15 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 								uuid: testUuid("operation-own"),
 								id: "own",
 								action: "own",
-								writes: [linkWrite(options.via)],
+								writes: [
+									{
+										...linkWrite(options.via),
+										...(options.hiddenLink && {
+											value: term({ kind: "field", uuid: options.hiddenLink }),
+										}),
+										...(options.fromLinkedRecord && { fromLinkedRecord: true }),
+									},
+								],
 							},
 						],
 					},
@@ -484,6 +525,54 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 			expect(linkWriteDestinations(linkDoc({ via: parentVia }))).toEqual([
 				HOUSEHOLD,
 			]);
+		});
+
+		it("requires file access when a runtime-linked destination's address is shown", () => {
+			const options = { via: parentVia, fromLinkedRecord: true as const };
+			const input = linkDoc({
+				...options,
+				householdColumns: [plainColumn(columnUuid, "photo", "Photo")],
+			});
+			expect(linkWriteDestinations(input)).toEqual([
+				{ caseType: null, property: "photo" },
+			]);
+			expect(capabilityIds(input)).toEqual(["attachment-links"]);
+			expect(
+				capabilityIds(
+					linkDoc({
+						...options,
+						householdColumns: [plainColumn(columnUuid, "other", "Other")],
+					}),
+				),
+			).toEqual([]);
+		});
+
+		it("requires file access when a linked case shows a copy of a Hidden Value attachment address", () => {
+			const address = testUuid("photo-address");
+			const input = linkDoc({
+				via: parentVia,
+				fromLinkedRecord: true,
+				hiddenLink: copyUuid,
+				householdColumns: [plainColumn(columnUuid, "photo", "Photo")],
+				fields: [
+					{
+						kind: "hidden",
+						uuid: address,
+						id: "photo_address",
+						calculate: term({ kind: "capture-link", field: photoUuid }),
+					},
+					{
+						kind: "hidden",
+						uuid: copyUuid,
+						id: "address_copy",
+						calculate: term({ kind: "field", uuid: address }),
+					},
+				],
+			});
+			expect(linkWriteDestinations(input)).toEqual([
+				{ caseType: null, property: "photo" },
+			]);
+			expect(capabilityIds(input)).toEqual(["attachment-links"]);
 		});
 
 		it("asks nothing where nothing shows it", () => {

@@ -816,6 +816,9 @@ export const KIND_BUILDERS: { readonly [K in Expression["kind"]]: Builder } = {
 			? fc.constant({ kind: "here" })
 			: undefined,
 	"case-list-lookup-count": () => undefined,
+	"case-list-lookup-counts": () => undefined,
+	// The coverage check gives this leaf to the columns that have its locale binding.
+	"detail-language": () => undefined,
 	"case-list-search-text": (request) =>
 		gives(request, "text")
 			? fc.constant({ kind: "case-list-search-text" })
@@ -837,6 +840,7 @@ export const KIND_BUILDERS: { readonly [K in Expression["kind"]]: Builder } = {
 	cases: () => undefined,
 	"table-rows": () => undefined,
 	"worker-groups": () => undefined,
+	"filtered-nodes": () => undefined,
 	locations: () => undefined,
 	"selected-cases": () => undefined,
 	project: (request) =>
@@ -913,6 +917,8 @@ export const RECORD_KIND_COVERAGE: Partial<Record<Expression["kind"], string>> =
 		"table-lookup": "The corpus holds no lookup table.",
 		"table-rows": "The corpus holds no lookup table.",
 		"worker-groups": "Worker group row queries need the device fixture.",
+		"filtered-nodes":
+			"Form choice paths evaluate their leaf predicates in the selected node.",
 		locations: "No record slot reads places.",
 		"selected-cases": "Only form logic reads the cases a worker chose.",
 		call: "The record rule set has no function call.",
@@ -920,6 +926,8 @@ export const RECORD_KIND_COVERAGE: Partial<Record<Expression["kind"], string>> =
 		"choice-name": "Only form logic reads a choice's name.",
 		"case-list-lookup-count":
 			"Only a form opening directly from a companion lookup can read its count.",
+		"case-list-lookup-counts":
+			"The ordered lookup result counts are available only in a form.",
 		"case-list-search-text": "The record dialect has no spelling for it.",
 		"case-text":
 			"Only a calculated column with translated text reads one of its pieces.",

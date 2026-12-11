@@ -203,6 +203,10 @@ const READINGS: Record<
 		kind: "sentence",
 		texts: [copy.TABLE_TAKEN_OVER_MEANWHILE],
 	},
+	HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED: {
+		kind: "sentence",
+		texts: [copy.HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED],
+	},
 	managedTableUnrepresentable: {
 		kind: "sentence",
 		texts: [copy.managedTableUnrepresentable("notes")],
@@ -480,14 +484,6 @@ const READINGS: Record<
 		kind: "sentence",
 		texts: [copy.managedTablePastInlineItem("districts")],
 	},
-	MANAGED_TABLE_NO_COLUMNS: {
-		kind: "sentence",
-		texts: [copy.MANAGED_TABLE_NO_COLUMNS],
-	},
-	managedTableNoColumnsItem: {
-		kind: "sentence",
-		texts: [copy.managedTableNoColumnsItem("districts")],
-	},
 	managedTableNameItem: {
 		kind: "sentence",
 		texts: [copy.managedTableNameItem("districts", "2nd name")],
@@ -605,9 +601,17 @@ const READINGS: Record<
 		kind: "sentence",
 		texts: [copy.SEPARATE_TABLE_NO_READERS],
 	},
-	SEPARATE_TABLE_ASSIGNED: {
+	CONFIRM_HQ_WORKBOOK_DOWNLOAD: {
 		kind: "sentence",
-		texts: [copy.SEPARATE_TABLE_ASSIGNED],
+		texts: [copy.CONFIRM_HQ_WORKBOOK_DOWNLOAD],
+	},
+	HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED: {
+		kind: "sentence",
+		texts: [copy.HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED],
+	},
+	SEPARATE_TABLE_SOURCE_WORKBOOK: {
+		kind: "sentence",
+		texts: [copy.SEPARATE_TABLE_SOURCE_WORKBOOK],
 	},
 	SEPARATE_TABLE_TOO_LARGE: {
 		kind: "sentence",

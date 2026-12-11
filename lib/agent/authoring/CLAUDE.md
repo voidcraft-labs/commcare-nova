@@ -214,6 +214,21 @@ and CSQL representability refuses it anywhere but opposite `=` or `!=`.
 `recordRoundTrip.ts::recordDialectRoundTrip` is the dialect's own law as a
 function, which the reader of CommCare HQ's apps is handed so it holds no
 record tree this dialect cannot print and read back.
+Search also accepts `search-terms()` for the native empty or typed set and
+`search-value(<value>)` for one decoded value. `search-json('<value>')` keeps an
+integer or floating-point spelling, or an object term, as the Search index
+receives it. For example, `search-terms(search-json('1'), search-json('1.0'))`
+matches both stored spellings. A blank scalar can match an absent property.
+An empty text member of a set matches a stored empty term.
+
+`search-template(<text>, <answer>, <text>, …)` keeps substitutions at their
+written positions in the JSON that Search decodes. Use literal pieces around
+the calculated values. An interval supplied by an expression can be the third
+argument of `date-add` in a server Search condition. The interval must yield
+one of `seconds`, `minutes`, `hours`, `days`, `weeks`, `months`, or `years`.
+`ancestor-id(ancestor('parent'), <value>)` tests the linked ID on the case.
+The value can be one ID or a native list of IDs. An ordinary related-case
+condition reads the case at the other end of the link.
 
 Preparation runs inside the authorized workspace invocation. Agent and MCP workspaces retain incomplete construction privately; saving
 passes the full canonical gate. Builder edits retain their immediate canonical
@@ -242,7 +257,7 @@ surfaces report truthfully without inviting a retry. On the canonical side a
 tagged union is read by its discriminator, never by re-running every variant's
 refinements.
 
-Read results use the same authored content shapes accepted by edits.
+Read results use the same authored content shapes accepted by edits. A part of a case change that `updateCaseOperation`'s input has no place for (a fact the change keeps, most from CommCare HQ, that an edit leaves as it is) is moved out of the change into its `readOnly`, keyed by path; `readOnlyOperationPaths` (`tools/case-operations/shared.ts`) derives the paths from the input schemas themselves, so the change a read gives is one an edit can send back after its address and read-only keys are dropped.
 `getCaseProperty` reads one exact catalog definition. `updateCaseProperty`
 merges an explicit patch into that definition under the workspace gate; null
 clears optional settings and omission preserves them. Type conversion remains

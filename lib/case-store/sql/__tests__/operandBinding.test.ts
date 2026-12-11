@@ -25,45 +25,87 @@ import {
 	arith,
 	between,
 	coalesce,
+	concat,
+	count,
 	dateAdd,
 	dateCoerce,
 	datetimeCoerce,
+	double,
 	eq,
 	formatDate,
 	gt,
 	ifExpr,
 	isIn,
 	literal,
+	lte,
+	match,
+	matchAll,
+	matchNone,
 	now,
 	prop,
+	subcasePath,
 	switchCase,
 	switchExpr,
+	tableColumn,
+	tableLookup,
 	term,
 	today,
+	within,
 } from "@/lib/domain/expression/builders";
+import type { CaseReading } from "@/lib/domain/expression/temporalType";
+import {
+	CALL_FUNCTIONS,
+	type CallFunction,
+	MATCH_MODES,
+} from "@/lib/domain/expression/types";
+import {
+	FUNCTION_ROWS,
+	type FunctionRow,
+} from "@/lib/domain/expression/vocabulary/functions";
+import type { CoreFunctionName } from "@/lib/domain/expression/vocabulary/names.generated";
+import {
+	FUNCTION_VECTORS,
+	type VectorValue,
+	vectorRepeat,
+} from "@/lib/domain/expression/vocabulary/vectors";
+import {
+	lookupColumnIdSchema,
+	lookupTableIdSchema,
+} from "@/lib/domain/lookupIds";
 import { proseText } from "@/lib/domain/prose";
 import type { SharedOperandScope } from "../bindOnce";
 import {
 	compileDeviceTextExpression,
 	compileExpression,
+	compileRecordColumnValue,
 	type ExpressionCompileContext,
 } from "../compileExpression";
 import { compileIntervalText } from "../compileIntervalText";
-import { compilePredicate } from "../compilePredicate";
+import { compileListFilter, compilePredicate } from "../compilePredicate";
 import { coreSortNumber } from "../coreSortNumber";
 import type { Database } from "../database";
+import { subqueriesOf } from "../statementDb";
 
-const db = new Kysely<Database>({
-	dialect: {
-		createAdapter: () => new PostgresAdapter(),
-		createDriver: () => new DummyDriver(),
-		createIntrospector: (instance) => new PostgresIntrospector(instance),
-		createQueryCompiler: () => new PostgresQueryCompiler(),
-	},
-});
+const db = subqueriesOf(
+	new Kysely<Database>({
+		dialect: {
+			createAdapter: () => new PostgresAdapter(),
+			createDriver: () => new DummyDriver(),
+			createIntrospector: (instance) => new PostgresIntrospector(instance),
+			createQueryCompiler: () => new PostgresQueryCompiler(),
+		},
+	}),
+);
 afterAll(() => db.destroy());
 
-const PROPERTIES = ["visited", "born", "note", "count"] as const;
+const PROPERTIES = [
+	"visited",
+	"born",
+	"note",
+	"count",
+	"slot",
+	"tags",
+] as const;
 const SCHEMAS = new Map<string, CaseType>([
 	[
 		"patient",
@@ -74,9 +116,18 @@ const SCHEMAS = new Map<string, CaseType>([
 				{ name: "born", label: proseText("Born"), data_type: "date" },
 				{ name: "note", label: proseText("Note"), data_type: "text" },
 				{ name: "count", label: proseText("Count"), data_type: "int" },
+				{ name: "slot", label: proseText("Slot"), data_type: "time" },
+				{ name: "tags", label: proseText("Tags"), data_type: "multi_select" },
+				{ name: "place", label: proseText("Place"), data_type: "geopoint" },
+				...[0, 1, 2, 3, 4, 5].map((position) => ({
+					name: vectorRepeat(position),
+					label: proseText(vectorRepeat(position)),
+					data_type: "text" as const,
+				})),
 			],
 		},
 	],
+	["visit", { name: "visit", parent_type: "patient", properties: [] }],
 ]);
 
 function contextIn(zone: string): ExpressionCompileContext {
@@ -94,8 +145,7 @@ function contextIn(zone: string): ExpressionCompileContext {
 	};
 }
 
-const read = (property: (typeof PROPERTIES)[number]) =>
-	term(prop("patient", property));
+const read = (property: string) => term(prop("patient", property));
 
 /** Every date operand the case store formats, with how many property reads
  *  it holds, and how many its own column holds: a stored date and time's
@@ -156,16 +206,27 @@ const PATTERNS = [
 	"%Y %y %m %n %B %b %d %e %H %h %M %S %3 %A %a %w %Z",
 ];
 
-/** How many times one property read names its key: the JSON reads and the
- *  declared-type lookup of the text a worker reads. */
-const KEY_NAMES_PER_READ = 4;
+/** How many times one property read names its key: the restored text a
+ *  device reads tests the leaf's JSON type, looks up its declared type,
+ *  prints a decimal, strips a legacy clock's `Z` and joins a choice list,
+ *  each from the leaf, and a selection's read tests for a stored list
+ *  first. A fixed count per read, which `reads one property's key a fixed
+ *  number of times` holds for every type in every reading. */
+const MAX_KEY_NAMES_PER_READ = 12;
+/** The same, for the date operands' properties. */
+const KEY_NAMES_PER_READ = Math.max(
+	...(["visited", "born", "note", "count"] as const).map((property) =>
+		keyNames(compiled(compileExpression(read(property), contextIn("UTC")))),
+	),
+);
 /** One comparison or sort term over one operand: the largest, every token
  *  formatted from a date plus a property's months and compared with a
- *  number, is about 13 KB. Each further comparison of the same operand (an
+ *  number, is about 14.5 KB, its two property reads restoring the device's
+ *  text (about 1.4 KB each). Each further comparison of the same operand (an
  *  `in` item, a second bound, Core's second number term) adds what it
  *  compares the operand with, never the operand again. */
-const MAX_BYTES = 14_000;
-const MAX_PARAMETERS = 300;
+const MAX_BYTES = 15_000;
+const MAX_PARAMETERS = 330;
 const FURTHER_COMPARISON_BYTES = 3_000;
 const FURTHER_COMPARISON_PARAMETERS = 60;
 
@@ -188,6 +249,19 @@ function embeddings(query: CompiledSql, operand: CompiledSql): number {
 	return text(query).split(text(operand)).length - 1;
 }
 
+/** How many times `query` names a counted property's key. */
+function keyNames(query: CompiledSql): number {
+	return (
+		PROPERTIES.reduce(
+			(total, property) => total + query.sql.split(`'${property}'`).length - 1,
+			0,
+		) +
+		query.parameters.filter((parameter) =>
+			(PROPERTIES as readonly unknown[]).includes(parameter),
+		).length
+	);
+}
+
 function expectBounded(
 	expression: SqlExpression<unknown>,
 	reads: number,
@@ -207,15 +281,7 @@ function expectQueryBounded(
 ) {
 	if (operand !== undefined)
 		expect(embeddings(query, operand), `${label}: operand embedded`).toBe(1);
-	const keyNames =
-		PROPERTIES.reduce(
-			(total, property) => total + query.sql.split(`'${property}'`).length - 1,
-			0,
-		) +
-		query.parameters.filter((parameter) =>
-			(PROPERTIES as readonly unknown[]).includes(parameter),
-		).length;
-	expect(keyNames, `${label}: property key named`).toBeLessThanOrEqual(
+	expect(keyNames(query), `${label}: property key named`).toBeLessThanOrEqual(
 		reads * KEY_NAMES_PER_READ,
 	);
 	expect(query.sql.length, `${label}: SQL bytes`).toBeLessThanOrEqual(
@@ -287,6 +353,23 @@ function sortKeysOver(value: Expression): readonly SortKey[] {
 			],
 			...order,
 		},
+		{
+			kind: "case-mapping",
+			expression: value,
+			allLabels: true,
+			rows: [
+				{ match: "exact", value: "2026-03-01", result: "1" },
+				{ match: "selected", value: "2026", result: "2" },
+			],
+			...order,
+		},
+		{
+			kind: "distance",
+			valueId: "distance",
+			expression: value,
+			comparator: "decimal",
+			...order,
+		},
 	];
 }
 
@@ -307,6 +390,24 @@ function orderedBy(key: SortKey, ctx: ExpressionCompileContext) {
 		query = query.orderBy(part.expression, part.direction);
 	return query.compile();
 }
+
+it("reads one property's key a fixed number of times", () => {
+	expect(KEY_NAMES_PER_READ).toBeGreaterThan(0);
+	expect(KEY_NAMES_PER_READ).toBeLessThanOrEqual(MAX_KEY_NAMES_PER_READ);
+	for (const reading of ["casedb", "results", "search"] as const)
+		for (const property of PROPERTIES)
+			expect(
+				keyNames(
+					compiled(
+						compileExpression(read(property), {
+							...contextIn("UTC"),
+							reading,
+						}),
+					),
+				),
+				`${property} read in the ${reading} reading: property key named`,
+			).toBeLessThanOrEqual(MAX_KEY_NAMES_PER_READ);
+});
 
 describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 	"date operands compiled in %s",
@@ -354,7 +455,11 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 					for (const key of sortKeysOver(value))
 						expectQueryBounded(
 							orderedBy(key, ctx),
-							valueReads + (key.kind === "case-mapping" ? 1 : 0),
+							valueReads +
+								(key.kind === "case-mapping" &&
+								key.rows.some((row) => row.match === "condition")
+									? 1
+									: 0),
 							`${label} sorted as ${key.kind === "expression" ? key.comparator : key.kind}`,
 							key.kind === "expression" && key.comparator !== "text" ? 2 : 1,
 							compiled(compileDeviceTextExpression(value, ctx)),
@@ -407,15 +512,6 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 				const once = compiled(
 					compilePredicate(eq(selection, term(literal(1))), ctx),
 				);
-				const keys = (query: CompiledSql) =>
-					PROPERTIES.reduce(
-						(total, property) =>
-							total + query.sql.split(`'${property}'`).length - 1,
-						0,
-					) +
-					query.parameters.filter((parameter) =>
-						(PROPERTIES as readonly unknown[]).includes(parameter),
-					).length;
 				for (const [filter, shape] of [
 					[isIn(selection, literal(1), literal(2), literal(3)), "in"],
 					[
@@ -427,9 +523,9 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 					],
 				] as const)
 					expect(
-						keys(compiled(compilePredicate(filter, ctx))),
+						keyNames(compiled(compilePredicate(filter, ctx))),
 						`${shape}: property keys named`,
-					).toBe(keys(once));
+					).toBe(keyNames(once));
 			},
 		);
 
@@ -480,7 +576,7 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 		});
 
 		it("reads a time-since column's property once", () => {
-			for (const display of ["always", "flag"] as const)
+			for (const display of ["always", "flag", "count"] as const)
 				expectBounded(
 					compileIntervalText(
 						{
@@ -496,6 +592,427 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 					1,
 					`time since, ${display}`,
 				);
+		});
+	},
+);
+
+// ── The other compile paths that read an operand ─────────────────────
+//
+// Each of these named its operand several times before it bound it: a
+// division its dividend three times, a similar match its value twenty times,
+// a distance its center eight, a calculated selection six, Search's ordered
+// number test its property's text over a hundred. Every one is held here to
+// one embedding of a formatted date, whose own SQL is the largest operand an
+// author can write in one step.
+
+const LOOKUP_TABLE = lookupTableIdSchema.parse(
+	"01920000-0000-7000-8000-00000000000a",
+);
+const LOOKUP_CODE = lookupColumnIdSchema.parse(
+	"01920000-0000-7000-8000-0000000000c1",
+);
+const LOOKUP_LABEL = lookupColumnIdSchema.parse(
+	"01920000-0000-7000-8000-0000000000c2",
+);
+
+function readingContext(
+	reading: CaseReading,
+	extra: Partial<ExpressionCompileContext> = {},
+): ExpressionCompileContext {
+	const ctx = contextIn("Asia/Kolkata");
+	return {
+		...ctx,
+		reading,
+		bindings: {
+			...ctx.bindings,
+			projectTimeZone: "Asia/Kolkata",
+			viewerLocation: "12.5 77.5",
+		},
+		lookupTableSchemas: new Map([
+			[
+				LOOKUP_TABLE,
+				new Map([
+					[LOOKUP_CODE, "text" as const],
+					[LOOKUP_LABEL, "text" as const],
+				]),
+			],
+		]),
+		...extra,
+	};
+}
+
+/** A stored date and time formatted as a day: one property read. */
+const FORMATTED = formatDate(datetimeCoerce(read("visited")), "%Y-%m-%d");
+const L = (value: string | number) => term(literal(value));
+
+/** Value arms over the operand, by the readings that compile each. */
+const VALUE_SHAPES: readonly [string, Expression, readonly CaseReading[]][] = [
+	[
+		"a division of it",
+		arith("div", FORMATTED, L(2)),
+		["casedb", "results", "search"],
+	],
+	[
+		"a division by it",
+		arith("div", L(2), FORMATTED),
+		["casedb", "results", "search"],
+	],
+	[
+		"its remainder",
+		arith("mod", FORMATTED, L(2)),
+		["casedb", "results", "search"],
+	],
+	["its double", double(FORMATTED), ["casedb", "results", "search"]],
+	[
+		"a lookup on it",
+		tableLookup(
+			LOOKUP_TABLE,
+			LOOKUP_LABEL,
+			eq(term(tableColumn(LOOKUP_TABLE, LOOKUP_CODE)), FORMATTED),
+		),
+		["casedb", "results", "search"],
+	],
+	[
+		"a count of lookup rows matching it",
+		count({
+			kind: "table-rows",
+			tableId: LOOKUP_TABLE,
+			where: [eq(term(tableColumn(LOOKUP_TABLE, LOOKUP_CODE)), FORMATTED)],
+		}),
+		["casedb", "results"],
+	],
+];
+
+/** Conditions over an operand, by the readings that compile each, and how
+ *  many times each names it: once, but a similar match also counts the
+ *  Project's terms within reach of the query as written, so that the count
+ *  of a query that reads no row runs once per query rather than per row. */
+const CONDITION_SHAPES: readonly [
+	string,
+	(operand: Expression) => Expression,
+	readonly CaseReading[],
+	number?,
+][] = [
+	...MATCH_MODES.flatMap(
+		(
+			mode,
+		): [
+			string,
+			(operand: Expression) => Expression,
+			CaseReading[],
+			number,
+		][] => [
+			[
+				`a ${mode} match of it`,
+				(operand) => match(operand, "2026-03-01", mode),
+				["casedb", "results", "search"],
+				1,
+			],
+			[
+				`a ${mode} match against it`,
+				(operand) => match(prop("patient", "note"), operand, mode),
+				["casedb", "results", "search"],
+				mode === "fuzzy" ? 2 : 1,
+			],
+		],
+	),
+	[
+		"a distance from it",
+		(operand) => within(prop("patient", "place"), operand, 10, "kilometers"),
+		["casedb", "results", "search"],
+	],
+	[
+		"a selection test of it",
+		(operand) => ({
+			kind: "multi-select-contains",
+			property: operand,
+			values: [literal("2026"), literal("03"), literal("01")],
+			quantifier: "any",
+		}),
+		["casedb", "results"],
+	],
+	[
+		"a text equal to it",
+		(operand) => eq(read("note"), operand),
+		["casedb", "results", "search"],
+	],
+	[
+		"a number equal to it",
+		(operand) => eq(read("count"), operand),
+		["casedb", "results", "search"],
+	],
+	[
+		"a case name equal to its number",
+		(operand) => eq(read("case_name"), double(operand)),
+		["search"],
+	],
+	...(["eq", "gt", "lte"] as const).flatMap(
+		(
+			operator,
+		): [string, (operand: Expression) => Expression, CaseReading[]][] => {
+			const compare = { eq, gt, lte }[operator];
+			return [
+				[
+					`a date and time ${operator} its date and time`,
+					(operand) => compare(read("visited"), datetimeCoerce(operand)),
+					["casedb", "results", "search"],
+				],
+				[
+					`a date ${operator} its date`,
+					(operand) => compare(read("born"), dateCoerce(operand)),
+					["casedb", "results", "search"],
+				],
+				[
+					`a system date ${operator} its date`,
+					(operand) =>
+						compare(term(prop("patient", "date_opened")), dateCoerce(operand)),
+					["casedb", "results", "search"],
+				],
+			];
+		},
+	),
+	[
+		"a subcase count above its number",
+		(operand) => gt(count(subcasePath("parent", "visit")), double(operand)),
+		["search"],
+	],
+	[
+		"a fuzzy match against its double",
+		(operand) => match(prop("patient", "note"), double(operand), "fuzzy"),
+		["search"],
+		2,
+	],
+	[
+		"a phonetic match of a case name against it",
+		(operand) => match(prop("patient", "case_name"), operand, "phonetic"),
+		["search"],
+	],
+];
+
+describe.each(["casedb", "results", "search"] as const)(
+	"operands of every other compile path in the %s reading",
+	(reading) => {
+		const ctx = readingContext(reading);
+		const operand = compiled(compileExpression(FORMATTED, ctx));
+
+		it.each(
+			VALUE_SHAPES.filter(([, , readings]) => readings.includes(reading)),
+		)("reads the operand once in %s", (label, shape) => {
+			expectBounded(compileExpression(shape, ctx), 1, label, 1, operand);
+		});
+
+		it.each(
+			CONDITION_SHAPES.filter(([, , readings]) => readings.includes(reading)),
+		)("reads the operand once in %s", (label, shape, _readings, names = 1) => {
+			for (const [compile, form] of [
+				[compilePredicate, "a condition"],
+				[compileListFilter, "a list filter"],
+			] as const) {
+				const query = compiled(compile(shape(FORMATTED), ctx));
+				expect(
+					embeddings(query, operand),
+					`${label} as ${form}: operand embedded`,
+				).toBe(names);
+				// The same condition over the same operand of an uncounted
+				// property names each counted key as often: the operand adds
+				// its one read.
+				const plain = compiled(
+					compile(
+						shape(
+							formatDate(datetimeCoerce(read(vectorRepeat(0))), "%Y-%m-%d"),
+						),
+						ctx,
+					),
+				);
+				expect(
+					keyNames(query),
+					`${label} as ${form}: property key named`,
+				).toBeLessThanOrEqual(keyNames(plain) + names * keyNames(operand));
+			}
+		});
+	},
+);
+
+it("reads the operand once in the device's division", () => {
+	const ctx = readingContext("casedb", { deviceCaseCalculation: true });
+	for (const shape of [
+		arith("div", FORMATTED, L(2)),
+		arith("div", L(2), FORMATTED),
+	])
+		expectBounded(compileRecordColumnValue(shape, ctx), 1, "device division");
+});
+
+describe("Search's ordered tests of a stored property", () => {
+	const ctx = readingContext("search");
+	it.each([
+		["a text property above a number", gt(read("note"), L(5)), 1],
+		["a whole number above a number", gt(read("count"), L(5)), 1],
+		[
+			"a text property between two numbers",
+			between(read("note"), { lower: L(1), upper: L(9) }),
+			2,
+		],
+		[
+			"a whole number between two numbers",
+			between(read("count"), { lower: L(1), upper: L(9) }),
+			2,
+		],
+	] as const)(
+		"names the property once per test in %s",
+		(label, shape, tests) => {
+			const property = shape.left.kind === "term" ? shape.left : read("note");
+			const once = keyNames(
+				compiled(compilePredicate(eq(property, L("x")), ctx)),
+			);
+			expect(
+				keyNames(compiled(compilePredicate(shape, ctx))),
+				`${label}: property key named`,
+			).toBeLessThanOrEqual(once * tests);
+		},
+	);
+});
+
+// ── The function table ───────────────────────────────────────────────
+
+/** Arms a vector's call is stored as, beside the `call` arm. */
+const VALUE_ARMS: Partial<
+	Record<Expression["kind"], (args: readonly Expression[]) => Expression>
+> = {
+	concat: ([first, ...rest]) => concat(first as Expression, ...rest),
+	coalesce: ([first, ...rest]) => coalesce(first as Expression, ...rest),
+	double: ([value]) => double(value as Expression),
+	"date-coerce": ([value]) => dateCoerce(value as Expression),
+};
+
+function callOf(
+	fn: CoreFunctionName,
+	args: readonly Expression[],
+): Expression | undefined {
+	const row = FUNCTION_ROWS[fn] as FunctionRow;
+	if (row.surface.kind !== "core") return undefined;
+	if (row.call === true)
+		return row.caseStore !== undefined &&
+			(CALL_FUNCTIONS as readonly string[]).includes(fn)
+			? { kind: "call", fn: fn as CallFunction, args: [...args] }
+			: undefined;
+	const arm = (row.arms ?? []).find((kind) => VALUE_ARMS[kind] !== undefined);
+	return arm === undefined ? undefined : VALUE_ARMS[arm]?.(args);
+}
+
+function vectorArgument(
+	value: VectorValue,
+	position: number,
+): Expression | undefined {
+	switch (value.kind) {
+		case "text":
+		case "number":
+			return L(value.value);
+		case "boolean":
+			return value.value ? matchAll() : matchNone();
+		case "nan":
+			return arith("div", L(0), L(0));
+		case "nodes":
+			return value.values.length === 1
+				? term(prop("patient", vectorRepeat(position)))
+				: undefined;
+		case "call": {
+			const args = value.args.map((arg) => vectorArgument(arg, position));
+			return args.every((arg) => arg !== undefined)
+				? callOf(value.function, args as Expression[])
+				: undefined;
+		}
+	}
+}
+
+/** Every reading `compileExpression` compiles a call differently for. */
+const CALL_READINGS: readonly [
+	string,
+	ExpressionCompileContext,
+	(shape: Expression, ctx: ExpressionCompileContext) => SqlExpression<unknown>,
+][] = [
+	["casedb", readingContext("casedb"), compileExpression],
+	[
+		"a device calculation",
+		readingContext("casedb", { deviceCaseCalculation: true }),
+		compileRecordColumnValue,
+	],
+	["results", readingContext("results"), compileExpression],
+	["search", readingContext("search"), compileExpression],
+];
+
+/** A call a Search folds in the browser before its query is built, which
+ *  the case store's compiler refuses. */
+function refusedInSearch(
+	call: Expression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	if (ctx.reading !== "search") return false;
+	try {
+		compileExpression(call, ctx);
+		return false;
+	} catch (error) {
+		return /reached a server record query/.test(String(error));
+	}
+}
+
+/** The functions the case store compiles that take an argument, from the
+ *  function table alone. */
+function caseStoreFunctions(): ReadonlySet<string> {
+	return new Set(
+		(Object.entries(FUNCTION_ROWS) as [string, FunctionRow][])
+			.filter(([, row]) => row.caseStore !== undefined && row.maxArgs !== 0)
+			.map(([fn]) => fn),
+	);
+}
+
+describe.each(CALL_READINGS)(
+	"every function the case store compiles, in the %s reading",
+	(reading, ctx, compile) => {
+		it("reads the operand once at every argument of each", () => {
+			const expected = caseStoreFunctions();
+			const operandNames = keyNames(compiled(compile(FORMATTED, ctx)));
+			const held = new Set<string>();
+			const refused = new Set<string>();
+			for (const vector of FUNCTION_VECTORS) {
+				if (vector.class !== "base" || !expected.has(vector.function)) continue;
+				const args = vector.args.map(vectorArgument);
+				if (args.some((arg) => arg === undefined)) continue;
+				for (const position of args.keys()) {
+					// A pattern is a fixed text: the operand stands only in the date.
+					if (vector.function === "format-date" && position > 0) continue;
+					const at = (operand: Expression) =>
+						callOf(
+							vector.function,
+							args.map((arg, index) =>
+								index === position ? operand : (arg as Expression),
+							),
+						);
+					const once = at(FORMATTED);
+					const twice = once && at(once);
+					if (once === undefined || twice === undefined) continue;
+					const constant = callOf(vector.function, args as Expression[]);
+					if (constant && refusedInSearch(constant, ctx)) {
+						refused.add(vector.function);
+						continue;
+					}
+					const label = `${vector.function}(…) at argument ${position + 1} of ${args.length}`;
+					for (const [shape, depth] of [
+						[once, "once"],
+						[twice, "nested in itself"],
+					] as const)
+						expect(
+							keyNames(compiled(compile(shape, ctx))),
+							`${reading}: ${label}, ${depth}: property key named`,
+						).toBeLessThanOrEqual(operandNames);
+					held.add(vector.function);
+				}
+			}
+			expect(expected.size).toBeGreaterThan(40);
+			expect(
+				[...expected].filter((fn) => !held.has(fn) && !refused.has(fn)),
+				`${reading}: functions neither held at an argument nor refused`,
+			).toEqual([]);
+			expect(held.size, `${reading}: functions held`).toBeGreaterThan(0);
 		});
 	},
 );

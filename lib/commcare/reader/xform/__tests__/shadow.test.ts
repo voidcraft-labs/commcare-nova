@@ -61,6 +61,16 @@ describe("the shadowed attributes", () => {
 });
 
 describe("shadowAgrees", () => {
+	it("expands the root hashtag Vellum saves for primary-instance reads", () => {
+		expect(
+			shadowAgrees(
+				"count(/visit)",
+				"count(#form)",
+				{ ...metadata(), root: "visit" },
+				[],
+			),
+		).toBe("agrees");
+	});
 	it("expands #form/ under the data root, and compares trees, not spellings", () => {
 		expect(shadowAgrees("/data/a = 'x'", '#form/a = "x"', metadata(), [])).toBe(
 			"agrees",
@@ -337,6 +347,16 @@ describe("a bind's requiredCondition", () => {
 			),
 		);
 		// `required` itself is the expression stage's, which this reading does not run.
+		expect(
+			unrecognizedAt(reading, "b").filter((name) => name.includes("vellum")),
+		).toEqual([]);
+		expect(refusals(codesAt(reading, "b"))).toEqual([]);
+	});
+
+	it("drops Vellum's unread validation message shadow", async () => {
+		const reading = await readForm(
+			required('vellum:jr__constraintMsg="#form/a"'),
+		);
 		expect(
 			unrecognizedAt(reading, "b").filter((name) => name.includes("vellum")),
 		).toEqual([]);

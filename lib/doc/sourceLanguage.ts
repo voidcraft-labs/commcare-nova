@@ -11,6 +11,7 @@ import {
 	rebaseFormMediaLanguages,
 	rebaseNavigationMedia,
 } from "@/lib/domain/formMediaLanguages";
+import { configuredFormSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import { DEFAULT_FORM_SUBMIT_LABEL } from "@/lib/domain/formSubmitLabel";
 import {
 	effectiveAppLocalization,
@@ -21,6 +22,8 @@ import {
 } from "@/lib/domain/localization";
 import { recordFromEntries } from "@/lib/domain/records";
 import {
+	calculatedSortForLabel,
+	calculatedSortLabelTexts,
 	EXTENDED_FIELD_TEXT_SLOT_OF_ROLE,
 	hasGeneratedWording,
 	LABEL_TEXT_SLOT_OF_ROLE,
@@ -100,6 +103,16 @@ export function sourceSlotWriter(
 						const registration =
 							draft.modules[owner.moduleUuid]?.caseListRegistrationForm;
 						if (registration !== undefined) registration.label = text(value);
+					}
+				: undefined;
+		case "form-submission-confirmation":
+			return owner.kind === "form"
+				? (draft, value) => {
+						const form = draft.forms[owner.formUuid];
+						if (form !== undefined) {
+							form.submissionConfirmation ??= {};
+							form.submissionConfirmation.text = text(value);
+						}
 					}
 				: undefined;
 		case "form-submit-label":
@@ -254,7 +267,9 @@ export function sourceSlotWriter(
 									makeTranslationUnitId("case-sort", one.uuid, "label") ===
 									unit.id,
 							);
-							if (rule !== undefined) rule.label = text(value);
+							if (rule?.label !== undefined) rule.label = text(value);
+							else if (rule?.inactiveLabel !== undefined)
+								rule.inactiveLabel = text(value);
 						}
 					: undefined;
 		case "case-list-empty-text":
@@ -286,6 +301,7 @@ export function sourceSlotWriter(
 					}
 				: undefined;
 		case "search-input-group-label":
+		case "search-input-group-hint":
 			return owner.kind === "search-input-group"
 				? (draft, value) => {
 						const group = draft.modules[
@@ -293,7 +309,11 @@ export function sourceSlotWriter(
 						]?.caseListConfig?.searchInputGroups?.find(
 							(one) => one.uuid === owner.groupUuid,
 						);
-						if (group) group.label = text(value);
+						if (group) {
+							if (unit.role === "search-input-group-hint")
+								group.hint = text(value);
+							else group.label = text(value);
+						}
 					}
 				: undefined;
 		case "search-input-label":
@@ -467,31 +487,53 @@ export function rebaseSourceLanguage(
 			}
 			continue;
 		}
+		const sort = calculatedSortForLabel(doc, unit);
+		const savedSortTexts = sort?.savedLabelTexts
+			? calculatedSortLabelTexts(doc, sort, unit)
+			: undefined;
 		const write = sourceSlotWriter(unit);
 		const read = byLanguage.find(([language]) => language === target)?.[1];
-		const submitForm =
-			unit.role === "form-submit-label" && unit.owner.kind === "form"
-				? unit.owner.formUuid
-				: undefined;
-		const submitLabel =
-			submitForm === undefined ? undefined : doc.forms[submitForm]?.submitLabel;
-		const targetLabel = localization.translations[target]?.[unit.id]?.value;
-		const configuredTargetLabel =
-			typeof targetLabel === "string" ? targetLabel : undefined;
-		const next = submitLabel
-			? (configuredTargetLabel ?? DEFAULT_FORM_SUBMIT_LABEL)
+		const formWordingKey =
+			unit.role === "form-submit-label"
+				? "submitLabel"
+				: unit.role === "form-submission-confirmation"
+					? "submissionConfirmation"
+					: undefined;
+		const formUuid =
+			unit.owner.kind === "form" ? unit.owner.formUuid : undefined;
+		const sparse =
+			formUuid === undefined || formWordingKey === undefined
+				? undefined
+				: doc.forms[formUuid]?.[formWordingKey];
+		const configuredWording = (language: LanguageTag): string | undefined => {
+			if (formUuid !== undefined && formWordingKey === "submissionConfirmation")
+				return configuredFormSubmissionConfirmation(doc, formUuid, language);
+			const value =
+				language === localization.sourceLanguage
+					? sparse?.text
+					: localization.translations[language]?.[unit.id]?.value;
+			return typeof value === "string" ? value : undefined;
+		};
+		const targetWording = configuredWording(target);
+		const next = sparse
+			? (targetWording ??
+				(formWordingKey === "submitLabel" ? DEFAULT_FORM_SUBMIT_LABEL : ""))
 			: write === undefined || read === undefined
 				? unit.source
 				: read;
-		if (submitForm !== undefined && submitLabel) {
-			// Missing submit wording uses the native default independently in
-			// each language. Moving the source preserves presence as well as text.
-			draft.forms[submitForm].submitLabel =
-				configuredTargetLabel === undefined
-					? {}
-					: { text: configuredTargetLabel };
+		if (formUuid !== undefined && formWordingKey !== undefined && sparse) {
+			const { text: _text, ...saved } = sparse;
+			draft.forms[formUuid][formWordingKey] = {
+				...saved,
+				...(targetWording !== undefined && { text: targetWording }),
+			};
 		} else if (write !== undefined && !deepEqual(next, unit.source))
 			write(draft, next);
+		if (savedSortTexts !== undefined && typeof next === "string") {
+			const rebased = calculatedSortForLabel(draft, unit);
+			if (rebased)
+				rebased.savedLabelTexts = { source: next, texts: savedSortTexts };
+		}
 		const sourceFingerprint = translationSourceFingerprint(
 			unit.valueKind,
 			next,
@@ -500,11 +542,15 @@ export function rebaseSourceLanguage(
 			const into = translations[language];
 			if (into === undefined) continue;
 			const held = localization.translations[language]?.[unit.id];
-			const configuredLabel =
-				language === localization.sourceLanguage
-					? submitLabel?.text
-					: held?.value;
-			if (submitLabel && typeof configuredLabel !== "string") continue;
+			const wireCode = localization.wireCodes[language];
+			if (
+				savedSortTexts !== undefined &&
+				held === undefined &&
+				(wireCode === undefined || !savedSortTexts[wireCode]?.trim())
+			)
+				continue;
+			const configured = sparse && configuredWording(language);
+			if (sparse && configured === undefined) continue;
 			if (mode === "saved-document" && held !== undefined) {
 				if (translationIsOutOfDate(held, unit)) {
 					const { workerFallback: _oldFallback, ...saved } = held;
@@ -535,12 +581,9 @@ export function rebaseSourceLanguage(
 					continue;
 				}
 			}
-			if (!submitLabel && deepEqual(value, next)) continue;
+			if (!sparse && deepEqual(value, next)) continue;
 			into[unit.id] = {
-				value:
-					submitLabel && typeof configuredLabel === "string"
-						? configuredLabel
-						: value,
+				value: configured ?? value,
 				sourceFingerprint,
 				origin: "human",
 				review: "reviewed",

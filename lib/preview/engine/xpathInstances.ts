@@ -1,15 +1,28 @@
 import type { CaseIndexRow } from "@/lib/case-store";
-import { restoredCasePropertyText } from "@/lib/case-store/restoredCaseValue";
-import { workerFixtureRow } from "@/lib/commcare/lookup/row";
+import {
+	coveringFixtureColumn,
+	fixtureUsesIdSpans,
+	orderedFixtureRows,
+} from "@/lib/commcare/lookup/fixtureIteration";
+import type { LookupTableWireNaming } from "@/lib/commcare/lookup/naming";
+import {
+	LookupFixtureShape,
+	workerFixtureRow,
+} from "@/lib/commcare/lookup/row";
 import { INLINE_SEARCH_RESULTS_INSTANCE } from "@/lib/commcare/session";
-import { COMMCARE_SESSION_CONTEXT_FIELDS } from "@/lib/commcare/sessionContext";
+import {
+	CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+	COMMCARE_SESSION_CONTEXT_FIELDS,
+} from "@/lib/commcare/sessionContext";
 import { inlineSearchInstance } from "@/lib/commcare/suite/case-search/types";
 import { GROUPS_INSTANCE } from "@/lib/commcare/workerGroupsWire";
 import {
+	caseDbInstance,
 	LOCATION_ROWS,
 	locationsInstance,
 	SEARCH_INPUT_ROWS,
 	SELECTED_ENTITY_ROWS,
+	sessionInstance,
 } from "@/lib/commcare/xpath/wire/instances";
 import { formExpressionSlotValues } from "@/lib/doc/fieldWalk";
 import {
@@ -35,17 +48,25 @@ import {
 	walkPropertyRefs,
 } from "@/lib/domain/expression/walk";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
+import {
+	restoredCasePropertyText,
+	restoredLegacyWallClock,
+} from "@/lib/domain/restoredCaseText";
+import type { LookupFixtureRow } from "@/lib/lookup/types";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
+import { locationFixtureCoordinateText } from "@/lib/organization/locationFixtureCoordinate";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
 import type {
 	XPathInstance,
 	XPathNode,
 } from "@/lib/preview/xpath/runtimeValues";
-import { XPathDate, type XPathValue } from "@/lib/preview/xpath/types";
+import type { XPathValue } from "@/lib/preview/xpath/types";
 import type { CaseRow, JsonValue } from "./caseDataBindingTypes";
 import type { PreviewDataRefusalReason } from "./dataRefusal";
+import { deviceCaseDate } from "./deviceCaseDate";
 import type { PreviewSearchSessionValues } from "./identity";
 import type { PreviewLookupData } from "./lookupEvaluation";
+import { orderSearchAnswers } from "./searchAnswerOrder";
 import { PREVIEW_UNKNOWN_WORKER_KEYS } from "./workerSessionKeys";
 
 /** The complete set of case rows the selected worker's restore would place on
@@ -55,6 +76,8 @@ export interface CaseDatabaseSnapshot {
 	readonly workerGroups?: readonly import("@/lib/domain/workerGroups").WorkerGroupRow[];
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
+	/** Server-created identities suppressed by the signed run's submission receipts. */
+	readonly unsyncedReceivedCaseIds?: readonly string[];
 	/** Stored-schema types survive case-type retirement and let Preview preserve
 	 * the exact Java lexical form of typed JSONB values. */
 	readonly propertyTypes?: Readonly<
@@ -97,6 +120,10 @@ export interface SearchResultsSnapshot {
 	readonly confirmedSelectionIds?: readonly string[];
 	readonly rows: readonly SearchResultRow[];
 	readonly totalMatches: number;
+	/** Rows the link can choose after Search's case list applies its own filter. */
+	readonly selectableIds?: readonly string[];
+	/** Formplayer loaded the XML into case storage; older receipts hold the raw XML shape. */
+	readonly indexed?: true;
 	/** The case declarations that supplied this response. Older receipts may not have them. */
 	readonly propertyTypes?: Readonly<
 		Record<string, Readonly<Record<string, CasePropertyDataType>>>
@@ -165,6 +192,14 @@ export type LoadCaseDatabaseSnapshotResult =
 	| { readonly kind: "error"; readonly message: string };
 
 interface ElementSpec {
+	/** A server-side fixture can reopen a single row on demand. */
+	readonly rowContent?: () => Pick<ElementSpec, "attributes" | "children">;
+	readonly invalidCaseOpenedDate?: true;
+	readonly fixtureSourceIndex?: number;
+	readonly fixtureIndexOnlyQuery?: boolean;
+	readonly indexedFixtureFields?: readonly string[];
+	readonly plainFixtureElement?: true;
+	readonly fixedFixtureTemplate?: true;
 	readonly name: string;
 	readonly value?: XPathValue;
 	readonly attributes?: Readonly<Record<string, XPathValue>>;
@@ -180,6 +215,7 @@ interface ElementSpec {
  * XPath beginning `/session` or `/casedb` selects its one document element. */
 class StaticXPathInstance implements XPathInstance {
 	readonly id: string;
+	readonly strictAttributeTemplate?: true;
 	private readonly rootNode: StaticXPathNode;
 
 	constructor(id: string, document: ElementSpec) {
@@ -198,23 +234,41 @@ class StaticXPathInstance implements XPathInstance {
 	}
 }
 
+class CaseXPathInstance extends StaticXPathInstance {
+	override readonly strictAttributeTemplate = true;
+}
+
 class StaticXPathNode implements XPathNode {
+	readonly invalidCaseOpenedDate?: true;
+	readonly fixtureSourceIndex?: number;
+	readonly fixtureIndexOnlyQuery?: boolean;
+	readonly indexedFixtureFields?: readonly string[];
+	readonly plainFixtureElement?: true;
+	readonly fixedFixtureTemplate?: true;
 	readonly instanceId: string;
 	readonly path: string;
 	readonly name: string;
 	readonly kind: "element" | "attribute";
 	readonly multiplicity: number;
 	private readonly scalar: XPathValue;
-	private readonly childSpecs: readonly ElementSpec[];
+	private readonly childrenInMemory: readonly ElementSpec[];
+	private readonly rowContent?: ElementSpec["rowContent"];
 	private readonly childTemplates: ReadonlySet<string>;
 	private readonly templateChildSpecs: readonly ElementSpec[];
-	private readonly attributeSpecs: Readonly<Record<string, XPathValue>>;
+	private readonly attributesInMemory: Readonly<Record<string, XPathValue>>;
 	private readonly attributeTemplates: ReadonlySet<string>;
 	private readonly parentNode?: StaticXPathNode;
 	private readonly instance: StaticXPathInstance;
 
 	constructor(args: {
+		readonly invalidCaseOpenedDate?: true;
+		readonly rowContent?: ElementSpec["rowContent"];
 		readonly instance: StaticXPathInstance;
+		readonly fixtureSourceIndex?: number;
+		readonly fixtureIndexOnlyQuery?: boolean;
+		readonly indexedFixtureFields?: readonly string[];
+		readonly plainFixtureElement?: true;
+		readonly fixedFixtureTemplate?: true;
 		readonly name: string;
 		readonly path: string;
 		readonly multiplicity: number;
@@ -228,18 +282,38 @@ class StaticXPathNode implements XPathNode {
 		readonly parent?: StaticXPathNode;
 	}) {
 		this.instance = args.instance;
+		this.invalidCaseOpenedDate = args.invalidCaseOpenedDate;
+		this.fixedFixtureTemplate = args.fixedFixtureTemplate;
+		this.fixtureSourceIndex = args.fixtureSourceIndex;
+		this.fixtureIndexOnlyQuery = args.fixtureIndexOnlyQuery;
+		this.indexedFixtureFields = args.indexedFixtureFields;
+		this.plainFixtureElement =
+			args.plainFixtureElement ?? args.parent?.plainFixtureElement;
 		this.instanceId = args.instance.id;
 		this.name = args.name;
 		this.path = args.path;
 		this.multiplicity = args.multiplicity;
 		this.kind = args.kind ?? "element";
 		this.scalar = args.value ?? "";
-		this.childSpecs = args.children ?? [];
+		this.childrenInMemory = args.children ?? [];
+		this.rowContent = args.rowContent;
 		this.childTemplates = new Set(args.childTemplates ?? []);
 		this.templateChildSpecs = args.templateChildren ?? [];
-		this.attributeSpecs = args.attributes ?? {};
+		this.attributesInMemory = args.attributes ?? {};
 		this.attributeTemplates = new Set(args.attributeTemplates ?? []);
 		this.parentNode = args.parent;
+	}
+
+	get strictAttributeTemplate() {
+		return this.instance.strictAttributeTemplate;
+	}
+
+	private get childSpecs() {
+		return this.rowContent?.().children ?? this.childrenInMemory;
+	}
+
+	private get attributeSpecs() {
+		return this.rowContent?.().attributes ?? this.attributesInMemory;
 	}
 
 	value(): XPathValue {
@@ -263,6 +337,13 @@ class StaticXPathNode implements XPathNode {
 				new StaticXPathNode({
 					instance: this.instance,
 					name: child.name,
+					invalidCaseOpenedDate: child.invalidCaseOpenedDate,
+					fixtureSourceIndex: child.fixtureSourceIndex,
+					rowContent: child.rowContent,
+					fixtureIndexOnlyQuery: child.fixtureIndexOnlyQuery,
+					indexedFixtureFields: child.indexedFixtureFields,
+					plainFixtureElement: child.plainFixtureElement,
+					fixedFixtureTemplate: child.fixedFixtureTemplate,
 					path: multiplicity === 0 ? base : `${base}[${multiplicity}]`,
 					multiplicity,
 					value: child.value,
@@ -368,6 +449,10 @@ class StaticXPathNode implements XPathNode {
 	}
 
 	hasChildTemplate(name?: string): boolean {
+		if (this.fixedFixtureTemplate)
+			return name === undefined || name === "*"
+				? this.childTemplates.size > 0
+				: this.childTemplates.has(name);
 		return (
 			(name === undefined || name === "*"
 				? this.childTemplates.size > 0
@@ -386,6 +471,10 @@ class StaticXPathNode implements XPathNode {
 	}
 
 	hasAttributeTemplate(name?: string): boolean {
+		if (this.fixedFixtureTemplate)
+			return name === undefined || name === "*"
+				? this.attributeTemplates.size > 0
+				: this.attributeTemplates.has(name);
 		return (
 			(name === undefined || name === "*"
 				? this.attributeTemplates.size > 0
@@ -400,16 +489,6 @@ class StaticXPathNode implements XPathNode {
 	isRelevant(): boolean {
 		return true;
 	}
-}
-
-function caseDateValue(value: Date | string | null): XPathValue {
-	if (value === null) return "";
-	const parsed = value instanceof Date ? value : new Date(value);
-	if (Number.isNaN(parsed.getTime())) return "";
-	/* Core exposes both casedb values through DateData. DateData.getValue()
-	 * rounds its backing Date before XPath sees it, so these are calendar dates,
-	 * not DateTimeData values carrying the database timestamp. */
-	return XPathDate.localDateOf(parsed.getTime());
 }
 
 const CASE_ATTRIBUTE_TEMPLATES = [
@@ -473,12 +552,35 @@ function caseElement(
 				name === "case-id"
 					? row.case_id
 					: normalizeCaseScalarTextValue(
-							restoredCasePropertyText(value, propertyTypes.get(name)),
+							restoredCasePropertyText(
+								restoredLegacyWallClock(row, name, value),
+								propertyTypes.get(name),
+							),
 						),
 		}),
 	);
+	// Core's Case.getCategory and getState use these legacy property names
+	// when a restore has no value for the corresponding modern property.
+	const metadata = (name: string, legacy: string) => {
+		const key = row.properties[name] == null ? legacy : name;
+		const value = row.properties[key];
+		return value == null
+			? {}
+			: {
+					[name]: normalizeCaseScalarTextValue(
+						restoredCasePropertyText(value, propertyTypes.get(key)),
+					),
+				};
+	};
 	// Core stores the restored owner under Case.USER_ID_KEY. A later
 	// <update><userid> writes that same entry in the device case map.
+	const externalId = row.external_id;
+	const hasExternalId =
+		externalId !== null &&
+		(externalId !== "" || row.deviceEmptyExternalId === true);
+	const hasLocationId =
+		typeof row.location_id === "string" &&
+		(row.location_id !== "" || row.deviceEmptyLocationId === true);
 	const hasStoredUserId = Object.hasOwn(row.properties, "userid");
 	const restoreOwner = row.owner_id || row.modified_by;
 	const deviceOwner = normalizeCaseScalarTextValue(
@@ -491,47 +593,50 @@ function caseElement(
 	);
 	return {
 		name: "case",
+		invalidCaseOpenedDate: row.deviceInvalidOpenedOn,
 		// casedb properties and case-index identifiers are dynamic XML names.
 		// Authoring validates them against the Blueprint; runtime absence must
 		// still be a valid empty nodeset rather than an invalid path.
 		childTemplates: ["*"],
 		attributes: {
 			case_id: row.case_id,
-			case_type: row.case_type,
+			case_type: normalizeCaseScalarTextValue(row.case_type),
 			owner_id: deviceOwner,
 			status: row.status ?? "open",
-			...(row.external_id === null
+			...(!hasExternalId
 				? {}
-				: { external_id: normalizeCaseScalarTextValue(row.external_id) }),
-			// Core also carries category/state as separate case metadata. Nova's
-			// case row has no corresponding persisted values, so their template
-			// attributes remain valid while live rows honestly leave them absent.
+				: { external_id: normalizeCaseScalarTextValue(externalId) }),
+			...metadata("category", "patient_type"),
+			...metadata("state", "current_status"),
 		},
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [
 			{ name: "case_name", value: normalizeCaseScalarTextValue(row.case_name) },
-			{ name: "date_opened", value: caseDateValue(row.opened_on) },
+			{
+				name: "date_opened",
+				value: deviceCaseDate(row.opened_on, row.deviceLocalOpenedOn) ?? "",
+			},
 			{
 				name: "last_modified",
-				value: caseDateValue(row.modified_on),
+				value: deviceCaseDate(row.modified_on, row.deviceLocalModifiedOn) ?? "",
 			},
 			...(!hasStoredUserId && restoreOwner != null
 				? [{ name: "userid", value: deviceOwner }]
 				: []),
 			// Core also copies external_id from Case.data into a child element.
-			...(row.external_id === null
+			...(!hasExternalId
 				? []
 				: [
 						{
 							name: "external_id",
-							value: normalizeCaseScalarTextValue(row.external_id),
+							value: normalizeCaseScalarTextValue(externalId),
 						},
 					]),
 			// The case's own location column, which CommCare HQ's restore
 			// writes as a `location_id` element where it holds text
 			// (`V2CaseXMLGenerator.add_custom_properties`) and a device's own
 			// write keeps as a property of that name (`CaseXmlParser.updateCase`).
-			...(typeof row.location_id === "string" && row.location_id !== ""
+			...(hasLocationId
 				? [
 						{
 							name: "location_id",
@@ -540,11 +645,23 @@ function caseElement(
 					]
 				: []),
 			...properties,
+			...(row.saved_case_properties?.status === undefined
+				? []
+				: [
+						{
+							name: "status",
+							value: normalizeCaseScalarTextValue(
+								row.saved_case_properties.status,
+							),
+						},
+					]),
 			{
 				...CASE_INDEX_TEMPLATE,
 				children: indices.map((index) => ({
 					name: index.identifier,
-					value: index.ancestor_id,
+					// Core trims restored index element text, while HQ keeps the
+					// exact target identifier and case_id attributes stay exact.
+					value: normalizeCaseScalarTextValue(index.ancestor_id),
 					attributes: {
 						case_type: index.target_case_type,
 						relationship: index.relationship,
@@ -585,8 +702,13 @@ export function caseDatabaseXPathInstance(
 	);
 	const propertyTypesFor = (caseType: string) =>
 		new Map([
-			...(propertyTypesByCaseType.get(caseType) ?? new Map()),
-			...(storedPropertyTypesByCaseType.get(caseType) ?? new Map()),
+			...(propertyTypesByCaseType.get(normalizeCaseScalarTextValue(caseType)) ??
+				[]),
+			...(storedPropertyTypesByCaseType.get(caseType) ??
+				storedPropertyTypesByCaseType.get(
+					normalizeCaseScalarTextValue(caseType),
+				) ??
+				[]),
 		]);
 	const indicesByCaseId = new Map<string, CaseIndexRow[]>();
 	for (const index of snapshot?.indices ?? []) {
@@ -594,7 +716,7 @@ export function caseDatabaseXPathInstance(
 		current.push(index);
 		indicesByCaseId.set(index.case_id, current);
 	}
-	return new StaticXPathInstance("casedb", {
+	return new CaseXPathInstance("casedb", {
 		name: "casedb",
 		childTemplates: ["case"],
 		templateChildren: [caseTemplate()],
@@ -622,6 +744,7 @@ export function caseDatabaseXPathInstance(
 export function commcareSessionXPathInstance(
 	session: PreviewSearchSessionValues,
 	data: Readonly<Record<string, string>> = {},
+	lookupCounts: readonly number[] = [],
 ): XPathInstance {
 	const children = (record: Readonly<Record<string, string | undefined>>) =>
 		Object.entries(record).flatMap(([name, value]) =>
@@ -633,7 +756,10 @@ export function commcareSessionXPathInstance(
 			{
 				name: "context",
 				childTemplates: COMMCARE_SESSION_CONTEXT_FIELDS,
-				children: children(session.context),
+				children: COMMCARE_SESSION_CONTEXT_FIELDS.flatMap((name) => {
+					const value = session.context[name];
+					return value === undefined ? [] : [{ name, value }];
+				}),
 			},
 			{
 				name: "user",
@@ -645,7 +771,19 @@ export function commcareSessionXPathInstance(
 					},
 				],
 			},
-			{ name: "data", childTemplates: ["*"], children: children(data) },
+			{
+				name: "data",
+				// Core's session has no template for a result or datum that this
+				// opening did not supply. An unpacked read throws while counting
+				// its nodes or taking a guarded branch remains valid.
+				children: [
+					...children(data),
+					...lookupCounts.map((count) => ({
+						name: CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+						value: String(count),
+					})),
+				],
+			},
 		],
 	});
 }
@@ -655,14 +793,77 @@ export function commcareSessionXPathInstance(
  * `String.trim` trims it, so a cell HQ serves as ` 007 ` reads `007`. */
 function deviceFixtureRow(
 	row: ReturnType<typeof workerFixtureRow>,
-): ReturnType<typeof workerFixtureRow> {
+	template?: ReturnType<LookupFixtureShape["template"]>,
+): ElementSpec {
 	return {
 		...row,
+		...(template?.indexed && {
+			fixedFixtureTemplate: true,
+			childTemplates: template.templateChildren.map((c) => c.name),
+		}),
+		attributeTemplates: template?.attributeTemplates,
+		templateChildren: template?.templateChildren,
 		children: row.children.map((child) => ({
 			...child,
+			...(template?.indexed && { fixedFixtureTemplate: true }),
+			attributeTemplates: template?.propertiesByColumn.get(child.name),
 			value: javaTrim(child.value),
 		})),
 	};
+}
+
+/** The row context for a fixture-only predicate. Sibling positions are
+ * supplied by the ordered filter evaluating the worker's fixture. */
+export function deviceLookupRowNode(
+	row: ReturnType<typeof workerFixtureRow>,
+	template?: ReturnType<LookupFixtureShape["template"]>,
+	plain = false,
+	indexedFixtureFields?: readonly string[],
+) {
+	return new StaticXPathInstance("lookup", {
+		name: `${row.name}_list`,
+		indexedFixtureFields,
+		...(plain && { plainFixtureElement: true }),
+		children: [deviceFixtureRow(row, template)],
+	})
+		.root()
+		.children()[0]
+		.children()[0];
+}
+
+/** Use the same device nodes with row bodies reopened from temporary storage.
+ * Positions are one-based source ordinals in the worker's traversal order. */
+export function stagedLookupXPathInstance(
+	id: string,
+	table: LookupTableWireNaming,
+	positions: readonly number[],
+	reopen: (position: number) => LookupFixtureRow,
+): XPathInstance {
+	const indexed = table.columns
+		.filter(({ index }) => index === "indexed")
+		.map(({ wireName }) => wireName);
+	const shape = new LookupFixtureShape(indexed.length > 0);
+	if (indexed.length && positions.length) shape.observe(table, reopen(1));
+	const template = shape.template();
+	return new StaticXPathInstance(id, {
+		name: table.listElementName,
+		indexedFixtureFields: indexed,
+		plainFixtureElement: table.columns.every(({ index }) => index === undefined)
+			? true
+			: undefined,
+		children: positions.map((position) => ({
+			name: table.rowElementName,
+			fixtureSourceIndex: position - 1,
+			...(template.indexed && {
+				fixedFixtureTemplate: true,
+				childTemplates: template.templateChildren.map(({ name }) => name),
+			}),
+			attributeTemplates: template.attributeTemplates,
+			templateChildren: template.templateChildren,
+			rowContent: () =>
+				deviceFixtureRow(workerFixtureRow(table, reopen(position)), template),
+		})),
+	});
 }
 
 /** Build every XForm-local lookup instance from the
@@ -675,19 +876,52 @@ function deviceFixtureRow(
  * its rows is 0. The instance therefore declares its rows and nothing more. */
 export function lookupXPathInstances(
 	data: PreviewLookupData | null,
-	options: { readonly includeFixtureAliases?: boolean } = {},
+	options: {
+		readonly includeFixtureAliases?: boolean;
+		readonly suiteScope?: ReadonlyMap<string, string>;
+		readonly fixtureIteration?: PreviewSearchSessionValues["fixtureIteration"];
+	} = {},
 ): ReadonlyMap<string, XPathInstance> {
 	if (data === null) return new Map();
 	return new Map(
 		data.naming.tables.flatMap((table) => {
+			const suiteScope = options.suiteScope;
+			if (
+				suiteScope &&
+				suiteScope.get(table.fixtureId) !== `jr://fixture/${table.fixtureId}`
+			)
+				return [];
 			const rows = data.rowsByTable.get(table.tableId);
 			if (rows === undefined) return [];
+			const shape = new LookupFixtureShape(
+				table.columns.some((c) => c.index === "indexed"),
+			);
+			for (const row of rows) shape.observe(table, row);
+			const template = shape.template();
+			const children = rows.map((row, fixtureSourceIndex) => ({
+				...deviceFixtureRow(workerFixtureRow(table, row), template),
+				fixtureSourceIndex,
+			}));
+			const indexedFields = table.columns
+				.filter((c) => c.index === "indexed")
+				.map((c) => c.wireName);
+			const column =
+				!fixtureUsesIdSpans(options.fixtureIteration, rows.length) &&
+				coveringFixtureColumn(indexedFields);
+			const deviceOrder = column
+				? orderedFixtureRows(children, (row) =>
+						String(row.children?.find((c) => c.name === column)?.value ?? ""),
+					)
+				: children;
 			const create = (instanceId: string) =>
 				new StaticXPathInstance(instanceId, {
 					name: table.listElementName,
-					children: rows.map((row) =>
-						deviceFixtureRow(workerFixtureRow(table, row)),
-					),
+					indexedFixtureFields: indexedFields,
+					fixtureIndexOnlyQuery: options.fixtureIteration === "dense-id-spans",
+					plainFixtureElement: table.columns.every((c) => c.index === undefined)
+						? true
+						: undefined,
+					children: deviceOrder,
 				});
 			return [
 				[table.xformInstanceId, create(table.xformInstanceId)] as const,
@@ -730,16 +964,6 @@ const LOCATION_FIXTURE_FIELDS = [
 	"location_type",
 	"supply_point_id",
 ] as const;
-
-/** `numeric(20,10)` text, as HQ's `DecimalField(decimal_places=10)` reads
- * back and `str()` prints it. */
-function hqCoordinateText(value: string | null): string {
-	if (value === null) return "";
-	const negative = value.startsWith("-");
-	const unsigned = negative ? value.slice(1) : value;
-	const [whole = "0", fraction = ""] = unsigned.split(".");
-	return `${negative ? "-" : ""}${whole}.${fraction.padEnd(10, "0").slice(0, 10)}`;
-}
 
 /**
  * Places by site code, in code-point order. HQ sorts them in SQL
@@ -796,8 +1020,8 @@ export function locationsXPathInstance(
 				name: row.name,
 				site_code: row.siteCode,
 				external_id: row.externalId ?? "",
-				latitude: hqCoordinateText(row.latitude),
-				longitude: hqCoordinateText(row.longitude),
+				latitude: locationFixtureCoordinateText(row.latitude),
+				longitude: locationFixtureCoordinateText(row.longitude),
 				location_type: level.name,
 				supply_point_id: "",
 			};
@@ -859,12 +1083,14 @@ function hqDateText(value: string | null): string {
 function searchResultPropertyText(
 	value: JsonValue,
 	dataType: CasePropertyDataType | undefined,
-): XPathValue {
+): string {
 	if (dataType === "datetime" && typeof value === "string") {
 		const text = hqDatetimeText(value);
 		if (text !== "") return text;
 	}
-	return restoredCasePropertyText(value, dataType);
+	return normalizeCaseScalarTextValue(
+		restoredCasePropertyText(value, dataType),
+	);
 }
 
 /**
@@ -876,7 +1102,10 @@ function searchResultPropertyText(
  * `opened_on`, as text, not a device date), each stored property, and
  * `index` (present only when the case has indices, its children sorted by
  * identifier, `@relationship` written only for an extension). The primary hits come first. Supporting rows carry their actual status
- * and the related-case marker HQ supplies.
+ * and the related-case marker HQ supplies. When the profile enables
+ * indexing, Formplayer's CaseSearchHelper loads those results into Core's
+ * case storage, which preserves the instance's Results path but exposes
+ * case attributes, relation kinds and device dates on the result rows.
  *
  * The suite declares the instance `template="case"`, so Core checks its
  * paths against the casedb spec ({@link caseTemplate}), not its data: every
@@ -889,6 +1118,7 @@ export function searchResultsXPathInstance(
 	rows: readonly SearchResultRow[],
 	catalog: readonly CaseType[],
 	instanceId: string = INLINE_SEARCH_RESULTS_INSTANCE,
+	indexed?: true,
 	snapshotTypes?: SearchResultsSnapshot["propertyTypes"],
 ): XPathInstance {
 	const propertyTypes = new Map(
@@ -902,7 +1132,7 @@ export function searchResultsXPathInstance(
 			),
 		]),
 	);
-	return new StaticXPathInstance(instanceId, {
+	return new CaseXPathInstance(instanceId, {
 		name: "results",
 		childTemplates: ["case"],
 		templateChildren: [caseTemplate()],
@@ -911,61 +1141,110 @@ export function searchResultsXPathInstance(
 			const indices = [...row.indices].sort((a, b) =>
 				a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0,
 			);
+			const externalId =
+				row.external_id == null
+					? ""
+					: normalizeCaseScalarTextValue(row.external_id);
+			const sourceOwner = row.owner_id ?? "";
+			const owner =
+				indexed && Object.hasOwn(row.properties, "userid")
+					? normalizeCaseScalarTextValue(
+							restoredCasePropertyText(
+								row.properties.userid,
+								types?.get("userid"),
+							),
+						)
+					: sourceOwner;
+			const metadata = (name: "category" | "state", legacy: string) => {
+				const value = row.properties[name] ?? row.properties[legacy];
+				return value == null
+					? {}
+					: { [name]: searchResultPropertyText(value, types?.get(name)) };
+			};
 			return {
 				name: "case",
 				childTemplates: ["*"],
 				attributes: {
 					case_id: row.case_id,
 					case_type: row.case_type,
-					owner_id: row.owner_id ?? "",
+					owner_id: owner,
 					status: row.status ?? "open",
+					...(indexed && {
+						...(externalId !== "" && { external_id: externalId }),
+						...metadata("category", "patient_type"),
+						...metadata("state", "current_status"),
+					}),
 				},
 				attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 				templateChildren: [CASE_INDEX_TEMPLATE, CASE_ATTACHMENT_TEMPLATE],
 				children: [
-					{ name: "case_name", value: row.case_name ?? "" },
-					...(row.modified_on === null
+					{
+						name: "case_name",
+						value: normalizeCaseScalarTextValue(row.case_name ?? ""),
+					},
+					...(row.modified_on === null && !indexed
 						? []
 						: [
 								{
 									name: "last_modified",
-									value: hqDatetimeText(row.modified_on),
+									value: indexed
+										? (deviceCaseDate(row.modified_on) ?? "")
+										: hqDatetimeText(row.modified_on),
 								},
 							]),
 					...(row.external_id === null || row.external_id === ""
 						? []
-						: [{ name: "external_id", value: row.external_id }]),
-					...(row.opened_on === null
+						: [
+								{
+									name: "external_id",
+									value: externalId,
+								},
+							]),
+					...(row.opened_on === null && !indexed
 						? []
-						: [{ name: "date_opened", value: hqDateText(row.opened_on) }]),
+						: [
+								{
+									name: "date_opened",
+									value: indexed
+										? (deviceCaseDate(row.opened_on) ?? "")
+										: hqDateText(row.opened_on),
+								},
+							]),
+					...(indexed && !Object.hasOwn(row.properties, "userid")
+						? [{ name: "userid", value: owner }]
+						: []),
 					...Object.entries(row.properties).map(
 						([name, value]): ElementSpec => ({
 							name,
-							value: searchResultPropertyText(
-								value,
-								snapshotTypes === undefined
-									? types?.get(name)
-									: snapshotTypes[row.case_type]?.[name],
-							),
+							value:
+								indexed && name === "case-id"
+									? row.case_id
+									: searchResultPropertyText(
+											value,
+											snapshotTypes === undefined
+												? types?.get(name)
+												: snapshotTypes[row.case_type]?.[name],
+										),
 						}),
 					),
-					...(indices.length === 0
+					...(indices.length === 0 && !indexed
 						? []
 						: [
 								{
 									...CASE_INDEX_TEMPLATE,
 									children: indices.map((index) => ({
 										name: index.identifier,
-										value: index.ancestor_id,
+										value: normalizeCaseScalarTextValue(index.ancestor_id),
 										attributes: {
 											case_type: index.target_case_type,
-											...(index.relationship === "extension"
-												? { relationship: "extension" }
+											...(indexed || index.relationship === "extension"
+												? { relationship: index.relationship }
 												: {}),
 										},
 									})),
 								},
 							]),
+					...(indexed ? [CASE_ATTACHMENT_TEMPLATE] : []),
 				],
 			};
 		}),
@@ -1102,6 +1381,7 @@ export function secondaryXPathInstances(args: {
 	readonly lookupData: PreviewLookupData | null;
 	readonly caseDatabase: CaseDatabaseSnapshot | null;
 	readonly caseTypes?: readonly CaseType[];
+	readonly caseListLookupCounts?: readonly number[];
 	readonly sessionData?: Readonly<Record<string, string>>;
 	/** Present only for an admitted no-matches registration form. */
 	readonly searchAnswers?: ReadonlyMap<string, string>;
@@ -1113,33 +1393,54 @@ export function secondaryXPathInstances(args: {
 	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 	/** What the entry's search returned, in a search-first module's form. */
 	readonly searchResults?: SearchResultsSnapshot;
+	readonly searchResultsInstance?: string;
 	/** The organization the `locations` fixture's levels and fields come
 	 * from; with the device snapshot's places it builds `locations`. */
 	readonly organization?: OrganizationCollections;
-	/** Also serve each table under its suite fixture id (`item-list:<tag>`),
-	 * as a form link's source entry declares it. */
+	/** The current entry and menu declarations for Android companion evaluation.
+	 * The selected cases and completed queries come from the session frame. */
+	readonly suiteScope?: ReadonlyMap<string, string>;
 	readonly includeFixtureAliases?: boolean;
 }): ReadonlyMap<string, XPathInstance> {
 	const locations = args.caseDatabase?.locations;
 	const groups = args.caseDatabase?.workerGroups;
-	const ownResults = inlineSearchInstance(args.searchResultsName);
+	const ownResults =
+		args.searchResultsInstance ?? inlineSearchInstance(args.searchResultsName);
 	const ownInputs = `search-input:${ownResults}`;
+	const keepsSearchAnswers =
+		args.session.keepsSearchAnswersAfterQuery !== false;
+	const declared = ({ id, src }: { id: string; src: string }) =>
+		args.suiteScope === undefined || args.suiteScope.get(id) === src;
 	return new Map<string, XPathInstance>([
-		[
-			"commcaresession",
-			commcareSessionXPathInstance(args.session, args.sessionData),
-		],
-		[
-			"casedb",
-			caseDatabaseXPathInstance(args.caseDatabase, args.caseTypes ?? []),
-		],
-		...(groups
+		...(declared(sessionInstance())
+			? [
+					[
+						"commcaresession",
+						commcareSessionXPathInstance(
+							args.session,
+							args.sessionData,
+							args.caseListLookupCounts,
+						),
+					] as const,
+				]
+			: []),
+		...(declared(caseDbInstance())
+			? [
+					[
+						"casedb",
+						caseDatabaseXPathInstance(args.caseDatabase, args.caseTypes ?? []),
+					] as const,
+				]
+			: []),
+		...(groups && declared(GROUPS_INSTANCE)
 			? [[GROUPS_INSTANCE.id, workerGroupsXPathInstance(groups)] as const]
 			: []),
 		...lookupXPathInstances(args.lookupData, {
+			fixtureIteration: args.session.fixtureIteration,
+			suiteScope: args.suiteScope,
 			includeFixtureAliases: args.includeFixtureAliases,
 		}),
-		...(args.searchAnswers === undefined
+		...(args.searchAnswers === undefined || !keepsSearchAnswers
 			? []
 			: [
 					[
@@ -1160,6 +1461,7 @@ export function secondaryXPathInstances(args: {
 							args.searchResults.rows,
 							args.caseTypes ?? [],
 							ownResults,
+							args.searchResults.indexed,
 							args.searchResults.propertyTypes,
 						),
 					] as const,
@@ -1169,9 +1471,14 @@ export function secondaryXPathInstances(args: {
 			if (!menu) return [];
 			const result = inlineSearchInstance(menu.searchResultsName);
 			const answers = `search-input:${result}`;
-			const instances: [string, XPathInstance][] = [
-				[answers, searchInputXPathInstance(new Map(search.answers), answers)],
-			];
+			const instances: [string, XPathInstance][] = keepsSearchAnswers
+				? [
+						[
+							answers,
+							searchInputXPathInstance(new Map(search.answers), answers),
+						],
+					]
+				: [];
 			if (search.results !== undefined)
 				instances.push([
 					result,
@@ -1179,12 +1486,15 @@ export function secondaryXPathInstances(args: {
 						search.results.rows,
 						args.caseTypes ?? [],
 						result,
+						search.results.indexed,
 						search.results.propertyTypes,
 					),
 				]);
 			return instances;
 		}),
-		...(locations === undefined || args.organization === undefined
+		...(locations === undefined ||
+		args.organization === undefined ||
+		!declared(locationsInstance())
 			? []
 			: [
 					[
@@ -1228,17 +1538,13 @@ export function searchInputXPathInstance(
 ): XPathInstance {
 	return new StaticXPathInstance(instanceId, {
 		name: SEARCH_INPUT_ROWS.root,
-		children: [...answers].flatMap(([name, value]) =>
-			value === ""
-				? []
-				: [
-						{
-							name: SEARCH_INPUT_ROWS.row,
-							value,
-							attributes: { name },
-						},
-					],
-		),
+		children: orderSearchAnswers(
+			[...answers].filter(([, value]) => value !== ""),
+		).map(([name, value]) => ({
+			name: SEARCH_INPUT_ROWS.row,
+			value,
+			attributes: { name },
+		})),
 	});
 }
 
@@ -1257,17 +1563,21 @@ export function searchScreenXPathInstances(args: {
 	readonly sessionData?: Readonly<Record<string, string>>;
 	readonly caseDatabase?: CaseDatabaseSnapshot;
 	readonly caseTypes?: readonly CaseType[];
+	readonly organization?: OrganizationCollections;
 }): ReadonlyMap<string, XPathInstance> {
+	const locations = args.caseDatabase?.locations;
+	const groups = args.caseDatabase?.workerGroups;
+	const searchAnswers = searchInputXPathInstance(
+		args.answers,
+		SEARCH_INPUT_INSTANCE_ID,
+	);
 	return new Map<string, XPathInstance>([
 		[
 			"commcaresession",
 			commcareSessionXPathInstance(args.session, args.sessionData),
 		],
-		[
-			SEARCH_INPUT_INSTANCE_ID,
-			searchInputXPathInstance(args.answers, SEARCH_INPUT_INSTANCE_ID),
-		],
-		["search-input", searchInputXPathInstance(args.answers, "search-input")],
+		[SEARCH_INPUT_INSTANCE_ID, searchAnswers],
+		["search-input", searchAnswers],
 		...(args.caseDatabase === undefined
 			? []
 			: [
@@ -1276,7 +1586,19 @@ export function searchScreenXPathInstances(args: {
 						caseDatabaseXPathInstance(args.caseDatabase, args.caseTypes),
 					] as const,
 				]),
+		...(groups === undefined
+			? []
+			: [[GROUPS_INSTANCE.id, workerGroupsXPathInstance(groups)] as const]),
+		...(locations === undefined || args.organization === undefined
+			? []
+			: [
+					[
+						"locations",
+						locationsXPathInstance(locations, args.organization),
+					] as const,
+				]),
 		...lookupXPathInstances(args.lookupData ?? null, {
+			fixtureIteration: args.session.fixtureIteration,
 			includeFixtureAliases: true,
 		}),
 	]);

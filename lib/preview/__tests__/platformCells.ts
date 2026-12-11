@@ -74,6 +74,16 @@ const outside = (reason: string): PlatformCell => ({
 export const PLATFORM_CELLS: Readonly<
 	Record<`${string}@${Platform}`, PlatformCell>
 > = {
+	"application-and-settings/translations-generated-navigation-icon-address@android":
+		browser("android-menu-icons"),
+	"application-and-settings/translations-generated-navigation-relative-icon-address@android":
+		model("relative-navigation-icon-android"),
+	// The scenario holds a list recording at a `./` path on Android.
+	"application-and-settings/translations-generated-navigation-relative-audio-address@android":
+		browser("android-menu-icons"),
+	"application-and-settings/translations-generated-case-image@android": model(
+		"case-image-address-android",
+	),
 	// A visit on each worker exercises the settings that change an entry or its saved answer.
 	"questions/select1-compact-compact-n@web-apps": browser(
 		"visit-display-web-apps",
@@ -168,33 +178,67 @@ export const PLATFORM_CELLS: Readonly<
 		structural("android-app-question"),
 	"questions/intent-id-on-any-input-other-than-an-intent-typed-one-where-id@web-apps":
 		stated("android-app-answer"),
+	"menus-and-case-lists/android-only-value-in-a-grouped-tile-body@web-apps":
+		stated("raw-grouped-tile-body-field"),
+	"menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body@web-apps":
+		stated("raw-grouped-tile-body-field"),
+	"menus-and-case-lists/address-in-a-web-apps-grouped-tile-body@web-apps":
+		stated("raw-grouped-tile-body-field"),
+	"menus-and-case-lists/case-tile-group-by-wildcard-or-position@android":
+		stated("tile-grouping"),
+	"menus-and-case-lists/case-tile-group-header-covers-all-cells@android":
+		stated("tile-grouping"),
+	"menus-and-case-lists/standalone-search-result-calculation@android":
+		structural("search-result-detail-text"),
+	"case-search/field-key-without-a-search-heading@web-apps": structural(
+		"search-unmatched-heading",
+	),
+	"case-search/search-heading-key-without-wording@web-apps": structural(
+		"search-missing-heading-wording",
+	),
+	"case-search/search-choice-translation-key-label@web-apps": stated(
+		"search-choice-translation-label",
+	),
+	"case-search/search-choice-translation-key-label@android": structural(
+		"search-choice-translation-label",
+	),
 	// ── Refused, structural ────────────────────────────────────────────
 	"questions/date-and-time-xsd-datetime@web-apps":
 		structural("datetime-question"),
+	"forms-and-case-writes/basic-android-case-property-name@web-apps": structural(
+		"advanced-case-property-name-requires-android",
+	),
+	"forms-and-case-writes/basic-child-android-case-property-name@web-apps":
+		structural("advanced-case-property-name-requires-android"),
+	"forms-and-case-writes/basic-worker-android-case-property-name@web-apps":
+		structural("advanced-case-property-name-requires-android"),
+	"forms-and-case-writes/basic-android-secondary-case-property-name@web-apps":
+		structural("advanced-case-property-name-requires-android"),
+	"forms-and-case-writes/basic-update-key-with-an-accented-latin-name@web-apps":
+		structural("advanced-case-property-name-requires-android"),
+	"forms-and-case-writes/basic-update-key-with-a-cyrillic-letter@web-apps":
+		structural("advanced-case-property-name-requires-android"),
 	"menus-and-case-lists/type-distance@web-apps": structural("sort-by-distance"),
 	"menus-and-case-lists/9-distance@web-apps": structural("worker-distance"),
 	"case-search/inline-search-true-auto-launch-true-on-a-module-with-visible@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"case-search/inline-search-default-search-on-a-module-without-visible-inputs@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"menus-and-case-lists/inline-search-in-a-parent-select-module-hq-adds-xpath-query@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"menus-and-case-lists/case-list-form-on-a-search-first-host-pointing-at-a-registration@android":
-		structural("forms-read-search"),
-	/* The read is admitted only in a menu whose forms read the search, which
-	 * Android refuses. */
+		stated("forms-read-search"),
+	/* Form-entry Search can open a case held by the Android device. */
 	"expressions-and-data/search-input-read-in-form-expressions-of-an-inline-search-module@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"expressions-and-data/search-input-read-in-the-forms-of-a-child-menu-of-an-inline-search-menu@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"case-search/inline-search-true-auto-launch-true-on-a-module-without-visible@android":
-		structural("forms-read-search"),
+		stated("forms-read-search"),
 	"case-search/inline-search-default-search-on-a-module-with-visible-inputs@android":
-		structural("forms-read-search"),
-	"menus-and-case-lists/android-only-value-in-a-grouped-tile-body@web-apps":
-		structural("raw-grouped-tile-body-field"),
+		stated("forms-read-search"),
 	"case-search/list-first-where-web-apps-is-declared@web-apps":
 		structural("list-first"),
 	"case-search/list-first-with-a-search-that-skips-to-results@web-apps":
@@ -206,6 +250,10 @@ export const PLATFORM_CELLS: Readonly<
 	"menus-and-case-lists/detail-max-select-value-for-flat-close@android":
 		structural("several-cases"),
 	"menus-and-case-lists/detail-max-select-value-for-flat-followup@android":
+		structural("several-cases"),
+	"menus-and-case-lists/detail-max-select-value-101-outside-flat-close@android":
+		structural("several-cases"),
+	"menus-and-case-lists/detail-max-select-value-above-100@android":
 		structural("several-cases"),
 	"expressions-and-data/selected-cases-search-selected-cases-parent-selected-cases-jr@android":
 		structural("several-cases"),
@@ -238,6 +286,13 @@ export const PLATFORM_CELLS: Readonly<
 		structural("connect-app"),
 	"forms-and-case-writes/advanced-open-connection-unicode-name@web-apps":
 		structural("advanced-index-name-requires-android"),
+	"forms-and-case-writes/subcases-reference-id-unicode-writer@web-apps":
+		structural("advanced-index-name-requires-android"),
+	"forms-and-case-writes/advanced-case-property-unicode-name@web-apps":
+		structural("advanced-case-property-name-requires-android"),
+	"forms-and-case-writes/submit-notification-label@android": stated(
+		"form-submission-confirmation",
+	),
 	"questions/submitted-answer-name-only-android-stores@web-apps": structural(
 		"answer-name-requires-android",
 	),
@@ -265,6 +320,15 @@ export const PLATFORM_CELLS: Readonly<
 	"menus-and-case-lists/lookup-image-jr@web-apps": stated(
 		"case-list-android-lookup",
 	),
+	"menus-and-case-lists/lookup-extras-ordered-protocol-rows@web-apps": stated(
+		"case-list-android-lookup",
+	),
+	"menus-and-case-lists/lookup-extras-global-calculations@web-apps": stated(
+		"case-list-android-lookup",
+	),
+	"menus-and-case-lists/lookup-case-row-result-expression@web-apps": stated(
+		"case-list-android-lookup",
+	),
 	"menus-and-case-lists/lookup-extras-worker-context@web-apps": stated(
 		"case-list-android-lookup",
 	),
@@ -288,6 +352,12 @@ export const PLATFORM_CELLS: Readonly<
 		expression("case-list-here"),
 	"expressions-and-data/companion-lookup-count@web-apps": expression(
 		"case-list-lookup-count",
+	),
+	"expressions-and-data/companion-lookup-counts@web-apps": expression(
+		"case-list-lookup-count",
+	),
+	"expressions-and-data/companion-lookup-values@web-apps": stated(
+		"case-list-lookup-values",
 	),
 	"expressions-and-data/session-data-stringquery@web-apps": expression(
 		"case-list-search-text",
@@ -380,6 +450,12 @@ export const PLATFORM_CELLS: Readonly<
 		model("tiles-flat-android"),
 	"menus-and-case-lists/case-tile-group-by-connected-case-type@android":
 		model("tiles-flat-android"),
+	"menus-and-case-lists/case-tile-group-reads-the-current-case@android":
+		model("tiles-flat-android"),
+	"menus-and-case-lists/case-tile-group-by-filtered-connection@android":
+		model("tiles-flat-android"),
+	"menus-and-case-lists/case-tile-group-web-apps-connection-name@android":
+		structural("web-tile-connection-name"),
 	"menus-and-case-lists/show-border-show-shading@android": model(
 		"tile-border-shading-android",
 	),
@@ -398,6 +474,21 @@ export const PLATFORM_CELLS: Readonly<
 	"case-search/address-picker-on-a-search-screen@android": model(
 		"search-address-picker-android",
 	),
+	"case-search/address-picker-redundant-input@android": model(
+		"search-address-picker-android",
+	),
+	"case-search/legacy-address-input-kept-as-address-appearance@android": model(
+		"search-address-picker-android",
+	),
+	"case-search/address-receiver-shared-with-a-choice-field@android": model(
+		"search-single-address-android",
+	),
+	"case-search/address-receiver-combined-event-subscriptions@android": model(
+		"search-address-event-list-android",
+	),
+	"case-search/address-receiver-single-choice-lookup-position@android": model(
+		"search-single-address-android",
+	),
 	"case-search/address-picker-receiver-on-a-search-screen@android": model(
 		"search-address-picker-android",
 	),
@@ -415,8 +506,11 @@ export const PLATFORM_CELLS: Readonly<
 		model("search-unmatched-address-topic"),
 	"case-search/address-receiver-on-an-unmatched-topic-without-a-component@android":
 		model("search-unmatched-address-topic"),
-	"case-search/address-picker-with-a-saved-text-default@web-apps": model(
-		"saved-address-default",
+	"case-search/address-receiver-dormant-subscription@web-apps": model(
+		"search-unmatched-address-topic",
+	),
+	"case-search/address-receiver-dormant-subscription@android": model(
+		"search-unmatched-address-topic",
 	),
 	"case-search/address-picker-with-a-saved-text-default@android": model(
 		"saved-address-default",
@@ -431,6 +525,9 @@ export const PLATFORM_CELLS: Readonly<
 	"case-search/required-test-text@android": model(
 		"search-field-checks-android",
 	),
+	"case-search/name-check-allows-both-quote-delimiters@android": model(
+		"search-field-checks-android",
+	),
 	"case-search/required-condition-counts-restored-cases@android": model(
 		"search-field-checks-android",
 	),
@@ -439,6 +536,12 @@ export const PLATFORM_CELLS: Readonly<
 	),
 	"case-search/a-required-or-validation-test-with-no-message-in-any-language@android":
 		model("search-field-checks-android"),
+	"case-search/validation-calls-original-context@web-apps": expression(
+		"search-original-validation-context",
+	),
+	"case-search/validation-calls-original-context@android": model(
+		"search-original-context-android",
+	),
 	"case-search/hidden-exclude-with-a-default-value-on-a-prompt-with-no-itemset@android":
 		model("hidden-search-field-android"),
 	"case-search/hidden-exclude-without-a-default-value-on-a-prompt-with-no@android":
@@ -448,6 +551,9 @@ export const PLATFORM_CELLS: Readonly<
 	"case-search/hidden-on-a-prompt-that-carries-an-itemset-input-type-or@android":
 		model("hidden-search-field-android"),
 	"case-search/allow-blank-value@android": model("search-for-blank-android"),
+	"case-search/allow-blank-value-on-a-hidden-prompt@android": model(
+		"search-for-blank-android",
+	),
 	"case-search/the-generated-search-round-trip-remote-request-query-results@android":
 		model("search-android"),
 	"case-search/workflow-skip-to-default-results-auto-launch-true-default-search@android":
@@ -597,8 +703,11 @@ export const PLATFORM_CELLS: Readonly<
 		structural("search-result-detail-text"),
 	"menus-and-case-lists/standalone-search-result-detail-fixed-text@android":
 		structural("search-result-detail-text"),
-	"menus-and-case-lists/inline-search-result-own-text-property@android":
-		structural("forms-read-search"),
+	"menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt@android":
+		structural("search-result-detail-text"),
+	"expressions-and-data/scoped-search-input-results-read@android": structural(
+		"search-result-detail-text",
+	),
 	"menus-and-case-lists/invisible-or-address-column-in-a-custom-tile@android":
 		stated("raw-custom-tile-field"),
 	"menus-and-case-lists/11-geo-boundary@web-apps": stated("case-map-layers"),

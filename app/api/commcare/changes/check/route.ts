@@ -7,7 +7,7 @@
  * Refresh does, because it reads CommCare HQ with the member's own key, and
  * answers 200 with `{ changed: { server, domain }[] }` for every outcome past
  * authorization, an empty list included: a check that fails says nothing to
- * the person, and the service's warn is its only trace. It writes nothing,
+ * the person, and its log (`logCheckFailure`) is its only trace. It writes nothing,
  * and the request's own signal stops the reads when the builder goes.
  *
  * A route and not a Server Action: a tab's actions run one at a time, and
@@ -18,10 +18,12 @@ import { z } from "zod";
 import { handleApiError, readJsonBody } from "@/lib/apiError";
 import { requireSession } from "@/lib/auth-utils";
 import { resolveAppScope } from "@/lib/db/appAccess";
-import { checkHqChangesForApp } from "@/lib/deployment/hqChanges";
+import {
+	checkHqChangesForApp,
+	logCheckFailure,
+} from "@/lib/deployment/hqChanges";
 import type { DeploymentScope } from "@/lib/deployment/store";
 import { deploymentAppIdSchema } from "@/lib/deployment/types";
-import { log } from "@/lib/logger";
 import { READING_REFUSAL_COPY } from "@/lib/publish/hqReadingCopy";
 
 const NOT_STORED = "private, no-store";
@@ -70,8 +72,8 @@ export async function POST(req: Request): Promise<Response> {
 		changed = (await checkHqChangesForApp(scope, { cancel: req.signal })).map(
 			(target) => ({ server: target.server, domain: target.domain }),
 		);
-	} catch {
-		log.warn("[hq-changes] check failed", { appId: scope.appId });
+	} catch (error) {
+		logCheckFailure(error, { appId: scope.appId });
 	}
 	return Response.json(
 		{ changed },

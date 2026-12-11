@@ -28,6 +28,7 @@ import {
 	type TargetedCaseOperation,
 	type Uuid,
 } from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import {
 	actionChangeLosses,
@@ -39,7 +40,7 @@ import {
 	seedCaseOperationWrite,
 	seedWriteValue,
 	takenOperationIds,
-	workerRecordSeed,
+	writePickerProperties,
 	writeSeedUnavailableReason,
 } from "../seeds";
 
@@ -125,10 +126,11 @@ describe("case-operation seeds", () => {
 		});
 	}
 
-	it("a close of the case this form opened is the form's own case, so the gate refuses it with the way forward", () => {
-		// A follow-up form's own case is the case it opened, and a close form
-		// is what closes it, so the add chooser offers this seed disabled with
-		// the gate's sentence.
+	it("a close of the case this form opened commits beside the form's own update", () => {
+		// A follow-up's managed update runs after the authored blocks, still
+		// writes a closed case and never reopens it, so a separate close of
+		// the case the form opened keeps both effects
+		// (`caseOperations.ts::closeBesideManagedOwnCase`, 9c9d655b).
 		const { doc, formUuid } = caseFirstDoc();
 		expect(
 			caseOperationAddVerdict(
@@ -139,10 +141,7 @@ describe("case-operation seeds", () => {
 					new Set(),
 				),
 			),
-		).toMatchObject({
-			ok: false,
-			reason: expect.stringContaining("a close form"),
-		});
+		).toMatchObject({ ok: true });
 	});
 
 	it("declares a brand-new case type in the same batch", () => {
@@ -550,29 +549,24 @@ describe("updating the worker's record", () => {
 		{ uuid: ANSWER, dataType: "int" as const },
 	];
 
-	it("is offered only where the app declares worker properties", () => {
-		expect(workerRecordSeed([], () => undefined, answers)).toBeUndefined();
-	});
-
-	it("is born an update of the worker's record saving the first property from the first answer that fits, and the gate admits it", () => {
-		const { doc, formUuid } = workerDoc();
-		const seed = workerRecordSeed(
-			[{ slug: "favorite_color" }, { slug: "mood" }],
-			() => undefined,
-			[
-				{ uuid: ANSWER, dataType: "int" },
-				{ uuid: NAME, dataType: "text" },
-			],
+	it("can save a case-only key from the first compatible answer without a profile declaration", () => {
+		const { doc, formUuid } = caseFirstDoc();
+		const value = seedWriteValue("text", [
+			{ uuid: ANSWER, dataType: "int" },
+			{ uuid: NAME, dataType: "text" },
+		]);
+		if (value === undefined) throw new Error("Expected a text value.");
+		const operation = seedCaseOperation(
+			{ kind: "update-worker-record", property: "Region", value },
+			new Set(),
 		);
-		if (seed === undefined) throw new Error("Expected a seed");
-		const operation = seedCaseOperation(seed, new Set());
 		expect(operation).toMatchObject({
 			action: "update",
 			caseType: "commcare-user",
 			target: { kind: "worker-record" },
 			writes: [
 				{
-					property: "favorite_color",
+					property: "Region",
 					value: { kind: "term", term: { kind: "field", uuid: NAME } },
 				},
 			],
@@ -584,31 +578,66 @@ describe("updating the worker's record", () => {
 	});
 
 	it("starts from an empty value where no answer can be stored as text", () => {
-		const seed = workerRecordSeed([{ slug: "mood" }], () => undefined, [
-			{ uuid: ANSWER, dataType: "geopoint" },
-		]);
-		expect(seed).toMatchObject({
-			property: "mood",
-			value: { kind: "term", term: { kind: "literal", value: "" } },
-		});
+		expect(
+			seedWriteValue("text", [{ uuid: ANSWER, dataType: "geopoint" }]),
+		).toEqual({ kind: "term", term: { kind: "literal", value: "" } });
 	});
 
-	it("is refused with the gate's reason once the form already updates the worker's record", () => {
+	it("keeps both values when two direct updates save the same worker case key", () => {
 		const { doc, formUuid } = workerDoc();
-		const seed = workerRecordSeed([{ slug: "mood" }], () => undefined, answers);
-		if (seed === undefined) throw new Error("Expected a seed");
+		const value = seedWriteValue("text", answers);
+		if (value === undefined) throw new Error("Expected a text value.");
+		const seed = {
+			kind: "update-worker-record",
+			property: "mood",
+			value,
+		} as const;
 		const first = seedCaseOperation(seed, new Set());
 		const landed = produce(doc, (draft) => {
 			applyMutations(draft, addCaseOperationMutations(doc, formUuid, first));
 		});
 		const second = seedCaseOperation(
-			seed,
+			{ ...seed, value: term(literal("Updated")) },
 			takenOperationIds(landed.forms[formUuid]?.caseOperations ?? []),
 		);
-		const verdict = caseOperationAddVerdict(landed, formUuid, second);
-		expect(verdict.ok).toBe(false);
-		expect(verdict.ok ? "" : verdict.reason).toContain(
-			"This form already saves to the worker's record",
+		expect(caseOperationAddVerdict(landed, formUuid, second)).toEqual({
+			ok: true,
+		});
+		const both = produce(landed, (draft) => {
+			applyMutations(
+				draft,
+				addCaseOperationMutations(landed, formUuid, second),
+			);
+		});
+		expect(
+			both.forms[formUuid].caseOperations?.flatMap(
+				({ writes }) => writes ?? [],
+			),
+		).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ property: "mood", value }),
+				expect.objectContaining({
+					property: "mood",
+					value: term(literal("Updated")),
+				}),
+			]),
 		);
+	});
+});
+
+describe("the properties the write picker offers", () => {
+	const caseType = {
+		properties: ["status", "closed", "case_type", "village"].map((name) => ({
+			name,
+			label: proseText(name),
+			data_type: "text" as const,
+		})),
+	};
+	// Only a write brought in from CommCare HQ saves a reserved name, and
+	// the picker adds a new write, so it offers none on any change.
+	it("leaves the reserved names out of every change", () => {
+		expect(
+			writePickerProperties(caseType, false).map(({ name }) => name),
+		).toEqual(["village", "date_opened"]);
 	});
 });

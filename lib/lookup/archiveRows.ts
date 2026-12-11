@@ -10,8 +10,14 @@ import { NOVA_MCP_FLOOR_SCOPES } from "@/lib/auth-public";
 import { resolveAppScopeInTransaction } from "@/lib/db/appAccess";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
-import { type LookupValueSlot, valueSlotPath } from "./largeValues/input";
-import { lookupRowContentSchema, storedLookupRowValuesSchema } from "./schema";
+import {
+	type LookupStorageValueSlot,
+	valueSlotPath,
+} from "./largeValues/input";
+import {
+	storedLookupRowContentSchema,
+	storedLookupRowValuesSchema,
+} from "./schema";
 import type { LookupFixtureRow, LookupTableDefinition } from "./types";
 
 export interface ArchiveLookupAccess {
@@ -25,6 +31,11 @@ export interface ArchiveLookupAccess {
 	/** Direct publish pins each carried table. An archive pins its whole Project snapshot. */
 	tableRevision?: { id: LookupTableId; definition: string; rows: string };
 }
+/** An assigned workbook carries the editor inventory only under a target-specific grant. */
+type AssignedWorkbookAccess = (
+	tx: Transaction<AppDatabase>,
+) => Promise<unknown>;
+
 interface StoredRow {
 	id: LookupRowId;
 	order_key: string;
@@ -46,6 +57,7 @@ async function lockArchiveTable(
 	tx: Transaction<AppDatabase>,
 	a: ArchiveLookupAccess,
 	id: LookupTableId,
+	assignedWorkbook?: AssignedWorkbookAccess,
 ) {
 	const app = await resolveAppScopeInTransaction(
 		tx,
@@ -56,6 +68,7 @@ async function lockArchiveTable(
 	if (app.projectId !== a.projectId || app.baseSeq !== a.documentRevision)
 		return dataAccessLost();
 	await lockProjectDataGrant(tx, a.actorUserId, a.grant, NOVA_MCP_FLOOR_SCOPES);
+	await assignedWorkbook?.(tx);
 	const revision = a.tableRevision
 		? sql`t.id=${a.tableRevision.id} AND t.definition_revision=${a.tableRevision.definition} AND t.rows_revision=${a.tableRevision.rows}`
 		: sql`s.revision=${a.projectRevision}::bigint`;
@@ -65,16 +78,16 @@ async function lockArchiveTable(
 	 * `requiresLookupProjection`, whose legacy copy with no source facts is
 	 * complete and global). An unavailable or generation-held source has no
 	 * such rows. */
+	const distribution = assignedWorkbook
+		? sql`t.worker_access='assigned' AND (t.hq_remote_id IS NULL OR t.hq_taken_over_at IS NOT NULL)`
+		: sql`t.worker_access='all' AND coalesce(t.hq_canonical->'source'->>'distribution','global') <> 'assigned'`;
 	const live =
 		await sql`SELECT 1 FROM lookup_tables t JOIN lookup_project_state s USING(project_id)
 		WHERE t.project_id=${a.projectId} AND t.id=${id}
 		AND (t.hq_remote_id IS NULL OR t.hq_taken_over_at IS NOT NULL
 			OR (coalesce(t.hq_canonical->'source'->>'inventory','complete')='complete'
 				AND t.hq_canonical->'source'->>'storage' IS NULL))
-		AND t.worker_access='all'
-		AND coalesce(t.hq_canonical->'source'->>'distribution','global') <> 'assigned' AND ${revision} FOR SHARE OF t,s`.execute(
-			tx,
-		);
+		AND ${distribution} AND ${revision} FOR SHARE OF t,s`.execute(tx);
 	if (!live.rows.length) return dataAccessLost();
 	await a.recheck?.(tx);
 }
@@ -83,12 +96,13 @@ async function* readAtom(
 	a: ArchiveLookupAccess,
 	id: LookupTableId,
 	ref: AtomRef,
+	assignedWorkbook?: AssignedWorkbookAccess,
 ) {
 	const hash = createHash("sha256");
 	let position = 0;
 	while (position < Number(ref.total_bytes)) {
 		const bytes = await withAppTx(async (tx) => {
-			await lockArchiveTable(tx, a, id);
+			await lockArchiveTable(tx, a, id, assignedWorkbook);
 			const part = await sql<{
 				body: Buffer;
 			}>`SELECT b.body FROM lookup_cell_value_refs r
@@ -111,7 +125,7 @@ export interface ArchiveRow {
 	row: LookupFixtureRow;
 	external: ReadonlyMap<string, { bytes: number }>;
 	read: (atom: {
-		slot: LookupValueSlot;
+		slot: LookupStorageValueSlot;
 	}) => AsyncIterable<Uint8Array> | undefined;
 }
 
@@ -119,21 +133,24 @@ export function archiveTableReader(
 	access: ArchiveLookupAccess,
 	tableId: LookupTableId,
 	count: number,
+	assignedWorkbook?: AssignedWorkbookAccess,
 ) {
 	const page = async (
 		after: { key: string; id: LookupRowId } | null,
 		at?: number,
+		selected?: LookupRowId,
 	) =>
 		withAppTx(async (tx) => {
-			await lockArchiveTable(tx, access, tableId);
+			await lockArchiveTable(tx, access, tableId, assignedWorkbook);
 			const window = await sql<{
 				id: LookupRowId;
 				order_key: string;
 				inline_bytes: number;
 			}>`SELECT id,order_key,octet_length(values::text)+octet_length(content::text) AS inline_bytes
 			FROM lookup_rows WHERE project_id=${access.projectId} AND table_id=${tableId}
+			${selected === undefined ? sql`` : sql`AND id=${selected}::uuid`}
 			${after ? sql`AND (order_key,id)>(${after.key},${after.id}::uuid)` : sql``}
-			ORDER BY order_key,id LIMIT ${at === undefined ? 64 : 1} ${at === undefined ? sql`` : sql`OFFSET ${at - 1}`}`.execute(
+			ORDER BY order_key,id LIMIT ${at === undefined && selected === undefined ? 64 : 1} ${at === undefined ? sql`` : sql`OFFSET ${at - 1}`}`.execute(
 				tx,
 			);
 			const ids: LookupRowId[] = [];
@@ -168,21 +185,26 @@ export function archiveTableReader(
 					row: {
 						id: stored.id,
 						values: storedLookupRowValuesSchema.parse(stored.values),
-						...lookupRowContentSchema.parse(stored.content),
+						...storedLookupRowContentSchema.parse(stored.content),
 					},
 					external: new Map(
 						[...slots].map(([k, v]) => [k, { bytes: Number(v.total_bytes) }]),
 					),
 					read(atom) {
 						const ref = slots.get(JSON.stringify(valueSlotPath(atom.slot)));
-						return ref ? readAtom(access, tableId, ref) : undefined;
+						return ref
+							? readAtom(access, tableId, ref, assignedWorkbook)
+							: undefined;
 					},
 				};
 				return { key: stored.order_key, id: stored.id, data };
 			});
 		});
 	return {
-		check: () => withAppTx((tx) => lockArchiveTable(tx, access, tableId)),
+		check: () =>
+			withAppTx((tx) =>
+				lockArchiveTable(tx, access, tableId, assignedWorkbook),
+			),
 		async *rows(): AsyncGenerator<ArchiveRow> {
 			let after: { key: string; id: LookupRowId } | null = null,
 				total = 0;
@@ -201,6 +223,9 @@ export function archiveTableReader(
 			if (!Number.isSafeInteger(position) || position < 1 || position > count)
 				return dataAccessLost();
 			return (await page(null, position))[0]?.data ?? dataAccessLost();
+		},
+		async reopenRowById(rowId: LookupRowId) {
+			return (await page(null, undefined, rowId))[0]?.data ?? dataAccessLost();
 		},
 	};
 }

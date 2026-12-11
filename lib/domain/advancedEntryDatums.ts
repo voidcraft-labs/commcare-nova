@@ -46,7 +46,11 @@ import {
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
 import { hasSeveralCaseMapLocations } from "./caseMap";
-import { caseWriteValueField } from "./caseWriteViews";
+import {
+	caseNameCalendarDayRead,
+	caseWriteCalendarDayRead,
+	caseWriteValueField,
+} from "./caseWriteViews";
 import { detailTileSharesRowAcrossTabs } from "./detailTabs";
 import { entrySelections, rootSelectionAlignment } from "./entryDatumSupplies";
 import { CASE_TYPE_PATTERN, type Expression } from "./expression/types";
@@ -64,6 +68,7 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationWrite,
+	caseHasSubmittedAttribution,
 	caseOperationRunsPerSelectedCase,
 	type Form,
 	formLinkEntries,
@@ -76,7 +81,9 @@ import {
 import { uniqueSlug } from "./idSlug";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import type { AdvancedIneligibility } from "./placements";
+import { isDeeplySettled } from "./settled";
 import {
+	isHeldOnlyCaseWriteName,
 	isReservedCaseOperationWrite,
 	isWritableStandardCaseProperty,
 } from "./standardCaseProperties";
@@ -120,7 +127,7 @@ export function advancedLoadChain(
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;
 	const chain = computeChain(doc, formUuid);
-	forms.set(formUuid, chain);
+	if (isDeeplySettled(doc)) forms.set(formUuid, chain);
 	return chain;
 }
 
@@ -236,6 +243,11 @@ export function formEntryRecord(doc: BlueprintDoc, uuid: Uuid) {
 		caseType: row?.caseType,
 		contentCaseType: menu?.caseType,
 		menu: list,
+		selection: row,
+		calculatedId:
+			row !== undefined &&
+			row.source.kind !== "choose" &&
+			row.source.kind !== "worker-record",
 		requiresCase: !!row && CASE_LOADING_FORM_TYPES.has(form.type),
 	};
 }
@@ -260,7 +272,18 @@ export function explicitFormCaseSelections(
 		}
 		const original = rows.get(row.selection);
 		return original
-			? [{ ...original, caseType: row.caseType, source: row.source }]
+			? [
+					{
+						uuid: original.uuid,
+						tag: original.tag,
+						name: original.name,
+						caseType: row.caseType,
+						source: row.source,
+						...(row.automaticDetailsMenu && {
+							automaticDetailsMenu: row.automaticDetailsMenu,
+						}),
+					},
+				]
 			: [];
 	});
 }
@@ -521,73 +544,40 @@ export function caseWriteLabelSavesEmpty(
 		: banner === "good" || banner === "caution" || banner === "bad";
 }
 
-/** The earlier record in a two-choice entry can supply one passive label. */
-function earlierManualLabelSource(f: CaseSlotFacts, selection: Uuid): boolean {
-	const choices = explicitFormCaseSelections(f.doc, f.formUuid);
-	if (choices === undefined) {
-		const chain = advancedLoadChain(f.doc, f.formUuid);
-		const first = chain[0];
-		return (
-			chain.length === 2 &&
-			first !== undefined &&
-			implicitFormSelectionId(f.formUuid, first.moduleUuid) === selection
-		);
-	}
+/** Triggers supply their submitted text to Advanced Case Management.
+ * Group controls do not change the data row a native action can read. */
+export function advancedCaseLabelValue(
+	askForConfirmation: unknown,
+	banner: unknown,
+): boolean {
 	return (
-		choices.length === 2 &&
-		ownFormSelectionIndex(f.doc, f.formUuid) === 1 &&
-		choices[0].uuid === selection &&
-		choices[0].source.kind === "choose" &&
-		choices[1].source.kind === "choose"
+		(askForConfirmation !== true && banner === undefined) ||
+		caseWriteLabelSavesEmpty(askForConfirmation, banner)
 	);
 }
 
-function readsOwnRootLabel(
+function readsCaseLabel(
 	f: CaseSlotFacts,
-	write: CaseOperationWrite,
+	value: Expression,
+	repeat: Uuid | undefined,
 ): boolean {
-	if (
-		write.via !== undefined ||
-		write.onlyIfChanged ||
-		!isAdvancedOwnLabelProperty(write.property)
-	)
+	const source = caseWriteValueField(value);
+	if (source === undefined || source.link || !f.repeatOf.has(source.field))
 		return false;
-	const source = caseWriteValueField(write.value);
-	if (source === undefined || source.link) return false;
 	const field = f.doc.fields[source.field];
-	const passive =
-		field?.kind === "label" &&
-		field.askForConfirmation !== true &&
-		field.banner === undefined;
-	const starting =
-		f.form.openingAssignments?.filter(
-			({ field: target }) => target === source.field,
-		) ?? [];
-	const [first, last] = starting;
-	const loadedFromEarlier =
-		first?.source.kind === "selection" &&
-		earlierManualLabelSource(f, first.source.selection);
-	const loadedFromSelectedRecords =
-		passive &&
-		(f.form.type === "followup" || f.form.type === "close") &&
-		starting.every(
-			(row) =>
-				row.via === undefined && isAdvancedOwnLabelProperty(row.property),
-		) &&
-		(starting.length === 1
-			? first?.source.kind === "own" || loadedFromEarlier
-			: starting.length === 2 &&
-				loadedFromEarlier &&
-				last?.source.kind === "own");
+	const sourceRepeat = f.repeatOf.get(source.field);
 	return (
+		(sourceRepeat === undefined || sourceRepeat === repeat) &&
 		field?.kind === "label" &&
-		(passive ||
-			(f.form.type !== "close" &&
-				caseWriteLabelSavesEmpty(field.askForConfirmation, field.banner))) &&
-		field.default_value === undefined &&
-		(starting.length === 0 || loadedFromSelectedRecords) &&
-		f.doc.fieldOrder[f.formUuid]?.includes(source.field) === true &&
-		f.submittedChildren.get(f.formUuid)?.includes(source.field) === true
+		advancedCaseLabelValue(field.askForConfirmation, field.banner) &&
+		field.default_value === undefined
+	);
+}
+
+function readsLoadLabel(f: CaseSlotFacts, write: CaseOperationWrite): boolean {
+	return (
+		isAdvancedOwnLabelProperty(write.property) &&
+		readsCaseLabel(f, write.value, undefined)
 	);
 }
 
@@ -613,9 +603,9 @@ function ownerExpressible(
 }
 
 /** Keep an aliased close separate so its selected load still reads as a
- * follow-up. The own passive label may already have a published Save to Case
+ * follow-up. The own label may already have a published Save to Case
  * path, or may take the chosen load directly. */
-function ownPassiveLabelNeedsSeparateClose(
+function ownLabelNeedsSeparateClose(
 	f: CaseSlotFacts,
 	load: Extract<AdvancedLoadRef, { kind: "chain" }>,
 ): boolean {
@@ -627,7 +617,7 @@ function ownPassiveLabelNeedsSeparateClose(
 		f.module?.caseType !== USERCASE_CASE_TYPE &&
 		ownFormSelectionIndex(f.doc, f.formUuid) === load.index &&
 		!f.positionedOperations.has(own.uuid) &&
-		own.writes?.some((write) => readsOwnRootLabel(f, write)) === true &&
+		own.writes?.some((write) => readsLoadLabel(f, write)) === true &&
 		(heldOwnOrCreateBlockExpresses(f, own) ||
 			loadClause(f, own, load) === undefined)
 	);
@@ -642,6 +632,7 @@ export function loadClause(
 	operation: CaseOperation,
 	load: AdvancedLoadRef,
 ): AdvancedIneligibility | undefined {
+	if (caseHasSubmittedAttribution(operation)) return "scope";
 	if (operation.action !== "own" && operation.forEach !== undefined)
 		return "scope";
 	// A conditioned direct worker update must keep its conditional source
@@ -655,32 +646,44 @@ export function loadClause(
 			: operation.action === "update"
 				? operation.rename
 				: undefined;
-	const ownSelectedCase =
-		operation.action === "own" &&
-		(f.form.type === "followup" || f.form.type === "close") &&
-		!f.severalCases &&
+	const selectionUsesWorkerRecord =
 		load.kind === "chain" &&
-		f.module?.caseType !== USERCASE_CASE_TYPE;
+		(f.form.caseSelections?.[load.index]?.caseType === USERCASE_CASE_TYPE ||
+			(operation.action === "own" &&
+				f.module?.caseType === USERCASE_CASE_TYPE));
 	if (
 		(name !== undefined && !readsQuestion(f, name, undefined)) ||
 		writes.some(
 			(write) =>
-				!readsQuestion(f, write.value, undefined) &&
-				!(ownSelectedCase && readsOwnRootLabel(f, write)),
+				!readsQuestion(
+					f,
+					caseWriteCalendarDayRead(f.doc, write.value) ?? write.value,
+					undefined,
+				) &&
+				!(
+					load.kind === "chain" &&
+					!selectionUsesWorkerRecord &&
+					(operation.action !== "own" || !f.severalCases) &&
+					readsLoadLabel(f, write)
+				),
 		)
 	)
 		return "value-not-a-question";
 	if (
-		writes.some((write) => write.condition !== undefined) ||
+		writes.some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		) ||
 		(operation.action === "update" &&
 			operation.condition !== undefined &&
 			operation.condition.kind !== "match-all")
 	)
 		return "write-condition";
+	if (writes.some(({ property }) => isHeldOnlyCaseWriteName(property)))
+		return "reserved-property-name";
 	if (operation.action === "close") {
 		if (!stateable(f, operation.condition, undefined))
 			return "condition-not-stateable";
-		if (load.kind === "chain" && ownPassiveLabelNeedsSeparateClose(f, load))
+		if (load.kind === "chain" && ownLabelNeedsSeparateClose(f, load))
 			return "scope";
 	}
 	if (
@@ -694,7 +697,10 @@ export function loadClause(
 		return "via-on-indexed-load";
 	const owner = operation.action === "close" ? undefined : operation.owner;
 	if (!ownerExpressible(f, owner, undefined, false)) return "owner";
-	if (operation.action === "update" && operation.retype !== undefined)
+	if (
+		operation.action === "update" &&
+		(operation.retype !== undefined || operation.retypeExpression !== undefined)
+	)
 		return "retype";
 	if (operation.action !== "close" && (operation.links ?? []).length > 0)
 		return "link-target";
@@ -726,7 +732,13 @@ export function openActionClause(
 	operation: CaseOperation,
 	view: OpenActionView,
 ): AdvancedIneligibility | undefined {
+	if (caseHasSubmittedAttribution(operation)) return "scope";
 	if (!opensCase(f, operation)) return "scope";
+	if (
+		operation.retype !== undefined ||
+		operation.retypeExpression !== undefined
+	)
+		return "retype";
 	if (operation.ownerAfterCreate !== undefined) return "write-condition";
 	const repeat =
 		operation.action === "create" ? operation.forEach?.repeat : undefined;
@@ -742,18 +754,39 @@ export function openActionClause(
 		operation.action === "create" || operation.action === "own"
 			? operation.name
 			: undefined;
-	const values: Expression[] = [
-		...(name === undefined ? [] : [name]),
-		...writes.map((write) => write.value),
-	];
-	if (values.some((value) => !readsQuestion(f, value, repeat)))
+	const question = caseNameCalendarDayRead(f.doc, name) ?? name;
+	if (
+		(question !== undefined &&
+			!readsQuestion(f, question, repeat) &&
+			!readsCaseLabel(f, question, repeat)) ||
+		writes.some(
+			(write) =>
+				!readsQuestion(
+					f,
+					caseWriteCalendarDayRead(f.doc, write.value) ?? write.value,
+					repeat,
+				) &&
+				!(
+					write.via === undefined &&
+					!write.onlyIfChanged &&
+					isAdvancedOwnLabelProperty(write.property) &&
+					readsCaseLabel(f, write.value, repeat)
+				),
+		)
+	)
 		return "value-not-a-question";
 	const nameSource =
-		name === undefined ? undefined : caseWriteValueField(name)?.field;
+		question === undefined ? undefined : caseWriteValueField(question)?.field;
 	if (nameSource !== undefined && f.repeatOf.get(nameSource) !== repeat)
 		return "name-repeat";
-	if (writes.some((write) => write.condition !== undefined))
+	if (
+		writes.some(
+			(write) => write.condition !== undefined || write.requiresPresentAnswer,
+		)
+	)
 		return "write-condition";
+	if (writes.some(({ property }) => isHeldOnlyCaseWriteName(property)))
+		return "reserved-property-name";
 	const conditions =
 		operation.action === "own"
 			? [f.form.openCondition, f.form.closeCondition]
@@ -957,7 +990,7 @@ export function carriedCreates(
 	let forms = carried.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
-		carried.set(doc, forms);
+		if (isDeeplySettled(doc)) carried.set(doc, forms);
 	}
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;
@@ -1037,7 +1070,10 @@ function computeCarriedCreates(
 				if (datum.kind === "new-child-case") {
 					const child = candidates.find(
 						(candidate) =>
-							!candidate.own && candidate.caseType === datum.caseType,
+							!candidate.own &&
+							candidate.caseType === datum.caseType &&
+							(datum.operation === undefined ||
+								candidate.operationUuid === datum.operation),
 					);
 					if (child !== undefined) carry(child.operationUuid, link.uuid);
 				}
@@ -1122,7 +1158,7 @@ export function advancedKindTriggers(
 	const known = modules.get(moduleUuid);
 	if (known !== undefined) return known;
 	const found = computeKindTriggers(doc, moduleUuid);
-	modules.set(moduleUuid, found);
+	if (isDeeplySettled(doc)) modules.set(moduleUuid, found);
 	return found;
 }
 
@@ -1185,8 +1221,19 @@ export function menuEmittedAdvanced(
 		advancedKindBlockers(doc, moduleUuid).length === 0 &&
 		(doc.modules[moduleUuid]?.heldKind === "advanced" ||
 			advancedKindTriggers(doc, moduleUuid).length > 0);
-	modules.set(moduleUuid, advanced);
+	if (isDeeplySettled(doc)) modules.set(moduleUuid, advanced);
 	return advanced;
+}
+
+/** A mirror runs the physical form kind of its source menu. */
+export function menuEntriesAreAdvanced(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+): boolean {
+	return menuEmittedAdvanced(
+		doc,
+		doc.modules[moduleUuid]?.formsFromMenu?.menuUuid ?? moduleUuid,
+	);
 }
 
 // ── The advanced form's actions ─────────────────────────────────────────
@@ -1276,7 +1323,7 @@ function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
 	let forms = actions.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
-		actions.set(doc, forms);
+		if (isDeeplySettled(doc)) actions.set(doc, forms);
 	}
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;
@@ -1404,7 +1451,7 @@ export function advancedLoadTags(
 	let forms = tagsByDoc.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
-		tagsByDoc.set(doc, forms);
+		if (isDeeplySettled(doc)) tagsByDoc.set(doc, forms);
 	}
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;

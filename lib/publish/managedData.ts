@@ -139,10 +139,6 @@ export const managedHandBackPastInlineRead =
 export const useHqTablePastInlineRead =
 	"This table in CommCare HQ is larger than Nova reads in one go, so Nova can't use it in place of this table yet. Nothing changed, and this table stays as it is.";
 
-/** A refresh that finds the table holds no column in CommCare HQ. */
-export const MANAGED_TABLE_NO_COLUMNS =
-	"This table now has no columns in CommCare HQ, and Nova holds a lookup table only with at least one. Nova kept its copy as it was. You can add a column there, then refresh.";
-
 /** Every refused write to a lookup table CommCare HQ manages. */
 export function managedLookupTableRefusal(
 	name: string,
@@ -336,9 +332,14 @@ export const SEPARATE_TABLE_NO_APPS =
 export const SEPARATE_TABLE_NO_READERS =
 	"No app reads this table, so there is no app to point at a separate one. You can create a new table instead.";
 
-/** A separate table of a table whose rows go to certain workers. */
-export const SEPARATE_TABLE_ASSIGNED =
-	"Nova can make a separate table only from a table every worker receives, since it can't carry who receives each row. You can create a new table instead.";
+/** An assigned source whose complete assignments CommCare HQ still manages. */
+export const SEPARATE_TABLE_SOURCE_WORKBOOK =
+	"You can download this table’s workbook from the project space that manages it. Nova uses that workbook to verify which workers receive each row.";
+
+export const CONFIRM_HQ_WORKBOOK_DOWNLOAD =
+	"I downloaded this workbook from CommCare HQ after opening this review.";
+export const HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED =
+	"You can confirm you downloaded the workbook after opening this review.";
 
 /** A separate table of a table larger than one change copies. */
 export const SEPARATE_TABLE_TOO_LARGE =
@@ -473,6 +474,11 @@ export function handBackWhilePublishing(domain: string): string {
  */
 export const MANAGEMENT_REVIEW_MOVED =
 	"This table, or the apps that read it, changed while you were deciding, so Nova changed nothing. Here is how it stands now.";
+
+/** A refresh or a take-over of a table that declares one field more than
+ *  once, where the device data doesn't say which declarations HQ indexes. */
+export const HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED =
+	"This table declares the same field more than once in CommCare HQ, and Nova couldn't tell which of those declarations HQ indexes. You can open the workbook review in Manage in Nova, which records it.";
 
 /** A refresh that met a table someone had just taken over. */
 export const TABLE_TAKEN_OVER_MEANWHILE =
@@ -910,11 +916,6 @@ export function managedTableManyValuesItem(tag: string): string {
  */
 export function managedTablePastInlineItem(tag: string): string {
 	return `${tag} may have changed in CommCare HQ since Nova last refreshed it, and it's larger than a publish reads at once. You can refresh it from its Project data page, then publish again.`;
-}
-
-/** An item, a table that holds no column. */
-export function managedTableNoColumnsItem(tag: string): string {
-	return `${tag} now has no columns in CommCare HQ, and Nova holds a lookup table only with at least one. You can add a column there, then publish again.`;
 }
 
 /** An item, a field name Nova can't hold. */

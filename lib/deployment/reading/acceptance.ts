@@ -140,14 +140,20 @@ export interface AcceptReadingInput {
 		| "appStrings"
 		| "recordDialect"
 		| "sourceProjectFactories"
+		| "sourceSearchIndexingAvailable"
 		| "saveOnlyEditedApplied"
 		| "caseListActionsApplied"
+		| "advancedCaseSearchApplied"
+		| "knownSharedCaseKeys"
+		| "knownKeyedCaseOrigins"
+		| "occupiedCaseKeyOrigins"
+		| "knownKeyedCaseMembership"
+		| "knownNewCaseNamespaces"
+		| "knownKeyedCaseAnchors"
 	>;
 	/**
-	 * The declarations to judge and to offer: the draft's, less each choice
-	 * that declares a platform a held file does not play on, the proposal moved
-	 * as `narrowDeclarationsByMedia` moves it. The caller ends the reading
-	 * itself where none is left.
+	 * Platform and date-time choices whose media and reachable lookup choices
+	 * work together. The caller presents the findings when none survives.
 	 */
 	readonly choices: Extract<DeclarationChoices, { readonly kind: "choices" }>;
 	readonly settlements: readonly HandOffSettlement[];
@@ -158,6 +164,9 @@ export interface AcceptReadingInput {
 	 * document reads no table.
 	 */
 	readonly lookup: LookupFixtureDataSnapshot;
+	readonly verifiedSources?: (
+		doc: BlueprintDoc,
+	) => import("@/lib/export/boundaryFindings").ExportCarrierFindingsInput["verifiedSources"];
 	/** Each omitted media reference and what its file verdict says a worker saw. */
 	readonly mediaClaims: readonly HqMediaClaim[];
 	/**
@@ -524,6 +533,7 @@ export function* acceptReadingSteps(
 					doc,
 					mode: "hq-upload",
 					fixtureData: input.lookup,
+					verifiedSources: input.verifiedSources?.(doc),
 					lookupTarget: input.target,
 				});
 				const rows = found.rowFindings.filter(
@@ -858,6 +868,8 @@ function* fixedPointCheck(
 					lookup: input.reader.lookup,
 					organization: input.reader.organization,
 					sourceProjectFactories: input.reader.sourceProjectFactories,
+					sourceSearchIndexingAvailable:
+						input.reader.sourceSearchIndexingAvailable,
 					media: input.reader.media,
 					appStrings: input.reader.appStrings,
 					recordDialect: input.reader.recordDialect,
@@ -867,6 +879,15 @@ function* fixedPointCheck(
 					...(input.reader.caseListActionsApplied !== undefined && {
 						caseListActionsApplied: input.reader.caseListActionsApplied,
 					}),
+					...(input.reader.advancedCaseSearchApplied !== undefined && {
+						advancedCaseSearchApplied: input.reader.advancedCaseSearchApplied,
+					}),
+					knownSharedCaseKeys: input.reader.knownSharedCaseKeys,
+					knownKeyedCaseOrigins: input.reader.knownKeyedCaseOrigins,
+					occupiedCaseKeyOrigins: input.reader.occupiedCaseKeyOrigins,
+					knownKeyedCaseMembership: input.reader.knownKeyedCaseMembership,
+					knownNewCaseNamespaces: input.reader.knownNewCaseNamespaces,
+					knownKeyedCaseAnchors: input.reader.knownKeyedCaseAnchors,
 					held: heldAppOf(doc),
 				},
 				input.heldExpansions === undefined

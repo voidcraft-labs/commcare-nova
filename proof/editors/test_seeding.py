@@ -14,8 +14,10 @@ every fixture view and form, run seeded and unseeded, records the same:
 what the browser showed (every section's Save button and alerts, the page's
 requests, errors, console errors and dialogs, Vellum's record of the form,
 its save and its state after) and every request HQ answered with HQ's answer. The case management editor
-uses the deprecated properties dictionary by case type. Its object order
-follows a database query without ordering, so compare its keys by name. The plausible failures: a seed that never reaches the page
+uses the deprecated properties and the property descriptions dictionaries by case type, and the second by
+property within a type. Their object order follows database queries without ordering
+(``data_dictionary/util.py::get_case_property_deprecated_dict``, ``get_case_property_description_dict``), so
+compare their keys by name. The plausible failures: a seed that never reaches the page
 (the init script dropped on the reused page or the Vellum host, a warm
 host's generator never restarted, a warm host of one seededness reused for
 a run of the other), one that reaches it too late
@@ -103,16 +105,25 @@ def test_a_seeded_page_reads_the_epoch_and_draws_from_its_seed():
 
 
 def _case_config_answer(body):
-    """HQ's CaseType query leaves dictionary order undefined. The editor indexes by case type."""
+    """HQ's CaseType query, and each type's property query, leave dictionary order undefined. The editor indexes
+    both dictionaries by name, so each is compared with its keys in order and everything else as HQ wrote it."""
     config = re.compile(rb'(<div data-name="case_config_options" data-value=")([^"]+)("></div>)')
-    deprecated = re.compile(rb'(&quot;deprecatedProperties&quot;: )(\{[^{}]*\})')
+    decoder = json.JSONDecoder()
 
-    def ordered_map(match):
-        decoded = json.loads(html.unescape(match[2].decode()))
-        encoded = html.escape(json.dumps(decoded, sort_keys=True), quote=True).encode()
-        return match[1] + encoded
+    def ordered(match):
+        text = html.unescape(match[2].decode())
+        for name in ("propertyDescriptions", "deprecatedProperties"):
+            key = f'"{name}": '
+            at = text.find(key)
+            if at < 0:
+                continue
+            start = at + len(key)
+            value, end = decoder.raw_decode(text, start)
+            if isinstance(value, dict):
+                text = text[:start] + json.dumps(value, sort_keys=True) + text[end:]
+        return match[1] + html.escape(text, quote=True).encode() + match[3]
 
-    return config.sub(lambda match: match[1] + deprecated.sub(ordered_map, match[2], count=1) + match[3], body)
+    return config.sub(ordered, body)
 
 
 def test_case_config_comparison_only_normalizes_dictionary_order():
@@ -127,6 +138,16 @@ def test_case_config_comparison_only_normalizes_dictionary_order():
     assert _case_config_answer(one) != _case_config_answer(changed)
     assert _case_config_answer(one) != _case_config_answer(one.replace(b"[1, 2]", b"[2, 1]"))
     assert _case_config_answer(one.replace(b"case_config_options", b"other")) == one.replace(b"case_config_options", b"other")
+
+    def described(descriptions):
+        return page({"propertiesMap": {"b": ["x"], "a": ["y"]}, "propertyDescriptions": descriptions, "deprecatedProperties": {}})
+
+    types = described({"clinic": {}, "visit": {"name": "", "plain": "a {brace} and a \"quote\""}})
+    types_reordered = described({"visit": {"plain": "a {brace} and a \"quote\"", "name": ""}, "clinic": {}})
+    described_otherwise = described({"clinic": {}, "visit": {"name": "", "plain": "another"}})
+    assert _case_config_answer(types) == _case_config_answer(types_reordered)
+    assert _case_config_answer(types) != _case_config_answer(described_otherwise)
+    assert _case_config_answer(types) != _case_config_answer(types.replace(b"&quot;b&quot;: [&quot;x&quot;], &quot;a&quot;: [&quot;y&quot;]", b"&quot;a&quot;: [&quot;y&quot;], &quot;b&quot;: [&quot;x&quot;]"))
 
 
 def _exchange(e):

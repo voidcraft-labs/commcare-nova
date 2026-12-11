@@ -1,0 +1,63 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- CommCare grid recordings may use HTTP. The host still authorizes and loads Nova only from its configured origin. -->
+    <application
+        android:allowBackup="false"
+        android:label="Nova Android Preview"
+        android:usesCleartextTraffic="true">
+        <provider
+            android:name=".PreviewCaptureFiles"
+            android:authorities="${applicationId}.previewcapture"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/preview_capture_paths" />
+        </provider>
+        <activity
+            android:name=".PreviewHostActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="${novaPreviewScheme}"
+                    android:host="${novaPreviewHost}"
+                    android:path="/android-preview/start" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="${novaPreviewScheme}"
+                    android:host="${novaPreviewHost}"
+                    android:path="/android-preview/finish" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".PreviewCalloutActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="${novaPreviewScheme}"
+                    android:host="${novaPreviewHost}"
+                    android:path="/android-preview/open" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

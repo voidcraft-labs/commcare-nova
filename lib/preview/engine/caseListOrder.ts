@@ -14,6 +14,7 @@ import type { Uuid } from "@/lib/domain/uuid";
 // print under `identityLookupWireNaming()`, as the validator's do.
 
 import { caseListOrderOptions } from "@/lib/commcare/suite/case-list/orderPlanOptions";
+import { namedTileOrderFields } from "@/lib/commcare/suite/case-list/shortDetail";
 import {
 	type BlueprintDoc,
 	type CaseListConfig,
@@ -33,6 +34,7 @@ import {
 	type TranslationUnitId,
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { CaseListSortChoice } from "../caseListSortMenu";
 import type { CaseStoreOrder } from "./caseDataBindingHelpers";
 
@@ -54,6 +56,46 @@ export function previewCaseListOrderPlan(
 		caseProperties,
 		caseListOrderOptions({ ...mod, caseListConfig }, doc, true),
 	);
+}
+
+/** The calculations the built case list actually offers and orders by. */
+export function previewWorkerCaseListOrderPlan(
+	mod: Module,
+	doc: BlueprintDoc,
+	config: CaseListConfig,
+	target: "case" | "search" = "case",
+): CaseListOrderPlan {
+	const menu = menuWithInheritedCaseSettings(doc, mod.uuid, mod) ?? mod;
+	const plan = previewCaseListOrderPlan(menu, doc, config);
+	const slots = config.tile?.namedSlots;
+	if (slots === undefined) return plan;
+	const physical = namedTileOrderFields({
+		module: { ...menu, caseListConfig: config },
+		moduleIndex: doc.moduleOrder.indexOf(menu.uuid),
+		doc,
+		target,
+	});
+	const orders = new Set(physical.map(({ rank }) => rank));
+	return {
+		...plan,
+		workerSortFields: physical.map(
+			({ slot, column, ruleColumn, rank, hasHeading, hasSort }) => ({
+				id: slot === undefined ? column : `tile:${slot}:${column}`,
+				column,
+				ruleColumn,
+				rank,
+				hasHeading,
+				hasSort,
+			}),
+		),
+		fields: plan.fields.map((field) =>
+			field.rule === undefined || orders.has(field.rule.order)
+				? field
+				: { ...field, rule: undefined },
+		),
+		carriers: plan.carriers.filter(({ rule }) => orders.has(rule.order)),
+		calculations: plan.calculations.filter(({ order }) => orders.has(order)),
+	};
 }
 
 /**
@@ -147,10 +189,11 @@ export function previewCaseStoreOrder(
 	caseListConfig: CaseListConfig,
 	language: LanguageTag,
 	choice?: CaseListSortChoice,
+	target?: "case" | "search",
 ): CaseStoreOrder {
 	const caseTypes = effectiveCaseTypes(doc);
 	return {
-		plan: previewCaseListOrderPlan(mod, doc, caseListConfig),
+		plan: previewWorkerCaseListOrderPlan(mod, doc, caseListConfig, target),
 		caseProperties:
 			caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [],
 		caseTypes,

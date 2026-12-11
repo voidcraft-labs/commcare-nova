@@ -101,7 +101,7 @@ export function projectLocalizedModule(
 		language === app.sourceLanguage &&
 		!module.mediaByLanguage &&
 		!module.caseListMenuItem?.mediaByLanguage &&
-		!(register?.kind === "always" && register.mediaByLanguage)
+		!register?.mediaByLanguage
 	) {
 		return module;
 	}
@@ -115,7 +115,7 @@ export function projectLocalizedModule(
 			localized.caseListMenuItem,
 			navigationFilesInLanguage(localized.caseListMenuItem, language, app),
 		);
-	if (localized.caseListRegistrationForm?.kind === "always")
+	if (localized.caseListRegistrationForm)
 		Object.assign(
 			localized.caseListRegistrationForm,
 			navigationFilesInLanguage(
@@ -217,13 +217,13 @@ export function projectLocalizedModule(
 						input.label !== "" ? input.label : input.name,
 					),
 				};
-				if (next.kind === "hidden") return next;
 				if (next.hint !== undefined) {
 					next.hint = text(
 						makeTranslationUnitId("search-input", input.uuid, "hint"),
 						next.hint,
 					);
 				}
+				if (next.kind === "hidden") return next;
 				if (next.required !== undefined && next.required.noMessage !== true) {
 					// A requirement without its own message reads the system
 					// sentence, localized once for the whole app.

@@ -15,6 +15,7 @@ import {
 	type ResolvedMediaAsset,
 	wirePathFor,
 } from "@/lib/commcare/multimedia/assetWirePath";
+import { withPlacedMediaFiles } from "@/lib/commcare/multimedia/placedFiles";
 import type { BlueprintDoc } from "@/lib/domain";
 import { walkAssetRefs } from "@/lib/domain/mediaRefs";
 import type { PreparedExportBoundary } from "@/lib/export/boundaryValidation";
@@ -24,13 +25,55 @@ import { reviewMediaId } from "./mediaIds";
 
 /** Two native file ids can carry the same bytes. Review the wire paths
  * the Project's content deduplication will keep when it creates the app. */
-export function readingMediaPaths(files: readonly AdoptedMediaFile[]) {
-	return assignMediaPaths(
+export function readingMediaPaths(
+	files: readonly AdoptedMediaFile[],
+	doc?: BlueprintDoc,
+) {
+	const assigned = assignMediaPaths(
 		files.map((file) => ({
 			...file,
 			assetId: reviewMediaId(file.contentHash),
 		})),
 	);
+	if (!doc?.appSettings.retainedMediaPlacements?.length) return assigned;
+	const placed = adoptionExportBoundary(doc, [], files, {
+		origin: "",
+		domain: "",
+	}).assets;
+	const moves = new Map(
+		[...(placed?.values() ?? [])].flatMap((asset) =>
+			asset.retainedSourcePath === undefined
+				? []
+				: [
+						[
+							asset.retainedSourcePath.replace(/^jr:\/\/file\//, ""),
+							asset,
+						] as const,
+					],
+		),
+	);
+	return {
+		...assigned,
+		collapsed: assigned.collapsed.flatMap((file) => {
+			const dropped = file.dropped.filter((path) => !moves.has(path));
+			return dropped.length === 0 ? [] : [{ ...file, dropped }];
+		}),
+		rederived: [
+			...assigned.rederived.filter(({ from }) => !moves.has(from)),
+			...[...moves].flatMap(([from, asset]) =>
+				from === asset.wirePath
+					? []
+					: [
+							{
+								assetId: reviewMediaId(asset.contentHash),
+								from,
+								to: asset.wirePath,
+								why: "keeps-installations-distinct" as const,
+							},
+						],
+			),
+		],
+	};
 }
 
 /** What `expandDoc` reads of an asset is its path, so a file's type is not told apart. */
@@ -84,7 +127,7 @@ export function adoptionExportBoundary(
 			: lookupWireNaming(lookupDefinitions);
 	return {
 		doc,
-		assets: assets as AssetManifest,
+		assets: withPlacedMediaFiles(doc, assets as AssetManifest),
 		attachmentTarget: { origin: target.origin, domain: target.domain },
 		...(naming !== undefined && { lookupNaming: naming }),
 	};

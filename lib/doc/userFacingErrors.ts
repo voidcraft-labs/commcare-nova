@@ -92,6 +92,7 @@ import {
 	sourceWritePropertySentence,
 } from "@/lib/domain/questionId";
 import {
+	heldOnlyCaseWriteNameSentence,
 	isWritableStandardCaseProperty,
 	standardCasePropertyDisplayLabel,
 	WRITABLE_STANDARD_CASE_PROPERTY_WORDS,
@@ -466,8 +467,6 @@ function postSubmitNotOfferedSentence(e: ValidationError): string {
 				return `${form} goes to the parent module ${when}, but ${q(parentName)} is off the menu: on Android it lists none of its own forms, and Web Apps opens the app's first screen instead.`;
 			case "menu-forms-in-menu-above":
 				return `${form} goes to its module ${when}, but ${module} shows its forms in the menu above, so it has no screen of its own to land on.`;
-			case "previous-carries-other-case-type":
-				return `${form} would return to the first menu with a chosen case on Android. Another menu could open that case as a different record type. You can choose First menu to start with a fresh case choice.`;
 			case "parent-forms-in-menu-above":
 				return `${form} goes to the parent module ${when}, but ${q(parentName)} shows its forms in the menu above, so it has no screen of its own to land on.`;
 			default:
@@ -715,6 +714,11 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} opens another app to answer the question. This needs Android.`,
 		alternative: "let the worker enter the answer directly",
 	},
+	"advanced-case-property-name-requires-android": {
+		lead: (subject) =>
+			`${subject} saves a case property with a name Web Apps can't open.`,
+		alternative: "use a property name with ASCII characters",
+	},
 	"advanced-index-name-requires-android": {
 		lead: (subject) =>
 			`${subject} writes a connection name with non-ASCII characters. Web Apps can't open this form.`,
@@ -750,11 +754,6 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} uses the worker's location, which Web Apps doesn't know.`,
 		alternative: "take it out of the value",
 	},
-	"forms-read-search": {
-		lead: (subject) =>
-			`${subject} has its forms read the search, which on Android can't open a case the phone doesn't hold.`,
-		alternative: "turn off Forms read the search",
-	},
 	"list-first": {
 		lead: (subject) =>
 			`${subject} opens on its case list first, which CommCare HQ no longer offers in Web Apps.`,
@@ -775,6 +774,26 @@ const PLATFORM_BUILDER_COPY = {
 		lead: (subject) =>
 			`${subject} asks for one date, which Android doesn't show.`,
 		alternative: "ask for a date range instead",
+	},
+	"search-choice-translation-label": {
+		lead: (subject) =>
+			`${subject} uses a translation key for its choices. Android needs choice labels that return text.`,
+		alternative: "use a calculation that returns the label as text",
+	},
+	"search-unmatched-heading": {
+		lead: (subject) =>
+			`${subject} has a Search field assigned to a missing heading. Web Apps cannot display the screen.`,
+		alternative: "put that field under an existing heading",
+	},
+	"search-original-validation-context": {
+		lead: (subject) =>
+			`${subject} uses the original context in a Search check. Web Apps stops when it runs that check.`,
+		alternative: "check the field’s current answer",
+	},
+	"search-missing-heading-wording": {
+		lead: (subject) =>
+			`${subject} has a Search heading whose wording Formplayer cannot find. Web Apps cannot open the screen.`,
+		alternative: "use a heading with its own wording",
 	},
 	"search-field-multiple-choice": {
 		lead: (subject) =>
@@ -810,10 +829,10 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} shows a submitted Search answer, which Android doesn't keep with the results.`,
 		alternative: "remove the Search answer from Details",
 	},
-	"raw-grouped-tile-body-field": {
+	"web-tile-connection-name": {
 		lead: (subject) =>
-			`${subject} is visible below the group heading in Web Apps, where its value is meant to stay hidden.`,
-		alternative: "move it into the heading or take it out of the tile",
+			`${subject} groups tiles by a connection name Android cannot read.`,
+		alternative: "choose a connection name Android can read",
 	},
 } as const satisfies Readonly<
 	Record<RefusablePlatformFeatureId, PlatformBuilderCopy>
@@ -1015,6 +1034,29 @@ function menuFormSourceLine(e: ValidationError): string {
 	}
 }
 
+/** Each cause `laterOwnerIneligibility` names, finishing "Changing the owner
+ * after creation works only". */
+const LATER_OWNER_CAUSE: Readonly<Record<string, string>> = {
+	create: "on a new case this change creates. You can remove the owner change.",
+	survey:
+		"in a survey form. You can remove the owner change, or make this form a survey.",
+	"only-change":
+		"when making this case is the form's only case change. You can remove the owner change, or the form's other case changes.",
+	repeat:
+		"on a case the form makes once, outside a repeat. You can remove the owner change, or make the case outside the repeat.",
+	"case-id":
+		"on a case whose ID CommCare makes. You can remove the owner change, or the question or calculation that gives the case ID.",
+	condition:
+		"on a case the form always makes. You can remove the owner change, or the condition on making the case.",
+	close:
+		"on a case the form leaves open. You can remove the owner change, or the close.",
+	"case-type":
+		"on a case with one fixed case type. You can remove the owner change, or the chosen case type.",
+	"owner-setting":
+		"beside an initial owner the change always saves. You can remove the owner change, or the initial owner's condition and its only-when-changed setting.",
+	link: "on a case with no links. You can remove the owner change, or the case's links.",
+};
+
 const USER_MESSAGE_BY_CODE: Record<
 	UserFacingValidationCode,
 	UserMessageBuilder
@@ -1040,11 +1082,13 @@ const USER_MESSAGE_BY_CODE: Record<
 			case "window-width":
 				return `${formulaSubject(e)} reads the window width, which CommCare sends only while a menu or a list loads, so a form can't rely on it. You can use it in a display condition or a case list instead.`;
 			case "case-list-lookup-count-slot":
-				return "You can read the companion lookup count in a form question.";
+				return "You can read the companion lookup count in a form question, and the ordered lookup counts in a form, its opening values and links, or a case list lookup.";
 			case "case-list-lookup-count-source":
 				return "This form needs to open directly from one case list with a companion lookup before it can read the lookup count.";
 			case "case-list-search-text-slot":
 				return `${formulaSubject(e)} reads what the worker typed into a case list's search box, which only a form's questions and Connect settings can read. You can read it in one of the form's questions instead.`;
+			case "detail-language":
+				return "You can use the Details language value in a calculated case column. A column that uses translated pieces reads those pieces separately.";
 			case "case-text":
 				return `${formulaSubject(e)} uses translated text from a different calculated field. Choose one of this field’s own pieces of text.`;
 			case "here":
@@ -1088,6 +1132,10 @@ const USER_MESSAGE_BY_CODE: Record<
 		"That change refers to something that has moved, changed type, or disappeared. Reload the app and try again.",
 	MUTATION_CASE_PROPERTY_RENAME_INVALID: () =>
 		"That field-name change conflicts with another case-property change in the same save. Reload the app and make one unambiguous change.",
+	MUTATION_CASE_OPERATION_INCOMPLETE: () =>
+		"That edit would leave a case change without something its action needs, so nothing was saved. Open the case change, check its action and target, and make the edit again.",
+	MUTATION_FIELD_PATCH_INVALID: () =>
+		"That edit gives a question a value its kind can't hold, so nothing was saved. Open the question, check the value you changed, and make the edit again.",
 	MUTATION_WIRE_CANONICALITY_INVALID: () =>
 		"That change was not represented exactly enough to save safely. Retry it so Nova can preserve every value as authored.",
 	CASE_PROPERTY_OPTION_VALUE_INVALID: (e) =>
@@ -1250,6 +1298,22 @@ const USER_MESSAGE_BY_CODE: Record<
 		const root = q(det(e, "rootModuleName", ""));
 		return `${q(formName(e))} creates a new ${caseType} case, and ${q(modName(e))} sits under ${root}, whose first form opens a chosen ${caseType} case. CommCare HQ would give the new case that chosen case's place, so the form couldn't open. Move ${q(formName(e))} to a menu outside ${root}, or start ${root} with a form that doesn't open a chosen ${caseType} case.`;
 	},
+	NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN: (e) => {
+		const root = q(det(e, "rootModuleName", "the menu above"));
+		const caseType = q(det(e, "caseType", ""));
+		const several = det(e, "several", "") === "true";
+		const because = det(e, "because", "");
+		const clear = det(e, "clear", "");
+		const shownAbove = det(e, "shownAbove", "") === "true";
+		const where = shownAbove ? `one of its forms in ${root}` : q(modName(e));
+		const remedies = new Intl.ListFormat("en", { type: "disjunction" }).format([
+			...(clear === "" ? [] : [clear]),
+			`start ${root} with a form that opens without a chosen case`,
+			`stop grouping the cases in ${root}`,
+			`move ${q(modName(e))} out from under ${root}`,
+		]);
+		return `${shownAbove ? `The forms of ${q(modName(e))}` : q(modName(e))} can't open under ${root}. The case list in ${root} groups its cases and its first form opens ${several ? `chosen ${caseType} cases` : `a chosen ${caseType} case`}, so ${q(modName(e))} needs ${several ? "those cases'" : "that case's"} group, but ${because === "" ? `no menu on the way there asks for ${several ? "them" : "it"} first` : `${root} shows its forms before any case is chosen, because ${because}`}. Workers would see an error as they choose ${where}. You can ${remedies}.`;
+	},
 	INVALID_CASE_TYPE_FORMAT: (e) =>
 		`${q(modName(e))}'s case type ${q(det(e, "caseType", ""))} holds a character a case type can't. Letters, numbers, underscores and hyphens all work.`,
 	CASE_TYPE_TOO_LONG: (e) =>
@@ -1365,6 +1429,12 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "The Android lookup needs an action, a lookup name, and a name for each value sent and each response. You can check these in Edit lookup.";
 			case "confidence-property":
 				return "The Android lookup can match by a text property when the list shows one record type. You can choose an available text property or match by Record ID.";
+			case "extra-formula":
+				return "The Android lookup sends its values before a worker chooses a case. You can edit the calculation to use information available then.";
+			case "confidence-formula":
+				return "The Android lookup needs a calculation that can supply a key for each case. You can open Edit lookup to check which values it uses.";
+			case "session-unloaded":
+				return "Android can't open this list with a tile layout, because a value the lookup sends reads the worker's details and nothing else on the list loads them. You can send a value that doesn't read the worker, show the worker's details in a tile cell, or run this app on Web Apps only.";
 			default:
 				return "The Android lookup settings need attention. You can open Edit lookup to review them.";
 		}
@@ -1469,24 +1539,14 @@ const USER_MESSAGE_BY_CODE: Record<
 		`A position on ${q(modName(e))}'s tile needs its own field shown in Results. Choose one for it, or turn the named tile off.`,
 	CASE_LIST_TILE_COLUMN_NOT_PLACED: (e) =>
 		`An item shown in ${q(modName(e))} has no place on the tile yet. Put it on the layout, or hide it from the case list.`,
-	CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE: (e) =>
-		`${q(modName(e))} gives its group header every row of the tile, so nothing is left to show for each case. Give the header fewer rows, or make the tile taller.`,
-	CASE_LIST_TILE_GROUP_CELL_STRADDLES_HEADER: (e) =>
-		`An item on ${q(modName(e))}'s tile crosses the group header boundary. Move or resize it so it sits fully inside the header or fully below it.`,
-	CASE_LIST_TILE_GROUP_HEADER_EMPTY: (e) =>
-		`Nothing sits in ${q(modName(e))}'s group header, so every group would open with an empty band. Move a field the group shares into the header, or give the header fewer rows.`,
-	MULTI_SELECT_PERSISTENT_TILE: (e) =>
-		`${q(modName(e))} lets people choose several cases, so its Results tile can't stay above a form. Turn off “Keep tile visible in forms.”`,
 	MULTI_SELECT_SEARCH_ON_CLEAR: (e) =>
 		`${q(modName(e))} can choose matching cases automatically once Search on clear is off.`,
-	MULTI_SELECT_LARGE_BATCH_REQUIRES_FLAT_CLOSE: () =>
-		"A list can choose 101 cases when its only Web Apps form closes those cases and returns to the app home. A limit of 100 works for this list.",
 	MULTI_SELECT_NO_BATCH_CONSUMER: (e) =>
 		`${q(modName(e))} is set to Several cases, but it has no follow-up or close form that can use the complete selection and no compatible child workflow can receive it. Add one of those forms, carry the same case selection into a child that has one, or switch Selection to One case.`,
 	CASE_LIST_IMAGE_MAP_DUPLICATE_VALUE: (e) =>
 		`An image display in ${q(modName(e))} uses ${q(det(e, "value", "the same value"))} twice, so only the first image appears. Change or remove one of the rules.`,
 	CASE_LIST_MULTI_SELECT_INPUT_NEEDS_DIRECT_MATCH: (e) =>
-		`The search field ${q(det(e, "inputName", "in this module"))} lets people choose several values, so it needs to be named after the case information it searches on this case type. Rename it to match, or switch it to a single-choice field.`,
+		`The search field ${q(det(e, "inputName", "in this module"))} lets people choose several values. ${det(e, "reason", "Choose a matching rule that reads every selected value.")}`,
 	CASE_LIST_HIDDEN_SEARCH_FIELD_REFUSED: (e) =>
 		`The search field ${q(det(e, "inputName", "in this module"))} is hidden in Web Apps. ${det(e, "reason", "A field Web Apps hides can't carry anything a worker there would need to see.")}`,
 	CASE_LIST_SEARCH_CHECK_MESSAGE_REFUSED: (e) =>
@@ -1495,24 +1555,30 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The search screen has no title in ${det(e, "languages", "some languages")}, which would show the first language's title there instead. ${det(e, "reason", "Give the title text there, or leave it blank in the first language too.")}`,
 	CASE_LIST_SEARCH_ADDRESS_FIELD: (e) => {
 		switch (e.details?.reason) {
-			case "project-search":
-				return "A Search supplied by the project space uses its own fields. You can add the address to a case Search screen.";
 			case "saved-default":
 				return "This address field keeps a value saved in CommCare HQ. You can keep it on a Search screen workers fill in, with no connected fields.";
 			case "receiver-type":
-				return "An address can only fill a visible text or multiple-choice field. You can link one of those fields or clear the link.";
-			case "single-choice":
-				return "Web Apps may choose a different answer when an address fills a single-choice field. You can link a text or multiple-choice field.";
+				return "An address can fill a text or choice field. You can link one of those fields or clear the link.";
 			case "source-link":
 				return "This link needs an address field from the same Search screen. You can choose one there or clear the link.";
-			case "duplicate-receiver":
-				return "Linked choice fields need different address parts or different address fields. You can change one of the links.";
 			default:
 				return "The address settings need attention. You can open the Search screen to review them.";
 		}
 	},
-	CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY: (e) =>
-		`The search field ${q(det(e, "inputName", "in this module"))} can't search for blank. ${det(e, "reason", "Searching for blank needs a field that searches its own property directly.")} Turn off searching for blank, or change how the field searches.`,
+	CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY: (e) => {
+		const field = q(det(e, "inputName", "in this module"));
+		const reason = det(
+			e,
+			"reason",
+			"Searching for blank needs a field that searches its own property directly.",
+		);
+		const picker = e.details?.blankPicker;
+		if (picker !== undefined)
+			return `The search field ${field} can't search for blank. In Web Apps, the blank checkbox of the address field ${q(picker)} ticks this hidden field once its choices refresh. ${reason} You can turn off searching for blank on this field, or turn off the address field's blank checkbox.`;
+		if (e.details?.ownerFilter === "true")
+			return `The search field ${field} can't search for blank. ${reason} You can turn off searching for blank on this field.`;
+		return `The search field ${field} can't search for blank. ${reason} Turn off searching for blank, or change how the field searches.`;
+	},
 	CASE_LIST_SEARCH_INPUT_PREDICATE_TYPE_ERROR: (e) =>
 		recordFindingCopy(
 			e,
@@ -1569,8 +1635,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The row rule for search field ${q(det(e, "inputName", "in this module"))} compares values that don't go together. Open it and adjust the comparison.`,
 	CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_NOT_ON_DEVICE: (e) =>
 		`The row rule for search field ${q(det(e, "inputName", "in this module"))} uses a date calculation the device can't run. Use a whole date with seconds, minutes, hours, days, or weeks.`,
-	CASE_SEARCH_GROUP_FIELD_NAME_COLLISION: (e) =>
-		`CommCare reserves the Search field name ${q(det(e, "inputName", ""))} for a heading. You can rename the field under More settings.`,
 	CASE_LIST_DUPLICATE_SEARCH_INPUT_NAME: (e) =>
 		`Two search fields in ${q(modName(e))} use the same name for conditions, ${q(det(e, "inputName", ""))}. Rename one under More settings.`,
 	PROJECT_SEARCH_REQUEST: (e) => {
@@ -1750,12 +1814,6 @@ const USER_MESSAGE_BY_CODE: Record<
 			}
 		}
 	},
-	WHOLE_NUMBER_STARTS_ON_DECIMAL: (e) => {
-		const property = e.details?.property;
-		return property === undefined
-			? `${q(fieldName(e))} starts on a value that can be a decimal number, and the form would stop when a whole-number question opens on one. You can make it a decimal question, or wrap its starting value in int(...) to keep the whole part.`
-			: `${q(fieldName(e))} starts on the case's ${q(property)}, which holds decimal numbers, and the form would stop when a whole-number question opens on one. You can make it a decimal question, or start it on the whole part with int(...).`;
-	},
 	SELECT_PRELOAD_WRITE_NOT_AN_OPTION: (e) => {
 		const writer =
 			e.location.fieldId !== undefined
@@ -1811,10 +1869,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The condition that controls whether ${q(modName(e))}'s Search button appears tries to read a case before one has been selected. You can base it on fixed values or on information the case list already reads, or clear the condition to always show the button.`,
 	CASE_SEARCH_BUTTON_DISPLAY_CONDITION_NOT_ON_THE_LIST: (e) =>
 		`The condition that controls whether ${q(modName(e))}'s Search button appears reads information its case list doesn't load, so the list wouldn't open once the app is on CommCare HQ. You can base the condition on what the list itself reads, such as its filter, have each form that shows the list return to it after submit, or clear the condition to always show the button.`,
-	FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE: (e) =>
-		`${q(modName(e))} has its forms read the search, so its first screen needs to choose a case. You can move its registration or survey forms to another menu, or turn off Forms read the search.`,
-	FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION: (e) =>
-		`${q(modName(e))} has its forms read the search, so there's no Search button for its condition to control. You can clear the condition, or turn off Forms read the search.`,
 	FORMS_READ_SEARCH_UNIQUE_INSTANCE: (e) =>
 		`${q(modName(e))} shares its search results with a menu whose forms read the search, and CommCare can't tell the two apart. You can give either search its own results name in the menu settings.`,
 	FORMS_READ_SEARCH_WITH_LIST_FIRST: (e) =>
@@ -1827,6 +1881,10 @@ const USER_MESSAGE_BY_CODE: Record<
 			`The condition for offering ${q(registrationFormName(e))} on ${q(modName(e))}'s case list`,
 		) ??
 		`The condition for offering ${q(registrationFormName(e))} on ${q(modName(e))}'s case list can't run there. You can change or clear the button condition.`,
+	DORMANT_REGISTRATION_MEDIA_INVALID: (e) =>
+		det(e, "reason", "") === "advanced-load"
+			? `${q(modName(e))} keeps a saved Register setting that supplies files or a return destination, and its forms no longer load cases the way this advanced menu needs. You can restore their Case Management settings.`
+			: `${q(modName(e))} keeps a saved Register setting that supplies files or a return destination, and ${q(registrationFormName(e))} no longer creates the case CommCare HQ needs for it. You can restore the form's Case Management settings.`,
 	CASE_LIST_REGISTRATION_NOT_REGISTRATION: (e) =>
 		det(e, "kind", "") === "always"
 			? alwaysNotRegistrationSentence(e)
@@ -1853,7 +1911,7 @@ const USER_MESSAGE_BY_CODE: Record<
 			: `${q(modName(e))} offers ${q(registrationFormName(e))} on its case list, but ${q(det(e, "blockingFormName", "a form"))} in ${q(modName(e))} opens without a case, and CommCare HQ offers registration from a case list only where every form of the menu opens a case. You can move ${q(det(e, "blockingFormName", "that form"))} to another menu, or stop offering ${q(registrationFormName(e))} on the list.`,
 	CASE_LIST_REGISTRATION_HOST_SHOWS_FORMS_ABOVE: (e) =>
 		det(e, "reason", "") === "host"
-			? `${q(modName(e))} shows its forms in the menu above, and CommCare offers no Register on the case list of such a menu, so ${q(registrationFormName(e))} would never be offered. You can give ${q(modName(e))} its own screen again, or stop offering ${q(registrationFormName(e))} there.`
+			? `${q(modName(e))} shows its forms in the menu above, and CommCare hides Register on its row list, so ${q(registrationFormName(e))} would never be offered. You can show cases as tiles, give ${q(modName(e))} its own screen again, or stop offering ${q(registrationFormName(e))} there.`
 			: `${q(modName(e))} is under ${q(det(e, "aboveModuleName", "its parent"))}, which shows its forms on the app's first menu, where every form listed that way opens one chosen case. CommCare HQ would put that case ahead of ${q(modName(e))} when a worker returns from ${q(registrationFormName(e))}. You can give ${q(det(e, "aboveModuleName", "its parent"))} its own screen again, or stop offering ${q(registrationFormName(e))} there.`,
 	CASE_LIST_REGISTRATION_ADVANCED_MENU: (e) =>
 		`${q(modName(e))} offers ${q(registrationFormName(e))} on its case list, but ${q(det(e, "offendingFormName", "one of its forms"))} chooses its records differently from the menu's other forms. CommCare HQ keeps ${q(modName(e))} as an advanced menu, and offers a form from such a menu's case list only where every form of the menu chooses the same records the same way. You can move ${q(det(e, "offendingFormName", "that form"))} to another menu, or stop offering ${q(registrationFormName(e))} there.`,
@@ -1882,7 +1940,7 @@ const USER_MESSAGE_BY_CODE: Record<
 	CASE_OWN_OPERATION: (e) => ownOperationSentence(e),
 	CASE_WRITE_DUPLICATE_PROPERTY: (e) =>
 		det(e, "reason", "") === "own-case"
-			? `${q(opName(e))} saves ${det(e, "property", "a property")} to this form's case, which this form's own change already saves. You can save it in one of the two.`
+			? `${q(opName(e))} saves ${det(e, "property", "a property")} to the case ${q(formName(e))} creates, before the form creates it. You can save it in the form's own change instead.`
 			: `${q(opName(e))} saves ${det(e, "property", "a property")} twice. You can keep one of them.`,
 	CASE_WRITE_VIA_INVALID: (e) => viaSentence(e),
 	CASE_WRITE_ONLY_IF_CHANGED_INVALID: (e) => onlyIfChangedSentence(e),
@@ -2108,7 +2166,9 @@ const USER_MESSAGE_BY_CODE: Record<
 			property,
 			e.details?.problem === "closes_case"
 				? "closes_case"
-				: "stops_form_builder",
+				: e.details?.problem === "invalid_property_name"
+					? "invalid_property_name"
+					: "stops_form_builder",
 		)}`;
 	},
 	FIELD_SUBMISSION_PLACEMENT: (e) =>
@@ -2132,8 +2192,14 @@ const USER_MESSAGE_BY_CODE: Record<
 		"That case type is managed by the platform and can't be changed here. Choose one of your app's case types.",
 	CASE_OPERATION_UNKNOWN_PROPERTY: () =>
 		"A case operation writes case information that isn't set up on that case type. Add it or choose another property.",
-	CASE_OPERATION_RESERVED_PROPERTY: () =>
-		"A case operation writes to a reserved name. Use the operation's matching setting or another property.",
+	CASE_OPERATION_RESERVED_PROPERTY: (e) => {
+		const property = det(e, "property", "");
+		if (property !== "" && det(e, "reason", "") === "held-only")
+			return heldOnlyCaseWriteNameSentence(property);
+		if (property !== "" && det(e, "reason", "") === "facet")
+			return `"${property}" is set by this case change itself, not saved as a property. You can set it on the change instead.`;
+		return "A case change saves a property under a name CommCare keeps for the case's own information. You can choose another name for that property.";
+	},
 	CASE_OPERATION_EXPRESSION_TYPE: (e) => {
 		if (e.details?.reason === "datetime-base") {
 			return "A date calculation in this case operation starts from a date and time, but the time would be lost here. Use a whole date or choose another calculation.";
@@ -2153,10 +2219,10 @@ const USER_MESSAGE_BY_CODE: Record<
 		switch (det(e, "reason", "")) {
 			case "worker-record-type":
 				return "The worker's record is a commcare-user case, so only an update of commcare-user can save to it.";
-			case "worker-record-twice":
-				return `This form already saves to the worker's record in another case change. You can add the saves of ${q(opName(e))} there.`;
 			case "worker-record-facet":
 				return `The worker's record can only be updated, so ${q(opName(e))} can't ${WORKER_RECORD_FACET_WORDS[det(e, "facet", "")] ?? "do that"}.`;
+			case "before-managed-create":
+				return `${q(opName(e))} reaches the form's new case before CommCare creates it, so the worker can't send the form. You can save this change in the form's registration settings, or choose a case the form already has.`;
 			default:
 				return "A case operation can't resolve the case it should work on. Choose a valid target.";
 		}
@@ -2166,21 +2232,25 @@ const USER_MESSAGE_BY_CODE: Record<
 			? `Another case change in ${q(formName(e))} changes the type of this form's own case, which this form's own change then saves as its menu's case type. You can change the type in a form of its own.`
 			: "A case operation points to the wrong kind of case. Choose a target with the same case type.",
 	CASE_OPERATION_CLOSES_OWN_CASE: (e) =>
-		det(e, "formType", "") === "close"
-			? `${q(formName(e))} already closes its own case. You can remove ${q(opName(e))}, or set when it closes in the form's settings.`
-			: `${q(opName(e))} closes this form's own case. You can make ${q(formName(e))} a close form, which closes it, and remove this change.`,
+		`${q(opName(e))} closes the case ${q(formName(e))} creates, before the form creates it. You can set when the form closes its case in the form's settings instead.`,
 	CASE_OPERATION_REFERENCE_ORDER: () =>
 		"A case operation refers to a case that isn't created yet. Move the create operation before this one.",
 	CASE_OPERATION_EXECUTION_ORDER: () =>
-		"These case operations use an order the running form can't preserve. Put authored-ID creates before updates and closes, and keep each repeating section's operations together in form order.",
+		"These case operations use an order the running form can't preserve. Keep each repeating section’s case changes together in form order.",
 	CASE_OPERATION_OWNER_CONDITION_INVALID: (e) => {
 		switch (det(e, "reason", "")) {
 			case "missing-owner":
 				return "Choose the new owner before setting when to change it.";
-			case "worker-record":
-				return "A change to the worker's record keeps its owner. Remove the owner condition.";
+			case "keep-owner-text":
+				return "This owner change after creation keeps the exact text of the question the case name reads. That works while the question is a Text question outside any group and the change saves at least one property. You can choose another question for the owner change or for the case name.";
+			case "save-to-case":
+				return "This owner change after creation came from CommCare HQ's Save to Case, so it works only while this change stays a Save to Case change. You can remove the owner change.";
+			case "standalone-fresh-create": {
+				const cause = det(e, "cause", "");
+				return `Changing the owner after creation works only ${Object.hasOwn(LATER_OWNER_CAUSE, cause) ? LATER_OWNER_CAUSE[cause] : "on one new case a survey form makes as its only case change. You can remove the owner change."}`;
+			}
 			default:
-				return "A case with a conditional owner needs a new ID on each submission.";
+				return "Review the owner and when this case change saves it.";
 		}
 	},
 	CASE_OPERATION_CLOSE_ACTION_REQUIRED: () =>
@@ -2203,10 +2273,6 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "This position can hold a direct update or close.";
 			case "selected-cases":
 				return "You can set the change that runs for each selected case in the form's case settings.";
-			case "conditional-type-change":
-				return "You can place a change of case type outside sections that can be skipped.";
-			case "managed-order":
-				return "You can keep these case changes together in the form's case settings so they run in order.";
 			default:
 				return "Review where this case change appears in the form.";
 		}
@@ -2223,8 +2289,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`A setting in ${q(formName(e))} reads one selected case, but this form handles several cases together. Remove that case reference, or use it inside a Case change whose “Which case” is “The case this form opened.”`,
 	MULTI_SELECT_APP_OPERATION_CASE_READ: (e) =>
 		`A Case change in ${q(formName(e))} runs once for the form but reads one selected case. Set its “Which case” to “The case this form opened,” or remove that case reference.`,
-	MULTI_SELECT_AUTHORED_KEY_CREATE: (e) =>
-		`The Case change ${q(det(e, "operationId", "that creates a case"))} uses one form answer as the identity for every new case. Under Identity, choose “A distinct case each time.”`,
 	MULTI_SELECT_SESSION_OPERATION_LINK: (e) =>
 		`A connection in the Case change ${q(det(e, "operationId", "in this form"))} points to “The case this form opened,” but this change runs once for the form, and that means several cases here. Set its “Which case” to “The case this form opened,” or connect it to a case made earlier in the form or a case found by a calculation.`,
 	MULTI_SELECT_OPERATION_ORDER: (e) =>
@@ -2246,10 +2310,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The name “${det(e, "name", "")}” is where your published app keeps ${det(e, "subjectWords", "a case change")} in CommCare HQ. You can name it “${det(e, "suggestion", "")}”.`,
 	CASE_HASHTAG_ON_CREATE_FORM: (e) =>
 		`${q(formName(e))} creates a new case but reads from one that doesn't exist yet (${det(e, "hashtag", "a case reference")}). Point it at a form question instead.`,
-	USERCASE_WRITE_UNDECLARED_PROPERTY: (e) =>
-		`${q(opName(e))} in ${q(formName(e))} saves to ${q(det(e, "property", "a worker detail"))} on the worker's own record, but no worker detail by that name exists. You can add it under Worker information in App setup, or pick one that's already there.`,
-	USERCASE_WRITE_MANAGED_PROPERTY: (e) =>
-		`${q(opName(e))} in ${q(formName(e))} saves to ${q(det(e, "property", "a worker detail"))} on the worker's own record, which Nova keeps in step with the worker's profile, so a value there would be replaced the next time that worker changes. You can save to a worker detail you added under Worker information instead.`,
 	// ── Field-level ──────────────────────────────────────────────────
 	SELECT_DEFAULT_VALUES_UNBOUNDED: (e) =>
 		`Nova can't confirm that the starting value for ${q(fieldName(e))} always gives an available answer. You can map each result to an available answer, or remove the starting value and ask the worker to choose.`,
@@ -2317,6 +2377,9 @@ const USER_MESSAGE_BY_CODE: Record<
 		`${q(fieldName(e))} in ${q(formName(e))} filters its choices using an answer that comes later in the form. Move the source question earlier or remove that dependency.`,
 	LOOKUP_SELECT_FILTER_FIELD_REPEAT_SCOPE: (e) =>
 		`${q(fieldName(e))} in ${q(formName(e))} filters its choices using a repeated answer from a different repetition context. Use a root answer or an earlier answer from the current or an enclosing repeat.`,
+	QUERY_CHOICE_BINDING_INVALID: (e) =>
+		e.details?.guidance ??
+		"You can choose the row source and the values it supplies for each choice.",
 	CASE_SELECT_SOURCE_INVALID: (e) => {
 		if (e.details?.part === "single-select")
 			return `${q(fieldName(e))} can offer all available cases when it lets workers choose one answer. You can change it to single select or choose a different source.`;
@@ -2402,8 +2465,6 @@ const USER_MESSAGE_BY_CODE: Record<
 				return `${formulaSubject(e)} compares a date with a date and time. You can wrap the date and time in date() to compare days.`;
 			case "datetime-ordering":
 				return `${formulaSubject(e)} orders a date and time against something that isn't one. You can compare it with another date and time, or wrap it in date() to compare days.`;
-			case "boolean":
-				return `${formulaSubject(e)} compares a true-or-false result with another kind of value, and anything that isn't blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own.`;
 			case "day-only-on-device": {
 				const copy = dayOnlyCopy(e);
 				return `${formulaSubject(e)} ${copy.asks}. ${copy.kept}${copy.consequence} ${copy.next}`;
@@ -2421,9 +2482,11 @@ const USER_MESSAGE_BY_CODE: Record<
 	XPATH_MANY_VALUES: (e) =>
 		e.details?.reason === "selected-cases"
 			? `${formulaSubject(e)} reads every case chosen in ${q(det(e, "menuName", "its menu"))} where it needs one value. You can count or join them.`
-			: e.details?.prose === "true"
-				? `The text of ${q(fieldName(e))} in ${q(formName(e))} shows an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`}, where it can show only one. You can move the question into the repeat, or show a hidden value that counts or joins the entries.`
-				: `${formulaSubject(e)} reads an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`} where it needs one value. You can count or join the entries, or read just one of them.`,
+			: e.details?.reason === "lookup-counts"
+				? `${formulaSubject(e)} reads every lookup count where it needs one value. You can count the results or choose a position.`
+				: e.details?.prose === "true"
+					? `The text of ${q(fieldName(e))} in ${q(formName(e))} shows an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`}, where it can show only one. You can move the question into the repeat, or show a hidden value that counts or joins the entries.`
+					: `${formulaSubject(e)} reads an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`} where it needs one value. You can count or join the entries, or read just one of them.`,
 	XPATH_TIME_ORDERING: (e) => {
 		const where =
 			e.location.formName === undefined
@@ -2475,8 +2538,10 @@ const USER_MESSAGE_BY_CODE: Record<
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} leave it blank. ${selectSourceRowRemedy(e, "Fill in those rows", "another value column")}`,
 	LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE: (e) =>
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} contain spaces or line breaks there. Saved values can't contain whitespace. ${selectSourceRowRemedy(e, "Tidy those rows", "another value column")}`,
+	LOOKUP_SEARCH_ANDROID_DUPLICATE: () =>
+		"Android can’t reopen this Search field when two choices share the selected value. You can change one value or filter the choices so only one appears at a time.",
 	LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE: (e) =>
-		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "tableName", "the lookup table")} repeats the same value in several rows. ${selectSourceRowRemedy(e, "Make the values unique", "another value column")}`,
+		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "tableName", "the lookup table")} offers the same value in several rows a worker can see together. ${selectSourceRowRemedy(e, "Make the values unique", "another value column")}`,
 	LOOKUP_SELECT_SOURCE_LABEL_BLANK: (e) =>
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its labels, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} leave it blank. ${selectSourceRowRemedy(e, "Fill in those rows", "another label column")}`,
 	LOOKUP_SELECT_SOURCE_EMPTY: (e) => {
@@ -2497,6 +2562,16 @@ const USER_MESSAGE_BY_CODE: Record<
 		}
 		const form = e.location.formName ? ` in ${q(e.location.formName)}` : "";
 		return `The question ${q(fieldName(e))}${form} gets its choices from ${table}, which has no rows, so a phone won't open it. ${next}`;
+	},
+	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) =>
+		`The choices in “${det(e, "tableName", "this table")}” read a path the device cannot use. You can review the filter and the values supplied by its rows.`,
+	LOOKUP_CHOICE_INDEX_UNOBSERVED: (e) =>
+		`The choices from “${det(e, "tableName", "this table")}” depend on how CommCare HQ indexes it. You can reconnect to its project space to read the worker’s current data.`,
+	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) => {
+		const table = det(e, "tableName", "this table");
+		return det(e, "reason", "") === "answer-combinations"
+			? `The filter on “${table}” reads more combinations of earlier answers than Nova checks, so Nova could not verify which rows a worker can see together. You can review the question’s filter and source rows.`
+			: `Nova could not verify which rows in “${table}” a worker can see together. You can review the question’s filter and source rows.`;
 	},
 	LOOKUP_WORKER_SOURCE_UNAVAILABLE: (e) =>
 		det(e, "separable", "") === "yes"

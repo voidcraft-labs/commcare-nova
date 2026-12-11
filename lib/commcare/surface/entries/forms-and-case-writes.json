@@ -312,12 +312,12 @@
 		],
 		"valueClass": "child-cases-without-open",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: not HQ-editable: no editor produces it, since the Case Management tab offers only open and update (`caseConfigViewModel.actionType`) and an open writes its condition as `always` (`case_config_ui.js`)",
+		"dispositionCell": "**REFUSED**: not HQ-editable: the current Case Management editor saves the independent form as requiring an existing case and changes what workers select. An independent case can be opened through the form builder’s Save to Case question.",
 		"subject": "child-cases",
 		"reasons": [
 			{
 				"kind": "not-hq-editable",
-				"named": "no editor produces it, since the Case Management tab offers only open and update (`caseConfigViewModel.actionType`) and an open writes its condition as `always` (`case_config_ui.js`)"
+				"named": "the current Case Management editor saves the independent form as requiring an existing case and changes what workers select. An independent case can be opened through the form builder’s Save to Case question."
 			}
 		],
 		"platforms": {
@@ -1601,7 +1601,7 @@
 		"id": "forms-and-case-writes/first-menu-selection-used-for-different-records",
 		"area": "forms-and-case-writes",
 		"section": "Form fields",
-		"item": "one selection ID refers to different record types or different collection sizes on a reachable command",
+		"item": "one selection ID refers to different collection sizes on a reachable command",
 		"surfaceKeys": [
 			"schema:Form.form_links",
 			"schema:AdvancedForm.form_links",
@@ -1619,24 +1619,27 @@
 			"schema:AdvancedModule.case_list_session_endpoint_id"
 		],
 		"valueClass": "incompatible-first-menu-case",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: one selection ID refers to different record types or different collection sizes on a reachable command",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a frame HQ builds through the first menu carries its chosen case's ID ahead of the first command (`workflow.py::WorkflowHelper.get_frame_children`, matched by ID alone in `WorkflowSessionMeta.__eq__`) into a destination that reads that ID as a different number of cases (the gate's `previousTaskProjection.ts::homeSelectionConsumers`, by each datum's maximum; a destination of another case type that reads one case is `form-link-or-endpoint-through-a-first-menu-that-shares-one-case`). No CommCare runtime refuses it: Core treats the ID as chosen once its key is present (`CommCareSession.getFirstMissingDatum`), and Web Apps rebuilds the frame from the first menu and asks again (`MenuSessionFactory.rebuildSessionFromFrame`, `proof/formplayer/test_end_of_form.py::test_previous_on_a_deep_linked_first_menu_form_rebuilds_a_fresh_case_choice`). Held on both platforms by the first-menu package",
 		"subject": "display-only-forms",
+		"owner": "menus",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / DIFFERENT",
+			"webApps": {
+				"reading": "runs",
+				"note": "the first menu asks for its case again"
+			},
+			"android": {
+				"reading": "different",
+				"note": "the next command that reads the ID opens on the kept choice"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "form link or deep link with its first-menu selection and command",
 			"markers": []
 		},
-		"gates": [],
-		"reasons": [
-			{
-				"kind": "unrepresentable-identity",
-				"named": "one selection ID refers to different record types or different collection sizes on a reachable command"
-			}
-		]
+		"gates": []
 	},
 	{
 		"id": "forms-and-case-writes/form-links-target-the-current-form-or-a-link-cycle",
@@ -1849,17 +1852,104 @@
 		],
 		"valueClass": "target-case-id-left-empty",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: the target form opens with no case, and its case reads and writes fail",
+		"dispositionCell": "**REFUSED**: broken at runtime: the target form opens with no case, and its case reads and writes fail; or, where the form's session holds no value of the name the link reads, the link stops on Web Apps and on Android once the form is sent (`proof/formplayer/test_form_link_unhanded_create.py`, `proof/android/test_form_link_unhanded_create.py`)",
 		"subject": "after-submit",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "the target form opens with no case, and its case reads and writes fail"
+				"named": "the target form opens with no case, and its case reads and writes fail; or, where the form's session holds no value of the name the link reads, the link stops on Web Apps and on Android once the form is sent"
 			}
 		],
 		"platforms": {
 			"kind": "none",
 			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/automatic-form-link-matching-a-created-case-hq-hands-on-to-nothing",
+		"area": "forms-and-case-writes",
+		"section": "Form fields",
+		"item": "an automatic `form_links` entry (no `datums`) of an ordinary form whose destination's case Nova's link would fill with a case the form creates in Save to Case, to which HQ's build gives no session value, where the form's session holds every value the frame reads",
+		"surfaceKeys": ["schema:Form.form_links"],
+		"valueClass": "automatic-link-to-a-created-case-hq-hands-on-to-nothing",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: HQ's link hands on no case a Save to Case create makes. HQ gives such a create no session value (`entries.py::EntriesHelper.get_new_case_id_datums_meta` lists an ordinary form's `open_case` and its subcases outside a repeat), so the destination's case matches nothing and is written as the session's value of its own name, the case the form opened on (`workflow.py::_get_datums_matched_to_source`, `WorkflowDatumMeta.to_stack_datum`). Web Apps then stops at the destination's case list for the worker to choose (`MenuSessionFactory.rebuildSessionFromFrame`, `proof/formplayer/test_form_link_unhanded_create.py`), and Android opens the destination on the form's own case, where the destination's writes land (`CommCareSession.getFirstMissingDatum`, `proof/android/test_form_link_unhanded_create.py`). Nova's link carries the case the form creates, so it cannot hold this yet. Where the session lacks a value the frame reads, the link stops on both platforms: `form-links-datums-that-leave-the-target-s-case-id-empty`",
+		"subject": "after-submit",
+		"owner": "menus",
+		"platforms": {
+			"kind": "each",
+			"cell": "DIFFERENT (the destination's case list) / DIFFERENT (the destination on the form's own case)",
+			"webApps": {
+				"reading": "different",
+				"note": "the destination's case list"
+			},
+			"android": {
+				"reading": "different",
+				"note": "the destination on the form's own case"
+			}
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/form-link-reading-a-several-case-form-s-subcase-no-case-is-created-under",
+		"area": "forms-and-case-writes",
+		"section": "Form fields",
+		"item": "a `form_links` entry of an ordinary form whose case list chooses several cases, where Nova's link would carry the form's Case Management subcase into its destination (by automatic matching, a carried value or a condition reading the subcase's session value), a value under which HQ's build creates no case",
+		"surfaceKeys": ["schema:Form.form_links", "session-path:session/data/*"],
+		"valueClass": "form-link-to-a-several-case-subcase-hq-never-creates",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: HQ gives the subcase its session value (`entries.py::EntriesHelper.get_new_case_id_datums_meta`), which the link reads, but writes no case block of a form whose list chooses several cases (`xform.py::XForm._create_casexml`), so the value names a case that is never created. Web Apps then stops at the destination's case list for the worker to choose (`MenuSessionFactory.rebuildSessionFromFrame`, `proof/formplayer/test_form_link_unhanded_create.py`); Android runs no form of a list that chooses several cases (`platforms.ts`, `several-cases`). Nova's link carries a case the form creates, so it cannot hold this yet",
+		"subject": "after-submit",
+		"owner": "menus",
+		"platforms": {
+			"kind": "each",
+			"cell": "DIFFERENT (the destination's case list) / n/a (a list that chooses several cases runs on Web Apps alone)",
+			"webApps": {
+				"reading": "different",
+				"note": "the destination's case list"
+			},
+			"android": {
+				"reading": "not-applicable",
+				"note": "a list that chooses several cases runs on Web Apps alone"
+			}
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/automatic-form-link-reading-the-form-s-own-case-of-another-type",
+		"area": "forms-and-case-writes",
+		"section": "Form fields",
+		"item": "an automatic `form_links` entry (no `datums`) of an ordinary form whose list chooses one case, carrying no case the form creates, whose destination's case matches nothing the form opens or creates, where the form's session holds a value of another case type under every name the frame reads",
+		"surfaceKeys": ["schema:Form.form_links"],
+		"valueClass": "automatic-link-reading-the-form-s-own-case-of-another-type",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: HQ matches the destination's case to a session value of the same case type and finds none (`workflow.py::_find_best_match`), so it writes the destination's case as the session's value of its own name (`workflow.py::_get_datums_matched_to_source`, `WorkflowDatumMeta.to_stack_datum`), a case of another type the form opened on. Web Apps then stops at the destination's case list for the worker to choose (`MenuSessionFactory.rebuildSessionFromFrame`, `EntityScreen.referencesContainStep`), and Android opens the destination on the form's own case, where the destination's writes land (`CommCareSession.getFirstMissingDatum`): `proof/formplayer/test_form_link_unhanded_create.py`, `proof/android/test_form_link_unhanded_create.py`, `another-type`. Nova's link opens its destination only on a case of the destination's type, so it cannot hold this yet. Where the session holds no value of that name, the link stops on both platforms: `form-links-datums-that-leave-the-target-s-case-id-empty`",
+		"subject": "after-submit",
+		"owner": "menus",
+		"platforms": {
+			"kind": "each",
+			"cell": "DIFFERENT (the destination's case list) / DIFFERENT (the destination on the form's own case)",
+			"webApps": {
+				"reading": "different",
+				"note": "the destination's case list"
+			},
+			"android": {
+				"reading": "different",
+				"note": "the destination on the form's own case"
+			}
 		},
 		"emission": {
 			"cell": "—",
@@ -2073,16 +2163,19 @@
 			"schema:AdvancedForm.submit_notification_label",
 			"schema:ShadowForm.submit_notification_label"
 		],
-		"disposition": "INERT",
-		"dispositionCell": "**INERT**: HQ emits it as an app string (`app_strings.py::_create_forms_app_strings`) that no runtime reads",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The released form supplies its submission confirmation in the worker’s account language, then in the build’s default language. Android shows its standard receipt.",
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "each",
+			"cell": "RUNS / IGNORED (standard receipt)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "standard receipt" }
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "The per-language form submission confirmation in submit_notification_label",
+			"markers": []
 		},
+		"slotChanges": [],
 		"gates": []
 	},
 	{
@@ -3187,6 +3280,35 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/answer-through-an-ordered-case-link-path",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "An ordinary follow-up or first manually selected Advanced load saves an answer through an ordered path of named case connections whose destination the restored cases supply",
+		"surfaceKeys": [
+			"schema:UpdateCaseAction.update",
+			"schema:LoadUpdateAction.case_properties"
+		],
+		"valueClass": "answer-through-ordered-links",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the worker follows each restored connection in order. Preview verifies the signed records and checks the destination property against the reached record’s type at submission. A destination that is the worker's own record admits only the acting worker's open record, under the worker record's key rules.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "ordered update key on the original load",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/answer-through-the-selected-records-parent-link",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
@@ -3226,7 +3348,7 @@
 		],
 		"valueClass": "answer-through-unbound-user",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the selected record's user connection supplies the exact destination ID. Preview verifies the signed connection and the reached property's type at submission.",
+		"dispositionCell": "**HELD**: the selected record's user connection supplies the exact destination ID. Preview verifies the signed connection and the reached property's type at submission. Where the connection reaches the worker's own record, only the acting worker's open record is eligible, under the worker record's key rules.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3278,7 +3400,7 @@
 		"id": "forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "update key whose index segments include `user`, each `parent`, `host` or `user` (`user/p`, `parent/user/p`), outside the proved direct user and single basic parent/user shapes",
+		"item": "update key whose index segments include `user`, each `parent`, `host` or `user` (`user/p`, `parent/user/p`), on a form whose own case is a platform-owned type, or whose typed steps reach a case-claim or owner-mapping record",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.update_case",
@@ -3286,7 +3408,7 @@
 		],
 		"valueClass": "user-index-key-on-loaded-case",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a path containing a user index outside the direct answer writes on ordinary loaded cases and the typed basic parent/user shape, including platform-owned destinations and longer mixed paths.",
+		"dispositionCell": "**HELD-NEW**: a path containing a user index that starts at a case of a platform-owned type, or whose typed steps reach a `commcare-case-claim` or `user-owner-mapping-case` record. A path the app types to the worker's own `commcare-user` record is the selected record's user link (`answer-through-the-selected-records-user-link`), and a key read from an upload is the upload question's row (`update-from-an-upload-question-attachment-mode`).",
 		"subject": "worker-record",
 		"owner": "forms-and-case-management",
 		"platforms": {
@@ -3463,7 +3585,7 @@
 		"id": "forms-and-case-writes/update-keys-location-id-hq-user-id",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "update keys `location_id`, `hq_user_id`, on the form's own case, a case above it (`parent/location_id`) or the worker's record (`usercase_update`, `location_id` alone), and the same keys of a child case's, an advanced load's or an advanced open action's `case_properties`, each from a question that is not an upload, and a SaveToCase block's `update/location_id` or `update/hq_user_id`, on any case but `hq_user_id` on the worker's record (`a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`)",
+		"item": "update keys `location_id`, `hq_user_id`, on the form's own case, a case above it (`parent/location_id`) or the worker's record (`usercase_update`), and the same keys of a child case's, an advanced load's or an advanced open action's `case_properties`, each from a question that is not an upload, and a SaveToCase block's `update/location_id` or `update/hq_user_id`, on any case",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.update_case",
@@ -3497,28 +3619,29 @@
 		"id": "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "a write of the worker's record (`usercase_update`, an advanced load auto-selected by `usercase`, a SaveToCase block of `commcare-user`) to a key no worker property takes: one HQ's user-case sync keeps in step with the worker's profile (`case_name`, `name`, `owner_id`, `case_type`, `first_name`, `username`, `email`, …), or a name HQ's user data or Nova refuses for a worker property (`external_id`, `user_type`, a `commcare` or `xml` prefix, a case-reserved word in any capitalization such as `Status`, past 127 characters), `hq_user_id` among them, other than `location_id` (`update-keys-location-id-hq-user-id`) and a key HQ's build refuses",
+		"item": "A form writes an invalid case key or reserved case transaction key as a generic worker case property",
 		"surfaceKeys": [
 			"schema:UpdateCaseAction.update",
 			"schema:LoadUpdateAction.case_properties",
 			"xform:model/instance//*"
 		],
 		"valueClass": "worker-record-key-no-worker-property",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: unrepresentable identity: not a worker property Nova can hold: Nova keeps a write of the worker's record only to a worker property the app declares (`validator/rules/caseOperations.ts::validateWorkerRecordProperty`), and no worker property takes this name: CommCare HQ's user data refuses `external_id`, `user_type`, `name`, `owner_id`, a name starting `commcare` or `xml` and a case-reserved word in any capitalization (`custom_data_fields/edit_model.py::validate_reserved_words`, `CustomDataFieldsForm.verify_no_reserved_words`), Nova a name past 127 characters or outside its slug grammar (`validator/userPropertySlug.ts`), and HQ's user-case sync writes the worker's profile over the case's name, owner, type, `first_name`, `username`, `email` and its other keys each time the worker changes (`callcenter/sync_usercase.py::_get_user_case_fields`, `USERCASE_BUILT_IN_KEYS`), finding the case by its external id (`get_case_by_external_id`); HQ's build writes the key as the update's (`xform.py::XForm._add_usercase`, `_create_casexml_advanced`, `XFormCaseBlock.add_case_updates`, which writes `name` as `case_name`) and HQ's form builder a block's (`saveToCase.js`), and HQ's server applies it (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`)",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a write of the worker's record whose key HQ's build writes and no Nova write of that record names (`usercase.ts::workerRecordWriteNameAllowed`): a Save to Case `commcare-user` block's `name` row and its rows under the case's reserved words other than its name, owner, opening day, `status` and `last_modified` (`closed`, `user_id`, `case_id`, `date_modified` and the rest), and any key of a `usercase_update` or of a load of the record that the same rule leaves out and no other name class takes. CommCare runs each as it does on any other case: HQ's build checks no block's keys (`helpers/validators.py::IndexedFormBaseValidator.check_case_properties`), Core keeps every key as a property of that name (`CaseXmlParser.updateCase`, `Case.setProperty`), and HQ's server renames it on `name` and keeps the rest outside `RESTRICTED_PROPERTIES` in its properties (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`). Nova holds the same keys on other cases (`standardCaseProperties.ts::isSavedFormCustomCaseProperty`) and not yet on the worker's record. Web Apps sends a block's `name` and `closed` rows, and the next save of the mobile worker finds and serves the same record (`proof/editors/test_save_to_case_worker_condition.py::test_a_worker_record_save_to_case_row_under_a_reserved_key_and_the_next_user_sync`). A block's `case_type` row is `questions/a-savetocase-retype-of-the-worker-s-record`",
 		"subject": "worker-record",
-		"reasons": [
-			{
-				"kind": "unrepresentable-identity",
-				"named": "not a worker property Nova can hold: Nova keeps a write of the worker's record only to a worker property the app declares (`validator/rules/caseOperations.ts::validateWorkerRecordProperty`), and no worker property takes this name: CommCare HQ's user data refuses `external_id`, `user_type`, `name`, `owner_id`, a name starting `commcare` or `xml` and a case-reserved word in any capitalization (`custom_data_fields/edit_model.py::validate_reserved_words`, `CustomDataFieldsForm.verify_no_reserved_words`), Nova a name past 127 characters or outside its slug grammar (`validator/userPropertySlug.ts`), and HQ's user-case sync writes the worker's profile over the case's name, owner, type, `first_name`, `username`, `email` and its other keys each time the worker changes (`callcenter/sync_usercase.py::_get_user_case_fields`, `USERCASE_BUILT_IN_KEYS`), finding the case by its external id (`get_case_by_external_id`); HQ's build writes the key as the update's (`xform.py::XForm._add_usercase`, `_create_casexml_advanced`, `XFormCaseBlock.add_case_updates`, which writes `name` as `case_name`) and HQ's form builder a block's (`saveToCase.js`), and HQ's server applies it (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`)"
-			}
-		],
+		"owner": "forms-and-case-management",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "the block's row or the action's key, as written",
 			"markers": []
 		},
 		"gates": []
@@ -3589,23 +3712,122 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/basic-android-case-property-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic Case Management update writes an Android-readable Unicode property",
+		"surfaceKeys": ["schema:UpdateCaseAction.update"],
+		"valueClass": "basic-android-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the update's property spelling and question path. Case Management can author the key. Vellum can mark a primary mapping's name and still keep it when saving.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes submitted element names as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keeps the update key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/basic-child-android-case-property-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic form saves an answer to an Android-readable Unicode property on a new child case",
+		"surfaceKeys": ["schema:OpenSubCaseAction.case_properties"],
+		"valueClass": "basic-child-android-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the property name, the mapped answer and the child case's placement. Android submits the property to the child case and HQ stores it under the original name.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The original child case property key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/basic-worker-android-case-property-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic form saves an answer to an Android-readable Unicode property on the worker’s case",
+		"surfaceKeys": ["schema:UpdateCaseAction.update"],
+		"valueClass": "basic-worker-android-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the property name, the mapped answer and the worker case’s identity. Android submits the property to the worker case and HQ stores it under the original name.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The original worker case property key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/basic-android-secondary-case-property-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic Case Management update maps an Android-readable Unicode property after the first, ASCII mapping for the same question",
+		"surfaceKeys": ["schema:UpdateCaseAction.update"],
+		"valueClass": "basic-android-secondary-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps both case properties. Vellum checks the first mapping's name and displays the remaining assignments in Case Management.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes submitted element names as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keeps the update key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/basic-update-key-with-an-accented-latin-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"item": "A Basic follow-up writes a root text answer every time to an accented Latin-1 property of the one case it opens",
 		"surfaceKeys": ["schema:UpdateCaseAction.update"],
 		"valueClass": "basic-update-with-accented-latin-name",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ saves this Basic property mapping and Android submits it, but the form builder marks the mapped question's property name as an error, including after an unrelated edit and reopening the form.",
-		"subject": "case-property-names",
-		"reasons": [
-			{
-				"kind": "not-hq-editable",
-				"named": "CommCare HQ's form builder requires unaccented letters in the Case Property name. A saved mapping such as estado_é leaves the question marked as an error."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: HQ Case Management authors the mapping. Vellum can show its property-name error while saving it exactly. Android runs the form and HQ keeps the written property.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes submitted element names as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keeps the update key and question path",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -3616,12 +3838,12 @@
 		"surfaceKeys": ["schema:UpdateCaseAction.update"],
 		"valueClass": "basic-update-with-a-roman-numeral",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ's form builder marks the saved Case Property name as an error.",
+		"dispositionCell": "**REFUSED**: HQ saves and builds the mapping, but Web Apps and Android stop at the generated update element before a worker can submit the form.",
 		"subject": "case-property-names",
 		"reasons": [
 			{
-				"kind": "not-hq-editable",
-				"named": "The form builder's Case Property validator accepts ASCII word characters and hyphens. A mapping such as aⅣ fails that check."
+				"kind": "broken-at-runtime",
+				"named": "The pinned Android and Web Apps XML parsers both report SAXParseException while reading the generated case update element for aⅣ."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
@@ -3635,24 +3857,57 @@
 		"item": "A Basic follow-up maps a root text answer to a property with a Cyrillic letter after an ASCII initial",
 		"surfaceKeys": ["schema:UpdateCaseAction.update"],
 		"valueClass": "basic-update-with-a-cyrillic-letter",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ's form builder marks the saved Case Property name as an error.",
-		"subject": "case-property-names",
-		"reasons": [
-			{
-				"kind": "not-hq-editable",
-				"named": "The form builder's Case Property validator accepts ASCII word characters and hyphens. A mapping such as aЖ fails that check."
-			}
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: HQ Case Management authors the mapping. Vellum can show its property-name error while saving it exactly. Android runs the form and HQ keeps the written property.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes submitted element names as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keeps the update key and question path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/advanced-case-property-unicode-name",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "An Advanced Case Management action saves a property with a Unicode name Android reads",
+		"surfaceKeys": [
+			"schema:LoadUpdateAction.case_properties",
+			"schema:AdvancedOpenCaseAction.case_properties"
 		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"valueClass": "advanced-android-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD** when Android can address the exact property name and Advanced Case Management keeps the write.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes the generated submission instance as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keep the exact action key and generate the same case property.",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
 		"id": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "update key with a non-ASCII XML name character after the ASCII first, outside the separately refused basic update class",
+		"item": "a case action's write key with a non-ASCII XML name character after the ASCII first that the oldest supported Android cannot read (a Basic update of the form's own case, through an index or of the worker's record, a Basic child case's key, an Advanced load's or open action's key), outside the two separately refused Basic update names; or a case preload or any other read of a non-ASCII property name neither worker's XPath reads",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.update_case",
@@ -3662,17 +3917,21 @@
 			"schema:AdvancedOpenCaseAction.case_properties"
 		],
 		"valueClass": "non-ascii-core-name-key",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: other non-ASCII property names and placements outside the separately measured Basic editor and runtime refusals",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ builds every write key as a case block element and a bind that names it, and every preload as a read that names the property. Web Apps saves a form's instance as ASCII, so it cannot open a form that writes any non-ASCII element, and Android at the supported floor cannot parse a bind or read that holds a letter outside its name table. A read of a name a worker's XPath reads waits for Nova's property names (`expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`), and a write of a name Android reads stays held on Android.",
 		"subject": "case-property-names",
-		"owner": "forms-and-case-management",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Formplayer serializes the form instance as US-ASCII (`FormSession.java::getInstanceXml`), so a non-ASCII case element stops the form with SAXParseException, and the pinned Core lexer on Android API 23, whose complete name table the API 23 probe records (`proof/android/lookup_names/runtimes.json`, where it rejects `აhome` and `中home` in a generated bind), rejects the bind or preload path naming the property. A preload or any other read of a name outside both pinned lexer tables fails to parse on both workers (`Lexer.java::isAlpha`)."
+			}
+		],
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a",
-			"note": "Other names and placements need their own editor and runtime evidence."
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "the key",
+			"cell": "—",
 			"markers": []
 		},
 		"gates": []
@@ -3744,7 +4003,7 @@
 		"id": "forms-and-case-writes/update-from-an-upload-question-attachment-mode",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "update from an `upload` question (attachment mode)",
+		"item": "update from an `upload` question (attachment mode), on the form's own case or through any index path",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.update_case",
@@ -4264,7 +4523,7 @@
 		],
 		"valueClass": "usercase-write",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `Field.caseWrite` to `commcare-user`",
+		"dispositionCell": "**HELD**: a worker case update keeps the exact property keys, including keys profile sync can reset. A case-only key does not add a profile field.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4873,24 +5132,21 @@
 			"schema:Form.actions",
 			"schema:FormActions.subcases",
 			"schema:OpenSubCaseAction.condition",
+			"schema:OpenSubCaseAction.relationship",
 			"schema:FormActionCondition.type"
 		],
 		"valueClass": "subcase-never",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: CommCare HQ's build writes the child case with a create whose condition is `false()`, so it never opens; removing the child case on the form's Case Management page removes it",
-		"subject": "child-cases",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "CommCare HQ's build writes the child case with a create whose condition is `false()`, so it never opens; removing the child case on the form's Case Management page removes it"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: HQ keeps the inactive action and any root case ID it supplies. No worker submits its inactive transaction.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "A retained Basic subcase with a relevance of false keeps its original action slot.",
 			"markers": []
 		},
 		"gates": []
@@ -4982,22 +5238,127 @@
 		"id": "forms-and-case-writes/subcases-reference-id-any-other-value",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "`subcases[].reference_id` any other value",
+		"item": "A saved ASCII name for a Basic child case connection",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.subcases",
 			"schema:OpenSubCaseAction.reference_id"
 		],
-		"valueClass": "custom-index-name",
+		"valueClass": "named-xml-index",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Case Management keeps the saved name, and the worker submits the child link under that name.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "A basic subcase's link identifier writes `reference_id`, which names its index element in a build.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/subcases-reference-id-unicode-writer",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic child connection uses a non-ASCII name Android can read",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "basic-subcase-index-unicode-writer",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android reads and submits the exact name. Formplayer saves the primary instance as ASCII. A root block fails on opening. An empty repeat can submit, and adding a row with this connection name fails.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE (it cannot save a form session containing this connection name) / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "it cannot save a form session containing this connection name"
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The exact link identifier in the Basic Case Management action and the built case index element",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/subcases-reference-id-invalid-xml-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "The child case connection would build an invalid XML name",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "subcase-index-invalid-xml-name",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: not HQ-editable: the `custom-parent-ref` flag that offered it was removed",
+		"dispositionCell": "**REFUSED**: CommCare HQ cannot build the form because the child case connection must be one valid XML name.",
 		"subject": "child-cases",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare HQ refuses the connection name while preparing the case block."
+			}
+		]
+	},
+	{
+		"id": "forms-and-case-writes/subcases-ineffective-reference-id-invalid-xml-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A child case without a selected or opened parent has an invalid connection name",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "ineffective-subcase-index-invalid-xml-name",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare HQ can build the form while the child has no parent. Saving Case Management makes the form select a case and exposes the invalid name, which then prevents HQ from building the form.",
+		"subject": "child-cases",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
 		"reasons": [
 			{
 				"kind": "not-hq-editable",
-				"named": "the `custom-parent-ref` flag that offered it was removed"
+				"named": "Saving Case Management makes the form require a case and the next build fails. Give the connection a valid XML name in HQ."
 			}
+		]
+	},
+	{
+		"id": "forms-and-case-writes/subcases-reference-id-outside-android-floor",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic child case connection with a name newer Android versions can read",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "basic-child-index-outside-android-floor",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: The generated form binding uses a character outside the supported Android XPath alphabet. Web Apps cannot open a form that writes this name either.",
+		"subject": "child-cases",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The form binds the case connection by name. Android 6.0 cannot read this name in the binding, and Formplayer cannot open the non-ASCII form instance. Choose a name supported on your declared platforms."
+			}
+		]
+	},
+	{
+		"id": "forms-and-case-writes/subcases-reference-id-invalid-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A non-string stored `subcases[].reference_id`",
+		"surfaceKeys": [
+			"schema:Form.actions",
+			"schema:FormActions.subcases",
+			"schema:OpenSubCaseAction.reference_id"
 		],
+		"valueClass": "subcase-index-outside-portable-name",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: not loadable by HQ: its app schema raises `BadValueError` on a non-string connection value.",
+		"subject": "child-cases",
 		"platforms": {
 			"kind": "none",
 			"cell": "—"
@@ -5006,7 +5367,17 @@
 			"cell": "—",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "not-hq-buildable",
+				"named": "The Basic child case connection needs a name or a blank value. CommCare HQ cannot load this form’s stored value as a connection name."
+			},
+			{
+				"kind": "not-hq-editable",
+				"named": "HQ’s app loader raises BadValueError before Case Management can read the connection."
+			}
+		]
 	},
 	{
 		"id": "forms-and-case-writes/subcases-repeat-context",
@@ -5311,7 +5682,7 @@
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "writers of one property whose types agree on no one stored type, each text, a single choice, a whole number, a decimal number, a date or a location (one Hidden Value's results among them), where no question opens on the property's value through an answer class that casts it",
+		"item": "writers of one property whose types agree on no one stored type, each text, a single choice, a whole number, a decimal number, a date, a time or a location (one Hidden Value's results among them)",
 		"surfaceKeys": [],
 		"noSurfaceKey": "A relation among the questions, Hidden Values and case changes that write one case property (writers of types text holds), which no single surface item holds; each writer's own items are named by the question-type and case-write rows.",
 		"disposition": "HELD",
@@ -5333,19 +5704,13 @@
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
 		"item": "A whole-number question opens on a case property that a follow-up saves as free text",
-		"surfaceKeys": [],
-		"noSurfaceKey": "The conflict joins two case-property writers and an opening assignment.",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the free-text answer can stop the whole-number form from opening.",
-		"subject": "writer-types",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "Signed Formplayer accepts the free-text submission, then stops when its opening assignment casts that text to a whole number. The same form opens when the property holds a whole number."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"surfaceKeys": ["schema:Form.actions"],
+		"valueClass": "mixed-text-and-whole-number-opening",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the property keeps submitted text. The whole-number question casts the selected record's value at opening. Formplayer and signed Preview open 007 as 7, leave the stored spelling alone on an unchanged submission, and reports the question when a selected record holds invalid text.",
+		"slotChanges": [],
+		"platforms": { "kind": "not-applicable", "cell": "n/a" },
+		"emission": { "cell": "n/a", "markers": ["n/a"] },
 		"gates": []
 	},
 	{
@@ -5353,11 +5718,11 @@
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "any other mixed writer pair: writers of one property whose types agree on no one stored type (`agreedStorageType`) and are not saved as text: one is a date and time or a time, or a question opens on the property's value through an answer class that casts it",
+		"item": "any other mixed writer pair: writers of one property whose types agree on no one stored type (`agreedStorageType`) where the property's own type keeps them from being saved as text: CommCare's type for a standard property (Save to Case updates of `date_opened` from a whole number and from free text), or a type the Nova document already declares, which a reading of changes made in CommCare HQ is told (`ReaderInput.knownCaseTypes`); or a date-and-time question's day saved straight beside a writer that gives no day, where the reading cannot make that write's conversion to a day explicit",
 		"surfaceKeys": [],
 		"noSurfaceKey": "A relation among the questions, Hidden Values and case changes that write one case property (writers of two other types), which no single surface item holds; each writer's own items are named by the question-type and case-write rows.",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: join `text` for a date and time and a time, whose text HQ's server (`adjust_datetimes`, to UTC) and the device (a time's offset) each keep their own way, and for a property a question opens on through an answer class that casts it, which stops the form on another writer's text (Core's failed cast), a stop Preview also models for stored data. A whole-number opening on a property a follow-up saves as unrestricted text has its own runtime refusal. Numeric storage would also lose text spellings, and only-if-changed writes need the device's comparison for such spellings",
+		"dispositionCell": "**HELD-NEW**: writers that agree on no type are held where their values share text storage (`writers-saved-as-text`). A property whose type is fixed cannot take that text: CommCare HQ keeps a case's Date opened as a date and time and parses every value a form sends it (`update_strategy.py::_convert_type_check_length`, `iso8601.parse_date`), and a declared type is the one Nova checks each writer against. Nova does not yet keep each writer's own value for such a property.",
 		"subject": "writer-types",
 		"owner": "forms-and-case-management",
 		"platforms": {
@@ -5459,11 +5824,11 @@
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "A root datetime question’s calendar day as the selected case’s name",
+		"item": "A datetime answer’s calendar day as a case’s name: a root question naming the selected case of an ordinary one-case follow-up, or the question a basic registration or child case names the case it creates from, in a repeat too",
 		"surfaceKeys": [],
 		"noSurfaceKey": "The question and the case update each have their own surface row. Their combination determines the calendar-day storage.",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: An ordinary one-case follow-up’s name update uses the answer’s calendar day. The direct question path stays on the Basic action. Other reads of the question keep the full date and time.",
+		"dispositionCell": "**HELD**: An ordinary one-case follow-up’s name update uses the answer’s calendar day. The direct question path stays on the Basic action, including Save only if changed. A basic registration or child case names the case it creates from the question itself, a Hidden Value whose calculation is a day included: HQ’s build copies it into the create block’s untyped name (`xform.py::XFormCaseBlock.add_create_block`), where Core keeps the day (`Recalculate.wrapData`), and requires an answer to the question, as Nova does. Other reads of the question keep the full date and time.",
 		"slotChanges": [],
 		"platforms": { "kind": "not-applicable", "cell": "n/a" },
 		"emission": {
@@ -5504,11 +5869,11 @@
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "An ordinary follow-up saves a root Date and time answer as the case category or state",
+		"item": "An ordinary follow-up saves a Date and time answer outside a repeat as the case category or state.",
 		"surfaceKeys": [],
 		"noSurfaceKey": "The question type and its untyped basic case update together determine the stored calendar day.",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a date property for category or state when all its writers save a day. The question still offers a date and time.",
+		"dispositionCell": "**HELD**: a date property for category or state when all its writers save a day. The question still offers a date and time. Save only if changed compares its day with the value at opening.",
 		"slotChanges": [],
 		"platforms": { "kind": "not-applicable", "cell": "n/a" },
 		"emission": {
@@ -5518,15 +5883,54 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/basic-worker-record-stores-a-datetime-calendar-day",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"subsection": "Case-property typing",
+		"item": "Basic Case Management saves the calendar day of a Date and time answer or a typed Hidden Value to a worker property",
+		"surfaceKeys": [],
+		"noSurfaceKey": "The untyped worker case update and the typed answer together determine the value kept.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The worker property holds the calendar day as text. Other reads of the question keep the full time. Save only if changed compares the calendar day to the restored worker property when the form opened.",
+		"slotChanges": [],
+		"platforms": { "kind": "not-applicable", "cell": "n/a" },
+		"emission": {
+			"cell": "direct question path in the Basic worker action",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"subsection": "Case-property typing",
+		"item": "A typed Hidden Value always reaches a date conversion CommCare cannot evaluate",
+		"surfaceKeys": [],
+		"noSurfaceKey": "This is the result of evaluating the calculation, including the arguments Core always evaluates.",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare stops the form when the Hidden Value tries to convert this input to a date.",
+		"subject": "writer-types",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core's XPathTypeMismatchException while evaluating date() in the Hidden Value's calculation."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "a Hidden Value bound `xsd:dateTime` saved straight outside the basic hidden clock class, and a DateTime question saved straight to a case's name, other owner writes, external id outside the direct basic follow-up above, `location_id`, `hq_user_id`, `category` or `state` outside the root follow-up above, to the worker's record, or through an index segment outside the single parent class (a property another writer gives something other than a day is `any-other-mixed-writer-pair`)",
+		"item": "a Hidden Value bound `xsd:dateTime` saved straight outside the basic hidden clock class, and a DateTime question saved straight to a case's name outside the follow-up and basic create classes above, other owner writes, external id outside the direct basic follow-up above, `location_id`, `hq_user_id`, `category` or `state` outside the single-case follow-up above, or through an index segment outside the single parent class (a property another writer gives something other than a day is `any-other-mixed-writer-pair`)",
 		"surfaceKeys": [],
 		"noSurfaceKey": "A relation between a writer and the case property it writes (the type a date-and-time writer gives it), which no single surface item holds; the writer and the case write are named by their own rows.",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: the day of a date and time where Nova holds no `date` property for it: other hidden calculations and opening assignments need their own native conversion proof, and a case's name, owner and standard keys, other linked-case writes and worker properties are outside the date-property reading (`reader/caseManagement/catalog.ts::declareDays`)",
+		"dispositionCell": "**HELD-NEW**: the day of a date and time where Nova holds no `date` property for it: other hidden calculations and opening assignments need their own native conversion proof, and a case's name outside a basic create or a one-case follow-up, its owner and standard keys, and other linked-case writes are outside the date-property reading (`reader/caseManagement/catalog.ts::declareDays`)",
 		"subject": "writer-types",
 		"owner": "forms-and-case-management",
 		"platforms": {
@@ -5829,7 +6233,7 @@
 		"surfaceKeys": ["schema:LoadUpdateAction.details_module"],
 		"valueClass": "list-module",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: derived: the load's menu in the parent selection",
+		"dispositionCell": "**HELD**: a manual load uses the list supplying its choice. An automatic load retains the saved menu separately because HQ keeps it in the form configuration.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -5851,7 +6255,7 @@
 		"id": "forms-and-case-writes/details-module-naming-another-module-of-a-different-case-type-or",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`details_module` naming another module of a different case type, or no module (the form's own module is not checked)",
+		"item": "a manual load's `details_module` naming another module of a different case type, or no module (the form's own module is not checked)",
 		"surfaceKeys": ["schema:LoadUpdateAction.details_module"],
 		"valueClass": "other-case-type-or-missing-module",
 		"disposition": "REFUSED",
@@ -6010,14 +6414,36 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/advanced-independent-load-writes-through-a-declared-link",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "An independently selected case after the first Advanced load saves an answer through its declared parent or host path",
+		"surfaceKeys": ["schema:LoadUpdateAction.case_properties"],
+		"valueClass": "later-independent-load-write-through-a-declared-link",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the write belongs to the identity of the load that supplied the case. HQ follows the ordered links from that selection regardless of later loads.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`case_properties` under the original Advanced load",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`LoadUpdateAction.case_properties` key with `/`, on an automatically selected load or the worker’s record, or through an index segment outside the supported first-load paths",
+		"item": "`LoadUpdateAction.case_properties` key with `/` on the worker’s record, on a load whose case type is platform-owned, through an index segment outside the advanced write connection names, or through a first-load `user` link whose typed step reaches a case-claim or owner-mapping record",
 		"surfaceKeys": ["schema:LoadUpdateAction.case_properties"],
 		"valueClass": "index-key-on-another-load",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a write to the case an index of the loaded case reaches: HQ's build writes it into a block of that case, one `index/<segment>` a step from the load's own case (`xform.py::XForm._add_case_updates`, `get_case_parent_id_xpath`), and HQ's page refuses `/` only on a load chosen under another (`advanced/case_properties.js`, \"Parent property references not allowed for subcases\"), while Nova writes through a declared `parent` or `host` on the earlier manually selected case and checks the connected record when it submits (`CASE_WRITE_VIA_INVALID`)",
+		"dispositionCell": "**HELD-NEW**: a write to the case an index of the loaded case reaches: HQ's build writes it into a block of that case, one `index/<segment>` a step from the load's own case (`xform.py::XForm._add_case_updates`, `get_case_parent_id_xpath`), and HQ's page refuses `/` only on a load chosen under another (`advanced/case_properties.js`, \"Parent property references not allowed for subcases\"). Nova follows the restored link from an ordinary selected or automatic load, the worker's own record included as a destination; the worker's record as the link's start, a platform-owned load type, an index name outside the advanced write connections, and a typed step to a claim or owner-mapping record remain.",
 		"subject": "form-case-management",
 		"owner": "forms-and-case-management",
 		"platforms": {
@@ -6212,6 +6638,66 @@
 		},
 		"emission": {
 			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it whose case list filter, which HQ's build writes as `[index/<reference_id>=…]`, no worker runs: a filter that does not parse (a blank name, one starting with a digit or holding a space, or a character Formplayer's lexer does not read in a name, such as a decomposed accent), `index/*`, a path past an index such as `my/parent`, or an attribute of the index element such as `@relationship`",
+		"surfaceKeys": [
+			"schema:LoadUpdateAction.case_index",
+			"schema:CaseIndex.reference_id"
+		],
+		"valueClass": "load-index-name-no-worker-runs-in-the-list-filter",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ's build writes the name only into the load's case list filter, as stored, a blank or padded name included (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`), so the name does what that filter does. Core parses the filter while it reads the suite (`EntityDatum`, `XPathReference.getPathExpr`), so a filter that does not parse stops the install on Web Apps and Android. `index/*` stops Core's case index lookup on both, since a wildcard step has no name (`CaseInstanceTreeElement.translateFilterExpr`). A path past an index and an attribute of the index element are read case by case and stop the list on both at a node no case holds (`XPathPathExpr.eval`). Each class was walked on both workers (`proof/formplayer/test_advanced_index_unicode.py::test_formplayer_runs_a_load_index_name_as_its_list_filter_does`, `::test_installed_android_runs_a_load_index_name_as_its_list_filter_does`); the reader decides the class from the filter's parse (`advancedActions.ts::loadIndexFilterStops`).",
+		"subject": "advanced-forms",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Neither Web Apps nor Android can use this case list: with this link name, the app doesn't install or the list doesn't load."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "`LoadUpdateAction.case_index.reference_id` on a chosen load linked to the load before it that Nova does not hold and whose case list filter, `[index/<reference_id>=…]`, is not one no worker runs: one name Formplayer's lexer reads outside the alphabet Nova holds for both workers (a letter only Formplayer's lexer reads, such as `აprobe`, or a name that is no XML name, such as `µparent`), a name with spaces around it, or a filter of more than one name, such as a predicate (`parent[1]`) or an `or` (`parent or true()`)",
+		"surfaceKeys": [
+			"schema:LoadUpdateAction.case_index",
+			"schema:CaseIndex.reference_id"
+		],
+		"valueClass": "load-index-name-a-worker-runs-that-nova-does-not-hold",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: no walk shows a worker stopping on the list filter HQ's build writes for the name (`entries.py::EntriesHelper.get_parent_filter_by_ref_id`), and Nova's connection names hold only the alphabet both workers read as one XML name (`caseOperationIdentifiers.ts::isAdvancedCaseIndexIdentifier`). Web Apps lists the chosen case's children through a Georgian name (`proof/formplayer/test_advanced_index_unicode.py::test_web_only_georgian_advanced_connection_resolves_the_signed_worker_route`). Both workers list cases for a name with a space after it, a predicate on it and an `or` beside it (`::test_formplayer_runs_a_load_index_name_as_its_list_filter_does`, `::test_installed_android_runs_a_load_index_name_as_its_list_filter_does`). Android at the supported floor, API 23, reads no letter outside its own table (`proof/android/lookup_names/runtimes.json`), and Core parses the filter while it reads the suite, so an app whose name holds such a letter does not install there: read from the source, not walked.",
+		"subject": "advanced-forms",
+		"owner": "forms-and-case-management",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / DIFFERENT (Android API 23 cannot install an app whose name holds a letter outside its own lexer, from the source; the other names walked run there)",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "different",
+				"note": "Android API 23 cannot install an app whose name holds a letter outside its own lexer, from the source; the other names walked run there"
+			}
+		},
+		"emission": {
+			"cell": "`case_index.reference_id`",
 			"markers": []
 		},
 		"gates": []
@@ -6824,7 +7310,7 @@
 		"surfaceKeys": ["schema:ConditionalCaseUpdate.question_path"],
 		"valueClass": "advanced-own-passive-label",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a root passive label, confirmation, or visible banner with no starting value saves its submitted text to an ordinary property of the selected case. The last chosen load keeps the write and its tag. A passive label can start from a direct stored property of either or both manually selected cases in a two-choice form. The assignments run in selection order. The same load can save a passive label and close the case. An empty submitted label leaves the property present and empty. An irrelevant label leaves its previous value alone.",
+		"dispositionCell": "**HELD**: a root passive label, confirmation, or visible banner saves its submitted text to an ordinary property of the selected case. A confirmation or banner can start from a direct stored property of the case its load saves to, of the earlier manually selected case, or of both: where the worker leaves the message as it is, Android submits the starting value (the later load's where both start it) and Web Apps submits OK, and each does the same for the app made in CommCare HQ and for Nova's republish of it (`proof/editors/test_advanced_label_write.py::test_android_keeps_a_preloaded_message_write_through_nova_republish`, `::test_web_apps_keeps_a_preloaded_message_write_through_nova_republish`). The original load keeps the write and its tag, including when it loads the record automatically. A passive label can start from a direct stored property of either or both manually selected cases in a two-choice form. The assignments run in selection order. The same load can save a passive label and close the case. An empty submitted label leaves the property present and empty. An irrelevant label leaves its previous value alone.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -6838,6 +7324,81 @@
 		},
 		"emission": {
 			"cell": "`case_properties` on the selected case’s load",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/a-root-passive-label-on-an-earlier-load-or-an-open-action",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a root passive label on an earlier load or an open action",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-earlier-or-open-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A root passive label can supply a custom text property on an earlier manually selected case. A passive label, confirmation, or visible banner can name or write a custom text property on a case the form opens outside a repeat. The message can start from a direct property of the selected records.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original load or open action, with the label as its question",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/a-passive-label-in-a-group-on-an-advanced-case-action",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a passive label in a group on an advanced case action",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-grouped-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A passive label in a group or Question List outside a repeat can supply the same case property or name as a passive label at the form root. A confirmation in either container can also update an automatically loaded case, including with a starting value, an edited-only update, and a close. A grouped confirmation or visible banner can also name and update an opened case. The action retains its path to the submitted message.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original load or open action, with the grouped label as its question",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/a-passive-label-in-an-advanced-case-opening-repeat",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a passive label in an advanced case opening's repeat",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-repeated-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A passive label in the repeat of an advanced case opening can supply a name or ordinary case property from the current row. An ordinary passive label outside the repeat can supply a value shared across rows.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original open action, with the repeated label as its question",
 			"markers": []
 		},
 		"gates": []
@@ -7102,7 +7663,7 @@
 		"id": "forms-and-case-writes/root-open-index-unavailable-on-either-worker",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "a child connection to an existing load from an Advanced form's active top-level open action, with a non-ASCII XML name only the Web Apps lexer can address",
+		"item": "a fixed or answer-driven connection to an existing load or earlier open action from an Advanced form’s active top-level open action, with a non-ASCII XML name only the Web Apps lexer can address",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.tag",
@@ -7127,19 +7688,19 @@
 		"id": "forms-and-case-writes/repeat-open-index-unavailable-on-either-worker",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "A repeat opens a child case using an index name that only the Web Apps lexer reads",
+		"item": "An Advanced repeat opens a case with a fixed or answer-driven connection to a selected case or an earlier open action, using an index name that only the Web Apps lexer reads",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.reference_id"
 		],
 		"valueClass": "repeat-open-action-index-writer-unavailable",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: adding the repeat materializes a child index that Formplayer saves as ASCII. Android cannot address the generated index in XPath.",
+		"dispositionCell": "**REFUSED**: adding the repeat materializes an index that Formplayer saves as ASCII. Android at the supported floor cannot address the generated index in XPath.",
 		"subject": "advanced-forms",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Formplayer's new-repeat handler serializes the materialized instance as ASCII. The non-ASCII element name prevents the saved instance from being parsed. Android's XPath reader cannot address that name."
+				"named": "Formplayer's new-repeat handler serializes the materialized instance as ASCII. The non-ASCII element name prevents the saved instance from being parsed. Android at the supported floor cannot read that name."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
@@ -7150,7 +7711,7 @@
 		"id": "forms-and-case-writes/index-identifier-outside-an-xml-element-name",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "an `AdvancedOpenCaseAction.case_indices[].reference_id` addressable on only one pinned worker outside the root and repeat child connection writers",
+		"item": "an `AdvancedOpenCaseAction.case_indices[].reference_id` only the Web Apps lexer reads (the Android API 23 name table is a subset of Formplayer's), on any open action HQ builds outside the root and repeat writer rows, such as one that never runs, one whose relationship no authored question decides, or one linked to a target other than a load or an earlier open action in scope",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.tag",
@@ -7158,17 +7719,22 @@
 			"schema:CaseIndex.relationship"
 		],
 		"valueClass": "open-action-index-name-outside-xml-name",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a valid XML local name that has no shared worker spelling, whose connection may be introduced later by a repeat or another open action outside the verified writer shape.",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ's build writes every open action's index as an element of the form's instance and a bind naming it, whatever the open condition, relationship or target (`xform.py::XFormCaseBlock.add_index_ref`). Web Apps cannot open the form, or add the repeat row, because Formplayer saves the instance as ASCII. Android at the supported floor cannot parse the bind.",
 		"subject": "advanced-forms",
-		"owner": "forms-and-case-management",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Pinned Formplayer stops the form with SAXParseException even when the open condition is never (`proof/formplayer/test_advanced_index_unicode.py::test_formplayer_refuses_conditional_georgian_index_before_the_answer`), and the pinned Core lexer on Android API 23 rejects the generated index bind (`proof/android/lookup_names/runtimes.json`: `აhome` is false among the API 23 case bindings)."
+			}
+		],
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "—",
+			"markers": []
 		},
 		"gates": []
 	},
@@ -7236,31 +7802,61 @@
 		"id": "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "An advanced case creation takes the relationship to a selected case from an unrestricted root Text answer",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.relationship",
 			"schema:CaseIndex.relationship_question"
 		],
-		"valueClass": "open-relationship-from-unrestricted-text",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: HQ submits the Text answer verbatim and rejects any relationship other than child or extension",
-		"subject": "advanced-forms",
+		"disposition": "HELD",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`question` and its original answer path",
 			"markers": []
 		},
 		"gates": [],
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ forwards the answer verbatim and case processing rejects values other than child or extension"
+		"item": "An Advanced case creation reads an unrestricted root Text answer for the relationship to a selected case",
+		"valueClass": "open-relationship-from-unrestricted-text",
+		"dispositionCell": "**HELD**: a worker can enter child or extension. HQ preserves that link and applies the corresponding owner. An answer outside these values fails case processing."
+	},
+	{
+		"id": "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"surfaceKeys": [
+			"schema:AdvancedOpenCaseAction.case_indices",
+			"schema:CaseIndex.relationship",
+			"schema:CaseIndex.relationship_question"
+		],
+		"disposition": "HELD",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		]
+		},
+		"emission": {
+			"cell": "`question` and each original answer path",
+			"markers": []
+		},
+		"gates": [],
+		"item": "An Advanced case creation reads an entered or Single choice answer outside repeats for the relationship of a named link to a selected case",
+		"valueClass": "open-relationship-from-text-or-choice-answer",
+		"dispositionCell": "**HELD**: each named link to a selected case keeps its own answer path, on a conditional creation too, and the relationship uses the answer's value. The last question-driven link supplies the initial owner."
 	},
 	{
 		"id": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",
@@ -7296,17 +7892,16 @@
 		"id": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`CaseIndex.relationship: question` + `relationship_question`, the index naming a load whose datum keeps its `case_id_<tag>` id, where no index before it on that open action names an open action, the question outside any repeat, beyond the held root case name constrained to child or extension and the refused unrestricted root Text answer",
+		"item": "Question-driven connections to loaded cases with case sharing, an explicit owner update, a registration, or a repeated creation",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.relationship",
 			"schema:CaseIndex.relationship_question"
 		],
 		"valueClass": "question-relationship-to-load",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a case-operation link whose relationship is chosen per submission",
-		"subject": "advanced-forms",
-		"owner": "forms-and-case-management",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: an answer outside a repeat sets the connection and the create block's owner. An explicit owner update then writes its supplied value. Case sharing leaves the dynamic create owner in charge.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -8394,7 +8989,7 @@
 		],
 		"valueClass": "ancestor-type-unknown",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a write or a load through an index whose case type the app does not state; Nova names an ancestor by its case type (`RelationStep.throughCaseType`, `formCasePropertyRefSchema`)",
+		"dispositionCell": "**HELD-NEW**: a load through an index whose case type the app does not state; Nova names an ancestor by its case type (`RelationStep.throughCaseType`, `formCasePropertyRefSchema`). A write through such an index follows the restored link (`answer-through-an-ordered-case-link-path`) unless the form's own case is a platform-owned type, and a key read from an upload is the upload question's row.",
 		"subject": "form-case-management",
 		"owner": "forms-and-case-management",
 		"platforms": {

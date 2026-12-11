@@ -1,5 +1,5 @@
 /**
- * The planner of a case list that always offers another menu's registration
+ * The planner of a case list that always offers a registration
  * form (`Module.caseListRegistrationForm`, the `always` arm), and the forms a
  * list may offer. The slot rides `updateModule.patch.caseListRegistrationForm`
  * whole, with `null` to clear, so one mutation sets the form, the button's
@@ -26,6 +26,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { eligibleCaseListAction } from "@/lib/domain/caseListActionTargets";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 
 /** The menus and forms the offer planners read, and nothing of a form's
  *  content. */
@@ -126,7 +127,7 @@ export interface AlwaysOfferedRegistrationChoice {
 }
 
 /**
- * Every registration form of the host's case type outside the host, in
+ * Every registration form of the host's case type, in
  * module then form order, each with the batch that offers it under the
  * host's stored label, media and `afterSubmit` (`case-list` on a first
  * offer). None where the host has no case type, and none where the planner
@@ -136,7 +137,7 @@ export function alwaysOfferedRegistrationChoices(
 	doc: BlueprintDoc,
 	hostUuid: Uuid,
 ): readonly AlwaysOfferedRegistrationChoice[] {
-	const host = doc.modules[hostUuid];
+	const host = menuWithInheritedCaseSettings(doc, hostUuid);
 	if (host?.caseType === undefined) return [];
 	if (afterEmptySearchRegistrationFormOf(doc, hostUuid) !== undefined)
 		return [];
@@ -153,11 +154,7 @@ export function alwaysOfferedRegistrationChoices(
 			// currently keep the form from being offered.
 			if (
 				eligible === undefined &&
-				!(
-					moduleUuid !== hostUuid &&
-					mod.caseType === host.caseType &&
-					form.type === "registration"
-				)
+				!(mod.caseType === host.caseType && form.type === "registration")
 			)
 				continue;
 			const target = eligible?.target;

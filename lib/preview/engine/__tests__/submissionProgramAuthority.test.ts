@@ -8,8 +8,10 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
+import { identityLookupWireNaming } from "@/lib/commcare/lookup/naming";
+import { devicePrimaryInstance } from "@/lib/commcare/xform/devicePrimaryInstance";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import type { CaseOperation } from "@/lib/domain";
+import { type CaseOperation, NEW_APP_SETTINGS } from "@/lib/domain";
 import {
 	eq,
 	formField,
@@ -401,7 +403,23 @@ describe("committed program input rejection", () => {
 			usercase: { role: "admin" },
 			closeConditionAnswers: { fieldUuid: formUuid, values: ["done"] },
 		} as SubmissionMutation;
-		expect(build(forged)).toEqual(built);
+		// The program's form node graph is a reader over the committed form,
+		// so each build holds its own: everything else is data and must be
+		// equal, and the two graphs answer alike for every node of the form.
+		const { program: forgedProgram, ...forgedRest } = build(forged);
+		const { program: builtProgram, ...builtRest } = built;
+		expect(forgedRest).toEqual(builtRest);
+		const { formNodeGraph: forgedGraph, ...forgedData } = forgedProgram ?? {};
+		const { formNodeGraph: builtGraph, ...builtData } = builtProgram ?? {};
+		expect(forgedData).toEqual(builtData);
+		expect(forgedGraph === undefined).toBe(builtGraph === undefined);
+		for (const field of Object.values(doc.fields)) {
+			const node = { kind: "field", uuid: field.uuid } as const;
+			expect(forgedGraph?.path(node)).toEqual(builtGraph?.path(node));
+			expect(forgedGraph?.selectedCaseRow?.(node)).toEqual(
+				builtGraph?.selectedCaseRow?.(node),
+			);
+		}
 		expect(built.ordinaryAction).toEqual({ kind: "registration" });
 		expect(
 			built.program?.operations.map(({ operation }) => [
@@ -564,6 +582,112 @@ describe("committed program input rejection", () => {
 	});
 });
 
+// A several-case form prints its root selected-cases group after all of its
+// content, so a device applies a repeat's per-case blocks first and the root
+// group's last (`DataModelPullParser.java::parseBlock`, document order). Two
+// changes that save one property of each selected case leave the root's
+// answer. Catches Preview running the root group before the repeat's rows.
+it("runs a several-case form's root selected-case changes after its repeat rows, as the form prints them", () => {
+	const records = testUuid("several-records");
+	const atRoot = testUuid("several-at-root");
+	const inRow = testUuid("several-in-row");
+	const base = buildDoc({
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [{ name: "flag", label: proseText("Flag") }],
+			},
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					selection: { kind: "multiple", maximum: 10 },
+				},
+				forms: [
+					{
+						name: "Review",
+						type: "followup",
+						fields: [
+							f({
+								kind: "repeat",
+								uuid: records,
+								id: "records",
+								label: proseText("Records"),
+								children: [
+									f({ kind: "text", id: "row_note", label: proseText("Note") }),
+								],
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const formUuid = base.formOrder[base.moduleOrder[0]][0];
+	const own = base.forms[formUuid].caseOperations?.find(
+		(operation) => operation.action === "own",
+	);
+	if (!own) throw new Error("The follow-up needs its own case change.");
+	const doc = {
+		...base,
+		forms: {
+			...base.forms,
+			[formUuid]: {
+				...base.forms[formUuid],
+				caseOperations: [
+					own,
+					{
+						uuid: atRoot,
+						id: "at_root",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [{ property: "flag", value: term(literal("root")) }],
+					},
+					{
+						uuid: inRow,
+						id: "in_row",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						forEach: { repeat: records },
+						writes: [{ property: "flag", value: term(literal("row")) }],
+					},
+				] satisfies CaseOperation[],
+			},
+		},
+	};
+	// The installed form: the repeat, then the root's selected-cases group.
+	expect(
+		devicePrimaryInstance(doc, formUuid, identityLookupWireNaming())
+			.root.children.map(({ name }) => name)
+			.filter((name) => name === "records" || name === "nova_selected_cases"),
+	).toEqual(["records", "nova_selected_cases"]);
+	const engine = engineFor(doc, formUuid);
+	engine.addRepeat("/data/records");
+	engine.addRepeat("/data/records");
+	const mutation = engine.computeSubmissionMutation({
+		caseIds: [SESSION_CASE, SECOND_SESSION_CASE],
+		entryKey: ENTRY_KEY,
+	});
+	const program = buildCaseOperationProgramFromDoc({
+		device: webAppsDevice(),
+		blueprint: doc,
+		mutation,
+		projection: validateCaptureSubmissionProjection(mutation),
+		identity: IDENTITY,
+	}).program;
+	expect(program?.effectOrder).toEqual([
+		{ repeat: records, iteration: 0, operationUuids: [inRow] },
+		{ repeat: records, iteration: 1, operationUuids: [inRow] },
+		{ iteration: 0, operationUuids: [own.uuid, atRoot] },
+	]);
+});
+
 it("binds nested operation order to the committed repeat and the enclosing answers", () => {
 	const outer = testUuid("outer-repeat");
 	const inner = testUuid("inner-repeat");
@@ -646,14 +770,12 @@ it("binds nested operation order to the committed repeat and the enclosing answe
 			projection: validateCaptureSubmissionProjection(mutation),
 			identity: IDENTITY,
 		}).program;
-	expect(build(submitted)?.scopeOrder).toEqual([
-		{ iteration: 0 },
-		{ repeat: inner, iteration: 0 },
-		{ repeat: inner, iteration: 1 },
-		{ repeat: outer, iteration: 0 },
-		{ repeat: outer, iteration: 1 },
-		{ repeat: inner, iteration: 2 },
-		{ repeat: outer, iteration: 2 },
+	const managed = doc.forms[formUuid].caseOperations?.find(
+		(operation) => operation.action === "own",
+	);
+	if (!managed) throw new Error("The follow-up needs its managed case change.");
+	expect(build(submitted)?.effectOrder).toEqual([
+		{ iteration: 0, operationUuids: [managed.uuid] },
 	]);
 	for (const parentIterations of [undefined, [0, 1, 2], [0, 0, 3]]) {
 		expect(() =>
@@ -733,7 +855,6 @@ it("binds nested operation order to the committed repeat and the enclosing answe
 	);
 	expect(root).toBeDefined();
 	expect(buildPositioned(positioned)?.effectOrder).toEqual([
-		{ iteration: 0, operationUuids: [root?.uuid] },
 		{ repeat: outer, iteration: 0, operationUuids: [beforeInner] },
 		{ repeat: inner, iteration: 0, operationUuids: [insideInner] },
 		{ repeat: outer, iteration: 0, operationUuids: [afterInner] },
@@ -745,6 +866,7 @@ it("binds nested operation order to the committed repeat and the enclosing answe
 		},
 		{ repeat: inner, iteration: 1, operationUuids: [insideInner] },
 		{ repeat: outer, iteration: 1, operationUuids: [afterInner] },
+		{ iteration: 0, operationUuids: [root?.uuid] },
 	]);
 	const positionedAnswers = positioned.operationAnswers;
 	if (!positionedAnswers)

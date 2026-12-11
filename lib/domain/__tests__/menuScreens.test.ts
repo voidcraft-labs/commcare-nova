@@ -600,3 +600,31 @@ describe("a menu emitted advanced, by the datum each entry asks for first", () =
 		expect(screenChoosesCaseFirst(doc, screenOf(patients))).toBe(true);
 	});
 });
+
+it("keeps the physical order of forms that share a worker screen", () => {
+	const doc = buildDoc(
+		{
+			modules: [
+				{ uuid: "parent", name: "Parent", forms: [survey("parent-form")] },
+				{ uuid: "child", name: "Child", forms: [survey("child-form")] },
+			],
+		},
+		(draft) => arranged(draft, { child: "parent" }, ["child"]),
+	);
+	const screen = screenOf(testUuid("parent"));
+	expect(menuScreenEntries(doc, screen)).toEqual([
+		form("parent", "parent-form"),
+		form("child", "child-form"),
+	]);
+	const imported = {
+		...doc,
+		appSettings: {
+			...doc.appSettings,
+			retainedMenuOrder: [testUuid("child"), testUuid("parent")],
+		},
+	};
+	expect(menuScreenEntries(imported, screen)).toEqual([
+		form("child", "child-form"),
+		form("parent", "parent-form"),
+	]);
+});

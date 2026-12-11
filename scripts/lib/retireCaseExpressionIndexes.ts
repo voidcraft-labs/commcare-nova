@@ -1,6 +1,10 @@
 /** Historical index ownership proof used only by the one-off retirement tools. */
 import { createHash } from "node:crypto";
 import { type Kysely, sql } from "kysely";
+import {
+	RESTORED_CASE_TYPE_INDEX,
+	restoredIndexTrimmedCharacters,
+} from "@/lib/case-store/fixedCaseIndexes";
 
 export interface RetiredCaseIndex {
 	oid: number;
@@ -54,6 +58,22 @@ export async function scanCaseExpressionIndexes<DB>(
 	const blockers: string[] = [];
 	for (const row of catalog.rows) {
 		if (row.expression === null) continue;
+		const restoredType = `btrim(case_type, ${literal(restoredIndexTrimmedCharacters)})`;
+		if (
+			row.name === RESTORED_CASE_TYPE_INDEX &&
+			row.expression === restoredType &&
+			row.predicate === `(case_type <> ${restoredType})` &&
+			row.definition.endsWith(
+				` USING btree (project_id, app_id, ${restoredType}) WHERE (case_type <> ${restoredType})`,
+			) &&
+			row.valid &&
+			!row.unique &&
+			!row.constraint &&
+			row.keys === 3 &&
+			row.attributes === 3 &&
+			row.owner === row.table_owner
+		)
+			continue;
 		// Parse only the exact catalog spelling emitted by historical Nova DDL,
 		// then regenerate and compare every byte. Removed properties may no longer
 		// occur in current schemas, so current authored state is not ownership.

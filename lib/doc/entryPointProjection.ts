@@ -7,6 +7,7 @@ import {
 	entryPointTargetLabel,
 	type Uuid,
 } from "@/lib/domain";
+import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 
 export { entryPointSharesFirstMenuCase } from "@/lib/commcare/validator/rules/formsInMenuAbove";
 
@@ -14,6 +15,8 @@ export { entryPointSharesFirstMenuCase } from "@/lib/commcare/validator/rules/fo
  * become addresses on the Builder or shared authoring tool surface. */
 export interface EntryPointSelectionRequirement {
 	moduleUuid: Uuid;
+	selectionUuid?: Uuid;
+	selectionName?: string;
 	caseType: string;
 	cardinality: "one" | "multiple";
 	maximum: number;
@@ -32,6 +35,13 @@ export type EntryPointRequirements =
 			requiredSelections: EntryPointSelectionRequirement[];
 			requiredCreations: EntryPointCreationRequirement[];
 			availableCreations: EntryPointCreationRequirement[];
+			caseFixtures: readonly {
+				readonly moduleUuid: Uuid;
+				readonly selectionUuid?: Uuid;
+				readonly searchModuleUuid: Uuid;
+				readonly caseType: string;
+				readonly cardinality: "one" | "multiple";
+			}[];
 	  }
 	| { available: false; message: string };
 
@@ -41,6 +51,13 @@ export function createEntryPointRequirements(doc: BlueprintDoc) {
 	return (target: EntryPointTarget): EntryPointRequirements => {
 		try {
 			const projection = project(target);
+			const selectionNames = new Map(
+				(target.kind === "form" &&
+				projection.requiredSelections.some(({ selectionUuid }) => selectionUuid)
+					? formCaseSelections(doc, target.formUuid)
+					: []
+				).map(({ uuid, name }) => [uuid, name]),
+			);
 			const names = new Map(
 				(target.kind === "form"
 					? (doc.forms[target.formUuid]?.caseOperations ?? [])
@@ -58,10 +75,36 @@ export function createEntryPointRequirements(doc: BlueprintDoc) {
 			return {
 				available: true,
 				availableCreations: projection.availableCreations.map(creation),
+				caseFixtures: projection.frame.flatMap((step) => {
+					if (
+						step.type !== "datum" ||
+						step.datum.query === undefined ||
+						step.datum.caseType === undefined
+					)
+						return [];
+					const source = projection.requiredSelections.find(
+						(row) => row.argumentId === step.datum.query?.nextDatumId,
+					);
+					return source
+						? [
+								{
+									moduleUuid: source.moduleUuid,
+									...(source.selectionUuid && {
+										selectionUuid: source.selectionUuid,
+									}),
+									searchModuleUuid:
+										step.datum.query.searchModuleUuid ?? source.moduleUuid,
+									caseType: step.datum.caseType,
+									cardinality: source.cardinality,
+								},
+							]
+						: [];
+				}),
 				requiredCreations: projection.requiredCreations.map(creation),
 				requiredSelections: projection.requiredSelections.map(
 					({
 						moduleUuid,
+						selectionUuid,
 						caseType,
 						cardinality,
 						maximum,
@@ -69,6 +112,10 @@ export function createEntryPointRequirements(doc: BlueprintDoc) {
 						destinationConsumers,
 					}) => ({
 						moduleUuid,
+						...(selectionUuid && {
+							selectionUuid,
+							selectionName: selectionNames.get(selectionUuid),
+						}),
 						caseType,
 						cardinality,
 						maximum,

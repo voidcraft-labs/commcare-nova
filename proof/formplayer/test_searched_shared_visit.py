@@ -8,6 +8,7 @@ from dataclasses import replace
 from itertools import product
 
 from lxml import etree
+import pytest
 
 from proof.checks import proof6, readerbundle
 from proof.formplayer import apps
@@ -56,7 +57,7 @@ def _choose(screen, label):
     return [*map(str, screen["selections"]), str(labels.index(label))]
 
 
-def _worker_visits(published, runner, label, child_order, search_labels):
+def _worker_visits(published, runner, label, child_order, search_labels, *, question_label=None):
     from corehq.form_processor.models import CommCareCase
 
     records = {locale: {} for locale in DISTRICT_HEADERS}
@@ -111,6 +112,8 @@ def _worker_visits(published, runner, label, child_order, search_labels):
                 ], form
 
                 (question,) = [node for node in form["tree"] if node["type"] == "question"]
+                if question_label is not None:
+                    assert question["caption"] == question_label, question
                 answer = f"Recorded in {menu} during {label} ({locale})"
                 before = notes(served)
                 received = len(served.hq.submissions)
@@ -223,3 +226,264 @@ def test_a_visit_after_a_parent_search_keeps_both_listed_visit_routes(
         for route in locale.values()
     }
     assert len(namespaces) == 1 and all(namespaces), (before, reordered, after)
+
+
+def test_an_hq_authored_search_and_shared_child_form_keep_their_routes_after_publish(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence,
+):
+    from corehq.apps.app_manager.models import (
+        ConditionalCaseUpdate, DetailColumn, FormActionCondition, OpenSubCaseAction, ParentSelect, ShadowModule,
+    )
+    from corehq.apps.app_manager.suite_xml.sections.entries import EntriesHelper
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.hq.check import hq_check
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_case_management import BASE as BASIC
+    from proof.matrix.bases.search import BASE as SEARCH
+
+    config = replace(SEARCH.configuration, privileges=SEARCH.configuration.privileges | {"CLOUDCARE", "CHILD_CASES"},
+                     flags=SEARCH.configuration.flags | {"APP_BUILDER_SHADOW_MODULES"})
+    base = replace(BASIC, configuration=config)
+    document = formplayer_documents[DOCUMENT]
+
+    def source(*fields):
+        def write(name):
+            form = XFormBuilder(name)
+            for key, label in fields:
+                form.new_question(key, label, "string")
+            return form.tostring(xml_declaration=True).decode()
+        return write
+
+    with hq_check(config) as (unit, _):
+        author = Authoring(unit, {}, base.id, editor_driver, unit.operation)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Household visits")
+        _pages.set_languages(author, app_id, ("en", "fra"))
+        _pages.turn_web_apps_on(author, app_id)
+        for index, (name, case_type) in enumerate((("Households", "household"), ("Visits", "person"), ("Districts", "district"))):
+            _pages.new_case_module(author, app_id, name=name, case_type=case_type)
+            _pages.delete_form(author, app_id, index, 1 if case_type == "district" else 0)
+        for index, (name, questions) in enumerate((
+            ("Review household", (("review", "Review"),)),
+            ("Record visit", (("note", "Visit note"),)),
+            ("Register district", (("name", "District name"), ("region", "Region"), ("household", "Household name"))),
+        )):
+            _pages.save_form_attributes(author, app_id, index, 0, [("name", name)], "form title")
+            ops.upload_form_source(author, app_id, index, 0, source(*questions), f"route form {name}")
+        _pages.save_case_actions(author, app_id, 1, 0, updates={"visit_note": "/data/note"})
+        _pages.save_case_actions(author, app_id, 2, 0, name_path="/data/name", updates={"region": "/data/region"})
+        _pages.save_search_fields(author, app_id, 0, [(SEARCH_INPUT, ORIGINAL_SEARCH_LABELS["en"])])
+
+        column = DetailColumn(model="case", field="parent/region", format="plain", header=DISTRICT_HEADERS).to_json()
+        columns = [_pages.column("name", "Household"), column]
+        _pages.save_case_list(author, app_id, 0, columns=columns, sort_elements=[
+            {"field": "name", "type": "plain", "direction": "ascending", "blanks": "last", "display": "", "sort_calculation": ""},
+        ])
+        _pages.save_case_detail(author, app_id, 0, columns=columns[:1])
+        _pages.save_case_list(author, app_id, 1, columns=[_pages.column("name", "Name")])
+        _pages.save_case_detail(author, app_id, 1, columns=[_pages.column("name", "Name")])
+
+        def configure(app):
+            household, visits, districts = app.modules
+            districts.forms[0].actions.subcases = [OpenSubCaseAction(
+                case_type="household", name_update=ConditionalCaseUpdate(question_path="/data/household"),
+                condition=FormActionCondition(type="always"), relationship="child",
+            )]
+            household.search_config.properties[0].label["fra"] = ORIGINAL_SEARCH_LABELS["fra"]
+            household.search_config.auto_launch = True
+            clinic = app.add_module(ShadowModule.new_module("Clinic", "en"))
+            clinic.source_module_id = visits.unique_id
+            clinic.shadow_module_version = 2
+            clinic.case_details = copy.deepcopy(visits.case_details)
+            for child in (visits, clinic):
+                child.root_module_id = household.unique_id
+                child.parent_select = ParentSelect(active=True, module_id=household.unique_id, relationship="parent")
+
+        _pages.change_app_model(author, app_id, "set the related case and shared menu", configure)
+
+        # HQ’s current sidebar puts both children beside the parent when
+        # saving its order. The original roadmap excludes the deprecated
+        # LEGACY_CHILD_MODULES arrangement.
+        with author.step("save the current HQ sidebar order"):
+            body, content_type = ops.form_body([("from", "3"), ("to", "2"), ("ajax", "true")])
+            ops.post(author, "rearrange", [app_id, "modules"], body, content_type, "move Clinic beside its parent")
+        routed = operations.held_app(unit, app_id)
+        source_form = routed.modules[1].forms[0]
+        helper = EntriesHelper(routed)
+        routes = [
+            {datum.case_type: datum.id for datum in helper.get_datums_meta_for_form_generic(source_form, menu)
+             if datum.requires_selection}
+            for menu in (routed.modules[1], routed.modules[2])
+        ]
+        assert routes[0] == routes[1] and routes[0].keys() == {"household", "person"}, routes
+        evidence("hq-authored-shared-entry-datums", routes)
+        bindings = (("selected_household", routes[0]["household"]), ("selected_person", routes[0]["person"]))
+
+        def hold_entry_values(root, _form):
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance' and not(@id)]/*")
+            node_ns, model_ns = etree.QName(data).namespace, etree.QName(model).namespace
+            model.insert(1, etree.Element(f"{{{model_ns}}}instance", id="commcaresession", src="jr://instance/session"))
+            for key, datum in bindings:
+                etree.SubElement(data, f"{{{node_ns}}}{key}")
+                etree.SubElement(model, f"{{{model_ns}}}bind", nodeset=f"/data/{key}", type="xsd:string",
+                                 calculate=f"instance('commcaresession')/session/data/{datum}")
+
+        ops.set_form_source(author, app_id, 1, 0, hold_entry_values, what="keep the case selections in the form")
+        ops.builder_save(author, app_id, 1, 0)
+        app = operations.held_app(unit, app_id)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, app.modules[0].unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        published = apps.Published(document, None, unit, app_id, None)
+        before = _worker_visits(published, formplayer_runner, "hq-source", ["Visits", "Clinic"], ORIGINAL_SEARCH_LABELS)
+
+        def reorder(doc):
+            by_name = {menu["name"]: uuid for uuid, menu in doc["modules"].items()}
+            root, clinic = by_name["Households"], by_name["Clinic"]
+            return [{"kind": "moveModule", "uuid": clinic, "parentModuleUuid": root, "after": None}]
+
+        later = republish_linked_form(
+            author, base, app_id, 1, 0, "/data/note", "authored-searched-shared-visit", extra_mutations=reorder,
+            module_order=(0, 2, 1, 3), capture_source=lambda body: evidence("searched-shared-visit-hq-source", body),
+        )
+        after = _worker_visits(published, formplayer_runner, "nova-publish", ["Clinic", "Visits"], ORIGINAL_SEARCH_LABELS,
+                               question_label="Record the visit for the linked case")
+        reviewed = later(lambda: _save_search_in_hq(published))
+        root = reviewed["moduleOrder"][0]
+        assert reviewed["modules"][root]["caseListConfig"]["searchInputs"][0]["label"] == NEW_LABEL
+        evidence("authored-searched-shared-worker-effects", {"before": before, "after": after})
+
+
+@pytest.mark.parametrize("previous_query", ["standalone-unloaded-name", "standalone", "named-inline"])
+def test_a_child_search_choice_reads_only_parent_answers_loaded_by_the_entry(
+    hq, core_runner, formplayer_runner, formplayer_documents, editor_driver, evidence, previous_query,
+):
+    from corehq.apps.app_manager.const import WORKFLOW_DEFAULT
+    from corehq.apps.app_manager.models.case_search import CaseSearchProperty
+
+    from proof.editors import pages
+    from proof.formplayer.test_parent_path_search import _districts
+
+    document = formplayer_documents[DOCUMENT]
+    parent_storage = "parent_results"
+    child_storage = "visit_results"
+    parent_answers = "search-input:results" if previous_query == "standalone" else f"search-input:results:{parent_storage}"
+    itemset = {
+        "doc_type": "Itemset",
+        "instance_id": "item-list:districts",
+        "nodeset": f"instance('{parent_answers}')/input/field[@name = '{SEARCH_INPUT}']",
+        "label": "@name",
+        "value": ".",
+        "sort": ".",
+    }
+
+    def configure(config):
+        return replace(
+            config,
+            flags=config.flags | {"CASE_SEARCH_ADVANCED"},
+            privileges=config.privileges | {"LOOKUP_TABLES"},
+        )
+
+    with apps.published(document, core_runner, configure=configure) as published:
+        unit, app_id = published.unit, published.app_id
+        with unit.operation("configure-child-search-from-parent-answer", DOCUMENT.encode()):
+            assert operations.upload_lookup_workbook(unit, _districts(), replace=False).errors == []
+            app = operations.held_app(unit, app_id)
+            parent, child = app.get_module(0), app.get_module(1)
+            parent_config = parent.search_config
+            starts = ("search-input:results:inline", "search-input:results")
+            for row in parent_config.default_properties:
+                for start in starts:
+                    row.defaultValue = row.defaultValue.replace(f"instance('{start}')", f"instance('{parent_answers}')")
+            parent_config.instance_name = parent_storage
+            if previous_query == "named-inline":
+                parent_config.inline_search = True
+                parent.get_form(0).post_form_workflow = WORKFLOW_DEFAULT
+            child_config = child.search_config
+            child_config.properties = [CaseSearchProperty.wrap({
+                "name": "parent_cohort",
+                "label": {"en": "Cohort selected in the parent Search"},
+                "exclude": True,
+                "input_": "select1",
+                "itemset": itemset,
+            })]
+            child_config.auto_launch = True
+            child_config.default_search = False
+            child_config.inline_search = True
+            child_config.instance_name = child_storage
+            invalid_return = [error["type"] for error in app.validate_app()]
+            assert "workflow previous inline search" in invalid_return
+            evidence("child-search-invalid-previous-screen", invalid_return)
+            child.get_form(0).post_form_workflow = WORKFLOW_DEFAULT
+            app.save()
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, child.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        kept = operations.held_app(unit, app_id).get_module(1)
+        assert kept.search_config.properties[0].itemset.to_json() == itemset
+        def exercise(stage, child_menu):
+            with apps.served(published, formplayer_runner, database=_database(document), label=stage) as served:
+                with served.run(stage):
+                    web = apps.web(formplayer_runner, served, locale="en")
+                    parent_query = web.navigate(["0"])
+                    if screen_kind(parent_query) == "commands":
+                        parent_query = web.navigate(_choose(parent_query, "Review household"))
+                    assert screen_kind(parent_query) == "query", parent_query
+                    parent_data = {parent_query["queryKey"]: {"inputs": {SEARCH_INPUT: "Pilot"}, "execute": True}}
+                    results = web.navigate(parent_query["selections"], query_data=parent_data)
+                    assert screen_kind(results) == "entities", results
+                    selected = web.navigate([*results["selections"], "household-2"], query_data=parent_data)
+                    search = web.navigate(_choose(selected, child_menu), query_data=parent_data)
+                    if screen_kind(search) == "commands":
+                        search = web.navigate(_choose(search, "Record visit"), query_data=parent_data)
+                    evidence(stage, {"parent": parent_query, "results": results, "search": search})
+                    if previous_query.startswith("standalone"):
+                        assert screen_kind(search) == "notification", search
+                        assert search.get("exception") == (
+                            f"Instance referenced by instance({parent_answers})/input/field[@name = '{SEARCH_INPUT}'] "
+                            "has not been loaded"
+                        ), search
+                        return
+                    assert screen_kind(search) == "query", search
+                    [prompt] = [entry for entry in search["displays"] if entry["id"] == "parent_cohort"]
+                    assert prompt["itemsetChoices"] == [SEARCH_INPUT], prompt
+                    assert prompt["itemsetChoicesKey"] == ["Pilot"], prompt
+                    worker_data = {**parent_data, search["queryKey"]: {"inputs": {"parent_cohort": "Pilot"}, "execute": True}}
+                    children = web.navigate(search["selections"], query_data=worker_data)
+                    evidence(f"{stage}-results", children)
+                    assert screen_kind(children) == "entities", children
+                    assert [row["id"] for row in children["entities"]] == ["person-2"], children
+                    form = web.navigate([*children["selections"], "person-2"], query_data=worker_data)
+                    if screen_kind(form) == "commands":
+                        form = web.navigate(_choose(form, "Record visit"), query_data=worker_data)
+                    assert screen_kind(form) == "form", form
+                    (question,) = [node for node in form["tree"] if node["type"] == "question"]
+                    answer = f"Visit recorded after {stage}"
+                    received = len(served.hq.submissions)
+                    response = web.submit(form["session_id"], {question["ix"]: answer})
+                    assert response["status"] == "success", response
+                    from corehq.form_processor.models import CommCareCase
+                    actual = {
+                        person: CommCareCase.objects.get_case(person, served.domain).get_case_property("visit_note")
+                        for person in ("person-1", "person-2", "person-3")
+                    }
+                    assert actual == {
+                        "person-1": "Original Zinnia", "person-2": answer, "person-3": "Original Outside",
+                    }, actual
+                    (receipt,) = served.hq.submissions[received:]
+                    form = etree.fromstring(receipt.instance)
+                    (action,) = form.iter(f"{CASE_NS}case")
+                    assert action.get("case_id") == "person-2", receipt.instance
+                    evidence(f"{stage}-saved", actual)
+                    return etree.QName(form).namespace
+
+        original = exercise("child-search-parent-choice", "Visits")
+        if previous_query == "named-inline":
+            from proof.formplayer.test_restored_case_name_search import _republish_search
+
+            renamed = "Household visits by cohort"
+            _republish_search(unit, editor_driver, app_id, child, 1, renamed,
+                              evidence=evidence, review_prompt="parent_cohort")
+            assert exercise("child-search-after-nova-and-hq-save", renamed) == original

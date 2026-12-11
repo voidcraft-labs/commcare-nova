@@ -253,7 +253,7 @@ describe("a search's runtime values in Preview", () => {
 	}
 
 	it.each(["clause", "value"] as const)(
-		"only refuses an unavailable position after taking its %s branch",
+		"evaluates the selected %s branch",
 		(scope) => {
 			const key = term(prop("member", "home_village"));
 			const supervisor = eq(
@@ -282,7 +282,7 @@ describe("a search's runtime values in Preview", () => {
 		},
 	);
 
-	it("detects ambiguity in structural case names", async () => {
+	it("uses snapshot order for structural case names", async () => {
 		const { doc, moduleUuid } = withRule(
 			eq(
 				term(prop("member", "home_village")),
@@ -290,26 +290,35 @@ describe("a search's runtime values in Preview", () => {
 			),
 			[],
 		);
-		const rows = [row("a", "household", {}), row("b", "household", {})];
-		for (const order of [rows, rows.toReversed()]) {
+		const first = row("a", "household", {});
+		const second = row("b", "household", {});
+		for (const rows of [
+			[first, second],
+			[second, first],
+		]) {
 			const result = await searched(doc, moduleUuid, {}, undefined, undefined, {
-				rows: order,
+				rows,
 				indices: [],
 			});
-			expect(result.unevaluated).toBe(true);
+			expect(result.unevaluated).toBe(false);
+			expect(result.query).toMatchObject({
+				right: term(literal(rows[1].case_name)),
+			});
 		}
 	});
 
 	it.each([
-		{ villages: ["North", "North"], unevaluated: false, expected: "North" },
-		{ villages: ["North", "South"], unevaluated: true, expected: undefined },
-		{ villages: ["North"], unevaluated: false, expected: "" },
+		{ villages: ["North", "North"], expected: "North" },
+		{ villages: ["North", "South"], expected: "South" },
+		{ villages: ["North"], expected: "" },
 	])(
-		"only folds an order-independent second restored case read ($villages)",
-		async ({ villages, unevaluated, expected }) => {
-			const selectedVillage = restoredHouseholdProperty("village");
+		"reads the second restored case ($villages)",
+		async ({ villages, expected }) => {
 			const { doc, moduleUuid } = withRule(
-				eq(term(prop("member", "home_village")), selectedVillage),
+				eq(
+					term(prop("member", "home_village")),
+					restoredHouseholdProperty("village"),
+				),
 				[],
 			);
 			const result = await searched(doc, moduleUuid, {}, undefined, undefined, {
@@ -318,13 +327,42 @@ describe("a search's runtime values in Preview", () => {
 				),
 				indices: [],
 			});
-			expect(result.unevaluated).toBe(unevaluated);
-			if (expected !== undefined) {
-				holdsNoRuntimeLeaf(result.query);
-				expect(JSON.stringify(result.query)).toContain(
-					JSON.stringify(expected),
-				);
-			}
+			expect(result.unevaluated).toBe(false);
+			holdsNoRuntimeLeaf(result.query);
+			expect(result.query).toMatchObject({ right: term(literal(expected)) });
+		},
+	);
+
+	it.each([1, 2, 3, 4, 2_147_483_647])(
+		"reads a position across types (%s), counting rows without the property",
+		async (position) => {
+			const { doc, moduleUuid } = withRule(
+				eq(term(prop("member", "home_village")), {
+					kind: "project",
+					of: {
+						kind: "cases",
+						source: "casedb",
+						...(position === 1
+							? ({ first: true } as const)
+							: { restoredPosition: position }),
+						where: [],
+					},
+					value: { kind: "restored-property", name: "village" },
+				}),
+				[],
+			);
+			const result = await searched(doc, moduleUuid, {}, undefined, undefined, {
+				rows: [
+					row("second-in-id-order", "household", { village: "North" }),
+					row("first-in-id-order", "visitor", {}),
+					row("third-in-id-order", "member", { village: "South" }),
+				],
+				indices: [],
+			});
+			expect(result.unevaluated).toBe(false);
+			expect(result.query).toMatchObject({
+				right: term(literal(["North", "", "South"][position - 1] ?? "")),
+			});
 		},
 	);
 
@@ -791,7 +829,7 @@ describe("a piece only the XPath worker runs", () => {
 });
 
 describe("a lookup value in a search, on both sides", () => {
-	it("folds to the literal of its column's type", async () => {
+	it("keeps the quoted spelling of a numeric lookup value in a Search comparison", async () => {
 		const tableId = lookupTableIdSchema.parse(
 			"018f0000-0000-7000-8000-000000000201",
 		);
@@ -824,6 +862,7 @@ describe("a lookup value in a search, on both sides", () => {
 								"018f0000-0000-7000-8000-000000000211",
 							),
 							values: { [code]: "a", [rank]: 7 },
+							occurrences: { [rank]: [{ text: "007", properties: {} }] },
 						},
 					],
 				],
@@ -843,10 +882,7 @@ describe("a lookup value in a search, on both sides", () => {
 		const { query } = await searched(doc, moduleUuid, {}, lookup);
 		holdsNoRuntimeLeaf(query);
 		expect(query).toEqual(
-			eq(
-				prop("member", "case_name"),
-				term({ kind: "literal", value: 7, data_type: "int" }),
-			),
+			eq(prop("member", "case_name"), term(literal("007"))),
 		);
 	});
 });

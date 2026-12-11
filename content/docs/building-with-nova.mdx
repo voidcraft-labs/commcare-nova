@@ -66,7 +66,18 @@ Direct editing and Preview become available when the build finishes.
 
 In **Form settings**, **Submit button in Web Apps** lets you give the last action
 a name that fits the visit, such as “Send referral”. You can translate that
-wording in **Languages**. Android uses its own finish button.
+wording in **Languages**. If another menu lists the same form, opening it from
+that menu uses **Submit** unless that menu has its own wording for the form.
+You can edit the listed menu’s wording in **Languages**. Android uses its own
+finish button.
+
+**Confirmation after submitting in Web Apps** controls the Markdown message
+workers see when CommCare saves the form. CommCare looks up the worker’s account
+language and then the released app’s default language. If neither has a message,
+CommCare shows its standard confirmation. In Preview, the selected language
+stands in for the worker’s account language. You can translate the confirmation
+in **Languages**. A shared form takes its confirmation from the last entry
+with the same submission identity in the released app.
 
 
 ## Files in a conversation
@@ -267,6 +278,10 @@ Preview uses your real case records; the recorded journeys use separate test
 records. Disposable records and places do not appear in ordinary Preview, and
 the recorded view cannot rerun submissions.
 
+In a test journey, Nova can check records across several pages of a
+multiple-selection list. You can review the selected count and the records
+the submitted form affected.
+
 In **App settings → Required Android apps**, you can choose which apps workers need
 on their phone and set the order workers see them. In Android Preview, the phone
 lists any that are missing. Choose **Install in Preview** to try opening the app
@@ -277,6 +292,10 @@ these apps; when you check for changes from CommCare HQ, Nova keeps your
 selection, since no one chose to remove it.
 
 ### Preview on Web Apps and Android
+
+A grouped case tile in Web Apps shows saved Search Only and Address values
+with each case below the heading. Those values stay hidden in the heading
+and in ungrouped tiles. Android shows the saved value in each case's tile.
 
 Preview runs your app the way Web Apps does, or the way the CommCare app on
 Android does. For an app that runs on both, Preview starts as Web Apps; you can
@@ -668,17 +687,25 @@ stays available; it is not an expected state the author needs to repair.
 
 Some formulas look fine but would give a worker the wrong answer or stop the
 form on their device, so Nova points them out while you edit and suggests what
-you can write instead. These include comparing a date with a date and time,
-ordering a date and time before or after something that isn't one, comparing
-a true-or-false result with another kind of value, and reading an answer from
-every entry of a repeat where the formula needs one value.
+you can write instead. These include ordering a date and time before or
+after a number you type, ordering a time, and reading an answer from every
+entry of a repeat where the formula needs one value.
 
 Comparing two dates and times compares the moments they name, on every device
 and in Preview, so a visit at 9:00 comes before one at 17:00 on the same day.
 A hidden value whose kind Nova can't tell yet, compared with a date and time,
 is read as the moment its text names.
-Comparing a date with a date and time is refused, because CommCare compares a
-date by its day. So is ordering a date and time against a number or text. You
+Some comparisons in a form work the way CommCare works them, and Nova keeps
+them that way. Comparing a date with the answer to a date-and-time question,
+or with `now()`, compares their days on the worker's device, so a visit at
+17:00 on 2 January equals the date 2 January. Ordering such a date and time
+before or after a date, an answer of another kind or a date you type, such
+as `#form/visit > '2026-01-01'`, orders by its day as well. A date and time
+saved on a case is text on the device, so Nova still points out comparing it
+with a date: you can wrap it in `date()` first. Comparing a true-or-false result with another
+value turns that value into true or false first: anything that isn't blank
+or zero counts as true, so `(#form/age > 3) = 'no'` is true for an age of 5.
+Nova points out ordering a date and time against a number you type. You
 can wrap the date and time in `date()` to compare days: for a date-and-time
 question, `date()` gives the day on the worker's device, and for a date and
 time saved as text, it keeps the day the text was written with. Checking
@@ -689,6 +716,16 @@ names a moment. A date and time Nova can't read as a moment, such as
 device would compare it or turn it into a date and time. Text that names no moment,
 such as `'soon'`, can't stand in for one either, for example as one branch of
 an `if()` compared with a date and time.
+
+A form brought in from HQ can show `device-date()` in a calculation. It
+preserves how CommCare reads that form's timestamp text, including its date
+and time when the Hidden Value has a date-and-time bind. If the form saves
+only the calendar date to a case, the Hidden Value still keeps its clock in
+the submission.
+You may also see `device-datetime-default()` as the starting value of a Hidden
+Value. It keeps how CommCare fills the clock when the form opens. If a
+calculation can return either a clock or text, a case update can keep the
+clock's calendar day or the exact text the worker submitted.
 
 On a device, a case's opened date and last-changed date hold only the day, so
 Nova refuses comparing them with a moment such as `now()`. You can wrap both

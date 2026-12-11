@@ -1,0 +1,128 @@
+[
+	{
+		"id": "visit-count-used-by-calculated-sort",
+		"entry": "menus-and-case-lists/sort-calculation-authored-calculation-row-field",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"data": {
+					"case_id_new_patient_0": "new-patient"
+				}
+			},
+			"answers": [
+				{
+					"path": "/data/patient_name",
+					"value": "Amina"
+				},
+				{
+					"path": "/data/visits",
+					"value": "3"
+				}
+			],
+			"expressions": ["/data/patient_name", "/data/visits"]
+		},
+		"expect": [
+			{
+				"pointer": "/values/0/value",
+				"value": "Amina"
+			},
+			{
+				"pointer": "/values/1/value",
+				"value": "3"
+			}
+		]
+	},
+	{
+		"id": "case-names-checked:before",
+		"entry": "forms-and-case-writes/open-case-name-update-question-path",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"data": {
+					"case_id_new_patient_0": "new-patient"
+				}
+			},
+			"answers": [
+				{
+					"path": "/data/patient_name",
+					"value": "   "
+				}
+			],
+			"expressions": ["/data/patient_name"]
+		},
+		"expect": [
+			{
+				"pointer": "/answers/0/result",
+				"value": "ok"
+			}
+		],
+		"exports": ["A"]
+	},
+	{
+		"id": "case-names-checked:after",
+		"entry": "forms-and-case-writes/open-case-name-update-question-path",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"data": {
+					"case_id_new_patient_0": "new-patient"
+				}
+			},
+			"answers": [
+				{
+					"path": "/data/patient_name",
+					"value": "   "
+				}
+			],
+			"expressions": ["/data/patient_name"]
+		},
+		"expect": [
+			{
+				"pointer": "/answers/0/result",
+				"value": "constraint"
+			}
+		],
+		"exports": ["B", "local"]
+	},
+	{
+		"id": "visit-note-entered",
+		"entry": "questions/text-input-xsd-string",
+		"form": {
+			"menu": 0,
+			"form": 1
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"data": {
+					"case_id": "patient-two"
+				}
+			},
+			"answers": [
+				{
+					"path": "/data/note",
+					"value": "Asked about the next visit"
+				}
+			],
+			"expressions": ["/data/note"]
+		},
+		"expect": [
+			{
+				"pointer": "/values/0/value",
+				"value": "Asked about the next visit"
+			}
+		]
+	}
+]

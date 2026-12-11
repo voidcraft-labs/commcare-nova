@@ -23,6 +23,15 @@ import {
 } from "@/lib/domain/expression/chosenCase";
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import type { Expression } from "@/lib/domain/expression/types";
+import {
+	callCell,
+	held,
+	siteCallCell,
+} from "@/lib/domain/expression/vocabulary/cells";
+import {
+	type ExpressionSite,
+	SITE_FACTS,
+} from "@/lib/domain/expression/vocabulary/sites";
 import { lookupMemberIdSchema } from "@/lib/domain/lookupIds";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { previewExpressionContext } from "@/lib/preview/engine/expressionContext";
@@ -369,6 +378,7 @@ it("preserves authored values when a read result is submitted back as an edit", 
 		"unowned()",
 		"id-of('visit')",
 		"date-add(today(), 30, 'day')",
+		"date-add(today(), 2, search-value('months'), 'date')",
 		"date('2026-09-12')",
 		"datetime('2026-09-12T00:00:00Z')",
 		"number('3.5')",
@@ -417,6 +427,12 @@ it("preserves authored values when a read result is submitted back as an edit", 
 		"between(#Client/age, unbounded(), 18)",
 		"fuzzy(#Client/case_name, 'Ada')",
 		"phonetic(#Client/case_name, 'Ada')",
+		"selected-any(search-index-step('status[1]'), 'ok')",
+		`selected-any(search-index-step("child::status[@id = 'A B'][2]"), 'ok')`,
+		"phonetic(search-index-key('family_name'), 19)",
+		"selected-any(search-index-key('status'), server-number('19'))",
+		"search-selected-all(search-index-key('status'), server-number('19.0'))",
+		"not(phonetic(search-index-key('family_name'), ''))",
 		"fuzzy-date(#Client/birth_date, '2000-01-01')",
 		"starts-with(#Client/case_name, 'Ad')",
 		"selected-any(#Client/tags, 'urgent', 'new')",
@@ -480,15 +496,91 @@ it("keeps literal punctuation and backslashes distinct from executable reference
 	}
 });
 
+it("round-trips the current selected case ID and native row-presence guards", () => {
+	expect(parseQueryPredicate("string(#form/name) = ''", scope)).toMatchObject({
+		kind: "eq",
+		left: { kind: "call", fn: "string" },
+	});
+	expect(
+		parseQueryPredicate("string-is-blank(#form/name)", scope),
+	).toMatchObject({
+		kind: "is-blank",
+		spelling: "string-equals-empty",
+	});
+	for (const source of [
+		"selected-case-row-id() = 'sample-1'",
+		"string('owner') != '' and selected-case-row-id() = 'sample-1'",
+		"not(node-is-blank(#form/name))",
+		"not(string-is-blank(#form/name))",
+	]) {
+		const parsed = parseQueryPredicate(source, scope);
+		expect(parseQueryPredicate(printer.predicate(parsed), scope)).toEqual(
+			parsed,
+		);
+	}
+});
+
+it.each([
+	"contains(substring-before('North-Clinic', '-'), 'or')",
+	"text-starts-with(lower-case('NORTH'), 'no')",
+	"boolean(string-length('North'))",
+])("round-trips the worker's Search condition %s", (source) => {
+	const condition = parseQueryPredicate(source, scope);
+	expect(parseQueryPredicate(printer.predicate(condition), scope)).toEqual(
+		condition,
+	);
+});
+
+it("round-trips positional counts on the worker's session context", () => {
+	const source =
+		"count(device-context-values(choice-value() != '', position() <= 2))";
+	const calculated = parseQueryValue(source, scope);
+	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
+});
+
+/** A value the device works out in a record rule, outside any search. */
+const deviceRecordValue = {
+	ruleSet: "record",
+	nodeTest: false,
+	serverSearch: false,
+	serverOnly: false,
+} as const;
+
+it("reads Core's math functions as record expressions, which the admission table holds in a calculated column", () => {
+	// Core evaluates `sin` in every expression it runs
+	// (`ASTNodeFunctionCall.buildFuncExpr`), and a case list's calculated
+	// column shows it on the restored value
+	// (`proof/webapps/test_tiles.py::test_case_views_evaluate_numeric_functions_on_the_restored_case_value`).
+	// The dialect names no slot; each slot's cell decides where it stands.
+	const calculated = parseQueryValue("sin(1)", scope);
+	expect(calculated).toMatchObject({ kind: "call", fn: "sin" });
+	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
+	expect(
+		held(callCell("sin", "case_list_column_expression", deviceRecordValue)),
+	).toBe(true);
+});
+
 it("identifies unsupported record functions without mistaking their arguments for literals", () => {
+	// The dialect refuses `replace` as form-only, as every record rule the
+	// device works out does.
+	expect(
+		(Object.keys(SITE_FACTS) as ExpressionSite[]).filter(
+			(site) =>
+				SITE_FACTS[site].ruleSet === "record" &&
+				held(siteCallCell("replace", site, deviceRecordValue)),
+		),
+	).toEqual([]);
+	// A stored function is read at the table's arity wherever it is
+	// written; the checker refuses it where its cell does, as on every other
+	// surface (`functionDialect.test.ts`).
+	expect(
+		parseQueryValue("concat(replace('Ada', 'A', 'B'), ' Ada')", scope),
+	).toMatchObject({
+		kind: "concat",
+		parts: [{ kind: "call", fn: "replace" }, expect.anything()],
+	});
 	for (const [source, name, parse] of [
-		["concat(string(2), ' attendees')", "string", parseQueryValue],
-		[
-			"string-length(external-user('group')) > 0",
-			"string-length",
-			parseQueryPredicate,
-		],
-		["contains('Ada', 'A')", "contains", parseQueryPredicate],
+		["regex('Ada', 'A')", "regex", parseQueryPredicate],
 	] as const) {
 		try {
 			parse(source, scope);
@@ -501,6 +593,13 @@ it("identifies unsupported record functions without mistaking their arguments fo
 			);
 		}
 	}
+	const lengthRule = parseQueryPredicate(
+		"string-length(external-user('group')) > 0",
+		scope,
+	);
+	expect(parseQueryPredicate(printer.predicate(lengthRule), scope)).toEqual(
+		lengthRule,
+	);
 	// Supported replacements still execute through the production runtime.
 	const session = previewSessionValues(
 		previewAsMe({ id: "worker", name: "Ada", email: "ada@example.org" }),
@@ -696,6 +795,36 @@ it("reads list(...) as a list of values, each argument a value, and prints it ba
 	);
 });
 
+it("round-trips empty, typed and scalar terms in the record editor", () => {
+	for (const source of [
+		"#Client/region = search-terms()",
+		"#Client/region = search-terms(search-json('1e-3'), search-json('-0.0'), true(), 'north')",
+		`#Client/region = search-value(search-json('{"value":"north"}'))`,
+		"#Client/region > search-value(false())",
+	]) {
+		const parsed = parseQueryPredicate(source, scope);
+		expect(parseQueryPredicate(printer.predicate(parsed), scope)).toEqual(
+			parsed,
+		);
+	}
+	expect(() => parseQueryValue("search-json('invalid')", scope)).toThrow(
+		"Enter a valid Search JSON value.",
+	);
+});
+
+it("preserves native child-case threshold spelling and calculations in the record editor", () => {
+	for (const source of [
+		"search-count-compare(count(children()), 'gte', 'number', '1.0', 'saved')",
+		"search-count-compare(count(children()), 'lt', 'quoted', ' +١ ', 'saved')",
+		"search-count-compare(count(children()), 'eq', 'quoted', concat('+', #search/region))",
+	]) {
+		const parsed = parseQueryPredicate(source, scope);
+		expect(parseQueryPredicate(printer.predicate(parsed), scope)).toEqual(
+			parsed,
+		);
+	}
+});
+
 it("takes a value as a distance, a unit and a selected choice, and refuses a unit CommCare doesn't know", () => {
 	expect(
 		parseQueryPredicate(
@@ -733,6 +862,10 @@ it.each([
 	["cases('patient')", {}],
 	["device-record-at('patient', 1)", { first: true }],
 	["device-record-at('patient', 2)", { restoredPosition: 2 }],
+	[
+		"device-record-at('patient', 2, (#case/district = 'north'))",
+		{ restoredPosition: 2 },
+	],
 ] as const)(
 	"round-trips a restored row property from %s",
 	(selection, position) => {
@@ -761,6 +894,36 @@ it.each([
 		expect(parseQueryValue(printed, scope)).toEqual(expression);
 	},
 );
+
+it("keeps an untyped restore position and named relationship through authoring text", () => {
+	const doc = buildDoc({ caseTypes: [], modules: [] });
+	const scope = new AuthoringScope({ doc });
+	const text =
+		"row-value(device-record-at(2, (linked-record-id('visit.ref') = 'clinic-a')), record-attribute('external_id'))";
+	const expression = parseQueryValue(text, scope);
+	expect(expression).toMatchObject({
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "casedb",
+			restoredPosition: 2,
+			where: [
+				{
+					kind: "eq",
+					left: {
+						kind: "term",
+						term: { kind: "case-index", identifier: "visit.ref" },
+					},
+				},
+			],
+		},
+		value: { kind: "restored-property", name: "external_id", attribute: true },
+	});
+	expect(queryPrinter(scope).value(expression)).toBe(text);
+	expect(() => parseQueryValue("linked-record-id('visit.ref')", scope)).toThrow(
+		"A linked record ID needs a record row in scope.",
+	);
+});
 
 const householdType: CaseType = {
 	name: "Household",

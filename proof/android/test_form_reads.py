@@ -953,3 +953,83 @@ def test_android_case_itemset_keeps_its_lifecycle_scope(android_documents, hq, s
     assert {choice["value"]: choice["label"] for choice in choices} == expected
     (instance,) = sent
     assert _child(etree.fromstring(instance), "clinic").text == choices[0]["value"]
+
+
+@pytest.mark.parametrize("multiple", [False, True], ids=["single", "multiple"])
+def test_android_submits_projected_values_from_a_vellum_query(hq, editor_driver, multiple):
+    from proof.android import observe
+    from proof.editors.conftest import corpus_document
+    from proof.editors.test_case_itemset_readiness import _database, _reopen_queried_choice
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq.check import hq_check
+    from proof.observe import publish
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("android-case-query:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        _reopen_queried_choice(unit, app_id, document, editor_driver, multiple)
+        with formplayer_hq.serve(unit, document, app_id, database=_database()) as served:
+            archive = observe.release_archive(served)
+            for readiness, rows in (
+                ("yes", [("Hill outpost", "code-ready-outpost"), ("North clinic", "code-ready-clinic")]),
+                ("no", [("Riverside clinic", "code-waiting-clinic")]),
+            ):
+                pick = ("1 2" if multiple else "2") if readiness == "yes" else "1"
+                run, sent = _app(
+                    served, archive, f"projected-choice-{readiness}", commands=[FORM], controls=True,
+                    questions={"/data/farmer_name": [readiness], "/data/district": [pick]},
+                )
+                form = _completed_walk(run, FORM)
+                question, = [q for screen in form["screens"] for q in screen["questions"]
+                             if q["reference"] == "/data/district[1]"]
+                assert [(c["label"], c["value"]) for c in question["control"]["choices"]] == rows
+                instance, = sent
+                assert _child(etree.fromstring(instance), "district").text == " ".join(
+                    rows[int(idx) - 1][1] for idx in pick.split()
+                )
+
+
+def test_android_radio_choices_with_the_same_label_submit_distinct_values(hq, editor_driver, android_walk_evidence):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer
+    from proof.hq.check import hq_check
+    from proof.hq.configuration import Configuration
+    from proof.matrix import ops, registry  # noqa: F401 (initialize the matrix bases)
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+
+    def choices(name):
+        form = XFormBuilder(name)
+        form.new_question("site", "Which clinic did you visit?", "select1",
+                          choices={"riverside_a": "Riverside", "riverside_b": "Riverside", "mobile": "Mobile clinic"})
+        return form.tostring(xml_declaration=True).decode()
+
+    with hq_check(Configuration()) as (unit, _):
+        author = Authoring(unit, {}, "hq-question-display", editor_driver, unit.operation)
+        app_id = _pages.new_app(author)
+        _pages.new_survey_module(author, app_id, name="Clinic visits")
+        ops.upload_form_source(author, app_id, 0, 0, choices, "a radio question with the same label on two choices")
+        saved = ops.builder_save(author, app_id, 0, 0)
+        assert not saved.question_errors(), saved.question_errors()
+        database = casedata.CaseDatabase(user_id=casedata.USER_ID, username=casedata.USERNAME, user_data=(), cases=())
+        with formplayer.serve(unit, None, app_id, database=database, label="duplicate-radio-labels") as served:
+            archive = observe.release_archive(served)
+            for index, expected in (("1", "riverside_a"), ("2", "riverside_b"), ("3", "mobile")):
+                command = "m0-f0"
+                answer, sent = _app(
+                    served, archive, f"clinic-choice-{index}", commands=[command],
+                    controls=True, views=True, questions={"/data/site": [index]},
+                )
+                android_walk_evidence(answer["walks"][command])
+                form = _completed_walk(answer, command)
+                [question] = [one for screen in form["screens"] for one in screen.get("questions", [])
+                              if one["reference"] == "/data/site[1]"]
+                assert question["widget"] == "SelectOneWidget", question
+                [instance] = sent
+                root = etree.fromstring(instance, etree.XMLParser(resolve_entities=False, no_network=True))
+                assert _child(root, "site").text == expected, instance

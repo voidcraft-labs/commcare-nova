@@ -1,17 +1,25 @@
 import type { Draft } from "immer";
+import {
+	settleCaseOperationEdit,
+	settleCaseWriteEdit,
+} from "@/lib/doc/caseOperationSettle";
 import { caseWriteIdOf, caseWriteKeyId } from "@/lib/doc/caseWriteKeys";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
 import {
-	CASE_FACET_OF_ONLY_IF_CHANGED,
+	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
 	type Form,
+	linkKeepsSavedTargetId,
 	type Uuid,
 } from "@/lib/domain";
 import { routeContainsForm } from "@/lib/domain/listedForms";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { replaceMediaLanguageEntry } from "@/lib/domain/multimedia";
-import { editNavigationInLanguage } from "@/lib/domain/navigationMedia";
+import {
+	editNavigationDefaultFiles,
+	editNavigationInLanguage,
+} from "@/lib/domain/navigationMedia";
 import { applyFormEntryChange } from "../formEntryMutations";
 import { cascadeDeleteForm, dropCaseListRegistrationsNaming } from "./helpers";
 import { postSubmitBefore, reconcilePostSubmitWithMenuShape } from "./modules";
@@ -101,7 +109,7 @@ export function applyFormMutation(
 				| "setFormOtherwise";
 		}
 	>,
-): void {
+): MutationResult {
 	switch (mut.kind) {
 		// ── After-submit links ─────────────────────────────────────────
 		// `formLinks` IS the sequence (array position), so add and move are
@@ -342,40 +350,22 @@ export function applyFormMutation(
 						} as Record<string, unknown>;
 						const patch = semantic.patch as Record<string, unknown>;
 						applyPatch(prospective, patch);
-						if (
-							prospective.action !== "create" ||
-							(prospective.caseType !== current.caseType &&
-								!Object.hasOwn(patch, "typeCalculation"))
-						)
-							delete prospective.typeCalculation;
-						if (
-							prospective.action !== "create" ||
-							(prospective.caseType !== current.caseType &&
-								!Object.hasOwn(patch, "typeChoice"))
-						)
-							delete prospective.typeChoice;
-						if (prospective.action !== "create")
-							delete prospective.ownerAfterCreate;
-						// Saving a name or owner only when changed means nothing once
-						// the patch stops saving that name or owner. A flag the patch
-						// itself sets stays for the gate to judge.
-						for (const [flag, facet] of Object.entries(
-							CASE_FACET_OF_ONLY_IF_CHANGED,
-						))
-							if (
-								Object.hasOwn(patch, facet) &&
-								(patch[facet] === null || patch[facet] === undefined) &&
-								patch[flag] !== true
-							)
-								delete prospective[flag];
+						// The slots this patch settles without naming them, by the
+						// rules the planner and an editor's rebase share.
+						settleCaseOperationEdit(current, prospective, (key) =>
+							Object.hasOwn(patch, key),
+						);
+						// What is left can still lack a slot the action needs (a
+						// create with no name). Nothing changes, and the refusal
+						// stops the batch at the gate rather than committing the
+						// rest of it without this edit.
 						const parsed = caseOperationSchema.safeParse(prospective);
-						if (!parsed.success) {
-							console.warn(
-								`updateForm: skipped an invalid ${semantic.targetAction} case-operation patch for ${semantic.uuid}.`,
-								{ patch: semantic.patch, issues: parsed.error.issues },
-							);
-							return;
-						}
+						if (!parsed.success)
+							return {
+								refused: "case-operation-incomplete",
+								formUuid: mut.uuid,
+								operationUuid: semantic.uuid,
+							};
 						operations[index] = parsed.data;
 						form.caseOperations = operations;
 						return;
@@ -428,6 +418,11 @@ export function applyFormMutation(
 						applyPatch(
 							write as unknown as Record<string, unknown>,
 							semantic.patch as Record<string, unknown>,
+						);
+						settleCaseWriteEdit(
+							write,
+							(key) =>
+								(semantic.patch as Record<string, unknown>)[key] !== undefined,
 						);
 						form.caseOperations = operations;
 						return;
@@ -496,17 +491,30 @@ export function applyFormMutation(
 							(candidate) => candidate.identifier === semantic.identifier,
 						);
 						if (link === undefined) return;
-						/* Every link-patch slot is required, including `target`.
+						/* The type, target and relationship are required slots, and
 						 * `target: null` is the authored unlink intent, not the
 						 * persistence representation of clearing an optional slot.
 						 * Assign these keys directly so a granular unlink remains a
 						 * complete CaseOperationLink and composes with concurrent edits
-						 * to its type or relationship. */
-						for (const [key, value] of Object.entries(semantic.patch)) {
+						 * to its type or relationship. The relationship question and
+						 * the saved-ID flag are optional: `null` drops them. */
+						const previous = link.target === null ? null : { ...link.target };
+						const { keepTargetId, relationshipQuestion, ...slots } =
+							semantic.patch;
+						for (const [key, value] of Object.entries(slots)) {
 							if (value !== undefined) {
 								(link as unknown as Record<string, unknown>)[key] = value;
 							}
 						}
+						if (relationshipQuestion === null) delete link.relationshipQuestion;
+						else if (relationshipQuestion !== undefined)
+							link.relationshipQuestion = relationshipQuestion;
+						if (keepTargetId === true) link.keepTargetId = true;
+						else if (
+							keepTargetId === null ||
+							!linkKeepsSavedTargetId(previous, link.target)
+						)
+							delete link.keepTargetId;
 						form.caseOperations = operations;
 						return;
 					}
@@ -543,6 +551,11 @@ export function applyFormMutation(
 							semantic.uuid,
 							semantic.after,
 						);
+						const groups = caseChangeGroupsAfterOperationMove(
+							form,
+							form.caseOperations,
+						);
+						if (groups) form.caseChangeGroups = groups;
 						return;
 					}
 				}
@@ -595,11 +608,12 @@ export function applyFormMutation(
 			const carrier =
 				mut.registrationOf === undefined
 					? draft.forms[mut.uuid]
-					: registration?.kind === "always" &&
-							registration.formUuid === mut.uuid
+					: registration?.formUuid === mut.uuid
 						? registration
 						: undefined;
 			if (!carrier) return;
+			if (mut.useDefaultFile !== undefined)
+				editNavigationDefaultFiles(carrier, mut.useDefaultFile);
 			if (mut.languageEntry !== undefined && mut.language) {
 				replaceMediaLanguageEntry(carrier, mut.language, mut.languageEntry);
 				return;
@@ -613,9 +627,10 @@ export function applyFormMutation(
 				);
 			else {
 				if (mut.icon === null) delete carrier.icon;
-				else carrier.icon = mut.icon;
+				else if (mut.icon !== undefined) carrier.icon = mut.icon;
 				if (mut.audioLabel === null) delete carrier.audioLabel;
-				else carrier.audioLabel = mut.audioLabel;
+				else if (mut.audioLabel !== undefined)
+					carrier.audioLabel = mut.audioLabel;
 			}
 			return;
 		}

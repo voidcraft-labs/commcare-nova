@@ -12,15 +12,30 @@
  * written back.
  */
 
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { planCaseRetype } from "@/lib/domain/caseRetype";
 import {
+	analyzeCaseOperationTargetOrder,
+	caseOperationRepeatScopes,
+} from "@/lib/doc/caseOperationOrder";
+import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
+import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
+import {
+	caseCreateNameFields,
 	caseScalarTextGuardIsChecked,
 	caseScalarTextGuards,
 } from "@/lib/domain/caseScalarTextGuard";
+import {
+	applyCaseWriteMarkFlips,
+	caseWriteMarkFlips,
+} from "@/lib/domain/caseWriteMark";
+import { and } from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
+import { ownCaseOperationHasEffects } from "@/lib/domain/forms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
-import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
+import {
+	addressesWorkerRecord,
+	USERCASE_CASE_TYPE,
+} from "@/lib/domain/workerRecordTarget";
 import { planFormCaseWire } from "../../casePlacementPlan";
 import {
 	entryFactsDifference,
@@ -36,15 +51,19 @@ import {
 	menuMayLoadRegistryCase,
 } from "../../hq/publishedCaseBlocks";
 import {
-	basicOwnTextOverlap,
-	basicWorkerTextOverlap,
+	basicWorkerWriteOrder,
+	isManagedSelectedCasePlacement,
+	managedOwnPropertyOverlaps,
+	ownCaseChangesBesideOwn,
 	type PlacementSubject,
 	placedBasic,
 	planPlacements,
+	readsTrimmedSibling,
 } from "../../placement";
 import { inventoryIndex } from "../../surface/inventory";
 import {
 	type CaseWriteDuplicateReason,
+	changesHeldAcrossUnlikeDeclarations,
 	type LinkInvalidReason,
 	type SessionUnavailableReason,
 	type TargetInvalidReason,
@@ -60,8 +79,9 @@ import {
 import { withCandidate } from "../candidate";
 import type { Claim } from "../claims";
 import type { DraftApp, DraftForm, DraftModule, ReadContext } from "../context";
-import { readerDefect } from "../defects";
+import { type PLACED_GATE_REFUSALS, readerDefect } from "../defects";
 import { EXPRESSION_CLAIMS } from "../expressions/findings";
+import { lookupTypes } from "../expressions/readExpression";
 import { isJsonObject, sameJson } from "../jsonCursor";
 import {
 	keepsRefusedCaseType,
@@ -70,13 +90,14 @@ import {
 import { appPlace } from "../place";
 import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
-import { heldWorkerSlugs, holdsWorkerRecordWrite } from "../worldEntities";
+import { sameXPathText } from "../syntaxCompare";
 import type { DraftField, ReadXForm } from "../xform";
+import { absolutePath } from "../xform/generated";
 import {
-	ADVANCED_CLAIMS,
-	advancedCaseReading,
-	advancedKindBlockClaim,
+	advancedCaseNameReads,
+	caseManagementReadingOrder,
 	claimParentIndicesAgainstSelections,
+	guardAdvancedKind,
 	listFormRulesPlace,
 	readAdvancedActions,
 	readAdvancedMenu,
@@ -88,16 +109,18 @@ import {
 	writeAdvancedOperations,
 } from "./advancedActions";
 import {
-	BASIC_CLAIMS,
 	basicCaseReading,
 	ownerQuestionPath,
 	readBasicActions,
 	settleDatetimeJoins,
+	settleStraightDays,
 	writeBasicOperations,
 } from "./basicActions";
 import {
 	carryRetypedProperties,
+	everyWriterGivesADay,
 	readCaseCatalog,
+	reconcileKnownWriterTypes,
 	settleWriterTypes,
 	takeBackWriterTypedDateTimes,
 } from "./catalog";
@@ -108,18 +131,26 @@ import {
 	statedBack,
 } from "./conditions";
 import { retainOpeningDestinations } from "./openingAssignments";
-import { inWireScopeOrder, ORDER_CLAIMS } from "./operationOrder";
+import {
+	afterSyncUnwalked,
+	inWireScopeOrder,
+	ORDER_CLAIMS,
+	orderBasicWorkerWrites,
+	positionedChangesBesideCaseManagement,
+	readingOrderDifferences,
+} from "./operationOrder";
 import {
 	readPreloads,
 	settlePreloadDefaults,
 	settlePreloads,
 } from "./preloads";
 import {
+	readKeyedCaseOrigins,
 	readSaveToCaseBlocks,
+	readSharedKeyedCaseScopes,
 	SAVE_TO_CASE_CLAIMS,
 	saveToCaseBlockPlace,
 	saveToCaseReading,
-	scalarFieldsOfRefusedBlocks,
 	settleSaveToCase,
 	writeSaveToCaseOperations,
 } from "./saveToCase";
@@ -131,7 +162,7 @@ import {
  * this (`mintFields`), so they reach the draft in `writeCaseOperations`.
  */
 export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
-	for (const module of app.modules) {
+	for (const module of caseManagementReadingOrder(ctx, app.modules)) {
 		readAdvancedMenu(ctx, module);
 		for (const form of module.forms) {
 			if (form.xform === null) continue;
@@ -149,6 +180,8 @@ export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
  *  operations and conditions, written into its draft; each advanced menu's
  *  parent selection from its forms' loads; and the app's case catalog. */
 export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
+	const keyOrigins = readKeyedCaseOrigins(ctx);
+	const sharedKeys = readSharedKeyedCaseScopes(ctx, keyOrigins);
 	for (const module of app.modules)
 		for (const form of module.forms) {
 			writeBasicOperations(
@@ -159,69 +192,12 @@ export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
 				),
 			);
 			writeAdvancedOperations(ctx, form);
-			writeSaveToCaseOperations(ctx, form);
+			writeSaveToCaseOperations(ctx, form, sharedKeys, keyOrigins);
 			holdWireScopeOrder(ctx, form);
 		}
 	writeAdvancedChains(ctx);
 	readSharedEntries(ctx);
-	refuseWritesOfFoldedWorkerNames(ctx);
 	readCaseCatalog(ctx, app);
-}
-
-/**
- * One finding at the form for each write of the worker's record to a name another write of it
- * spells in other letters only (`region` beside `Region`): CommCare keeps the two apart, but a
- * reading declares one worker property of the two (`worldEntities.ts::heldWorkerSlugs`, the
- * first in code-unit order), since CommCare HQ's user-data schema and the gate hold slugs unique
- * whatever their capitalization (`custom_data_fields/edit_model.py::
- * CustomDataFieldsForm.verify_no_duplicates`, `USER_PROPERTY_SLUG_DUPLICATE`), and the gate holds
- * every write of the worker's record to a declared one (`validateWorkerRecordProperty`). So the
- * other is a key no worker property takes, refused under that entry by the claim of the place
- * it was read from, with the key in `detail.name`.
- */
-function refuseWritesOfFoldedWorkerNames(ctx: ReadContext): void {
-	const held = new Set(heldWorkerSlugs([], workerRecordWriteSlugs(ctx)));
-	for (const module of ctx.draft.modules)
-		for (const form of module.forms)
-			for (const operation of form.form.caseOperations ?? [])
-				if (addressesWorkerRecord(form.form, operation, module.module.caseType))
-					for (const write of operation.writes ?? [])
-						if (
-							holdsWorkerRecordWrite(write.property) &&
-							!held.has(write.property)
-						)
-							ctx.accounting.finding(
-								operation.placement?.kind === "save-to-case"
-									? SAVE_TO_CASE_CLAIMS.workerKey
-									: operation.placement?.kind === "advanced"
-										? ADVANCED_CLAIMS.loadWorkerKey
-										: BASIC_CLAIMS.workerKey,
-								form.place,
-								{ name: write.property },
-							);
-}
-
-/**
- * The worker properties the reading's writes of the worker's record name: a
- * write of `commcare-user` saves to a worker property the app declares
- * (`validator/rules/caseOperations.ts::validateWorkerRecordProperty`), and no
- * export carries the declaration, so the reading declares one for each slug a
- * write names, beside those its logic reads (`provisional.ts::bindExpressions`).
- * Every write a reader stage holds names one (`worldEntities.ts::
- * holdsWorkerRecordWrite`, asked where each stage reads the key), so each slug
- * here is declared, but one of two that differ only in capitalization, whose
- * writes are refused (`refuseWritesOfFoldedWorkerNames`).
- */
-export function workerRecordWriteSlugs(ctx: ReadContext): string[] {
-	const slugs: string[] = [];
-	for (const module of ctx.draft.modules)
-		for (const form of module.forms)
-			for (const operation of form.form.caseOperations ?? [])
-				if (addressesWorkerRecord(form.form, operation, module.module.caseType))
-					for (const write of operation.writes ?? [])
-						if (holdsWorkerRecordWrite(write.property))
-							slugs.push(write.property);
-	return slugs;
 }
 
 /** `form`'s operations in the order the gate admits (`operationOrder.ts::
@@ -232,6 +208,14 @@ function holdWireScopeOrder(ctx: ReadContext, form: DraftForm): void {
 	const operations = form.form.caseOperations;
 	const xform = form.xform;
 	if (operations === undefined || xform === null || xform === undefined) return;
+	// Positioned blocks already follow the source's physical traversal.
+	// A parent's positioned create can run before a nested repeat.
+	if (
+		saveToCaseReading(form)?.proposals.some(
+			({ block }) => block.authoredScopeLength !== undefined,
+		)
+	)
+		return;
 	const scopes: (Uuid | undefined)[] = [undefined];
 	const walk = (parent: DraftField | null) => {
 		for (const field of xform.childrenOf(parent)) {
@@ -574,41 +558,163 @@ function readFields(xform: ReadXForm): DraftField[] {
 	return order;
 }
 
-/** The scalar check part of each question's constraint, written back only
- *  where Nova's emitter writes the same check there. */
-function settleScalarChecks(
-	ctx: ReadContext,
-	doc: BlueprintDoc,
-	form: DraftForm,
-): void {
-	const xform = form.xform;
-	if (xform === null || doc.forms[form.uuid] === undefined) return;
-	// The emitter's own question: a name or an external id a Save to Case
-	// block writes is checked by that block, never on its question.
-	const guards = caseScalarTextGuards(doc, form.uuid, {
-		placedBasic: placedBasic(doc, form.uuid),
-	});
-	// A block the reading refuses, or an advanced form's actions it refuses
-	// part of, whose check its question carries, is that finding: the
-	// document leaves the change and its check out together.
-	const advanced = advancedCaseReading(form);
-	const refused = new Set([
-		...scalarFieldsOfRefusedBlocks(form),
-		...(advanced?.refused === true ? advanced.createNames : []),
-		...(advanced?.refusedScalarFields ?? []),
-		...(basicCaseReading(form)?.refusedScalarFields ?? []),
-	]);
-	for (const field of readFields(xform)) {
-		if (field.scalarCheck === undefined || field.uuid === undefined) continue;
-		if (refused.has(field) && !guards.has(field.uuid)) continue;
-		if (
-			guards.get(field.uuid) !== field.scalarCheck ||
-			!caseScalarTextGuardIsChecked(field.kind)
-		)
-			ctx.accounting.circumstance("unrecognized", field.place, {
-				name: "xform:model/bind@constraint",
-			});
+/** Bind the whole saved constraint. A Save to Case name can still be
+ * unresolved in the provisional operations, so automatic ownership is
+ * determined only after those expressions and placements have settled. */
+export function registerScalarConstraints(ctx: ReadContext): void {
+	for (const menu of ctx.draft.modules)
+		for (const form of menu.forms) {
+			if (form.xform === null) continue;
+			for (const field of readFields(form.xform)) {
+				const held = field.scalarConstraint;
+				const uuid = field.uuid;
+				if (!held || uuid === undefined) continue;
+				ctx.pending.register(
+					{
+						ref: { entity: "field", uuid, slot: "validate" },
+						text: held.original,
+						mode: { target: "xform", constraint: true },
+						place: field.place,
+						key: "xform:model/bind@constraint",
+					},
+					{ element: held.element, attribute: "constraint" },
+				);
+			}
+		}
+}
+
+/** A sibling generated for the external ID says nothing about the case name.
+ * Use the actual question path of each saved case-name action. */
+function caseNameSources(doc: BlueprintDoc, form: DraftForm) {
+	const willReadSibling = readsTrimmedSibling(doc, form.uuid);
+	const proposals = [
+		...(basicCaseReading(form)?.operations ?? [])
+			.filter(({ inactive }) => !inactive)
+			.map(({ uuid, name, writes }) => ({
+				uuid,
+				values: [
+					name,
+					...writes
+						.filter(({ property }) => property === "case_name")
+						.map(({ value }) => value),
+				],
+			})),
+		...advancedCaseNameReads(form),
+	];
+	const sources = new Map<Uuid, boolean>();
+	for (const { uuid, values } of proposals) {
+		if (!willReadSibling(uuid)) continue;
+		for (const value of values) {
+			const field = value?.field.uuid;
+			if (field !== undefined)
+				sources.set(
+					field,
+					sources.get(field) !== false && value?.trimmed === true,
+				);
+		}
 	}
+	return sources;
+}
+
+/** Fold the exact automatic suffix back into the case write once its final
+ * bound operation is known. Otherwise the saved validation belongs to the
+ * question, including after an HQ edit moves the write somewhere else. */
+export function settleScalarConstraints(ctx: ReadContext): void {
+	const doc = ctx.doc;
+	if (!doc) return;
+	const changes = new Map<Uuid, Expression | undefined>();
+	const savedNameChecks = new Set<Uuid>();
+	const savedRequired = new Set<Uuid>();
+	for (const menu of ctx.draft.modules)
+		for (const form of menu.forms) {
+			if (form.xform === null || doc.forms[form.uuid] === undefined) continue;
+			const fields = readFields(form.xform);
+			const trimmed = new Set(
+				form.xform.generated.flatMap(({ purpose, owner }) =>
+					purpose === "trimmed" ? [owner] : [],
+				),
+			);
+			if (fields.length === 0) continue;
+			const nameSources = caseNameSources(doc, form);
+			const retargeted = new Set<string>();
+			const placement = { placedBasic: placedBasic(doc, form.uuid) };
+			const guards = caseScalarTextGuards(doc, form.uuid, placement);
+			const createNames = caseCreateNameFields(doc, form.uuid, placement);
+			for (const field of fields) {
+				const uuid = field.uuid;
+				const held = field.scalarConstraint;
+				if (uuid === undefined || !caseScalarTextGuardIsChecked(field.kind))
+					continue;
+				const guard = guards.get(uuid);
+				const built = doc.fields[uuid];
+				if (guard === "reject") {
+					const usesTrimmedName = nameSources.get(uuid);
+					const required = form.xform.binds.get(field.node)?.logic.required;
+					if (
+						usesTrimmedName === true &&
+						createNames.has(uuid) &&
+						(required === undefined || !sameXPathText(required, "true()"))
+					)
+						savedRequired.add(uuid);
+					if (usesTrimmedName === true && field.scalarCheck !== "reject") {
+						savedNameChecks.add(uuid);
+						continue;
+					}
+					const path = absolutePath(field.node, field.node.rootName);
+					if (usesTrimmedName === false && trimmed.has(path))
+						retargeted.add(path);
+				}
+				if (
+					!guard ||
+					!held ||
+					guard !== field.scalarCheck ||
+					built === undefined ||
+					!("validate" in built) ||
+					!built.validate
+				)
+					continue;
+				if (held.authored === undefined) changes.set(uuid, undefined);
+				else if (built.validate.kind === "and") {
+					const generated = guard === "reject" ? 2 : 1;
+					const [first, second, ...rest] = built.validate.clauses.slice(
+						0,
+						-generated,
+					);
+					if (first !== undefined)
+						changes.set(
+							uuid,
+							second === undefined ? first : and(first, second, ...rest),
+						);
+				}
+			}
+			if (retargeted.size > 0) form.retargetedCaseNames = [...retargeted];
+		}
+	if (
+		changes.size === 0 &&
+		savedNameChecks.size === 0 &&
+		savedRequired.size === 0
+	)
+		return;
+	ctx.doc = withCandidate(doc, (draft) => {
+		for (const uuid of savedRequired) {
+			const field = draft.fields[uuid];
+			if (field && caseScalarTextGuardIsChecked(field.kind)) {
+				Object.assign(field, { caseNameUsesSavedRequired: true });
+			}
+		}
+		for (const uuid of savedNameChecks) {
+			const field = draft.fields[uuid];
+			if (field && caseScalarTextGuardIsChecked(field.kind)) {
+				Object.assign(field, { caseNameUsesSavedValidation: true });
+			}
+		}
+		for (const [uuid, validate] of changes) {
+			const field = draft.fields[uuid];
+			if (!field || !("validate" in field)) continue;
+			if (validate === undefined) delete field.validate;
+			else field.validate = validate;
+		}
+	});
 }
 
 /** One basic form's actions planned again and compared with the stored ones. */
@@ -698,42 +804,47 @@ function detail(
  * How the form's changes stand beside one another, one finding at the form:
  *
  * - `CASE_OPERATION_EXECUTION_ORDER` (`lib/doc/caseOperationOrder.ts::
- *   caseOperationWireOrderViolationDetails`), once the reading's own order is
- *   applied (`operationOrder.ts::inWireScopeOrder`): a keyed create after a
- *   change that is no create in every order Nova writes, or a later change in
- *   its repeat row that may be of its case;
+ *   caseOperationWireOrderViolations`), if the reading's scope ordering
+ *   (`operationOrder.ts::inWireScopeOrder`) cannot give the case blocks their
+ *   physical traversal order: no probed source reaches it
+ *   (`__tests__/operationOrder.test.ts`), so it names no entry, and where no
+ *   other finding stands anywhere in the form it is the reader's defect
+ *   `gate-refusal-unplaced`;
  * - `CASE_OPERATION_TARGET_TYPE_MISMATCH` reason `type-change`
  *   (`caseOperationTargetTypeOrderViolations`, a violation that is
- *   `retyped`): a block that gives a case another type where a later change,
- *   Case Management's change of the form's own case among them, may read that
- *   case as its earlier type, or a `case_type` row in a repeat that may meet
- *   the type an earlier row gave. A device and CommCare HQ's server apply both
- *   in one order, and Nova's types hold neither;
+ *   `retyped`): a block that gives a case another type where a later link,
+ *   or a later block that selects its case by type, may read that case as
+ *   its earlier type, a `case_type` row in a repeat that may meet the type an
+ *   earlier row gave, or a later change that writes a property the types
+ *   hold as different kinds other than text and a number. A device and
+ *   CommCare HQ's server apply both in one order, and Nova's types hold
+ *   neither. A later change that names its case directly is held with every
+ *   type the case may hold there (`typeChangesMet`, under
+ *   `ORDER_CLAIMS.typeChangeMet`);
  * - `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case` and
- *   `CASE_OPERATION_CLOSES_OWN_CASE` (`ownCaseIndependenceFindings`), of a
- *   change read from a block: a Save to Case block that writes a property of
- *   the form's own case the form's own change writes too (its name and owner
- *   among them), or closes that case. HQ's build appends Case Management's
- *   block after every authored node (`app_manager/xform.py::XForm.
- *   _create_casexml`, `case_parent.append`), a device applies blocks in the
- *   form's order (Core's `CaseXmlParser`), and HQ's server groups a case's
- *   blocks and sorts them stably by their first action
- *   (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so both
- *   run and the later block's row stands where it is present. The ordinary
- *   case-update action's condition does not guard its property row. An
- *   optional question can send an empty row, which overwrites the earlier
- *   value. Nova keeps one
- *   write of each property of the own case and lets no other change close it,
- *   and no one change prints both blocks;
- * - `CASE_OPERATION_TARGET_INVALID` reason `worker-record-twice`
- *   (`workerRecordFindings`), where the reading holds a block of
- *   `commcare-user`: that block beside another update of the worker's record
- *   (HQ's basic `usercase_update`, an advanced form's load of it, or another
- *   such block). HQ's form builder keeps each block (`saveToCase.js` refuses
- *   only a create, a close or a link of `commcare-user`), a device and HQ's
- *   server apply both in the form's order, and Nova keeps a form's every write
- *   of the worker's record in one update. A second load of the worker's record
- *   with no block is refused where it is read.
+ *   `CASE_OPERATION_CLOSES_OWN_CASE` (`ownCaseIndependenceFindings`): on a
+ *   registration, a change that writes what the own change writes, or
+ *   closes the case, before the form creates the case. Of a block ahead of
+ *   Case Management's Basic registration that runs, at the block, which a
+ *   device refuses (`CaseXmlParser.loadCase`). A reading holds no other such
+ *   change: a block names a create of its form by the create's own case id
+ *   only where the create's block comes earlier (`saveToCase.ts::readTarget`),
+ *   so it follows the create, and a block that names Case Management's Basic
+ *   or Advanced create by its session value and never runs, or names an
+ *   Advanced create at all, is no block Nova prints, since Nova keeps a
+ *   create another change reaches out of Case Management
+ *   (`case-changed-before-create`), so it reads as a block outside Nova's
+ *   shape (`__tests__/ownCaseBeside.test.ts`). The rest is Nova's own
+ *   authoring rule, which the gate applies to an order authored in Nova. On a
+ *   follow-up or close form every change of the loaded case is held as
+ *   written beside the own change (`placement.ts::ownCaseChangesBesideOwn`):
+ *   HQ's build appends Case Management's block after every authored node
+ *   (`app_manager/xform.py::XForm._create_casexml`, `case_parent.append`), a
+ *   device applies blocks in the form's order (Core's `CaseXmlParser`), and
+ *   HQ's server keeps that order for one case's updates and moves only a
+ *   close after them (`casexml/apps/case/xform.py::get_case_updates`,
+ *   `order_updates`), so both keep the later block's value where it is
+ *   present.
  *
  * Of one change read from a block, one finding at the block, unless a reader
  * stage's finding already stands there (a device's refusal first, since it
@@ -777,9 +888,7 @@ function detail(
  *   `MULTI_SELECT_APP_OPERATION_CASE_READ`: on a form of a menu that chooses
  *   several cases, a change that runs once for the form and links to, or
  *   reads, "the" chosen case, which the form holds as a set
- *   (`validator/rules/multiSelect.ts::multiSelectFormSemantics`); and
- *   `MULTI_SELECT_AUTHORED_KEY_CREATE`, a create there keyed by one answer,
- *   the authored create id's entry.
+ *   (`validator/rules/multiSelect.ts::multiSelectFormSemantics`).
  *
  * The gate's other refusals of a change on its own are a reader stage's,
  * where it reads the change (a slot's expression, a key, a link's name, a
@@ -793,40 +902,192 @@ const OUTSIDE_VOCABULARY =
 		"savetocase-expressions-outside-nova-s-typed-vocabularies-case-id"
 	];
 
+/** The Save to Case updates of the worker's record that another update of
+ *  that record accompanies: in the form itself, or in an entry that shares
+ *  the form and loads the worker's record in place of one of its cases. A
+ *  load with nothing to save sends no block and accompanies nothing. */
+function workerUpdatesBesideAnother(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+): {
+	/** Beside Case Management's worker update, another block, or a load of an
+	 *  entry that shares the form. */
+	readonly held: ReadonlySet<Uuid>;
+	/** Beside an Advanced action of the form itself on the worker's record. */
+	readonly besideAdvanced: ReadonlySet<Uuid>;
+} {
+	const form = doc.forms[formUuid];
+	const moduleUuid = moduleUuidOfForm(doc, formUuid);
+	const menuCaseType =
+		moduleUuid === undefined ? undefined : doc.modules[moduleUuid]?.caseType;
+	if (form === undefined) return { held: new Set(), besideAdvanced: new Set() };
+	const sends = (op: CaseOperation) =>
+		op.action === "own"
+			? ownCaseOperationHasEffects(op)
+			: op.placement?.kind !== "advanced" ||
+				(op.writes?.length ?? 0) > 0 ||
+				op.rename !== undefined ||
+				op.owner !== undefined;
+	const readings = [
+		operations.filter((op) => addressesWorkerRecord(form, op, menuCaseType)),
+		...Object.values(doc.forms)
+			.filter((entry) => entry.shadowOf?.form === formUuid)
+			.map((entry) =>
+				operations.filter(
+					(op) =>
+						entryOperationCaseType(doc, entry.uuid, op) === USERCASE_CASE_TYPE,
+				),
+			),
+	];
+	const held = new Set<Uuid>();
+	const besideAdvanced = new Set<Uuid>();
+	for (const [index, worker] of readings.entries()) {
+		const sent = worker.filter(sends);
+		if (sent.length < 2) continue;
+		const advanced =
+			index === 0 &&
+			sent.some((op) => op.placement?.kind === "advanced") &&
+			!walkedBesideAdvancedWorkerLoad(doc, formUuid, sent);
+		for (const op of sent)
+			if (op.placement?.kind === "save-to-case")
+				(advanced ? besideAdvanced : held).add(op.uuid);
+	}
+	for (const uuid of besideAdvanced) held.delete(uuid);
+	return { held, besideAdvanced };
+}
+
+/** Whether `sent`, the changes of a form that send an update of the
+ *  worker's record, is the shape CommCare HQ's editor makes and both case
+ *  processors walk: one Advanced load of the record and one Save to Case
+ *  update of it in a repeat no other repeat holds, each with no block
+ *  condition and no change but property writes, every write saved on every
+ *  run (no condition of its own, no "only if changed", no present-answer
+ *  check, no write through a link or from a linked record) and keeping its
+ *  value's own class. HQ's build appends the Advanced action after the
+ *  authored blocks (`app_manager/xform.py::XForm._create_casexml`), and
+ *  writes the load's property whenever its question exists, blank or not
+ *  (`xform.py::CaseBlock.add_case_updates`, `count(path) > 0`); Core's runtime
+ *  applies the blocks in that order and HQ's server case processing keeps it
+ *  for one case's updates, so both keep the Advanced load's value, a blank
+ *  final answer included
+ *  (`proof/editors/test_save_to_case_worker_condition.py::
+ *  test_repeated_save_to_case_and_advanced_worker_load_update_one_profile`,
+ *  `managed`, with 0 and 2 rows). How the repeat counts its rows changes no
+ *  block. A block at the form's root, under a condition of its own, in a
+ *  repeat inside another, or beside a second block; a write under a
+ *  condition, saved only if changed or only when its answer is present; one
+ *  that renames the record, sets its owner, links or closes it; and an
+ *  Advanced change that does more than write properties, have no such
+ *  exhibit. */
+function walkedBesideAdvancedWorkerLoad(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	sent: readonly CaseOperation[],
+): boolean {
+	const plainWrite = (write: NonNullable<CaseOperation["writes"]>[number]) =>
+		write.condition === undefined &&
+		write.onlyIfChanged === undefined &&
+		write.requiresPresentAnswer === undefined &&
+		write.via === undefined &&
+		write.fromLinkedRecord === undefined &&
+		write.nativeScalar === undefined &&
+		write.untypedAnswer === undefined;
+	const onlyWrites = (op: CaseOperation) =>
+		op.action === "update" &&
+		op.target.kind === "worker-record" &&
+		op.rename === undefined &&
+		op.owner === undefined &&
+		op.ownerCondition === undefined &&
+		op.closeAfter === undefined &&
+		op.closeCondition === undefined &&
+		op.retype === undefined &&
+		op.retypeExpression === undefined &&
+		op.links === undefined &&
+		op.condition === undefined &&
+		(op.writes ?? []).every(plainWrite);
+	const advanced = sent.filter((op) => op.placement?.kind === "advanced");
+	const blocks = sent.filter((op) => op.placement?.kind === "save-to-case");
+	const [block] = blocks;
+	const scope =
+		block?.forEach === undefined
+			? undefined
+			: caseOperationRepeatScopes(doc, formUuid).find(
+					({ repeat }) => repeat === block.forEach?.repeat,
+				);
+	return (
+		advanced.length === 1 &&
+		blocks.length === 1 &&
+		sent.length === 2 &&
+		[...advanced, ...blocks].every(onlyWrites) &&
+		scope !== undefined &&
+		scope.parentRepeat === undefined
+	);
+}
+
+/**
+ * `doc` with the reading's mark (`CaseOperationWrite.reservedName`) on each
+ * write of `formUuid` exactly where it needs one
+ * (`domain/caseWriteMark.ts::caseWriteMarkFlips`, the rule the reducer
+ * settles every batch by): the block reads every write of the recorded
+ * opening day marked (`saveToCase.ts::operationOf`), so its value is read as
+ * the block saves it, and this drops the mark where it changes no verdict
+ * (judged with the reading's own data table types, as the commit gate is),
+ * so a write Nova's emission prints reads back as it was. Only a change
+ * written as a Save to Case block gains one. `doc` itself where every mark
+ * already stands as it should.
+ */
+function settleHeldOpeningDays(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): BlueprintDoc {
+	const flips = caseWriteMarkFlips(
+		doc,
+		formUuid,
+		(operation) => operation.placement?.kind === "save-to-case",
+		lookupTypes({ lookup: ctx.input.lookup.definitions }),
+	);
+	if (flips.length === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		applyCaseWriteMarkFlips(draft.forms[formUuid]?.caseOperations, flips);
+	});
+}
+
 function settleCaseChanges(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	form: DraftForm,
 ): void {
-	const workerOverlap = basicWorkerTextOverlap(doc, form.uuid);
-	let operations = doc.forms[form.uuid]?.caseOperations ?? [];
+	let operations: readonly CaseOperation[] =
+		doc.forms[form.uuid]?.caseOperations ?? [];
 	if (operations.length === 0) return;
-	if (workerOverlap !== undefined) {
-		const authoredAt = operations.findIndex(
-			({ uuid }) => uuid === workerOverlap.authored,
-		);
-		const managedAt = operations.findIndex(
-			({ uuid }) => uuid === workerOverlap.managed,
-		);
-		if (managedAt < authoredAt) {
-			const revised = [...operations];
-			revised.splice(managedAt, 1);
-			revised.splice(authoredAt, 0, operations[managedAt]);
+	const workerOrder = basicWorkerWriteOrder(doc, form.uuid);
+	if (workerOrder !== undefined) {
+		const revised = orderBasicWorkerWrites(operations, workerOrder);
+		if (revised !== operations) {
 			doc = withCandidate(doc, (draft) => {
-				draft.forms[form.uuid].caseOperations = revised;
+				draft.forms[form.uuid].caseOperations = [...revised];
 			});
 			ctx.doc = doc;
 			operations = revised;
 		}
-		const authored = saveToCaseReading(form)?.proposals.find(
-			(one) => one.uuid === workerOverlap.authored,
-		);
-		if (authored !== undefined)
-			form.xform?.cursor.within(
-				{ element: authored.block.element },
-				SAVE_TO_CASE_CLAIMS.basicWorkerTextOverlap,
-				["mug:SaveToCase"],
-			);
+	}
+	if (workerOrder !== undefined) {
+		const authored = new Set(workerOrder.authored);
+		for (const proposal of saveToCaseReading(form)?.proposals ?? []) {
+			if (authored.has(proposal.uuid))
+				form.xform?.cursor.within(
+					{ element: proposal.block.element },
+					SAVE_TO_CASE_CLAIMS.basicWorkerWriteOverlap,
+					["mug:SaveToCase"],
+				);
+		}
+	}
+	const marked = settleHeldOpeningDays(ctx, doc, form.uuid);
+	if (marked !== doc) {
+		doc = marked;
+		ctx.doc = doc;
 	}
 	const moduleUuid = moduleUuidOfForm(doc, form.uuid);
 	if (moduleUuid === undefined) return;
@@ -843,28 +1104,102 @@ function settleCaseChanges(
 					formName: formDoc.name,
 				})),
 	];
-	const overlap = basicOwnTextOverlap(doc, form.uuid);
-	if (overlap !== undefined) {
-		const authored = saveToCaseReading(form)?.proposals.find(
-			(one) => one.uuid === overlap.authored,
+	const overlap = managedOwnPropertyOverlaps(doc, form.uuid);
+	if (overlap !== undefined)
+		for (const proposal of saveToCaseReading(form)?.proposals ?? []) {
+			const written = overlap.authored.get(proposal.uuid);
+			if (written !== undefined)
+				form.xform?.cursor.within(
+					{ element: proposal.block.element },
+					overlap.formKind === "basic" &&
+						formDoc?.type === "followup" &&
+						!written.has("case_name") &&
+						!written.has("owner_id")
+						? SAVE_TO_CASE_CLAIMS.basicOwnTextOverlap
+						: SAVE_TO_CASE_CLAIMS.managedOwnPropertyOverlap,
+					["mug:SaveToCase"],
+				);
+		}
+	// A block of the loaded case beside the own change: held where the own
+	// change is Case Management's appended block and the two share a
+	// property, which both platforms walk; not yet where the own change is a
+	// Save to Case block itself or the block sets the case's name or owner or
+	// closes it.
+	const besideOwn = ownCaseChangesBesideOwn(doc, form.uuid);
+	const ownUuid = operations.find((one) => one.action === "own")?.uuid;
+	const ownManaged =
+		ownUuid !== undefined &&
+		isManagedSelectedCasePlacement(
+			planPlacements(doc, form.uuid).placements.get(ownUuid)?.placement,
 		);
-		if (authored !== undefined)
+	const besideOwnUnwalked = new Set(
+		[...besideOwn]
+			.filter(
+				([, shared]) =>
+					!ownManaged ||
+					shared.some((facet) =>
+						["case_name", "owner_id", "close"].includes(facet),
+					),
+			)
+			.map(([uuid]) => uuid),
+	);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (besideOwn.has(proposal.uuid) && !besideOwnUnwalked.has(proposal.uuid))
 			form.xform?.cursor.within(
-				{ element: authored.block.element },
-				SAVE_TO_CASE_CLAIMS.basicOwnTextOverlap,
+				{ element: proposal.block.element },
+				SAVE_TO_CASE_CLAIMS.ownCaseBeside,
 				["mug:SaveToCase"],
 			);
-	}
+	// A change that may meet a type an earlier change gives its case, and
+	// the earlier change's block: both held as written.
+	const typesMet = analyzeCaseOperationTargetOrder(
+		doc,
+		form.uuid,
+		operations,
+		planPlacements(doc, form.uuid).placements,
+	).typeChangesMet;
+	const meeting = new Set<Uuid>(
+		[...typesMet].flatMap(([uuid, met]) => [uuid, ...met.changes]),
+	);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (meeting.has(proposal.uuid))
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				ORDER_CLAIMS.typeChangeMet,
+				["mug:SaveToCase"],
+			);
+	// A Save to Case update of the worker's record beside another update of
+	// it, in this form or in an entry that shares it: held as written.
+	const besideWorker = workerUpdatesBesideAnother(doc, form.uuid, operations);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (besideWorker.held.has(proposal.uuid))
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				SAVE_TO_CASE_CLAIMS.workerBeside,
+				["mug:SaveToCase"],
+			);
+	const authoredWorker = new Set(workerOrder?.authored);
+	const orderDifferences = readingOrderDifferences(doc, form.uuid);
+	const beside = positionedChangesBesideCaseManagement(
+		doc,
+		form.uuid,
+		orderDifferences,
+	);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (
+			beside.has(proposal.uuid) &&
+			overlap?.authored.get(proposal.uuid) === undefined &&
+			!authoredWorker.has(proposal.uuid)
+		)
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				ORDER_CLAIMS.mixedPosition,
+				["mug:SaveToCase"],
+			);
 	const operationOf = (finding: { readonly details?: unknown }) => {
 		const uuid = detail(finding, "operationUuid");
 		return operations.find((one) => one.uuid === uuid);
 	};
-	const workerBlock = operations.some(
-		(one) =>
-			one.action !== "own" &&
-			one.target.kind === "worker-record" &&
-			one.placement?.kind === "save-to-case",
-	);
 	// Each finding at the form, with the changes the gate names it of.
 	const formFindings = new Map<Claim<"refuse">, (Uuid | undefined)[]>();
 	let named: Uuid | undefined;
@@ -879,6 +1214,51 @@ function settleCaseChanges(
 		if (claim === SAVE_TO_CASE_CLAIMS.deviceRefuses || !atBlock.has(uuid))
 			atBlock.set(uuid, claim);
 	};
+	// A block ahead of a registration's new case that writes what the own
+	// change writes or closes the case. Where the own change is Case
+	// Management's Basic registration, HQ's build appends its create after
+	// every authored block (`app_manager/xform.py::XForm._create_casexml`)
+	// under a fresh `uuid()`, so a block that runs reaches a case the device
+	// does not hold, and Core stops the submission
+	// (`CaseXmlParser.loadCase`). A reading holds no other change ahead of
+	// the create (see above), so no other is named here.
+	const own = operations.find((one) => one.action === "own");
+	const ownPlacement =
+		own === undefined
+			? undefined
+			: (own.placement ??
+				planPlacements(doc, form.uuid).placements.get(own.uuid)?.placement);
+	// Every other such refusal names a block another finding already stands
+	// at (a block outside Nova's shape); one that names none is the reader's
+	// own defect, kept until every finding is placed.
+	const unplaced: { uuid: Uuid | undefined; code: string }[] = [];
+	const ownCaseBeforeCreate = (
+		block: CaseOperation | undefined,
+		code: (typeof PLACED_GATE_REFUSALS)[number],
+	) => {
+		if (
+			block !== undefined &&
+			ownPlacement?.kind === "basic" &&
+			ownPlacement.slot === "own" &&
+			block.condition?.kind !== "match-none"
+		)
+			refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
+		else unplaced.push({ uuid: named, code });
+	};
+	for (const uuid of besideOwnUnwalked)
+		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.ownCaseBesideUnwalked);
+	for (const uuid of besideWorker.besideAdvanced)
+		refuseBlock(uuid, SAVE_TO_CASE_CLAIMS.workerBesideAdvanced);
+	// Two blocks a device and HQ's server apply to one case in opposite
+	// orders, neither a create, so the case may keep one value on the device
+	// until the worker syncs and another at HQ: not yet held, since no walk
+	// shows both results.
+	for (const difference of orderDifferences)
+		if (afterSyncUnwalked(doc, form.uuid, difference))
+			for (const uuid of [difference.earlier, difference.later]) {
+				named = uuid;
+				atForm.add(ORDER_CLAIMS.afterSync);
+			}
 	for (const finding of verdict) {
 		const operation = operationOf(finding);
 		named = operation?.uuid;
@@ -888,19 +1268,21 @@ function settleCaseChanges(
 		switch (finding.code) {
 			case "CASE_CHANGE_POSITION_INVALID":
 				if (operation !== undefined)
-					refuseBlock(
-						operation.uuid,
-						reason === "managed-order"
-							? ORDER_CLAIMS.mixedPosition
-							: OUTSIDE_VOCABULARY,
-					);
+					refuseBlock(operation.uuid, OUTSIDE_VOCABULARY);
 				break;
 			case "CASE_OPERATION_TYPE_CHOICE_INVALID":
 				if (block !== undefined)
 					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.caseTypeXPath);
 				break;
+			// The reading sorts a form with no case effect layout into the
+			// gate's scope order (`holdWireScopeOrder`), a layout holds every
+			// change, and `saveToCase.ts::withTargetOrder` keeps a move across
+			// scopes only where the moved order prints the source more closely;
+			// no probed source reaches an order the gate refuses
+			// (`__tests__/operationOrder.test.ts`). One that does, with no
+			// other finding standing in the form, is the reader's own defect.
 			case "CASE_OPERATION_EXECUTION_ORDER":
-				atForm.add(ORDER_CLAIMS.noOrder);
+				unplaced.push({ uuid: named, code: finding.code });
 				break;
 			case "CASE_OPERATION_TARGET_TYPE_MISMATCH":
 				if (reason === ("declared-type" satisfies TargetTypeMismatchReason))
@@ -910,34 +1292,20 @@ function settleCaseChanges(
 				else atForm.add(ORDER_CLAIMS.typeChange);
 				break;
 			case "CASE_WRITE_DUPLICATE_PROPERTY":
-				if (
-					reason === ("own-case" satisfies CaseWriteDuplicateReason) &&
-					block !== undefined
-				) {
-					atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeside);
-					const authored = saveToCaseReading(form)?.proposals.find(
-						(one) => one.uuid === block.uuid,
-					);
-					if (
-						authored !== undefined &&
-						!ctx.accounting.hasFindingAt(authored.place)
-					)
-						form.xform?.cursor.within(
-							{ element: authored.block.element },
-							SAVE_TO_CASE_CLAIMS.ownCaseBeside,
-							["mug:SaveToCase"],
-						);
-				}
+				if (reason === ("own-case" satisfies CaseWriteDuplicateReason))
+					ownCaseBeforeCreate(block, "CASE_WRITE_DUPLICATE_PROPERTY");
 				break;
 			case "CASE_OPERATION_CLOSES_OWN_CASE":
-				if (block !== undefined) atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeside);
+				ownCaseBeforeCreate(block, "CASE_OPERATION_CLOSES_OWN_CASE");
 				break;
 			case "CASE_OPERATION_TARGET_INVALID":
-				if (reason === ("worker-record-twice" satisfies TargetInvalidReason)) {
-					if (workerBlock) atForm.add(SAVE_TO_CASE_CLAIMS.workerTwice);
-				} else if (block === undefined) break;
+				if (block === undefined) break;
 				else if (reason === ("blank-target" satisfies TargetInvalidReason))
 					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.deviceRefuses);
+				else if (
+					reason === ("before-managed-create" satisfies TargetInvalidReason)
+				)
+					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
 				else if (reason === ("id-of-target" satisfies TargetInvalidReason))
 					refuseBlock(block.uuid, OUTSIDE_VOCABULARY);
 				break;
@@ -963,28 +1331,12 @@ function settleCaseChanges(
 			case "MULTI_SELECT_APP_OPERATION_CASE_READ":
 				if (block !== undefined) refuseBlock(block.uuid, OUTSIDE_VOCABULARY);
 				break;
-			case "MULTI_SELECT_AUTHORED_KEY_CREATE":
-				if (block !== undefined)
-					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.authoredCreateId);
-				break;
 			case "CAPTURE_CASE_WRITE_STANDARD_PROPERTY":
 				if (block !== undefined) refuseBlock(block.uuid, OUTSIDE_VOCABULARY);
 				break;
-			case "CASE_OPERATION_RETYPE_UNSAFE": {
-				if (block === undefined || block.action !== "update") break;
-				// The gate's own plan tells the two causes apart: a change of the
-				// type of a case a create keyed by an answer makes, whose next
-				// submission's create gives the case its earlier type again, and a
-				// type that holds a property the earlier type holds as another type.
-				const plan =
-					block.retype === undefined
-						? undefined
-						: planCaseRetype(doc, block.caseType, block.retype);
-				if (plan === undefined || plan.wirePortable)
-					atForm.add(ORDER_CLAIMS.typeChange);
-				else refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.retypeConverts);
+			case "CASE_OPERATION_RETYPE_UNSAFE":
+				if (block?.action === "update") atForm.add(ORDER_CLAIMS.typeChange);
 				break;
-			}
 		}
 	}
 	const placeOf = (uuid: Uuid) =>
@@ -1003,16 +1355,34 @@ function settleCaseChanges(
 		const place = placeOf(uuid);
 		if (!ctx.accounting.hasFindingAt(place)) {
 			ctx.accounting.finding(claim, place);
-			if (claim === SAVE_TO_CASE_CLAIMS.retypeConverts) {
-				const block = saveToCaseReading(form)?.proposals.find(
-					(one) => one.uuid === uuid,
-				)?.block;
-				if (block !== undefined)
-					form.xform?.cursor.within({ element: block.element }, claim, [
-						"mug:SaveToCase",
-					]);
-			}
 		}
+	}
+	// An order the gate refuses is the form's, not one block's: a finding
+	// standing anywhere in the form already keeps it from being held, and the
+	// order of a reading with a refused change may follow from that change.
+	const formPlace = form.place;
+	const findingInForm = () =>
+		formPlace.kind === "form" &&
+		ctx.accounting
+			.findings()
+			.some(
+				({ place }) =>
+					(place.kind === "form" || place.kind === "question") &&
+					place.menu === formPlace.menu &&
+					place.form === formPlace.form,
+			);
+	for (const { uuid, code } of unplaced) {
+		const place = uuid === undefined ? form.place : placeOf(uuid);
+		if (
+			!refusedAtBlock(uuid) &&
+			!ctx.accounting.hasFindingAt(place) &&
+			!(code === "CASE_OPERATION_EXECUTION_ORDER" && findingInForm())
+		)
+			ctx.accounting.defect(
+				place,
+				"mug:SaveToCase",
+				readerDefect.gateRefusalUnplaced(place, code),
+			);
 	}
 }
 
@@ -1050,10 +1420,20 @@ function* settleCaseManagementForms(
 		app.modules.flatMap((module) => module.forms),
 	);
 	for (const module of app.modules)
-		for (const form of module.forms) settleDatetimeJoins(ctx, form);
+		for (const form of module.forms) {
+			settleDatetimeJoins(ctx, form);
+			settleStraightDays(form, (caseType, property) =>
+				everyWriterGivesADay(ctx, caseType, property),
+			);
+		}
 	if (ctx.doc !== undefined)
 		ctx.doc = effectiveBooleanConditions(
-			carryRetypedProperties(takeBackWriterTypedDateTimes(ctx, ctx.doc)),
+			carryRetypedProperties(
+				reconcileKnownWriterTypes(
+					ctx,
+					takeBackWriterTypedDateTimes(ctx, ctx.doc),
+				),
+			),
 		);
 	yield;
 	const doc = ctx.doc;
@@ -1083,14 +1463,51 @@ function* settleCaseManagementForms(
 			if (form.docType === "AdvancedForm")
 				settleAdvancedForm(ctx, ctx.doc ?? doc, form);
 			settleSaveToCase(ctx, form);
-			settleScalarChecks(ctx, ctx.doc ?? doc, form);
 			settlePreloads(ctx, form);
 			settleCaseChanges(ctx, ctx.doc ?? doc, form);
 		}
 	}
 	yield;
 	settleWriterTypes(ctx, app, ctx.doc ?? doc);
+	// The writers' types settle the catalog a value's type reads, so each
+	// opening day is judged again on the settled document.
+	for (const formUuid of Object.keys((ctx.doc ?? doc).forms) as Uuid[])
+		ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, formUuid);
 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
+	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
+	for (const module of app.modules)
+		guardAdvancedKind(ctx, ctx.doc ?? doc, module);
+}
+
+/**
+ * A change held by every type its case may hold, where those types do not
+ * declare alike a property it writes, in a shape no walk shows: not yet held,
+ * at the block, or at the form for Case Management's own change
+ * (`validator/rules/caseOperations.ts::changesHeldAcrossUnlikeDeclarations`).
+ * Judged once the writers' types have settled the catalog
+ * (`catalog.ts::settleWriterTypes`), since a reading learns a property's kind
+ * from the answers written to it.
+ */
+function claimUnlikeDeclarations(
+	ctx: ReadContext,
+	app: DraftApp,
+	doc: BlueprintDoc,
+): void {
+	for (const module of app.modules)
+		for (const form of module.forms) {
+			if (doc.forms[form.uuid] === undefined) continue;
+			const moduleUuid = moduleUuidOfForm(doc, form.uuid);
+			if (moduleUuid === undefined) continue;
+			for (const uuid of changesHeldAcrossUnlikeDeclarations(
+				doc,
+				form.uuid,
+				moduleUuid,
+			)) {
+				const place = saveToCaseBlockPlace(form, uuid) ?? form.place;
+				if (!ctx.accounting.hasFindingAt(place))
+					ctx.accounting.finding(ORDER_CLAIMS.unlikeDeclarations, place);
+			}
+		}
 }
 
 // ── The entry facts ─────────────────────────────────────────────────────
@@ -1188,12 +1605,7 @@ export function* compareEntryFactsSteps(
 		place: DraftForm["place"],
 		module: DraftModule,
 		key: keyof HqEntryFacts | keyof HqMenuFacts,
-	) => {
-		if (key === "moduleKind") {
-			if (!ctx.accounting.hasFindingAt(place))
-				ctx.accounting.finding(advancedKindBlockClaim(module), place);
-		} else differencesOf(ctx).push({ place, menu: module.index, key });
-	};
+	) => differencesOf(ctx).push({ place, menu: module.index, key });
 	for (const module of app.modules) {
 		const a = source.menus.get(module.uniqueId);
 		const b = emitted.menus.get(module.uniqueId);

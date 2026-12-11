@@ -4,8 +4,13 @@ import {
 	menuEmittedAdvanced,
 } from "./advancedEntryDatums";
 import {
+	appendedNameTaken,
+	caseSlotFacts,
+	isWorkerRecordUpdate,
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
+	USERCASE_BLOCK_NAME,
+	usercaseSlotReasons,
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
 import type { FormStructure } from "./expression/formStructure";
@@ -34,7 +39,6 @@ import {
 } from "./modules";
 import { isSettled } from "./settled";
 import type { Uuid } from "./uuid";
-import { savesToWorkerRecord } from "./workerRecordRequirements";
 
 /** A physical entry. A browse entry includes its own selection; a case-list
  * evaluation point below runs before that selection has been made. */
@@ -256,6 +260,18 @@ export function rootSelectionAlignment(
 	return result;
 }
 
+/** A type-only case ID names the first allocation. An explicit saved ID can
+ * name any allocation, even when two actions open the same case type. */
+function addNewChildCaseSupplies(
+	creates: readonly { operationUuid: Uuid; caseType: string }[],
+	add: (ref: DatumRef) => void,
+): void {
+	for (const { caseType, operationUuid } of creates) {
+		add({ kind: "new-child-case", caseType });
+		add({ kind: "new-child-case", caseType, operation: operationUuid });
+	}
+}
+
 function suppliedAtEntry(
 	doc: BlueprintDoc,
 	entry: DatumEntry,
@@ -336,17 +352,31 @@ function suppliedAtEntry(
 		)
 			add({ kind: "new-case" });
 		if (saved !== undefined) {
-			// Guarded and repeated Save to Case blocks use the restore directly.
-			// Only an unconditional root update can supply the entry datum.
-			if (savesToWorkerRecord(saved, "root-unconditional"))
+			// HQ adds this datum when its Basic action has an update map.
+			// Save to Case writes address the worker in the restore directly.
+			const facts = caseSlotFacts(doc, entry.form);
+			const workerAction = facts.operations.find(
+				(operation) =>
+					isWorkerRecordUpdate(operation) &&
+					operation.placement?.kind !== "save-to-case" &&
+					!facts.positionedOperations.has(operation.uuid) &&
+					usercaseSlotReasons(facts, operation).length === 0 &&
+					(operation.placement?.kind === "basic" ||
+						!appendedNameTaken(facts, USERCASE_BLOCK_NAME, undefined)),
+			);
+			if (
+				workerAction !== undefined &&
+				((workerAction.writes?.length ?? 0) > 0 ||
+					workerAction.rename !== undefined ||
+					workerAction.owner !== undefined)
+			)
 				add({ kind: "worker-record" });
 			if (
 				mod.caseType !== undefined &&
 				(form.type === "registration" ||
 					caseSelectionCardinality(mod) === "single")
 			)
-				for (const { caseType } of rootBasicSubcaseCreates(doc, entry.form))
-					add({ kind: "new-child-case", caseType });
+				addNewChildCaseSupplies(rootBasicSubcaseCreates(doc, entry.form), add);
 		}
 		if (
 			selected.includes(entry.module) &&
@@ -471,14 +501,12 @@ function suppliedAtAdvancedEntry(
 				selection: implicitFormSelectionId(entry.form, "worker-record"),
 			});
 	}
-	for (const open of actions.opens) {
-		if (open.repeat !== undefined) continue;
-		add(
-			open.own
-				? { kind: "new-case" }
-				: { kind: "new-child-case", caseType: open.caseType },
-		);
-	}
+	const rootOpens = actions.opens.filter((open) => open.repeat === undefined);
+	if (rootOpens.some((open) => open.own)) add({ kind: "new-case" });
+	addNewChildCaseSupplies(
+		rootOpens.filter((open) => !open.own),
+		add,
+	);
 	return { refs: [...refs.values()] };
 }
 
@@ -786,7 +814,31 @@ function caseListStepSupplies(
 			if (elsewhere === undefined) refs.push({ ref, scalar: row.scalar });
 			else differs.push({ ref, module: elsewhere.module });
 		}
-	return differs.length === 0 ? { refs } : { refs, differs };
+	// A completed inline query leaves a named answer instance behind at
+	// the next query. Standalone requests return through a fresh entry.
+	const queryModules = ({ rows }: typeof primary) => {
+		const modules = rows
+			.map(({ module }) => module)
+			.filter((module) => moduleFormsReadSearch(doc.modules[module]));
+		const counts = new Map<string, number>();
+		for (const module of modules) {
+			const name = doc.modules[module].searchResultsName ?? "inline";
+			counts.set(name, (counts.get(name) ?? 0) + 1);
+		}
+		return modules.filter(
+			(module) =>
+				counts.get(doc.modules[module].searchResultsName ?? "inline") === 1,
+		);
+	};
+	const otherQueries = others.map(queryModules);
+	const searchResultModules = queryModules(primary).filter((module) =>
+		otherQueries.every((queries) => queries.includes(module)),
+	);
+	return {
+		refs,
+		...(differs.length && { differs }),
+		...(searchResultModules.length && { searchResultModules }),
+	};
 }
 
 /** A form slot is shared by its routes. Publish writes it once, so a source
@@ -872,7 +924,9 @@ export function detailEntrySupplies(
 		module: moduleUuid,
 	});
 	const module = doc.modules[moduleUuid];
-	return module && moduleFormsReadSearch(module)
+	return module &&
+		!menuEmittedAdvanced(doc, moduleUuid) &&
+		moduleFormsReadSearch(module)
 		? { ...earlier, searchResults: { module: moduleUuid } }
 		: earlier;
 }

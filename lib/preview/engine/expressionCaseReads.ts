@@ -57,7 +57,6 @@ export function expressionReadsCaseDatabase(
 	const visitor: ExpressionVisitor = {
 		visitExpression: (node) => {
 			if (node.kind === "cases" && node.source === "casedb") reads = true;
-			if (node.kind === "project") reads = true;
 			// The worker's places ride the device snapshot, as a restore
 			// delivers its `locations` fixture beside the cases.
 			if (node.kind === "locations" || node.kind === "worker-groups")
@@ -97,7 +96,7 @@ function queryBound(
 
 /** Whether one tree reads the worker's places: a `locations` read, or a case
  * owner named as the place at a level, which reads the fixture too. */
-function expressionReadsPlaces(expression: Expression): boolean {
+export function expressionReadsPlaces(expression: Expression): boolean {
 	let reads = false;
 	walkExpression(expression, {
 		visitExpression: (node) => {
@@ -112,9 +111,7 @@ function expressionReadsPlaces(expression: Expression): boolean {
 
 /**
  * Whether any form of the app, its questions or its links reads the worker's
- * places, so its device snapshot carries the `locations` fixture. Only form
- * logic and form links can read places (`typeChecker.ts::admission` refuses
- * them in record rules), so these are the only owners scanned. Preview's
+ * places, so its device snapshot carries the `locations` fixture. Preview's
  * snapshot, App Tests and the form check (`evaluate_form`) all load places by
  * this one answer.
  */
@@ -123,6 +120,10 @@ export function appReadsPlaces(doc: BlueprintDoc): boolean {
 		...Object.values(doc.forms).map((form) => ({
 			entity: "form" as const,
 			uuid: form.uuid,
+		})),
+		...Object.values(doc.modules).map((module) => ({
+			entity: "module" as const,
+			uuid: module.uuid,
 		})),
 		...Object.values(doc.fields).map((field) => ({
 			entity: "field" as const,

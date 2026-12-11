@@ -1,0 +1,49 @@
+{
+	"assignments": [
+		[
+			"411f994e3e2841d693b7dff00f6dc102",
+			"1",
+			"first-team"
+		],
+		[
+			"4294e4dcc0b44f019c600372226719ae",
+			"0",
+			"worker-second"
+		],
+		[
+			"7f051251b8ca4ae1b1f9e23300325124",
+			"0",
+			"worker-first"
+		]
+	],
+	"detail": {
+		"data_type_id": "9aee6632b39a40aa810dd2badd0bd4b0",
+		"fields": {
+			"historical_field": {
+				"field_list": [
+					{
+						"field_value": "a prior value",
+						"properties": {}
+					}
+				]
+			},
+			"name": {
+				"field_list": [
+					{
+						"field_value": "Group clinic",
+						"properties": {
+							"zone": "valley"
+						}
+					}
+				]
+			}
+		},
+		"id": "411f994e3e2841d693b7dff00f6dc102",
+		"item_attributes": {
+			"historical_row": "keep"
+		},
+		"resource_uri": "",
+		"sort_key": 1
+	},
+	"row": "411f994e3e2841d693b7dff00f6dc102"
+}

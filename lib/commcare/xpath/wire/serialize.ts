@@ -7,7 +7,7 @@ import { caseTextWireKey } from "../../suite/case-list/calculationText";
 import { keyAsVariable } from "../../suite/case-list/keyVariable";
 import { chargeWork } from "../../workMeter";
 import { w } from "./builders";
-import { InstanceSink, UNAVAILABLE_RESTORED_ORDER_INSTANCE } from "./instances";
+import { InstanceSink } from "./instances";
 import { needsWireGrouping, wireGrouping } from "./precedence";
 import type {
 	NonShadowWireMode,
@@ -121,7 +121,7 @@ function printLiteral(value: string, mode: WireMode): string {
 	return tokens.length === 1 ? tokens[0] : `concat(${tokens.join(", ")})`;
 }
 
-function children(expr: WireExpr): readonly WireExpr[] {
+export function wireChildren(expr: WireExpr): readonly WireExpr[] {
 	switch (expr.k) {
 		case "cmp":
 		case "arith":
@@ -136,7 +136,10 @@ function children(expr: WireExpr): readonly WireExpr[] {
 		case "call":
 			return expr.args;
 		case "path":
-			return expr.steps.flatMap((step) => step.predicates);
+			return [
+				...(expr.root.k === "form" ? (expr.root.predicates ?? []) : []),
+				...expr.steps.flatMap((step) => step.predicates),
+			];
 		case "expansion":
 			return [expr.expr];
 		default:
@@ -170,6 +173,11 @@ function shadowEligibility(
 		if (expr.root.k === "hq-case" || expr.root.k === "hq-worker")
 			return "withheld";
 		if (
+			expr.root.k === "form" &&
+			(expr.root.spelling === "wildcard" || expr.root.predicates?.length)
+		)
+			return "withheld";
+		if (
 			expr.steps.some(
 				(step) =>
 					(step.axis === "child" || step.axis === "attribute") &&
@@ -187,7 +195,7 @@ function shadowEligibility(
 			eligible = expr.steps.length > 0;
 		}
 	}
-	for (const child of children(expr)) {
+	for (const child of wireChildren(expr)) {
 		const eligibility = shadowEligibility(child, visited);
 		if (eligibility === "withheld") return "withheld";
 		if (eligibility === "eligible") eligible = true;
@@ -220,6 +228,7 @@ export function serializeWire(
 	if (mode.target === "vellum" && shadowEligibility(expr) !== "eligible")
 		return undefined;
 	const instances = new InstanceSink();
+	const localized: { usesDetailLanguage?: true } = {};
 	const ordinary = new WeakMap<WireExpr, string>();
 	const predicate = new WeakMap<WireExpr, string>();
 
@@ -236,12 +245,6 @@ export function serializeWire(
 	}
 
 	function printPath(node: WirePath, inPredicate: boolean): string {
-		if (
-			mode.target === "preview" &&
-			node.restoredPositionRead !== undefined &&
-			mode.restoredPositionUnavailable?.(node.restoredPositionRead)
-		)
-			return `instance(${printLiteral(UNAVAILABLE_RESTORED_ORDER_INSTANCE, mode)})/value`;
 		const dotInterpolated =
 			mode.target === "hq-json" &&
 			(mode.interpolation === "case" || mode.interpolation === "no-case");
@@ -279,9 +282,15 @@ export function serializeWire(
 		switch (node.root.k) {
 			case "form":
 				root =
-					mode.target === "vellum" && node.root.spelling === "hashtag"
-						? "#form"
-						: `/${node.root.name ?? mode.formRootName ?? "data"}`;
+					node.root.spelling === "wildcard"
+						? "/*"
+						: mode.target === "vellum" && node.root.spelling === "hashtag"
+							? "#form"
+							: `/${node.root.name ?? mode.formRootName ?? "data"}`;
+				root +=
+					node.root.predicates
+						?.map((condition) => `[${print(condition, true)}]`)
+						.join("") ?? "";
 				break;
 			case "context":
 				root = "";
@@ -399,6 +408,10 @@ export function serializeWire(
 			case "calculated-property-var":
 				result = suiteVariable("calculated_property");
 				break;
+			case "detail-language-var":
+				localized.usesDetailLanguage = true;
+				result = mode.target === "hq-json" ? "$lang" : suiteVariable("lang");
+				break;
 			case "case-text-variable": {
 				const key = caseTextWireKey(node.textUuid, node.variant);
 				if (mode.target === "hq-json") result = `$${key}`;
@@ -448,5 +461,9 @@ export function serializeWire(
 	// The work meter's `print` door (`workMeter.ts`): one unit a character written, in a
 	// metered reading only.
 	chargeWork("print", text.length + 1);
-	return { text, instances: new Set(instances.declarations()) };
+	return {
+		text,
+		instances: new Set(instances.declarations()),
+		...localized,
+	};
 }

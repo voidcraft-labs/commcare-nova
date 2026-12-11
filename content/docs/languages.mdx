@@ -99,6 +99,30 @@ Switch to the worker's language in the Builder header to choose a translated fil
 
 An app brought in from CommCare HQ can use its default language's file when another language has none. If a form has a translated file but no entry for that type of media in its default language, CommCare cannot open the translation. Add the default file in HQ and bring in the app again. A blank media value beside another language’s file changes when HQ saves the form. Choosing the intended file for each language in HQ makes that app ready to bring in.
 
+Menu appearance settings can use the default language’s icon or recording in every language. This keeps the other languages’ files. Switch the setting off to show those files again. An app brought in from CommCare HQ also keeps its saved overrides for individual languages.
+
+Nova keeps recording addresses that CommCare HQ saved for a particular
+language. Android list menus play installed recordings, including those reached
+through an alias to another menu or form’s installed file. An address Android
+can’t resolve stays saved, with no recording for that language. A worker can hold an
+Android grid tile to play a web recording. Web Apps shows the audio control
+and uses the address it can resolve. To use the ordinary recording again,
+choose **Use shared spoken label** in the language’s appearance settings.
+
+A navigation icon brought in from CommCare HQ can use a web address. Web Apps
+passes direct HTTP addresses to the browser. Other addresses need an entry
+in the released media map. Android can stop when it draws a menu row with a
+web icon or prepares a case list’s Register action with one. Android also stops
+if a menu icon uses a relative path that has no starting location. Preview shows
+which screen is affected in the selected language. Choose **Use shared icon**
+to return to the ordinary image for that language.
+
+A case list image can use a different file for each language. Select the
+language in the Builder, then open the image field in the case list and
+choose a file next to the saved value. The same value can show a different
+image when a worker switches languages. **Use shared image** clears that
+language's choice and returns to the app's fallback.
+
 ## Choose the languages a team installs
 
 In **App setup → Languages → Installation profiles**, give your team’s profile a name. It starts with the app’s current languages. Choose the languages the team needs and use **Move up** to put the language workers should see first at the top. Languages you add to the app later stay outside this profile until you choose them.
@@ -127,9 +151,11 @@ Open **Worker wording** in a form, menu, case-list column or search field to cha
 
 A menu or form text badge can have its own worker wording in each language. The badge keeps its usual text as the default. A form listed in several menus uses the same badge wording in each menu.
 
-The heading for Android companion lookup results can also have its own worker wording. Preview shows that heading beside the disabled lookup action. The lookup runs on an Android device with the companion app.
+The heading for Android companion lookup results can also have its own worker wording. A heading can use fallback text in the full app and be blank in an installation that includes fewer languages. You can check the heading and returned values in Android Preview using the Nova Android Preview companion and the lookup app.
 
-Search group headings have their own worker wording in **Languages**. Web Apps shows the headings above their fields. Android shows the fields in order. When Nova can preserve wording from an older Search group, the first publish updates where CommCare HQ stores it. Workers see the same heading.
+When you bring in an app, an icon or recording can still use a file saved under a language the app no longer offers. The full installation can include that file. If you publish with a named installation profile, you can check that it includes the media your workers need.
+
+Search group headings have their own worker wording in **Languages**. Web Apps shows the headings above their fields. Android shows the fields in order. When Nova brings in wording from an older Search group, the first publish updates where CommCare HQ stores it. Existing language fallbacks still apply. You can choose an installation profile in Preview to see which heading workers get.
 
 Hiding a column keeps the wording you set for its results or details. It
 returns when you show that column again. Search results, the case list menu entry and the registration action also keep their wording when you turn them off and back on.
@@ -233,8 +259,7 @@ phrases to translate:
   rather than app text;
 - CommCare Connect stores learn and delivery names and descriptions in a
   single language;
-- images, audio, video, and other files are currently the same in every
-  language;
+- images, audio, video, and other files are managed in their own editors;
 - the search button reads “Search All Cases” in every language, which is
   CommCare HQ's own text and no phrase to translate; and
 - messages sent by automations follow the recipient's language settings rather

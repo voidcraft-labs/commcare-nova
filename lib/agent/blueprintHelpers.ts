@@ -63,12 +63,11 @@ import type {
 	FieldKind,
 	FieldPatchFor,
 	Form,
-	FormIconRef,
 	FormType,
+	IconRef,
 	Media,
 	MediaAssetId,
 	Module,
-	ModuleIconRef,
 	PostSubmitDestination,
 	SearchInputDef,
 	Uuid,
@@ -254,7 +253,7 @@ export function setFieldMediaMutations(
  * Both slots are set in one call — pass `null` on either to clear it. */
 export function setModuleMediaMutations(
 	moduleUuid: Uuid,
-	icon: ModuleIconRef | null,
+	icon: IconRef | null,
 	audioLabel: MediaAssetId | null,
 ): Mutation[] {
 	return [{ kind: "setModuleMedia", uuid: moduleUuid, icon, audioLabel }];
@@ -266,7 +265,7 @@ export function setModuleMediaMutations(
  * mutation so a clear survives the SSE wire as an explicit `null`. */
 export function setFormMediaMutations(
 	formUuid: Uuid,
-	icon: FormIconRef | null,
+	icon: IconRef | null,
 	audioLabel: MediaAssetId | null,
 ): Mutation[] {
 	return [{ kind: "setFormMedia", uuid: formUuid, icon, audioLabel }];
@@ -683,6 +682,7 @@ export function updateFormMutations(
 			postSubmit: PostSubmitDestination | null;
 			purpose: string | null;
 			submitLabel: NonNullable<Form["submitLabel"]>;
+			submissionConfirmation: NonNullable<Form["submissionConfirmation"]>;
 			captureLocation: true | null;
 			plainText: true | null;
 		} & Record<FormBehaviorRole, BehaviorText | null>
@@ -713,6 +713,8 @@ export function updateFormMutations(
 	}
 	if (patch.submitLabel !== undefined)
 		reducerPatch.submitLabel = patch.submitLabel;
+	if (patch.submissionConfirmation !== undefined)
+		reducerPatch.submissionConfirmation = patch.submissionConfirmation;
 	if (patch.captureLocation !== undefined)
 		reducerPatch.captureLocation = patch.captureLocation;
 	for (const role of formBehaviorRoles)

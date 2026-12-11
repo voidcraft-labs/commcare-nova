@@ -69,12 +69,11 @@ import type {
 	CaseListConfig,
 	CaseListRegistrationReturn,
 	CaseSearchConfig,
-	FormIconRef,
 	FormType,
+	IconRef,
 	MediaAssetId,
 	MenuScreen,
 	Module,
-	ModuleIconRef,
 	SearchWorkflow,
 	Uuid,
 } from "@/lib/domain";
@@ -117,34 +116,50 @@ interface LanguageFiles {
 	language: AppLanguageIdentity;
 	icon: ReturnType<typeof printAuthoringIcon> | null;
 	audio_label: MediaAssetId | null;
+	icon_address?: string;
+	audio_address?: string;
+}
+
+interface LocalizedNavigationFiles {
+	files_by_language?: LanguageFiles[];
+	useDefaultFile?: NavigationMedia["sharedMediaInAllLanguages"];
 }
 
 function languageFiles(
 	doc: BlueprintDoc,
 	carrier: NavigationMedia | undefined,
-): { files_by_language?: LanguageFiles[] } {
-	if (!carrier?.mediaByLanguage) return {};
+): LocalizedNavigationFiles {
+	if (!carrier) return {};
+	const shared = carrier.sharedMediaInAllLanguages;
+	const settings = shared === undefined ? {} : { useDefaultFile: shared };
+	if (!carrier.mediaByLanguage && !carrier.mediaByFormerCode) return settings;
 	const app = effectiveAppLocalization(doc.localization);
 	return {
+		...settings,
 		files_by_language: app.languageOrder.map((tag) => {
 			const files = navigationFilesInLanguage(carrier, tag, app);
 			return {
 				language: parseLanguageTag(tag),
 				icon: files.icon ? printAuthoringIcon(files.icon) : null,
 				audio_label: files.audioLabel ?? null,
+				...(files.iconAddress !== undefined && {
+					icon_address: files.iconAddress,
+				}),
+				...(files.audioAddress !== undefined && {
+					audio_address: files.audioAddress,
+				}),
 			};
 		}),
 	};
 }
 
-export interface GetModuleFormSummary {
+export interface GetModuleFormSummary extends LocalizedNavigationFiles {
 	uuid: Uuid;
 	name: string;
 	type: FormType;
 	fieldCount: number;
-	icon: FormIconRef | null;
+	icon: IconRef | null;
 	audio_label: MediaAssetId | null;
-	files_by_language?: LanguageFiles[];
 	/**
 	 * True when the form is its menu's registration from the case list
 	 * after an empty search (`caseListRegistrationForm`, the
@@ -170,7 +185,7 @@ export interface GetModuleFormSummary {
  */
 export type GetModuleResult =
 	| { error: string }
-	| {
+	| (LocalizedNavigationFiles & {
 			uuid: Uuid;
 			id: string;
 			name: string;
@@ -185,9 +200,8 @@ export type GetModuleResult =
 			searchResultsName: string | null;
 			child_module_uuids: Uuid[];
 			case_type: string | null;
-			icon: ModuleIconRef | null;
+			icon: IconRef | null;
 			audio_label: MediaAssetId | null;
-			files_by_language?: LanguageFiles[];
 			display_condition: Expression | null;
 			badge: MenuBadge | null;
 			/** True when the module is off the menu, with every form in it. */
@@ -224,42 +238,46 @@ export type GetModuleResult =
 			listsOn: MenuScreen;
 			/** The case list as its own menu item; `label` null uses the
 			 *  module's name. */
-			caseListMenuItem: {
-				label: string | null;
-				icon: ModuleIconRef | null;
-				audio_label: MediaAssetId | null;
-				files_by_language?: LanguageFiles[];
-			} | null;
+			caseListMenuItem:
+				| (LocalizedNavigationFiles & {
+						label: string | null;
+						icon: IconRef | null;
+						audio_label: MediaAssetId | null;
+				  })
+				| null;
 			/** The registration the case list offers; `label` null uses the
 			 *  form's name. */
 			caseListRegistrationForm: CaseListRegistrationRead | null;
 			forms: GetModuleFormSummary[];
-	  };
+	  });
 
 /** The registration a case list offers, as `getModule` reads it. The
  *  `always` arm adds where a worker goes after registering, whether the
- *  form's own after-submit is in force from the list, and the Register
- *  button's media. */
-export type CaseListRegistrationRead =
-	| {
-			kind: "after-empty-search";
-			formUuid: Uuid;
-			label: string | null;
-			afterSubmit: CaseListRegistrationReturn;
-			followsFormAfterSubmit: boolean;
-	  }
-	| {
-			kind: "always";
-			formUuid: Uuid;
-			target?: import("@/lib/domain").CaseListActionTarget;
-			showWhen?: import("@/lib/domain").AlwaysOfferedRegistration["showWhen"];
-			label: string | null;
-			afterSubmit: CaseListRegistrationReturn;
-			followsFormAfterSubmit: boolean;
-			icon: FormIconRef | null;
-			audio_label: MediaAssetId | null;
-			files_by_language?: LanguageFiles[];
-	  };
+ *  form's own after-submit is in force from the list. Both arms can carry
+ *  the Register button's media. */
+export type CaseListRegistrationRead = LocalizedNavigationFiles &
+	(
+		| {
+				kind: "after-empty-search";
+				formUuid: Uuid;
+				label: string | null;
+				afterSubmit: CaseListRegistrationReturn;
+				followsFormAfterSubmit: boolean;
+				icon?: IconRef;
+				audio_label?: MediaAssetId;
+		  }
+		| {
+				kind: "always";
+				formUuid: Uuid;
+				target?: import("@/lib/domain").CaseListActionTarget;
+				showWhen?: import("@/lib/domain").AlwaysOfferedRegistration["showWhen"];
+				label: string | null;
+				afterSubmit: CaseListRegistrationReturn;
+				followsFormAfterSubmit: boolean;
+				icon: IconRef | null;
+				audio_label: MediaAssetId | null;
+		  }
+	);
 
 function caseListRegistrationRead(
 	doc: BlueprintDoc,
@@ -275,6 +293,9 @@ function caseListRegistrationRead(
 			afterSubmit: slot.afterSubmit ?? "case-list",
 			followsFormAfterSubmit:
 				caseListRegistrationReturnOf(doc, moduleUuid)?.kind === "own",
+			...languageFiles(doc, slot),
+			...(slot.icon && { icon: slot.icon }),
+			...(slot.audioLabel && { audio_label: slot.audioLabel }),
 		};
 	return {
 		kind: slot.kind,

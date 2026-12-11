@@ -337,7 +337,7 @@ one verdict over all of it, `hq_changed`, before any write. `target-app` also
 holds the CommCare version that read carries to the floor
 (`hq_app_version_below_floor`). The installation review compares every observed key, name, ordered language list and practice worker. The initial shell carries the complete installation map. In-place imports leave the map to Application Profiles on HQ's Releases page. A mismatch records the actor, Project, target app, source and Nova revision and shows the complete required edit. A new key allocated there can identify one uniquely matching new profile. A person confirms the exact worker chosen in this project space and HQ's working suite verifies the account. A change to the surrounding app brings back the ordinary drift review.
 
-A profile that adds an unavailable language requires an intermediate content import. Existing profile languages stay present until the authorized edit removes them. When a language is being replaced, its effective translations come from the previous published revision by stable unit identity. The intermediate read is bound to the acknowledged save counter and the deployment stays incomplete. Only a complete final read advances the uploaded revision. The profile key and practice worker are stored per deployment. An older deployment whose profile metadata was unavailable needs a fresh HQ read. The pre-DDL scan in `scripts/scan-installation-profiles.ts` reports those separately. A legacy unmanaged profile that depends on a removed language still raises `hq_build_profile_language_missing` before any content is sent.
+A profile that adds an unavailable language requires an intermediate content import. Existing profile languages stay present until the authorized edit removes them. When a language is being replaced, its effective translations come from the previous published revision by stable unit identity. That revision is read by `previousInstallation.ts::previousInstallationDoc`: a fold at or above the app's greatest fold baseline, and behind it the comparison the cutover certified for the deployment, never a fold through stored edits an earlier release wrote. Without a certified comparison the publish stops with a sentence asking the person to keep the old languages, publish the new ones, and then update the installation profiles. The intermediate read is bound to the acknowledged save counter and the deployment stays incomplete. Only a complete final read advances the uploaded revision. The profile key and practice worker are stored per deployment. An older deployment whose profile metadata was unavailable needs a fresh HQ read. The pre-DDL scan in `scripts/scan-installation-profiles.ts` reports those separately. A legacy unmanaged profile that depends on a removed language still raises `hq_build_profile_language_missing` before any content is sent.
 
 The floor is `lib/commcare/versionFloor.ts::compareToVersionFloor`, 2.57: the
 refusal below it carries the app's address in `hqAppUrl`, and an unreadable
@@ -427,6 +427,15 @@ parents never become roots. All pages of one pass of an inventory share one
 list.
 
 An HQ source with a conditional case-list form button or a form working on the selected parent requires the source project’s authenticated case-list button setting. The read asks for it only when the source uses it, through the unfiltered membership and filtered project lists. Both initial adoption and a later review of HQ changes carry the answer with the source. A failed read cannot stand in for the setting being off.
+
+An app whose Search selection or Settings save depends on advanced case search
+also needs the authenticated source-project answer. The reader uses it for
+standalone Search and Search on Clear and carries it through the fixed-point
+read. HQ Review checks this dependency even when the app JSON and version
+are unchanged. Its baseline preserves the prior behavior. Its current
+reading uses the current answer. Publish checks that the destination setting
+will keep the accepted choices and that a subsequent HQ Settings save keeps
+the saved additional case types.
 
 Project-space compatibility is derived from what the app actually uses. A
 missing or unverified required capability blocks before Nova writes any remote
@@ -675,9 +684,9 @@ and dropped by another:
   `adoption.ts::heldMediaPathRows` (a row the rule refuses is logged and its
   file takes its derived path).
 - **Projected** by `exportIdentityOf(doc, record)` alone: the identity (its
-  column words in `WireIdentity.columnFieldWord`), the keyed prefixes (each
-  while the operation still creates the row's case type,
-  `adoption.ts::keyedCaseIdPrefixesFor`) and the held media paths a publish, a
+  column words in `WireIdentity.columnFieldWord`), case key prefixes by
+  logical namespace (`adoption.ts::keyedCaseIdPrefixesFor`) and the held media
+  paths a publish, a
   `.ccz` (`CompileOptions.identity`), preflight's export boundary and a take's
   ownership print under, so each file goes out at the path HQ keeps it under
   on that project space and at its content-hash path everywhere else, a key a
@@ -687,6 +696,19 @@ and dropped by another:
   Nova's word where the record holds none or the column's property no longer
   takes it). The HQ import file carries no target, so it prints derived ids
   and Nova's words.
+
+Each destination keeps its own wire key for a logical case namespace. When an
+HQ edit brings another writer into that namespace, both writers publish with
+the destination’s witnessed key. If a later HQ edit separates them, each
+writer follows its own namespace. A new observation qualifies a target row
+with its logical namespace. The app-scoped history of each verified remote
+app keeps retired wire keys available when a namespace returns. An older
+unqualified row can witness an unchanged native prefix. A move into another
+namespace takes that namespace’s key, even if the moved operation still has
+a row under its previous prefix. Two different wire keys on one HQ app
+remain distinct even when a builder copies a key calculation from another
+project space and its text matches the first key’s local identity.
+
 
 A path is held only where `hqMedia.ts::isHoldableWirePath` holds it, which
 refuses every name a `.ccz` gives its own files, or a name under one, in any
@@ -933,7 +955,17 @@ and which CommCare HQ file stands at each path the app publishes there
 document), written from CommCare HQ's own report of the upload, from the
 source at a bring-in, and never from what Nova sent. A push's read-back keeps
 it for the same HQ app, since it comes before the upload; a create writes
-none. A baseline of origin `read` also
+none.
+
+An adopted document can carry several physical paths to one authorized
+Project asset. The reading's construction batch and a later Changes review
+store the paths with their carrier identities. The baseline learns a file ID
+only when the source supplies the outgoing path and its verified content.
+Projected file removals read the same ordinary carrier inventory that a
+publish sends. Media receipts identify each physical path so a retry can
+settle the missing entries without resending the verified entries.
+
+A baseline of origin `read` also
 holds `first_publish_changes`: the first-publish changes the person reviewed
 and the Web App setting CommCare HQ held. It keeps each platform-specific
 change the reading found, so the list can show it whenever the app runs on
@@ -1202,24 +1234,9 @@ preceded) and with what a publish never sends taken from the head (the kinds
 no reading holds, the worker setup under the slugs the published document
 gave it, where the app runs, the logo).
 
-An incompatible app fold retains each target’s comparison independently.
-Prepare its private decoder with `node scripts/build-deployment-fold-reader.mjs --source <checkout> --revision <deployed-commit> --output <private-reader.mjs>`.
-The builder archives that Git tree, installs its exact dependency lock and bundles
-the release’s parser, reducers and projections. For the pre-certificate release
-it takes the deployed reference functions from that archive. The retained
-PostgreSQL witness rebuilds the pre-certificate decoder in a temporary
-directory and checks its SHA-256. A shallow checkout running it locally needs
-the exact deployed Git object. A focused replay can use the same verified
-file through `NOVA_DEPLOYMENT_FOLD_TEST_READER`. Record the printed
-source commit, tree, lock hash and reader SHA-256 with the standalone converter’s
-SHA-256 and its JSON settings. Open these via `openDeploymentFoldMigration` in
-the scan and the writer. Both artifacts load from verified bytes. The receipt
-binds their identities, conversion settings, the scoped root and each target’s
-exact history. Keep the source projection available until the old roots are read.
-An incompatible root SQL change must preserve a way to read those exact roots
-until the candidate writes its own rows and snapshot. A same-representation
-repair uses the identity converter. Production serving only uses the candidate
-decoder after the new horizon is written.
+A fold retains each target’s comparison independently. Every fold reads and
+writes the served representation through the identity converter
+(`scripts/lib/deploymentFoldArtifacts.ts::sameRepresentationFold`).
 `scripts/lib/deploymentFold.ts` scans the current source, target identities,
 pending-publish facts, mapping and prior reference. The writer repeats the
 scan under the app and deployment locks. It converts the server-folded
@@ -1297,7 +1314,7 @@ move appears on another page.
 answers a review with a digest (`digest.ts::hqChangesReviewDigest`: the
 baseline's digest, the continuous claim’s mapping token, the stored and resolved target identities, CommCare HQ's source now, the head, the settled media
 standings, the target with each file CommCare HQ holds named by its content,
-and the tables the change newly reads). `bringIn.ts::bringInHqChanges`
+and the newly referenced or changed HQ-managed tables). `bringIn.ts::bringInHqChanges`
 (`POST /api/commcare/changes/bring-in`) computes all of it again and acts only
 where its digest is the one sent. Any other answer takes nothing and answers
 `changed` with the review as it now stands, and so do the kernel's
@@ -1338,9 +1355,8 @@ off the event loop.
 the deployment's state and its phase outcomes never change, since nothing was
 sent:
 
-- A change with a batch commits through `lib/db/applyBlueprintChange.ts` as
-  kind `hq-changes` at the reviewed head. The lookup tables the change newly
-  reads (a new copy, a refresh of one managed from this project space, an
+- An accepted document change commits through `lib/db/applyBlueprintChange.ts` as
+  kind `hq-changes` at the reviewed head. A lookup-only edit advances the Project data revision and records the HQ baseline at the same app revision in one transaction. The referenced lookup changes (a new copy, a refresh of one managed from this project space, an
   adoption answered `use-commcare-hq`) are written as its `projectDataWrite`
   (`reading/projectData/lookupTableStore.ts::writeBroughtInLookupTablesInTransaction`),
   in the commit's own transaction before its gate, each adoption held to the
@@ -1457,8 +1473,19 @@ cell on a list that was no tile, a formatting flag under a form whose
 formatting was off, a registration form's place) takes the reader's spelling
 where it no longer fits.
 
+A menu that lists another menu's form can supply its own Web Apps Submit
+wording. The generated text unit belongs to the listing menu and the source
+form, with a unit per language. An older adoption can lack that unit even
+when the matching app in CommCare HQ still holds it. Preflight compares the
+saved route and form identities and offers the usual HQ review before a
+publish would remove the wording. In that review the newly understood units
+can be brought in alongside unrelated Nova edits. If the comparison revision
+already understood the unit, an intentional removal in Nova remains an edit
+the builder can publish. The review and confirmation use the exact live
+wording addresses.
+
 **What is held, and what is unavailable.** A version that cannot run on every
-platform the app selects is held for review (`runs-elsewhere`). When a stale saved translation would become canonical, `stale-source-translation` returns the language, unit and breadcrumb. The review links to that phrase. Marking it as reviewed, replacing it, or using the original text allows a fresh review; other stale drafts retain their authorship and exact effective worker text through the rebase. The language
+platform the app selects is held for review (`runs-elsewhere`). The review judges HQ's version only on the platforms the app selects, in one step (`hqChanges/review.ts::judgeLookupChoicesNow`, which the proof lane's review over its peer runs too): `readChoiceFixtures` reads the lookup indexes of those platforms' declaration candidates and records the platforms on the reading's data, and `readingLookupDeclarations` judges and offers those candidates alone, so `runs-elsewhere` names where among the app's platforms HQ's version runs, or none, and never a platform no index read was made for. A first bring-in reads and judges every platform. When a stale saved translation would become canonical, `stale-source-translation` returns the language, unit and breadcrumb. The review links to that phrase. Marking it as reviewed, replacing it, or using the original text allows a fresh review; other stale drafts retain their authorship and exact effective worker text through the rebase. The language
 that opens first can move independently of the language holding the app’s
 original wording. A source change supported by HQ’s stored wording rebases
 each translation unit in the accepted edit. A reading now that holds something Nova
@@ -1819,6 +1846,26 @@ authority take too, for a live app whose caller may edit it
   and scoped key's `edit_data` permission with a bounded empty read of the
   permission-gated device-log resource before direct or manual lookup delivery
   and again before each JSON mutation.
+- A lookup checkpoint (`hq_lookup_publish_checkpoint`), and a stop for an
+  update window the publisher starts (`hq_lookup_coordination_needed`),
+  carries an opaque continuation for the active publish; the browser and the
+  MCP tool both hand it back on the next upload.
+  It binds the app, actor, HQ connection, delegated grant, destination and
+  local table revisions. A fresh publish compares each destination afresh.
+  A larger scoped inventory can resume its ordered detail comparison while
+  keeping its exact remote ledger revision and rechecking the table's current
+  scoped count. Completed receipts are consumed at app import admission,
+  under the current local lookup revisions and grant, or at manual install
+  completion. For a compatible same-tag JSON definition addition, stage
+  rows before declaring the new fields and row details. The definition
+  request journals the target ID, old definition, intended definition and
+  complete worker fixture digest. A fresh native restore verifies the new
+  fixture, including cache regeneration and preserved index policy. A
+  second journaled PUT of the same definition advances HQ's fixture
+  modification time after the cache is ready. This delivers the new shape
+  to workers who synced between the definition write and cache refresh.
+  The journal retains the expected definition and fixture through recovery
+  and later Nova edits.
 
 An admission stays open while HQ may still be finishing a write. A lost
 reply, a deadline or a 5xx that an intermediary could have sent leaves a
@@ -2493,7 +2540,10 @@ CommCare HQ's copy changed (`service.ts::peekReadDeploymentChanged`, Refresh's
 comparison with no write over the deployment and baseline the check already
 read, so each baseline is unzipped once, the moved recorded file ids counted). It writes
 nothing and answers 200 with only the project spaces that changed; a failure
-is logged at warn with the app's id and listed nowhere. It is a Route
+is listed nowhere: a failed read of CommCare HQ is logged at warn with the
+app's id, and anything thrown goes through `hqChanges/checkFailure.ts::logCheckFailure`
+(a `DeploymentError` at warn with its code and message, any other error at
+error with the error itself, so a defect reaches Sentry). It is a Route
 Handler's `fetch`, never a Server Action, since a tab's Server Actions run one
 at a time and the builder's deployment reads are Server Actions, and no
 module that carries `"use server"` reaches it.
@@ -2717,28 +2767,73 @@ differ, and offers the usual digest-bound bring-in or discard. The last read
 before the write also checks the observed location. One target's confirmation
 or source never establishes another target's value.
 
-The exact-source deployment conversion takes its location settings from the
-private output of `scripts/scan-location-capture.ts`. Run it against the
-read-only source under the same writer fence as the complete cutover scan.
-The scan verifies each retained source’s byte count and SHA-256. With no active
-target the app keeps the old default. Equal observed choices become the app's
-choice. Disagreement keeps the default and each target's own old value and
-digest. A released, missing, or unreadable mapping has an unknown prior value
-and requires a successful fresh read before writing. A private genesis starts
-without a prior setting. A private edit and each historical deployment
-comparison apply the converted owning app choice to their own source snapshot.
-The original source and ownership still establish the comparison's HQ standing.
-
 ### Selected lookup source observations
 
-An editor may inspect an assigned table's source separately from a worker's fixture. The Project, table, remote table identity, server, domain, current membership and original credential grant are resolved on the server. A role change, consent revocation or key replacement invalidates the observation. `managedLookupObservation.ts` stores an editor's checked selected-workbook receipt in `lookup_tables.hq_source_observation`. It contains the observation time, exact source and content digests, row identities and resolved principals. Its authorized history has no authority to distribute rows.
+An editor may inspect an assigned table's source separately from a worker's fixture. The Project, table, remote table identity, server, domain, current membership and original credential grant are resolved on the server. A role change, consent revocation or key replacement invalidates the observation. `managedLookupObservation.ts` stores an editor's checked selected-workbook receipt in `lookup_tables.hq_source_observation`. It contains the observation time and exact source, content and assignment evidence. Historical inline observations carry the ordered row identities and resolved principals. A staged check records their verified digest and counts, leaving detailed staged data under the temporary upload’s access and expiry. Its authorized history has no authority to distribute rows.
 
-Global transfer obtains a full authenticated restore and independent details for every candidate. It compares cardinality, ordered device projection, complete canonical content and the locally reviewed ordered row identities, then stamps the observed index flags while holding the transfer lock. An incomplete table remains managed at its source. An assigned table can transfer with a current selected-table workbook and a complete inventory. Nova resolves its owners to confirmed principals and compares the ordered rows with fresh authenticated restores for each mapped worker. The workbook supplies assignment identity. A worker restore establishes that worker’s current visible rows. The server retains a verified reference when an inline read exceeds its capacity. An unreadable inventory has no count and its historical rows never enter a device projection.
+A workbook a person chooses during any review (publish, inspect, source, takeover, hand-back) reaches the server in two kinds of request and never as a `File` in a Server Action: `beginLookupWorkbookUploadAction` opens the upload (plain JSON), and each part goes as a raw `application/octet-stream` body to `app/api/projects/[projectId]/lookup/tables/[tableId]/workbook-uploads/[uploadId]`, the review URI-encoded in the `lookupWorkbookReviewHeader` header. Both resolve the review's access through `lookupWorkbookUploadAccess.ts`, so a part lands only under the review that began its upload. The actions that use the workbook (`manageLookupTableInNovaAction`, `letHqManageLookupTableAction`, `separateTableAction`, `inspectAssignedWorkbookReviewAction`, `attestSourceWorkbookAction`) take the upload's id as plain JSON. A multipart Server Action body is what the edge WAF's CRS 921150 reads as header injection (`lib/preview/CLAUDE.md`, "Case-data Server Action wire shape"). The browser half (`components/builder/project-data/uploadSelectedLookupWorkbook.ts`) resumes the same upload after a part that failed on the way (a request that never arrived, an answer that is not the route's own such as a gateway's error page, or the route's own 5xx), since every begun upload holds the whole file's share of the Project's lookup storage until it expires, and begins a fresh one only after the route's own refusal of the part. A part sent after the sign-in ended is answered 401 with a sentence that asks the person to sign in again and reopen the review, since the upload is bound to the session that began it. `beginLookupWorkbookUploadAction` and the assignment review's begin, inspect and confirm actions answer a refusal (a `LookupError`, an ended sign-in, a paused check) in its own words, and a failure that refuses nothing (a database or HQ request that did not answer) as one the person can try again, logged with `log.error`; only a refusal tells the person the review or upload moved.
+
+For a Nova-managed assigned table, a publisher can start a replacement review
+from the table's Project data page when an earlier publisher's restore
+checkpoint cannot verify the destination. HQ scopes checkpoints to the restore
+principal and its selected-table download to a signed-in HQ browser. Nova
+opens a full restore under the current editor's approved credential before
+the editor downloads the workbook. The workbook is the editor's attestation
+of the current owner and index facts. Nova checks the exact scoped definition
+and ordered rows, resolves the owner names, and requires an unchanged
+incremental HQ restore at inspection and confirmation. The 30-minute receipt
+is bound to this editor, destination table, credential epoch, Nova table
+revisions, and, until confirmed, the initiating browser session. Only its
+digests and matching HQ cursor are stored. The publish still compares the
+saved destination content and requires a fresh unchanged assignment delta,
+including its check immediately before writing.
+
+Global transfer obtains a full authenticated restore and independent details for every candidate. It compares cardinality, ordered device projection, complete canonical content and the locally reviewed ordered row identities, then stamps the observed index flags while holding the transfer lock. An incomplete table remains managed at its source. An assigned table can transfer with a complete inventory and a selected-table workbook that the builder confirms downloading after opening the review. The browser and MCP start that review before download. Its signed subject binds the actor, Project, table and management review, and its HQ cursor records the assignment revision before the download. Nova resolves the workbook owners to confirmed principals, compares the ordered rows with fresh authenticated restores for each mapped worker, and requires the source assignment delta from the opening cursor to remain unchanged. The workbook supplies assignment identity. A worker restore establishes that worker’s current visible rows. For repeated physical declarations of the same field, the restore supplies the number of indexed occurrences. A selected workbook resolves their positions when the number is neither zero nor the full declaration count. A global source remains global, while its retained assignments are available if the table later goes to selected workers. A global transfer can reveal retired row content or occurrence details hidden by the ordinary inventory list. When the listed snapshot still matches the review, Nova keeps the complete authenticated details under that review’s lock and opens a new review before changing management. The more detailed source read then remains active for later refreshes and hand-back. The server retains a verified reference when an inline read exceeds its capacity. An unreadable inventory has no count and its historical rows never enter a device projection.
 
 Bring-in can bind a verified HQ-managed assigned table by its definition and source link. It stores no worker projection at adoption. Preview and delivery still need and validate the projection for their worker.
 
+When HQ can restore a global table but cannot list its row IDs, bring-in, review of later HQ edits and original-target publish verify reachable choice lists against the authenticated, ordered restore. Each request keeps the selected rows in encrypted temporary storage, checks the current definition again, and can reread the rows for each candidate document. Evidence is bound to the source table, worker, index flags, ordered contents and candidate. Each declaration is checked against its platform’s fixture traversal before the review offers it. The review digest includes the observed worker fixture. Calculation-only references also require the device to be able to store the delivered cells. The request releases the storage and key when the reading ends. The deployment keeps the link to HQ. Copying or taking over the table still requires inventory identities.
+
+A restore uses the API key's mobile endpoint permission. A refused restore after a successful app and row read has its own finding. A later HQ edit can introduce a table the Project has never held. If the edit uses a changed field in an existing HQ-managed table, the review includes its pending refresh. A complete inventory compares the canonical content digest. A partial inventory compares the definition digest so a short read preserves an already verified generation. The export gate validates against the definitions and rows for the pending writes alongside existing Project data and media. Paged tables use the session or MCP grant that requested the change, rechecked when archive pages are read. The commit checks those writes and applies the app edit in the same transaction. Platform declaration candidates include the date-time split before filtering for media and lookup behavior.
+
 Promoting a verified generation reconciles the current HQ field, row-attribute and value-property definitions through the same identity and reference governance as inline refresh. An admin transferring a complete global generation rechecks its exact active generation, original source grant, ordered administrative digest and two complete native fixture observations. Transfer binds index flags from those fixtures, materializes stable editable rows and lexical value slots under the table lock, and rechecks the grant before changing custody. The previous generation retires in the same transaction.
 
+
+### Global lookup ownership transfer
+
+**Manage in Nova** can upgrade a paged copy created before exact row details
+were retained. It leaves the visible generation in place until two bounded,
+independently resumed reads of the selected HQ table agree. The source read
+and the final confirmation both use this path and the same grant and table
+review. When the visible inventory changes, the builder reviews that new
+inventory before transfer. On the final confirmation, a native worker
+restore must agree with the verified projection and the observed index
+flags. An interrupted scan resumes at the next verified position. A detected
+source difference cancels the pending scan and leaves the last visible copy.
+
+A native fixture-list serializer failure uses the selected workbook
+recovery in Project data. The workbook attests the source IDs and the HQ API
+attests the exact row content. A recovered table can use a fresh confirmed
+workbook for the transfer even when all its field declarations are distinct.
+Deploy the additive inventory progress columns before enabling the updated
+review. On rollback, keep the columns. Older processes can read completed
+inventories while the newer process still owns the new resume format.
+
+### Returning a lookup table to CommCare HQ
+
+The authenticated hand-back reads the exact native row IDs and order and
+matches both passes before changing custody. The existing Nova copy stays
+visible until the promotion commits. A stalled native scan belongs to the
+issuing administrator and can be resumed or canceled with the same grant.
+When HQ’s row list fails, the selected workbook supplies candidate row IDs
+and assignments. The administrator confirms that they downloaded that book
+after opening the review. The server checks the scoped count, row details,
+owner names and unchanged native revision. The workbook attests row
+assignments. An individual worker’s restore establishes what that worker
+receives. A paused workbook can be resumed while the table review stands or
+discarded by its issuing administrator after a local edit. Only a complete
+inventory can replace the copy and clear Nova’s custody. Hand-back does
+not write to CommCare HQ.
 
 ### Lookup tables through CommCare HQ's JSON resources
 
@@ -2763,6 +2858,49 @@ resources, not to a workbook's rules
 table tagged `types` or holding a value a workbook would trim stands
 `same-equal`.
 
+An exact ownership transfer can establish a JSON destination for the original
+HQ table. The ownership transaction records each Nova row UUID with its HQ
+row ID, rank, and verified content. For a table with native indexes or verified
+assignments, the transaction records the physical index declarations and the
+local assignment witness. Publish can update a row through its original ID
+while retaining the table definition and the HQ owner links. It checks the
+restored index schema and the ordered contents visible to each connected
+worker before publishing app content. An admitted row write records that
+restore verification is due, so retry can settle the write and obtain new
+evidence. The native distribution write omits the field list and retains the
+index declarations, description and owner links. Because these resources
+cannot set an index, a publish stops before sending anything where the
+fields indexed in Nova differ by name from the indexed fields recorded for it,
+and names the index as the cause. A field removed or moved changes no index:
+that stop is the field list's own, named by the definition check. A publish that restricts
+access sends the distribution change before its row edits. A publish that
+expands access verifies the data edits before exposing the table to all
+workers. Each transition is journaled against the original table ID and
+resolved by reading its distribution when the acknowledgment is lost.
+If the stored restore cursor belongs to another publisher, a fresh
+confirmed workbook can establish the current publisher's cursor when its
+exact native owner and row identities agree with the ledger. A historical
+workbook publish alone cannot establish this row
+association. A builder can confirm the first owner evidence after taking
+over a global table. Nova resolves the selected workbook's native owner
+IDs and binds them to the existing destination ledger under the current
+table revisions. Pending row edits, order and identities survive. A
+different local owner selection prevents the review from replacing it.
+The ordinary workbook path serves destinations whose tables it can carry.
+
+A staged transfer preserves two independent ordered row observations. The
+web editor's authenticated restore cursor binds paused progress to the
+installed source before and after those reads. A changed fixture or lost
+grant invalidates that proof. When the native inventory list cannot serialize
+a row, a selected workbook provides candidate IDs. Both passes use scoped
+native detail and count. Opening a new confirmation holds the opening
+revision, grant, and reviewed local generation; retrying reuses the same
+confirmed upload and never takes management until worker fixtures match.
+Successful transfer retires outstanding source scans and expires that
+workbook after installing its confirmed rows and assignments in the same
+transaction. An additive database migration charges each Project for the
+additional stored progress keys using the existing tuple accounting.
+
 The destination ledger (`lookupJsonLedger.ts`, tables
 `lookup_json_destinations`, `lookup_json_destination_rows`,
 `lookup_json_operations`) is keyed by Project, server, domain and Nova table
@@ -2770,14 +2908,80 @@ UUID, shared by every app of the Project: the remote table id, the tag, the
 definition digest, each Nova row UUID's remote row id (unique per Project
 and project space), rank and content digest, and a revision every
 acknowledged write moves. The executor (`lookupJsonExecutor.ts`) reads the
-table list and every row's detail twice over, plans
-(`lookupJsonPlan.ts`), and sends one request at a time, each admitted over
+table list and verifies every ordered row's ID, rank and content before
+planning (`lookupJsonPlan.ts`). Nova reads every inventory twice. For a large known destination, Nova
+saves the checked prefix at the exact ledger revision and scoped publish
+intent, so the two observations can resume independently after interruption.
+Each complete observation matches the expected definition and the ordered
+IDs, ranks and values. A device restore delta alone cannot cover a row that
+HQ's JSON API moves out of a table without marking the source fixture changed.
+The original comparison authorizes one batch under the publisher's current
+Project grant and table revisions. A continued batch rechecks each row it
+will write, and it compares the full resulting inventory before marking the
+table ready. An unfinished multi-table publish retains completed checks for
+its exact intent. A competing admitted write invalidates that table’s check.
+Nova confirms all checks together against their ledgers before leaving the
+resources phase. The executor sends one request at a time, each admitted over
 the revision it was planned against (a moved revision makes the plan again)
 and settled with its remote write and the ledger in one transaction
 (`store.ts::settleLookupJsonWrite`). At most one operation per destination
 is open (a unique index over `admitted`, `uncertain`, `review`), so a
 second publisher of the table, from any app of the Project, stops `busy`
-rather than sending over the first.
+rather than sending over the first. A later publisher settles an unanswered
+request as not applied only once its hold has passed, so the hold counts from
+the moment the request leaves: just before sending, the executor restarts the
+operation's hold and its remote write's hold together
+(`store.ts::dispatchLookupJsonWrite`), and sends nothing where another
+publisher has settled the operation meanwhile, or where its hold already
+ended, which settles it as not sent in that same transaction. A native
+ownership read between the admission and the send can take many minutes, so
+it starts the hold again every third of the hold while it runs
+(`lookupJsonExecutor.ts::readWhileHeld`): the request stays on its way while
+its publisher prepares it, and reads as unable to land within one hold of
+the publisher stopping. A later
+publisher's not-applied settlement names the admission time it judged the
+hold from, and settles nothing where the hold was started again meanwhile
+(`lookupJsonLedger.ts::LookupJsonHoldRestartedError`): its clock and the
+database's need not agree. The assignment workbook does the same before its
+upload.
+
+An already verified destination may serve released apps. A publish that needs
+several writes there, including a create followed by a rank correction or a
+definition change followed by fixture activation, requires the publisher to
+coordinate a pause in HQ table edits and worker syncs. Project data
+records the confirmation for the requesting actor, connection, exact local
+revisions, remote table, plan and current Nova apps using the table. A window
+belongs to the person who started it: while it runs, another person's publish
+of the table stops and says the window is theirs, whichever apps read the
+table by then. The person who started it
+may publish under another plan (a row corrected after a stop, another app
+of the Project publishing the same update, a change in which apps read the
+table): the window approved only the plan it was started for, so that
+publish ends it and asks them to start one for this plan, naming which of
+the three it was (`lookupJsonLedger.ts::requestLookupJsonRewriteWindow`). Their publish that finds CommCare HQ already holding
+what Nova holds ends their window too. Direct publish and the download installer
+share the same decision. Each new journal admission checks the expiry, and
+while a window is open on a destination the database admits a journal write
+there only from the transaction that presents the window's binding, for its
+actor, before it expires (`lookup_rewrite_coordination`'s trigger;
+`lookupJsonLedger.ts::journalLookupJsonOperation` sets the binding). With no
+window open any journal write is admitted.
+Read-only settlement stays available after expiry. To renew an interrupted
+rewrite, first read back the current definition and recorded rows, then
+authorize the remaining writes in a fresh window. Keep the ledger and pending
+operations through recovery. The destination is treated as live on migration
+unless Nova proves it just created a vacant table. Nova can coordinate its own
+publishing and the person running the update coordinates HQ editing and syncs.
+
+For a same-tag change to an unindexed global table, confirm the worker fixture
+has no indexes. If an item attribute is being retired, first remove the
+declaration using the same table ID. Verify the projected fixture and leave
+the stored values and row IDs in place at this point. Rewrite the rows, then
+declare any additions after their values are present. Activate the final
+worker fixture after a fresh restore, including when retirement was the last
+schema write. A retired field or detail can affect other published apps.
+The coordination review checks that the team has moved those readers, or the
+publisher can choose a separate table so the existing readers keep their data.
 
 CommCare HQ's row resource takes a full PUT or a DELETE with no precondition
 of its own, so the row an update or delete names is read again by its id once
@@ -2791,21 +2995,29 @@ lifecycle, with the peer's answers, is held to HQ's own resources by
 a change to what the executor sends or reads moves that fixture
 (`WRITE_LOOKUP_JSON_PUBLISH_FIXTURE=1`) and is run again there.
 
-An operation whose outcome is unknown is settled by reading what it named
-before anything else goes to that table: an update or delete by its row id,
-a table create by its tag (unique in a project space; the 201 names no
-id), a row create by any row the ledger does not know. The intended state
-advances the ledger; the state before, once the write's hold has passed
-(`LOOKUP_JSON_HOLD_MS`), lets it be sent again; anything else, and every
-row create that left a row Nova did not see acknowledged, stays open in
-`review`. Preflight never decides an open operation: each later publish's
-push reads it again first, which releases it once CommCare HQ holds the
-intended state or the state before (the stranger row removed), and
-otherwise stops before sending anything. A table create still open counts
-the table under its tag as Nova's own pending create, not a stranger's. No
-row is ever identified by its values or rank. A definition change of a table
-already there is never planned (a field PUT resets every index, which no
-read shows), nor is a table Nova put there through a workbook taken over.
+HQ acknowledges the initial table POST without returning an identity.
+The journal admits the POST with a unique row-attribute declaration while
+the new table has no rows. Nova reads the exact marked schema, scoped empty
+inventory and unindexed empty fixture. It records the observed table ID and
+removes that declaration in a journaled PUT on the same ID before sending
+rows. A replacement with the same tag and substantive schema cannot satisfy
+the recorded declaration. Pending cleanup is encoded so a publisher from
+before this change stops before applying its ordinary fixture refresh.
+
+An operation whose outcome is unknown is settled before any further write
+to the table. Nova checks an update or a delete by its row ID. The intended
+state advances the ledger. The state before the write permits a retry after
+`LOOKUP_JSON_HOLD_MS`. An unacknowledged create without proof of its identity
+stays open in `review` if HQ holds a possible result. In Project data, an editor with current HQ
+data permissions can select the exact table or row ID. Nova checks the
+candidate again, binds the choice to the journal and current connection,
+and stores the actor with the selection. On resume, the executor verifies
+the empty, unindexed table or the complete ordered inventory including the
+selected row, then records the mapping in the same transaction as the
+journal settlement. The previous table and its mappings stay available until
+this verification finishes. A compatible definition
+addition requires the current worker fixture to verify that the table is
+unindexed. A table Nova put there through a workbook keeps that carrier.
 A new export tag is a new destination: preflight wants the tag free, the
 create is journaled over the old ledger's revision, and its applied
 settlement repoints the destination at the new table and forgets the old
@@ -2819,9 +3031,10 @@ Direct publish can use the JSON carrier when a complete paged global table
 with known unindexed columns needs a value or shape the workbook cannot
 preserve. It can continue a prior JSON destination over the same row IDs.
 A revision-bound paged reader reassembles the exact external leaves and
-validates UTF-8 and the encoded request bodies before any writes. Preparation
-stages at most 10,000 rows and 16 MiB of JSON body bytes across these paged
-tables for that publish. Every carried value also has to fit JavaRosa's
+validates UTF-8 and each encoded request body before any writes. It keeps the
+ordered row IDs and content digests. Only a row scheduled for a write reopens
+its body, under the same revision, and its digest must still match before
+Nova reserves an outbound write. Every carried value also has to fit JavaRosa's
 65,535-byte modified UTF-8 string format, which worker fixtures use in native
 storage. The separate per-value limit applies before an archive or HQ write. The executor returns a checkpoint only between
 settled operations, after up to 200 writes or the wall-clock budget. An
@@ -2831,14 +3044,80 @@ source and remote facts, and sends only outstanding work.
 
 An editor's HQ app download can opt in to the manual lookup installer.
 `lookup-install.json` identifies the exact app, data revision, and staged
-plan by digest. It carries no credentials or row bytes. The installer rebuilds
-the same bounded plan and requires current Project edit access and the named
+plan by digest. It carries no credentials or row bytes. Its digest covers
+the order and content digests of the rows. A version 1 file, which an earlier
+Nova wrote over the complete rows, installs nothing: the page and the route
+answer it with one sentence that asks for the app file again
+(`lib/publish/manualLookupManifest.ts::readManualLookupManifest`).
+The installer rebuilds the plan and requires current Project edit access and the named
 HQ connection. It checks the destination before explicit confirmation and
 uses the same lookup journal and operation fences for every wave. It records
 only lookup resources. The separate HQ app import remains a manual step.
 Workbook carriers and existing downloads still use their usual paths.
 
 ### Lookup workbooks, media receipts and device downloads
+
+An assignment review accepts the selected workbook HQ produced for one table.
+The browser sends large files in bounded parts. PostgreSQL keeps those parts
+under the Project storage budget and the actor's current review and connection
+grant. A retry may repeat an acknowledged part with identical bytes. Only a
+complete archive can be read. Expired uploads are reclaimed in bounded batches
+by `scripts/reclaim-lookup-storage.ts`.
+
+The large workbook observer walks the fields, values and row IDs in order
+against two independent reads of HQ's administrative inventory. It resolves
+worker, group and place identities before computing the assignment digest.
+The review captures the directory’s name-to-ID mappings before the workbook
+is downloaded. Nova compares the mappings for names the workbook actually
+uses and rechecks those names against HQ's authoritative records. Adding an
+unrelated worker, group or place does not invalidate the review. Temporary
+snapshots are scoped to the Project, actor and table, keep only hashed names,
+and are reclaimed under the same budget as staged workbook evidence.
+The native lookup restore cursor tracks row ownership and can stay unchanged
+through a group rename. A rename can leave equal-valued rows indistinguishable
+in workers’ restores. HQ provides no verifiable download timestamp for the
+workbook and a directory comparison can miss a name changed and restored
+between reads. The builder’s explicit confirmation that they downloaded this
+file after opening the review supplies the download timing. Nova uses the
+workbook for row identity and assignments and uses each worker’s restore for
+the visible ordered values. Excel's shortened sheet label and cell spelling
+belong to that evidence.
+A workbook review for a Nova-managed global table records the original
+HQ owner IDs against the native row ledger. Owner IDs without a unique
+local mapping can remain dormant there. Removing a row locally leaves the
+original owner on that native identity until HQ acknowledges its deletion.
+Changing delivery to assigned workers requires current local mappings for
+surviving owner edges. The late review checks assigned delivery and existing
+per-row selections before inserting any local edges. When the selected
+source workbook already matches changed Nova assignments, the review can
+advance the owner ledger without editing any local assignments. It
+requires the same native table and row identities and stages the complete
+owner check under the project-space review before updating the ledger.
+The table's full tag and its authoritative values still come from HQ's
+definition and inventory. If HQ's fixture list fails to serialize a row,
+Nova uses the independently returned source count and scoped detail reads to
+verify the workbook's IDs, values and sort order. Project editors can use a
+confirmed workbook to recover an unavailable source inventory. Recovery stages
+the scoped detail rows during the first native read under the same bulk work
+slot. It uses row details because HQ's lists and workbooks omit saved
+singleton properties that can still reach workers. An interrupted read can
+rehash each private checked prefix in bounded pages. The first confirmation
+makes that exact upload eligible to resume beyond the original download
+window with the same review subject, credential and source. It leaves a
+normal source refresh’s progress available. After a pause in the second
+pass, Nova checks the opening HQ revision before reusing verified rows. It
+resolves owner names again and rechecks the source revision before promoting
+the complete generation and receipt together. The assignment review
+remains private to that publisher and must still observe an unchanged source
+before it authorizes a publish.
+
+Taking over an assigned source or copying it to a separate table uses the
+same evidence. Private, ordered PostgreSQL pages keep row identities and
+worker projections for the operation under its upload and reviewed grant.
+Nova compares each mapped worker's native restore to the rows that worker
+will receive and checks the unchanged HQ revision and current audience again
+before installing assignments. The assignment write verifies the retained
+row order inside the same transaction that transfers or copies the table.
 
 A direct workbook publish compares the actual target definition and ordered
 row content with its admitted Project snapshot. Paged tables have the same
@@ -2934,3 +3213,16 @@ Placement and managed-data refresh transactions lock the app and chosen deployme
 A successful named installation import records the exact admitted request, physical app and returned version on the write ledger. Completing its private review still requires live edit and management authority, the same claim, the same checkpoint and the same document revision. A changed credential or revision leaves that agreement pending, and the acknowledged remote operation settles independently. Resuming the previously prepared app creates no import receipt. Actor checkpoints are replaced with DELETE and INSERT under the deployment lock.
 
 An abandoned installation review remains protected until an authorized publish on that destination sees empty requested, bound and physical profile sets and verifies its own ordinary import at the returned HQ version. Under the current claim and app revision it then retires obsolete private reviews for all actors on that destination. A newer HQ save, claim or local edit keeps its review. Browser management uses the verified session ID and checks its current account and expiry in the consuming transaction, including when a restore must settle a protected physical claim.
+
+A lookup-backed single-choice Search on Android needs each reachable saved value to identify one visible row on that platform. The installed spinner selects every position matching its restored answer and raises an error when several match. Worker verification checks this for both stored tables and streamed worker restores. Web Apps fills a single-choice address receiver using the native position rule even when that rule clears the field or selects a different key.
+
+
+A publish and a later HQ edit verify lookup choices against the worker
+fixtures from the original project space or the authorized target workbook.
+Read selected fixture tags in each authenticated restore together so a
+choice filter or projected label sees that worker’s rows in both tables.
+A worker with no assignment can receive a verified empty fixture. The
+publication receipt compares each ordered fixture, including its field
+indexes, before app import. A different row, index or audience stops the
+publish even when the remaining choices still pass validation. The worker
+rows are temporary and the receipt holds only hashes.

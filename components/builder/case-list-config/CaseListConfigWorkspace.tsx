@@ -112,6 +112,7 @@ import {
 	type CaseSelection,
 	type CaseTileGrouping,
 	type Column,
+	type CommitOutcome,
 	caseListOrdersByMapping,
 	caseSearchConfigAfterFinalInputRemoval,
 	columnSupportsLoadBehavior,
@@ -128,6 +129,8 @@ import {
 	type OrdinaryCaseSearchConfig,
 	resultsTileFieldCount,
 	type SearchInputDef,
+	searchAddressDispatchType,
+	searchAddressSubscriptionTopics,
 	searchOpensOnList,
 	searchScreenTitleText,
 	searchWorkflow,
@@ -1029,7 +1032,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	const ct = caseTypes.find((c) => c.name === caseType);
 	const formsAboveSearchNote =
 		mod !== undefined && moduleShowsFormsInMenuAbove(mod)
-			? "This menu shows its forms in the menu above. Its case list has no Search or Register button."
+			? "This menu shows its forms in the menu above. Its case list has no Search button."
 			: undefined;
 	const addDisabledReason =
 		(ct?.properties.length ?? 0) === 0 ? PROPERTYLESS_HINT : undefined;
@@ -1396,26 +1399,40 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		setSel({ type: "column", uuid: column.uuid });
 	};
 
-	const replaceInput = (uuid: string, next: SearchInputDef) => {
-		// Carry the existing identity; array position already owns display order.
-		const current = config.searchInputs.find((input) => input.uuid === uuid);
-		if (current === undefined) return;
-		// Hiding the last visible field opens the menu on its results.
-		const { group: _group, ...replacement } = withPreservedIdentity(
-			current,
-			next,
+	/** Saves `next` in place of the field `uuid`, and each of `alsoChanged` in
+	 *  place of the field with its id, in one edit. */
+	const replaceInput = (
+		uuid: string,
+		next: SearchInputDef,
+		alsoChanged: readonly SearchInputDef[] = [],
+	) => {
+		const updates = [
+			{ uuid, next },
+			...alsoChanged.map((other) => ({ uuid: other.uuid, next: other })),
+		].map(({ uuid: id, next: changed }) => {
+			// Carry the existing identity; array position already owns display order.
+			const current = config.searchInputs.find((input) => input.uuid === id);
+			if (current === undefined) return undefined;
+			const { group: _group, ...replacement } = withPreservedIdentity(
+				current,
+				changed,
+			);
+			return searchInputUpdateMutation(
+				requireRetainedModuleUuid(moduleUuid),
+				current,
+				{
+					...replacement,
+					...(current.group !== undefined && { group: current.group }),
+				},
+			);
+		});
+		const mutations = updates.filter(
+			(update): update is NonNullable<typeof update> => update !== undefined,
 		);
-		commitMany(
-			withWorkflowAfterInputChange(docApi.getState(), [
-				searchInputUpdateMutation(
-					requireRetainedModuleUuid(moduleUuid),
-					current,
-					{
-						...replacement,
-						...(current.group !== undefined && { group: current.group }),
-					},
-				),
-			]),
+		if (mutations.length !== updates.length) return;
+		// Hiding the last visible field opens the menu on its results.
+		return commitMany(
+			withWorkflowAfterInputChange(docApi.getState(), mutations),
 		);
 	};
 	const removeInput = (uuid: SearchInputDef["uuid"]) => {
@@ -1650,13 +1667,26 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	const addHiddenInput = () => insertSearchField(seedHiddenSearchInput(config));
 	const addAddressInput = () => {
 		const names = new Set(
-			config.searchInputs.flatMap((input) =>
-				input.kind === "hidden" ||
-				input.kind === "address" ||
-				input.addressReceiver?.kind !== "unsubscribed"
-					? [input.name]
-					: [input.name, input.addressReceiver.topic],
-			),
+			config.searchInputs.flatMap((input) => {
+				const receiver =
+					input.kind === "address" ? undefined : input.addressReceiver;
+				const unused =
+					receiver?.kind === "dormant-subscription"
+						? searchAddressSubscriptionTopics(receiver.selector).map(
+								searchAddressDispatchType,
+							)
+						: receiver?.kind === "unsubscribed" ||
+								receiver?.kind === "unsubscribed-topic"
+							? [searchAddressDispatchType(receiver.topic)]
+							: receiver?.kind === "address-events"
+								? receiver.subscriptions.flatMap(({ event }) =>
+										event.kind === "inactive"
+											? [searchAddressDispatchType(event.name)]
+											: [],
+									)
+								: [];
+				return [input.name, ...unused];
+			}),
 		);
 		let name = "address";
 		for (let index = 2; names.has(name); index++) name = `address_${index}`;
@@ -1677,7 +1707,10 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		if ("mutations" in change) inline.commitMany(change.mutations);
 	};
 	const moveInput = (uuid: SearchInputDef["uuid"], toIndex: number) => {
-		if (!config.searchInputGroups)
+		if (
+			!config.searchInputGroups ||
+			config.searchInputGroups.some((group) => group.afterInput !== undefined)
+		)
 			return moveSearchInputToIndex(
 				requireRetainedModuleUuid(moduleUuid),
 				uuid,
@@ -2953,7 +2986,11 @@ interface ResolveInspectorArgs {
 	readonly caseType: string;
 	readonly onSearchConfigChange: (next: CaseSearchConfig) => void;
 	readonly replaceColumn: (uuid: string, next: Column) => void;
-	readonly replaceInput: (uuid: string, next: SearchInputDef) => void;
+	readonly replaceInput: (
+		uuid: string,
+		next: SearchInputDef,
+		alsoChanged?: readonly SearchInputDef[],
+	) => CommitOutcome | undefined;
 	readonly onEditInputCondition: (
 		uuid: SearchInputDef["uuid"],
 		slot: SearchConditionSlot,
@@ -3086,10 +3123,13 @@ function resolveInspector(args: ResolveInspectorArgs): {
 						input={input}
 						index={index}
 						siblings={sortedInputs}
+						groups={args.config.searchInputGroups}
 						caseTypes={args.caseTypes}
 						userProperties={args.userProperties}
 						currentCaseType={args.caseType}
-						onChange={(next) => args.replaceInput(input.uuid, next)}
+						onChange={(next, alsoChanged) =>
+							args.replaceInput(input.uuid, next, alsoChanged)
+						}
 						onEditCondition={(slot) =>
 							args.onEditInputCondition(input.uuid, slot)
 						}
@@ -3238,7 +3278,9 @@ function ColumnInspectorBody({
 		...(column.visibleInDetail !== false ? ["Details"] : []),
 	];
 	const readsSearchResult =
-		column.kind === "calculated" && column.searchResultDetail !== undefined;
+		column.kind === "calculated" &&
+		(column.searchResultDetail !== undefined ||
+			column.searchResultCalculation !== undefined);
 	const listSearch = readsSearchResult
 		? undefined
 		: listSearchSwitch(column, tileOn);
@@ -3373,6 +3415,7 @@ function SearchInputInspectorBody({
 	input,
 	index,
 	siblings,
+	groups,
 	caseTypes,
 	userProperties,
 	currentCaseType,
@@ -3395,10 +3438,11 @@ function SearchInputInspectorBody({
 	readonly input: SearchInputDef;
 	readonly index: number;
 	readonly siblings: readonly SearchInputDef[];
+	readonly groups: CaseListConfig["searchInputGroups"];
 	readonly caseTypes: ReturnType<typeof useEffectiveCaseTypes>;
 	readonly userProperties: ReturnType<typeof useUserProperties>;
 	readonly currentCaseType: string;
-	readonly onChange: (next: SearchInputDef) => void;
+	readonly onChange: SearchInputEditorProps["onChange"];
 	readonly onEditCondition: (slot: SearchConditionSlot) => void;
 	readonly searchScreenSettingsRemoved: readonly string[];
 	readonly searchActionSettingsPreserved: readonly string[];
@@ -3483,6 +3527,7 @@ function SearchInputInspectorBody({
 				value={input}
 				index={index}
 				siblings={siblings}
+				groups={groups}
 				caseTypes={caseTypes}
 				userProperties={userProperties}
 				currentCaseType={currentCaseType}

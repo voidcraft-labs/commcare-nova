@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, seedFor, test } from "../../lib/appFixtures";
-import { DEEP_LINKS_SEED } from "../../lib/deepLinksSeed";
+import { BATCH_DEEP_LINK_SEED, DEEP_LINKS_SEED } from "../../lib/deepLinksSeed";
 import { attachErrorGuard, closePageWithUnload } from "../../lib/errorGuard";
 import {
 	expectBuilderDataLoaded,
@@ -323,4 +323,107 @@ test("a deep link creates its case at the supplied ID and refuses reuse", {
 	await launch.click();
 	await expect(collision).toBeVisible();
 	await expect(page).toHaveURL(new RegExp(`${detailRoute}$`));
+});
+
+for (const [profile, title] of [
+	[
+		"batch-deep-link",
+		"a Web Apps link opens with repeated case arguments above the list limit",
+	],
+	[
+		"batch-inline-deep-link",
+		"a Web Apps link supplies the cases and the form’s inline Search result",
+	],
+] as const) {
+	test(title, { tag: `@seed:${profile}` }, async ({ scenario, page }) => {
+		const { route, appId } = seedFor(scenario, profile);
+		const seed = BATCH_DEEP_LINK_SEED;
+		await openBuilder(page, route);
+		const cases = page.getByRole("combobox", {
+			name: `${seed.moduleName} cases`,
+			exact: true,
+		});
+		const remove = page.getByRole("button", { name: "Remove", exact: true });
+		for (const [index, name] of [
+			"Bravo",
+			"Alpha",
+			"Control",
+			"Bravo",
+		].entries()) {
+			await cases.click();
+			await page.getByRole("option", { name, exact: true }).click();
+			await expect(remove).toHaveCount(index + 1);
+		}
+		await remove.nth(2).click();
+		await expect(remove).toHaveCount(3);
+		const launch = page.getByRole("button", {
+			name: "Test in Preview",
+			exact: true,
+		});
+		await expect(launch).toBeEnabled();
+		await launch.click();
+		await expect(page).toHaveURL(
+			new RegExp(`/build/${appId}/${seed.formUuid}$`),
+		);
+		const form = page.locator("main");
+		if (profile === "batch-inline-deep-link")
+			await expect(
+				form.getByRole("textbox", { name: seed.fixtureLabel }),
+			).toHaveValue("2");
+		await form
+			.getByRole("textbox", { name: seed.fieldLabel })
+			.fill("Visit complete");
+		await form.getByRole("button", { name: "Submit", exact: true }).click();
+		await expect(page).toHaveURL(new RegExp(`/build/${appId}$`));
+	});
+}
+
+test("a Web Apps link returns to empty Results when Search excludes a supplied case", {
+	tag: "@seed:batch-filtered-deep-link",
+}, async ({ scenario, page }) => {
+	const { route } = seedFor(scenario, "batch-filtered-deep-link");
+	const seed = BATCH_DEEP_LINK_SEED;
+	await openBuilder(page, route);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await page.getByRole("button", { name: /Running as/ }).click();
+	await page
+		.getByRole("menuitem", { name: "Preview search and map settings" })
+		.click();
+	const settings = page.getByRole("dialog", {
+		name: "Preview search and map settings",
+	});
+	await settings.getByRole("combobox", { name: "Search destination" }).click();
+	await page.getByRole("option", { name: "Local Preview" }).click();
+	await expect(settings.getByLabel("Project space time zone")).toHaveValue(
+		"UTC",
+	);
+	await page.keyboard.press("Escape");
+	await expect(settings).toBeHidden();
+	await page.getByRole("button", { name: "Back to edit", exact: true }).click();
+	await page.goBack();
+	await expect(page).toHaveURL(new RegExp(`${route}$`));
+	const cases = page.getByRole("combobox", {
+		name: `${seed.moduleName} cases`,
+	});
+	for (const name of ["Bravo", "Alpha"]) {
+		await cases.click();
+		await page.getByRole("option", { name, exact: true }).click();
+	}
+	await page
+		.getByRole("button", { name: "Test in Preview", exact: true })
+		.click();
+	const preview = page.locator("main");
+	await expect(
+		preview
+			.getByRole("alert")
+			.filter({ hasText: "Search couldn't select case" }),
+	).toBeVisible();
+	await expect(
+		preview.getByRole("textbox", { name: seed.fieldLabel }),
+	).toHaveCount(0);
+	await expect(preview.getByText("Bravo", { exact: true })).toHaveCount(0);
+	await preview.getByRole("button", { name: "Search again" }).click();
+	await expect(
+		preview.getByRole("textbox", { name: "Name", exact: true }),
+	).toBeVisible();
 });

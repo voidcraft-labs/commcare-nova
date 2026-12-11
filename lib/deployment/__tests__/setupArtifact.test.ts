@@ -17,8 +17,10 @@ import {
 	type LevelCaseFlow,
 	type OrganizationLevel,
 } from "@/lib/domain";
+import { entryDatumSupplies } from "@/lib/domain/entryDatumSupplies";
 import {
 	ancestorPath,
+	formField,
 	input,
 	literal,
 	prop,
@@ -299,6 +301,13 @@ it("reports exact table ownership and push status before the app instructions", 
 			{ name: "Districts", tag: "districts", pushed: true, adopted: false },
 			{ name: "Statuses", tag: "statuses", pushed: false, adopted: false },
 			{ name: "Clinics", tag: "clinics", pushed: true, adopted: true },
+			{
+				name: "District roster",
+				tag: "roster",
+				pushed: false,
+				adopted: false,
+				managedInHq: "regional-data",
+			},
 		],
 	});
 	expect(result.sections.map(({ id }) => id)).toEqual([
@@ -313,26 +322,31 @@ it("reports exact table ownership and push status before the app instructions", 
 		{
 			id: "districts",
 			text: "Districts (districts)",
-			detail: [
-				"Nova keeps this on “rhi-bihar”, replacing its rows whenever you publish.",
-			],
+			detail: ["Nova manages this table on “rhi-bihar”."],
 		},
 		{
 			id: "statuses",
 			text: "Statuses (statuses)",
-			detail: ["Nova will put this on “rhi-bihar” the next time you publish."],
+			detail: [
+				"Nova will put this table on “rhi-bihar” the next time you publish.",
+			],
 		},
 		{
 			id: "clinics",
 			text: "Clinics (clinics)",
 			detail: [
-				"Nova keeps this on “rhi-bihar”, replacing its rows whenever you publish.",
-				"You chose to use the table already on that project space rather than a new one, so publishing replaces its rows.",
+				"Nova manages this table on “rhi-bihar”.",
+				"You chose to keep the table already on this project space.",
 			],
+		},
+		{
+			id: "roster",
+			text: "District roster (roster)",
+			detail: ["CommCare HQ manages this table on “regional-data”."],
 		},
 	]);
 	expect(tables.caveats).toEqual([
-		"Publishing replaces the rows of these tables on CommCare HQ with the rows in Nova. Anything edited there is overwritten.",
+		"Nova checks destination tables before updating them. You can review changes made in CommCare HQ before publishing.",
 		"Renaming a table in Project data makes a new one on CommCare HQ. The old one stays where it is, so nothing anybody else built on it breaks.",
 	]);
 });
@@ -1017,6 +1031,50 @@ it("includes worker-record writes even when the form reads no worker information
 	expect(section(artifact({ doc }), "worker-record").steps).toHaveLength(1);
 });
 
+it.each(["rename", "owner"] as const)(
+	"sets up a worker case when the only update is %s",
+	(facet) => {
+		const field = testUuid("worker-facet-answer");
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Workers",
+					forms: [
+						{
+							name: "Update worker",
+							type: "survey",
+							fields: [
+								f({ uuid: field, kind: "text", id: "value", label: "Value" }),
+							],
+						},
+					],
+				},
+			],
+		});
+		const [module] = doc.moduleOrder;
+		const [form] = doc.formOrder[module];
+		doc.forms[form].caseOperations = [
+			{
+				action: "update",
+				id: "worker",
+				uuid: testUuid("worker-facet-operation"),
+				caseType: "commcare-user",
+				target: { kind: "worker-record" },
+				[facet]: term(formField(field)),
+			},
+		];
+		expect(workerRecordRequirements(doc)).toEqual([
+			{ formUuid: form, name: "Update worker", reads: false, writes: true },
+		]);
+		expect(section(artifact({ doc }), "worker-record").steps).toHaveLength(1);
+		const entry = { kind: "form", module, form } as const;
+		expect(entryDatumSupplies(doc, entry).refs).toContainEqual({
+			ref: { kind: "worker-record" },
+			scalar: true,
+		});
+	},
+);
+
 describe("the distance search section", () => {
 	const NEAR = testUuid("distance-near"),
 		NEAR_VILLAGE = testUuid("distance-near-village");
@@ -1150,7 +1208,7 @@ describe("the distance search section", () => {
 			},
 		]);
 		expect(result.caveats[0]).toBe(
-			"The Data Dictionary and its data types come with the Advanced and Enterprise plans. On other plans, CommCare HQ's search can't find these cases by distance.",
+			"The Data Dictionary’s GPS data type comes with the Advanced and Enterprise plans. CommCare HQ also indexes the project space’s case-location property.",
 		);
 	});
 

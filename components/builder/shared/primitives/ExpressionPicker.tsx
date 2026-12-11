@@ -72,12 +72,12 @@ import {
 	acceptsType,
 	admitsValueExpressionKind,
 	coalesce,
-	dateAdd,
 	dateAddOperandConstraint,
 	type Expression,
 	formField,
 	ifExpr,
 	input,
+	insideRowQuery,
 	literal,
 	now,
 	prop,
@@ -91,7 +91,12 @@ import {
 } from "@/lib/domain/expression";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { platformPickerLine } from "@/lib/domain/platforms";
-import { hasCountableRelation } from "../cards/expression/CountCard";
+import {
+	hasCountableRelation,
+	relatedSearchCount,
+	searchDeviceCountAvailable,
+} from "../cards/expression/CountCard";
+import { functionCallDefault } from "../cards/expression/FunctionCallCard";
 import { tableLookupDefault } from "../cards/expression/TableLookupCard";
 import {
 	TermCard,
@@ -241,6 +246,29 @@ export function ExpressionPicker(props: ExpressionPickerProps) {
 	);
 }
 
+/** The kind menus' context with the gate's verdict on a function standing
+ * where the menu edits (`isAuthorableExpressionKind("call", …)`). */
+function functionMenuContext(
+	ctx: ReturnType<typeof usePredicateEditContext>,
+	path: EditorPath,
+	admitReplacement:
+		| ((next: Expression) => ExpressionChangeAdmission)
+		| undefined,
+) {
+	return {
+		...ctx,
+		admitCall: (candidate: Expression) =>
+			(
+				admitReplacement?.(candidate) ??
+				ctx.admitExpressionChange?.(path, candidate)
+			)?.admitted ?? true,
+		insideRowQuery: insideRowQuery(
+			ctx.expressionContext,
+			ctx.rootExpressionContext,
+		),
+	};
+}
+
 function PreservedExpression() {
 	return (
 		<div role="status" className="text-[13px] text-nova-text-muted">
@@ -280,9 +308,6 @@ function ExpressionPickerBody({
 		readonly source: ExpressionOfKind<"term">;
 		readonly target: ExpressionCardSchema<CardValueKind>;
 	} | null>(null);
-	if (value.kind === "call" && !isAuthorableExpressionKind("call", ctx))
-		return <PreservedExpression />;
-
 	const schema = expressionCardSchemas[value.kind];
 	const Component = schema.component as React.ComponentType<{
 		value: Expression;
@@ -340,8 +365,13 @@ function ExpressionPickerBody({
 			operationScope: ctx.operationScope,
 			ownerValues: ctx.ownerValues,
 			evaluationTarget: ctx.evaluationTarget,
+			insideRowQuery: insideRowQuery(
+				ctx.expressionContext,
+				ctx.rootExpressionContext,
+			),
 		};
 		const typeCtx = editorExpressionContext(ctx);
+		const menuCtx = functionMenuContext(ctx, path, admitReplacement);
 		const pendingTermSourceLabel = termSourceLabel(
 			pendingTermReplacement?.source ?? value,
 		);
@@ -351,7 +381,7 @@ function ExpressionPickerBody({
 					.filter(
 						(schema) =>
 							schema.kind !== "term" &&
-							isAuthorableExpressionKind(schema.kind, ctx),
+							isAuthorableExpressionKind(schema.kind, menuCtx),
 					)
 					.map((s) => {
 						const copy = expressionChoiceCopy(s, editCtx);
@@ -374,6 +404,9 @@ function ExpressionPickerBody({
 										editCtx,
 										constraint,
 										presentation,
+										(next) =>
+											admitReplacement?.(next) ??
+											ctx.admitExpressionChange?.(path, next),
 									))
 								: undefined;
 						const ruleAdmission =
@@ -408,6 +441,9 @@ function ExpressionPickerBody({
 												editCtx,
 												constraint,
 												presentation,
+												(next) =>
+													admitReplacement?.(next) ??
+													ctx.admitExpressionChange?.(path, next),
 											),
 										);
 										return;
@@ -493,6 +529,9 @@ function ExpressionPickerBody({
 											editCtx,
 											constraint,
 											presentation,
+											(next) =>
+												admitReplacement?.(next) ??
+												ctx.admitExpressionChange?.(path, next),
 										),
 									);
 									focusAfterReplacement(replacementFocusFallbackRef.current);
@@ -580,6 +619,17 @@ function expressionChoiceCopy(
 			description: "How many of the worker’s available cases match a condition",
 		};
 	}
+	if (
+		schema.kind === "count" &&
+		searchDeviceCountAvailable(context.expressionContext)
+	) {
+		return {
+			label: "Count rows on this device",
+			description:
+				"How many of the worker’s cases, lookup rows, or places match a condition",
+		};
+	}
+
 	return schema;
 }
 
@@ -708,6 +758,7 @@ export function defaultExpressionForSlot<K extends CardValueKind>(
 	ctx: ExpressionEditContext,
 	constraint: SlotConstraint,
 	presentation: "value" | "subject",
+	admit?: (value: Expression) => ExpressionChangeAdmission | undefined,
 ): Expression {
 	if (schema.kind === "term") {
 		return termSeedForSlot(ctx, constraint, presentation);
@@ -715,10 +766,28 @@ export function defaultExpressionForSlot<K extends CardValueKind>(
 	if (schema.kind === "table-lookup") {
 		return tableLookupDefault(ctx, constraint);
 	}
+	if (schema.kind === "call") {
+		const seed = functionCallDefault(
+			ctx,
+			constraint,
+			(candidate) => admit?.(candidate)?.admitted ?? true,
+			ctx.insideRowQuery === true,
+		);
+		if (seed !== undefined) return seed;
+	}
 
 	// Widen the generic registry return to the discriminated union so the
 	// kind checks below narrow the corresponding AST arm normally.
 	const seed: Expression = schema.defaultValue(ctx);
+	if (
+		seed.kind === "count" &&
+		searchDeviceCountAvailable(ctx.expressionContext) &&
+		admit?.(seed)?.admitted === false
+	) {
+		const related = relatedSearchCount(ctx);
+		if (related && admit(related)?.admitted === true) return related;
+	}
+
 	const branchSeed = () => termSeedForSlot(ctx, constraint, "value");
 
 	if (seed.kind === "if") {
@@ -759,7 +828,7 @@ export function defaultExpressionForSlot<K extends CardValueKind>(
 			!dateConstraint.accepts.has("date") &&
 			dateConstraint.accepts.has("datetime")
 		) {
-			return dateAdd(now(), seed.interval, seed.quantity);
+			return { ...seed, date: now() };
 		}
 	}
 	return seed;
@@ -810,8 +879,13 @@ function KindReplaceMenu({
 		operationScope: ctx.operationScope,
 		ownerValues: ctx.ownerValues,
 		evaluationTarget: ctx.evaluationTarget,
+		insideRowQuery: insideRowQuery(
+			ctx.expressionContext,
+			ctx.rootExpressionContext,
+		),
 	};
 	const typeCtx = editorExpressionContext(ctx);
+	const menuCtx = functionMenuContext(ctx, path, admitReplacement);
 	const currentKind = currentValue.kind;
 	const pendingSourceLabel =
 		pendingReplacement === null
@@ -871,7 +945,7 @@ function KindReplaceMenu({
 								.filter(
 									(schema) =>
 										schema.kind === currentKind ||
-										isAuthorableExpressionKind(schema.kind, ctx),
+										isAuthorableExpressionKind(schema.kind, menuCtx),
 								)
 								.map((schema) => {
 									const copy = expressionChoiceCopy(schema, editCtx);
@@ -899,6 +973,9 @@ function KindReplaceMenu({
 													editCtx,
 													constraint,
 													presentation,
+													(next) =>
+														admitReplacement?.(next) ??
+														ctx.admitExpressionChange?.(path, next),
 												))
 											: undefined;
 									const ruleAdmission = isCurrent
@@ -993,6 +1070,9 @@ function KindReplaceMenu({
 										editCtx,
 										constraint,
 										presentation,
+										(next) =>
+											admitReplacement?.(next) ??
+											ctx.admitExpressionChange?.(path, next),
 									),
 								);
 								if (pending.target.kind === "term") {

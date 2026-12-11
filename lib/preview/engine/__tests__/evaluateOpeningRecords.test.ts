@@ -68,105 +68,157 @@ function fixture() {
 	return { doc, formUuid: form.uuid, context };
 }
 
-it("freezes root case IDs after authored defaults and before HQ's opening assignments", async () => {
-	const key = testUuid("ready-case-key");
-	const first = testUuid("ready-case-first");
-	const second = testUuid("ready-case-second");
-	const doc = buildDoc({
-		appId: "eval",
-		caseTypes: [{ name: "person", properties: [] }],
-		modules: [
+it.each([
+	{ positioned: false, volatile: false },
+	{ positioned: true, volatile: false },
+	{ positioned: true, volatile: true },
+])(
+	"runs root case IDs in the data order (positioned=$positioned, volatile=$volatile)",
+	async ({ positioned, volatile }) => {
+		const key = testUuid("ready-case-key");
+		const computed = testUuid("ready-case-computed");
+		const first = testUuid("ready-case-first");
+		const second = testUuid("ready-case-second");
+		const doc = buildDoc({
+			appId: "eval",
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									uuid: key,
+									id: "key",
+									kind: "text",
+									default_value: volatile
+										? { kind: "call", fn: "uuid", args: [] }
+										: term(literal("initial")),
+								}),
+								f({
+									uuid: computed,
+									id: "computed",
+									kind: "hidden",
+									calculate: concat(
+										term(formField(key)),
+										term(literal("-computed")),
+									),
+								}),
+								...(positioned
+									? [
+											f({
+												kind: "case_change",
+												id: "first",
+												operationUuid: first,
+											}),
+											f({
+												kind: "case_change",
+												id: "second",
+												operationUuid: second,
+											}),
+										]
+									: []),
+							],
+						},
+					],
+				},
+			],
+		});
+		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const form = doc.forms[formUuid];
+		if (!volatile)
+			form.openingAssignments = [
+				{
+					uuid: testUuid("ready-case-preload"),
+					field: key,
+					source: { kind: "own" },
+					property: "case_name",
+				},
+			];
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
 			{
-				name: "People",
+				uuid: first,
+				id: "first",
+				action: "create",
 				caseType: "person",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
-				forms: [
-					{
-						name: "Visit",
-						type: "followup",
-						fields: [
-							f({
-								uuid: key,
-								id: "key",
-								kind: "text",
-								default_value: term(literal("initial")),
-							}),
-						],
-					},
-				],
+				...(positioned && {
+					placement: { kind: "save-to-case", path: ["first"] },
+				}),
+				target: {
+					kind: "new",
+					expr: concat(term(literal("case-")), term(formField(computed))),
+				},
+				name: term(literal("First case")),
 			},
-		],
-	});
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	const form = doc.forms[formUuid];
-	form.openingAssignments = [
-		{
-			uuid: testUuid("ready-case-preload"),
-			field: key,
-			source: { kind: "own" },
-			property: "case_name",
-		},
-	];
-	form.caseOperations = [
-		...(form.caseOperations ?? []),
-		{
-			uuid: first,
-			id: "first",
-			action: "create",
-			caseType: "person",
-			target: {
-				kind: "new",
-				expr: concat(term(literal("case-")), term(formField(key))),
+			{
+				uuid: second,
+				id: "second",
+				action: "create",
+				caseType: "person",
+				...(positioned && {
+					placement: { kind: "save-to-case", path: ["second"] },
+				}),
+				target: {
+					kind: "new",
+					expr: concat(idOf(first), term(literal("-detail"))),
+				},
+				name: term(literal("Second case")),
 			},
-			name: term(literal("First case")),
-		},
-		{
-			uuid: second,
-			id: "second",
-			action: "create",
-			caseType: "person",
-			target: {
-				kind: "new",
-				expr: concat(idOf(first), term(literal("-detail"))),
+		];
+		assertAdmittedPreviewDoc(doc);
+		const identity = previewAsMe({ id: "member", name: "Member" }, doc);
+		if (!identity) throw new Error("Expected the worker's identity.");
+		const cases = { rows: [person("p-1", "after-HQ-preload")], indices: [] };
+		const entryKey = "11111111-1111-4111-8111-111111111111";
+		const device = webAppsDevice();
+		const opened = await evaluateAuthorizedFormOpeningSnapshot(
+			doc,
+			{ formUuid, caseIds: ["p-1"], answers: [] },
+			{
+				identity,
+				device,
+				cases,
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
 			},
-			name: term(literal("Second case")),
-		},
-	];
-	assertAdmittedPreviewDoc(doc);
-	const identity = previewAsMe({ id: "member", name: "Member" }, doc);
-	if (!identity) throw new Error("Expected the worker's identity.");
-	const cases = { rows: [person("p-1", "after-HQ-preload")], indices: [] };
-	const entryKey = "11111111-1111-4111-8111-111111111111";
-	const device = webAppsDevice();
-	const opened = await evaluateAuthorizedFormOpeningSnapshot(
-		doc,
-		{ formUuid, caseIds: ["p-1"], answers: [] },
-		{
-			identity,
-			device,
-			cases,
-			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
-		},
-		{
-			entryKey,
-			includeActivity: false,
-			session: entrySessionData(doc, formUuid, {
-				appId: doc.appId,
+			{
 				entryKey,
-				boundCases: [{ caseId: "p-1" }],
-				menuSelections: {},
-				caseDatabase: cases,
-				session: previewSessionValues(identity, device),
-			}),
-		},
-	);
-	expect(opened.caseCreateIds).toEqual({
-		[first]: "case-initial",
-		[second]: "case-initial-detail",
-	});
-});
+				includeActivity: false,
+				session: entrySessionData(doc, formUuid, {
+					appId: doc.appId,
+					entryKey,
+					boundCases: [{ caseId: "p-1" }],
+					menuSelections: {},
+					caseDatabase: cases,
+					session: previewSessionValues(identity, device),
+				}),
+			},
+		);
+		const defaultAnswer = opened.openingCheckpoint?.state["/data/key"]?.value;
+		if (volatile) expect(defaultAnswer).toMatch(/^[0-9a-f-]{36}$/);
+		else expect(defaultAnswer).toBe("after-HQ-preload");
+		const id = volatile
+			? `case-${defaultAnswer}-computed`
+			: positioned
+				? "case-initial-computed"
+				: "case-";
+		expect(opened.caseCreateIds).toEqual({
+			[first]: id,
+			[second]: `${id}-detail`,
+		});
+	},
+);
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
 	try {
@@ -179,6 +231,69 @@ async function refusal(promise: Promise<unknown>): Promise<string> {
 }
 
 describe("a form check of a form that keeps its own opening choices", () => {
+	it.each(["expression", "worker-record"] as const)(
+		"evaluates a shared form on the record its %s replacement reaches",
+		async (source) => {
+			const { doc, formUuid, context } = fixture();
+			const menu = doc.moduleOrder[0];
+			const shared = testUuid("evaluate-shared-entry");
+			const parent = doc.forms[formUuid];
+			const choices = parent.caseSelections;
+			const primary = choices?.findLast(
+				({ source }) => source.kind === "choose",
+			);
+			if (!choices || !primary)
+				throw new Error("The fixture needs a primary selection.");
+			doc.forms[shared] = {
+				uuid: shared,
+				name: "Shared visit",
+				id: "shared_visit",
+				type: parent.type,
+				shadowOf: {
+					form: formUuid,
+					selections: choices.map((choice) => ({
+						kind: "replace",
+						selection: choice.uuid,
+						caseType:
+							choice === primary && source === "worker-record"
+								? "commcare-user"
+								: choice.caseType,
+						source:
+							choice === primary
+								? source === "worker-record"
+									? { kind: "worker-record" }
+									: { kind: "expression", value: term(literal("replacement")) }
+								: choice.source,
+					})),
+				},
+			};
+			doc.formOrder[menu].push(shared);
+			doc.fieldOrder[shared] = [];
+			const actual: CaseRow = {
+				...person("replacement", "Emergency visit"),
+				case_type: source === "worker-record" ? "commcare-user" : "visit",
+				properties: source === "worker-record" ? { hq_user_id: "member" } : {},
+			};
+			const result = await evaluateFormSnapshot(
+				doc,
+				{
+					formUuid: shared,
+					answers: [{ path: "quick_note", value: "Seen" }],
+					openingRecords: [{ name: "Person to visit", caseId: "p-1" }],
+				},
+				{
+					...context,
+					cases: { ...context.cases, rows: [...context.cases.rows, actual] },
+				},
+			);
+			expect(result.valid).toBe(true);
+			expect(result.submission).toMatchObject({
+				kind: "followup",
+				caseIds: ["replacement"],
+			});
+		},
+	);
+
 	it("opens on the records named for its choices, its own record the one it opens on", async () => {
 		const { doc, formUuid, context } = fixture();
 		const result = await evaluateFormSnapshot(

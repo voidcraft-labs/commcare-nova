@@ -297,7 +297,7 @@ describe("planCaseSelectionChange", () => {
 			}),
 		).toEqual({
 			ok: true,
-			clearsPersistentTile: false,
+			willHidePersistentTile: false,
 			mutations: [
 				{
 					kind: "setCaseListMeta",
@@ -318,7 +318,7 @@ describe("planCaseSelectionChange", () => {
 		);
 		expect(plan).toEqual({
 			ok: true,
-			clearsPersistentTile: false,
+			willHidePersistentTile: false,
 			mutations: [
 				{
 					kind: "setCaseListMeta",
@@ -330,7 +330,7 @@ describe("planCaseSelectionChange", () => {
 		expect(JSON.parse(JSON.stringify(plan))).toEqual(plan);
 	});
 
-	it("removes only persistent form tiles when multiple selection is enabled", () => {
+	it("keeps the tile setting while several-case selection hides it above forms", () => {
 		expect(
 			planCaseSelectionChange(
 				moduleWith({
@@ -344,14 +344,13 @@ describe("planCaseSelectionChange", () => {
 			),
 		).toEqual({
 			ok: true,
-			clearsPersistentTile: true,
+			willHidePersistentTile: true,
 			mutations: [
 				{
 					kind: "setCaseListMeta",
 					uuid: MODULE_UUID,
 					patch: {
 						selection: { kind: "multiple", maximum: 25 },
-						tile: { grouping: { identifier: "parent", headerRows: 1 } },
 					},
 				},
 			],
@@ -367,7 +366,7 @@ describe("planCaseSelectionChange", () => {
 				}),
 				{ kind: "multiple", maximum: 3 },
 			),
-		).toEqual({ ok: true, mutations: [], clearsPersistentTile: false });
+		).toEqual({ ok: true, mutations: [], willHidePersistentTile: false });
 	});
 });
 
@@ -429,13 +428,12 @@ describe("planCaseSelectionTransition", () => {
 				uuid: TARGET_MODULE_UUID,
 				patch: {
 					selection: { kind: "multiple", maximum: 12 },
-					tile: {},
 				},
 			},
 		]);
 		expect(plan.transitions[1]).toMatchObject({
 			moduleUuid: TARGET_MODULE_UUID,
-			clearsPersistentTile: true,
+			willHidePersistentTile: true,
 		});
 	});
 

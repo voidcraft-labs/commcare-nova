@@ -39,7 +39,7 @@
 // `.as("v")` to wrap as a select column; the wider compilers
 // consume via `eb(...)` / `where(...)` / `selectFrom(...)`).
 
-import type { AliasableExpression, Kysely } from "kysely";
+import type { AliasableExpression } from "kysely";
 import { expressionBuilder, sql } from "kysely";
 import {
 	ancestorLevels,
@@ -69,10 +69,19 @@ import {
 	readingCaseMetadataType,
 } from "@/lib/domain/expression/temporalType";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
-import type { RelationPath, Term } from "@/lib/domain/expression/types";
-import { datumRefKey } from "@/lib/domain/expression/types";
+import type {
+	Expression as DomainExpression,
+	RelationPath,
+	Term,
+} from "@/lib/domain/expression/types";
+import { datumRefKey, formNodeReadKey } from "@/lib/domain/expression/types";
+import {
+	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	SYSTEM_DATETIME_CASE_PROPERTIES,
+} from "@/lib/domain/standardCaseProperties";
 import { AbsentWorkerFieldError } from "../errors";
-import { bindOnce, type SharedOperandScope } from "./bindOnce";
+import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
+import { bindOnce, readOnce, type SharedOperandScope } from "./bindOnce";
 import { compileLiteral } from "./compileLiteral";
 import {
 	compileLookupColumnTerm,
@@ -84,7 +93,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "./compileRelationPath";
-import { coreSortNumber, JAVA_TRIMMED_CHARACTERS } from "./coreSortNumber";
+import { coreSortNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	JSONB_READ_OPERATOR_FOR_DATA_TYPE,
@@ -94,7 +103,19 @@ import {
 	type ReservedScalarColumn,
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
-import { javaLocalTimestamp } from "./javaZone";
+import {
+	caseStatusAt,
+	caseTypeAt,
+	compileStoredDate,
+	restoredPropertyText,
+	searchResultCaseText,
+	storedJsonbText,
+} from "./restoredCaseText";
+import {
+	searchIndexedHeaderText,
+	searchIndexedMetadata,
+} from "./searchIndexedProperty";
+import type { SubqueryDb } from "./statementDb";
 import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
@@ -133,10 +154,12 @@ type RuntimeBindingValue = TermBindingValue | FormFieldBindingValue;
  * must thread runtime values before calling the term compiler.
  */
 export interface TermBindings {
-	/** Actual held classes validated for this submission row. */
-	calculatedFieldClasses?: ReadonlyMap<Uuid, ScalarHeld>;
+	calculatedFieldClasses?: ReadonlyMap<Uuid, "string" | "number">;
+	/** The worker’s calculated column locale value supplied by the app. */
+	detailLanguage?: string;
 	/** Values actually reached on the server-verified form entry. */
 	entryDatums?: ReadonlyMap<string, string>;
+	selectedCaseRowId?: string;
 	/** Search-input values keyed by immutable authored identity. */
 	searchInputs?: ReadonlyMap<Uuid, TermBindingValue>;
 
@@ -183,6 +206,14 @@ export interface TermBindings {
 
 	/** Form-local values keyed by stable field UUID (submission contexts only). */
 	formFields?: ReadonlyMap<string, FormFieldBindingValue>;
+	/** The containing expression’s answer rows inside a form path bracket. */
+	originFormFields?: ReadonlyMap<string, FormFieldBindingValue>;
+	/** Physical primary-instance case leaves evaluated by this submission. */
+	formNodes?: ReadonlyMap<string, readonly string[]>;
+	/** The live row positions of this submission's enclosing repeats. */
+	formRepeatPositions?: ReadonlyMap<Uuid, number>;
+	/** Start of the worker’s signed form entry. */
+	formStartedAt?: string;
 
 	/** Case ids created earlier in the same submission, keyed by operation UUID. */
 	operationIds?: ReadonlyMap<string, TermBindingValue>;
@@ -231,6 +262,8 @@ export interface TermBindings {
  * and forwards the rest unchanged into downstream calls.
  */
 export interface TermCompileContext {
+	/** Search results made from index hits omit any same-key custom metadata. */
+	indexedResultIds?: readonly string[];
 	readonly showColumnOwnerName?: boolean;
 	readonly restrictWorkerToRestore?: <QB>(query: QB, alias: string) => QB;
 	readonly workerGroupNames?: string;
@@ -243,11 +276,23 @@ export interface TermCompileContext {
 	 * readable, and how a number becomes a date. Every compile site names it.
 	 */
 	reading: CaseReading;
-	db: Kysely<Database>;
+	/** Completed remote results are a separate instance within the same query. */
+	sealedSearchResults?: true;
+	/** In a live Results page, the records delivered only to support the primary hits. */
+	readonly searchResultSupportingIds?: readonly string[];
+	/** The cases in this Search response, in fixture order before the menu sorts them. */
+	readonly searchResultIds?: readonly string[];
+	/** A surrounding statement supplies the submitted-device metadata column. */
+	deviceCaseMetadata?: true;
+	/** The statement's subquery handle (`statementDb.ts`): every subquery a
+	 * compiler builds starts from it. */
+	db: SubqueryDb;
 	/** First half of the `(app_id, project_id)` tenant pair — forwarded to `compileRelationPath`. */
 	appId: string;
 	/** Second half — the bound Project (tenant). Non-null; forwarded to `compileRelationPath`. */
 	projectId: string;
+	/** The case displayed by a calculated column, outside any nested predicate. */
+	readonly listedCaseAlias?: string;
 	/** The outer query's alias for `cases`. Property reads emit `<anchorAlias>.<col>`. */
 	anchorAlias: string;
 	/**
@@ -282,6 +327,7 @@ export interface TermCompileContext {
 	devicePropertyTypes?: import("../store").DeviceCaseDatabase["propertyTypes"];
 	/** Declared types survive binding values such as the form answer "10". */
 	formFieldTypes?: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
+	formFieldCalculations?: ReadonlyMap<Uuid, DomainExpression>;
 	/**
 	 * What CommCare holds each form answer as, where its type does not say:
 	 * a Hidden Value calculated by a condition holds a yes or no
@@ -325,10 +371,26 @@ export interface TermCompileContext {
 	 * `table-column` terms are legal nowhere else.
 	 */
 	lookupRowScope?: LookupRowScope;
+	/** Fixture place bound inside a record tab, separate from its open case. */
+	locationRowAlias?: string;
 	/** Operands an enclosing predicate compiles once for all its arms
 	 *  (`bindOnce.ts::SharedOperandScope`). */
 	sharedOperands?: SharedOperandScope;
 	bindings: TermBindings;
+}
+
+/** The row an operand compiled under `ctx` reads: the aliases its SQL names
+ *  and the relation and lookup rows it stands on. A shared operand is bound
+ *  only where every arm compiled it at the predicate's own row, so the
+ *  binding names nothing out of its scope (`bindOnce.ts::SharedOperandScope`). */
+export function operandRow(ctx: TermCompileContext): readonly unknown[] {
+	return [
+		ctx.anchorAlias,
+		ctx.relationPathDepth ?? 0,
+		ctx.lookupRowScope,
+		ctx.locationRowAlias,
+		ctx.listedCaseAlias,
+	];
 }
 
 /** SQL has typed runtime bindings and row schemas, without an authored slot. */
@@ -350,6 +412,7 @@ export function recordQueryContextFor(
 			]),
 		),
 		lookupTableId: ctx.lookupRowScope?.tableId as LookupTableId | undefined,
+		locationRow: ctx.locationRowAlias !== undefined,
 		formFieldTypes: ctx.formFieldTypes,
 		...(ctx.formFieldHeld === undefined
 			? {}
@@ -388,12 +451,20 @@ export function compileTerm(
 	switch (term.kind) {
 		case "case-type":
 			return eb.val(term.caseType);
+		case "restored-links":
+		case "choice-row-node":
+		case "search-field-nodes":
+		case "session-context-nodes":
+		case "restored-property":
+			throw new Error(
+				"A property read across restored record types needs a device row.",
+			);
 		case "search-result-field":
 			throw new Error(
 				"A project-space result field requires a search run in its project space.",
 			);
 		case "case-row-type":
-			return (eb as DynamicExprBuilder).ref(`${ctx.anchorAlias}.case_type`);
+			return caseTypeAt(ctx.anchorAlias, ctx.reading);
 		case "choice":
 			throw new Error(
 				compilerBugMessage({
@@ -403,14 +474,49 @@ export function compileTerm(
 						"The operation program builder resolves each `choice` to the text literal the XForm prints, from the committed document, before the program reaches the store; no other Postgres slot admits a static-select read.",
 				}),
 			);
+		case "selected-case-row-id":
+			return compileBoundValue(
+				ctx.bindings.selectedCaseRowId,
+				"selected case iteration ID",
+			);
 		case "session-datum":
 			return eb.cast(eb.val(chosenCaseId(term, ctx)), "text");
-		case "form-node":
+		case "location-field": {
+			const alias = ctx.locationRowAlias;
+			if (alias === undefined)
+				throw new Error("A Details expression needs its bound place row.");
+			const field = term.field;
+			const body = sql.ref(`${alias}.body`);
+			if (typeof field === "string")
+				return sql<string>`${body} ->> ${field}::text`;
+			const key = "level" in field ? field.level : field.property;
+			const group = "level" in field ? "levels" : "properties";
+			return sql<string>`${body} -> ${group}::text ->> ${key}::text`;
+		}
+		case "form-node": {
+			const name = formNodeReadKey(term);
+			const nodes = ctx.bindings.formNodes?.get(name);
+			// A scalar subquery fails at evaluation if the path reaches
+			// several leaves. An unchosen branch never unpacks them.
+			const value =
+				nodes !== undefined && nodes.length > 1
+					? sql`(select value from jsonb_array_elements_text(${JSON.stringify(nodes)}::jsonb) as leaf(value))`
+					: compileBoundValue(
+							nodes === undefined ? undefined : (nodes[0] ?? null),
+							`form node ${name}`,
+						);
+			return eb.cast(
+				value,
+				term.node.kind === "form-case-effect" &&
+					term.node.facet.role === "modified-at"
+					? "timestamptz"
+					: "text",
+			);
+		}
 		case "case-index":
 		case "repeat-row":
 		case "location-level":
 		case "worker-group-field":
-		case "location-field":
 		case "form-case":
 			throw new Error(
 				compilerBugMessage({
@@ -429,13 +535,20 @@ export function compileTerm(
 						"The checker admits `capture-link` only as the whole value a case change saves, and Preview leaves that save unwritten, so the operation program never carries it.",
 				}),
 			);
-		case "prop":
+		case "prop": {
+			if (term.searchStoredKey) return compileStoredText(term, ctx);
+			const propertyContext = term.listedCase
+				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
+				: ctx;
 			return displayedCaseProperty(
 				term.property,
-				compilePropertyRef(term, ctx),
-				ctx,
+				compilePropertyRef(term, propertyContext),
+				propertyContext,
 			);
+		}
 		case "literal":
+			if (ctx.reading === "casedb" && term.data_type === "time")
+				return eb.cast(eb.val(term.value), "text");
 			return compileLiteral(term);
 		case "input":
 			return compileBoundRef(
@@ -484,10 +597,11 @@ export function compileTerm(
 				`session context field '${term.field}'`,
 				"",
 			);
-		case "field":
+		case "field": {
+			const bracket = ctx.bindings.originFormFields !== undefined;
 			if (
 				term.role !== undefined ||
-				term.spelling !== undefined ||
+				(!bracket && term.spelling !== undefined) ||
 				term.filters !== undefined
 			)
 				throw new Error(
@@ -499,22 +613,23 @@ export function compileTerm(
 							"Only a plain field read, bound to its answer through `TermBindings.formFields`, reaches an operation program.",
 					}),
 				);
+			const answers =
+				term.spelling === "current"
+					? ctx.bindings.originFormFields
+					: ctx.bindings.formFields;
 			// Hidden calculations retain the instance's lexical text even when
 			// their inferred answer type is multi-select. Use the canonical
 			// semantic type, not the visible question kind, at the SQL boundary.
 			if (ctx.formFieldTypes?.get(term.uuid) === "multi_select") {
-				const value = ctx.bindings.formFields?.get(term.uuid);
+				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(
 						eb.val(JSON.stringify(value.split(/\s+/).filter(Boolean))),
 						"jsonb",
 					);
 			}
-			return compileBoundRef(
-				term.uuid,
-				ctx.bindings.formFields,
-				`form field '${term.uuid}'`,
-			);
+			return compileBoundRef(term.uuid, answers, `form field '${term.uuid}'`);
+		}
 		case "table-column":
 			return compileLookupColumnTerm(term, ctx);
 		case "fixed-location":
@@ -714,7 +829,7 @@ export function compileChosenCaseProperty(
 		readonly property: string;
 	},
 	ctx: TermCompileContext,
-	readAs: PropertyRead = "typed",
+	reading: PropertyRead = "typed",
 ): AliasableExpression<unknown> {
 	const { caseType, property } = read;
 	const caseId = eb.cast<string>(eb.val(chosenCaseId(read.datum, ctx)), "text");
@@ -723,13 +838,94 @@ export function compileChosenCaseProperty(
 		caseType,
 		property,
 		ctx,
-		read: readAs,
+		read: reading,
 	});
+	return restoredCaseValue(
+		ctx,
+		caseId,
+		compileReadingDate(value, property, ctx),
+		caseType,
+	);
+}
+
+/** An ID selects one case in the worker restore. Attribute and child names
+ * address different data even when the two spellings coincide. */
+export function compileRestoredCaseLeaf(
+	leaf: Extract<Term, { kind: "restored-property" }>,
+	id: AliasableExpression<unknown>,
+	ctx: TermCompileContext,
+) {
+	return restoredCaseValue(
+		ctx,
+		eb.cast<string>(id, "text"),
+		compileCaseInstanceLeaf(leaf, ctx, CHOSEN_CASE_ALIAS, "casedb"),
+	);
+}
+
+/** A physical leaf of the current case, preserving the distinction between
+ * an absent node and a node whose value is empty. */
+export function compileCaseInstanceLeaf(
+	leaf: { name: string; attribute?: true },
+	ctx: TermCompileContext,
+	alias = ctx.anchorAlias,
+	reading = ctx.reading,
+): AliasableExpression<unknown> {
+	const raw = (
+		property: string,
+		storage: "properties" | "saved_case_properties" = "properties",
+	) =>
+		casePropertyText(
+			alias,
+			property,
+			reading,
+			storedJsonbText(`${alias}.${storage}`, property, true),
+			ctx,
+			// A child named owner_id is distinct from the device owner attribute.
+			property === "owner_id",
+		);
+	const { name, attribute } = leaf;
+	if (!attribute && name === "status")
+		return raw(name, "saved_case_properties");
+	if (attribute && (name === "category" || name === "state"))
+		return eb.fn("coalesce", [
+			raw(name),
+			raw(name === "category" ? "patient_type" : "current_status"),
+		]);
+	const column = RESERVED_SCALAR_COLUMN_BY_PROPERTY.get(name);
+	if (
+		column &&
+		(attribute ||
+			[
+				"case_name",
+				"date_opened",
+				"last_modified",
+				"external_id",
+				"location_id",
+			].includes(name))
+	) {
+		const value = reservedColumnRead(
+			alias,
+			column,
+			name,
+			"typed",
+			reading,
+			ctx,
+		);
+		return compileReadingDate(value, name, ctx);
+	}
+	return raw(name);
+}
+
+function restoredCaseValue(
+	ctx: TermCompileContext,
+	caseId: AliasableExpression<string>,
+	value: AliasableExpression<unknown>,
+	caseType?: string,
+): AliasableExpression<unknown> {
 	let query = ctx.db
 		.selectFrom(`cases as ${CHOSEN_CASE_ALIAS}`)
 		.where(`${CHOSEN_CASE_ALIAS}.app_id`, "=", ctx.appId)
 		.where(`${CHOSEN_CASE_ALIAS}.project_id`, "=", ctx.projectId)
-		.where(`${CHOSEN_CASE_ALIAS}.case_type`, "=", caseType)
 		.where((builder) =>
 			builder(builder.ref(`${CHOSEN_CASE_ALIAS}.case_id`), "=", caseId),
 		)
@@ -747,8 +943,10 @@ export function compileChosenCaseProperty(
 				),
 			),
 		)
-		.select(compileReadingDate(value, property, ctx).as("value"))
+		.select(value.as("value"))
 		.limit(1);
+	if (caseType !== undefined)
+		query = query.where(caseTypeAt(CHOSEN_CASE_ALIAS, "casedb"), "=", caseType);
 	if (ctx.restrictToRestoreScope !== undefined)
 		query = ctx.restrictToRestoreScope(query, CHOSEN_CASE_ALIAS);
 	return query as unknown as AliasableExpression<unknown>;
@@ -759,9 +957,10 @@ export function compileChosenCaseProperty(
 const CHOSEN_CASE_ALIAS = "chosen_case";
 
 /** Worker-record reads use the same tenant and held-row boundary as case reads.
- * The row answers when there is one, a property it lacks reading `''`; with no
- * row, the read is the bound derived record's value (`workerRecordWithoutRow`),
- * else `''`. */
+ * The worker's record answers when it is the only one carrying the worker's
+ * id and the worker owns it, a property it lacks reading `''`; otherwise the
+ * read is the bound derived record's value (`workerRecordWithoutRow`), else
+ * `''`, as a form reads the record. */
 function compileWorkerProperty(
 	field: string,
 	ctx: TermCompileContext,
@@ -783,6 +982,28 @@ function compileWorkerProperty(
 				builder.ref("worker_case.properties", "->>").key("hq_user_id"),
 				"=",
 				userId,
+			),
+		)
+		// As a form reads it (`PostgresCaseStore.workerRecordInSnapshot`): the
+		// worker owns the record and no other record carries the worker's id.
+		.where("worker_case.owner_id", "=", userId)
+		.where(({ not, exists, selectFrom }) =>
+			not(
+				exists(
+					selectFrom("cases as worker_twin")
+						.select("worker_twin.case_id")
+						.where("worker_twin.app_id", "=", ctx.appId)
+						.where("worker_twin.project_id", "=", ctx.projectId)
+						.where("worker_twin.case_type", "=", USERCASE_CASE_TYPE)
+						.where((builder) =>
+							builder(
+								builder.ref("worker_twin.properties", "->>").key("hq_user_id"),
+								"=",
+								userId,
+							),
+						)
+						.whereRef("worker_twin.case_id", "<>", "worker_case.case_id"),
+				),
 			),
 		)
 		.where(({ not, exists, selectFrom }) =>
@@ -865,6 +1086,34 @@ function compilePropertyRef(
 ): AliasableExpression<unknown> {
 	const { property, via } = term;
 	const caseType = term.caseType ?? ctx.currentCaseType;
+	const isSelfVia = via === undefined || via.kind === "self";
+	const reserved =
+		caseType === undefined && isSelfVia
+			? reservedColumnFor(property, ctx)
+			: undefined;
+	if (reserved !== undefined)
+		return compileReadingDate(
+			reservedColumnRead(
+				ctx.anchorAlias,
+				reserved,
+				property,
+				"typed",
+				ctx.reading,
+				ctx,
+			),
+			property,
+			ctx,
+		);
+	if (caseType === undefined && ctx.reading === "search" && isSelfVia)
+		return compileReadingDate(
+			compileSelfViaPropertyRef({
+				anchorAlias: ctx.anchorAlias,
+				property,
+				ctx,
+			}),
+			property,
+			ctx,
+		);
 	if (caseType === undefined)
 		throw new Error(
 			compilerBugMessage({
@@ -872,7 +1121,6 @@ function compilePropertyRef(
 				invariant: "a server property read compiled without its record type",
 			}),
 		);
-	const isSelfVia = via === undefined || via.kind === "self";
 
 	const value = isSelfVia
 		? compileSelfViaPropertyRef({
@@ -896,10 +1144,15 @@ function compilePropertyRef(
  * The reading's class for a system date, applied outside the scalar subquery
  * so parent reads take it too:
  *
- * - `casedb`: both `date_opened` and `last_modified` are the viewer's
- *   calendar date of the stored instant, as Core's casedb holds `DateData`
- *   (`CaseInstanceTreeElement` builds both from the case's `Date` fields),
- *   read as `java.util.TimeZone` reads the zone (`javaLocalTimestamp`).
+ * - `casedb`: the UTC calendar day of each instant, as a device reads a
+ *   fresh restore in any zone. HQ restores `date_opened` as the UTC date and
+ *   `date_modified` as UTC text with `Z`; Core's `DateUtils.parseDateTime`
+ *   keeps the text's date fields and moves only the clock into the device's
+ *   zone (`parseTimeAndStore`), so `CaseChildElement`'s `DateData` rounds
+ *   both to the UTC day on Android and in Formplayer's browser zone alike
+ *   (`proof/native/core/RestoredCaseDayRuntimeTest.java`). The signed
+ *   submission projection supplies the device's date when that case was
+ *   edited locally.
  * - `results`: `date_opened` is the UTC calendar date of `opened_on`, the
  *   text HQ's results instance carries (`json_format_date`); `last_modified`
  *   stays its instant.
@@ -912,12 +1165,8 @@ function compileReadingDate(
 	ctx: TermCompileContext,
 ): AliasableExpression<unknown> {
 	if (!isCalendarPropertyUnder(ctx.reading, property)) return value;
-	if (ctx.reading !== "casedb")
-		return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
-	return eb.cast(
-		javaLocalTimestamp(sqlViewerTimeZone(ctx.bindings.viewerTimeZone), value),
-		"date",
-	);
+	// Both dates in a fresh device snapshot read as the day of HQ's UTC text.
+	return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
 }
 
 /** Whether a reading holds this standard property as a calendar date. */
@@ -967,12 +1216,14 @@ const CLOSED_ON_COLUMN: ReservedScalarColumn = {
  */
 function compileSelfViaPropertyRef(args: {
 	anchorAlias: string;
-	caseType: string;
+	caseType?: string;
 	property: string;
 	ctx: TermCompileContext;
 	read?: PropertyRead;
 }): AliasableExpression<unknown> {
 	const { anchorAlias, caseType, property, ctx, read = "typed" } = args;
+	if (read === "search-stored-key")
+		return indexedStoredKey(anchorAlias, property);
 	const reserved = reservedColumnFor(property, ctx);
 	if (reserved !== undefined) {
 		return reservedColumnRead(
@@ -984,7 +1235,10 @@ function compileSelfViaPropertyRef(args: {
 			ctx,
 		);
 	}
-	const dataType = lookupDataType(caseType, property, ctx.caseTypeSchemas);
+	const dataType =
+		caseType === undefined
+			? "text"
+			: lookupDataType(caseType, property, ctx.caseTypeSchemas);
 	return jsonbColumnRead({
 		types: ctx,
 		sourceAlias: anchorAlias,
@@ -1057,7 +1311,9 @@ function compileNonSelfViaPropertyRef(args: {
 	const leafAlias = compiledPath.leafAlias;
 	const leafReserved = reservedColumnFor(property, ctx);
 	let innerRead: AliasableExpression<unknown>;
-	if (leafReserved !== undefined) {
+	if (read === "search-stored-key") {
+		innerRead = indexedStoredKey(leafAlias, property);
+	} else if (leafReserved !== undefined) {
 		innerRead = reservedColumnRead(
 			leafAlias,
 			leafReserved,
@@ -1083,7 +1339,13 @@ function compileNonSelfViaPropertyRef(args: {
 						leafAlias,
 						property,
 						ctx.reading,
-						storedJsonbText(`${leafAlias}.properties`, property, true),
+						hideSearchMetadataShadow(
+							leafAlias,
+							property,
+							ctx.reading,
+							storedJsonbText(`${leafAlias}.properties`, property, true),
+							ctx,
+						),
 						ctx,
 					)
 				: jsonbColumnRead({
@@ -1141,51 +1403,44 @@ function jsonbColumnRead(args: {
 }): AliasableExpression<unknown> {
 	const { sourceAlias, property, dataType, read = "typed" } = args;
 	const propertiesRef = `${sourceAlias}.properties` as const;
-	if (read === "stored-text")
-		return casePropertyText(
+	const stripShadow = (value: AliasableExpression<unknown>) =>
+		hideSearchMetadataShadow(
 			sourceAlias,
 			property,
 			args.reading,
-			storedJsonbText(propertiesRef, property, dataType === "multi_select"),
+			value,
 			args.types,
 		);
-	// Core's dynamic case-id leaf resolves to the opaque ID, irrespective
-	// of the declared type of the property that put the leaf on the case.
-	if (
-		args.reading === "casedb" &&
-		(property === "case-id" || property === "userid")
-	) {
+	// A case restore holds lexical XML text regardless of the property's
+	// present declaration. Retyping can leave a scalar or a choice array here.
+	if (read === "stored-text" || args.reading === "casedb") {
 		const text = casePropertyText(
 			sourceAlias,
 			property,
 			args.reading,
-			storedJsonbText(propertiesRef, property, true),
+			stripShadow(
+				storedJsonbText(
+					propertiesRef,
+					property,
+					args.reading === "casedb" || dataType === "multi_select",
+				),
+			),
 			args.types,
 		);
-		if (dataType === "int" || dataType === "decimal") {
-			const [number] = coreSortNumber(text, "decimal", args.viewerTimeZone);
-			return sql`nullif(${number}, 'NaN'::double precision)`;
+		if (read === "stored-text") return text;
+		if (dataType === "int" || dataType === "decimal")
+			return compileDeviceCaseNumber(text, args.viewerTimeZone);
+		const isOpaqueLeaf = property === "case-id" || property === "userid";
+		if (dataType === "multi_select") {
+			if (isOpaqueLeaf) return sql`to_jsonb(string_to_array(${text}, ' '))`;
+			const stored = (eb as DynamicExprBuilder)
+				.ref(propertiesRef, "->")
+				.key(property);
+			return sql`case when jsonb_typeof(${stored}) = 'array' then ${stored}
+				else to_jsonb(nullif(${text}, '')) end`;
 		}
-		if (dataType === "multi_select")
-			return sql`to_jsonb(string_to_array(${text}, ' '))`;
 		if (dataType === "datetime") return compileStoredInstant(text);
-		if (dataType === "date" || dataType === "time") {
-			const pattern =
-				dataType === "date"
-					? "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-					: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?$";
-			return eb
-				.case()
-				.when(
-					eb.and([
-						eb(text, "~", eb.val(pattern)),
-						eb.fn<boolean>("pg_input_is_valid", [text, eb.val(dataType)]),
-					]),
-				)
-				.then(eb.cast(text, dataType))
-				.else(eb.val(null))
-				.end();
-		}
+		if (dataType === "date") return compileStoredDate(text);
 		return text;
 	}
 	const cast = POSTGRES_CAST_FOR_DATA_TYPE[dataType];
@@ -1193,34 +1448,61 @@ function jsonbColumnRead(args: {
 	// Type-erased: the runtime alias prefix can't be enumerated
 	// against `Database` statically, but every concrete site names
 	// a `cases`-shaped row at the alias position.
-	const raw = (eb as DynamicExprBuilder)
-		.ref(propertiesRef, readOperator)
-		.key(property);
-	if (dataType === "int" || dataType === "decimal") {
-		if (args.reading === "search")
-			return sql`case when pg_input_is_valid(${raw}, 'numeric') then
-				nullif((${raw})::numeric, 'NaN'::numeric) end`;
-		// The declared type decides what Nova accepts for new writes. A
-		// worker's XPath reads the text currently in the restored row, even
-		// when its application has changed before storage catches up.
-		const text = casePropertyText(
-			sourceAlias,
-			property,
-			args.reading,
-			raw,
-			args.types,
-		);
-		const [parsed] = coreSortNumber(text, "decimal", args.viewerTimeZone);
-		return sql`nullif(${parsed}, 'NaN'::double precision)`;
-	}
+	const raw = stripShadow(
+		(eb as DynamicExprBuilder).ref(propertiesRef, readOperator).key(property),
+	);
 	const jsonRead =
 		readOperator === "->>"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
+	if (
+		args.reading === "search" &&
+		(dataType === "int" || dataType === "decimal")
+	) {
+		// HQ's Search index reads each leaf as a double and ignores malformed
+		// values. A type change can leave arbitrary text in this property.
+		// The leaf is read once (`readOnce`).
+		return readOnce(
+			"search_number_leaf",
+			jsonRead,
+			(
+				leaf,
+			) => sql`case when pg_input_is_valid(${leaf}, 'double precision') then
+			case when abs((${leaf})::double precision) < 'Infinity'::double precision
+				then (${leaf})::double precision end end`,
+		);
+	}
+	if (dataType === "int" || dataType === "decimal") {
+		// Numeric consumers see the restored text even when the declaration
+		// has changed. Keep Java's binary64 result for ordered comparisons.
+		return compileDeviceCaseNumber(jsonRead, args.viewerTimeZone);
+	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
-	if (dataType === "date")
-		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);
+	if (dataType === "multi_select")
+		return readOnce(
+			"selection_leaf",
+			jsonRead,
+			(leaf) => sql`case when jsonb_typeof(${leaf}) = 'string'
+			then to_jsonb(string_to_array(nullif(${leaf} #>> '{}', ''), ' '))
+			else ${leaf} end`,
+		);
+	if (dataType === "date") return compileStoredDate(jsonRead);
+	if (dataType === "time")
+		return readOnce(
+			"time_leaf",
+			jsonRead,
+			(leaf) => sql`case when pg_input_is_valid(${leaf}, 'time')
+			then (${leaf})::time end`,
+		);
 	return eb.cast(jsonRead, cast);
+}
+
+function compileDeviceCaseNumber(
+	text: AliasableExpression<unknown>,
+	viewerTimeZone: string | undefined,
+): AliasableExpression<unknown> {
+	const [number] = coreSortNumber(text, "decimal", viewerTimeZone);
+	return sql`nullif(${number}, 'NaN'::double precision)`;
 }
 
 /**
@@ -1269,89 +1551,47 @@ function compileStoredInstant(
  * the case holds, exactly as stored, for the reads HQ answers with exact text
  * terms (`compileStoredText`).
  */
-type PropertyRead = "typed" | "stored-text";
-
-/**
- * A JSONB property's stored text: `->>`, uncast, so `'5'` stays `'5'` and
- * `'5.0'` is not it. A multi-select's stored JSONB array reads as its
- * choices joined by single spaces, the text a device stores for one (and a
- * scalar string under that key, from a row written before the property was a
- * multi-select, reads as itself).
- */
-export function storedJsonbText(
-	propertiesRef: string,
-	property: string,
-	readArray: boolean,
-): AliasableExpression<unknown> {
-	const text = (eb as DynamicExprBuilder)
-		.ref(propertiesRef, "->>")
-		.key(property);
-	if (!readArray) return text;
-	const json = (eb as DynamicExprBuilder)
-		.ref(propertiesRef, "->")
-		.key(property);
-	return eb
-		.case()
-		.when(eb(eb.fn("jsonb_typeof", [json]), "=", eb.val("array")))
-		.then(
-			sql<string>`(select string_agg(choice, ' ' order by ordinality) from jsonb_array_elements_text(${json}) with ordinality as listed(choice, ordinality))`,
-		)
-		.else(text)
-		.end();
-}
+type PropertyRead =
+	| "typed"
+	| "stored-text"
+	| "search-stored-key"
+	| "search-nested-header";
 
 type DeviceTextTypes = Pick<
 	TermCompileContext,
-	"appId" | "caseTypeSchemas" | "devicePropertyTypes"
+	"appId" | "caseTypeSchemas" | "devicePropertyTypes" | "indexedResultIds"
 >;
 
-/** HQ search keeps the stored spelling. Core reads a trimmed XML leaf,
- * with its own special slots for a case's ID and user. */
+function hideSearchMetadataShadow(
+	alias: string,
+	property: string,
+	reading: CaseReading,
+	value: AliasableExpression<unknown>,
+	types: DeviceTextTypes,
+): AliasableExpression<unknown> {
+	return reading === "results" &&
+		types.indexedResultIds &&
+		searchIndexedMetadata(property)
+		? sql`case when ${scalarColumnRef(alias, "case_id")} <> all(${types.indexedResultIds}::text[]) then ${value} end`
+		: value;
+}
+
+/** HQ Search keeps the stored spelling. Core reads the restored XML leaf. */
 function casePropertyText(
 	alias: string,
 	property: string,
 	reading: CaseReading,
 	raw: AliasableExpression<unknown>,
 	types: DeviceTextTypes,
+	literalOwnerChild = false,
 ): AliasableExpression<unknown> {
 	if (reading === "results" && property === "owner_id")
 		return sql`coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")})`;
-	if (reading === "search") return raw;
-	const properties = scalarColumnRef(alias, "properties");
-	let value = raw;
-	if (reading === "casedb" && property === "case-id") {
-		return sql`case when jsonb_exists(${properties}, 'case-id') then ${scalarColumnRef(alias, "case_id")} end`;
-	}
-	const owner =
-		reading === "casedb" && (property === "owner_id" || property === "userid");
-	const key = owner ? "userid" : property;
-	if (owner) value = storedJsonbText(`${alias}.properties`, key, true);
-	const decimalTypes = [...types.caseTypeSchemas.values()]
-		.filter((type) =>
-			type.properties.some(
-				(field) => field.name === key && field.data_type === "decimal",
-			),
-		)
-		.map((type) => type.name);
-	const json = (eb as DynamicExprBuilder)
-		.ref(`${alias}.properties`, "->")
-		.key(key);
-	const caseType = scalarColumnRef(alias, "case_type");
-	const isDecimal =
-		types.devicePropertyTypes === undefined
-			? sql`(select (decl.schema->'properties'->${key}::text->>'type') = 'number'
-			from case_type_schemas decl where decl.app_id = ${types.appId} and decl.case_type = ${caseType})`
-			: sql`(${JSON.stringify(types.devicePropertyTypes)}::jsonb->${caseType}->>${key}::text) = 'decimal'`;
-	value = sql`case when jsonb_typeof(${json}) = 'number' and
-		coalesce(${isDecimal}, ${caseType} = any(${decimalTypes}::text[]))
-		then public.nova_device_decimal_text((${json})::float8) else ${value} end`;
-	if (owner) {
-		value = sql`case when jsonb_exists(${properties}, 'userid') then ${value}
-			else coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")}) end`;
-	}
 	return reading === "casedb"
-		? eb.fn("btrim", [value, eb.val(JAVA_TRIMMED_CHARACTERS)])
-		: value;
+		? restoredPropertyText(alias, property, types, raw, literalOwnerChild)
+		: reading === "results"
+			? searchResultCaseText(alias, property, types, raw)
+			: raw;
 }
 
 /** A reserved column as the read asks for it. Only a text column has stored
@@ -1362,7 +1602,8 @@ function reservedColumnRead(
 	property: string,
 	read: PropertyRead,
 	reading: CaseReading,
-	types: DeviceTextTypes,
+	types: DeviceTextTypes &
+		Pick<TermCompileContext, "db" | "bindings" | "deviceCaseMetadata">,
 ): AliasableExpression<unknown> {
 	if (read === "stored-text" && !reserved.blankable)
 		throw new Error(
@@ -1373,7 +1614,35 @@ function reservedColumnRead(
 					"Only a list of values reads a property's stored text, and CSQL representability refuses a list opposite a system date (`representability.ts::admitsValueList`).",
 			}),
 		);
-	const value = scalarColumnRef(alias, reserved.column);
+	const value =
+		property === "status"
+			? caseStatusAt(alias)
+			: scalarColumnRef(alias, reserved.column);
+	if (read === "search-nested-header")
+		return searchIndexedHeaderText(
+			value,
+			SYSTEM_DATETIME_CASE_PROPERTIES.has(property),
+		);
+	if (property === "status") return value;
+	if (
+		reading === "casedb" &&
+		(types.deviceCaseMetadata || readsSubmittedDeviceCases(types.db))
+	) {
+		const metadata = sql.ref(`${alias}.__nova_device_case_metadata`);
+		const localDay =
+			property === "date_opened"
+				? "deviceLocalOpenedOn"
+				: property === "last_modified"
+					? "deviceLocalModifiedOn"
+					: undefined;
+		if (localDay !== undefined) {
+			const zone = sqlViewerTimeZone(types.bindings.viewerTimeZone);
+			// The outer date read drops the time in UTC. For an un-synced
+			// case, first project the local clock in that same timestamp type.
+			return sql`case when (${metadata} ->> ${localDay})::boolean
+				then timezone('UTC', timezone(${zone}, ${value})) else ${value} end`;
+		}
+	}
 	return reserved.blankable &&
 		["case_name", "external_id", "owner_id", "location_id"].includes(property)
 		? casePropertyText(alias, property, reading, value, types)
@@ -1390,14 +1659,66 @@ function reservedColumnRead(
  * so no item is read as a number, date or time first. A relation read is the
  * same correlated scalar subquery a typed read takes.
  */
+function indexedStoredKey(alias: string, property: string) {
+	const stored = storedJsonbText(`${alias}.properties`, property, true);
+	if (property !== "status") return stored;
+	const saved = storedJsonbText(
+		`${alias}.saved_case_properties`,
+		property,
+		true,
+	);
+	return sql`coalesce(${saved}, ${stored})`;
+}
+
+/** HQ query functions scan the nested index entries for the written key.
+ * A header and an independently saved value can both have that key. */
+export function compileSearchIndexTexts(
+	term: Extract<Term, { kind: "prop" }>,
+	ctx: TermCompileContext,
+): [AliasableExpression<unknown>, ...AliasableExpression<unknown>[]] {
+	const authored = term.property;
+	const key = term.searchIndexKey
+		? authored
+		: term.searchNameAlias
+			? "name"
+			: !term.searchStoredKey && CASE_NODE_ATTRIBUTE_PROPERTIES.has(authored)
+				? `@${authored}`
+				: authored;
+	const physical = compileStoredText(
+		{ ...term, property: key, searchStoredKey: true },
+		ctx,
+	);
+	const header = searchIndexedMetadata(key)?.property;
+	if (header === undefined) return [physical];
+	const headerTerm = { ...term, property: header, searchStoredKey: undefined };
+	return [physical, compileStoredText(headerTerm, ctx, true)];
+}
+
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
 	ctx: TermCompileContext,
+	indexedHeader = false,
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
 		return scalarColumnRef(ctx.anchorAlias, "case_type");
 	const { property, via } = term;
+	const read = indexedHeader
+		? "search-nested-header"
+		: term.searchStoredKey
+			? "search-stored-key"
+			: "stored-text";
 	const caseType = term.caseType ?? ctx.currentCaseType;
+	if (
+		caseType === undefined &&
+		ctx.reading === "search" &&
+		(!via || via.kind === "self")
+	)
+		return compileSelfViaPropertyRef({
+			anchorAlias: ctx.anchorAlias,
+			property,
+			ctx,
+			read,
+		});
 	if (caseType === undefined)
 		throw new Error(
 			compilerBugMessage({
@@ -1411,7 +1732,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: "stored-text",
+				read,
 			})
 		: compileNonSelfViaPropertyRef({
 				via,
@@ -1420,7 +1741,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: "stored-text",
+				read,
 			});
 }
 
@@ -1803,6 +2124,10 @@ export function boundComparandValue(
 		}
 		case "session-context":
 			return bound(term.field, ctx.bindings.sessionContext, "");
+		case "selected-case-row-id":
+			return ctx.bindings.selectedCaseRowId === undefined
+				? undefined
+				: { value: ctx.bindings.selectedCaseRowId };
 		case "session-datum": {
 			const id = chosenCaseBinding(term, ctx);
 			return id === undefined ? undefined : { value: id };

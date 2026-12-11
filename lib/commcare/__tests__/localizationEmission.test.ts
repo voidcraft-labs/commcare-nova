@@ -95,9 +95,20 @@ describe("localized emitted artifacts", () => {
 					.filter((e) => "default" in e.attribs)
 					.map((e) => e.attribs.lang),
 			).toEqual([languages[0]]);
-			expect(zip.readAsText("default/app_strings.txt")).toBe(
-				zip.readAsText(`${languages[0]}/app_strings.txt`),
-			);
+			const defaults = zip.readAsText("default/app_strings.txt");
+			const firstLanguage = zip.readAsText(`${languages[0]}/app_strings.txt`);
+			if (scenario === "prompts") {
+				// HQ omits empty strings in a named locale. Its merged default
+				// keeps the blank subtitle, serialized as a nonbreaking space.
+				const subtitle = "case_search.m0.description";
+				expect(serializedRecord(firstLanguage, subtitle)).toBeUndefined();
+				expect(serializedRecord(defaults, subtitle)).toBe("\u00a0");
+				expect(defaults.replace(`${subtitle}=\u00a0\n`, "")).toBe(
+					firstLanguage,
+				);
+			} else {
+				expect(defaults).toBe(firstLanguage);
+			}
 			for (const language of languages) {
 				const text = zip.readAsText(`${language}/app_strings.txt`);
 				expect(serializedRecord(text, "lang.current")).toBe(language);

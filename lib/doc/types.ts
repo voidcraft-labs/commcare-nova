@@ -3,7 +3,10 @@ import {
 	LABEL_ONLY_MEDIA_MESSAGE,
 	translatedMediaSchema,
 } from "@/lib/domain/multimedia";
-import { navigationLanguageEntrySchema } from "@/lib/domain/navigationMedia";
+import {
+	navigationDefaultFileEditSchema,
+	navigationLanguageEntrySchema,
+} from "@/lib/domain/navigationMedia";
 
 // lib/doc/types.ts
 //
@@ -51,18 +54,18 @@ import {
 	fieldKinds,
 	fieldPatchSchemaByKind,
 	fieldSchema,
-	formIconRefSchema,
 	formLinkObjectSchema,
 	formLinkSchema,
 	formOtherwiseSchema,
 	formSchema,
+	iconRefSchema,
 	languageTagSchema,
 	languageWireCodeSchema,
 	localizedValueSchema,
 	locationPropertySchema,
+	lookupHeadingSourcesSchema,
 	mediaAssetIdSchema,
 	mediaSchema,
-	moduleIconRefSchema,
 	moduleSchema,
 	ordinaryCaseSearchConfigSchema,
 	organizationLevelSchema,
@@ -81,6 +84,7 @@ import {
 	tileCellSchema,
 	translationEntrySchema,
 	translationUnitIdSchema,
+	type Uuid,
 	uniqueFormLinkDatumNames,
 	userPropertySchema,
 	userTypeSchema,
@@ -95,6 +99,7 @@ import {
 	formEntryPointSchema,
 } from "@/lib/domain/entryPoints";
 import { conditionSchema } from "@/lib/domain/expression/types";
+import { caseChangeGroupPositionsSchema } from "@/lib/domain/forms";
 import { detailTileSchema } from "@/lib/domain/modules";
 import {
 	advancedTagSchema,
@@ -235,6 +240,8 @@ function caseOperationPatchSchemaFor(
 	// of its own.
 	const ownOperationPatchSchema = clearablePartialPatch(arms.own)
 		.pick({
+			modifiedAt: true,
+			modifiedBy: true,
 			name: true,
 			nameOnlyIfChanged: true,
 			owner: true,
@@ -281,6 +288,26 @@ function caseOperationPatchSchemaFor(
 		.strictObject({
 			value: writeSchema.shape.value.optional(),
 			condition: writeSchema.shape.condition.unwrap().nullable().optional(),
+			fromLinkedRecord: writeSchema.shape.fromLinkedRecord
+				.unwrap()
+				.nullable()
+				.optional(),
+			nativeScalar: writeSchema.shape.nativeScalar
+				.unwrap()
+				.nullable()
+				.optional(),
+			untypedAnswer: writeSchema.shape.untypedAnswer
+				.unwrap()
+				.nullable()
+				.optional(),
+			reservedName: writeSchema.shape.reservedName
+				.unwrap()
+				.nullable()
+				.optional(),
+			requiresPresentAnswer: writeSchema.shape.requiresPresentAnswer
+				.unwrap()
+				.nullable()
+				.optional(),
 			/** `null` saves the answer every time again. */
 			onlyIfChanged: writeSchema.shape.onlyIfChanged
 				.unwrap()
@@ -291,10 +318,25 @@ function caseOperationPatchSchemaFor(
 			error: "A case-operation write patch must change at least one slot.",
 		});
 	const linkSchema = arms.create.shape.links.unwrap().element;
-	const linkPatchSchema = linkSchema
-		.omit({ identifier: true })
-		.partial()
-		.strict()
+	const linkPatchSchema = z
+		.strictObject({
+			targetType: linkSchema.shape.targetType.optional(),
+			/** `null` is the authored unlink, never a clear of the slot. */
+			target: linkSchema.shape.target.optional(),
+			relationship: linkSchema.shape.relationship.optional(),
+			/** `null` stops a question choosing the relationship. */
+			relationshipQuestion: linkSchema.shape.relationshipQuestion
+				.unwrap()
+				.nullable()
+				.optional(),
+			/** `true` keeps or sets the saved-ID flag and `null` drops it. Left
+			 *  out, a target change keeps it only where it still describes the
+			 *  link (`linkKeepsSavedTargetId`). */
+			keepTargetId: linkSchema.shape.keepTargetId
+				.unwrap()
+				.nullable()
+				.optional(),
+		})
 		.refine((patch) => Object.keys(patch).length > 0, {
 			error: "A case-operation link patch must change at least one slot.",
 		});
@@ -376,6 +418,7 @@ function caseSearchConfigPatchSchemaFor(
 				after: configSchema.shape.projectSearch.unwrap().nullable(),
 			}),
 			relatedRecords: configSchema.shape.relatedRecords.nullable(),
+			resultRecordTypes: configSchema.shape.resultRecordTypes.nullable(),
 			relatedRecordIdProperty:
 				configSchema.shape.relatedRecordIdProperty.nullable(),
 			excludedOwnerIds: configSchema.shape.excludedOwnerIds.nullable(),
@@ -386,6 +429,8 @@ function caseSearchConfigPatchSchemaFor(
 			/** `null` is search first. */
 			workflow: configSchema.shape.workflow.nullable(),
 			formsReadSearch: configSchema.shape.formsReadSearch.nullable(),
+			inactiveFormsReadSearch:
+				configSchema.shape.inactiveFormsReadSearch.nullable(),
 			searchOnClear: configSchema.shape.searchOnClear.nullable(),
 			requestOrder: configSchema.shape.requestOrder.nullable(),
 		})
@@ -575,6 +620,7 @@ const canonicalFormUpdatePatchSchema = clearablePartialPatch(formSchema).omit({
 	// That an adopted basic form keeps its own record's starting values in
 	// HQ's case settings slot is held by `holdPlacements` alone.
 	heldBasicOpening: true,
+	caseChangeGroups: true,
 });
 
 /**
@@ -586,12 +632,14 @@ function formHoldsPlacement(form: {
 	readonly ownClosePlacement?: unknown;
 	readonly heldSelectionTags?: unknown;
 	readonly heldBasicOpening?: unknown;
+	readonly caseChangeGroups?: unknown;
 	readonly caseOperations?: readonly { readonly placement?: unknown }[];
 }): boolean {
 	return (
 		form.heldSelectionTags !== undefined ||
 		form.ownClosePlacement !== undefined ||
 		form.heldBasicOpening !== undefined ||
+		form.caseChangeGroups !== undefined ||
 		(form.caseOperations ?? []).some(
 			(operation) => operation.placement !== undefined,
 		)
@@ -599,7 +647,7 @@ function formHoldsPlacement(form: {
 }
 
 const HELD_FORM_PLACEMENT_MESSAGE =
-	"A new form can't hold where a published app keeps its case changes, since no edit chooses that. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening` and each case change's `placement`, and the form takes the placements its shape gives.";
+	"A new form can't hold where a published app keeps its case changes, since no edit chooses that. Leave out `heldSelectionTags`, `ownClosePlacement`, `heldBasicOpening`, `caseChangeGroups` and each case change's `placement`, and the form takes the placements its shape gives.";
 
 /**
  * `addModule`'s module: any module, holding no kind. Whether CommCare HQ
@@ -1018,6 +1066,16 @@ export const placementHoldSchema = z.discriminatedUnion("target", [
 		formUuid: uuidSchema,
 		placement: z.literal(true).nullable(),
 	}),
+	z.strictObject({
+		target: z.literal("case-change-groups"),
+		formUuid: uuidSchema,
+		placement: z
+			.strictObject({
+				kind: z.literal("case-change-groups"),
+				positions: caseChangeGroupPositionsSchema,
+			})
+			.nullable(),
+	}),
 ]);
 export type PlacementHoldEntry = z.infer<typeof placementHoldSchema>;
 
@@ -1042,7 +1100,10 @@ export function placementTargetKey(
 		| { readonly target: "own-close"; readonly formUuid: string }
 		| { readonly target: "query-repeat"; readonly fieldUuid: string }
 		| { readonly target: "module-kind"; readonly moduleUuid: string }
-		| { readonly target: "basic-opening"; readonly formUuid: string },
+		| {
+				readonly target: "basic-opening" | "case-change-groups";
+				readonly formUuid: string;
+		  },
 ): string {
 	switch (target.target) {
 		case "case-operation":
@@ -1057,6 +1118,8 @@ export function placementTargetKey(
 			return `module-kind:${target.moduleUuid}`;
 		case "basic-opening":
 			return `basic-opening:${target.formUuid}`;
+		case "case-change-groups":
+			return `case-change-groups:${target.formUuid}`;
 	}
 }
 
@@ -1511,6 +1574,23 @@ function createMutationSchema({
 					}),
 				)
 				.min(1),
+			// The writes, by their keys after the rename, that the rename gives
+			// back the reading's mark (`CaseOperationWrite.reservedName`). A
+			// rename drops the mark from a held write it renames
+			// (`mutations/referenceRewrites.ts`); the inverse an undo records
+			// (`casePropertyRenames.ts::invertCasePropertyRenameMutation`)
+			// names each write it dropped from, so the undo puts the write back
+			// as the reading held it, in the one batch the rename stands alone in.
+			reservedNameWrites: z
+				.array(
+					z.strictObject({
+						formUuid: uuidSchema,
+						operationUuid: uuidSchema,
+						key: caseWriteKeySchema,
+					}),
+				)
+				.min(1)
+				.optional(),
 		}),
 		// ─── Granular case-type catalog ──────────────────────────────────────
 		//
@@ -1847,6 +1927,10 @@ function createMutationSchema({
 				comparator: calculatedSortSchema.shape.comparator.nullable(),
 				blanks: calculatedSortSchema.shape.blanks.nullable(),
 				label: calculatedSortSchema.shape.label.nullable(),
+				/** Left out, clearing the name keeps it as the inactive name and
+				 *  setting one drops that. A value or `null` says which it is. */
+				inactiveLabel: calculatedSortSchema.shape.inactiveLabel.nullable(),
+				savedLabelTexts: calculatedSortSchema.shape.savedLabelTexts.nullable(),
 			}),
 		}),
 		z.strictObject({
@@ -1858,6 +1942,11 @@ function createMutationSchema({
 			kind: z.literal("setCaseListMeta"),
 			uuid: uuidSchema,
 			patch: z.strictObject({
+				savedNamedTileSortRows: z
+					.array(uuidSchema)
+					.min(2)
+					.nullable()
+					.optional(),
 				filter: mutationConditionSchema.nullable().optional(),
 				listCondition: mutationConditionSchema.nullable().optional(),
 				searchCondition: mutationConditionSchema.nullable().optional(),
@@ -1919,6 +2008,7 @@ function createMutationSchema({
 				selectButtonText: caseListWordingSchema.nullable().optional(),
 				optimizations: z.literal(true).nullable().optional(),
 				deviceLookup: caseListDeviceLookupSchema.nullable().optional(),
+				lookupHeadingSources: lookupHeadingSourcesSchema.nullable().optional(),
 			}),
 		}),
 		// The module's case list as its own menu entry, set whole as
@@ -1993,25 +2083,27 @@ function createMutationSchema({
 			),
 		z.object({
 			kind: z.literal("setModuleMedia"),
+			useDefaultFile: navigationDefaultFileEditSchema.optional(),
 			language: languageTagSchema.optional(),
 			caseListItem: z.literal(true).optional(),
-			languageEntry: navigationLanguageEntrySchema(moduleIconRefSchema)
+			languageEntry: navigationLanguageEntrySchema(iconRefSchema)
 				.nullable()
 				.optional(),
 			uuid: uuidSchema,
-			icon: moduleIconRefSchema.nullable(),
-			audioLabel: mediaAssetIdSchema.nullable(),
+			icon: iconRefSchema.nullable().optional(),
+			audioLabel: mediaAssetIdSchema.nullable().optional(),
 		}),
 		z.object({
 			kind: z.literal("setFormMedia"),
+			useDefaultFile: navigationDefaultFileEditSchema.optional(),
 			language: languageTagSchema.optional(),
 			registrationOf: uuidSchema.optional(),
-			languageEntry: navigationLanguageEntrySchema(formIconRefSchema)
+			languageEntry: navigationLanguageEntrySchema(iconRefSchema)
 				.nullable()
 				.optional(),
 			uuid: uuidSchema,
-			icon: formIconRefSchema.nullable(),
-			audioLabel: mediaAssetIdSchema.nullable(),
+			icon: iconRefSchema.nullable().optional(),
+			audioLabel: mediaAssetIdSchema.nullable().optional(),
 		}),
 		// ─── Held placements ─────────────────────────────────────────────
 		holdPlacementsMutationSchema,
@@ -2041,8 +2133,18 @@ export type Mutation = z.infer<typeof mutationSchema>;
 
 // ─── MutationResult ────────────────────────────────────────────────────
 //
-// Reducers are deterministic state transitions and return no side-channel
-// metadata. `applyMany(mutations)` retains one `undefined` entry per input so
-// existing batched call sites can preserve positional accounting without
-// inventing a second result protocol.
-export type MutationResult = undefined;
+// Reducers are deterministic state transitions. A mutation they apply
+// returns `undefined`. A mutation whose result the stored shape cannot hold
+// (a case-change patch that leaves the change without a slot its action
+// needs, a question patch the question's kind cannot hold) changes nothing
+// and returns its refusal; the commit gate refuses the whole batch on it
+// (`prepareMutationCandidate`), so a batch never commits with one of its
+// edits left out. Replaying an accepted log never meets one.
+export type MutationRefusal =
+	| {
+			readonly refused: "case-operation-incomplete";
+			readonly formUuid: Uuid;
+			readonly operationUuid: Uuid;
+	  }
+	| { readonly refused: "field-patch-invalid"; readonly fieldUuid: Uuid };
+export type MutationResult = undefined | MutationRefusal;

@@ -134,14 +134,33 @@ training completed, a supply level they carry. It works on any form, including
 one that manages no cases at all, and later forms read the value back the same
 way they read anything else about the worker.
 
-Nova offers only the worker information you declared. CommCare's own fields, the
-name, the login, the language, the locations, are kept in step with the worker's
-profile, so an answer saved into one of them would be replaced the next time
-that worker changed; Nova says so instead of letting you find out later. A
-question inside a repeating section can save here through a case change. Under
+If you bring in a form that saves a **Date and time** answer directly to a
+worker property through Case Management, it can keep just the calendar day
+on the worker record. The form can still use the full date and time elsewhere.
+With **Save only if changed**, the form compares the day with the worker
+property as it was when the form opened.
+
+The question's **Saves to** picker offers the worker information declared in
+App setup. To save to a property found only on the worker's case, use
+**Add a change** and choose **Update the worker's record**. You can also save
+to the case's copy of a profile value, such as the login name or language.
+A later profile sync can restore the value from the profile.
+A question inside a repeating section can save through a case change. Under
 **How often**, choose to run the change for each entry in one repeating section.
-The entries update the same worker record in the order they appear. For a property the change sets more than once, the last update takes effect. An
-empty repeating section leaves the record alone.
+The entries update the same worker record in the order they appear. If several
+rows save the same property, the last row that sends a value wins. A repeating
+section inside another works the same way: every entry of the inner section
+runs, outer entry by outer entry, in the order the form shows them. A later
+change to the worker’s record can still run when the repeating section is
+empty. When you bring in an Advanced form, a change that points to its
+automatic worker selection updates that same record, and so does a shared
+form whose second entry opens the worker's record in place of the case it
+chooses. A form can update the worker's record in as many changes as it
+needs: each one runs in the order the form sends it, on the device and in
+CommCare HQ, so the record keeps the last value sent for a property. A worker
+record change can save the ID of a case created earlier in the same repeat
+row. If the creation's condition skips that row, the dependent write skips it
+too.
 
 <Callout type="info">
 CommCare projects on some plans do not have the worker's own record turned on.
@@ -224,6 +243,9 @@ its initial owner. **Change the owner after creation** can set a different owner
 when the answers meet a condition. The case still saves its other values when
 the condition is false.
 
+An app you bring in from CommCare HQ keeps a later owner on any change that
+creates a case, including one in each row of a repeat group.
+
 ## What travels to CommCare
 
 When Nova compiles the app, conditions and calculations that read custom worker
@@ -236,6 +258,12 @@ syncs like any other case change. Renaming a piece of worker information moves
 the destination with it; nothing in the form needs editing. You can add a
 condition under **When this runs** on the form's worker record change. The
 worker's record is updated only when the submitted answers meet that condition.
+
+An app brought in from CommCare HQ can save to the worker's own record under a
+name CommCare keeps for a case's own details, such as `closed`, `user_id` or
+`case_type`. CommCare saves it as it would on any other case, and changes the
+record's case type for `case_type`. Nova can't hold such a save yet, so it
+lists the save under **Nova can't hold this yet** when you bring the app in.
 
 Once the app is published to a project space, Nova can make a CommCare mobile
 worker for each persona. Open **Publish**, find that project space, and use the

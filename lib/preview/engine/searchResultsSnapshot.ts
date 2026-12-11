@@ -13,7 +13,11 @@
 import "server-only";
 import type { CaseStore } from "@/lib/case-store";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
-import type { SearchResultInstance } from "@/lib/case-store/store";
+import { searchIndexedMetadata } from "@/lib/case-store/sql/searchIndexedProperty";
+import type {
+	RestoreScope,
+	SearchResultInstance,
+} from "@/lib/case-store/store";
 import { SEARCH_RESULTS_CAP } from "@/lib/commcare/session";
 import {
 	type readCases,
@@ -42,7 +46,7 @@ export async function readSearchResultsSnapshot(
 	read: SearchRead,
 	readsHitScore = false,
 ): Promise<SearchResultsSnapshot> {
-	const { searchPopulation, ...base } = read;
+	const { searchPopulation, searchResultStorage, ...base } = read;
 	const instance = await store.readSearchResultInstance(
 		runningCaseSelectionQuery({
 			...base,
@@ -60,16 +64,29 @@ export async function readSearchResultsSnapshot(
 			},
 		}),
 	);
-	return searchResultsSnapshotFromInstance(instance, readsHitScore);
+	return searchResultsSnapshotFromInstance(
+		instance,
+		readsHitScore,
+		searchResultStorage === "indexed" ? true : undefined,
+	);
 }
 
 export function searchResultsSnapshotFromInstance(
-	{ rows, indices, primaryIds, propertyTypes }: SearchResultInstance,
+	{
+		rows,
+		indices,
+		primaryIds,
+		propertyTypes,
+		selectableIds,
+		indexedSupportingIds = [],
+	}: SearchResultInstance,
 	readsHitScore = false,
+	indexed?: true,
 ): SearchResultsSnapshot {
 	if (readsHitScore && primaryIds.length)
 		throw new CaseSearchUnavailableError({ kind: "hit-score-unavailable" });
 	const primary = new Set(primaryIds);
+	const indexedRows = new Set([...primaryIds, ...indexedSupportingIds]);
 	const indicesByCase = new Map<string, SearchResultRow["indices"][number][]>();
 	for (const index of indices) {
 		const list = indicesByCase.get(index.case_id) ?? [];
@@ -90,18 +107,70 @@ export function searchResultsSnapshotFromInstance(
 			opened_on: instantText(row.opened_on),
 			modified_on: instantText(row.modified_on),
 			external_id: row.external_id,
-			properties: primary.has(row.case_id)
-				? Object.fromEntries(
-						Object.entries(row.properties).filter(
-							([name]) => name !== "commcare_search_score",
-						),
-					)
-				: { ...row.properties, commcare_is_related_case: "true" },
+			properties: {
+				...(indexedRows.has(row.case_id)
+					? Object.fromEntries(
+							Object.entries(row.properties).filter(
+								([name]) =>
+									name !== "commcare_search_score" &&
+									searchIndexedMetadata(name) === undefined,
+							),
+						)
+					: row.properties),
+				...(!primary.has(row.case_id) && { commcare_is_related_case: "true" }),
+			},
 			status: row.status === "closed" ? "closed" : "open",
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),
 		primaryIds,
 		totalMatches: primaryIds.length,
 		...(rows.length > 0 && propertyTypes !== undefined && { propertyTypes }),
+		...(selectableIds && { selectableIds }),
+		...(indexed && { indexed }),
+	};
+}
+
+/** Bound the response's plain worker data to the authorized case-store tenant.
+ * The receipt has already proved that the selected case was offered. */
+export function detailSearchSnapshot(
+	snapshot: SearchResultsSnapshot,
+	appId: string,
+	projectId: string,
+	restoreScope: RestoreScope,
+): import("@/lib/case-store/store").DetailSearchSnapshot {
+	return {
+		restoreScope,
+		rows: snapshot.rows.map((row) => ({
+			app_id: appId,
+			project_id: projectId,
+			case_id: row.case_id,
+			case_type: row.case_type,
+			case_name: row.case_name ?? "",
+			status: row.status ?? "open",
+			owner_id: row.owner_id,
+			external_id: row.external_id,
+			opened_on: row.opened_on === null ? null : new Date(row.opened_on),
+			modified_on: row.modified_on === null ? null : new Date(row.modified_on),
+			closed_on: null,
+			parent_case_id:
+				row.indices.find(({ identifier }) => identifier === "parent")
+					?.ancestor_id ?? null,
+			properties: row.properties,
+		})),
+		indices: snapshot.rows.flatMap((row) =>
+			row.indices.map(
+				({ identifier, ancestor_id, target_case_type, relationship }) => ({
+					case_id: row.case_id,
+					identifier,
+					ancestor_id,
+					target_case_type,
+					relationship:
+						relationship === "extension"
+							? ("extension" as const)
+							: ("child" as const),
+					depth: 1,
+				}),
+			),
+		),
 	};
 }

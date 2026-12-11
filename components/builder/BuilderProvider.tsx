@@ -53,11 +53,13 @@ import {
 } from "@/lib/doc/provider";
 import type { Uuid } from "@/lib/domain";
 import type { PersistableDoc } from "@/lib/domain/blueprint";
+import type { PreviewSessionUser } from "@/lib/preview/engine/identity";
 import { BuilderFormEngineProvider } from "@/lib/preview/engine/provider";
 import { PreviewCaseDatabaseProvider } from "@/lib/preview/engine/useCaseDatabaseSnapshot";
 import { PreviewLookupDataProvider } from "@/lib/preview/engine/useLookupPreviewData";
 import { SearchDeviceValuesRecorder } from "@/lib/preview/hooks/SearchDeviceValuesRecorder";
 import { StandingSearchKeeper } from "@/lib/preview/hooks/StandingSearchKeeper";
+import { AndroidPreviewMember } from "@/lib/preview/hooks/useSelectedPreviewIdentity";
 import { useCanEdit } from "@/lib/session/hooks";
 import {
 	BuilderSessionContext,
@@ -99,6 +101,8 @@ export function BuilderProvider({
 	initialTargetFacts,
 	initialNotices,
 	userId,
+	androidPreviewMember,
+	androidPreviewPersona,
 }: {
 	buildId: string;
 	children: ReactNode;
@@ -125,6 +129,8 @@ export function BuilderProvider({
 	initialNotices?: BuilderNotices;
 	/** The session user id: the reconciler's echo classification keys on it. */
 	userId?: string;
+	androidPreviewMember?: PreviewSessionUser;
+	androidPreviewPersona?: string;
 }) {
 	return (
 		<BuilderProviderInner
@@ -137,6 +143,8 @@ export function BuilderProvider({
 			initialTargetFacts={initialTargetFacts}
 			initialNotices={initialNotices}
 			userId={userId}
+			androidPreviewMember={androidPreviewMember}
+			androidPreviewPersona={androidPreviewPersona}
 		>
 			{children}
 		</BuilderProviderInner>
@@ -160,6 +168,8 @@ function BuilderProviderInner({
 	initialTargetFacts,
 	initialNotices,
 	userId,
+	androidPreviewMember,
+	androidPreviewPersona,
 }: {
 	buildId: string;
 	children: ReactNode;
@@ -172,6 +182,8 @@ function BuilderProviderInner({
 	initialTargetFacts?: PreviewTargetFacts | null;
 	initialNotices?: BuilderNotices;
 	userId?: string;
+	androidPreviewMember?: PreviewSessionUser;
+	androidPreviewPersona?: string;
 }) {
 	/* Pre-compute session store init so `derivePhase` returns the correct
 	 * phase on the very first render: `Loading` for existing apps, `Idle`
@@ -188,6 +200,8 @@ function BuilderProviderInner({
 		 * authority on the client. */
 		canEdit: initialAccess?.canEdit ?? false,
 		buildUnfinished: initialBuildUnfinished ?? false,
+		androidPreviewHost: androidPreviewMember !== undefined,
+		previewPersonaUuid: androidPreviewPersona,
 	}))[0];
 
 	/* The builder provider stack below the two stores, wrapped in
@@ -219,7 +233,9 @@ function BuilderProviderInner({
 										{/* Asks CommCare HQ once, after the builder is drawn,
 										 *  whether the app changed there. Renders nothing and
 										 *  nothing waits on it. */}
-										<HqChangesCheck />
+										{androidPreviewMember === undefined ? (
+											<HqChangesCheck />
+										) : null}
 										<PreviewCaseDatabaseProvider>
 											<PreviewLookupDataProvider>
 												{/* Works out each pressed search's device values on
@@ -244,6 +260,24 @@ function BuilderProviderInner({
 			</EditGuardProvider>
 		</ScrollRegistryProvider>
 	);
+
+	if (androidPreviewMember !== undefined) {
+		return (
+			<BlueprintDocProvider
+				appId={buildId}
+				initialDoc={initialDoc}
+				startTracking={false}
+			>
+				<BuilderSessionProvider init={sessionInit}>
+					<BlueprintEditableContext value={false}>
+						<AndroidPreviewMember value={androidPreviewMember}>
+							{inner}
+						</AndroidPreviewMember>
+					</BlueprintEditableContext>
+				</BuilderSessionProvider>
+			</BlueprintDocProvider>
+		);
+	}
 
 	return (
 		<BlueprintDocProvider

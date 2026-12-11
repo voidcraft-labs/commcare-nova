@@ -8,6 +8,7 @@ const { session, snapshot, projection } = vi.hoisted(() => ({
 	projection: vi.fn(),
 }));
 vi.mock("@/lib/auth-utils", () => ({ getSession: session }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("@/lib/db/appAccess", async (original) => ({
 	...(await original<typeof import("@/lib/db/appAccess")>()),
 	resolveAuthorizedAppSnapshot: snapshot,

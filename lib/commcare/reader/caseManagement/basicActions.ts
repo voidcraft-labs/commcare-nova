@@ -9,27 +9,35 @@
  */
 import { type Element, isTag } from "domhandler";
 import {
-	AUTHORED_CASE_PROPERTY_NAME_PATTERN,
+	advancedCaseIndexNameProblem,
+	advancedCaseIndexNeedsAndroid,
+	BASIC_CASE_PROPERTY_NAME_PATTERN,
 	type BlueprintDoc,
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CasePlacement,
 	type CaseWriteVia,
 	captureFieldKinds,
+	casePropertyNameFitsHqSubmission,
 	type Expression,
 	type FormType,
+	isAdvancedCaseIndexIdentifier,
+	isAdvancedWriteConnection,
 	isCaseScalarTextProperty,
-	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
+	isCaseWriteConnection,
 	ownCaseOperationId,
 	RESERVED_CASE_OPERATION_TYPES,
 	type RelationStep,
+	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { advancedCasePropertyNeedsAndroid } from "@/lib/domain/casePropertyName";
 import {
 	dateCoerce,
 	formatDate,
 	formField,
 	matchAll,
+	matchNone,
 	term,
 } from "@/lib/domain/expression/builders";
 import { clockKeepingJoin } from "@/lib/domain/expression/datePattern";
@@ -39,6 +47,7 @@ import {
 	isPortableNameContinuation,
 } from "@/lib/domain/portableName";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import { isJavaRosaDateText } from "@/lib/preview/xpath/types";
 import {
 	circumstanceFinding,
 	type FindingDetail,
@@ -63,6 +72,7 @@ import {
 	VELLUM_NS,
 	XFORMS_NS,
 } from "../../xmlNamespaces";
+import { type FormSyntax, staticBoolean } from "../../xpath/formSyntax";
 import type { Admitted } from "../accounting";
 import {
 	type Claim,
@@ -82,9 +92,14 @@ import {
 } from "../jsonCursor";
 import { whereText } from "../place";
 import { sharedFormSyntax } from "../syntaxRead";
-import { holdsWorkerRecordWrite } from "../worldEntities";
+import {
+	ACTION_FACET_KEYS,
+	holdsWorkerActionKey,
+	holdsWorkerRecordWrite,
+} from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
-import { type DataNode, pathSteps } from "../xform/model";
+import { dataRootName } from "../xform/generated";
+import { type DataNode, pathSteps, resolveContextPath } from "../xform/model";
 import type { ParsedXForm } from "../xform/parse";
 import {
 	ANSWER_ALONE_CLAIMS,
@@ -248,6 +263,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/an-update-key-with-an-index-segment-on-a-form-that-opens-its`,
 		"schema:UpdateCaseAction.update",
 	),
+	linkedPath: take(
+		`${F}/answer-through-an-ordered-case-link-path`,
+		"schema:UpdateCaseAction.update",
+	),
 	linkedParent: take(
 		`${F}/answer-through-the-selected-records-parent-link`,
 		"schema:UpdateCaseAction.update",
@@ -296,11 +315,27 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/update-key-holding-a-character-validate-property-accepts-that-is`,
 		"schema:OpenSubCaseAction.case_properties",
 	),
+	secondaryAndroidUpdateKey: take(
+		`${F}/basic-android-secondary-case-property-name`,
+		"schema:UpdateCaseAction.update",
+	),
+	androidUpdateKey: take(
+		`${F}/basic-android-case-property-name`,
+		"schema:UpdateCaseAction.update",
+	),
+	androidWorkerKey: take(
+		`${F}/basic-worker-android-case-property-name`,
+		"schema:UpdateCaseAction.update",
+	),
+	androidChildKey: take(
+		`${F}/basic-child-android-case-property-name`,
+		"schema:OpenSubCaseAction.case_properties",
+	),
 	uncasedUpdateKey: refuse(
 		`${F}/basic-update-key-with-an-unaddressable-uncased-letter`,
 		"schema:UpdateCaseAction.update",
 	),
-	accentedEditorKey: refuse(
+	accentedEditorKey: take(
 		`${F}/basic-update-key-with-an-accented-latin-name`,
 		"schema:UpdateCaseAction.update",
 	),
@@ -308,7 +343,7 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/basic-update-key-with-a-roman-numeral`,
 		"schema:UpdateCaseAction.update",
 	),
-	cyrillicEditorKey: refuse(
+	cyrillicEditorKey: take(
 		`${F}/basic-update-key-with-a-cyrillic-letter`,
 		"schema:UpdateCaseAction.update",
 	),
@@ -328,7 +363,11 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/a-case-write-name-or-preload-on-a-question-the-picker-does-not`,
 		"schema:ConditionalCaseUpdate.question_path",
 	),
-	hiddenDay: take(`${F}/a-datetime-question-saved-straight-to-a-case`, null),
+	straightDay: take(`${F}/a-datetime-question-saved-straight-to-a-case`, null),
+	workerDay: take(
+		`${F}/basic-worker-record-stores-a-datetime-calendar-day`,
+		null,
+	),
 	linkedDay: take(
 		`${F}/a-datetime-question-saved-straight-through-a-parent-index`,
 		null,
@@ -351,6 +390,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 	),
 	datetimeStraight: refuse(
 		`${F}/a-date-and-time-saved-straight-in-no-shape-nova-keeps`,
+		null,
+	),
+	invalidClockConversion: refuse(
+		`${F}/typed-hidden-clock-cannot-convert-in-commcare`,
 		null,
 	),
 	datetimeSibling: take(
@@ -471,15 +514,35 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/subcases-reference-id-null-parent`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
-	subcaseReferenceOther: refuse(
+	subcaseNamedReference: take(
 		`${F}/subcases-reference-id-any-other-value`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseAndroidReference: take(
+		`${F}/subcases-reference-id-unicode-writer`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseReferenceInvalidXml: refuse(
+		`${F}/subcases-reference-id-invalid-xml-name`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseReferenceInertInvalidXml: refuse(
+		`${F}/subcases-ineffective-reference-id-invalid-xml-name`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseReferenceAndroidFloor: refuse(
+		`${F}/subcases-reference-id-outside-android-floor`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseReferenceOther: refuse(
+		`${F}/subcases-reference-id-invalid-name`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseCondition: take(
 		`${F}/subcases-condition-if`,
 		"schema:OpenSubCaseAction.condition",
 	),
-	subcaseNever: refuse(
+	subcaseNever: take(
 		`${F}/subcases-condition-never`,
 		"schema:OpenSubCaseAction.condition",
 	),
@@ -647,9 +710,13 @@ const CASE_SETTINGS_RESPELLED = "case-settings-respelled";
 export interface ProposedValue {
 	readonly field: DraftField;
 	readonly link: boolean;
+	/** The saved action names the generated trimmed answer. */
+	readonly trimmed?: true;
 	/** A date-and-time question's answer saved as it is, which CommCare keeps
 	 *  as its day: the property it writes is a `date` one. */
 	readonly day?: true;
+	/** This native leaf may hold a calendar day or another scalar. */
+	readonly untypedAnswer?: true;
 	/** The untyped basic leaf saves the answer's day as the case's text ID. */
 	readonly dayAsExternalId?: true;
 	readonly dayAsName?: true;
@@ -658,6 +725,8 @@ export interface ProposedValue {
 interface ProposedWrite {
 	readonly property: string;
 	readonly value: ProposedValue;
+	/** This destination needs an explicit projection of the typed source. */
+	readonly dayProjection?: true;
 	readonly fromLinkedRecord?: true;
 	readonly via?: CaseWriteVia;
 	readonly onlyIfChanged?: true;
@@ -688,7 +757,9 @@ export interface ProposedOperation {
 	readonly forEach?: DraftField;
 	/** A child case's one link, to the form's own case. */
 	readonly linksOwn?: boolean;
+	readonly linkIdentifier?: string;
 	readonly placement?: CasePlacement;
+	readonly inactive?: true;
 	/** A close: the create it closes. */
 	readonly closes?: Uuid;
 	readonly target?: "worker-record";
@@ -754,6 +825,56 @@ function deferJoinClaim(
 	const pending = JOINS.get(form) ?? [];
 	pending.push({ cursor, field, otherwise });
 	JOINS.set(form, pending);
+}
+
+/** A question path through a date-and-time question's or an explicitly
+ *  typed hidden clock's day saved straight to its own case's `property`,
+ *  claimed once the catalog is read: under
+ *  `a-datetime-question-saved-straight-to-a-case` where every other writer of
+ *  the property gives it a day, else under `otherwise`. */
+interface PendingStraightDay {
+	readonly cursor: JsonCursor;
+	readonly caseType: string;
+	readonly property: string;
+	readonly otherwise: Claim<"take">;
+}
+
+const STRAIGHT_DAYS = new WeakMap<DraftForm, PendingStraightDay[]>();
+
+function deferStraightDayClaim(
+	form: DraftForm,
+	cursor: JsonCursor,
+	caseType: string,
+	property: string,
+	otherwise: Claim<"take">,
+): void {
+	const pending = STRAIGHT_DAYS.get(form) ?? [];
+	pending.push({ cursor, caseType, property, otherwise });
+	STRAIGHT_DAYS.set(form, pending);
+}
+
+/** Claims each date-and-time question's day, or an explicitly typed hidden
+ *  clock's, the first pass left for the
+ *  read catalog: under the held entry where `everyWriterGivesADay` says each
+ *  writer of its property gives it a day (`catalog.ts::everyWriterGivesADay`),
+ *  any other under its own row. */
+export function settleStraightDays(
+	form: DraftForm,
+	everyWriterGivesADay: (caseType: string, property: string) => boolean,
+): void {
+	const pending = STRAIGHT_DAYS.get(form);
+	if (pending === undefined) return;
+	STRAIGHT_DAYS.delete(form);
+	for (const { cursor, caseType, property, otherwise } of pending)
+		consume(
+			cursor.take(
+				"question_path",
+				everyWriterGivesADay(caseType, property)
+					? BASIC_CLAIMS.straightDay
+					: otherwise,
+				(value) => value,
+			),
+		);
 }
 
 /** `expression` with every form field read's spelling left out: the join
@@ -976,6 +1097,9 @@ export function questionValue(
 		readonly categoryOrState?: boolean;
 		readonly externalId?: boolean;
 		readonly name?: boolean;
+		/** The name of a case the form creates: a registration's own case, a
+		 *  child case, or an advanced open action's case. */
+		readonly createdName?: boolean;
 		readonly owner?: boolean;
 	} = {},
 ): QuestionValue {
@@ -997,7 +1121,11 @@ export function questionValue(
 				ctx.writeDraft(() => xform.settle(node, "generated"));
 			return {
 				kind: "value",
-				value: { field: owner, link: role.purpose === "url" },
+				value: {
+					field: owner,
+					link: role.purpose === "url",
+					...(role.purpose === "trimmed" && { trimmed: true }),
+				},
 				datetimeSibling: role.purpose === "datetime",
 			};
 		}
@@ -1026,15 +1154,23 @@ export function questionValue(
 	// (`Recalculate.wrapData` wraps a date of any other type as a date). A
 	// question's is a write of its day to a `date` property, which Nova saves
 	// straight too (`ruleSets.ts::isAnswerWriteAssignable`). An explicit
-	// hidden clock on a basic follow-up has its own typed source node and
-	// writes the day on an ordinary date property.
+	// hidden clock keeps its moment on the source node when a Basic follow-up
+	// or worker-record update takes its day, or a created case's name does.
 	if (boundDateTime(form, field)) {
+		const name = days.createdName && property === "name";
 		if (
-			!days.hiddenClock ||
-			!DAY_PROPERTY_CLASS.test(property) ||
-			STANDARD_KEYS.has(property) ||
-			!hiddenClockCalculation(form, field)
+			!name &&
+			(!days.hiddenClock ||
+				!DAY_PROPERTY_CLASS.test(property) ||
+				STANDARD_KEYS.has(property))
 		)
+			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
+		const held = hiddenClockCalculation(form, field);
+		if (held === "unknown")
+			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
+		if (held === "invalid")
+			return { kind: "finding", claim: BASIC_CLAIMS.invalidClockConversion };
+		if (name && held !== "day")
 			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
 		// The source bind holds the instant, though the untyped case leaf
 		// saves its day. Keep the explicit field type beside the date catalog.
@@ -1043,7 +1179,15 @@ export function questionValue(
 		});
 		return {
 			kind: "value",
-			value: { field, link: false, day: true },
+			value: {
+				field,
+				link: false,
+				...(name
+					? { dayAsName: true }
+					: held === "day"
+						? { day: true }
+						: { untypedAnswer: true }),
+			},
 			datetimeSibling: false,
 		};
 	}
@@ -1051,11 +1195,10 @@ export function questionValue(
 		if (days.owner && field.parent === null && field.dataParent === null)
 			return { kind: "finding", claim: BASIC_CLAIMS.datetimeOwner };
 		if (
-			((days.externalId && property === "external_id") ||
-				(days.name && property === "name")) &&
-			field.parent === null &&
-			field.dataParent === null &&
-			!field.expressions.some((slot) => slot.slot === "default_value")
+			(days.externalId &&
+				property === "external_id" &&
+				repeatOfField(field) === undefined) ||
+			((days.name || days.createdName) && property === "name")
 		)
 			return {
 				kind: "value",
@@ -1071,9 +1214,7 @@ export function questionValue(
 		const ownCategoryOrStateDay =
 			days.categoryOrState &&
 			(property === "category" || property === "state") &&
-			field.parent === null &&
-			field.dataParent === null &&
-			!field.expressions.some((slot) => slot.slot === "default_value");
+			repeatOfField(field) === undefined;
 		if (
 			!ownCategoryOrStateDay &&
 			(!DAY_PROPERTY_CLASS.test(property) || STANDARD_KEYS.has(property))
@@ -1092,18 +1233,213 @@ export function questionValue(
 	};
 }
 
-/** A clock reading with no starting value or relevance. */
-function hiddenClockCalculation(form: DraftForm, field: DraftField): boolean {
-	const bind = form.xform?.binds.get(field.node);
-	if (
-		bind?.logic.calculate === undefined ||
-		bind.logic.relevant !== undefined ||
-		field.expressions.some((slot) => slot.slot === "default_value")
-	)
-		return false;
-	const parsed = sharedFormSyntax(bind.logic.calculate);
-	const call = parsed.ok ? parsed.node : undefined;
-	return call?.kind === "call" && call.name === "now" && call.args.length === 0;
+/** A typed Hidden Value whose calculation returns a native date or no
+ * answer. Core keeps the clock in the Hidden Value and truncates the date
+ * only when the untyped case leaf copies it. */
+type ClockAnswer = "day" | "scalar" | "invalid" | "unknown";
+
+export function hiddenClockCalculation(
+	form: DraftForm,
+	field: DraftField,
+	known = new Map<DraftField, ClockAnswer>(),
+): ClockAnswer {
+	const cached = known.get(field);
+	if (cached !== undefined) return cached;
+	// A definition seen again before it settles is not a date-valued source.
+	known.set(field, "unknown");
+	const xform = form.xform;
+	if (xform === null || field.node.text !== "") return "unknown";
+	const calculate = xform.binds.get(field.node)?.logic.calculate;
+	// A setvalue casts its result to the typed node. Recalculate keeps a
+	// string as a string even when the bind names a date-and-time type.
+	const assignment =
+		calculate === undefined
+			? xform.setvalues.find(
+					(value) =>
+						value.event ===
+							(repeatOfField(field) ? "jr-insert" : "xforms-ready") &&
+						value.target?.length === field.node.path.length &&
+						value.target.every(
+							(step, index) => step === field.node.path[index],
+						),
+				)?.value
+			: undefined;
+	const expression = calculate ?? assignment;
+	if (expression === undefined) return "unknown";
+	const parsed = sharedFormSyntax(expression);
+	if (!parsed.ok || !parsed.node) return "unknown";
+	const readAnswer = (syntax: FormSyntax): ClockAnswer => {
+		const path = resolveContextPath(
+			syntax,
+			field.node.path,
+			dataRootName(field.node),
+			{
+				leadingParentsOnly: true,
+				allowRelative: true,
+			},
+		);
+		const node =
+			path === undefined ? undefined : xform.nodes.get(path.join("/"));
+		const answer = node === undefined ? undefined : fieldOfNode(xform, node);
+		if (answer?.kind === "datetime" || answer?.kind === "date") return "day";
+		if (answer !== undefined && boundDateTime(form, answer))
+			return hiddenClockCalculation(form, answer, known);
+		return "scalar";
+	};
+	const held = nativeClockAnswer(
+		parsed.node,
+		readAnswer,
+		assignment !== undefined,
+	);
+	// Opening casts hold only a clock or a blank once they succeed. A
+	// field or restored case can supply the text of a clock at runtime.
+	const answer = assignment !== undefined && held === "scalar" ? "day" : held;
+	known.set(field, answer);
+	return answer;
+}
+
+function mergeClockAnswers(left: ClockAnswer, right: ClockAnswer): ClockAnswer {
+	if (left === "invalid") return right;
+	if (right === "invalid") return left;
+	if (left === "unknown" || right === "unknown") return "unknown";
+	return left === "day" && right === "day" ? "day" : "scalar";
+}
+
+function clockOperandIssue(
+	answer: ClockAnswer,
+): "unknown" | "invalid" | undefined {
+	return answer === "unknown" || answer === "invalid" ? answer : undefined;
+}
+
+function nativeClockAnswer(
+	syntax: FormSyntax,
+	readAnswer: (syntax: FormSyntax) => ClockAnswer,
+	castsText: boolean,
+): ClockAnswer {
+	while (syntax.kind === "group") syntax = syntax.value;
+	if (syntax.kind === "string") {
+		if (syntax.value === "") return "day";
+		if (!castsText) return "scalar";
+		return isJavaRosaDateText(syntax.value) ? "day" : "unknown";
+	}
+	const result = (child: FormSyntax) =>
+		nativeClockAnswer(child, readAnswer, castsText);
+	const operand = (child: FormSyntax) =>
+		nativeClockAnswer(child, readAnswer, false);
+	if (syntax.kind === "number" && castsText) return "unknown";
+	if (syntax.kind === "negative")
+		return (
+			clockOperandIssue(operand(syntax.value)) ??
+			(castsText ? "unknown" : "scalar")
+		);
+	if (syntax.kind === "binary") {
+		const left = clockOperandIssue(operand(syntax.left));
+		if (left) return left;
+		const known = staticBoolean(syntax.left);
+		if (
+			(syntax.op === "or" && known === true) ||
+			(syntax.op === "and" && known === false)
+		)
+			return castsText ? "unknown" : "scalar";
+		return (
+			clockOperandIssue(operand(syntax.right)) ??
+			(castsText ? "unknown" : "scalar")
+		);
+	}
+	if (syntax.kind !== "call") return readAnswer(syntax);
+	switch (syntax.name) {
+		case "now":
+		case "today":
+			return syntax.args.length === 0 ? "day" : "unknown";
+		case "true":
+		case "false":
+			return !castsText && syntax.args.length === 0 ? "scalar" : "unknown";
+		case "date": {
+			if (syntax.args.length !== 1) return "unknown";
+			const [value] = syntax.args;
+			return (
+				clockOperandIssue(operand(value)) ??
+				(impossibleDateArgument(value) ? "invalid" : "day")
+			);
+		}
+		case "if": {
+			const [test, yes, no] = syntax.args;
+			if (syntax.args.length !== 3) return "unknown";
+			const issue = clockOperandIssue(operand(test));
+			if (issue) return issue;
+			const truth = staticBoolean(test);
+			return truth === undefined
+				? mergeClockAnswers(result(yes), result(no))
+				: result(truth ? yes : no);
+		}
+		case "cond": {
+			const args = syntax.args;
+			if (args.length < 3 || args.length % 2 !== 1) return "unknown";
+			let held: ClockAnswer | undefined;
+			const include = (answer: ClockAnswer): ClockAnswer =>
+				held === undefined ? answer : mergeClockAnswers(held, answer);
+			for (let i = 0; i < args.length - 1; i += 2) {
+				const issue = clockOperandIssue(operand(args[i]));
+				if (issue) return include(issue);
+				const truth = staticBoolean(args[i]);
+				if (truth === false) continue;
+				held = include(result(args[i + 1]));
+				if (truth === true || held === "unknown") return held;
+			}
+			return include(result(args[args.length - 1]));
+		}
+		case "coalesce": {
+			if (syntax.args.length === 0) return "unknown";
+			// Core first evaluates every argument, then selects the first
+			// nonempty value. An unselected argument can still throw.
+			for (const arg of syntax.args) {
+				const issue = clockOperandIssue(operand(arg));
+				if (issue) return issue;
+			}
+			let held: ClockAnswer = "day";
+			for (const child of syntax.args) {
+				const answer = result(child);
+				if (answer === "unknown") return answer;
+				if (alwaysNonemptyClockAnswer(child))
+					return held === "day" ? answer : mergeClockAnswers(held, answer);
+				held = mergeClockAnswers(held, answer);
+			}
+			return held;
+		}
+		default:
+			for (const arg of syntax.args) {
+				const issue = clockOperandIssue(operand(arg));
+				if (issue) return issue;
+			}
+			return readAnswer(syntax);
+	}
+}
+
+/** Values that end a Core coalesce, even when false or zero. */
+function alwaysNonemptyClockAnswer(syntax: FormSyntax): boolean {
+	while (syntax.kind === "group" || syntax.kind === "negative")
+		syntax = syntax.value;
+	if (syntax.kind === "number") return !Number.isNaN(syntax.value);
+	if (syntax.kind === "string") return syntax.value !== "";
+	return (
+		syntax.kind === "call" &&
+		syntax.args.length === 0 &&
+		["now", "today", "true", "false"].includes(syntax.name)
+	);
+}
+
+/** A literal input that always throws in Core's date conversion. */
+function impossibleDateArgument(syntax: FormSyntax): boolean {
+	while (syntax.kind === "group") syntax = syntax.value;
+	if (syntax.kind === "string")
+		return syntax.value !== "" && !isJavaRosaDateText(syntax.value);
+	if (syntax.kind === "number") return Math.trunc(syntax.value) > 2_147_483_647;
+	if (syntax.kind === "negative" && syntax.value.kind === "number")
+		return Math.trunc(syntax.value.value) > 2_147_483_648;
+	return (
+		syntax.kind === "call" &&
+		(syntax.name === "true" || syntax.name === "false")
+	);
 }
 
 /** The keys a day saved straight never names: the case's name and owner,
@@ -1185,26 +1521,19 @@ function isCoreNameCharacter(character: string): boolean {
  *   (`xform.py::make_case_elem`);
  * - `non-ascii`: in that XML name range with a character past ASCII. The
  *   direct basic update reader checks its witnessed runtime refusal separately;
- * - `too-long`: Nova's grammar past its length, which no row of HQ's names.
  *
  * A key of every surface that writes a property takes the same class: a basic
  * update's or child's, and an advanced load's or open action's.
  */
-export type PropertyNameClass =
-	| "illegal"
-	| "non-core"
-	| "non-ascii"
-	| "too-long";
+export type PropertyNameClass = "illegal" | "non-core" | "non-ascii";
 
 export function propertyNameClass(key: string): PropertyNameClass | undefined {
 	if (
-		AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(key) &&
+		BASIC_CASE_PROPERTY_NAME_PATTERN.test(key) &&
 		!RESERVED_CASE_PROPERTIES.has(key) &&
 		!HQ_CASE_RESERVED_WORDS.has(key)
 	)
-		return key.length > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
-			? "too-long"
-			: undefined;
+		return undefined;
 	if (
 		!HQ_PROPERTY.test(key) ||
 		HQ_CASE_RESERVED_WORDS.has(key) ||
@@ -1274,18 +1603,30 @@ function basicUpdateHasUnaddressableLetter(name: string): boolean {
 	});
 }
 
-/** The claim of a basic update's (`child` false) or child's property key
- *  outside Nova's grammar (`propertyNameClass`), under the key's own surface;
- *  `unrecognized` for one past Nova's length. */
+/** HQ holds these keys in its action map but refuses the submission XML. */
+export function refuseOversizedWrittenProperty(
+	ctx: ReadContext,
+	place: HqPlace,
+	cursor: JsonCursor,
+	property: string,
+): boolean {
+	if (casePropertyNameFitsHqSubmission(property)) return false;
+	const code = "case-property-name-too-long";
+	ctx.accounting.circumstance(code, place, {});
+	const reported = circumstanceFinding(code, place, {});
+	for (const key of ["question_path", "update_mode", ...cursor.undeclared()])
+		ctx.accounting.cover({ json: cursor, key }, reported);
+	return true;
+}
+
+/** The claim of a basic update or child key outside its name grammar. */
 function propertyNameFinding(
 	key: string,
 	child: boolean,
-): Claim<"refuse"> | "unrecognized" | undefined {
+): Claim<"refuse"> | undefined {
 	switch (propertyNameClass(key)) {
 		case undefined:
 			return undefined;
-		case "too-long":
-			return "unrecognized";
 		case "illegal":
 			return child ? BASIC_CLAIMS.illegalChildKey : BASIC_CLAIMS.illegalKey;
 		case "non-core":
@@ -1411,18 +1752,18 @@ export function indexTarget(
 	return types.size === 1 ? [...types][0] : undefined;
 }
 
-export function unresolvedWriteLink(
-	ctx: ReadContext,
-	origin: string,
+export function linkedAnswerPath(
 	indices: readonly string[],
-): boolean {
-	const [identifier] = indices;
-	return (
-		indices.length === 1 &&
-		(identifier === "parent" || identifier === "user") &&
-		targetsOfIndex(ctx, origin, identifier).size !== 1 &&
-		!RESERVED_CASE_OPERATION_TYPES.has(origin)
-	);
+	placement: "basic" | "advanced",
+): CaseWriteVia | undefined {
+	if (
+		!indices.length ||
+		!indices.every(
+			placement === "basic" ? isCaseWriteConnection : isAdvancedWriteConnection,
+		)
+	)
+		return undefined;
+	return indices.map((identifier) => ({ identifier })) as CaseWriteVia;
 }
 
 /** The steps of an index path from `caseType`, each typed with the case type
@@ -1528,45 +1869,60 @@ function refuseEntry(
 	cursor.refuseMapEntry(claim, { name: key });
 }
 
-/** One entry of an update map no row names: `unrecognized` once at the form,
- *  under `name`, with every key of the entry covered by it. */
-function unrecognizedEntry(
-	r: FormReading,
-	cursor: JsonCursor,
-	name: string,
-): void {
-	const place = r.form.place;
-	r.ctx.accounting.circumstance("unrecognized", place, { name });
-	const raised = circumstanceFinding("unrecognized", place, { name });
-	for (const key of ["question_path", "update_mode", ...cursor.undeclared()])
-		r.ctx.accounting.cover({ json: cursor, key }, raised);
-}
-
 /**
  * The entry a question path that read into `read` is claimed under, by the
  * rows of "A question path" before the key's own row: a capture's link, a
  * date-and-time question's sibling, then `keyClaim` (the `name`, `owner_id`,
  * `category` and `state` keys), then `pathClaim`. A Hidden Value's
  * date-and-time sibling is `"join"`: whether its calculate is the
- * date-and-time join is known once the form is bound.
+ * date-and-time join is known once the form is bound. A date-and-time
+ * question's day saved straight, or an explicitly typed hidden clock's, is
+ * `"straight"`: whether it is the held entry's is known once the catalog is
+ * read.
  */
 function pathClaimOf(
 	read: QuestionValue & { readonly kind: "value" },
 	pathClaim: Claim<"take">,
 	keyClaim: Claim<"take"> | undefined,
-): Claim<"take"> | "join" {
+): Claim<"take"> | "join" | "straight" {
 	if (read.value.link) return BASIC_CLAIMS.captureLink;
 	if (read.value.dayAsExternalId) return BASIC_CLAIMS.externalIdDay;
 	if (read.value.dayAsName) return BASIC_CLAIMS.nameCalendarDay;
 	if (read.value.day === true && keyClaim === BASIC_CLAIMS.categoryStateKey)
 		return BASIC_CLAIMS.categorizationDay;
-	if (read.value.day === true && read.value.field.kind === "hidden")
-		return BASIC_CLAIMS.hiddenDay;
+	// A date and time question's day, or an explicitly typed hidden clock's,
+	// saved straight is `a-datetime-question-saved-straight-to-a-case`'s only
+	// on that entry's class: a follow-up or close form's ordinary update of
+	// its own case, settled once the catalog is read (`settleStraightDays`).
+	// Anywhere else, a registration's or a child case's among them, it stays
+	// the ordinary update's.
+	if (
+		read.value.day === true &&
+		(read.value.field.kind === "hidden" ||
+			pathClaim === BASIC_CLAIMS.questionPath)
+	)
+		return "straight";
 	if (read.datetimeSibling)
 		return read.value.field.kind === "hidden"
 			? "join"
 			: BASIC_CLAIMS.datetimeSibling;
 	return keyClaim ?? pathClaim;
+}
+
+/**
+ * The name of a case the form creates read as a date and time's calendar
+ * day: HQ's build copies the question into the create block's untyped
+ * `case_name` (`xform.py::XFormCaseBlock.add_create_block`), where Core keeps
+ * the day alone (`Recalculate.wrapData`). The action's name is held whole
+ * under its own row; this records the day beside it.
+ */
+function claimCreatedNameDay(action: JsonCursor, value: ProposedValue): void {
+	if (value.dayAsName)
+		action.takePart(
+			"name_update",
+			"calendar-day",
+			BASIC_CLAIMS.nameCalendarDay,
+		);
 }
 
 /** One `ConditionalCaseUpdate` of a write: its question path and its mode.
@@ -1587,6 +1943,10 @@ function readUpdate(
 		readonly externalId?: boolean;
 		readonly name?: boolean;
 		readonly owner?: boolean;
+		/** The write is a follow-up or close form's ordinary update of its own
+		 *  case, with no case between: the class of
+		 *  `a-datetime-question-saved-straight-to-a-case`. */
+		readonly ownStraight?: boolean;
 	},
 ): {
 	readonly value?: ProposedValue;
@@ -1609,14 +1969,16 @@ function readUpdate(
 	const read =
 		typeof path === "string" && path !== ""
 			? questionValue(r.ctx, r.form, path, property, {
-					hiddenClock:
-						dayWrites?.hiddenClock === true && onlyIfChanged === undefined,
+					hiddenClock: dayWrites?.hiddenClock === true,
 					externalId:
 						dayWrites?.externalId === true &&
 						(updateMode === "always" || updateMode === "edit"),
 					categoryOrState:
-						dayWrites?.categoryOrState === true && updateMode === "always",
-					name: dayWrites?.name === true && updateMode === "always",
+						dayWrites?.categoryOrState === true &&
+						(updateMode === "always" || updateMode === "edit"),
+					name:
+						dayWrites?.name === true &&
+						(updateMode === "always" || updateMode === "edit"),
 					owner: dayWrites?.owner === true && updateMode === "always",
 				})
 			: undefined;
@@ -1641,12 +2003,27 @@ function readUpdate(
 	const pathRow = mapRow === undefined ? keyClaim : undefined;
 	if (mapRow !== undefined) cursor.holdMapEntry(mapRow);
 	const claim =
-		dayWrites?.parent === true && read.value.day === true
-			? BASIC_CLAIMS.linkedDay
-			: pathClaimOf(read, pathClaim, pathRow);
+		read.value.day === true && pathClaim === BASIC_CLAIMS.usercaseQuestionPath
+			? BASIC_CLAIMS.workerDay
+			: dayWrites?.parent === true && read.value.day === true
+				? BASIC_CLAIMS.linkedDay
+				: pathClaimOf(read, pathClaim, pathRow);
 	if (claim === "join")
 		deferJoinClaim(r.form, cursor, read.value.field, pathRow ?? pathClaim);
-	else consume(cursor.take("question_path", claim, (value) => value));
+	else if (claim === "straight") {
+		if (dayWrites?.ownStraight === true)
+			deferStraightDayClaim(
+				r.form,
+				cursor,
+				r.caseType,
+				property,
+				pathRow ?? pathClaim,
+			);
+		else
+			consume(
+				cursor.take("question_path", pathRow ?? pathClaim, (value) => value),
+			);
+	} else consume(cursor.take("question_path", claim, (value) => value));
 	return {
 		value: read.value,
 		...(onlyIfChanged !== undefined && { onlyIfChanged }),
@@ -1667,7 +2044,6 @@ function valueInScope(
 /** An accented XML key Core can read on Android but Vellum marks as invalid. */
 function isBasicAccentedEditorKey(name: string): boolean {
 	return (
-		name.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 		/[À-ÖØ-öø-ÿ]/u.test(name) &&
 		/^[A-Za-z][A-Za-z0-9_À-ÖØ-öø-ÿ-]*$/u.exec(name)?.[0] === name &&
 		isPortableName(name, ["android"])
@@ -1677,11 +2053,43 @@ function isBasicAccentedEditorKey(name: string): boolean {
 /** A Cyrillic continuation the pinned Android name table admits but Vellum rejects. */
 function isBasicCyrillicEditorKey(name: string): boolean {
 	return (
-		name.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 		/[Ѐ-ӿ]/u.test(name) &&
 		/^[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*$/u.exec(name)?.[0] === name &&
 		isPortableName(name, ["android"])
 	);
+}
+
+/** The first key Vellum assigns to each mapped question. Use HQ's
+ * get_case_mappings order, including the open name and saved conflicts. */
+function firstBasicEditorMappings(
+	actions: unknown,
+	update: unknown,
+	conflicts: unknown,
+): ReadonlyMap<string, string> {
+	const ordered = new Map<string, string[]>();
+	const record = (key: string, entries: unknown[]) => {
+		const paths = entries.flatMap((entry) => {
+			const path = isJsonObject(entry) ? entry.question_path : undefined;
+			if (typeof path !== "string" || path === "") return [];
+			chargeWork("visit", path.length + 1);
+			return [path];
+		});
+		if (paths.length > 0) ordered.set(key, paths);
+	};
+	const rows = (entries: unknown) => (Array.isArray(entries) ? entries : []);
+	const open = isJsonObject(actions) ? actions.open_case : undefined;
+	if (isJsonObject(open))
+		record("name", [open.name_update, ...rows(open.conflicts)]);
+	const values = isJsonObject(update) ? update : NO_ENTRIES;
+	const disputed = isJsonObject(conflicts) ? conflicts : NO_ENTRIES;
+	for (const [key, mapping] of Object.entries(values))
+		record(key, [mapping, ...rows(disputed[key])]);
+	for (const [key, entries] of Object.entries(disputed))
+		if (!Object.hasOwn(values, key)) record(key, rows(entries));
+	const first = new Map<string, string>();
+	for (const [key, paths] of ordered)
+		for (const path of paths) if (!first.has(path)) first.set(path, key);
+	return first;
 }
 
 /** The measured editor refusal is a write of a root text answer
@@ -1902,6 +2310,7 @@ function readUpdateMap(
 	}
 	const values = parent.map("update", "ConditionalCaseUpdate", mapClaim);
 	let isCyrillicEditorInput: ReturnType<typeof cyrillicEditorInput> | undefined;
+	let firstEditorMappings: ReadonlyMap<string, string> | undefined;
 	const loads = r.type === "followup" || r.type === "close";
 	const parentUserPath = (indices: readonly string[]) =>
 		indices.length === 2 && indices[0] === "parent" && indices[1] === "user";
@@ -1954,6 +2363,9 @@ function readUpdateMap(
 		}
 		const segments = key.split("/");
 		const property = segments[segments.length - 1] as string;
+		if (refuseOversizedWrittenProperty(r.ctx, r.form.place, cursor, property)) {
+			continue;
+		}
 		const indices = segments.slice(0, -1);
 		const directUserIndex = indices.length === 1 && indices[0] === "user";
 		const parentUserIndex = parentUserPath(indices);
@@ -1961,19 +2373,9 @@ function readUpdateMap(
 		let via: CaseWriteVia | undefined;
 		let fromLinkedRecord = false;
 		if (slot === "own" && indices.length > 0) {
-			const known =
-				typedUserPath ||
-				indices.every((segment) => segment === "parent" || segment === "host");
-			if (!known) {
-				const users = indices.every(
-					(segment) =>
-						segment === "parent" || segment === "host" || segment === "user",
-				);
-				refuseEntry(
-					cursor,
-					users ? BASIC_CLAIMS.viaUser : BASIC_CLAIMS.viaOther,
-					key,
-				);
+			const route = linkedAnswerPath(indices, "basic");
+			if (!route) {
+				refuseEntry(cursor, BASIC_CLAIMS.viaOther, key);
 				continue;
 			}
 			if (!loads) {
@@ -1981,30 +2383,40 @@ function readUpdateMap(
 				continue;
 			}
 			const steps = ancestorSteps(r.ctx, r.caseType, indices);
-			const identifier = indices[0];
+			const mixedUserRoute = indices.includes("user") && !typedUserPath;
+			if (parentUserIndex) supportsParentUserRoute ??= parentUserScope();
+			// The older typed parent/user plan covers a standalone follow-up.
+			// A mixed form still follows the same saved case IDs at runtime.
+			const typedParentUser =
+				parentUserIndex &&
+				supportsParentUserRoute &&
+				steps !== undefined &&
+				new Set(steps.types).size === steps.types.length &&
+				!steps.types.some((type) => RESERVED_CASE_OPERATION_TYPES.has(type));
+			// A step the app types as the worker's own record (a case's `user`
+			// link to it) names no authorable case type: the restored link names
+			// the record, and the submission applies the worker record's own key
+			// rules to it. A key read from an upload takes the attachment branch,
+			// the upload question's own row, whatever the path.
 			fromLinkedRecord =
-				steps === undefined &&
-				property !== "location_id" &&
-				property !== "external_id" &&
-				property !== "hq_user_id" &&
-				unresolvedWriteLink(r.ctx, r.caseType, indices) &&
-				r.type === "followup" &&
-				property !== "name" &&
-				property !== "owner_id" &&
-				!namesAttachment(r.form, cursor.peek("question_path"));
-			if (fromLinkedRecord && identifier !== undefined) via = [{ identifier }];
-			else {
-				if (parentUserIndex) supportsParentUserRoute ??= parentUserScope();
+				(steps === undefined ||
+					mixedUserRoute ||
+					(parentUserIndex && !typedParentUser) ||
+					steps.types.slice(1).includes(USERCASE_CASE_TYPE)) &&
+				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
+				(r.type === "followup" || r.type === "close");
+			if (fromLinkedRecord) via = route;
+			else if (mixedUserRoute) {
+				refuseEntry(cursor, BASIC_CLAIMS.viaUser, key);
+				continue;
+			} else {
 				if (
 					steps === undefined ||
 					(typedUserPath &&
 						steps.types.some((type) =>
 							RESERVED_CASE_OPERATION_TYPES.has(type),
 						)) ||
-					(parentUserIndex &&
-						(!supportsParentUserRoute ||
-							namesAttachment(r.form, cursor.peek("question_path")) ||
-							new Set(steps.types).size !== steps.types.length))
+					(parentUserIndex && !typedParentUser)
 				) {
 					refuseEntry(
 						cursor,
@@ -2022,8 +2434,7 @@ function readUpdateMap(
 		// (`update_strategy.py::_apply_update_action`), and the case store does
 		// the same (`standardCaseProperties.ts::WRITABLE_STANDARD_CASE_PROPERTIES`,
 		// `postgres/submissionEnvelope.ts::partitionWrites`).
-		const facet =
-			indices.length === 0 && (property === "name" || property === "owner_id");
+		const facet = indices.length === 0 && ACTION_FACET_KEYS.has(property);
 		// The case above's name and owner: HQ's build writes `name` as that
 		// case's `case_name` (`xform.py::XFormCaseBlock.add_case_updates`) and
 		// `owner_id` as its owner, which Nova holds as a write of `case_name`
@@ -2031,62 +2442,88 @@ function readUpdateMap(
 		const viaFacet =
 			via !== undefined && (property === "name" || property === "owner_id");
 		const categoryOrState = property === "category" || property === "state";
-		if (!facet && !viaFacet && !categoryOrState) {
+		const androidKey =
+			(slot === "own" || slot === "usercase") &&
+			propertyNameClass(property) === "non-ascii" &&
+			advancedCasePropertyNeedsAndroid(property);
+		let androidClaim: Claim<"take"> | undefined;
+		if (androidKey && slot === "usercase") {
+			androidClaim = BASIC_CLAIMS.androidWorkerKey;
+		} else if (androidKey) {
+			const question = cursor.peek("question_path");
+			firstEditorMappings ??= firstBasicEditorMappings(
+				r.form.json.peek("actions"),
+				stored,
+				parent.peek("conflicts"),
+			);
+			const primary =
+				typeof question === "string"
+					? firstEditorMappings.get(question)
+					: undefined;
+			const secondary =
+				primary !== undefined &&
+				primary !== key &&
+				((isJsonObject(stored) && Object.hasOwn(stored, primary)) ||
+					(primary === "name" && r.type === "registration")) &&
+				primary
+					.split("/")
+					.every((step) => BASIC_CASE_PROPERTY_NAME_PATTERN.test(step));
+			androidClaim = secondary
+				? BASIC_CLAIMS.secondaryAndroidUpdateKey
+				: BASIC_CLAIMS.androidUpdateKey;
 			if (
-				slot === "own" &&
+				!secondary &&
 				indices.length === 0 &&
 				conditionType(parent.peek("condition")) === "always"
 			) {
-				let editorRefusal = isBasicAccentedEditorKey(property)
+				let editorClaim = isBasicAccentedEditorKey(property)
 					? BASIC_CLAIMS.accentedEditorKey
-					: property.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
-							/[Ⅰ-ⅿ]/u.test(property) &&
-							/^[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*$/u.test(property)
-						? BASIC_CLAIMS.romanNumeralEditorKey
-						: undefined;
-				if (editorRefusal === undefined && isBasicCyrillicEditorKey(property)) {
+					: undefined;
+				if (editorClaim === undefined && isBasicCyrillicEditorKey(property)) {
 					isCyrillicEditorInput ??= cyrillicEditorInput(r, parent, stored);
 					if (isCyrillicEditorInput(cursor.peek("question_path")))
-						editorRefusal = BASIC_CLAIMS.cyrillicEditorKey;
+						editorClaim = BASIC_CLAIMS.cyrillicEditorKey;
 				}
 				if (
-					editorRefusal !== undefined &&
+					editorClaim !== undefined &&
 					hasBasicAccentedEditorWrite(
 						r,
 						cursor,
-						editorRefusal === BASIC_CLAIMS.cyrillicEditorKey,
+						editorClaim === BASIC_CLAIMS.cyrillicEditorKey,
 					)
 				) {
-					refuseEntry(cursor, editorRefusal, key);
-					continue;
+					androidClaim = editorClaim;
 				}
 			}
+		}
+		if (!facet && !viaFacet && !categoryOrState && !androidKey) {
 			const named = propertyNameFinding(property, false);
-			if (named === "unrecognized") {
-				unrecognizedEntry(r, cursor, "schema:UpdateCaseAction.update");
-				continue;
-			}
 			if (named !== undefined) {
 				const claim =
 					named === BASIC_CLAIMS.nonAsciiKey &&
 					slot === "own" &&
-					indices.length === 0 &&
-					basicUpdateHasUnaddressableLetter(property)
-						? BASIC_CLAIMS.uncasedUpdateKey
+					indices.length === 0
+						? basicUpdateHasUnaddressableLetter(property)
+							? BASIC_CLAIMS.uncasedUpdateKey
+							: /[Ⅰ-ⅿ]/u.test(property) &&
+									/^[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*$/u.test(property) &&
+									conditionType(parent.peek("condition")) === "always" &&
+									hasBasicAccentedEditorWrite(r, cursor, false)
+								? BASIC_CLAIMS.romanNumeralEditorKey
+								: named
 						: named;
 				refuseEntry(cursor, claim, key);
 				continue;
 			}
 		}
-		// The worker's record takes a write only to a worker property the reading
-		// declares (`worldEntities.ts::holdsWorkerRecordWrite`): HQ's build writes
-		// `name` as its `case_name` and `owner_id` as its owner, which HQ's
-		// user-case sync writes over as it writes every key Nova keeps in step
-		// with the worker's profile. A key read from an upload names an
-		// attachment, which is the upload question's row.
+		// The name and owner are case facets. A key read from an upload
+		// names an attachment. Other worker case updates follow the case
+		// property grammar, and managed fields have their own lifecycle.
 		if (
 			slot === "usercase" &&
-			!holdsWorkerRecordWrite(property) &&
+			(indices.length === 0
+				? !holdsWorkerActionKey(property)
+				: !holdsWorkerRecordWrite(property)) &&
 			!namesAttachment(r.form, cursor.peek("question_path"))
 		) {
 			refuseEntry(cursor, BASIC_CLAIMS.workerKey, key);
@@ -2103,47 +2540,41 @@ function readUpdateMap(
 				: BASIC_CLAIMS.editElsewhere;
 		// The rows the own case's `update` names by its key: a key through the
 		// cases above the loaded one is its own row's.
-		const keyClaim = fromLinkedRecord
-			? indices[0] === "user"
-				? BASIC_CLAIMS.linkedUser
-				: BASIC_CLAIMS.linkedParent
-			: typedUserPath && via !== undefined
-				? BASIC_CLAIMS.viaUserHeld
-				: viaFacet
-					? BASIC_CLAIMS.viaFacet
-					: via !== undefined
-						? BASIC_CLAIMS.viaOnLoad
-						: slot !== "own" || indices.length > 0
-							? undefined
-							: property === "name" && r.type !== "registration"
-								? BASIC_CLAIMS.nameKey
-								: property === "owner_id"
-									? BASIC_CLAIMS.ownerKey
-									: categoryOrState
-										? BASIC_CLAIMS.categoryStateKey
-										: facet
-											? undefined
-											: property === "location_id" || property === "hq_user_id"
-												? BASIC_CLAIMS.locationOrWorkerKey
-												: BASIC_CLAIMS.asciiKey;
-		const reachedType = via?.[0]?.throughCaseType;
+		const keyClaim =
+			androidClaim ??
+			(fromLinkedRecord
+				? indices.length === 1 && indices[0] === "user"
+					? BASIC_CLAIMS.linkedUser
+					: indices.length === 1 && indices[0] === "parent"
+						? BASIC_CLAIMS.linkedParent
+						: BASIC_CLAIMS.linkedPath
+				: typedUserPath && via !== undefined
+					? BASIC_CLAIMS.viaUserHeld
+					: viaFacet
+						? BASIC_CLAIMS.viaFacet
+						: via !== undefined
+							? BASIC_CLAIMS.viaOnLoad
+							: slot !== "own" || indices.length > 0
+								? undefined
+								: property === "name" && r.type !== "registration"
+									? BASIC_CLAIMS.nameKey
+									: property === "owner_id"
+										? BASIC_CLAIMS.ownerKey
+										: categoryOrState
+											? BASIC_CLAIMS.categoryStateKey
+											: facet
+												? undefined
+												: property === "location_id" ||
+														property === "hq_user_id"
+													? BASIC_CLAIMS.locationOrWorkerKey
+													: BASIC_CLAIMS.asciiKey);
 		const linkedDay =
-			via?.length === 1 &&
-			via[0].identifier === "parent" &&
-			r.type === "followup" &&
-			cursor.peek("update_mode") === "always" &&
-			!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
-			reachedType !== undefined &&
-			!RESERVED_CASE_OPERATION_TYPES.has(reachedType) &&
-			!isMultiSelectMenu({
-				case_details: r.module.json.peek("case_details"),
-				search_config: r.module.json.peek("search_config"),
-			});
-		const ordinaryOwnFollowup =
+			via !== undefined && !RESERVED_CASE_OPERATION_TYPES.has(r.caseType);
+		const ordinaryOwnUpdate =
 			slot === "own" &&
-			r.type === "followup" &&
+			(r.type === "followup" || r.type === "close") &&
 			via === undefined &&
-			conditionType(parent.peek("condition")) === "always" &&
+			conditionType(parent.peek("condition")) !== "never" &&
 			!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
 			!isMultiSelectMenu({
 				case_details: r.module.json.peek("case_details"),
@@ -2151,32 +2582,16 @@ function readUpdateMap(
 			});
 		const read = readUpdate(r, cursor, property, edit, pathClaim, keyClaim, {
 			hiddenClock:
-				slot === "own" &&
-				r.type === "followup" &&
-				via === undefined &&
-				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
-			parent: linkedDay,
-			categoryOrState: ordinaryOwnFollowup && categoryOrState,
-			externalId: ordinaryOwnFollowup && property === "external_id",
-			name: ordinaryOwnFollowup && property === "name",
-			owner: ordinaryOwnFollowup && property === "owner_id",
+				slot === "usercase" || !RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
+			parent: linkedDay && via?.length === 1 && via[0].identifier === "parent",
+			categoryOrState: ordinaryOwnUpdate && categoryOrState,
+			externalId: ordinaryOwnUpdate && property === "external_id",
+			name: ordinaryOwnUpdate && property === "name",
+			owner: ordinaryOwnUpdate && property === "owner_id",
+			ownStraight: ordinaryOwnUpdate,
 		});
 		if (!read.ok || read.value === undefined) continue;
-		// The catalog types a supported parent write at its reached case.
-		// A worker record saves datetime answers as text with their clock.
-		if (
-			read.value.day === true &&
-			(slot === "usercase" || (via !== undefined && !linkedDay))
-		) {
-			finding(
-				r.ctx,
-				BASIC_CLAIMS.datetimeStraight,
-				r.form.place,
-				`${cursor.pointer}/question_path`,
-				{ name: key },
-			);
-			continue;
-		}
+
 		// The own case and the worker's record are written once, from questions in no repeat.
 		if (!valueInScope(read.value, undefined)) {
 			finding(
@@ -2189,7 +2604,7 @@ function readUpdateMap(
 			continue;
 		}
 		if (facet && property === "name") {
-			if (r.type === "registration") {
+			if (slot === "own" && r.type === "registration") {
 				r.ctx.accounting.circumstance("unrecognized", r.form.place, {
 					name: "schema:UpdateCaseAction.update",
 				});
@@ -2204,16 +2619,46 @@ function readUpdateMap(
 			if (read.onlyIfChanged !== undefined) out.ownerOnlyIfChanged = true;
 			continue;
 		}
+		const field = read.value.field;
+		const bind = r.form.xform?.binds.get(field.node);
+		const explicitHiddenDay =
+			slot === "own" &&
+			boundDateTime(r.form, field) &&
+			((r.type !== "followup" && r.type !== "close") ||
+				via !== undefined ||
+				read.onlyIfChanged ||
+				bind?.logic.calculate === undefined ||
+				bind.logic.relevant !== undefined);
 		out.writes.push({
 			...(fromLinkedRecord && { fromLinkedRecord: true }),
 			property: viaFacet && property === "name" ? "case_name" : property,
 			value: read.value,
+			...(read.value.day &&
+				(slot === "usercase" || linkedDay || explicitHiddenDay) && {
+					dayProjection: true,
+				}),
 			...(via !== undefined && { via }),
 			...(read.onlyIfChanged !== undefined && {
 				onlyIfChanged: read.onlyIfChanged,
 			}),
 		});
 	}
+	// HQ's untyped case leaves each take the day of the same hidden clock.
+	// Carry that projection on each mapping when one source has several
+	// destinations, so their catalog types are independent of writer order.
+	const dayWrites = new Map<DraftField, number>();
+	for (const write of out.writes)
+		if (write.value.day && write.value.field.kind === "hidden")
+			dayWrites.set(
+				write.value.field,
+				(dayWrites.get(write.value.field) ?? 0) + 1,
+			);
+	if ([...dayWrites.values()].some((count) => count > 1))
+		out.writes = out.writes.map((write) =>
+			write.value.day && (dayWrites.get(write.value.field) ?? 0) > 1
+				? { ...write, dayProjection: true }
+				: write,
+		);
 	claimUndeclared(parent, undeclaredUpdateKey);
 	const conflicts = parent.peek("conflicts");
 	if (
@@ -2273,6 +2718,35 @@ export function readBasicActions(
 		!multi && !registry,
 	);
 	if (row.kind === "finding") {
+		if (
+			row.requires === FORM_TYPE_CLAIMS.childCasesWithoutOpenRequires &&
+			Array.isArray(actions.subcases)
+		) {
+			// Saving Case Management adds a case selection and activates the index
+			// on each child that the form creates. Keep the precise build finding.
+			actions.subcases.forEach((subcase, index) => {
+				if (
+					!isJsonObject(subcase) ||
+					subcase.case_type === module.module.caseType
+				)
+					return;
+				const condition = conditionType(subcase.condition);
+				const name = subcase.reference_id;
+				if (
+					(condition === "always" || condition === "if") &&
+					typeof name === "string" &&
+					name &&
+					advancedCaseIndexNameProblem(name) === "invalid-xml"
+				)
+					finding(
+						ctx,
+						BASIC_CLAIMS.subcaseReferenceInertInvalidXml,
+						form.place,
+						`${json.pointer}/actions/subcases/${index}/reference_id`,
+						{ name },
+					);
+			});
+		}
 		json.refuse("requires", row.requires);
 		json.refuse("actions", row.actions);
 		REFUSED_CASE_MANAGEMENT.set(form, row.requires);
@@ -2380,7 +2854,9 @@ export function readBasicActions(
 				);
 			const path = nameUpdate.question_path;
 			if (typeof path === "string" && path !== "") {
-				const read = questionValue(ctx, form, path, "name");
+				const read = questionValue(ctx, form, path, "name", {
+					createdName: true,
+				});
 				const at = `${O.pointer}/name_update/question_path`;
 				if (read.kind === "finding")
 					finding(ctx, read.claim, form.place, at, { name: "name" });
@@ -2391,6 +2867,7 @@ export function readBasicActions(
 				else {
 					ownName = read.value;
 					r.createNames.push(read.value.field);
+					claimCreatedNameDay(O, read.value);
 				}
 			}
 		}
@@ -2676,7 +3153,11 @@ export function readBasicActions(
 			BASIC_CLAIMS.usercaseQuestionPath,
 			"usercase",
 		);
-		if (read.writes.length > 0) {
+		if (
+			read.writes.length > 0 ||
+			read.name !== undefined ||
+			read.owner !== undefined
+		) {
 			const place: CaseOperationPlaceKey = ["basic", "usercase"];
 			const uuid = mint(r, place, "update", ordinal(place, "update"));
 			if (uuid !== undefined)
@@ -2686,6 +3167,10 @@ export function readBasicActions(
 					action: "update",
 					caseType: "commcare-user",
 					target: "worker-record",
+					name: read.name,
+					nameOnlyIfChanged: read.nameOnlyIfChanged,
+					owner: read.owner,
+					ownerOnlyIfChanged: read.ownerOnlyIfChanged,
 					writes: read.writes,
 					placement: { kind: "basic", slot: "usercase" },
 				});
@@ -2797,36 +3282,10 @@ function readSubcases(
 		const subcase = stored[index] as Record<string, unknown>;
 		const conditionStored = S.peek("condition");
 		const type = conditionType(conditionStored);
-		// A child case that never opens is one cause, whatever else the entry
-		// holds: HQ's build reads every entry (`FormActions.get_subcases` keeps
-		// it, `Form.active_actions` drops no entry of a non-empty list) and
-		// writes its block with a create whose relevance is `false()`
-		// (`xform.py::XForm._create_casexml`, `action_relevance`), which Nova
-		// writes in no shape. Removing the child case on HQ's Case Management
-		// page removes all of it, so the entry is refused once, whole.
-		if (type === "never") {
-			S.refuseWhole(BASIC_CLAIMS.subcaseNever);
-			// The check Nova's emitter conjoins onto the question that names the
-			// child, and onto the one its external id reads, stands under this
-			// finding too.
-			const properties = isJsonObject(subcase.case_properties)
-				? subcase.case_properties
-				: NO_ENTRIES;
-			const scalars: [unknown, string][] = [
-				[subcase.name_update, "name"],
-				[properties.external_id, "external_id"],
-			];
-			for (const [update, property] of scalars) {
-				const path = isJsonObject(update) ? update.question_path : undefined;
-				const read =
-					typeof path === "string" && path !== ""
-						? questionValue(ctx, form, path, property)
-						: undefined;
-				if (read?.kind === "value")
-					r.refusedScalarFields.push(read.value.field);
-			}
-			return;
-		}
+		// HQ still writes a block and can supply its opening ID, although
+		// the block itself is irrelevant for every submission.
+		const inactive = type === "never";
+
 		let ok = true;
 		const caseType = S.peek("case_type");
 		if (typeof caseType !== "string" || !moduleTypes.has(caseType)) {
@@ -2854,13 +3313,42 @@ function readSubcases(
 					BASIC_CLAIMS.subcaseReference.entry,
 					`${S.pointer}/reference_id`,
 				);
-		} else {
-			S.refuse("reference_id", BASIC_CLAIMS.subcaseReferenceOther);
+		} else if (
+			typeof reference === "string" &&
+			isAdvancedCaseIndexIdentifier(reference)
+		)
+			consume(
+				S.take(
+					"reference_id",
+					advancedCaseIndexNeedsAndroid(reference)
+						? BASIC_CLAIMS.subcaseAndroidReference
+						: BASIC_CLAIMS.subcaseNamedReference,
+					(value) => value,
+				),
+			);
+		else {
+			const invalidXml =
+				typeof reference === "string" &&
+				advancedCaseIndexNameProblem(reference) === "invalid-xml";
+			const claim = invalidXml
+				? r.type === "survey"
+					? BASIC_CLAIMS.subcaseReferenceInertInvalidXml
+					: BASIC_CLAIMS.subcaseReferenceInvalidXml
+				: typeof reference === "string"
+					? BASIC_CLAIMS.subcaseReferenceAndroidFloor
+					: BASIC_CLAIMS.subcaseReferenceOther;
+			S.refuse(
+				"reference_id",
+				claim,
+				typeof reference === "string" ? { name: reference } : undefined,
+			);
 			ok = false;
 		}
-		const conditionClaim = conditionReadsAnswerAlone(form, conditionStored)
-			? ANSWER_ALONE_CLAIMS.subcaseCondition
-			: BASIC_CLAIMS.subcaseCondition;
+		const conditionClaim = inactive
+			? BASIC_CLAIMS.subcaseNever
+			: conditionReadsAnswerAlone(form, conditionStored)
+				? ANSWER_ALONE_CLAIMS.subcaseCondition
+				: BASIC_CLAIMS.subcaseCondition;
 		consume(S.take("condition", conditionClaim, (value) => value));
 		noteConditionQuestion(
 			r,
@@ -2883,7 +3371,9 @@ function readSubcases(
 				);
 			const path = nameUpdate.question_path;
 			if (typeof path === "string" && path !== "") {
-				const read = questionValue(ctx, form, path, "name");
+				const read = questionValue(ctx, form, path, "name", {
+					createdName: true,
+				});
 				if (read.kind === "finding") {
 					finding(
 						ctx,
@@ -2893,7 +3383,10 @@ function readSubcases(
 						{ name: "name" },
 					);
 					ok = false;
-				} else name = read.value;
+				} else {
+					name = read.value;
+					claimCreatedNameDay(S, read.value);
+				}
 			}
 		}
 		if (name === undefined) {
@@ -2951,22 +3444,20 @@ function readSubcases(
 			BASIC_CLAIMS.subcaseProperties,
 		);
 		for (const [key, cursor] of properties) {
+			if (refuseOversizedWrittenProperty(ctx, form.place, cursor, key)) {
+				ok = false;
+				continue;
+			}
 			if (key.includes("/")) {
 				refuseEntry(cursor, BASIC_CLAIMS.illegalChildKey, key);
 				ok = false;
 				continue;
 			}
+			const androidKey = advancedCasePropertyNeedsAndroid(key);
 			const named =
-				key === "owner_id" ? undefined : propertyNameFinding(key, true);
-			if (named === "unrecognized") {
-				unrecognizedEntry(
-					r,
-					cursor,
-					"schema:OpenSubCaseAction.case_properties",
-				);
-				ok = false;
-				continue;
-			}
+				key === "owner_id" || androidKey
+					? undefined
+					: propertyNameFinding(key, true);
 			if (named !== undefined) {
 				refuseEntry(cursor, named, key);
 				ok = false;
@@ -2980,6 +3471,8 @@ function readSubcases(
 					? BASIC_CLAIMS.editFacet
 					: BASIC_CLAIMS.editElsewhere,
 				BASIC_CLAIMS.subcaseQuestionPath,
+				androidKey ? BASIC_CLAIMS.androidChildKey : undefined,
+				{ hiddenClock: true, parent: false },
 			);
 			if (!read.ok || read.value === undefined) {
 				ok = false;
@@ -3071,6 +3564,9 @@ function readSubcases(
 			...(condition !== undefined && { condition }),
 			...(repeat !== undefined && { forEach: repeat }),
 			linksOwn: ownUuid !== undefined || r.type !== "registration",
+			...(typeof reference === "string" &&
+				reference !== "" && { linkIdentifier: reference }),
+			...(inactive && { inactive: true }),
 			placement,
 		});
 		if (condition !== undefined)
@@ -3113,12 +3609,14 @@ function claimCreateNameRequired(r: FormReading): void {
 	dropCreateNameRequired(r.ctx, r.form, r.createNames);
 }
 
+const claimedCreateNameBinds = new WeakMap<ReadXForm, Set<Element>>();
+
 /**
  * Drops the `required` of each visible question in `names`, the questions that
- * name a case the form creates, wherever the create is kept (a basic slot, an
- * advanced open action, a Save to Case block): HQ's build, and Nova's emitter
- * with it, writes `required="true()"` on that bind whatever the source holds,
- * so the draft field holds no required of its own there.
+ * name a case the form creates where the action owns the bind. HQ's build
+ * and Nova's emitter stamp `required="true()"` there, so the draft field
+ * holds no required of its own. A standalone block reading the same answer
+ * does not own that rule.
  */
 export function dropCreateNameRequired(
 	ctx: ReadContext,
@@ -3127,13 +3625,23 @@ export function dropCreateNameRequired(
 ): void {
 	const xform = form.xform;
 	if (xform === null) return;
+	let claimed = claimedCreateNameBinds.get(xform);
+	if (claimed === undefined) {
+		claimed = new Set();
+		claimedCreateNameBinds.set(xform, claimed);
+	}
 	const seen = new Set<DraftField>();
 	for (const field of names) {
 		if (seen.has(field)) continue;
 		seen.add(field);
 		if (field.kind === "hidden") continue;
 		const bind = xform.binds.get(field.node);
-		if (bind?.element.attribs.required === undefined) continue;
+		if (
+			bind?.element.attribs.required === undefined ||
+			claimed.has(bind.element)
+		)
+			continue;
+		claimed.add(bind.element);
 		xform.cursor.drop(
 			{ element: bind.element, attribute: "required" },
 			BASIC_CLAIMS.createNameRequired,
@@ -3206,14 +3714,16 @@ export function writeBasicOperations(
 				externalIdCalendarDayField = write.value.field.uuid;
 			writes.push({
 				property: write.property,
-				value,
+				value: write.dayProjection === true ? dateCoerce(value) : value,
+				...(write.value.untypedAnswer && { untypedAnswer: true }),
 				...(write.via !== undefined && { via: write.via }),
 				...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 				...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),
 			});
 		}
-		const condition =
-			proposal.condition === undefined
+		const condition = proposal.inactive
+			? matchNone()
+			: proposal.condition === undefined
 				? undefined
 				: conditionExpression(form, proposal.condition);
 		const forEach =
@@ -3263,7 +3773,7 @@ export function writeBasicOperations(
 				...(proposal.linksOwn === true && {
 					links: [
 						{
-							identifier: "parent",
+							identifier: proposal.linkIdentifier ?? "parent",
 							targetType: ctx.draft.modules.find((one) =>
 								one.forms.includes(form),
 							)?.module.caseType as string,
@@ -3295,6 +3805,13 @@ export function writeBasicOperations(
 				action: "update",
 				caseType: "commcare-user",
 				target: { kind: "worker-record" },
+				...(name !== undefined && { rename: name }),
+				...(name !== undefined &&
+					proposal.nameOnlyIfChanged && {
+						renameOnlyIfChanged: true,
+					}),
+				...(owner !== undefined && { owner }),
+				...ownerFlag,
 			} as CaseOperation);
 	}
 	const open =

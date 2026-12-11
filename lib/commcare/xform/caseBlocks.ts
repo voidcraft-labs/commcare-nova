@@ -88,7 +88,8 @@ import { caseOpeningSetvalues } from "./caseOpeningSetvalues";
  * `<create>`, `<update>`, `<close>`, `<index>`, and the per-property children
  * all resolve into the case-transaction namespace without restatement.
  */
-const CASE_TRANSACTION_XMLNS = "http://commcarehq.org/case/transaction/v2";
+export const CASE_TRANSACTION_XMLNS =
+	"http://commcarehq.org/case/transaction/v2";
 
 /**
  * HQ FormActions privately names the case-name update/preload key `name`;
@@ -564,12 +565,9 @@ function buildCaseBlocks(
 	// each gets its own `<subcase_N>` wrapper; when a single subcase lives
 	// inside a repeat, the `<case>` element splices DIRECTLY into the
 	// repeat (the `subcase-repeat.xml` shape) with no wrapper.
-	//
-	// Counts only ACTIVE subcases (condition is always/if) — inactive ones
-	// don't emit anyway, so they don't tip the nest decision.
+	// An inactive action still has a block and participates in nesting.
 	const subcasesPerRepeatCtx = new Map<string, number>();
 	for (const sc of subcases) {
-		if (sc.condition.type !== "always" && sc.condition.type !== "if") continue;
 		const ctx = sc.repeat_context ?? "";
 		if (!ctx) continue;
 		subcasesPerRepeatCtx.set(ctx, (subcasesPerRepeatCtx.get(ctx) ?? 0) + 1);
@@ -584,9 +582,6 @@ function buildCaseBlocks(
 	// `<case>` element directly inside the repeat with no wrapper).
 	for (let sIdx = 0; sIdx < subcases.length; sIdx++) {
 		const sc = subcases[sIdx];
-		if (sc.condition.type !== "always" && sc.condition.type !== "if") {
-			continue;
-		}
 
 		// `repeat_context` arrives as the wire-format XPath string emitted by
 		// `formActions.ts::buildFormActions` (e.g. `/data/children` for
@@ -752,17 +747,23 @@ function buildCaseBlocks(
 
 		// Conditional subcase create — `<bind relevant>` on the subcase case
 		// element.
-		if (sc.condition.type === "if" && sc.condition.question) {
+		if (
+			sc.condition.type === "never" ||
+			(sc.condition.type === "if" && sc.condition.question)
+		) {
 			binds.push(
 				xel(
 					"bind",
 					{
 						xpath: {
 							nodeset: subcaseCasePath.toWire(),
-							relevant: conditionToRelevantXPath(
-								sc.condition,
-								context.mode.formRootName,
-							),
+							relevant:
+								sc.condition.type === "never"
+									? w.call("false")
+									: conditionToRelevantXPath(
+											sc.condition,
+											context.mode.formRootName,
+										),
 						},
 					},
 					context,
@@ -823,29 +824,24 @@ function buildCaseBlocks(
 			}
 		}
 
-		// Index edge back to the parent case — last child per CCHQ's wire order
-		// (create / update / close / index). `xform.py::add_index_ref` and the
-		// fixtures `subcase-parent-ref.xml` + `multiple_subcase_repeat.xml`
-		// omit the `relationship` attribute when the relationship is the
-		// default `child`; only `extension` and `question` carry the
-		// attribute. The bind below reads the parent's case_id off the form's
+		// HQ's basic case build names this child link from reference_id and
+		// does not read the stored relationship. The bind reads the parent ID
+		// from the form's
 		// own `<case>` element rather than the session datum directly, so the
 		// same shape works whether the parent was opened by this form
 		// (registration-with-subcase) or loaded by it
 		// (followup-with-subcase) — `/data/case/@case_id` is itself bound to
 		// the right session var earlier in this function.
-		const subcaseRel = sc.relationship || "child";
-		const parentAttribs: Record<string, string> = {
-			case_type: primaryCaseType(),
-		};
-		if (subcaseRel !== "child") parentAttribs.relationship = subcaseRel;
-		scChildren.push(el("index", {}, [el("parent", parentAttribs)]));
+		const referenceId = sc.reference_id || "parent";
+		scChildren.push(
+			el("index", {}, [el(referenceId, { case_type: primaryCaseType() })]),
+		);
 		binds.push(
 			xel(
 				"bind",
 				{
 					xpath: {
-						nodeset: subcaseCasePath.child("index").child("parent").toWire(),
+						nodeset: subcaseCasePath.child("index").child(referenceId).toWire(),
 						calculate: primaryCasePath.attr("case_id").toWire(),
 					},
 				},
@@ -1133,6 +1129,27 @@ export function addCaseBlocks(
 	xform: string,
 	actions: FormActions,
 	caseType: string | undefined,
+	selectedCaseIdRef?: WireExpr,
+	defaultCaseManagement?: boolean,
+	caseSharing?: boolean,
+): string {
+	const doc = parseXForm(xform);
+	return addCaseBlocksTo(
+		doc,
+		actions,
+		caseType,
+		selectedCaseIdRef,
+		defaultCaseManagement,
+		caseSharing,
+	)
+		? serializeXForm(doc)
+		: xform;
+}
+
+export function addCaseBlocksTo(
+	doc: ReturnType<typeof parseXForm>,
+	actions: FormActions,
+	caseType: string | undefined,
 	selectedCaseIdRef: WireExpr = w.instance(sessionInstance(), [
 		w.step("session"),
 		w.step("data"),
@@ -1140,7 +1157,8 @@ export function addCaseBlocks(
 	]),
 	defaultCaseManagement = true,
 	caseSharing = false,
-): string {
+	observe?: WireElementContext["observe"],
+): boolean {
 	const opensCase =
 		actions.open_case.condition.type === "always" ||
 		actions.open_case.condition.type === "if";
@@ -1172,12 +1190,12 @@ export function addCaseBlocks(
 					},
 					subcases: [],
 				};
-	const doc = parseXForm(xform);
 	const dataEl = findDataElement(doc, "addCaseBlocks");
 	const instances = new InstanceSink();
 	const context: WireElementContext = {
 		mode: { target: "xform", constraint: false, formRootName: dataEl.name },
 		instances,
+		observe,
 	};
 	const emission = buildCaseBlocks(
 		effectiveActions,
@@ -1186,7 +1204,7 @@ export function addCaseBlocks(
 		context,
 		caseSharing,
 	);
-	if (emission === null) return xform;
+	if (emission === null) return false;
 
 	// Group dataChildren by their splice parent's serialized XPath and walk
 	// each parent once, prepending the children that stand first and
@@ -1244,7 +1262,7 @@ export function addCaseBlocks(
 		mergeRequiredOntoBind(modelEl, namePath, context);
 	}
 
-	return serializeXForm(doc);
+	return true;
 }
 
 /**

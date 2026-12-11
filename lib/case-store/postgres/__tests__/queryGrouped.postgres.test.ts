@@ -24,13 +24,27 @@
 // `insert` calls `db.transaction()`, which Kysely lowers to a literal
 // `BEGIN` that cannot nest inside the shared-transaction fixture.
 
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
-import { eq, literal, prop, term } from "@/lib/domain/expression/builders";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTilePositionOperand,
+} from "@/lib/domain/caseTileConnectionTest";
+import {
+	eq,
+	ifExpr,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
+import { TileGroupingAmbiguityError } from "../../errors";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
 import type { Database } from "../../sql/database";
@@ -61,6 +75,28 @@ beforeEach(async () => {
 	`);
 });
 
+it("uses Java's binary64 overflow, underflow and remainder in connection calculations", async () => {
+	const cases = [
+		["mod", "-8.2", "2.5", -8.2 % 2.5],
+		["mod", "1e200", "1e-200", 1e200 % 1e-200],
+		["mod", "1e308", "5e-324", 1e308 % 5e-324],
+		["*", "1e308", "-2", Number.NEGATIVE_INFINITY],
+		["*", "1e-308", "-1e-308", -0],
+		["div", "5e-324", "-2", -0],
+		["div", "0", "0", Number.NaN],
+		["div", "1", "-0", Number.NEGATIVE_INFINITY],
+	] as const;
+	for (const [op, left, right, expected] of cases) {
+		const { value } = await sql<{
+			value: number;
+		}>`select public.nova_device_float_math(
+			${op}, (${left}::text)::float8, (${right}::text)::float8) as value`
+			.execute(dbHandle.db as unknown as Kysely<Database>)
+			.then(({ rows: [result] }) => result);
+		expect(value, `${left} ${op} ${right}`).toBe(expected);
+	}
+});
+
 function makeStore(): PostgresCaseStore {
 	return new PostgresCaseStore({
 		projectId: PROJECT_ID,
@@ -84,7 +120,10 @@ const schemas = () =>
  * that sorts by name and then sees whole groups is really testing the
  * clustering.
  */
-async function seed(store: PostgresCaseStore): Promise<{
+async function seed(
+	store: PostgresCaseStore,
+	southRelationship: "child" | "extension" = "child",
+): Promise<{
 	north: string;
 	south: string;
 }> {
@@ -127,6 +166,7 @@ async function seed(store: PostgresCaseStore): Promise<{
 	] as const) {
 		await store.insert({
 			appId: APP_ID,
+			parentRelationship: parent === south ? southRelationship : "child",
 			row: {
 				case_type: "visit",
 				case_name: name,
@@ -158,6 +198,76 @@ const byName: SortKey[] = [
 		blanks: "first",
 	},
 ];
+
+it("pages Android companion matches after restore and preserves duplicate-key order", async () => {
+	const store = makeStore();
+	await seed(store);
+	await dbHandle.pool.query(
+		"UPDATE cases SET owner_id = $1 WHERE app_id = $2 AND case_name = $3",
+		["another-worker", APP_ID, "Eve"],
+	);
+	const name = term(prop("visit", "case_name"));
+	const key = {
+		kind: "expression" as const,
+		expression: ifExpr(
+			eq(name, term(literal("Dot"))),
+			term(literal("Ben")),
+			name,
+		),
+	};
+	const matches = new Map([
+		["Eve", "inaccessible"],
+		["Ben", "first"],
+		["Ada", "second"],
+		["absent", "no case"],
+	]);
+	const args = {
+		appId: APP_ID,
+		caseType: "visit",
+		reading: CASEDB_READING,
+		caseTypeSchemas: schemas(),
+		restoreScope: { ownerIds: ["owner-a"] },
+		sort: byName,
+		limit: 2,
+	};
+	const first = await store.queryAndroidCalloutMatches(args, key, matches);
+	expect(first.totalCount).toBe(3);
+	expect(
+		first.rows.map(({ case_name, calculated }) => [
+			case_name,
+			calculated["android-callout-strength"],
+		]),
+	).toEqual([
+		["Ben", "first"],
+		["Dot", "first"],
+	]);
+	const last = await store.queryAndroidCalloutMatches(
+		{ ...args, offset: 8 },
+		key,
+		matches,
+	);
+	expect(last.offset).toBe(2);
+	expect(last.rows.map(({ case_name }) => case_name)).toEqual(["Ada"]);
+	const [ben, dot] = first.rows.map(({ case_id }) => case_id);
+	const direct = await store.queryAndroidCalloutMatches(
+		args,
+		{ kind: "record-id" },
+		new Map([[dot, "direct"]]),
+	);
+	expect(direct.rows.map(({ case_id }) => case_id)).toEqual([dot]);
+	const affixed = await store.queryAndroidCalloutMatches(
+		args,
+		{ kind: "record-id", prefix: "id:", suffix: "-record" },
+		new Map([
+			[`id:${ben}-record`, "affixed"],
+			[dot, "not affixed"],
+		]),
+	);
+	expect(affixed.rows.map(({ case_id }) => case_id)).toEqual([ben]);
+	expect(
+		await store.queryAndroidCalloutMatches(args, undefined, matches),
+	).toEqual({ rows: [], totalCount: 0, offset: 0 });
+});
 
 describe("PostgresCaseStore.queryGrouped", () => {
 	it("clusters by first appearance under the user's sort", async () => {
@@ -246,6 +356,455 @@ describe("PostgresCaseStore.queryGrouped", () => {
 			["", ["Eve"]],
 		]);
 		expect(page.totalGroups).toBe(2);
+	});
+
+	it("groups by the kind of the named connection and keeps the absent group", async () => {
+		const store = makeStore();
+		await seed(store, "extension");
+		const page = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "parent",
+			indexGroupKey: "relationship",
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		expect(
+			page.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			["child", ["Ada", "Cal"]],
+			["extension", ["Ben", "Dot"]],
+			["", ["Eve"]],
+		]);
+	});
+
+	it("shares the empty group and missing count when a connection does not pass its condition", async () => {
+		const store = makeStore();
+		await seed(store, "extension");
+		const test = {
+			kind: "all",
+			tests: [
+				{ kind: "is", field: "case-type", value: "household" },
+				{ kind: "is-not", field: "relationship", value: "extension" },
+			],
+		} satisfies NonNullable<
+			Parameters<PostgresCaseStore["queryGrouped"]>[0]["indexTest"]
+		>;
+		const page = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "parent",
+			indexGroupKey: "relationship",
+			indexTest: test,
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		expect(
+			page.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			["child", ["Ada", "Cal"]],
+			["", ["Ben", "Dot", "Eve"]],
+		]);
+		expect(
+			await store.count({
+				appId: APP_ID,
+				caseType: "visit",
+				missingIndexIdentifier: "parent",
+				missingIndexTest: test,
+			}),
+		).toBe(3);
+	});
+
+	it("picks a wildcard connection in order after its filters and reports unqualified ambiguity", async () => {
+		const store = makeStore();
+		const { south } = await seed(store);
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const ada = await db
+			.selectFrom("cases")
+			.select("case_id")
+			.where("app_id", "=", APP_ID)
+			.where("case_name", "=", "Ada")
+			.executeTakeFirstOrThrow();
+		await db
+			.insertInto("case_indices")
+			.values({
+				case_id: ada.case_id,
+				ancestor_id: ` \t${south}\n`,
+				identifier: "a.extension",
+				relationship: "extension",
+				target_case_type: "household",
+				depth: 1,
+			})
+			.execute();
+		const byConnectedCase = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "a.extension",
+			indexTest: { kind: "is", field: "connected-case", value: south },
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		expect(
+			byConnectedCase.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			[south, ["Ada"]],
+			["", ["Ben", "Cal", "Dot", "Eve"]],
+		]);
+		const read = (
+			indexPredicates: CaseTileConnectionPredicate[] | undefined,
+			groupOffset = 0,
+		) =>
+			store.queryGrouped({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: schemas(),
+				indexIdentifier: "*",
+				indexGroupKey: "relationship",
+				indexPredicates,
+				sort: byName,
+				groupOffset,
+				groupLimit: 10,
+			});
+		const names = async (indexPredicates: CaseTileConnectionPredicate[]) =>
+			(await read(indexPredicates)).groups.map(({ key, rows }) => [
+				key,
+				rows.map(({ case_name }) => case_name),
+			]);
+		const first = { kind: "position", position: 1.9 } as const;
+		const child = {
+			kind: "is",
+			field: "relationship",
+			value: "child",
+		} as const;
+		await expect(read(undefined)).rejects.toBeInstanceOf(
+			TileGroupingAmbiguityError,
+		);
+		await expect(read(undefined, 100)).rejects.toBeInstanceOf(
+			TileGroupingAmbiguityError,
+		);
+		expect(await names([first])).toEqual([
+			["extension", ["Ada"]],
+			["child", ["Ben", "Cal", "Dot"]],
+			["", ["Eve"]],
+		]);
+		expect(await names([child, first])).toEqual([
+			["child", ["Ada", "Ben", "Cal", "Dot"]],
+			["", ["Eve"]],
+		]);
+		expect(await names([first, child])).toEqual([
+			["", ["Ada", "Eve"]],
+			["child", ["Ben", "Cal", "Dot"]],
+		]);
+
+		const length = {
+			kind: "compare-position",
+			operation: "=",
+			left: {
+				operation: "string-length",
+				text: {
+					kind: "concat",
+					parts: [
+						{ kind: "connection", field: "relationship" },
+						{ kind: "text", value: "😀" },
+					],
+				},
+			},
+			right: 7,
+		} satisfies CaseTileConnectionPredicate;
+		expect(await names([length, first])).toEqual(await names([child, first]));
+		const evenPosition = {
+			kind: "compare-position",
+			operation: "=",
+			left: { operation: "mod", left: "position", right: 2 },
+			right: 0,
+		} as const;
+		const secondFromPosition = {
+			kind: "calculate-position",
+			value: {
+				operation: "-",
+				left: { operation: "*", left: "position", right: 2 },
+				right: 1.8,
+			},
+		} as const;
+		const second = { kind: "position", position: 2 } as const;
+		expect(await names([evenPosition])).toEqual(await names([second]));
+		expect(await names([secondFromPosition])).toEqual(await names([second]));
+		expect(await names([child, evenPosition])).toEqual([
+			["", ["Ada", "Ben", "Cal", "Dot", "Eve"]],
+		]);
+		const conditionalPosition = {
+			kind: "calculate-position",
+			value: {
+				operation: "choose",
+				when: child,
+				yes: "position",
+				no: 0,
+			},
+		} as const;
+		expect(await names([conditionalPosition])).toEqual(await names([child]));
+		const positionOrCondition = {
+			kind: "choose",
+			when: child,
+			yes: {
+				kind: "compare-position",
+				operation: "=",
+				left: { operation: "int", value: 1.9 },
+				right: "position",
+			},
+			no: { kind: "constant", matches: true },
+		} as const;
+		expect(await names([positionOrCondition])).toEqual(await names([first]));
+		const nan = { operation: "div", left: 0, right: 0 } as const;
+		const positiveInfinity = { operation: "div", left: 1, right: 0 } as const;
+		const negativeInfinity = {
+			operation: "div",
+			left: 1,
+			right: { operation: "negate", value: 0 },
+		} as const;
+		const filters: [
+			CaseTilePositionOperand,
+			CaseTilePositionOperand,
+			boolean,
+		][] = [
+			[{ operation: "+", left: 0.1, right: 0.2 }, 0.3, true],
+			[nan, 0, false],
+			[positiveInfinity, 2, true],
+			[negativeInfinity, 0, false],
+		];
+		for (const [left, right, keep] of filters) {
+			expect(
+				await names([
+					child,
+					{ kind: "compare-position", operation: ">", left, right },
+				]),
+			).toEqual(
+				await names(
+					keep ? [child, first] : [child, { kind: "position", position: 0 }],
+				),
+			);
+		}
+		expect(
+			await names([
+				{
+					kind: "position-truth",
+					value: { operation: "div", left: "position", right: 1e13 },
+				},
+			]),
+		).toEqual(await names([{ kind: "position", position: 0 }]));
+		const firstByComparison = {
+			kind: "compare-position",
+			operation: "<",
+			left: "position",
+			right: 1.5,
+		} as const;
+		expect(await names([firstByComparison])).toEqual(await names([first]));
+		expect(
+			await names([{ kind: "each-position" }, child, firstByComparison]),
+		).toEqual(await names([child, first]));
+		expect(
+			await names([{ kind: "all", tests: [child, firstByComparison] }]),
+		).toEqual(await names([first, child]));
+		const relationship = { kind: "connection", field: "relationship" } as const;
+		const textLiteral = (value: string) => ({ kind: "text" as const, value });
+		const childFirst = await names([child, first]);
+		const firstChild = await names([first, child]);
+		const joinedChild: CaseTileConnectionPredicate = {
+			kind: "match-text",
+			operation: "=",
+			value: relationship,
+			pattern: {
+				kind: "concat",
+				parts: [textLiteral("ch"), textLiteral("ild")],
+			},
+		};
+		const match = { kind: "constant", matches: true } as const;
+		const skip = { kind: "constant", matches: false } as const;
+		expect(
+			await names([
+				{
+					kind: "choose",
+					when: { kind: "text-present", value: relationship },
+					yes: joinedChild,
+					no: skip,
+				},
+				first,
+			]),
+		).toEqual(childFirst);
+		expect(
+			await names([
+				{ kind: "choose", when: joinedChild, yes: skip, no: match },
+				first,
+			]),
+		).toEqual([
+			["extension", ["Ada"]],
+			["", ["Ben", "Cal", "Dot", "Eve"]],
+		]);
+		expect(
+			await names([
+				{ kind: "text-present", value: { kind: "concat", parts: [] } },
+				first,
+			]),
+		).toEqual([["", ["Ada", "Ben", "Cal", "Dot", "Eve"]]]);
+		expect(
+			await names([
+				child,
+				{
+					kind: "compare-position",
+					operation: "=",
+					left: "position",
+					right: 1.0000000000005,
+				},
+			]),
+		).toEqual(childFirst);
+		expect(
+			await names([
+				child,
+				{
+					kind: "compare-position",
+					operation: "=",
+					left: "position",
+					right: 1.0000000000015,
+				},
+			]),
+		).toEqual([["", ["Ada", "Ben", "Cal", "Dot", "Eve"]]]);
+		for (const [operation, pattern] of [
+			["starts-with", "chi"],
+			["ends-with", "ild"],
+			["contains", "hil"],
+		] as const) {
+			const text: CaseTileConnectionPredicate = {
+				kind: "match-text",
+				operation,
+				value: relationship,
+				pattern: textLiteral(pattern),
+			};
+			expect(await names([text, first])).toEqual(childFirst);
+			expect(await names([first, text])).toEqual(firstChild);
+		}
+		expect(
+			await names([
+				{
+					kind: "match-text",
+					operation: "contains",
+					value: {
+						kind: "concat",
+						parts: [textLiteral("role:"), relationship],
+					},
+					pattern: textLiteral("ole:chi"),
+				},
+				first,
+			]),
+		).toEqual(childFirst);
+		expect(
+			await names([
+				{
+					kind: "match-text",
+					operation: "contains",
+					value: {
+						kind: "concat",
+						parts: Array.from({ length: 101 }, () => relationship),
+					},
+					pattern: textLiteral("child".repeat(101)),
+				},
+				first,
+			]),
+		).toEqual(childFirst);
+		expect(
+			await names([
+				{
+					kind: "match-text",
+					operation: "contains",
+					value: textLiteral("role:child"),
+					pattern: relationship,
+				},
+				first,
+			]),
+		).toEqual(childFirst);
+		expect(
+			await names([
+				{
+					kind: "match-text",
+					operation: "starts-with",
+					value: relationship,
+					pattern: textLiteral(""),
+				},
+				first,
+			]),
+		).toEqual(await names([first]));
+
+		expect(
+			await store.count({
+				appId: APP_ID,
+				caseType: "visit",
+				missingIndexIdentifier: "*",
+				missingIndexPredicates: [first, child],
+			}),
+		).toBe(2);
+
+		const rawSearch = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "*",
+			indexGroupKey: "relationship",
+			unindexedSearchResults: true,
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		// The child attribute is absent in HQ Search XML. Ada's two edges
+		// still return just one attribute, so the list needs no position filter.
+		expect(
+			rawSearch.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			["extension", ["Ada"]],
+			["", ["Ben", "Cal", "Dot", "Eve"]],
+		]);
+		const rawFilter = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "*",
+			indexGroupKey: "case-type",
+			indexTest: { kind: "text-present", value: relationship },
+			unindexedSearchResults: true,
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		expect(
+			rawFilter.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			["household", ["Ada"]],
+			["", ["Ben", "Cal", "Dot", "Eve"]],
+		]);
 	});
 
 	it("pages by group, and a returned group is whole", async () => {

@@ -29,9 +29,20 @@ import { Button } from "@/components/shadcn/button";
 import { Spinner } from "@/components/shadcn/spinner";
 import type { ManagedTableOutcome } from "@/lib/deployment/managedData";
 import {
+	beginLookupHandBackWorkbookReviewAction,
+	beginLookupTakeoverWorkbookReviewAction,
 	letHqManageLookupTableAction,
 	manageLookupTableInNovaAction,
+	type SelectedLookupWorkbook,
 } from "@/lib/deployment/managedDataActions";
+import {
+	cancelManagedInventoryAction,
+	cancelWorkbookHandBackAction,
+} from "@/lib/deployment/managedInventoryActions";
+import {
+	offersLookupTakeoverWorkbook,
+	requiresLookupTakeoverWorkbook,
+} from "@/lib/lookup/source";
 import type { LookupTableSnapshot } from "@/lib/lookup/types";
 import {
 	CONNECT_TO_REFRESH_TABLE,
@@ -54,6 +65,7 @@ import type { ProjectDataWorkspace } from "./ProjectDataWorkspaceProvider";
 import { managedTableBannerModel } from "./projectDataModel";
 import { SourceAccessDialog } from "./SourceAccessDialog";
 import { SourceInventoryDialog } from "./SourceInventoryDialog";
+import { useSelectedWorkbookUpload } from "./uploadSelectedLookupWorkbook";
 import { useManagedLookupTableView, useManifestEntry } from "./useProjectData";
 
 const TRANSPORT_FAILURE =
@@ -66,13 +78,22 @@ export function ManagedTableBanner({
 	table: LookupTableSnapshot;
 	workspace: ProjectDataWorkspace;
 }) {
+	const uploadWorkbook = useSelectedWorkbookUpload(table.projectId, table.id);
 	const hq = useManifestEntry(table.id)?.hq ?? table.hq;
 	const view = useManagedLookupTableView(table);
 	const canEdit = useProjectCanEdit();
 	const canDelete = useCanDelete();
-	const [dialog, setDialog] = useState<
+	const [dialog, setOpenDialog] = useState<
 		"manage" | "hand-back" | "source" | "access" | null
 	>(null);
+	/* A confirmation is keyed by the review it shows, so reading the view
+	 * again after a refusal opens a fresh one over the new review. The
+	 * refusal is held here so that fresh confirmation still shows it. */
+	const [reloadedRefusal, setReloadedRefusal] = useState<string | null>(null);
+	const setDialog = (next: typeof dialog) => {
+		setReloadedRefusal(null);
+		setOpenDialog(next);
+	};
 	const [refreshing, setRefreshing] = useState(false);
 	const [outcome, setOutcome] = useState<{
 		readonly tone: "status" | "alert";
@@ -134,11 +155,11 @@ export function ManagedTableBanner({
 				projectId: string,
 				tableId: string,
 				reviewDigest: string,
-				workbook?: FormData,
+				workbook?: SelectedLookupWorkbook,
 			) => Promise<ManagedTableOutcome>,
 			reviewDigest: string,
 		) =>
-		async (workbook?: FormData): Promise<string | null> => {
+		async (workbook?: SelectedLookupWorkbook): Promise<string | null> => {
 			const answer = await run(
 				table.projectId,
 				table.id,
@@ -146,13 +167,46 @@ export function ManagedTableBanner({
 				...(workbook ? [workbook] : []),
 			);
 			if (!answer.ok) {
-				if (answer.reason === "review-moved") await view.reload();
+				if (
+					answer.reason === "review-moved" ||
+					run === letHqManageLookupTableAction
+				) {
+					setReloadedRefusal(answer.message);
+					await view.reload();
+				}
 				return answer.message;
 			}
 			setDialog(null);
 			await settle(answer);
 			return null;
 		};
+
+	const cancelHandBack = async (workbook: boolean) => {
+		const id = workbook
+			? loaded?.handBackWorkbook?.uploadId
+			: loaded?.handBack?.generationId;
+		if (!id || refreshing) return;
+		setRefreshing(true);
+		try {
+			const answer = workbook
+				? await cancelWorkbookHandBackAction(table.projectId, table.id, id)
+				: await cancelManagedInventoryAction(
+						table.projectId,
+						table.id,
+						id,
+						true,
+					);
+			if (!answer.ok) setOutcome({ tone: "alert", lines: [answer.message] });
+			else await view.reload();
+		} catch {
+			setOutcome({
+				tone: "alert",
+				lines: ["Nova couldn't cancel the hand-back. You can try again."],
+			});
+		} finally {
+			setRefreshing(false);
+		}
+	};
 
 	const connectLink = (
 		<Link
@@ -245,16 +299,18 @@ export function ManagedTableBanner({
 						/>
 					</Button>
 				)}
-				<Button
-					type="button"
-					variant="outline"
-					disabled={
-						loaded === null || model.manageInNova !== "offered" || refreshing
-					}
-					onClick={() => setDialog("manage")}
-				>
-					{MANAGE_IN_NOVA}
-				</Button>
+				{model.manageInNova !== "connect" && (
+					<Button
+						type="button"
+						variant="outline"
+						disabled={
+							loaded === null || model.manageInNova !== "offered" || refreshing
+						}
+						onClick={() => setDialog("manage")}
+					>
+						{MANAGE_IN_NOVA}
+					</Button>
+				)}
 			</>
 		);
 	} else {
@@ -266,7 +322,9 @@ export function ManagedTableBanner({
 				<Button
 					type="button"
 					variant="outline"
-					disabled={loaded === null || model.handBack !== "offered"}
+					disabled={
+						loaded === null || model.handBack !== "offered" || refreshing
+					}
 					onClick={() => setDialog("hand-back")}
 				>
 					{LET_HQ_MANAGE_AGAIN}
@@ -302,6 +360,39 @@ export function ManagedTableBanner({
 				</p>
 			)}
 			<div className="flex flex-wrap items-center gap-2 pt-1">{actions}</div>
+			{loaded?.handBack && model.kind === "managed-in-nova" && (
+				<div className="flex flex-wrap items-center gap-2 text-[13px] text-nova-text-secondary">
+					<span>
+						{loaded.handBack.rowsRead.toLocaleString()} rows read for the
+						hand-back
+					</span>
+					<Button
+						type="button"
+						variant="ghost-action"
+						disabled={refreshing}
+						onClick={() => void cancelHandBack(false)}
+					>
+						Cancel hand-back
+					</Button>
+				</div>
+			)}
+			{loaded?.handBackWorkbook && model.kind === "managed-in-nova" && (
+				<div className="flex flex-wrap items-center gap-2 text-[13px] text-nova-text-secondary">
+					<span>
+						{loaded.handBackWorkbook.resumable
+							? `${loaded.handBackWorkbook.rowsRead.toLocaleString()} rows checked for the hand-back workbook`
+							: "The table or its apps changed during the workbook check."}
+					</span>
+					<Button
+						type="button"
+						variant="ghost-action"
+						disabled={refreshing || loaded.handBackWorkbook.running}
+						onClick={() => void cancelHandBack(true)}
+					>
+						Cancel workbook check
+					</Button>
+				</div>
+			)}
 			{reasons.map((reason) => (
 				<p
 					key={reason}
@@ -358,7 +449,30 @@ export function ManagedTableBanner({
 			)}
 			{loaded !== null && dialog === "manage" && (
 				<ManageInNovaDialog
-					needsWorkbook={hq.source?.distribution === "assigned"}
+					key={loaded.reviewDigest}
+					initialRefusal={reloadedRefusal}
+					workbookRequired={requiresLookupTakeoverWorkbook(hq.source)}
+					openWorkbookReview={
+						offersLookupTakeoverWorkbook(hq.source)
+							? (restart) =>
+									beginLookupTakeoverWorkbookReviewAction(
+										table.projectId,
+										table.id,
+										loaded.reviewDigest,
+										restart,
+									)
+							: undefined
+					}
+					stageWorkbook={(token, file) =>
+						uploadWorkbook(
+							{
+								purpose: "takeover",
+								review: token,
+								reviewDigest: loaded.reviewDigest,
+							},
+							file,
+						)
+					}
 					open
 					tableName={table.name}
 					domain={hq.domain}
@@ -369,7 +483,27 @@ export function ManagedTableBanner({
 			)}
 			{loaded !== null && dialog === "hand-back" && (
 				<LetHqManageDialog
+					key={loaded.reviewDigest}
+					initialRefusal={reloadedRefusal}
 					open
+					openWorkbookReview={(restart) =>
+						beginLookupHandBackWorkbookReviewAction(
+							table.projectId,
+							table.id,
+							loaded.reviewDigest,
+							restart,
+						)
+					}
+					stageWorkbook={(token, file) =>
+						uploadWorkbook(
+							{
+								purpose: "hand-back",
+								review: token,
+								reviewDigest: loaded.reviewDigest,
+							},
+							file,
+						)
+					}
 					tableName={table.name}
 					domain={hq.domain}
 					typedColumns={loaded.typedColumns}

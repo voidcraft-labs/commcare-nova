@@ -7,7 +7,10 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
-import { runValidation } from "@/lib/commcare/validator/runner";
+import {
+	inspectSelectStartingValueRisks,
+	runValidation,
+} from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
@@ -131,10 +134,17 @@ describe("a leading space in a multiple select's saved text", () => {
 		);
 	});
 
-	it("refuses a saved value with a leading space where the question starts on it, beside a trailing space and a double space", () => {
+	it("audits a saved value with a leading space where the question starts on it", () => {
 		const code = "SELECT_PRELOAD_WRITE_NOT_AN_OPTION";
-		expect(codes(preloadWrite(" a"), code)).toEqual([code]);
-		expect(codes(preloadWrite("a "), code)).toEqual([]);
-		expect(codes(preloadWrite("a  b"), code)).toEqual([]);
+		const audit = (value: string) =>
+			inspectSelectStartingValueRisks(
+				preloadWrite(value),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			)
+				.filter((finding) => finding.code === code)
+				.map((finding) => finding.code);
+		expect(audit(" a")).toEqual([code]);
+		expect(audit("a ")).toEqual([]);
+		expect(audit("a  b")).toEqual([]);
 	});
 });

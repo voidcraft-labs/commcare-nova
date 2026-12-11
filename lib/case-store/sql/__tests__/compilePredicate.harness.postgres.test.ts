@@ -1,6 +1,22 @@
 // Execute predicate semantics, boundary values, and composed expressions.
+
 import { describe } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	checkSearchAncestorWindows,
+	checkSearchSubcaseWindow,
+} from "@/lib/case-store/postgres/nativeSearchMatching";
+import { emitCsqlTree } from "@/lib/commcare/csql/emitter";
+import { csqlRuntimeRow, foldCsqlRuntime } from "@/lib/commcare/csql/fold";
+import {
+	csqlRow,
+	csqlVectorDoc,
+	rowContext,
+	rowEnv,
+} from "@/lib/commcare/reader/expressions/__tests__/csqlVectors";
+import { readSearchFilterRow } from "@/lib/commcare/reader/expressions/csqlRead";
+import { searchWireShape } from "@/lib/commcare/suite/case-search/searchWireShape";
+import { searchInputInstanceId } from "@/lib/commcare/suite/case-search/types";
 import type { CaseType } from "@/lib/domain";
 import {
 	dateRangeSearchPredicate,
@@ -53,7 +69,6 @@ import {
 import { inferRecordQuery } from "@/lib/domain/expression/typeChecker";
 import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
-import { storageValueFromEvaluation } from "../../postgres/submissionEnvelope";
 import {
 	compilePredicate,
 	type PredicateCompileContext,
@@ -152,6 +167,76 @@ async function executeAgainstPredicate(
 		.where(pred)
 		.execute();
 }
+
+// ---------------------------------------------------------------
+// A device list's arithmetic is Core's binary64
+// ---------------------------------------------------------------
+//
+// Core computes `aval * bval` and `aval / bval` on doubles
+// (`XPathArithExpr.java::evalRaw`), orders them with no tolerance
+// (`XPathCmpExpr.java::evalRaw`) and tests two numbers equal within
+// 1e-12 (`XPathEqExpr.java::testEquality`). JavaScript numbers are the
+// same IEEE 754 binary64 doubles, so each expectation below is the
+// comparison Java makes, computed here in its own arithmetic. Plausible
+// failures: a filter computed in Postgres `numeric` (exact decimal), which
+// keeps `3 * 0.07 > 0.21` false and `0.3 div 3 >= 0.1` true; equality
+// tested exactly on doubles, which parts `3 * 0.07` from `0.21`; and
+// Postgres ordering NaN above every number.
+
+describe("compilePredicate — device arithmetic", () => {
+	const bmi = term(prop("patient", "bmi"));
+	const number = (value: number) => term(literal(value));
+	// Java's `0.0 / 0.0 > -1` is false: every comparison with NaN is.
+	const NAN_ABOVE_MINUS_ONE = false;
+	const cases = [
+		[
+			"3 * 0.07 > 0.21",
+			gt(arith("*", bmi, number(0.07)), number(0.21)),
+			3 * 0.07 > 0.21,
+		],
+		[
+			"0.3 div 3 >= 0.1",
+			gte(arith("div", bmi, number(3)), number(0.1)),
+			0.3 / 3 >= 0.1,
+		],
+		[
+			"3 * 0.07 = 0.21",
+			eq(arith("*", bmi, number(0.07)), number(0.21)),
+			Math.abs(3 * 0.07 - 0.21) < 1e-12,
+		],
+		[
+			"0 div 0 > -1",
+			gt(arith("div", arith("-", bmi, bmi), number(0)), number(-1)),
+			NAN_ABOVE_MINUS_ONE,
+		],
+	] as const;
+	for (const [name, predicate, javaAnswer] of cases)
+		test(`${name} answers as Java's doubles do`, async ({ db }) => {
+			const value = name.startsWith("0.3") ? "0.3" : "3";
+			await db
+				.insertInto("cases")
+				.values(
+					makeCaseRow({
+						case_id: PATIENT_CASE_ID,
+						case_type: "patient",
+						app_id: APP_ID,
+						project_id: OWNER_ID,
+						properties: JSON.stringify({ bmi: value }),
+					}),
+				)
+				.execute();
+			const rows = await executeAgainstPredicate(
+				db,
+				compilePredicate(predicate, makeCtx(db, { reading: "casedb" })),
+			);
+			expect(rows.length === 1).toBe(javaAnswer);
+			const negated = await executeAgainstPredicate(
+				db,
+				compilePredicate(not(predicate), makeCtx(db, { reading: "casedb" })),
+			);
+			expect(negated.length === 1).toBe(!javaAnswer);
+		});
+});
 
 // ---------------------------------------------------------------
 // Calendar-day search lowering — UTC-stable datetime bounds
@@ -416,6 +501,47 @@ describe("compilePredicate — round-trip — match", () => {
 			compilePredicate(pred, makeCtx(db)),
 		);
 		expect(rows).toEqual([{ case_id: PATIENT_CASE_ID }]);
+	});
+
+	// A device reads an absent property and a blank prefix as `''`, and
+	// `''.startsWith('')` is true (`XPathStartsWithFunc.java::evalBody`), so
+	// in a list a blank prefix lists every case, one without the property
+	// too, and its negation lists none.
+	test("a device's blank prefix matches a case that lacks the property", async ({
+		db,
+	}) => {
+		await db
+			.insertInto("cases")
+			.values([
+				makeCaseRow({
+					case_id: PATIENT_CASE_ID,
+					case_type: "patient",
+					app_id: APP_ID,
+					project_id: OWNER_ID,
+					properties: JSON.stringify({ nickname: "Alice" }),
+				}),
+				makeCaseRow({
+					case_id: PATIENT_2_CASE_ID,
+					case_type: "patient",
+					app_id: APP_ID,
+					project_id: OWNER_ID,
+					properties: JSON.stringify({}),
+				}),
+			])
+			.execute();
+		const pred = match(prop("patient", "nickname"), "", "starts-with");
+		const listed = await executeAgainstPredicate(
+			db,
+			compilePredicate(pred, makeCtx(db, { reading: "casedb" })),
+		);
+		expect(listed.map((row) => row.case_id).sort()).toEqual(
+			[PATIENT_CASE_ID, PATIENT_2_CASE_ID].sort(),
+		);
+		const negated = await executeAgainstPredicate(
+			db,
+			compilePredicate(not(pred), makeCtx(db, { reading: "casedb" })),
+		);
+		expect(negated).toEqual([]);
 	});
 
 	// `fuzzy` mirrors CommCare HQ's case-search fuzzy branch (the OR
@@ -757,41 +883,43 @@ describe("compilePredicate — round-trip — match", () => {
 		expect(rows).toEqual([{ case_id: PATIENT_CASE_ID }]);
 	});
 
-	test("fuzzy-date executes a computed value and filters invalid generated permutations", async ({
-		db,
-	}) => {
-		await db
-			.insertInto("cases")
-			.values([
-				makeCaseRow({
-					case_id: PATIENT_CASE_ID,
-					case_type: "patient",
-					app_id: APP_ID,
-					project_id: OWNER_ID,
-					properties: JSON.stringify({ nickname: "2024-03-12" }),
-				}),
-				makeCaseRow({
-					case_id: PATIENT_2_CASE_ID,
-					case_type: "patient",
-					app_id: APP_ID,
-					project_id: OWNER_ID,
-					// This is one raw digit swap, but not a calendar date. HQ drops it.
-					properties: JSON.stringify({ nickname: "2024-21-03" }),
-				}),
-			])
-			.execute();
-
-		const pred = match(
-			prop("patient", "nickname"),
-			concat(term(literal("2024-12")), term(literal("-03"))),
-			"fuzzy-date",
-		);
-		const rows = await executeAgainstPredicate(
+	for (const year of ["2024", "٢٠٢٤", "𝟚𝟘𝟚𝟜"]) {
+		test(`fuzzy-date executes a computed value and keeps the digits of ${year}`, async ({
 			db,
-			compilePredicate(pred, makeCtx(db)),
-		);
-		expect(rows).toEqual([{ case_id: PATIENT_CASE_ID }]);
-	});
+		}) => {
+			await db
+				.insertInto("cases")
+				.values([
+					makeCaseRow({
+						case_id: PATIENT_CASE_ID,
+						case_type: "patient",
+						app_id: APP_ID,
+						project_id: OWNER_ID,
+						properties: JSON.stringify({ nickname: `${year}-03-12` }),
+					}),
+					makeCaseRow({
+						case_id: PATIENT_2_CASE_ID,
+						case_type: "patient",
+						app_id: APP_ID,
+						project_id: OWNER_ID,
+						// This is one raw digit swap, but not a calendar date. HQ drops it.
+						properties: JSON.stringify({ nickname: `${year}-21-03` }),
+					}),
+				])
+				.execute();
+
+			const pred = match(
+				prop("patient", "nickname"),
+				concat(term(literal(`${year}-12`)), term(literal("-03"))),
+				"fuzzy-date",
+			);
+			const rows = await executeAgainstPredicate(
+				db,
+				compilePredicate(pred, makeCtx(db)),
+			);
+			expect(rows).toEqual([{ case_id: PATIENT_CASE_ID }]);
+		});
+	}
 
 	test("fuzzy-date treats a malformed computed runtime value as no match", async ({
 		db,
@@ -1518,6 +1646,387 @@ async function matchedIds(
 		.sort();
 }
 
+test("reads and runs native Search JSON with fixed and device-supplied values", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["one", { village: "1" }],
+		["decimal", { village: "1.0" }],
+		["two", { village: "2" }],
+		["word", { village: "blue" }],
+		["compound", { village: "prefix-blue" }],
+		["day-shift", { village: "2026-12-07" }],
+		["month-shift", { village: "2027-02-06" }],
+	]);
+	await db
+		.updateTable("cases")
+		.set({ opened_on: new Date("2026-11-03T12:00:00Z") })
+		.where("case_id", "=", "day-shift")
+		.execute();
+	const doc = csqlVectorDoc();
+	const env = rowEnv(doc);
+	const filter = rowContext(doc);
+	const ctx = makeCtx(db, {
+		bindings: { projectTimeZone: "UTC" },
+		caseTypeSchemas: new Map(
+			(doc.caseTypes ?? []).map((type) => [type.name, type]),
+		),
+	});
+	for (const [query, ids] of [
+		[`village = unwrap-list('[1, 2]')`, ["one", "two"]],
+		[`village = unwrap-list('[1.0, "blue"]')`, ["decimal", "word"]],
+		[`village = unwrap-list('{"value":"blue"}')`, ["word"]],
+		[`village = unwrap-list('{"value":"blue","boost":"2f"}')`, ["word"]],
+		[`village = unwrap-list('{"term":"blue","boost":"-0X.4p+4F"}')`, ["word"]],
+		[`fuzzy-match(village, (unwrap-list('"blue"')))`, ["word"]],
+		[`village = double(unwrap-list('1'))`, ["decimal"]],
+		[
+			`village = date-add('2026-12-06', (unwrap-list('"days"')), 1)`,
+			["day-shift"],
+		],
+		[
+			`village = date-add('2026-12-06', 'months', (unwrap-list('2')))`,
+			["month-shift"],
+		],
+		[
+			`@status = unwrap-list('1e400')`,
+			["compound", "day-shift", "decimal", "month-shift", "one", "two", "word"],
+		],
+		[
+			`@status = unwrap-list('NaN')`,
+			["compound", "day-shift", "decimal", "month-shift", "one", "two", "word"],
+		],
+		[
+			`@status = double(unwrap-list('Infinity'))`,
+			["compound", "day-shift", "decimal", "month-shift", "one", "two", "word"],
+		],
+	] as const) {
+		const read = readSearchFilterRow(csqlRow(query), filter, env);
+		if (!read.ok) throw new Error(JSON.stringify({ query, read }));
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{ segments: {}, choices: {} },
+			{ types: filter },
+		);
+		expect(await matchedIds(db, folded, ctx), query).toEqual(ids);
+	}
+	const answer =
+		"instance('search-input:results')/input/field[@name = 'region']";
+	const wrapper = `concat("village = unwrap-list('", '["prefix-', ${answer}, '"]', "')")`;
+	const condition = rowContext(doc, "search_input_predicate");
+	const read = readSearchFilterRow(wrapper, condition, env);
+	if (!read.ok) throw new Error(JSON.stringify({ wrapper, read }));
+	const config = doc.modules[condition.slot.uuid]?.caseSearchConfig;
+	if (!config) throw new Error("The Search fixture needs a menu.");
+	const tree = emitCsqlTree(read.predicate, {
+		types: condition,
+		bindings: {
+			searchInputInstanceId: searchInputInstanceId(searchWireShape(config)),
+		},
+	});
+	const { reads } = csqlRuntimeRow(tree);
+	expect(reads.segments).toHaveLength(1);
+	const folded = foldCsqlRuntime(
+		read.predicate,
+		{
+			segments: Object.fromEntries(
+				reads.segments.map(({ key }) => [key, "blue"]),
+			),
+			choices: {},
+		},
+		{ types: condition },
+	);
+	expect(await matchedIds(db, folded, ctx)).toEqual(["compound"]);
+	const dateRow = readSearchFilterRow(
+		`concat("date_opened = unwrap-list('", ${answer}, "')")`,
+		condition,
+		env,
+	);
+	if (!dateRow.ok) throw new Error(JSON.stringify(dateRow));
+	const dateReads = csqlRuntimeRow(
+		emitCsqlTree(dateRow.predicate, {
+			types: condition,
+			bindings: {
+				searchInputInstanceId: searchInputInstanceId(searchWireShape(config)),
+			},
+		}),
+	).reads;
+	for (const date of ["2026-11-03", "2026-11-3\n"]) {
+		const dateFilter = foldCsqlRuntime(
+			dateRow.predicate,
+			{
+				segments: Object.fromEntries(
+					dateReads.segments.map(({ key }) => [key, JSON.stringify(date)]),
+				),
+				choices: {},
+			},
+			{ types: condition },
+		);
+		expect(await matchedIds(db, dateFilter, ctx), JSON.stringify(date)).toEqual(
+			["day-shift"],
+		);
+	}
+});
+
+test("a native ancestor ID filter follows stored references without an indexed terminal case", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["member", {}],
+		["visitor", {}],
+		["has-day-link", {}],
+		["has-true-link", {}],
+		["unrelated", {}],
+	]);
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				case_id: "house",
+				case_type: "household",
+				case_name: "Clinic",
+				app_id: APP_ID,
+				project_id: OWNER_ID,
+			}),
+		)
+		.execute();
+	await db
+		.insertInto("case_indices")
+		.values([
+			{
+				case_id: "member",
+				ancestor_id: "house",
+				target_case_type: "household",
+				identifier: "parent",
+				relationship: "child",
+				depth: 1,
+			},
+			{
+				case_id: "house",
+				ancestor_id: "one",
+				target_case_type: "region",
+				identifier: "district",
+				relationship: "child",
+				depth: 1,
+			},
+			{
+				case_id: "visitor",
+				ancestor_id: "two",
+				target_case_type: "region",
+				identifier: "parent",
+				relationship: "child",
+				depth: 1,
+			},
+		])
+		.execute();
+	await db
+		.insertInto("case_indices")
+		.values([
+			{
+				case_id: "has-day-link",
+				ancestor_id: "1970-01-02",
+				target_case_type: "region",
+				identifier: "parent",
+				relationship: "child",
+				depth: 1,
+			},
+			{
+				case_id: "has-true-link",
+				ancestor_id: "true",
+				target_case_type: "region",
+				identifier: "parent",
+				relationship: "child",
+				depth: 1,
+			},
+		])
+		.execute();
+	const doc = csqlVectorDoc();
+	const env = rowEnv(doc);
+	const filter = rowContext(doc);
+	for (const [query, ids] of [
+		[`parent/@case_id = date(1)`, ["has-day-link"]],
+		[`parent/@case_id = unwrap-list('[true]')`, ["has-true-link"]],
+		[`parent/district/@case_id = 'one'`, ["member"]],
+		[`parent/@case_id = unwrap-list('["one", "two"]')`, ["visitor"]],
+		[`parent/@case_id = unwrap-list('{"two":1}')`, ["visitor"]],
+		[`parent/district/@case_id = 'two'`, []],
+		[`ancestor-exists(parent, (@case_id = 'two'))`, ["visitor"]],
+		[
+			`not(ancestor-exists(parent, (@case_id = 'two')))`,
+			["has-day-link", "has-true-link", "house", "member", "unrelated"],
+		],
+		[`ancestor-exists(parent, (name = 'Clinic'))`, ["member"]],
+		[`ancestor-exists(parent, (match-all()))`, ["member"]],
+	] as const) {
+		const read = readSearchFilterRow(csqlRow(query), filter, env);
+		if (!read.ok) throw new Error(JSON.stringify({ query, read }));
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{ segments: {}, choices: {} },
+			{ types: filter },
+		);
+		expect(await matchedIds(db, folded), query).toEqual(ids);
+		const limitProbe =
+			query === `parent/district/@case_id = 'one'`
+				? { terminal: 0, intermediate: 0 }
+				: query === `ancestor-exists(parent, (match-all()))`
+					? { terminal: 1, intermediate: 1 }
+					: undefined;
+		if (limitProbe) {
+			await expect(
+				checkSearchAncestorWindows(folded, makeCtx(db), limitProbe),
+			).rejects.toMatchObject({ reason: { kind: "parent-lookup-limit" } });
+			await expect(
+				checkSearchAncestorWindows(folded, makeCtx(db), {
+					terminal: 10,
+					intermediate: 1,
+				}),
+			).resolves.toBeUndefined();
+		}
+	}
+});
+
+test("HQ Search counts related cases with native integer coercion and zero buckets", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["count-zero", {}],
+		["count-one", {}],
+		["count-two", {}],
+		["child-1", {}],
+		["child-2", {}],
+		["child-3", {}],
+	]);
+	await db
+		.insertInto("case_indices")
+		.values(
+			[
+				["child-1", "count-one"],
+				["child-2", "count-two"],
+				["child-3", "count-two"],
+			].map(([caseId, parentId]) => ({
+				case_id: caseId,
+				ancestor_id: parentId,
+				target_case_type: "patient",
+				identifier: "parent",
+				relationship: "child" as const,
+				depth: 1,
+			})),
+		)
+		.execute();
+	const doc = csqlVectorDoc();
+	const env = rowEnv(doc);
+	const filter = rowContext(doc);
+	for (const [comparison, ids] of [
+		[">= 0", ["count-one", "count-two"]],
+		["< 0", ["count-zero"]],
+		["<= 0", ["count-zero"]],
+		["= 0", ["count-zero"]],
+		["!= 0", ["count-one", "count-two"]],
+		["= 1.9", ["count-one"]],
+		[">= .9", ["count-one", "count-two"]],
+		["= '+١'", ["count-one"]],
+		["> '-1'", ["count-one", "count-two"]],
+		["< '-1'", ["count-zero"]],
+		["!= '-1'", ["count-one", "count-two", "count-zero"]],
+		["< '1_0'", ["count-one", "count-two", "count-zero"]],
+		["< 9007199254740993", ["count-one", "count-two", "count-zero"]],
+	] as const) {
+		const query = `subcase-count('parent') ${comparison}`;
+		const read = readSearchFilterRow(csqlRow(query), filter, env);
+		if (!read.ok) throw new Error(JSON.stringify({ query, read }));
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{ segments: {}, choices: {} },
+			{ types: filter },
+		);
+		const actual = (await matchedIds(db, folded)).filter((id) =>
+			id.startsWith("count-"),
+		);
+		expect(actual, query).toEqual(ids);
+	}
+	for (const [query, allowedAtOne] of [
+		["subcase-exists('parent') and @case_id = 'count-one'", false],
+		["subcase-count('parent') > 99", false],
+		["subcase-count('parent', @case_id = 'child-2') > 99", true],
+		["subcase-exists('unrelated')", true],
+	] as const) {
+		const read = readSearchFilterRow(csqlRow(query), filter, env);
+		if (!read.ok) throw new Error(JSON.stringify({ query, read }));
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{ segments: {}, choices: {} },
+			{ types: filter },
+		);
+		if (allowedAtOne)
+			await expect(
+				checkSearchSubcaseWindow(folded, makeCtx(db), 1),
+			).resolves.toBeUndefined();
+		else
+			await expect(
+				checkSearchSubcaseWindow(folded, makeCtx(db), 1),
+			).rejects.toMatchObject({
+				reason: { kind: "parent-lookup-limit" },
+			});
+		await expect(
+			checkSearchSubcaseWindow(folded, makeCtx(db), 2),
+		).resolves.toBeUndefined();
+	}
+
+	const condition = rowContext(doc, "search_input_predicate");
+	const config = doc.modules[condition.slot.uuid]?.caseSearchConfig;
+	if (!config) throw new Error("The Search fixture needs a menu.");
+	const answer =
+		"instance('search-input:results')/input/field[@name = 'region']";
+	for (const [wrapper, bound, ids] of [
+		[
+			`concat("subcase-count('parent') = ", ${answer})`,
+			" 1.90 ",
+			["count-one"],
+		],
+		[
+			`concat("subcase-count('parent') = '", ${answer}, "'")`,
+			" +١ ",
+			["count-one"],
+		],
+		[
+			`concat("subcase-count('parent') < '", ${answer}, "'")`,
+			"-1",
+			["count-zero"],
+		],
+		[
+			`concat("subcase-count('parent') != '", ${answer}, "'")`,
+			"1_0",
+			["count-one", "count-two", "count-zero"],
+		],
+	] as const) {
+		const read = readSearchFilterRow(wrapper, condition, env);
+		if (!read.ok) throw new Error(JSON.stringify({ wrapper, read }));
+		const tree = emitCsqlTree(read.predicate, {
+			types: condition,
+			bindings: {
+				searchInputInstanceId: searchInputInstanceId(searchWireShape(config)),
+			},
+		});
+		const { reads } = csqlRuntimeRow(tree);
+		expect(reads.segments).toHaveLength(1);
+		const folded = foldCsqlRuntime(
+			read.predicate,
+			{
+				segments: Object.fromEntries(
+					reads.segments.map(({ key }) => [key, bound]),
+				),
+				choices: {},
+			},
+			{ types: condition },
+		);
+		expect(
+			(await matchedIds(db, folded)).filter((id) => id.startsWith("count-")),
+			wrapper,
+		).toEqual(ids);
+	}
+});
+
 test("boolean operators and self quantifiers preserve grouping, and a negation keeps the row that lacks the property", async ({
 	db,
 }) => {
@@ -1596,10 +2105,14 @@ test("blank and empty equality are one absence check over absent, empty and JSON
 				eq(literal(null), literal(null)),
 				["Alice", "Bob", "Carol", "absent", "blank", "null"],
 			],
-			[gt(prop("patient", "age"), literal(null)), []],
-			// HQ's search reads no number or date from a blank, so its range query fails
-			// (`comparison.py::_case_property_range_query`); a device orders nothing.
-			...(reading === "search" ? [] : [[lt(name, literal(null)), []] as const]),
+			// HQ's search refuses a static blank range on any custom
+			// property. Device and result-list expressions order nothing.
+			...(reading === "search"
+				? []
+				: ([
+						[lt(name, literal(null)), []],
+						[gt(prop("patient", "age"), literal(null)), []],
+					] as const)),
 			[isIn(name, literal("Alice")), ["Alice"]],
 			[
 				isIn(name, literal("Alice"), literal("Bob"), literal(null)),
@@ -1610,11 +2123,15 @@ test("blank and empty equality are one absence check over absent, empty and JSON
 				await matchedIds(db, predicate, makeCtx(db, { reading })),
 				`${reading} ${JSON.stringify(predicate)}`,
 			).toEqual(expected);
-	await expect(
-		matchedIds(db, lt(name, literal(null)), makeCtx(db, { reading: "search" })),
-	).rejects.toMatchObject({
-		reason: { kind: "query-value-invalid", field: "nickname" },
-	});
+	for (const field of ["nickname", "age"]) {
+		await expect(
+			matchedIds(
+				db,
+				lt(prop("patient", field), literal(null)),
+				makeCtx(db, { reading: "search" }),
+			),
+		).rejects.toMatchObject({ reason: { kind: "query-value-invalid", field } });
+	}
 });
 
 test("negated atoms, inequality and blank comparisons keep the rows a device and HQ keep", async ({
@@ -2064,13 +2581,13 @@ test("a list of values is an exact any-of, and its negation keeps the case that 
 	).toEqual([]);
 });
 
-test("a list of values matches each item as the exact text the case holds, including numeric property spellings", async ({
+test("a list of values matches the exact text of every stored property", async ({
 	db,
 }) => {
 	await seedProperties(db, [
 		["five", { age: 5, tags: ["urgent", "home"] }],
 		["thirty", { age: 30 }],
-		["empty", { nickname: "" }],
+		["empty", { nickname: "", age: "" }],
 		["absent", {}],
 	]);
 	const list = (...values: (string | number)[]): Expression => ({
@@ -2080,7 +2597,8 @@ test("a list of values matches each item as the exact text the case holds, inclu
 			...Expression[],
 		],
 	});
-	// HQ compares each supplied keyword without numeric coercion.
+	// HQ compares these distinct spellings against the index verbatim.
+	// The exact "5" query below still finds the old JSON number.
 	expect(
 		await matchedIds(
 			db,
@@ -2096,19 +2614,41 @@ test("a list of values matches each item as the exact text the case holds, inclu
 	expect(
 		await matchedIds(db, eq(prop("patient", "tags"), list("urgent home"))),
 	).toEqual(["five"]);
-	// A blank item finds the blank value, absent or empty, on a number too.
+	// A blank term matches an explicitly blank value, including on a numeric property.
 	expect(
 		await matchedIds(db, eq(prop("patient", "age"), list("", "30"))),
-	).toEqual(["absent", "empty", "thirty"]);
+	).toEqual(["empty", "thirty"]);
 	expect(
 		await matchedIds(db, eq(prop("patient", "nickname"), list(""))),
-	).toEqual(["absent", "empty", "five", "thirty"]);
+	).toEqual(["empty"]);
 	expect(
 		await matchedIds(db, neq(prop("patient", "age"), list("", "30"))),
-	).toEqual(["five"]);
+	).toEqual(["absent", "five"]);
 	expect(
 		await matchedIds(db, neq(prop("patient", "age"), list("abc"))),
 	).toEqual(["absent", "empty", "five", "thirty"]);
+});
+
+test("search matches numeric property values by stored spelling and orders them by HQ's numeric index", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["question", { bmi: 7 }],
+		["decimal-text", { bmi: "7.0" }],
+		["padded", { bmi: "007" }],
+		["exponent", { bmi: "7.0E0" }],
+		["color", { bmi: "blue" }],
+	]);
+	for (const [predicate, expected] of [
+		[eq(prop("patient", "bmi"), literal(7)), ["question"]],
+		[eq(prop("patient", "bmi"), literal("7.0")), ["decimal-text"]],
+		[eq(prop("patient", "bmi"), literal("007")), ["padded"]],
+		[
+			gt(prop("patient", "bmi"), literal(6)),
+			["decimal-text", "exponent", "padded", "question"],
+		],
+	] as const)
+		expect(await matchedIds(db, predicate)).toEqual(expected);
 });
 
 test("retained decimals compare as restored text on a device and exact keywords in Search", async ({
@@ -2250,6 +2790,12 @@ test("a whole number outside the worker's integer range still matches only the e
 		["exact", { dob: "2147483648" }],
 		["padded", { dob: "02147483648" }],
 		["decimal", { dob: "2147483648.0" }],
+		["exponent", { dob: "2.147483648E9" }],
+		["negative-float-zero", { dob: "-0.0" }],
+		["float-zero", { dob: "0.0" }],
+		["exact-wide-integer", { dob: "9007199254740993" }],
+		["rounded-wide-integer", { dob: "9007199254740992" }],
+		["rounded-wide-float", { dob: "9.007199254740992E15" }],
 		["ordinary-date", { dob: "2024-03-10" }],
 		["missing", {}],
 	]);
@@ -2260,77 +2806,152 @@ test("a whole number outside the worker's integer range still matches only the e
 	).toEqual(["exact"]);
 	expect(await matchedIds(db, neq(dob, literal(2147483648)))).toEqual([
 		"decimal",
+		"exact-wide-integer",
+		"exponent",
+		"float-zero",
 		"missing",
+		"negative-float-zero",
 		"ordinary-date",
 		"padded",
+		"rounded-wide-float",
+		"rounded-wide-integer",
 	]);
+	for (const [value, id] of [
+		["2147483648.0", "exponent"],
+		["9007199254740993", "exact-wide-integer"],
+		["9007199254740991.6", "rounded-wide-float"],
+		["-0.0", "negative-float-zero"],
+	] as const) {
+		expect(
+			await matchedIds(
+				db,
+				eq(dob, { kind: "literal", value, serverNumber: true }),
+			),
+		).toEqual([id]);
+	}
 });
 
-test("a list of values matches a time by the wall clock Nova stores and a date by the text a device writes, as a single value does", async ({
+test("a decoded Search list keeps native scalar and member spellings", async ({
 	db,
 }) => {
-	// Each row holds what Nova's writer stores for the text a device writes
-	// (`TimeData.uncast`'s `HH:MM:SS.mmm`, `DateData.uncast`'s
-	// `yyyy-MM-dd`), the time with its `Z` storage tag; one row is the
-	// pre-millisecond writer's spelling and one an imported time's own offset.
-	const stored = (value: string, type: "time" | "date") =>
-		storageValueFromEvaluation(value, type);
-	expect(stored("10:00:00.000", "time")).toBe("10:00:00.000Z");
 	await seedProperties(db, [
-		[
-			"ten",
-			{
-				visit_time: stored("10:00:00.000", "time"),
-				dob: stored("2026-02-01", "date"),
-			},
-		],
+		["one", { nickname: "1" }],
+		["decimal", { nickname: "1.0" }],
+		["zero", { nickname: "0" }],
+		["negative-zero", { nickname: "-0.0" }],
+		["true", { nickname: "true" }],
+		["false", { nickname: "false" }],
+		["blank", { nickname: "" }],
+		["missing", {}],
+		["object-key", { nickname: "code" }],
+		["object-start", { nickname: "{" }],
+		["object-end", { nickname: "}" }],
+	]);
+	const numeric = (value: string) =>
+		term({ kind: "literal", value, searchJsonNumber: true });
+	const json = (
+		shape: "array" | "scalar",
+		...items: Expression[]
+	): Expression => ({
+		kind: "value-list",
+		nativeJson: shape,
+		items,
+	});
+	const key = prop("patient", "nickname");
+	expect(
+		await matchedIds(db, eq(key, json("array", numeric("1"), numeric("-0e2")))),
+	).toEqual(["negative-zero", "one"]);
+	expect(
+		await matchedIds(
+			db,
+			eq(key, json("array", numeric("1.0"), term(literal(false)))),
+		),
+	).toEqual(["decimal", "false"]);
+	expect(await matchedIds(db, eq(key, json("array")))).toEqual([]);
+	expect(
+		await matchedIds(db, eq(key, json("array", term(literal(""))))),
+	).toEqual(["blank"]);
+	expect(
+		await matchedIds(db, eq(key, json("scalar", term(literal(""))))),
+	).toEqual(["blank", "missing"]);
+	expect(
+		await matchedIds(db, eq(key, json("scalar", term(literal(false))))),
+	).toEqual(["false"]);
+	const object = (value: string) =>
+		term({ kind: "literal", value, searchJsonData: true });
+	expect(
+		await matchedIds(db, eq(key, json("array", object('{"code":1}')))),
+	).toEqual(["object-end", "object-key", "object-start", "one"]);
+	expect(
+		await matchedIds(db, eq(key, json("scalar", object('{"value":""}')))),
+	).toEqual(["blank"]);
+	expect(
+		await matchedIds(db, gt(key, json("scalar", term(literal(false))))),
+	).toEqual(["decimal", "one"]);
+	expect(
+		await matchedIds(db, gt(key, json("scalar", term(literal(null))))),
+	).toEqual(["decimal", "negative-zero", "one", "zero"]);
+});
+
+test("an exact list distinguishes submitted clock spellings, present blanks and missing values", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["ten", { visit_time: "10:00:00.000", dob: "2026-02-01" }],
+		["short", { visit_time: "10:00" }],
+		["tagged", { visit_time: "10:00:00.000Z" }],
 		["half-past", { visit_time: "10:30:00Z" }],
-		["imported", { visit_time: stored("11:00:00.000+05:00", "time") }],
+		["imported", { visit_time: "11:00:00.000+05:00" }],
+		["blank", { visit_time: "" }],
 		["absent", {}],
 	]);
-	const list = (...values: string[]): Expression => ({
+	const list = (first: string, ...rest: string[]): Expression => ({
 		kind: "value-list",
-		items: values.map((value) => term(literal(value))) as [
-			Expression,
-			...Expression[],
-		],
+		items: [term(literal(first)), ...rest.map((value) => term(literal(value)))],
 	});
-	const visitTime = prop("patient", "visit_time");
-	// The text a device writes, and so the text CommCare HQ's terms match.
-	expect(await matchedIds(db, eq(visitTime, list("10:00:00.000")))).toEqual([
+	const clock = prop("patient", "visit_time");
+	for (const [spelling, id] of [
+		["10:00:00.000", "ten"],
+		["10:00:00.000Z", "tagged"],
+		["10:30:00Z", "half-past"],
+		["11:00:00.000+05:00", "imported"],
+	])
+		expect(await matchedIds(db, eq(clock, timeLiteral(spelling)))).toEqual([
+			id,
+		]);
+	expect(await matchedIds(db, eq(clock, list("10:00:00.000")))).toEqual([
 		"ten",
 	]);
 	expect(
-		await matchedIds(db, eq(visitTime, list("10:30:00.000", "11:00:00.000"))),
+		await matchedIds(db, eq(clock, list("10:00", "10:00:00.000Z"))),
+	).toEqual(["short", "tagged"]);
+	expect(
+		await matchedIds(db, eq(clock, list("10:30:00.000", "11:00:00.000"))),
+	).toEqual([]);
+	expect(
+		await matchedIds(db, eq(clock, list("10:30:00Z", "11:00:00.000+05:00"))),
 	).toEqual(["half-past", "imported"]);
-	// A single value's equality reads the same typed time, so the two agree.
-	for (const item of ["10:00:00.000", "10:30:00.000", "11:00:00.000"])
-		expect(await matchedIds(db, eq(visitTime, timeLiteral(item)))).toEqual(
-			await matchedIds(db, eq(visitTime, list(item))),
-		);
-	// Every spelling of the same clock finds the case, where HQ's exact term
-	// finds only the device's own spelling.
-	expect(
-		await matchedIds(db, eq(visitTime, list("10:00", "10:00:00.000Z"))),
-	).toEqual(["ten"]);
-	// An item that reads as no time matches no time, and its negation keeps
-	// every case; a blank item finds the case that holds none.
-	expect(await matchedIds(db, eq(visitTime, list("ten o'clock")))).toEqual([]);
-	expect(await matchedIds(db, neq(visitTime, list("ten o'clock")))).toEqual([
-		"absent",
-		"half-past",
-		"imported",
+	expect(await matchedIds(db, eq(clock, list("", "10:00:00.000")))).toEqual([
+		"blank",
 		"ten",
 	]);
-	expect(await matchedIds(db, eq(visitTime, list("", "10:00:00.000")))).toEqual(
-		["absent", "ten"],
-	);
-	expect(await matchedIds(db, neq(visitTime, list("10:00:00.000")))).toEqual([
+	expect(await matchedIds(db, eq(clock, list("ten o'clock")))).toEqual([]);
+	expect(await matchedIds(db, neq(clock, list("ten o'clock")))).toEqual([
+		"absent",
+		"blank",
+		"half-past",
+		"imported",
+		"short",
+		"tagged",
+		"ten",
+	]);
+	expect(await matchedIds(db, neq(clock, list("", "10:00:00.000")))).toEqual([
 		"absent",
 		"half-past",
 		"imported",
+		"short",
+		"tagged",
 	]);
-	// A date is the text a device writes and Nova stores, exactly.
 	const dob = prop("patient", "dob");
 	expect(await matchedIds(db, eq(dob, list("2026-02-01")))).toEqual(["ten"]);
 	expect(await matchedIds(db, eq(dob, list("2026-2-1")))).toEqual([]);

@@ -77,7 +77,11 @@ import { mayHoldInstantText } from "../../xpath/wire/instant";
 import { literalArguments } from "../../xpath/wire/serialize";
 import type { WireMode } from "../../xpath/wire/tree";
 import { sameJson } from "../jsonCursor";
-import { shapedLiteral as shapedLiteralText, untextualType } from "./folds";
+import {
+	shapedLiteral as shapedLiteralText,
+	untextualType,
+	usesWrittenSystemDateBound,
+} from "./folds";
 
 /** What the emitter's print of the slot binds beside its context: the
  *  questions whose read prints as the path the emitter binds it to, whatever
@@ -137,6 +141,20 @@ type Comparison = Extract<
 	Expression,
 	{ kind: "eq" | "neq" | "gt" | "gte" | "lt" | "lte" }
 >;
+function withoutSystemDateType(node: Comparison): Expression | undefined {
+	// Equality can be Nova's deliberate two-comparison instant bucket.
+	if (node.kind === "eq" || node.kind === "neq") return undefined;
+	const right = node.right;
+	if (
+		right.kind !== "term" ||
+		right.term.kind !== "literal" ||
+		(right.term.data_type !== "date" && right.term.data_type !== "datetime")
+	)
+		return undefined;
+	const { data_type: _, ...term } = right.term;
+	return { ...node, right: { ...right, term } };
+}
+
 function isComparison(node: Expression): node is Comparison {
 	return COMPARISON_KINDS.has(node.kind);
 }
@@ -1500,6 +1518,28 @@ function untypedTested(
 /** Every row, in the order of the table. */
 export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 	{
+		// A historical type-only reference prints the first allocation of
+		// that type. Reading its actual id retains the responsible action.
+		id: "first-child-allocation",
+		rewrite(node, context) {
+			const leaf = termOf(node);
+			if (
+				leaf?.kind !== "session-datum" ||
+				leaf.datum.kind !== "new-child-case" ||
+				leaf.datum.operation !== undefined
+			)
+				return undefined;
+			const { caseType } = leaf.datum;
+			const exact = context.supplies.refs.find(
+				({ ref }) =>
+					ref.kind === "new-child-case" &&
+					ref.caseType === caseType &&
+					ref.operation !== undefined,
+			);
+			return exact && { kind: "term", term: { ...leaf, datum: exact.ref } };
+		},
+	},
+	{
 		id: "field-spelling",
 		rewrite(node, context, at) {
 			const read = formRead(node);
@@ -1535,9 +1575,14 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 	},
 	{
 		id: "literal-type",
-		rewrite(node, context) {
+		rewrite(node, context, at) {
 			if (context.ruleSet !== "record") return undefined;
 			if (isComparison(node)) {
+				if (
+					!printsOnDevice(context, at) &&
+					usesWrittenSystemDateBound(node.left)
+				)
+					return withoutSystemDateType(node);
 				const ordering = node.kind !== "eq" && node.kind !== "neq";
 				const left = termOf(node.left);
 				const right = termOf(node.right);
@@ -1564,6 +1609,11 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 					: undefined;
 			}
 			if (node.kind === "between") {
+				if (
+					!printsOnDevice(context, at) &&
+					usesWrittenSystemDateBound(node.left)
+				)
+					return undefined;
 				const bound = (side: Expression | undefined) => {
 					const term = side === undefined ? undefined : termOf(side);
 					if (term?.kind !== "literal") return side;
@@ -1936,7 +1986,9 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 			const slot = context.slot;
 			const simplified =
 				slot.entity === "module" && slot.slot === "case_list_filter"
-					? (effectiveFilterForEmission(node) ?? { kind: "match-all" })
+					? (effectiveFilterForEmission(node, "case-datum") ?? {
+							kind: "match-all",
+						})
 					: simplifyForEmission(node);
 			return sameJson(simplified, node) ? undefined : simplified;
 		},
@@ -2244,7 +2296,11 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 			// A `datetime-coerce` reads a yes or no as no text
 			// (`instantOperand.ts`, class `not-instant`), which prints
 			// otherwise than the text `true`; `coerced-day` takes it first.
-			if (parentOf(at.tree, at.path)?.kind === "datetime-coerce")
+			const parent = parentOf(at.tree, at.path);
+			if (
+				parent?.kind === "datetime-coerce" ||
+				(parent?.kind === "value-list" && parent.nativeJson)
+			)
 				return undefined;
 			return { kind: "term", term: text(literal) };
 		},
@@ -2509,7 +2565,8 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		// several values in parentheses, which a search row reads back whole.
 		id: "selection-per-value",
 		rewrite(node, context) {
-			if (node.kind !== "multi-select-contains") return undefined;
+			if (node.kind !== "multi-select-contains" || node.searchGrouped)
+				return undefined;
 			if (printsCsql(context)) {
 				const [only] = node.values;
 				return node.values.length === 1 &&
@@ -2563,14 +2620,20 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		// case type does; the form parser binds it as the case type
 		// (`expressionAst.ts::choiceFor`), and so does a search row's reading.
 		id: "case-type-literal",
-		rewrite(node) {
+		rewrite(node, context) {
 			if (!isComparison(node)) return undefined;
+			const serverSearch = printsCsql(context);
 			const named = (value: Expression, opposite: Expression) => {
 				const literal = termOf(value);
 				return termOf(opposite)?.kind === "case-row-type" &&
 					literal?.kind === "literal" &&
 					literal.data_type === undefined &&
-					typeof literal.value === "string"
+					typeof literal.value === "string" &&
+					(!serverSearch ||
+						((node.kind === "eq" || node.kind === "neq") &&
+							context.facts.caseTypes.some(
+								({ name }) => name === literal.value,
+							)))
 					? ({
 							kind: "term",
 							term: { kind: "case-type", caseType: literal.value },

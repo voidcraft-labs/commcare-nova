@@ -16,7 +16,12 @@
 // checker's verdicts into per-slot descriptors.
 
 import type { CasePropertyDataType } from "@/lib/domain/casePropertyTypes";
-import { isValueStorageAssignable, isWriteAssignable } from "./ruleSets";
+import {
+	isValueStorageAssignable,
+	isWriteAssignable,
+	matchValueTypes,
+	permitsBlankMatchValue,
+} from "./ruleSets";
 import {
 	ALL_RESOLVED_TYPES,
 	ANY_TYPE,
@@ -25,7 +30,6 @@ import {
 	compatibleTypesFor,
 	isDateOrDatetime,
 	isNumeric,
-	MATCH_PROPERTY_TYPES_BY_MODE,
 	type ResolvedType,
 	TEXT_SHAPED_TYPES,
 	type ValueExpressionResultClass,
@@ -196,10 +200,13 @@ export function inValueConstraint(
 }
 
 /** A `match` value: an expression whose result type the mode admits. */
-export function matchValueConstraint(mode: MatchMode): SlotConstraint {
+export function matchValueConstraint(
+	mode: MatchMode,
+	searchOnly = false,
+): SlotConstraint {
 	return {
-		accepts: MATCH_PROPERTY_TYPES_BY_MODE[mode],
-		nonEmpty: true,
+		accepts: matchValueTypes(mode, searchOnly),
+		nonEmpty: !permitsBlankMatchValue(mode, searchOnly),
 	};
 }
 

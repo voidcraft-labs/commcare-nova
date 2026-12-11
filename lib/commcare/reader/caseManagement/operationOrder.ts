@@ -8,8 +8,10 @@
 // one source.
 
 import {
-	caseOperationDependencyUuids,
+	type CaseEffectOrderDifference,
+	caseEffectOrderDifferences,
 	caseOperationMultiplicityScopes,
+	formHoldsCaseEffectLayout,
 } from "@/lib/doc/caseOperationOrder";
 import {
 	type BlueprintDoc,
@@ -20,29 +22,57 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
-import { planFormCaseWire } from "../../casePlacementPlan";
+import {
+	appendedRootCaseOperations,
+	planFormCaseWire,
+} from "../../casePlacementPlan";
 import {
 	appPlacements,
-	basicWorkerTextOverlap,
+	basicWorkerWriteOrder,
 	planBasicSubcases,
+	planPlacements,
 } from "../../placement";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { generatedBaseName } from "../../xform/generatedNodes";
 import { withCandidate } from "../candidate";
-import { defineClaims, refuse } from "../claims";
+import { defineClaims, refuse, take } from "../claims";
 
 const OWNER_NODE_PREFIX = generatedBaseName("owner", "");
 
 export const ORDER_CLAIMS = defineClaims("caseManagement.operationOrder", {
-	/** A form whose changes stand in no order the gate admits once the
-	 *  reading's own is applied (`index.ts::settleCaseChanges`). */
-	noOrder: refuse(
-		"questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes",
+	/** A form two of whose case blocks a device and CommCare HQ's server
+	 *  apply to one case in opposite orders, neither a create, so the case
+	 *  may keep one value on the device until sync and another at HQ
+	 *  (`readingOrderDifferences`, `afterSyncUnwalked`;
+	 *  `index.ts::settleCaseChanges`). */
+	afterSync: refuse(
+		"questions/a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders",
 		"mug:SaveToCase",
 	),
-	/** A positioned effect whose order relative to an HQ action changes the case. */
-	mixedPosition: refuse(
+	/** A Save to Case block among the form's questions that sets something
+	 *  of a case a Case Management action of the form may set too
+	 *  (`positionedChangesBesideCaseManagement`). */
+	mixedPosition: take(
 		"questions/a-positioned-case-change-coupled-to-an-hq-case-action",
+		"mug:SaveToCase",
+	),
+	/** A Save to Case change of a case it names directly (the selected case,
+	 *  a case a create of the form makes, a case an opening step chooses)
+	 *  that an earlier create or type change of the form, of a case Nova
+	 *  cannot prove is another one, may give another type, and a block of
+	 *  that earlier change: held with every type the case may hold there
+	 *  (`lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`,
+	 *  `typeChangesMet`; `index.ts::settleCaseChanges`). */
+	typeChangeMet: take(
+		"questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type",
+		"mug:SaveToCase",
+	),
+	/** A change the gate holds by every type its case may hold where those
+	 *  types do not declare alike a property it writes, in a shape no walk
+	 *  shows (`validator/rules/caseOperations.ts::
+	 *  changesHeldAcrossUnlikeDeclarations`; `index.ts::settleCaseChanges`). */
+	unlikeDeclarations: refuse(
+		"questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike",
 		"mug:SaveToCase",
 	),
 	/** A form whose changes the gate's target-type rule refuses in the order
@@ -75,75 +105,26 @@ export function knownPositionedCaseOperationIdsOf(
 	return ids;
 }
 
-/** Whether `one` is a create keyed by an answer, which the gate's wire-order
- *  rule holds before every change that is no create. */
-function keyedCreate(one: CaseOperation): boolean {
-	return (
-		one.action === "create" &&
-		one.target.kind === "new" &&
-		one.target.idFrom !== undefined
-	);
-}
-
-/** Whether the gate's wire-order rule admits `operations`' sequence
- *  (`lib/doc/caseOperationOrder.ts::caseOperationWireOrderViolationDetails`,
- *  less its alias rule, which no order changes): every change after the own
- *  arm in a scope no earlier than the one before it, a change whose scope is
- *  unranked compared with none as there, and no keyed create after a change
- *  that is no create. */
-function admitsWireOrder(
-	operations: readonly CaseOperation[],
-	scopeRank: ReadonlyMap<Uuid | undefined, number>,
-): boolean {
-	let furthest = -1;
-	let sawNonCreate = false;
-	for (const one of operations) {
-		if (one.action === "own") continue;
-		const at = scopeRank.get(one.forEach?.repeat);
-		if (at !== undefined) {
-			if (at < furthest) return false;
-			furthest = at;
-		}
-		if (keyedCreate(one) && sawNonCreate) return false;
-		if (one.action !== "create") sawNonCreate = true;
-	}
-	return true;
-}
-
 /**
- * `operations` in an order the commit gate's wire-order rule admits
- * (`lib/doc/caseOperationOrder.ts::caseOperationWireOrderViolationDetails`),
- * where moving changes within what prints one source finds one:
- *
- * - `operations` itself where the gate admits it (`admitsWireOrder`);
- * - else the own arm first, then the same changes stably sorted by scope
- *   (`scopeRank`, the form's multiplicity scopes, root first and then its
- *   repeats in post-order; a change whose scope is unranked keeps the rank of
- *   the change before it, which the gate compares with none);
- * - and where a keyed create then still follows a change that is no create
- *   in its own scope, each such create, with every create of that scope it
- *   reads (`caseOperationDependencyUuids`, transitively) that stood after the
- *   scope's first change that is no create, moved to just before that change,
- *   each group keeping its order.
- *
- * HQ's form actions list a form's changes in their own order (a child in a
- * repeat before the worker's record; `load_update_cases` before
- * `open_cases`), which names no such sequence, while each change's place on
- * the wire is its placement's and not its position, so every such order
- * prints one source and the reading holds the one the gate admits. No change
- * that is no create moves past a create it reads, and no create past one it
- * reads. Where no move finds an order the gate admits (a keyed create in a
- * repeat beside a change at the root, or a keyed create a later change in its
- * repeat row may alias), the order returned is the gate's to refuse, and the
- * reading's settle refuses it (`index.ts::settleCaseChanges`). The reading
- * (`index.ts::writeCaseOperations`) and the canonical row
- * (`caseManagementOperationsAsRead`) both apply it.
+ * Keep the source order within a physical scope. HQ's managed action lists
+ * can interleave scopes, so put those definitions in traversal order without
+ * moving a create ahead of other blocks in its scope. HQ itself applies its
+ * create-first rule only after the worker submits the blocks.
  */
 export function inWireScopeOrder<T extends CaseOperation>(
 	operations: readonly T[],
 	scopeRank: ReadonlyMap<Uuid | undefined, number>,
 ): readonly T[] {
-	if (admitsWireOrder(operations, scopeRank)) return operations;
+	let furthest = -1;
+	let crossesScope = false;
+	for (const one of operations) {
+		if (one.action === "own") continue;
+		const rank = scopeRank.get(one.forEach?.repeat);
+		if (rank === undefined) continue;
+		if (rank < furthest) crossesScope = true;
+		else furthest = rank;
+	}
+	if (!crossesScope) return operations;
 	let carried = 0;
 	const ranked = operations
 		.filter((one) => one.action !== "own")
@@ -153,41 +134,11 @@ export function inWireScopeOrder<T extends CaseOperation>(
 			return { one, index, rank: carried };
 		})
 		.sort((a, b) => a.rank - b.rank || a.index - b.index);
-	const out: T[] = operations.filter((one) => one.action === "own");
-	for (let at = 0; at < ranked.length; ) {
-		const rank = ranked[at]?.rank;
-		let end = at;
-		while (end < ranked.length && ranked[end]?.rank === rank) end += 1;
-		out.push(...hoistKeyedCreates(ranked.slice(at, end).map(({ one }) => one)));
-		at = end;
-	}
-	return sameOrder(out, operations) ? operations : out;
-}
-
-/** One scope's changes with each keyed create after the scope's first change
- *  that is no create, and every create after that change it reads, moved to
- *  just before that change (`inWireScopeOrder`). */
-function hoistKeyedCreates<T extends CaseOperation>(scope: readonly T[]): T[] {
-	const first = scope.findIndex((one) => one.action !== "create");
-	if (first < 0) return [...scope];
-	const after = scope.slice(first);
-	const byUuid = new Map(after.map((one) => [one.uuid, one]));
-	const moved = new Set<Uuid>();
-	const take = (one: T) => {
-		if (moved.has(one.uuid)) return;
-		moved.add(one.uuid);
-		for (const uuid of caseOperationDependencyUuids(one)) {
-			const read = byUuid.get(uuid);
-			if (read?.action === "create") take(read);
-		}
-	};
-	for (const one of after) if (keyedCreate(one)) take(one);
-	if (moved.size === 0) return [...scope];
-	return [
-		...scope.slice(0, first),
-		...after.filter((one) => moved.has(one.uuid)),
-		...after.filter((one) => !moved.has(one.uuid)),
+	const out = [
+		...operations.filter((one) => one.action === "own"),
+		...ranked.map(({ one }) => one),
 	];
+	return sameOrder(out, operations) ? operations : out;
 }
 
 function sameOrder(
@@ -195,6 +146,22 @@ function sameOrder(
 	b: readonly CaseOperation[],
 ): boolean {
 	return a.length === b.length && a.every((one, i) => one === b[i]);
+}
+
+/** The Basic worker action always follows the authored writes it overlaps. */
+export function orderBasicWorkerWrites<T extends { readonly uuid: Uuid }>(
+	operations: readonly T[],
+	order: { readonly managed: Uuid; readonly authored: readonly Uuid[] },
+): readonly T[] {
+	const managedAt = operations.findIndex(({ uuid }) => uuid === order.managed);
+	const lastAuthored = operations.findLastIndex(({ uuid }) =>
+		order.authored.includes(uuid),
+	);
+	if (managedAt < 0 || managedAt >= lastAuthored) return operations;
+	const revised = [...operations];
+	const [managed] = revised.splice(managedAt, 1);
+	revised.splice(lastAuthored, 0, managed);
+	return revised;
 }
 
 /** One form's operations in the reading's order, with the ids it renames. */
@@ -279,7 +246,7 @@ export function caseManagementOperationsAsRead(
 			});
 			if (
 				worker !== undefined &&
-				basicWorkerTextOverlap(doc, formUuid)?.managed !== worker.uuid
+				!basicWorkerWriteOrder(doc, formUuid)?.authored.length
 			)
 				managed.push(worker);
 		} else {
@@ -385,9 +352,23 @@ export function caseManagementOperationsAsRead(
 				index,
 			]),
 		);
-		const order = inWireScopeOrder(
-			[...(own === undefined ? [] : [own]), ...managed, ...rest],
-			scopeRank,
+		const sourceOrder = [
+			...(own === undefined ? [] : [own]),
+			...managed,
+			...rest,
+		];
+		const retainedOrder = formHoldsCaseEffectLayout(doc, formUuid);
+		const ordered = retainedOrder
+			? sourceOrder
+			: inWireScopeOrder(sourceOrder, scopeRank);
+		const workerOrder =
+			!retainedOrder && plan.kind === "basic"
+				? basicWorkerWriteOrder(doc, formUuid)
+				: undefined;
+		const order = (
+			workerOrder === undefined
+				? ordered
+				: orderBasicWorkerWrites(ordered, workerOrder)
 		).map((one) => one.uuid);
 		const reordered = order.some((uuid, i) => operations[i]?.uuid !== uuid);
 		const renamed = [...ids].some(([uuid, id]) => byUuid.get(uuid)?.id !== id);
@@ -410,4 +391,135 @@ export function caseManagementOperationsAsRead(
 			form.caseOperations = operations as typeof form.caseOperations;
 		}
 	});
+}
+
+/**
+ * Where a device's order and CommCare HQ's server order of `formUuid`'s case
+ * blocks, as the reading writes them, can leave a case different
+ * (`caseEffectOrderDifferences`). HQ's build appends the root Case
+ * Management blocks after the authored content and puts a repeat's child
+ * case at the start of its row (`app_manager/xform.py::
+ * XForm._create_casexml`); a device applies the blocks in that order, and
+ * HQ's server applies a case's blocks by their first action, a create
+ * first. A form whose placements cannot be planned has no differences here:
+ * the gate's own finding names it.
+ */
+export function readingOrderDifferences(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): readonly CaseEffectOrderDifference[] {
+	const operations = doc.forms[formUuid]?.caseOperations ?? [];
+	if (operations.length < 2) return [];
+	let appendedRoot: readonly Uuid[] | undefined;
+	let placements: ReturnType<typeof planPlacements>["placements"];
+	try {
+		placements = planPlacements(doc, formUuid).placements;
+		appendedRoot = appendedRootCaseOperations(
+			doc,
+			formUuid,
+			operations,
+			planFormCaseWire(doc, formUuid),
+			placements,
+		);
+	} catch (error) {
+		rethrowWorkStop(error);
+		return [];
+	}
+	return caseEffectOrderDifferences(
+		doc,
+		formUuid,
+		operations,
+		appendedRoot,
+		new Map(
+			operations.flatMap(({ uuid }) => {
+				const placement = placements.get(uuid)?.placement;
+				return placement === undefined ? [] : [[uuid, placement] as const];
+			}),
+		),
+	);
+}
+
+/**
+ * Whether `difference` is a pair a device and HQ's server apply in opposite
+ * orders where the block HQ applies first is no create: a block that only
+ * links a case ahead of a later block of that case that sets the same link.
+ * A change ahead of a create whose case id may name an existing case is the
+ * walked shape: the device keeps the later create's result until sync and
+ * HQ's server the earlier change's after it, on an installed Android app and
+ * in Web Apps (`proof/editors/test_remaining_save_to_case.py::
+ * test_guarded_retype_after_an_earlier_change`, `existing-keyed-order-*`,
+ * `existing-keyed-values-on-installed-android`) and in CommCare Core's
+ * runtime (`test_case_name_written_before_a_repeat_create_depends_on_native_order`).
+ */
+export function afterSyncUnwalked(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	difference: CaseEffectOrderDifference,
+): boolean {
+	if (difference.kind !== "after-sync") return false;
+	const form = doc.forms[formUuid];
+	const later = form?.caseOperations?.find(
+		({ uuid }) => uuid === difference.later,
+	);
+	return !(
+		later?.action === "create" ||
+		(later?.action === "own" && form?.type === "registration")
+	);
+}
+
+/**
+ * The Save to Case blocks among `formUuid`'s questions whose effect on a case
+ * depends on their order beside a change Case Management makes of the same
+ * case: both set one of its properties, its name, owner, type or a link
+ * (`readingOrderDifferences`), in an order a device and HQ's server both keep
+ * (`same-order`), or ahead of a create HQ applies first, the walked
+ * `after-sync` shape. Any other pair the two apply in opposite orders is the
+ * form's `ORDER_CLAIMS.afterSync` (`afterSyncUnwalked`).
+ */
+export function positionedChangesBesideCaseManagement(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	differences: readonly CaseEffectOrderDifference[],
+): ReadonlySet<Uuid> {
+	const operations = doc.forms[formUuid]?.caseOperations ?? [];
+	if (operations.length === 0) return new Set();
+	// The form's own Save to Case questions: a question places only a change
+	// of its own form, so the walk is the form's, never the whole app's.
+	const positioned = new Set<Uuid>();
+	const parents: Uuid[] = [formUuid];
+	for (let parent = parents.pop(); parent; parent = parents.pop()) {
+		const children = doc.fieldOrder[parent] ?? [];
+		chargeWork("visit", children.length);
+		for (const uuid of children) {
+			const field = doc.fields[uuid];
+			if (field?.kind === "case_change") positioned.add(field.operationUuid);
+			if (doc.fieldOrder[uuid] !== undefined) parents.push(uuid);
+		}
+	}
+	if (!operations.some((one) => positioned.has(one.uuid))) return new Set();
+	let placements: ReturnType<typeof planPlacements>["placements"];
+	try {
+		placements = planPlacements(doc, formUuid).placements;
+	} catch (error) {
+		rethrowWorkStop(error);
+		return new Set();
+	}
+	const managed = (uuid: Uuid) => {
+		const kind = placements.get(uuid)?.placement.kind;
+		return kind === "basic" || kind === "advanced";
+	};
+	const coupled = new Set<Uuid>();
+	for (const difference of differences) {
+		if (
+			difference.kind === "device-refuses" ||
+			afterSyncUnwalked(doc, formUuid, difference)
+		)
+			continue;
+		for (const [one, other] of [
+			[difference.earlier, difference.later],
+			[difference.later, difference.earlier],
+		])
+			if (positioned.has(one) && managed(other)) coupled.add(one);
+	}
+	return coupled;
 }

@@ -25,8 +25,10 @@ import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
 import { mediaIds } from "@/lib/commcare/__tests__/mediaWireFixtures";
+import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { CASE_CLAIM_CASE_TYPE, type Uuid } from "@/lib/domain";
+import { eq, literal, prop } from "@/lib/domain/expression";
 import {
 	androidDevice,
 	webAppsDevice,
@@ -162,6 +164,7 @@ function storeAs(ownerId: string): CaseStore {
 		ownerId,
 		db: dbHandle.db as unknown as Kysely<Database>,
 		sampleGenerator: new HeuristicCaseGenerator(),
+		authorizeMutation: async () => ({ appMutationSeq: 4 }),
 	});
 }
 
@@ -290,6 +293,109 @@ describe("an entry point's launch and the worker's claims", () => {
 		});
 		expect(await storeAs(WORKER).countClaims({ appId: APP_ID })).toBe(1);
 	});
+
+	it.each([true, false])(
+		"evaluates form visibility after the Web Apps claim (%s)",
+		async (matched) => {
+			const device = webAppsDevice();
+			const doc = entryPointDoc();
+			const wanted = matched ? THEIRS : "outside-the-app";
+			const condition = parseFormExpressionForSlot(
+				doc,
+				{ entity: "form", uuid: F, slot: "form_display_condition" },
+				`count(instance('casedb')/casedb/case[@case_type='patient' and @case_id='${wanted}']) > 0`,
+				"unavailable",
+			);
+			if (!condition.ok || condition.expression === undefined)
+				throw new Error(JSON.stringify(condition));
+			doc.forms[F].displayCondition = condition.expression;
+			authorize.mockResolvedValue({
+				...readyContext(device),
+				blueprint: toPersistableDoc(assertAdmittedPreviewDoc(doc)),
+			});
+			const result = await launchEntryPointAction({
+				appId: APP_ID,
+				entryPointUuid: E,
+				expectedSeq: 4,
+				selections: [{ moduleUuid: M, caseIds: [THEIRS] }],
+				device,
+			});
+			expect(result).toMatchObject(
+				matched
+					? {
+							kind: "ready",
+							claimCaseIds: [THEIRS],
+							launch: { location: { kind: "form", formUuid: F } },
+						}
+					: {
+							kind: "refused",
+							claimCaseIds: [THEIRS],
+							message: expect.stringContaining("hidden"),
+						},
+			);
+			expect(await storeAs(WORKER).countClaims({ appId: APP_ID })).toBe(1);
+			expect(await deviceRows()).toContainEqual({
+				id: THEIRS,
+				type: "patient",
+			});
+			const rows = await storeAs(WORKER).query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: { filter: "casedb", columns: "casedb" },
+			});
+			expect(
+				rows.map((row) => ({ id: row.case_id, status: row.status })),
+			).toEqual(
+				expect.arrayContaining([
+					{ id: MINE, status: "open" },
+					{ id: THEIRS, status: "open" },
+				]),
+			);
+		},
+	);
+
+	it.each([false, true])(
+		"keeps the claim and opens the browse list when its filter excludes the selected case (ignore visibility: %s)",
+		async (ignoreDisplayConditions) => {
+			const device = webAppsDevice();
+			const doc = entryPointDoc();
+			const list = doc.modules[M].caseListConfig;
+			const entryPoint = doc.forms[F].entryPoint;
+			if (!list || !entryPoint)
+				throw new Error("The fixture needs an endpoint and a case list.");
+			list.filter = eq(prop("patient", "case_name"), literal("Mine"));
+			doc.forms[F].entryPoint = {
+				...entryPoint,
+				...(ignoreDisplayConditions && {
+					ignoreDisplayConditions: true as const,
+				}),
+			};
+			authorize.mockResolvedValue({
+				...readyContext(device),
+				blueprint: toPersistableDoc(assertAdmittedPreviewDoc(doc)),
+			});
+			const result = await launchEntryPointAction({
+				appId: APP_ID,
+				entryPointUuid: E,
+				expectedSeq: 4,
+				selections: [{ moduleUuid: M, caseIds: [THEIRS] }],
+				device,
+			});
+			expect(result).toMatchObject({
+				kind: "ready",
+				claimCaseIds: [THEIRS],
+				launch: {
+					location: { kind: "cases", moduleUuid: M },
+					menuSelections: {},
+				},
+			});
+			expect(await storeAs(WORKER).countClaims({ appId: APP_ID })).toBe(1);
+			expect(await deviceRows()).toContainEqual({
+				id: THEIRS,
+				type: "patient",
+			});
+		},
+	);
 
 	it("writes no claim on Android and opens the case blank", async () => {
 		const result = await launchTheirs(androidDevice());

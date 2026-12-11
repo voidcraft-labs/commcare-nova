@@ -15,6 +15,39 @@ When you bring in a form from CommCare HQ, a supported case change stored
 among its questions keeps that position. Nova keeps any checks on its case
 name and connections next to the change in the submitted form.
 
+A condition on a case change can use an answer from a repeat that can only
+have one row. For example, a form can close a case when the answer in its
+one departure row is **Yes**. With no departure row, that answer is blank.
+
+A case change brought in from CommCare HQ can read another change’s generated
+values from a filtered repeat. For example, it can read the name that the second
+row gives a new case, or count the names that match a condition. A calculation
+that expects one value stops the submission if several values match. The cases
+stay as they were.
+
+An older HQ registration can set aside a case ID when it opens and use that
+ID in a separate case change. Nova keeps that setup when you edit and
+republish the form. If two changes open cases of the same type, each keeps
+the ID the original form assigned it. A calculated ID can keep part of a
+longer string. For example, if an HQ form uses `substr` to keep the final five
+characters of a generated value, Nova keeps that calculation when you republish.
+
+A form that updates several selected cases can also create a case with a
+calculated ID. If that ID belongs to a selected case, what happens to it
+follows the order of the saved case changes. The shared update still reaches
+the case the worker selected, even if the create has changed its case type.
+
+A form that runs a case change for every selected case reads their IDs from
+a space-separated list in Web Apps. If an ID itself contains a space, Web Apps
+can reach a different case for each part. Preview shows the cases those
+changes will use and needs them in the worker’s restored data before submitting.
+
+A Save to Case block can set the date, time or worker recorded for that case
+change. Use **Change attribution** to edit the calculation.
+`form-start-time()` supplies the time the worker opened the form.
+A separate Case Management update can record the submitting worker while the
+close keeps its own recorded worker and date.
+
 For an approval time that must survive later edits, save it in a dedicated
 property that holds a date and time. A date property holds only the calendar
 day: a date and time question saved to one keeps the day it was answered on,
@@ -24,19 +57,36 @@ date and time copied to another property is written again in the device's time
 zone, so it can land a day off when that zone's date differs from the date
 that was saved.
 
+When a form brought in from CommCare HQ saves to the same case property from
+Save to Case and Basic Case Management, the Save to Case change can run first.
+Case Management saves an answer that was present in the submitted form. A
+visible blank answer can clear the earlier value. A question hidden by form
+logic leaves that earlier value in place.
+
+A case update that saves an empty answer writes a blank value. If the update
+itself is skipped, the case keeps its previous value. A time question saves
+the clock shown to the worker. When the question starts from a saved time with
+an explicit time zone, CommCare converts it to the device's local clock.
+
 An update can assign a new owner only when a condition holds. **When to assign
 the owner** is available after you choose the new owner. If the condition is
 false, the case keeps its current owner, and the change's other values still
 save.
 
+A change brought in from CommCare HQ can create a case and then give it a
+different owner when a condition holds. The case starts with its first owner,
+and the later owner replaces it only when the condition holds.
+
 If a create can reuse a case ID, it must always send its owner. A conditional
 update after opening the existing case can change that owner when the condition
 holds.
 
-An update can change a case’s type when the new type can keep its saved
-values. A date can become text and keeps the original date string, such as
-`2026-04-17`. Other changes that need to convert existing values still
-require compatible property types.
+When a case changes type, its saved values stay with it. If the new type
+declares a property as a number, an older value such as `007` keeps its
+spelling and reads as 7 in a numeric comparison. An older text value such as
+`blue` stays in the record and reads as nonnumeric. A case change can copy a
+saved value with its spelling intact. A worker entering a new numeric answer
+still needs to enter a number.
 
 A survey can also create a case with text, then change its type and replace
 that text with a date in the same submission. You can use a required,
@@ -51,9 +101,29 @@ external ID as it was. With **Save only if changed**, the form compares the day
 with the external ID from when the form opened. To ask the date and time
 separately, you can first remove the save to the external ID.
 
+An app brought in from CommCare HQ can also name a case from the calendar day
+of a date and time question. This works for the case a registration opens, a
+child case a form creates, including one per repeat entry, and a case an
+advanced form opens. The case name keeps the date in the device's time zone,
+while the question still asks for a date and a time. Workers need to answer
+that question, because CommCare uses it to name the new case.
+
 A hidden value set to the current date and time can save the local date to a
 Date property on the case a basic follow-up opens. The form keeps the date
 and time in the hidden value for its other calculations.
+
+Two follow-ups can save different kinds of answers to the same property. For
+example, an arrival can be recorded as selected shifts or entered as a note.
+The record keeps the selected values in their submitted order or keeps the
+note's text. A full timestamp and a calendar day can also share a property.
+The full timestamp keeps the time and the day keeps the device's local date.
+If a later HQ edit adds a writer that uses an incompatible answer type, Review
+HQ changes can adopt both writers and keep their values as text. The review
+shows the storage type change before you apply it.
+
+If a create uses an existing case ID and skips its owner field, the device
+shows the submitting worker as owner until it syncs. HQ keeps the case’s
+previous owner. Preview follows those same steps.
 
 ## Choose the records a form opens with
 
@@ -76,17 +146,65 @@ will change or go away before you commit an edit to a published choice.
 
 Open **Starting values from records** in the form’s settings to copy a value into a question when the worker opens the form. Choose **Fill a question from a record**, pick the question and its source record, and add the starting value. You can choose the property to copy and, when it belongs to a connected record, the connections to follow. For example, a visit can begin with the name of the household connected to the person the worker chose. Values from one record fill their questions in the form's order, questions the worker sees first and then hidden values, as CommCare HQ saves them.
 
+A record can still hold an answer from an earlier choice list. In Web Apps Preview, if the question is shown and the answer is unavailable, Nova names the question and value that prevent the form from opening. You can edit the question or inspect the selected record. Android Preview lets you choose a replacement and shows the old answer beside the choices. When you leave the question, Android saves the choices it can display, which can leave the answer blank.
+
 The form sets its ordinary starting answers first. It then copies the record values in the order shown. If two records fill the same question, the later record supplies the answer the worker sees. A question inside a repeat receives a starting record value only when its answer node exists at that point.
+
+An advanced case opening can use a message’s submitted value for the case name
+or a property. This includes confirmations and banners, even inside a group
+or a Question List. A message filled from a starting record can supply that
+value when the worker leaves it as it is. An action that opens
+a case for each repeat row can use that row’s label for the case name or a
+property. It can also use a label outside the repeat to copy the same value
+to every case.
+
+A message, including a confirmation inside a group or Question List, can also
+save its submitted value to a custom property on an automatically loaded case
+or a connected case. The action keeps its starting value, setting for saving
+only changes, and close behavior.
+
+If an Advanced form changes a selected record's type, later Case Management
+actions can still use that record. A new case can link to the same selection.
+When you bring in the form, Nova keeps the link's declared case type and
+the record ID that the worker chose. A Save to Case block can also update
+the worker's own record through an automatic selection. If the block checks
+whether an answer is present, omitting the answer keeps the earlier value.
+A visible blank answer can clear it.
+
+A form that updates the submitting worker's record can change its case name,
+its owner, or both. Each change can have its own condition, so the form can
+still save the worker's other details when a condition is false. The
+worker's account and the record's ID stay the same. Changing ownership can
+affect who receives the record on their next sync.
+
+Choose **Claim a case for the worker** to make a case available when the
+worker next syncs. Choose a case the form opened or one a previous change
+created. The claim saves with the form and keeps the original case's owner.
+You can add a condition to claim it only on certain submissions.
+
+An Advanced Case Management update can clear the worker's case name with a
+blank answer. If the form sends a blank owner, the device clears its local
+owner and HQ assigns the record to the submitting worker. A blank owner
+answer set to **Save only if changed** leaves the owner as it was.
 
 In Preview, a running form keeps the record and table values it opened with. If another worker changes a record while you are filling it out, an answer set to save only when edited compares with the value you saw. If you lose access to a record the form needs to update, Preview asks you to reopen the form. Refreshing the browser starts a new Preview session.
 
-A repeated create can use a Text or Whole number answer outside the repeat as a shared case key.
-Choose **Shared case keyed by** in **Identity** when every row should reach
-the same case.
+If a form deliberately uses date and time text as a record ID, CommCare HQ can
+combine different spellings of the same moment into one record. The device
+keeps each ID as written until it syncs. Preview keeps those same records
+available for follow-up and shows the combined record after **Sync with server**
+or in a fresh Preview session.
+
+A Text, Whole number, Decimal, Date, Single choice, or Hidden Value answer can key a
+case. A repeat can use an answer on each row, or share one case using an
+answer from the form or an enclosing repeat row. Choose **Shared case keyed
+by** in **Identity** for the shared case. For example, each household row
+can supply one key that its member rows reuse. Decimal answers reuse the same
+case when the worker enters another spelling of the same value, such as
+`1.25` and `1.250`.
 A form brought in from CommCare HQ can also close an existing case outside the
 repeat and save its new name and owner from a repeated create of the same case
 type. If both changes reach the same case, it stays closed.
-
 
 ## Forms that open an existing case
 
@@ -96,6 +214,12 @@ value that reads that case's value, so the worker edits the value in place. The
 replace it with any starting value. A later starting value that reads such a
 question reads the case's value. Leaving a question alone keeps what was there,
 and clearing it is a real change.
+
+In a form brought in from CommCare HQ, a whole-number question can open on a
+property another form saves as text. If the case holds `007`, the question
+shows 7. An unchanged submission keeps `007` when the save is set to
+**Only if changed**. If the case holds text such as `several`, Preview names
+the starting answer that could not open, as CommCare does.
 
 Nova won't add a save to the case, or move one to another property, where
 the question couldn't open on the case's value. A whole-number question can't
@@ -159,6 +283,17 @@ A basic follow-up brought in from CommCare HQ can update a Text property in
 the form and then save an optional answer to the same property through Case
 Management. The optional answer supplies the final value. On submit, a blank
 answer clears the earlier value, including fixed text.
+
+Two changes of the form's own case can save the same property, its name, its
+owner or its external ID, and another change can close it. That works however
+the form's own change is saved: in the form's Case Management settings, which
+CommCare HQ adds after the questions, or as a change of its own, as in a form
+that works on several chosen cases or one whose own change saves an answer only
+under a condition. The worker's device and CommCare HQ both apply the changes in
+the order the form sends them and close the case after its updates, so they
+keep the same result: the value of the change that runs later, whenever it
+saves one. The change's panel says **Which value the case keeps** and names
+that change.
 
 An open CommCare form can keep the record values it initialized with while
 another form changes the same record. A condition on an old value cannot promise
@@ -262,9 +397,25 @@ Choose **Add a change** and say what it does:
   removes it from the worker's next synced set. Related open cases can retain it
   as a dependency. A close can still save final values, and server history remains.
   A business stage such as approved or delivered belongs in a separate property.
-- **Update the worker's record**: saves answers onto the record of the worker
-  filling in the form. It's offered when the app has worker information, and a
-  form holds one such change.
+- **Update the worker's record** saves answers onto the record of the worker
+  filling in the form. Choose an existing case property or add one that this
+  form saves. A case-only property stays separate from Worker information in
+  App setup.
+
+**Owner** can transfer the worker's record when the workflow calls for it.
+Set a condition under **When to assign the owner** to transfer it only for
+matching submissions. The other saves on the change still run. The record
+keeps the same worker identity. A transfer can change who receives the record
+on their next sync. A later sync from the worker's profile can restore the
+worker as the owner of that same record. **Give the case a new name**
+changes the case's display name. A later sync can restore its profile name.
+
+The worker case's External ID determines which record HQ updates when the
+worker profile syncs. If a form changes the External ID away from the worker
+ID, HQ can create a new worker case on the next profile sync. The old case
+and its history stay in HQ. The case's HQ user ID also determines whether the
+worker's device recognizes the case as their own. If two restored cases have
+the same HQ user ID, a form that needs one worker record can stop opening.
 
 The two choices for the case this form opened are only offered when the module
 picks a case before opening its forms. When it does not, the choice says so
@@ -294,6 +445,22 @@ and they mean different things:
 
 Both reasons read the same whether you drag or use the keyboard.
 
+A form can make several changes that may reach one case: a change keyed by
+an answer that names a case an earlier submission made, or a Save to Case block
+among the questions beside a change from the form's Case Management settings,
+which CommCare HQ adds after the questions. The worker's device applies the
+changes in the order the form sends them. CommCare HQ applies a case's creation
+first, then its updates, links and closes, each kind in the order sent. Where
+that leaves the case different, Nova keeps the form as you wrote it. Preview
+keeps the device's result while you continue the run, then loads the server's
+result when you sync, and the change's panel says **Before and after sync**:
+which value the worker sees until they sync, and which the case keeps after.
+
+When a Save to Case block updates or closes a new case, Nova saves that case's
+creation ahead of the block rather than in the form's Case Management settings,
+which CommCare HQ adds after the questions: the worker's device can only change
+a case it already has.
+
 ## Edit one change
 
 Choose a row to open it. The middle of the screen holds everything the change
@@ -314,18 +481,47 @@ A case type that would conflict with the chosen case, a later type change, or a
 connection is disabled with the reason beside it; platform-owned case types
 never appear. You can choose an available option knowing it will save.
 
+When a form changes a case’s type, a Text property and a Single Answer property
+with the same name keep the stored value in either direction. An existing answer
+can stay on the case even if the next question offers different choices.
+
 If a create brought in from CommCare HQ joins pieces of fixed text to name a case
 type, Nova shows the resulting type and keeps the calculation when you publish.
-An imported create can choose between two named types using a condition,
+A create brought in from CommCare HQ can choose between two named types using a condition,
 when both types accept the same saved values and the create has no case
-connections. A survey can bring in both case types when its form names them,
+connections. A property one type keeps as text and the other as a number
+counts too: text the create saves there stays as written. A survey can bring in both case types when its form names them,
 even if neither has a case list. Preview creates the case with the type selected by
-the condition. Choosing a different case type replaces an imported calculation.
-If the imported form sets the primary type again in the same submission,
+the condition. Choosing a different case type replaces a calculation brought in from CommCare HQ.
+If the form brought in sets the primary type again in the same submission,
 Preview and the case list keep that final type.
-A case created and changed to another type in the same form can replace a Text
-property with a Date. An unanswered or hidden optional Date clears the earlier
-value.
+A create brought in from CommCare HQ can also keep a case type label that its
+own type calculation replaces, as a form edited outside the form builder can.
+Nova uses the type the calculation gives, as CommCare and the form builder do,
+and publishes the label as it was saved.
+When a case changes type, a Text value it already holds can carry over to a
+whole-number or decimal property. For example, a label still shows `007`,
+and a numeric filter reads it as seven. A value like `blue` stays visible and
+matches neither “equal to seven” nor “less than eight.” A new numeric answer
+replaces that text with the number the worker enters. A case change that copies
+the property to another numeric property keeps the saved text there too. If a
+condition chooses between the saved property and a new numeric answer, the
+destination keeps whichever value the worker’s form used. The same applies when
+the form first saves that calculation in an untyped Hidden Value.
+
+A whole-number question uses the value its starting expression returns. If
+the expression reads `007` directly from a case, Preview opens the question
+with 7. A saved value such as `7.5` stops the form from opening, as it does in
+CommCare. Preview identifies the case property and the value it read. If the
+expression returns a number, the whole-number question keeps its whole part.
+
+A Text value can also carry over to a Date property when a case changes type.
+It stays as saved until a Date write runs. When the write condition is false,
+the earlier value stays on the record. When the write runs, a new Date answer
+replaces it, and a submitted blank leaves the property empty. Existing text
+can also stay on a Date and time, Time, Location, or Multiple choice property.
+The original value stays available when you review the case. A worker who
+enters a new answer still uses the destination's question type.
 
 A basic case update brought in from CommCare HQ can keep a write through a
 case connection named **user** when the connection leads to one declared
@@ -368,12 +564,14 @@ becomes the case's external ID once the device next syncs. The worker's own
 record keeps its `hq_user_id` in step with the worker, so a form can't save it
 there.
 
-A basic follow-up that opens one case can save to a record linked through its
-parent when both links have a single declared case type and all three types
-are different. The `user` link is a connection between cases. Both linked
-cases need to exist to submit the form. An irrelevant question leaves the
+A follow-up can save an answer on a linked record. For example, it can follow the selected case’s `user` connection and then that record’s `parent` connection. An advanced form can also follow named connections, such as `caregiver`, from its own case or another case the worker chose independently. Each step uses the connection on the record the worker opened. The records along the path can have different types, and every connection must exist to submit the form. In the question’s **Saves to** menu, choose **Save to a linked record**, add the connections in order, and enter the property name on the last record. An irrelevant question leaves the
 property unchanged, and a visible blank answer clears it.
+Preview uses the link the worker opened. If someone points the link at another record while the form is open, the answer still goes to the original record. If the worker loses access to that record, the whole submission stops.
+A link can also lead to the worker’s own record, for example a `user` connection from each member a worker registers to that worker. The answer saves there under the same property rules as any change to the worker’s record. A device holds only its own worker’s record, so a link that leads to another worker’s record stops the submission, in Preview and on every device.
+When a linked record can belong to several case types, an app-wide property rename follows the link if all those types use the same new name. Nova shows which form needs attention if the names would differ.
 This path saves answers. A separate case change can save attachments.
+
+When you bring in an advanced form, a question can also start with a value from a linked record. Nova follows the connection on the worker’s restored case, even when the destination has a different case type on different visits. You can see the imported assignment under **Opening records**.
 
 When a value's condition is false, that property stays as it was. Preview skips
 the value's calculation, so unanswered inputs used only by that skipped value
@@ -386,10 +584,44 @@ question, a new case leaves the property empty and an existing case clears its
 previous value. To keep the previous value instead, give that saved value a
 condition. Zero remains a value.
 
+Arithmetic with decimals saves the value CommCare computes, so `0.1 + 0.11`
+saves `0.21000000000000002`. Preview saves the same value.
+
 A calculation can count related cases, such as visits belonging to the selected
 patient. A condition can also check whether related cases exist or are missing.
 These rules travel with the exported form, including when no other question
 reads case information.
+
+A Save to Case change brought in from HQ can keep a property named
+`status` beside the case's open or closed state. It can also keep a property
+named `last_modified`. Workers still see the built-in modification date
+when a form reads that date from their restored cases.
+
+You can save to these names, and to the other names CommCare keeps for a
+case's own facts such as `closed`, `userid` or `user_id`, only in a Save to
+Case change. HQ keeps most of them as properties of the same name. It takes
+`user_id` from the worker who sent the form and leaves out `case_id` and
+`date_modified`. On the device each one stays as written, and `userid` also
+becomes the case's owner until the next sync. The case's type, name and owner
+still have their own settings on the change.
+
+### Let a form choose the case type
+
+On a **Create a case** change, choose a question under **Choose the case type
+from an answer**. The formula can combine answers and other text to return the
+case type. The result can name a type used elsewhere in your app or one the
+worker’s answers determine. The change can save text properties to the case.
+A type chosen by the worker does not add a new definition to Case data.
+
+An **Update a case** change can also choose the new type from a question or
+formula. The case keeps its ID and the values it already holds. Use **Change
+the case’s type** to replace the formula with a fixed choice or keep the
+current type.
+
+Use a named type when the case needs a case list or typed properties.
+CommCare keeps the submitted spelling in HQ and trims spaces at the edges
+on the device. Use **Kind of case** when every submission should use the
+same named type.
 
 ## How often a change happens
 
@@ -425,12 +657,26 @@ A host connection keeps its relationship in Preview, downloaded apps, and apps
 uploaded to CommCare HQ, including when ordinary question answers create the
 related case.
 
+When an Advanced Case Management action opens a case connected to a
+selected case, **From a form answer** lets a question or Hidden Value outside
+a repeat supply the connection kind. The value is `child` or `extension`.
+A Multiple Choice question needs exactly one of those choices. The same
+answer can supply the connection kind for each case the form opens in a
+repeat.
+
+The answer also sets the new case’s initial owner. A child case goes to the
+worker. A host-connected case starts without an owner. An explicit owner
+saved by the same action takes effect after creation.
+
 Set the connection's target to **Remove this connection** to break an existing
 one instead of making it. That is what you reach for when a temporary grouping
 has done its job and the cases in it need to survive on their own.
 
 The other end can be the case the form opened, a case made by an earlier
-change, or a case id worked out by a calculation. Choosing the calculation
+change, the worker’s CommCare record, or a case ID worked out by a calculation.
+A connection to the worker’s record uses the one available when the form opens.
+If that record is missing, submitting the form leaves the connection empty.
+Choosing the calculation
 opens its full editor directly under the target. Choosing a known case also
 brings that case's current type along in the same edit, including a type changed
 by an earlier operation, so the target and type cannot get temporarily out of
@@ -440,6 +686,42 @@ In Preview, a calculation that produces no case id or names a case that is no
 longer available is refused beside the running form. The whole submission is
 atomic: no case is created, changed, linked, or unlinked until every target can
 be resolved.
+
+To calculate a second type within the same create, use **Choose the type after
+creating the case**. For either a create or an update, use **When the type
+changes** to apply the new type conditionally. The rest of the case change can
+still save when this condition is false.
+
+A form brought in from CommCare HQ can have a separate calculation that sets the case type
+after a Save to Case change. If the calculation uses another question,
+changing that answer can determine the final type even when the earlier type
+change has its own condition. Preview runs both changes in their saved order.
+
+A type change keeps existing answers in their original form. For example,
+`007` stays `007` when the new type treats it as a number. A numeric comparison
+reads it as 7. Existing text such as `unknown` stays visible and has no numeric
+value. A new answer saved to the numeric property still needs to be a number.
+
+A create whose case ID comes from an answer, rather than a new ID, can name a
+case that already exists. If that is the case the worker selected, the create
+gives it the new case type, and a later change of the selected case saves to it
+as that type. The worker's device and CommCare HQ both do this, and Preview
+does the same. The later change's settings name the create and the type it may
+meet under **Which case type it may meet**. Each property the later change
+saves needs the same kind of value on both types. A property one type keeps as
+text and the other as a number is the exception: a text answer stays the text
+it is, and only an answer that is a number saves as a number.
+
+The same holds for a change that may leave its own case as one of several
+types: a type change under a condition, a type change a calculation chooses,
+or a create whose case type a calculation or a condition chooses. Text it saves to a property
+one of those types keeps as a number stays as written on the worker’s device
+and in CommCare HQ, and Preview saves it the same way. The change’s settings
+explain this under **Which case type it may meet**.
+
+On Android, before Sync, Preview can show the text a worker submitted and the
+worker’s local transaction date. After Sync, it shows the values and dates
+CommCare HQ restores.
 
 ### Related cases a menu's case type can reach
 
@@ -464,11 +746,13 @@ read the search, whose case list in the menu is narrowed, or whose cases link
 to their parent under more than one name can't be advanced, and Nova says so
 where you set the link.
 
-When you bring in an Advanced form, the required Text question that names a
-new case can also determine how it connects to the first selected case. If
-the question allows exactly `child` or `extension` and case sharing is off,
-Nova keeps that behavior. A child belongs to the submitting worker, and an
-extension uses the selected case as its host without a separate owner.
+An Advanced form can use a question outside a repeat to decide how a new case
+connects to a selected case. The answer `child` makes the selected case its
+parent and sets the new case's owner to the submitting worker. The answer
+`extension` makes the selected case its host and leaves the new case
+unowned. If several connections use answers, the last such connection sets
+the starting owner. A separate owner update on the same case change can set
+its final owner, including in an app that shares cases.
 
 ## Removing a change
 
@@ -487,13 +771,14 @@ Nova keeps each reference attached to the right question or case change even if
 you later rename or move it, and the names shown in the builder stay current.
 Change IDs and connection names start with a letter or underscore and can
 include letters, numbers, and underscores. Connection names can also include
-hyphens. When CommCare HQ keeps a case change as an Advanced open action, its
-connection name can also include periods after the first character, as in `my.parent`. Android-only apps can write connection names such as `métrique` and `Ωprobe`. Both platforms can follow a saved connection with a supported name. Nova keeps its exact spelling and case. Saved property names start with a letter and can include hyphens.
-Three names are taken, because CommCare HQ's form builder can't open a form that
-holds them: `instance`, `bind` and `parsererror`. In a Save to Case change,
-a connection named `close` or `create` is available when that same change
-already closes or creates the case. CommCare HQ's form builder reads those names
-as actions. A Save to Case change can't save to a property named `close`.
+hyphens. When CommCare HQ generates a child case in Basic or Advanced
+Case Management, its connection name can also include periods after the first character, as in `my.parent`. Android-only apps can write connection names such as `métrique` and `Ωprobe` when the names work on Android 6.0 and later. Web Apps can follow a saved connection with a supported name even when it cannot open a form that writes that name. Nova keeps its exact spelling and case. Saved property names start with a letter and can include hyphens.
+CommCare HQ's form builder reserves `instance`, `bind`, and `parsererror` in
+the form source. In a Save to Case change, a connection named `close` or
+`create` is available when that same change already closes or creates the case.
+CommCare HQ's form builder reads those names as actions. A Save to Case change
+can't save to a property named `close`. A connection generated by Case
+Management can use any of those names as its literal connection identifier.
 
 One case change can create or update a case and then close it. Its closing
 condition applies only to the close. A separate condition on the case change
@@ -512,14 +797,13 @@ saved and the response says what to adjust.
 An operation can save a text value into a single-choice property, or an integer
 into a decimal property, without adding a helper question. Choice labels and
 options belong to the question; saved values can also come from an operation.
-A number, a date or a location saved into a text property is kept as the text a
-phone saves for it: a whole number as its digits, a decimal number as Java
-writes it, a date as `2024-05-01`, a location as its four numbers. Writers of
-one property that agree on no one kind of value are kept as text the same way,
-unless one of them is a date and time or a time, or a question opens showing
-the property as a number, a date, a time or a location. Nova still checks every possible result of an expression against
-the destination type, so a fractional value cannot be assigned to an integer
-property.
+A number, date, time or location saved into a text property keeps the text the
+worker's app submits. A date looks like `2024-05-01`. A Time question saves the
+wall clock the worker saw. Writers with these shapes can share a text property.
+If a question opens with saved text it cannot read as its answer type, CommCare
+stops the form for that record. Preview shows which question and value stopped
+the form. A full date and time has its own storage rules. A new whole-number
+answer still has to be a whole number.
 
 ## Remove unused property definitions
 
@@ -529,3 +813,12 @@ It also checks saved records and values set aside by earlier conversions in
 the same transaction as the change. If any values remain, Nova keeps the
 definition and explains that a reviewed data migration is needed. This cleanup
 never deletes collected data or built-in record metadata.
+
+
+## Recovering a previous answer
+
+If a record value needs review after a property changes type, you can dismiss
+it and let workers continue editing the record. When a worker clears the
+property, the empty answer stays on the record through later type changes.
+If you move the earlier value back to review and choose **Put back**, Nova
+restores it and keeps the displaced answer under **Dismissed**.

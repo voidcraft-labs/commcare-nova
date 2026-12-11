@@ -8,14 +8,16 @@ import {
 	selectedCaseSessionDatum,
 	sessionDataRef,
 } from "@/lib/commcare/formLinkProjection";
-import { lookupTypeIndexFromNaming } from "@/lib/commcare/lookup/naming";
+import {
+	lookupTypeIndexFromNaming,
+	lookupWireNaming,
+} from "@/lib/commcare/lookup/naming";
 import { formCasePropertyRead } from "@/lib/commcare/xform/formCaseRead";
 import { FormPath } from "@/lib/commcare/xform/formPath";
 import {
 	type FormNodeProjection,
 	formNodeProjection,
 } from "@/lib/commcare/xpath/formNodeProjection";
-import { formReads } from "@/lib/commcare/xpath/wire/formReads";
 import {
 	startingDatetimeWire,
 	toWire,
@@ -30,23 +32,33 @@ import {
 } from "@/lib/domain";
 import {
 	type ExpressionContext,
+	expressionFacts,
+	referencedCountResults,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import type { FormNodeGraph } from "@/lib/domain/expression/formNodes";
 import { formStructure } from "@/lib/domain/expression/formStructure";
-import {
-	type Expression,
-	type ExpressionSlotRef,
-	type FormNodeRef,
-	formNodeKey,
-	type ProseSlotRef,
-	type SlotContextRef,
+import type {
+	Expression,
+	ExpressionSlotRef,
+	FormNodeRef,
+	ProseSlotRef,
+	SlotContextRef,
 } from "@/lib/domain/expression/types";
 import { expressionAt } from "@/lib/domain/expressionSource";
 import type { ProseAtomPart } from "@/lib/domain/prose";
 import { proseAtomExpression } from "@/lib/domain/proseExpression";
+import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
+import { previewAttachmentUrlPrefix } from "@/lib/hostnames";
+import {
+	type DeviceFormProgram,
+	deviceFormProgram,
+	needsDevicePrimaryTree,
+} from "./deviceInstanceTemplate";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { previewQueryWrapperName } from "./queryWrapperName";
+
+const EMPTY_LOOKUP_WIRE_NAMING = lookupWireNaming([]);
 
 /** The current Preview instance stores query rows directly beneath their
  * authored repeat name, `@id` and `@index` on each row, in both placements:
@@ -100,7 +112,7 @@ export function previewFormNodeProjection(
 			let result = FormPath.root(form.dataRootName);
 			for (const coordinate of coordinates.slice(1)) {
 				const projected = step(coordinate);
-				if (projected === undefined) return undefined;
+				if (projected === undefined || projected.wildcard) return undefined;
 				result = projected.attribute
 					? result.attr(projected.name)
 					: result.child(projected.name);
@@ -148,7 +160,10 @@ function deriveFormSessionBindings(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): Pick<WireTermBindings, "datumId" | "formCaseProperty"> {
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const ctx = formLinkProjectionContext(doc, {
+		entryMetadataOnly: true,
+		captures: true,
+	});
 	const moduleUuid = owningModuleOf(ctx, formUuid);
 	const form = doc.forms[formUuid];
 	const mod = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
@@ -177,10 +192,14 @@ export interface FormExpressionRuntime {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly projection: FormNodeProjection;
+	deviceProgram(): DeviceFormProgram | undefined;
+	/** Only repeat-count carriers present as elements in the compiled form. */
+	readonly repeatCountCarriers: ReadonlyMap<Uuid, string>;
 	/** The engine's path for a read: the projection's path with a query
 	 * repeat's wrapper named by the repeat's own id, where the engine keys
 	 * the wrapper's attributes. */
 	readPath(node: FormNodeRef): string | undefined;
+	readPaths(node: FormNodeRef): readonly string[];
 	context(slot: SlotContextRef): ExpressionContext;
 	/** The slot's stored tree, for reads that decide by its shape. */
 	expression(slot: ExpressionSlotRef): Expression | undefined;
@@ -217,8 +236,39 @@ export function formExpressionRuntime(
 	lookup: PreviewLookupData | undefined,
 	bindings: WireTermBindings,
 ): FormExpressionRuntime {
-	const projection = previewFormNodeProjection(doc, formUuid);
 	const reads = previewFormNodeProjection(doc, formUuid, { readPaths: true });
+	const structure = formStructure(doc, formUuid);
+	const physical =
+		structure !== undefined && needsDevicePrimaryTree(doc, structure);
+	const attachmentPrefix = previewAttachmentUrlPrefix(
+		doc.appId,
+		typeof window === "undefined" ? undefined : window.location.origin,
+	);
+	const projection = physical
+		? formNodeProjection(doc, structure, { surface: "wire" })
+		: previewFormNodeProjection(doc, formUuid);
+	let deviceProgram: DeviceFormProgram | undefined;
+	const repeatCountCarriers = new Map<Uuid, string>();
+	if (structure !== undefined) {
+		const carriers = planRepeatCountCarriers(
+			structure,
+			referencedCountResults(doc, formUuid),
+			expressionFacts(doc),
+		);
+		for (const [uuid, field] of structure.fields) {
+			if (
+				field.repeatMode !== "count_bound" ||
+				!carriers.forRepeat(uuid)?.materialized
+			)
+				continue;
+			const carrier = reads.step({
+				kind: "repeat",
+				repeat: uuid,
+				role: "count-result",
+			});
+			if (carrier !== undefined) repeatCountCarriers.set(uuid, carrier.name);
+		}
+	}
 	const menu = moduleUuidOfForm(doc, formUuid);
 	const search =
 		menu &&
@@ -251,21 +301,13 @@ export function formExpressionRuntime(
 		slot: SlotContextRef,
 		startingDatetime = false,
 	): string => {
-		for (const { node } of formReads(expression)) {
-			if (
-				node.kind === "form-root" ||
-				(node.kind === "repeat" && node.role === "count-result")
-			)
-				throw new Error(
-					`Preview cannot yet evaluate the generated form node ${formNodeKey(node)}.`,
-				);
-		}
 		const build: WireBuildContext = {
 			target: "preview",
 			types: context(slot),
 			form: projection,
 			bindings: {
 				...bindings,
+				previewAttachmentPrefix: attachmentPrefix,
 				...(search && {
 					searchInputNames: search.names,
 					searchInputInstanceId: search.instanceId,
@@ -293,11 +335,36 @@ export function formExpressionRuntime(
 	const texts = new Map<string, string | undefined>();
 	const startingTexts = new Map<string, string | undefined>();
 	const proseTexts = new Map<string, string>();
+	const program = () => {
+		if (!physical) return undefined;
+		deviceProgram ??= deviceFormProgram(
+			doc,
+			structure,
+			projection,
+			lookup?.naming ?? EMPTY_LOOKUP_WIRE_NAMING,
+			attachmentPrefix,
+		);
+		return deviceProgram;
+	};
 	return {
 		doc,
 		formUuid,
 		projection,
+		deviceProgram: program,
+		repeatCountCarriers,
 		readPath: (node) => reads.path(node)?.toXPath(),
+		readPaths(node) {
+			const nativePath = physical
+				? projection.path(node)?.toXPath()
+				: undefined;
+			const addresses =
+				nativePath === undefined
+					? undefined
+					: program()?.storagePaths.get(nativePath);
+			if (addresses !== undefined) return addresses;
+			const path = reads.path(node)?.toXPath();
+			return path === undefined ? [] : [path];
+		},
 		context,
 		lower,
 		expression: (slot) => expressionAt(doc, slot),

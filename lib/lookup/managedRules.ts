@@ -39,6 +39,9 @@ export interface ManagedLookupContent {
 			string,
 			{
 				readonly repeated: boolean;
+				/** Confirmed on every row. This upgrade changes storage with
+				 * no change to a saved scalar read's worker cardinality. */
+				readonly singleValue?: true;
 				readonly properties: readonly string[];
 				readonly index: "off" | "indexed" | "unobserved";
 			}

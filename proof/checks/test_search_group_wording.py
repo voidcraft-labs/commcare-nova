@@ -141,6 +141,43 @@ def test_bilingual_dormant_key_removal_requires_the_same_owned_heading():
     )
 
 
+
+def test_dormant_search_heading_keys_need_equal_profile_text_and_each_language_place():
+    from copy import deepcopy
+
+    from proof.checks.source import compare_sources
+
+    before = {
+        "langs": ["en", "es", "fr", "it"],
+        "build_langs": ["en", "es", "fr", "it"],
+        "build_profiles": {"french": {"langs": ["fr", "es"]}},
+        "translation_strategy": "select-known",
+        "translations": {
+            "en": {OLD_LOCALE: TITLE},
+            "fr": {NEW_LOCALE: "Ancien mot"},
+            "it": {NEW_LOCALE: "Vecchia frase"},
+        },
+        "modules": [{"search_config": {"properties": [
+            {"is_group": True, "name": OLD, "group_key": OLD, "label": {"en": "Details", "es": "Detalles"}},
+            {"name": "name", "group_key": OLD},
+        ]}}],
+    }
+    after = deepcopy(before)
+    after["translations"] = {"en": {NEW_LOCALE: TITLE}}
+    group, member = after["modules"][0]["search_config"]["properties"]
+    group.update(name=NEW, group_key=NEW)
+    member["group_key"] = NEW
+    rows = compare_sources("search", before, after)
+    dormant = [row for row in rows if row.path == changes.SEARCH_GROUP_WORDING_REMOVED_DORMANT_PATH]
+    assert len(dormant) == 2
+    change = changes.LEGACY_SEARCH_GROUP_WORDING
+    places = {change: (*PLACES[change], *(f"/app{row.at}" for row in dormant))}
+    assert all(row in _held(rows, changes.NO_SITES, places) for row in dormant)
+    assert all(row not in _held(rows, changes.NO_SITES, PLACES) for row in dormant)
+    group["label"]["fr"] = "Details"
+    assert not any(row.path == changes.SEARCH_GROUP_WORDING_REMOVED_DORMANT_PATH
+                   for row in compare_sources("search", before, after))
+
 def _query(group, title, *, command="search_command.m0", nested=False):
     answer = {
         "type": "query", "queryKey": command + "_results",

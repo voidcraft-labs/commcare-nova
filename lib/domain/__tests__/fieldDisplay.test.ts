@@ -40,6 +40,8 @@ import { fieldDisplayOptionsFor } from "../fieldDisplay";
  *  question's control is drawn, written as its `appearance`. */
 const NOT_DISPLAY_SETTINGS: Readonly<Record<string, string>> = {
 	placement: "a query repeat's held placement, an identity no author chooses",
+	caseNameUsesSavedRequired: "the case action's saved required rule",
+	caseNameUsesSavedValidation: "the case action's saved validation rule",
 	maxDimension: "the maximum pixel size of the submitted image file",
 	fieldList: "a group's screen layout, written on the group and not a control",
 	plainLabel: "a label's text formatting, read by plainText.ts",
@@ -54,6 +56,8 @@ const NOT_DISPLAY_SETTINGS: Readonly<Record<string, string>> = {
 		"whether CommCare HQ's form designer locks the question, which no worker sees",
 	answerNamespace:
 		"the namespace a receiving service reads a hidden value by, which no control draws",
+	countCarrier:
+		"that a count-bound repeat's submission keeps the count node CommCare HQ calculated, which no control draws",
 };
 
 /** Every string an enum or constant inside a JSON Schema admits. */

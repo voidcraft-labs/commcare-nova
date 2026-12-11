@@ -2,12 +2,17 @@
 //
 // A case list's sort keys as `ORDER BY` terms. Each key's value is a hidden
 // column of the fully filtered read, computed once per row the list holds;
-// a query around that read orders and pages by terms that read the columns.
+// a query around that read orders and pages by terms that read the columns,
+// and a page's display columns are computed around the page alone.
 
 import {
 	type AliasableExpression,
+	type AliasedExpression,
 	type AliasedRawBuilder,
+	type Kysely,
 	type RawBuilder,
+	type SelectQueryBuilder,
+	type SelectQueryNode,
 	sql,
 } from "kysely";
 import { compilerBugMessage } from "@/lib/domain/expression/errors";
@@ -20,6 +25,7 @@ import {
 import { bindOnce } from "../sql/bindOnce";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
 import { coreSortNumber } from "../sql/coreSortNumber";
+import type { Database } from "../sql/database";
 import type { SortKey } from "../store";
 
 /**
@@ -63,6 +69,21 @@ function compileCaseMapping(
 			return sql<unknown>`(case when ${matches} then ${row.result}::text else ${rest} end)`;
 		}, otherwise);
 	const fallback = sql<unknown>`''::text`;
+	if (key.allLabels && key.rows.length > 0) {
+		// Every row is tested: the value, where any row compares it, is read
+		// once for all of them.
+		const labels = (value?: AliasableExpression<unknown>) =>
+			sql<unknown>`regexp_replace(concat_ws(' ', ${sql.join(
+				key.rows.map((row) => chain([row], fallback, value)),
+			)}), '[[:space:]]+', ' ', 'g')`;
+		return firstRead === -1
+			? labels()
+			: bindOnce(
+					"mapped_value",
+					sql<string>`coalesce((${deviceText})::text,'')`,
+					labels,
+				);
+	}
 	if (firstRead === -1) return chain(key.rows, fallback);
 	return chain(
 		key.rows.slice(0, firstRead),
@@ -79,7 +100,7 @@ function compileCaseMapping(
  * value is the text a device reads (`compileDeviceTextExpression`: a multi
  * select's tokens joined by one space):
  *
- *   1. the blanks term, `(<value> is null or (<value>)::text = '')`, which
+ *   1. the blanks term, `nullif((<value>)::text, '') is null`, which
  *      puts a blank or missing value first or last as the key says, whatever
  *      the direction (Core places a blank by `blanks` alone,
  *      `cases/entity/EntitySorter.getCmp`);
@@ -132,7 +153,7 @@ function compileSortKey(
 				: compileDeviceTextExpression(key.expression, context);
 	const computed =
 		key.kind === "distance"
-			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation)
+			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation, key.mode)
 			: rawValue;
 	const column = sql<unknown>`(${computed})`.as(alias);
 	const comparator =
@@ -142,7 +163,7 @@ function compileSortKey(
 	const termsOver = (rows: string): SortTerm[] => {
 		const value = sql.ref(`${rows}.${alias}`);
 		const blanks = {
-			expression: sql<unknown>`((${value}) is null or (${value})::text = '')`,
+			expression: sql<unknown>`(nullif((${value})::text, '') is null)`,
 			direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
 		};
 		if (comparator === "text")
@@ -175,19 +196,19 @@ export interface SortTerm {
  * values ahead of the sort (a datum's own order) and `trailing` ones after it
  * (the tie-breaks that make the order total), each ascending. Postgres
  * computes a select-list column only for a row every join and filter kept,
- * so a value that reads the row (or a stable function such as `today()`) is
- * never computed for a held case, a case the restore leaves out, or a list
- * that holds no case. A value Postgres folds while it plans the statement
- * (one built only from literals and bound inputs under immutable operators)
- * is computed then, whatever rows the list holds, so such a value that fails
- * fails every read of the list, empty or not. The caller selects from that
- * read under `SORTED_ROWS` with `OFFSET 0` on it, which keeps Postgres from
- * merging the two levels, and orders by `terms`, which read the columns
- * there; each value is computed once for all of its key's terms.
- * `termsOver` gives the same terms over the columns as a query around the
- * sorted rows reads them, which a page orders by again once its display
- * columns are computed (`store.ts::readCasePage`). `aliases` names the
- * columns, for the caller to strip from each row.
+ * so a value that reads the row (or a stable function such as `today()`)
+ * is never computed for a held case, a case the restore leaves out, or a
+ * list that holds no case. A value Postgres folds while it plans the
+ * statement (one built only from literals and bound inputs under immutable
+ * operators) is computed then, whatever rows the list holds, so such a
+ * value that fails fails every read of the list, empty or not. The caller selects from that read under
+ * `SORTED_ROWS` with `OFFSET 0` on it, which keeps Postgres from merging the
+ * two levels, and orders by `terms`, which read the columns there; each
+ * value is computed once for all of its key's terms. `termsOver` gives the
+ * same terms over the columns as a query around the sorted rows reads them,
+ * which a page orders by again once its display columns are computed
+ * (`sortedPage`). `aliases` names the columns, for the caller to strip from
+ * each row.
  */
 export function sortedBy(
 	sort: readonly SortKey[],
@@ -233,6 +254,88 @@ export function sortedBy(
 
 /** The filtered read, as the query that orders it selects from it. */
 export const SORTED_ROWS = "__nova_sorted_rows";
+
+/** A read whose columns its caller names: a page's, and the rows around it. */
+type ReadRows = SelectQueryBuilder<
+	Database,
+	keyof Database,
+	Record<string, unknown>
+>;
+
+/**
+ * `query` as a subquery of a statement that declares the same CTEs (the
+ * restore, the searching worker's hold) itself: the read without its own
+ * `WITH`, reading the statement's CTEs by name. Declared again inside, the
+ * restore's closure would be computed twice.
+ */
+export function withoutCtes(query: {
+	toOperationNode(): SelectQueryNode;
+}): RawBuilder<Record<string, unknown>> {
+	const node: SelectQueryNode = { ...query.toOperationNode(), with: undefined };
+	return sql<Record<string, unknown>>`${{ toOperationNode: () => node }}`;
+}
+
+/**
+ * A sorted page whose display columns are computed for its rows alone.
+ * `filtered` is the list's fully filtered read with every column of its row
+ * but no display column, `sorted`'s columns selected and `OFFSET 0` on it;
+ * the page orders it by `sorted.terms` and windows it, and the rows around
+ * the page (`displayedRows`) compute `display` and order by the same terms
+ * again. A display column that costs a subquery then runs once per row the
+ * page holds, and one that fails for a row outside the page cannot fail it.
+ * `statement` declares any CTE the read uses; `rows` is the alias the
+ * display columns read the row under.
+ */
+export function sortedPage(args: {
+	readonly statement: Kysely<Database>;
+	readonly filtered: { toOperationNode(): SelectQueryNode };
+	readonly sorted: { readonly terms: readonly SortTerm[] } & {
+		readonly termsOver: (rows: string) => SortTerm[];
+	};
+	readonly rows: string;
+	readonly display: readonly AliasedExpression<unknown, string>[];
+	readonly limit?: number;
+	readonly offset?: number;
+}): ReadRows {
+	let page = args.statement
+		.selectFrom(withoutCtes(args.filtered).as(SORTED_ROWS))
+		.selectAll() as unknown as ReadRows;
+	for (const part of args.sorted.terms)
+		page = page.orderBy(part.expression, part.direction);
+	if (args.limit !== undefined) page = page.limit(args.limit);
+	if (args.offset) page = page.offset(args.offset);
+	return displayedRows(
+		args.statement,
+		page,
+		args.rows,
+		args.display,
+		args.sorted.termsOver(args.rows),
+	);
+}
+
+/**
+ * The rows of `page`, a read already ordered and windowed that selects no
+ * display column, under the alias `rows`, with `display` computed for them
+ * alone and `order` (over `rows`) restoring the page's order. A page with a
+ * limit is never merged into the query around it, so no display column runs
+ * for a row the page left out.
+ */
+export function displayedRows(
+	statement: Kysely<Database>,
+	page: { toOperationNode(): SelectQueryNode },
+	rows: string,
+	display: readonly AliasedExpression<unknown, string>[],
+	order: readonly SortTerm[],
+): ReadRows {
+	let shown = statement
+		.selectFrom(withoutCtes(page).as(rows))
+		.selectAll() as unknown as ReadRows;
+	if (display.length > 0)
+		shown = shown.select([...display]) as unknown as ReadRows;
+	for (const part of order)
+		shown = shown.orderBy(part.expression, part.direction);
+	return shown;
+}
 
 /** A sort key's value column: private to the read, like the window columns. */
 const SORT_VALUE_ALIAS = "__nova_sort_value";

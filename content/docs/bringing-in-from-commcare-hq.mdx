@@ -12,7 +12,7 @@ CommCare HQ until you publish from Nova.
 
 You need a CommCare HQ API key saved in Settings, and a project space whose plan
 includes API access. Your account there needs the Edit Apps and Access APIs
-permissions.
+permissions. Some lookup tables also need a worker data read. For example, HQ can send a table to a worker even when its API cannot list the rows. If HQ refuses that read, a project admin can check **Mobile App Access** on your role. If only one platform needs that permission to check the choices workers will see, you can bring the app in for the platform Nova could verify.
 
 Nova needs API access because it is how Nova learns each form's own ID, which is
 what lets things in CommCare HQ that open a form, such as an SMS keyword, keep
@@ -30,6 +30,8 @@ choosing the Project your team shares.
 
 One CommCare HQ app is managed by one Nova app. If someone already brought an
 app in, the list says so: you can open it, or it tells you who to ask.
+
+An indexed lookup can offer different rows on Android and in Web Apps. Nova checks the choices on each platform when you bring in an app. If the choices work only on one platform, the review names the table and offers the platform that can use it. When you bring in later HQ edits, Nova checks again using the app’s current platform setting. If the choices no longer work there, the review names the table, and you can change where the app runs in App settings and check again. If an HQ edit changes a question to use a different table, the review shows the table before you bring the change in. The question keeps its identity.
 
 ## While Nova reads
 
@@ -55,7 +57,10 @@ forms, questions, languages and case types.
 
 **Where workers use this app**: Nova proposes where the app runs from what it
 uses and from its Web App setting in CommCare HQ. You can choose differently
-here or later in App settings.
+here or later in App settings. If a menu icon points to an HTTP or HTTPS address,
+CommCare for Android can stop when opening that menu. To use it on Android,
+replace the address with an uploaded icon in CommCare HQ before bringing it in,
+or replace the icon in Nova after bringing the app in for Web Apps.
 
 **Searches supplied by this project space** lists each search ID, the menus that use it, the values they send and the fields their screens read. Your source project space continues to decide which cases workers can find. When you publish to another project space, you can connect each search to the ID your administrator provides there.
 
@@ -70,11 +75,17 @@ their assigned rows when the app runs there.
 If your Project already has a lookup table by the same name, Nova asks which one
 this app should use and says what each answer does to your other apps.
 
+When you review changes from HQ, the review includes changes to the lookup tables this app reads, even if its forms still match. Bringing the changes in refreshes the table for the Project. If HQ can send a table to workers while its row API is unavailable, Preview uses the current worker copy. Nova keeps the earlier row identities so it can reconnect surviving rows when HQ can list them again.
+
 A question that uses a single fixed row number from a declared lookup table
 keeps that choice when you bring in the app and publish it again.
 
 A Search choice that lists open or closed case names keeps that source when
 you publish again. Workers see only the cases their device already holds.
+
+If a form updates the same case first through Save to Case and then through
+Case Management, Preview keeps that order. A later answer can replace the
+earlier value. When the later question is hidden, the earlier value stays.
 
 If a case change gives each case to the place at a level below its owner, that
 rule needs exactly one such place below each owner. Where the places in CommCare
@@ -92,6 +103,17 @@ Nova brings in the expressions of your app: display conditions, validation,
 calculations, case list filters and search filters. It keeps the questions, case
 properties and tables they name as links, so renaming one later updates every
 expression that reads it.
+
+A form can read a calculated repeat count or use a wildcard to read the
+questions in a group. Nova keeps those calculations and the order they read.
+If a worker enters a smaller repeat count after opening rows, Preview and
+CommCare keep the rows and answers the worker already entered.
+
+A form calculation can also read an ID or name from a case the form creates.
+For example, a follow-up can create one visit for each selected case and
+record the new visit IDs in a hidden value. A starting value may still be
+blank while those visits are being prepared. Preview follows the form's
+saved order, and the calculated IDs match the cases it submits.
 
 Nothing is created until you choose **Bring it in**.
 
@@ -134,6 +156,75 @@ Cyrillic letter can produce this finding. You can choose a name such as
 `last_visit` in CommCare HQ and move any values that existing cases use
 before changing the mapping.
 
+An Advanced form that chooses a case under the one chosen before it follows a
+case link name, which CommCare reads as part of that case list's filter. If
+the name is blank, starts with a digit, holds a space between two words or a
+character CommCare can't read there, or is a star (`*`), a path such as
+`my/parent` or an attribute such as `@relationship`, neither Web Apps nor
+Android can use the list, so the review lists it as something to change in
+CommCare HQ. Nova can't hold some other names yet, such as a name with a
+letter only Web Apps reads (a Georgian letter, for example), a name with a
+space after it, or a name with a condition beside it. A name such as `parent`,
+`my.parent` or `métrique` comes in as it is.
+
+A menu whose Search runs on its own screen keeps the worker's answers only for
+the search results. If the menu's case list filter, its search button's
+display condition or its form context line reads those answers, CommCare reads
+them before any search has loaded them: in Web Apps the case list or the
+chosen case stops, and on Android the case list doesn't load, or the worker
+sees an error and can't save the form. A menu display condition or badge that
+reads them stops both Web Apps and Android from showing the app's menus. The
+review lists each as something to change in CommCare HQ.
+
+A Save to Case update or close in a Basic registration can refer to the same
+case Case Management creates. CommCare checks the authored block first and
+stops the submission if the new case does not exist yet. The review points to
+the earlier block. You can save the update in Case Management, which can
+create the case and write its properties together. Nova also keeps an
+authored Save to Case sequence that creates the case before a later block
+updates it.
+
+CommCare HQ's form builder can save a Save to Case question with a required
+field left empty: a Case ID, a Date Modified, or a create's Case Name or Case
+Type, or a create with no Owner ID whose User ID is empty. It can also save one
+with no case action chosen. CommCare stops every submission that includes such
+a question, on Android and in Web Apps. Once the form builder has saved a
+create with no Case Name or Case Type, CommCare HQ also won't build the app.
+The review lists the question as something to change in CommCare HQ. You can
+fill in the field there, or remove the question.
+
+A Save to Case question that gives the mobile worker's own record a new case
+type is listed the same way. CommCare HQ applies it, and the next time the
+worker is saved it makes them a new, empty record, while what the form saved
+stays on the old one. You can remove the `case_type` update from the question
+in CommCare HQ and bring the app in again.
+
+A form can go on, after it is sent, to a form that opens a case of the kind it
+creates, with no case named on the link. In Nova such a link hands the new case
+on. CommCare HQ's link hands on no case a Save to Case question creates. It
+reads the case this form opened with instead: Web Apps then asks the worker to
+choose a case, and Android opens the next form on the case this form opened
+with. Nova can't hold this yet. Where the form opened with no case, such as a
+registration or a survey, the link stops on both once the form is sent, and the
+review lists it as something to change in CommCare HQ.
+
+In a form whose case list chooses several cases, CommCare HQ creates none of the
+cases the form's case settings would add, yet a link can still read the ID of
+one, by matching it or by naming it. Web Apps then asks the worker to choose a
+case, and these forms don't run on Android. Nova can't hold this yet either.
+Either way, you can link to the next form's menu in CommCare HQ, so workers
+choose the case there.
+
+A form can also go on to a form that opens a different kind of case, with no
+case named on the link and no case of that kind made by the form. CommCare HQ's
+link hands on the case this form opened with in its place. Web Apps then asks
+the worker to choose a case, and Android opens the next form on the case this
+form opened with, so what that form saves lands there. Nova can't hold this
+yet. You can link to the next form's menu in CommCare HQ instead, so workers
+choose the case there. Where the form opened with no case, such as a survey,
+the link stops on both once the form is sent, and the review lists it as
+something to change in CommCare HQ.
+
 Two more things are listed with where they sit, since Nova would save or find
 something different from what CommCare HQ does today:
 
@@ -142,10 +233,11 @@ something different from what CommCare HQ does today:
   these writes. Nova can bring in a direct write to an ordinary case property
   when its writers all give it a day. This includes a basic follow-up that
   always saves the answer to an ordinary property on the selected case's
-  parent. This uses the Date and Time question on Android. A hidden value
-  that reads the current date and time can also save
-  the day to a Date property on the case a basic follow-up opens. Other
-  hidden date and time calculations may still appear in the review.
+  parent. An Advanced form can name a new case with the day from a Date and
+  Time question in a section or the repeat that creates it. A hidden value
+  that reads the current date and time can also save the day to a Date
+  property on the case a Basic follow-up opens. Other hidden date and time
+  calculations may still appear in the review.
 - A search filter Nova would keep as part of the case list's filter, in a menu
   whose forms read its search, where the phone would read it differently from
   CommCare HQ's search. A filter that compares a case property with `!=` or
@@ -175,9 +267,16 @@ already stored for that type of case before recording the answer’s type.
 If the connection has changed, the worker can reopen the form to see the
 current record. Publishing keeps the original connection and property in HQ.
 
+A Save to Case update can set the owner of an existing case under its own
+condition. When a worker chooses several cases, the owner changes for the
+cases that meet the condition. Nova keeps the owner calculation and the order
+of writes when you publish back. Preview follows Core when the worker's
+device reads the results, including which write wins when both `owner_id`
+and `userid` are set.
+
 When the app names a single destination type in its case-opening actions or
 parent case selections, Nova keeps that type. If a different kind of save
-needs a destination the app leaves open, the import review identifies the
+needs a destination the app leaves open, the review identifies the
 affected save. In CommCare HQ, a parent case selection or a case-opening
 action can declare the destination when the workflow consistently reaches
 one type. The reference ID in the case-opening action is the name of the link.
@@ -213,6 +312,11 @@ CommCare HQ** in the builder's header if something did.
 [Changes made in CommCare HQ](./publishing.mdx#changes-made-in-commcare-hq) says
 what each one does.
 
+In Web Apps, two menus that list the same form can show different Submit
+button text. If you brought the app in before Nova kept that wording, the
+publish review can offer to bring in the saved text from CommCare HQ. You can
+keep your other Nova edits when you bring it in.
+
 Publishing to another project space makes a new app there. A copy your team
 already keeps there stays as it is.
 
@@ -237,16 +341,71 @@ Nova can keep a text calculation on a Web Apps Results list when it shows a
 text property from each case found by the menu’s inline Search. The column
 stays on Results and uses the same calculation when you publish again.
 
-Nova keeps a saved starting address on a manual Search screen when the address
-is separate from other fields. This includes a fixed prefix followed by the
-signed-in worker’s username. The address picker opens blank for the worker.
+Nova keeps an address field’s starting calculation. In Web Apps, an automatic
+Search can use the calculated address when the screen opens. For a manual
+Search, the picker opens blank and the request uses the receiving fields.
+Android skips the address picker.
+
+Web Apps finds an address picker's place by the field's name, so a name that
+starts with a digit or holds a character such as a dot, a space or a colon,
+like `home.address` or `home address`, leaves the field without its picker. Nova
+names that field when you bring the app in. You can rename it in CommCare HQ,
+for example to `home_address`, and check the app again.
+
+CommCare HQ sends a field's address subscription only to a plain text field or
+a field with choices. On a field with another appearance, such as an address
+or barcode field, no device reads it, so the field comes in without it. An
+address appearance beside another input type, such as a date or a choice list,
+comes in as that input, the field workers already see. A barcode appearance
+beside a date, a date range, checkboxes or a choice list comes in the same way:
+Android shows its scanner only on a plain text field, and Web Apps never shows
+one, so workers see the date or the choices.
+
+A Search field can match a related case by its name, ID, type, external ID,
+or an indexed property. Nova keeps the saved search key and follows the
+same connection when you preview or publish the search.
+
+If a saved Search field subscribes to a browser control event such as
+`textchange`, Web Apps stops as it opens Search. Nova names the receiving
+field when you bring the app in. You can choose an address picker for that field in
+CommCare HQ or clear its address link, then check the app again.
 
 A wording saved on CommCare HQ's app translations page, such as a menu's name
 in one language, the app's name workers see on phones and in Web Apps, or a
 case list column's header, comes in as Nova's wording for that text, and
 publishing keeps it as it is. The text it stands in for keeps its own words.
-A translated menu icon can use an image from a form in a different language
-when each installation that shows the icon includes a language carrying its image.
+A translated menu icon can use an image from a form in a different language.
+The full installation can include that file even after the language is removed.
+A named installation shows the icon when it includes the file. If the current
+language has no icon entry, the installation uses the first nonblank value in
+its language order.
+CommCare installs media by its saved path. If the same file is saved under
+two paths, a language installation can include one path and omit the other.
+Nova keeps that distinction when you bring in the app, preview it in that
+installation, and publish it back to CommCare HQ. An uploaded app logo can
+also supply an image used in a case view, including in language installations.
+Android can show an icon saved under a `jr://media/` address when its
+installation carries the matching file. Web Apps leaves that icon blank.
+Nova also keeps a translated icon address that resolves to no image. The
+menu uses its usual display for a missing image. You can replace the address
+by choosing an image for that language.
+
+A Register button hidden by Display Only Forms can still supply another
+menu's picture or recording. Nova keeps the file wherever the worker can
+use it. If you change the case management that HQ needs to keep the file,
+Nova explains which setting still depends on it.
+
+A relative recording path saved in App Strings has no folder to start from
+in an Android menu. Preview shows where Android stops. A list stops when it
+tries to show the entry, and a grid stops when the worker holds it to play
+the recording. Web Apps shows a list control without a playable file. You
+can replace the recording for that language.
+
+A case image can also have a different address in Results and Details.
+A missing image leaves an archive icon in an ordinary Android list and a
+blank image in Details. A case image with an unbound relative path can stop
+the Android screen that reads it. Nova keeps the original setting when you
+publish back to CommCare HQ.
 
 A saved wording that changes nothing, because it is blank, names nothing in
 the app, or matches what CommCare HQ writes there anyway, is removed on the
@@ -256,7 +415,18 @@ A hint, validation message, or label for a group or repeat can reference a
 file that workers never see or hear there. When your app has references like
 these, the review explains that Nova removes them on the first publish. The
 files stay in CommCare HQ.
-A question or choice that shows the same file keeps showing it. If someone in CommCare HQ moves a missing picture to a different choice or adds it in another language, Nova asks you to review that change too.
+A translated menu icon or case image can depend on a file attached only to a
+hint, message, or group caption. Nova keeps that attachment in its original
+language so CommCare can still package the file for the other screen.
+A question or choice that shows the same file keeps showing it. If someone in
+CommCare HQ moves a missing picture to a different choice or adds it in
+another language, Nova asks you to review that change too.
+
+Android loads a case tile’s web picture in the background. The same address
+in an ordinary case list or detail can stop Android when it loads the row.
+Preview shows the stop on the affected screen. An Android menu recording
+with a relative file path can stop a list when the row loads, or stop a menu
+grid when a worker presses and holds the entry.
 
 Pictures, sounds and videos come in at the size CommCare HQ holds them, even
 when a file is larger than one you could upload to Nova yourself. Nova brings

@@ -16,11 +16,12 @@ import {
 } from "@/lib/domain";
 import { NO_ENTRIES } from "@/lib/domain/records";
 import { caseListMenuItemLabelUnit } from "../../emissionPlan";
-import type { FirstMenuCaseOnAndroid } from "../../validator/rules/firstMenuCaseOnAndroid";
+import type { ValidationError } from "../../validator/errors";
 import {
 	firstMenuSharedCaseFrames,
 	linkCarriesFirstMenuCase,
 } from "../../validator/rules/formsInMenuAbove";
+import { groupedRootCaseNeverChosen } from "../../validator/rules/groupedRootCase";
 import { rootSelectionTakesNewCase } from "../../validator/rules/parentSelection";
 import { rethrowWorkStop } from "../../workMeter";
 import { type Claim, defineClaims, derived, refuse } from "../claims";
@@ -38,7 +39,6 @@ import {
 	acceptAfterSubmit,
 	linkCursorOf,
 	readAfterSubmit,
-	refuseAfterSubmitOnAndroid,
 	settleAfterSubmit,
 	storedReturns,
 } from "./afterSubmit";
@@ -63,7 +63,6 @@ import {
 import { shownBlockMedia } from "./navMedia";
 import {
 	readCaseListRegistration,
-	refuseRegisterReturnsOnAndroid,
 	settleCaseListActionConditions,
 	settleRegistrations,
 } from "./registration";
@@ -94,6 +93,10 @@ const CLAIMS = defineClaims("menus", {
 		"menus-and-case-lists/child-menu-form-creating-a-case-of-the-type-its-root-s-first-form-chooses",
 		null,
 	),
+	groupedRootCaseNotChosen: refuse(
+		"menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for",
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
 }) satisfies Record<string, Claim>;
 
 /** Every menu's registration block, its own navigation, each form's
@@ -115,25 +118,61 @@ export function readMenus(ctx: ReadContext, app: DraftApp): void {
  * build matches the new case's datum to the root's selection by case type
  * alone (`entries.py::EntriesHelper.add_parent_datums`), so the form cannot
  * open there; the finding stands at the form, where the entry facts would
- * otherwise part.
+ * otherwise part. And each child menu that reads the chosen case of a root
+ * menu whose case list groups its cases where no menu on the way asks for
+ * that case (`validator/rules/groupedRootCase.ts::groupedRootCaseNeverChosen`):
+ * HQ's build carries the root's group datum into the child's entries, and
+ * CommCare stops as the worker chooses the child menu (or, where it shows its
+ * forms in the root's screen, one of those forms); that finding stands at
+ * the child menu.
  */
 export function readRootSelectionsTaken(ctx: ReadContext, app: DraftApp): void {
-	let taken: readonly { readonly formUuid?: string }[];
+	let doc: ReturnType<typeof provisionalDocument>;
 	try {
-		taken = rootSelectionTakesNewCase(provisionalDocument(ctx), {
-			kind: "unavailable",
-		}).map((error) => ({ formUuid: error.location.formUuid }));
+		doc = provisionalDocument(ctx);
 	} catch (error) {
 		rethrowWorkStop(error);
-		// A document the projection cannot walk is the entry facts' to report.
 		return;
 	}
-	for (const { formUuid } of taken) {
+	// Each rule is walked on its own, so a document one projection cannot
+	// walk keeps the other's finding.
+	for (const {
+		location: { formUuid },
+	} of walked(() => rootSelectionTakesNewCase(doc, { kind: "unavailable" }))) {
 		const form = app.modules
 			.flatMap((module) => module.forms)
 			.find((one) => one.uuid === formUuid);
 		if (form !== undefined)
 			ctx.accounting.finding(CLAIMS.newCaseTakesRootCase, form.place);
+	}
+	for (const { location, details } of walked(() =>
+		groupedRootCaseNeverChosen(doc, { kind: "unavailable" }),
+	)) {
+		const module = app.modules.find((one) => one.uuid === location.moduleUuid);
+		const root = app.modules.find(
+			(one) => one.uuid === details?.rootModuleUuid,
+		);
+		if (module === undefined || root === undefined) continue;
+		// The finding stands at the child menu that cannot open; the class is
+		// the root's grouping, which the lane reads at its index identifier.
+		ctx.accounting.findingAt(
+			CLAIMS.groupedRootCaseNotChosen,
+			module.place,
+			`${root.json.pointer}/case_details/short/case_tile_group/index_identifier`,
+		);
+	}
+}
+
+/** A rule's findings; none where the projection cannot walk the document,
+ *  which is the entry facts' to report. */
+function walked(
+	rule: () => readonly ValidationError[],
+): readonly ValidationError[] {
+	try {
+		return rule();
+	} catch (error) {
+		rethrowWorkStop(error);
+		return [];
 	}
 }
 
@@ -321,26 +360,13 @@ export function* settleMenusSteps(
 		for (const form of module.forms) acceptAfterSubmit(ctx, form, formOf(form));
 }
 
-/** Judge the first-menu routes on the platforms the source can run.
- * The declaration is decided after Search settles and before we close the
- * account. Android retains that menu's chosen case where Web Apps starts
- * with a fresh selection. For an app Nova holds on Web Apps alone, the
- * menus' settle read each Register return, after-submit word and otherwise
- * destination as Web Apps offers it (`heldPlatform.ts`); where the
- * declaration still keeps Android, each `onAndroid` names is refused here. */
-export function settleMenuFrames(
-	ctx: ReadContext,
-	doc: BlueprintDoc,
-	webAppsOnly: boolean,
-	onAndroid: FirstMenuCaseOnAndroid,
-): void {
-	if (!webAppsOnly) {
-		refuseRegisterReturnsOnAndroid(ctx, onAndroid.registerHosts);
-		refuseAfterSubmitOnAndroid(ctx, onAndroid.afterSubmit, onAndroid.otherwise);
-	}
-	const settledDoc: BlueprintDoc = webAppsOnly
-		? { ...doc, appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" } }
-		: doc;
+/** Judge the routes through the first menu's chosen case, once the declaration
+ * is decided and before the account closes. The gate judges them one way
+ * wherever the app runs (`formsInMenuAbove.ts`): a case read as another type
+ * is held on both platforms, and a count that differs is met only by a list
+ * that chooses several cases, which no Android runs. */
+export function settleMenuFrames(ctx: ReadContext, doc: BlueprintDoc): void {
+	const settledDoc = doc;
 	const app = ctx.draft;
 	for (const module of app.modules)
 		for (const form of module.forms) {

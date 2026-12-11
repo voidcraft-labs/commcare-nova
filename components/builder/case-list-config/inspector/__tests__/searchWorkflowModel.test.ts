@@ -16,7 +16,9 @@ import type { Mutation } from "@/lib/doc/types";
 import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
+	isOrdinaryCaseSearchConfig,
 	NEW_APP_SETTINGS,
+	type OrdinaryCaseSearchConfig,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
@@ -28,6 +30,8 @@ import {
 	formsReadSearchMutations,
 	formsReadSearchOffered,
 	formsReadSearchRefusal,
+	keptFormsReadSearchOffered,
+	keptFormsReadSearchOffMutations,
 	SEARCH_WORKFLOW_CHOICES,
 	type SearchWorkflowChoice,
 	searchWorkflowCanvasLines,
@@ -41,6 +45,8 @@ const MODULE = testUuid("workflow-model-module");
 const VISIT = testUuid("workflow-model-visit");
 const REGISTER = testUuid("workflow-model-register");
 const NAME_INPUT = testUuid("workflow-model-name-input");
+const SUBMENU = testUuid("workflow-model-submenu");
+const CHECK = testUuid("workflow-model-check");
 
 const LOOKUPS = availableLookupContext([]);
 
@@ -57,13 +63,14 @@ function choice(workflow: SearchWorkflowChoice["workflow"]) {
 }
 
 /** A searchable patient list with a follow-up form and, when asked, a
- *  registration form on its menu, which keeps its forms from reading the
- *  search (`FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE`). It runs only in
+ *  registration form on its menu. It runs only in
  *  Web Apps unless told otherwise, where forms can read the search. */
 function searchableApp(options: {
 	readonly registration: boolean;
 	readonly formsReadSearch?: true;
+	readonly kept?: true;
 	readonly runsOnlyOn?: Platform;
+	readonly submenu?: true;
 }): BlueprintDoc {
 	const config = caseListConfig([{ field: "case_name", header: "Name" }]);
 	config.searchInputs = [
@@ -85,9 +92,11 @@ function searchableApp(options: {
 				caseType: "patient",
 				caseListConfig: config,
 				caseSearchConfig:
-					options.formsReadSearch === undefined
-						? {}
-						: { formsReadSearch: true },
+					options.kept === true
+						? { workflow: "listFirst", inactiveFormsReadSearch: true }
+						: options.formsReadSearch === undefined
+							? {}
+							: { formsReadSearch: true },
 				forms: [
 					{
 						uuid: VISIT,
@@ -117,6 +126,26 @@ function searchableApp(options: {
 						: []),
 				],
 			},
+			...(options.submenu
+				? [
+						{
+							uuid: SUBMENU,
+							name: "Follow-ups",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: CHECK,
+									name: "Check",
+									type: "followup" as const,
+									fields: [f({ kind: "text", id: "check", label: "Check" })],
+								},
+							],
+						},
+					]
+				: []),
 		],
 	});
 }
@@ -146,7 +175,13 @@ describe("each choice writes its patch", () => {
 			workflow: "listFirst",
 			formsReadSearch: null,
 		});
-		expect(searchWorkflowMutations(MODULE, "listFirst")).toEqual([
+		expect(
+			searchWorkflowMutations(
+				searchableApp({ registration: false }),
+				MODULE,
+				"listFirst",
+			),
+		).toEqual([
 			{
 				kind: "updateModule",
 				uuid: MODULE,
@@ -186,7 +221,7 @@ describe("each choice writes its patch", () => {
 		expect(
 			mutationCommitVerdict(
 				reading,
-				searchWorkflowMutations(MODULE, "skipToResults"),
+				searchWorkflowMutations(reading, MODULE, "skipToResults"),
 				LOOKUPS,
 			).ok,
 		).toBe(true);
@@ -195,7 +230,7 @@ describe("each choice writes its patch", () => {
 			expect(
 				mutationCommitVerdict(
 					phone,
-					searchWorkflowMutations(MODULE, workflow),
+					searchWorkflowMutations(phone, MODULE, workflow),
 					LOOKUPS,
 				).ok,
 			).toBe(true);
@@ -211,6 +246,101 @@ describe("each choice writes its patch", () => {
 		expect(searchWorkflowNoteFeature("searchFirst")).toBe("search-first");
 		expect(searchWorkflowNoteFeature("skipToResults")).toBe("skip-to-results");
 		expect(searchWorkflowNoteFeature("listFirst")).toBeUndefined();
+	});
+});
+
+describe("a Forms read the search kept under Case list first", () => {
+	const kept = (options: { readonly submenu?: true } = {}) =>
+		searchableApp({
+			registration: false,
+			kept: true,
+			runsOnlyOn: "android",
+			...options,
+		});
+
+	/** The doc after `batch`, which the gate must admit. */
+	function admitted(doc: BlueprintDoc, batch: readonly Mutation[]) {
+		const verdict = mutationCommitVerdict(doc, [...batch], LOOKUPS);
+		if (!verdict.ok) throw new Error(offeredChoiceRefusal(verdict.findings));
+		return verdict.nextDoc;
+	}
+
+	function searchOf(doc: BlueprintDoc): OrdinaryCaseSearchConfig {
+		const config = doc.modules[MODULE]?.caseSearchConfig;
+		if (config === undefined || !isOrdinaryCaseSearchConfig(config))
+			throw new Error("The menu has no ordinary search.");
+		return config;
+	}
+
+	it("is turned back on by Search first and Results first", () => {
+		const doc = kept();
+		for (const workflow of ["searchFirst", "skipToResults"] as const)
+			expect(
+				admitted(
+					doc,
+					searchWorkflowMutations(doc, MODULE, workflow, searchOf(doc)),
+				).modules[MODULE]?.caseSearchConfig,
+				workflow,
+			).toMatchObject({ formsReadSearch: true });
+	});
+
+	it("gives the menu a fresh search results name where a submenu holds its name", () => {
+		const doc = admitted(kept({ submenu: true }), [
+			{
+				kind: "moveModule",
+				uuid: SUBMENU,
+				parentModuleUuid: MODULE,
+				after: null,
+			},
+		]);
+		const next = admitted(
+			doc,
+			searchWorkflowMutations(doc, MODULE, "searchFirst", searchOf(doc)),
+		);
+		expect(next.modules[MODULE]?.searchResultsName).toBeDefined();
+		expect(next.modules[MODULE]?.searchResultsName).not.toBe(
+			next.modules[SUBMENU]?.searchResultsName ?? "inline",
+		);
+	});
+
+	it("shows its switch, which frees a choice the kept setting stops", () => {
+		// Forms in the menu above is admitted while the setting is kept, and
+		// CommCare HQ can't build a menu that does both, so turning it back
+		// on is refused with a sentence about Forms read the search.
+		const doc = admitted(kept(), [
+			{
+				kind: "updateModule",
+				uuid: MODULE,
+				patch: { formsInMenuAbove: true },
+			},
+		]);
+		expect(keptFormsReadSearchOffered("listFirst", searchOf(doc))).toBe(true);
+		expect(
+			gateSentence(
+				doc,
+				searchWorkflowMutations(doc, MODULE, "searchFirst", searchOf(doc)),
+			),
+		).toContain("Forms read the search");
+		const freed = admitted(doc, keptFormsReadSearchOffMutations(MODULE));
+		expect(searchOf(freed).inactiveFormsReadSearch).toBeUndefined();
+		expect(keptFormsReadSearchOffered("listFirst", searchOf(freed))).toBe(
+			false,
+		);
+		expect(
+			gateSentence(
+				freed,
+				searchWorkflowMutations(freed, MODULE, "searchFirst", searchOf(freed)),
+			),
+		).toBeUndefined();
+	});
+
+	it("shows no kept switch where nothing is kept or the menu opens on Search", () => {
+		expect(keptFormsReadSearchOffered("listFirst", {})).toBe(false);
+		expect(
+			keptFormsReadSearchOffered("searchFirst", {
+				inactiveFormsReadSearch: true,
+			}),
+		).toBe(false);
 	});
 });
 
@@ -273,29 +403,27 @@ describe("each disabled reason comes from the platform or the gate", () => {
 		).toBe("a gate sentence");
 	});
 
-	it("the switch takes the forms-read-search picker line where Android is declared", () => {
-		for (const platforms of [BOTH, ANDROID]) {
-			const refusal = platformRefusal("forms-read-search", platforms);
-			if (refusal === undefined)
-				throw new Error("forms-read-search runs here.");
+	it("turning the switch on is withheld by the gate alone wherever the app runs", () => {
+		// Android opens a form for a case the phone already holds
+		// (`platforms.ts`, 8f35eec3), so no platform refuses the switch.
+		for (const platforms of [BOTH, ANDROID, WEB_APPS]) {
+			expect(platformRefusal("forms-read-search", platforms)).toBeUndefined();
 			expect(formsReadSearchRefusal(false, platforms, undefined)).toBe(
-				platformPickerLine(refusal),
+				undefined,
+			);
+			expect(formsReadSearchRefusal(false, platforms, "a gate sentence")).toBe(
+				"a gate sentence",
 			);
 		}
 	});
 
-	it("the switch takes the gate's finding where a registration form keeps it off", () => {
-		const doc = searchableApp({ registration: true });
-		const sentence = gateSentence(
-			doc,
-			formsReadSearchMutations(doc, MODULE, true),
-		);
-		expect(sentence).toBeDefined();
-		expect(formsReadSearchRefusal(false, WEB_APPS, sentence)).toBe(sentence);
-		const admitted = searchableApp({ registration: false });
-		expect(
-			gateSentence(admitted, formsReadSearchMutations(admitted, MODULE, true)),
-		).toBeUndefined();
+	it("offers inline Search with and without a registration entry", () => {
+		for (const registration of [true, false]) {
+			const doc = searchableApp({ registration });
+			expect(
+				gateSentence(doc, formsReadSearchMutations(doc, MODULE, true)),
+			).toBeUndefined();
+		}
 	});
 
 	it("turning the switch off is withheld by the gate alone", () => {

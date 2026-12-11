@@ -64,8 +64,16 @@ export interface ServedTable {
 	readonly rows: readonly Readonly<Record<string, string>>[];
 	readonly isGlobal?: boolean;
 	readonly fieldProperties?: Readonly<Record<string, readonly string[]>>;
+	readonly exactFieldDeclarations?: HqLookupTable["exactFieldDeclarations"];
+	readonly itemAttributes?: readonly string[];
+	readonly indexedNamesInRestore?: readonly string[];
 	/** Row fields served in their several-value form, by field name. */
 	readonly manyValues?: Readonly<Record<string, readonly string[]>>;
+	readonly dormantRow?: {
+		readonly attribute: string;
+		readonly field: string;
+		readonly value: string;
+	};
 }
 
 /** The table as `listHqLookupTables` reads it. */
@@ -81,8 +89,22 @@ export function hqTableOf(table: ServedTable): HqLookupTable {
 				table.fieldProperties?.[field] ?? [],
 			]),
 		),
-		itemAttributes: [],
+		itemAttributes: table.itemAttributes ?? [],
+		...(table.exactFieldDeclarations && {
+			exactFieldDeclarations: table.exactFieldDeclarations,
+		}),
 	};
+}
+
+export function servedLookupFieldDeclarations(table: ServedTable) {
+	return table.fields.map((name, index) => ({
+		field_name: name,
+		properties: [
+			...(table.exactFieldDeclarations?.[index]?.properties ??
+				table.fieldProperties?.[name] ??
+				[]),
+		],
+	}));
 }
 
 function fixtureRowId(table: ServedTable, index: number) {
@@ -200,8 +222,9 @@ export function serveTableList(
 	domain: string,
 	tables: readonly ServedTable[],
 	host = HOST,
+	persist = false,
 ): void {
-	intercept(
+	const answer = intercept(
 		peer,
 		`/a/${domain}/api/lookup_table/v1/?limit=1000`,
 		"GET",
@@ -212,12 +235,11 @@ export function serveTableList(
 			id: table.id,
 			tag: table.tag,
 			is_global: table.isGlobal ?? true,
-			fields: table.fields.map((field) => ({
-				field_name: field,
-				properties: [...(table.fieldProperties?.[field] ?? [])],
-			})),
+			item_attributes: table.itemAttributes ?? [],
+			fields: servedLookupFieldDeclarations(table),
 		})),
 	});
+	if (persist) answer.persist();
 }
 
 /**
@@ -231,6 +253,7 @@ export function serveRows(
 	table: ServedTable,
 	host = HOST,
 	before?: () => Promise<void>,
+	listReads = 1,
 ): void {
 	const body = {
 		meta: { next: null, total_count: table.rows.length },
@@ -267,6 +290,9 @@ export function serveRows(
 		if (table.fieldProperties || table.manyValues) {
 			response.times(3);
 			serveSelectedDetails(peer, domain, table);
+		} else {
+			if (listReads === Infinity) response.persist();
+			else response.times(listReads);
 		}
 		return;
 	}
@@ -282,9 +308,10 @@ export function serveTransferEvidence(
 	peer: MockAgent,
 	domain: string,
 	table: ServedTable,
+	detailedList = false,
 ) {
 	serveTableList(peer, domain, [table]);
-	serveRows(peer, domain, table);
+	serveRows(peer, domain, table, HOST, undefined, detailedList ? 3 : 1);
 	serveSelectedDetails(peer, domain, table);
 	const xml = table.rows
 		.map(
@@ -293,16 +320,22 @@ export function serveTransferEvidence(
 				table.tag +
 				">" +
 				table.fields
-					.map((field) => `<${field}>${row[field]}</${field}>`)
+					.map((field) => `<${field}>${row[field] ?? ""}</${field}>`)
 					.join("") +
 				"</" +
 				table.tag +
 				">",
 		)
 		.join("");
+	const indices = [...(table.indexedNamesInRestore ?? [])].sort();
+	const schema = indices.length
+		? `<schema id="item-list:${table.tag}"><indices>${indices.map((name) => `<index>${name}</index>`).join("")}</indices></schema>`
+		: "";
 	const fixture =
+		schema +
 		'<fixture user_id="editor-id" id="item-list:' +
 		table.tag +
+		(indices.length ? '" indexed="true' : "") +
 		'"><' +
 		table.tag +
 		"_list>" +
@@ -333,11 +366,8 @@ function serveSelectedDetails(
 		id: table.id,
 		tag: table.tag,
 		is_global: table.isGlobal ?? true,
-		item_attributes: [],
-		fields: table.fields.map((name) => ({
-			field_name: name,
-			properties: table.fieldProperties?.[name] ?? [],
-		})),
+		item_attributes: table.itemAttributes ?? [],
+		fields: servedLookupFieldDeclarations(table),
 	};
 	intercept(peer, `/a/${domain}/api/lookup_table/v1/${table.id}/`)
 		.reply(200, def)
@@ -349,20 +379,57 @@ function serveSelectedDetails(
 				id,
 				data_type_id: table.id,
 				sort_key: i,
-				item_attributes: {},
-				fields: Object.fromEntries(
-					table.fields.map((name) => [
-						name,
-						{
-							field_list: (table.manyValues?.[name] ?? [row[name]]).map(
-								(value) => ({ field_value: value, properties: {} }),
-							),
+				item_attributes: table.dormantRow
+					? { [table.dormantRow.attribute]: table.dormantRow.value }
+					: {},
+				fields: {
+					...Object.fromEntries(
+						table.fields
+							.filter(
+								(name) => Object.hasOwn(row, name) || table.manyValues?.[name],
+							)
+							.map((name) => [
+								name,
+								{
+									field_list: (table.manyValues?.[name] ?? [row[name]]).map(
+										(value) => ({ field_value: value, properties: {} }),
+									),
+								},
+							]),
+					),
+					...(table.dormantRow && {
+						[table.dormantRow.field]: {
+							field_list: [
+								{
+									field_value: table.dormantRow.value,
+									properties: { note: "kept" },
+								},
+							],
 						},
-					]),
-				),
+					}),
+				},
 			})
 			.persist();
 	}
+}
+
+/** A settled native table served to the identity-preserving JSON publisher. */
+export function serveAdoptedTable(
+	peer: MockAgent,
+	domain: string,
+	table: ServedTable,
+	mayWrite = true,
+) {
+	if (mayWrite)
+		intercept(
+			peer,
+			`/a/${domain}/api/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
+		)
+			.reply(200, { objects: [] })
+			.persist();
+	serveTableList(peer, domain, [table], HOST, true);
+	serveRows(peer, domain, table, HOST, undefined, Infinity);
+	serveSelectedDetails(peer, domain, table);
 }
 
 /** A rows read CommCare HQ refuses with `status`. */

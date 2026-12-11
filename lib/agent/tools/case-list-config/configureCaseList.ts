@@ -11,6 +11,7 @@ import { calculatedSortMutations } from "@/lib/doc/calculatedSortMutations";
 import { withWorkflowAfterInputChange } from "@/lib/doc/caseSearchConfigPatchMutations";
 import { planSearchInputGroups } from "@/lib/doc/searchInputGroupMutations";
 import { planSearchTakeawayDependents } from "@/lib/doc/searchReadDependents";
+import { offerSearchNameMutations } from "@/lib/doc/searchResultsNaming";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	asUuid,
@@ -31,7 +32,7 @@ import {
 	type TranslationUnitId,
 	type Uuid,
 } from "@/lib/domain";
-import { conditionSchema } from "@/lib/domain/expression";
+import { caseNodeTestSchema } from "@/lib/domain/expression/types";
 import {
 	addColumnsMutation,
 	addSearchInputsMutation,
@@ -86,7 +87,7 @@ export const configureCaseListInputSchema = z
 			.nullable()
 			.optional()
 			.describe(
-				"Other record types workers can choose on this menu. Each needs a menu in this app. Clear with null.",
+				"Other record types workers can choose on this menu. Choose defined types. A list can keep types without menus when none of its additional types has a menu. Inspect existing choices before replacing them. Clear with null.",
 			),
 		columns: z
 			.array(columnInputSchema)
@@ -128,17 +129,17 @@ export const configureCaseListInputSchema = z
 			.describe(
 				`Known search inputs to add. Supply searchInputUuid when searchInputOrder in this call references the new input. ${SEARCH_ANSWER_QUOTE_MARKS_GUIDANCE}`,
 			),
-		filter: conditionSchema
+		filter: caseNodeTestSchema
 			.nullable()
 			.optional()
 			.describe(
-				"Replacement always-on case-list filter. null clears it; omission leaves it unchanged. Ordinary case lists already omit closed cases.",
+				"Replace the case-list filter. A condition chooses which open records appear. A number chooses a one-based position before display sorting. Set a separate Search condition when Search is enabled. Use null to clear the list filter.",
 			),
 		deviceLookup: caseListDeviceLookupSchema
 			.nullable()
 			.optional()
 			.describe(
-				"Open a companion Android app to search the case list. Give its action and lookup name, fixed text, a sum of two whole numbers, or worker-account values to send, and ordered fallback response names. evaluateExtras keeps evaluation enabled on Android installations that would otherwise send the saved argument text. icon is an optional Project image asset id. For a row layout, resultHeading shows the companion’s confidence for returned keys. Keys match record IDs unless resultProperty names case_name or a custom text property on the list’s one record type. Set resultKeyAffixes.prefix or resultKeyAffixes.suffix if the companion adds fixed text to each key. null removes the lookup; omission leaves it unchanged.",
+				"Open a companion Android app to search the case list. Give its action and lookup name, the arguments to send in order, and ordered fallback response names. An argument can hold fixed text, a worker-account value, a sum of two whole numbers, or a formula with a stable uuid. The arguments run before the worker picks a case. evaluateExtras keeps evaluation enabled on installations that would otherwise send the saved argument text. Set icon to a Project image asset ID, or keep the existing icon reference returned for this setup. To show confidence in a row layout, set resultHeading. An empty string shows scores with a blank heading. Keys match record IDs unless resultProperty names case_name or a property on any of the list’s record types. Use resultKeyAffixes when the companion adds fixed text to a key. To compute the full key for each case, set resultFormula and leave the property and affixes empty. Use null to remove the lookup. Omit it to keep the existing setup.",
 			),
 		emptyText: caseListWordingSchema
 			.nullable()
@@ -181,8 +182,19 @@ export const configureCaseListInputSchema = z
 			.array(
 				z.strictObject({
 					groupUuid: uuidInputSchema.optional(),
-					label: caseListWordingSchema,
+					label: z
+						.string()
+						.trim()
+						.describe(
+							"A blank label groups the fields without a worker heading.",
+						),
 					searchInputUuids: z.array(uuidInputSchema),
+					sharedLabelWith: uuidInputSchema
+						.nullable()
+						.optional()
+						.describe(
+							"Search field UUID sharing the worker label. The later row supplies it. Omit to keep the current link, or pass null to separate the labels.",
+						),
 				}),
 			)
 			.optional()
@@ -320,11 +332,13 @@ function searchWorkflowMutations(
 		input.searchWorkflow === undefined
 			? existing?.workflow
 			: storedSearchWorkflow(input.searchWorkflow);
-	const formsReadSearch =
+	const keepsInline =
 		input.formsReadSearch === undefined
-			? existing?.formsReadSearch === true
+			? existing?.formsReadSearch === true ||
+				existing?.inactiveFormsReadSearch === true
 			: input.formsReadSearch === true;
-	if (searchOpensOnList(workflow) && formsReadSearch) {
+	const formsReadSearch = keepsInline && !searchOpensOnList(workflow);
+	if (searchOpensOnList(workflow) && input.formsReadSearch === true) {
 		return {
 			error: searchOpensOnList(input.searchWorkflow)
 				? `Module "${mod.name}" can't open on its case list while its forms read the search, because the search runs as a form opens only after the worker searched. Set formsReadSearch to null in the same call, or choose searchFirst or skipToResults.`
@@ -342,18 +356,29 @@ function searchWorkflowMutations(
 	const {
 		workflow: _workflow,
 		formsReadSearch: _formsReadSearch,
+		inactiveFormsReadSearch: _inactiveFormsReadSearch,
 		...rest
 	} = existing ?? {};
 	const candidate: CaseSearchConfig = {
 		...rest,
 		...(workflow !== undefined && { workflow }),
 		...(formsReadSearch && { formsReadSearch: true as const }),
+		...(keepsInline &&
+			!formsReadSearch && { inactiveFormsReadSearch: true as const }),
 	};
 	return {
-		mutations: updateModuleMutations(mod, {
-			caseSearchConfig:
-				collapseUnauthoredCaseSearchConfig(existing, candidate) ?? null,
-		}),
+		mutations: [
+			// Turning it on, or back on from a kept setting, gives the menu a
+			// fresh search results name where a related menu already holds
+			// its name, as every editor does (`formsReadSearchOnMutations`).
+			...(formsReadSearch && existing?.formsReadSearch !== true
+				? offerSearchNameMutations(doc, moduleUuid, { turnsInline: true })
+				: []),
+			...updateModuleMutations(mod, {
+				caseSearchConfig:
+					collapseUnauthoredCaseSearchConfig(existing, candidate) ?? null,
+			}),
+		],
 	};
 }
 
@@ -660,6 +685,12 @@ export const configureCaseListTool = {
 					group.groupUuid === undefined ? newUuid() : asUuid(group.groupUuid),
 				label: group.label,
 				inputs: group.searchInputUuids.map(asUuid),
+				...(group.sharedLabelWith !== undefined && {
+					sharedLabelWith:
+						group.sharedLabelWith === null
+							? null
+							: asUuid(group.sharedLabelWith),
+				}),
 			}));
 			if (groups !== undefined) {
 				const config = workingModule.caseListConfig;

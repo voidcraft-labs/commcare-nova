@@ -399,7 +399,10 @@ function plainAttribute(element: Element, name: string): string | null {
 
 /** `path` resolved against `context`, as `xform.py::XForm.resolve_path` resolves it. */
 function resolvePath(path: string, context: string): string {
-	return path.startsWith("/") ? path : `${context}/${path}`;
+	if (path === ".") return context;
+	return path.startsWith("/")
+		? path
+		: `${context}/${path.startsWith("./") ? path.slice(2) : path}`;
 }
 
 type FormRecord = Omit<FormIdentity, "xmlns" | "uniqueId" | "docType">;
@@ -517,6 +520,23 @@ function formIdentity(xml: string): FormRecord {
 		return ref === null ? null : resolvePath(ref, context);
 	};
 
+	const collapsedRepeat = (group: Scoped): Scoped | undefined => {
+		if (
+			plainAttribute(group.element, "appearance")?.toLowerCase() ===
+			"field-list"
+		)
+			return undefined;
+		const controls = childrenOf(group).filter(
+			({ element, scope }) =>
+				elementNamespace(element, scope) === XFORMS_NS &&
+				!NOT_CONTROLS.has(splitName(element.name).local),
+		);
+		return controls.length === 1 &&
+			splitName(controls[0].element.name).local === "repeat"
+			? controls[0]
+			: undefined;
+	};
+
 	// Step 3: the body, in document order.
 	const walkBody = (
 		parent: Scoped,
@@ -538,24 +558,18 @@ function formIdentity(xml: string): FormRecord {
 					continue;
 				}
 				const path = bound;
+				const repeat = collapsedRepeat(child);
+				if (repeat && boundPath(repeat.element, "repeat", path) === path) {
+					// Vellum may put the same data path on the wrapper and its
+					// one repeat. Core collapses this to one repeat control.
+					walkBody(child, path, child);
+					continue;
+				}
 				const hasRepeatingRows =
 					childNamed(child, XFORMS_NS, "repeat").length > 0 ||
-					childNamed(child, XFORMS_NS, "group").some((nested) => {
-						if (
-							plainAttribute(nested.element, "appearance")?.toLowerCase() ===
-							"field-list"
-						)
-							return false;
-						const controls = childrenOf(nested).filter(
-							({ element, scope }) =>
-								elementNamespace(element, scope) === XFORMS_NS &&
-								!NOT_CONTROLS.has(splitName(element.name).local),
-						);
-						return (
-							controls.length === 1 &&
-							splitName(controls[0].element.name).local === "repeat"
-						);
-					});
+					childNamed(child, XFORMS_NS, "group").some(
+						(nested) => collapsedRepeat(nested) !== undefined,
+					);
 				addContainer({
 					path,
 					kind: "group",

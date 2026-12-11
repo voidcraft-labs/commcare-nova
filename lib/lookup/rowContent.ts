@@ -1,8 +1,13 @@
 import { lookupColumnIdSchema } from "@/lib/domain/lookupIds";
 import { LookupError } from "./errors";
-import { lookupRowContentSchema } from "./schema";
+import {
+	lookupEchoedRowContentSchema,
+	lookupRowContentSchema,
+	storedLookupRowContentSchema,
+} from "./schema";
 import type {
 	LookupColumn,
+	LookupDormantRowData,
 	LookupMember,
 	LookupRowContent,
 	LookupRowValues,
@@ -10,21 +15,30 @@ import type {
 
 /** Validate the whole authored row against the locked, current definition,
  * including members currently hidden in the editor. Scalar values have
- * already gone through the existing typed cell validator. */
+ * already gone through the existing typed cell validator. `echoed` admits the
+ * restored details a row editor hands back on its values; `source` admits
+ * everything a source row stores. */
 export function checkedRowContent(
 	columns: readonly LookupColumn[],
 	attributes: readonly LookupMember[],
 	values: LookupRowValues,
 	input: unknown,
+	accepts: "authored" | "echoed" | "source" = "authored",
 ): LookupRowContent {
-	const parsed = lookupRowContentSchema.safeParse(input);
+	const schema =
+		accepts === "source"
+			? storedLookupRowContentSchema
+			: accepts === "echoed"
+				? lookupEchoedRowContentSchema
+				: lookupRowContentSchema;
+	const parsed = schema.safeParse(input);
 	if (!parsed.success)
 		throw new LookupError(
 			"invalid_input",
 			parsed.error.issues[0]?.message ??
 				"This row contains invalid text or details.",
 		);
-	const content = parsed.data;
+	const content: LookupRowContent = parsed.data;
 	const allowed = new Set(attributes.map((member) => member.id));
 	for (const member of attributes)
 		if (!Object.hasOwn(content.attributes ?? {}, member.id))
@@ -56,7 +70,7 @@ export function checkedRowContent(
 		const properties = new Set<string>(
 			column.properties?.map((member) => member.id),
 		);
-		for (const occurrence of occurrences)
+		for (const occurrence of occurrences ?? [])
 			for (const property of Object.keys(occurrence.properties))
 				if (!properties.has(property))
 					throw new LookupError(
@@ -65,6 +79,8 @@ export function checkedRowContent(
 					);
 	}
 	return {
+		...("dormant" in content &&
+			content.dormant && { dormant: content.dormant }),
 		...(allowed.size ? { attributes: content.attributes } : {}),
 		...(Object.keys(content.occurrences ?? {}).length
 			? { occurrences: content.occurrences }
@@ -73,6 +89,7 @@ export function checkedRowContent(
 }
 
 export interface NamedLookupRowContent {
+	dormant?: LookupDormantRowData;
 	attributes?: Readonly<Record<string, string>>;
 	occurrences?: Readonly<
 		Record<
@@ -89,45 +106,66 @@ export function resolveNamedRowContent(
 	attributes: readonly LookupMember[],
 	values: LookupRowValues,
 	content: NamedLookupRowContent,
+	preserveSourceProperties = false,
 ): LookupRowContent {
-	const memberValues = (
+	function splitMembers(
 		members: readonly LookupMember[],
 		named: Readonly<Record<string, string>>,
-	) => {
-		const byName = new Map(
-			members.map((member) => [member.wireName, member.id]),
-		);
-		return Object.fromEntries(
-			Object.entries(named).map(([name, text]) => {
-				const id = byName.get(name);
-				if (id === undefined)
-					throw new LookupError(
-						"invalid_input",
-						`The detail “${name}” does not belong here.`,
-					);
-				return [id, text];
-			}),
-		);
-	};
+		retainUnknown = false,
+	) {
+		const byName = new Map(members.map(({ wireName, id }) => [wireName, id]));
+		const known: [string, string][] = [];
+		const retained: [string, string][] = [];
+		for (const [name, text] of Object.entries(named)) {
+			const id = byName.get(name);
+			if (id !== undefined) known.push([id, text]);
+			else if (retainUnknown) retained.push([name, text]);
+			else
+				throw new LookupError(
+					"invalid_input",
+					`The detail “${name}” does not belong here.`,
+				);
+		}
+		return {
+			known: Object.fromEntries(known),
+			retained: retained.length ? Object.fromEntries(retained) : undefined,
+		};
+	}
 	const byName = new Map(columns.map((column) => [column.wireName, column]));
-	return checkedRowContent(columns, attributes, values, {
-		attributes: memberValues(attributes, content.attributes ?? {}),
-		occurrences: Object.fromEntries(
-			Object.entries(content.occurrences ?? {}).map(([name, list]) => {
-				const column = byName.get(name);
-				if (!column?.repeated)
-					throw new LookupError(
-						"invalid_input",
-						`The table has no repeated column named “${name}”.`,
-					);
-				return [
-					column.id,
-					list.map((item) => ({
-						text: item.text,
-						properties: memberValues(column.properties ?? [], item.properties),
-					})),
-				];
-			}),
-		),
-	});
+	return checkedRowContent(
+		columns,
+		attributes,
+		values,
+		{
+			...(preserveSourceProperties &&
+				content.dormant && { dormant: content.dormant }),
+			attributes: splitMembers(attributes, content.attributes ?? {}).known,
+			occurrences: Object.fromEntries(
+				Object.entries(content.occurrences ?? {}).map(([name, list]) => {
+					const column = byName.get(name);
+					if (!column?.repeated)
+						throw new LookupError(
+							"invalid_input",
+							`The table has no repeated column named “${name}”.`,
+						);
+					return [
+						column.id,
+						list.map((item) => {
+							const { known, retained } = splitMembers(
+								column.properties ?? [],
+								item.properties,
+								preserveSourceProperties,
+							);
+							return {
+								text: item.text,
+								properties: known,
+								...(retained ? { restoredAttributes: retained } : {}),
+							};
+						}),
+					];
+				}),
+			),
+		},
+		preserveSourceProperties ? "source" : "authored",
+	);
 }

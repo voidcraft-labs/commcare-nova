@@ -29,6 +29,13 @@ references and emits the exact CommCare fixture wire.
   `role` serves reads and a boundary's early answer; it never authorizes a
   write (below).
 
+## Worker fixture capacity
+
+Preview reads the app’s authorized lookup definitions and the complete rows
+available to the worker. It charges definitions and rows against the fixture
+byte budget, including external cell values. A list of many small tables can
+fit in the same snapshot. A table count alone has no effect on admission.
+
 ## Valid writes
 
 Every mutation parses/coerces input before its lookup write, then uses this
@@ -38,8 +45,12 @@ lookup lock order:
    membership gate with the member row `FOR SHARE`
    (`writerTransaction.ts::authorizeLookupWriteInTransaction`), with the
    capability the write needs;
+   then, for a write that acts on an MCP or API-key grant or a session's
+   CommCare HQ reach, lock that grant's rows `FOR SHARE`
+   (`lib/auth/dataGrant.ts::lockProjectDataGrant`);
 2. create-if-missing and lock `lookup_project_state` for the Project;
-3. lock the target `lookup_tables` row, when there is one;
+3. lock the target `lookup_tables` row, when there is one; then, for a
+   review that reads a chosen workbook, that workbook's upload row;
 4. compare `expectedTableRevision` and re-read the current definition;
 5. validate and write children/counters;
 6. advance the Project revision once, stamp the affected table revision axis,
@@ -93,6 +104,37 @@ deployment row, then the lookup authority, Project state and the tables; it
 holds the app row against that commit, so the two never cross. The
 app-bound bridge is app-first; the direct Project writer is Project-first with
 no reverse edge.
+
+One order holds for every transaction that takes more than one of these
+locks: the app rows it writes (in id order), the membership gate and member
+row, the data grant's rows, Project state, the tables, then a workbook upload
+row. `generations/scope.ts::lockInventoryScope` takes the gate,
+the grant, Project state and the table in that order, so a writer that also
+locks Project state for itself takes the inventory scope first and Project
+state only where it takes none. Create a separate table
+(`lib/deployment/separateTable.ts`) rewrites the apps it rebinds, so it locks
+their rows first, before the prefix, on its plain path and, through
+`assignedSourceTransfer.ts::withVerifiedSourceOwners`' `lockFirst`, on the
+workbook path, whose writing transaction otherwise opens with the owner
+mapping's inventory scope.
+
+The gate comes before the grant because a writer holds the gate exclusively
+and then wants a grant row: accepting an invitation inserts the member row
+(the gate, exclusive) and then updates the accepting session, in one
+transaction. A transaction holding a session `FOR SHARE` while it waited for
+the gate would deadlock with it. So the grant's own lock
+(`lib/auth/dataGrant.ts::lockCurrentProjectGrant`, under every
+`lockProjectDataGrant`, `sessionManagementGrant` and MCP write grant) takes the
+shared gate before any grant row, and no transaction holds a grant row while
+it waits for the gate. A writer that reads the member row and locks a grant
+passes the grant to the lock it already takes, which runs it after the gate
+and member row and before Project state:
+`managed.ts::lockLookupTablesForPublishInTransaction`'s `grant` (the assigned
+publish review's `requireCurrentTarget`, `lookupJsonCoordination.ts` and
+`lookupJsonRecovery.ts`) and `largeValues/service.ts::readLookupValueInTransaction`'s
+`grant`. A shared member row read after a grant row adds no edge: only
+membership DML locks a member row exclusively, and it holds the gate
+exclusively first.
 
 Case submissions also hold their app authority before locking the program's
 referenced lookup tables `FOR SHARE` in UUID order. These locks remain through
@@ -262,6 +304,14 @@ Core dispatches the fixture source itself to that store.
   every row, including when its value is empty. A missing rich column, an explicitly
   empty list, and one occurrence with empty text are three different stored states.
   Each occurrence preserves exact text, its optional UUID-keyed details and order.
+  A value's restored details (what CommCare HQ still sends on a value after its
+  table stopped declaring the detail) stay with that value. A value patch keeps
+  them. A whole-row replacement from the row editor hands them back on each value,
+  through a text change, a move or a removal, and may carry only details the stored
+  row holds. A replacement that cannot express them (a model's row update) is
+  refused while the row holds any, and so is one over details stored as large text.
+  A draft saved as a new row (the row conflict's "save as new row") leaves them
+  behind: they belong to the row they were read from.
   Index status distinguishes indexed, unindexed, and source-managed unobserved.
 - A Project row may contain only attributes. A reader's column or member reference
   identifies its exact owner. The reference writer verifies it under the table lock.
@@ -393,7 +443,7 @@ columns to CommCare HQ's fields by wire name: a new field adds a text column, a
 column with no field is removed unless an app's column edge or an accepted
 design names it, and then stays, empty, after CommCare HQ's columns; a row with an authenticated identity retains its Nova UUID only for the same source
 table and remote row ID. Refresh preserves exact ordered values. An unavailable
-source marks the retained data historical and advances both revision clocks. Every column
+source marks the retained data historical and advances both revision clocks when its observed state changes. A definition-only refresh binds new fields and keeps the previous rows and column identities for recovery. Signed worker reads and original-target publishing bind only the current source fields. A later complete inventory reconnects each surviving HQ row and field to its retained Nova identity. Every column
 of a managed table is text. Taking CommCare HQ's table over a Project table
 (`adopt`) sets every column to text with no stored value coerced, since the
 rows that follow are CommCare HQ's strings, clears a takeover, and stamps
@@ -449,10 +499,18 @@ in Nova, which a publish of the Project's apps put in a project space, Nova's
 copy of the table there, with that origin, held to the same reviewed revisions
 and readers (`readLookupTableReviewSnapshot` reads them for any table, plain or
 not). The table keeps its id, so no app changes. **Create a separate table**
-(`lib/deployment/separateTable.ts`) makes a new plain table from a table's
-inline definition and rows through `applyLookupAuthoringBatchInTransaction`, and
-leaves the old table, its origin and its revisions as they were; an index
-CommCare HQ never showed is not authored on the new table.
+(`lib/deployment/separateTable.ts`) writes the reviewed definition and rows in
+one transaction. Postgres copies live rows and segment references, and decodes
+a protected source generation after proving current access and binding the
+exact generation to the review. The copy gets new row identities and a
+separate storage charge. It retains saved Nova assignments even in global
+delivery mode. An assigned HQ source starts a signed review before the editor
+downloads the selected workbook. The same user must prove a continuous HQ
+restore, source definition, workbook content, owner identities, and mapped
+worker restores. The assignment write binds the native row identities only
+inside the copy transaction. The guarded app writer rebinds selected apps'
+lookup references, including saved translated wording and form entry
+selections, by identity. The source keeps its management and row identities.
 
 **A change of who manages a table is held to what was reviewed.** An adoption
 (`adopt`) and a takeover take `ManagedTableReviewed`, the table's
@@ -519,8 +577,14 @@ table's complete rows in authored `(order_key, id)` order, from one read-only
 `REPEATABLE READ` transaction (`fixtureSnapshot.ts`). Its consumers must not
 loop `getLookupTable`, whose per-call snapshots could mix generations: EVERY
 export mode validates and emits one generation. The `.ccz` embeds fixtures.
-HQ delivery uses fixapi workbooks where they keep the values. A direct publish
-or an editor's explicit manual installer sends eligible global unindexed data
+HQ delivery uses fixapi workbooks where they keep the values. A workbook for
+an assigned table pages the editor inventory in authored order under the app,
+table and destination grant. It carries the verified user, group and place
+names for each row. The publisher and download redemption recheck the
+assignment witness before delivering the workbook. Each worker still receives
+only the rows that their authenticated restore grants.
+
+A direct publish or an editor's explicit manual installer sends eligible global unindexed data
 as bounded JSON with durable row identities when the workbook would change it.
 The installer reviews the exact generation and destination before writing.
 Direct publish leaves out a table managed by the destination. The HQ app file
@@ -591,4 +655,30 @@ The Project owns worker groups and each table's row assignments. A worker or pla
 
 Assignments are replaced in the row transaction, guarded by table revision and operation identity. Removing an assignment, changing group membership and changing where a worker is assigned invalidate worker evidence. Moving an app to a different Project requires removing its Project-bound assignments first.
 
+Global tables from older paged inventories can have values that HQ’s short
+fixture list omits. An explicit transfer review stages the exact row bodies
+under the table revision, connection, actor, and reader apps. The selected
+HQ list supplies ordered IDs and the row detail endpoint supplies each
+complete value. A second native pass compares the exact same ordinals.
+The two passes save their progress separately. Canceling or interrupting the
+review leaves the last verified inventory available. Once complete, newer
+inventory revisions retire obsolete pending work. The normal refresh keeps
+its own progress while the full transfer review runs.
+
+If HQ cannot serialize a selected row through its short list, a fresh
+selected workbook can recover the inventory. It supplies row identities.
+HQ supplies the count, sequence, and exact row data independently. That
+verified recovery also makes the workbook path available for the management
+transfer. Confirm against the recovered table’s current review.
+
 Taking over an assigned source table takes a new selected workbook with the confirmation. Each source UID must match the entire ordered source inventory. Each principal must resolve to exactly one current source-space ledger binding in this Project. Compare the modeled projections, including empty and duplicate rows, to fresh authenticated worker restores before materializing any assignments. A historical workbook never authorizes that action. Hand-back discards the local assignment set.
+
+A scalar source declaration describes a column. Individual worker rows can omit its element altogether. A plain fixture resolves a filter path against all sibling rows. With any index, Core uses the first physical record as its template. A leading comparison on the indexed field itself can use its storage index. Preview and the ordinary and paged choice checks use the delivered occurrences in each case.
+
+HQ can declare a field or detail more than once. Its row JSON still has one value list per field name. The worker fixture emits that list once per declaration, in definition order. HQ's workbook also keeps each declaration in its types sheet. The last declaration for a field decides how the data sheet parses that field's values. Core accepts an absent terminal attribute on an existing generic XML path as an empty nodeset. The separate CaseDataInstance schema still requires the attribute to belong to the case template.
+
+When Nova takes ownership or makes a separate table, it binds the reviewed declaration layout to the local column and detail IDs. Renames carry each occurrence of the declaration along, and removing a field removes its declarations. The column's index stays the author's: the layout records only which of a field's declarations carries it, and a column indexed after the layout was bound indexes every declaration of its field. Tables with an ordinary one-declaration layout continue to derive that order from their columns. The nullable layout is added by a schema migration, with no table rewrite or data backfill. For a rollback, keep the migration applied so a later forward release can read the layouts the new version wrote.
+
+A full restore may contain unrelated cases and fixtures. The selected reader streams over them, authenticates the domain and worker in the completed envelope, and charges each selected row against the consumer's budget. Preview reads all selected tables for one HQ target and worker from one restore, including the worker groups it needs. Their membership and rows therefore come from the same HQ response. The table list is checked on both sides of the restore, and the local grant, worker binding and each table binding are rechecked before use. Preview charges its existing device limit as it binds each row. Bring-in and original-target publish can check a global source's choices page by page without establishing remote row identities.
+
+When a table has more distinct choice keys than fit in the temporary index, the server keeps a bounded group of representatives and compares them with every later choice. It replays the pinned rows for the next group and verifies the same full-content receipt on each pass. Row-position bitmaps count a conflict once across passes and overlapping choice sets. The final data row of a 499,997-row table belongs to the same check as the first.

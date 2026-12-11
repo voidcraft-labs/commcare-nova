@@ -42,6 +42,7 @@ each on HQ's release of Nova's export:
 
 from __future__ import annotations
 
+import pytest
 from lxml import etree
 
 from proof.formplayer import apps
@@ -286,12 +287,28 @@ def test_shared_forms_keep_their_route_and_the_links_respect_each_routes_conditi
     assert entered["clinic_private"] == menus["Clinic"]
 
 
+@pytest.mark.parametrize("other_type,multiple", [(False, False), (True, False), (True, True)],
+                         ids=["same-type", "other-type", "other-type-several"])
 def test_previous_on_a_deep_linked_first_menu_form_rebuilds_a_fresh_case_choice(
-    hq, core_runner, formplayer_runner, formplayer_documents, evidence
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence, other_type, multiple
 ):
     document = formplayer_documents["targeted-forms-in-menu-above-one-case"]
+    from dataclasses import replace
+    from proof.observe import casedata
+    database = casedata.document_case_database(document)
+    def menus(app):
+        if other_type:
+            app["modules"][1].update(case_type="household", put_in_root=False)
+            if multiple:
+                app["modules"][1]["case_details"]["short"].update(multi_select=True, max_select_value=2)
+    if other_type:
+        household = replace(next(c for c in database.cases if c.case_type == "patient"), case_type="household",
+                            case_id="fresh-household", name="Fresh household")
+        database = replace(database, cases=(*database.cases, household))
+        if multiple:
+            database = replace(database, cases=(*database.cases, replace(household, case_id="next-household", name="Next household")))
     with apps.published(document, core_runner) as published:
-        with apps.served(published, formplayer_runner) as served, served.run("first-menu-patient"):
+        with apps.served(published, formplayer_runner, database=database, change=menus) as served, served.run("first-menu-patient"):
             web = apps.web(formplayer_runner, served)
             form = web.navigate([], route="get_endpoint", endpoint_id="patient_visit", endpoint_args={"case_id": "patient-2"})
             assert _landing(form)["title"] == "Visit", form
@@ -300,7 +317,99 @@ def test_previous_on_a_deep_linked_first_menu_form_rebuilds_a_fresh_case_choice(
             assert submitted["status"] == "success", submitted
             returned = submitted["nextScreen"]
             assert screen_kind(returned) == "commands", returned
-            check = next(index for index, row in enumerate(returned["commands"]) if row["displayText"] == "Check")
-            selected = web.navigate([str(check)])
+            caption = "Checks" if other_type else "Check"
+            check = next(index for index, row in enumerate(returned["commands"]) if row["displayText"] == caption)
+            path = [str(check)]
+            selected = web.navigate(path)
+            if screen_kind(selected) == "commands":
+                command = next(i for i, row in enumerate(selected["commands"]) if row["displayText"] == "Check")
+                selected = web.navigate([*path, str(command)])
+            if other_type:
+                assert [row["id"] for row in selected.get("entities", [])] == (["fresh-household", "next-household"] if multiple else ["fresh-household"]), selected
             assert screen_kind(selected) == "entities", selected
-            evidence("first-menu-patient", {"opened": _landing(form), "returned": _landing(returned), "next": _landing(selected)})
+            receipt = {"opened": _landing(form), "returned": _landing(returned), "next": _landing(selected)}
+            if multiple:
+                from proof.formplayer.walk import USE_SELECTED_VALUES
+                assert selected["multiSelect"], selected
+                chosen = ["next-household", "fresh-household"]
+                check_form = web.navigate([*map(str, selected["selections"]), USE_SELECTED_VALUES], selected_values=chosen)
+                if screen_kind(check_form) == "commands":
+                    index = next(i for i, item in enumerate(check_form["commands"]) if item["displayText"] == "Check")
+                    check_form = web.navigate([*map(str, check_form["selections"]), str(index)], selected_values=chosen)
+                assert screen_kind(check_form) == "form", check_form
+                receipt.update(selected=chosen, form=_landing(check_form))
+            evidence("first-menu-patient-" + ("several" if multiple else "other" if other_type else "same"), receipt)
+
+
+def _register_under_a_first_menu(project, host_type):
+    """``hq-menus`` as a person leaves it on HQ's pages for a Register return through the app's first menu:
+    Households shows its one follow-up form on the first menu, so every frame HQ builds through it opens with
+    ``case_id`` ahead of its first command (``workflow.py::WorkflowHelper.get_frame_children``,
+    ``_root_module_datums``), and Follow-ups under it keeps its Register action, its follow-up saving a note to the
+    case it opens on. Where ``host_type`` is not the first menu's, Household registration and Follow-ups register
+    and list that type, and Households' own Register, whose form no longer registers its type, is cleared."""
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.variants.menus_and_case_lists import registration_under_a_display_only_menu_sharing_its_case
+
+    author = Authoring(project.unit, {}, project.document.id, operation=project.unit.operation)
+    registration_under_a_display_only_menu_sharing_its_case(author, project.app_id)
+    _pages.save_case_actions(author, project.app_id, 2, 0, updates={"follow_up_note": "/data/follow_up_note"})
+    if host_type != "household":
+        _pages.save_module_attributes(author, project.app_id, 1, [("case_list_form_id", "")], "clear Register")
+        for menu in (0, 2):
+            _pages.save_module_attributes(author, project.app_id, menu, [("case_type", host_type)], "case type")
+
+
+@pytest.mark.parametrize("host_type", ["household", "patient"], ids=["first-menu-type", "another-type"])
+def test_a_register_return_through_a_first_menu_needs_the_first_menu_case_in_the_registration(
+    hq, formplayer_runner, formplayer_documents, evidence, host_type
+):
+    """Register from Follow-ups, under a menu that shows its forms on the first menu, returning to the new case.
+
+    HQ builds the return frame with the first menu's ``case_id`` ahead of Follow-ups' command, matched to the
+    registration form's datums by type (``workflow.py::CaseListFormWorkflow._add_stack_children_for_target``,
+    ``_find_best_match``): the new case where it is the first menu's type, and otherwise
+    ``instance('commcaresession')/session/data/case_id``, a value the registration's session does not hold.
+    Formplayer sends the form to HQ before it runs the form's stack (``FormSubmissionHelper.processAndSubmitForm``:
+    ``processFormXml``, then ``doEndOfFormNav``). Contract: with the first menu's type it lands on Follow-ups' forms
+    with the new case chosen; with another type HQ holds the new case, and the end of form navigation fails on that
+    read, so Formplayer answers the submission with an error and no next screen (``executeStep``,
+    ``getErrorResponse``). Plausible failures: a landing on a list or on the new case of another type, which would
+    make the refusal of this return in Nova a refusal of something Web Apps runs, and a lost registration."""
+    from proof.formplayer.walk import questions
+    from proof.webapps import hq as webapps_hq
+
+    other = host_type != "household"
+    document = formplayer_documents["hq-menus"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _register_under_a_first_menu(project, host_type)
+        with project.released(formplayer_runner, label=f"register-{host_type}") as served, served.run("register"):
+            web = apps.web(formplayer_runner, served)
+            root = web.navigate([])
+            assert screen_kind(root) == "commands", root
+            host = next(index for index, row in enumerate(root["commands"]) if row["displayText"] == "Follow-ups")
+            listed = web.navigate([str(host)])
+            assert screen_kind(listed) == "entities" and len(listed["actions"]) == 1, listed
+            form = web.navigate([*map(str, listed["selections"]), "action 0"])
+            assert screen_kind(form) == "form", form
+            (name,) = [node for node in questions(form["tree"]) if node.get("binding") == "/data/head_name"]
+            submitted = web.submit(form["session_id"], {name["ix"]: "Asha"})
+            received = [etree.fromstring(one.instance) for one in served.hq.submissions]
+            landed = submitted.get("nextScreen")
+            evidence(f"register-return-{host_type}", {
+                "root": _landing(root), "list": _landing(listed), "submitted": submitted,
+                "received": [etree.tostring(one, encoding="unicode") for one in received],
+            })
+    (receipt,) = received
+    (created,) = receipt.xpath("//*[local-name()='case']/@case_id")
+    assert receipt.xpath("string(//*[local-name()='case_type'])") == host_type, etree.tostring(receipt)
+    if other:
+        assert submitted["status"] == "error" and landed is None, submitted
+        message = submitted["notification"]["message"]
+        assert "instance(commcaresession)/session/data/case_id" in message, submitted
+    else:
+        assert submitted["status"] == "success", submitted
+        assert screen_kind(landed) == "commands", landed
+        assert [row["displayText"] for row in landed["commands"]] == ["Followup Form"], landed
+        assert created in map(str, landed["selections"]), landed

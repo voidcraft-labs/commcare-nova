@@ -1,4 +1,4 @@
-import { getAppDb } from "@/lib/db/pg";
+import { getAppDb, withAppTx } from "@/lib/db/pg";
 import "server-only";
 
 import { gzipSync } from "node:zlib";
@@ -6,7 +6,7 @@ import {
 	greatestFoldBaselineSeq,
 	loadCanonicalBlueprintAtSequence,
 } from "@/lib/agent/change-set/baseLoader";
-import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
+import { dataAccessLost, type ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import type { HqApplication } from "@/lib/commcare";
 import { changesUnownedAndroidApps } from "@/lib/commcare/androidAppDependencies";
@@ -36,6 +36,11 @@ import {
 } from "@/lib/commcare/hq/locations";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
 import {
+	assignedLookupRevisionBinding,
+	readAssignedLookupRevision,
+	readLookupOwnershipRevision,
+} from "@/lib/commcare/hq/lookupRestore";
+import {
 	FIXTURE_UPLOAD_PARTIAL_CODE,
 	type FixtureUploadRefusal,
 	LOOKUP_ROWS_READ_CONCURRENCY,
@@ -47,11 +52,7 @@ import {
 	placePatch,
 } from "@/lib/commcare/hq/placeTransfer";
 import { sourceCapturesLocation } from "@/lib/commcare/locationCapture";
-import {
-	type LookupWireNaming,
-	lookupWireNaming,
-} from "@/lib/commcare/lookup/naming";
-import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
+import { projectedBulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import { mediaMembers } from "@/lib/commcare/multimedia/streamMedia";
 import { mediaUploadBatches } from "@/lib/commcare/multimedia/uploadBatches";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
@@ -62,6 +63,7 @@ import {
 	buildProfileLanguageGaps,
 	publishedLanguageCodes,
 } from "@/lib/commcare/targetBuildProfiles";
+import { missingTargetLogoCarriers } from "@/lib/commcare/targetLogoRefs";
 import { compareToVersionFloor } from "@/lib/commcare/versionFloor";
 import { getHqCredentials } from "@/lib/db/settings";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
@@ -74,15 +76,18 @@ import {
 } from "@/lib/domain";
 import { appSettingsSchema } from "@/lib/domain/blueprint";
 import { appLocalizationSchema } from "@/lib/domain/localization";
+import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { describeCarrier, walkAssetRefs } from "@/lib/domain/mediaRefs";
 import { projectSearchDependencies } from "@/lib/domain/projectSearches";
 import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
-import { verifyAssignmentWitness } from "@/lib/export/privateAssignments";
+import {
+	authorizeAssignmentExport,
+	verifyAssignmentWitness,
+} from "@/lib/export/privateAssignments";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import { getLookupDefinitions } from "@/lib/lookup/service";
-import type { LookupTableDefinition } from "@/lib/lookup/types";
-import { assetWirePaths, resolveMediaManifest } from "@/lib/media/manifest";
+import { assetWirePaths } from "@/lib/media/manifest";
 import { reportMediaAttach } from "@/lib/media/uploadOutcome";
 import {
 	readOrganization,
@@ -108,6 +113,9 @@ import {
 import type { WebAppsChange } from "@/lib/publish/webApps";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
+import { keyedCaseObservationsForTarget } from "./adoption";
+import { verifyAssignedChoices } from "./assignedChoices";
+import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
 import { attachmentUrlTarget } from "./attachmentTarget";
 import {
 	asksSaveToCase,
@@ -171,16 +179,24 @@ import { intermediateInstallationDoc } from "./installationProfileSuperset";
 import { readLookupReceipt } from "./largeLookupReceipt";
 import { observedMenuLayoutOwnership } from "./legacyMenuLayouts";
 import type { PlannedPlacePush } from "./locationResourcePlan";
+import { lookupRewriteReaders } from "./lookupJsonCoordination";
 import {
 	hqLookupJsonPort,
 	type LookupJsonPublishResult,
 	type LookupJsonStop,
 	publishLookupTableJson,
+	verifyLookupJsonHandoff,
 } from "./lookupJsonExecutor";
 import {
+	beginLookupJsonWriteBatch,
+	confirmLookupJsonComparison,
+	discardLookupJsonComparison,
 	type LookupJsonDestinationKey,
+	markLookupJsonPublishVerified,
 	readLookupJsonDestination,
+	saveLookupJsonComparison,
 } from "./lookupJsonLedger";
+import { verifyRetainedLookupPublish } from "./lookupJsonRetainedVerification";
 import { prepareMediaBatch, readMediaReceipt } from "./mediaReceipt";
 import { observeDeployment } from "./observe";
 import { placementMoveOffer, placementMoveOfferView } from "./placementMoves";
@@ -205,6 +221,10 @@ import {
 	runDeploymentPreflight,
 	versionBelowFloorFailure,
 } from "./preflight";
+import { previousInstallationDoc } from "./previousInstallation";
+import { projectedTargetMedia } from "./projectedMedia";
+import { projectLookupNaming } from "./projectLookupNaming";
+import { retainedLookupAssignmentWriter } from "./publishRetainedLookupAssignments";
 import {
 	APP_CHANGED_DURING_PUBLISH_WARNING,
 	APP_PREVIEW_NOTE,
@@ -239,6 +259,7 @@ import {
 } from "./stateMachine";
 import {
 	type AdmittedRecord,
+	acceptAdoptedLookupJsonDiscard,
 	admitAppCreate,
 	admitAppWrite,
 	admitLookupJsonWrite,
@@ -251,14 +272,17 @@ import {
 	type DeploymentScope,
 	type DeploymentTargetKey,
 	deploymentAppDeletion,
+	dispatchLookupJsonWrite,
 	endDeployment,
 	finishAcknowledgedInstallationImport,
 	finishDeploymentContentWrite,
+	finishManualLookupJsonPublish,
 	foldDeploymentAttempt,
 	type HeldTargetFacts,
 	holdTargetFacts,
 	type LandedResource,
 	LOOKUP_JSON_HOLD_MS,
+	type LookupJsonPublishReceipt,
 	markResourceBaselinesUnread,
 	type PublishWriteResponse,
 	publishManagementGrant,
@@ -277,6 +301,7 @@ import {
 	recordPushedResources,
 	recordRefreshedAppBaseline,
 	recordRemoteResource,
+	requestLookupRewrite,
 	settleLookupJsonWrite,
 	settleReleasedClaims,
 	settleRemoteWrites,
@@ -474,6 +499,7 @@ export interface PublishInput {
 	 */
 	readonly confirmWebApps?: boolean;
 	readonly confirmInstallationProfiles?: string;
+	readonly lookupContinuation?: string;
 	/**
 	 * Called once, after every blocking preflight edge has passed and just
 	 * before anything is sent. A caller that reports progress hooks in here
@@ -645,6 +671,9 @@ async function artifactLookupTables(
 				 * over from before a rename describes a different table. */
 				pushed: mapping?.pushedIdentity === definition.tag,
 				adopted: mapping?.ownership === "adopted",
+				...(definition.hq?.managedBy === "commcare-hq" && {
+					managedInHq: definition.hq.domain,
+				}),
 			};
 		});
 	} catch (error) {
@@ -807,38 +836,6 @@ export async function projectSpaceConfirmations(
 		deployment?.confirmations ?? [],
 		asksSaveToCase(needed) ? saveToCaseOfferView(doc) : null,
 	);
-}
-
-/**
- * What the tables `doc` reads are called on the wire, from the Project's
- * definitions in one snapshot, or `undefined` for an app that reads no
- * table, as `boundaryValidation.ts::prepareWithRegistry` names them, with
- * the definitions it was read from.
- */
-async function projectLookupNaming(
-	scope: DeploymentScope,
-	doc: BlueprintDoc,
-): Promise<
-	| {
-			readonly naming: LookupWireNaming;
-			readonly definitions: readonly LookupTableDefinition[];
-	  }
-	| undefined
-> {
-	const { tableIds } = extractLookupReferenceTargets(doc);
-	if (tableIds.length === 0) return undefined;
-	const snapshot = await getLookupDefinitions(
-		{
-			projectId: scope.projectId,
-			actorId: scope.actorUserId,
-			role: scope.role,
-		},
-		tableIds,
-	);
-	return {
-		naming: lookupWireNaming(snapshot.definitions),
-		definitions: snapshot.definitions,
-	};
 }
 
 /** The document's `save-to-case` move offer as a person sees it, or `null`. */
@@ -1200,6 +1197,10 @@ export async function publishAppToHq(
 				doc = record.doc;
 				seq = record.seq;
 				recorded += record.count;
+				// An archive reader pins the revision it was authorized to
+				// read. These holds are this publisher's own commit, so run
+				// preflight at its new head before opening an outbound file.
+				if (run.ready.prepared.lookupSnapshot.streamedTables?.size) continue;
 				preflight = run;
 				break;
 			}
@@ -1382,19 +1383,19 @@ export async function publishAppToHq(
 						return failed(
 							"Nova needs the app’s previous published languages to prepare this change. Keep the old languages in Nova, publish the new ones, and then update the installation profiles.",
 						);
-					const prior = await withDeploymentReadSnapshot(
+					const prior = await previousInstallationDoc(
 						input.scope,
-						"edit",
-						({ db }) =>
-							loadCanonicalBlueprintAtSequence(db, {
-								appId: input.scope.appId,
-								seq: revision,
-								expectedDigest: null,
-							}),
+						ready.appBaseline.foldBinding,
+						revision,
+						{ doc, seq },
 					);
-					if (prior.projectId !== input.scope.projectId)
+					if (prior.kind !== "ok")
 						return failed(
-							"The previous installation belonged to another Project. Keep the old languages in the app until you have updated its profiles.",
+							prior.kind === "moved"
+								? "The previous installation belonged to another Project. Keep the old languages in the app until you have updated its profiles."
+								: prior.kind === "changed"
+									? "The app’s previous publish changed while Nova was reading its languages. Publish again to prepare this change."
+									: "Nova needs the app’s previous published languages to prepare this change. Keep the old languages in Nova, publish the new ones, and then update the installation profiles.",
 						);
 					const intermediate = intermediateInstallationDoc(
 						doc,
@@ -1424,9 +1425,10 @@ export async function publishAppToHq(
 		/* Only the files HQ can match to app content will be sent. Check their
 		 * complete Project bytes, one stream at a time, before creating even a
 		 * shell. The upload reopens the same immutable GCS generations. */
-		const bulkAssets = bulkUploadAssets(
+		const bulkAssets = projectedBulkUploadAssets(
 			ready.prepared.doc,
 			ready.prepared.assets,
+			ready.prepared,
 		);
 		for (const asset of bulkAssets.values()) {
 			if (!asset.byteSource) continue;
@@ -1509,6 +1511,7 @@ export async function publishAppToHq(
 		const published = publishedMediaFiles(bulkAssets);
 		// This generation becomes durable only if a write is admitted.
 		const contentGeneration = crypto.randomUUID();
+		const lookupContinuation = input.lookupContinuation ?? crypto.randomUUID();
 		let entryPointManifest: PublishedEntryPointManifest | null = null;
 		let acknowledgedInstallationWrite:
 			| { writeId: string; remoteAppId: string }
@@ -1546,6 +1549,10 @@ export async function publishAppToHq(
 					refusal: {
 						phase,
 						failure,
+						...((failure.code === "hq_lookup_publish_checkpoint" ||
+							failure.code === "hq_lookup_coordination_needed") && {
+							lookupContinuation,
+						}),
 						resourceConflicts: [],
 						remoteChanges: [],
 						confirmationsNeeded: [],
@@ -1891,6 +1898,7 @@ export async function publishAppToHq(
 			 * first, each one request at a time. Each is recorded as Nova's as
 			 * soon as its table is there, so a refusal later in the push still
 			 * leaves Nova owning what it made. */
+			let lookupJsonReceipt: LookupJsonPublishReceipt | undefined;
 			if (!resumed && lookupJsonPush !== null) {
 				const pushed = await pushLookupTablesJson(
 					input.scope,
@@ -1902,11 +1910,13 @@ export async function publishAppToHq(
 					fence,
 					contentGeneration,
 					letOut,
+					{ continuation: lookupContinuation, confirmedChanges },
 				);
 				if (pushed.recorded !== null) deployment = goOnFrom(pushed.recorded);
 				earlierLookups.push(...pushed.mapped);
 				if (pushed.failure !== null)
 					return await refused("resources", pushed.failure);
+				lookupJsonReceipt = pushed.receipt;
 			}
 			const pendingFiles: (typeof files)[number][] = [];
 			if (!resumed && lookupPush)
@@ -2081,6 +2091,8 @@ export async function publishAppToHq(
 					lookupJsonPush !== null ||
 					locationPush !== null ||
 					source.buildProfiles.length ||
+					missingTargetLogoCarriers(prepared.doc, prepared.assets, null)
+						.length > 0 ||
 					Object.keys(doc.appSettings.installationProfiles ?? {}).length ||
 					transition)
 			) {
@@ -2126,6 +2138,18 @@ export async function publishAppToHq(
 						hqAppSourceReadFailure(read, domain, createdApp),
 					);
 				}
+				const lostLogoCarriers = missingTargetLogoCarriers(
+					prepared.doc,
+					prepared.assets,
+					read.source,
+				);
+				if (lostLogoCarriers.length)
+					return await refused(
+						"upload",
+						appNotReadyFailure(
+							"The uploaded logo that carries a translated image changed in CommCare HQ. You can bring in the latest HQ changes or choose another image.",
+						),
+					);
 				const second = normalizeHqAppSource(read.source.raw);
 				if ("malformed" in second) {
 					return await refused(
@@ -2245,6 +2269,55 @@ export async function publishAppToHq(
 				source = read.source;
 			}
 
+			if (!resumed && prepared.assignedChoiceDelivery?.size) {
+				const expected = prepared.assignedChoiceDelivery;
+				const installed = new Map<LookupTableId, { id: string; tag: string }>();
+				for (const { tableId, tag } of prepared.lookupNaming?.tables ?? []) {
+					if (!expected.has(tableId)) continue;
+					const definition = prepared.lookupSnapshot.definitions.find(
+						({ id }) => id === tableId,
+					);
+					if (definition?.hq?.managedBy === "commcare-hq") continue;
+					const mapping = deployment.active.find(
+						(item) =>
+							item.kind === "lookup-table" &&
+							item.novaResourceId === tableId &&
+							item.pushedIdentity === tag,
+					);
+					if (mapping) installed.set(tableId, { id: mapping.remoteId, tag });
+				}
+				const workerChoices = await verifyAssignedChoices({
+					doc: prepared.doc,
+					snapshot: prepared.lookupSnapshot,
+					creds,
+					domain,
+					targetAppId: appId,
+					owned: new Map(),
+					workbooks: new Map(
+						prepared.streamedTables?.map((table) => [
+							table.definition.id,
+							table,
+						]),
+					),
+					installed,
+				});
+				const problems = [...workerChoices.findings.values()]
+					.flat()
+					.map(userFacingError);
+				if (
+					problems.length ||
+					[...expected].some(
+						([id, receipt]) => workerChoices.delivery.get(id) !== receipt,
+					)
+				)
+					return await refused("resources", {
+						code: "hq_resource_state_unknown",
+						message:
+							"Nova could not verify the lookup choices workers receive before sending the app. You can check the table and worker assignments in CommCare HQ and publish again.",
+						details: problems,
+					});
+			}
+
 			// ── Send it ─────────────────────────────────────────────────────
 			// The upload consumes the exact prepared generation preflight
 			// validated, so the bytes that passed are the bytes that go out.
@@ -2289,6 +2362,7 @@ export async function publishAppToHq(
 						...fence,
 						remoteAppId: appId,
 						observedPushToken: importMapping.pushToken,
+						lookupJsonReceipt,
 						comparedReview: importMapping.reviewGeneration ?? null,
 						comparedSource,
 						comparedFiles,
@@ -2305,6 +2379,8 @@ export async function publishAppToHq(
 						expectedInstallationMapping: installationClaim?.mapping,
 						requireHqImport: requireProfileImport,
 					});
+			if (importAdmission?.kind === "lookup-moved")
+				return await refused("resources", lookupJsonBatchMoved());
 			if (importAdmission && importAdmission.kind !== "admitted") {
 				return await refused("upload", APP_CHANGED_WHILE_PUBLISHING);
 			}
@@ -2697,6 +2773,17 @@ export async function publishAppToHq(
 					domain: target.domain,
 					appId: result.appId,
 				});
+			const caseKeyAliases =
+				pushBaseline.write.origin === "push"
+					? [
+							...keyedCaseObservationsForTarget(
+								prepared.doc,
+								targetIdentity.keyedCaseIds,
+								targetIdentity.caseKeyWires,
+							).values(),
+						]
+					: [];
+
 			const imported = await recordRemoteResource(
 				input.scope,
 				target,
@@ -2749,6 +2836,7 @@ export async function publishAppToHq(
 					remoteRevision: acceptedVersion,
 					uploadedAt: new Date().toISOString(),
 					baseline: pushBaseline.write,
+					caseKeyAliases,
 					offeredLogoContentHash: logoStep?.contentHash ?? null,
 					/* A failed read leaves the column as an earlier publish wrote it,
 					 * and never blocks: the flag only decides a `.ccz`'s empty-list text. */
@@ -3829,6 +3917,30 @@ async function pushLookupTables(
 	 * preflight is CommCare HQ's again, and writing it would replace what a
 	 * person chose to leave there, so nothing is sent; otherwise a hand-back
 	 * of any table the workbook carries waits until the upload has settled. */
+	for (const push of plan.pushes) {
+		const before = plan.assignedTargets.get(push.tableId);
+		if (!before) continue;
+		const current = await readAssignedLookupRevision(
+			creds,
+			domain,
+			before.table,
+			{
+				binding: assignedLookupRevisionBinding(before.table),
+				since: before.cursor,
+			},
+		);
+		if ("success" in current || current.changed)
+			return {
+				failure: {
+					code: "hq_resource_state_unknown",
+					message: `The assigned lookup table “${plan.names.get(push.tableId) ?? push.tag}” changed or could not be verified before sending. You can review it in CommCare HQ and publish again.`,
+					details: [],
+				},
+				recorded: null,
+				readBackFailed: false,
+				warnings: [],
+			};
+	}
 	const admission = await checkWorkbookHandoff(
 		scope,
 		target,
@@ -3996,7 +4108,17 @@ async function pushLookupTables(
 				lookupTableMadeAgainWarning(plan.names.get(push.tableId) ?? push.tag),
 			);
 		}
-		const canonical = rows.canonical;
+		const revision = landed.isGlobal
+			? undefined
+			: await readAssignedLookupRevision(creds, domain, landed, {
+					binding: assignedLookupRevisionBinding(landed),
+				});
+		const canonical =
+			revision && !("success" in revision)
+				? { ...rows.canonical, assignmentCursor: revision.cursor }
+				: rows.canonical;
+		if (!landed.isGlobal && canonical.assignmentCursor === undefined)
+			readBackFailed = true;
 		baselines.push({
 			origin: "push",
 			kind: "lookup-table",
@@ -4146,21 +4268,73 @@ export async function pushLookupTablesJson(
 	fence: DeploymentFence,
 	contentGeneration: string | undefined,
 	letOut: string[],
-	manualInstall = false,
+	options: {
+		readonly continuation: string;
+		readonly manualInstall?: boolean;
+		readonly confirmedChanges?: readonly DeploymentRemoteChange[];
+	},
 ): Promise<{
 	readonly failure: DeploymentFailure | null;
 	readonly recorded: RecordAnswer | null;
 	readonly mapped: readonly { novaResourceId: string; remoteId: string }[];
+	readonly receipt?: LookupJsonPublishReceipt;
 }> {
+	const { continuation, manualInstall = false } = options;
 	const db = await getAppDb();
 	const mapped: { novaResourceId: string; remoteId: string }[] = [];
-	const pagedWave = { requests: 200, until: Date.now() + 150_000 };
+	const started = Date.now();
+	const pagedWave = { requests: 200, until: started + 150_000 };
 	const waveDeadline =
 		manualInstall || plan.tables.some((table) => table.pagedBytes !== undefined)
 			? AbortSignal.timeout(240_000)
 			: undefined;
+	const batchPlan = canonicalJsonDigest(
+		plan.tables.map((table) => [
+			table.tableId,
+			plan.authority.tables.get(table.tableId),
+		]),
+	);
+	const completed: { key: LookupJsonDestinationKey; binding: string }[] = [];
 	let recorded: RecordAnswer | null = null;
-	for (const table of plan.tables) {
+	if (!manualInstall) {
+		const standing = await admitWorkbookWrite(scope, target, {
+			...fence,
+			tableIds: plan.tables.map(({ tableId }) => tableId),
+			authority: plan.authority,
+			observedOnly: true,
+		});
+		if (standing.kind !== "admitted") {
+			const names = plan.tables
+				.filter(
+					(table) =>
+						standing.kind !== "handed-back" ||
+						standing.tags.includes(table.tag),
+				)
+				.map((table) => table.name);
+			return {
+				failure: {
+					...lookupJsonStopFailure(
+						{
+							kind: "admission",
+							reason:
+								standing.kind === "handed-back" ? "handed-back" : "changed",
+						},
+						names.join(", "),
+						domain,
+						createdApp,
+						manualInstall,
+					),
+					details: names,
+				},
+				recorded,
+				mapped,
+			};
+		}
+	}
+	const passes = plan.tables.map((table) => ({ table, handoff: false }));
+	if (plan.tables.length > 1)
+		passes.push(...plan.tables.map((table) => ({ table, handoff: true })));
+	for (const { table, handoff } of passes) {
 		const bounded = manualInstall || table.pagedBytes !== undefined;
 		const key: LookupJsonDestinationKey = {
 			projectId: scope.projectId,
@@ -4168,10 +4342,84 @@ export async function pushLookupTablesJson(
 			domain,
 			tableId: table.tableId,
 		};
+		const workBinding = canonicalJsonDigest([
+			continuation,
+			scope.appId,
+			scope.actorUserId,
+			plan.authority.connectionDigest,
+			plan.authority.grantBinding,
+			batchPlan,
+			table.tableId,
+			fence.expectedEndings,
+		]);
+		const handoffBinding = canonicalJsonDigest([
+			workBinding,
+			"independent-handoff",
+		]);
+		const writeBatchBinding = handoff ? handoffBinding : workBinding;
+		const confirmedDiscard = options.confirmedChanges?.find(
+			(change) =>
+				change.kind === "lookup-table" &&
+				change.novaResourceId === table.tableId,
+		);
+		const adoption = table.adoption;
+
+		const assignment = plan.authority.tables.get(table.tableId)?.assignment;
+		const authorizeRetained = async (
+			tx: Parameters<typeof authorizeAssignmentExport>[0],
+		) => {
+			const current = await authorizeAssignmentExport(
+				tx,
+				scope,
+				plan.authority.grant,
+				{ server: target.server, domain },
+				"publish",
+				plan.authority.connectionDigest,
+			);
+			if (current !== plan.authority.grantBinding) return dataAccessLost();
+		};
+		const checkAssignees =
+			assignment &&
+			(() =>
+				verifyAssignmentWitness(
+					{
+						scope,
+						target: { server: target.server, domain },
+						grant: plan.authority.grant,
+						purpose: "publish",
+					},
+					{ target: { server: target.server, domain }, tables: [assignment] },
+					true,
+				));
+		const ready = await readLookupJsonDestination(db, key, {
+			includeRows: false,
+		});
+		const readers = ready.mayHaveLiveReaders
+			? await lookupRewriteReaders(db, scope.projectId, table.tableId)
+			: undefined;
+		const rewriteBinding = canonicalJsonDigest([
+			"lookup-rewrite",
+			scope.appId,
+			scope.actorUserId,
+			plan.authority.connectionDigest,
+			plan.authority.grantBinding,
+			batchPlan,
+			table.tableId,
+			fence.expectedEndings,
+			readers?.readerDigest ?? null,
+		]);
+		const reuse =
+			ready.open === null &&
+			!ready.pendingFixtureActivation &&
+			ready.ledger?.tag === table.tag &&
+			(ready.verifiedPublishBinding === handoffBinding ||
+				(!handoff &&
+					table.pagedBytes !== undefined &&
+					ready.verifiedPublishBinding === workBinding));
 		const admitted: string[] = [];
 		let result: LookupJsonPublishResult;
 		try {
-			result = await publishLookupTableJson({
+			const request: Parameters<typeof publishLookupTableJson>[0] = {
 				hq: hqLookupJsonPort(
 					creds,
 					domain,
@@ -4181,7 +4429,12 @@ export async function pushLookupTablesJson(
 				),
 				journal: {
 					read: () => readLookupJsonDestination(db, key),
-					admit: async (entry, expectedRevision) => {
+					admit: async (
+						entry,
+						expectedRevision,
+						batchBinding,
+						coordinatedBinding,
+					) => {
 						const admission = await admitLookupJsonWrite(scope, target, {
 							...fence,
 							...(letOut.length === 0 && {
@@ -4192,6 +4445,8 @@ export async function pushLookupTablesJson(
 							authority: plan.authority,
 							entry,
 							expectedRevision,
+							writeBatchBinding: batchBinding,
+							rewriteBinding: coordinatedBinding,
 						});
 						if (admission.kind === "admitted") {
 							letOut.push(...admission.writeIds);
@@ -4199,14 +4454,169 @@ export async function pushLookupTablesJson(
 						}
 						return admission;
 					},
+					dispatch: (operationId, writeIds) =>
+						dispatchLookupJsonWrite(key, operationId, writeIds),
 					settle: (operationId, settlement, writes) =>
 						settleLookupJsonWrite(key, operationId, settlement, writes),
 				},
 				definition: table.definition,
 				rows: table.rows,
+				...(table.retainedPolicy && {
+					retained: {
+						global: table.retainedPolicy.global,
+						desiredGlobal: table.desiredGlobal,
+						checkBeforeWrites: checkAssignees,
+						...(table.assignmentChange &&
+							table.retainedOwnerDigest && {
+								assignmentDigest: table.retainedOwnerDigest,
+								assignmentRows: new Set(table.assignmentChange.rows),
+								...retainedLookupAssignmentWriter({
+									creds,
+									key,
+									desired: table,
+									authorize: authorizeRetained,
+									since: table.verifiedOwnershipCursor,
+									ownerDigest: table.retainedOwnerDigest,
+									change: table.assignmentChange,
+									cancel: waveDeadline,
+									holdMs: LOOKUP_JSON_HOLD_MS,
+									journal: () => request.journal,
+								}),
+							}),
+						async verifyPriorOwnership(native) {
+							const since = table.verifiedOwnershipCursor;
+							if (!since) return { kind: "not-verified" };
+							const current = await readLookupOwnershipRevision(
+								creds,
+								domain,
+								native,
+								{
+									binding: assignedLookupRevisionBinding(native),
+									since,
+									work: workbookWorkerRestoreBudget,
+									cancel: waveDeadline,
+									authorizeSend: () => withAppTx(authorizeRetained),
+								},
+							);
+							if ("success" in current)
+								return { kind: "read-failed", error: current };
+							return current.changed ? { kind: "not-verified" } : null;
+						},
+						verify: async (native, revision) => {
+							const current = await readLookupJsonDestination(db, key, {
+								includeRows: false,
+							});
+							if (current.revision !== revision || !current.retainedPolicy)
+								return { kind: "checkpoint" };
+							return verifyRetainedLookupPublish({
+								creds,
+								key,
+								table: native,
+								revision,
+								policy: current.retainedPolicy,
+								definition: table.definition,
+								rows: table.rows,
+								fixtureWitness: table.fixtureWitness,
+								authorize: authorizeRetained,
+								cancel: bounded ? waveDeadline : undefined,
+							});
+						},
+					},
+				}),
+				...(!handoff &&
+					adoption &&
+					confirmedDiscard && {
+						discard: {
+							digest: confirmedDiscard.observedDigest,
+							remoteTableId: adoption.remoteId,
+							accept: (revision, rows) =>
+								acceptAdoptedLookupJsonDiscard(scope, target, {
+									...fence,
+									tableId: table.tableId,
+									authority: plan.authority,
+									observed: {
+										expectedRevision: revision,
+										remoteTableId: adoption.remoteId,
+										rows,
+									},
+								}),
+						},
+					}),
+				fixtureWitness: table.fixtureWitness,
 				holdMs: LOOKUP_JSON_HOLD_MS,
+				rewriteWindow: {
+					binding: rewriteBinding,
+					request: (revision, remoteTableId, changesExistingColumns) =>
+						requestLookupRewrite(scope, target, {
+							...fence,
+							manualInstall,
+							tableId: table.tableId,
+							authority: plan.authority,
+							binding: rewriteBinding,
+							revision,
+							remoteTableId,
+							changesExistingColumns,
+						}),
+				},
+				comparison: {
+					binding: writeBatchBinding,
+					until: Math.min(Date.now() + 70_000, started + 190_000),
+					save: (progress) => saveLookupJsonComparison(db, key, progress),
+					confirm: (progress, openId) =>
+						db
+							.transaction()
+							.execute((tx) =>
+								confirmLookupJsonComparison(tx, key, progress, openId),
+							),
+					discard: (progress) => discardLookupJsonComparison(db, key, progress),
+				},
+				writeBatch: {
+					binding: writeBatchBinding,
+					begin: (revision) =>
+						db
+							.transaction()
+							.execute((tx) =>
+								beginLookupJsonWriteBatch(tx, key, revision, writeBatchBinding),
+							),
+					end: (revision) =>
+						db
+							.transaction()
+							.execute((tx) =>
+								beginLookupJsonWriteBatch(
+									tx,
+									key,
+									revision,
+									null,
+									writeBatchBinding,
+								),
+							),
+					finish: (revision) =>
+						db
+							.transaction()
+							.execute((tx) =>
+								markLookupJsonPublishVerified(
+									tx,
+									key,
+									revision,
+									writeBatchBinding,
+									rewriteBinding,
+									scope.actorUserId,
+								),
+							),
+				},
 				...(bounded && { writeBudget: pagedWave }),
-			});
+			};
+			if (reuse && ready.ledger) await checkAssignees?.();
+			result =
+				reuse && ready.ledger
+					? {
+							kind: "published",
+							remoteTableId: ready.ledger.remoteTableId,
+							writes: 0,
+						}
+					: handoff
+						? await verifyLookupJsonHandoff(request, workBinding)
+						: await publishLookupTableJson(request);
 			if (bounded) pagedWave.requests -= result.writes;
 		} catch (error) {
 			if (!(error instanceof LookupError)) throw error;
@@ -4216,7 +4626,11 @@ export async function pushLookupTablesJson(
 				mapped,
 			};
 		}
-		if (result.remoteTableId !== null) {
+		if (!handoff && result.remoteTableId !== null) {
+			const adoption =
+				table.adoption?.remoteId === result.remoteTableId
+					? table.adoption
+					: undefined;
 			recorded = await recordPushedResources(
 				scope,
 				target,
@@ -4225,10 +4639,10 @@ export async function pushLookupTablesJson(
 						kind: "lookup-table",
 						novaResourceId: table.tableId,
 						remoteId: result.remoteTableId,
-						ownership: "nova-created",
+						ownership: adoption ? "adopted" : "nova-created",
 						pushedIdentity: table.tag,
-						adoptedBy: null,
-						adoptedAt: null,
+						adoptedBy: adoption?.by ?? null,
+						adoptedAt: adoption?.at ?? null,
 						pushedRevision: null,
 						remoteRevision: null,
 					},
@@ -4266,8 +4680,25 @@ export async function pushLookupTablesJson(
 				recorded,
 				mapped,
 			};
+		if (handoff || plan.tables.length === 1)
+			completed.push({ key, binding: writeBatchBinding });
 	}
-	return { failure: null, recorded, mapped };
+	const receipt = { authority: plan.authority, completed };
+	if (manualInstall) {
+		if (!(await finishManualLookupJsonPublish(scope, target, fence, receipt)))
+			return { failure: lookupJsonBatchMoved(), recorded, mapped };
+		return { failure: null, recorded, mapped };
+	}
+	return { failure: null, recorded, mapped, receipt };
+}
+
+function lookupJsonBatchMoved(): DeploymentFailure {
+	return {
+		code: "hq_lookup_publish_checkpoint",
+		message:
+			"A lookup table changed while Nova was checking this publish. You can continue to check the current tables.",
+		details: [],
+	};
 }
 
 export function lookupJsonWritePermissionFailure(
@@ -4301,6 +4732,28 @@ function lookupJsonStopFailure(
 	const retry = manualInstall ? "review the install again" : "publish again";
 	const retryFromNewFile = manualInstall ? "download a new import file" : retry;
 	const operation = manualInstall ? "request" : "publish";
+	if (stop.kind === "rewrite-window" && stop.replaced) {
+		const why =
+			stop.replaced === "changed"
+				? `The update to “${name}” on “${domain}” changed after you started its window, and that window covers only the earlier update,`
+				: stop.replaced === "readers"
+					? `The apps that use “${name}” changed after you started the window for updating it on “${domain}”, and that window covers only the apps it was started for,`
+					: `You started the window for updating “${name}” on “${domain}” from another ${operation} of the same update, and a window covers only the ${operation} it was started for,`;
+		return {
+			code: "hq_lookup_coordination_needed",
+			message: `${why} ${stopped} Nova ended that window. While edits and syncs stay paused, you can start a window for this ${operation} on the table’s Project data page, then ${manualInstall ? "continue installing" : "publish again"}.`,
+			details: [name],
+		};
+	}
+	if (
+		stop.kind === "rewrite-window" ||
+		(stop.kind === "admission" && stop.reason === "rewrite-window")
+	)
+		return {
+			code: "hq_lookup_coordination_needed",
+			message: `The update to “${name}” on “${domain}” needs a time when workers aren’t syncing and nobody is editing the table. Once everyone is ready, you can start that window on the table’s Project data page and ${manualInstall ? "continue installing" : "publish again"}.`,
+			details: [name],
+		};
 	switch (stop.kind) {
 		case "review":
 			switch (stop.reason) {
@@ -4339,11 +4792,23 @@ function lookupJsonStopFailure(
 		case "read-failed":
 			return {
 				code: "hq_resource_state_unknown",
-				message: `Nova couldn't confirm a change it sent to the lookup table “${name}” on “${domain}”, ${stopped} It sends nothing more to that table until it can read what CommCare HQ holds. You can ${retry} in a few minutes.`,
+				message: `Nova couldn’t verify the lookup table “${name}” on “${domain}”, ${stopped} It checks what CommCare HQ holds before sending any further changes. You can ${retry} in a few minutes.`,
+				details: [name],
+			};
+		case "unnamed-row":
+		case "unnamed-table":
+			return {
+				code: "hq_resource_state_unknown",
+				message: `CommCare HQ did not confirm the new ${stop.kind === "unnamed-row" ? "row" : "table"} for “${name}” on “${domain}”, ${stopped} You can review the interrupted publish on the table’s Project data page, then ${retry}.`,
+				details: [name],
+			};
+		case "assignment-receipt":
+			return {
+				code: "hq_resource_state_unknown",
+				message: `Nova couldn't confirm the row assignments for “${name}” on “${domain}”, ${stopped} You can review a fresh workbook on the table’s Project data page before you ${retry}.`,
 				details: [name],
 			};
 		case "unexpected-outcome":
-		case "unnamed-row":
 		case "not-verified":
 			return {
 				code: "hq_resource_state_unknown",
@@ -4353,7 +4818,13 @@ function lookupJsonStopFailure(
 		case "checkpoint":
 			return {
 				code: "hq_lookup_publish_checkpoint",
-				message: `Nova saved its progress sending “${name}” to “${domain}”, ${stopped} ${manualInstall ? "Choose Continue installing to send the remaining rows." : "You can publish again to send the remaining rows."}`,
+				message: `Nova saved its progress on “${name}” in “${domain}”, ${stopped} ${manualInstall ? "Choose Continue installing to pick up where Nova stopped." : "You can publish again to pick up where Nova stopped."}`,
+				details: [name],
+			};
+		case "rewrite-window-held":
+			return {
+				code: "hq_resource_state_unknown",
+				message: `Someone else started a window for updating “${name}” on “${domain}”, and it is still running, ${stopped} You can ${retry} once their window ends.`,
 				details: [name],
 			};
 		case "busy":
@@ -4898,7 +5369,7 @@ async function uploadMediaBytes(
 				unmatched: unmatchedFiles.length,
 				unmatchedFiles,
 			},
-			assetWirePath: assetWirePaths(prepared.assets),
+			assetWirePath: assetWirePaths(prepared.assets, prepared.doc),
 			doc: prepared.doc,
 			logPrefix: "[deployment]",
 			logContext: { domain, hqAppId, appId },
@@ -5673,17 +6144,22 @@ async function compareWithHq(
 	) {
 		const head = await readOrganizationAuthoringSnapshot(scope);
 		const identity = await readTargetIdentity(scope, existing.deployment);
-		const manifest = await resolveMediaManifest(
-			head.blueprint,
-			scope.projectId,
-			{
-				withBytes: false,
-				heldPaths: exportIdentityOf(head.blueprint, identity).heldMediaPaths,
-			},
-		);
-		const published = publishedMediaFiles(
-			bulkUploadAssets(head.blueprint, manifest),
-		);
+		const manifest = await projectedTargetMedia({
+			doc: head.blueprint,
+			scope,
+			target: existing.deployment,
+			heldPaths: exportIdentityOf(head.blueprint, identity).heldMediaPaths,
+		});
+		/* Every file a saved document references is a ready file of its
+		 * Project (the commit's media admission,
+		 * `canonicalCommitKernel.ts::replaceExactMediaReferencesForApp`), so a
+		 * file the manifest lacks is Nova's own fault. It is no change made in
+		 * CommCare HQ, and is never answered as one. */
+		if (manifest === null)
+			throw new Error(
+				"A file this app's saved document references did not resolve in its Project, so Nova could not compare the app's files with CommCare HQ's. Look at lib/deployment/projectedMedia.ts::projectedTargetMedia and the media admission in lib/db/canonicalCommitKernel.ts.",
+			);
+		const published = publishedMediaFiles(manifest);
 		const removed = removedHqFiles(normalized.normalized, {
 			published,
 			recorded: baseline.mediaFiles,

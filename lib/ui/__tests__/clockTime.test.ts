@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { storageTimeValue } from "@/lib/domain/temporalValues";
+import { paddedTimeOfDay } from "@/lib/domain/temporalValues";
 import { formatClockTime, parseClockTime } from "../clockTime";
 
 describe("parseClockTime", () => {
@@ -52,6 +52,7 @@ describe("formatClockTime", () => {
 		// nothing. A projection that lost information would rewrite the
 		// answer every time someone tabbed through it.
 		for (const stored of [
+			"14:30:00.000",
 			"14:30:00.000Z",
 			"09:05:00.000Z",
 			"00:00:00.000Z",
@@ -63,7 +64,7 @@ describe("formatClockTime", () => {
 			if (shown === null) throw new Error(`Could not format ${stored}`);
 			const parsed = parseClockTime(shown);
 			if (parsed === null) throw new Error(`Could not parse ${shown}`);
-			expect(storageTimeValue(parsed)).toBe(stored);
+			expect(paddedTimeOfDay(parsed)).toBe(stored.replace(/Z$/, ""));
 		}
 	});
 

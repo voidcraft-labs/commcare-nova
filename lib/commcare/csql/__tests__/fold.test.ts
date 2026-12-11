@@ -3,6 +3,8 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { simpleSearchInputDef } from "@/lib/domain";
 import {
 	ancestorPath,
+	arith,
+	double,
 	eq,
 	exists,
 	gte,
@@ -71,6 +73,20 @@ const choices = (reads: CsqlRuntimeReads, ...taken: boolean[]) =>
 	);
 
 describe("foldCsqlRuntime", () => {
+	it("keeps a device calculation quoted inside a server double", () => {
+		const stamp = prop("patient", "bmi");
+		const condition = eq(
+			stamp,
+			double(arith("+", term(literal(20200406)), term(literal(1)))),
+		);
+		expect(
+			fold(condition, (reads) => ({
+				segments: segments(reads, "20200407"),
+				choices: {},
+			})),
+		).toEqual(eq(stamp, double(term(literal("20200407")))));
+	});
+
 	it("makes a runtime value a literal of its node's type", () => {
 		const predicate = gte(prop("patient", "visit_date"), today());
 		expect(
@@ -84,6 +100,22 @@ describe("foldCsqlRuntime", () => {
 				term({ kind: "literal", value: "2026-10-19", data_type: "date" }),
 			),
 		);
+	});
+
+	it("keeps a quoted runtime number’s Core spelling for a custom Search property", () => {
+		const property = prop("patient", "visit_date");
+		const calculated: Expression = {
+			kind: "arith",
+			op: "+",
+			left: term(literal(2147483648)),
+			right: term(literal(1)),
+		};
+		expect(
+			fold(eq(property, calculated), (reads) => {
+				expect(reads.segments).toHaveLength(1);
+				return { segments: segments(reads, "2.147483649E9"), choices: {} };
+			}),
+		).toEqual(eq(property, term(literal("2.147483649E9"))));
 	});
 
 	it("leaves a value the device has not given as it is", () => {
@@ -167,7 +199,7 @@ describe("foldCsqlRuntime", () => {
 		).toEqual({ kind: "match-none" });
 	});
 
-	it("splits a runtime selected value into its tokens", () => {
+	it("retains the exact runtime selection for the server index analyzer", () => {
 		const predicate: Expression = {
 			kind: "multi-select-contains",
 			property: { kind: "prop", caseType: "patient", property: "case_name" },
@@ -181,9 +213,37 @@ describe("foldCsqlRuntime", () => {
 			})),
 		).toEqual({
 			...predicate,
-			values: [
-				{ kind: "literal", value: "red" },
-				{ kind: "literal", value: "blue" },
+			values: [{ kind: "literal", value: " red\tblue  " }],
+		});
+	});
+
+	it("requires every runtime word in one entry alongside a fixed selection", () => {
+		const property = {
+			kind: "prop",
+			caseType: "patient",
+			property: "case_name",
+		} as const;
+		const fixed = { kind: "literal", value: "green" } as const;
+		const predicate: Expression = {
+			kind: "multi-select-contains",
+			property,
+			values: [term(ref("tags")), fixed],
+			quantifier: "all",
+		};
+		expect(
+			fold(predicate, (reads) => ({
+				segments: segments(reads, "red blue"),
+				choices: {},
+			})),
+		).toEqual({
+			kind: "and",
+			clauses: [
+				{
+					...predicate,
+					values: [{ kind: "literal", value: "red blue" }],
+					searchGrouped: true,
+				},
+				{ ...predicate, values: [fixed] },
 			],
 		});
 	});

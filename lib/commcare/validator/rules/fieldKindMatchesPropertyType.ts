@@ -18,10 +18,8 @@
  * theirs that holds them all (`ruleSets.ts::agreedStorageType`: `int` with
  * `decimal` on `decimal`, `text` with `single_select` on `text`), the type
  * inference gives the property. Writers that agree on no one type are saved
- * as text where text holds every one of them (a number, a date, text or a
- * choice, `ruleSets.ts::joinsAsText`) and no question opens on the
- * property's value through an answer class that casts it; such a question
- * is named in the finding (`details.castBy`).
+ * as text where text holds every one of them (`ruleSets.ts::joinsAsText`).
+ * A starting answer still casts the particular value the case supplies.
  *
  * App-scoped because the multi-writer disagreement check is by
  * definition cross-form: a `text` field and an `int` field that both
@@ -45,39 +43,47 @@
  *
  * A name counts as a write of `case_name`; an owner is no property a field
  * kind types, so the owner slot is outside the rule.
+ *
+ * The recorded opening day (`date_opened`) holds a day. A question a case
+ * change of Nova's own saves there gives a date. A Save to Case block from
+ * CommCare HQ's form builder saves any question there, and the rule holds
+ * the write the reading marked (`CaseOperationWrite.reservedName`, set where
+ * the write would be refused unmarked, `domain/caseWriteMark.ts::
+ * openingDayWriteNeedsMark`) as written, as the write's own slot does
+ * (`expression/context.ts::slotContext`, `savedScalar`). The mark is the
+ * document's own fact, never where a publish recorded the change is kept,
+ * so the same edit gets the same verdict before and after a publish. CommCare HQ's
+ * server parses the value as an ISO 8601 date and refuses the submission
+ * when it can't (`update_strategy.py::_convert_type_check_length`,
+ * `PROPERTY_TYPE_MAPPING["opened_on"]`), and Core keeps only a calendar day
+ * (`CaseXmlParser::updateCase`, `DateUtils.parseDate`), which the case store
+ * applies to each answer (`case-store/postgres/caseOpenedDate.ts`).
  */
 
 import {
 	type BlueprintDoc,
+	CASE_OPENED_DAY_PROPERTY,
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
+	caseWriteKeyOf,
 	entryCaseWriteViews,
 	type FieldKind,
 	isWritableStandardCaseProperty,
+	sameCaseWriteKey,
 	type Uuid,
 } from "@/lib/domain";
+import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
+import {
+	severalTypesOfBlockWrites,
+	textHeldBesideNumber,
+	textHoldDeclaration,
+} from "@/lib/domain/caseTypeFormula";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { agreedStorageType } from "@/lib/domain/expression/ruleSets";
 import { formOfField } from "@/lib/domain/fieldForm";
+import { operationCaseType } from "@/lib/domain/forms";
 import { valueKindPhrase } from "@/lib/domain/valueKindPhrases";
 import { type ValidationError, validationError } from "../errors";
-
-/** Whether a property declared `declared` holds the values a question of
- *  a kind giving `given` saves: its own type, an integer as a decimal, a
- *  choice as text, and a date and time as its day
- *  (`ruleSets.ts::isAnswerWriteAssignable`). */
-export function declaredTypeHolds(
-	given: CasePropertyDataType,
-	declared: CasePropertyDataType,
-): boolean {
-	return (
-		given === declared ||
-		(given === "int" && declared === "decimal") ||
-		(given === "single_select" && declared === "text") ||
-		(given === "single_select" && declared === "multi_select") ||
-		(given === "datetime" && declared === "date")
-	);
-}
 
 /**
  * Per-field-kind → the case-property `data_type` its values have. Thin
@@ -101,6 +107,12 @@ interface Writer {
 	fieldUuid: Uuid;
 	fieldId: string;
 	kind: FieldKind;
+	readonly calendarDay?: true;
+	readonly dataType?: CasePropertyDataType;
+	/** The case types the writing block may leave its case under, by its own
+	 *  type change or its create's chosen type, where there are several
+	 *  (`severalTypesOfBlockWrites`). */
+	readonly severalTypes?: ReadonlySet<string>;
 }
 
 export function fieldKindMatchesPropertyType(
@@ -124,8 +136,33 @@ export function fieldKindMatchesPropertyType(
 				if (field === undefined) continue;
 				for (const view of views) {
 					if (view.slot === "owner" || view.fromLinkedRecord) continue;
+					const operation = form.caseOperations?.find(
+						(one) => one.uuid === view.operationUuid,
+					);
+					// A `date_opened` leaf the reading of a Save to Case block marked
+					// is held as the block saves it, whatever the question's kind.
+					if (
+						view.slot === "write" &&
+						view.property === CASE_OPENED_DAY_PROPERTY &&
+						operation?.writes?.some(
+							(write) =>
+								write.reservedName === true &&
+								sameCaseWriteKey(caseWriteKeyOf(write), {
+									property: view.property,
+									...(view.via !== undefined && { via: view.via }),
+								}),
+						)
+					)
+						continue;
 					const key = encodeTupleKey(view.caseType, view.property);
 					const bucket = writersByTuple.get(key) ?? [];
+					const severalTypes =
+						view.slot === "write" && view.via === undefined && operation
+							? severalTypesOfBlockWrites(
+									operation,
+									operationCaseType(doc, formUuid, operation),
+								)
+							: undefined;
 					bucket.push({
 						moduleUuid,
 						moduleName: mod.name,
@@ -134,6 +171,13 @@ export function fieldKindMatchesPropertyType(
 						fieldUuid,
 						fieldId: field.id,
 						kind: field.kind,
+						...(view.calendarDay && { calendarDay: true }),
+						...(severalTypes !== undefined && { severalTypes }),
+						dataType: view.calendarDay
+							? isWritableStandardCaseProperty(view.property)
+								? "text"
+								: "date"
+							: expectedDataType(field.kind),
 					});
 					writersByTuple.set(key, bucket);
 				}
@@ -150,22 +194,43 @@ export function fieldKindMatchesPropertyType(
 		const ct = doc.caseTypes?.find((c) => c.name === caseType);
 		const property = ct?.properties.find((p) => p.name === propertyName);
 		// The two writable standard scalars are always text-shaped even when
-		// the catalog omits their implicit entries. An explicitly declared
+		// the catalog omits their implicit entries, and a case change saves the
+		// recorded opening day as a day, as the write's own slot types it
+		// (`expression/context.ts::slotContext`). An explicitly declared
 		// standard entry may carry authoring metadata/order, but may not
 		// redefine the row column's storage type.
 		const declaredType: CasePropertyDataType | undefined =
 			isWritableStandardCaseProperty(propertyName)
 				? "text"
-				: property?.data_type;
+				: propertyName === CASE_OPENED_DAY_PROPERTY
+					? "date"
+					: property?.data_type;
 
 		for (const writer of writers) {
-			const expected = expectedDataType(writer.kind);
+			const expected = writer.dataType;
 			if (expected === undefined) continue; // skipped kind — see expectedDataType
 
-			// (a) A declared data_type that can't hold the field's values.
+			// (a) A declared data_type that can't hold the field's values. A
+			// text answer in a block whose own type change, or whose create's
+			// chosen type, may leave its case under this type or one that holds the property as text keeps
+			// its text on each (`caseTypeFormula.ts::textHeldBesideNumber`).
 			if (
 				declaredType !== undefined &&
-				!declaredTypeHolds(expected, declaredType)
+				!declaredTypeHolds(expected, declaredType) &&
+				!(writer.calendarDay && declaredType === "text") &&
+				!(
+					expected === "text" &&
+					writer.severalTypes !== undefined &&
+					textHeldBesideNumber(
+						[...writer.severalTypes].map((type) =>
+							textHoldDeclaration(
+								doc.caseTypes
+									?.find(({ name }) => name === type)
+									?.properties.find(({ name }) => name === propertyName),
+							),
+						),
+					)
+				)
 			) {
 				errors.push(
 					validationError(
@@ -199,7 +264,7 @@ export function fieldKindMatchesPropertyType(
 		// participates in the conflict.
 		const expectedTypes = new Set<CasePropertyDataType>();
 		for (const writer of writers) {
-			const expected = expectedDataType(writer.kind);
+			const expected = writer.dataType;
 			if (expected !== undefined) expectedTypes.add(expected);
 		}
 		const agreement = inferExpressionTypes(doc)
@@ -221,7 +286,7 @@ export function fieldKindMatchesPropertyType(
 					? ""
 					: ` "${reader?.id ?? "A question"}" in "${(readerForm === undefined ? undefined : doc.forms[readerForm]?.name) ?? "another form"}" opens on its value as ${valueKindPhrase(castBy.type)}, so it can't be saved as text either.`;
 			for (const writer of writers) {
-				const expected = expectedDataType(writer.kind);
+				const expected = writer.dataType;
 				if (expected === undefined) continue;
 				errors.push(
 					validationError(

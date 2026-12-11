@@ -20,10 +20,20 @@
 
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
-import type { BlueprintDoc, CaseListConfig, CaseType } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	CaseListConfig,
+	CaseType,
+	Uuid,
+} from "@/lib/domain";
+import type { CalloutCommand } from "@/lib/domain/calloutCommand";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
 import type { Expression } from "@/lib/domain/expression";
 import type { CaseListSortChoice } from "@/lib/preview/caseListSortMenu";
 import {
@@ -41,6 +51,7 @@ import {
 import { viewerTimeZone } from "@/lib/preview/engine/caseDataBindingClient";
 import type {
 	CaseQueryConstraintContext,
+	DetailRecordPageRequest,
 	JsonValue,
 	LoadCaseCountResult,
 	LoadCaseDataResult,
@@ -52,6 +63,8 @@ import type {
 	RestoreParkedValuesResult,
 	SetParkedValuesDismissedResult,
 } from "@/lib/preview/engine/caseDataBindingTypes";
+import type { DeviceJournal } from "@/lib/preview/engine/deviceJournal";
+import type { PriorAndroidListLookup } from "@/lib/preview/engine/entrySessionData";
 import {
 	previewDeviceKey,
 	withNavigationWidth,
@@ -77,6 +90,28 @@ import {
 } from "@/lib/session/hooks";
 import { useOptionalBuilderSessionApi } from "@/lib/session/provider";
 import { viewerPositionStore } from "@/lib/session/viewerPosition";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
+import { previewWorkerCaseListOrderPlan } from "../engine/caseListOrder";
+import type { AndroidLookupOpening } from "../engine/formOpeningSnapshot";
+
+const subscribeToNoJournal = () => () => undefined;
+const noJournal = () => undefined;
+
+export function useDeviceJournal() {
+	const session = useOptionalBuilderSessionApi();
+	return useSyncExternalStore(
+		session?.subscribe ?? subscribeToNoJournal,
+		() => {
+			const state = session?.getState();
+			return state?.previewing &&
+				state.previewUnsyncedEntries?.run === state.previewSessionId &&
+				state.previewUnsyncedEntries.hasLocalCases === true
+				? state.previewUnsyncedEntries
+				: undefined;
+		},
+		noJournal,
+	);
+}
 
 function parentCaseSelectionKey(
 	parentCase: ParentCaseSelection | undefined,
@@ -219,6 +254,13 @@ export function useCases(args: {
 	defaultSearch?: boolean;
 	searchSubmission?: string;
 	previewRun?: string;
+	androidLookupReceipt?: string;
+	androidLookupDisplay?: "matches" | "all";
+	androidLookupCommand?: CalloutCommand;
+	androidLookupOpening?: AndroidLookupOpening;
+	androidLookupSelectedCases?: Readonly<Record<string, readonly string[]>>;
+	androidPriorLookupReceipts?: readonly PriorAndroidListLookup[];
+	androidLookupProfile?: Uuid;
 	retainSearchResult?: boolean;
 	/** What the device worked out for the search's `_xpath_query` rows,
 	 *  which the server folds (`useSearchCsqlRuntime`). */
@@ -264,11 +306,19 @@ export function useCases(args: {
 		defaultSearch = false,
 		searchSubmission,
 		previewRun,
+		androidLookupReceipt,
+		androidLookupDisplay,
+		androidLookupCommand,
+		androidLookupOpening,
+		androidLookupSelectedCases,
+		androidPriorLookupReceipts,
+		androidLookupProfile,
 		retainSearchResult,
 		csqlRuntime,
 		chosenCaseIds,
 		sortChoice,
 	} = args;
+	const journal = useDeviceJournal();
 	const caseIdsKey = caseIds === undefined ? "all" : caseIds.join("\u0001");
 	const pageOffset = page?.offset;
 	const pageLimit = page?.limit;
@@ -288,7 +338,16 @@ export function useCases(args: {
 	 * grouping and session values decide what the read returns. */
 	const device = usePreviewDevice();
 	const deviceKey = previewDeviceKey(device);
-	const readsHere = columnsReadHere(caseListConfig, "list");
+	const orderPlan = useMemo(() => {
+		if (!blueprint || !moduleUuid || !caseListConfig?.tile?.namedSlots)
+			return undefined;
+		const module = blueprint.modules[moduleUuid];
+		return (
+			module &&
+			previewWorkerCaseListOrderPlan(module, blueprint, caseListConfig)
+		);
+	}, [blueprint, moduleUuid, caseListConfig]);
+	const readsHere = columnsReadHere(caseListConfig, "list", orderPlan);
 	const positionMoves = useViewerPositionMoves();
 	const positionKey = readsHere ? positionMoves : "no-position";
 	const ready = Boolean(appId && caseType && accessPhase === "authorized");
@@ -300,7 +359,7 @@ export function useCases(args: {
 	 * re-reads through the case data revision and the settled rows stay on
 	 * screen. */
 	const requestIdentity = ready
-		? `${runtimeScopeId}\u0000${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${requestScopeKey}\u0000${replacementRevision}\u0000${pageOffset ?? "default"}\u0000${pageLimit ?? "default"}\u0000${personaUuid ?? "me"}\u0000${parentCaseSelectionKey(parentCase)}\u0000${caseIdsKey}\u0000${search}\u0000${defaultSearch}\u0000${deviceKey}\u0000${automaticSelection === true}\u0000${searchSubmission ?? ""}\u0000${previewRun ?? ""}`
+		? `${runtimeScopeId}\u0000${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${requestScopeKey}\u0000${replacementRevision}\u0000${pageOffset ?? "default"}\u0000${pageLimit ?? "default"}\u0000${personaUuid ?? "me"}\u0000${parentCaseSelectionKey(parentCase)}\u0000${caseIdsKey}\u0000${search}\u0000${defaultSearch}\u0000${deviceKey}\u0000${automaticSelection === true}\u0000${searchSubmission ?? ""}\u0000${previewRun ?? ""}\u0000${androidLookupReceipt ?? ""}\u0000${androidLookupDisplay ?? ""}\u0000${androidLookupCommand ? JSON.stringify(androidLookupCommand) : ""}\u0000${androidLookupProfile ?? ""}\u0000${androidLookupOpening?.evidence.signature ?? ""}\u0000${androidLookupSelectedCases ? canonicalJsonText(androidLookupSelectedCases) : ""}`
 		: "";
 	const reloadToken = useMemo(
 		() => [
@@ -314,9 +373,11 @@ export function useCases(args: {
 			parentCase,
 			caseTypes,
 			caseDataRevision,
+			journal,
 			positionKey,
 			csqlRuntime,
 			chosenCaseIds,
+			androidPriorLookupReceipts,
 			sortChoice,
 		],
 		[
@@ -330,9 +391,11 @@ export function useCases(args: {
 			parentCase,
 			caseTypes,
 			caseDataRevision,
+			journal,
 			positionKey,
 			csqlRuntime,
 			chosenCaseIds,
+			androidPriorLookupReceipts,
 			sortChoice,
 		],
 	);
@@ -386,6 +449,23 @@ export function useCases(args: {
 										searchSubmission,
 										...(previewRun !== undefined && { previewRun }),
 									}),
+								...(journal !== undefined && {
+									deviceJournal: {
+										run: journal.run,
+										generation: journal.generation,
+										last: journal.last,
+									},
+								}),
+								...(androidLookupReceipt !== undefined && {
+									androidLookupReceipt,
+									androidLookupDisplay,
+									androidLookupCommand,
+									androidLookupOpening,
+									androidLookupSelectedCases,
+									androidPriorLookupReceipts,
+									androidLookupProfile,
+									previewRun,
+								}),
 								...(csqlRuntime !== undefined && { csqlRuntime }),
 								...(chosenCaseIds !== undefined && { chosenCaseIds }),
 								...(sortChoice !== undefined &&
@@ -607,6 +687,8 @@ export function useMissingConnectionCount(args: {
 	appId: string | undefined;
 	caseType: string | undefined;
 	identifier: string | undefined;
+	test?: CaseTileConnectionTest;
+	predicates?: readonly CaseTileConnectionPredicate[];
 }): {
 	state: LoadingState<LoadCaseCountResult>;
 	fetching: boolean;
@@ -620,9 +702,11 @@ export function useMissingConnectionCount(args: {
 			loadMissingConnectionCountAction({
 				...ids,
 				identifier: identifier ?? "",
+				test: args.test,
+				predicates: args.predicates,
 			}),
 		settledKind: "count",
-		variant: `missing-connection:${identifier ?? ""}`,
+		variant: `missing-connection:${JSON.stringify([identifier, args.test, args.predicates])}`,
 		errorMessage: "Failed to count cases.",
 	});
 }
@@ -685,6 +769,7 @@ export function useCaseData(args: {
 	 *  detail columns read from the inline query's input instance. */
 	searchAnswers?: Readonly<Record<string, string>>;
 	resultDetail?: import("../engine/caseDataBindingTypes").SearchResultDetailOpening;
+	detailPage?: DetailRecordPageRequest;
 }): {
 	state: LoadingState<LoadCaseDataResult>;
 	reload: () => Promise<void>;
@@ -707,8 +792,10 @@ export function useCaseData(args: {
 		positionScreen,
 		searchAnswers,
 		resultDetail,
+		detailPage,
 		language,
 	} = args;
+	const journal = useDeviceJournal();
 	const searchAnswersKey =
 		searchAnswers === undefined ? "" : JSON.stringify(searchAnswers);
 	const sendsPosition =
@@ -732,14 +819,28 @@ export function useCaseData(args: {
 	 * case/revision for that one render would let a case-loading form submit an
 	 * identity that has already been replaced. */
 	const requestKey = ready
-		? `${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${caseId}\u0000${parentCaseSelectionKey(parentCase)}\u0000${ancestorDepth}\u0000${includeHeld === true}\u0000${deviceScoped === true}\u0000${scopeKey}\u0000${caseDataRevision}\u0000${search}\u0000${deviceKey}\u0000${searchAnswersKey}\u0000${resultDetail?.submission ?? ""}\u0000${resultDetail?.receipt ?? ""}\u0000${resultDetail?.previewRun ?? ""}\u0000${language ?? ""}\u0000${selectionMenuUuid ?? ""}`
+		? `${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${caseId}\u0000${parentCaseSelectionKey(parentCase)}\u0000${ancestorDepth}\u0000${includeHeld === true}\u0000${deviceScoped === true}\u0000${scopeKey}\u0000${caseDataRevision}\u0000${search}\u0000${deviceKey}\u0000${searchAnswersKey}\u0000${resultDetail?.submission ?? ""}\u0000${resultDetail?.receipt ?? ""}\u0000${resultDetail?.previewRun ?? ""}\u0000${language ?? ""}\u0000${selectionMenuUuid ?? ""}\u0000${detailPage?.tabId ?? ""}\u0000${detailPage?.offset ?? ""}`
 		: "";
 	const personaRequestKey = ready
 		? `${requestKey}\u0000${personaUuid ?? "me"}`
 		: "";
 	const reloadToken = useMemo(
-		() => [personaRequestKey, caseListConfig, caseTypes, blueprint, moduleUuid],
-		[personaRequestKey, caseListConfig, caseTypes, blueprint, moduleUuid],
+		() => [
+			personaRequestKey,
+			caseListConfig,
+			caseTypes,
+			blueprint,
+			moduleUuid,
+			journal,
+		],
+		[
+			personaRequestKey,
+			caseListConfig,
+			caseTypes,
+			blueprint,
+			moduleUuid,
+			journal,
+		],
 	);
 	interface KeyedCaseDataState {
 		readonly kind: "case-data";
@@ -750,16 +851,26 @@ export function useCaseData(args: {
 		readonly moduleUuid: string | undefined;
 		readonly value: LoadingState<LoadCaseDataResult>;
 	}
+	const deviceJournal =
+		deviceScoped === true && journal !== undefined
+			? { run: journal.run, generation: journal.generation, last: journal.last }
+			: undefined;
 	const detailArguments: [
 		language?: string,
 		selectionMenuUuid?: string,
 		resultDetail?: typeof resultDetail,
+		deviceJournal?: DeviceJournal,
+		detailPage?: DetailRecordPageRequest,
 	] =
-		resultDetail !== undefined
-			? [language, selectionMenuUuid, resultDetail]
-			: language === undefined && selectionMenuUuid === undefined
-				? []
-				: [language, selectionMenuUuid];
+		detailPage !== undefined
+			? [language, selectionMenuUuid, resultDetail, deviceJournal, detailPage]
+			: deviceJournal !== undefined
+				? [language, selectionMenuUuid, resultDetail, deviceJournal]
+				: resultDetail !== undefined
+					? [language, selectionMenuUuid, resultDetail]
+					: language === undefined && selectionMenuUuid === undefined
+						? []
+						: [language, selectionMenuUuid];
 	const resource = useReloadableResource<KeyedCaseDataState>({
 		prepare: () =>
 			!ready || !appId || !caseType || !caseId

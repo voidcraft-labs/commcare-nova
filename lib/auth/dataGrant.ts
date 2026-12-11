@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import type { AppDatabase } from "@/lib/db/pg";
+import { lockProjectMembershipGateShared } from "@/lib/db/projectMembershipGate";
 import { LookupError } from "@/lib/lookup/errors";
 import { lockOAuthGrantGate } from "./grantGate";
 
@@ -43,13 +44,20 @@ async function lockActiveUser(
 
 /** Immediate writes hold the verified credential but do not retain a grant
  * epoch. Both the session and its current acting account must survive the
- * consuming write. */
+ * consuming write.
+ *
+ * The shared membership gate comes first, before any grant row, so no
+ * transaction holds a grant row while it waits for the gate: accepting an
+ * invitation holds the gate exclusively (its `auth_member` insert) and then
+ * updates the accepting session. A transaction that already holds the gate
+ * takes it again at no cost. */
 export async function lockCurrentProjectGrant(
 	tx: Transaction<AppDatabase>,
 	userId: string,
 	grant: ProjectDataGrant,
 	requiredScopes: readonly string[],
 ): Promise<readonly string[] | null> {
+	await lockProjectMembershipGateShared(tx);
 	if (grant.kind === "session") {
 		/* The acting user is locked before the session, in the order a ban
 		 * takes them, and the session row is then rechecked for that same

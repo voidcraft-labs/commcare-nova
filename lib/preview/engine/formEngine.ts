@@ -1,6 +1,21 @@
+import { PREVIEW_CAPTURE_NAME_ATTRIBUTE } from "@/lib/commcare/xform/captureUrlNode";
 import { moduleUuidOfForm } from "@/lib/domain";
+import {
+	repeatRowCaseId,
+	selectedCaseEffectId,
+	selectedCaseEffectTargets,
+} from "@/lib/domain/entryCaseIdentity";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
+import {
+	capturesDeviceLocation,
+	type DeviceLocation,
+} from "@/lib/domain/locationCapture";
 import { workerChoiceProse, workerFieldProseSlot } from "../workerProse";
+import { type ChoiceProjection, projectChoices } from "../xpath/choiceRows";
+import type {
+	AuthoredReadyAction,
+	DeviceSelectedCaseScope,
+} from "./deviceInstanceTemplate";
 import {
 	decodeWorkerAnswer,
 	encodeWorkerAnswer,
@@ -8,6 +23,7 @@ import {
 	type FormWorkerAnswer,
 	type FormWorkerHistory,
 } from "./formWorkerHistory";
+import { formatGeopoint } from "./geopointValue";
 import type { CompletedFormSearch } from "./xpathInstances";
 /**
  * FormEngine — reactive form engine backed by a Zustand store.
@@ -45,6 +61,7 @@ import {
 import { formSharingPlan } from "@/lib/commcare/casePlacementPlan";
 import { emitCasePropertyWirePath } from "@/lib/commcare/casePropertyWire";
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
+import { queriedChoicePaths } from "@/lib/commcare/queriedChoices";
 import { fieldBindType } from "@/lib/commcare/xform/bindType";
 import {
 	activityWireContent,
@@ -78,11 +95,13 @@ import type {
 	LanguageTag,
 	LookupOptionsSource,
 	ProseAtomPart,
+	QueriedOptionsSource,
 	Uuid,
 } from "@/lib/domain";
 import {
 	type ContainerField,
 	caseScalarTextGuardIsChecked,
+	caseWriteValueField,
 	effectiveAppLocalization,
 	fieldPreload,
 	fieldProseTemplate,
@@ -108,6 +127,8 @@ import type {
 	ProseSlotRef,
 } from "@/lib/domain/expression/types";
 import { fieldHasWorkerControl } from "@/lib/domain/fieldForm";
+import { choiceSourceExpressions } from "@/lib/domain/fields";
+import { choiceTableColumns } from "@/lib/domain/fields/selectOptionsSource";
 import { formRootName } from "@/lib/domain/formAnswerRoot";
 import type { FormBehaviorRole } from "@/lib/domain/forms";
 import { resolveAppLanguage } from "@/lib/domain/localization";
@@ -115,8 +136,12 @@ import {
 	effectiveQueryRepeatPlacement,
 	type QueryRepeatPlacement,
 } from "@/lib/domain/queryRepeatPlacement";
-import { usesNumberKeypad } from "@/lib/domain/questionDisplay";
+import {
+	choiceLayoutForPlatform,
+	usesNumberKeypad,
+} from "@/lib/domain/questionDisplay";
 import { directRepeatCountReference } from "@/lib/domain/repeatCount";
+import { wireTimeOfDay } from "@/lib/domain/temporalValues";
 import { filledProse } from "@/lib/domain/translationFill";
 import {
 	itextUnitTranslationId,
@@ -181,6 +206,7 @@ import type {
 	SubmissionOperationAnswers,
 } from "./caseDataBindingTypes";
 import {
+	androidInlineWidgetAnswer,
 	type ChoiceAnswerDiagnostic,
 	choiceAnswerDiagnostic,
 } from "./choiceAnswerDiagnostic";
@@ -192,6 +218,7 @@ import {
 	type PreviewDataRefusalReason,
 	WORKER_INFORMATION_REFUSAL,
 } from "./dataRefusal";
+import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import {
 	controlValuePath,
 	type FieldTreeNode,
@@ -221,6 +248,8 @@ import {
 	resolveLabelAsync,
 } from "./labelRefs";
 import {
+	checkedChoiceColumns,
+	expressionLookupsCovered,
 	formLogicLookupsCovered,
 	lookupChoicesFromNodeset,
 	lookupOptionsSourceCovered,
@@ -341,30 +370,29 @@ function materializedRepeatCount(
 		);
 	}
 
+	return Math.max(0, repeatCountCarrierValue(value) ?? 0);
+}
+
+function repeatCountCarrierValue(value: XPathValue): number | undefined {
 	if (typeof value === "number") {
-		if (Number.isNaN(value)) return 0;
-		const narrowed =
-			value >= Number(JAVA_INT_MAX)
-				? Number(JAVA_INT_MAX)
-				: value <= Number(JAVA_INT_MIN)
-					? Number(JAVA_INT_MIN)
-					: Math.trunc(value);
-		return Math.max(0, narrowed);
+		if (Number.isNaN(value)) return undefined;
+		return Math.max(
+			Number(JAVA_INT_MIN),
+			Math.min(Number(JAVA_INT_MAX), Math.trunc(value)),
+		);
 	}
 	if (typeof value === "boolean") return value ? 1 : 0;
 	if (typeof value === "string") {
-		if (value === "") return 0;
-		return Math.max(
-			0,
-			javaIntegerLexical(
-				value,
-				"A hoisted repeat count must contain an exact base-10 integer when it evaluates to text.",
-				"A hoisted repeat count is outside Java's integer range.",
-			),
+		if (value === "") return undefined;
+		return javaIntegerLexical(
+			value,
+			"A hoisted repeat count must contain an exact base-10 integer when it evaluates to text.",
+			"A hoisted repeat count is outside Java's integer range.",
 		);
 	}
 	throw new Error("A date cannot be stored in an integer repeat count.");
 }
+
 export type AttachmentPathDisposition = "active" | "dormant" | "removed";
 export interface InvalidFieldTarget {
 	readonly fieldUuid: Uuid;
@@ -477,10 +505,12 @@ export interface FormEngineInput {
 	caseScalarTextGuards?: Readonly<Record<string, CaseScalarTextGuard>>;
 	/** The same visible case-name questions whose required bind HQ derives. */
 	caseCreateNames?: ReadonlySet<Uuid>;
-	/** The root case IDs whose setvalues run after authored field defaults. */
+	/** Root case IDs with an entry datum or a ready action in data order. */
 	readonly rootCaseCreates?: readonly {
 		readonly uuid: Uuid;
 		readonly datum?: string;
+		readonly atField?: Uuid;
+		readonly atEnd?: true;
 		readonly exact?: true;
 	}[];
 	/** The form's uuid — used as the root key into `fieldOrder`. */
@@ -528,6 +558,13 @@ export interface FormEngineAsyncEvaluator {
 	(
 		source: string,
 		path: string,
+		resultMode: ChoiceProjection,
+		stateOverrides?: Readonly<EngineStoreState>,
+	): Promise<readonly LookupChoice[]>;
+
+	(
+		source: string,
+		path: string,
 		resultMode?: "scalar",
 		stateOverrides?: Readonly<EngineStoreState>,
 	): Promise<XPathValue>;
@@ -553,6 +590,8 @@ interface InitializationRead {
 }
 
 export interface FormEngineRuntimeOptions {
+	/** Signed entry namespace for newly created cases in repeat rows. */
+	readonly entryKey?: string;
 	/** A same-entry context/presentation rebuild, retaining row identity. */
 	readonly restoredEntry?: {
 		readonly checkpoint: FormEngineEntryCheckpoint;
@@ -577,6 +616,7 @@ export interface FormEngineRuntimeOptions {
 	 *  (`entrySessionData.ts`). Absent, no datum is valued and each reads
 	 *  blank. */
 	readonly sessionData?: Readonly<Record<string, string>>;
+	readonly caseListLookupCounts?: readonly number[];
 	/** The entry's several-case selections, datum id → case ids in
 	 *  selection order, which a batch form reads as the selected-entities
 	 *  instance under the datum's id. */
@@ -591,6 +631,8 @@ export interface FormEngineRuntimeOptions {
 	 *  session context values it supplies. Absent means a Web Apps device with
 	 *  a fresh id, never "no platform". */
 	readonly device?: PreviewDevice;
+	/** The simulated sensor reading available when this entry opens. */
+	readonly locationFix?: DeviceLocation;
 }
 
 interface RepeatInitializationSnapshot {
@@ -600,6 +642,10 @@ interface RepeatInitializationSnapshot {
 
 /** Server-owned checkpoint for continuing one pinned form entry. */
 export interface FormEngineEntryCheckpoint {
+	readonly startedAt?: string;
+	/** Null records that the simulated device had no fix at entry. */
+	readonly locationFix?: DeviceLocation | null;
+	readonly submissionInstanceId?: string;
 	readonly instance: DataInstanceSnapshot;
 	readonly state: EngineStoreState;
 	readonly repeatKeys: readonly (readonly [string, readonly string[]])[];
@@ -621,6 +667,9 @@ export interface FormEngineWorkerWorld {
 	initialized: boolean;
 	/** The form text the worker world holds, sent again when it changes. */
 	formText?: XPathFormText;
+	deviceTemplate?: NonNullable<
+		ReturnType<FormExpressionRuntime["deviceProgram"]>
+	>["template"];
 	values: Map<string, string | number | boolean>;
 	relevance: Map<string, boolean>;
 	repeatCounts: Map<string, number>;
@@ -759,6 +808,8 @@ export class FormEngine {
 	private expressions: FormExpressionRuntime;
 	/** The document a field's case writes and its bind type are read from. */
 	private caseWriteDoc: BlueprintDoc;
+	private readonly entryKey?: string;
+	private readonly selectedCases: Readonly<Record<string, readonly string[]>>;
 	/** The input's case-scalar guards, by field uuid. */
 	private scalarTextGuards: Readonly<Record<string, CaseScalarTextGuard>>;
 	private caseCreateNames: ReadonlySet<Uuid>;
@@ -825,6 +876,9 @@ export class FormEngine {
 	private repeatInstanceKeys = new Map<string, string[]>();
 	private readonly asyncRuntime: boolean;
 	private restoredEntry: FormEngineRuntimeOptions["restoredEntry"];
+	private startedAt = new Date().toISOString();
+	private locationFix: DeviceLocation | null;
+	private submissionInstanceId = uuidv4();
 	private pendingSectionRepeats = new Map<
 		string,
 		RepeatInitializationSnapshot
@@ -868,6 +922,10 @@ export class FormEngine {
 		  }
 		| undefined;
 	private readonly hasCaseSnapshot: boolean;
+	private readonly legacyTimeTags: ReadonlyMap<
+		string,
+		Readonly<Record<string, string>>
+	>;
 	private readonly choiceCaseNodes = new Map<string, XPathNode>();
 	/** The zone a setvalue's cast reads calendars in: this realm's, the one
 	 * every `XPathDate` the evaluator builds is read in. */
@@ -896,17 +954,27 @@ export class FormEngine {
 		runtimeOptions: FormEngineRuntimeOptions = {},
 	) {
 		this.store = createStore<EngineStoreState>(() => ({}));
+		this.entryKey = runtimeOptions.entryKey;
+		this.selectedCases = runtimeOptions.selectedCases ?? {};
 		if (
 			formSharingPlan(input.doc, input.formUuid) &&
 			caseDatabase?.workerGroups?.length !== 1
 		)
 			throw new PreviewDataRefusal({ kind: "group-count" });
 		this.hasCaseSnapshot = caseDatabase != null;
+		this.legacyTimeTags = new Map(
+			caseDatabase?.rows.flatMap((row) =>
+				row.legacy_time_tags === undefined
+					? []
+					: [[row.case_id, row.legacy_time_tags] as const],
+			),
+		);
 		this.lookupData = lookupData ?? null;
 		this.previewIdentity = previewIdentity ?? null;
 		this.device =
 			runtimeOptions.device ?? defaultPreviewDevice(input.doc, input.language);
 		this.rules = previewPlatformRules(this.device.platform);
+		this.locationFix = runtimeOptions.locationFix ?? null;
 		this.workerProperty = previewWorkerPropertyBinding(
 			this.previewIdentity?.session.context.userid,
 			this.previewIdentity?.usercase,
@@ -952,6 +1020,7 @@ export class FormEngine {
 			caseDatabase: caseDatabase ?? null,
 			caseTypes: input.caseTypes,
 			sessionData: this.sessionData,
+			caseListLookupCounts: runtimeOptions.caseListLookupCounts,
 			searchAnswers: this.searchAnswers,
 			...(runtimeOptions.selectedCases === undefined
 				? {}
@@ -1022,7 +1091,13 @@ export class FormEngine {
 		this.presentationLanguage = input.language;
 
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
-		this.instance.initFromFields(this.tree, this.rootPath, this.bindTypeOf);
+		this.instance.initFromFields(
+			this.tree,
+			this.rootPath,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
+		this.seedFormMetadata();
 		this.dag = new TriggerDag();
 
 		this.dag.build(this.tree, this.expressions, this.rootPath);
@@ -1127,22 +1202,50 @@ export class FormEngine {
 		stateOverrides?: Readonly<EngineStoreState>,
 	): XPathWorkerInstances {
 		const context = this.createEvalContext(path, stateOverrides);
+		const deviceTemplate = this.expressions.deviceProgram()?.template;
 		const address = (node: EvalContext["contextNode"]) =>
 			node === undefined
 				? undefined
 				: { instanceId: node.instanceId, path: node.path };
-		const currentRelevance = this.effectiveRelevanceByPath(stateOverrides);
-		const currentValues = new Map(
-			this.instance.xpathValueEntries(
-				(relevancePath) => currentRelevance.get(relevancePath) ?? true,
-			),
-		);
+		const currentRelevance =
+			deviceTemplate === undefined
+				? this.effectiveRelevanceByPath(stateOverrides)
+				: new Map<string, boolean>();
+		const physicalNodes = new Map<string, XPathNode>();
+		if (deviceTemplate !== undefined && context.mainInstance !== undefined) {
+			const visit = (node: XPathNode) => {
+				physicalNodes.set(node.path, node);
+				currentRelevance.set(node.path, node.isRelevant());
+				for (const attribute of node.attributes()) visit(attribute);
+				for (const child of node.children()) visit(child);
+			};
+			visit(context.mainInstance.root());
+		}
+		const currentValues =
+			deviceTemplate === undefined
+				? new Map(
+						this.instance.xpathValueEntries(
+							(relevancePath) => currentRelevance.get(relevancePath) ?? true,
+						),
+					)
+				: new Map(
+						[...physicalNodes].map(([path, node]) => {
+							const value = node.value();
+							return [
+								path,
+								isXPathDate(value)
+									? JSON.stringify(serializeXPathWorkerValue(value))
+									: value,
+							];
+						}),
+					);
 		const currentRepeatCounts = new Map(
 			this.instance.xpathRepeatCountEntries(),
 		);
 		const topologyChanged =
 			world !== undefined &&
-			(world.values.size !== currentValues.size ||
+			(world.deviceTemplate !== deviceTemplate ||
+				world.values.size !== currentValues.size ||
 				[...currentValues.keys()].some((key) => !world.values.has(key)) ||
 				world.relevance.size !== currentRelevance.size ||
 				[...currentRelevance.keys()].some((key) => !world.relevance.has(key)) ||
@@ -1162,12 +1265,14 @@ export class FormEngine {
 									{
 										path: valuePath,
 										value: serializeXPathWorkerValue(
-											(context.mainInstance === undefined
-												? undefined
-												: xpathNodeAtPath(
-														context.mainInstance,
-														valuePath,
-													)?.value()) ?? value,
+											physicalNodes.get(valuePath)?.value() ??
+												(context.mainInstance === undefined
+													? undefined
+													: xpathNodeAtPath(
+															context.mainInstance,
+															valuePath,
+														)?.value()) ??
+												value,
 										),
 									},
 								],
@@ -1190,7 +1295,20 @@ export class FormEngine {
 			world.relevance = currentRelevance;
 			world.repeatCounts = currentRepeatCounts;
 			world.formText = formText;
+			world.deviceTemplate = deviceTemplate;
 		}
+		const carrierParent = context.contextNode?.parent();
+		const initializationContext =
+			this.initializationContext === undefined || deviceTemplate === undefined
+				? this.initializationContext
+				: {
+						...this.initializationContext,
+						parentPath:
+							(this.initializationContext.attribute === undefined
+								? carrierParent
+								: carrierParent?.parent()
+							)?.path ?? this.initializationContext.parentPath,
+					};
 		const sendSecondary = world === undefined || initializeWorld;
 		if (sendSecondary)
 			this.secondaryWorkerSnapshots ??= [
@@ -1210,9 +1328,7 @@ export class FormEngine {
 				? {}
 				: { pathRelevance: changedRelevance }),
 			contextPath: context.contextPath,
-			...(this.initializationContext === undefined
-				? {}
-				: { initializationContext: this.initializationContext }),
+			...(initializationContext === undefined ? {} : { initializationContext }),
 			position: context.position,
 			contextNode: address(context.contextNode),
 			originalContextNode: address(context.originalContextNode),
@@ -1227,6 +1343,61 @@ export class FormEngine {
 			relevance: new Map(),
 			repeatCounts: new Map(),
 		};
+	}
+
+	/** Ready values belong to this entry even when its document is reprojected. */
+	private seedFormMetadata(): void {
+		const session = previewSessionValues(
+			this.previewIdentity,
+			this.device,
+		).context;
+		const withLocation = this.hasLocationMetadata();
+		const fix = this.submissionLocationFix();
+		this.instance.setFormMetadata(withLocation, {
+			"device-id": session.deviceid ?? "",
+			"started-at": this.startedAt,
+			username: session.username ?? "",
+			"worker-id": session.userid ?? "",
+			"instance-id": this.submissionInstanceId,
+			"app-version": session.appversion ?? "",
+			...(withLocation && {
+				location:
+					fix === undefined
+						? ""
+						: formatGeopoint({
+								lat: fix.latitude,
+								lon: fix.longitude,
+								alt: fix.altitude,
+								accuracy: fix.accuracy,
+							}),
+			}),
+		});
+	}
+
+	private hasLocationMetadata(): boolean {
+		return capturesDeviceLocation(
+			this.printDoc,
+			this.printDoc.forms[this.inputFormUuid],
+		);
+	}
+
+	submissionLocationFix(): DeviceLocation | undefined {
+		return this.rules.automaticLocation && this.hasLocationMetadata()
+			? (this.locationFix ?? undefined)
+			: undefined;
+	}
+
+	/** HQ updates the final timestamp and drift on full form revalidation. */
+	private refreshClosingMetadata(): string[] {
+		const finished = this.instance.formMetadataPath("finished-at");
+		const drift = this.instance.formMetadataPath("clock-drift");
+		this.instance.set(finished, new Date().toISOString());
+		this.instance.set(
+			drift,
+			previewSessionValues(this.previewIdentity, this.device).context.drift ??
+				"",
+		);
+		return [finished, drift];
 	}
 
 	/** Lookup fixture revision captured by this form entry. */
@@ -1309,6 +1480,9 @@ export class FormEngine {
 	 * rerun defaults and query-repeat initialization at the wrong time. */
 	entryCheckpoint(): FormEngineEntryCheckpoint {
 		return structuredClone({
+			startedAt: this.startedAt,
+			locationFix: this.locationFix,
+			submissionInstanceId: this.submissionInstanceId,
 			instance: this.instance.checkpoint(),
 			state: this.store.getState(),
 			repeatKeys: [...this.repeatInstanceKeys],
@@ -1327,7 +1501,13 @@ export class FormEngine {
 	 * pinned blueprint and identity. Controller-owned context rebuilds explicitly
 	 * heal untouched defaults afterward; this is never a client submission input. */
 	restoreEntryCheckpoint(checkpoint: FormEngineEntryCheckpoint): void {
+		this.startedAt = checkpoint.startedAt ?? this.startedAt;
+		if (checkpoint.locationFix !== undefined)
+			this.locationFix = checkpoint.locationFix;
+		this.submissionInstanceId =
+			checkpoint.submissionInstanceId ?? this.submissionInstanceId;
 		this.instance.restoreCheckpoint(checkpoint.instance);
+		this.seedFormMetadata();
 		this.openingCreateIds.clear();
 		this.openingOperationIdBindings.clear();
 		for (const [uuid, id] of Object.entries(checkpoint.caseCreateIds ?? {})) {
@@ -1456,6 +1636,8 @@ export class FormEngine {
 		for (const { path, value, answer } of staged) {
 			if (value === undefined) continue;
 			this.instance.set(path, value);
+			if (this.store.getState()[path]?.captureFileName === value)
+				this.setCaptureName(path, value);
 			if (
 				this.stagedValues.get(path) === value &&
 				this.stagedWorkerAnswers.get(path) === answer
@@ -1550,6 +1732,13 @@ export class FormEngine {
 	async validateAllAsync(
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<boolean> {
+		await this.evaluateWorkAsync(
+			this.dag.getAffectedWork(
+				this.refreshClosingMetadata(),
+				this.repeatCounts,
+			),
+			evaluateAsync,
+		);
 		return this.validateWhereAsync(() => true, evaluateAsync, "commit", true);
 	}
 
@@ -1674,8 +1863,16 @@ export class FormEngine {
 				: undefined;
 		const widgetTime = cleared ? (replayedWidgetTime ?? Date.now()) : undefined;
 		if (stores) {
+			// Core casts a Time answer on entry. Keep the typed display text in
+			// the control and the native wall time in the instance, where a
+			// form calculation or case key reads it.
+			const clock =
+				source === "worker-input" && field?.kind === "time" && value !== ""
+					? castAnswerText("time", value, this.castZone)
+					: undefined;
+			const answer = clock?.ok ? clock.text : value;
 			if (this.asyncRuntime) {
-				this.stagedValues.set(path, value);
+				this.stagedValues.set(path, answer);
 				if (this.workerHistory)
 					this.stagedWorkerAnswers.set(path, {
 						path,
@@ -1685,7 +1882,8 @@ export class FormEngine {
 					});
 			} else {
 				this.beginRequest();
-				this.instance.set(path, value);
+				this.instance.set(path, answer);
+				if (isCapture) this.setCaptureName(path, value);
 			}
 		}
 
@@ -2188,6 +2386,11 @@ export class FormEngine {
 					captureKind: field.kind,
 					path: target,
 					file: write.capture?.file,
+					staged: write.capture?.staged?.find(
+						(capture) =>
+							capture.fieldUuid === field.uuid &&
+							capture.instancePath === target,
+					)?.attachment,
 					slotKey: `${field.uuid}\u0000${this.androidAppRowKey(target)}`,
 				};
 			const cast =
@@ -2213,6 +2416,13 @@ export class FormEngine {
 		return [...new Map(writes.map((write) => [write.path, write])).values()];
 	}
 
+	private setCaptureName(path: string, name: string): void {
+		this.instance.setElementAttributes(path, {
+			...this.instance.elementAttributesAt(path),
+			[PREVIEW_CAPTURE_NAME_ATTRIBUTE]: name,
+		});
+	}
+
 	/** The data type Core gives a field’s node from its emitted bind. */
 	private answerTypeOf(field: Field): CoreAnswerType {
 		return coreAnswerType(this.bindTypeOf(field), field.kind);
@@ -2235,6 +2445,13 @@ export class FormEngine {
 	): string {
 		if (text === undefined || text === "") return "";
 		const type = this.answerTypeOf(field);
+		if (type === "time" && refusal.caseId && refusal.property) {
+			const tag = this.legacyTimeTags.get(refusal.caseId)?.[refusal.property];
+			// Preserve the old clock's fractional digits on a direct preload.
+			// Fresh clocks and converted values use the ordinary Core cast.
+			if (tag && /Z$/i.test(tag) && tag.slice(0, -1) === text)
+				return wireTimeOfDay(text);
+		}
 		const cast = castAnswerText(type, text, this.castZone);
 		if (cast.ok) return cast.text;
 		if (!isRefusingAnswerType(type))
@@ -2431,13 +2648,12 @@ export class FormEngine {
 	 * cast to their destination after wrapping, whereas a calculation stores
 	 * the wrapped answer directly. */
 	private calculatedScalar(
-		field: Field,
+		type: CoreAnswerType,
 		result: XPathValue,
 		text: string,
 	): string | number | boolean | XPathDate | undefined {
-		if (field.kind !== "hidden" || text === "") return undefined;
+		if (text === "") return undefined;
 		const value = unpackXPathRuntimeValue(result);
-		const type = this.answerTypeOf(field);
 		if (type === "boolean") return text === "1";
 		if (typeof value === "boolean") return value;
 		if (typeof value === "number") return Number(text);
@@ -2461,7 +2677,13 @@ export class FormEngine {
 			typeof result === "number" && Number.isNaN(result)
 				? ""
 				: this.computedFieldValue(field, result);
-		this.instance.set(path, value, this.calculatedScalar(field, result, value));
+		this.instance.set(
+			path,
+			value,
+			field.kind === "hidden"
+				? this.calculatedScalar(this.answerTypeOf(field), result, value)
+				: undefined,
+		);
 		return value;
 	}
 
@@ -2611,6 +2833,12 @@ export class FormEngine {
 	 * checks and validation rules. Returns true if the form is valid.
 	 */
 	validateAll(): boolean {
+		this.evaluateWork(
+			this.dag.getAffectedWork(
+				this.refreshClosingMetadata(),
+				this.repeatCounts,
+			),
+		);
 		return this.validateWhere(() => true, true);
 	}
 
@@ -3013,8 +3241,32 @@ export class FormEngine {
 	hasScreenAnswersToSave(): boolean {
 		return (
 			this.pendingCalendarAnswers().length > 0 ||
+			this.pendingInlineChoiceAnswers().length > 0 ||
 			this.pendingScreenTextDefault() !== undefined
 		);
+	}
+
+	/** Android saves every widget on the visited question or field-list
+	 * page, including an empty widget for an unmatched inline answer. */
+	private pendingInlineChoiceAnswers(): { path: string; value: string }[] {
+		const screen = this.activeScreenPath;
+		if (this.rules.unavailableInlineChoice !== "summary-or-restore" || !screen)
+			return [];
+		const answers = [];
+		for (const path of this.workerRelevantPaths()) {
+			if (!this.containsControl(screen, path)) continue;
+			const field = this.findField(path);
+			if (field?.kind !== "single_select" && field?.kind !== "multi_select")
+				continue;
+			const held = this.getState(path).value;
+			const value =
+				choiceLayoutForPlatform(field, this.device.platform)?.kind ===
+				"headings"
+					? ""
+					: androidInlineWidgetAnswer(field, held);
+			if (value !== held) answers.push({ path, value });
+		}
+		return answers;
 	}
 
 	/** Save the displayed answers from this actual visit through the same
@@ -3032,6 +3284,8 @@ export class FormEngine {
 			)
 				saved.push(path);
 		}
+		for (const { path, value } of this.pendingInlineChoiceAnswers())
+			if (this.setValue(path, value)) saved.push(path);
 		const textDefault = this.pendingScreenTextDefault();
 		if (textDefault && this.setValue(textDefault.path, textDefault.value))
 			saved.push(textDefault.path);
@@ -3750,10 +4004,27 @@ export class FormEngine {
 		}
 
 		const relevant = this.effectivelyVisiblePaths();
+		const untypedFields = new Set<Uuid>();
+		for (const operation of orderedCaseOperations(form)) {
+			if (
+				operation.target?.kind === "new" &&
+				operation.target.idFrom !== undefined &&
+				this.printDoc.fields[operation.target.idFrom]?.kind === "hidden"
+			)
+				untypedFields.add(operation.target.idFrom);
+			for (const write of operation.writes ?? []) {
+				if (!write.untypedAnswer) continue;
+				const answer = caseWriteValueField(write.value);
+				if (answer?.link === false) untypedFields.add(answer.field);
+			}
+		}
 		const repeatScopes = new Map<string, SubmissionAnswerEntry[][]>();
 		const parentIterations = new Map<string, number[]>();
 		const instancePositions = new Map<string, number[]>();
 		const hasSkippedRows = new Set<string>();
+		const repeatsWithCaseIds =
+			this.expressions.deviceProgram()?.repeatsWithCaseIds;
+		const rowKeys = new Map<string, string[]>();
 		const scopeFor = (repeatUuid: string): SubmissionAnswerEntry[][] => {
 			const existing = repeatScopes.get(repeatUuid);
 			if (existing !== undefined) return existing;
@@ -3782,14 +4053,12 @@ export class FormEngine {
 			// Recalculate.wrapData chooses the stored class even when the
 			// Hidden Value has the ordinary xsd:string bind.
 			const scalar =
-				participates && field.kind === "hidden" && field.calculate
+				participates &&
+				(untypedFields.has(field.uuid) ||
+					(field.kind === "hidden" && field.calculate))
 					? this.instance.calculatedScalar(concretePath)
 					: undefined;
-			const scalarType = typeof scalar;
-			const calculatedClass =
-				scalarType === "number" || scalarType === "string"
-					? scalarType
-					: undefined;
+			const calculatedClass = typeof scalar;
 			return {
 				fieldUuid: field.uuid as string,
 				value:
@@ -3797,7 +4066,20 @@ export class FormEngine {
 						? raw.split(/\s+/).filter(Boolean)
 						: raw,
 				...(participates ? {} : { absent: true as const }),
-				...(calculatedClass && { calculatedClass }),
+				...(field.kind === "hidden" &&
+					field.calculate &&
+					(calculatedClass === "string" || calculatedClass === "number") && {
+						calculatedClass,
+					}),
+				...(untypedFields.has(field.uuid) && {
+					untypedAnswerClass: isXPathDate(scalar)
+						? "date"
+						: typeof scalar === "number"
+							? "number"
+							: typeof scalar === "boolean"
+								? "boolean"
+								: "string",
+				}),
 			};
 		};
 
@@ -3854,6 +4136,14 @@ export class FormEngine {
 					positions.push(i);
 					const enclosing = [...inherited, ...level];
 					const iteration = iterations.length;
+					if (
+						this.entryKey !== undefined &&
+						repeatsWithCaseIds?.has(node.field.uuid)
+					) {
+						const keys = rowKeys.get(node.field.uuid) ?? [];
+						keys.push(this.ensureRepeatInstanceKeys(path, instanceCount)[i]);
+						rowKeys.set(node.field.uuid, keys);
+					}
 					const own = collectLevel(
 						node.children,
 						`${path}[${i}]`,
@@ -3877,6 +4167,7 @@ export class FormEngine {
 			repeats: [...repeatScopes.entries()].map(([repeat, iterations]) => ({
 				repeat,
 				iterations,
+				...(rowKeys.has(repeat) && { rowKeys: rowKeys.get(repeat) }),
 				...(hasSkippedRows.has(repeat) && {
 					instancePositions: instancePositions.get(repeat),
 				}),
@@ -4306,6 +4597,7 @@ export class FormEngine {
 		return choiceAnswerDiagnostic(
 			this.tree,
 			(path) => this.getState(path),
+			this.workerRelevantPaths(),
 			this.rootPath,
 		);
 	}
@@ -4365,7 +4657,11 @@ export class FormEngine {
 		this.inputFormUuid = input.formUuid;
 		this.expressions = this.expressionRuntime();
 		this.caseWriteDoc = caseWriteDocOf(input);
-		this.instance.refreshTemplate(this.tree, this.bindTypeOf);
+		this.instance.refreshTemplate(
+			this.tree,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 		this.dag = new TriggerDag();
 		this.dag.build(this.tree, this.expressions, this.rootPath);
@@ -4483,12 +4779,86 @@ export class FormEngine {
 		);
 	}
 
-	/** A generated Connect bind has its own XPath context and no question state. */
-	private activityCalculation(path: string): string | undefined {
-		if (!this.instance.hasActivityCalculation(path)) return undefined;
+	/** Value of a native repeat case-ID calculation, stable across later
+	 * evaluation and row reindexing. */
+	private generatedRepeatCaseId(path: string): string | undefined {
+		const program = this.expressions.deviceProgram();
+		if (program === undefined || this.entryKey === undefined) return undefined;
+		const coordinate = stripIndices(path);
+		const rows = repeatRowsAtPath(path);
+		const selected = program.selectedCaseIds.get(coordinate);
+		if (selected !== undefined) {
+			const id = this.instance.get(rebaseOntoContext(selected.scope.id, path));
+			const position = rows.findIndex(
+				({ repeat }) => stripIndices(repeat) === selected.scope.row,
+			);
+			if (id === undefined || position < 0) return undefined;
+			const row = rows[position - 1];
+			const key = row === undefined ? undefined : this.caseIdRowKey(row);
+			return selectedCaseEffectId(
+				this.printDoc.appId,
+				this.entryKey,
+				selected.operation,
+				id,
+				rows[position].index,
+				key,
+			);
+		}
+		const operation = program.repeatCaseIds.get(coordinate);
+		const row = rows.at(-1);
+		if (operation === undefined || row === undefined) return undefined;
+		const key = this.caseIdRowKey(row);
+		return key === undefined
+			? undefined
+			: repeatRowCaseId(this.printDoc.appId, this.entryKey, operation, key);
+	}
+
+	private caseIdRowKey(row: {
+		repeat: string;
+		index: number;
+	}): string | undefined {
+		return this.ensureRepeatInstanceKeys(
+			row.repeat,
+			this.instance.getRepeatCount(row.repeat),
+		)[row.index];
+	}
+
+	/** Generated binds have no question state. */
+	private generatedRules(path: string) {
+		const explicit = this.expressions
+			.deviceProgram()
+			?.rules.get(stripIndices(path));
+		if (explicit !== undefined)
+			return this.dag
+				.getExpressions(path)
+				.filter(
+					(rule) => rule.type === "calculate" || rule.type === "relevant",
+				);
+		if (
+			!this.instance.hasActivityCalculation(path) &&
+			!this.instance.hasCountCarrier(path)
+		)
+			return [];
 		return this.dag
 			.getExpressions(path)
-			.find(({ type }) => type === "calculate")?.expr;
+			.filter(({ type }) => type === "calculate");
+	}
+
+	private storeGeneratedCalculation(path: string, value: XPathValue): void {
+		if (this.instance.hasCountCarrier(path)) {
+			this.instance.set(path, repeatCountCarrierValue(value)?.toString() ?? "");
+			return;
+		}
+		const type =
+			this.expressions
+				.deviceProgram()
+				?.calculationTypes.get(stripIndices(path)) ?? "untyped";
+		const scalar = unpackXPathRuntimeValue(value);
+		const text =
+			isXPathDate(scalar) && type === "datetime"
+				? instantDatetimeValue(scalar.instant(), this.castZone)
+				: (setvalueText(scalar, type) ?? "");
+		this.instance.set(path, text, this.calculatedScalar(type, scalar, text));
 	}
 
 	private expressionsForEvaluation(path: string, state: FieldState) {
@@ -4874,7 +5244,11 @@ export class FormEngine {
 		this.inputFormUuid = input.formUuid;
 		this.expressions = this.expressionRuntime();
 		this.caseWriteDoc = caseWriteDocOf(input);
-		this.instance.refreshTemplate(this.tree, this.bindTypeOf);
+		this.instance.refreshTemplate(
+			this.tree,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 		this.formType = input.form.type;
 		this.requiresSelectedRecord =
@@ -4946,7 +5320,13 @@ export class FormEngine {
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
-		this.instance.initFromFields(this.tree, this.rootPath, this.bindTypeOf);
+		this.instance.initFromFields(
+			this.tree,
+			this.rootPath,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
+		this.seedFormMetadata();
 
 		this.dag = new TriggerDag();
 		this.dag.build(this.tree, this.expressions, this.rootPath);
@@ -5012,8 +5392,16 @@ export class FormEngine {
 	/** Full reset — reinitialize all values, defaults, and expressions. */
 	reset(): void {
 		this.repeatInstanceKeys.clear();
+		this.startedAt = new Date().toISOString();
+		this.submissionInstanceId = uuidv4();
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
-		this.instance.initFromFields(this.tree, this.rootPath, this.bindTypeOf);
+		this.instance.initFromFields(
+			this.tree,
+			this.rootPath,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
+		this.seedFormMetadata();
 
 		this.initializeModel(this.tree);
 
@@ -5115,6 +5503,8 @@ export class FormEngine {
 				const refused =
 					held !== undefined && !this.keypadAnswer(path, value).stores;
 				this.instance.set(path, refused ? held : value);
+				const attached = snapshot.captureFiles?.get(path);
+				if (attached !== undefined) this.setCaptureName(path, attached);
 				updates[path] = withKeypadRefused(
 					{
 						...current,
@@ -5209,12 +5599,15 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			const calculation = phase === "values" && this.activityCalculation(path);
-			if (calculation)
-				this.instance.set(
-					path,
-					xpathToString(await evaluateAsync(calculation, path)),
-				);
+			if (phase !== "values") return;
+			for (const { type, expr } of this.generatedRules(path)) {
+				const initialized =
+					type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
+				const result = initialized ?? (await evaluateAsync(expr, path));
+				if (type === "relevant")
+					this.instance.setGeneratedRelevance(path, toBoolean(result));
+				else this.storeGeneratedCalculation(path, result);
+			}
 			return;
 		}
 		const expressions = this.expressionsForEvaluation(path, current).filter(
@@ -5397,16 +5790,24 @@ export class FormEngine {
 						break;
 					}
 					const next =
-						field.optionsSource.kind === "lookup"
-							? this.computeLookupChoices(
+						field.optionsSource.kind === "query"
+							? await this.computeQueriedChoicesAsync(
 									field.optionsSource,
-									this.createEvalContext(path, updates),
-								)
-							: await this.computeCaseChoicesAsync(
-									field.optionsSource,
+									field.uuid,
 									path,
+									updates,
 									evaluateAsync,
-								);
+								)
+							: field.optionsSource.kind === "lookup"
+								? this.computeLookupChoices(
+										field.optionsSource,
+										this.createEvalContext(path, updates),
+									)
+								: await this.computeCaseChoicesAsync(
+										field.optionsSource,
+										path,
+										evaluateAsync,
+									);
 					if (next === undefined) break;
 					if (!lookupChoicesEqual(next, choices)) {
 						choices = next;
@@ -5555,14 +5956,16 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			const calculation = phase === "values" && this.activityCalculation(path);
-			if (calculation)
-				this.instance.set(
-					path,
-					xpathToString(
-						evaluate(calculation, this.createEvalContext(path, updates)),
-					),
-				);
+			if (phase !== "values") return;
+			for (const { type, expr } of this.generatedRules(path)) {
+				const initialized =
+					type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
+				const result =
+					initialized ?? evaluate(expr, this.createEvalContext(path, updates));
+				if (type === "relevant")
+					this.instance.setGeneratedRelevance(path, toBoolean(result));
+				else this.storeGeneratedCalculation(path, result);
+			}
 			return;
 		}
 
@@ -5746,9 +6149,11 @@ export class FormEngine {
 						f.optionsSource.kind !== "inline"
 					) {
 						const next =
-							f.optionsSource.kind === "lookup"
-								? this.computeLookupChoices(f.optionsSource, ctx)
-								: this.computeCaseChoices(f.optionsSource, ctx);
+							f.optionsSource.kind === "query"
+								? this.computeQueriedChoices(f.optionsSource, f.uuid, ctx)
+								: f.optionsSource.kind === "lookup"
+									? this.computeLookupChoices(f.optionsSource, ctx)
+									: this.computeCaseChoices(f.optionsSource, ctx);
 						/* `undefined` is the typed loading state: no snapshot captured
 						 * yet (the cold-load race before the builder session's fetch
 						 * settles). The renderer shows loading, and the controller's
@@ -6168,20 +6573,27 @@ export class FormEngine {
 			this.instance.get(rebaseOntoContext(p, path));
 		const session = previewSessionValues(this.previewIdentity, this.device);
 		const relevance = this.effectiveRelevanceByPath(stateOverrides);
-		const mainInstance = this.instance.asXPathInstance(
-			(candidatePath) => relevance.get(candidatePath) ?? true,
-		);
+		const isRelevant = (candidatePath: string) =>
+			relevance.get(candidatePath) ?? true;
+		const template = this.expressions.deviceProgram()?.template;
+		const device =
+			template === undefined
+				? undefined
+				: this.instance.asDeviceXPathInstance(template, isRelevant);
+		const mainInstance = device ?? this.instance.asXPathInstance(isRelevant);
+		const nodeAt = (valuePath: string) =>
+			device === undefined
+				? xpathNodeAtPath(mainInstance, valuePath)
+				: device.contextAt(valuePath);
 		const carrier = this.initializationContext;
 		const carrierParent =
-			carrier === undefined
-				? undefined
-				: xpathNodeAtPath(mainInstance, carrier.parentPath);
+			carrier === undefined ? undefined : nodeAt(carrier.parentPath);
 		if (carrier !== undefined && carrierParent === undefined)
 			throw new Error("Missing initialization parent.");
 		const contextNode =
 			carrier !== undefined && carrierParent !== undefined
 				? initializationContextNode(carrierParent, carrier)
-				: xpathNodeAtPath(mainInstance, path);
+				: nodeAt(path);
 
 		const formText = this.formText();
 		return {
@@ -6217,10 +6629,118 @@ export class FormEngine {
 		};
 	}
 
+	private *initializeCaseId(
+		create: NonNullable<FormEngineInput["rootCaseCreates"]>[number],
+		path: string,
+	): Generator<InitializationRead, void, InitializationValue> {
+		const source = create.exact
+			? this.expressions.source({
+					entity: "form",
+					uuid: this.inputFormUuid,
+					slot: "case_operation_target_expression",
+					member: { operationUuid: create.uuid },
+				})
+			: create.datum === undefined
+				? "uuid()"
+				: undefined;
+		let caseId = this.sessionData[create.datum ?? ""] ?? "";
+		if (source !== undefined) {
+			const value = yield { source, path };
+			if (isAsyncNodesetValues(value)) throw new Error("Expected one case ID.");
+			caseId = xpathToString(value);
+			this.openingCreateIds.set(create.uuid, caseId);
+		}
+		this.openingOperationIdBindings.set(create.uuid, w.str(caseId));
+	}
+
 	/** Defaults and query snapshots retain authored action order. Live counts
 	 * follow settled calculations and primary case preloads, appended last
 	 * by the export boundary. Calculation writes cascade between actions.
 	 * This program is shared by synchronous and worker-backed execution. */
+	private *initializePhysicalCaseValue(
+		action: {
+			readonly path: string;
+			readonly source: string;
+			readonly createdCase?: Uuid;
+		},
+		calculated: Set<string>,
+	): Generator<InitializationRead, void, InitializationValue> {
+		const { path, source } = action;
+		const result = yield { source, path };
+		if (isAsyncNodesetValues(result))
+			throw new Error("Expected a scalar generated case value.");
+		const value = xpathToString(result);
+		this.instance.set(path, value);
+		if (action.createdCase !== undefined) {
+			this.openingCreateIds.set(action.createdCase, value);
+			this.openingOperationIdBindings.set(action.createdCase, w.str(value));
+		}
+		yield* this.initializeExpressions(
+			this.dag.getAffectedInitialization([path], this.repeatCounts),
+			calculated,
+		);
+	}
+
+	private *initializeAuthoredCaseReady(
+		action: AuthoredReadyAction,
+		calculated: Set<string>,
+	): Generator<InitializationRead, void, InitializationValue> {
+		if ("selection" in action) {
+			const { selection, assign } = action;
+			const selected = this.selectedCases[selection.instance] ?? [];
+			const path = selection[assign];
+			this.instance.set(
+				path,
+				assign === "ids"
+					? selected.join(" ")
+					: String(selectedCaseEffectTargets(selected).length),
+			);
+			yield* this.initializeExpressions(
+				this.dag.getAffectedInitialization([path], this.repeatCounts),
+				calculated,
+			);
+		} else yield* this.initializePhysicalCaseValue(action, calculated);
+	}
+
+	private *initializeSelectedCaseRows(
+		scope: DeviceSelectedCaseScope,
+		parent: string,
+		calculated: Set<string>,
+	): Generator<InitializationRead, void, InitializationValue> {
+		const row = rebaseOntoContext(scope.row, parent);
+		const selection = this.selectedCases[scope.instance] ?? [];
+		const selected = selectedCaseEffectTargets(selection);
+		const ids = rebaseOntoContext(scope.ids, parent);
+		const count = rebaseOntoContext(scope.count, parent);
+		if (scope.currentIndex === undefined) {
+			this.instance.set(ids, selection.join(" "));
+			this.instance.set(count, String(selected.length));
+		}
+		this.instance.setRepeatCount(row, 0);
+		for (const [index, choice] of selected.entries()) {
+			const position = this.instance.addRepeatInstance(row);
+			const context = `${row}[${position}]`;
+			const id = rebaseOntoContext(scope.id, context);
+			const ordinal = rebaseOntoContext(scope.index, context);
+			this.instance.set(id, choice);
+			this.instance.set(ordinal, String(index));
+			yield* this.initializeExpressions(
+				this.dag.getRootedInitialization(context, this.repeatCounts),
+				calculated,
+			);
+		}
+		const changed = [ids, count];
+		if (scope.currentIndex !== undefined) {
+			const index = rebaseOntoContext(scope.currentIndex, parent);
+			this.instance.set(index, String(selected.length));
+			changed.push(index);
+		}
+		yield* this.initializeExpressions(
+			this.dag.getAffectedInitialization(changed, this.repeatCounts),
+			calculated,
+		);
+	}
+
 	private *initializeScope(
 		tree: readonly FieldTreeNode[],
 		prefix = this.rootPath,
@@ -6259,19 +6779,55 @@ export class FormEngine {
 			}
 		}
 		const calculated = new Set<string>();
+		const insertTargets: string[] = [];
 		if (identity) {
 			this.instance.setElementAttributes(prefix, identity);
+			const attributes = Object.keys(identity).map(
+				(key) => `${prefix}/@${key}`,
+			);
+			if (insertedPath) insertTargets.push(...attributes);
 			yield* this.initializeExpressions(
-				this.dag.getAffectedInitialization(
-					Object.keys(identity).map((key) => `${prefix}/@${key}`),
-					this.repeatCounts,
-				),
+				this.dag.getAffectedInitialization(attributes, this.repeatCounts),
 				calculated,
 			);
 		}
 		const snapshots = new Map<string, RepeatInitializationSnapshot>();
+		const freshRoot =
+			prefix === this.rootPath && insertedPath === undefined && !healing;
+		const readyCaseIds = new Map<
+			Uuid,
+			NonNullable<FormEngineInput["rootCaseCreates"]>[number][]
+		>();
+		const program = freshRoot ? this.expressions.deviceProgram() : undefined;
+		const creates = (this.#rootCaseCreates ?? []).filter(
+			({ uuid }) => !program?.readyCaseOperations.has(uuid),
+		);
+		if (freshRoot) {
+			this.openingCreateIds.clear();
+			this.openingOperationIdBindings.clear();
+			// Entry datums are already available. The default generated
+			// operation group precedes all authored questions in the XForm.
+			for (const create of creates)
+				if (create.datum !== undefined && !create.exact)
+					yield* this.initializeCaseId(create, prefix);
+			for (const create of creates) {
+				if ((create.datum !== undefined && !create.exact) || create.atEnd)
+					continue;
+				if (create.atField === undefined)
+					yield* this.initializeCaseId(create, prefix);
+				else {
+					const at = readyCaseIds.get(create.atField) ?? [];
+					at.push(create);
+					readyCaseIds.set(create.atField, at);
+				}
+			}
+		}
 		for (const { node, path } of fields) {
 			const field = node.field;
+			for (const action of program?.authoredCaseReady.get(path) ?? [])
+				yield* this.initializeAuthoredCaseReady(action, calculated);
+			for (const create of readyCaseIds.get(field.uuid) ?? [])
+				yield* this.initializeCaseId(create, prefix);
 			const source = this.startingValueSource(field);
 			const previous = this.store.getState()[path];
 			if (
@@ -6291,6 +6847,7 @@ export class FormEngine {
 						insertedPath,
 					),
 				);
+				if (insertedPath) insertTargets.push(path);
 				yield* this.initializeExpressions(
 					this.dag.getAffectedInitialization([path], this.repeatCounts),
 					calculated,
@@ -6311,30 +6868,14 @@ export class FormEngine {
 				snapshots.set(path, snapshot);
 			}
 		}
-		if (prefix === this.rootPath && insertedPath === undefined && !healing) {
-			this.openingCreateIds.clear();
-			this.openingOperationIdBindings.clear();
-			for (const create of this.#rootCaseCreates ?? []) {
-				const source = create.exact
-					? this.expressions.source({
-							entity: "form",
-							uuid: this.inputFormUuid,
-							slot: "case_operation_target_expression",
-							member: { operationUuid: create.uuid },
-						})
-					: create.datum === undefined
-						? "uuid()"
-						: undefined;
-				let caseId = this.sessionData[create.datum ?? ""] ?? "";
-				if (source !== undefined) {
-					const value = yield { source, path: prefix };
-					if (isAsyncNodesetValues(value))
-						throw new Error("Expected one case ID.");
-					caseId = xpathToString(value);
-					this.openingCreateIds.set(create.uuid, caseId);
-				}
-				this.openingOperationIdBindings.set(create.uuid, w.str(caseId));
-			}
+		if (freshRoot) {
+			for (const action of program?.trailingCaseReady ?? [])
+				yield* this.initializeAuthoredCaseReady(action, calculated);
+			for (const create of creates)
+				if (create.atEnd && (create.datum === undefined || create.exact))
+					yield* this.initializeCaseId(create, prefix);
+			const managedReady = program?.managedCaseReady ?? [];
+			let nextReady = 0;
 
 			// HQ appends its case reads after the authored ready actions. At
 			// this event a repeat template alone does not supply a target.
@@ -6346,7 +6887,17 @@ export class FormEngine {
 					{ field: node.field, path },
 				]),
 			);
-			for (const assignment of this.openingAssignments) {
+			for (const [index, assignment] of this.openingAssignments.entries()) {
+				while (
+					nextReady < managedReady.length &&
+					managedReady[nextReady].afterPreloads <= index
+				) {
+					yield* this.initializePhysicalCaseValue(
+						managedReady[nextReady],
+						calculated,
+					);
+					nextReady += 1;
+				}
 				const destination = destinations.get(assignment.field);
 				if (!destination) continue;
 				const { field, path } = destination;
@@ -6362,8 +6913,17 @@ export class FormEngine {
 					calculated,
 				);
 			}
+			for (const action of managedReady.slice(nextReady))
+				yield* this.initializePhysicalCaseValue(action, calculated);
 		}
 		if (insertedPath) {
+			// Core excludes only the triggerables directly indexed by each
+			// jr-insert setvalue target from the final rooted pass.
+			const initializedByActions = new Set(
+				this.dag
+					.getAffectedInitialization(insertTargets, this.repeatCounts, "direct")
+					.map(({ path, type }) => `${path}:${type}`),
+			);
 			// What the new row triggers, then what it roots, each narrowed to
 			// the row (`FormDef.java::createNewRepeat`: `triggerTriggerables`
 			// of the row, then `initTriggerablesRootedBy`, which leaves out
@@ -6375,7 +6935,9 @@ export class FormEngine {
 			yield* this.initializeExpressions(
 				this.dag
 					.getRootedInitialization(prefix, this.repeatCounts)
-					.filter(({ path, type }) => !calculated.has(`${path}:${type}`)),
+					.filter(
+						({ path, type }) => !initializedByActions.has(`${path}:${type}`),
+					),
 				calculated,
 			);
 		} else
@@ -6386,7 +6948,40 @@ export class FormEngine {
 					.flatMap((path) => this.dag.initializationExpressions(path)),
 				calculated,
 			);
-		for (const { node, path } of fields) {
+		// A ready action sets a model repeat's count. Core then creates
+		// its rows when navigation reaches that control, alongside every
+		// live authored repeat in the same physical control order.
+		const deviceProgram = this.expressions.deviceProgram();
+		const repeats: (
+			| { node: FieldTreeNode; path: string }
+			| { selection: DeviceSelectedCaseScope; path: string }
+		)[] = fields.filter(({ node }) => node.field.kind === "repeat");
+		if (!healing) {
+			for (const selection of deviceProgram?.selectedScopes ?? []) {
+				if (selection.context !== stripIndices(prefix)) continue;
+				repeats.push({
+					selection,
+					path: rebaseOntoContext(selection.row, prefix),
+				});
+			}
+		}
+		const controlOrder = deviceProgram?.repeatControlOrder;
+		if (controlOrder !== undefined)
+			repeats.sort(
+				(a, b) =>
+					(controlOrder.get(stripIndices(a.path)) ?? Number.MAX_SAFE_INTEGER) -
+					(controlOrder.get(stripIndices(b.path)) ?? Number.MAX_SAFE_INTEGER),
+			);
+		for (const repeat of repeats) {
+			if ("selection" in repeat) {
+				yield* this.initializeSelectedCaseRows(
+					repeat.selection,
+					prefix,
+					calculated,
+				);
+				continue;
+			}
+			const { node, path } = repeat;
 			if (node.field.kind !== "repeat") continue;
 			if (healing && !this.pendingSectionRepeats.has(path)) {
 				for (
@@ -6431,23 +7026,35 @@ export class FormEngine {
 		}
 	}
 
-	/** A query repeat's ids, evaluated at its wrapper's `@ids` as the XForm
-	 * evaluates the query in both placements. A scalar result splits as
-	 * Core's `DataUtil.splitOnSpaces` splits it. */
+	/** A query repeat's IDs evaluate at the carrier of its placement. Core
+	 * splits a scalar result by the same rule as `DataUtil.splitOnSpaces`. */
 	private *readQueryIds(
 		field: Field & { kind: "repeat" },
 		path: string,
 	): Generator<InitializationRead, readonly string[], InitializationValue> {
+		const physical =
+			this.expressions.deviceProgram()?.template === undefined
+				? undefined
+				: this.expressions.projection.step({
+						kind: "repeat",
+						repeat: field.uuid,
+						role: "query-ids",
+					});
 		const result = yield {
 			source: this.expressionSource(field, "ids_query") ?? "",
-			path,
+			path:
+				physical === undefined
+					? path
+					: `${path}/${physical.attribute ? "@" : ""}${physical.name}`,
 			nodeset: true,
-			carrier: {
-				parentPath: path.slice(0, path.lastIndexOf("/")),
-				name: field.id,
-				attributes: { ids: "", count: "", current_index: "" },
-				attribute: "ids",
-			},
+			...(physical === undefined && {
+				carrier: {
+					parentPath: path.slice(0, path.lastIndexOf("/")),
+					name: field.id,
+					attributes: { ids: "", count: "", current_index: "" },
+					attribute: "ids",
+				},
+			}),
 		};
 		// The emitted ids bind joins the nodes into ONE space-separated
 		// value. A case ID containing a space participates in that spelling.
@@ -6713,9 +7320,14 @@ export class FormEngine {
 		field: Field & { kind: "repeat"; repeat_mode: "count_bound" },
 		path: string,
 	): Generator<InitializationRead, number, InitializationValue> {
-		const source = this.expressionSource(field, "repeat_count") ?? "0";
 		const parentPath = path.slice(0, path.lastIndexOf("/"));
 		const name = this.repeatCountName(field);
+		const carrier = this.expressions.repeatCountCarriers.get(field.uuid);
+		if (carrier !== undefined) {
+			const held = this.instance.get(`${parentPath}/${carrier}`);
+			if (held !== undefined) return Math.max(0, Number(held));
+		}
+		const source = this.expressionSource(field, "repeat_count") ?? "0";
 		const result = yield { source, path, carrier: { parentPath, name } };
 		if (isAsyncNodesetValues(result))
 			throw new Error("Expected a scalar count.");
@@ -7228,7 +7840,24 @@ export class FormEngine {
 				continue;
 			}
 			const field = this.findField(path);
-			if (source === undefined || field === undefined) continue;
+			if (source === undefined) continue;
+			if (field === undefined) {
+				if (
+					(type === "calculate" && this.instance.hasCountCarrier(path)) ||
+					this.expressions.deviceProgram()?.rules.has(stripIndices(path))
+				) {
+					const initialized =
+						type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
+					const value = initialized ?? (yield { source, path });
+					if (isAsyncNodesetValues(value))
+						throw new Error("Expected a scalar generated value.");
+					if (type === "relevant")
+						this.instance.setGeneratedRelevance(path, toBoolean(value));
+					else this.storeGeneratedCalculation(path, value);
+					calculated.add(`${path}:${type}`);
+				}
+				continue;
+			}
 			if (type === "relevant" && this.isQueryRepeatPath(path)) {
 				// A query repeat's condition belongs to each of its rows.
 				const rowConditions: boolean[] = [];
@@ -7373,9 +8002,9 @@ export class FormEngine {
 				if (
 					(f.kind === "single_select" || f.kind === "multi_select") &&
 					(f.optionsSource.kind === "lookup" ||
-						(f.optionsSource.kind === "cases" &&
-							f.optionsSource.filter !== undefined &&
-							!predicateLookupsCovered(f.optionsSource.filter, undefined)))
+						choiceSourceExpressions(f.optionsSource).some(
+							(expression) => !expressionLookupsCovered(expression, undefined),
+						))
 				) {
 					found = true;
 					return;
@@ -7415,8 +8044,9 @@ export class FormEngine {
 							data,
 							f.optionsSource.sortColumnId,
 						)) ||
-						(f.optionsSource.kind === "cases" &&
-							!this.caseChoiceDataCovered(f.optionsSource)))
+						choiceSourceExpressions(f.optionsSource).some(
+							(expression) => !expressionLookupsCovered(expression, data),
+						))
 				) {
 					covered = false;
 					return;
@@ -7593,6 +8223,98 @@ export class FormEngine {
 		)
 			throw new Error("Case choices did not produce a nodeset.");
 		return this.caseChoicesForIds(source, result.values);
+	}
+
+	private queriedChoices(source: QueriedOptionsSource, field: Uuid) {
+		const data = this.lookupData ?? undefined;
+		if (
+			choiceSourceExpressions(source).some(
+				(expression) =>
+					!expressionLookupsCovered(expression, data) ||
+					(!this.hasCaseSnapshot &&
+						expressionReadsCaseDatabase(expression, this.printDoc)),
+			)
+		)
+			return undefined;
+		const { rows, label, value, sort } = queriedChoicePaths(
+			source,
+			field,
+			this.expressions.lower,
+		);
+		if (
+			source.rows.kind === "table-rows" &&
+			data?.rowsByTable.get(source.rows.tableId)?.length === 0
+		)
+			throw new PreviewDataRefusal({
+				kind: "empty-choice-table",
+				tableId: source.rows.tableId,
+				fieldUuid: field,
+			});
+		const columns = [source.rowValue, source.rowLabel, source.rowSort].some(
+			(read) => read?.kind === "filtered-nodes",
+		)
+			? undefined
+			: choiceTableColumns(source);
+		const tableId =
+			source.rows.kind === "table-rows" ? source.rows.tableId : undefined;
+		const checked = (choices: readonly LookupChoice[]) => {
+			if (!tableId || !data) return choices;
+			const positions = choices.map((choice) => Number(choice.key));
+			const rows = columns
+				? checkedChoiceColumns(columns, data, positions, columns.sortColumnId)
+						.rows
+				: data.rowsByTable.get(tableId);
+			if (!rows)
+				throw new Error(
+					"The signed lookup snapshot is missing the table used by this question.",
+				);
+			return choices.map((choice, index) => ({
+				...choice,
+				key: rows[positions[index]].id,
+			}));
+		};
+		return {
+			rows,
+			checked,
+			projection: {
+				kind: "choice-rows",
+				label,
+				value,
+				sort,
+				...(tableId && { lookupRows: true as const }),
+			} as const,
+		};
+	}
+
+	private computeQueriedChoices(
+		source: QueriedOptionsSource,
+		field: Uuid,
+		ctx: EvalContext,
+	) {
+		const query = this.queriedChoices(source, field);
+		if (!query) return undefined;
+		const nodes = evaluateRuntime(query.rows, ctx);
+		const reads = projectChoices(nodes, ctx, query.projection);
+		let step = reads.next();
+		while (!step.done)
+			step = reads.next(
+				xpathToString(evaluateRuntime(step.value.source, step.value.context)),
+			);
+		return query.checked(step.value);
+	}
+
+	private async computeQueriedChoicesAsync(
+		source: QueriedOptionsSource,
+		field: Uuid,
+		path: string,
+		updates: Readonly<EngineStoreState>,
+		evaluate: FormEngineAsyncEvaluator,
+	) {
+		const query = this.queriedChoices(source, field);
+		if (!query) return undefined;
+		return query.checked(
+			await evaluate(query.rows, path, query.projection, updates),
+		);
 	}
 
 	private computeLookupChoices(

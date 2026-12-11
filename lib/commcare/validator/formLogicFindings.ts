@@ -5,7 +5,6 @@ import {
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
-import { ANY_TYPE } from "@/lib/domain/expression/ruleSets";
 import { expressionSlotLabel } from "@/lib/domain/expression/slotLabels";
 import {
 	type CheckError,
@@ -19,12 +18,17 @@ import {
 	typeOf,
 	UNREADABLE_DATETIME_NEXT,
 } from "@/lib/domain/expression/typeChecker";
-import type {
-	Expression,
-	SlotContextRef,
-	Term,
+import {
+	type Expression,
+	formReadNode,
+	isFormCaseEffectRead,
+	type SlotContextRef,
+	type Term,
 } from "@/lib/domain/expression/types";
-import { walkExpression } from "@/lib/domain/expression/walk";
+import {
+	walkExpression,
+	walkExpressionTerms,
+} from "@/lib/domain/expression/walk";
 import { formOfField } from "@/lib/domain/fieldForm";
 import { caseReferenceText } from "@/lib/domain/hashtagSegments";
 import { PLATFORMS, platformRefusalMessage } from "@/lib/domain/platforms";
@@ -33,12 +37,21 @@ import { FIELD_REFERENCE_SLOTS } from "@/lib/domain/referenceSlots";
 import type { Uuid } from "@/lib/domain/uuid";
 import { valueKindPhrase } from "@/lib/domain/valueKindPhrases";
 import {
+	CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+	companionOpeningCanHaveResults,
+	SHARED_COMPANION_VALUES_MESSAGE,
+} from "../sessionContext";
+import { formNodeProjection } from "../xpath/formNodeProjection";
+import {
 	type ValidationError,
 	type ValidationErrorCode,
 	validationError,
 } from "./errors";
 import { checkErrorDetails, semanticCheckErrors } from "./lookupTypeContext";
 import { locationsReadNeedsOrganization } from "./rules/locationsRead";
+
+export const OPENING_VALUE_SHARES_COMPANION_SLOT_MESSAGE =
+	"This form keeps an opening value named fingerprintquery, so another opening value can't tell which companion results the session holds yet. You can read the companion lookup counts in a question or a link instead.";
 
 export const SESSION_FORM_READ_MESSAGE =
 	"This runs after the form has closed, so it can't read the form's answers. Save the answer to a case property and read that instead.";
@@ -664,21 +677,6 @@ export function formLogicFinding(
 				message = `${owner.subject} uses a value Nova can't read as a date and time${owner.inSlot}. ${UNREADABLE_DATETIME_NEXT}`;
 			else if (error.reason === "datetime-equality")
 				message = `${owner.subject} compares a date and time with a value that isn't one${owner.inSlot}, so the two never match. You can compare it with another date and time, or check whether it's blank.`;
-			else if (error.reason === "boolean") {
-				const other = operandOtherThan(
-					comparisonSides(expression, error.path, ctx),
-					"boolean",
-				);
-				const kind =
-					other === undefined || other === ANY_TYPE
-						? "another kind of value"
-						: valueKindPhrase(other, "another kind of value");
-				details = {
-					reason: error.reason,
-					...(other === undefined ? {} : { otherType: other }),
-				};
-				message = `${owner.subject} compares a true-or-false result with ${kind}${owner.inSlot}. CommCare turns ${kind} into true or false before comparing, and anything that isn't blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own.`;
-			}
 			break;
 		}
 		case "many-values": {
@@ -692,6 +690,12 @@ export function formLogicFinding(
 						: {}),
 				};
 				message = selectedCasesMessage(owner.slotSubject, "its menu");
+			} else if (
+				error.reason === "lookup-counts" ||
+				error.reason === "case-transaction-nodes"
+			) {
+				details = { reason: error.reason };
+				message = error.message;
 			} else {
 				const repeat = repeatCrossed(error, ctx);
 				details = {
@@ -747,12 +751,78 @@ export function formLogicFinding(
 export function formLogicFindings(
 	expression: Expression,
 	ctx: ExpressionContext,
+	doc?: BlueprintDoc,
 ): readonly FormLogicFinding[] {
+	const sharedLookup: FormLogicFinding[] = [];
+	const form = ctx.form;
+	const opening =
+		form &&
+		doc?.forms[form.formUuid]?.computedDatums?.find(
+			(datum) => datum.key === CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+		);
+	// The opening value that shares the companion slot joins the session only
+	// once Core computes it, so another opening value's view of that slot
+	// depends on their order.
+	const openingValueSlot = ctx.slot.slot === "form_entry_value";
+	const sharesWithResults =
+		doc !== undefined &&
+		form !== undefined &&
+		opening !== undefined &&
+		companionOpeningCanHaveResults(doc, form.moduleUuid, form.formUuid);
+	if (opening && (openingValueSlot || sharesWithResults)) {
+		walkExpression(expression, {
+			visitExpression: (node, path) => {
+				if (openingValueSlot && node.kind === "case-list-lookup-counts")
+					sharedLookup.push({
+						code: "SESSION_DATUM_NOT_SUPPLIED",
+						message: OPENING_VALUE_SHARES_COMPANION_SLOT_MESSAGE,
+						slot: ctx.slot,
+						path,
+					});
+				else if (
+					sharesWithResults &&
+					(node.kind === "case-list-lookup-count" ||
+						(node.kind === "case-list-lookup-counts" &&
+							!node.includesOpeningValue) ||
+						(node.kind === "term" &&
+							node.term.kind === "session-datum" &&
+							node.term.datum.kind === "entry-value" &&
+							node.term.datum.datum === opening.uuid))
+				)
+					sharedLookup.push({
+						code: "SESSION_DATUM_NOT_SUPPLIED",
+						message: SHARED_COMPANION_VALUES_MESSAGE,
+						slot: ctx.slot,
+						path,
+					});
+			},
+		});
+	}
+	let readsCaseEffect = false;
+	walkExpressionTerms(expression, (term) => {
+		if (
+			(term.kind === "form-node" || term.kind === "field") &&
+			(isFormCaseEffectRead(formReadNode(term)) ||
+				term.filters?.some(({ step }) => isFormCaseEffectRead(step)))
+		)
+			readsCaseEffect = true;
+	});
+	const checked =
+		doc !== undefined && form !== undefined && readsCaseEffect
+			? {
+					...ctx,
+					formNodeGraph: formNodeProjection(doc, form, {
+						surface: "wire",
+						tolerateInvalidCaseLayout: true,
+					}).graph,
+				}
+			: ctx;
 	return [
-		...semanticCheckErrors(checkExpression(expression, ctx)).map((error) =>
-			formLogicFinding(error, ctx, expression),
+		...semanticCheckErrors(checkExpression(expression, checked)).map((error) =>
+			formLogicFinding(error, checked, expression),
 		),
 		...locationsReadNeedsOrganization(expression, ctx),
+		...sharedLookup,
 	];
 }
 export function presentFormLogicFinding(
@@ -876,7 +946,7 @@ export function checkFormLogicSlot(
 				message: "This expression has no valid owning slot.",
 			}),
 		];
-	return formLogicFindings(expression, ctx).map((error) =>
+	return formLogicFindings(expression, ctx, doc).map((error) =>
 		presentFormLogicFinding(doc, slot, error),
 	);
 }

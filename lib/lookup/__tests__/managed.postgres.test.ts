@@ -7,13 +7,21 @@ import { Client, type Notification } from "pg";
 import { v7 } from "uuid";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildLookupFixtures } from "@/lib/commcare/lookup/fixtures";
+import {
+	lookupJsonDefinition,
+	lookupJsonRowContent,
+} from "@/lib/commcare/lookup/jsonRows";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
+import { workerFixtureRow } from "@/lib/commcare/lookup/row";
+import { lookupWorkbookTypesRows } from "@/lib/commcare/lookup/workbookRows";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
 	readLookupReferencingApps,
 	replaceLookupReferenceEdges,
 } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, LOOKUP_STREAM_CHANNEL } from "@/lib/db/pg";
+import { managedLookupContentOf } from "@/lib/deployment/reading/projectData/lookupTables";
+import { workerFixtureRowBinder } from "@/lib/deployment/workerLookupRows";
 import {
 	type LookupColumnId,
 	type LookupTableId,
@@ -885,6 +893,64 @@ async function refresh(
 }
 
 describe("the refresh arm", () => {
+	it("binds a changed HQ definition during a missing inventory and recovers rows with their original identities", async () => {
+		const content = {
+			fields: ["code", "name"],
+			rows: [{ code: "north", name: "North" }],
+			rowDetails: [{ remoteId: "source-north" }],
+		};
+		const original = await createManaged("districts", content);
+		const source = { fields: ["code", "region"], rows: [] };
+		const origin = originFor(source);
+		await h.withTransaction(async (tx) =>
+			refreshManagedLookupTableInTransaction(tx, await authorized(tx), {
+				mode: "refresh",
+				tableId: original.id,
+				at: LATER,
+				olderReadYields: true,
+				content: source,
+				origin: {
+					...origin,
+					canonical: {
+						...origin.canonical,
+						rowCount: null,
+						source: {
+							inventory: "unavailable",
+							distribution: "global",
+							indexEvidence: "unobserved",
+						},
+					},
+				},
+			}),
+		);
+		const partial = await getLookupTableWindow(SCOPE, original.id);
+		expect(partial.rowsUnavailable).toBe(true);
+		const added = partial.columns.find((c) => c.wireName === "region");
+		if (!added) throw new Error("Missing the new source field");
+		expect(partial.hq?.goneColumnIds).toContain(columnId(original, "name"));
+		const stored = await h
+			.db()
+			.selectFrom("lookup_rows")
+			.select(["id", "values"])
+			.where("table_id", "=", original.id)
+			.execute();
+		expect(stored).toEqual([
+			{ id: original.rows[0].id, values: original.rows[0].values },
+		]);
+		await refresh(original.id, {
+			...source,
+			rows: [{ code: "north", region: "Tanga" }],
+			rowDetails: content.rowDetails,
+		});
+		const recovered = await getLookupTable(SCOPE, original.id);
+		expect(recovered.rows.map((row) => [row.id, row.values])).toEqual([
+			[
+				original.rows[0].id,
+				{ [columnId(original, "code")]: "north", [added.id]: "Tanga" },
+			],
+		]);
+	});
+
 	it("binds row attributes and repeated properties by owner and refreshes rows by source identity", async () => {
 		const content = {
 			fields: ["label"],
@@ -1816,6 +1882,260 @@ describe("the lookup write contract", () => {
 		);
 	});
 
+	it("refreshes a scalar field read by an app when HQ adds details to its one value", async () => {
+		const source = await createManaged("source_village", {
+			fields: ["name"],
+			rows: [{ name: "Mbeya" }],
+			rowDetails: [{ remoteId: "village-one", sortKey: 0 }],
+		});
+		const column = columnId(source, "name");
+		const appId = await h.seedApp({
+			owner: SCOPE.actorId,
+			project_id: SCOPE.projectId,
+		});
+		await h.withTransaction((tx) =>
+			replaceLookupReferenceEdges(tx, {
+				appId,
+				projectId: SCOPE.projectId,
+				targets: {
+					tableIds: [source.id],
+					columnTargets: [{ tableId: source.id, columnId: column }],
+				},
+			}),
+		);
+		const incoming = managedLookupContentOf(
+			{
+				id: "hq-table-1",
+				tag: source.tag,
+				isGlobal: true,
+				fields: ["name"],
+				fieldProperties: { name: [] },
+				itemAttributes: [],
+			},
+			[
+				{
+					id: "village-one",
+					sortKey: 0,
+					fields: {
+						name: [{ value: "Mbeya", properties: { zone: "valley" } }],
+						old_name: [
+							{ value: "Old Mbeya", properties: { spelling: "kept" } },
+						],
+					},
+					itemAttributes: { old_area: "northern valley" },
+				},
+			],
+		);
+		expect(await refresh(source.id, incoming)).toMatchObject({
+			changed: "definition",
+		});
+		const data = await getLookupFixtureData(SCOPE, [source.id]);
+		const wire = lookupWireNaming(data.definitions).tableFor(source.id);
+		const [row] = data.rowsByTable.get(source.id) ?? [];
+		expect(row?.id).toBe(source.rows[0].id);
+		expect(workerFixtureRow(wire, row).children).toEqual([
+			{ name: "name", value: "Mbeya", attributes: { zone: "valley" } },
+		]);
+		expect(wire.columns).toMatchObject([{ id: column, repeated: true }]);
+		expect(row?.dormant).toBeUndefined();
+		const stored = await h
+			.db()
+			.selectFrom("lookup_rows")
+			.select("content")
+			.where("table_id", "=", source.id)
+			.where("id", "=", row.id)
+			.executeTakeFirstOrThrow();
+		expect(stored.content).toMatchObject({
+			dormant: {
+				attributes: { old_area: "northern valley" },
+				fields: {
+					old_name: [{ value: "Old Mbeya", properties: { spelling: "kept" } }],
+				},
+			},
+		});
+	});
+
+	it("keeps repeated physical declarations on takeover and renames their shared column", async () => {
+		const content: ManagedLookupContent = {
+			fields: ["code", "name"],
+			attributes: ["region"],
+			fieldDetails: {
+				name: { repeated: true, index: "unobserved", properties: ["lang"] },
+			},
+			rows: [{ code: "001" }],
+			rowDetails: [
+				{
+					remoteId: "native-row",
+					sortKey: 0,
+					attributes: { region: "north" },
+					occurrences: {
+						name: [
+							{ text: "Mbeya", properties: { lang: "en", zone: "valley" } },
+						],
+					},
+				},
+			],
+		};
+		const origin = originFor(content);
+		const fields = [
+			{ name: "code", properties: [] },
+			{ name: "name", properties: [] },
+			{ name: "name", properties: ["lang", "lang"] },
+		];
+		const binding = bindingFor("regional_villages", content.fields);
+		await h.withTransaction(async (tx) =>
+			createManagedLookupTablesInTransaction(
+				tx,
+				await authorized(tx),
+				[
+					{
+						binding,
+						name: "Regional villages",
+						content,
+						origin: {
+							...origin,
+							canonical: {
+								...origin.canonical,
+								fields,
+								source: {
+									inventory: "complete",
+									distribution: "global",
+									indexEvidence: "unobserved",
+									fieldLayout: fields,
+									rowAttributeLayout: ["region", "region"],
+								},
+							},
+						},
+					},
+				],
+				AT,
+			),
+		);
+		const reviewed = await reviewedNow(binding.tableId);
+		await h.withTransaction(async (tx) =>
+			takeOverManagedLookupTableInTransaction(
+				tx,
+				await authorized(tx),
+				binding.tableId,
+				reviewed,
+				LATER,
+				{
+					indexedFields: ["name"],
+					indexedDeclarations: [1],
+					sourceDigest: String(origin.canonical.digest),
+				},
+			),
+		);
+		const owned = await getLookupTable(SCOPE, binding.tableId);
+		const column = columnId(owned, "name");
+		const renamed = await updateLookupColumnWireName(SCOPE, {
+			tableId: owned.id,
+			expectedTableRevision: owned.tableRevision,
+			columnId: column,
+			wireName: "village_name",
+		});
+		await moveLookupColumn(SCOPE, {
+			tableId: owned.id,
+			expectedTableRevision: renamed.tableRevision,
+			columnId: column,
+			toIndex: 0,
+		});
+		const fixture = await getLookupFixtureData(SCOPE, [owned.id]);
+		const wire = lookupWireNaming(fixture.definitions).tableFor(owned.id);
+		const row = fixture.rowsByTable.get(owned.id)?.[0];
+		if (!row) throw new Error("The reviewed table lost its row.");
+		expect(lookupJsonDefinition(wire)).toEqual({
+			tag: "regional_villages",
+			fields: [
+				{ name: "code", properties: [] },
+				{ name: "village_name", properties: [] },
+				{ name: "village_name", properties: ["lang", "lang"] },
+			],
+			itemAttributes: ["region", "region"],
+		});
+		expect(
+			workerFixtureRow(wire, row).children.map(({ name, value }) => [
+				name,
+				value,
+			]),
+		).toEqual([
+			["code", "001"],
+			["village_name", "Mbeya"],
+			["village_name", "Mbeya"],
+		]);
+		expect(lookupJsonRowContent(wire, row).fields.village_name).toEqual([
+			{ value: "Mbeya", properties: { lang: "en", zone: "valley" } },
+		]);
+		const [definition] = fixture.definitions;
+		const projected = workerFixtureRowBinder({
+			...definition,
+			workerAccess: "assigned",
+		})({
+			attributes: { region: "north" },
+			fields: workerFixtureRow(wire, row).children.map(
+				({ name, value, attributes }) => ({
+					name,
+					text: value,
+					properties: attributes,
+				}),
+			),
+		});
+		expect(projected.occurrences?.[column]?.[0]).toMatchObject({
+			text: "Mbeya",
+			restoredAttributes: { zone: "valley" },
+		});
+		const [headers, values] = lookupWorkbookTypesRows([wire]);
+		const firstIndex = headers.indexOf("field 2: is_indexed?");
+		expect(firstIndex).toBeGreaterThan(0);
+		expect(values[firstIndex]).toBe("yes");
+		expect(headers).not.toContain("field 3: is_indexed?");
+
+		const latest: ManagedLookupContent = {
+			...content,
+			fields: ["village_name", "code"],
+			fieldDetails: {
+				village_name: {
+					repeated: true,
+					index: "unobserved",
+					properties: ["lang"],
+				},
+			},
+			rowDetails: [
+				{
+					...content.rowDetails?.[0],
+					remoteId: "native-row",
+					occurrences: {
+						village_name: [
+							{ text: "Mbeya", properties: { lang: "en", zone: "valley" } },
+						],
+					},
+				},
+			],
+		};
+		const handBackReview = await reviewedNow(owned.id);
+		await h.withTransaction(async (tx) =>
+			refreshManagedLookupTableInTransaction(tx, await authorized(tx), {
+				tableId: owned.id,
+				content: latest,
+				origin: originFor(latest),
+				mode: "adopt",
+				reviewed: handBackReview,
+				at: new Date(LATER.getTime() + 1000),
+				olderReadYields: true,
+			}),
+		);
+		const current = await getLookupFixtureData(SCOPE, [owned.id]);
+		expect(current.definitions[0].fixtureLayout).toBeUndefined();
+		expect(
+			lookupJsonDefinition(
+				lookupWireNaming(current.definitions).tableFor(owned.id),
+			).fields,
+		).toEqual([
+			{ name: "village_name", properties: ["lang"] },
+			{ name: "code", properties: [] },
+		]);
+	});
+
 	it("holds a takeover to the table it was reviewed at", async () => {
 		const managed = await createManaged("takeover_review");
 		const reviewed = await reviewedNow(managed.id);
@@ -1841,5 +2161,174 @@ describe("the lookup write contract", () => {
 		expect((await getLookupTable(SCOPE, managed.id)).hq?.managedBy).toBe(
 			"commcare-hq",
 		);
+	});
+});
+
+describe("a row whose values keep details CommCare HQ restored", () => {
+	const content: ManagedLookupContent = {
+		fields: ["code", "name"],
+		fieldDetails: {
+			name: { repeated: true, index: "off", properties: ["lang"] },
+		},
+		rows: [{ code: "001" }],
+		rowDetails: [
+			{
+				remoteId: "native-row",
+				sortKey: 0,
+				occurrences: {
+					name: [
+						{ text: "Mbeya", properties: { lang: "en", zone: "valley" } },
+						{ text: "Iringa", properties: { lang: "sw", zone: "highland" } },
+					],
+				},
+			},
+		],
+	};
+
+	/** The taken-over table and its one row, as the row editor reads them. */
+	async function ownedRow() {
+		const managed = await createManaged("restored_villages", content);
+		await takeOver(managed.id);
+		const table = await getLookupTableWindow(SCOPE, managed.id);
+		const [row] = table.rows;
+		const name = columnId(table, "name");
+		const list = row.occurrences?.[name];
+		if (!list) throw new Error("The row lost its repeated values.");
+		expect(list.map((item) => item.restoredAttributes)).toEqual([
+			{ zone: "valley" },
+			{ zone: "highland" },
+		]);
+		return { table, row, name, list };
+	}
+
+	async function storedOccurrences(tableId: LookupTableId, name: string) {
+		const stored = await h
+			.db()
+			.selectFrom("lookup_rows")
+			.select("content")
+			.where("project_id", "=", SCOPE.projectId)
+			.where("table_id", "=", tableId)
+			.executeTakeFirstOrThrow();
+		return (
+			stored.content as {
+				occurrences: Record<
+					string,
+					{ text: string; restoredAttributes?: unknown }[]
+				>;
+			}
+		).occurrences[name];
+	}
+
+	it("keeps each value's details through the row editor's text change, move and removal", async () => {
+		const { table, row, name, list } = await ownedRow();
+		const [mbeya, iringa] = list;
+		await updateLookupRow(SCOPE, {
+			tableId: table.id,
+			expectedTableRevision: table.tableRevision,
+			rowId: row.id,
+			values: row.values,
+			content: {
+				occurrences: {
+					[name]: [{ ...iringa, text: "Iringa town" }, mbeya],
+				},
+			},
+		});
+		expect(await storedOccurrences(table.id, name)).toEqual([
+			{
+				text: "Iringa town",
+				properties: iringa.properties,
+				restoredAttributes: { zone: "highland" },
+			},
+			{
+				text: "Mbeya",
+				properties: mbeya.properties,
+				restoredAttributes: { zone: "valley" },
+			},
+		]);
+		const moved = await getLookupTable(SCOPE, table.id);
+		await updateLookupRow(SCOPE, {
+			tableId: table.id,
+			expectedTableRevision: moved.tableRevision,
+			rowId: row.id,
+			values: row.values,
+			content: { occurrences: { [name]: [mbeya] } },
+		});
+		expect(await storedOccurrences(table.id, name)).toEqual([
+			{
+				text: "Mbeya",
+				properties: mbeya.properties,
+				restoredAttributes: { zone: "valley" },
+			},
+		]);
+	});
+
+	it("refuses details the stored row does not hold", async () => {
+		const { table, row, name, list } = await ownedRow();
+		const forged = await caught(
+			updateLookupRow(SCOPE, {
+				tableId: table.id,
+				expectedTableRevision: table.tableRevision,
+				rowId: row.id,
+				values: row.values,
+				content: {
+					occurrences: {
+						[name]: [
+							list[0],
+							{ ...list[1], restoredAttributes: { zone: "valley" } },
+						],
+					},
+				},
+			}),
+		);
+		expect(forged).toMatchObject({
+			code: "invalid_input",
+			message: expect.stringContaining("no longer match this row"),
+		});
+		expect(await storedOccurrences(table.id, name)).toHaveLength(2);
+	});
+
+	it("refuses a whole-row change that cannot carry them, and keeps them through a value patch", async () => {
+		const { table, row, name } = await ownedRow();
+		const replace = inBatch({
+			rowOperations: [
+				{
+					kind: "update",
+					rowId: row.id,
+					cells: [],
+					content: {
+						occurrences: {
+							name: [
+								{ text: "Mbeya", properties: { lang: "en" } },
+								{ text: "Iringa", properties: { lang: "sw" } },
+							],
+						},
+					},
+				},
+			],
+		});
+		expect(await caught(replace(table))).toMatchObject({
+			code: "invalid_input",
+			message: expect.stringContaining("one at a time"),
+		});
+		await inBatch({
+			rowOperations: [
+				{
+					kind: "patch",
+					rowId: row.id,
+					changes: [
+						{
+							kind: "occurrence",
+							columnId: name,
+							index: 0,
+							text: "Mbeya town",
+						},
+					],
+				},
+			],
+		})(table);
+		expect(await storedOccurrences(table.id, name)).toMatchObject([
+			{ text: "Mbeya town", restoredAttributes: { zone: "valley" } },
+			{ text: "Iringa", restoredAttributes: { zone: "highland" } },
+		]);
 	});
 });

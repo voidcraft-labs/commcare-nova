@@ -34,6 +34,11 @@ export interface PendingExpression {
 	 *  (`provisional.ts::settleDeferredRefusal`): a Search field's check whose message no longer
 	 *  tells whether Nova's runtime guard is joined to the rule. */
 	readonly deferRefusal?: true;
+	/** The claims the expression stage makes of this registration where it holds a tree wait for
+	 *  the stage that registered it, as a deferred refusal does: a Search field's rule read apart
+	 *  from what its message names as Nova's guard, which stands only where Nova's publish guards
+	 *  that field (`search/index.ts::settleToldChecks`). */
+	readonly deferClaims?: true;
 	/** The text is one Nova's emitter writes, which the reader recognized as its own and no slot
 	 *  holds (a Save to Case block's generated binds and setvalues): the expression stage binds
 	 *  nothing of it and claims each use its syntax makes, at the node it was read from, under the
@@ -46,6 +51,15 @@ export interface PendingExpression {
 	 *  it): the expression stage binds the tree and claims nothing at the node, whose claims are
 	 *  the registrar's. */
 	readonly readerClaimed?: true;
+	/** The tree is an expansion of a property name the node holds (a non-calculated
+	 *  `translatable-enum` column's own property or its walk to a related record), never XPath
+	 *  the node writes: no use inside it is the app's, so the expression stage records none of
+	 *  its claims at the node. A reader-claimed tree without it is the node's own XPath, whose
+	 *  uses the stage records beside the registrar's claim of the node. */
+	readonly expandsAPropertyName?: true;
+	/** This projection shares a single stored XPath with another slot. Account
+	 * for each XPath class used by either branch at that same source node. */
+	readonly sharedSourceClasses?: true;
 	/** HQ's build names a fixture where it interpolates the text, so `$fixture_value` is one of the
 	 *  patterns it replaces there: a form's display condition in a menu whose lookup table
 	 *  selection is active (`menus.py`, `fixture_xpath`). */
@@ -62,6 +76,8 @@ export interface PendingExpression {
 	readonly suiteDetails?: readonly string[];
 	/** The menu contributions or entries actually evaluating this slot. */
 	readonly suiteNavigation?: readonly string[];
+	/** HQ copies the XPath under lookup but does not scan it for declarations. */
+	readonly lookupUsesDeclaredInstances?: true;
 	/** Direct declarations on the observed navigation scopes that evaluate this slot. */
 	readonly navigationSources?: ReadonlyMap<string, string | null>;
 	/** Additional declarations supplied by other inputs of the same physical entry. */
@@ -134,6 +150,10 @@ export interface PendingRegistry {
 
 /** The registry a reading holds, with the one write the expression stage makes. */
 export interface AnsweredPendingRegistry extends PendingRegistry {
+	/** Record a slot bound when its registrar split a combined source expression. */
+	replaceOutcome(index: number, outcome: PendingOutcome): void;
+	/** The same itemset attribute, now interpreted as its full row selection. */
+	registerFullChoiceRows(index: number, text: string): void;
 	/**
 	 * Records the expression stage's answer: per registration, the tree it held
 	 * (`bound[i]`) and the slot's own claim, the one whose `source` is `i` and
@@ -159,7 +179,7 @@ const NOTHING_BOUND: PendingOutcome = Object.freeze({
 export function pendingRegistry(): AnsweredPendingRegistry {
 	const expressions: PendingExpression[] = [];
 	const sites: { readonly at: ClaimSite; readonly event?: DefaultEvent }[] = [];
-	let outcomes: readonly PendingOutcome[] = [];
+	let outcomes: PendingOutcome[] = [];
 	const byEntity = new Map<string, number[]>();
 	const entityKey = (entity: string, uuid: string) => `${entity}/${uuid}`;
 	const byAttribute = new WeakMap<object, Map<string, number>>();
@@ -188,6 +208,22 @@ export function pendingRegistry(): AnsweredPendingRegistry {
 			}
 			return index;
 		},
+		registerFullChoiceRows(index, text) {
+			inRange(index);
+			const original = expressions[index];
+			if (
+				original.ref.entity !== "field" ||
+				original.ref.slot !== "lookup_options_source"
+			)
+				throw new Error(
+					"A choice query must replace the same question’s candidate filter.",
+				);
+			expressions[index] = {
+				...original,
+				ref: { ...original.ref, slot: "choice_rows" },
+				text,
+			};
+		},
 		list: () => expressions,
 		of: (entity, uuid) => byEntity.get(entityKey(entity, uuid)) ?? [],
 		firstAt: (element, attribute) => byAttribute.get(element)?.get(attribute),
@@ -198,6 +234,10 @@ export function pendingRegistry(): AnsweredPendingRegistry {
 		outcome(index) {
 			inRange(index);
 			return outcomes[index] ?? NOTHING_BOUND;
+		},
+		replaceOutcome(index, outcome) {
+			inRange(index);
+			outcomes[index] = outcome;
 		},
 		answer(bound, claims, levels) {
 			const own = new Map<number, ExpressionClaim>();

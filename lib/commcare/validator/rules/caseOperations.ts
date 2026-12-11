@@ -1,7 +1,10 @@
 import {
+	appendedRootCaseOperations,
+	planFormCaseWire,
+} from "@/lib/commcare/casePlacementPlan";
+import {
 	CASE_TYPE_REGEX,
 	MAX_CASE_INDEX_IDENTIFIER_LENGTH,
-	MAX_CASE_PROPERTY_LENGTH,
 	MAX_CASE_TYPE_LENGTH,
 } from "@/lib/commcare/constants";
 import { inertLookupWireNaming } from "@/lib/commcare/lookup/naming";
@@ -10,8 +13,6 @@ import {
 	ownCaseOperationFindings,
 } from "@/lib/commcare/ownCaseOperationFindings";
 import {
-	basicOwnTextOverlap,
-	basicWorkerTextOverlap,
 	placementIneligibility,
 	planPlacements,
 } from "@/lib/commcare/placement";
@@ -19,17 +20,17 @@ import {
 	findOnDeviceDateAddIssue,
 	type OnDeviceDateAddIssue,
 } from "@/lib/commcare/validator/onDeviceCompatibility";
+import { rethrowWorkStop } from "@/lib/commcare/workMeter";
 import { saveToCaseActions } from "@/lib/commcare/xform/saveToCaseActions";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
-	caseOperationConditionalGuardUuids,
+	analyzeCaseOperationTargetOrder,
 	caseOperationDependencyUuids,
 	caseOperationsInSubmissionOrder,
-	caseOperationTargetTypeOrderViolations,
-	caseOperationWireOrderViolationDetails,
+	caseOperationWireOrderViolations,
 	sameCaseOperationTargetIdentity,
 } from "@/lib/doc/caseOperationOrder";
 import {
@@ -43,32 +44,40 @@ import {
 	type CaseFacetOnlyIfChanged,
 	type CaseOperation,
 	type CaseOperationWrite,
+	type CasePlacement,
 	type CaseTarget,
 	type CaseWriteVia,
-	canSetOwnerAfterCreate,
+	caseCreateHasNoManagedIdentity,
 	caseDataTypeForFieldKind,
 	caseOperationRunsPerSelectedCase,
+	casePropertyNameFitsHqSubmission,
 	caseSelectionCardinality,
 	caseTypeChoiceRunConditionReason,
 	caseWriteKeyOf,
 	concreteCasePropertyWriterTypes,
-	dateRetypeOverwrite,
 	effectiveCaseTypes,
 	type Form,
 	fixedCaseTypeOf,
 	formFieldCanKeyCreate,
-	formFieldCanShareCreateKey,
 	formFieldCorrelatesWithCreate,
+	formFieldSharesCreateKey,
+	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 	hasUpdateOnlyCaseFacets,
+	heldOnlyCaseWriteNameSentence,
 	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
+	isDeviceOnlySavedCaseUpdateProperty,
 	isFacetWriteThroughIndex,
+	isHeldOnlyCaseWriteName,
 	isParentUserWritePath,
 	isReservedCaseOperationWrite,
+	isSavedCasePropertySharingMetadata,
 	isStandardCaseListProperty,
+	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
+	laterOwnerIneligibility,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
 	operationCanReadFormField,
@@ -76,18 +85,16 @@ import {
 	operationSavesOnlyChanged,
 	operationTarget,
 	orderedCaseOperations,
-	ownCaseOperationHasEffects,
 	parentUserWriteCaseTypes,
 	placementIneligibilitySentence,
-	planCaseRetype,
 	prepareCaseScalarTextValue,
+	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
 	sameCaseWriteKey,
 	type TargetedCaseOperation,
-	USERCASE_BUILT_IN_KEYS,
+	targetsCaseIdWithoutTypeAssertion,
 	USERCASE_CASE_TYPE,
 	type Uuid,
-	userPropertiesOf,
 } from "@/lib/domain";
 import {
 	chainLoadOfTarget,
@@ -104,14 +111,29 @@ import {
 	isWorkerRecordUpdate,
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
-import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
+import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
+import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
+import {
+	possibleCaseOperationWriteTypes,
+	preservesAuthoredCreateType,
+} from "@/lib/domain/caseTypeFormula";
+import { slotTypeErrors } from "@/lib/domain/caseWriteMark";
+import {
+	caseWriteCalendarDayRead,
+	caseWriteValueField,
+	isCaseWriteConnection,
+	isLinkedRecordWritePath,
+} from "@/lib/domain/caseWriteViews";
 import {
 	activeRowScope,
 	type ExpressionContext,
 	formExpressionFacts,
 	slotContext,
 } from "@/lib/domain/expression/context";
+import { formNodeGraph } from "@/lib/domain/expression/formNodes";
+import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
+import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
 import {
 	checkExpression,
 	expressionContextAtPath,
@@ -127,6 +149,7 @@ import {
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
 import { keepsHiddenClock } from "@/lib/domain/fieldValueType";
+import { fixedRetypeGuardType, operationGuardKinds } from "@/lib/domain/forms";
 import {
 	caseOperationIdNameProblem,
 	caseOperationLinkNameProblem,
@@ -136,18 +159,16 @@ import {
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { WRITABLE_STANDARD_CASE_PROPERTY_WORDS } from "@/lib/domain/standardCaseProperties";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { workerRecordWriteNameAllowed } from "@/lib/domain/usercase";
 import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
+import { guardTypeExpressionHasCheck } from "@/lib/domain/workerRecordTarget";
 import {
 	entryDatumIdResolver,
 	entryDatumIds,
 	formLinkProjectionContext,
 } from "../../formLinkProjection";
 import { type ValidationError, validationError } from "../errors";
-import {
-	checkErrorDetails,
-	type LookupTypeIndex,
-	semanticCheckErrors,
-} from "../lookupTypeContext";
+import { checkErrorDetails, type LookupTypeIndex } from "../lookupTypeContext";
 
 interface OperationFieldContext {
 	readonly dataType: ReturnType<typeof caseDataTypeForFieldKind>;
@@ -180,10 +201,7 @@ interface OperationRuleContext {
 
 /** The reasons the worker's record rule (`workerRecordFindings`) gives, in
  *  `CASE_OPERATION_TARGET_INVALID`'s `details.reason`. */
-export type WorkerRecordReason =
-	| "worker-record-type"
-	| "worker-record-twice"
-	| "worker-record-facet";
+export type WorkerRecordReason = "worker-record-type" | "worker-record-facet";
 
 /** The reasons `CASE_OPERATION_TARGET_INVALID` gives in `details.reason`:
  *  the worker's record rule's, a create keyed by an answer that is no key
@@ -193,13 +211,20 @@ export type TargetInvalidReason =
 	| WorkerRecordReason
 	| "create-key"
 	| "blank-target"
+	| "before-managed-create"
 	| "id-of-target";
 
 /** The reasons `CASE_WRITE_DUPLICATE_PROPERTY` gives in `details.reason`: a
- *  property one operation writes twice (`validateWrites`), or one the own
- *  arm writes that another operation writes on the own case too
- *  (`ownCaseIndependenceFindings`). */
+ *  property one operation writes twice (`validateWrites`), or one a
+ *  registration's own arm writes that another operation writes on the own
+ *  case before the case is created (`ownCaseIndependenceFindings`). */
 export type CaseWriteDuplicateReason = "operation" | "own-case";
+
+/** The reasons `CASE_OPERATION_RESERVED_PROPERTY` gives in `details.reason`:
+ *  a name CommCare keeps for a case's own information that the reading did
+ *  not mark (`held-only`, `isHeldOnlyCaseWriteName`), or one of the change's
+ *  own facets (`facet`). */
+export type ReservedPropertyReason = "held-only" | "facet";
 
 /** The reasons `CASE_OPERATION_TARGET_TYPE_MISMATCH` gives in `details.reason`:
  *  `type-change` where the type the case holds there is one a change of the
@@ -283,18 +308,8 @@ export function sharedEntryWriteFindings(
 		lookupTables,
 	);
 	const errors: ValidationError[] = [];
-	const repeatedWorker = orderedCaseOperations(parent).find(
-		isRepeatedWorkerUpdate,
-	);
 	for (const { op, actual } of changed) {
 		const worker = actual === USERCASE_CASE_TYPE;
-		if (
-			worker &&
-			repeatedWorker !== undefined &&
-			op !== repeatedWorker &&
-			hasWorkerRecordEffect(ctx, op)
-		)
-			errors.push(workerRecordTwiceFinding(ctx, op, repeatedWorker));
 		if (worker && op.action === "own") {
 			validateOwnWorkerFacets(ctx, op, errors);
 			if (entry.type === "close")
@@ -325,97 +340,17 @@ export function sharedEntryWriteFindings(
 	}));
 }
 
-function positionedChangeHasConditionalContainer(
-	doc: BlueprintDoc,
-	fieldUuid: Uuid,
-): boolean {
-	for (let parent = doc.fieldParent[fieldUuid]; parent !== undefined; ) {
-		const field = doc.fields[parent];
-		if (field === undefined) return false;
-		if ("relevant" in field && field.relevant !== undefined) return true;
-		parent = doc.fieldParent[parent];
-	}
-	return false;
-}
-
-/** HQ's build adds its managed case blocks after authored root data, but
- * inserts some single repeat actions first. Until the two plans share the
- * physical order of those mixed blocks, only independent effects are safe. */
-function mixedPositionOrderDependency(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	module: Module,
+/** Each operation's planned placement, as the submitted layout reads it. */
+function submittedPlacements(
 	operations: readonly CaseOperation[],
-	positioned: ReadonlySet<Uuid>,
-	operation: TargetedCaseOperation,
-	overlap: ReturnType<typeof basicOwnTextOverlap>,
-): CaseOperation | undefined {
-	const { placements } = planPlacements(doc, formUuid);
-	const formType = doc.forms[formUuid]?.type;
-	const directTargetOf = (target: CaseTarget | null | undefined, uuid: Uuid) =>
-		(target?.kind === "op" && target.opUuid === uuid) ||
-		(target?.kind === "expression" &&
-			target.expr.kind === "id-of" &&
-			target.expr.opUuid === uuid);
-	const writesOf = (op: CaseOperation): Set<string> =>
-		new Set([
-			...(op.writes ?? []).map((write) => write.property),
-			...(op.rename !== undefined ||
-			(op.action === "own" && op.name !== undefined)
-				? ["case_name"]
-				: []),
-			...(op.owner === undefined ? [] : ["owner_id"]),
-		]);
-	const properties = writesOf(operation);
-	return operations.find((other) => {
-		if (
-			positioned.has(other.uuid) ||
-			(overlap?.authored === operation.uuid && overlap.own === other.uuid)
-		)
-			return false;
-		const placement = placements.get(other.uuid)?.placement.kind;
-		if (placement !== "basic" && placement !== "advanced") return false;
-		if (
-			other.action === "create" ||
-			(other.action === "own" && formType === "registration")
-		)
-			return (
-				directTargetOf(operation.target, other.uuid) ||
-				(operation.links ?? []).some((link) =>
-					directTargetOf(link.target, other.uuid),
-				)
-			);
-
-		if (
-			(other.writes ?? []).some(
-				(write) => write.via && properties.has(write.property),
-			)
-		)
-			return true;
-		const type = other.action === "own" ? module.caseType : other.caseType;
-		if (type !== operation.caseType) return false;
-		const otherProperties = writesOf(other);
-		const otherCloses =
-			other.action === "close" ||
-			other.closeAfter ||
-			(other.action === "own" && formType === "close");
-		const indices = new Set((other.links ?? []).map((link) => link.identifier));
-		const otherChangesRow =
-			otherProperties.size > 0 ||
-			indices.size > 0 ||
-			otherCloses ||
-			other.retype !== undefined;
-		if (!otherChangesRow) return false;
-		return (
-			operation.retype !== undefined ||
-			other.retype !== undefined ||
-			operation.action === "close" ||
-			operation.closeAfter === true ||
-			otherCloses === true ||
-			[...properties].some((property) => otherProperties.has(property)) ||
-			(operation.links ?? []).some((link) => indices.has(link.identifier))
-		);
-	});
+	placements: ReturnType<typeof planPlacements>["placements"],
+): ReadonlyMap<Uuid, CasePlacement> {
+	return new Map(
+		operations.flatMap(({ uuid }) => {
+			const placement = placements.get(uuid)?.placement;
+			return placement === undefined ? [] : [[uuid, placement] as const];
+		}),
+	);
 }
 
 export function validateCaseOperations(
@@ -434,8 +369,6 @@ export function validateCaseOperations(
 		moduleName: module.name,
 		caseType: module.caseType,
 	});
-	const overlap =
-		operations.length === 0 ? undefined : basicOwnTextOverlap(doc, formUuid);
 	const positions = new Set<Uuid>();
 	// Position checks need submitted order and the enclosing repeat, even
 	// when an ID in that tree cannot yet be used as an XForm element name.
@@ -454,9 +387,35 @@ export function validateCaseOperations(
 		}
 	};
 	walkPositions(formUuid, undefined);
+	if (operations.length === 0 && caseChangeLocations.size === 0)
+		return ownFindings;
 	const positioned = new Set(
 		[...caseChangeLocations.values()].map(({ field }) => field.operationUuid),
 	);
+	const placements = planPlacements(doc, formUuid).placements;
+	let appendedRoot: readonly Uuid[] | undefined;
+	const needsSubmittedOrder =
+		positioned.size > 0 ||
+		operations.some(
+			(op) =>
+				op.action === "create" &&
+				op.target.kind === "new" &&
+				(op.target.idFrom !== undefined || op.target.expr !== undefined),
+		);
+	if (needsSubmittedOrder) {
+		try {
+			appendedRoot = appendedRootCaseOperations(
+				doc,
+				formUuid,
+				operations,
+				planFormCaseWire(doc, formUuid),
+				placements,
+			);
+		} catch (error) {
+			rethrowWorkStop(error);
+			// Invalid operations still go through the validator's own findings.
+		}
+	}
 	const byUuid = new Map(
 		operations.map((operation) => [operation.uuid, operation]),
 	);
@@ -482,7 +441,6 @@ export function validateCaseOperations(
 						: operation.action === "own" ||
 								isKeyedRootCreate(operation) ||
 								operation.condition !== undefined ||
-								isWorkerRecordUpdate(operation) ||
 								operationSavesOnlyChanged(operation) ||
 								operation.writes?.some((write) => write.via !== undefined)
 							? {
@@ -497,36 +455,14 @@ export function validateCaseOperations(
 										message:
 											"Keep the case change that runs for each selected case in the form's case settings.",
 									}
-								: operation.retype !== undefined &&
-										positionedChangeHasConditionalContainer(doc, uuid)
-									? {
-											reason: "conditional-type-change",
-											message:
-												"Place a change of case type outside sections that can be skipped.",
-										}
-									: undefined;
-		const orderDependency =
-			invalid === undefined &&
-			operation !== undefined &&
-			operation.action !== "own"
-				? mixedPositionOrderDependency(
-						doc,
-						formUuid,
-						module,
-						operations,
-						positioned,
-						operation,
-						overlap,
-					)
-				: undefined;
+								: undefined;
 		positions.add(field.operationUuid);
-		if (invalid !== undefined || orderDependency !== undefined)
+		if (invalid !== undefined)
 			ownFindings.push(
 				validationError(
 					"CASE_CHANGE_POSITION_INVALID",
 					"field",
-					invalid?.message ??
-						"Keep these case changes together in the form's case settings so they run in order.",
+					invalid.message,
 					{
 						moduleUuid,
 						moduleName: module.name,
@@ -537,10 +473,7 @@ export function validateCaseOperations(
 					},
 					{
 						operationUuid: field.operationUuid,
-						reason: invalid?.reason ?? "managed-order",
-						...(orderDependency && {
-							otherOperationUuid: orderDependency.uuid,
-						}),
+						reason: invalid.reason,
 					},
 				),
 			);
@@ -560,13 +493,15 @@ export function validateCaseOperations(
 	const seenUuids = new Set<Uuid>();
 	const seenIds = new Set<string>();
 	const priorCreates = new Map<Uuid, CaseOperation>();
-	errors.push(...ownCaseIndependenceFindings(ctx, operations, overlap));
+	errors.push(...ownCaseIndependenceFindings(ctx, operations));
 	errors.push(...workerRecordFindings(ctx, operations));
-	for (const violation of caseOperationTargetTypeOrderViolations(
+	const targetOrder = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
 		operations,
-	)) {
+		placements,
+	);
+	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
 			(candidate) => candidate.uuid === violation.operationUuid,
 		);
@@ -595,9 +530,13 @@ export function validateCaseOperations(
 			),
 		);
 	}
-	const wireOrderViolations = new Map(
-		caseOperationWireOrderViolationDetails(doc, formUuid, operations).map(
-			(violation) => [violation.operationUuid, violation],
+	const wireOrderViolations = new Set(
+		caseOperationWireOrderViolations(
+			doc,
+			formUuid,
+			operations,
+			appendedRoot,
+			submittedPlacements(operations, placements),
 		),
 	);
 	for (const operation of caseOperationsInSubmissionOrder(
@@ -605,28 +544,15 @@ export function validateCaseOperations(
 		formUuid,
 		operations,
 	)) {
-		const wireOrderViolation = wireOrderViolations.get(operation.uuid);
-		if (wireOrderViolation !== undefined) {
-			let message: string;
-			switch (wireOrderViolation.kind) {
-				case "multiplicity-scope":
-					message = `Case operation "${operation.id}" crosses back to an earlier multiplicity scope, so CommCare's document-order executor cannot preserve the declared operation order.`;
-					break;
-				case "authored-create-after-noncreate":
-					message = `Authored-key create operation "${operation.id}" follows an effect that may change the same case. HQ applies the create first, while the device follows the submitted form order.`;
-					break;
-				case "repeated-authored-key-alias": {
-					const producer = operations.find(
-						(candidate) => candidate.uuid === wireOrderViolation.producerUuid,
-					);
-					message = `Case operation "${operation.id}" may target the same case as repeated authored-key create "${producer?.id ?? wireOrderViolation.producerUuid}" across iterations. Core executes repeat instances in iteration order, while HQ groups one case's blocks and create-sorts them; use a generated identity, a provably distinct target, or non-interleaving scopes.`;
-					break;
-				}
-			}
+		if (wireOrderViolations.has(operation.uuid))
 			errors.push(
-				opError(ctx, operation, "CASE_OPERATION_EXECUTION_ORDER", message),
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_EXECUTION_ORDER",
+					`Case operation "${operation.id}" crosses back to an earlier multiplicity scope, so CommCare's document-order executor cannot preserve the declared operation order.`,
+				),
 			);
-		}
 		if (seenUuids.has(operation.uuid)) {
 			errors.push(
 				opError(
@@ -677,6 +603,24 @@ export function validateCaseOperations(
 		}
 		seenIds.add(operation.id);
 		validateOperation(ctx, operation, priorCreates, errors);
+		const writtenTypes = typesWrittenBy(
+			operation,
+			targetOrder.directTargetTypes.get(operation.uuid),
+		);
+		if (
+			writtenTypes !== undefined &&
+			writtenTypes.size > 1 &&
+			!writesFitCaseTypes(ctx, operation, writtenTypes, undefined, true)
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TARGET_TYPE_MISMATCH",
+					"A property written through this case ID must have the same meaning in every case type this change can reach.",
+					{ reason: "type-change" satisfies TargetTypeMismatchReason },
+				),
+			);
 		if (
 			operation.action === "create" ||
 			(operation.action === "own" && form.type === "registration")
@@ -685,63 +629,6 @@ export function validateCaseOperations(
 		}
 	}
 	return errors;
-}
-
-/** Whether an old Vellum label belongs to a root update of the same
- * generated case after an earlier unconditional type change. */
-function holdsRetypedEditorLabel(
-	ctx: OperationRuleContext,
-	operation: CaseOperation,
-	editorCaseType: string,
-	priorCreates: ReadonlyMap<Uuid, CaseOperation>,
-): boolean {
-	if (
-		operation.action !== "update" ||
-		operation.target.kind !== "op" ||
-		operation.placement?.kind !== "save-to-case" ||
-		operation.writes?.length !== 1 ||
-		operation.writes[0].condition !== undefined
-	)
-		return false;
-	const source = caseWriteValueField(operation.writes[0].value);
-	if (source?.link !== false || ctx.doc.fields[source.field]?.kind !== "text")
-		return false;
-	const target = operation.target.opUuid;
-	const made = priorCreates.get(target);
-	if (
-		made?.action !== "create" ||
-		made.target.kind !== "new" ||
-		made.target.idFrom !== undefined ||
-		made.target.expr !== undefined ||
-		made.typeChoice !== undefined ||
-		made.caseType !== editorCaseType
-	)
-		return false;
-	const operations = ctx.form.caseOperations ?? [];
-	const earlier = operations.slice(
-		0,
-		operations.findIndex(({ uuid }) => uuid === operation.uuid),
-	);
-	const transition = earlier.findLast(
-		(one) =>
-			one.action === "update" &&
-			one.target.kind === "op" &&
-			one.target.opUuid === target &&
-			one.retype !== undefined,
-	);
-	const parent = operation.placement.path.slice(0, -1).join("/");
-	const sameRoot = (one: CaseOperation) =>
-		one.forEach === undefined &&
-		one.placement?.kind === "save-to-case" &&
-		one.placement.path.slice(0, -1).join("/") === parent;
-	return (
-		transition?.retype === operation.caseType &&
-		transition.caseType === editorCaseType &&
-		transition.condition === undefined &&
-		transition.closeAfter !== true &&
-		sameRoot(made) &&
-		sameRoot(transition)
-	);
 }
 
 function validateOperation(
@@ -754,44 +641,102 @@ function validateOperation(
 		operation.placement?.kind === "save-to-case"
 			? operation.placement.editorCaseType
 			: undefined;
-	const directEffect =
-		(operation.action === "update" &&
-			operation.closeAfter !== true &&
-			operation.writes?.length &&
-			operation.writes.every((write) => write.via === undefined)) ||
-		(operation.action === "close" && !operation.writes?.length);
 	const directlySelected =
-		editorCaseType !== undefined &&
-		ctx.form.type === "followup" &&
-		caseSelectionCardinality(ctx.module) === "single" &&
+		(ctx.form.type === "followup" || ctx.form.type === "close") &&
 		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
-		operation.target?.kind === "session" &&
-		operation.caseType === ctx.module.caseType;
+		((operation.action === "own" &&
+			caseSelectionCardinality(ctx.module) === "multiple") ||
+			((operation.action === "update" || operation.action === "close") &&
+				operation.target.kind === "session"));
+	const directSelectionId =
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.directSelectionId === true;
+	const keepTargetId =
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.keepTargetId === true;
+	if (
+		keepTargetId &&
+		(directSelectionId ||
+			(operation.action !== "update" && operation.action !== "close") ||
+			operation.target.kind !== "expression")
+	)
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_TARGET_INVALID",
+				"This saved case ID is calculated by an update or close. Keep a calculation as this change’s target.",
+			),
+		);
+	const directlyChosen =
+		(operation.action === "update" || operation.action === "close") &&
+		operation.target.kind === "expression" &&
+		operation.target.expr.kind === "term" &&
+		operation.target.expr.term.kind === "session-datum" &&
+		menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
+		(chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target) !== undefined ||
+			(operation.target.expr.term.datum.kind === "worker-record" &&
+				formCaseSelections(ctx.doc, ctx.formUuid).some(
+					(row) => row.source.kind === "worker-record",
+				)));
+	if (directSelectionId && !directlyChosen)
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				"This case change uses the case chosen at one of this form’s opening steps.",
+				{ reason: "declared-type" satisfies TargetTypeMismatchReason },
+			),
+		);
+	const directlyCreated =
+		(operation.action === "update" || operation.action === "close") &&
+		operation.target.kind === "op" &&
+		priorCreates.has(operation.target.opUuid);
+	const selectedByExpression =
+		(operation.action === "update" || operation.action === "close") &&
+		operation.target.kind === "expression";
+	const workerRecord = addressesWorkerRecord(
+		ctx.form,
+		operation,
+		ctx.module.caseType,
+	);
+	const directWorker =
+		operation.action === "update" && operation.target.kind === "worker-record";
+	const directOpeningChoice = directSelectionId && directlyChosen;
+	// A create's label is HQ's form builder's alone: the editor reads the
+	// create's type from its own calculation in place of it
+	// (`Vellum/src/saveToCase.js::parseBindElement`), and neither runtime
+	// reads it, so any label in the case type grammar keeps the create as it is.
 	if (
 		editorCaseType !== undefined &&
-		(!directEffect ||
-			(!directlySelected &&
-				!holdsRetypedEditorLabel(
-					ctx,
-					operation,
-					editorCaseType,
-					priorCreates,
+		operation.action !== "create" &&
+		(!(
+			directlyCreated ||
+			directlySelected ||
+			selectedByExpression ||
+			directOpeningChoice ||
+			directWorker ||
+			keepTargetId
+		) ||
+			(RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) &&
+				!keepTargetId &&
+				!(
+					editorCaseType === USERCASE_CASE_TYPE &&
+					operation.action === "update" &&
+					!operation.closeAfter &&
+					!operation.links?.length
 				)) ||
-			operation.forEach !== undefined ||
-			operation.condition !== undefined ||
-			operation.retype !== undefined ||
-			operation.owner !== undefined ||
-			operation.rename !== undefined ||
-			(operation.links?.length ?? 0) > 0 ||
-			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
-			RESERVED_CASE_OPERATION_TYPES.has(operation.caseType))
+			(operation.caseType !== undefined &&
+				RESERVED_CASE_OPERATION_TYPES.has(operation.caseType) &&
+				!(workerRecord && (directOpeningChoice || directWorker))))
 	)
 		errors.push(
 			opError(
 				ctx,
 				operation,
 				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-				"This saved case type label belongs to a direct change to the case this form opens or a case the form has just changed to another type. Keep the same target and order when editing this change.",
+				"This saved case type label belongs to a case this form identifies. Keep that target when editing the change.",
 				{ reason: "declared-type" satisfies TargetTypeMismatchReason },
 			),
 		);
@@ -799,8 +744,36 @@ function validateOperation(
 		validateOwnOperation(ctx, operation, errors);
 		return;
 	}
-	const workerRecord = addressesWorkerRecord(ctx.form, operation);
-	if (!workerRecord || operation.caseType !== USERCASE_CASE_TYPE)
+	if (operation.action === "create" && operation.typeExpression !== undefined) {
+		if (
+			operation.caseType !== "" ||
+			operation.typeCalculation ||
+			operation.typeChoice
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"Choose a calculated case type or a named case type for this case change.",
+				),
+			);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			operation.typeExpression,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_type_expression",
+				member: { operationUuid: operation.uuid },
+			},
+			errors,
+		);
+	} else if (
+		(!workerRecord || operation.caseType !== USERCASE_CASE_TYPE) &&
+		!(targetsCaseIdWithoutTypeAssertion(operation) && operation.caseType === "")
+	)
 		validateCaseType(ctx, operation, operation.caseType, errors);
 	if (
 		operation.action === "create" &&
@@ -818,7 +791,14 @@ function validateOperation(
 
 	if (operation.action === "create" && operation.typeChoice !== undefined)
 		validateCreateTypeChoice(ctx, operation, errors);
-	if (operation.action === "create" && operation.keepNameText) {
+	if (
+		operation.action === "create" &&
+		operation.keepNameText &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.createScalars?.rawName
+		)
+	) {
 		const calculation = operation.name;
 		const nameParts =
 			calculation?.kind === "concat" && calculation.parts.length === 2
@@ -860,6 +840,106 @@ function validateOperation(
 
 	// A retype of the worker's record is refused as a facet it can't carry
 	// (`workerRecordFindings`), so no retype plan is asked of it.
+	if (operation.retypeCondition !== undefined && !workerRecord) {
+		if (
+			operation.retype === undefined &&
+			operation.retypeExpression === undefined
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"Choose a new case type for this condition.",
+				),
+			);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			operation.retypeCondition,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_retype_condition",
+				member: { operationUuid: operation.uuid },
+			},
+			errors,
+		);
+	}
+	if (operation.retypeExpression !== undefined && !workerRecord) {
+		if (operation.retype !== undefined)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"Choose a named type or a calculation for the case’s new type.",
+				),
+			);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			operation.retypeExpression,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_retype_expression",
+				member: { operationUuid: operation.uuid },
+			},
+			errors,
+		);
+	}
+	const activeGuards = operationGuardKinds(operation);
+	const formulaGuards = new Set<string>();
+	for (const { guard, value } of operation.guardTypeExpressions ?? []) {
+		if (
+			!guardTypeExpressionHasCheck(ctx.form, operation, guard) ||
+			formulaGuards.has(guard)
+		) {
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"This case type calculation needs one matching case check.",
+				),
+			);
+			continue;
+		}
+		formulaGuards.add(guard);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			value,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_guard_type_expression",
+				member: { operationUuid: operation.uuid, guard },
+			},
+			errors,
+		);
+	}
+	const guardedTypes = new Set(
+		activeGuards.map((kind) => fixedRetypeGuardType(operation, kind)),
+	);
+	for (const guardType of guardedTypes) {
+		if (guardType === undefined || guardType === operation.retype) continue;
+		if (workerRecord)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TARGET_INVALID",
+					"The worker's record keeps its case type.",
+					{
+						reason: "worker-record-facet" satisfies WorkerRecordReason,
+						facet: "retype",
+					},
+				),
+			);
+		else validateCaseType(ctx, operation, guardType, errors);
+	}
 	if (operation.retype !== undefined && !workerRecord) {
 		validateCaseType(ctx, operation, operation.retype, errors);
 		const producer =
@@ -870,50 +950,15 @@ function validateOperation(
 			producer?.action === "create" &&
 			producer.target.kind === "new" &&
 			producer.target.idFrom !== undefined &&
-			operation.retype !== operation.caseType
+			operation.retype !== producer.caseType &&
+			!preservesAuthoredCreateType(operation, producer)
 		) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_RETYPE_UNSAFE",
-					`Case operation "${operation.id}" cannot retype the deterministic-key case created by "${producer.id}". Authored-key identities are type-stable so retrying their create can never become an implicit create-over-existing retype.`,
-				),
-			);
-		}
-		const plan = planCaseRetype(ctx.doc, operation.caseType, operation.retype);
-		if (!plan.safe) {
-			errors.push(
-				opError(
-					ctx,
-					operation,
-					"CASE_OPERATION_RETYPE_UNSAFE",
-					`Retyping ${operation.caseType} to ${operation.retype} cannot complete because its source or destination schema is missing.`,
-				),
-			);
-		} else if (
-			!plan.wirePortable &&
-			dateRetypeOverwrite(ctx.doc, ctx.formUuid, operation, producer, plan) ===
-				undefined
-		) {
-			const consequences = [
-				...(plan.parked.length > 0
-					? [
-							`source-only values (${plan.parked.join(", ")}) would need parking`,
-						]
-					: []),
-				...(plan.conversions.length > 0
-					? [
-							`shared values (${plan.conversions.map((conversion) => `${conversion.property}: ${conversion.fromType} to ${conversion.toType}`).join(", ")}) would need conversion`,
-						]
-					: []),
-			];
-			errors.push(
-				opError(
-					ctx,
-					operation,
-					"CASE_OPERATION_RETYPE_UNSAFE",
-					`Retyping ${operation.caseType} to ${operation.retype} is not portable: ${consequences.join(" and ")}. CommCare's case wire changes only case_type, so Nova admits authored retypes only when each existing JSON value can be kept unchanged.`,
+					`Case operation "${operation.id}" cannot retype the deterministic-key case created by "${producer.id}". CommCare can apply those blocks in a different order after a restore, so the final case type can change.`,
 				),
 			);
 		}
@@ -945,24 +990,25 @@ function validateOperation(
 	) {
 		const field = ctx.fields.get(operation.target.idFrom);
 		const share = operation.target.shareKeyAcrossRows === true;
-		if (
-			field === undefined ||
-			!(share
-				? formFieldCanShareCreateKey(field.kind)
-				: formFieldCanKeyCreate(field))
-		) {
+		if (field === undefined || !formFieldCanKeyCreate(field)) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_TARGET_INVALID",
-					"Choose one text-valued answer for the case key. A repeated create that shares one case can also use a whole-number answer outside the repeat.",
+					"Choose a question with an answer for the case key.",
 					{ reason: "create-key" satisfies TargetInvalidReason },
 				),
 			);
 		} else if (
 			share
-				? repeat === undefined || field.repeat !== undefined
+				? !formFieldSharesCreateKey(
+						field.repeat,
+						repeat,
+						repeat === undefined
+							? undefined
+							: ctx.fields.get(repeat)?.repeatPath,
+					)
 				: !formFieldCorrelatesWithCreate(field.repeat, repeat)
 		) {
 			errors.push(
@@ -970,7 +1016,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_REPEAT_CORRELATION",
-					"Choose a key from this case change’s repeat, or explicitly share its case across rows using a Text or Whole number answer outside the repeat.",
+					"Choose a key from this case change’s repeat, or share its case across rows using an answer from its outer repeat or the form.",
 				),
 			);
 		}
@@ -1016,18 +1062,9 @@ function validateOperation(
 	}
 	if (operation.ownerCondition !== undefined) {
 		const reason =
-			operation.action === "create" &&
-			operation.ownerCondition.kind !== "match-all" &&
-			(operation.target.kind !== "new" ||
-				operation.target.idFrom !== undefined ||
-				operation.target.expr !== undefined)
-				? "fresh-id"
-				: operation.action === "update" && operation.owner === undefined
-					? "missing-owner"
-					: operation.action === "update" &&
-							operation.target.kind === "worker-record"
-						? "worker-record"
-						: undefined;
+			operation.action === "update" && operation.owner === undefined
+				? "missing-owner"
+				: undefined;
 		if (reason !== undefined)
 			errors.push(
 				opError(
@@ -1072,23 +1109,26 @@ function validateOperation(
 					operation,
 					"CASE_OPERATION_OWNER_CONDITION_INVALID",
 					"An unchanged later owner needs the same root Text answer as the case name and a saved property before it.",
-					{ reason: "standalone-fresh-create" },
+					{ reason: "keep-owner-text" },
 				),
 			);
-		if (
-			!canSetOwnerAfterCreate(
-				operation,
-				ctx.form.type,
-				ctx.form.caseOperations?.length === 1,
-			)
-		) {
+		const ineligibility = laterOwnerIneligibility(
+			operation,
+			ctx.form.type,
+			ctx.form.caseOperations?.length === 1,
+		);
+		if (ineligibility !== undefined) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_OWNER_CONDITION_INVALID",
-					"Changing the owner after creation requires one fresh case created outside a repeat.",
-					{ reason: "standalone-fresh-create" },
+					ineligibility === "save-to-case"
+						? "A later owner saved in CommCare HQ's Save to Case needs its change to stay a Save to Case change."
+						: "Changing the owner after creation requires one fresh case created outside a repeat.",
+					ineligibility === "save-to-case"
+						? { reason: "save-to-case" }
+						: { reason: "standalone-fresh-create", cause: ineligibility },
 				),
 			);
 		}
@@ -1125,6 +1165,22 @@ function validateOperation(
 		operationSlot(ctx, operation, "case_operation_rename"),
 		errors,
 	);
+	if (operation.renameCondition !== undefined && operation.rename === undefined)
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_EXPRESSION_TYPE",
+				"Give the case a new name for this condition.",
+			),
+		);
+	validatePredicateSlot(
+		ctx,
+		operation,
+		operation.renameCondition,
+		operationSlot(ctx, operation, "case_operation_rename_condition"),
+		errors,
+	);
 
 	validateWrites(
 		ctx,
@@ -1135,51 +1191,6 @@ function validateOperation(
 	);
 	validateFacetOnlyIfChanged(ctx, operation, errors);
 	validateLinks(ctx, operation, priorCreates, errors);
-}
-
-/** The accepted constraint exhaustively limits a text answer to the
- * relationship tokens. The root question is also the required case name. */
-function guardedRelationshipAnswer(
-	expression: Expression | undefined,
-	field: Uuid,
-): boolean {
-	const source = (term: Term) =>
-		term.kind === "field" &&
-		term.uuid === field &&
-		term.filters === undefined &&
-		term.role === undefined;
-	if (
-		expression?.kind === "in" &&
-		expression.left.kind === "term" &&
-		source(expression.left.term)
-	) {
-		const tokens = expression.values.flatMap((value) =>
-			value.kind === "literal" ? [value.value] : [],
-		);
-		return (
-			expression.values.length === 2 &&
-			tokens.includes("child") &&
-			tokens.includes("extension")
-		);
-	}
-	if (expression?.kind !== "or" || expression.clauses.length !== 2)
-		return false;
-	const values = new Set<string>();
-	for (const one of expression.clauses) {
-		if (
-			one.kind !== "eq" ||
-			one.left.kind !== "term" ||
-			one.right.kind !== "term"
-		)
-			return false;
-		const left = one.left.term;
-		const right = one.right.term;
-		const literal = source(left) ? right : source(right) ? left : undefined;
-		if (literal?.kind !== "literal" || typeof literal.value !== "string")
-			return false;
-		values.add(literal.value);
-	}
-	return values.has("child") && values.has("extension");
 }
 
 function validateLinks(
@@ -1196,43 +1207,39 @@ function validateLinks(
 	const placementsOfForm = () =>
 		(plan ??= planPlacements(ctx.doc, ctx.formUuid));
 	let advancedOpen: boolean | undefined;
+	let followsEarlierOpen = false;
 	for (const link of links) {
 		if (link.relationshipQuestion !== undefined) {
 			const field = ctx.doc.fields[link.relationshipQuestion];
+			const scope = ctx.fields.get(link.relationshipQuestion);
 			const allowed =
-				links.length === 1 &&
-				link.identifier === "parent" &&
 				link.relationship === "child" &&
-				operation.action === "create" &&
-				operation.target.kind === "new" &&
-				operation.target.idFrom === undefined &&
-				operation.target.expr === undefined &&
-				operation.owner === undefined &&
+				((operation.action === "create" &&
+					operation.target.kind === "new" &&
+					operation.target.idFrom === undefined &&
+					operation.target.expr === undefined) ||
+					(operation.action === "own" &&
+						ctx.doc.forms[ctx.formUuid]?.type === "registration")) &&
 				operation.ownerCondition === undefined &&
 				operation.ownerAfterCreate === undefined &&
-				operation.condition === undefined &&
-				operation.forEach === undefined &&
-				operation.closeCondition === undefined &&
-				!operation.closeAfter &&
-				!ctx.doc.appSettings.caseSharing &&
 				placementsOfForm().advanced?.opens.some(
 					(open) => open.operationUuid === operation.uuid,
 				) &&
-				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) === 0 &&
-				field?.kind === "text" &&
-				field.relevant === undefined &&
-				field.default_value === undefined &&
-				ctx.doc.fieldParent[field.uuid] === ctx.formUuid &&
-				field.submissionPlacement === undefined &&
-				caseWriteValueField(operation.name)?.field === field.uuid &&
-				guardedRelationshipAnswer(field.validate, field.uuid);
+				!followsEarlierOpen &&
+				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) !== undefined &&
+				field !== undefined &&
+				field.kind !== "group" &&
+				field.kind !== "repeat" &&
+				field.kind !== "section" &&
+				scope !== undefined &&
+				scope.repeat === undefined;
 			if (!allowed)
 				errors.push(
 					opError(
 						ctx,
 						operation,
 						"CASE_OPERATION_LINK_INVALID",
-						"This case change needs its Advanced form and the required Text question that allows only child or extension.",
+						"Choose a question outside a repeat to set the relationship to a selected case. Keep this connection before any connection to a case opened by the form.",
 						{
 							reason: "relationship-question" satisfies LinkInvalidReason,
 							linkIdentifier: link.identifier,
@@ -1240,6 +1247,7 @@ function validateLinks(
 					),
 				);
 		}
+		followsEarlierOpen ||= link.target?.kind === "op";
 		const standardName = isCaseOperationLinkIdentifier(link.identifier);
 		const advancedName =
 			!standardName && isAdvancedCaseIndexIdentifier(link.identifier);
@@ -1248,9 +1256,16 @@ function validateLinks(
 				placementsOfForm().advanced?.opens.some(
 					(open) => open.operationUuid === operation.uuid,
 				) === true;
-		const validFormat = standardName || (advancedName && advancedOpen === true);
+		const placement = advancedName
+			? placementsOfForm().placements.get(operation.uuid)?.placement
+			: undefined;
+		const basicSubcase =
+			placement?.kind === "basic" &&
+			(placement.slot === "subcase" || placement.slot === "subcase-row");
+		const validFormat =
+			standardName || (advancedName && (advancedOpen === true || basicSubcase));
 		const formatMessage = advancedName
-			? "This connection name requires an Advanced open action. Keep the change in that action or choose a name using unaccented letters, digits, underscores, and hyphens."
+			? "This connection name needs a Case Management action. Keep the change in that action or choose a name using unaccented letters, digits, underscores, and hyphens."
 			: CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE;
 		const invalidLinkFormat = !validFormat;
 		const linkTooLong =
@@ -1278,18 +1293,28 @@ function validateLinks(
 				),
 			);
 		}
-		const linkNameProblem = invalidLinkFormat
+		let linkNameProblem = invalidLinkFormat
 			? undefined
-			: caseOperationLinkNameProblem(link.identifier, (action) => {
-					const { placements } = placementsOfForm();
-					if (placements.get(operation.uuid)?.placement.kind !== "save-to-case")
-						return false;
-					return saveToCaseActions(
-						operation,
-						ctx.form.type,
-						placements.get("own-close")?.sharesWith === operation.uuid,
-					)[action];
-				});
+			: caseOperationLinkNameProblem(link.identifier);
+		if (linkNameProblem !== undefined) {
+			const { placements } = placementsOfForm();
+			const placement = placements.get(operation.uuid)?.placement;
+			if (placement?.kind === "basic" || placement?.kind === "advanced") {
+				// HQ's build writes this element. Vellum opens the form source,
+				// where the generated Case Management block is absent.
+				linkNameProblem = undefined;
+			} else if (placement?.kind === "save-to-case") {
+				const actions = saveToCaseActions(
+					operation,
+					ctx.form.type,
+					placements.get("own-close")?.sharesWith === operation.uuid,
+				);
+				linkNameProblem = caseOperationLinkNameProblem(
+					link.identifier,
+					(action) => actions[action],
+				);
+			}
+		}
 		if (linkNameProblem !== undefined) {
 			// The free name avoids every link identifier of the operation.
 			const suggestedId = freeCaseOperationName(link.identifier, allLinkIds);
@@ -1309,9 +1334,29 @@ function validateLinks(
 			);
 		}
 		linkIds.add(link.identifier);
-		validateCaseType(ctx, operation, link.targetType, errors);
+		// A connection references the worker's record without writing to it.
+		if (link.targetType !== USERCASE_CASE_TYPE)
+			validateCaseType(ctx, operation, link.targetType, errors);
+		if (
+			link.keepTargetId &&
+			(placementsOfForm().placements.get(operation.uuid)?.placement.kind !==
+				"save-to-case" ||
+				(link.target?.kind !== "expression" &&
+					link.target?.kind !== "op" &&
+					link.target?.kind !== "session" &&
+					link.target?.kind !== "worker-record"))
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_LINK_INVALID",
+					"A directly saved case ID in Save to Case needs a selected case, an earlier create, or an expression.",
+					{ reason: "target-kind" satisfies LinkInvalidReason },
+				),
+			);
 		if (link.target !== null) {
-			if (link.target.kind === "new" || link.target.kind === "worker-record") {
+			if (link.target.kind === "new") {
 				errors.push(
 					opError(
 						ctx,
@@ -1321,7 +1366,7 @@ function validateLinks(
 						{ reason: "target-kind" satisfies LinkInvalidReason },
 					),
 				);
-			} else {
+			} else if (link.target.kind !== "worker-record") {
 				validateTarget(
 					ctx,
 					operation,
@@ -1494,6 +1539,12 @@ function validateWrites(
 	errors: ValidationError[],
 ): void {
 	const seenWrites: CaseOperationWrite[] = [];
+	const computesCaseType =
+		(operation.action === "create" && operation.typeExpression !== undefined) ||
+		operation.retypeExpression !== undefined;
+	const findsTypeById =
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.keepTargetId === true;
 	for (const write of operation.writes ?? []) {
 		if (write.fromLinkedRecord && !write.via)
 			errors.push(
@@ -1572,29 +1623,88 @@ function validateWrites(
 			validateWriteProperty(
 				ctx,
 				operation,
-				write.property,
+				write,
 				reached,
 				// A field's answer saved as it is declares the property it saves
-				// to, as a field's "Saves to" always has (`effectiveCaseTypes`
-				// derives its entry from the writer); a computed value saves only
-				// to a property the catalog declares.
-				caseWriteValueField(write.value) !== undefined,
+				// to. A calculated destination can also declare its property on
+				// the reached case, whose type the editor's label cannot tell us.
+				caseWriteValueField(write.value) !== undefined ||
+					((computesCaseType || findsTypeById) && write.via === undefined),
 				errors,
 			);
-		// The name and owner of a case above are writes through `via`
+		// A name CommCare keeps for a case's own information is saved only
+		// where the reading marked it (`heldReservedWrite`), whether or not a
+		// publish has recorded where the change is kept. The name and owner of
+		// a case above are writes through `via`
 		// (`standardCaseProperties.ts::CASE_FACETS_THROUGH_INDEX`); the own
 		// case's are the operation's facets.
-		if (!workerRecord && isReservedCaseOperationWrite(write)) {
+		if (!workerRecord) {
+			if (isHeldOnlyCaseWriteName(write.property)) {
+				if (!heldReservedWrite(write))
+					errors.push(
+						opError(
+							ctx,
+							operation,
+							"CASE_OPERATION_RESERVED_PROPERTY",
+							heldOnlyCaseWriteNameSentence(write.property),
+							{
+								property: write.property,
+								reason: "held-only" satisfies ReservedPropertyReason,
+							},
+						),
+					);
+			} else if (isReservedCaseOperationWrite(write))
+				errors.push(
+					opError(
+						ctx,
+						operation,
+						"CASE_OPERATION_RESERVED_PROPERTY",
+						`"${write.property}" is set by this change itself, not saved as a property. You can set it on the change instead.`,
+						{
+							property: write.property,
+							reason: "facet" satisfies ReservedPropertyReason,
+						},
+					),
+				);
+		}
+		const read = caseWriteValueField(write.value);
+		if (write.untypedAnswer) {
+			const field =
+				read?.link === false ? ctx.doc.fields[read.field] : undefined;
+			if (
+				field?.kind !== "hidden" ||
+				field.answerType !== "datetime" ||
+				field.calculate === undefined ||
+				isWritableStandardCaseOperationProperty(write.property) ||
+				isFacetWriteThroughIndex(write)
+			)
+				errors.push(
+					opError(
+						ctx,
+						operation,
+						"CASE_OPERATION_EXPRESSION_TYPE",
+						"Choose a calculated Date and time Hidden Value for this saved answer.",
+						{ property: write.property, reason: "untyped-case-answer" },
+					),
+				);
+		}
+		const presenceSource =
+			read ??
+			caseWriteValueField(caseWriteCalendarDayRead(ctx.doc, write.value));
+		if (
+			write.requiresPresentAnswer &&
+			(write.via || presenceSource?.link !== false)
+		)
 			errors.push(
 				opError(
 					ctx,
 					operation,
-					"CASE_OPERATION_RESERVED_PROPERTY",
-					`Case property "${write.property}" is reserved; use the operation's dedicated facet instead.`,
+					"CASE_OPERATION_EXPRESSION_TYPE",
+					"Choose a direct question answer for a save that checks whether the question is present.",
+					{ property: write.property, reason: "answer-presence" },
 				),
 			);
-		}
-		const read = caseWriteValueField(write.value);
+
 		if (
 			read !== undefined &&
 			keepsHiddenClock(ctx.doc.fields[read.field]) &&
@@ -1619,7 +1729,7 @@ function validateWrites(
 		}
 		if (
 			read?.link === true &&
-			(isWritableStandardCaseProperty(write.property) ||
+			(isWritableStandardCaseOperationProperty(write.property) ||
 				isFacetWriteThroughIndex(write))
 		)
 			errors.push(
@@ -1630,7 +1740,8 @@ function validateWrites(
 					write.property,
 				),
 			);
-		const fieldOwnsAssignment = fieldJudgesItsOwnType(ctx, write.value);
+		const fieldOwnsAssignment =
+			!computesCaseType && fieldJudgesItsOwnType(ctx, write.value);
 		const writerTypes =
 			reached === undefined || fieldOwnsAssignment
 				? undefined
@@ -1703,22 +1814,39 @@ function fieldJudgesItsOwnType(
 function validateWriteProperty(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
-	property: string,
+	write: CaseOperationWrite,
 	destination: string,
 	writerDeclares: boolean,
 	errors: ValidationError[],
 ): void {
+	const property = write.property;
+	// The reserved-name finding (`validateWrites`) says why an unmarked write
+	// of such a name can't be saved; whether it is declared is no second cause.
+	if (isHeldOnlyCaseWriteName(property) && !heldReservedWrite(write)) return;
 	const declared =
 		writerDeclares ||
 		(ctx.doc.caseTypes ?? [])
 			.find((caseType) => caseType.name === destination)
 			?.properties.some((entry) => entry.name === property);
 	const invalidPropertyFormat = !isCaseOperationProperty(property);
-	const propertyTooLong = property.length > MAX_CASE_PROPERTY_LENGTH;
+	if (!casePropertyNameFitsHqSubmission(property)) {
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_UNKNOWN_PROPERTY",
+				HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
+			),
+		);
+		return;
+	}
 	if (
 		!invalidPropertyFormat &&
-		!propertyTooLong &&
-		(declared === true || isWritableStandardCaseProperty(property))
+		(declared === true ||
+			isWritableStandardCaseOperationProperty(property) ||
+			((isDeviceOnlySavedCaseUpdateProperty(property) ||
+				isSavedCasePropertySharingMetadata(property)) &&
+				heldReservedWrite(write)))
 	)
 		return;
 	errors.push(
@@ -1728,17 +1856,14 @@ function validateWriteProperty(
 			"CASE_OPERATION_UNKNOWN_PROPERTY",
 			invalidPropertyFormat
 				? `Case property "${property}" is invalid. ${CASE_OPERATION_PROPERTY_FORMAT_MESSAGE}`
-				: propertyTooLong
-					? `Case property "${property}" is longer than ${MAX_CASE_PROPERTY_LENGTH} characters.`
-					: `Case property "${property}" is not declared on ${destination}.`,
+				: `Case property "${property}" is not declared on ${destination}.`,
 		),
 	);
 }
 
 /**
- * A write to the worker's record saves one of the worker details the app
- * declares (Worker information in App setup), never one Nova keeps in step
- * with the worker's profile.
+ * A form can add case properties independently of the worker's profile.
+ * Managed and structural fields have separate behavior and validation.
  */
 function validateWorkerRecordProperty(
 	ctx: OperationRuleContext,
@@ -1747,31 +1872,40 @@ function validateWorkerRecordProperty(
 	errors: ValidationError[],
 ): void {
 	const location = { property: write.property, caseType: USERCASE_CASE_TYPE };
-	if (USERCASE_BUILT_IN_KEYS.includes(write.property)) {
-		errors.push(
-			opError(
-				ctx,
-				operation,
-				"USERCASE_WRITE_MANAGED_PROPERTY",
-				`“${operation.id}” in “${ctx.form.name}” saves to "${write.property}" on the worker's own record. Nova keeps that one in step with the worker's profile, so a value saved there is replaced the next time that worker changes. You can save to a worker detail you added under Worker information instead.`,
-				location,
-			),
-		);
+	if (
+		workerRecordWriteNameAllowed(write.property) ||
+		(isSavedCasePropertySharingMetadata(write.property) &&
+			heldReservedWrite(write))
+	)
 		return;
-	}
-	const declared = Object.values(userPropertiesOf(ctx.doc)).some(
-		(property) => property.slug === write.property,
-	);
-	if (declared) return;
 	errors.push(
 		opError(
 			ctx,
 			operation,
-			"USERCASE_WRITE_UNDECLARED_PROPERTY",
-			`“${operation.id}” in “${ctx.form.name}” saves to "${write.property}" on the worker's own record, but no worker detail by that name exists. You can add it under Worker information in App setup, or save to one that is already there.`,
+			"CASE_OPERATION_UNKNOWN_PROPERTY",
+			isSavedCasePropertySharingMetadata(write.property)
+				? `“${operation.id}” in “${ctx.form.name}” can't save "${write.property}" on the worker's record. ${heldOnlyCaseWriteNameSentence(write.property)}`
+				: `“${operation.id}” in “${ctx.form.name}” cannot save to "${write.property}" on the worker's record. Choose a valid case property name.`,
 			location,
 		),
 	);
+}
+
+/**
+ * Whether `write` is a Save to Case leaf of a name CommCare keeps for a
+ * case's own information (`isHeldOnlyCaseWriteName`) that an app brought in
+ * from CommCare HQ saves: the reading marked it (`reservedName`), which no
+ * editor can. The planner keeps a change holding such a write in a Save to
+ * Case block, the only place either runtime keeps the leaf as written: no
+ * slot of Case Management or of an advanced action takes it
+ * (`basicCaseSlots.ts::writesHeldOnlyCaseWriteName`,
+ * `advancedEntryDatums.ts::loadClause` and `openActionClause`, reason
+ * `reserved-property-name`), and a recorded place that would is no longer
+ * one it can be kept at (`casePlacement.ts`). Where a publish recorded the
+ * change's place is no part of it.
+ */
+function heldReservedWrite(write: CaseOperationWrite): boolean {
+	return write.reservedName === true && isHeldOnlyCaseWriteName(write.property);
 }
 
 /** Where the form's own arm takes Save to Case, the first reason the basic
@@ -1845,79 +1979,81 @@ function validateVia(
 		const planned = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		);
-		const firstManualLoad =
-			operation.action === "update" &&
-			operation.target.kind === "expression" &&
-			chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target) === 0 &&
-			formCaseSelections(ctx.doc, ctx.formUuid)[0]?.source.kind === "choose" &&
+		const loadIndex =
+			operation.action === "update" && operation.target.kind === "expression"
+				? chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target)
+				: undefined;
+		const source =
+			loadIndex === undefined
+				? undefined
+				: formCaseSelections(ctx.doc, ctx.formUuid)[loadIndex]?.source;
+		const independentLoad =
+			source !== undefined &&
+			source.kind !== "worker-record" &&
+			(source.kind !== "choose" || source.under === undefined) &&
 			planned?.placement.kind === "advanced";
 		firstAdvancedUserWrite =
-			firstManualLoad &&
+			independentLoad &&
+			source.kind === "choose" &&
+			loadIndex === 0 &&
 			directUserIndex &&
 			write.property !== "case_name" &&
-			write.property !== "owner_id" &&
-			caseWriteValueField(write.value)?.link !== true;
+			write.property !== "owner_id";
 		if (
-			!firstManualLoad ||
+			!independentLoad ||
 			(!firstAdvancedUserWrite &&
+				!write.fromLinkedRecord &&
 				via.some(
 					(step) => step.identifier !== "parent" && step.identifier !== "host",
 				))
 		)
 			return refuse(
 				"target",
-				"A change can save through a parent or host from this form's own case or its first manually chosen case. You can add a change for the connected case directly.",
+				"A change can save through a link from the form’s own case, an independently chosen case, or a case the form opens automatically. You can add a change for the connected case directly.",
 			);
 	}
 	if (write.fromLinkedRecord) {
-		const answer = caseWriteValueField(write.value);
+		const day = caseWriteCalendarDayRead(ctx.doc, write.value);
+		const answer = caseWriteValueField(day ?? write.value);
 		const placement = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		)?.placement;
-		const declared = ctx.relations().reached(origin, via);
 		const answerType =
-			answer &&
-			formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
-				?.type;
-		if (declared.types.length === 1)
-			return refuse(
-				"step",
-				`This connection reaches ${declared.types[0]} in the app. You can save to its property through the declared connection.`,
-			);
+			write.untypedAnswer || answer?.link
+				? "text"
+				: day
+					? "date"
+					: answer &&
+						formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
+							?.type;
 		const basic =
 			operation.action === "own" &&
-			ctx.form.type === "followup" &&
+			(ctx.form.type === "followup" || ctx.form.type === "close") &&
 			placement?.kind === "basic";
 		const advanced =
-			operation.action === "update" && placement?.kind === "advanced";
+			(operation.action === "update" || operation.action === "own") &&
+			placement?.kind === "advanced";
 		if (
 			(!basic && !advanced) ||
-			via.length !== 1 ||
-			(via[0].identifier !== "parent" && !directUserIndex) ||
-			via[0].throughCaseType !== undefined ||
+			!isLinkedRecordWritePath(via) ||
+			(basic && via.some((step) => !isCaseWriteConnection(step.identifier))) ||
 			!answer ||
-			answer.link ||
 			RESERVED_CASE_OPERATION_TYPES.has(origin) ||
 			!isCaseOperationProperty(write.property) ||
-			write.property.length > MAX_CASE_PROPERTY_LENGTH ||
+			!casePropertyNameFitsHqSubmission(write.property) ||
 			!answerType ||
 			answerType === "datetime" ||
-			isStandardCaseListProperty(write.property) ||
-			write.property === "location_id" ||
-			write.property === "hq_user_id"
+			(isStandardCaseListProperty(write.property) &&
+				!isWritableStandardCaseOperationProperty(write.property) &&
+				!isFacetWriteThroughIndex(write))
 		)
 			return refuse(
 				"placement",
-				"This change needs an ordinary answer saved through one connection from the selected record.",
+				"Choose an answer and a connection path that this form can follow from its selected record.",
 			);
 		return undefined;
 	}
 	if (isParentUserWritePath(via)) {
-		if (caseWriteValueField(write.value)?.link === true)
-			return refuse(
-				"placement",
-				"This linked change saves answers. A separate case change can save attachments.",
-			);
 		const types = parentUserWriteCaseTypes(via, origin, ctx.caseTypes);
 		if (!types)
 			return refuse(
@@ -2156,60 +2292,80 @@ function savedThroughSaveToCase(
 		: undefined;
 }
 
-/** Whether `target` is the form's own case as Nova can prove it: the loaded
- * case on a follow-up or close form, the own arm's create on a registration. */
-function targetsOwnCase(
-	ctx: OperationRuleContext,
-	target: CaseTarget,
-	ownUuid: Uuid,
-): boolean {
-	return ctx.form.type === "registration"
-		? target.kind === "op" && target.opUuid === ownUuid
-		: CASE_LOADING_FORM_TYPES.has(ctx.form.type) && target.kind === "session";
-}
-
-/** The managed basic follow-up's empty block only records its timestamp.
- * Its submitted case does not reopen or change a property if the separate
- * authored close has already run. */
-function closeBesideEmptyBasicFollowup(
-	ctx: OperationRuleContext,
-	own: Extract<CaseOperation, { action: "own" }>,
-	operation: CaseOperation,
-	count: number,
-): boolean {
-	return (
-		ctx.form.type === "followup" &&
-		count === 2 &&
-		own.placement?.kind === "basic" &&
-		own.placement.slot === "own" &&
-		!ownCaseOperationHasEffects(own) &&
-		operation.action === "close" &&
-		operation.target.kind === "session" &&
-		operation.placement?.kind === "save-to-case" &&
-		operation.closeCondition !== undefined &&
-		operation.condition === undefined &&
-		operation.forEach === undefined &&
-		!operation.writes?.length
-	);
-}
-
 /**
- * The own arm's effects mean the same wherever its block runs, because no
- * other operation writes what it writes on the form's own case
- * (`CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case`) or closes that case
- * (`CASE_OPERATION_CLOSES_OWN_CASE`). A write through `via` counts on the
- * case `via` reaches. A retype of the own case where the own arm writes is
- * the rolling type proof's (`CASE_OPERATION_TARGET_TYPE_MISMATCH`). An
- * `expression` target is not proven to be the own case, so it is outside
- * these rules.
+ * A registration's own arm creates the form's own case, and another change of
+ * that case can run only after the create. On a form that loads its case, the
+ * own arm and every other change of that case are held as written instead:
+ * HQ's build appends Case Management's block after the authored content
+ * (`app_manager/xform.py::XForm._create_casexml`), a device applies the
+ * blocks in the form's order (Core's `CaseXmlParser`), and HQ's server sorts
+ * one case's blocks stably by their first action
+ * (`casexml/apps/case/xform.py::order_updates`). Two updates, or an update
+ * and a close, of one existing case keep one result in both orders, and the
+ * later block's value stands where it is present
+ * (`lib/doc/caseOperationOrder.ts::caseEffectOrderDifferences` names the
+ * later block, `lib/doc/casePlacements.ts::caseChangeOrderNotes` says so to
+ * the builder).
+ *
+ * On a registration:
+ * - a Save to Case update or close of the case Case Management creates
+ *   stands before that create (`CASE_OPERATION_TARGET_INVALID` reason
+ *   `before-managed-create`), which a device refuses;
+ * - an authored block after the authored block that creates the case
+ *   changes it in submitted order;
+ * - any other change of the case that writes what the own arm writes
+ *   (`CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case`) or closes it
+ *   (`CASE_OPERATION_CLOSES_OWN_CASE`) stands before the create too. A write
+ *   through `via` counts on the case `via` reaches. Where such a change runs
+ *   ahead of the create, what happens depends on the create's case id: a
+ *   device that does not hold the case stops the submission at the update or
+ *   close (Core's `CaseXmlParser.loadCase`); a device holding a case an
+ *   earlier submission made under a keyed id applies the change first, and
+ *   the create then overwrites the case's type and name
+ *   (`CaseXmlParser.createCase` under `acceptCreateOverwrites`); HQ's server
+ *   applies the create first (`casexml/apps/case/xform.py::order_updates`).
+ *   Nova keeps one write of each property of the own case and lets no other
+ *   change close it. No source CommCare HQ holds reaches this rule from a
+ *   reading (`lib/commcare/reader/caseManagement/__tests__/ownCaseBeside.test.ts`).
+ *
+ * A retype of the own case where the own arm writes is the rolling type
+ * proof's (`CASE_OPERATION_TARGET_TYPE_MISMATCH`).
  */
 function ownCaseIndependenceFindings(
 	ctx: OperationRuleContext,
 	operations: readonly CaseOperation[],
-	overlap: ReturnType<typeof basicOwnTextOverlap>,
 ): ValidationError[] {
+	if (ctx.form.type !== "registration") return [];
 	const own = operations.find((operation) => operation.action === "own");
 	if (own === undefined) return [];
+	const placements = planPlacements(ctx.doc, ctx.formUuid).placements;
+	const ownPlacement = own.placement ?? placements.get(own.uuid)?.placement;
+	const createsManagedCase =
+		ownPlacement?.kind === "basic" &&
+		ownPlacement.slot === "own" &&
+		!operations.some(
+			(candidate) =>
+				candidate.action === "create" &&
+				candidate.target.kind === "new" &&
+				candidate.target.expr !== undefined,
+		);
+	const authoredOrder =
+		ownPlacement?.kind === "save-to-case"
+			? caseOperationsInSubmissionOrder(
+					ctx.doc,
+					ctx.formUuid,
+					operations,
+					new Map(
+						operations.flatMap(({ uuid }) => {
+							const placement = placements.get(uuid)?.placement;
+							return placement === undefined
+								? []
+								: [[uuid, placement] as const];
+						}),
+					),
+				)
+			: [];
+	const authoredCreateIndex = authoredOrder.indexOf(own);
 	const ownKeys = (own.writes ?? []).map(caseWriteKeyOf);
 	const errors: ValidationError[] = [];
 	const duplicate = (operation: CaseOperation, property: string) =>
@@ -2218,7 +2374,7 @@ function ownCaseIndependenceFindings(
 				ctx,
 				operation,
 				"CASE_WRITE_DUPLICATE_PROPERTY",
-				`“${operation.id}” saves ${property} to this form's case, which this form's own change already saves. You can save it in one of the two.`,
+				`“${operation.id}” saves ${property} to the case this form creates, before the form creates it. You can save ${property} in the form's own change instead.`,
 				{
 					reason: "own-case" satisfies CaseWriteDuplicateReason,
 					property,
@@ -2228,33 +2384,51 @@ function ownCaseIndependenceFindings(
 		);
 	for (const operation of operations) {
 		if (operation.action === "own") continue;
-		if (!targetsOwnCase(ctx, operation.target, own.uuid)) continue;
+		if (operation.target.kind !== "op" || operation.target.opUuid !== own.uuid)
+			continue;
+		const authored =
+			placements.get(operation.uuid)?.placement.kind === "save-to-case";
 		if (
-			(operation.action === "close" || operation.closeAfter === true) &&
-			!closeBesideEmptyBasicFollowup(ctx, own, operation, operations.length)
+			createsManagedCase &&
+			(operation.action === "update" || operation.action === "close") &&
+			operation.condition?.kind !== "match-none" &&
+			authored
 		) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
+					"CASE_OPERATION_TARGET_INVALID",
+					`“${operation.id}” reaches the new case before CommCare creates it. Choose a case the form already has or save this change in the form’s registration settings.`,
+					{ reason: "before-managed-create" satisfies TargetInvalidReason },
+				),
+			);
+			continue;
+		}
+		if (
+			authoredCreateIndex >= 0 &&
+			authored &&
+			authoredOrder.indexOf(operation) > authoredCreateIndex
+		) {
+			// These are two submitted blocks. The first creates this exact
+			// case ID, so the later block can update or close it in place.
+			continue;
+		}
+		if (operation.action === "close" || operation.closeAfter === true)
+			errors.push(
+				opError(
+					ctx,
+					operation,
 					"CASE_OPERATION_CLOSES_OWN_CASE",
-					ctx.form.type === "close"
-						? `“${ctx.form.name}” already closes its own case. You can remove “${operation.id}”, or set when it closes in the form's settings.`
-						: `“${operation.id}” closes this form's own case. You can make “${ctx.form.name}” a close form, which closes it, and remove this change.`,
+					`“${operation.id}” closes the case this form creates, before the form creates it. You can set when the form closes its case in the form's settings instead.`,
 					{ formType: ctx.form.type },
 				),
 			);
-		}
 		if (own.name !== undefined && operation.rename !== undefined)
 			duplicate(operation, "case_name");
 		if (own.owner !== undefined && operation.owner !== undefined)
 			duplicate(operation, "owner_id");
 		for (const write of operation.writes ?? []) {
-			if (
-				overlap?.authored === operation.uuid &&
-				overlap.property === write.property
-			)
-				continue;
 			const key = caseWriteKeyOf(write);
 			if (
 				(own.name !== undefined &&
@@ -2278,99 +2452,38 @@ const WORKER_RECORD_FACETS = [
 	["owner", "change its owner"],
 	["closeAfter", "close it"],
 	["retype", "change its type"],
+	["retypeExpression", "change its type"],
+	["retypeCondition", "choose when its type changes"],
 	["links", "link it to another case"],
 	["condition", "run on a condition"],
 	["forEach", "run for each row of a repeat"],
 ] as const;
 
-function isRepeatedWorkerUpdate(operation: CaseOperation): boolean {
-	return isWorkerRecordUpdate(operation) && operation.forEach !== undefined;
-}
-
-function hasWorkerRecordEffect(
-	ctx: OperationRuleContext,
-	operation: CaseOperation,
-): boolean {
-	// An empty advanced load has no submitted block. A basic or retained
-	// Save to Case block still advances the case timestamp.
+function directWorkerRecordUpdate(operation: CaseOperation): boolean {
 	return (
-		operation.action !== "own" ||
-		ctx.form.type !== "followup" ||
-		ownCaseOperationHasEffects(operation) ||
-		operation.placement?.kind === "save-to-case" ||
-		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid)
+		isWorkerRecordUpdate(operation) ||
+		(operation.action === "update" &&
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.directSelectionId === true)
 	);
 }
 
-function workerRecordTwiceFinding(
-	ctx: OperationRuleContext,
-	operation: CaseOperation,
-	other: CaseOperation,
-): ValidationError {
-	return opError(
-		ctx,
-		operation,
-		"CASE_OPERATION_TARGET_INVALID",
-		`This form already saves to the worker's record in “${other.id}”. You can add these saves there.`,
-		{
-			reason: "worker-record-twice" satisfies WorkerRecordReason,
-			firstOperationUuid: other.uuid,
-		},
-	);
-}
-
-/** Disjoint single-occurrence writes commute even when HQ moves its managed
- * block after the authored blocks. Empty blocks, aliases and repetitions keep
- * their existing restrictions. */
-function disjointDirectWorkerUpdates(
-	operations: readonly CaseOperation[],
-): boolean {
-	const properties = new Set<string>();
-	for (const operation of operations) {
-		if (
-			!isWorkerRecordUpdate(operation) ||
-			operation.forEach !== undefined ||
-			!operation.writes?.length
-		)
-			return false;
-		for (const write of operation.writes) {
-			if (write.via !== undefined || properties.has(write.property))
-				return false;
-			properties.add(write.property);
-		}
-	}
-	return true;
-}
-
-/** The worker's record can only receive property updates. A form's separate
- * direct updates can coexist when every property belongs to one block. */
+/** The worker's record can only receive property updates, which may also
+ * rename it or change its owner. Every update that reaches it, directly, by
+ * an opening step's load, as an entry's own case or once per repeat row,
+ * runs in submitted order: Core applies a form's case blocks block by block
+ * (`CaseXmlParser`), and HQ's server keeps that order for one case's updates
+ * (`casexml/apps/case/xform.py::get_case_updates` sorts each case's blocks
+ * stably by their first action), so any number of updates of it beside one
+ * another leave the device and HQ with the same record. */
 function workerRecordFindings(
 	ctx: OperationRuleContext,
 	operations: readonly CaseOperation[],
 ): ValidationError[] {
 	const errors: ValidationError[] = [];
-	const workerOperations = operations.filter((operation) =>
-		addressesWorkerRecord(ctx.form, operation, ctx.module.caseType),
-	);
-	const repeatedWorker = workerOperations.find(isRepeatedWorkerUpdate);
-	const orderedOverlap =
-		workerOperations.length === 2
-			? basicWorkerTextOverlap(ctx.doc, ctx.formUuid)
-			: undefined;
-	const canCoexist =
-		(orderedOverlap !== undefined &&
-			orderedOverlap.authored === workerOperations[0]?.uuid) ||
-		disjointDirectWorkerUpdates(workerOperations);
-	let first: CaseOperation | undefined;
-	for (const operation of workerOperations) {
-		// A repeated direct block cannot also reach the worker through an
-		// own case, a worker selection, or another direct worker change.
-		if (
-			repeatedWorker !== undefined &&
-			operation !== repeatedWorker &&
-			hasWorkerRecordEffect(ctx, operation)
-		)
-			errors.push(workerRecordTwiceFinding(ctx, operation, repeatedWorker));
+	for (const operation of operations) {
+		if (!addressesWorkerRecord(ctx.form, operation, ctx.module.caseType))
+			continue;
 		if (operation.action === "own") continue;
 		if (
 			operation.action !== "update" ||
@@ -2387,38 +2500,26 @@ function workerRecordFindings(
 			);
 			continue;
 		}
-		if (
-			repeatedWorker === undefined &&
-			operation.target.kind === "worker-record"
-		) {
-			if (first === undefined) first = operation;
-			else if (!canCoexist)
-				errors.push(workerRecordTwiceFinding(ctx, operation, first));
-		}
+		const index =
+			planPlacements(ctx.doc, ctx.formUuid).placements.get(operation.uuid)
+				?.placement.kind === "advanced"
+				? chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target)
+				: undefined;
+		const selectsWorker =
+			index !== undefined &&
+			formCaseSelections(ctx.doc, ctx.formUuid)[index]?.source.kind ===
+				"worker-record";
 		for (const [facet, words] of WORKER_RECORD_FACETS) {
 			// Only a direct worker-record target can carry its own condition.
-			if (facet === "condition" && operation.target.kind === "worker-record")
+			if (facet === "condition" && directWorkerRecordUpdate(operation))
 				continue;
+			// The native facets can change the same row without changing its worker ID.
 			if (
-				facet === "forEach" &&
-				operation.target.kind === "worker-record" &&
-				operation.forEach !== undefined &&
-				ctx.form.uuid === ctx.formUuid
-			) {
-				const repeat = operation.forEach.repeat;
-				const field = ctx.doc.fields[repeat];
-				if (
-					field?.kind === "repeat" &&
-					ctx.fields.get(repeat)?.repeatPath.length === 1
-				) {
-					const guards = caseOperationConditionalGuardUuids(
-						ctx.doc,
-						ctx.formUuid,
-						operations,
-					).get(operation.uuid);
-					if (!guards?.size) continue;
-				}
-			}
+				(facet === "owner" || facet === "rename") &&
+				(isWorkerRecordUpdate(operation) || selectsWorker)
+			)
+				continue;
+			if (facet === "forEach" && directWorkerRecordUpdate(operation)) continue;
 			const value = operation[facet];
 			if (value === undefined || (Array.isArray(value) && value.length === 0))
 				continue;
@@ -2468,10 +2569,14 @@ function validateCreateTypeChoice(
 				runConditionReason,
 			),
 		);
-	if (choice.reapplyPrimaryAtEnd) {
+	const ordinarySystemLabel =
+		RESERVED_CASE_OPERATION_TYPES.has(choice.otherwise) &&
+		caseCreateHasNoManagedIdentity(operation);
+	if (choice.reapplyPrimaryAtEnd || ordinarySystemLabel) {
 		if (
 			caseOperationCaseTypeNameProblem(choice.otherwise) !== undefined ||
-			RESERVED_CASE_OPERATION_TYPES.has(choice.otherwise)
+			(RESERVED_CASE_OPERATION_TYPES.has(choice.otherwise) &&
+				!ordinarySystemLabel)
 		)
 			errors.push(
 				opError(
@@ -2489,38 +2594,43 @@ function validateCreateTypeChoice(
 		operationSlot(ctx, operation, "case_operation_type_condition"),
 		errors,
 	);
-	const primary = ctx.caseTypesByName.get(operation.caseType);
-	const alternate = ctx.caseTypesByName.get(choice.otherwise);
-	const compatibleWrites = (operation.writes ?? []).every((write) => {
-		if (
-			write.via !== undefined ||
-			(write.value.kind === "term" && write.value.term.kind === "capture-link")
-		)
-			return false;
-		if (
-			choice.reapplyPrimaryAtEnd ||
-			Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property)
-		)
-			return true;
-		const from = primary?.properties.find(
-			(property) => property.name === write.property,
-		);
-		const to = alternate?.properties.find(
-			(property) => property.name === write.property,
-		);
-		return (
-			from !== undefined &&
-			to !== undefined &&
-			from.data_type === to.data_type &&
-			from.data_type !== "single_select" &&
-			from.data_type !== "multi_select" &&
-			(from.options?.length ?? 0) === 0 &&
-			(to.options?.length ?? 0) === 0
-		);
+	const compatibleWrites = choice.reapplyPrimaryAtEnd
+		? (operation.writes ?? []).every(
+				(write) =>
+					write.via === undefined &&
+					!(
+						write.value.kind === "term" &&
+						write.value.term.kind === "capture-link"
+					),
+			)
+		: // Text beside a number on the two types is held as a type change's
+			// own text is (`caseTypeFormula.ts::severalTypesOfBlockWrites`),
+			// only where the document declares the property on both: a type
+			// that declares it nowhere has no number for the text to sit
+			// beside, and the write's own declaration there is the catalog's
+			// guess, not the document's.
+			writesFitCaseTypes(
+				ctx,
+				operation,
+				new Set([operation.caseType, choice.otherwise]),
+				ordinarySystemLabel ? choice.otherwise : undefined,
+				true,
+				true,
+			);
+	// The reference itself consumes the allocated ID, independent of the
+	// type that supplies the downstream write's property schema.
+	const consumers = (ctx.form.caseOperations ?? []).some((other) => {
+		const consumer =
+			other.action !== "own" &&
+			(targetsCaseIdWithoutTypeAssertion(other) ||
+				(other.target.kind === "op" && other.target.opUuid === operation.uuid))
+				? { ...other, target: { kind: "session" } as const }
+				: other;
+		return caseOperationDependencyUuids({
+			...consumer,
+			links: consumer.links?.filter((link) => link.target?.kind !== "op"),
+		}).has(operation.uuid);
 	});
-	const consumers = (ctx.form.caseOperations ?? []).some((other) =>
-		caseOperationDependencyUuids(other).has(operation.uuid),
-	);
 	const suppliesCaseList = Object.values(ctx.doc.modules).some((menu) => {
 		const action = menu.caseListRegistrationForm;
 		return (
@@ -2554,7 +2664,8 @@ function validateCreateTypeChoice(
 			(choice.reapplyPrimaryAtEnd ||
 				ctx.form.type !== "survey" ||
 				operation.forEach !== undefined ||
-				operation.placement?.kind !== "save-to-case")) ||
+				planPlacements(ctx.doc, ctx.formUuid).placements.get(operation.uuid)
+					?.placement.kind !== "save-to-case")) ||
 		choice.otherwise === operation.caseType ||
 		operation.target.kind !== "new" ||
 		operation.target.idFrom !== undefined ||
@@ -2578,6 +2689,299 @@ function validateCreateTypeChoice(
 		);
 }
 
+/** The types `operation`'s writes may reach, given the types its case may
+ *  hold where it runs (`incomingTypes`): a type change of its own adds the
+ *  type it gives, and one under a condition keeps the incoming types too. */
+function typesWrittenBy(
+	operation: CaseOperation,
+	incomingTypes: ReadonlySet<string> | undefined,
+): ReadonlySet<string> | undefined {
+	return incomingTypes === undefined
+		? undefined
+		: (possibleCaseOperationWriteTypes(operation, incomingTypes) ??
+				(operation.retypeCondition !== undefined &&
+				operation.retypeCondition.kind !== "match-all"
+					? incomingTypes
+					: undefined));
+}
+
+/**
+ * Whether `operation`, a block whose own text write stands by the
+ * text-beside-a-number hold, is the shape CommCare HQ's editor makes and both
+ * case processors walk: a create, under no condition of its own, whose type
+ * a calculation or a condition chooses (written alike, as the create's
+ * `case_type` calculation), with no type change in the block or one a
+ * calculation gives on every run, no link and no close, each write saved on
+ * every run. Core's runtime creates the case and then applies the block's
+ * update in order, the type first (`CaseXmlParser.createCase` then
+ * `updateCase`), and HQ's server does the same (`update_strategy.py::
+ * _apply_create_action` then `_apply_update_action`), so both keep the text
+ * `'007'` as written whatever type the case is left with
+ * (`proof/editors/test_save_to_case_type_expression.py::
+ * test_hq_applies_both_case_type_calculations_in_a_single_save_to_case_block`,
+ * open and bounded calculations, retyped and not). Neither runtime reads a
+ * property's declared type. A type change under a condition, a fixed type
+ * change, an update block's own type change, and a create under a condition,
+ * with links, a close or a conditional write have no such exhibit.
+ */
+function sameBlockTextWalked(operation: CaseOperation): boolean {
+	return (
+		operation.action === "create" &&
+		operation.condition === undefined &&
+		(operation.typeExpression !== undefined ||
+			(operation.typeChoice !== undefined &&
+				!operation.typeChoice.reapplyPrimaryAtEnd)) &&
+		operation.retype === undefined &&
+		operation.retypeCondition === undefined &&
+		operation.links === undefined &&
+		operation.closeAfter === undefined &&
+		operation.closeCondition === undefined &&
+		(operation.writes ?? []).every(
+			(write) =>
+				write.condition === undefined &&
+				write.via === undefined &&
+				write.onlyIfChanged === undefined &&
+				write.requiresPresentAnswer === undefined,
+		)
+	);
+}
+
+/**
+ * The changes of `formUuid` the gate holds by every type their case may hold
+ * where they run although those types do not declare alike a property they
+ * write, beyond the walked shapes: a change of a case an earlier conditional
+ * or calculated type change of the form may have retyped, or of a menu's
+ * several types (a change
+ * `analyzeCaseOperationTargetOrder` names in `directTargetTypes` but not in
+ * `typeChangesMet`), whose writes fit those types only as `writesFitCaseTypes`
+ * holds possible types; a change a keyed create's met type reaches, where two
+ * of its types declare a property it writes unlike (the walked met shape is a
+ * type that declares it nowhere); and Case Management's own change of the form's case
+ * where an earlier keyed create of another type may name that case and that
+ * type declares a property the own change writes as another kind. A device
+ * and CommCare HQ's server save the text as written whatever the type (Core's
+ * `CaseXmlParser.updateCase`, HQ's `update_strategy.py::
+ * _apply_update_action`); no native walk shows these shapes yet, so a
+ * reading names them as not yet held (`reader/caseManagement/index.ts::
+ * settleCaseChanges`).
+ */
+export function changesHeldAcrossUnlikeDeclarations(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	moduleUuid: Uuid,
+): ReadonlySet<Uuid> {
+	const form = doc.forms[formUuid];
+	const module = doc.modules[moduleUuid];
+	const found = new Set<Uuid>();
+	if (form === undefined || module === undefined) return found;
+	const operations = orderedCaseOperations(form);
+	const ctx = operationRuleContext(doc, form, module, formUuid, moduleUuid);
+	// A block whose own type change may leave its case under a type that
+	// declares a property it writes a number beside one that holds it as
+	// text, where the write's own check lets a text value through only by
+	// that hold (`expression/textHeldBesideNumber.ts`): held as written,
+	// named where no walk shows it (`sameBlockTextWalked` names the one an
+	// exhibit walks). A number, a copied case value or a value of no known
+	// type needs no hold, and the block stays held where it was.
+	for (const uuid of textWritesHeldBesideNumber(
+		doc,
+		formUuid,
+		ctx.lookupTables,
+	).keys()) {
+		const operation = operations.find((one) => one.uuid === uuid);
+		if (operation === undefined || !sameBlockTextWalked(operation))
+			found.add(uuid);
+	}
+	if (operations.length < 2) return found;
+	const placements = planPlacements(doc, formUuid).placements;
+	const order = analyzeCaseOperationTargetOrder(
+		doc,
+		formUuid,
+		operations,
+		placements,
+	);
+	const declaration = (caseType: string, property: string) => {
+		const declared = ctx.caseTypesByName
+			.get(caseType)
+			?.properties.find(({ name }) => name === property);
+		return declared === undefined
+			? undefined
+			: JSON.stringify([
+					declared.data_type ?? "text",
+					(declared.options ?? []).map(({ value }) => value).sort(),
+				]);
+	};
+	// Two of `types` that each declare a property `writes` saves, unlike.
+	const declaredUnlike = (
+		writes: CaseOperation["writes"],
+		types: ReadonlySet<string>,
+	) =>
+		(writes ?? []).some(
+			(write) =>
+				write.via === undefined &&
+				!Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property) &&
+				new Set(
+					[...types].flatMap((caseType) => {
+						const one = declaration(caseType, write.property);
+						return one === undefined ? [] : [one];
+					}),
+				).size > 1,
+		);
+	for (const operation of operations) {
+		const met = order.typeChangesMet.get(operation.uuid);
+		if (met !== undefined) {
+			// The walked met shape is a type that declares the property nowhere.
+			if (declaredUnlike(operation.writes, met.types))
+				found.add(operation.uuid);
+			continue;
+		}
+		const written = typesWrittenBy(
+			operation,
+			order.directTargetTypes.get(operation.uuid),
+		);
+		if (
+			written !== undefined &&
+			written.size > 1 &&
+			!writesFitCaseTypes(ctx, operation, written) &&
+			writesFitCaseTypes(ctx, operation, written, undefined, true)
+		)
+			found.add(operation.uuid);
+	}
+	const own = operations.find((operation) => operation.action === "own");
+	const ownType = module.caseType;
+	if (
+		own === undefined ||
+		ownType === undefined ||
+		!CASE_LOADING_FORM_TYPES.has(form.type)
+	)
+		return found;
+	// The own change submits the chosen case's id after every authored block
+	// (`app_manager/xform.py::XForm._create_casexml`), as an update of the
+	// session case at the end of the form would.
+	const asUpdate = {
+		uuid: own.uuid,
+		id: own.id,
+		action: "update",
+		caseType: ownType,
+		target: { kind: "session" },
+		writes: own.writes ?? [],
+	} as CaseOperation;
+	const ownMet = analyzeCaseOperationTargetOrder(
+		doc,
+		formUuid,
+		[...operations.filter(({ uuid }) => uuid !== own.uuid), asUpdate],
+		new Map([...placements].filter(([uuid]) => uuid !== own.uuid)),
+	).typeChangesMet.get(own.uuid);
+	if (ownMet === undefined) return found;
+	if (
+		(own.writes ?? []).some(
+			(write) =>
+				write.via === undefined &&
+				!Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property) &&
+				[...ownMet.types].some((caseType) => {
+					const other = declaration(caseType, write.property);
+					return (
+						caseType !== ownType &&
+						other !== undefined &&
+						other !== declaration(ownType, write.property)
+					);
+				}),
+		)
+	)
+		found.add(own.uuid);
+	return found;
+}
+
+/** The same direct write must have the same storage contract on every
+ * possible case type. Labels and the order of the same choice codes have
+ * no effect on the saved value. */
+/**
+ * Whether each property `operation` writes has one meaning on every type in
+ * `caseTypes`: each declares it, as the same data type with the same choices.
+ *
+ * With `possibleTypes`, a type that declares the property nowhere takes the
+ * write's own declaration (the catalog notes the property there,
+ * `caseManagement/catalog.ts`, `caseOperationMutations.ts`), and a property
+ * one type declares as text and another as a number fits too. A device and CommCare HQ's server save a case change's
+ * text as written whatever the case's type (Core's `CaseXmlParser.updateCase`,
+ * HQ's `update_strategy.py::_apply_update_action`), so a text answer stays its
+ * text on a case whose type declares the property a number, which reads
+ * `007` as seven and `blue` as no number, as a retype's retained text does.
+ * Preview keeps that text as written; an answer it can prove is a number
+ * saves as that number. With `everyTypeDeclares` too, text beside a number
+ * fits only where the document's own catalog (`doc.caseTypes`, not the
+ * effective one, which gives a type that declares the property nowhere the
+ * write's own declaration) declares the property on every type, as a create
+ * whose type a condition chooses asks (`validateCreateTypeChoice`); types
+ * that hold it alike fit as before.
+ */
+function writesFitCaseTypes(
+	ctx: OperationRuleContext,
+	operation: CaseOperation,
+	caseTypes: ReadonlySet<string>,
+	ordinarySystemLabel?: string,
+	possibleTypes = false,
+	everyTypeDeclares = false,
+): boolean {
+	return (operation.writes ?? []).every((write) => {
+		if (
+			write.via !== undefined ||
+			(write.value.kind === "term" && write.value.term.kind === "capture-link")
+		)
+			return false;
+		if (Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property))
+			return true;
+		const signature = (caseType: string) => {
+			if (caseType === ordinarySystemLabel) return JSON.stringify(["text", []]);
+			const property = ctx.caseTypesByName
+				.get(caseType)
+				?.properties.find((property) => property.name === write.property);
+			return property === undefined
+				? undefined
+				: JSON.stringify([
+						property.data_type ?? "text",
+						(property.options ?? []).map(({ value }) => value).sort(),
+					]);
+		};
+		const signatures = new Set(Array.from(caseTypes, signature));
+		// A type that declares the property nowhere takes the write's own.
+		if (possibleTypes && signatures.size > 1) signatures.delete(undefined);
+		if (signatures.has(undefined)) return false;
+		if (signatures.size === 1) return true;
+		if (!possibleTypes) return false;
+		if (
+			everyTypeDeclares &&
+			[...caseTypes].some(
+				(caseType) =>
+					caseType !== ordinarySystemLabel &&
+					!(ctx.doc.caseTypes ?? []).some(
+						(declared) =>
+							declared.name === caseType &&
+							declared.properties.some(
+								(property) => property.name === write.property,
+							),
+					),
+			)
+		)
+			return false;
+		const dataTypes = new Set<string>();
+		for (const one of signatures) {
+			const [dataType, choices] = JSON.parse(one as string) as [
+				string,
+				string[],
+			];
+			if (choices.length > 0) return false;
+			dataTypes.add(dataType);
+		}
+		return (
+			dataTypes.has("text") &&
+			[...dataTypes].every(
+				(dataType) => dataType === "text" || NUMERIC_DATA_TYPES.has(dataType),
+			)
+		);
+	});
+}
+
 function validateCaseType(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -2594,6 +2998,11 @@ function validateCaseType(
 			),
 		);
 	}
+	// CommCare uses the same persisted record type whether the form or a
+	// Search result claims a case. Link targets still go through the normal
+	// checks and execution against the worker's approved case context.
+	if (operation.action === "create" && caseType === CASE_CLAIM_CASE_TYPE)
+		return;
 	if (!ctx.caseTypesByName.has(caseType)) {
 		errors.push(
 			opError(
@@ -2684,7 +3093,14 @@ function validateTarget(
 				operation.action === "create" &&
 				operation.target.kind === "new" &&
 				operation.target.expr !== undefined;
-			if (exactCreateId && operation.forEach === undefined) {
+			const readsSelectedRow =
+				caseSelectionCardinality(ctx.module) === "multiple" &&
+				caseOperationRunsPerSelectedCase(operation);
+			if (
+				exactCreateId &&
+				operation.forEach === undefined &&
+				!readsSelectedRow
+			) {
 				let readsKeyedId = false;
 				walkExpressionNodes(target.expr, (node) => {
 					if (node.kind !== "id-of") return;
@@ -2749,7 +3165,8 @@ type OperationScalarSlot =
 	| "case_operation_owner_condition"
 	| "case_operation_later_owner"
 	| "case_operation_later_owner_condition"
-	| "case_operation_rename";
+	| "case_operation_rename"
+	| "case_operation_rename_condition";
 function operationSlot(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -2784,19 +3201,7 @@ function validateExpressionSlot(
 		return;
 	}
 	const result = checkExpression(expression, typeContext);
-	// Whether a field's answer fits the property it saves to is the field's
-	// own rule (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, `FIELD_KIND_WRITERS_DISAGREE`,
-	// `HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), which names the field; the same
-	// refusal is not said again here at the operation that saves it.
-	const typeErrors = semanticCheckErrors(result).filter(
-		(error) =>
-			!(
-				options.fieldOwnsAssignment === true &&
-				error.code === "expected-value" &&
-				error.path.length === 0 &&
-				(error.reason === undefined || error.reason === "clock-lost")
-			),
-	);
+	const typeErrors = slotTypeErrors(result, options.fieldOwnsAssignment);
 	if (typeErrors.length > 0)
 		errors.push(
 			opError(
@@ -2843,8 +3248,7 @@ function validateExpressionSlot(
 				ctx,
 				operation,
 				term,
-				activeRowScope(expressionContextAtPath(expression, typeContext, path))
-					?.kind === "table",
+				expressionContextAtPath(expression, typeContext, path),
 				errors,
 			);
 		},
@@ -2894,7 +3298,22 @@ function validateTextExpression(
 	) {
 		return;
 	}
-	const prepared = prepareCaseScalarTextValue(expression.term.value, "reject");
+	const allowsEmptyName =
+		facet === "create name" &&
+		operation.action === "create" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.createScalars?.noTextGuard === true;
+	const nativeRename =
+		facet === "rename" && operation.placement?.kind === "save-to-case"
+			? operation.placement
+			: undefined;
+	const blank =
+		allowsEmptyName || nativeRename?.noRenameGuard ? "allow" : "reject";
+	const prepared =
+		nativeRename?.rawRename && nativeRename.noRenameGuard
+			? prepareNativeCaseScalarTextValue(expression.term.value, blank)
+			: prepareCaseScalarTextValue(expression.term.value, blank);
+
 	if (prepared.ok) return;
 	errors.push(
 		opError(
@@ -2984,6 +3403,9 @@ function validateOnDeviceExpression(
 				datumId: (ref) => operationDatumId(ctx)(ref),
 				formFields: identityBindings(typeContext.form?.fields.keys() ?? []),
 				operationIds: identityBindings(typeContext.profile.operationIds),
+				...(typeContext.profile.selectedCaseRowType !== undefined && {
+					selectedCaseRowId: w.current([w.attr("id")]),
+				}),
 				lookup: {
 					naming: inertLookupWireNaming(),
 					instanceScope: "xform",
@@ -3035,20 +3457,53 @@ function validateOperationTerm(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
 	term: Term,
-	insideLookup: boolean,
+	typeContext: ExpressionContext,
 	errors: ValidationError[],
 ): void {
 	if (term.kind !== "field") return;
 	const field = ctx.fields.get(term.uuid);
 	if (field === undefined) return;
-	if (insideLookup) {
+	const fieldRepeat = field.repeat;
+	const operationRepeat = operation.forEach?.repeat;
+	const form = typeContext.form;
+	const candidate = typeContext.contextNode;
+	// A bracket evaluates against the candidate's enclosing rows. current()
+	// still reads from the original case operation's form node.
+	const candidatePath =
+		typeContext.inFormStepTest &&
+		term.spelling !== "current" &&
+		candidate !== undefined &&
+		form !== undefined
+			? (typeContext.formNodeGraph ?? formNodeGraph(form)).path(candidate)
+			: undefined;
+	const operationPath = candidatePath
+		? candidatePath.flatMap((node) =>
+				node.kind === "field" &&
+				node.role === undefined &&
+				ctx.fields.get(node.uuid)?.kind === "repeat"
+					? [node.uuid]
+					: [],
+			)
+		: operationRepeat === undefined
+			? []
+			: (ctx.fields.get(operationRepeat)?.repeatPath ?? []);
+	if (fieldRepeat !== undefined && !operationPath.includes(fieldRepeat)) {
+		if (form && scalarRepeatPathFrom(form, field.repeatPath, operationPath))
+			return;
+	}
+	if (activeRowScope(typeContext)?.kind === "table" && !candidatePath) {
 		validateLookupFilterFieldCorrelation(ctx, operation, field, errors);
 		return;
 	}
 
-	const fieldRepeat = field.repeat;
-	const operationRepeat = operation.forEach?.repeat;
-	if (operationCanReadFormField(fieldRepeat, operationRepeat)) return;
+	if (
+		operationCanReadFormField(
+			fieldRepeat,
+			candidatePath ? undefined : operationRepeat,
+			operationPath,
+		)
+	)
+		return;
 	if (operationRepeat === undefined) {
 		errors.push(
 			opError(
@@ -3066,7 +3521,7 @@ function validateOperationTerm(
 				ctx,
 				operation,
 				"CASE_OPERATION_REPEAT_CORRELATION",
-				"A repeated operation can read repeated fields only from the exact repeat it runs over.",
+				"A repeated change can read answers from its own row or an enclosing row.",
 			),
 		);
 	}
@@ -3085,10 +3540,8 @@ function repeatPathIsPrefix(
 /**
  * A table lookup is resolved after the form is complete, so its row filter may
  * read a root answer or an answer correlated to the operation's current or an
- * enclosing repeat. This is deliberately narrower than changing ordinary
- * operation terms: the current case-operation wire can bind those safely only
- * from the exact repeat, while lookup execution owns its own row-filter
- * correlation boundary.
+ * enclosing repeat. The extra context marks references inside the lookup’s
+ * row filter so the finding names that expression.
  */
 function validateLookupFilterFieldCorrelation(
 	ctx: OperationRuleContext,
@@ -3215,6 +3668,43 @@ function validateRepeatReference(
 ): void {
 	const producerRepeat = producer.forEach?.repeat;
 	const consumerRepeat = consumer.forEach?.repeat;
+	const several =
+		CASE_LOADING_FORM_TYPES.has(ctx.form.type) &&
+		caseSelectionCardinality(ctx.module) === "multiple";
+	if (several && caseOperationRunsPerSelectedCase(producer)) {
+		if (!caseOperationRunsPerSelectedCase(consumer)) {
+			errors.push(
+				opError(
+					ctx,
+					consumer,
+					"CASE_OPERATION_AMBIGUOUS_REFERENCE",
+					`Case operation "${consumer.id}" runs once for the form. "${producer.id}" creates a case for each selected record. Choose an explicit case ID or put both changes in the selected-case row.`,
+				),
+			);
+			return;
+		}
+		const planned = planPlacements(ctx.doc, ctx.formUuid).placements;
+		const container = (operation: CaseOperation) => {
+			const placement = planned.get(operation.uuid)?.placement;
+			return placement?.kind === "save-to-case"
+				? `${placement.parent ?? placement.repeat ?? ""}/${placement.path[0]}`
+				: undefined;
+		};
+		if (
+			producerRepeat !== consumerRepeat ||
+			container(producer) !== container(consumer)
+		) {
+			errors.push(
+				opError(
+					ctx,
+					consumer,
+					"CASE_OPERATION_REPEAT_CORRELATION",
+					`Case operation "${consumer.id}" must run in the same selected-case row as "${producer.id}" to use the case it creates.`,
+				),
+			);
+		}
+		return;
+	}
 	if (producerRepeat === undefined) return;
 	if (consumerRepeat === undefined) {
 		errors.push(
@@ -3227,13 +3717,17 @@ function validateRepeatReference(
 		);
 		return;
 	}
-	if (consumerRepeat !== producerRepeat) {
+	const consumerPath = ctx.fields.get(consumerRepeat)?.repeatPath;
+	if (
+		consumerRepeat !== producerRepeat &&
+		!consumerPath?.includes(producerRepeat)
+	) {
 		errors.push(
 			opError(
 				ctx,
 				consumer,
 				"CASE_OPERATION_REPEAT_CORRELATION",
-				`Operation "${consumer.id}" and create "${producer.id}" must run over the exact same repeat to correlate each iteration.`,
+				`Operation "${consumer.id}" and create "${producer.id}" must run in the same repeat or read a create in an enclosing row.`,
 			),
 		);
 	}

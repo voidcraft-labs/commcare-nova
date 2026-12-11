@@ -55,7 +55,7 @@ export const FIRST_PUBLISH_SENTENCES: Readonly<
 	"validation-messages-composed":
 		"A validation message that shows an answer now shows exactly that answer. Where the answer can't be read, workers see CommCare's own message.",
 	"instant-comparison":
-		"An expression that compares two dates and times is now written so it compares the same moment in every time zone. In CommCare HQ's form builder these expressions will look longer.",
+		"An expression that compares two dates and times now compares the moments themselves, the same in every time zone. Where one side is a date and time written as text or read from a case, CommCare answered an earlier-or-later comparison false every time, so it can now be true. In CommCare HQ's form builder these expressions will look longer.",
 	"empty-rows-guard":
 		"An expression that reads a lookup table, your places or a search answer now reads blank when there is nothing to read. Before, it stopped the form.",
 	"absent-session-value-guard":
@@ -86,6 +86,8 @@ export const FIRST_PUBLISH_SENTENCES: Readonly<
 		"Nova turns on Auto Capture Location for this CommCare Connect app in CommCare HQ. On Android, each submitted form includes the worker's location when the app has location permission and the device gets a GPS fix. When a delivery form reaches CommCare Connect, its visit records that location. If the opportunity checks for missing GPS, the visit passes that check.",
 	"legacy-search-group-wording-rekeyed":
 		"Search group headings keep the wording workers see. If an unused key already holds other wording, the live heading's text replaces it.",
+	"calculated-sort-wording-rekeyed":
+		"Calculated sort choices keep the wording workers see when a saved sort row changes position.",
 	"unused-translation-keys-removed":
 		"Nova removes some wordings saved in CommCare HQ's app translations that change nothing: each is blank, names nothing in this app, or matches the text CommCare HQ writes there anyway. Workers read the same words.",
 	"location-list-setting-reset":

@@ -28,6 +28,10 @@ Android's own home activity reads the session each navigation leaves (``proof.an
   then opened again and left through Back's quit dialog (Discard). Either way home, launched from outside, resets the session and finishes,
   handing RESULT_CANCELED back to the app that opened the link (``SessionLaunchDelegate.kt::exitFromExternalLaunch``),
   so no after-submit runs and the next visit starts fresh.
+- ``hq-menus`` as a person leaves it on HQ's pages with Households' forms on the first menu: Register from
+  Follow-ups under it returns with the first menu's ``case_id`` ahead of Follow-ups' command, which the next
+  command opens on with no list; where the new case is of another type, the return reads a ``case_id`` the
+  registration's session does not hold, and home stops at "Error Occurred" once the registration is sent.
 
 The plausible failures: a destination HQ builds as another (``root`` as the app's home, ``parent_module`` as
 the form's own menu); a device that opens a menu selecting several cases, so a destination there would be one a
@@ -224,6 +228,172 @@ def test_an_entry_point_to_a_case_the_phone_lacks_opens_blank_and_its_completion
     assert FORM_RECORD_QUARANTINED in record["landed"]["notifications"], record["landed"]
 
 
+@pytest.mark.parametrize("choice_pair", [
+    "different", "same", "first-unheld", "second-unheld",
+    "first-unheld-read", "second-unheld-read",
+])
+def test_android_entry_point_keeps_independent_choices_from_one_list(
+    android_documents, hq, core_runner, android_walk_evidence, choice_pair,
+):
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.formplayer import apps, hq as formplayer_hq
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+    from proof.observe.record import Blobs
+
+    document_id = "targeted-independent-form-choices"
+    document = android_documents[document_id]
+    database = document_case_database(document)
+    people = [row for row in database.cases if row.case_type == "person"]
+    first, second = people[:2]
+    reads_only = choice_pair.endswith("-read")
+    case_ids, preloads = {
+        "different": ([first.case_id, second.case_id], [first.name, second.name]),
+        "same": ([first.case_id, first.case_id], [first.name, first.name]),
+        "first-unheld": ([UNHELD_CASE, second.case_id], None),
+        "second-unheld": ([first.case_id, UNHELD_CASE], None),
+    }[choice_pair.removesuffix("-read")]
+    if reads_only:
+        preloads = ["" if case_id == UNHELD_CASE else person.name
+                    for case_id, person in zip(case_ids, (first, second), strict=True)]
+    with apps.published(document, core_runner, "maximum") as published:
+        author = Authoring(published.unit, {}, document_id, operation=published.unit.operation)
+        _pages.save_form_attributes(
+            author, published.app_id, 0, 0, [("session_endpoint_id", "two_people")],
+            "give the two separately chosen people a form link",
+        )
+        if reads_only:
+            with published.unit.operation("make-both-choices-read-only", b"no-case-updates"):
+                app = operations.held_app(published.unit, published.app_id)
+                form = app.get_module(0).get_form(0)
+                for load in form.actions.load_update_cases:
+                    load.case_properties.clear()
+                app.save()
+        with formplayer_hq.serve(published.unit, None, published.app_id, database=database) as served:
+            blobs, sent = Blobs(), []
+            observed = nav(
+                served, blobs, label=f"android-deep-link-pair-{choice_pair}",
+                archive=observe.release_archive(served), sent=sent, endpoints=[
+                    {"id": "two_people", "arguments": case_ids, "complete": True},
+                ],
+            )
+            answer = blobs.get_json(observed["answer"])
+            android_walk_evidence({"answer": answer, "sent": [item.decode("utf-8") for item in sent]})
+            assert answer["install"] == "Installed", answer
+            record = answer["navs"]["endpoint:two_people"]
+            assert "raised" not in record, record
+            [opened, *_] = record["landed"]["steps"]
+            assert opened["screen"] == FORM_ENTRY and opened["form"]["loaded"], opened
+            if preloads is None:
+                assert not sent
+                assert FORM_RECORD_QUARANTINED in record["landed"]["notifications"], record
+                return
+            [submission] = sent
+            payload = etree.fromstring(submission)
+            assert [payload.findtext("{*}" + name) for name in ("first_record", "starting_record")] == preloads
+        if reads_only:
+            assert not payload.xpath("//*[local-name()='case'][./*[local-name()='update' or local-name()='close']]")
+            return
+            for property_name, case_id in zip(("first_note", "second_note"), case_ids, strict=True):
+                [block] = payload.xpath(
+                    "//*[local-name()='case'][./*[local-name()='update']/*[local-name()=$key]]",
+                    key=property_name,
+                )
+                assert block.get("case_id") == case_id
+
+
+@pytest.mark.parametrize("reading", ["no-read", "guarded-read", "active-read"])
+def test_android_opens_an_inline_search_link_without_loading_its_remote_instance(
+    android_documents, hq, android_walk_evidence, reading,
+):
+    """Android keeps the supplied case but an evaluated Search read has no instance."""
+    import json
+    from dataclasses import replace
+
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.casedata import document_case_database
+    from proof.observe.record import Blobs
+    from proof.webapps.hq import authored_project
+
+    document = android_documents["hq-search"]
+    database = document_case_database(document)
+    selected = next(case for case in database.cases if case.case_type == "client")
+    other = replace(selected, case_id="other-inline-visit", name="Other visit")
+    database = replace(database, cases=(selected, other))
+
+    def configure(config):
+        return replace(config, flags=config.flags | {"SESSION_ENDPOINTS", "CASE_SEARCH_ADVANCED", "SYNC_SEARCH_CASE_CLAIM"},
+                       case_search_enabled=True)
+
+    def read_results(root, _form):
+        [model] = root.xpath("//*[local-name()='model']")
+        [data] = model.xpath("./*[local-name()='instance'][1]/*")
+        xf = f"{{{etree.QName(model).namespace}}}"
+        ns = f"{{{etree.QName(data).namespace}}}"
+        etree.SubElement(data, f"{ns}fixture_members")
+        etree.SubElement(model, f"{xf}instance", id="results:inline", src="jr://instance/remote/results:inline")
+        value = "join(' ', instance('results:inline')/results/case/@case_id)"
+        if reading == "guarded-read":
+            value = f"if(false(), {value}, 'Branch was skipped')"
+        etree.SubElement(model, f"{xf}bind", nodeset="/data/fixture_members", calculate=value, type="xsd:string")
+
+    with authored_project(document, "A", configure=configure) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        module = operations.held_app(project.unit, project.app_id).get_module(2)
+        search = {
+            "properties": [{"name": "name", "label": "Name", "appearance": ""}],
+            "default_properties": [],
+            "custom_sort_properties": [],
+            "auto_launch": True,
+            "inline_search": True,
+        }
+        body, content_type = ops.form_body([
+            ("type", json.dumps("case")), ("search_properties", json.dumps(search)),
+        ])
+        ops.post(author, "edit_module_detail_screens", [project.app_id, module.unique_id],
+                 body, content_type, "turn on inline Search in the app editor")
+        _pages.save_form_attributes(author, project.app_id, 2, 0, [("session_endpoint_id", "inline_visit")],
+                                    "give the visit form an inline Search link")
+        if reading != "no-read":
+            ops.set_form_source(author, project.app_id, 2, 0, read_results, what="read the inline query in the form")
+        with project.released(None, database=database, label="android-inline-endpoint") as release:
+            blobs, sent = Blobs(), []
+            run = nav(release, blobs, label="android-inline-endpoint",
+                      archive=observe.release_archive(release), sent=sent, endpoints=[
+                          {"id": "inline_visit", "arguments": [selected.case_id], "complete": True},
+                      ])
+            answer = blobs.get_json(run["answer"])
+            exchanges = blobs.get_json(run["hq"])
+            requests = [request for request in exchanges if "/phone/case_fixture/" in request["url"]]
+            android_walk_evidence({"answer": answer, "queries": requests, "exchanges": exchanges})
+            assert answer["install"] == "Installed", answer
+            opened = answer["navs"]["endpoint:inline_visit"]["landed"]["steps"][0]
+            assert opened["screen"] == FORM_ENTRY, opened
+            assert opened["session"]["selectedCase"] == selected.case_id, opened
+            assert not requests and not [request for request in exchanges if "/phone/search/" in request["url"]]
+            if reading == "active-read":
+                assert not opened["form"]["loaded"] and not sent, opened
+                alert = opened["form"]["alert"]["msg"]
+                assert "/data/fixture_members" in alert and "has not been loaded" in alert, opened
+                return
+            assert opened["form"]["loaded"] and not opened["form"].get("alert"), opened
+            [receipt] = sent
+            members = etree.fromstring(receipt).xpath("./*[local-name()='fixture_members']/text()")
+            assert members == (["Branch was skipped"] if reading == "guarded-read" else [])
+
+
 def test_reaching_shared_forms_by_android_intent_keeps_each_routes_command_and_breadcrumb(android_documents, hq):
     routes = {
         "visit": ("m0-f1", "Visits", "Visit notes"),
@@ -254,7 +424,8 @@ def test_reaching_shared_forms_by_android_intent_keeps_each_routes_command_and_b
         assert opened["form"]["FormEntryActivity.getHeaderString"] == f"Field visits > {menu} > Visit notes", opened
 
 
-def test_a_form_a_deep_link_opened_ends_the_visit_submitted_or_left(android_documents, hq):
+@pytest.mark.parametrize("other_type", [False, True], ids=["same-type", "other-type"])
+def test_a_form_a_deep_link_opened_ends_the_visit_submitted_or_left(android_documents, hq, other_type):
     """Android finishes a visit a deep link opened when its first form ends, submitted or left, before any
     after-submit runs: home resets the session and hands RESULT_CANCELED back to the app that opened the link
     (``SessionLaunchDelegate.kt::exitFromExternalLaunch``, ``ccodk_exit_after_form_submission`` true unless the
@@ -262,11 +433,16 @@ def test_a_form_a_deep_link_opened_ends_the_visit_submitted_or_left(android_docu
     menu; Preview running as Android shows the phone's home screen on a new session
     (``lib/session/store.ts::previewEntryPointVisit``)."""
     doc = android_documents["targeted-forms-in-menu-above-one-case"]
+    def menus(app):
+        if other_type:
+            app["modules"][1].update(case_type="household", put_in_root=False)
+
+    fresh_path = ["m1", "m1-f0"] if other_type else ["m1-f0"]
     navs = _navs(
         doc,
         "first-menu-patient",
         endpoints=[{"id": "patient_visit", "arguments": ["patient-2"], "complete": True}],
-        paths=[["m1-f0"]],
+        change=menus, paths=[fresh_path],
     )
     submitted = navs["endpoint:patient_visit"]
     assert "raised" not in submitted, submitted
@@ -280,13 +456,13 @@ def test_a_form_a_deep_link_opened_ends_the_visit_submitted_or_left(android_docu
     left = _navs(
         doc,
         "first-menu-patient-left",
-        endpoints=[{"id": "patient_visit", "arguments": ["patient-2"], "leave": True}],
+        change=menus, endpoints=[{"id": "patient_visit", "arguments": ["patient-2"], "leave": True}],
     )["endpoint:patient_visit"]
     assert "raised" not in left, left
     assert any(step["screen"] == FORM_ENTRY for step in _steps(left["landed"])), left
     assert left["landed"]["finished"] is True, left["landed"]
     assert left["landed"]["resultCode"] == RESULT_CANCELED, left["landed"]
-    fresh = _steps(navs["path:m1-f0"])
+    fresh = _steps(navs["path:" + "/".join(fresh_path)])
     assert any(step["screen"] == LIST for step in fresh), fresh
 
 
@@ -349,3 +525,75 @@ def test_a_worker_can_hold_a_grid_label_to_hear_it_and_choose_that_command(andro
     assert [item["id"] for item in listed["items"]] == ["m2-f0", "m2-f1"]
     assert listed["items"][0]["audio"]["held"] is True
     assert any(step.get("screen") == FORM_ENTRY for step in _steps(navs["path:m0/m1-f0"]))
+
+
+@pytest.mark.parametrize("host_type", ["household", "patient"], ids=["first-menu-type", "another-type"])
+def test_a_register_return_through_a_first_menu_needs_the_first_menu_case_in_the_registration(
+    android_documents, hq, android_walk_evidence, host_type
+):
+    """Register from Follow-ups, under a menu that shows its forms on the first menu, returning to the new case,
+    then the worker chooses Follow-ups' follow-up on the menu home starts.
+
+    HQ builds the return frame with the first menu's ``case_id`` ahead of Follow-ups' command, matched to the
+    registration form's datums by type (``workflow.py::CaseListFormWorkflow._add_stack_children_for_target``,
+    ``_find_best_match``): the new case where it is the first menu's type, and otherwise
+    ``instance('commcaresession')/session/data/case_id``, a value the registration's session does not hold. Core
+    takes a datum whose key the session holds as chosen (``CommCareSession.getFirstMissingDatum``). Contract: with
+    the first menu's type, Android lands on Follow-ups' forms holding the new case and opens the follow-up on it with
+    no list, its note reaching that case; with another type the device saves and sends the registration, then
+    fails to run the return: home shows "Error Occurred" naming that read and leaves the session on the
+    registration's command, so the worker goes on from nowhere the app offers. Plausible failures: a device that
+    lands anywhere with another type, which would make the refusal of this return in Nova a refusal of something
+    Android runs, and a lost registration."""
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.variants.menus_and_case_lists import registration_under_a_display_only_menu_sharing_its_case
+    from proof.observe.record import Blobs
+    from proof.webapps.hq import authored_project
+
+    document = android_documents["hq-menus"]
+    path = ["m2", "@action:0", "m2-f0"]
+    with authored_project(document, "A") as project:
+        # As proof/formplayer/test_end_of_form.py::_register_under_a_first_menu leaves the app.
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        registration_under_a_display_only_menu_sharing_its_case(author, project.app_id)
+        _pages.save_case_actions(author, project.app_id, 2, 0, updates={"follow_up_note": "/data/follow_up_note"})
+        if host_type != "household":
+            _pages.save_module_attributes(author, project.app_id, 1, [("case_list_form_id", "")], "clear Register")
+            for menu in (0, 2):
+                _pages.save_module_attributes(author, project.app_id, menu, [("case_type", host_type)], "case type")
+        with project.released(None, label=f"android-register-{host_type}") as release:
+            blobs, sent = Blobs(), []
+            run = nav(release, blobs, label=f"android-register-{host_type}",
+                      archive=observe.release_archive(release), sent=sent, paths=[path])
+            answer = blobs.get_json(run["answer"])
+    android_walk_evidence({"answer": answer, "sent": [one.decode() if isinstance(one, bytes) else one for one in sent]})
+    assert answer["install"] == "Installed", answer
+    steps = _steps(answer["navs"]["path:" + "/".join(path)])
+    forms = [index for index, step in enumerate(steps) if step["screen"] == FORM_ENTRY]
+    registration = steps[forms[0]]
+    assert registration["session"]["command"] == "m0-f0", registration
+    receipt = etree.fromstring(sent[0])
+    assert receipt.xpath("string(//*[local-name()='case_type'])") == host_type, sent[0]
+    created = receipt.xpath("string(//*[local-name()='case']/@case_id)")
+    if host_type != "household":
+        assert len(forms) == 1 and forms[0] + 2 == len(steps), steps
+        stopped = steps[-1]
+        assert stopped["screen"] == "home" and stopped["session"]["command"] == "m0-f0", stopped
+        assert stopped["alert"]["title"] == "Error Occurred", stopped
+        assert "instance(commcaresession)/session/data/case_id" in stopped["alert"]["msg"], stopped
+        assert len(sent) == 1, sent
+        return
+    assert len(forms) == 2 and forms[1] == forms[0] + 2, steps
+    landed, follow_up = steps[forms[0] + 1], steps[forms[1]]
+    assert landed["screen"] == MENU and landed["chose"] == "m2-f0", landed
+    assert landed["session"]["command"] == "m2" and landed["session"]["selectedCase"] == created, landed
+    assert follow_up["session"]["command"] == "m2-f0" and follow_up["session"]["selectedCase"] == created, follow_up
+    assert follow_up["form"]["loaded"] is True, follow_up
+    assert len(sent) == 2, sent
+    [block] = etree.fromstring(sent[1]).xpath("//*[local-name()='case']")
+    assert block.get("case_id") == created, sent[1]

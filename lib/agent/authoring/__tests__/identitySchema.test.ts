@@ -6,6 +6,7 @@ import {
 	namedIdentityInputs,
 	projectNamedIdentitySchemas,
 } from "../identitySchema";
+import { parseAuthoredJsonSchema } from "../schema";
 import { authoringToolSchema } from "../toolSchema";
 
 it("classifies every reference in the real shared grammar without changing its cached schema", () => {
@@ -19,10 +20,7 @@ it("classifies every reference in the real shared grammar without changing its c
 			authoringToolSchema(saName, tool.inputSchema).identitySchema,
 		);
 		projectNamedIdentitySchemas(saName, projected);
-		expect(
-			() => z.fromJSONSchema(projected, { registry: z.registry() }),
-			saName,
-		).not.toThrow();
+		expect(() => parseAuthoredJsonSchema(projected), saName).not.toThrow();
 		expect(JSON.stringify(original), saName).toBe(before);
 	}
 });

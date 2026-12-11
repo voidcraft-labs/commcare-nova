@@ -19,6 +19,7 @@ import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
 import {
 	useAccessPhase,
 	useAppId,
+	usePreviewDevice,
 	usePreviewPersonaUuid,
 	useProjectScopeEpoch,
 } from "@/lib/session/hooks";
@@ -32,10 +33,12 @@ import {
 	fieldReadsCaseOutsideExpression,
 } from "./expressionCaseReads";
 import { moduleFirstMenuCases } from "./frameLanding";
+import { previewDeviceKey } from "./previewDevice";
 import { moduleSearchReadsCaseDatabase } from "./searchCsqlRuntime";
 import {
 	searchChoicesReadRestoredCases,
-	searchRequirementsReadRestoredCases,
+	searchConstraintsReadRestoredCases,
+	searchDefaultsReadRestoredCases,
 } from "./searchExpressionEvaluation";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
@@ -133,7 +136,8 @@ export function caseDatabaseRequirements(
 			(condition !== undefined &&
 				expressionReadsCaseDatabase(condition, doc)) ||
 			moduleSearchReadsCaseDatabase(module) ||
-			searchRequirementsReadRestoredCases(inputs) ||
+			searchConstraintsReadRestoredCases(inputs) ||
+			searchDefaultsReadRestoredCases(inputs) ||
 			searchChoicesReadRestoredCases(inputs)
 		);
 	});
@@ -145,6 +149,13 @@ export function caseDatabaseRequirements(
 			expressionReadsCaseDatabase(action.showWhen.condition, doc)
 		);
 	});
+	const lookupReference = Object.values(doc.modules).some((module) =>
+		expressionSlotValues(doc, { entity: "module", uuid: module.uuid }).some(
+			({ ref, expression }) =>
+				ref.slot === "device_lookup_extra_value" &&
+				expressionReadsCaseDatabase(expression, doc),
+		),
+	);
 	/* After-submit routing can carry an existing case, select an unchanged
 	 * related case, or walk an unchanged ancestor even when none of its authored
 	 * XPath mentions `instance('casedb')`. The transaction patch contains only
@@ -179,6 +190,7 @@ export function caseDatabaseRequirements(
 		navigationReference ||
 		listActionReference ||
 		searchReference ||
+		lookupReference ||
 		(hasAfterSubmitTask && hasCaseBearingModule);
 	const caseTypes = required
 		? [
@@ -223,6 +235,8 @@ export function PreviewCaseDatabaseProvider({
 	const accessPhase = useAccessPhase();
 	const scopeEpoch = useProjectScopeEpoch();
 	const personaUuid = usePreviewPersonaUuid();
+	const device = usePreviewDevice();
+	const deviceKey = previewDeviceKey(device);
 	const restoreScopeKey = useRestoreScopeKey(personaUuid);
 	const reconciler = useReconcilerContext();
 	const runtimeScopeId = reconciler?.projectScopeId ?? "provider-light";
@@ -237,6 +251,7 @@ export function PreviewCaseDatabaseProvider({
 				appId ?? "",
 				accessPhase,
 				personaUuid ?? "me",
+				deviceKey,
 				restoreScopeKey,
 				requirements.caseTypes.join(","),
 				requirements.places ? "places" : "",
@@ -248,6 +263,7 @@ export function PreviewCaseDatabaseProvider({
 			appId,
 			accessPhase,
 			personaUuid,
+			deviceKey,
 			restoreScopeKey,
 			requirements.caseTypes,
 			requirements.places,
@@ -271,6 +287,7 @@ export function PreviewCaseDatabaseProvider({
 						selectedAppId,
 						personaUuid,
 						requirements.places,
+						device,
 					);
 					return result.kind === "data"
 						? { kind: "data", token: reloadToken, snapshot: result.snapshot }

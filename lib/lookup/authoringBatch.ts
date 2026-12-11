@@ -26,6 +26,7 @@ import {
 import { hasLookupDesignProtection } from "./designProtection";
 import { LookupError } from "./errors";
 import { dropDefinitionExternalRefs } from "./largeValues/projection";
+import { managedCanonicalSchema } from "./managedRules";
 import { holdLookupReaderReview } from "./memberGovernance";
 import {
 	columnWithMembers,
@@ -1317,6 +1318,7 @@ async function applyRowOperations(
 					operation.rowId,
 					values,
 					operation.content === undefined ? undefined : content,
+					"unexpressed",
 				);
 				work.dataBytes += updated.delta;
 				work.rowsChanged ||= updated.changed;
@@ -1543,6 +1545,7 @@ export async function createTable(
 				attributes,
 				values,
 				row.content ?? {},
+				origin !== undefined && ids.sourceRows !== undefined,
 			),
 			...ids.sourceRows?.[index],
 		};
@@ -1673,6 +1676,17 @@ async function applyBatch(
 			work.input.workerAccess !== undefined &&
 			work.input.workerAccess !== work.table.worker_access
 		) {
+			if (
+				work.input.workerAccess === "assigned" &&
+				work.table.hq_remote_id !== null &&
+				work.table.hq_taken_over_at !== null &&
+				managedCanonicalSchema.safeParse(work.table.hq_canonical).data?.source
+					?.indexEvidence !== "workbook"
+			)
+				throw new LookupError(
+					"managed_in_hq",
+					"CommCare HQ can keep row assignments even when every worker receives the table. You can let CommCare HQ manage this table again, then choose Manage in Nova with its current workbook before switching to assigned rows.",
+				);
 			await holdLookupReaderReview(
 				tx,
 				scope.projectId,
@@ -1714,6 +1728,8 @@ async function applyBatch(
 				.execute();
 			work.definitionChanged = true;
 		}
+		const hadDefinedMembers =
+			work.columns.length > 0 || work.attributes.length > 0;
 		if (work.input.attributes !== undefined) {
 			const oldIds = new Set(work.attributes.map(({ id }) => id));
 			work.attributes = await editMembers(
@@ -1748,7 +1764,7 @@ async function applyBatch(
 					work.columns.some((column) => column.id === columnId),
 			),
 		]);
-		if (!work.columns.length && !work.attributes.length)
+		if (!work.columns.length && !work.attributes.length && hadDefinedMembers)
 			invalid("A table needs at least one column or row detail.");
 		if (work.definitionChanged && richEdit)
 			await holdLookupReaderReview(

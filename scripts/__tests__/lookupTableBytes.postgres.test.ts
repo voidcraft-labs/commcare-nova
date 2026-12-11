@@ -71,7 +71,7 @@ describe("lookup table byte totals", () => {
 
 		/* The previous revision's add-row: the driver hands back the widened
 		 * int8 as a string, so `data_bytes + value_bytes` concatenates. */
-		const previousRevisionTotal = `${correct}` + 120;
+		const previousRevisionTotal = `${correct}120`;
 		await sql`UPDATE lookup_tables SET data_bytes = ${previousRevisionTotal}
 			WHERE project_id = ${OWNER_A.projectId} AND id = ${damaged}::uuid`.execute(
 			h.db(),

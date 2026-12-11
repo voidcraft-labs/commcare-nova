@@ -1,0 +1,536 @@
+{
+	"identity": [
+		"5bf3230625db43dc8e9d5fb520d7583e",
+		"d887fda000094d90b3c588c87892a3f8",
+		"93bb91ff82e544a5bc2a575c2fd47b4f",
+		"http://openrosa.org/formdesigner/c2fac06b-682a-4c8b-8a0b-ad522b2d1ec4"
+	],
+	"review": {
+		"application": {
+			"_attachments": {
+				"93bb91ff82e544a5bc2a575c2fd47b4f.xml": "<?xml version=\"1.0\"?>\n<h:html xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:orx=\"http://openrosa.org/jr/xforms\" xmlns=\"http://www.w3.org/2002/xforms\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:jr=\"http://openrosa.org/javarosa\" xmlns:vellum=\"http://commcarehq.org/xforms/vellum\"><h:head><h:title>Survey</h:title><model><instance><data xmlns=\"http://openrosa.org/formdesigner/c2fac06b-682a-4c8b-8a0b-ad522b2d1ec4\" xmlns:jrm=\"http://dev.commcarehq.org/jr/xforms\" uiVersion=\"1\" version=\"1\" name=\"Survey\"><farmer_name/><district/><village/><crop/><lookup_check/></data></instance><instance src=\"jr://fixture/item-list:crop-types\" id=\"crop-types\"/><instance src=\"jr://fixture/item-list:districts\" id=\"districts\"/><instance src=\"jr://fixture/item-list:unusual_villages\" id=\"unusual_villages\"/><instance src=\"jr://fixture/item-list:villages\" id=\"villages\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/farmer_name\" nodeset=\"/data/farmer_name\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/district\" nodeset=\"/data/district\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/village\" nodeset=\"/data/village\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/crop\" nodeset=\"/data/crop\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/lookup_check\" nodeset=\"/data/lookup_check\" calculate=\"string(if(count(instance(&apos;unusual_villages&apos;)/unusual_villages_list/unusual_villages) &gt; 0, instance(&apos;unusual_villages&apos;)/unusual_villages_list/unusual_villages[id = &apos;v2&apos;]/name[2], &apos;&apos;))\"/><itext><translation lang=\"en\" default=\"\"><text id=\"farmer_name-label\"><value>Farmer&apos;s name as recorded in HQ</value></text><text id=\"district-label\"><value>District</value></text><text id=\"village-label\"><value>Village</value></text><text id=\"crop-label\"><value>Main crop</value></text></translation></itext></model></h:head><h:body><input ref=\"/data/farmer_name\"><label ref=\"jr:itext(&apos;farmer_name-label&apos;)\"/></input><select1 ref=\"/data/district\"><label ref=\"jr:itext(&apos;district-label&apos;)\"/><itemset nodeset=\"instance(&apos;districts&apos;)/districts_list/districts\"><label ref=\"name\"/><value ref=\"id\"/></itemset></select1><select1 ref=\"/data/village\"><label ref=\"jr:itext(&apos;village-label&apos;)\"/><itemset nodeset=\"instance(&apos;villages&apos;)/villages_list/villages[district = /data/district]\"><label ref=\"name\"/><value ref=\"id\"/></itemset></select1><select1 ref=\"/data/crop\"><label ref=\"jr:itext(&apos;crop-label&apos;)\"/><itemset nodeset=\"instance(&apos;crop-types&apos;)/crop-types_list/crop-types\"><label ref=\"name\"/><value ref=\"id\"/></itemset></select1></h:body></h:html>"
+			},
+			"add_ons": {
+				"advanced_itemsets": true
+			},
+			"application_version": "2.0",
+			"auto_gps_capture": false,
+			"cloudcare_enabled": true,
+			"doc_type": "Application",
+			"grid_form_menus": "none",
+			"langs": [
+				"en"
+			],
+			"location_fixture_restore": "project_default",
+			"modules": [
+				{
+					"auto_select_case": false,
+					"case_details": {
+						"doc_type": "DetailPair",
+						"long": {
+							"case_tile_template": null,
+							"columns": [
+								{
+									"advanced": "",
+									"calc_xpath": ".",
+									"case_tile_field": null,
+									"date_format": "%d/%m/%y",
+									"doc_type": "DetailColumn",
+									"enum": [],
+									"field": "name",
+									"filter_xpath": "",
+									"font_size": null,
+									"format": "plain",
+									"graph_configuration": null,
+									"grid_x": null,
+									"grid_y": null,
+									"hasAutocomplete": false,
+									"hasNodeset": false,
+									"header": {
+										"en": "Name"
+									},
+									"height": null,
+									"horizontal_align": null,
+									"isTab": false,
+									"late_flag": 30,
+									"model": "case",
+									"nodeset": "",
+									"relevant": "",
+									"show_border": null,
+									"show_shading": null,
+									"time_ago_interval": 365.25,
+									"useXpathExpression": false,
+									"vertical_align": null,
+									"width": null
+								}
+							],
+							"custom_xml": null,
+							"display": "long",
+							"doc_type": "Detail",
+							"filter": null,
+							"lookup_action": null,
+							"lookup_autolaunch": false,
+							"lookup_display_results": false,
+							"lookup_enabled": false,
+							"lookup_extras": [],
+							"lookup_field_header": {},
+							"lookup_field_template": null,
+							"lookup_image": null,
+							"lookup_name": null,
+							"lookup_responses": [],
+							"persist_case_context": null,
+							"persist_tile_on_forms": null,
+							"persistent_case_context_xml": "case_name",
+							"persistent_case_tile_from_module": null,
+							"pull_down_tile": null,
+							"sort_elements": [],
+							"tabs": []
+						},
+						"short": {
+							"case_tile_template": null,
+							"columns": [
+								{
+									"advanced": "",
+									"calc_xpath": ".",
+									"case_tile_field": null,
+									"date_format": "%d/%m/%y",
+									"doc_type": "DetailColumn",
+									"enum": [],
+									"field": "name",
+									"filter_xpath": "",
+									"font_size": null,
+									"format": "plain",
+									"graph_configuration": null,
+									"grid_x": null,
+									"grid_y": null,
+									"hasAutocomplete": false,
+									"hasNodeset": false,
+									"header": {
+										"en": "Name"
+									},
+									"height": null,
+									"horizontal_align": null,
+									"isTab": false,
+									"late_flag": 30,
+									"model": "case",
+									"nodeset": "",
+									"relevant": "",
+									"show_border": null,
+									"show_shading": null,
+									"time_ago_interval": 365.25,
+									"useXpathExpression": false,
+									"vertical_align": null,
+									"width": null
+								}
+							],
+							"custom_xml": null,
+							"display": "short",
+							"doc_type": "Detail",
+							"filter": null,
+							"lookup_action": null,
+							"lookup_autolaunch": false,
+							"lookup_display_results": false,
+							"lookup_enabled": false,
+							"lookup_extras": [],
+							"lookup_field_header": {},
+							"lookup_field_template": null,
+							"lookup_image": null,
+							"lookup_name": null,
+							"lookup_responses": [],
+							"no_items_text": {
+								"en": "List is empty."
+							},
+							"persist_case_context": null,
+							"persist_tile_on_forms": null,
+							"persistent_case_context_xml": "case_name",
+							"persistent_case_tile_from_module": null,
+							"pull_down_tile": null,
+							"sort_elements": [],
+							"tabs": []
+						}
+					},
+					"case_list": {
+						"custom_icons": [],
+						"doc_type": "CaseList",
+						"label": {},
+						"media_audio": {},
+						"media_image": {},
+						"show": false
+					},
+					"case_list_form": {
+						"doc_type": "CaseListForm",
+						"form_id": null,
+						"label": {}
+					},
+					"case_list_session_endpoint_id": "",
+					"case_type": "",
+					"comment": "",
+					"custom_icons": [],
+					"display_style": "list",
+					"doc_type": "Module",
+					"forms": [
+						{
+							"actions": {
+								"case_preload": {
+									"condition": {
+										"answer": null,
+										"doc_type": "FormActionCondition",
+										"operator": "=",
+										"question": null,
+										"type": "never"
+									},
+									"doc_type": "PreloadAction",
+									"preload": {}
+								},
+								"close_case": {
+									"condition": {
+										"answer": null,
+										"doc_type": "FormActionCondition",
+										"operator": "=",
+										"question": null,
+										"type": "never"
+									},
+									"doc_type": "FormAction"
+								},
+								"doc_type": "FormActions",
+								"load_from_form": {
+									"condition": {
+										"answer": null,
+										"doc_type": "FormActionCondition",
+										"operator": "=",
+										"question": null,
+										"type": "never"
+									},
+									"doc_type": "PreloadAction",
+									"preload": {}
+								},
+								"open_case": {
+									"condition": {
+										"answer": null,
+										"doc_type": "FormActionCondition",
+										"operator": "=",
+										"question": null,
+										"type": "never"
+									},
+									"doc_type": "OpenCaseAction",
+									"external_id": null,
+									"name_update": {
+										"question_path": null
+									}
+								},
+								"subcases": [],
+								"update_case": {
+									"condition": {
+										"answer": null,
+										"doc_type": "FormActionCondition",
+										"operator": "=",
+										"question": null,
+										"type": "never"
+									},
+									"doc_type": "UpdateCaseAction",
+									"update": {}
+								},
+								"usercase_preload": {
+									"condition": {
+										"answer": null,
+										"doc_type": "FormActionCondition",
+										"operator": "=",
+										"question": null,
+										"type": "never"
+									},
+									"doc_type": "PreloadAction",
+									"preload": {}
+								},
+								"usercase_update": {
+									"condition": {
+										"answer": null,
+										"doc_type": "FormActionCondition",
+										"operator": "=",
+										"question": null,
+										"type": "never"
+									},
+									"doc_type": "UpdateCaseAction",
+									"update": {}
+								}
+							},
+							"auto_gps_capture": false,
+							"case_references_data": {
+								"doc_type": "CaseReferences",
+								"load": {},
+								"save": {}
+							},
+							"comment": "",
+							"custom_assertions": [],
+							"custom_icons": [],
+							"custom_instances": [],
+							"doc_type": "Form",
+							"form_filter": null,
+							"form_links": [],
+							"form_type": "module_form",
+							"media_audio": {},
+							"media_image": {},
+							"name": {
+								"en": "Survey"
+							},
+							"post_form_workflow": "default",
+							"post_form_workflow_fallback": null,
+							"requires": "none",
+							"respect_relevancy": true,
+							"session_endpoint_id": "",
+							"unique_id": "93bb91ff82e544a5bc2a575c2fd47b4f",
+							"version": null,
+							"xmlns": "http://openrosa.org/formdesigner/c2fac06b-682a-4c8b-8a0b-ad522b2d1ec4"
+						}
+					],
+					"is_training_module": false,
+					"media_audio": {},
+					"media_image": {},
+					"module_filter": null,
+					"module_type": "basic",
+					"name": {
+						"en": "Farm survey"
+					},
+					"parent_select": {
+						"active": false,
+						"module_id": null,
+						"relationship": "parent"
+					},
+					"put_in_root": false,
+					"root_module_id": null,
+					"search_config": {
+						"auto_launch": true,
+						"default_properties": [],
+						"default_search": false,
+						"description": {
+							"en": ""
+						},
+						"doc_type": "CaseSearch",
+						"include_all_related_cases": false,
+						"inline_search": false,
+						"properties": [],
+						"search_button_label": {
+							"en": "Search All Cases"
+						},
+						"title_label": {
+							"en": ""
+						}
+					},
+					"session_endpoint_id": "",
+					"unique_id": "d887fda000094d90b3c588c87892a3f8"
+				}
+			],
+			"name": "Farm visits",
+			"profile": {
+				"properties": {
+					"cc-autosync-freq": "freq-never",
+					"cc-autoup-freq": "freq-never",
+					"cc-content-valid": "no",
+					"cc-days-form-retain": "-1",
+					"cc-enable-tts": "no",
+					"cc-fuzzy-search-enabled": "no",
+					"cc-gps-auto-capture-accuracy": "10",
+					"cc-inflation-target-density": "none",
+					"cc-label-required-questions-with-asterisk": "no",
+					"cc-login-duration-seconds": "86400",
+					"cc-maps-default-layer": "normal",
+					"cc-resize-images": "none",
+					"cc-show-incomplete": "no",
+					"cc-show-saved": "no",
+					"logenabled": "Enabled",
+					"unsent-number-limit": "5",
+					"unsent-time-limit": "5"
+				}
+			},
+			"translations": {
+				"en": {
+					"en": "English"
+				}
+			},
+			"use_grid_menus": false
+		},
+		"kind": "changes",
+		"target": {
+			"appId": "native-lookup-duplicated-indexed-field",
+			"appName": "Farm visits",
+			"appSettings": {
+				"runsOnlyOn": "web-apps",
+				"showIncompleteForms": false,
+				"showSavedForms": false
+			},
+			"caseTypes": null,
+			"connectRoles": [],
+			"fieldOrder": {
+				"9d1d9d97-5252-54a1-a560-ea6e73da0ce4": [
+					"fbab6f0f-728c-53b8-8327-e203e9039c0c",
+					"8f90c90b-a019-5661-bd3b-78398e740dc1",
+					"97a22ec2-c364-5a17-80ed-3fd3b105a946",
+					"624cf853-1533-5f57-be0e-28aa9537d0b3",
+					"a303ca05-2b71-5497-8dbe-aa32e3d89c01"
+				]
+			},
+			"fields": {
+				"624cf853-1533-5f57-be0e-28aa9537d0b3": {
+					"id": "crop",
+					"kind": "single_select",
+					"label": {
+						"parts": [
+							{
+								"kind": "text",
+								"text": "Main crop"
+							}
+						]
+					},
+					"optionsSource": {
+						"kind": "lookup",
+						"labelColumnId": "01900000-0000-756a-9ab1-18944ac88dbf",
+						"tableId": "01900000-0000-77e6-99c8-035a48647ad2",
+						"valueColumnId": "01900000-0000-7365-aada-054fef694696"
+					},
+					"plainLabel": true,
+					"uuid": "624cf853-1533-5f57-be0e-28aa9537d0b3"
+				},
+				"8f90c90b-a019-5661-bd3b-78398e740dc1": {
+					"id": "district",
+					"kind": "single_select",
+					"label": {
+						"parts": [
+							{
+								"kind": "text",
+								"text": "District"
+							}
+						]
+					},
+					"optionsSource": {
+						"kind": "lookup",
+						"labelColumnId": "01900000-0000-77c8-bceb-70c9d613f4b6",
+						"tableId": "01900000-0000-731c-a46a-1ab5eea43083",
+						"valueColumnId": "01900000-0000-76e1-941e-b4370a5ebe29"
+					},
+					"plainLabel": true,
+					"uuid": "8f90c90b-a019-5661-bd3b-78398e740dc1"
+				},
+				"97a22ec2-c364-5a17-80ed-3fd3b105a946": {
+					"id": "village",
+					"kind": "single_select",
+					"label": {
+						"parts": [
+							{
+								"kind": "text",
+								"text": "Village"
+							}
+						]
+					},
+					"optionsSource": {
+						"filter": {
+							"kind": "eq",
+							"left": {
+								"kind": "term",
+								"term": {
+									"columnId": "01900000-0000-740e-95b2-59f2af03ec1a",
+									"kind": "table-column",
+									"tableId": "01900000-0000-7504-bb36-42511bce6e01"
+								}
+							},
+							"right": {
+								"kind": "term",
+								"term": {
+									"kind": "field",
+									"uuid": "8f90c90b-a019-5661-bd3b-78398e740dc1"
+								}
+							}
+						},
+						"kind": "lookup",
+						"labelColumnId": "01900000-0000-73f3-9c3e-3e4e1a36b782",
+						"tableId": "01900000-0000-7504-bb36-42511bce6e01",
+						"valueColumnId": "01900000-0000-7696-a662-6e7953a5335a"
+					},
+					"plainLabel": true,
+					"uuid": "97a22ec2-c364-5a17-80ed-3fd3b105a946"
+				},
+				"a303ca05-2b71-5497-8dbe-aa32e3d89c01": {
+					"calculate": {
+						"args": [
+							{
+								"kind": "project",
+								"of": {
+									"kind": "table-rows",
+									"tableId": "01900000-0000-76e3-b194-323fc4dafe45",
+									"where": [
+										{
+											"kind": "eq",
+											"left": {
+												"kind": "term",
+												"term": {
+													"columnId": "01900000-0000-70f6-9471-a152865b8caa",
+													"kind": "table-column",
+													"tableId": "01900000-0000-76e3-b194-323fc4dafe45"
+												}
+											},
+											"right": {
+												"kind": "term",
+												"term": {
+													"kind": "literal",
+													"value": "v2"
+												}
+											}
+										}
+									]
+								},
+								"value": {
+									"columnId": {
+										"columnId": "01900000-0000-76a7-b4ca-caf536f78163",
+										"occurrence": 2
+									},
+									"kind": "table-column",
+									"tableId": "01900000-0000-76e3-b194-323fc4dafe45"
+								}
+							}
+						],
+						"fn": "string",
+						"kind": "call"
+					},
+					"id": "lookup_check",
+					"kind": "hidden",
+					"uuid": "a303ca05-2b71-5497-8dbe-aa32e3d89c01"
+				},
+				"fbab6f0f-728c-53b8-8327-e203e9039c0c": {
+					"id": "farmer_name",
+					"kind": "text",
+					"label": {
+						"parts": [
+							{
+								"kind": "text",
+								"text": "Farmer's name as recorded in HQ"
+							}
+						]
+					},
+					"plainLabel": true,
+					"uuid": "fbab6f0f-728c-53b8-8327-e203e9039c0c"
+				}
+			},
+			"formOrder": {
+				"66d3a713-8b52-59fc-81a7-7f58452cb4f5": [
+					"9d1d9d97-5252-54a1-a560-ea6e73da0ce4"
+				]
+			},
+			"forms": {
+				"9d1d9d97-5252-54a1-a560-ea6e73da0ce4": {
+					"id": "survey",
+					"name": "Survey",
+					"type": "survey",
+					"uuid": "9d1d9d97-5252-54a1-a560-ea6e73da0ce4"
+				}
+			},
+			"moduleOrder": [
+				"66d3a713-8b52-59fc-81a7-7f58452cb4f5"
+			],
+			"modules": {
+				"66d3a713-8b52-59fc-81a7-7f58452cb4f5": {
+					"id": "farm_survey",
+					"name": "Farm survey",
+					"uuid": "66d3a713-8b52-59fc-81a7-7f58452cb4f5"
+				}
+			}
+		}
+	}
+}

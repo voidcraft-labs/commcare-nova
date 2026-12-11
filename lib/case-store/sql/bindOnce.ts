@@ -12,8 +12,31 @@
 // subquery sits exactly where the operand stood, so a guard around it still
 // decides whether it runs; a helper binds only an operand its body reads on
 // every path, so binding never evaluates something the inline form skipped.
+//
+// A binding whose operand reads no column of the row is an uncorrelated
+// subquery, which Postgres evaluates once per query (an InitPlan) at its first
+// use rather than once per row. For an operand that answers the same for every
+// row that is the same value, and a failing one fails at the same first use,
+// except where the planner compares an indexed column with it: there it is
+// an index key, evaluated before the first row. It is not the same for a
+// function that draws a fresh value or waits (`FunctionEffect` "fresh" or
+// "delay": `random`, `uuid`, `sleep`). A case list compiles `random()` and
+// `uuid()` in a device filter and in the calculated sort of a menu without
+// Search, and each draw reads the listed row's ID
+// (`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
+// `randomBase36`), so a binding of one runs again for each row. The same two
+// slots compile `sleep(ms, value)` to `value` with no wait
+// (`compileExpression.ts::compileSleep`): its value is the same for every
+// evaluation, so a binding that runs once gives every row that value, and
+// only its check of a negative wait, which fails, reads the listed row's ID,
+// so it fails for a row Postgres reaches and never for a read of no cases.
 
-import { type AliasableExpression, type RawBuilder, sql } from "kysely";
+import {
+	type AliasableExpression,
+	type Expression,
+	type RawBuilder,
+	sql,
+} from "kysely";
 
 /** References `bindOnce` handed out: binding one again would only add a subquery. */
 const boundReferences = new WeakSet<object>();
@@ -25,8 +48,8 @@ const boundReferences = new WeakSet<object>();
  */
 export function bindOnce<T>(
 	alias: string,
-	value: AliasableExpression<unknown>,
-	body: (bound: RawBuilder<unknown>) => AliasableExpression<T>,
+	value: Expression<unknown>,
+	body: (bound: RawBuilder<unknown>) => Expression<T>,
 ): RawBuilder<T> {
 	const bound = sql.ref(`${alias}.value`);
 	boundReferences.add(bound);
@@ -34,18 +57,28 @@ export function bindOnce<T>(
 }
 
 /**
- * `body` over `value`, binding it first unless it is already a reference: one
- * `bindOnce` handed out, or a column, which costs nothing to read again.
+ * `body` over `value`, binding it first unless it costs nothing to read
+ * again: one reference `bindOnce` handed out, a column, or a parameter.
  */
 export function readOnce<T>(
 	alias: string,
-	value: AliasableExpression<unknown>,
-	body: (bound: AliasableExpression<unknown>) => AliasableExpression<T>,
-): AliasableExpression<T> {
+	value: Expression<unknown>,
+	body: (bound: AliasableExpression<unknown>) => Expression<T>,
+): RawBuilder<T> {
+	const kind = value.toOperationNode().kind;
 	return boundReferences.has(value) ||
-		value.toOperationNode().kind === "ReferenceNode"
-		? body(value)
+		kind === "ReferenceNode" ||
+		kind === "ValueNode"
+		? sql<T>`${body(isAliasable(value) ? value : sql`${value}`)}`
 		: bindOnce(alias, value, body);
+}
+
+function isAliasable(
+	value: Expression<unknown>,
+): value is AliasableExpression<unknown> {
+	return (
+		typeof (value as Partial<AliasableExpression<unknown>>).as === "function"
+	);
 }
 
 /**

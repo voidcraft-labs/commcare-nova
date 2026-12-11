@@ -31,7 +31,7 @@ export function formerParentRecovery(
 	if (previousModuleUuid === undefined) return undefined;
 	if (currentModules[previousModuleUuid] !== undefined) return undefined;
 
-	const priorSegments = serializePath(previous.location);
+	const priorSegments = serializePath(previous.location, previous);
 	if (
 		segments.length !== priorSegments.length ||
 		segments.some((segment, index) => segment !== priorSegments[index])

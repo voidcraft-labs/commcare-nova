@@ -58,6 +58,23 @@ that doesn't open a case of that type. A registration form for that type
 belongs in a top-level menu, which can show it in the first menu or offer it
 from a case list.
 
+A parent whose case list groups its cases, and whose first form opens a chosen
+case, hands that case's group to every child. Each child reads the group from
+the case chosen in the parent, so the parent has to ask for that case before it
+shows anything, and it does that only while every form it shows opens a chosen
+case. A registration or a survey beside the follow-up keeps the parent's forms
+first, and so does a child that shows its forms in the parent's screen. Then a
+child of another case type, or a survey child, can't open on Web Apps or
+Android: workers see an error as they choose the child, or one of its forms
+where it shows them in the parent's screen. This holds whether the parent's
+list chooses one case or several. Nova names the child and invites you to move
+the form that opens without a chosen case to another menu, to give a child
+that shows its forms in the parent's screen its own screen, to start the
+parent with a form that opens without a chosen case, to stop grouping the
+parent's cases, or to move the child out from under the parent. A child of the
+parent's own case type chooses that case itself, so it opens, and so does any
+child where the parent's first form opens without a chosen case.
+
 Nova will not remove a parent while it still has children. Move or remove those
 children first, then remove the parent.
 
@@ -68,6 +85,8 @@ A team can keep an intake form and a visit form under **Patients** and give clin
 Open a form from either menu to edit its questions, translations and case updates. Workers reach the same form through both menus. Each menu has its own name, case list, search and display settings. Hiding a form in one menu keeps the form and all its existing submissions.
 
 If the source menu has submenus, Nova adds a corresponding submenu under the new menu. You can edit its name, list and search there. Adding or removing a source submenu updates the corresponding menu too. To change which source supplies forms, open the parent menu’s settings. Nova names any form links to remove or reassign first.
+
+When you first choose the form source, the new menu starts alongside that source. If the source later moves, people still reach the second menu through its saved location. Nova keeps both locations when you bring the app in from HQ and publish it back.
 
 ## What people see in Preview
 
@@ -124,10 +143,9 @@ someone navigates, without copying the parent's condition into the child. A
 parent that is off the menu takes its child menus off with it: no menu reaches
 them, though each child keeps its own **Show on the menu** setting.
 
-A form belongs to one module. Nova does not place one form under several menus.
-When several modules should show the same case data in different ways, use
-case-list filters and focused module design. When two workflows truly differ,
-give each one its own form so its purpose stays clear.
+A form belongs to the module where you edit it. Other menus can list that form
+with their own case-list filters. When two workflows truly differ, give each
+one its own form so its purpose stays clear.
 
 After-submit links can still open another module or form. Those links choose
 where to go after a form closes; they do not change the app's menu structure.
@@ -154,8 +172,13 @@ link and deep link to its forms. A form shown on the first menu can return to **
 of these forms can carry the selected record. If every form on the first menu
 uses that selection, Android keeps the record when someone presses Back. A
 second form that asks for the same selection then opens on the same record.
-Web Apps opens the first menu with a fresh choice. When the same selection
-could open a different kind of record, Nova shows which menu needs its own
-screen. On a
-screen that lists forms from more than one menu, people choose a case first only
+This also applies when the second form normally opens another record type.
+For example, if a worker goes back from a household form and opens a visit
+form that shares its selection, the visit form acts on the selected household.
+Web Apps opens the first menu with a fresh choice from the next form’s list.
+When you bring an app in from CommCare HQ whose link or deep link would carry
+that choice to a form or case list that picks a different number of cases,
+such as one that picks several, Nova lists the link under **Nova can't hold
+this yet**, although CommCare runs it.
+On a screen that lists forms from more than one menu, people choose a case first only
 when every form there opens the same case; otherwise they choose a form first.

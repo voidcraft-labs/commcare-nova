@@ -1,5 +1,6 @@
 /** Real input admission, tool planners, commit gate and reducer. The writer
  * is controlled; these tests do not prove SQL concurrency or wire execution. */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -8,6 +9,7 @@ import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { projectAuthoringRead } from "@/lib/agent/authoring/output";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
+import { placementsToHold } from "@/lib/commcare/placementHolds";
 import type { ValidationErrorCode } from "@/lib/commcare/validator/errors";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { BlueprintCommitRejectedError } from "@/lib/db/commitGuard";
@@ -26,8 +28,11 @@ import {
 	formCasePlacementView,
 } from "@/lib/doc/casePlacements";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { applyMutations } from "@/lib/doc/mutations";
 import type { BlueprintDoc, CaseOperationWrite, Uuid } from "@/lib/domain";
 import {
+	CASE_CLAIM_CASE_TYPE,
+	CASE_CLAIM_HOST_INDEX,
 	caseOperationSchema,
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -376,9 +381,7 @@ describe("case-operation canonical author boundary", () => {
 		// These names require committed placement, which the input schema lacks.
 		expect(link("close")).toEqual([]);
 		expect(link("create")).toEqual([]);
-		expect(link("bind")).toEqual([
-			'"bind" is a name CommCare HQ\'s form builder can\'t open a form with. You could call it "q_bind" instead.',
-		]);
+		expect(link("bind")).toEqual([]);
 		expect(link("update")).toEqual([]);
 	});
 
@@ -430,6 +433,25 @@ describe("case-operation canonical author boundary", () => {
 		);
 	});
 
+	it("accepts a connection to the worker’s record without treating it as a write there", () => {
+		const link = {
+			identifier: "worker_record",
+			relationship: "child",
+			targetType: "commcare-user",
+			target: { kind: "worker-record" },
+		};
+		expect(
+			caseOperationInputSchema.safeParse({ ...createVisit, links: [link] })
+				.success,
+		).toBe(true);
+		expect(
+			caseOperationInputSchema.safeParse({
+				...createVisit,
+				target: link.target,
+			}).success,
+		).toBe(false);
+	});
+
 	it("accepts UUID anchors and rejects numeric placement on add and move", () => {
 		const { moduleUuid, formUuid } = fixture();
 		expect(
@@ -468,6 +490,41 @@ describe("case-operation canonical author boundary", () => {
 });
 
 describe("shared case-operation tools", () => {
+	it("claims a case created earlier in the form without declaring a system case type", async () => {
+		const { doc, moduleUuid, formUuid } = fixture();
+		const h = makeToolWorkspaceHarness(doc);
+		const claim: CaseOperationInput = {
+			id: "claim_visit",
+			action: "create",
+			caseType: CASE_CLAIM_CASE_TYPE,
+			target: { kind: "new" },
+			name: term(literal("Case claim")),
+			links: [
+				{
+					identifier: CASE_CLAIM_HOST_INDEX,
+					targetType: "visit",
+					target: { kind: "op", opUuid: CREATE_UUID },
+					relationship: "extension",
+				},
+			],
+		};
+		const result = await h.runTool(addCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+			operations: [item(createVisit, CREATE_UUID), item(claim, UPDATE_UUID)],
+		});
+		expect(result.result).toMatchObject({
+			operationUuids: [CREATE_UUID, UPDATE_UUID],
+		});
+		expect(h.currentDoc().forms[formUuid].caseOperations).toContainEqual({
+			...claim,
+			uuid: UPDATE_UUID,
+		});
+		expect(h.currentDoc().caseTypes?.map(({ name }) => name)).not.toContain(
+			CASE_CLAIM_CASE_TYPE,
+		);
+	});
+
 	it("adds a UUID-predeclared dependent batch atomically", async () => {
 		const { doc, moduleUuid, formUuid } = fixture();
 		const h = makeToolWorkspaceHarness(doc);
@@ -533,6 +590,82 @@ describe("shared case-operation tools", () => {
 		expect(formOperations).toEqual(
 			h.currentDoc().forms[formUuid].caseOperations,
 		);
+	});
+
+	it("keeps a computed case type when reading and replacing a create", async () => {
+		const { doc, moduleUuid, formUuid } = fixture();
+		const h = makeToolWorkspaceHarness(doc);
+		const { caseType, ...create } = createVisit;
+		const calculated = { ...create, typeExpression: fieldValue };
+		expect(
+			caseOperationInputSchema.safeParse({ ...calculated, caseType }).success,
+		).toBe(false);
+		expect(caseOperationInputSchema.safeParse(create).success).toBe(false);
+		const added = await h.runTool(addCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+			operations: [{ operationUuid: CREATE_UUID, operation: calculated }],
+		});
+		expect(added.result).toMatchObject({ ok: true });
+		const read = await h.runTool(getCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+		});
+		if (!("operations" in read.data))
+			throw new Error(JSON.stringify(read.data));
+		const operation = read.data.operations.find(
+			({ uuid }) => uuid === CREATE_UUID,
+		);
+		if (operation?.action !== "create")
+			throw new Error("Missing computed create.");
+		const { uuid: operationUuid, ...authored } = operation;
+		expect(authored).toMatchObject({
+			caseType: "",
+			typeExpression: fieldValue,
+		});
+		const name = term(literal("Outreach visit"));
+		const typeExpression = term(literal("another open type"));
+		const updated = await h.runTool(updateCaseOperationTool, {
+			moduleUuid,
+			formUuid,
+			operationUuid,
+			operation: {
+				...calculated,
+				caseType: authored.caseType,
+				name,
+				typeExpression,
+			},
+		});
+		expect(updated.result).toMatchObject({ ok: true, operationUuid });
+		expect(h.currentDoc().forms[formUuid].caseOperations).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					uuid: operationUuid,
+					caseType: "",
+					typeExpression,
+					name,
+				}),
+			]),
+		);
+		for (const [replacement, expected] of [
+			[createVisit, { caseType, typeExpression: undefined }],
+			[calculated, { caseType: "", typeExpression: fieldValue }],
+		] as const) {
+			const result = await h.runTool(updateCaseOperationTool, {
+				moduleUuid,
+				formUuid,
+				operationUuid,
+				operation: replacement,
+			});
+			expect(result.result).toMatchObject({ ok: true, operationUuid });
+			const saved = h
+				.currentDoc()
+				.forms[formUuid].caseOperations?.find(
+					({ uuid }) => uuid === operationUuid,
+				);
+			expect(saved?.caseType).toBe(expected.caseType);
+			expect(saved?.typeExpression).toEqual(expected.typeExpression);
+		}
 	});
 
 	it("commits create as a connection name only where the emitted block creates the case", async () => {
@@ -629,7 +762,7 @@ describe("shared case-operation tools", () => {
 			});
 			expect(result.mutations).toEqual([]);
 			expect(result.result).toMatchObject({
-				error: expect.stringContaining("requires an Advanced open action"),
+				error: expect.stringContaining("needs a Case Management action"),
 			});
 			expect(h.currentDoc()).toEqual(saved);
 		},
@@ -676,6 +809,16 @@ describe("shared case-operation tools", () => {
 		expect(h.currentDoc().forms[formUuid].caseOperations).toEqual([
 			expect.objectContaining({ uuid: CREATE_UUID, ownerAfterCreate }),
 		]);
+		const immediateOwner = { value: ownerAfterCreate.value };
+		const removeCondition = await h.runTool(updateCaseOperationTool, {
+			...at,
+			operationUuid: CREATE_UUID,
+			operation: { ...createVisit, ownerAfterCreate: immediateOwner },
+		});
+		expect(removeCondition.result).toMatchObject({ ok: true });
+		expect(
+			h.currentDoc().forms[formUuid].caseOperations?.[0]?.ownerAfterCreate,
+		).toEqual(immediateOwner);
 
 		const update = await h.runTool(updateCaseOperationTool, {
 			...at,
@@ -697,6 +840,43 @@ describe("shared case-operation tools", () => {
 		const [saved] = h.currentDoc().forms[formUuid].caseOperations ?? [];
 		expect(saved).toMatchObject({ uuid: CREATE_UUID, action: "update" });
 		expect(saved.ownerAfterCreate).toBeUndefined();
+	});
+
+	it("adds, edits and clears separate case attribution through the case-change tools", async () => {
+		const { doc, moduleUuid, formUuid } = fixture();
+		const h = makeToolWorkspaceHarness(doc);
+		const placement = { moduleUuid, formUuid };
+		const modifiedAt = { kind: "now", clock: "form-start" } as const;
+		const modifiedBy = term(literal("attributed-worker"));
+		const added = await h.runTool(addCaseOperationsTool, {
+			...placement,
+			operations: [
+				item({ ...createVisit, modifiedAt, modifiedBy }, CREATE_UUID),
+			],
+		});
+		expect(added.result).toMatchObject({ ok: true });
+
+		const afterAdd = h
+			.currentDoc()
+			.forms[formUuid].caseOperations?.find(
+				(operation) => operation.uuid === CREATE_UUID,
+			);
+		expect(afterAdd).toMatchObject({ modifiedAt, modifiedBy });
+
+		const submittingWorker = { kind: "acting-user" } as const;
+		const edited = await h.runTool(updateCaseOperationTool, {
+			...placement,
+			operationUuid: CREATE_UUID,
+			operation: { ...createVisit, modifiedBy: submittingWorker },
+		});
+		expect(edited.result).toMatchObject({ ok: true });
+		const saved = h
+			.currentDoc()
+			.forms[formUuid].caseOperations?.find(
+				(operation) => operation.uuid === CREATE_UUID,
+			);
+		expect(saved).toMatchObject({ modifiedBy: submittingWorker });
+		expect(saved?.modifiedAt).toBeUndefined();
 	});
 
 	it("updates through granular patches with no whole-operation fallback", async () => {
@@ -1644,6 +1824,156 @@ describe("saves to a case above, changed answers and the worker's record", () =>
 		const error = z.object({ error: z.string() }).parse(result.result).error;
 		expect(error).toContain(finding?.message);
 		expect(h.recordMutations).not.toHaveBeenCalled();
+		expect(h.currentDoc()).toEqual(doc);
+	});
+});
+
+describe("a write to a name CommCare keeps for a case's own information", () => {
+	const HELD_UPDATE = testUuid("held-reserved-update");
+	const HELD_NOTICE =
+		"Nova saves it only where an app brought in from CommCare HQ already does";
+
+	/** The fixture with an update of the selected case, published so a Save
+	 *  to Case place is recorded for it, and, where `held`, the `status` leaf
+	 *  a reading of CommCare HQ's Save to Case block marks. */
+	function published(held: boolean): {
+		readonly doc: BlueprintDoc;
+		readonly moduleUuid: Uuid;
+		readonly formUuid: Uuid;
+	} {
+		const { doc, moduleUuid, formUuid } = fixture();
+		const next = produce(doc, (draft) => {
+			draft.forms[formUuid].caseOperations?.push({
+				uuid: HELD_UPDATE,
+				id: "review",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{ property: "nickname", value: fieldValue },
+					...(held
+						? [
+								{
+									property: "status",
+									reservedName: true as const,
+									value: term(literal("reviewed")),
+								},
+							]
+						: []),
+				],
+			});
+		});
+		const holds = placementsToHold(next);
+		const recorded = produce(next, (draft) => {
+			applyMutations(draft, [
+				{ kind: "holdPlacements", holds: structuredClone([...holds]) },
+			]);
+		});
+		expect(
+			recorded.forms[formUuid].caseOperations?.find(
+				(operation) => operation.uuid === HELD_UPDATE,
+			)?.placement?.kind,
+		).toBe("save-to-case");
+		return { doc: expectAdmittedDoc(recorded), moduleUuid, formUuid };
+	}
+
+	const review = (
+		writes: Extract<CaseOperationInput, { action: "update" }>["writes"],
+	): CaseOperationInput => ({
+		id: "review",
+		action: "update",
+		caseType: "patient",
+		target: { kind: "session" },
+		writes,
+	});
+
+	it("refuses an author's status write on a published change, through update and add", async () => {
+		const { doc, moduleUuid, formUuid } = published(false);
+		const h = makeToolWorkspaceHarness(doc);
+		const updated = await h.runTool(updateCaseOperationTool, {
+			moduleUuid,
+			formUuid,
+			operationUuid: HELD_UPDATE,
+			operation: review([
+				{ property: "nickname", value: fieldValue },
+				{ property: "status", value: term(literal("reviewed")) },
+			]),
+		});
+		expect(JSON.stringify(updated.result)).toContain(HELD_NOTICE);
+		const added = await h.runTool(addCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+			operations: [
+				item(
+					{
+						...review([{ property: "closed", value: term(literal("no")) }]),
+						id: "close_review",
+					},
+					UPDATE_UUID,
+				),
+			],
+		});
+		expect(JSON.stringify(added.result)).toContain(HELD_NOTICE);
+		expect(h.currentDoc()).toEqual(doc);
+	});
+
+	it("keeps a held write's mark when the change is read and sent back edited", async () => {
+		const { doc, moduleUuid, formUuid } = published(true);
+		const h = makeToolWorkspaceHarness(doc);
+		const read = await h.runTool(getCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+		});
+		const data = z
+			.object({
+				operations: z.array(z.record(z.string(), z.unknown())),
+				readOnly: z.record(z.string(), z.array(z.array(z.unknown()))),
+			})
+			.parse(read.data);
+		expect(data.readOnly[HELD_UPDATE]).toContainEqual([
+			"writes",
+			1,
+			"reservedName",
+		]);
+		const updated = await h.runTool(updateCaseOperationTool, {
+			moduleUuid,
+			formUuid,
+			operationUuid: HELD_UPDATE,
+			operation: review([
+				{ property: "nickname", value: fieldValue },
+				{ property: "status", value: term(literal("checked")) },
+			]),
+		});
+		expect(updated.result).toMatchObject({ ok: true });
+		expect(
+			h
+				.currentDoc()
+				.forms[formUuid].caseOperations?.find(
+					(operation) => operation.uuid === HELD_UPDATE,
+				)?.writes,
+		).toEqual([
+			{ property: "nickname", value: fieldValue },
+			{
+				property: "status",
+				reservedName: true,
+				value: term(literal("checked")),
+			},
+		]);
+	});
+
+	it("refuses the held write renamed, which is a write of its own", async () => {
+		const { doc, moduleUuid, formUuid } = published(true);
+		const h = makeToolWorkspaceHarness(doc);
+		const updated = await h.runTool(updateCaseOperationTool, {
+			moduleUuid,
+			formUuid,
+			operationUuid: HELD_UPDATE,
+			operation: review([
+				{ property: "nickname", value: fieldValue },
+				{ property: "last_modified", value: term(literal("reviewed")) },
+			]),
+		});
+		expect(JSON.stringify(updated.result)).toContain(HELD_NOTICE);
 		expect(h.currentDoc()).toEqual(doc);
 	});
 });

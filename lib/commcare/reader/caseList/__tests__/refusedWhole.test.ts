@@ -43,6 +43,7 @@ const MAPPING = [{ key: "a", value: { en: "A" }, alt_text: { en: "" } }];
 /** Reads two columns after `edit` changed their stored details. */
 async function readDetails(
 	edit: (short: Detail, long: Detail, app: AppJson) => void,
+	domain?: string,
 ) {
 	return readLists(
 		patients([
@@ -55,6 +56,9 @@ async function readDetails(
 				if (pair !== undefined) edit(pair.short, pair.long, app);
 			},
 			firstPassOnly: false,
+			...(domain && {
+				input: (base) => ({ ...base, target: { ...base.target, domain } }),
+			}),
 		},
 	);
 }
@@ -346,38 +350,56 @@ describe("a callout on the case list", () => {
 	});
 
 	it.each([
+		[[], true],
+		[[{ key: "force_xpath_parsing", value: "yes" }], false],
 		[
-			"empty heading map",
-			{},
-			"@case_id",
-			"lookup-case-id-result-without-a-header-map",
+			[
+				{ key: "force_xpath_parsing", value: "yes" },
+				{ key: "force_xpath_parsing", value: "'yes'" },
+			],
+			true,
 		],
-		[
-			"stored blank heading",
-			{ en: "" },
-			"@case_id",
-			"lookup-enabled-lookup-action",
-		],
-		[
-			"result formula",
-			{ en: "Scanned" },
-			"concat(scan_id, 'x', @case_id)",
-			"lookup-enabled-lookup-action",
-		],
-	])(
-		"keeps a distinct finding for %s",
-		async (_label, header, template, entry) => {
+	] as const)(
+		"reads legacy literal lookup rows under the effective control %j",
+		async (controls, isLiteral) => {
 			const reading = await readDetails((short) => {
-				Object.assign(short, callout, {
-					lookup_extras: [{ key: "mode", value: "'scan'" }],
+				Object.assign(short, {
+					...callout,
+					lookup_image: undefined,
+					lookup_extras: [
+						{ key: "mode", value: "old/name" },
+						{ key: "mode", value: "properties/scan" },
+						...controls,
+					],
 					lookup_responses: [{ key: "result" }],
-					lookup_field_header: header,
-					lookup_field_template: template,
 				});
-			});
-			expect(closedCodes(reading)).toEqual([`${M}${entry}`]);
+			}, "icds-cas");
+			if (isLiteral) {
+				expect(closedCodes(reading)).toEqual([]);
+				expect(listOf(reading).deviceLookup?.extras).toEqual([
+					{ name: "mode", shadowedText: "old/name" },
+					{ name: "mode", legacyText: "properties/scan", legacyLiteral: true },
+				]);
+			} else {
+				expect(closedCodes(reading)).toEqual([
+					`${M}lookup-extra-relative-without-case-context`,
+				]);
+			}
 		},
 	);
+
+	it("reports the native failure when the result heading map is empty", async () => {
+		const reading = await readDetails((short) => {
+			Object.assign(short, callout, {
+				lookup_extras: [{ key: "mode", value: "'scan'" }],
+				lookup_responses: [{ key: "result" }],
+				lookup_field_header: {},
+			});
+		});
+		expect(closedCodes(reading)).toEqual([
+			`${M}lookup-case-id-result-without-a-header-map`,
+		]);
+	});
 
 	it("with no extras is one finding, HQ's own refusal", async () => {
 		const reading = await readDetails((short) => {

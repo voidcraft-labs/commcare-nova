@@ -23,6 +23,34 @@ selection, recursively reopening the Gregorian calendar's month callback. Form
 entry waits for CommCare's own pending edit actions before pressing Next or
 Finish, including the date picker's delayed change notification.
 
+The **Android Preview proof** workflow also accepts `nativeNavigation=true`
+and `emulator=false` to run the installed CommCare app’s image loader on
+Android API 35 without building the Nova companion. The instrumentation
+checks the UI thread used by the list and grid menu adapters. A loopback
+server supplies a known pixel as a positive off-thread control. The receipt
+keeps the bitmap result, the network request log, and the platform exception
+where it occurs. Robolectric can verify the menu’s address and the response
+bytes separately from Android’s UI-thread network policy.
+
+The same workflow accepts `nativeCaseNames=true` with `emulator=false` to
+open case form binds on Android API 23. The installed app runs its own XPath
+lexer and XForm parser on ART. The receipt shows which names failed and
+includes period, accented Latin, Greek, Georgian and Roman numeral controls.
+Robolectric runs the same CommCare code on a newer host JVM. Both receipts
+matter when the letter tables differ.
+
+`nativeNewerCaseNames=true` with `emulator=false` runs
+`NewerAndroidIndexNameDeviceTest` on Android API 29 and API 35, one receipt
+each (`newer-index-name-device.sh`): the same connection names as the API 23
+proof in an open action's index bind and form. Android 10 and Android 15 read
+`აprobe`, which Android 6 refuses; neither reads `AⅣprobe` or `中probe`.
+
+`nativeCasePropertyNames=true` with `emulator=false` runs
+`CasePropertyNameDeviceTest` on Android API 23, with its own receipt
+(`case-property-name-device.sh`): a case update's bind and a preload's casedb
+read naming `status_note`, `aΩprobe`, `aაprobe` and `a名字`, and whether the
+installed parser opens the form that holds each.
+
 ## What it reads
 
 One request is one JVM and one device (`client.py`, `src/.../Runner.java`).
@@ -229,7 +257,12 @@ The requests (`Reader.java`):
     declining another row reaches the form's end with no screen left, and
     Android shows the question before the dialog again
     (`showNextView`, `refreshCurrentView`), so no worker leaves it, on HQ's
-    build and Nova's alike. The reader's own bound is no end: a form that
+    build and Nova's alike. A screen Android draws again because Next
+    reached the form's end is the form's end when its saved answers leave
+    nothing after it (`FormNavigationController.calculateNavigationStatus`,
+    `isFormDone`): the worker is shown the finish button there, so the walk
+    finishes the form (`redrawn` on that screen), as with a counted repeat
+    after the last question whose count is 0. The reader's own bound is no end: a form that
     shows four hundred screens (`Forms.MAX_SCREENS`, Formplayer's count)
     with neither fails the request by name, so no record holds a form cut
     short; each question
@@ -340,7 +373,8 @@ The requests (`Reader.java`):
   then starts. For each of `paths` (lists of menu item ids), the items chosen
   from the app's first menu as a worker taps them, a list on the way
   answered with its first case, and the screen reached read as a command's
-  is. For each of `endpoints` (`{id, arguments?, complete?}`), the intent
+  is; ids left when a form ends are chosen on the menus home starts after
+  it, in the same session. For each of `endpoints` (`{id, arguments?, complete?}`), the intent
   CommCare's own launcher sends (`CommCareLauncher.launchCommCareForAppId`:
   the action `org.commcare.dalvik.action.CommCareSession`, the installed
   app's id, the entry point's id, its arguments as a list) handed to
@@ -485,6 +519,10 @@ words where the reader cannot run.
 The runtime holds the SDK's `android.jar`, Google Play services and Firebase
 libraries, so it is kept in the repository's Actions cache and is in no
 image the lane publishes.
+
+Use the `caseLookupReturnsByDetail` request field to supply controlled companion
+replies to named short details in one walk. A reply is used when Android reaches
+that detail. Omit the detail to exercise a selection with no companion reply.
 
 ## Checks
 

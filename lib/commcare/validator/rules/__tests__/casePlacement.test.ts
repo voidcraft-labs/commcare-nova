@@ -294,6 +294,33 @@ describe("HELD_BLOCK_PATH_TAKEN", () => {
 		expect(findings(doc, "HELD_BLOCK_PATH_TAKEN")).toEqual([]);
 	});
 
+	// A held own close inside a group lives in that group's namespace: a
+	// question of the group under its first segment takes it, and a root
+	// question of the same name does not.
+	it("judges a held own close in a group against that group's questions", () => {
+		const heldIn = (first: string) =>
+			placementFixture("close", {
+				operations: () => [own()],
+				form: {
+					ownClosePlacement: {
+						kind: "save-to-case",
+						parent: U("grp"),
+						path: [first, "nova_condition_close", "nova_close"],
+					},
+				},
+			}).doc;
+		expect(findings(heldIn("name"), "HELD_BLOCK_PATH_TAKEN")).toEqual([]);
+		const [finding, ...more] = findings(
+			heldIn("inner"),
+			"HELD_BLOCK_PATH_TAKEN",
+		);
+		expect(more).toEqual([]);
+		expect(finding?.location.fieldId).toBe("inner");
+		expect(JSON.parse(finding?.details?.held ?? "")).toEqual({
+			kind: "own-close",
+		});
+	});
+
 	it("admits a held block named by its own case change", () => {
 		const { doc } = placementFixture("followup", {
 			operations: () => [
@@ -410,16 +437,36 @@ describe("HELD_PLACEMENT_INEXPRESSIBLE for a menu's held kind", () => {
 		};
 	};
 
-	it("refuses a held advanced menu a blocker keeps from being one", () => {
+	it("keeps an adopted advanced menu whose forms read Search", () => {
 		const { doc } = advancedFixture({
 			formType: "followup",
 			operations: () => [advancedOwn()],
 			configure: formsReadSearch,
 		});
+		expect(planPlacements(doc, doc.formOrder[HOUSEHOLDS][0]).formKind).toBe(
+			"advanced",
+		);
+		expect(findings(doc, "HELD_PLACEMENT_INEXPRESSIBLE")).toEqual([]);
+	});
+
+	it("refuses a held advanced menu a blocker keeps from being one", () => {
+		const { doc } = advancedFixture({
+			formType: "followup",
+			operations: () => [advancedOwn()],
+			configure(doc) {
+				const module = doc.modules[HOUSEHOLDS];
+				if (!module.caseListConfig)
+					throw new Error("The module has no case list.");
+				module.caseListConfig = {
+					...module.caseListConfig,
+					selection: { kind: "multiple", maximum: 5 },
+				};
+			},
+		});
 		const [finding, ...more] = findings(doc, "HELD_PLACEMENT_INEXPRESSIBLE");
 		expect(more).toEqual([]);
 		expect(finding?.message).toBe(
-			"CommCare HQ keeps the menu “Households” as an advanced menu where your last publish put it, and this change can't keep it there. Its forms now read the search, which an advanced menu can't do. Make the change again to see where it moves and confirm it.",
+			"CommCare HQ keeps the menu “Households” as an advanced menu where your last publish put it, and this change can't keep it there. It now lets workers choose several cases, which an advanced menu can't do. Make the change again to see where it moves and confirm it.",
 		);
 		expect(finding?.location).toEqual({
 			moduleUuid: HOUSEHOLDS,
@@ -430,7 +477,7 @@ describe("HELD_PLACEMENT_INEXPRESSIBLE for a menu's held kind", () => {
 			moduleUuid: HOUSEHOLDS,
 		});
 		expect(JSON.parse(finding?.details?.reasons ?? "")).toEqual([
-			"forms-read-search",
+			"several-cases",
 		]);
 		expect(finding && userFacingError(finding)).toBe(finding?.message);
 	});

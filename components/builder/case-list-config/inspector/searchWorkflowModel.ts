@@ -11,8 +11,10 @@ import {
 	formsReadSearchOffMutations,
 	formsReadSearchOnMutations,
 } from "@/lib/doc/caseListRegistrationForm";
+import { offerSearchNameMutations } from "@/lib/doc/searchResultsNaming";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
+	type OrdinaryCaseSearchConfig,
 	type SearchWorkflow,
 	searchOpensOnList,
 	type Uuid,
@@ -72,29 +74,75 @@ export const FORMS_READ_SEARCH_LINE =
  */
 export function searchWorkflowPatch(
 	workflow: SearchWorkflow,
+	current?: OrdinaryCaseSearchConfig,
 ): SearchWorkflowPatch {
+	const restoresInline =
+		current?.inactiveFormsReadSearch === true
+			? { formsReadSearch: true as const, inactiveFormsReadSearch: null }
+			: {};
 	switch (workflow) {
 		case "searchFirst":
-			return { workflow: null };
+			return { workflow: null, ...restoresInline };
 		case "skipToResults":
-			return { workflow: "skipToResults" };
+			return { workflow: "skipToResults", ...restoresInline };
 		case "listFirst":
 		case "listFirstWithDefaultResults":
-			return { workflow, formsReadSearch: null };
+			return {
+				workflow,
+				formsReadSearch: null,
+				...(current?.formsReadSearch && {
+					inactiveFormsReadSearch: true as const,
+				}),
+			};
 	}
 }
 
-/** The one mutation a choice commits. */
+/** The batch a choice commits: its patch, and where the choice turns a
+ *  kept Forms read the search back on, a fresh search results name first
+ *  when a related menu already uses this one's, as the switch does
+ *  (`formsReadSearchOnMutations`). */
 export function searchWorkflowMutations(
+	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	workflow: SearchWorkflow,
+	current?: OrdinaryCaseSearchConfig,
 ): Mutation[] {
+	const patch = searchWorkflowPatch(workflow, current);
+	return [
+		...(patch.formsReadSearch === true
+			? offerSearchNameMutations(doc, moduleUuid, { turnsInline: true })
+			: []),
+		{
+			kind: "updateModule",
+			uuid: moduleUuid,
+			patch: {},
+			caseSearchConfigPatch: patch,
+		},
+	];
+}
+
+export const KEPT_FORMS_READ_SEARCH_LINE =
+	"Kept for Search first and Results first, which turn it back on. You can turn it off to open the menu either way without it.";
+
+/** Under Case list first, the switch shows a kept Forms read the search
+ *  (`inactiveFormsReadSearch`), so a choice it would stop can be freed. */
+export function keptFormsReadSearchOffered(
+	workflow: SearchWorkflow,
+	current: OrdinaryCaseSearchConfig,
+): boolean {
+	return (
+		searchOpensOnList(workflow) && current.inactiveFormsReadSearch === true
+	);
+}
+
+/** The batch that lets go of a kept Forms read the search. */
+export function keptFormsReadSearchOffMutations(moduleUuid: Uuid): Mutation[] {
 	return [
 		{
 			kind: "updateModule",
 			uuid: moduleUuid,
 			patch: {},
-			caseSearchConfigPatch: searchWorkflowPatch(workflow),
+			caseSearchConfigPatch: { inactiveFormsReadSearch: null },
 		},
 	];
 }
@@ -111,7 +159,8 @@ export function formsReadSearchMutations(
 		: formsReadSearchOffMutations(doc, moduleUuid);
 }
 
-/** The switch sits under Search first and Results first only. */
+/** The switch sits under Search first and Results first; under Case list
+ *  first only a kept setting shows (`keptFormsReadSearchOffered`). */
 export function formsReadSearchOffered(workflow: SearchWorkflow): boolean {
 	return !searchOpensOnList(workflow);
 }
@@ -174,7 +223,7 @@ export const RESULTS_ON_OPEN_LINE =
 export const BUTTON_CONDITION_LINE =
 	"While this condition is false, the menu opens on its case list.";
 export const FORMS_READ_SEARCH_NO_BUTTON_LINE =
-	"This menu's forms read the search, so there is no Search button to show or hide.";
+	"Search runs as part of opening a form. The case list has no separate Search action.";
 
 /** The canvas sentences for one menu's search, in reading order. */
 export function searchWorkflowCanvasLines({

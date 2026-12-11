@@ -1,34 +1,33 @@
-import { type Kysely, type Expression as SqlExpression, sql } from "kysely";
+import {
+	type Kysely,
+	type RawBuilder,
+	type Expression as SqlExpression,
+	sql,
+} from "kysely";
 import type { CaseType } from "@/lib/domain/blueprint";
 import type { Expression } from "@/lib/domain/expression";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import {
 	type CaseSearchCriterion,
 	type CaseSearchRequest,
 	CaseSearchUnavailableError,
-	type SearchUnavailableReason,
 } from "../searchRequest";
-import {
-	compileFuzzyQueries,
-	compilePredicate,
-	type PredicateCompileContext,
-} from "../sql";
-import {
-	type FuzzyScope,
-	fuzzyExpansionExceeded,
-} from "../sql/certifiedFuzzyMatch";
+import { compilePredicate, type PredicateCompileContext } from "../sql";
 import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "../sql/compileRelationPath";
 import type { Database } from "../sql/database";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
+import { indexedSearchKeyword } from "../sql/searchIndexedKeyword";
 import { indexedSearchNumber } from "../sql/searchIndexedNumber";
+import { searchIndexedPropertyTexts } from "../sql/searchIndexedProperty";
 import {
 	checkParentPathLookupLimit,
+	checkReversePathLookupLimit,
 	missingNativeProperty,
 	nativeRangeTruth,
-	nativeSearchPropertyText,
 	nativeSearchTruth,
 } from "./nativeSearchMatching";
 
@@ -38,41 +37,94 @@ import {
 export function indexedSearchCondition(
 	expression: Expression | undefined,
 	types: ReadonlyMap<string, CaseType> | undefined,
+	caseType: string,
 ): CaseSearchCriterion | undefined {
 	if (!expression) return;
-	let reason:
-		| Extract<CaseSearchCriterion, { kind: "search-condition" }>["reason"]
-		| undefined;
+	type Reason = Extract<
+		CaseSearchCriterion,
+		{ kind: "search-condition" }
+	>["reason"];
+	const reasons = new Map<string, Reason>();
 	walkExpressionNodes(expression, (node) => {
 		if (node.kind === "match" && node.mode === "fuzzy") {
-			reason ??= {
+			const field =
+				node.property.kind === "prop"
+					? node.property.property
+					: "Search condition";
+			reasons.set(`fuzzy:${field}`, {
 				kind: "fuzzy-expansion-unavailable",
-				field:
-					node.property.kind === "prop"
-						? node.property.property
-						: "Search condition",
-			};
+				field,
+			});
 		}
 		if (
 			node.kind !== "gt" &&
 			node.kind !== "gte" &&
 			node.kind !== "lt" &&
-			node.kind !== "lte"
+			node.kind !== "lte" &&
+			node.kind !== "eq" &&
+			node.kind !== "neq" &&
+			node.kind !== "between" &&
+			node.kind !== "in"
 		)
 			return;
 		if (node.left.kind !== "term" || node.left.term.kind !== "prop") return;
 		const prop = node.left.term;
-		const declared = (
-			prop.caseType ? types?.get(prop.caseType) : undefined
-		)?.properties.find((p) => p.name === prop.property);
-		if (
-			declared &&
-			(declared.data_type === "time" ||
-				(declared.data_type ?? "text") === "text")
-		)
-			reason ??= { kind: "indexed-value-unavailable", field: prop.property };
+		if (isStandardCaseListProperty(prop.property)) return;
+		const declared = types
+			?.get(prop.caseType ?? caseType)
+			?.properties.find((property) => property.name === prop.property);
+		if (node.kind === "eq" || node.kind === "neq" || node.kind === "in") {
+			if (declared?.data_type !== "datetime") return;
+			const values =
+				node.kind === "in"
+					? node.values.map((term) => ({ kind: "term", term }) as const)
+					: [node.right];
+			if (
+				values.every(
+					(value) =>
+						value.kind === "term" &&
+						value.term.kind === "literal" &&
+						value.term.data_type !== "datetime",
+				)
+			)
+				return;
+		}
+		if (declared)
+			reasons.set(`index:${prop.property}`, {
+				kind: "indexed-value-unavailable",
+				field: prop.property,
+			});
 	});
-	return reason ? { kind: "search-condition", expression, reason } : undefined;
+	if (reasons.size === 0) return;
+	const reason =
+		reasons.size === 1
+			? reasons.values().next().value
+			: ({ kind: "search-condition-unavailable" } as const);
+	return reason && { kind: "search-condition", expression, reason };
+}
+
+function indexSearchMatchAt(
+	criterion: Extract<CaseSearchCriterion, { kind: "index" }>,
+	source: string,
+	ctx: PredicateCompileContext,
+): RawBuilder<boolean | null> {
+	const column = (name: string) => sql.ref(`${source}.${name}`);
+	// A supplied ancestor @case_id is matched directly on the stored link.
+	const target = criterion.matchStoredId
+		? sql``
+		: sql`join cases as target on target.case_id = edge.ancestor_id and target.app_id = ${column("app_id")} and target.project_id = ${column("project_id")}`;
+	const live = sql`select edge.ancestor_id from case_indices as edge ${target}
+		where edge.case_id = ${column("case_id")} and edge.depth = 1 and edge.identifier = ${criterion.identifier}`;
+	const nonblank = criterion.values.filter((value) => value !== "");
+	const hasTarget = sql<boolean>`exists(select 1 from (${live}) as link where link.ancestor_id = any(${nonblank}::text[]))`;
+	if (criterion.blankPropertyKey !== undefined)
+		return sql<boolean>`(${hasTarget} or coalesce(${column("properties")} ->> ${criterion.blankPropertyKey}, '') = '')`;
+	if (criterion.blankInMultiple !== undefined)
+		return sql<boolean>`(${hasTarget} or ${compilePredicate(criterion.blankInMultiple, ctx)})`;
+	if (!criterion.values.includes("")) return hasTarget;
+	return sql<boolean | null>`case when exists (${live}) then ${hasTarget}
+		when ${criterion.identifier} = any(${column("cleared_index_identifiers")}) then true
+		when ${column("index_history_complete")} then false else null end`;
 }
 
 /** Candidate truth is deliberately three-valued. SQL AND excludes a failed
@@ -80,7 +132,7 @@ export function indexedSearchCondition(
 function criterionTruth(
 	criterion: CaseSearchCriterion,
 	ctx: PredicateCompileContext,
-) {
+): RawBuilder<boolean | null> {
 	if (criterion.kind === "search-condition") {
 		const certain = compilePredicate(criterion.expression, {
 			...ctx,
@@ -101,8 +153,14 @@ function criterionTruth(
 	}
 	if (criterion.kind === "unavailable")
 		return sql<boolean | null>`null::boolean`;
-	if (criterion.kind === "native-range")
-		return nativeRangeTruth(criterion, ctx);
+	if (criterion.kind === "native-range") {
+		const within = nativeRangeTruth(criterion);
+		return criterion.blankMatch
+			? sql<
+					boolean | null
+				>`(${within} or ${criterionTruth(criterion.blankMatch, ctx)})`
+			: within;
+	}
 	if (criterion.kind === "native") return nativeSearchTruth(criterion, ctx);
 	if (criterion.kind === "fuzzy") {
 		const certain = criterion.definiteMatch
@@ -116,24 +174,8 @@ function criterionTruth(
 		>`case when ${certain} then true when ${excluded} then false else null end`;
 	}
 
-	const accepted = (source: string) => {
-		const column = (name: string) => sql.ref(`${source}.${name}`);
-		const live = sql`select edge.ancestor_id from case_indices as edge
-			join cases as target on target.case_id = edge.ancestor_id and target.app_id = ${column("app_id")} and target.project_id = ${column("project_id")}
-			where edge.case_id = ${column("case_id")} and edge.depth = 1 and edge.identifier = ${criterion.identifier}`;
-		const nonblank = criterion.values.filter((value) => value !== "");
-		const hasTarget = sql<boolean>`exists(select 1 from (${live}) as link where link.ancestor_id = any(${nonblank}::text[]))`;
-		if (criterion.blankPropertyKey !== undefined)
-			return sql<boolean>`(${hasTarget} or coalesce(${column("properties")} ->> ${criterion.blankPropertyKey}, '') = '')`;
-		if (criterion.blankInMultiple !== undefined)
-			return sql<boolean>`(${hasTarget} or ${compilePredicate(criterion.blankInMultiple, ctx)})`;
-		if (!criterion.values.includes("")) return hasTarget;
-		return sql<boolean | null>`case when exists (${live}) then ${hasTarget}
-			when ${criterion.identifier} = any(${column("cleared_index_identifiers")}) then true
-			when ${column("index_history_complete")} then false else null end`;
-	};
 	const [first, ...rest] = criterion.ancestors ?? [];
-	if (!first) return accepted(ctx.anchorAlias);
+	if (!first) return indexSearchMatchAt(criterion, ctx.anchorAlias, ctx);
 	const prefix = compileRelationPath(
 		{
 			kind: "ancestor",
@@ -149,33 +191,8 @@ function criterionTruth(
 	return sql<
 		boolean | null
 	>`(select case when bool_or(matched) then true when bool_or(matched is null) then null else false end
-		from (select ${accepted(prefix.leafAlias)} as matched from ${prefix.buildLeafSubquery()}
-		where ${sql.ref(prefix.leafAlias + ".anchor_case_id")} = ${sql.ref(ctx.anchorAlias + ".case_id")}) as sources)`;
-}
-
-/** Why a similar match stayed undecided: past HQ's expansion limit for some
- * query, or text Preview cannot read as the index does. */
-async function fuzzyRefusal(
-	db: Kysely<Database>,
-	candidates: SqlExpression<unknown>,
-	field: string,
-	queries: readonly SqlExpression<unknown>[],
-	scope: FuzzyScope,
-): Promise<SearchUnavailableReason> {
-	if (queries.length === 0)
-		return { kind: "fuzzy-expansion-unavailable", field };
-	const result = await sql<{
-		exceeded: boolean | null;
-	}>`select bool_or(${sql.join(
-		queries.map((query) => fuzzyExpansionExceeded(query, scope)),
-		sql` or `,
-	)}) as exceeded from (${candidates}) as c`.execute(db);
-	return {
-		kind: result.rows[0]?.exceeded
-			? "fuzzy-expansion-unavailable"
-			: "fuzzy-text-unavailable",
-		field,
-	};
+		from (select ${indexSearchMatchAt(criterion, prefix.leafAlias, ctx)} as matched from ${prefix.buildLeafSubquery()}
+		where ${sql.ref(`${prefix.leafAlias}.anchor_case_id`)} = ${sql.ref(`${ctx.anchorAlias}.case_id`)}) as sources)`;
 }
 
 /** Select the bounded, certified primary set. The caller's candidate relation
@@ -190,9 +207,26 @@ export async function searchPopulationIds(
 ): Promise<readonly string[]> {
 	const limit = request.maximum ?? 500;
 	const criteria = request.criteria ?? [];
-	for (const criterion of criteria)
-		if (criterion.kind === "native" && criterion.parameter.parentPathPrompt)
-			await checkParentPathLookupLimit(criterion, ctx);
+	for (const criterion of criteria) {
+		const native =
+			criterion.kind === "native-range" ? criterion.blankMatch : criterion;
+		if (native?.kind === "native" && native.parameter.parentPathPrompt)
+			await checkParentPathLookupLimit(native, ctx);
+		if (
+			native?.kind === "index" &&
+			native.matchStoredId &&
+			native.ancestors?.length
+		) {
+			await checkReversePathLookupLimit(
+				native.ancestors,
+				native.field,
+				indexSearchMatchAt(native, "terminal", ctx),
+				ctx,
+				undefined,
+				"intermediate",
+			);
+		}
+	}
 	const order = request.order ?? [];
 	const alias = (index: number) => sql.ref(`match_${index}`);
 	const key = (index: number) => sql.ref(`key_${index}`);
@@ -203,41 +237,34 @@ export async function searchPopulationIds(
 
 	const uncertainIndexValues: { index: number; key: string }[] = [];
 	for (const [index, sort] of order.entries()) {
-		const value = nativeSearchPropertyText(sort.key);
-		let indexed: SqlExpression<unknown>;
+		const entries = searchIndexedPropertyTexts("c", sort.key);
+		let values: SqlExpression<unknown>[];
 		switch (sort.type) {
-			case "text": {
-				// Elasticsearch's keyword mapper compares Java string length (UTF-16 units).
-				const supplemental = `[^${String.fromCodePoint(0x10000)}-${String.fromCodePoint(0x10ffff)}]`;
-				indexed = sql`(case when char_length(${value}) + char_length(regexp_replace(${value} collate "C", ${supplemental}, '', 'g')) <= 8191 then ${value} end) collate "C"`;
+			case "text":
+				values = entries.map(indexedSearchKeyword);
 				break;
-			}
 			case "number": {
-				// Keep unclear index values out of certified ordering if they
-				// could affect a worker's result. Elasticsearch distinguishes
-				// -0.0 from +0.0; the second key preserves that distinction where
-				// the database compares equal zeroes.
-				const number = indexedSearchNumber(value);
-				indexed = sql`case when ${number.number} is not null then array[
-					${number.number},
-					case when ${number.number} = 0 and left(${number.trimmed},1) = '-' then -1 else 0 end
-				] end`;
+				const numbers = entries.map(indexedSearchNumber);
+				values = numbers.map(({ order }) => order);
 				uncertainIndexValues.push({ index, key: sort.key });
 				projections.push(
-					sql`, ${number.uncertain} as ${sql.ref(`unknown_key_${index}`)}`,
+					sql`, (${sql.join(
+						numbers.map(({ uncertain }) => uncertain),
+						sql` or `,
+					)}) as ${sql.ref(`unknown_key_${index}`)}`,
 				);
 				break;
 			}
-			case "date": {
-				const date = indexedSearchDate(value);
-				indexed = date.instant;
-				uncertainIndexValues.push({ index, key: sort.key });
-				projections.push(
-					sql`, ${date.uncertain} as ${sql.ref(`unknown_key_${index}`)}`,
-				);
+			case "date":
+				values = entries.map((entry) => indexedSearchDate(entry));
 				break;
-			}
 		}
+		const indexed =
+			values.length === 1
+				? values[0]
+				: sort.direction === "desc"
+					? sql`greatest(${sql.join(values)})`
+					: sql`least(${sql.join(values)})`;
 		projections.push(sql`, ${indexed} as ${key(index)}`);
 	}
 	const unknownKey =
@@ -312,19 +339,6 @@ export async function searchPopulationIds(
 		if (criterion.kind === "missing-property")
 			throw new Error("An exact missing-key criterion yielded unknown.");
 		if (
-			criterion.kind === "search-condition" &&
-			criterion.reason.kind === "fuzzy-expansion-unavailable"
-		)
-			throw new CaseSearchUnavailableError(
-				await fuzzyRefusal(
-					db,
-					candidates,
-					criterion.reason.field,
-					compileFuzzyQueries(criterion.expression, ctx),
-					ctx,
-				),
-			);
-		if (
 			criterion.kind === "unavailable" ||
 			criterion.kind === "search-condition"
 		)
@@ -335,24 +349,18 @@ export async function searchPopulationIds(
 				field: criterion.field,
 			});
 		if (criterion.kind === "native") {
-			const { field, target, values } = criterion.parameter;
+			const { field, target } = criterion.parameter;
 			if (criterion.parameter.parentPathPrompt)
 				throw new CaseSearchUnavailableError({
-					kind: "parent-value-unavailable",
+					kind: criterion.fuzzy
+						? "fuzzy-expansion-unavailable"
+						: "parent-value-unavailable",
 					field,
 				});
 			throw new CaseSearchUnavailableError(
 				target.kind === "project-space"
 					? { kind: "project-space-unavailable", field }
-					: await fuzzyRefusal(
-							db,
-							candidates,
-							field,
-							values
-								.filter((value) => value !== "")
-								.map((value) => sql.val(value)),
-							ctx,
-						),
+					: { kind: "fuzzy-expansion-unavailable", field },
 			);
 		}
 		throw new CaseSearchUnavailableError(

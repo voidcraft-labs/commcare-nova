@@ -39,8 +39,11 @@ import { getSessionCookie } from "better-auth/cookies";
 import { type NextRequest, NextResponse } from "next/server";
 import { readReactProfilerConfig } from "@/config/reactProfiler";
 import {
+	ANDROID_PREVIEW_COOKIE,
+	ANDROID_PREVIEW_LOCAL_COOKIE,
 	classifyHost,
 	HOSTNAMES,
+	isExplicitLocalHarnessHost,
 	isPathAllowedExactOnHost,
 	isPathAllowedOnHost,
 	normalizeHost,
@@ -140,17 +143,6 @@ function deriveProxyHeaders(request: NextRequest): Headers {
  * `NODE_ENV=production`. Its explicit process flag may relax Host routing only
  * for loopback spellings; an external request cannot turn an arbitrary Host
  * into a trusted local one. Cloud Run never receives this flag. */
-function isExplicitLocalHarnessHost(host: string): boolean {
-	if (process.env.NOVA_ALLOW_LOCALHOST_HOSTS !== "1") return false;
-	const match = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?$/.exec(
-		host,
-	);
-	if (!match) return false;
-	const port = match[1];
-	if (port === undefined) return true;
-	const numericPort = Number(port);
-	return numericPort >= 1 && numericPort <= 65_535;
-}
 
 /**
  * Build a 404 with `Cache-Control: no-store`. Off-allowlist requests share
@@ -209,7 +201,8 @@ function buildCsp(
 	 * no script HOST needs allow-listing — only `'unsafe-eval'`. */
 	const gmapsHosts =
 		"https://*.googleapis.com https://*.gstatic.com https://*.google.com";
-	const gImg = allowGoogleMaps ? ` ${gmapsHosts}` : "";
+	// Navigation images can carry a URL saved in a released CommCare locale.
+	const workerImages = allowGoogleMaps ? " http: https:" : "";
 	const gConnect = allowGoogleMaps ? ` ${gmapsHosts}` : "";
 	const gFont = allowGoogleMaps ? " https://fonts.gstatic.com" : "";
 	const gStyle = allowGoogleMaps ? " https://fonts.googleapis.com" : "";
@@ -221,12 +214,14 @@ function buildCsp(
 		"default-src 'self'",
 		`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev || allowGoogleMaps ? " 'unsafe-eval'" : ""}`,
 		`style-src 'self' 'unsafe-inline'${gStyle}`,
-		`img-src 'self' blob: data: *.googleusercontent.com${gImg}`,
+		`img-src 'self' blob: data: *.googleusercontent.com${workerImages}`,
 		`font-src 'self'${gFont}`,
 		/* Sentry Session Replay compresses its payload in a Web Worker created
 		 * from a blob: URL; without an explicit worker-src the directive falls
 		 * back to default-src 'self', which blocks blob: workers. */
 		"worker-src 'self' blob:",
+		// A released menu can point its spoken label at an external recording.
+		...(allowGoogleMaps ? ["media-src 'self' http: https:"] : []),
 		/* A media upload PUTs its bytes straight to a V4 signed GCS URL from the
 		 * browser — a cross-origin request the default `'self'` would block. Reads
 		 * stay same-origin (the `/api/media/[assetId]` route proxies them), so only
@@ -456,6 +451,11 @@ export function proxy(request: NextRequest): NextResponse {
 	if (
 		pathname !== "/" &&
 		pathname !== CONNECTION_ISSUE_PATH &&
+		!(
+			pathname.startsWith("/build/") &&
+			(request.cookies.has(ANDROID_PREVIEW_COOKIE) ||
+				request.cookies.has(ANDROID_PREVIEW_LOCAL_COOKIE))
+		) &&
 		!getSessionCookie(request)
 	) {
 		return NextResponse.redirect(new URL("/", request.url));

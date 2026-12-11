@@ -282,13 +282,148 @@ export const FORBIDDEN_CASE_WRITE_PROPERTIES: ReadonlySet<string> = new Set([
 	"xform_ids",
 ]);
 
+export const CASE_OPENED_DAY_PROPERTY = "date_opened";
+/** A saved case change's name leaf changes HQ's name and Core's custom name property. */
+export const CASE_DEVICE_NAME_PROPERTY = "name";
+
+/** Core keeps these update leaves. HQ takes the actual case id, modification
+ * date and worker from the block header. */
+export function isDeviceOnlySavedCaseUpdateProperty(property: string): boolean {
+	return (
+		property === "case_id" ||
+		property === "date_modified" ||
+		property === "user_id"
+	);
+}
+
+/** These leaves are ordinary HQ properties beside the header fields.
+ * Core exposes the status child separately from the status attribute and
+ * uses the transaction's built-in last_modified for the datetime child. */
+export function isSavedCasePropertySharingMetadata(property: string): boolean {
+	return property === "status" || property === "last_modified";
+}
+
 /**
- * Generic operation writes share ordinary-field admission, except that
- * `case_name` belongs to the operation's dedicated name / rename facet.
- * `external_id` remains a generic writable scalar on both surfaces.
+ * A saved form's update block can carry ordinary properties with names
+ * reserved by Case Management. HQ stores these keys in case_json. Core
+ * stores them as custom leaves, with userid also supplying the device owner.
+ * The case header, lifecycle and relationship nodes keep their own values.
  */
+export function isSavedFormCustomCaseProperty(property: string): boolean {
+	return (
+		FORBIDDEN_CASE_WRITE_PROPERTIES.has(property) &&
+		(!CASE_SCALAR_PROPERTY_NAMES.has(property) ||
+			isSavedCasePropertySharingMetadata(property)) &&
+		property !== CASE_DEVICE_NAME_PROPERTY &&
+		!isDeviceOnlySavedCaseUpdateProperty(property)
+	);
+}
+
+/**
+ * A name the gate reserves for an operation's write that a Save to Case
+ * block still saves as its leaf is written: every one but the change's own
+ * facets (`case_type`, `case_name`, `owner_id`). CommCare HQ keeps it as a
+ * property of that name or takes the value from the block's header, and Core
+ * keeps the leaf (`proof/editors/test_save_to_case_type_expression.py::
+ * test_saved_case_keys_can_hold_properties_beside_case_metadata`).
+ */
+export function isSavedFormReservedCaseUpdateProperty(
+	property: string,
+): boolean {
+	return (
+		FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES.has(property) &&
+		(isDeviceOnlySavedCaseUpdateProperty(property) ||
+			isSavedFormCustomCaseProperty(property))
+	);
+}
+
+/**
+ * A name a case change saves only where a Save to Case block of an app
+ * brought in from CommCare HQ already saves it, on a write the reading marks
+ * (`CaseOperationWrite.reservedName`): the reserved names a Save to Case
+ * block keeps as leaves (`isSavedFormReservedCaseUpdateProperty`) and the
+ * `name` leaf (`CASE_DEVICE_NAME_PROPERTY`). No editor can add the mark, so
+ * an author's write to one is refused whether or not the app was ever
+ * published (`heldOnlyCaseWriteNameSentence` says why).
+ */
+export function isHeldOnlyCaseWriteName(property: string): boolean {
+	return (
+		property === CASE_DEVICE_NAME_PROPERTY ||
+		isSavedFormReservedCaseUpdateProperty(property)
+	);
+}
+
+/** The part of a case's own information each name CommCare's runtimes
+ *  disagree about stands for. */
+const DIVERGENT_NAME_WORDS: Readonly<Record<string, string>> = {
+	case_id: "ID",
+	date_modified: "last change",
+	user_id: "worker",
+	last_modified: "last change",
+};
+
+/**
+ * Why an author can't save a property of a held-only name
+ * (`isHeldOnlyCaseWriteName`), by what each CommCare platform does with it:
+ *
+ * - `name`: CommCare HQ's server saves the leaf as the case's name
+ *   (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`), which
+ *   the change sets itself;
+ * - `case_id`, `date_modified`, `user_id` and `last_modified`: Core keeps the
+ *   leaf as a property (`CaseXmlParser.updateCase`) or, for `last_modified`,
+ *   reads the transaction's own time in its place, while HQ's server drops
+ *   the first two (`casexml/apps/case/const.py::RESTRICTED_PROPERTIES`), takes
+ *   the worker from the block's header and keeps `last_modified` as written,
+ *   so the device and the server keep different values;
+ * - `userid`: Core also takes it as the case's owner, which HQ's server does
+ *   not;
+ * - every other one: HQ's build refuses it in Case Management
+ *   (`app_manager/helpers/validators.py::IndexedFormBaseValidator.
+ *   check_case_properties`, `case-reserved-words.json`), and Nova keeps it
+ *   for the case's own information.
+ *
+ * The device-and-server facts are the native exhibit's
+ * (`proof/editors/test_save_to_case_type_expression.py::
+ * test_saved_case_keys_can_hold_properties_beside_case_metadata`).
+ */
+export function heldOnlyCaseWriteNameSentence(property: string): string {
+	const onlyHeld =
+		"Nova saves it only where an app brought in from CommCare HQ already does";
+	if (property === CASE_DEVICE_NAME_PROPERTY)
+		return `CommCare HQ saves "name" as the case's name, which this change sets itself, so ${onlyHeld}. You can set the case's name on this change, or choose another name for a property of your own.`;
+	const word = DIVERGENT_NAME_WORDS[property];
+	if (word !== undefined)
+		return `CommCare keeps "${property}" for the case's own ${word}. Saved as a property, the device and CommCare HQ's server would keep different values for it, so ${onlyHeld}. You can choose another name for this property.`;
+	if (property === "userid")
+		return `CommCare keeps "userid" for the case's own information. Saved as a property, the device would also take it as the case's owner and CommCare HQ's server would not, so ${onlyHeld}. You can choose another name for this property.`;
+	return `CommCare HQ keeps "${property}" for the case's own information and won't save a property by that name in its case management, so ${onlyHeld}. You can choose another name for this property.`;
+}
+
+/**
+ * Case changes can set the recorded opening day explicitly. It remains
+ * separate from an ordinary question's property assignment and from a date
+ * and time. CommCare's local case database reads the update as a day.
+ */
+export function isWritableStandardCaseOperationProperty(
+	property: string,
+): boolean {
+	return (
+		property === CASE_OPENED_DAY_PROPERTY ||
+		property === CASE_DEVICE_NAME_PROPERTY ||
+		isWritableStandardCaseProperty(property)
+	);
+}
+
+/** The case change's own Name has a dedicated write. */
 export const FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES: ReadonlySet<string> =
-	new Set([...FORBIDDEN_CASE_WRITE_PROPERTIES, "case_name"]);
+	new Set([
+		...[...FORBIDDEN_CASE_WRITE_PROPERTIES].filter(
+			(property) =>
+				property !== CASE_OPENED_DAY_PROPERTY &&
+				property !== CASE_DEVICE_NAME_PROPERTY,
+		),
+		"case_name",
+	]);
 
 /**
  * The name and the owner of a case above the operation's own, which a write

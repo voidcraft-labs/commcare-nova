@@ -8,6 +8,7 @@ import {
 	requestedRecordTypes,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
+import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
 import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -16,6 +17,7 @@ interface MenuProperty {
 	readonly slot:
 		| "case_list_column_field"
 		| "case_list_lookup_result_property"
+		| "case_tile_group_field"
 		| "search_filter_property"
 		| "search_input_property"
 		| "search_related_property"
@@ -39,21 +41,56 @@ export function* moduleCaseProperties(
 	const list = mod.caseListConfig;
 	const lookup = list?.deviceLookup;
 	if (lookup?.resultProperty !== undefined) {
-		const caseType = menuWithInheritedCaseSettings(
-			doc,
-			mod.uuid,
-			mod,
-		)?.caseType;
-		if (caseType !== undefined)
+		const menu = menuWithInheritedCaseSettings(doc, mod.uuid, mod);
+		if (menu?.caseType !== undefined) {
+			const property = lookup.resultProperty;
+			const available = new Set(
+				requestedRecordTypes(menu.caseType, menu.caseListConfig),
+			);
+			const owners = effectiveCaseTypes(doc).flatMap((type) =>
+				available.has(type.name) &&
+				type.properties.some(({ name }) => name === property)
+					? [type.name]
+					: [],
+			);
 			yield {
 				slot: "case_list_lookup_result_property",
-				name: lookup.resultProperty,
-				types: [caseType],
+				name: property,
+				types: owners.length > 0 ? owners : [menu.caseType],
 				throughRelation: false,
 				rename(name) {
 					lookup.resultProperty = name;
 				},
 			};
+		}
+	}
+	const grouping = list?.tile?.grouping;
+	if (grouping !== undefined) {
+		const menu = menuWithInheritedCaseSettings(doc, mod.uuid, mod);
+		if (menu?.caseType !== undefined) {
+			const requested = new Set(
+				requestedRecordTypes(menu.caseType, menu.caseListConfig),
+			);
+			const declared = effectiveCaseTypes(doc).filter((type) =>
+				requested.has(type.name),
+			);
+			for (const field of tileGroupingCaseLeaves(grouping)) {
+				if ("connection" in field || field.attribute) continue;
+				yield {
+					slot: "case_tile_group_field",
+					name: field.name,
+					types: declared
+						.filter((type) =>
+							type.properties.some(({ name }) => name === field.name),
+						)
+						.map((type) => type.name),
+					throughRelation: false,
+					rename(name) {
+						field.name = name;
+					},
+				};
+			}
+		}
 	}
 	if (!mod.caseType) return;
 	let relations: readonly CaseType[] | undefined;
@@ -128,7 +165,7 @@ export function* moduleCaseProperties(
 		],
 	] as const) {
 		for (const term of order) {
-			if (term.comparison === "discarded") continue;
+			if (term.comparison === "discarded" || term.literalKey) continue;
 			const types = owners(requested, term.property);
 			yield {
 				slot,

@@ -75,46 +75,90 @@ it("binds the same owned selector for a nested path, reads the qualified values 
 	).toThrow(/several values/);
 });
 
-it("streams external UTF-8 on split codepoints with the XML semantics a worker actually receives", async () => {
+it("streams retained occurrence details with exactly the worker attribute text", async () => {
 	const { table, rows, naming } = lookupAppFixture(false, true);
-	const row = rows[0],
-		fixture = naming.tables[0];
-	const text = "\uFEFFé😀\t\n\r<&";
-	const chunks = streamWorkerFixtureRow(fixture, row, (atom) => {
-		if (
-			atom.slot.kind !== "attribute" &&
-			!(atom.slot.kind === "occurrence" && atom.slot.index === 1)
-		)
-			return undefined;
-		return (async function* () {
-			const bytes = Buffer.from(text);
-			for (const byte of bytes) yield Uint8Array.of(byte);
-		})();
-	});
-	const xml = Buffer.concat(await Array.fromAsync(chunks)).toString();
-	const [record] = parseDocument(xml, { xmlMode: true }).children.filter(isTag);
-	expect(record.attribs.row_code).toBe(text);
-	expect(
-		record.children
-			.filter(isTag)
-			.filter((field) => field.name === "label")
-			.map(textContent),
-	).toEqual(["Original Northland", text]);
-	const [attr] = required(table.attributes);
-	const inline = {
+	const column = table.columns[1];
+	const row = rows[0];
+	const items = required(row.occurrences?.[column.id]);
+	const withRetained = {
 		...row,
-		attributes: { [attr.id]: text },
 		occurrences: {
-			[table.columns[1].id]: required(
-				row.occurrences?.[table.columns[1].id],
-			).map((item, i) => ({ ...item, text: i === 1 ? text : item.text })),
+			...row.occurrences,
+			[column.id]: [
+				{ ...items[0], restoredAttributes: { zone: " valley \t<&" } },
+				...items.slice(1),
+			],
 		},
 	};
-	expect(
-		buildLookupFixtures(naming, new Map([[table.id, [inline]]])).fixtures[0]
-			.xml,
-	).toContain(xml);
+	const source = streamWorkerFixtureRow(naming.tables[0], withRetained);
+	const xml = Buffer.concat(await Array.fromAsync(source)).toString();
+	const [record] = parseDocument(xml, { xmlMode: true }).children.filter(isTag);
+	const labels = record.children
+		.filter(isTag)
+		.filter((field) => field.name === "label");
+	expect(labels.map(({ attribs }) => attribs.zone)).toEqual([
+		" valley \t<&",
+		undefined,
+	]);
+	expect(labels.map(textContent)).toEqual([
+		"Original Northland",
+		"Choix Northland",
+	]);
 });
+
+it.each([false, true])(
+	"streams external UTF-8 on split codepoints with the worker XML line ends (HQ-managed %s)",
+	async (hqManaged) => {
+		const { table, rows, naming } = lookupAppFixture(false, true);
+		const row = rows[0],
+			fixture = {
+				...naming.tables[0],
+				...(hqManaged && { hqManaged: true as const }),
+			};
+		const text = "\uFEFFé😀\t\n\r\n\r<&";
+		const chunks = streamWorkerFixtureRow(fixture, row, (atom) => {
+			if (
+				atom.slot.kind !== "attribute" &&
+				!(atom.slot.kind === "occurrence" && atom.slot.index === 1)
+			)
+				return undefined;
+			return (async function* () {
+				const bytes = Buffer.from(text);
+				for (const byte of bytes) yield Uint8Array.of(byte);
+			})();
+		});
+		const xml = Buffer.concat(await Array.fromAsync(chunks)).toString();
+		const [record] = parseDocument(xml, { xmlMode: true }).children.filter(
+			isTag,
+		);
+		expect(record.attribs.row_code).toBe(text);
+		expect(
+			record.children
+				.filter(isTag)
+				.filter((field) => field.name === "label")
+				.map(textContent),
+		).toEqual([
+			"Original Northland",
+			hqManaged ? text.replace(/\r\n?/g, "\n") : text,
+		]);
+		const [attr] = required(table.attributes);
+		const inline = {
+			...row,
+			attributes: { [attr.id]: text },
+			occurrences: {
+				[table.columns[1].id]: required(
+					row.occurrences?.[table.columns[1].id],
+				).map((item, i) => ({ ...item, text: i === 1 ? text : item.text })),
+			},
+		};
+		expect(
+			buildLookupFixtures(
+				{ ...naming, tables: [fixture] },
+				new Map([[table.id, [inline]]]),
+			).fixtures[0].xml,
+		).toContain(xml);
+	},
+);
 
 it("keeps absent, zero and one-empty values distinct and prevents assigned rows entering an offline archive", () => {
 	const table = wireTable("visits", [{ name: "reason", type: "text" }]);

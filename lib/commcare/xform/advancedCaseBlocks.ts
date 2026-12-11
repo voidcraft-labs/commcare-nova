@@ -95,6 +95,7 @@ export interface AdvancedCaseBlocksPlan {
 
 export interface AdvancedCaseBlocksContext {
 	readonly caseSharing?: boolean;
+	readonly observe?: WireElementContext["observe"];
 	/**
 	 * The session datum each load's case id is read from, by the load's tag,
 	 * after HQ's child-module alignment (`EntriesHelper.
@@ -475,10 +476,7 @@ function addOpenBlock(
 	bind(emission, createPath.child("case_name"), {
 		calculate: FormPath.parse(namePath, data.name).toWire(),
 	});
-	if (
-		ownerSet &&
-		!action.case_indices.some((link) => link.relationship === "question")
-	)
+	if (ownerSet)
 		appendDefaultOwner(
 			emission,
 			createPath.child("owner_id").toWire(),
@@ -502,6 +500,10 @@ function addOpenBlock(
 	if (action.case_indices.length > 0) {
 		const indexEl = el("index", {}, []);
 		append(caseEl, indexEl);
+		const lastRelationship = action.case_indices.findLast(
+			({ relationship }) => relationship === "question",
+		);
+		let ownerBound = false;
 		for (const caseIndex of action.case_indices) {
 			const referenceId = caseIndex.reference_id || "parent";
 			if (!isAdvancedCaseIndexIdentifier(referenceId))
@@ -546,13 +548,22 @@ function addOpenBlock(
 					]),
 					{ calculate: answer },
 				);
-				bind(emission, createPath.child("owner_id"), {
-					calculate: w.call("if", [
-						w.eq(answer, w.str("extension")),
-						w.str(UNOWNED_OWNER_ID),
-						FormPath.root(data.name).child("meta").child("userID").toWire(),
-					]),
-				});
+				// HQ updates the same owner bind for each relationship question.
+				// Its position is the first bind's and its calculation is the last's.
+				if (!ownerBound && lastRelationship !== undefined) {
+					const ownerAnswer = FormPath.parse(
+						lastRelationship.relationship_question,
+						data.name,
+					).toWire();
+					bind(emission, createPath.child("owner_id"), {
+						calculate: w.call("if", [
+							w.eq(ownerAnswer, w.str("extension")),
+							w.str(UNOWNED_OWNER_ID),
+							FormPath.root(data.name).child("meta").child("userID").toWire(),
+						]),
+					});
+					ownerBound = true;
+				}
 			}
 		}
 	}
@@ -584,12 +595,20 @@ function actionByTag(
 export function addAdvancedCaseBlocks(
 	xform: string,
 	plan: AdvancedCaseBlocksPlan,
-	ctx: AdvancedCaseBlocksContext = {},
+	ctx?: AdvancedCaseBlocksContext,
 ): string {
+	const doc = parseXForm(xform);
+	return addAdvancedCaseBlocksTo(doc, plan, ctx) ? serializeXForm(doc) : xform;
+}
+
+export function addAdvancedCaseBlocksTo(
+	doc: ReturnType<typeof parseXForm>,
+	plan: AdvancedCaseBlocksPlan,
+	ctx: AdvancedCaseBlocksContext = {},
+): boolean {
 	const { actions } = plan;
 	if (actions.load_update_cases.length === 0 && actions.open_cases.length === 0)
-		return xform;
-	const doc = parseXForm(xform);
+		return false;
 	const data = findDataElement(doc, "addAdvancedCaseBlocks");
 	const instances = new InstanceSink();
 	const emission: Emission = {
@@ -600,6 +619,7 @@ export function addAdvancedCaseBlocks(
 		context: {
 			mode: { target: "xform", constraint: false, formRootName: data.name },
 			instances,
+			observe: ctx.observe,
 		},
 	};
 
@@ -640,7 +660,7 @@ export function addAdvancedCaseBlocks(
 	insertBeforeItext(model, inserted);
 	for (const namePath of emission.requiredNamePaths)
 		markRequired(model, namePath, emission.context);
-	return serializeXForm(doc);
+	return true;
 }
 
 /**

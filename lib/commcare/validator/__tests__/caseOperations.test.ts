@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { addFixtureField, buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
-import { caseOperationWireOrderViolationDetails } from "@/lib/doc/caseOperationOrder";
+import {
+	placementIneligibility,
+	planPlacements,
+} from "@/lib/commcare/placement";
+import { placementsToHold } from "@/lib/commcare/placementHolds";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
@@ -17,7 +21,10 @@ import {
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
 	type CaseOperation,
 	effectiveCaseTypes,
+	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
 	formCaseWriteViews,
+	heldOnlyCaseWriteNameSentence,
+	isHeldOnlyCaseWriteName,
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 	plainColumn,
@@ -25,10 +32,12 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
+import { openingDayWriteNeedsMark } from "@/lib/domain/caseWriteMark";
 import {
 	concat,
 	count,
 	dateAdd,
+	dateCoerce,
 	double,
 	eq,
 	exists,
@@ -40,7 +49,10 @@ import {
 	literal,
 	lt,
 	match,
+	neq,
+	not,
 	now,
+	or,
 	ownerLocationAtLevel,
 	prop,
 	subcasePath,
@@ -48,6 +60,7 @@ import {
 	term,
 	today,
 } from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { ValidationErrorCode } from "../errors";
@@ -111,7 +124,7 @@ function validateCandidate(
 	return errors;
 }
 
-it("admits disjoint authored and HQ-managed writes and refuses the order-sensitive alias", () => {
+it("admits authored writes before an appended Basic action, including shared properties", () => {
 	const { doc, formUuid } = fixture();
 	const form = doc.forms[formUuid];
 	const own = form.caseOperations?.find(
@@ -140,26 +153,120 @@ it("admits disjoint authored and HQ-managed writes and refuses the order-sensiti
 	form.caseOperations = [managed, positioned("mixed")];
 	expect(validateCandidate(doc)).toEqual([]);
 	form.caseOperations = [managed, positioned("nickname")];
-	expect(validateCandidate(doc)).toEqual([
-		expect.objectContaining({
-			code: "CASE_CHANGE_POSITION_INVALID",
-			location: expect.objectContaining({ fieldUuid: CASE_POSITION }),
-			details: expect.objectContaining({
-				reason: "managed-order",
-				operationUuid: SECOND,
-				otherOperationUuid: own.uuid,
-			}),
-		}),
-	]);
+	expect(validateCandidate(doc)).toEqual([]);
 
-	// An invalid question name cannot prevent the position rule from reporting
-	// the same operation conflict in the candidate.
+	// Both blocks update the case, so a device and HQ's server apply them in
+	// the submitted order wherever the plan puts the Basic write.
 	doc.fields[TEXT] = { ...doc.fields[TEXT], id: "first.name" };
-	const faults = validateCandidate(doc);
-	expect(faults.map(({ code }) => code)).toEqual([
-		"CASE_CHANGE_POSITION_INVALID",
+	expect(validateCandidate(doc).map(({ code }) => code)).toEqual([
 		"INVALID_FIELD_ID",
 	]);
+});
+
+describe("a positioned case change beside a Case Management action", () => {
+	function positionedBeside(
+		positioned: TargetedCaseOperation,
+		managed: (own: CaseOperation) => readonly CaseOperation[],
+	) {
+		const { doc, formUuid } = fixture();
+		const form = doc.forms[formUuid];
+		const own = form.caseOperations?.find(
+			(operation) => operation.action === "own",
+		);
+		if (!own) throw new Error("Expected the form's own managed operation.");
+		addFixtureField(doc, formUuid, {
+			uuid: CASE_POSITION,
+			id: "at_position",
+			kind: "case_change",
+			operationUuid: positioned.uuid,
+		});
+		form.caseOperations = [...managed(own), positioned];
+		return { doc, formUuid };
+	}
+	const basicOwn = (patch: Partial<CaseOperation>) => (own: CaseOperation) => [
+		{
+			...own,
+			placement: { kind: "basic", slot: "own" },
+			...patch,
+		} as CaseOperation,
+	];
+	const possiblySameCase = {
+		uuid: SECOND,
+		id: "at_position",
+		caseType: "patient",
+		target: { kind: "expression", expr: term(literal("possible-same-case")) },
+	} as const;
+
+	it("holds a rename, an owner and a close of a case the Basic update renames", () => {
+		for (const positioned of [
+			{
+				...possiblySameCase,
+				action: "update",
+				rename: term(literal("From the positioned block")),
+			},
+			{
+				...possiblySameCase,
+				action: "update",
+				owner: term(literal("positioned-owner")),
+			},
+			{ ...possiblySameCase, action: "close" },
+		] satisfies TargetedCaseOperation[]) {
+			const { doc } = positionedBeside(
+				positioned,
+				basicOwn({
+					name: term(formField(TEXT)),
+					owner: term(formField(TEXT)),
+				}),
+			);
+			expect(validateCandidate(doc)).toEqual([]);
+		}
+	});
+
+	it("keeps a child case out of Case Management when a positioned block updates it first", () => {
+		// Case Management opens a child case only of a type the app's menus
+		// hold, so the child is a patient of the selected patient.
+		const child = create({
+			caseType: "patient",
+			name: term(formField(TEXT)),
+			placement: { kind: "basic", slot: "subcase", index: 0 },
+			links: [
+				{
+					identifier: "parent",
+					targetType: "patient",
+					target: { kind: "session" },
+					relationship: "child",
+				},
+			],
+		});
+		const positioned: TargetedCaseOperation = {
+			uuid: SECOND,
+			id: "at_position",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "op", opUuid: CREATE },
+			writes: [{ property: "nickname", value: term(literal("early")) }],
+		};
+		// HQ appends a Basic child's create after the authored block, and a
+		// device refuses an update of a case it doesn't hold yet
+		// (`CaseXmlParser.loadCase`), so a held Basic slot can't stay...
+		const { doc } = positionedBeside(positioned, (own) => [
+			{ ...own, placement: { kind: "basic", slot: "own" } },
+			child,
+		]);
+		expect(
+			validateCandidate(doc).map(({ code, details }) => [
+				code,
+				details?.reason,
+			]),
+		).toEqual([["HELD_PLACEMENT_INEXPRESSIBLE", "case-changed-before-create"]]);
+		// ...and with no held slot the child is saved ahead of the block.
+		const { placement: _held, ...unplaced } = child;
+		const fresh = positionedBeside(positioned, (own) => [
+			{ ...own, placement: { kind: "basic", slot: "own" } },
+			unplaced,
+		]);
+		expect(validateCandidate(fresh.doc)).toEqual([]);
+	});
 });
 
 it("admits one action for a closing block that only saves case properties", () => {
@@ -709,7 +816,7 @@ describe("case-operation activation and identity", () => {
 		const error = errorsFor([updateWithLink("parent.link")]).find(
 			(candidate) => candidate.code === "CASE_OPERATION_LINK_INVALID",
 		);
-		expect(error?.message).toContain("requires an Advanced open action");
+		expect(error?.message).toContain("needs a Case Management action");
 	});
 
 	it("keeps repeated operations on an explicit in-form repeat", () => {
@@ -743,43 +850,107 @@ describe("case-operation activation and identity", () => {
 				update({ forEach: { repeat: REPEAT_A } }),
 			]),
 		).toContain("CASE_OPERATION_EXECUTION_ORDER");
+	});
 
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			update(),
-			create({ target: { kind: "new", idFrom: TEXT } }),
-		]);
+	it("admits keyed creates and updates in the actual order of their scopes", () => {
+		expect(
+			codesFor([update(), create({ target: { kind: "new", idFrom: TEXT } })]),
+		).toEqual([]);
 
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			create({
-				forEach: { repeat: REPEAT_A },
-				target: { kind: "new", idFrom: REPEAT_A_TEXT },
-			}),
-			update({
-				caseType: "visit",
-				target: { kind: "op", opUuid: CREATE },
-				forEach: { repeat: REPEAT_A },
-			}),
-		]);
+		expect(
+			codesFor([
+				create({
+					forEach: { repeat: REPEAT_A },
+					target: { kind: "new", idFrom: REPEAT_A_TEXT },
+				}),
+				update({
+					caseType: "visit",
+					target: { kind: "op", opUuid: CREATE },
+					forEach: { repeat: REPEAT_A },
+				}),
+			]),
+		).toEqual([]);
 
 		// Another row's raw key can equal the prefixed id of this row.
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			create({
-				forEach: { repeat: REPEAT_A },
-				target: { kind: "new", idFrom: REPEAT_A_TEXT },
-			}),
-			update({
-				caseType: "visit",
-				target: {
-					kind: "expression",
-					expr: term(formField(REPEAT_A_TEXT)),
-				},
-				forEach: { repeat: REPEAT_A },
-			}),
-		]);
+		expect(
+			codesFor([
+				create({
+					forEach: { repeat: REPEAT_A },
+					target: { kind: "new", idFrom: REPEAT_A_TEXT },
+				}),
+				update({
+					caseType: "visit",
+					target: {
+						kind: "expression",
+						expr: term(formField(REPEAT_A_TEXT)),
+					},
+					forEach: { repeat: REPEAT_A },
+				}),
+			]),
+		).toEqual([]);
 	});
 });
 
 describe("distinct targets of keyed creates", () => {
+	it("keeps overlapping effects in separate branches of a shared text answer", () => {
+		const rootChoice = eq(formField(TEXT), literal("new"));
+		const alsoCreate = eq(literal("register"), formField(TEXT));
+		const createCase = create({
+			condition: or(rootChoice, alsoCreate),
+			target: { kind: "new", expr: term(literal("shared-record")) },
+		});
+		const renameCase = update({
+			caseType: createCase.caseType,
+			condition: eq(formField(TEXT), literal("edit")),
+			target: { kind: "expression", expr: term(literal("shared-record")) },
+			rename: term(literal("Changed name")),
+		});
+		expect(codesFor([renameCase, createCase])).toEqual([]);
+		expect(
+			codesFor([{ ...renameCase, condition: alsoCreate }, createCase]),
+		).toEqual([]);
+		// Different conditions on a repeated answer can both run for one form.
+		const sameRepeat = { repeat: REPEAT_A };
+		expect(
+			codesFor([
+				{
+					...renameCase,
+					forEach: sameRepeat,
+					condition: eq(formField(REPEAT_A_TEXT), literal("edit")),
+				},
+				{
+					...createCase,
+					forEach: sameRepeat,
+					condition: eq(formField(REPEAT_A_TEXT), literal("register")),
+				},
+			]),
+		).toEqual([]);
+	});
+
+	it("keeps mutually exclusive equality, inequality and compound root guards", () => {
+		const otherMode = neq(formField(TEXT), literal("new"));
+		const createCase = create({
+			condition: not(otherMode),
+			target: { kind: "new", expr: term(literal("shared-record")) },
+		});
+		const renameCase = update({
+			caseType: createCase.caseType,
+			condition: otherMode,
+			target: { kind: "expression", expr: term(literal("shared-record")) },
+			rename: term(literal("Changed name")),
+		});
+		expect(codesFor([renameCase, createCase])).toEqual([]);
+		expect(
+			codesFor([
+				{
+					...renameCase,
+					condition: or(otherMode, eq(formField(TEXT), literal("new"))),
+				},
+				createCase,
+			]),
+		).toEqual([]);
+	});
+
 	it("keeps a later keyed create after an update of a disjoint literal or its own root key", () => {
 		for (const expr of [
 			term(literal("existing-visit")),
@@ -810,8 +981,7 @@ describe("distinct targets of keyed creates", () => {
 		).toEqual([]);
 	});
 
-	it("keeps a pure root close before a same-type keyed repeat and rejects overlapping writes", () => {
-		const { doc, formUuid } = fixture();
+	it("keeps a root close and overlapping writes before a same-type keyed repeat", () => {
 		const close = update({
 			action: "close",
 			caseType: "visit",
@@ -827,24 +997,20 @@ describe("distinct targets of keyed creates", () => {
 				path: ["nova_operations", "create_visit"],
 			},
 		});
-		expect(
-			caseOperationWireOrderViolationDetails(doc, formUuid, [close, repeated]),
-		).toEqual([]);
+		expect(codesFor([close, repeated])).toEqual([]);
 		const sameProperty = {
 			property: "source_id",
 			value: term(literal("one value")),
 		};
 		expect(
-			caseOperationWireOrderViolationDetails(doc, formUuid, [
+			codesFor([
 				{ ...close, writes: [sameProperty] },
 				{
 					...repeated,
 					writes: [{ ...sameProperty, value: term(literal("another value")) }],
 				},
 			]),
-		).toEqual([
-			{ operationUuid: CREATE, kind: "authored-create-after-noncreate" },
-		]);
+		).toEqual([]);
 	});
 
 	it("holds an update of a disjoint property on the same existing keyed case", () => {
@@ -868,20 +1034,24 @@ describe("distinct targets of keyed creates", () => {
 			],
 		});
 		expect(codesFor([previous, keyed])).toEqual([]);
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			previous,
-			{
-				...keyed,
-				writes: [{ property: "source_id", value: term(literal("create")) }],
-			},
-		]);
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			{ ...previous, rename: term(literal("before create")) },
-			keyed,
-		]);
+		expect(
+			codesFor([
+				previous,
+				{
+					...keyed,
+					writes: [{ property: "source_id", value: term(literal("create")) }],
+				},
+			]),
+		).toEqual([]);
+		expect(
+			codesFor([
+				{ ...previous, rename: term(literal("before create")) },
+				keyed,
+			]),
+		).toEqual([]);
 	});
 
-	it("distinguishes sibling repeat sequences from interleaved nested repeat effects", () => {
+	it("admits sibling scopes and nested effects interleaved across outer repeat rows", () => {
 		const siblingScopes = fixture();
 		siblingScopes.doc.forms[siblingScopes.formUuid].caseOperations = [
 			...ownArms(siblingScopes.doc.forms[siblingScopes.formUuid]),
@@ -930,7 +1100,7 @@ describe("distinct targets of keyed creates", () => {
 		];
 		expect(
 			validateCandidate(nestedScopes.doc).map((error) => error.code),
-		).toContain("CASE_OPERATION_EXECUTION_ORDER");
+		).toEqual([]);
 	});
 });
 
@@ -999,13 +1169,23 @@ describe("case-operation action, catalog, and reserved vocabulary", () => {
 			"case_name",
 			"case_type",
 			"owner_id",
-			"date_opened",
 			"date_modified",
 		]) {
 			expectCode("CASE_OPERATION_RESERVED_PROPERTY", [
 				update({ writes: [{ property, value: term(literal("x")) }] }),
 			]);
 		}
+	});
+
+	it("allows writing an opening day with a date value", () => {
+		const writeOpeningDay = (value: Expression) =>
+			update({ writes: [{ property: "date_opened", value }] });
+		expectCode("CASE_OPERATION_EXPRESSION_TYPE", [
+			writeOpeningDay(term(literal("x"))),
+		]);
+		expect(
+			codesFor([writeOpeningDay(dateCoerce(term(literal("2026-12-07"))))]),
+		).toEqual([]);
 	});
 
 	it("admits external_id through the generic write slot without a catalog declaration", () => {
@@ -1041,40 +1221,29 @@ describe("case-operation action, catalog, and reserved vocabulary", () => {
 		expect(validateCandidate(built.doc).map((error) => error.code)).toEqual([]);
 	});
 
-	it("admits only retypes whose source values remain portable", () => {
-		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
-			update({
-				caseType: "lead",
-				target: { kind: "expression", expr: term(literal("lead-id")) },
-				retype: "client",
-			}),
-		]);
-		// Supplying a destination value cannot preserve the source-only
-		// `legacy` value, which would still remain on
-		// CommCare's schemaless case while Nova parks it. Keep that divergent
-		// retype dormant until a shared wire representation exists.
-		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
-			update({
-				caseType: "lead",
-				target: { kind: "expression", expr: term(literal("lead-id")) },
-				retype: "client",
-				writes: [{ property: "enrolled", value: term(literal("yes")) }],
-			}),
-		]);
-		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
-			update({
-				caseType: "lead",
-				target: { kind: "expression", expr: term(literal("lead-id")) },
-				retype: "client",
-				writes: [
-					{
-						property: "enrolled",
-						value: term(literal("yes")),
-						condition: { kind: "match-all" },
-					},
-				],
-			}),
-		]);
+	it("admits case type changes with or without a new write, preserving older values", () => {
+		for (const writes of [
+			undefined,
+			[{ property: "enrolled", value: term(literal("yes")) }],
+			[
+				{
+					property: "enrolled",
+					value: term(literal("yes")),
+					condition: { kind: "match-all" as const },
+				},
+			],
+		]) {
+			expect(
+				codesFor([
+					update({
+						caseType: "lead",
+						target: { kind: "expression", expr: term(literal("lead-id")) },
+						retype: "client",
+						writes,
+					}),
+				]),
+			).toEqual([]);
+		}
 		expect(
 			codesFor([
 				update({
@@ -1445,22 +1614,14 @@ describe("case-operation target and dependency safety", () => {
 		]);
 	});
 
-	it("includes ordinary primary updates and subcase parent links in rolling type safety", () => {
+	it("keeps selected-ID writes and checks typed subcase links after retype", () => {
 		const primaryWrite = fixture();
 		mapFieldToCaseType(primaryWrite.doc, TEXT, "nickname", "patient");
 		primaryWrite.doc.forms[primaryWrite.formUuid].caseOperations = [
 			...ownArms(primaryWrite.doc.forms[primaryWrite.formUuid]),
 			update({ retype: "visit" }),
 		];
-		const primaryErrors = validateCandidate(primaryWrite.doc);
-		expect(primaryErrors.map((error) => error.code)).toContain(
-			"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-		);
-		expect(
-			primaryErrors.find(
-				(error) => error.code === "CASE_OPERATION_TARGET_TYPE_MISMATCH",
-			)?.message,
-		).toMatch(/^This form's own case is /);
+		expect(validateCandidate(primaryWrite.doc)).toEqual([]);
 
 		const primaryName = fixture();
 		mapFieldToCaseType(
@@ -1487,7 +1648,7 @@ describe("case-operation target and dependency safety", () => {
 		]);
 		expect(
 			validateCandidate(primaryName.doc).map((error) => error.code),
-		).toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
 
 		const runtimeAlias = fixture();
 		mapFieldToCaseType(runtimeAlias.doc, TEXT, "nickname", "patient");
@@ -1503,7 +1664,7 @@ describe("case-operation target and dependency safety", () => {
 		];
 		expect(
 			validateCandidate(runtimeAlias.doc).map((error) => error.code),
-		).toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
 
 		const childCase = fixture();
 		mapFieldToCaseType(childCase.doc, TEXT, "case_name", "visit");
@@ -1538,30 +1699,55 @@ describe("case-operation target and dependency safety", () => {
 			}),
 		];
 
-		expect(validateCandidate(built.doc).map((error) => error.code)).toContain(
-			"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-		);
+		expect(
+			validateCandidate(built.doc).map((error) => error.code),
+		).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
 	});
 
 	it("keeps an ordinary close-only action type-agnostic", () => {
 		expect(codesFor([update({ retype: "visit" })], "close")).toEqual([]);
 	});
 
-	it("allows repeated retype only for a correlated fresh create", () => {
+	it("sees a create guard's resulting type before a later block writes through the created ID", () => {
 		expect(
 			codesFor([
-				create({ forEach: { repeat: REPEAT_A } }),
+				create({
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "create_visit"],
+						fixedRetypeGuardType: "client",
+					},
+				}),
 				update({
-					caseType: "visit",
+					uuid: SECOND,
+					id: "edit_new_client",
+					caseType: "client",
 					target: { kind: "op", opUuid: CREATE },
-					forEach: { repeat: REPEAT_A },
-					retype: "client",
 					writes: [{ property: "enrolled", value: term(literal("yes")) }],
+				}),
+				update({
+					uuid: THIRD,
+					id: "retype_selected_patient",
+					retype: "visit",
 				}),
 			]),
 		).toEqual([]);
+	});
 
-		expectCode("CASE_OPERATION_TARGET_TYPE_MISMATCH", [
+	it("validates repeated writes against a type set by the same block", () => {
+		const updateCreated = update({
+			caseType: "visit",
+			target: { kind: "op", opUuid: CREATE },
+			forEach: { repeat: REPEAT_A },
+			retype: "client",
+			writes: [{ property: "enrolled", value: term(literal("yes")) }],
+		});
+		expect(
+			codesFor([create({ forEach: { repeat: REPEAT_A } }), updateCreated]),
+		).toEqual([]);
+		expect(codesFor([create(), updateCreated])).toEqual([]);
+
+		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
 			create({
 				forEach: { repeat: REPEAT_A },
 				target: { kind: "new", idFrom: REPEAT_A_TEXT },
@@ -1574,11 +1760,92 @@ describe("case-operation target and dependency safety", () => {
 				writes: [{ property: "enrolled", value: term(literal("yes")) }],
 			}),
 		]);
-		expectCode("CASE_OPERATION_TARGET_TYPE_MISMATCH", [
-			update({
-				forEach: { repeat: REPEAT_A },
-				retype: "visit",
-			}),
+		const repeatedRetype = update({
+			forEach: { repeat: REPEAT_A },
+			retype: "visit",
+			writes: [
+				{ property: "source_id", value: term(formField(REPEAT_A_TEXT)) },
+			],
+		});
+		expect(codesFor([repeatedRetype])).toEqual([]);
+		const conditional = {
+			...repeatedRetype,
+			retypeCondition: eq(formField(REPEAT_A_TEXT), literal("retype")),
+		};
+		expect(codesFor([conditional])).toEqual([]);
+
+		const { doc, formUuid } = fixture();
+		const visitType = doc.caseTypes?.find((type) => type.name === "visit");
+		if (!visitType) throw new Error("The fixture needs a visit case type.");
+		visitType.properties.push({
+			name: "score",
+			label: proseText("Score"),
+			data_type: "text",
+		});
+		doc.forms[formUuid].caseOperations = [
+			...ownArms(doc.forms[formUuid]),
+			{
+				...conditional,
+				writes: [{ property: "score", value: term(formField(REPEAT_A_TEXT)) }],
+			},
+		];
+		expect(validateCandidate(doc).map((finding) => finding.code)).toContain(
+			"FIELD_KIND_PROPERTY_TYPE_MISMATCH",
+		);
+	});
+
+	it("checks the original case type of a deterministic ID even when an update relabels it", () => {
+		const keyed = create({ target: { kind: "new", idFrom: TEXT } });
+		const sameType = update({
+			caseType: "visit",
+			target: { kind: "op", opUuid: CREATE },
+			retype: "visit",
+		});
+		expect(codesFor([keyed, sameType])).toEqual([]);
+		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
+			keyed,
+			{ ...sameType, caseType: "client", retype: "client" },
+		]);
+	});
+
+	it("keeps the false branch of a conditional guard on a keyed create", () => {
+		const keyed = create({ target: { kind: "new", idFrom: TEXT } });
+		const guarded = update({
+			caseType: "visit",
+			target: { kind: "op", opUuid: CREATE },
+			retype: "client",
+			retypeCondition: eq(formField(TEXT), literal("retype")),
+		});
+		expect(codesFor([keyed, guarded])).toEqual([]);
+		const { doc, formUuid } = fixture();
+		const destination = doc.caseTypes?.find((type) => type.name === "client");
+		if (!destination) throw new Error("The fixture needs a client type.");
+		destination.properties.push({
+			name: "source_id",
+			label: proseText("Source ID"),
+		});
+		const forEach = { repeat: REPEAT_A };
+		doc.forms[formUuid].caseOperations = [
+			...ownArms(doc.forms[formUuid]),
+			{ ...keyed, forEach, target: { kind: "new", idFrom: REPEAT_A_TEXT } },
+			{
+				...guarded,
+				forEach,
+				retypeCondition: eq(formField(REPEAT_A_TEXT), literal("retype")),
+				writes: [{ property: "source_id", value: term(literal("Kept")) }],
+			},
+		];
+		expect(validateCandidate(doc)).toEqual([]);
+		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
+			keyed,
+			{
+				...guarded,
+				placement: {
+					kind: "save-to-case",
+					path: ["guarded_change"],
+					skippedRetypeGuardType: "client",
+				},
+			},
 		]);
 	});
 
@@ -1600,6 +1867,62 @@ describe("case-operation target and dependency safety", () => {
 		]);
 	});
 
+	it("refuses a filter step that reads every row of the change's own repeat", () => {
+		// A change in each row of repeat A copies the name a root create gives,
+		// read through a filter on the create's own name node. The filter's test
+		// runs from that root node (Core's `XPathPathExpr::eval` places an
+		// absolute or relative read against it), so a read of A's answer there
+		// reads every row of A.
+		const named = (spelling: "absolute" | "relative" | "current") =>
+			update({
+				forEach: { repeat: REPEAT_A },
+				writes: [
+					{
+						property: "nickname",
+						value: term({
+							kind: "form-node",
+							node: {
+								kind: "form-case-effect",
+								operation: CREATE,
+								facet: { role: "case-name" },
+							},
+							spelling: "absolute",
+							filters: [
+								{
+									step: {
+										kind: "form-case-effect",
+										operation: CREATE,
+										facet: { role: "case-name" },
+									},
+									where: [
+										eq(
+											term({ kind: "field", uuid: REPEAT_A_TEXT, spelling }),
+											literal("x"),
+										),
+									],
+								},
+							],
+						}),
+					},
+				],
+			});
+		// The expression checker refuses the read once, with its own sentence,
+		// on every editor; current() reads the change's own row.
+		const findings = (spelling: "absolute" | "relative" | "current") =>
+			errorsFor([create(), named(spelling)]).map((error) => [
+				error.code,
+				error.message,
+			]);
+		for (const spelling of ["absolute", "relative"] as const)
+			expect(findings(spelling), spelling).toEqual([
+				[
+					"CASE_OPERATION_EXPRESSION_TYPE",
+					'An expression in case operation "update_patient" is not valid here: This reads an answer from every entry of the repeat "rows_a" where it needs one value. You can count or join the entries, or read just one of them.',
+				],
+			]);
+		expect(findings("current")).toEqual([]);
+	});
+
 	it("correlates authored create ids and repeated field reads exactly", () => {
 		expect(
 			codesFor([create({ target: { kind: "new", idFrom: HIDDEN_ID } })]),
@@ -1614,12 +1937,12 @@ describe("case-operation target and dependency safety", () => {
 				}),
 			]),
 		).toEqual([]);
-		expectCode("CASE_OPERATION_TARGET_INVALID", [
-			create({ target: { kind: "new", idFrom: NUMBER } }),
-		]);
-		expectCode("CASE_OPERATION_TARGET_INVALID", [
-			create({ target: { kind: "new", idFrom: MULTI } }),
-		]);
+		expect(
+			codesFor([create({ target: { kind: "new", idFrom: NUMBER } })]),
+		).toEqual([]);
+		expect(
+			codesFor([create({ target: { kind: "new", idFrom: MULTI } })]),
+		).toEqual([]);
 		expectCode("CASE_OPERATION_REPEAT_CORRELATION", [
 			create({
 				target: { kind: "new", idFrom: REPEAT_B_TEXT },
@@ -1665,7 +1988,7 @@ describe("case-operation target and dependency safety", () => {
 		]);
 	});
 
-	it("correlates table-lookup filters with the operation repeat ancestry only", () => {
+	it("reads a parent row in both lookup filters and direct case effects", () => {
 		const built = nestedRepeatFixture();
 		const repeatCodes = (
 			fieldUuid: Uuid,
@@ -1735,7 +2058,7 @@ describe("case-operation target and dependency safety", () => {
 		];
 		expect(
 			validateCandidate(built.doc, LOOKUP_CONTEXT).map((error) => error.code),
-		).toContain("CASE_OPERATION_REPEAT_CORRELATION");
+		).toEqual([]);
 
 		built.doc.forms[built.formUuid].caseOperations = [
 			...ownArms(built.doc.forms[built.formUuid]),
@@ -1746,7 +2069,7 @@ describe("case-operation target and dependency safety", () => {
 		];
 		expect(
 			validateCandidate(built.doc, LOOKUP_CONTEXT).map((error) => error.code),
-		).toContain("CASE_OPERATION_REPEAT_CORRELATION");
+		).toEqual([]);
 	});
 
 	it("type-checks runtime targets and every value slot", () => {
@@ -1864,15 +2187,13 @@ describe("case-operation target and dependency safety", () => {
 				],
 			}),
 		];
-		expect(validateCandidate(built.doc).map((error) => error.code)).toContain(
-			"CASE_OPERATION_EXPRESSION_TYPE",
-		);
+		expect(validateCandidate(built.doc)).toEqual([]);
 	});
 
-	it("rejects disagreement between operation writers before schema materialization", () => {
-		// A number and a date and time agree on no type, and text holds no
-		// date and time.
-		expectCode("CASE_OPERATION_EXPRESSION_TYPE", [
+	it("retains a number and a timestamp as text when both writers use one property", () => {
+		const built = fixture();
+		built.doc.forms[built.formUuid].caseOperations = [
+			...ownArms(built.doc.forms[built.formUuid]),
 			update({
 				writes: [{ property: "mixed", value: term(literal(7)) }],
 			}),
@@ -1890,7 +2211,13 @@ describe("case-operation target and dependency safety", () => {
 					},
 				],
 			}),
-		]);
+		];
+		expect(validateCandidate(built.doc)).toEqual([]);
+		const property = effectiveCaseTypes(built.doc)
+			.find((type) => type.name === "patient")
+			?.properties.find((candidate) => candidate.name === "mixed");
+		expect(property).toBeDefined();
+		expect(property?.data_type ?? "text").toBe("text");
 	});
 
 	it("saves operation writers that agree on no type as text where text holds each, a number beside text", () => {
@@ -2194,5 +2521,231 @@ describe("a captured file's link saved as a standard case value", () => {
 		if (error === undefined) throw new Error("The write should be refused.");
 		expect(error.message).toContain(`as the case's ${words},`);
 		expect(userFacingError(error)).toContain(`as the case's ${words},`);
+	});
+});
+
+describe("a write to a name CommCare keeps for a case's own information", () => {
+	// A first publish records a Save to Case place on every update it carries
+	// (`placementHolds.ts::placementsToHold`). Whether the gate admits such a
+	// write is the document's own fact, the reading's mark, never that record.
+	const heldOnly = [
+		...[...FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES].filter(
+			isHeldOnlyCaseWriteName,
+		),
+		"name",
+	];
+
+	/** The fixture with `operation` beside its own case, before and after a
+	 *  publish records where each change is kept. */
+	function beforeAndAfterPublish(operation: CaseOperation): {
+		readonly before: BlueprintDoc;
+		readonly after: BlueprintDoc;
+	} {
+		const built = fixture();
+		built.doc.forms[built.formUuid].caseOperations = [
+			...ownArms(built.doc.forms[built.formUuid]),
+			operation,
+		];
+		// A fresh object: the placement plans are memoized per document.
+		const holds = placementsToHold({ ...built.doc });
+		const after = FIXTURE_IMMER.produce(built.doc, (draft) => {
+			applyMutations(draft, [
+				{ kind: "holdPlacements", holds: structuredClone([...holds]) },
+			]);
+		});
+		const recorded = after.forms[built.formUuid].caseOperations?.find(
+			(candidate) => candidate.uuid === operation.uuid,
+		);
+		expect(recorded?.placement?.kind).toBe("save-to-case");
+		return { before: built.doc, after };
+	}
+
+	/** `doc` with `write` added to the change `uuid`, as an editor adds it. */
+	function withWrite(
+		doc: BlueprintDoc,
+		uuid: Uuid,
+		write: NonNullable<CaseOperation["writes"]>[number],
+	): BlueprintDoc {
+		return FIXTURE_IMMER.produce(doc, (draft) => {
+			const formUuid = draft.formOrder[draft.moduleOrder[0]][0];
+			const operation = draft.forms[formUuid].caseOperations?.find(
+				(candidate) => candidate.uuid === uuid,
+			);
+			if (operation === undefined) throw new Error("Missing case change.");
+			operation.writes = [...(operation.writes ?? []), write];
+		});
+	}
+
+	const findings = (doc: BlueprintDoc) =>
+		validateCandidate(doc).map(({ code, message }) => ({ code, message }));
+
+	it.each(heldOnly)(
+		"refuses an added %s write the same way before and after a publish",
+		(property) => {
+			const { before, after } = beforeAndAfterPublish(
+				update({
+					writes: [{ property: "nickname", value: term(literal("Ada")) }],
+				}),
+			);
+			const write = { property, value: term(literal("x")) };
+			const refusedBefore = findings(withWrite(before, SECOND, write));
+			const refusedAfter = findings(withWrite(after, SECOND, write));
+			expect(refusedBefore).toContainEqual({
+				code: "CASE_OPERATION_RESERVED_PROPERTY",
+				message: heldOnlyCaseWriteNameSentence(property),
+			});
+			expect(refusedAfter).toEqual(refusedBefore);
+		},
+	);
+
+	it.each(["status", "last_modified"])(
+		"refuses an added %s write on the worker's record the same way before and after a publish",
+		(property) => {
+			const worker = update({
+				caseType: "commcare-user",
+				target: { kind: "worker-record" },
+				writes: [{ property: "nickname", value: term(literal("Ada")) }],
+			});
+			const { before, after } = beforeAndAfterPublish(worker);
+			const write = { property, value: term(literal("x")) };
+			const refusedBefore = findings(withWrite(before, SECOND, write));
+			expect(
+				refusedBefore.some(
+					({ code, message }) =>
+						code === "CASE_OPERATION_UNKNOWN_PROPERTY" &&
+						message.includes(heldOnlyCaseWriteNameSentence(property)),
+				),
+			).toBe(true);
+			expect(findings(withWrite(after, SECOND, write))).toEqual(refusedBefore);
+		},
+	);
+
+	it.each(heldOnly)(
+		"admits a %s write the reading marked where the change is a Save to Case block",
+		(property) => {
+			const { after } = beforeAndAfterPublish(update());
+			const held = findings(
+				withWrite(after, SECOND, {
+					property,
+					reservedName: true,
+					value: term(literal("x")),
+				}),
+			).filter(({ code }) => code === "CASE_OPERATION_RESERVED_PROPERTY");
+			expect(held).toEqual([]);
+		},
+	);
+
+	// Case Management can't save a held-only name as a leaf of that name
+	// (`basicCaseSlots.ts::writesHeldOnlyCaseWriteName`), so the own case that
+	// saves one is planned as a Save to Case block even with no recorded hold
+	// and a value Case Management could save, and only the mark decides.
+	it("plans the own case's held write as Save to Case and judges it by its mark alone", () => {
+		const built = fixture();
+		const [own] = ownArms(built.doc.forms[built.formUuid]);
+		const withOwn = (reservedName: boolean): BlueprintDoc => ({
+			...built.doc,
+			forms: {
+				...built.doc.forms,
+				[built.formUuid]: {
+					...built.doc.forms[built.formUuid],
+					caseOperations: [
+						{
+							...own,
+							writes: [
+								{
+									property: "status",
+									...(reservedName && { reservedName: true as const }),
+									value: term(formField(TEXT)),
+								},
+							],
+						} as CaseOperation,
+					],
+				},
+			},
+		});
+		const held = withOwn(true);
+		expect(
+			held.forms[built.formUuid].caseOperations?.[0]?.placement,
+		).toBeUndefined();
+		expect(
+			planPlacements(held, built.formUuid).placements.get(own.uuid)?.placement
+				.kind,
+		).toBe("save-to-case");
+		expect(
+			placementIneligibility(
+				held,
+				built.formUuid,
+				{ kind: "operation", operationUuid: own.uuid },
+				{ kind: "basic", slot: "own" },
+			).map(({ reason }) => reason),
+		).toEqual(["reserved-property-name"]);
+		const reserved = (doc: BlueprintDoc) =>
+			findings(doc).filter(
+				({ code }) => code === "CASE_OPERATION_RESERVED_PROPERTY",
+			);
+		expect(reserved(held)).toEqual([]);
+		expect(reserved(withOwn(false))).toEqual([
+			{
+				code: "CASE_OPERATION_RESERVED_PROPERTY",
+				message: heldOnlyCaseWriteNameSentence("status"),
+			},
+		]);
+	});
+
+	// A Save to Case block from CommCare HQ's form builder saves any question,
+	// or any value, to the recorded opening day; a case change of Nova's own
+	// saves a day there. The reading's mark tells the two apart, never where a
+	// publish recorded the change is kept.
+	it.each([
+		[
+			"a text question",
+			term(formField(TEXT)),
+			"FIELD_KIND_PROPERTY_TYPE_MISMATCH",
+		],
+		[
+			"a calculated text",
+			concat(term(literal("2024")), term(literal("-01-01"))),
+			"CASE_OPERATION_EXPRESSION_TYPE",
+		],
+	] as const)(
+		"refuses %s saved to date_opened the same way before and after a publish, and holds it marked",
+		(_label, value, code) => {
+			const { before, after } = beforeAndAfterPublish(
+				update({
+					writes: [{ property: "nickname", value: term(literal("Ada")) }],
+				}),
+			);
+			const write = { property: "date_opened", value };
+			const refusedBefore = findings(withWrite(before, SECOND, write));
+			expect(refusedBefore.map((finding) => finding.code)).toContain(code);
+			expect(findings(withWrite(after, SECOND, write))).toEqual(refusedBefore);
+			const marked = { ...write, reservedName: true as const };
+			expect(findings(withWrite(before, SECOND, marked))).toEqual([]);
+			expect(findings(withWrite(after, SECOND, marked))).toEqual([]);
+			const doc = withWrite(before, SECOND, write);
+			const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+			const operation = doc.forms[formUuid].caseOperations?.find(
+				(candidate) => candidate.uuid === SECOND,
+			);
+			if (operation === undefined) throw new Error("Missing case change.");
+			expect(openingDayWriteNeedsMark(doc, formUuid, operation, write)).toBe(
+				true,
+			);
+		},
+	);
+
+	it("leaves a day saved to date_opened unmarked, as Nova's own change saves it", () => {
+		const { before } = beforeAndAfterPublish(update());
+		const write = { property: "date_opened", value: today() };
+		const doc = withWrite(before, SECOND, write);
+		expect(findings(doc)).toEqual([]);
+		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const operation = doc.forms[formUuid].caseOperations?.find(
+			(candidate) => candidate.uuid === SECOND,
+		);
+		if (operation === undefined) throw new Error("Missing case change.");
+		expect(openingDayWriteNeedsMark(doc, formUuid, operation, write)).toBe(
+			false,
+		);
 	});
 });

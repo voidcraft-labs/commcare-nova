@@ -126,7 +126,8 @@ export type HqChangesReview =
 			readonly requiresReview?: true;
 			readonly reason: HqChangeHeld;
 			readonly translation?: import("@/lib/publish/hqChangesKinds").HqSourceTranslationRecovery;
-			/** For `runs-elsewhere`: where the app runs, and where CommCare HQ's version runs. */
+			/** For `runs-elsewhere`: where the app runs, and where among those
+			 * platforms CommCare HQ's version runs (the review judges no other). */
 			readonly runs: {
 				readonly app: readonly Platform[];
 				readonly hq: readonly Platform[];

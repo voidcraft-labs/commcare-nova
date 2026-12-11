@@ -8,12 +8,7 @@ import type { Database } from "@/lib/case-store/sql/database";
 import type { AppTestScope } from "@/lib/db/appTests";
 import { syncUsercaseRow, workerFromPersona } from "@/lib/db/syncUsercaseRow";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import {
-	mergeOwnRecords,
-	ownRecordValue,
-	personaUserData,
-	type Uuid,
-} from "@/lib/domain";
+import { ownRecordValue, personaUserData, type Uuid } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import {
 	type AppLanguageIdentity,
@@ -22,9 +17,15 @@ import {
 	resolveAppLanguage,
 } from "@/lib/domain/localization";
 import { declaredPlatforms, type Platform } from "@/lib/domain/platforms";
+import { locationFixtureRows } from "@/lib/organization/footprint";
 import { memberOwnerIds, personaOwnerIds } from "@/lib/organization/ownerSets";
 import { viewerTimeZone } from "../engine/caseDataBindingClient";
-import { previewAsMe, previewAsPersona } from "../engine/identity";
+import {
+	previewAsMe,
+	previewAsPersona,
+	previewSessionValues,
+	withoutWorkerProfileRecords,
+} from "../engine/identity";
 import { previewLookupData } from "../engine/lookupEvaluation";
 import {
 	previewAppLanguage,
@@ -38,7 +39,7 @@ import {
 } from "../platform";
 import { XPathDate } from "../xpath/types";
 import { AppTestActionError } from "./errors";
-import { lookupRowsForTestWorker } from "./lookupAccess";
+import { lookupForTestWorker } from "./lookupAccess";
 import type { AppTestSessionState, AppTestSnapshot } from "./types";
 
 export function appTestLanguage(
@@ -177,22 +178,28 @@ async function contextFor(
 		ownerIds = [...new Set([persona.uuid, ...groupRows.map((g) => g.id)])];
 	}
 	const memberName = identity.session.context.username ?? identity.ownerId;
-	const { stored } = await syncUsercaseRow(store, {
-		appId: scope.appId,
-		worker: persona
-			? workerFromPersona(persona)
-			: {
-					id: identity.ownerId,
-					username: memberName,
-					personName: memberName,
-					email: "",
-					locationIds: [],
-				},
-		authored: persona ? personaUserData(persona, doc) : {},
-		doc,
-		projectSpace: snapshot.projectSpace,
-		ensureOnly: true,
-	});
+	const workerRecords = snapshot.searchFacts?.workerRecords;
+	const stored =
+		workerRecords === false
+			? undefined
+			: (
+					await syncUsercaseRow(store, {
+						appId: scope.appId,
+						worker: persona
+							? workerFromPersona(persona)
+							: {
+									id: identity.ownerId,
+									username: memberName,
+									personName: memberName,
+									email: "",
+									locationIds: [],
+								},
+						authored: persona ? personaUserData(persona, doc) : {},
+						doc,
+						projectSpace: snapshot.projectSpace,
+						ensureOnly: true,
+					})
+				).stored;
 	const language = resolveAppLanguage(doc.localization, state.language);
 	return {
 		language,
@@ -216,22 +223,60 @@ async function contextFor(
 		testAssignmentPersonaIds: snapshot.testAssignmentPersonaIds,
 		doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
 		store,
-		identity: {
-			...identity,
-			usercase: mergeOwnRecords(identity.usercase, stored),
-		},
+		identity:
+			workerRecords === false
+				? withoutWorkerProfileRecords(identity)
+				: { ...identity, usercase: stored ?? identity.usercase },
 		caseTypeSchemas: buildCaseTypeMap(doc),
 		/* The worker's claims are claim rows in the journey's namespace that
 		 * the worker owns, so the owned seed reaches them and their hosts. */
 		workerGroups: groupRows,
-		restoreScope: { ownerIds },
+		restoreScope: {
+			ownerIds,
+			groups: groupRows,
+			...(workerRecords === false && {
+				withoutWorkerProfileRecords: true as const,
+			}),
+		},
 		lookup: previewLookupData({
 			...snapshot.lookup,
-			rowsByTable: lookupRowsForTestWorker(snapshot.lookup, state.personaUuid),
+			...lookupForTestWorker(snapshot.lookup, state.personaUuid),
 		}),
 	};
 }
 export type AppTestContext = Awaited<ReturnType<typeof contextFor>>;
+
+export function appTestSearchResultWorld(
+	context: AppTestContext,
+	state: Pick<AppTestSessionState, "deviceCases" | "personaUuid">,
+) {
+	const persona =
+		state.personaUuid && context.doc.personas?.[state.personaUuid];
+	return {
+		session: previewSessionValues(context.identity, context.device),
+		lookup: context.lookup,
+		caseDatabase: {
+			...state.deviceCases,
+			workerGroups: context.workerGroups,
+			locations: persona
+				? locationFixtureRows(context.doc, persona, context.locations)
+				: [],
+		},
+	};
+}
+
+/** Larger authored lists use App Test’s ordinary disposable snapshot and
+ * its own population budget. The fast path only holds smaller selections. */
+export function appTestFlatSelection(
+	doc: AppTestContext["doc"],
+	module: Uuid,
+	form: Uuid | undefined,
+) {
+	const profile = authoredBoundedFlatSelection(doc, module, form);
+	return profile && profile.selection.maximum === profile.previewMaximum
+		? profile
+		: undefined;
+}
 
 export function readAppTestDeviceCaseDatabase(
 	context: AppTestContext,
@@ -240,7 +285,7 @@ export function readAppTestDeviceCaseDatabase(
 	const module = context.doc.moduleOrder[0];
 	if (
 		module &&
-		authoredBoundedFlatSelection(
+		appTestFlatSelection(
 			context.doc,
 			module,
 			context.doc.formOrder[module]?.[0],

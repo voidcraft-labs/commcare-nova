@@ -3,8 +3,11 @@
  * back from Nova's own export. The failures this holds: a function whose
  * print the reader leaves unbound, binds to another tree, or binds without
  * the claim of its own surface entry; a function added to the vocabulary
- * with no reading here; and a record slot that takes a function call, which
- * the reader would then have to read back there too.
+ * with no reading here. The record check pins, by hand and apart from the
+ * admission table, the calls a calculated case column holds: each one Core
+ * and Web Apps case views evaluate on the restored value and the case store
+ * compiles, so a table edit that drops one fails here before a saved app
+ * with it fails the commit gate.
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -18,6 +21,7 @@ import {
 	type CallFunction,
 	type Expression,
 } from "@/lib/domain/expression/types";
+import { functionNames } from "@/lib/domain/expression/vocabulary/functions";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { calculatedColumn } from "@/lib/domain/modules";
@@ -27,7 +31,10 @@ import { judgeReadBack, readEmission } from "./readBackCorpus";
 /** One Hidden Value's calculation per function, over typed questions. Typed
  *  as a record of every function, so a function added to the vocabulary
  *  fails to compile here until it is read back. */
-const CALLS: Readonly<Record<CallFunction, string>> = {
+const CALCULATION_CALLS = CALL_FUNCTIONS.filter(
+	(fn) => fn !== "device-datetime-default",
+);
+const CALLS: Readonly<Record<(typeof CALCULATION_CALLS)[number], string>> = {
 	abs: "abs(#form/x)",
 	acos: "acos(#form/x)",
 	asin: "asin(#form/x)",
@@ -54,6 +61,7 @@ const CALLS: Readonly<Record<CallFunction, string>> = {
 	"format-date-for-calendar": "format-date-for-calendar(#form/day, 'nepali')",
 	"id-compress": "id-compress(#form/n, 'ABC', 'DEF', 'GHJ', 3)",
 	"index-of": "index-of(#form/r/rt, #form/t)",
+	"is-selected": "is-selected(#form/ms, 'a')",
 	int: "int(#form/x)",
 	"is-point-inside-polygon": "is-point-inside-polygon(#form/g, #form/t)",
 	join: "join(' ', #form/r/rt)",
@@ -93,9 +101,11 @@ const CALLS: Readonly<Record<CallFunction, string>> = {
 };
 
 /** Functions Nova prints through a lowering rather than as a call of their
- *  own name (`functionCapabilities.ts::JAVAROSA_LOWERED_FUNCTIONS`): their
- *  export carries no use of the function's own surface entry. */
-const LOWERED: ReadonlySet<CallFunction> = new Set(["normalize-space"]);
+ *  own name (`vocabulary/functions.ts`, a `lowered` surface): their export
+ *  carries no use of the function's own surface entry. */
+const LOWERED: ReadonlySet<string> = new Set(
+	functionNames((row) => row.surface.kind === "lowered"),
+);
 
 const hiddenId = (fn: CallFunction) => `h_${fn.replaceAll("-", "_")}`;
 
@@ -135,7 +145,7 @@ function callsDoc(): BlueprintDoc {
 									f({ kind: "text", id: "rt", label: "Row text" }),
 								],
 							} as FieldSpec),
-							...CALL_FUNCTIONS.map((fn) =>
+							...CALCULATION_CALLS.map((fn) =>
 								f({ kind: "hidden", id: hiddenId(fn), calculate: CALLS[fn] }),
 							),
 						],
@@ -164,10 +174,10 @@ describe("every form-logic function, read back from Nova's own export", () => {
 				.calculate;
 		// The text above is the call itself, not another arm the parser
 		// reads it as.
-		for (const fn of CALL_FUNCTIONS)
+		for (const fn of CALCULATION_CALLS)
 			expect(calls(calculateOf(fn), fn), fn).toBe(true);
 		// The form's profile admits every one of them.
-		for (const fn of CALL_FUNCTIONS) {
+		for (const fn of CALCULATION_CALLS) {
 			const uuid = fieldNamed(doc, hiddenId(fn));
 			const context = slotContext(
 				doc,
@@ -184,7 +194,7 @@ describe("every form-logic function, read back from Nova's own export", () => {
 		expect(reading.closed.findings).toEqual([]);
 		expect(reading.closed.defects).toEqual([]);
 		const judged = judgeReadBack(doc, reading);
-		for (const fn of CALL_FUNCTIONS) {
+		for (const fn of CALCULATION_CALLS) {
 			const uuid = fieldNamed(doc, hiddenId(fn));
 			const one = judged.find(
 				(slot) =>
@@ -202,11 +212,56 @@ describe("every form-logic function, read back from Nova's own export", () => {
 });
 
 describe("a function call in a record slot", () => {
-	// No record slot takes a call: a case list's calculated column, a filter
-	// or a Search field's condition each print through the record rule set,
-	// which has no function call. The reader therefore reads a call back only
-	// in form logic.
-	it("is refused in a case list's calculated column, for every function", () => {
+	it("admits only the functions the calculated case column can evaluate", () => {
+		const calculatedColumns = new Set<CallFunction>([
+			"abs",
+			"acos",
+			"asin",
+			"atan",
+			"atan2",
+			"ceiling",
+			"cos",
+			"exp",
+			"floor",
+			"int",
+			"log",
+			"log10",
+			"max",
+			"min",
+			"number",
+			"pi",
+			"pow",
+			"round",
+			"sin",
+			"sqrt",
+			"tan",
+			"string",
+			"string-length",
+			"substr",
+			"substring-before",
+			"substring-after",
+			"translate",
+			"count-selected",
+			"is-selected",
+			"selected-at",
+			"sort",
+			"sort-by",
+			"join",
+			"join-chunked",
+			// Core's case views evaluate these on the restored value
+			// (`proof/core/test_evaluate.py`, `proof/webapps/test_tiles.py`).
+			"boolean",
+			"boolean-from-string",
+			"checklist",
+			"contains",
+			"ends-with",
+			"weighted-checklist",
+			"checksum",
+			"id-compress",
+			"json-property",
+			"distinct-values",
+			"index-of",
+		]);
 		const column = testUuid("calls-column");
 		const doc = buildDoc({
 			caseTypes: [{ name: "patient", properties: [{ name: "p", label: "P" }] }],
@@ -245,8 +300,7 @@ describe("a function call in a record slot", () => {
 		);
 		if (context === undefined) throw new Error("The column has no slot.");
 		for (const fn of CALL_FUNCTIONS) {
-			// As many arguments as the function takes at least, so the call
-			// itself is what the slot refuses.
+			// Supply the minimum arity to isolate slot availability from argument findings.
 			const arity = FUNCTION_REGISTRY.get(fn)?.minArgs ?? 0;
 			const call: Expression = {
 				kind: "call",
@@ -259,10 +313,11 @@ describe("a function call in a record slot", () => {
 			expect(
 				checkExpression(call, context).errors.some(
 					(error) =>
-						error.code === "arm-unavailable" && error.reason === "call",
+						error.code === "arm-unavailable" &&
+						error.reason === (fn === "device-datetime-default" ? fn : "call"),
 				),
 				fn,
-			).toBe(true);
+			).toBe(!calculatedColumns.has(fn));
 		}
 	});
 });

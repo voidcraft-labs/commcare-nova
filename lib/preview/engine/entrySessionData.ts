@@ -1,3 +1,4 @@
+import { TileGroupingAmbiguityError } from "@/lib/case-store/errors";
 import type { CompletedFormSearch } from "./xpathInstances";
 // lib/preview/engine/entrySessionData.ts
 //
@@ -20,6 +21,7 @@ import type { CompletedFormSearch } from "./xpathInstances";
 import {
 	caseListSessionDatums,
 	entryDatumIds,
+	entryDatumRefs,
 	entrySessionDatums,
 	formLinkProjectionContext,
 	owningModuleOf,
@@ -31,6 +33,14 @@ import {
 	explicitFormCaseSelections,
 	formCaseSelections,
 } from "@/lib/domain/advancedEntryDatums";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
+import {
+	type CaseTileConnectionField,
+	type CaseTileRowLeaf,
+	selectTileConnections,
+	type TileConnectionReader,
+	tileConnectionPredicates,
+} from "@/lib/domain/caseTileConnectionTest";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	entryDatumCaseId,
@@ -39,7 +49,9 @@ import {
 } from "@/lib/domain/entryCaseIdentity";
 import { type DatumRef, datumRefKey } from "@/lib/domain/expression/types";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
+import { routeContainsForm } from "@/lib/domain/listedForms";
 import type {
+	PreviewAndroidLookupReceipt,
 	PreviewCaseChoice,
 	PreviewEntryChoice,
 	PreviewMenuCaseSelection,
@@ -48,7 +60,7 @@ import { previewMenuCaseContext } from "../menuProjection";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate } from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
-import type { XPathInstance } from "../xpath/runtimeValues";
+import type { XPathInstance, XPathNode } from "../xpath/runtimeValues";
 import { dayNumberEpochOf, type EvalContext } from "../xpath/types";
 import { PreviewDataRefusal } from "./dataRefusal";
 import type { SessionDatumValue } from "./formLinkEvaluation";
@@ -68,6 +80,8 @@ export interface EntrySessionInput {
 	/** The saved app the entry's `uuid()` datums are minted in. An app not
 	 *  saved yet has no ids to mint, so those datums stay unvalued. */
 	readonly appId: string | undefined;
+	/** The menu whose entry actually opened the form, including listed forms. */
+	readonly routeModuleUuid?: Uuid;
 	readonly entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	/** The cases the form is bound to, in selection order: the case target. */
 	readonly boundCases: readonly PreviewCaseChoice[];
@@ -75,6 +89,8 @@ export interface EntrySessionInput {
 	readonly entryChoices?: readonly PreviewEntryChoice[];
 	readonly heldEntryValues?: Readonly<Record<string, string>>;
 	readonly openedEntryKey?: string;
+	/** The server-evaluated initial state, before the worker starts editing. */
+	readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 	readonly resumedCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 	readonly openingLookup?: PreviewLookupData;
 	/** The menu's case selections, keyed by the module that chose them. */
@@ -86,6 +102,7 @@ export interface EntrySessionInput {
 	/** What the worker typed into the case list's filter before choosing the
 	 *  case: Core writes `session/data/stringquery` for a step that carries a
 	 *  non-empty last query (`SessionInstanceBuilder.addUserQueryData`). */
+	readonly caseListLookupCounts?: readonly number[];
 	readonly caseListSearchText?: string;
 }
 
@@ -122,6 +139,7 @@ export interface EntrySessionData {
 	readonly selectedCases: Readonly<Record<string, readonly string[]>>;
 	/** What the entry's search returned, which its form and its links read
 	 *  as `results:inline`. */
+	readonly caseListLookupCounts?: readonly number[];
 	readonly searchResults?: SearchResultsSnapshot;
 	readonly searches?: readonly CompletedFormSearch[];
 }
@@ -144,10 +162,12 @@ export function entrySessionData(
 ): EntrySessionData {
 	const ctx = formLinkProjectionContext(doc, {
 		entryMetadataOnly: true,
+		captures: true,
 		renderEntryValues: true,
 		lookupNaming: args.lookupData?.naming,
 	});
-	const moduleUuid = owningModuleOf(ctx, formUuid);
+	const owner = owningModuleOf(ctx, formUuid);
+	const moduleUuid = args.routeModuleUuid ?? owner;
 	if (moduleUuid === undefined || doc.forms[formUuid] === undefined)
 		return {
 			data: {},
@@ -155,6 +175,8 @@ export function entrySessionData(
 			selectedCases: {},
 			reachedCaseIds: new Map(),
 		};
+	if (!routeContainsForm(doc, moduleUuid, formUuid))
+		throw new Error("This form is unavailable from this menu.");
 	const datums = entrySessionDatums(doc, ctx, moduleUuid, formUuid);
 	const ids = entryDatumIds(doc, ctx, moduleUuid, formUuid);
 	if (ids.length !== datums.length)
@@ -202,10 +224,11 @@ export function entrySessionData(
 		data[id] = value.value;
 		values.set(id, value);
 	};
-	/* The form's own module holds the bound cases; any other module holds
-	 * what its menu chose. */
+	/* The entry's main selection supplies the bound cases under the route
+	 * and the form's owner identity. Parent selections use the entry's own
+	 * route-specific datum references. */
 	const chosenCases = (module: Uuid): readonly PreviewCaseChoice[] =>
-		module === moduleUuid
+		module === moduleUuid || module === owner
 			? args.boundCases
 			: (previewMenuCaseContext(menuSource, module, args.menuSelections)
 					.selectedCase?.cases ?? []);
@@ -301,6 +324,7 @@ export function entrySessionData(
 				data,
 				casedb,
 				lookupData: args.lookupData,
+				lookupCounts: args.caseListLookupCounts,
 			};
 			for (const assertion of datum.assertions ?? []) {
 				const test = serializeWire(assertion.test, { target: "preview" }).text;
@@ -358,16 +382,22 @@ export function entrySessionData(
 		const ref = row.refs[0];
 		if (ref?.kind === "worker-record" || ref?.kind === "tile-group-parents") {
 			const value =
-				ref.kind === "tile-group-parents" && datumSelectsSeveral(datums, datum)
+				ref.kind === "tile-group-parents"
 					? groupedParentIds(
 							doc,
 							ref.module,
-							chosenCases(ref.module),
+							tileGroupSelectedIds(datum, data, selectedCases),
 							args.caseDatabase,
 						)
 					: evaluateDatumFunction(
 							serializeWire(datum.function, { target: "preview" }).text,
-							{ session: args.session, data, casedb },
+							{
+								session: args.session,
+								data,
+								casedb,
+								lookupData: args.lookupData,
+								lookupCounts: args.caseListLookupCounts,
+							},
 						);
 			if (ref.kind === "worker-record") {
 				if (supply) reached.set(supply.selection, value);
@@ -405,7 +435,10 @@ export function entrySessionData(
 	for (const row of ids) {
 		const datum = values.get(row.id);
 		if (row.scalar && datum !== undefined)
-			for (const ref of row.refs) datumsByRef[datumRefKey(ref)] = datum.value;
+			for (const ref of entryDatumRefs(row)) {
+				const key = datumRefKey(ref);
+				if (!Object.hasOwn(datumsByRef, key)) datumsByRef[key] = datum.value;
+			}
 	}
 	return {
 		data,
@@ -416,6 +449,9 @@ export function entrySessionData(
 		...(Object.keys(resolvedEntryValues).length && { resolvedEntryValues }),
 		selectedCases,
 		...(newCaseId === undefined ? {} : { newCaseId }),
+		...(args.caseListLookupCounts && {
+			caseListLookupCounts: args.caseListLookupCounts,
+		}),
 		...(args.searches === undefined ? {} : { searches: args.searches }),
 		...(args.searchResults === undefined
 			? {}
@@ -434,7 +470,10 @@ export function entryWalksChoices(doc: BlueprintDoc, formUuid: Uuid): boolean {
 	const form = doc.forms[formUuid];
 	if (form === undefined) return false;
 	if (form.caseSelections !== undefined || form.shadowOf) return true;
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const ctx = formLinkProjectionContext(doc, {
+		entryMetadataOnly: true,
+		captures: true,
+	});
 	const moduleUuid = owningModuleOf(ctx, formUuid);
 	if (moduleUuid === undefined) return false;
 	return entrySessionDatums(doc, ctx, moduleUuid, formUuid).some(
@@ -447,10 +486,57 @@ export interface CaseListStepSession {
 	/** `session/data/<id>` → value for the datums supplied before the list:
 	 * what the list's filter, its Search screen and the search request read. */
 	readonly data: Readonly<Record<string, string>>;
+	/** The entry's completed several-case choices, keyed by their datum. */
+	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
+	readonly caseListLookupCounts?: readonly number[];
+	readonly priorLookupReceipts?: readonly PriorAndroidListLookup[];
 	/** The case chosen in each menu before the list, by that menu's module:
 	 * what a browse list's filter reads its chosen case by
 	 * (`TermBindings.chosenCaseIds`). */
 	readonly chosenCaseIds: Readonly<Record<string, string>>;
+}
+
+export interface PriorAndroidListLookup extends PreviewAndroidLookupReceipt {
+	readonly chosenCaseIds: Readonly<Record<string, string>>;
+	readonly selectedCases: Readonly<Record<string, readonly string[]>>;
+}
+
+function caseListPriorDatums(doc: BlueprintDoc, moduleUuid: Uuid) {
+	if (doc.modules[moduleUuid] === undefined) return [];
+	const ctx = formLinkProjectionContext(doc, {
+		entryMetadataOnly: true,
+		captures: true,
+	});
+	const datums = caseListSessionDatums(doc, ctx, moduleUuid);
+	const ids = entryDatumIds(doc, ctx, moduleUuid);
+	const own = ids.findLastIndex((row) =>
+		row.refs.some(
+			(ref) => ref.kind === "selected-case" && ref.module === moduleUuid,
+		),
+	);
+	const ordered = datums.slice(0, own === -1 ? ids.length : own);
+	if (ids.length !== datums.length)
+		throw new Error(
+			"The case list's datum identities disagree with its session datums.",
+		);
+	return ordered.map((datum, index) => {
+		const row = ids[index];
+		if (row === undefined || row.id !== datum.id)
+			throw new Error(
+				"The case list's datum identities are out of order with its session datums.",
+			);
+		return { datum, row };
+	});
+}
+
+export function earlierCaseListSelections(doc: BlueprintDoc, moduleUuid: Uuid) {
+	return caseListPriorDatums(doc, moduleUuid).flatMap(({ datum, row }) => {
+		if (datum.query !== undefined) return [];
+		const suppliers = row.refs.flatMap((ref) =>
+			ref.kind === "selected-case" ? [ref.module] : [],
+		);
+		return suppliers.length > 0 ? [suppliers] : [];
+	});
 }
 
 /**
@@ -474,19 +560,6 @@ export function caseListStepSession(
 ): CaseListStepSession {
 	if (doc.modules[moduleUuid] === undefined)
 		return { data: {}, chosenCaseIds: {} };
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-	const datums = caseListSessionDatums(doc, ctx, moduleUuid);
-	const ids = entryDatumIds(doc, ctx, moduleUuid);
-	if (ids.length !== datums.length)
-		throw new Error(
-			"The case list's datum identities disagree with its session datums. Both come from one projection; check `entryDatumIds`.",
-		);
-	const own = ids.findLastIndex((row) =>
-		row.refs.some(
-			(ref) => ref.kind === "selected-case" && ref.module === moduleUuid,
-		),
-	);
-	const before = own === -1 ? ids.length : own;
 	const menuSource = { ...doc, caseTypes: doc.caseTypes ?? [] };
 	const casedb = caseDatabaseXPathInstance(
 		args.caseDatabase,
@@ -494,26 +567,47 @@ export function caseListStepSession(
 	);
 	const data: Record<string, string> = Object.create(null);
 	const chosenCaseIds: Record<string, string> = {};
+	const selectedCases: Record<string, readonly string[]> = {};
+	const caseListLookupCounts: number[] = [];
+	const priorLookupReceipts: PriorAndroidListLookup[] = [];
+	const rememberLookup = (choice: PreviewCaseChoice | undefined) => {
+		if (!choice?.androidLookup || choice.androidLookupCount === undefined)
+			return;
+		caseListLookupCounts.push(choice.androidLookupCount);
+		priorLookupReceipts.push({
+			...choice.androidLookup,
+			chosenCaseIds: { ...chosenCaseIds },
+			selectedCases: { ...selectedCases },
+		});
+	};
 	const chosenCases = (module: Uuid): readonly PreviewCaseChoice[] =>
 		previewMenuCaseContext(menuSource, module, args.menuSelections).selectedCase
 			?.cases ?? [];
-	for (const [index, datum] of datums.slice(0, before).entries()) {
-		const row = ids[index];
-		if (row === undefined || row.id !== datum.id)
-			throw new Error(
-				"The case list's datum identities are out of order with its session datums.",
-			);
+	for (const { datum, row } of caseListPriorDatums(doc, moduleUuid)) {
 		if (datum.query !== undefined) continue;
 		const selection = row.refs.filter(
 			(ref): ref is Extract<DatumRef, { kind: "selected-case" }> =>
 				ref.kind === "selected-case",
 		);
 		if (selection.length > 0) {
-			if (!row.scalar) continue;
+			if (!row.scalar) {
+				for (const ref of selection) {
+					const cases = chosenCases(ref.module);
+					if (cases.length > 0) {
+						rememberLookup(cases.find((choice) => choice.androidLookup));
+						selectedCases[datum.id] = cases.map(({ caseId }) => caseId);
+						break;
+					}
+				}
+				continue;
+			}
 			for (const ref of selection) {
 				const chosen = chosenCases(ref.module)[0];
 				if (chosen === undefined) continue;
-				data[datum.id] ??= chosen.caseId;
+				if (data[datum.id] === undefined) {
+					rememberLookup(chosen);
+					data[datum.id] = chosen.caseId;
+				}
 				chosenCaseIds[ref.module] = chosen.caseId;
 			}
 			continue;
@@ -522,11 +616,11 @@ export function caseListStepSession(
 		const ref = row.refs[0];
 		if (ref?.kind === "worker-record" || ref?.kind === "tile-group-parents")
 			data[datum.id] =
-				ref.kind === "tile-group-parents" && datumSelectsSeveral(datums, datum)
+				ref.kind === "tile-group-parents"
 					? groupedParentIds(
 							doc,
 							ref.module,
-							chosenCases(ref.module),
+							tileGroupSelectedIds(datum, data, selectedCases),
 							args.caseDatabase,
 						)
 					: evaluateDatumFunction(
@@ -534,7 +628,15 @@ export function caseListStepSession(
 							{ session: args.session, data, casedb },
 						);
 	}
-	return { data, chosenCaseIds };
+	return {
+		data,
+		chosenCaseIds,
+		...(Object.keys(selectedCases).length > 0 && { selectedCases }),
+		...(caseListLookupCounts.length > 0 && {
+			caseListLookupCounts,
+			priorLookupReceipts,
+		}),
+	};
 }
 
 /**
@@ -591,7 +693,10 @@ export function entryCreatedCaseKeys(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): readonly string[] {
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const ctx = formLinkProjectionContext(doc, {
+		entryMetadataOnly: true,
+		captures: true,
+	});
 	const moduleUuid = owningModuleOf(ctx, formUuid);
 	if (moduleUuid === undefined) return [];
 	const newCaseKey = entryNewCaseKeyNumbering();
@@ -635,6 +740,7 @@ interface EntryExpressionWorld {
 	readonly data: Readonly<Record<string, string>>;
 	readonly casedb: XPathInstance;
 	readonly lookupData?: PreviewLookupData | null;
+	readonly lookupCounts?: readonly number[];
 }
 function evaluateDatumFunction(
 	source: string,
@@ -649,10 +755,15 @@ function evaluateSessionExpression(
 	const instances = new Map<string, XPathInstance>([
 		[
 			"commcaresession",
-			commcareSessionXPathInstance(world.session, { ...world.data }),
+			commcareSessionXPathInstance(
+				world.session,
+				{ ...world.data },
+				world.lookupCounts,
+			),
 		],
 		["casedb", world.casedb],
 		...lookupXPathInstances(world.lookupData ?? null, {
+			fixtureIteration: world.session.fixtureIteration,
 			includeFixtureAliases: true,
 		}),
 	]);
@@ -671,46 +782,168 @@ function evaluateSessionExpression(
 	return evaluate(source, context);
 }
 
-/** Whether the selection a grouped tile's companion reads chooses several
- *  cases. The companion follows its module's own selection datum. */
-function datumSelectsSeveral(
-	datums: ReturnType<typeof entrySessionDatums>,
-	companion: (typeof datums)[number],
-): boolean {
-	const selection = datums.find(
-		(datum) => `${datum.id}_parent_ids` === companion.id,
-	);
-	return selection?.maxSelectValue !== undefined;
+function tileGroupSelectedIds(
+	datum: ReturnType<typeof entrySessionDatums>[number],
+	data: Readonly<Record<string, string>>,
+	selectedCases: Readonly<Record<string, readonly string[]>>,
+) {
+	const selection = datum.tileGroupSelection;
+	if (selection?.maxSelectValue !== undefined)
+		return { several: true, caseIds: selectedCases[selection.id] ?? [] };
+	const chosen = selection && data[selection.id];
+	return { several: false, caseIds: chosen ? [chosen] : [] };
 }
 
 /**
- * A several-case grouped tile's companion: the distinct group keys for
- * the chosen cases, in casedb order, joined by spaces. Core reads the case
- * IDs from the selected-entities instance before extracting those keys.
+ * HQ builds the form's companion as one function datum over casedb.
+ * Relative reads inside its connection predicates reach each candidate,
+ * but current() sees the datum's outer context, which has no index. The
+ * list's separate grouping calculation starts at the row instead.
  */
 function groupedParentIds(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
-	cases: readonly PreviewCaseChoice[],
+	selection: ReturnType<typeof tileGroupSelectedIds>,
 	caseDatabase: CaseDatabaseSnapshot | null,
 ): string {
 	const grouping = doc.modules[moduleUuid]?.caseListConfig?.tile?.grouping;
 	if (grouping === undefined) return "";
-	const chosen = new Set(cases.map((choice) => choice.caseId));
-	const targets = new Map<string, string>();
+	const chosen = new Set(selection.caseIds);
+	// The suite prints selected(join(' ', chosen/@case_id), @case_id)
+	// for several cases. Core trims the candidate and matches between spaces.
+	const selectedText = ` ${selection.caseIds.join(" ")} `;
+	const includesCase = (caseId: string) =>
+		selection.several
+			? selectedText.includes(` ${normalizeCaseScalarTextValue(caseId)} `)
+			: chosen.has(caseId);
+	const predicates = tileConnectionPredicates(
+		grouping.predicates,
+		grouping.test,
+	);
+	type Connection = Record<CaseTileConnectionField, string> & {
+		identifier: string;
+	};
+	const targets = new Map<string, Connection[]>();
 	for (const index of caseDatabase?.indices ?? []) {
-		if (index.identifier !== grouping.identifier || !chosen.has(index.case_id))
+		if (
+			index.depth !== 1 ||
+			(grouping.identifier !== "*" &&
+				index.identifier !== grouping.identifier) ||
+			!includesCase(index.case_id)
+		)
 			continue;
-		targets.set(
-			index.case_id,
-			grouping.key === "case-type" ? index.target_case_type : index.ancestor_id,
-		);
+		const values = {
+			identifier: index.identifier,
+			"connected-case": normalizeCaseScalarTextValue(index.ancestor_id),
+			"case-type": index.target_case_type,
+			relationship: index.relationship,
+		};
+		const connections = targets.get(index.case_id) ?? [];
+		connections.push(values);
+		targets.set(index.case_id, connections);
 	}
-	const distinct: string[] = [];
+	const distinct = new Set<string>();
+	let casesById: ReadonlyMap<string, XPathNode> | undefined;
+	// Core supplies a blank node when a named connection is missing. A
+	// wildcard simply receives the connections present on the case.
+	const missing =
+		grouping.identifier === "*"
+			? []
+			: [
+					{
+						identifier: grouping.identifier,
+						"connected-case": "",
+						"case-type": "",
+						relationship: "",
+					},
+				];
 	for (const row of caseDatabase?.rows ?? []) {
-		const target = targets.get(row.case_id);
-		if (target !== undefined && !distinct.includes(target))
-			distinct.push(target);
+		if (!includesCase(row.case_id)) continue;
+		const connections = targets.get(row.case_id) ?? missing;
+		const caseNode = () => {
+			casesById ??= new Map(
+				caseDatabaseXPathInstance(caseDatabase, doc.caseTypes ?? [])
+					.root()
+					.children("casedb")[0]
+					?.children("case")
+					.map((node) => [
+						String(node.attributes("case_id")[0]?.value()),
+						node,
+					]),
+			);
+			return casesById.get(row.case_id);
+		};
+		const readConnection = (connection: Connection): TileConnectionReader => {
+			const readLeaves = (field: CaseTileRowLeaf): readonly XPathNode[] => {
+				const current = caseNode();
+				if ("connection" in field) {
+					if (field.fromCase) return [];
+					const name =
+						field.connection === "*" ? connection.identifier : field.connection;
+					const siblings = current?.children("index")[0]?.children(name) ?? [];
+					const selected = field.filters
+						? selectTileConnections(siblings, field.filters, (sibling) =>
+								readConnection({
+									identifier: sibling.name,
+									"connected-case": xpathToString(sibling.value()),
+									"case-type": xpathToString(
+										sibling.attributes("case_type")[0]?.value() ?? "",
+									),
+									relationship: xpathToString(
+										sibling.attributes("relationship")[0]?.value() ?? "",
+									),
+								}),
+							)
+						: siblings;
+					const attribute = field.indexAttribute;
+					return attribute
+						? selected.flatMap((index) => index.attributes(attribute))
+						: selected;
+				}
+				return (
+					(field.attribute
+						? current?.attributes(field.name)
+						: current?.children(field.name)) ?? []
+				);
+			};
+			const currentValue = (attribute: string | undefined) => {
+				if (attribute === undefined) return connection["connected-case"];
+				if (attribute === "case_type") return connection["case-type"];
+				if (attribute === "relationship") return connection.relationship;
+			};
+			return {
+				value(field) {
+					if (typeof field === "string") return connection[field];
+					if (
+						"connection" in field &&
+						field.connection === "*" &&
+						!field.fromCase &&
+						!field.filters
+					)
+						return currentValue(field.indexAttribute);
+					const leaves = readLeaves(field);
+					if ("connection" in field && leaves.length > 1)
+						throw new TileGroupingAmbiguityError();
+					return leaves[0] && xpathToString(leaves[0].value());
+				},
+				count(field) {
+					if (
+						"connection" in field &&
+						field.connection === "*" &&
+						!field.fromCase &&
+						!field.filters
+					)
+						return currentValue(field.indexAttribute) === undefined ? 0 : 1;
+					return readLeaves(field).length;
+				},
+			};
+		};
+		for (const values of selectTileConnections(
+			connections,
+			predicates,
+			readConnection,
+		))
+			distinct.add(values[grouping.key ?? "connected-case"]);
 	}
-	return distinct.join(" ");
+	return [...distinct].join(" ");
 }

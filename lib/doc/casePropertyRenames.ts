@@ -9,22 +9,34 @@ import {
 	blueprintDocSchema,
 	CASE_SCALAR_PROPERTY_NAMES,
 	casePropertyOptionTranslationUnitId,
+	caseWriteKeyOf,
 	collectTranslationUnits,
 	mapCasePropertiesInProse,
 	materializableCaseTypes,
+	sameCaseWriteKey,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
 import {
+	followsRestoredWritePath,
+	linkedWritePropertyScope,
+} from "@/lib/domain/caseWriteViews";
+import {
 	columnPropertyBindings,
+	nameAfterReachedPropertyRename,
 	reachedPropertyRename,
 } from "@/lib/domain/columnRelation";
-import { mapCasePropertiesInExpression } from "@/lib/domain/expression/rewrite";
+import {
+	type CaseEffectPropertyNameResolver,
+	mapCasePropertiesInExpression,
+} from "@/lib/domain/expression/rewrite";
+import { formNodeKey } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { moduleCaseProperties } from "./moduleCaseProperties";
 import {
+	renamedCaseOperationProperty,
 	rewriteFieldReferenceSlots,
 	rewriteFormReferenceSlots,
 	rewriteModuleCaseRefs,
@@ -41,6 +53,7 @@ export type CasePropertyRenamePlanIssueReason =
 	| "source-missing"
 	| "occupied-destination"
 	| "related-read-changes-meaning"
+	| "shared-write-changes-meaning"
 	| "shared-menu-property";
 
 export interface CasePropertyRenamePlanIssue {
@@ -56,9 +69,11 @@ export interface CasePropertyRenamePlanIssue {
 export class CasePropertyRenamePlanError extends Error {
 	constructor(readonly issue: CasePropertyRenamePlanIssue) {
 		super(
-			issue.dependent
-				? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
-				: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,
+			issue.reason === "shared-write-changes-meaning"
+				? `A linked write in ${issue.dependent} saves ${issue.from} on whichever case the link reaches. Review that write before renaming the property.`
+				: issue.dependent
+					? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
+					: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,
 		);
 		this.name = "CasePropertyRenamePlanError";
 	}
@@ -197,6 +212,37 @@ export function planCasePropertyRenames(
 			if (conflict !== undefined) return { ok: false, issue: conflict };
 		}
 	}
+	for (const form of Object.values(doc.forms)) {
+		for (const op of form.caseOperations ?? []) {
+			for (const write of op.writes ?? []) {
+				if (!followsRestoredWritePath(write)) continue;
+				const scope = linkedWritePropertyScope(
+					doc,
+					form.uuid,
+					op,
+					write,
+					relations,
+				);
+				if (
+					!nameAfterReachedPropertyRename(write.property, scope, newName)
+						.conflict
+				)
+					continue;
+				for (const type of scope.types) {
+					const i = sources.get(pairKey(type, write.property));
+					if (i !== undefined)
+						return {
+							ok: false,
+							issue: {
+								...issue(mutation.renames[i], i, "shared-write-changes-meaning")
+									.issue,
+								dependent: form.name,
+							},
+						};
+				}
+			}
+		}
+	}
 	for (const [entity, owners] of [
 		["field", doc.fields],
 		["form", doc.forms],
@@ -261,10 +307,44 @@ export function planCasePropertyRenames(
 	};
 }
 
-/** Build the exact inverse command for undo history. */
+/**
+ * Build the exact inverse command for undo history: the inverse relation,
+ * and each write whose reading's mark (`CaseOperationWrite.reservedName`)
+ * `mutation` dropped on its way from `before` to `after`
+ * (`mutations/referenceRewrites.ts` drops it from a held write the rename
+ * renames), named by its key in `before`, which is its key once the inverse
+ * has renamed it back. The mark is no editor's to state, so the inverse
+ * carries it, and the undo leaves the write as the reading held it. A write
+ * keeps its place in its operation across a rename, so it is found by its
+ * operation and position.
+ */
 export function invertCasePropertyRenameMutation(
 	mutation: RenameCasePropertiesMutation,
+	before: BlueprintDoc,
+	after: BlueprintDoc,
 ): RenameCasePropertiesMutation {
+	const reservedNameWrites: NonNullable<
+		RenameCasePropertiesMutation["reservedNameWrites"]
+	>[number][] = [];
+	for (const [formUuid, form] of Object.entries(before.forms)) {
+		for (const operation of form.caseOperations ?? []) {
+			const writes = operation.writes ?? [];
+			if (!writes.some((write) => write.reservedName === true)) continue;
+			const later = after.forms[formUuid]?.caseOperations?.find(
+				({ uuid }) => uuid === operation.uuid,
+			)?.writes;
+			for (const [index, write] of writes.entries()) {
+				if (write.reservedName !== true) continue;
+				const now = later?.[index];
+				if (now === undefined || now.reservedName === true) continue;
+				reservedNameWrites.push({
+					formUuid: form.uuid,
+					operationUuid: operation.uuid,
+					key: caseWriteKeyOf(write),
+				});
+			}
+		}
+	}
 	return {
 		kind: "renameCaseProperties",
 		renames: mutation.renames.map(({ caseType, from, to }) => ({
@@ -272,7 +352,42 @@ export function invertCasePropertyRenameMutation(
 			from: to,
 			to: from,
 		})),
+		...(reservedNameWrites.length > 0 && { reservedNameWrites }),
 	};
+}
+
+/** The write `entry` names in `doc`, if its form and operation hold one. */
+function reservedNameWriteOf(
+	doc: BlueprintDoc,
+	entry: NonNullable<
+		RenameCasePropertiesMutation["reservedNameWrites"]
+	>[number],
+) {
+	return doc.forms[entry.formUuid]?.caseOperations
+		?.find(({ uuid }) => uuid === entry.operationUuid)
+		?.writes?.find((write) =>
+			sameCaseWriteKey(caseWriteKeyOf(write), entry.key),
+		);
+}
+
+/**
+ * Give each write `mutation.reservedNameWrites` names the reading's mark,
+ * once the rename has given every write its new key. Only the inverse an
+ * undo records names any (`invertCasePropertyRenameMutation`). History
+ * outlives the writes it names: a co-member's or the chat agent's edit may
+ * have removed a named write, its case change or its form since the rename,
+ * and an entry naming no write is nothing to restore, so the undo still
+ * renames back what remains. A mark given to a write that turns out not to
+ * need it goes in the same batch (`mutations/index.ts::dropUnneededCaseWriteMarks`).
+ */
+export function applyReservedNameWrites(
+	draft: Draft<BlueprintDoc>,
+	mutation: RenameCasePropertiesMutation,
+): void {
+	for (const entry of mutation.reservedNameWrites ?? []) {
+		const write = reservedNameWriteOf(draft as unknown as BlueprintDoc, entry);
+		if (write !== undefined) write.reservedName = true;
+	}
 }
 
 /**
@@ -303,12 +418,46 @@ export function rewriteCasePropertyCarriers(
 	resolve: (caseType: string, property: string) => string | undefined,
 ): void {
 	const relationTypes = caseTypesWithRelations(doc);
+	// Snapshot the written names before rewriting any slot. A formula and
+	// its bind follow the same write, even during a simultaneous rename.
+	const caseEffectRenames = new Map<string, string>();
+	for (const [module, formUuids] of Object.entries(doc.formOrder)) {
+		for (const formUuid of formUuids) {
+			const form = doc.forms[formUuid];
+			if (form === undefined) continue;
+			for (const operation of form.caseOperations ?? []) {
+				for (const write of operation.writes ?? []) {
+					const renamed = renamedCaseOperationProperty(form, operation, write, {
+						doc,
+						caseTypes: relationTypes,
+						moduleCaseType: doc.modules[module]?.caseType,
+						resolveCaseProperty: resolve,
+					});
+					if (renamed === write.property) continue;
+					caseEffectRenames.set(
+						formNodeKey({
+							kind: "form-case-effect",
+							operation: operation.uuid,
+							via: write.via?.map(({ identifier }) => identifier),
+							facet: { role: "property", name: write.property },
+						}),
+						renamed,
+					);
+				}
+			}
+		}
+	}
+	const resolveCaseEffect: CaseEffectPropertyNameResolver | undefined =
+		caseEffectRenames.size === 0
+			? undefined
+			: (node) => caseEffectRenames.get(formNodeKey(node));
 	const translationUnitsBefore = new Map(
 		collectTranslationUnits(doc).map((unit) => [unit.id, unit]),
 	);
 	for (const field of Object.values(doc.fields)) {
 		rewriteFieldReferenceSlots(field, {
 			resolveCaseProperty: resolve,
+			resolveCaseEffect,
 			caseTypes: relationTypes,
 		});
 	}
@@ -323,7 +472,9 @@ export function rewriteCasePropertyCarriers(
 				if (renamed) assignment.property = renamed;
 			}
 			rewriteFormReferenceSlots(form, {
+				doc,
 				resolveCaseProperty: resolve,
+				resolveCaseEffect,
 				caseTypes: relationTypes,
 				...(moduleCaseType !== undefined && { moduleCaseType }),
 			});
@@ -386,6 +537,7 @@ export function rewriteCasePropertyCarriers(
 							expression,
 							resolve,
 							doc.caseTypes ?? [],
+							resolveCaseEffect,
 						),
 					);
 				}

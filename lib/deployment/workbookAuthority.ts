@@ -11,6 +11,7 @@ import {
 import type { PublishedLookupTableLock } from "@/lib/lookup/managed";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import { destinationOwnerDigestInTransaction } from "./destinationRowOwners";
+import { retainedLookupOwnerDigest } from "./lookupJsonSourceAdoption";
 import type { DeploymentScope, DeploymentTargetKey } from "./store";
 
 export type WorkbookTableIntent = {
@@ -19,6 +20,7 @@ export type WorkbookTableIntent = {
 	rowsRevision: string;
 	isGlobal: boolean;
 	assignment?: AssignmentWitness["tables"][number];
+	retainedOwnerDigest?: string;
 };
 
 export interface WorkbookAuthority {
@@ -82,6 +84,17 @@ export async function workbookAuthorityMatches(
 			planned.rowsRevision !== table.rowsRevision
 		)
 			return false;
+		if (planned.retainedOwnerDigest !== undefined) {
+			if (
+				(await retainedLookupOwnerDigest(
+					tx,
+					scope.projectId,
+					table.id,
+					target,
+				)) !== planned.retainedOwnerDigest
+			)
+				return false;
+		}
 		if (!planned.isGlobal) {
 			if (!planned.assignment) return false;
 			const local = await destinationOwnerDigestInTransaction(

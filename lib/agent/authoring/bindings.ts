@@ -1,3 +1,4 @@
+import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { formUserProperty } from "@/lib/commcare/xpath/referenceBindings";
 import {
 	computeFieldPath,
@@ -12,7 +13,6 @@ import {
 	caseSelectionCardinality,
 	effectiveCaseTypes,
 	type FieldKind,
-	isSearchAnswerInput,
 	type Module,
 	menuWithInheritedCaseSettings,
 	moduleUuidOfForm,
@@ -34,6 +34,7 @@ import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
 	type Choice,
+	type FormNodeRef,
 	type Literal,
 	type RelationPath,
 	type Term,
@@ -43,6 +44,7 @@ import { formRecordScope } from "@/lib/domain/formRecordScope";
 import {
 	caseReferenceText,
 	HASHTAG_SEGMENT_SOURCE,
+	isSearchHashtagAddress,
 	readCaseReference,
 } from "@/lib/domain/hashtagSegments";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
@@ -249,6 +251,7 @@ export interface AuthoringScopeOptions {
 	operations?: readonly { uuid: Uuid; name: string }[];
 	tableId?: string;
 	candidateCaseType?: string;
+	deviceRecordRow?: boolean;
 	selectedCaseType?: string;
 	patternMatching?: true;
 	ownerValues?: boolean;
@@ -274,8 +277,32 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 		return this.options.formUuid;
 	}
 	readonly typeContext: RecordQueryContext;
+	/** Names filterable steps of a case change in the containing form. */
+	caseChangePath(node: FormNodeRef) {
+		const { doc, formUuid } = this.options;
+		const form =
+			formUuid === undefined ? undefined : formExpressionFacts(doc, formUuid);
+		if (form === undefined) return [];
+		const projection = formNodeProjection(doc, form, {
+			surface: "authoring",
+			tolerateInvalidCaseLayout: true,
+		});
+		const path = projection.graph.path(node);
+		const steps: { node: FormNodeRef; name: string }[] = [];
+		let name = "";
+		for (const node of path ?? []) {
+			const step = projection.step(node);
+			if (step === undefined) return [];
+			name += `/${step.attribute ? "@" : ""}${step.name}`;
+			steps.push({ node, name });
+		}
+		return steps;
+	}
 	get currentCaseType() {
 		return this.options.currentCaseType;
+	}
+	get deviceRecordRow() {
+		return this.options.deviceRecordRow;
 	}
 	private readonly formCaseTypes: ReadonlySet<string> | undefined;
 	readonly fields: readonly NamedAuthoringField[];
@@ -308,13 +335,11 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			(formUuid
 				? formExpressionFacts(doc, formUuid)?.searchInputs
 				: undefined) ??
-			(module?.caseListConfig?.searchInputs ?? [])
-				.filter(isSearchAnswerInput)
-				.map((input) => ({
-					uuid: input.uuid,
-					name: input.name,
-					data_type: searchInputRuntimeValueType(input),
-				}));
+			(module?.caseListConfig?.searchInputs ?? []).map((input) => ({
+				uuid: input.uuid,
+				name: input.name,
+				data_type: searchInputRuntimeValueType(input),
+			}));
 		this.tables = options.tables ?? [];
 		const lookupTables = new Map(
 			this.tables.map((table) => [table.id, lookupReadTypes(table)]),
@@ -767,6 +792,9 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			...this.options,
 			currentCaseType: caseType,
 			tableId: undefined,
+			deviceRecordRow: true,
+			candidateCaseType: undefined,
+			selectedCaseType: undefined,
 		});
 	}
 	forRows(caseType: string): AuthoringScope {
@@ -782,6 +810,7 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 		return new AuthoringScope({
 			...this.options,
 			tableId: this.table(tableId).id,
+			deviceRecordRow: false,
 		});
 	}
 	private printReference(term: Term): string | undefined {
@@ -807,9 +836,14 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			const input = this.inputs.find(
 				(input) => input.uuid === term.searchInputUuid,
 			);
-			return input
-				? `#search/${input.supplierId === undefined ? "" : `${input.supplierId}/`}${input.name}`
-				: undefined;
+			if (!input) return undefined;
+			const qualified = input.supplierId !== undefined;
+			const address = qualified
+				? `${input.supplierId}/${input.name}`
+				: input.name;
+			return isSearchHashtagAddress(address, qualified)
+				? `#search/${address}`
+				: `search(${quote(input.uuid)})`;
 		}
 		if (term.kind === "session-user-property") {
 			const property = this.options.doc.userProperties?.[term.userPropertyUuid];

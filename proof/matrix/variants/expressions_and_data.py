@@ -13,7 +13,9 @@ The changes of holding rows put in a use Nova holds where no base holds one: on 
 ``language``'s calculation; on ``hq-case-lists`` a display condition on Patients' ``visit_note`` or ``notes``, one of
 them beside the list made to choose several patients; on ``hq-search`` one on ``visit_summary`` of the Visits menu's
 Followup Form, which its inline search opens, or a column of that menu's list, each beside a Search field the change
-gives the menu where it reads one.
+gives the menu where it reads one; on ``hq-advanced`` a Hidden Value of Member visits' advanced form reading
+``session/data/fingerprintquery``, beside companion lookups on its selection steps' case lists, a computed value of
+that name, or both.
 """
 
 from __future__ import annotations
@@ -191,6 +193,92 @@ def fingerprint_query_two_result_guard(authoring, app_id):
     read = f"{SESSION}/data/fingerprintquery"
     _language(authoring, app_id, f"if(count({read}) = 2, 'No lookup result', string({read}[2]))",
               "fingerprint-query-two-result-guard")
+
+
+def _companion_lookup(authoring, app_id, menu, name):
+    """The case list of the menu at ``menu`` given an Android companion lookup, as HQ's Case List page saves one:
+    switched on, with its action, its name, and the arguments and response names of
+    ``proof/editors/test_case_list_lookup_page.py::LOOKUP``."""
+    for pointer, value in (
+        (f"/modules/{menu}/case_details/short/lookup_enabled", True),
+        (f"/modules/{menu}/case_details/short/lookup_action", "org.example.SCAN"),
+        (f"/modules/{menu}/case_details/short/lookup_name", name),
+        (f"/modules/{menu}/case_details/short/lookup_extras", [
+            {"key": "visit_mode", "value": "'followup'"},
+            {"key": "visit_limit", "value": "1 + 2"},
+        ]),
+        (f"/modules/{menu}/case_details/short/lookup_responses", [{"key": "first"}, {"key": "second"}]),
+    ):
+        ops.set_json(authoring, app_id, pointer, value)
+
+
+def _member_visit_values(authoring, app_id, values, what):
+    """``hq-advanced``: Member visits' advanced form given a Hidden Value of each ``(name, calculation)`` of
+    ``values`` after ``notes``, the session instance declared as the form builder declares it."""
+    from lxml import etree
+
+    def edit(root, _held):
+        _declare(root, "commcaresession", "jr://instance/session")
+        data, = root.xpath("//*[local-name()='model']/*[local-name()='instance'][not(@id)]/*")
+        after = _bind(root, "/data/notes")
+        for name, calculation in values:
+            data.append(etree.Element(f"{{{etree.QName(data).namespace}}}{name}"))
+            bind = etree.Element(f"{{{XFORMS}}}bind")
+            bind.set("nodeset", f"/data/{name}")
+            bind.set("calculate", calculation)
+            after.addnext(bind)
+            after = bind
+        return None
+
+    ops.set_form_source(authoring, app_id, 1, 0, edit, what=what)
+
+
+def _member_visit_opening_value(authoring, app_id):
+    """``hq-advanced``: Member visits' advanced form opened with the computed value ``fingerprintquery``."""
+    ops.set_json(authoring, app_id, "/modules/1/forms/0/arbitrary_datums", [
+        {"doc_type": "ArbitraryDatum", "datum_id": "fingerprintquery", "datum_function": "'Clinic A'"},
+    ])
+
+
+# The calculations HQ saves and Android runs in
+# ``proof/android/test_case_list_lookup.py::test_computed_datum_precedes_companion_count_of_the_same_name``: every
+# value the slot holds, and the opening value found by a filter.
+_OPENING_VALUE_READS = (
+    ("observed", f"concat(count({SESSION}/data/fingerprintquery), ':', string({SESSION}/data/fingerprintquery[1]),"
+                 f" ':', string({SESSION}/data/fingerprintquery[2]))"),
+    ("chosen_opening", f"count({SESSION}/data/fingerprintquery[. = 'Clinic A'][1])"),
+)
+
+
+def member_visit_reads_both_companion_counts(authoring, app_id):
+    """Both selection steps of Member visits' advanced form (a household, then a member) with a companion lookup, and
+    the form reading the ordered counts the two give, each position under a count guard, as
+    ``proof/android/test_case_list_lookup.py::test_parent_and_child_companions_supply_an_ordered_sequence_of_counts``
+    saves it in HQ and runs it on Android."""
+    read = f"{SESSION}/data/fingerprintquery"
+    _companion_lookup(authoring, app_id, 0, "Find a household")
+    _companion_lookup(authoring, app_id, 1, "Find a member")
+    _member_visit_values(authoring, app_id, [(
+        "lookup_report",
+        f"concat(count({read}), ':', if(count({read}) >= 1, string({read}[1]), '-'),"
+        f" ':', if(count({read}) >= 2, string({read}[2]), '-'))",
+    )], "member-visit-reads-both-companion-counts")
+
+
+def member_visit_reads_its_opening_value(authoring, app_id):
+    """Member visits' advanced form opened with a computed value named ``fingerprintquery``, which no companion
+    lookup shares, and reading it by position and by a filter."""
+    _member_visit_opening_value(authoring, app_id)
+    _member_visit_values(authoring, app_id, _OPENING_VALUE_READS, "member-visit-reads-its-opening-value")
+
+
+def member_visit_reads_its_opening_value_beside_companion_results(authoring, app_id):
+    """The same opening value and reads, the household step's case list given a companion lookup whose results follow
+    the opening value in the one slot."""
+    _companion_lookup(authoring, app_id, 0, "Find a household")
+    _member_visit_opening_value(authoring, app_id)
+    _member_visit_values(authoring, app_id, _OPENING_VALUE_READS,
+                         "member-visit-reads-its-opening-value-beside-companion-results")
 
 
 def window_width_in_form_logic(authoring, app_id):
@@ -469,6 +557,62 @@ def standalone_search_detail_with_multiple_choices(authoring, app_id):
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
 
 
+def standalone_search_detail_with_fixed_text(authoring, app_id):
+    """A long-only field guarding the roster, with fixed text for a Search result and for an ordinary case."""
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/case_details/long/columns/-",
+        _calculated_column(
+            "Found by",
+            "if(count(current()/../../results) > 0, 'Search result', 'Unsearched case')",
+        ),
+    )
+
+
+def standalone_search_result_calculation_of_two_answers(authoring, app_id):
+    """A long-only field combining a Search result's name with two submitted answers, and the name alone for an
+    ordinary case, as ``proof/webapps/test_search.py`` saves it in HQ's Case List page and runs it in Web Apps
+    (``test_search_result_calculation_combines_the_row_with_two_submitted_fields``)."""
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    district = "instance('search-input:results')/input/field[@name = 'district']"
+    result = (
+        f"concat(./case_name, ': ', string({village}), ': ', "
+        f"if(count({district}) > 0, string({district}), 'any district'))"
+    )
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
+    ops.set_json(
+        authoring,
+        app_id,
+        "/modules/0/case_details/long/columns/-",
+        _calculated_column(
+            "Search inputs",
+            f"if(count(current()/../../results) > 0, {result}, concat('Local: ', ./case_name))",
+        ),
+    )
+
+
+def standalone_search_result_calculation_search_only(authoring, app_id):
+    """The same combination of a Search result's name with two submitted answers, the district's absence included,
+    as an unguarded long-only field and as the list's calculated column, so each shows only on Search results, as
+    ``proof/webapps/test_search.py::test_search_result_calculation_combines_the_row_with_two_submitted_fields``
+    (``search-only-detail``) saves it in HQ's Case List page and runs it in Web Apps."""
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    district = "instance('search-input:results')/input/field[@name = 'district']"
+    result = (
+        f"concat(./case_name, ': ', string({village}), ': ', "
+        f"if(count({district}) > 0, string({district}), 'any district'))"
+    )
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
+    ops.set_json(
+        authoring, app_id, "/modules/0/case_details/long/columns/-", _calculated_column("Search inputs", result),
+    )
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/columns/1/field", result)
+
+
 # Expressions --------------------------------------------------------------------------------------------------------
 
 
@@ -485,6 +629,21 @@ def location_data_no_property_takes(authoring, app_id):
 def text_ordered_comparison(authoring, app_id):
     """A calculation ordering a text answer against text (``/data/code < 'm'``), which Core compares as numbers."""
     _language(authoring, app_id, "if(/data/code < 'm', 'early', 'late')", "text-ordered-comparison")
+
+
+def date_and_time_ordered_against_today(authoring, app_id):
+    """A calculation ordering the date-and-time answer ``started_at`` against ``today()``, which Core orders by each
+    side's day (``XPathCmpExpr.evalRaw`` through ``FunctionUtils.toNumeric``); acceptance reads it again after the
+    split that joins the question from a date and a time (``fixed-point/split``)."""
+    _language(authoring, app_id, "if(/data/started_at > today(), 'later', 'not later')",
+              "date-and-time-ordered-against-today")
+
+
+def day_of_a_date_and_time_equal_to_today(authoring, app_id):
+    """A calculation comparing ``date(/data/started_at)`` with ``today()``, which Core compares by each side's ISO day
+    (``XPathEqExpr.testEquality`` through ``FunctionUtils.toString``); acceptance reads it again after the split."""
+    _language(authoring, app_id, "if(date(/data/started_at) = today(), 'today', 'another day')",
+              "day-of-a-date-and-time-equal-to-today")
 
 
 def assembled_text_ordered_against_a_literal(authoring, app_id):
@@ -505,15 +664,23 @@ def three_parts_assembled_for_ordering(authoring, app_id):
 
 
 def text_with_literal_prefix_ordered_against_text(authoring, app_id):
-    """A literal prefix is outside the admitted answer-leading assembly."""
+    """A literal prefix before the answer preserves Core's numeric ordering."""
     _language(authoring, app_id, "if(concat('prefix', /data/code) < 'm', 'early', 'late')",
               "text-with-literal-prefix-ordered-against-text")
 
 
 def text_with_literal_prefix_greater_than_text(authoring, app_id):
-    """The greater-than comparison remains outside the admitted hidden calculation shape."""
+    """A literal prefix under greater-than preserves Core's numeric ordering."""
     _language(authoring, app_id, "if(concat('prefix', /data/code) > 'm', 'early', 'late')",
               "text-with-literal-prefix-greater-than-text")
+
+
+def finished_after_a_time_finer_than_a_millisecond(authoring, app_id):
+    """A calculation comparing ``finished_at`` with a time written to a ten-thousandth of a second, which Core
+    compares as it compares any date and time (``XPathCmpExpr``, ``FunctionUtils.toNumeric``) and Nova's checker
+    keeps to the millisecond."""
+    _language(authoring, app_id, "if(/data/finished_at > '2020-01-01T10:00:00.1234', 'later', 'not later')",
+              "finished-after-a-time-finer-than-a-millisecond")
 
 
 def choice_name_on_a_lookup_select(authoring, app_id):
@@ -1397,3 +1564,51 @@ def has_own_property_table(authoring, app_id):
 def proto_table_read_by_a_form(authoring, app_id):
     """A table tagged ``__proto__`` a form reads, whose declaration HQ's form builder drops (finding 79)."""
     _table_read_by_a_form(authoring, app_id, "__proto__", "proto-table")
+
+
+def _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id):
+    """The advanced form of Member visits keeps an opening value named ``fingerprintquery`` and links back to
+    itself when the companion slot holds more than one node. Core evaluates the link after the opening value is
+    computed, so the slot holds the value first and any lookup counts after it (``SessionInstanceBuilder.addDatums``
+    before ``addUserQueryData``)."""
+    form = "/modules/1/forms/0"
+    ops.set_json(
+        authoring,
+        app_id,
+        f"{form}/arbitrary_datums",
+        [{"doc_type": "ArbitraryDatum", "datum_id": "fingerprintquery", "datum_function": "'Clinic A'"}],
+    )
+    ops.set_json(authoring, app_id, f"{form}/post_form_workflow", "form")
+    ops.set_json(
+        authoring,
+        app_id,
+        f"{form}/form_links",
+        [
+            {
+                "doc_type": "FormLink",
+                "xpath": f"count({SESSION}/data/fingerprintquery) > 1",
+                "form_id": {"$form": [1, 0]},
+                "form_module_id": {"$menu": 1},
+                "module_unique_id": None,
+                "datums": [],
+            }
+        ],
+    )
+
+
+def link_reads_the_opening_value_named_for_the_companion_slot(authoring, app_id):
+    """The link of ``_link_beside_an_opening_value_named_fingerprintquery`` on an entry whose lists offer no
+    companion lookup: the slot holds the opening value alone."""
+    _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id)
+
+
+def link_reads_the_counts_beside_an_opening_value_named_for_them(authoring, app_id):
+    """The link of ``_link_beside_an_opening_value_named_fingerprintquery`` where Member visits' list offers a
+    companion lookup, whose counts follow the opening value in the slot."""
+    short = "/modules/1/case_details/short"
+    ops.set_json(authoring, app_id, f"{short}/lookup_enabled", True)
+    ops.set_json(authoring, app_id, f"{short}/lookup_action", "org.nova.proof.CASE_LOOKUP")
+    ops.set_json(authoring, app_id, f"{short}/lookup_name", "Find a member")
+    ops.set_json(authoring, app_id, f"{short}/lookup_extras", [{"key": "mode", "value": "'members'"}])
+    ops.set_json(authoring, app_id, f"{short}/lookup_responses", [{"key": "first"}])
+    _link_beside_an_opening_value_named_fingerprintquery(authoring, app_id)

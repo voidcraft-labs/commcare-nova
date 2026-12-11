@@ -53,8 +53,8 @@ regardless of which order the worker’s case data arrives in.
 
 In a case or Project data table choice filter, **Position source** can also
 refer to a question outside a repeat. The question has position 0 even when
-its answer is blank. This keeps imported filters that refer to that question's
-position.
+its answer is blank. This keeps filters brought in from CommCare HQ that refer to that
+question's position.
 
 Choices use the cases already available to the worker. A filter narrows that
 set; it does not fetch additional cases or change access. If location-based
@@ -82,6 +82,15 @@ CommCare HQ's form designer also needs the **Lookup Tables** privilege to edit
 these dynamic choices, even though the choices come from cases rather than a
 data table.
 
+## Use answers from a repeating section
+
+A question brought in from HQ can offer the rows the worker has entered in a
+repeating section. For example, a worker can enter household members and then
+choose one by name later in the form. The source can use different answers in
+each row for the displayed label and the saved value. If the source points to
+an ordinary visible group, CommCare cannot build that form. Using the repeat
+itself as the source lets CommCare keep each row's answers together.
+
 ## Save attendance for existing members
 
 You can ask Nova for one checklist that updates each selected member. The
@@ -101,5 +110,10 @@ Use **Add form → Open an existing form** to give a form another place in the a
 Each entry can have its own name, icon, opening choices, finish button and destination after submission. **Open shared questions** takes you to the original form. A change there reaches every entry that opens it. Whether an entry asks for the device location follows the original form too, so set it there.
 
 **Cases this form uses** shows the records in the order the worker will supply them. You can choose a different list for a shared choice, add another choice, or leave out one that the questions and record changes do not use. **Restore a shared choice** brings back a choice you left out. You can give each entry a Preview run to follow its own route through the same questions.
+
+A shared entry can also calculate its own case ID. If that ID reaches a different
+case type, the shared form keeps the case’s type and writes to the case the
+worker opened. You can follow the entry in Preview to check where its answers
+are saved.
 
 If an entry should open a different form, choose it under **Form this entry opens**. The entry takes the new form’s opening choices, followed by its own extra choices. It keeps its calculated values and adds the ones the new form supplies.

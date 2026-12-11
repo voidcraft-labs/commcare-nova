@@ -12,14 +12,22 @@ import type {
 	FormExpressionFacts,
 } from "@/lib/domain/expression/context";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
-import type { Expression } from "@/lib/domain/expression/types";
+import { searchIndexedTemporalValue } from "@/lib/domain/expression/searchIndexedComparison";
+import {
+	type Expression,
+	isSearchChoiceSlot,
+} from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { recordFromEntries } from "@/lib/domain/records";
 import { type SourceTable, tableOf } from "../../sourceKeys";
 import { inlineSearchInstance } from "../../suite/case-search/types";
 import { inventoryIndex } from "../../surface/inventory";
 import { rethrowWorkStop } from "../../workMeter";
-import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
+import {
+	anyNameTest,
+	type FormSyntax,
+	literalInstanceId,
+} from "../../xpath/formSyntax";
 import {
 	CSQL_QUERY_FUNCTIONS,
 	CSQL_VALUE_FUNCTIONS,
@@ -216,6 +224,13 @@ export interface SurfaceUseFacts {
 	 *  the menu itself (`inline`), a child menu whose parent selection
 	 *  chooses a case from that menu's list (`child-of-inline`), or neither. */
 	readonly menu: "inline" | "child-of-inline" | "other";
+	/** Whether the slot's menu has a search of its own (`effectiveCaseSearchConfig`). */
+	readonly ownSearch?: boolean;
+	/** The stored key the slot's text was read from (`PendingExpression.key`),
+	 *  which tells apart two places one slot stands for: a case list's filter
+	 *  (`schema:Detail.filter`) and a detail tab's nodeset filter
+	 *  (`schema:DetailTab.nodeset_filter`), both read as `case_list_filter`. */
+	readonly wireKey?: string;
 	/** The source the slot's form declares for each instance id it names, by
 	 *  id; empty outside a form. */
 	readonly instanceSources: ReadonlyMap<string, string>;
@@ -249,7 +264,7 @@ function sessionUse(
 	steps: readonly string[],
 	context: ExpressionContext,
 	facts: SurfaceUseFacts,
-	holdsLookupCount: boolean,
+	lookupCount: "scalar" | "ordered" | "mixed" | "opening-value" | undefined,
 ): { readonly key: string; readonly valueClass?: string } | undefined {
 	const [root, group, next, field] = steps;
 	if (root !== "session" || next === undefined) return undefined;
@@ -259,13 +274,20 @@ function sessionUse(
 		if (next === "fingerprintquery")
 			return {
 				key: "session-path:session/data/fingerprintquery",
-				valueClass: holdsLookupCount
-					? "guarded-numeric-lookup-count-from-one-supplier"
-					: facts.bareLookupCountWithoutSupplier
-						? "bare-fingerprint-query-without-a-supplier"
+				valueClass:
+					lookupCount === "mixed"
+						? "opening-value-and-ordered-lookup-counts"
 						: facts.guardedLookupCountWithoutSupplier
 							? "guarded-fingerprint-query-without-a-supplier"
-							: "count-outside-a-guarded-single-supplier",
+							: lookupCount === "ordered"
+								? "ordered-lookup-counts"
+								: lookupCount === "scalar"
+									? "guarded-numeric-lookup-count-from-one-supplier"
+									: lookupCount === "opening-value"
+										? "named-opening-fingerprint-value"
+										: facts.bareLookupCountWithoutSupplier
+											? "bare-fingerprint-query-without-a-supplier"
+											: "count-outside-a-guarded-single-supplier",
 			};
 		return {
 			key: "session-path:session/data/*",
@@ -307,6 +329,49 @@ export function formSearchAnswerClass(
 		id === `search-input:${inlineSearchInstance(form.searchResultsName)}`
 		? "inline-search-form"
 		: "non-inline-search-form";
+}
+
+/**
+ * The class of a Search answer read (`search-input:results`) on a menu whose
+ * own search is not inline, in a slot CommCare reads before a search has
+ * loaded the answers, or `undefined` for any other slot. The search results
+ * details are copies of the case list's two details
+ * (`models/modules.py::Module.search_detail`), written with their columns,
+ * sorts, tabs (each tab's display condition and nodeset filter among them),
+ * callout and list actions
+ * (`suite_xml/sections/details.py::DetailContributor.build_detail`), so a
+ * read in any of those stays in the results detail's class. These slots
+ * reach no detail of the search, and each was walked on both workers
+ * (`proof/webapps/test_search.py`, `proof/android/test_case_lists.py`):
+ *
+ * - the case list's filter, written into the menu's own case list alone
+ *   (`entries.py::EntriesHelper.get_filter_xpath`); a detail tab's nodeset
+ *   filter is read as the same slot and is told apart by its stored key;
+ * - the search button's condition, written into the case list's search
+ *   action alone (`_get_relevant_expression` gives the results detail none);
+ * - the form context line, in its own detail
+ *   (`_get_persistent_case_context_detail`);
+ * - a menu's display condition and badge, written on the menu
+ *   (`suite_xml/sections/menus.py::MenuContributor._generate_menu`).
+ */
+function beforeASearchClass(
+	slot: string,
+	wireKey: string | undefined,
+): string | undefined {
+	switch (slot) {
+		case "case_list_filter":
+			return wireKey === "schema:Detail.filter"
+				? "case-list-before-a-search"
+				: undefined;
+		case "search_button_display_condition":
+		case "case_form_context_line":
+			return "case-list-before-a-search";
+		case "module_display_condition":
+		case "module_badge":
+			return "menu-display-before-a-search";
+		default:
+			return undefined;
+	}
 }
 
 /** The class an instance of `id` is read in from the slot it stands in and
@@ -363,16 +428,30 @@ function instanceClass(
 			if (
 				inModule &&
 				(slot.startsWith("search_input_") ||
+					isSearchChoiceSlot(slot) ||
 					slot === "excluded_owner_ids" ||
 					slot === "project_search_parameter")
 			)
 				return "query-build";
 			// The legacy id is provided only while the query is built.
 			if (!id.includes(":")) return "legacy-after-query";
-			if (inModule)
-				return facts.menu === "inline"
-					? "inline-search-list"
-					: "results-detail";
+			if (
+				id === "search-input:results" &&
+				context.slot.entity === "module" &&
+				context.slot.slot === "case_list_column_expression" &&
+				context.slot.member.branch === "search-result"
+			)
+				return "scoped-results-detail";
+			if (inModule) {
+				if (facts.menu === "inline") return "inline-search-list";
+				// The walked circumstance alone: the menu's own search, on its
+				// own screen, and the results instance it loads.
+				const before =
+					id === "search-input:results" && facts.ownSearch === true
+						? beforeASearchClass(slot, facts.wireKey)
+						: undefined;
+				return before ?? "results-detail";
+			}
 			return formSearchAnswerClass(id, context.form);
 		default:
 			return undefined;
@@ -476,16 +555,31 @@ function xpathUses(
 	const expression = (name: string, valueClass?: string) =>
 		uses.add(`xpath-expr:${name}`, valueClass ?? OPERAND_CLASS);
 	const staticChoices = new Set<string>();
-	let holdsLookupCount = false;
+	let lookupCount: "scalar" | "ordered" | "mixed" | "opening-value" | undefined;
 	if (candidate !== undefined)
 		walkExpression(candidate, {
 			visitExpression(node) {
-				if (node.kind === "case-list-lookup-count") holdsLookupCount = true;
+				if (node.kind === "case-list-lookup-counts" && lookupCount !== "mixed")
+					lookupCount = node.includesOpeningValue ? "mixed" : "ordered";
+				if (
+					node.kind === "case-list-lookup-count" &&
+					(lookupCount === undefined || lookupCount === "opening-value")
+				)
+					lookupCount = "scalar";
 				if (
 					node.kind === "choice-name" &&
 					context.facts.options.has(node.field)
 				)
 					staticChoices.add(node.field);
+			},
+			visitTerm(term) {
+				if (
+					lookupCount === undefined &&
+					facts.computedDatums.has("fingerprintquery") &&
+					term.kind === "session-datum" &&
+					term.datum.kind === "entry-value"
+				)
+					lookupCount = "opening-value";
 			},
 		});
 	const visit = (node: FormSyntax, parent: FormSyntax | undefined): void => {
@@ -573,9 +667,12 @@ function xpathUses(
 				);
 				return;
 			case "name":
-				if (node.wildcard) {
+				if (anyNameTest(node)) {
 					token("WILDCARD");
 					uses.add("xpath-test:TEST_NAME_WILDCARD");
+				} else if (node.wildcard) {
+					token("NSWILDCARD");
+					uses.add("xpath-test:TEST_NAMESPACE_WILDCARD");
 				} else {
 					token("QNAME");
 					uses.add("xpath-test:TEST_NAME");
@@ -627,12 +724,7 @@ function xpathUses(
 					classifiedInstanceId(path.id, facts.instanceSources.get(path.id)) ===
 						"commcaresession"
 				) {
-					const session = sessionUse(
-						path.steps,
-						context,
-						facts,
-						holdsLookupCount,
-					);
+					const session = sessionUse(path.steps, context, facts, lookupCount);
 					if (session !== undefined) uses.add(session.key, session.valueClass);
 				}
 				if (node.left !== undefined) visit(node.left, node);
@@ -775,13 +867,13 @@ function csqlUses(
 		if (right === undefined || isHole(right)) return held;
 		const at = bare(right);
 		if (at.kind === "string") {
-			const shape = literalShape(at.value);
-			if (shape?.type === "date") return "project-timezone-date";
-			if (shape?.type === "datetime") return held;
+			const shape = searchIndexedTemporalValue(at.value, false);
+			if (shape?.kind === "date") return "project-timezone-date";
+			if (shape?.kind === "datetime") return held;
 			return "non-date-value";
 		}
 		if (at.kind === "call")
-			return at.name === "today" || at.name === "date"
+			return ["today", "date", "date-add"].includes(at.name)
 				? "project-timezone-date"
 				: held;
 		return "non-date-value";

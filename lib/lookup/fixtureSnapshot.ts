@@ -18,18 +18,20 @@ import {
 	lookupRowIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
-import { DEVICE_FIXTURE_MAX_TABLES } from "./constants";
 import { readLookupDefinitionsInTransaction } from "./definitionSnapshot";
-import { LookupError } from "./errors";
 import {
 	chargeDeviceFixture,
 	DEVICE_FIXTURE_BYTES,
 	hydrateFixtureRows,
 } from "./fixtureValues";
 import { type LocalWorkerScope, workerRowPredicate } from "./rowAssignments";
-import { lookupRowContentSchema, storedLookupRowValuesSchema } from "./schema";
+import {
+	storedLookupRowContentSchema,
+	storedLookupRowValuesSchema,
+} from "./schema";
 import {
 	inlineLookupInventoryAvailable,
+	lookupPhysicalDeclarations,
 	requiresLookupProjection,
 } from "./source";
 import type { LookupFixtureDataSnapshot, LookupFixtureRow } from "./types";
@@ -61,20 +63,19 @@ export async function readLookupFixtureDataInTransaction(
 	remaining = { bytes: DEVICE_FIXTURE_BYTES },
 ): Promise<LookupFixtureDataSnapshot> {
 	const archive = purpose === "archive" || purpose === "download-archive";
-	if (
-		(purpose === "device" || typeof purpose === "object") &&
-		tableIdsInput.length > DEVICE_FIXTURE_MAX_TABLES
-	)
-		throw new LookupError(
-			"storage_limit",
-			"This app uses more lookup tables than Preview can load at once. You can remove a table reference and try again.",
-		);
 	const definitions = await readLookupDefinitionsInTransaction(
 		tx,
 		projectId,
 		tableIdsInput,
 		archive || purpose === "project-editor",
 	);
+	if (purpose === "device" || typeof purpose === "object") {
+		for (const definition of definitions.definitions)
+			chargeDeviceFixture(
+				Buffer.byteLength(JSON.stringify(definition)),
+				remaining,
+			);
+	}
 	let presentIds = definitions.definitions
 		.filter(
 			(definition) =>
@@ -117,19 +118,34 @@ export async function readLookupFixtureDataInTransaction(
 			tx,
 		);
 		const shapes = new Map(
-			definitions.definitions.map((t) => [
-				t.id,
-				3 +
-					(t.attributes?.length ?? 0) +
-					t.columns.reduce(
-						(n, c) =>
+			definitions.definitions.map((table) => {
+				const physical = lookupPhysicalDeclarations(table);
+				const indexed = new Set(
+					table.columns
+						.filter(({ index }) => index === "indexed")
+						.map(({ wireName }) => wireName),
+				);
+				const fields =
+					physical.fields?.reduce(
+						(n, field) =>
+							n + 1 + field.properties.length + Number(indexed.has(field.name)),
+						0,
+					) ??
+					table.columns.reduce(
+						(n, column) =>
 							n +
 							1 +
-							(c.properties?.length ?? 0) +
-							(c.index === "indexed" ? 1 : 0),
+							(column.properties?.length ?? 0) +
+							Number(column.index === "indexed"),
 						0,
-					),
-			]),
+					);
+				return [
+					table.id,
+					3 +
+						(physical.rowAttributes?.length ?? table.attributes?.length ?? 0) +
+						fields,
+				];
+			}),
 		);
 		let inlineRows = 0,
 			inlineBytes = 0,
@@ -155,6 +171,7 @@ export async function readLookupFixtureDataInTransaction(
 	const rowsByTable = new Map<LookupTableId, LookupFixtureRow[]>(
 		presentIds.map((tableId) => [tableId, []]),
 	);
+	const includeDormant = archive || purpose === "project-editor";
 	if (presentIds.length > 0) {
 		// Bound the existing in-memory adapter before one large inline row can be
 		// decoded. These are only the complete, authorized tables above.
@@ -162,9 +179,10 @@ export async function readLookupFixtureDataInTransaction(
 			typeof purpose === "object"
 				? sql`AND (table_id <> ALL(${definitions.definitions.filter((d) => d.workerAccess === "assigned").map((d) => d.id)}::uuid[]) OR ${workerRowPredicate(projectId, purpose)})`
 				: sql``;
+		const content = includeDormant ? sql`content` : sql`content-'dormant'`;
 		const admitted = await sql<{
 			bytes: string;
-		}>`SELECT coalesce(sum(value_bytes+96),0)::text AS bytes FROM lookup_rows WHERE project_id=${projectId} AND table_id=ANY(${presentIds}::uuid[]) ${visibility}`.execute(
+		}>`SELECT coalesce(sum(${includeDormant ? sql`value_bytes` : sql`CASE WHEN content ? 'dormant' THEN octet_length(values::text)+octet_length((${content})::text) ELSE value_bytes END`}+96),0)::text AS bytes FROM lookup_rows WHERE project_id=${projectId} AND table_id=ANY(${presentIds}::uuid[]) ${visibility}`.execute(
 			tx,
 		);
 		chargeDeviceFixture(Number(admitted.rows[0]?.bytes ?? 0), remaining);
@@ -172,7 +190,7 @@ export async function readLookupFixtureDataInTransaction(
 			SELECT
 				table_id::text AS table_id,
 				id::text AS row_id,
-				values, content
+				values, ${content} AS content
 			FROM lookup_rows
 			WHERE project_id = ${projectId}
 				AND table_id = ANY(${presentIds}::uuid[])
@@ -188,12 +206,19 @@ export async function readLookupFixtureDataInTransaction(
 			rows.push({
 				id: lookupRowIdSchema.parse(row.row_id),
 				values: storedLookupRowValuesSchema.parse(row.values),
-				...lookupRowContentSchema.parse(row.content),
+				...storedLookupRowContentSchema.parse(row.content),
 			});
 		}
 	}
 	for (const [tableId, rows] of rowsByTable)
-		await hydrateFixtureRows(tx, projectId, tableId, rows, remaining);
+		await hydrateFixtureRows(
+			tx,
+			projectId,
+			tableId,
+			rows,
+			remaining,
+			includeDormant,
+		);
 	return {
 		...definitions,
 		rowsByTable,

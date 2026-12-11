@@ -5,9 +5,10 @@ import { Button } from "@/components/shadcn/button";
 import { Input } from "@/components/shadcn/input";
 import type { CommCareSettingsPublic } from "@/lib/db/settings";
 import {
+	EARLIER_MANUAL_LOOKUP_MANIFEST,
 	MANUAL_LOOKUP_MANIFEST,
 	type ManualLookupManifest,
-	manualLookupManifestSchema,
+	readManualLookupManifest,
 } from "@/lib/publish/manualLookupManifest";
 
 type Review = {
@@ -27,12 +28,13 @@ export function ManualLookupInstaller({
 	const [message, setMessage] = useState("");
 	const [working, setWorking] = useState(false);
 	const [complete, setComplete] = useState(false);
-	const [resume, setResume] = useState(false);
+	const [lookupContinuation, setLookupContinuation] = useState<string>();
+	const resume = lookupContinuation !== undefined;
 	const reset = () => {
 		setReview(undefined);
 		setMessage("");
 		setComplete(false);
-		setResume(false);
+		setLookupContinuation(undefined);
 	};
 
 	async function submit() {
@@ -48,12 +50,13 @@ export function ManualLookupInstaller({
 					server: connection.server,
 					domain: domain.trim(),
 					confirm: review?.confirmation,
+					lookupContinuation,
 				}),
 			});
 			const result = await response.json();
 			if (!response.ok) {
 				setReview(undefined);
-				setResume(false);
+				setLookupContinuation(undefined);
 				setMessage(
 					typeof result.error === "string"
 						? result.error
@@ -67,7 +70,11 @@ export function ManualLookupInstaller({
 					"The lookup data is ready in this project space. You can continue with the import guide.",
 				);
 			} else {
-				setResume(result.status === "checkpoint");
+				setLookupContinuation(
+					result.status === "checkpoint"
+						? result.lookupContinuation
+						: undefined,
+				);
 				setMessage(result.message);
 				if (result.status !== "checkpoint") setReview(undefined);
 			}
@@ -102,10 +109,14 @@ export function ManualLookupInstaller({
 						setManifest(undefined);
 						try {
 							if (!file || file.size > 2048) throw new Error();
-							const parsed = manualLookupManifestSchema.parse(
+							const read = readManualLookupManifest(
 								JSON.parse(await file.text()),
 							);
-							if (input.files?.[0] === file) setManifest(parsed);
+							if (read.kind === "unreadable") throw new Error();
+							if (input.files?.[0] !== file) return;
+							if (read.kind === "earlier")
+								setMessage(EARLIER_MANUAL_LOOKUP_MANIFEST);
+							else setManifest(read.manifest);
 						} catch {
 							if (file && input.files?.[0] === file)
 								setMessage(

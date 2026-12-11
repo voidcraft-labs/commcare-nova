@@ -17,7 +17,8 @@ each with its problems:
    group ran every item its worker collected, cached groups ran nowhere, and
    the shards collected alike. Each block's first run counts.
 2. Tests: every item the counted runs ran passed, was skipped, or failed as
-   it is marked to.
+   it is marked to. Its problems name every failing item once, however many
+   counted runs failed it, with each outcome it ended in.
 3. Register (``proof.checks.registers.verify_evidence``): the evidence of
    every counted block, with the cached groups' evidence read from the store
    (``proof.lane.reader``), held to ``proof/known-defects.json``, and every
@@ -181,9 +182,15 @@ def gate(
     verdict = sharding.verify(queues, outputs)
     sections = {"exactlyOnce": _section(verdict.problems, verdict.notes, blocks=len(verdict.chosen))}
     if shards_result is not None:
-        # A hosted shard can fail before its first upload, even when another shard claims every queued block.
+        # A hosted shard can fail before its first upload, even when another shard claims every queued block. A shard
+        # also ends red when an item it ran failed, which the tests section names.
         problems = (
-            [] if shards_result == "success" else [f"The hosted proof shards finished with result {shards_result}."]
+            []
+            if shards_result == "success"
+            else [
+                f"The hosted proof shards finished with result {shards_result}: an item a shard ran failed (the"
+                " tests section names each), or a shard could not run its blocks (its job says why)."
+            ]
         )
         sections["hostedShards"] = _section(problems)
     # Each group a problem names, with why and the items it holds, for whoever reruns it (proof.lane.report).
@@ -199,11 +206,15 @@ def gate(
         for why in reasons:
             fails(name, why)
 
-    failing, ran = [], 0
+    failing: dict[str, set[str]] = {}
+    ran = 0
     for directory in verdict.chosen.values():
         record = json.loads((directory / lane_blocks.MANIFEST).read_text(encoding="utf-8"))
         ran += sum(len(group["outcomes"]) for group in record["groups"])
-        failing += lane_blocks.failing_items(record)
+        for group in record["groups"]:
+            for node, outcome in group["outcomes"].items():
+                if outcome in lane_blocks.FAILING:
+                    failing.setdefault(node, set()).add(outcome)
         for group in record["groups"]:
             collected[group["group"]] = list(group["collected"])
             failed = sorted(node for node, outcome in group["outcomes"].items() if outcome in lane_blocks.FAILING)
@@ -211,7 +222,10 @@ def gate(
                 why = f"{len(failed)} of its {len(group['outcomes'])} items failed"
                 fails(group["group"], why)["failed"] = failed
     sections["tests"] = _section(
-        [f"{len(failing)} of the {ran} items run failed:"] + [f"  {item}" for item in failing[:50]] if failing else [],
+        [f"{len(failing)} distinct items of the {ran} run failed:"]
+        + [f"  {node} ({', '.join(sorted(outcomes))})" for node, outcomes in sorted(failing.items())]
+        if failing
+        else [],
         items=ran,
     )
 
@@ -570,7 +584,9 @@ def _markdown(result: dict) -> str:
     for key, section in result["sections"].items():
         lines.append(f"- {'Holds' if section['holds'] else 'Fails'}: {TITLES[key]}")
         lines += [f"  - Note: {line.strip()}" for line in section["notes"][:20]]
-        lines += [f"  - {line.strip()}" for line in section["problems"][:20]]
+        # Every failing item, so the summary is the run's whole list; other sections' first problems.
+        problems = section["problems"] if key == "tests" else section["problems"][:20]
+        lines += [f"  - {line.strip()}" for line in problems]
     return "\n".join(lines) + "\n"
 
 

@@ -8,7 +8,13 @@
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import { NEW_APP_SETTINGS } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	detailLanguageValue,
+	NEW_APP_SETTINGS,
+} from "@/lib/domain";
+import { builtinIconRef } from "@/lib/domain/builtinIcons";
+import { concat, literal, prop, term, today } from "@/lib/domain/expression";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import {
 	lookupColumnIdSchema,
@@ -20,11 +26,16 @@ import {
 	plainColumn,
 } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
+import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
+import { localAppStringTable } from "../../../appStrings";
+import { compileCczParts } from "../../../compileParts";
+import { expandDoc } from "../../../expander";
+import { jrFileRef } from "../../../multimedia/assetWirePath";
 import { serializeXml } from "../../../serializeXml";
 import { buildShortDetail } from "../../../suite/case-list/shortDetail";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
-import { assembleDocument } from "../../assemble";
+import { assembleDocument, READER_CANONICAL_CHOICES } from "../../assemble";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readProjectionInputs } from "../../projectionInputs";
@@ -122,6 +133,58 @@ describe("CommCare HQ's column formats", () => {
 			expect(columnFieldText(column)).toBe(output);
 		},
 	);
+
+	it("keeps HQ’s calculated detail language separate from the session language", async () => {
+		const reading = await readLists(twoColumns(), {
+			edit(app) {
+				const pair = app.modules[0].case_details;
+				for (const detail of [pair.short, pair.long])
+					Object.assign(detail.columns[1], {
+						field: "concat(notes, ':', $lang)",
+						useXpathExpression: true,
+					});
+				app.translations = { en: { "lang.current": "zone-1" } };
+			},
+			input: (input) => ({
+				...input,
+				appStrings: (doc) => localAppStringTable(doc, []),
+			}),
+		});
+		assembleDocument(reading.ctx);
+		expect(
+			closedCodes(reading),
+			JSON.stringify(reading.ctx.close().findings),
+		).toEqual([]);
+		const column = listOf(reading).columns[1];
+		if (column.kind !== "calculated")
+			throw new Error("Missing language calculation");
+		expect(column.expression).toMatchObject({
+			kind: "concat",
+			parts: [
+				expect.anything(),
+				expect.anything(),
+				{ kind: "detail-language" },
+			],
+		});
+		expect(reading.ctx.close().findings).toEqual([]);
+		const doc = reading.ctx.assembled?.doc;
+		if (!doc) throw new Error("Missing admitted app");
+		expect(detailLanguageValue(doc, "en")).toBe("zone-1");
+		const runtimeTarget = {
+			server: "production",
+			domain: "detail-locale-proof",
+			appId: doc.appId,
+		} as const;
+		const application = expandDoc(doc, { runtimeTarget });
+		expect(application.translations?.en["lang.current"]).toBe("zone-1");
+		const release = compileCczParts(application, doc.appName, doc, {
+			runtimeTarget,
+		});
+		expect(release.tables.en.get("lang.current")).toBe("zone-1");
+		expect(release.files["suite.xml"]).toContain(
+			'<variable name="lang"><locale id="lang.current"/></variable>',
+		);
+	});
 
 	it("binds translated calculation pieces while preserving HQ's changes to quoted text", async () => {
 		const read = await readDetails((short, long) => {
@@ -370,7 +433,7 @@ describe("CommCare HQ's column formats", () => {
 				});
 		}, false);
 	}
-	it("binds translated text over a worker record to the worker property", async () => {
+	it("reads translated worker-case text without declaring a profile field", async () => {
 		const reading = await readTranslatedProperty("user/district");
 		expect(closedCodes(reading)).toEqual([]);
 		const column = listOf(reading).columns.find(
@@ -386,13 +449,9 @@ describe("CommCare HQ's column formats", () => {
 		const district = reading.ctx.draft.userProperties.find(
 			(property) => property.slug === "district",
 		);
-		expect(district).toBeDefined();
+		expect(district).toBeUndefined();
 		expect(terms).toEqual([
-			{
-				kind: "session-user-property",
-				userPropertyUuid: district?.uuid,
-				source: "worker-record",
-			},
+			{ kind: "session-user", field: "district", source: "worker-record" },
 		]);
 		expect(column.texts?.map(({ label }) => label)).toEqual(["North"]);
 	});
@@ -644,21 +703,40 @@ describe("CommCare HQ's column formats", () => {
 		);
 	});
 
-	it.each([
-		[101, "detail-max-select-value-101-outside-flat-close"],
-		[2_147_483_647, "detail-max-select-value-above-100"],
-		[2_147_483_648, "detail-max-select-value-above-2147483647"],
-	] as const)(
-		"distinguishes the Nova limit from Core's integer limit at %s",
-		async (maximum, entry) => {
+	it.each([101, 102, 2_147_483_647])(
+		"reads the Web Apps selection limit %s on a filtered list",
+		async (maximum) => {
 			const read = await readDetails((short, _long, app) => {
 				Object.assign(app, { cloudcare_enabled: true });
-				Object.assign(short, { multi_select: true, max_select_value: maximum });
+				Object.assign(short, {
+					multi_select: true,
+					max_select_value: maximum,
+					filter: "case_name != 'Excluded'",
+				});
 			}, false);
 			assembleDocument(read.ctx);
-			expect(closedCodes(read)).toContain(`${M}${entry}`);
+			const entry =
+				maximum === 101
+					? "detail-max-select-value-101-outside-flat-close"
+					: "detail-max-select-value-above-100";
+			expect(read.ctx.close().claims.counts[`${M}${entry}`]).toBeGreaterThan(0);
+			expect(closedCodes(read)).not.toContain(`${M}${entry}`);
 		},
 	);
+
+	it("identifies a limit above Core’s integer range", async () => {
+		const read = await readDetails((short, _long, app) => {
+			Object.assign(app, { cloudcare_enabled: true });
+			Object.assign(short, {
+				multi_select: true,
+				max_select_value: 2_147_483_648,
+			});
+		}, false);
+		assembleDocument(read.ctx);
+		expect(closedCodes(read)).toContain(
+			`${M}detail-max-select-value-above-2147483647`,
+		);
+	});
 
 	it("identifies an Android-only several-case list with a valid large HQ limit", async () => {
 		const read = await readDetails((short, _long, app) => {
@@ -1207,28 +1285,300 @@ describe("a detail's persistence switches", () => {
 });
 
 describe("a detail's callout and tabs", () => {
+	// Nova's own lookup values read back as Nova wrote them: a saved spelling
+	// is held only where HQ's text differs from Nova's print of the value.
+	it("reads a calculated lookup value Nova wrote back with no saved spelling", async () => {
+		const extras = [
+			{ name: "mode", uuid: uuid(3), formula: today() },
+			{
+				name: "visit",
+				uuid: uuid(4),
+				formula: concat(today(), term(literal("-v"))),
+			},
+		];
+		const doc = patients([plainColumn(uuid(1), "case_name", "Name")], {
+			list: {
+				deviceLookup: {
+					action: "org.nova.proof.CASE_LOOKUP",
+					label: "Find a visit",
+					responses: ["first"],
+					evaluateExtras: true,
+					extras,
+				},
+			},
+		});
+		const reading = await readLists(doc);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).deviceLookup?.extras).toEqual(
+			extras.map(({ name, formula }) => ({
+				name,
+				uuid: expect.any(String),
+				formula,
+			})),
+		);
+	});
+
+	// A saved spelling the publish does not keep (Nova's print itself, or no
+	// spelling of it) prints as no spelling does, and the document reads back
+	// as its canonical form (`lookup-value-spellings-nova-prints`).
+	it.each([
+		["Nova's print", "today()"],
+		["no spelling of the print", "now()"],
+	])(
+		"reads a calculated lookup value saved in %s back as its canonical form",
+		async (_name, savedSpelling) => {
+			const doc = patients([plainColumn(uuid(1), "case_name", "Name")], {
+				list: {
+					deviceLookup: {
+						action: "org.nova.proof.CASE_LOOKUP",
+						label: "Find a visit",
+						responses: ["first"],
+						evaluateExtras: true,
+						extras: [
+							{ name: "mode", uuid: uuid(3), formula: today(), savedSpelling },
+						],
+					},
+				},
+			});
+			const reading = await readLists(doc);
+			expect(closedCodes(reading)).toEqual([]);
+			const canonical = READER_CANONICAL_CHOICES.reduce(
+				(current, choice) => choice.apply(current),
+				doc,
+			);
+			const want =
+				canonical.modules[canonical.moduleOrder[0] as string]?.caseListConfig
+					?.deviceLookup?.extras;
+			expect(want).toEqual([{ name: "mode", uuid: uuid(3), formula: today() }]);
+			expect(listOf(reading).deviceLookup?.extras).toEqual([
+				{ name: "mode", uuid: expect.any(String), formula: today() },
+			]);
+		},
+	);
+
+	// A result key Nova writes as a formula of one property of the row prints
+	// the bytes the compact key prints, and reads back as that key. A formula
+	// whose own print is another spelling of the key (fixed texts split in
+	// two, an empty text after the property) is written in the key's print,
+	// so the publish after a reading changes no byte.
+	it.each([
+		["a property of the row", () => term(prop("patient", "notes"))],
+		[
+			"a property of the row between fixed texts",
+			() =>
+				concat(
+					term(literal("Key: ")),
+					term(prop("patient", "notes")),
+					term(literal("-v1")),
+				),
+		],
+		[
+			"a property of the row after two fixed texts",
+			() =>
+				concat(
+					term(literal("Key")),
+					term(literal(": ")),
+					term(prop("patient", "notes")),
+				),
+		],
+		[
+			"a property of the row joined to an empty text",
+			() => concat(term(prop("patient", "notes")), term(literal(""))),
+		],
+	])(
+		"reads a lookup result formula of %s back as its compact key",
+		async (_name, formula) => {
+			const doc = patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name"),
+					plainColumn(uuid(2), "notes", "Notes"),
+				],
+				{
+					list: {
+						deviceLookup: {
+							action: "org.nova.proof.CASE_LOOKUP",
+							label: "Find a visit",
+							responses: ["first"],
+							resultHeading: "Confidence",
+							resultFormula: formula(),
+							extras: [{ name: "mode", value: "scan" }],
+						},
+					},
+				},
+			);
+			const reading = await readLists(doc);
+			expect(closedCodes(reading)).toEqual([]);
+			const read = listOf(reading).deviceLookup;
+			// The reader returns the compact key that prints the same bytes
+			// (`lookup-result-formulas-are-their-keys`).
+			const canonical = READER_CANONICAL_CHOICES.reduce(
+				(current, choice) => choice.apply(current),
+				doc,
+			);
+			const want =
+				canonical.modules[canonical.moduleOrder[0] as string]?.caseListConfig
+					?.deviceLookup;
+			expect(want?.resultFormula).toBeUndefined();
+			expect({
+				resultFormula: read?.resultFormula,
+				resultProperty: read?.resultProperty,
+				resultKeyAffixes: read?.resultKeyAffixes,
+			}).toEqual({
+				resultFormula: want?.resultFormula,
+				resultProperty: want?.resultProperty,
+				resultKeyAffixes: want?.resultKeyAffixes,
+			});
+			// Both members print one template, so the row is one wire.
+			const template = async (one: BlueprintDoc) =>
+				(await emittedApp(one)).modules[0].case_details.short
+					.lookup_field_template;
+			expect(await template(doc)).toBe(await template(canonical));
+		},
+	);
+
+	it("keeps a calculated lookup value's saved spelling where it differs from Nova's print", async () => {
+		const reading = await readDetails((short) => {
+			Object.assign(short, {
+				lookup_enabled: true,
+				lookup_action: "org.nova.proof.CASE_LOOKUP",
+				lookup_name: "Find a visit",
+				lookup_extras: [{ key: "mode", value: "today( )" }],
+				lookup_responses: [{ key: "first" }],
+			});
+		}, false);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).deviceLookup?.extras).toEqual([
+			expect.objectContaining({ name: "mode", savedSpelling: "today( )" }),
+		]);
+	});
+
 	it("brings in fixed text lookup extras and keeps fallback response order", async () => {
+		const savedSpelling = `concat("Worker", "'s ", '"visit"')`;
 		const reading = await readDetails((short) => {
 			Object.assign(short, {
 				lookup_enabled: true,
 				lookup_action: "org.nova.proof.CASE_LOOKUP",
 				lookup_name: "Find a visit",
 				lookup_autolaunch: true,
-				lookup_extras: [
-					{ key: "mode", value: `concat("Worker's ", '"visit"')` },
-				],
+				lookup_extras: [{ key: "mode", value: savedSpelling }],
 				lookup_responses: [{ key: "first" }, { key: "second" }],
 			});
-		});
+		}, false);
 		expect(closedCodes(reading)).toEqual([]);
 		expect(listOf(reading).deviceLookup).toEqual({
 			action: "org.nova.proof.CASE_LOOKUP",
 			label: "Find a visit",
 			automatic: true,
-			extras: [{ name: "mode", value: `Worker's "visit"` }],
+			extras: [{ name: "mode", value: `Worker's "visit"`, savedSpelling }],
 			responses: ["first", "second"],
 		});
+		const doc = reading.ctx.doc;
+		if (!doc) throw new Error("The lookup did not settle.");
+		const detail = (await emittedApp(doc)).modules[0].case_details.short;
+		expect(detail.lookup_extras).toEqual([
+			{ key: "mode", value: savedSpelling },
+		]);
 	});
+
+	// Android reads the lookup's name and action as stored (`CalloutParser`
+	// reads both attributes untrimmed), draws no name on a case list's lookup
+	// (`EntitySelectSearchUI.setupActionImage` draws only its image) and
+	// starts an Intent with the action as written
+	// (`EntitySelectCalloutSetup.buildCalloutIntent`): a stray space runs
+	// as stored, so Nova keeps it as stored.
+	it("keeps a lookup name and action with stray spaces as stored", async () => {
+		const read = await readDetails((short) => {
+			Object.assign(short, {
+				lookup_enabled: true,
+				lookup_action: "org.nova.proof.CASE_LOOKUP ",
+				lookup_name: " Find a visit",
+				lookup_extras: [{ key: "mode", value: "'scan'" }],
+				lookup_responses: [{ key: "first" }],
+			});
+		}, false);
+		expect(closedCodes(read)).toEqual([]);
+		expect(listOf(read).deviceLookup).toMatchObject({
+			action: "org.nova.proof.CASE_LOOKUP ",
+			label: " Find a visit",
+		});
+		const counts = read.ctx.close().claims.counts;
+		expect(counts[`${M}lookup-name`]).toBeGreaterThan(0);
+		expect(counts[`${M}lookup-with-text-extras`]).toBeGreaterThan(0);
+		expect(counts[`${M}lookup-enabled-lookup-action`] ?? 0).toBe(0);
+		const doc = read.ctx.doc;
+		if (!doc) throw new Error("The lookup did not settle.");
+		const detail = (await emittedApp(doc)).modules[0].case_details.short;
+		expect([detail.lookup_action, detail.lookup_name]).toEqual([
+			"org.nova.proof.CASE_LOOKUP ",
+			" Find a visit",
+		]);
+	});
+
+	it.each(["available", "missing", "legacy text"] as const)(
+		"reads a saved worker-name callout with the native session %s",
+		async (mode) => {
+			const value = "instance('commcaresession')/session/context/username";
+			const observed: Array<{ details: readonly string[]; id: string }> = [];
+			const read = await readLists(twoColumns(), {
+				edit: (app) =>
+					Object.assign(app.modules[0].case_details.short, {
+						lookup_enabled: true,
+						lookup_action: "org.nova.proof.CASE_LOOKUP",
+						lookup_name: "Find a visit",
+						lookup_extras: [{ key: "worker", value }],
+						lookup_responses: [{ key: "first" }],
+					}),
+				input: (input) => ({
+					...input,
+					...(mode === "legacy text" && {
+						target: { ...input.target, domain: "icds-cas" },
+					}),
+					suiteDetails: new Map([
+						[
+							"lookup:m0_case_short",
+							new Map([
+								[
+									"commcaresession",
+									mode === "available" ? "jr://instance/session" : null,
+								],
+							]),
+						],
+					]),
+					observeSuiteDetail: (details, id) => observed.push({ details, id }),
+				}),
+			});
+			if (mode === "missing") {
+				expect(closedCodes(read)).toEqual([
+					`${M}lookup-extra-reads-unloaded-session`,
+				]);
+				return;
+			}
+			expect(closedCodes(read)).toEqual([]);
+			expect(listOf(read).deviceLookup?.extras).toEqual(
+				mode === "legacy text"
+					? [{ name: "worker", legacyText: value, legacyLiteral: true }]
+					: [
+							{
+								name: "worker",
+								expression: {
+									kind: "term",
+									term: { kind: "session-context", field: "username" },
+								},
+							},
+						],
+			);
+			expect(observed).toEqual(
+				mode === "legacy text"
+					? []
+					: [
+							{
+								details: ["lookup:m0_case_short", "lookup:m0_search_short"],
+								id: "commcaresession",
+							},
+						],
+			);
+		},
+	);
 
 	it("writes the lookup evaluation control as Android’s unquoted token", async () => {
 		const reading = await readDetails((short) => {
@@ -1256,41 +1606,59 @@ describe("a detail's callout and tabs", () => {
 		);
 	});
 
-	it("brings in a lookup image through the Project media index", async () => {
-		const path = "jr://file/commcare/image/case-lookup.png";
-		const assetId = testMediaAssetId("case-lookup");
-		const read = await readLists(twoColumns(), {
-			edit: (app) => {
-				Object.assign(app.modules[0].case_details.short, {
-					lookup_enabled: true,
-					lookup_action: "org.example.SCAN",
-					lookup_name: "Scan",
-					lookup_image: path,
-					lookup_extras: [{ key: "mode", value: "'scan'" }],
-					lookup_responses: [{ key: "first" }],
-				});
-			},
-			input: (input) => ({
-				...input,
-				media: {
-					resolve: (ref) =>
-						ref === path
-							? { kind: "asset", assetId, mediaKind: "image" }
-							: { kind: "no-entry" },
+	it.each([testMediaAssetId("case-lookup"), builtinIconRef("register")])(
+		"keeps a case lookup image that resolves to %s",
+		async (assetId) => {
+			const path = "jr://file/commcare/image/case-lookup.png";
+			const read = await readLists(twoColumns(), {
+				edit: (app) => {
+					Object.assign(app.modules[0].case_details.short, {
+						lookup_enabled: true,
+						lookup_action: "org.example.SCAN",
+						lookup_name: "Scan",
+						lookup_image: path,
+						lookup_extras: [{ key: "mode", value: "'scan'" }],
+						lookup_responses: [{ key: "first" }],
+					});
 				},
-			}),
-		});
-		expect(closedCodes(read)).toEqual([]);
-		expect(listOf(read).deviceLookup?.icon).toBe(assetId);
-		expect(read.ctx.facts.mediaReferences).toContainEqual(
-			expect.objectContaining({
-				path,
-				assetId,
-				slot: "case_list_lookup_icon",
-				mediaKind: "image",
-			}),
-		);
-	});
+				input: (input) => ({
+					...input,
+					media: {
+						resolve: (ref) =>
+							ref === path
+								? { kind: "asset", assetId, mediaKind: "image" }
+								: { kind: "no-entry" },
+					},
+				}),
+			});
+			expect(closedCodes(read)).toEqual([]);
+			expect(listOf(read).deviceLookup?.icon).toBe(assetId);
+			const doc = read.ctx.doc;
+			if (!doc) throw new Error("The lookup did not settle.");
+			const assets = manifestFor(doc);
+			const image = assets.get(assetId);
+			if (!image) throw new Error("The lookup lost its installation file.");
+			const app = expandDoc(doc, { assets });
+			expect(app.modules[0].case_details.short.lookup_image).toBe(
+				jrFileRef(image.wirePath),
+			);
+			const detail = buildShortDetail({
+				doc,
+				module: doc.modules[doc.moduleOrder[0]],
+				moduleIndex: 0,
+				assets,
+			});
+			expect(serializeXml(detail.element)).toContain(jrFileRef(image.wirePath));
+			expect(read.ctx.facts.mediaReferences).toContainEqual(
+				expect.objectContaining({
+					path,
+					assetId,
+					slot: "case_list_lookup_icon",
+					mediaKind: "image",
+				}),
+			);
+		},
+	);
 
 	it.each([
 		["@case_id", undefined],
@@ -1323,6 +1691,37 @@ describe("a detail's callout and tabs", () => {
 							[...unit.byLanguage.values()].includes("Confiance"),
 					),
 			).toBe(true);
+		},
+	);
+
+	it.each([undefined, null, ""])(
+		"preserves a cleared lookup mapping (%s) across export and re-import",
+		async (template) => {
+			const reading = await readDetails((short) => {
+				Object.assign(short, {
+					lookup_enabled: true,
+					lookup_action: "org.example.MATCH",
+					lookup_name: "Find a match",
+					lookup_extras: [{ key: "mode", value: "'scan'" }],
+					lookup_responses: [{ key: "first" }],
+					lookup_display_results: true,
+					lookup_field_template: template,
+					lookup_field_header: { en: "Confidence" },
+				});
+			}, false);
+			expect(closedCodes(reading)).toEqual([]);
+			const doc = reading.ctx.doc;
+			if (!doc) throw new Error("The cleared lookup did not settle.");
+			const emitted = (await emittedApp(doc)).modules[0].case_details.short;
+			expect(emitted.lookup_field_template).toBe("''");
+			const returned = await readDetails(
+				(short) => Object.assign(short, emitted),
+				false,
+			);
+			expect(closedCodes(returned)).toEqual([]);
+			expect(listOf(returned).deviceLookup).toEqual(
+				listOf(reading).deviceLookup,
+			);
 		},
 	);
 
@@ -1378,71 +1777,120 @@ describe("a detail's callout and tabs", () => {
 		},
 	);
 
-	it("refuses a lookup key built from two record properties", async () => {
-		const reading = await readDetails((short) => {
-			Object.assign(short, {
-				lookup_enabled: true,
-				lookup_action: "org.example.MATCH",
-				lookup_name: "Find a match",
-				lookup_extras: [{ key: "mode", value: "'scan'" }],
-				lookup_responses: [{ key: "first" }],
-				lookup_display_results: true,
-				lookup_field_template: "concat('Key: ', scan_id, notes)",
-				lookup_field_header: { en: "Confidence" },
-			});
-		});
-		expect(closedCodes(reading)).toEqual([`${M}lookup-enabled-lookup-action`]);
-	});
-
-	it.each([
-		["1 + 2", undefined],
-		["2147483646 + 1", undefined],
-		["2147483647 + 1", "lookup-enabled-lookup-action"],
-		["1.0 + 2", "lookup-enabled-lookup-action"],
-		["1+2", undefined],
-		["1+ 2", "lookup-enabled-lookup-action"],
-		["('scan')", "lookup-enabled-lookup-action"],
-		["properties/mode", "lookup-extra-relative-without-case-context"],
-		["'properties/mode'", undefined],
-		["'3'", undefined],
-	] as const)(
-		"accounts for the exact meaning of the lookup argument %s",
-		async (value, finding) => {
+	it.each(["Confidence", ""])(
+		"holds a lookup key using multiple record values with the heading %j",
+		async (heading) => {
 			const reading = await readDetails((short) => {
 				Object.assign(short, {
 					lookup_enabled: true,
-					lookup_action: "org.example.SCAN",
-					lookup_name: "Scan",
-					lookup_extras: [{ key: "mode", value }],
-					lookup_responses: [{ key: "patient_id" }],
+					lookup_action: "org.example.MATCH",
+					lookup_name: "Find a match",
+					lookup_extras: [{ key: "mode", value: "'scan'" }],
+					lookup_responses: [{ key: "first" }],
+					lookup_display_results: true,
+					lookup_field_template: "concat('Key: ', scan_id, notes)",
+					lookup_field_header: { en: heading },
 				});
-			}, finding !== undefined);
-			expect(closedCodes(reading)).toEqual(finding ? [`${M}${finding}`] : []);
-			if (finding === undefined)
-				expect(reading.app.modules[0].case_details.short.lookup_extras).toEqual(
-					[{ key: "mode", value }],
-				);
-			if (value.startsWith("'")) {
-				expect(listOf(reading).deviceLookup?.extras).toEqual([
-					{ name: "mode", value: value.slice(1, -1) },
-				]);
-			} else if (finding === undefined) {
-				const [left, right] = value.split("+").map(Number);
-				expect(listOf(reading).deviceLookup?.extras).toEqual([
-					{
-						name: "mode",
-						...(!value.includes(" ") && { compactSum: true }),
-						expression: {
-							kind: "arith",
-							op: "+",
-							left: { kind: "term", term: { kind: "literal", value: left } },
-							right: { kind: "term", term: { kind: "literal", value: right } },
-						},
-					},
-				]);
-			}
+			}, false);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).deviceLookup).toMatchObject({
+				resultHeading: heading,
+				resultFormula: { kind: "concat" },
+			});
+			const doc = reading.ctx.doc;
+			if (!doc) throw new Error("The lookup did not settle.");
+			const short = (await emittedApp(doc)).modules[0].case_details.short;
+			expect(short.lookup_display_results).toBe(true);
+			expect(short.lookup_field_header).toEqual({ en: heading });
 		},
 	);
+
+	it.each([
+		["1 + 2", "sum"],
+		["2147483646 + 1", "sum"],
+		["2147483647 + 1", "formula"],
+		["1.0 + 2", "formula"],
+		["1+2", "compact-sum"],
+		["1+ 2", "formula"],
+		["('scan')", "formula"],
+		["properties/mode", "missing-case"],
+		["'properties/mode'", "text"],
+		["'3'", "text"],
+	] as const)("keeps the argument %s as %s", async (value, kind) => {
+		const reading = await readDetails((short) => {
+			Object.assign(short, {
+				lookup_enabled: true,
+				lookup_action: "org.example.SCAN",
+				lookup_name: "Scan",
+				lookup_extras: [{ key: "mode", value }],
+				lookup_responses: [{ key: "patient_id" }],
+			});
+		}, false);
+		if (kind === "missing-case") {
+			expect(closedCodes(reading)).toEqual([
+				`${M}lookup-extra-relative-without-case-context`,
+			]);
+			return;
+		}
+		expect(closedCodes(reading)).toEqual([]);
+		const doc = reading.ctx.doc;
+		if (!doc) throw new Error("The lookup did not settle.");
+		const detail = (await emittedApp(doc)).modules[0].case_details.short;
+		expect(detail.lookup_extras).toEqual([{ key: "mode", value }]);
+		const [extra] = listOf(reading).deviceLookup?.extras ?? [];
+		if (kind === "text") {
+			expect(extra).toEqual({ name: "mode", value: value.slice(1, -1) });
+		} else if (kind === "formula") {
+			expect(extra).toMatchObject({
+				name: "mode",
+				uuid: expect.any(String),
+				formula: { kind: value.startsWith("(") ? "term" : "arith" },
+			});
+			// A saved spelling is held where it is not Nova's print of the
+			// value byte for byte.
+			expect(extra && "savedSpelling" in extra && extra.savedSpelling).toBe(
+				value === "2147483647 + 1" ? false : value,
+			);
+		} else {
+			const [left, right] = value.split("+").map(Number);
+			expect(extra).toEqual({
+				name: "mode",
+				...(kind === "compact-sum" && { compactSum: true }),
+				expression: {
+					kind: "arith",
+					op: "+",
+					left: { kind: "term", term: { kind: "literal", value: left } },
+					right: { kind: "term", term: { kind: "literal", value: right } },
+				},
+			});
+		}
+	});
+
+	it("keeps an ordered protocol with shadowed and calculated values", async () => {
+		const extras = [
+			{ key: "force_xpath_parsing", value: "'yes'" },
+			{ key: "mode", value: "properties/mode" },
+			{ key: "force_xpath_parsing", value: "yes" },
+			{ key: "mode", value: "3  *  4" },
+			{ key: "tag", value: "concat( 'visit-', substr('north', 0, 2) )" },
+			{ key: "region", value: "North district" },
+		];
+		const reading = await readDetails((short) => {
+			Object.assign(short, {
+				lookup_enabled: true,
+				lookup_action: "org.nova.proof.CASE_LOOKUP",
+				lookup_name: "Find a visit",
+				lookup_extras: extras,
+				lookup_responses: [{ key: "first" }, { key: "second" }],
+			});
+		}, false);
+		expect(reading.ctx.close()).toMatchObject({ findings: [], defects: [] });
+		const doc = reading.ctx.doc;
+		if (!doc) throw new Error("Expected the retained lookup");
+		expect(
+			(await emittedApp(doc)).modules[0].case_details.short.lookup_extras,
+		).toEqual(extras);
+	});
 
 	it("raises a callout on the list as one finding, each of its keys claimed under it", async () => {
 		const reading = await readDetails((short) => {

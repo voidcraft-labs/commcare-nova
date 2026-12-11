@@ -23,6 +23,7 @@ import type {
 	Column,
 	Uuid,
 } from "@/lib/domain";
+import { caseImageView } from "@/lib/domain/caseImageFiles";
 import { slotContext } from "@/lib/domain/expression/context";
 import type { CaseQueryReading } from "@/lib/domain/expression/temporalType";
 import {
@@ -30,12 +31,17 @@ import {
 	type ColumnDisplayContext,
 	resolveCalculatedTemporalType,
 } from "@/lib/preview/columnDisplay";
+import { workerCaseImageFile } from "@/lib/preview/engine/caseImageFile";
 import {
 	columnOutputWording,
 	projectLocalizedCaseProperties,
 	relatedColumnProperties,
 } from "@/lib/preview/localizedCaseProperties";
-import { usePreviewPlatformRules } from "@/lib/session/hooks";
+import { previewPlatformRules } from "@/lib/preview/platform";
+import {
+	usePreviewPlatform,
+	usePreviewPlatformRules,
+} from "@/lib/session/hooks";
 import { useLocalCalendarDay } from "@/lib/ui/hooks/useLocalCalendarDay";
 
 /**
@@ -58,7 +64,10 @@ export function useColumnDisplayContext(
 ): ColumnDisplayContext & {
 	readonly detailWording: Pick<
 		ColumnDisplayContext,
-		"columnProperties" | "imageDescription"
+		| "columnProperties"
+		| "imageDescription"
+		| "imageFile"
+		| "caseImagePresentation"
 	>;
 } {
 	const {
@@ -71,7 +80,8 @@ export function useColumnDisplayContext(
 		(candidate) => candidate.name === currentCaseType,
 	);
 	const localizedValues = useLocalizedValues();
-	const { language } = useBuilderLanguage();
+	const { language, profileUuid } = useBuilderLanguage();
+	const platform = usePreviewPlatform();
 	const caseProperties = useMemo(
 		() =>
 			projectLocalizedCaseProperties(
@@ -101,30 +111,45 @@ export function useColumnDisplayContext(
 		() => workerOutputOverrides(owner.doc, language),
 		[owner.doc, language],
 	);
-	const [rowWording, detailWording] = useMemo(
-		() =>
-			[false, true].map((detail) =>
-				columnOutputWording(
-					config,
-					currentCaseType,
-					effectiveCaseTypes,
-					caseProperties,
-					relatedProperties,
-					explicitValues,
-					searchOutput,
-					detail,
-				),
+	const [rowWording, detailWording] = useMemo(() => {
+		const file = workerCaseImageFile(
+			owner.doc,
+			language,
+			profileUuid,
+			platform,
+		);
+		return [false, true].map((detail) => ({
+			...columnOutputWording(
+				config,
+				currentCaseType,
+				effectiveCaseTypes,
+				caseProperties,
+				relatedProperties,
+				explicitValues,
+				searchOutput,
+				detail,
 			),
-		[
-			config,
-			currentCaseType,
-			effectiveCaseTypes,
-			caseProperties,
-			relatedProperties,
-			explicitValues,
-			searchOutput,
-		],
-	);
+			...(previewPlatformRules(platform).addressedMedia === "media-mount" && {
+				caseImagePresentation: detail ? ("detail" as const) : ("row" as const),
+			}),
+			imageFile: (
+				row: Parameters<typeof file>[0],
+				column: NonNullable<Parameters<typeof file>[2]>,
+			) => file(row, caseImageView(searchOutput, detail), column),
+		}));
+	}, [
+		owner.doc,
+		language,
+		profileUuid,
+		platform,
+		config,
+		currentCaseType,
+		effectiveCaseTypes,
+		caseProperties,
+		relatedProperties,
+		explicitValues,
+		searchOutput,
+	]);
 	const today = useLocalCalendarDay();
 	const projectProse = useProseProjection();
 	const lookupTypes = useExpressionLookupTypes();

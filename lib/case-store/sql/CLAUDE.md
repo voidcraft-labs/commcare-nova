@@ -8,7 +8,7 @@ Every operand is one `Expression`; condition arms dispatch through the predicate
 
 Every type-dependent SQL decision uses `recordQueryContextFor`: a `RecordQueryContext` derived from the current row schemas, lookup-row scope, form field types, search input declarations, and resolved operation identities. This runtime context has no authored slot or device profile. It is rebuilt after lexical rebinding rather than cached beside mutable compiler metadata.
 
-The generic AST also carries contextual case-operation leaves: `field { uuid }`, `id-of { opUuid }`, `acting-user`, and `unowned`. SQL callers that genuinely evaluate an operation must supply `TermBindings.formFields`, `TermBindings.operationIds`, and a server-resolved `TermBindings.actingUserId` when referenced; each runtime identity is bound as data, never interpolated. `formFields` alone admits the real multi-select answer shape (`readonly string[]`); the term compiler serializes that array and casts it explicitly to JSONB, rather than letting node-postgres turn it into a Postgres text array. Other binding namespaces remain scalar. `here` binds `TermBindings.viewerLocation` as one text parameter: the text a CommCare location handler given a browser position returns, two Java `Double.toString` values (`lib/preview/engine/runtimeBindings.ts::viewerLocationText` builds it on the server from the client's checked `{ latitude, longitude }`); `null` or absent compiles to `''`, as both runtimes give before a fix. A `within-distance` center therefore accepts Java's E-notation (`5.0E-4`). `unowned` resolves only to Nova's fixed CommCare `-` sentinel. Case-list/search callers omit submission bindings and the compiler throws a missing-binding invariant if a contextual leaf escapes its admitted context. A worker-record `session-user` or `session-user-property` read is a correlated read of the worker's own case row (`commcare-user`, this app and Project, not held, `hq_user_id` the bound worker id): the row answers when there is one, a property it lacks reading `''`, and with no row the read is the caller's derived record (`TermBindings.workerRecordWithoutRow`, which Preview binds so a viewer whose row was never made reads in a list what a form reads), else `''`. A `session-context` field binds from `TermBindings.sessionContext`, `''` when the identity does not supply it. A session read of worker data (`session-user`, `session-user-property` with no `worker-record` source) binds from `TermBindings.sessionUser`; where the caller states `sessionUserAbsent`, a key the map lacks reads `''` if it is in `readsBlank` (a key every device holds that the caller does not know yet) and otherwise throws `AbsentWorkerFieldError` as the read compiles, as Core refuses a read of a key the device lacks (`XPathNodeset.unpack`). Preview's reads and submissions state it (`lib/preview/CLAUDE.md`); a caller that does not keeps the missing-binding invariant. There is no fallback to UUID text or client-provided identity.
+The generic AST also carries contextual case-operation leaves: `field { uuid }`, `id-of { opUuid }`, `acting-user`, and `unowned`. SQL callers that genuinely evaluate an operation must supply `TermBindings.formFields`, `TermBindings.operationIds`, and a server-resolved `TermBindings.actingUserId` when referenced; each runtime identity is bound as data, never interpolated. `formFields` alone admits the real multi-select answer shape (`readonly string[]`); the term compiler serializes that array and casts it explicitly to JSONB, rather than letting node-postgres turn it into a Postgres text array. Other binding namespaces remain scalar. `here` binds `TermBindings.viewerLocation` as one text parameter: the text a CommCare location handler given a browser position returns, two Java `Double.toString` values (`lib/preview/engine/runtimeBindings.ts::viewerLocationText` builds it on the server from the client's checked `{ latitude, longitude }`); `null` or absent compiles to `''`, as both runtimes give before a fix. A `within-distance` center therefore accepts Java's E-notation (`5.0E-4`). `unowned` resolves only to Nova's fixed CommCare `-` sentinel. Case-list/search callers omit submission bindings and the compiler throws a missing-binding invariant if a contextual leaf escapes its admitted context. A worker-record `session-user` or `session-user-property` read is a correlated read of the worker's own case row (`commcare-user`, this app and Project, not held, `hq_user_id` the bound worker id): the row answers when it is the only row carrying that id and the worker owns it, as a form reads the record (`postgres/store.ts::workerRecordInSnapshot`), a property it lacks reading `''`, and otherwise the read is the caller's derived record (`TermBindings.workerRecordWithoutRow`, which Preview binds so a viewer whose row was never made reads in a list what a form reads), else `''`. A `session-context` field binds from `TermBindings.sessionContext`, `''` when the identity does not supply it. A session read of worker data (`session-user`, `session-user-property` with no `worker-record` source) binds from `TermBindings.sessionUser`; where the caller states `sessionUserAbsent`, a key the map lacks reads `''` if it is in `readsBlank` (a key every device holds that the caller does not know yet) and otherwise throws `AbsentWorkerFieldError` as the read compiles, as Core refuses a read of a key the device lacks (`XPathNodeset.unpack`). Preview's reads and submissions state it (`lib/preview/CLAUDE.md`); a caller that does not keeps the missing-binding invariant. There is no fallback to UUID text or client-provided identity.
 
 ## Relation walks
 
@@ -22,7 +22,7 @@ The generic AST also carries contextual case-operation leaves: `field { uuid }`,
 
 ## No raw-SQL escape hatches
 
-The stack emits no `sql.raw`. `sql` tagged templates appear only in `compilePredicate.ts`'s dynamic fuzzy-date helpers, where every interpolation is a typed-builder expression. Three Postgres features that look like they need raw emission are routed through typed-builder primitives instead:
+The compiler emits no `sql.raw`. It writes much of its SQL as `sql` tagged templates (`compileExpression.ts`, `compilePredicate.ts`, `coreSortNumber.ts`, `certifiedFuzzyMatch.ts`, `compileCaseDistance.ts` and the rest), and the rule those templates keep is: every value an author, a worker or a row supplies reaches Postgres as a bound parameter (`${value}`, `eb.val`) or as a typed-builder expression. The only text spliced into the statement is the compiler's own: `sql.id` / `sql.ref` of internal aliases and column names the compiler chose, and `sql.lit` of compiler constants (a number the compiler picked, Java's trimmed-character set). An operator an AST names goes through Kysely's operator builder (`eb(left, operator, right)`), which accepts only its own operator list. Three Postgres features that look like they need raw emission are routed through typed-builder primitives instead:
 
 - `today` takes the date of `timezone(viewerTimeZone, now())`: the transaction-stable instant in the viewer's local calendar, matching form/device `today()`, in the same viewer zone as `format-date`. The database session timezone cannot change overdue decisions. A CSQL slot arrives folded: the day there is the one Core's `today()` gives in the viewer's zone, which is the same day.
 - `interval` isn't in Kysely's castable types → `date-add` builds through `make_interval(...)`, which returns interval directly. Fixed-duration units multiply a one-unit interval by a `float8` quantity so fractions remain representable. Calendar units check `q = trunc(q)` before adapting to `make_interval`'s integer slot: integral decimal spellings such as `1.0` work, while `1.5` raises instead of Postgres silently rounding it. The compiler resolves the base through the canonical temporal type rules: date bases cast the shifted result back to `date`, while datetime bases remain `timestamptz`, matching CCHQ's distinct `date-add` / `datetime-add` results.
@@ -31,6 +31,8 @@ The stack emits no `sql.raw`. `sql` tagged templates appear only in `compilePred
 - `concat` casts every part to `text` explicitly, which is already the AST's per-part coercion rule. Do not rely on Postgres's variadic `concat(any...)` overload to infer prepared-parameter types: the valid one-part editor draft `concat(literal(""))` otherwise fails with `42P18` before the live row sample or match count can run.
 
 A new arm needing an off-surface Postgres feature follows the same shape: find the function-call form that returns the typed value directly; never reach for `sql.raw`.
+
+A compile context's `db` is a `SubqueryDb` (`statementDb.ts`): every subquery an arm builds starts from a handle that carries no `WITH`, and reads by name the CTEs only the outermost statement declares (the device overlay, the restore closure, a Search's sealed results). `subqueriesOf` is the one way to get one; `lib/case-store/CLAUDE.md`, "One statement declares its CTEs once", is the rule.
 
 ## Readings
 
@@ -55,8 +57,29 @@ through the projection `lib/commcare/suite/case-search/xpathQuery.ts` reads for
 the wire. Calculated columns and sort keys, ordinary and grouped, compile under
 the columns half, the filter under the filter half.
 
-Under `casedb`, `date_opened` and `last_modified` read as the date of
-`javaLocalTimestamp(viewerTimeZone, stored_timestamp)`, Core's casedb `DateData`. Under
+For a custom numeric property, Search ranges read HQ's numeric index and
+equality reads its exact saved spelling. Calendar ranges use the date index,
+which can also contain a retained timestamp. When only the original text
+of a legacy two-digit year is available, the Search date parser uses the
+current UTC year minus 80 as the start of HQ’s 100-year indexing window.
+The original text remains on the case. A row with incompatible text
+can coexist with the matching rows for a range. The device's Results filter
+uses Core's numeric conversion and omits nonnumeric values from comparisons.
+
+A restored case type uses Core’s boundary trim for local list membership,
+case-type expressions, related records and the signed form selection. HQ
+keeps the submitted type for Search and server processing. PostgreSQL
+keeps that spelling on the row. The existing exact type index covers
+ordinary rows and a partial index covers only types Core trims on restore
+(`fixedCaseIndexes.ts`, built concurrently after the migration batch).
+
+Under `casedb`, `date_opened` and `last_modified` read as the UTC calendar
+date of the stored instant in every viewer zone (`compileTerm.ts::compileReadingDate`):
+Core's casedb `DateData` keeps the day of HQ's UTC wire text on a fresh restore
+(`proof/native/core/RestoredCaseDayRuntimeTest.java`). The one exception is a
+case the device wrote before syncing, whose submitted-device row reads the
+device's local day (`compileTerm.ts::reservedColumnRead`, the
+`deviceLocalOpenedOn` / `deviceLocalModifiedOn` metadata). Under
 `results`, `date_opened` is the UTC calendar date of `opened_on` (HQ's
 `json_format_date`) and `last_modified` its instant, whose text (a sort key,
 an interval column's key) is HQ's `json_format_datetime` built at UTC
@@ -198,35 +221,16 @@ dates have different spellings.
 HQ's exact `terms` on the text a case holds (`compileTerm.ts::compileStoredText`:
 `properties->>'p'` uncast, a system anchor its column, a multi-select its
 choices joined by spaces), each item bound as the text the device sends and
-none dropped; a `''` item matches the property absent or empty, and `!=` is
-the two-valued negation (`compilePredicate.ts::compileValueListEquality`). A
-number property and a time property are the two respellings, because Nova
-stores neither as the text a device wrote
-(`submissionEnvelope.ts::storageValueFromEvaluation`). A number's stored text
-is its canonical spelling (`formatNumeric`), and each item that reads as a
-number is compared as the text Nova would store for it (`'1.10'` as `'1.1'`,
-as HQ finds the case a device wrote `1.10` for). A time is stored as its wall
-clock with the `Z` storage tag (`10:00:00.000Z`; `10:00:00Z` from before the
-millisecond rule), where a device writes the bare `HH:MM:SS.mmm` that HQ
-holds, so each item that reads as a time is compared as the typed `time` a
-single value's equality compares (`'10:00:00.000'` finds that case, as HQ
-does), and an item that reads as no time matches no time. A date needs no
-respelling: a device writes `yyyy-MM-dd` and Nova stores that text. The
-divergence left: HQ matches only the exact spelling, so where the item or the
-device's text is not the canonical one (a case a device wrote `05`, an item
-`'5.0'` for a case written `5`, an item `'10:00'` for a time written
-`10:00:00.000`), HQ finds nothing while Nova finds every spelling of the
-same number or clock.
-A blank item is the other: HQ reads a list with a terms query and never as
-its missing-property check (`es/case_search.py::case_property_query` takes
-the `case_property_missing` branch only for a bare `''`), so it finds a case
-whose property a device wrote blank and not one that never held the property.
-Nova stores both as the key's absence, so a `''` item, fixed or a runtime
-value that is blank, finds both, the same blank `= ''` reads everywhere in
-Nova. A Search field's condition authors lists in the builder, the record
-dialect and MCP, so an authored search meets both divergences; a list item
-that is the field's own answer, read inside its `when-input-present`, is never
-blank. A
+none dropped. A `''` item matches a present empty property. `!=` is
+the two-valued negation (`compilePredicate.ts::compileValueListEquality`). A Decimal written by a form is read with the text of the case update's
+untyped bind. Core writes a whole seven as `7`, a fraction as its Java text,
+and values within a billionth of a Java long as that long. Postgres computes
+this text from the stored binary64 value. A numeric property carrying a
+string across a retype keeps that string, including leading zeros. Search
+compares each offered term exactly. `007`, `7` and `7.0` can select different cases.
+A time term compares the full stored spelling, including precision and offset.
+An empty term in a list only finds a present empty property. A bare blank Search
+input follows the separate missing-property rule in HQ. A
 `within-distance` whose radius or unit is a value (a browse list's filter can
 hold one; a CSQL slot's fold makes both literal) compiles as a `CASE` over the
 nine units' meter factors (`lib/domain/expression/distance.ts::METERS_PER_DISTANCE_UNIT`),
@@ -235,6 +239,22 @@ or a radius not above zero matches nothing. `if` and `switch` over clauses
 compile as `CASE WHEN` (`compileExpression.ts::compileIf`), a null condition
 taking the else branch. `datetime-coerce` of a number is epoch days as an
 instant (`coreDayNumber.ts::compileEpochDayInstant`).
+HQ decodes the argument of `unwrap-list` as JSON before choosing an exact
+term, terms, a missing-property query, or an indexed numeric or date range.
+Preserve numeric tokens through export and apply the pinned keyword spelling
+in Preview. For example, integer `1` and float `1.0` match different values.
+An empty set matches no custom-property terms. A scalar blank includes a
+missing custom key. A blank set item matches only a present blank. The pinned
+native proof also covers object members, term objects, and rejected shapes
+such as null members and array range bounds.
+
+In server Search, a saved child-case count can follow an index across case
+types when its filter has no type test. HQ converts a fixed count bound with
+Python's `int()`, including truncation of a decimal numeric token and signed
+integer text. Its strict greater-than bucket contains only parents of qualifying
+children. As a result, `>= 0` finds parents with a qualifying child and
+`< 0` is its complement. Preview compiles those same buckets. The saved
+bound spelling stays with the condition so publishing does not retokenize it.
 
 ## Case-list sort keys
 
@@ -287,8 +307,22 @@ own local day (`compilePinnedInstant`) would count that one day earlier.
 Numeric and boolean literals carry their SQL type explicitly, so expressions such as
 `1 + 2` work as prepared statements. Whole numbers in int4 range use `integer`;
 fractions and wider numbers use `numeric`. Explicit authored types still win.
-`div` is real division; `quotient` is explicit truncating division. `negate` negates its operand read as `numeric`. Every arithmetic node preserves its grouping, including a nested right operand
+`div` is real division; `quotient` is explicit truncating division. Every arithmetic node preserves its grouping, including a nested right operand
 with the same precedence: `10 - (5 - 2)` must return `7`.
+
+Every device reading (`casedb`, `results`: a list's filter, order, columns and
+counts, a case change's value) computes `arith`, `negate` and `double` on
+binary64 as Core does (`XPathArithExpr.java::evalRaw`), through
+`nova_device_float_math` over each operand's Core number
+(`compileExpression.ts::compileArith`): `3 * 0.07` is 0.21000000000000002 and
+orders above `0.21`, in a filter as in the column beside it. A number a device
+compares with `=` is equal within Core's 1e-12 (`XPathEqExpr.java::testEquality`,
+`compileExpression.ts::deviceNumbersEqual`), and one it prints reads as Core's
+`FunctionUtils.toString` (`caseScalarText`). Core's NaN stays a value in a
+calculated column and a case datum's node test; every other consumer reads it as
+SQL `NULL` (`deviceNumber`), so a comparison with it is false and `coalesce`
+passes over it, where Postgres would order NaN above every number. A `search`
+reading is HQ's arithmetic, on `numeric`, as below.
 
 Numeric coercion binds its input through `text` before the numeric cast. Inside
 `if`, `switch` and `coalesce`, the operand's text value is also gated by the
@@ -297,8 +331,9 @@ PostgreSQL can fold invalid constant arithmetic during planning even when a
 row-backed condition never chooses it. Carry every enclosing condition, preserve
 the first matching switch case and the first nonblank coalesce value, and treat a
 null condition as the else/fallback branch. Executing arithmetic on invalid
-numeric text still fails, as does division by zero; this is not a general
-null-on-error rule.
+numeric text still fails in a `search` reading; division by zero fails in no
+reading (`div`, `mod` and `quotient` below). This is not a general null-on-error
+rule.
 
 A helper that reads its operand more than once binds it first (`bindOnce.ts`):
 the operand is projected once in a private one-row subquery with `OFFSET 0`, and
@@ -309,15 +344,76 @@ parameters. The Java zone helpers (`javaZone.ts`), `compilePinnedInstant`,
 `format-date`'s instant, wall clock and `%Z` offset, a stored instant's text,
 `coreSortNumber`'s trimmed text and day, a time-since column's text and elapsed
 days, text compared with a number (`compileTextAsNumberEquality`), a month or
-year quantity, and a case mapping's value each bind their operand. Bind only an
-operand the body reads on every path, so the subquery, which runs wherever the
-operand stood, evaluates nothing the inline form skipped; a value read only
-under a guard is bound inside that guard. `readOnce` skips a value that already
-is a bound reference.
+year quantity, and a case mapping's value each bind their operand, as do a
+division's divisor and dividend (`compileArith`), a similar match's query,
+stored value, tokens and term (`certifiedFuzzyMatch.ts`; its count of the
+Project's terms within reach reads the query as written, so a query that reads
+no row is counted once per query, not per row), a prefix, similar or computed
+fuzzy date match's value and a calculated property (`compileMatch`, in the
+order each mode evaluates them; a phonetic match computes its value's words
+once, unbound, for the same reason), a
+distance's property text, center and normalized center
+(`compileWithinDistance`, each behind the shape test that reaches it), a
+calculated selection and its text (`compileMultiSelectContains`), Search's
+number reading of a stored text (`searchIndexedNumber.ts`), Search's keyword
+text (`searchIndexedKeyword.ts`), a numeric keyword value, and a stored date,
+time, selection or Search number leaf. Bind only an operand the body reads on
+every path, so the subquery, which runs wherever the operand stood, evaluates
+nothing the inline form skipped; a value read only under a guard is bound
+inside that guard, and where two operands are read, they are bound in the
+order the inline form evaluates them. `readOnce` skips a value that already is
+a bound reference, a column or a parameter. A binding whose operand reads no
+column of the row is an uncorrelated subquery that Postgres evaluates once per
+query, so a function that draws a fresh value or waits (`random`, `uuid`,
+`sleep`) must never be bound reading nothing of the row. A list compiles
+`random()`, `uuid()` and `uuid(n)` in two slots, a device list's filter and the
+calculated sort of a menu without Search (`cells.ts`, `caseRowDraw` and
+`caseRowValueDraw`; the sort's value is a key `postgres/sortKeys.ts::sortedBy`
+computes once per row), and each reads the listed row's ID
+(`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
+`randomBase36`), so it draws for each row wherever it stands, bound or not.
+The same two slots compile `sleep(ms, value)` (`compileExpression.ts::compileSleep`):
+Core waits `ms` milliseconds per case and returns `value`, and the store
+returns `value`, compiled as its consumer compiles it (a sort key's value as the
+device's text for it, `compileDeviceTextExpression`), without waiting, since
+a pause per row would hold a connection of the database every Project shares
+(never `pg_sleep`). The wait is read as Core's `FunctionUtils.toInt(...).intValue()`
+(blank, text and NaN are 0, fractions truncate, the 32-bit range saturates),
+and a negative one fails the read with a failing cast that reads the listed
+row's ID (`sleepWait.ts::SLEEP_NEGATIVE`), as `Thread.sleep` throws on the
+device: a list with no cases still reads empty.
+`uuid(n)` past `lib/domain/expression/vocabulary/uuidLength.ts::PREVIEW_UUID_LENGTH_LIMIT`
+characters stops the read with a failing cast `uuidLength.ts::isUuidLengthOverLimitError`
+recognizes, which Preview shows as its own sentence: the series runs for every
+case the read reaches, in the database every Project shares. The bound is the
+store's alone; Preview's form engine runs in the author's browser and makes any
+length, as Core does. The converse
+holds too: a subquery that reads no row is evaluated once per query, and
+moving it inside a binding the row's test reads makes it run for every row.
 
-A predicate whose arms each read one operand (`in`'s equalities, `between`'s
-two bounds, the typed and both-blank arms of a two-operand `=`) compiles it
-once for all of them (`compilePredicate.ts::compileSharingOperands`,
+A draw is drawn once for each print of it a device evaluates, and the wire
+prints some operands more than once. Where such an operand draws
+(`caseRowDraws.ts::drawsPerCaseRowCheck`), the store compiles a draw for each
+print the device reaches, in the device's order: the left side of `in` and
+`between` in each arm (`compilePredicate.ts::compileArmsReadingLeft`), a
+`switch`'s subject in each case's test, tested in order
+(`compileExpression.ts::switchDispatch`), `quotient` as its print
+`if(r = 0, l div r, (l - (l mod r)) div r)`
+(`compileExpression.ts::printedQuotient`), a distance's unit in each of
+the nine name tests (`compilePredicate.ts::drawnUnitFactor`), a distance's
+center at each of its eight prints, failing the list where a print fails on
+a device (`compilePredicate.ts::drawnCenterWithin`), and a calculated
+selection in each value's `selected` (`compileMultiSelectContains`). A
+distance's radius, printed once, is bound once.
+`postgres/__tests__/volatileListFilter.postgres.test.ts` holds each to the
+rate a device keeps cases at. The text of a moment Core parses field by
+field (`wire/instant.ts`) is still read once here, and the values ahead of a
+node-set a `coalesce` hands to `sum` never reach a slot this compiler draws
+in; `caseRowDraws.ts` lists every arm.
+Without a draw, a predicate whose arms each read one operand (`in`'s
+equalities, `between`'s two bounds, the typed and both-blank arms of a
+two-operand `=`) compiles it once for all of them.
+Sharing works so (`compilePredicate.ts::compileSharingOperands`,
 `bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
 reference and records what the operand compiled to, and the predicate binds it
 around the arms only where every arm compiled it to one same SQL at the same
@@ -327,31 +423,45 @@ outside every sharing scope, so it is never bound: a binding would compute it
 where the guard skips it. A term is never shared: it reads a column, a stored
 property bare where its index applies, or a value decided before the query
 runs. A list's sort key's value is a hidden select-list column of the fully
-filtered read, so a value that reads the row, or a stable function such as
-`today()`, is computed once for each row the list holds and never for a row a
-join or filter removes (a held case, a case the restore leaves out) or for a
+filtered read, so a value that reads the row, or a device function Postgres
+runs per row, is computed once for each row the list holds and never for a row
+a join or filter removes (a held case, a case the restore leaves out) or for a
 list that holds none. A value Postgres folds while it plans (literals and bound
 inputs under immutable operators) is computed then, whatever the list holds,
 so one that fails fails every read of the list. The read is wrapped with
 `OFFSET 0` and the query around it orders, windows and pages by terms that read
-those columns (`postgres/sortKeys.ts::sortedBy`). A datum's own order, where a
-completed Search gives one, is the first such column, and creation time then
-the case ID are the last, so the order is total and pages of one list never
-show a row twice or skip one. A page of a list (`postgres/store.ts::readCasePage`
-with a limit or a positive offset, `readsAPage`, and every grouped read,
-`readCaseGroups`) chooses, orders, clusters and windows its rows with no
-display column, then computes the calculated, related-case, count, distance and
-held-on-device columns in a query around those rows alone, ordering them again
-there: a display column costs only what the page holds, and one that fails for
-a row outside the page cannot fail it. That outer statement declares the
-restore's CTEs; the reads beneath it name them (`withoutCtes`), so the closure
-is computed once.
+those columns (`postgres/sortKeys.ts::sortedBy`). An order that comes ahead of
+the sort (a completed Search's datum order, a callout's) and a read's
+tie-breaks after it (a detail's creation time and ID, a lookup row's order) are
+columns of the same read; a case list page and a grouped read end with
+creation time then the case ID, so the order is total and pages of one list
+never show a row twice or skip one. The page, grouped, detail case and detail
+fixture reads and a Preview selection all order this way. A page (a case list
+read with a limit or a positive offset, `postgres/store.ts::readsAPage`, every
+grouped read, and the detail case and fixture
+reads) chooses, orders, clusters and windows its rows with no display column,
+then computes the calculated, related-case, count, distance, callout strength
+and held-on-device columns in a query around those rows alone, ordering them
+again there (`postgres/sortKeys.ts::sortedPage`, `displayedRows`,
+`postgres/store.ts::readCaseGroups`): a display column costs only what the page
+holds, and one that fails for a row outside the page cannot fail it. That outer
+statement declares the restore's CTEs; the reads beneath it name them
+(`sortKeys.ts::withoutCtes`), so the closure is computed once. A Preview
+selection takes no display column.
 
 `__tests__/operandBinding.test.ts` holds every date operand, in every
 `format-date` token family, in each filter shape (compared with text and with a
 number, in a list, between two bounds), a column, and a list's whole order as
-the store composes it, to one property read, one embedding of the operand's
-SQL, and a size bound.
+the store composes it (text, number, mapping, all-labels mapping and distance
+keys), to one property read, one embedding of the operand's SQL, and a size
+bound. It holds a formatted date to one embedding in every other path that
+reads an operand, in the device, results and Search readings: division, a
+lookup and a lookup row count, each match mode on either side, a distance
+center, a selection test, an equality with text, a number and a case name;
+Search's ordered number tests to one read of the property per test; every
+argument of every function the case store compiles, once and nested in
+itself, to one read; and every property type's read, in each reading, to a
+fixed count of its key.
 
 Selected branch indices and preceding coalesce values use private one-row projections
 with `OFFSET 0` to prevent planner flattening. Guards refer to projected columns,
@@ -382,6 +492,77 @@ remains numeric. This projection is confined to direct result branches;
 arithmetic retains the coercion contract above.
 
 Typed temporal literals are the one intentional editor-draft exception: an optional date, time, or datetime control commits `""` while unset, and the live Results preview executes that AST immediately. `compileLiteral` must pass temporal strings through `nullif(value, '')` before the cast, so the unset draft becomes typed SQL `NULL` (and therefore no match) instead of a raw Postgres `22007` error. Non-empty malformed values still reach the cast and fail; this is not a general parse-error catch or a widening of valid temporal syntax.
+
+## Core's answers on a device
+
+`__tests__/functionVectors.postgres.test.ts` holds every function the case
+store compiles to CommCare Core's answers to the function vectors
+(`proof/native/core/resources/function-vectors/`), read as a calculated
+column, which a device shows as `string()` of the value. The classes it
+settles:
+
+- A selection (`coalesce`, `if`, `switch`, `cond`) whose values Core holds
+  as a number in one and as text or a yes or no in another compiles through
+  the held-class carrier and reads as Core's text of the value it chose
+  (`compileExpression.ts::choosesBetweenHeldClasses`), so `coalesce(0 div 0,
+  'b')` is `b` and `coalesce(-0.5, 'b')` is `-0.5`, never a cast of `b`.
+- An argument Core reads as text and nothing else (`functions.ts`,
+  `textArguments`: `count-selected`, `is-selected`, `selected-at`,
+  `index-of`, `distinct-values`, the geo functions) fails the row through
+  `nova_device_text_argument` where it holds a number, a yes or no or a
+  date, as Core fails it: whether the class is known before the row
+  (`count-selected(5)`, which the checker holds as CommCare does) or only
+  the row decides it (`index-of` finds a number or gives `''`).
+- `div`, `mod` and `quotient` by zero answer as Core's binary64 division
+  does in every reading (`compileExpression.ts::compileArith`): an
+  infinity for a nonzero dividend, NaN (null in SQL) otherwise, never
+  Postgres's division-by-zero error.
+- `distinct-values` read as one value fails, as `string()` of a sequence
+  fails in Core; its consumers read the sequence itself.
+- `format-date` of text or a number reads it as Core's `toDate` does
+  (`nova_device_date_parts`: its own calendar day, an offset's clock moved
+  into the viewer's zone, milliseconds truncated from the binary64 seconds,
+  a repeated hour at its later reading), and NaN formats as `''`.
+- `date(n)` of a NaN is no day, and a column or sort key of `date(n)` reads
+  as `NaN` there (`compileExpression.ts::deviceDayNumberText`).
+
+A call that fails does so for a row, never for the statement. A device
+evaluates a list's filter, columns and sort keys per case
+(`EntityScreenHelper.java::initEntities`, `NodeEntityFactory.java::getEntity`;
+the nodeset's predicates as it expands), so a list with no cases is empty and a
+list with one fails, even where every argument of the failing call is
+written in the expression (`count-selected(5)`, `selected-at('a b', 5)`).
+Postgres folds a call it can decide before the query runs, a bound parameter
+included, unless the function is `VOLATILE`, so every device function a value
+can make fail is `VOLATILE` and every other one `IMMUTABLE` (the parent
+`CLAUDE.md`, "Device functions that fail run per row"). Volatility does not
+reach a filter condition that reads nothing of the listed case: Postgres runs
+it once before the first row, with every uncorrelated subquery inside it (the
+date parser is read through one), so `compileListFilter` evaluates each such
+top-level conjunct of a casedb list filter inside a subquery over the row,
+and leaves a conjunct that reads the row as it compiles. That subquery tests
+the row's ID: Postgres replaces a derived-table output nothing reads with a
+null, and a subquery that then reads no row runs once, before the first row. A new device function that raises
+on any value an author can write joins `RAISING_DEVICE_FUNCTIONS` through a
+new migration. Two list shapes part from this. A list with faster loading
+(in Web Apps a detail with `lazy_loading`, `EntityScreenHelper.java::initEntities`;
+on Android one with `lazy_loading` or `cache_enabled`,
+`EntityLoaderHelper.kt`) builds its cases through
+`AsyncEntity.java::evaluateField`, which shows `<invalid xpath: …>` in the
+failing cell and sorts by that text, where the case store fails the read. A filter that compares an indexed case
+attribute (`@case_id`, `@case_type`, `@status`, `@owner_id`, `@external_id`,
+`@category`, `@state`, an index) with `=` or `!=`, or tests one with
+`selected`, has the other side evaluated once before any case
+(`StorageBackedTreeRoot.java::collectNativePredicateProfiles`), so there a
+device fails a list with no cases, where the case store shows it empty.
+
+The one value the case store cannot hold as Core does is half a surrogate
+pair: Core's Java strings can end in one (`id-compress`, `join-chunked` and
+`translate` can split a pair), but Postgres text cannot, so
+`nova_device_utf16_text` presents U+FFFD in its place, the character a
+browser draws for a lone surrogate, and the query goes on. The vector test
+applies that presentation to Core's answer (`presentable`) and nowhere
+else.
 
 ## Tenant-scope contract
 

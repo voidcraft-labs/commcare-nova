@@ -42,7 +42,9 @@ import {
 	ancestorPath,
 	eq,
 	formField,
+	ifExpr,
 	literal,
+	matchNone,
 	or,
 	prop,
 	relationStep,
@@ -55,7 +57,11 @@ import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
 import { heldAppOf } from "../../held";
 import { readMenusOf } from "../../menus/__tests__/menuReading";
-import { catalogAsRead, noteProperty } from "../catalog";
+import {
+	carryRetypedProperties,
+	catalogAsRead,
+	noteProperty,
+} from "../catalog";
 import { knownCaseTypesOf } from "../knownCaseTypes";
 import { findingCodes, readCases } from "./caseReading";
 import { readHqApp } from "./heldReading";
@@ -600,15 +606,6 @@ describe("the writers of one property", () => {
 			],
 		});
 	}
-	const WRITER_ENTRIES = new Set([
-		"forms-and-case-writes/writers-single-select-multi-select",
-		"forms-and-case-writes/any-other-mixed-writer-pair",
-	]);
-	const writerFindings = (reading: { findings: readonly { code: string }[] }) =>
-		reading.findings
-			.map((finding) => finding.code)
-			.filter((code) => WRITER_ENTRIES.has(code));
-
 	it("holds writers that agree on one stored type, int with decimal and text with a single choice, with no finding", async () => {
 		const doc = writers([
 			{ kind: "int", property: "weight" },
@@ -697,7 +694,7 @@ describe("the writers of one property", () => {
 		expect(typeOf("spot")).toBe("text");
 	});
 
-	it("raises the row for a pair no one stored type joins and text does not hold: a number with a date and time", async () => {
+	it("keeps a number and an instant as text while a one-choice writer joins a several-choice property", async () => {
 		const doc = writers([
 			{ kind: "single_select", property: "level" },
 			{ kind: "multi_select", property: "level" },
@@ -705,17 +702,21 @@ describe("the writers of one property", () => {
 			{ kind: "datetime", property: "weight" },
 		]);
 		const reading = await readMenusOf(doc);
-		expect(writerFindings(reading)).toEqual([
-			"forms-and-case-writes/any-other-mixed-writer-pair",
-		]);
+		expect(reading.findings).toEqual([]);
+		if (!reading.doc) throw new Error("The mixed property should come in.");
+		const patient = effectiveCaseTypes(reading.doc).find(
+			({ name }) => name === "patient",
+		);
 		expect(
-			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)
-				.filter((error) => error.code === "FIELD_KIND_WRITERS_DISAGREE")
-				.map((error) => error.details?.property),
-		).toEqual(["weight", "weight"]);
+			patient?.properties.find(({ name }) => name === "weight")?.data_type,
+		).toBe("text");
+		expect(
+			patient?.properties.find(({ name }) => name === "level")?.data_type,
+		).toBe("multi_select");
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 
-	it("raises the row where one Hidden Value's results agree on no type text holds, as the gate refuses it", async () => {
+	it("holds one Hidden Value that can write a number or a clock", async () => {
 		const doc = buildDoc({
 			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
@@ -748,13 +749,16 @@ describe("the writers of one property", () => {
 				},
 			],
 		});
-		expect(
-			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((error) => error.code),
-		).toEqual(["HIDDEN_VALUE_WRITER_TYPE_MISMATCH"]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const reading = await readMenusOf(doc);
-		expect(writerFindings(reading)).toEqual([
-			"forms-and-case-writes/any-other-mixed-writer-pair",
-		]);
+		expect(reading.findings).toEqual([]);
+		if (!reading.doc) throw new Error("The calculation should come in.");
+		const patient = effectiveCaseTypes(reading.doc).find(
+			({ name }) => name === "patient",
+		);
+		expect(
+			patient?.properties.find(({ name }) => name === "seen")?.data_type,
+		).toBe("text");
 	});
 });
 
@@ -1128,14 +1132,25 @@ function hostWrite(alsoRead?: {
 }
 
 describe("an index Nova types in a step that no export carries", () => {
-	it("is the finding on a first reading of a save through host, and reads back when told the document's steps", async () => {
+	it("keeps an untyped host on first import and the known destination when reading it back", async () => {
 		const doc = hostWrite();
 		const first = readHqApp(await inputFor(exportedBody(doc)));
-		expect(
-			(first.kind === "account" ? first.findings : []).map(
-				(finding) => finding.code,
-			),
-		).toContain(ANCESTOR_UNKNOWN);
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		const check = Object.values(first.draft.doc.forms).find(
+			(form) => form.name === "Check",
+		);
+		const writes = check?.caseOperations?.flatMap((op) => op.writes ?? []);
+		expect(writes).toContainEqual(
+			expect.objectContaining({
+				property: "district",
+				fromLinkedRecord: true,
+				via: [{ identifier: "host" }],
+				value: expect.objectContaining({
+					kind: "term",
+					term: expect.objectContaining({ kind: "field" }),
+				}),
+			}),
+		);
 		expect(knownCaseTypesOf(doc).targetOf("patient", "host")).toEqual({
 			caseType: "household",
 		});
@@ -1157,7 +1172,7 @@ describe("an index Nova types in a step that no export carries", () => {
 		expect(known.targetOf("household", "host")).toBeUndefined();
 	});
 
-	it("answers nothing where two steps through one index disagree, and the reading keeps its finding", async () => {
+	it("keeps a write through the actual host when steps reach different types", async () => {
 		const known = knownCaseTypesOf(
 			hostWrite({ identifier: "host", reaches: "clinic" }),
 		);
@@ -1169,7 +1184,8 @@ describe("an index Nova types in a step that no export carries", () => {
 				held: { ...heldAppOf(doc), caseTypes: known },
 			}),
 		});
-		expect(findingCodes(reading)).toContain(ANCESTOR_UNKNOWN);
+		expect(findingCodes(reading)).not.toContain(ANCESTOR_UNKNOWN);
+		expect(districtVia(reading)).toEqual([{ identifier: "host" }]);
 	});
 });
 
@@ -1384,6 +1400,308 @@ describe("a Search field that reads a related case", () => {
 			await holdsAsRead(villageSearch(dataType), [
 				{ name: "village", label: proseText("village"), data_type: dataType },
 			]);
+		},
+	);
+});
+
+describe("case properties retained through changes of type", () => {
+	it.each([
+		"same-block",
+		"later-guard",
+		"guard-calculation",
+		"skipped-type",
+		"create-on-selected-id",
+	] as const)(
+		"carries any selectable case through a guarded type change (%s)",
+		(mode) => {
+			const uuid = testUuid("selected-retype");
+			const answer = testUuid("selected-retype-answer");
+			const doc = buildDoc({
+				appName: "Transfers",
+				caseTypes: [
+					{
+						name: "household",
+						properties: [
+							{ name: "members", label: "Members", data_type: "int" },
+						],
+					},
+					{
+						name: "clinic",
+						properties: [
+							{ name: "region", label: "Region", data_type: "text" },
+						],
+					},
+					{
+						name: "temporary",
+						properties: [
+							{ name: "opened", label: "Opened", data_type: "date" },
+						],
+					},
+					{ name: "archive", properties: [] },
+					{ name: "draft", properties: [] },
+					{ name: "filed", properties: [] },
+				],
+				modules: [
+					{
+						name: "Review cases",
+						caseType: "household",
+						caseListConfig: {
+							...caseListConfigOf([]),
+							additionalCaseTypes: ["clinic"],
+						},
+						forms: [
+							{
+								uuid,
+								name: "Archive",
+								type: "followup",
+								fields: [
+									f({ kind: "text", id: "requested_type", uuid: answer }),
+								],
+							},
+						],
+					},
+				],
+			});
+			const retype = {
+				uuid: testUuid("selected-retype-operation"),
+				id: "archive",
+				action: "update",
+				caseType: "household",
+				target: { kind: "session" },
+				retypeExpression: term(formField(answer)),
+				rename: term(literal("Archived")),
+				writes: [{ property: "quantity", value: term(literal(7)) }],
+				placement: {
+					kind: "save-to-case",
+					path: ["archive"],
+					fixedRetypeGuardType: "archive",
+				},
+			} satisfies CaseOperation;
+			const {
+				placement: _guard,
+				rename: _name,
+				retypeExpression: _expression,
+				...other
+			} = retype;
+			doc.forms[uuid].caseOperations = [
+				...(mode === "later-guard"
+					? [
+							{
+								...other,
+								id: "request_type",
+								retypeExpression: retype.retypeExpression,
+							},
+						]
+					: []),
+				mode === "create-on-selected-id"
+					? {
+							...other,
+							action: "create",
+							caseType: "draft",
+							name: retype.rename,
+							target: {
+								kind: "new",
+								expr: term({
+									kind: "session-datum",
+									datum: {
+										kind: "selected-case",
+										module: doc.moduleOrder[0],
+									},
+								}),
+							},
+							placement: retype.placement,
+						}
+					: mode === "later-guard"
+						? {
+								...other,
+								uuid: testUuid("later-guard"),
+								rename: retype.rename,
+								placement: retype.placement,
+							}
+						: mode === "guard-calculation"
+							? {
+									...other,
+									rename: retype.rename,
+									placement: { kind: "save-to-case", path: ["archive"] },
+									guardTypeExpressions: [
+										{
+											guard: "text",
+											value: ifExpr(
+												eq(formField(answer), literal("promote")),
+												term(literal("archive")),
+												term(literal("household")),
+											),
+										},
+									],
+								}
+							: mode === "skipped-type"
+								? {
+										...retype,
+										writes: [],
+										retypeCondition: eq(formField(answer), literal("promote")),
+										placement: {
+											kind: "save-to-case",
+											path: ["archive"],
+											skippedRetypeGuardType: "archive",
+										},
+									}
+								: retype,
+				{
+					uuid: testUuid("new-guarded-type"),
+					id: "filed",
+					action: "create",
+					caseType: "draft",
+					target: { kind: "new" },
+					name: term(literal("File")),
+					writes: [{ property: "label", value: term(literal("Filed")) }],
+					links: [
+						{
+							identifier: "parent",
+							targetType: "household",
+							target: { kind: "session" },
+							relationship: "child",
+						},
+					],
+					placement: {
+						kind: "save-to-case",
+						path: ["filed"],
+						fixedGuardTypes: { type: "temporary", text: "filed" },
+					},
+				},
+			];
+			const projected = carryRetypedProperties(doc);
+			const properties = (type: string) =>
+				projected.caseTypes?.find(({ name }) => name === type)?.properties;
+			expect(properties("archive")).toEqual([
+				expect.objectContaining({ name: "members", data_type: "int" }),
+				...(mode === "skipped-type"
+					? []
+					: [expect.objectContaining({ name: "quantity", data_type: "int" })]),
+				expect.objectContaining({ name: "region", data_type: "text" }),
+			]);
+			expect(properties("filed")).toEqual([
+				expect.objectContaining({ name: "label", data_type: "text" }),
+			]);
+		},
+	);
+
+	it.each([false, true])(
+		"joins the properties of every possible source type through a chain (reverse %s)",
+		(reverse) => {
+			const uuid = testUuid("retype-projection");
+			const field = testUuid("retype-projection-branch");
+			const doc = buildDoc({
+				appName: "Case type changes",
+				caseTypes: [
+					{
+						name: "from_text",
+						properties: [
+							{ name: "value", label: "Value", data_type: "text" },
+							{ name: "handoff", label: "Handoff", data_type: "date" },
+						],
+					},
+					{
+						name: "from_count",
+						properties: [{ name: "value", label: "Value", data_type: "int" }],
+					},
+					{ name: "merged", properties: [] },
+					{ name: "alternate", properties: [] },
+					{
+						name: "archive",
+						properties: [{ name: "handoff", label: "Handoff" }],
+					},
+					{
+						name: "written",
+						properties: [
+							{ name: "value", label: "Value", data_type: "decimal" },
+						],
+					},
+					{ name: "skipped", properties: [] },
+					{ name: "copied", properties: [] },
+					{ name: "stored", properties: [] },
+				],
+				modules: [
+					{
+						name: "Transfers",
+						forms: [
+							{
+								uuid,
+								name: "Transfer",
+								type: "survey",
+								fields: [f({ kind: "text", id: "branch", uuid: field })],
+							},
+						],
+					},
+				],
+			});
+			const change = (
+				source: string,
+				to: string,
+			): CaseOperation & { action: "update" } => ({
+				uuid: testUuid(`${source}-${to}`),
+				id: `move_${source}_${to}`,
+				action: "update",
+				caseType: source,
+				target: { kind: "expression", expr: term(literal(`${source}-case`)) },
+				retype: to,
+			});
+			const { retype: _textRetype, ...text } = change("from_text", "merged");
+			const { retype: _chainRetype, ...chain } = change("merged", "archive");
+			const operations: CaseOperation[] = [
+				{
+					...text,
+					retypeExpression: ifExpr(
+						eq(formField(field), literal("merge")),
+						term(literal("merged")),
+						term(literal("alternate")),
+					),
+				},
+				change("from_count", "merged"),
+				{
+					...chain,
+					placement: {
+						kind: "save-to-case",
+						path: ["move"],
+						fixedRetypeGuardType: "archive",
+					},
+					rename: term(literal("Recorded case")),
+				},
+				change("merged", "written"),
+				{ ...change("from_text", "skipped"), condition: matchNone() },
+				{
+					...change("from_text", "copied"),
+					writes: [
+						{ property: "copied_date", value: term(prop("merged", "handoff")) },
+					],
+				},
+				change("copied", "stored"),
+			];
+			doc.forms[uuid].caseOperations = reverse
+				? operations.toReversed()
+				: operations;
+			const catalog = carryRetypedProperties(doc).caseTypes;
+			const props = (type: string) =>
+				catalog
+					?.find(({ name }) => name === type)
+					?.properties.map(({ name, data_type }) => [name, data_type]);
+			expect(props("merged")).toEqual([
+				["handoff", "date"],
+				["value", "text"],
+			]);
+			expect(props("alternate")).toEqual([
+				["handoff", "date"],
+				["value", "text"],
+			]);
+			expect(props("archive")).toEqual([
+				["handoff", "date"],
+				["value", "text"],
+			]);
+			expect(props("written")).toEqual([
+				["handoff", "date"],
+				["value", "decimal"],
+			]);
+			expect(props("skipped")).toEqual([]);
+			expect(props("stored")).toContainEqual(["copied_date", "date"]);
 		},
 	);
 });

@@ -44,17 +44,22 @@ import {
 import { deepEqual } from "@/lib/doc/deepEqual";
 import type { BlueprintDoc } from "@/lib/domain";
 import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
-import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
+import {
+	authoredCaseIdPrefix,
+	caseIdScopeWithOrigin,
+} from "@/lib/domain/caseOperationIdentity";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
 import { columnFieldText, projectSearchOf } from "@/lib/domain/modules";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { projectSearchUses } from "@/lib/domain/projectSearches";
 import { asUuid, type Uuid } from "@/lib/domain/uuid";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	type AdoptedKeyedCaseId,
 	type AdoptedMediaFile,
 	adoptedIdentityRows,
 	assignMediaPaths,
+	type HqCaseKeyWire,
 	keyedCaseIdPrefixesFor,
 } from "./adoption";
 import { wirePathKey } from "./hqMedia";
@@ -81,6 +86,8 @@ export interface TargetIdentity {
 	readonly installationProfiles?: readonly InstallationProfileBinding[];
 	readonly entities: readonly DeploymentIdentityOverride[];
 	readonly keyedCaseIds: readonly AdoptedKeyedCaseId[];
+	/** Verified wire bindings for this remote app, including retired keys. */
+	readonly caseKeyWires?: readonly HqCaseKeyWire[];
 	readonly mediaPaths: readonly HeldMediaPath[];
 	/** Each column's word on a screen where it is not the word Nova writes (`suite/wire.ts::hqColumnFieldText`). */
 	readonly columnWords: readonly ColumnFieldWordRow[];
@@ -159,6 +166,11 @@ export function canonicalTargetIdentity(
 		keyedCaseIds: [...record.keyedCaseIds].sort((a, b) =>
 			codeUnitOrder(a.operationUuid, b.operationUuid),
 		),
+		...(record.caseKeyWires?.length && {
+			caseKeyWires: [...record.caseKeyWires].sort((a, b) =>
+				codeUnitOrder(a.wirePrefix, b.wirePrefix),
+			),
+		}),
 		mediaPaths: [...record.mediaPaths].sort(
 			(a, b) =>
 				codeUnitOrder(a.wirePath, b.wirePath) ||
@@ -170,6 +182,15 @@ export function canonicalTargetIdentity(
 				codeUnitOrder(a.screen, b.screen),
 		),
 	};
+}
+
+/**
+ * Import receipts attest the current target rows. A successful import can add
+ * historical case key evidence without changing the rows it attested.
+ */
+export function targetIdentityReceiptDigest(record: TargetIdentity): string {
+	const { caseKeyWires: _history, ...rows } = canonicalTargetIdentity(record);
+	return canonicalJsonDigest(rows);
 }
 
 /** Whether two records hold the same rows. */
@@ -262,17 +283,37 @@ function overrideOf(
 	return { ...row, uniqueId, xmlns };
 }
 
-/** The prefix `doc`'s app derives for a keyed create. */
+type IdentityDocument = Pick<BlueprintDoc, "appId"> &
+	Partial<Pick<BlueprintDoc, "forms">>;
+
+function observedKeyedOrigin(
+	doc: IdentityDocument,
+	create: ReadMenuAndFormIdentities["keyedCreates"][number],
+) {
+	const placement = doc.forms?.[create.formUuid]?.caseOperations?.find(
+		(operation) => operation.uuid === create.operationUuid,
+	)?.placement;
+	const origin =
+		placement?.kind === "save-to-case" ? placement.keyedCaseOrigin : undefined;
+	return origin?.caseType === create.caseType ? origin : undefined;
+}
+
+/** The prefix the compiler derives when a deployment has no override. */
 function derivedPrefix(
-	doc: Pick<BlueprintDoc, "appId">,
+	doc: IdentityDocument,
 	create: ReadMenuAndFormIdentities["keyedCreates"][number],
 ): string {
-	return authoredCaseIdPrefix({
-		appId: doc.appId,
-		formUuid: create.formUuid,
-		operationUuid: create.operationUuid,
-		caseType: create.caseType,
-	});
+	return authoredCaseIdPrefix(
+		caseIdScopeWithOrigin(
+			{
+				appId: doc.appId,
+				formUuid: create.formUuid,
+				operationUuid: create.operationUuid,
+				caseType: create.caseType,
+			},
+			observedKeyedOrigin(doc, create),
+		),
+	);
 }
 
 /**
@@ -304,7 +345,7 @@ function derivedPrefix(
 export function resolveTargetIdentity(
 	stored: TargetIdentity,
 	observed: ObservedTargetIdentity,
-	doc: Pick<BlueprintDoc, "appId">,
+	doc: IdentityDocument,
 	publishedSearches: readonly ProjectSearchBinding[] = [],
 ): TargetIdentity {
 	// Menus and forms.
@@ -343,18 +384,30 @@ export function resolveTargetIdentity(
 	const takenPrefixes = new Set(
 		observed.keyedCreates.map((create) => create.prefix),
 	);
+	const heldPrefixUses = new Map<string, number>();
+	for (const row of stored.keyedCaseIds) {
+		heldPrefixUses.set(row.prefix, (heldPrefixUses.get(row.prefix) ?? 0) + 1);
+	}
 	const keyedCaseIds: AdoptedKeyedCaseId[] = [];
 	for (const create of observed.keyedCreates) {
 		if (create.prefix === derivedPrefix(doc, create)) continue;
+		const origin = observedKeyedOrigin(doc, create);
 		keyedCaseIds.push({
 			operationUuid: create.operationUuid,
 			caseType: create.caseType,
 			prefix: create.prefix,
+			...(origin !== undefined && { localPrefix: origin.prefix }),
 		});
 	}
 	for (const row of stored.keyedCaseIds) {
 		if (observedOperations.has(row.operationUuid)) continue;
-		if (takenPrefixes.has(row.prefix)) continue;
+		// Two witnessed blocks can intentionally use the same case key. A
+		// removed member can return through undo under its original prefix.
+		if (
+			takenPrefixes.has(row.prefix) &&
+			(heldPrefixUses.get(row.prefix) ?? 0) < 2
+		)
+			continue;
 		keyedCaseIds.push(row);
 	}
 
@@ -425,6 +478,7 @@ export function resolveTargetIdentity(
 	return canonicalTargetIdentity({
 		entities,
 		keyedCaseIds,
+		caseKeyWires: stored.caseKeyWires,
 		mediaPaths,
 		installationProfiles: observed.installationProfiles?.map((binding) => {
 			const held = priorProfiles.get(binding.uuid);
@@ -489,7 +543,11 @@ export function exportIdentityOf(
 ): ExportIdentity {
 	return {
 		identity: deploymentWireIdentity(record),
-		keyedCaseIdPrefixes: keyedCaseIdPrefixesFor(doc, record.keyedCaseIds),
+		keyedCaseIdPrefixes: keyedCaseIdPrefixesFor(
+			doc,
+			record.keyedCaseIds,
+			record.caseKeyWires,
+		),
 		heldMediaPaths: new Map(
 			record.mediaPaths.map((row) => [row.assetId, row.wirePath]),
 		),

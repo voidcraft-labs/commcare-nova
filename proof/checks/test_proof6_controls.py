@@ -72,6 +72,17 @@ def _with_reads(label, reads):
     return {"state": {"planted": True}, "apiReads": {label: reads}}
 
 
+def _published(ownership=None, **beside):
+    """One configuration's export as proof 6 reads it: the import of Nova's that left A (``content``), carrying the
+    overlay keys its body wrote, or none where no publish of Nova's left it, and no republish."""
+    content = None if ownership is None else SimpleNamespace(ownership=ownership)
+    return SimpleNamespace(content=content, republish=None, **beside)
+
+
+# The overlay keys Nova's first publish of navigation-base wrote, beside HQ's answers to it.
+NAVIGATION_OWNERSHIP = READS / "navigation-base" / "ownership.json"
+
+
 def _planted(real, **overrides):
     """A document with ``real``'s attributes, one or more of them replaced."""
     held = {
@@ -88,7 +99,7 @@ def _planted(real, **overrides):
             "hq_authored",
         )
     }
-    held["exports"] = {"minimum": None}
+    held["exports"] = {"minimum": _published()}
     held.update(overrides)
     return SimpleNamespace(**held)
 
@@ -116,7 +127,15 @@ def _navigation_reads(source=None):
 
 def _navigation(document_json=None, source=None):
     real = cases.load_corpus().document("navigation-base")
-    document = _planted(real, edit=None, hq_side=None, brings_in=None, migration_witness=False, hq_authored=False)
+    document = _planted(
+        real,
+        edit=None,
+        hq_side=None,
+        brings_in=None,
+        migration_witness=False,
+        hq_authored=False,
+        exports={"minimum": _published(_answer(NAVIGATION_OWNERSHIP))},
+    )
     if document_json is not None:
         document.document = document_json
     records = _records(real.id, {"a": _with_reads("published", _navigation_reads(source))})
@@ -187,7 +206,7 @@ def _reviewed(statement="records", saved_source=None, *, reading=True, reading_i
         brings_in=None,
         migration_witness=False,
         hq_authored=False,
-        exports={"minimum": SimpleNamespace(brought_in=brought)},
+        exports={"minimum": _published(_answer(NAVIGATION_OWNERSHIP), brought_in=brought)},
     )
     a = _with_reads("published", _navigation_reads())
     a["apiReads"]["saved"] = _navigation_reads(saved_source)
@@ -329,7 +348,7 @@ def test_a_base_differing_from_its_reading_by_a_canonical_pair_differs_at_a_and_
     planted = _purpose(real.document)
     document, records = _base(
         document=planted,
-        edit=SimpleNamespace(),
+        edit=SimpleNamespace(exports={"minimum": SimpleNamespace(update=None)}),
         edit_document=copy.deepcopy(planted),
     )
     found = proof6.differences(document, records)
@@ -367,6 +386,61 @@ def test_a_document_whose_saves_are_brought_in_is_read_back_at_b_alone():
     assert proof6.planned_reads(recorded) == [("A", "published", "read-back", True)]
 
 
+def test_each_read_back_is_told_the_overlay_keys_of_the_publish_of_nova_s_that_left_its_state():
+    """Production's re-read is told what the deployment's baseline records Nova's last publish wrote
+    (``lib/deployment/hqChanges/readings.ts``), so a Search indexing key a publish to a project space without
+    ``CUSTOM_PROPERTIES`` left unwritten reads as the document's own mode. Each read back is told the same of the
+    import that left its state: the first publish's content at A and at the ``saved`` read after a person's saves
+    over A, the republish at B, the edit's update at B-edit; nothing where no publish of Nova's left it. The plausible
+    failure: a read back told another state's publish, or none, which then reads a key Nova never wrote as a mode
+    CommCare HQ chose."""
+    keys = {name: {"profileCustomProperties": [name]} for name in ("content", "republish", "update")}
+    reads = {key: value for key, value in _navigation_reads().items() if key != "media"}
+    published = SimpleNamespace(
+        content=SimpleNamespace(ownership=keys["content"]),
+        republish=SimpleNamespace(ownership=keys["republish"]),
+    )
+
+    def told(document, parts):
+        planned, _ = proof6.requests_for(document, _records(document.id, parts))
+        return {state: request["input"].get("ownership") for request, state, _ in planned}
+
+    base = dict(
+        id="planted",
+        document={"doc": {"appId": "planted-app"}},
+        edit=SimpleNamespace(exports={"minimum": SimpleNamespace(update=SimpleNamespace(ownership=keys["update"]))}),
+        edit_document={"doc": {"appId": "planted-app"}},
+        hq_side=None,
+        brings_in=None,
+        migration_witness=False,
+        hq_authored=False,
+        exports={"minimum": published},
+    )
+    nova_born = SimpleNamespace(**base)
+    assert told(nova_born, {"a": _with_reads("published", reads), "b_edit": _with_reads("published", reads)}) == {
+        "A": keys["content"],
+        "B-edit": keys["update"],
+    }
+    witness = SimpleNamespace(**{**base, "migration_witness": True})
+    assert told(witness, {"b": _with_reads("published", reads)}) == {"B": keys["republish"]}
+
+    brought = SimpleNamespace(review={"kind": "changes", "readingId": "planted"}, reading={"doc": {}, "identity": []})
+    reviewed = SimpleNamespace(
+        **{
+            **base,
+            "edit": None,
+            "hq_side": {"republish": "records"},
+            "exports": {"minimum": SimpleNamespace(**vars(published), brought_in=brought)},
+        }
+    )
+    saved = {**_with_reads("published", reads), "apiReads": {"published": reads, "saved": {**reads, "media": []}}}
+    assert told(reviewed, {"a": saved}) == {"A": keys["content"], "saved": keys["content"]}
+
+    made_in_hq = SimpleNamespace(**{**base, "exports": {"minimum": _published()}})
+    planned, _ = proof6.requests_for(made_in_hq, _records("planted", {"a": _with_reads("published", reads)}))
+    assert [request["input"].get("ownership") for request, _, _ in planned] == [None]
+
+
 def test_a_document_difference_keeps_the_values_both_documents_hold_there():
     answer = {
         "kind": "read",
@@ -397,7 +471,7 @@ def test_the_saved_read_is_told_what_hq_served_at_each_path_and_is_refused_witho
             id="planted",
             document={"doc": {"appId": "planted-app"}, "media": {}},
             hq_side={"republish": "brings-in"},
-            exports={"minimum": SimpleNamespace(brought_in=brought)},
+            exports={"minimum": _published(_answer(NAVIGATION_OWNERSHIP), brought_in=brought)},
         )
         reads = {key: value for key, value in _navigation_reads().items() if key != "media"}
         if media is not None:

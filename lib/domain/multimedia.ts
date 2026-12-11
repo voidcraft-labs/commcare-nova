@@ -27,7 +27,9 @@
 // wire shape in `lib/db/mediaAssets.ts`.
 
 import { z } from "zod";
+import { iconRefSchema } from "./builtinIcons";
 import { languageTagSchema } from "./localization";
+import { type MediaAssetId, mediaAssetIdSchema } from "./mediaAssetIdentity";
 import type { Platform } from "./platforms";
 import {
 	ownRecordSchema,
@@ -35,35 +37,13 @@ import {
 	recordFromEntries,
 	recordWithValue,
 } from "./records";
-import { CANONICAL_UUID_PATTERN, type Uuid } from "./uuid";
+import type { Uuid } from "./uuid";
 
-/**
- * Branded identifier for a stored media asset. Distinct from any
- * other UUID brand in the codebase (field uuids, app ids, etc.) so
- * the compiler catches accidental cross-domain reference.
- *
- * Uploaded assets share Nova's canonical lowercase RFC UUID syntax, while
- * retaining a distinct brand so an entity UUID cannot satisfy a media slot.
- * Built-in menu icons are a separate closed `BuiltinIconRef` vocabulary in
- * `builtinIcons.ts`; they never pass this parser.
- */
-export const mediaAssetIdSchema = z
-	.string()
-	.regex(
-		CANONICAL_UUID_PATTERN,
-		"Expected a canonical lowercase uploaded-media UUID.",
-	)
-	.brand<"MediaAssetId">();
-export type MediaAssetId = z.infer<typeof mediaAssetIdSchema>;
-
-/**
- * Parse and narrow untrusted input. This rejects rather than lowercasing or
- * otherwise normalizing; every route, tool, database projection, and carrier
- * therefore sees one spelling.
- */
-export function asMediaAssetId(s: string): MediaAssetId {
-	return mediaAssetIdSchema.parse(s);
-}
+export {
+	asMediaAssetId,
+	type MediaAssetId,
+	mediaAssetIdSchema,
+} from "./mediaAssetIdentity";
 
 /**
  * Kinds that attach to a CommCare carrier (a field message, a select
@@ -966,11 +946,11 @@ export const SHARED_MEDIA_ROLES = ["image", "audio", "video"] as const;
  * Menu-style carriers and the app logo use direct parent slots rather than
  * this bundle because their slot count is small + asymmetric (image + audio,
  * no video — or just image for the logo). Audio labels and the logo are strict
- * `MediaAssetId`s; menu icons use the slot-specific `ModuleIconRef` /
- * `FormIconRef` unions in `builtinIcons.ts`.
+ * `MediaAssetId`s. An image can also reuse a bundled image when the
+ * carrier points to a published built-in icon.
  */
 export const mediaValuesSchema = z.strictObject({
-	image: mediaAssetIdSchema.optional(),
+	image: iconRefSchema.optional(),
 	audio: mediaAssetIdSchema.optional(),
 	video: mediaAssetIdSchema.optional(),
 	videoInline: mediaAssetIdSchema.optional(),
@@ -985,7 +965,7 @@ export const sharedMediaValuesSchema = mediaValuesSchema.omit({
 /** A null role on an adopted translation inherits the form's default value.
  * An omitted role follows the ordinary shared value an author chose. */
 export const translatedMediaSchema = z.strictObject({
-	image: mediaAssetIdSchema.nullable().optional(),
+	image: iconRefSchema.nullable().optional(),
 	audio: mediaAssetIdSchema.nullable().optional(),
 	video: mediaAssetIdSchema.nullable().optional(),
 	videoInline: mediaAssetIdSchema.nullable().optional(),
@@ -1014,6 +994,23 @@ export const mediaSchema = mediaValuesSchema
 		}
 	});
 export type Media = z.infer<typeof mediaSchema>;
+
+/** Attachments saved at text positions that package a file for another
+ * control. The worker's visible control owns the playback settings. */
+export const retainedFormMediaRoleSchema = z.enum([
+	"label",
+	"hint",
+	"help",
+	"constraintMsg",
+	"add-empty-caption",
+	"add-caption",
+]);
+export type RetainedFormMediaRole = z.infer<typeof retainedFormMediaRoleSchema>;
+export const retainedFormMediaSchema = z.partialRecord(
+	retainedFormMediaRoleSchema,
+	mediaSchema,
+);
+export type RetainedFormMedia = z.infer<typeof retainedFormMediaSchema>;
 
 /** Whether a bundle holds a role only a question's label carries, in any
  *  language. */
@@ -1052,14 +1049,22 @@ export function mediaInLanguage(
 		media.mediaByLanguage,
 		media.formDefaultLanguage ?? defaultLanguage,
 	);
-	const result: MediaValues = {};
-	for (const role of MEDIA_ROLES) {
+	const roleValue = <Role extends MediaRole>(role: Role) => {
 		const file = translation?.[role];
-		const shown =
-			file === null ? (fallback?.[role] ?? media[role]) : (file ?? media[role]);
-		if (shown) result[role] = shown;
-	}
-	return result;
+		return file === null
+			? (fallback?.[role] ?? media[role])
+			: (file ?? media[role]);
+	};
+	const image = roleValue("image");
+	const audio = roleValue("audio");
+	const video = roleValue("video");
+	const videoInline = roleValue("videoInline");
+	return {
+		...(image && { image }),
+		...(audio && { audio }),
+		...(video && { video }),
+		...(videoInline && { videoInline }),
+	};
 }
 
 /** Files explicitly carried by this translation. An inherited role stays absent
@@ -1100,9 +1105,12 @@ export function installedFormMedia(
 			)
 		)
 			return { kind: "missing-default", role };
+	}
+	const copyRole = <Role extends MediaRole>(role: Role) => {
 		const file = chosen?.[role] ?? fallback?.[role];
 		if (file) files[role] = file;
-	}
+	};
+	MEDIA_ROLES.forEach(copyRole);
 	return { kind: "files", files };
 }
 
@@ -1124,11 +1132,11 @@ export function editMediaInLanguage(
 	);
 	const previous = mediaInLanguage(current, language, defaultLanguage);
 	const translated = translations[language] ?? {};
-	for (const role of MEDIA_ROLES) {
+	const editRole = <Role extends MediaRole>(role: Role) => {
 		const wanted = files?.[role];
 		const shared = language === sourceLanguage ? wanted : current?.[role];
 		if (shared) result[role] = shared;
-		if (files && wanted !== undefined && wanted === previous?.[role]) continue;
+		if (files && wanted !== undefined && wanted === previous?.[role]) return;
 		if (language === sourceLanguage) {
 			delete translated[role];
 			if (!shared)
@@ -1137,7 +1145,8 @@ export function editMediaInLanguage(
 		} else if (wanted === undefined || wanted === shared)
 			delete translated[role];
 		else translated[role] = wanted;
-	}
+	};
+	MEDIA_ROLES.forEach(editRole);
 	translations[language] = translated;
 	for (const [tag, row] of Object.entries(translations))
 		if (!Object.keys(row).length) delete translations[tag];

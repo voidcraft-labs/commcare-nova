@@ -352,7 +352,7 @@ describe("case-list author command boundaries", () => {
 		expect(result.success).toBe(true);
 	});
 
-	it("keeps the brought-in address default outside Search authoring", () => {
+	it("creates and edits an address starting expression through the shared Search tools", () => {
 		const searchInput = {
 			kind: "address",
 			type: "address",
@@ -361,9 +361,16 @@ describe("case-list author command boundaries", () => {
 		};
 		for (const body of [
 			searchInput,
+			{
+				...searchInput,
+				default: {
+					kind: "term",
+					term: { kind: "literal", value: "Old address" },
+				},
+			},
 			{ ...searchInput, savedDefault: "Old address" },
 		]) {
-			const expected = body === searchInput;
+			const expected = !("savedDefault" in body);
 			expect(
 				addSearchInputsTool.inputSchema.safeParse({
 					moduleUuid: MODULE_UUID,
@@ -448,6 +455,23 @@ describe("case-list author command boundaries", () => {
 				property: "visit_date",
 				mode: { kind: "range" },
 				default: { from: "2024-03-01", to: "2024-04-01" },
+			},
+		});
+		const storedKeyDefault = updateSearchInputTool.inputSchema.parse({
+			...base,
+			searchInput: {
+				kind: "parameter",
+				name: "date-opened",
+				label: "Visit window",
+				type: "date-range",
+				sendAnswer: true,
+				default: { from: "2024-03-01", to: "2024-04-01" },
+			},
+		});
+		expect(storedKeyDefault.searchInput).toMatchObject({
+			default: {
+				kind: "term",
+				term: { value: "__range__2024-03-01__2024-04-01" },
 			},
 		});
 		const missingMode = updateSearchInputTool.inputSchema.safeParse({

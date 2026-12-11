@@ -3,8 +3,11 @@ import { expect, it } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { readVerifiedGlobalLookupRows } from "../hq/lookupCoverage";
 import {
+	readAssignedLookupRevision,
 	readLookupWorkerRestore,
 	readWorkerGroupsRestore,
+	stageFullWorkerLookupTables,
+	type WorkerLookupRow,
 } from "../hq/lookupRestore";
 import { toHqLookupTable } from "../hq/lookupTables";
 
@@ -79,6 +82,161 @@ it("selects only the named fixture for the authenticated principal and keeps dup
 		expect(JSON.stringify(result)).not.toMatch(/unrelated|remoteId|password/);
 	});
 });
+it("reads a small worker fixture beside unrelated case updates and repeated namespace declarations", async () => {
+	const others =
+		"<case xmlns='http://commcarehq.org/case/transaction/v2'><update><area>N</area></update></case>".repeat(
+			65_000,
+		);
+	await withHttpPeer(async (peer) => {
+		peer
+			.get(scope)
+			.intercept({ path: restore(true), method: "GET" })
+			.reply(
+				200,
+				native().replace("</OpenRosaResponse>", others + "</OpenRosaResponse>"),
+			);
+		expect(
+			await readLookupWorkerRestore(creds, "sample", table, mobile, options),
+		).toMatchObject({
+			workerId: mobile.userId,
+			rows: [expect.anything(), expect.anything()],
+		});
+	});
+});
+
+it.each(["complete", "missing fixture", "wrong owner"])(
+	"verifies all requested tables and groups in one worker restore with %s",
+	async (mode) => {
+		await withHttpPeer(async (peer) => {
+			const area = {
+				...table,
+				tag: "areas",
+				id: "2".repeat(32),
+				isGlobal: false,
+			};
+			const areaFixture =
+				mode === "missing fixture"
+					? ""
+					: `<fixture id="item-list:areas" user_id="${mode === "wrong owner" ? "another-worker" : mobile.userId}"><areas_list><areas><name>West</name></areas></areas_list></fixture>`;
+			const groupsFixture = `<fixture id="user-groups" user_id="${mobile.userId}"><groups><group id="west"><name>West team</name></group></groups></fixture>`;
+			peer
+				.get(scope)
+				.intercept({ path: restore(true), method: "GET" })
+				.reply(
+					200,
+					native().replace(
+						"</OpenRosaResponse>",
+						`${groupsFixture}${areaFixture}</OpenRosaResponse>`,
+					),
+				);
+			const clinics: WorkerLookupRow[] = [];
+			const areas: WorkerLookupRow[] = [];
+			const result = await stageFullWorkerLookupTables(
+				creds,
+				"sample",
+				mobile,
+				[
+					{
+						table,
+						stage: (row) => {
+							clinics.push(row);
+						},
+					},
+					{
+						table: area,
+						stage: (row) => {
+							areas.push(row);
+						},
+					},
+				],
+				{ ...options, groups: true },
+			);
+			if (mode !== "complete") {
+				expect(result).toMatchObject({ success: false, cause: "malformed" });
+				return;
+			}
+			expect(result).toEqual({
+				workerId: mobile.userId,
+				principal: "commcare",
+				groups: [{ id: "west", name: "West team", details: [] }],
+				indexFieldsByTag: new Map([
+					["clinics", ["name"]],
+					["areas", []],
+				]),
+			});
+			expect(clinics.map((row) => row.fields.map(({ text }) => text))).toEqual([
+				["A", ""],
+				["A", ""],
+			]);
+			expect(areas.map((row) => row.fields.map(({ text }) => text))).toEqual([
+				["West"],
+			]);
+			expect(peer.getCallHistory()?.calls()).toHaveLength(1);
+		});
+	},
+);
+it("distinguishes an unchanged assigned table from an empty changed fixture", async () => {
+	await withHttpPeer(async (peer) => {
+		const assigned = { ...table, isGlobal: false };
+		const remote = peer.get(scope);
+		const ownRestore = (token: string, fixture: boolean) =>
+			native(creds.username, "web", token, fixture, "").replace(
+				"</OpenRosaResponse>",
+				'<fixture id="user-groups" user_id="web-123"><groups /></fixture></OpenRosaResponse>',
+			);
+		remote
+			.intercept({ path: restore(false), method: "GET" })
+			.reply(200, ownRestore("initial", true));
+		remote
+			.intercept({ path: restore(false, "initial"), method: "GET" })
+			.reply(200, ownRestore("unchanged", false));
+		remote
+			.intercept({ path: restore(false, "unchanged"), method: "GET" })
+			.reply(200, ownRestore("changed", true));
+		const initial = await readAssignedLookupRevision(
+			creds,
+			"sample",
+			assigned,
+			options,
+		);
+		if ("success" in initial)
+			throw new Error("The initial restore did not verify.");
+		const unchanged = await readAssignedLookupRevision(
+			creds,
+			"sample",
+			assigned,
+			{
+				...options,
+				since: initial.cursor,
+			},
+		);
+		if ("success" in unchanged)
+			throw new Error("The continued restore did not verify.");
+		expect(unchanged.changed).toBe(false);
+		const changed = await readAssignedLookupRevision(
+			creds,
+			"sample",
+			assigned,
+			{
+				...options,
+				since: unchanged.cursor,
+			},
+		);
+		expect(changed).toMatchObject({ changed: true, indexedFields: ["name"] });
+		if ("success" in changed)
+			throw new Error("The changed fixture did not verify.");
+		remote
+			.intercept({ path: restore(false, "changed"), method: "GET" })
+			.reply(200, native(creds.username, "web", "skipped", false, ""));
+		expect(
+			await readAssignedLookupRevision(creds, "sample", assigned, {
+				...options,
+				since: changed.cursor,
+			}),
+		).toMatchObject({ success: false });
+	});
+});
+
 it("inherits an omitted fixture only on a continuous verified chain, and reacquires a full restore after a binding change", async () => {
 	await withHttpPeer(async (peer) => {
 		peer

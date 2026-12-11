@@ -5,7 +5,10 @@ from proof.hq import operations
 from proof.matrix.search_ordered_default import (
     COERCED,
     LITERAL,
+    NORTH,
     SOUTH,
+    NUMERIC_ORDER,
+    NONNUMERIC_ORDER,
     USERNAME,
     ordered_default_database,
     ordered_default_variant,
@@ -31,6 +34,8 @@ def test_retained_search_default_orders_a_session_value_in_its_native_context(
         ("device-id", ordered_default_variant("deviceid").change["value"]["default_value"]),
         ("device-id-below", ordered_default_variant("deviceid").change["value"]["default_value"].replace(" > ", " < ")),
         ("number-conversion", COERCED),
+        ("numeric-order", NUMERIC_ORDER),
+        ("nonnumeric-order", NONNUMERIC_ORDER),
         ("context-value", USERNAME),
     )
     read_village = {
@@ -73,9 +78,10 @@ def test_retained_search_default_orders_a_session_value_in_its_native_context(
     assert context["village"] == "proof-worker", context
     assert dict(context["searches"][0])["village"] == ("proof-worker",)
     assert not context["screens"][-1]["list"]["rows"], context
-    for observation in observations.values():
-        assert observation["village"] == "south" and not observation["errors"] and not observation["dialogs"], observation
+    for label, observation in observations.items():
+        value, case_id = ("north", NORTH) if label == "numeric-order" else ("south", SOUTH)
+        assert observation["village"] == value and not observation["errors"] and not observation["dialogs"], observation
         assert len(observation["searches"]) == 1, observation
-        assert dict(observation["searches"][0])["village"] == ("south",), observation
+        assert dict(observation["searches"][0])["village"] == (value,), observation
         rows = observation["screens"][-1]["list"]["rows"]
-        assert len(rows) == 1 and rows[0]["id"].endswith(SOUTH), rows
+        assert len(rows) == 1 and rows[0]["id"].endswith(case_id), rows

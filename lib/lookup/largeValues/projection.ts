@@ -31,6 +31,7 @@ export function textParts(
 	CROSS JOIN LATERAL (SELECT convert_from(b.body,'UTF8') AS text) x
 	CROSS JOIN LATERAL generate_series(0,char_length(text)-1,4096) AS parts(n)
 	WHERE r.project_id=${projectId} AND r.table_id=${tableId} AND r.row_id=${rowId}
+		AND r.slot[1] IN ('cell','attribute','occurrence','property')
 		AND ((r.slot[1]='attribute' AND r.slot[2]=ANY(${attributes}::text[])) OR
 			 (r.slot[1]<>'attribute' AND r.slot[2]=ANY(${columns}::text[])))`;
 }
@@ -48,6 +49,7 @@ export function externalTextMatch(
 		WHERE (r.project_id,r.table_id,r.row_id)=(lookup_rows.project_id,lookup_rows.table_id,lookup_rows.id)
 		AND ((r.slot[1]='attribute' AND (${attributes ?? null}::text[] IS NULL OR r.slot[2]=ANY(${attributes ?? null}::text[])))
 		  OR (r.slot[1]<>'attribute' AND (${projection ?? null}::text[] IS NULL OR r.slot[2]=ANY(${projection ?? null}::text[]))))
+		AND r.slot[1] NOT IN ('dormant-attribute','dormant-value','dormant-detail')
 		AND strpos(lower(convert_from(b.body,'UTF8') || coalesce((
 			SELECT string_agg(left(convert_from(n.body,'UTF8'),char_length(${query})),'' ORDER BY t.byte_offset)
 			FROM lookup_cell_segments t JOIN lookup_cell_blobs n ON n.project_id=t.project_id AND n.id=t.blob_id
@@ -63,10 +65,14 @@ export async function dropRowExternalRefs(
 	tableId: LookupTableId,
 	rowId: LookupRowId,
 	includeRich = true,
+	includeDormant = true,
 ) {
 	const result =
 		await sql`DELETE FROM lookup_cell_value_refs WHERE project_id=${projectId} AND table_id=${tableId} AND row_id=${rowId}
-		${includeRich ? sql`` : sql`AND slot[1]='cell'`}`.execute(tx);
+		${includeRich ? sql`` : sql`AND slot[1]='cell'`}
+		${includeDormant ? sql`` : sql`AND slot[1] NOT IN ('dormant-attribute','dormant-value','dormant-detail')`}`.execute(
+			tx,
+		);
 	return Boolean(result.numAffectedRows);
 }
 
@@ -84,7 +90,7 @@ export async function dropDefinitionExternalRefs(
 			? sql`slot[1]='attribute' AND slot[2]=${target.attributeId}`
 			: "propertyId" in target
 				? sql`slot[1]='property' AND slot[2]=${target.columnId} AND slot[4]=${target.propertyId}`
-				: sql`slot[1]<>'attribute' AND slot[2]=${target.columnId}`;
+				: sql`slot[1] IN ('cell','occurrence','property','source-property') AND slot[2]=${target.columnId}`;
 	const result = await sql<{
 		removed: string;
 	}>`WITH freed AS (DELETE FROM lookup_cell_value_refs WHERE project_id=${projectId} AND table_id=${tableId} AND ${member} RETURNING total_bytes) SELECT coalesce(sum(total_bytes),0)::text AS removed FROM freed`.execute(
@@ -103,7 +109,7 @@ export async function applyPatchToExternalRefs(
 	const row = sql`project_id=${projectId} AND table_id=${tableId} AND row_id=${rowId}`;
 	if (patch.kind === "list") {
 		const removed =
-			await sql`DELETE FROM lookup_cell_value_refs WHERE ${row} AND slot[1] IN ('occurrence','property') AND slot[2]=${patch.columnId}`.execute(
+			await sql`DELETE FROM lookup_cell_value_refs WHERE ${row} AND slot[1] IN ('occurrence','property','source-property') AND slot[2]=${patch.columnId}`.execute(
 				tx,
 			);
 		return Boolean(removed.numAffectedRows);
@@ -115,7 +121,7 @@ export async function applyPatchToExternalRefs(
 			);
 		return Boolean(result.numAffectedRows);
 	}
-	const leaves = sql`slot[1] IN ('occurrence','property') AND slot[2]=${patch.columnId}`;
+	const leaves = sql`slot[1] IN ('occurrence','property','source-property') AND slot[2]=${patch.columnId}`;
 	const deleted =
 		patch.kind === "remove"
 			? await sql`DELETE FROM lookup_cell_value_refs WHERE ${row} AND ${leaves} AND slot[3]::bigint=${patch.index}`.execute(

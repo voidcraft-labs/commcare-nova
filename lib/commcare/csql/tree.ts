@@ -109,12 +109,14 @@ export type CsqlNode =
 	 * `parent/host` or `parent/@case_id`. */
 	| { readonly k: "step"; readonly path: readonly string[] }
 	| { readonly k: "literal"; readonly value: string }
-	| { readonly k: "number"; readonly value: number }
+	| { readonly k: "number"; readonly value: number | string }
 	/** `unwrap-list`'s argument: a JSON array in one CSQL string literal. */
 	| {
 			readonly k: "json-list";
+			readonly scalar?: true;
+			readonly template?: readonly string[];
 			readonly items: readonly (
-				| { readonly k: "item"; readonly value: string }
+				| { readonly k: "item"; readonly value: string; readonly json?: true }
 				| { readonly k: "runtime"; readonly hole: CsqlRuntimeHole }
 			)[];
 	  }
@@ -181,7 +183,7 @@ export const c = {
 	}),
 	step: (...path: string[]): CsqlNode => ({ k: "step", path }),
 	literal: (value: string): CsqlNode => ({ k: "literal", value }),
-	number: (value: number): CsqlNode => ({ k: "number", value }),
+	number: (value: number | string): CsqlNode => ({ k: "number", value }),
 	runtime: (hole: CsqlRuntimeHole): CsqlNode => ({ k: "runtime", hole }),
 	guarded: (item: CsqlNode, obligation: CsqlObligation): CsqlNode => ({
 		k: "guarded",

@@ -45,9 +45,13 @@ import {
 	term,
 	walkExpressionNodes,
 } from "@/lib/domain/expression";
-import { resolveSearchResultDetailText } from "@/lib/domain/searchResultDetail";
+import {
+	resolveSearchResultDetailText,
+	searchResultCalculationCanRun,
+} from "@/lib/domain/searchResultDetail";
 import { asUuid } from "@/lib/domain/uuid";
 import type { ColumnEditContext } from "../../columnEditorSchemas";
+import { deriveSearchInputDecl } from "../../searchInputResolution";
 
 interface CalculatedColumnCardProps {
 	readonly value: Extract<Column, { kind: "calculated" }>;
@@ -73,8 +77,36 @@ export function CalculatedColumnCard({
 	const appSettings = useAppSettings();
 	const module = useModule(ctx.moduleUuid);
 	const searchResult = value.searchResultDetail;
+	const resultCalculation = value.searchResultCalculation;
+	const proposedResult = {
+		...value,
+		searchResultCalculation: { expression: value.expression },
+	};
+	const canAddResultCalculation =
+		module &&
+		appSettings.runsOnlyOn === "web-apps" &&
+		searchResultCalculationCanRun(module, proposedResult);
+	const searchOnlyCalculation =
+		resultCalculation === undefined
+			? undefined
+			: { ...resultCalculation, searchOnly: true as const };
+	const canLimitToSearch =
+		module &&
+		searchOnlyCalculation &&
+		searchResultCalculationCanRun(module, {
+			...value,
+			searchResultCalculation: searchOnlyCalculation,
+		});
 	const searchPrompt =
-		searchResult && "inputUuid" in searchResult ? searchResult : undefined;
+		searchResult && "prefix" in searchResult ? searchResult : undefined;
+	const boundPromptUuid =
+		searchPrompt && "inputUuid" in searchPrompt
+			? searchPrompt.inputUuid
+			: undefined;
+	const unboundInputName =
+		searchPrompt && "unboundInputName" in searchPrompt
+			? searchPrompt.unboundInputName
+			: undefined;
 	const onList =
 		value.visibleInDetail === false && value.visibleInList !== false;
 	const resultText =
@@ -99,7 +131,7 @@ export function CalculatedColumnCard({
 			text: resultText ?? "",
 		}) !== undefined;
 	const selectedPrompt = offered.find(
-		(prompt) => prompt.uuid === searchPrompt?.inputUuid,
+		(prompt) => prompt.uuid === boundPromptUuid,
 	);
 	const localText =
 		value.expression.kind === "term" &&
@@ -117,9 +149,12 @@ export function CalculatedColumnCard({
 		});
 	const { showAs, texts, ...plain } = ordinary;
 	const used = new Set<string>();
-	walkExpressionNodes(value.expression, (node) => {
-		if (node.kind === "case-text") used.add(node.textUuid);
-	});
+	for (const calculation of [value.expression, resultCalculation?.expression]) {
+		if (!calculation) continue;
+		walkExpressionNodes(calculation, (node) => {
+			if (node.kind === "case-text") used.add(node.textUuid);
+		});
+	}
 	const pieces = texts ?? [];
 
 	return (
@@ -208,112 +243,127 @@ export function CalculatedColumnCard({
 					</Button>
 				</div>
 			)}
-			{(offered.length > 0 ||
-				canSetResultText ||
-				searchResult !== undefined) && (
-				<div className="space-y-3">
-					<div className={INSPECTOR_LABEL_CLS}>Submitted Search answer</div>
-					<Select
-						value={
-							searchPrompt?.inputUuid ??
-							(resultText === undefined ? "none" : "text")
-						}
-						onValueChange={(inputUuid) => {
-							if (inputUuid === "none") {
-								const { searchResultDetail: _branch, ...ordinary } = value;
-								onChange(ordinary);
-								return;
+			{!resultCalculation &&
+				(offered.length > 0 ||
+					canSetResultText ||
+					searchResult !== undefined) && (
+					<div className="space-y-3">
+						<div className={INSPECTOR_LABEL_CLS}>Submitted Search answer</div>
+						<Select
+							value={
+								boundPromptUuid ??
+								(unboundInputName !== undefined
+									? "unbound"
+									: resultText === undefined
+										? "none"
+										: "text")
 							}
-							if (inputUuid === "text") {
-								onChange({
-									...detailColumn,
-									searchResultDetail: { text: resultText ?? "" },
-								});
-								return;
-							}
-							const prompt = offered.find((item) => item.uuid === inputUuid);
-							if (prompt)
-								onChange({
-									...detailColumn,
-									searchResultDetail: {
-										inputUuid: prompt.uuid,
-										prefix: searchPrompt?.prefix ?? "",
-										suffix: searchPrompt?.suffix ?? "",
-										...(onList && { onList: true }),
-										...(searchPrompt?.explicitString && {
-											explicitString: true,
-										}),
-									},
-								});
-						}}
-					>
-						<SelectTrigger aria-label="Submitted Search answer">
-							<SelectValue>
-								{selectedPrompt?.label ??
-									(resultText === undefined ? "None" : "Fixed text")}
-							</SelectValue>
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value="none">None</SelectItem>
-							{canSetResultText && (
-								<SelectItem value="text">Fixed text</SelectItem>
-							)}
-							{offered.map((prompt) => (
-								<SelectItem key={prompt.uuid} value={prompt.uuid}>
-									{prompt.label}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-					{searchResult && (
-						<div className="space-y-2">
-							{resultText !== undefined && (
-								<BlurCommitTextInput
-									ariaLabel="Text on Search results"
-									value={resultText}
-									onCommit={(text) =>
-										onChange({ ...value, searchResultDetail: { text } })
-									}
-								/>
-							)}
-							{searchPrompt && (
-								<>
+							onValueChange={(inputUuid) => {
+								if (inputUuid === "none") {
+									const { searchResultDetail: _branch, ...ordinary } = value;
+									onChange(ordinary);
+									return;
+								}
+								if (inputUuid === "text") {
+									onChange({
+										...detailColumn,
+										searchResultDetail: { text: resultText ?? "" },
+									});
+									return;
+								}
+								const prompt = offered.find((item) => item.uuid === inputUuid);
+								if (prompt)
+									onChange({
+										...detailColumn,
+										searchResultDetail: {
+											inputUuid: prompt.uuid,
+											prefix: searchPrompt?.prefix ?? "",
+											suffix: searchPrompt?.suffix ?? "",
+											...(onList && { onList: true }),
+											...(searchPrompt &&
+												"explicitString" in searchPrompt &&
+												searchPrompt.explicitString && {
+													explicitString: true,
+												}),
+										},
+									});
+							}}
+						>
+							<SelectTrigger aria-label="Submitted Search answer">
+								<SelectValue>
+									{selectedPrompt?.label ??
+										unboundInputName ??
+										(resultText === undefined ? "None" : "Fixed text")}
+								</SelectValue>
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="none">None</SelectItem>
+								{unboundInputName !== undefined && (
+									<SelectItem value="unbound" disabled>
+										{unboundInputName}
+									</SelectItem>
+								)}
+								{canSetResultText && (
+									<SelectItem value="text">Fixed text</SelectItem>
+								)}
+								{offered.map((prompt) => (
+									<SelectItem key={prompt.uuid} value={prompt.uuid}>
+										{prompt.label}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+						{searchResult && (
+							<div className="space-y-2">
+								{resultText !== undefined && (
 									<BlurCommitTextInput
-										ariaLabel="Text before the answer"
-										value={searchPrompt.prefix}
-										onCommit={(prefix) =>
-											onChange({
-												...value,
-												searchResultDetail: { ...searchPrompt, prefix },
-											})
+										ariaLabel="Text on Search results"
+										value={resultText}
+										onCommit={(text) =>
+											onChange({ ...value, searchResultDetail: { text } })
 										}
 									/>
+								)}
+								{searchPrompt && (
+									<>
+										<BlurCommitTextInput
+											ariaLabel="Text before the answer"
+											value={searchPrompt.prefix}
+											onCommit={(prefix) =>
+												onChange({
+													...value,
+													searchResultDetail: { ...searchPrompt, prefix },
+												})
+											}
+										/>
+										<BlurCommitTextInput
+											ariaLabel="Text after the answer"
+											value={searchPrompt.suffix}
+											onCommit={(suffix) =>
+												onChange({
+													...value,
+													searchResultDetail: { ...searchPrompt, suffix },
+												})
+											}
+										/>
+									</>
+								)}
+								{!onList && (
 									<BlurCommitTextInput
-										ariaLabel="Text after the answer"
-										value={searchPrompt.suffix}
-										onCommit={(suffix) =>
-											onChange({
-												...value,
-												searchResultDetail: { ...searchPrompt, suffix },
-											})
-										}
+										ariaLabel="Text outside Search results"
+										value={localText ?? ""}
+										onCommit={(text) => setExpression(term(literal(text)))}
 									/>
-								</>
-							)}
-							{!onList && (
-								<BlurCommitTextInput
-									ariaLabel="Text outside Search results"
-									value={localText ?? ""}
-									onCommit={(text) => setExpression(term(literal(text)))}
-								/>
-							)}
-						</div>
-					)}
-				</div>
-			)}
-			{searchResult === undefined && (
+								)}
+							</div>
+						)}
+					</div>
+				)}
+			{searchResult === undefined && !resultCalculation?.searchOnly && (
 				<div className="space-y-3 rounded-lg border border-white/[0.04] bg-nova-deep/30 p-3.5">
-					<div className={INSPECTOR_LABEL_CLS}>Calculation</div>
+					<div className={INSPECTOR_LABEL_CLS}>
+						{resultCalculation ? "Calculation outside Search" : "Calculation"}
+					</div>
 					{ctx.moduleUuid === undefined ? (
 						<p role="status">This field is no longer available.</p>
 					) : (
@@ -332,6 +382,82 @@ export function CalculatedColumnCard({
 							userProperties={ctx.userProperties}
 						/>
 					)}
+				</div>
+			)}
+			{!resultCalculation && canAddResultCalculation && (
+				<Button
+					type="button"
+					variant="outline"
+					onClick={() => onChange(proposedResult)}
+				>
+					Add calculation for Search results
+				</Button>
+			)}
+			{resultCalculation && ctx.moduleUuid !== undefined && (
+				<div className="space-y-3 rounded-lg border border-white/[0.04] bg-nova-deep/30 p-3.5">
+					<div className={INSPECTOR_LABEL_CLS}>
+						Calculation on Search results
+					</div>
+					<ExpressionSlotEditor
+						slot={{
+							entity: "module",
+							uuid: ctx.moduleUuid,
+							slot: "case_list_column_expression",
+							member: { columnUuid: value.uuid, branch: "search-result" },
+						}}
+						candidate={{ entity: "column", value }}
+						knownInputs={(module?.caseListConfig?.searchInputs ?? [])
+							.filter((input) => input.kind !== "address")
+							.map(deriveSearchInputDecl)}
+						value={resultCalculation.expression}
+						onChange={(expression) =>
+							onChange({
+								...value,
+								searchResultCalculation: { ...resultCalculation, expression },
+							})
+						}
+						caseTypes={ctx.caseTypes}
+						currentCaseType={ctx.currentCaseType}
+						userProperties={ctx.userProperties}
+					/>
+					{resultCalculation.searchOnly ? (
+						<Button
+							type="button"
+							variant="outline"
+							onClick={() => {
+								const { searchOnly: _searchOnly, ...withFallback } =
+									resultCalculation;
+								onChange({ ...value, searchResultCalculation: withFallback });
+							}}
+						>
+							Add calculation outside Search
+						</Button>
+					) : (
+						canLimitToSearch && (
+							<Button
+								type="button"
+								variant="outline"
+								onClick={() =>
+									onChange({
+										...value,
+										searchResultCalculation: searchOnlyCalculation,
+									})
+								}
+							>
+								Use only after Search
+							</Button>
+						)
+					)}
+					<Button
+						type="button"
+						variant="ghost"
+						onClick={() => {
+							const { searchResultCalculation: _removed, ...next } = value;
+							onChange(next);
+						}}
+					>
+						Remove Search calculation
+					</Button>
 				</div>
 			)}
 		</div>

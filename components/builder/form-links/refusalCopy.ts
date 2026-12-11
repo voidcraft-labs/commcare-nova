@@ -53,14 +53,11 @@ export function menuAboveWithheldReason(
 	reason:
 		| "menu-forms-in-menu-above"
 		| "parent-forms-in-menu-above"
-		| "menu-opens-with-first-menu-case"
-		| "previous-carries-other-case-type",
+		| "menu-opens-with-first-menu-case",
 	menuName: string,
 	parentName: string,
 ): string {
 	switch (reason) {
-		case "previous-carries-other-case-type":
-			return "On Android another menu could open the chosen case as a different record type. You can choose First menu for a fresh case choice.";
 		case "menu-opens-with-first-menu-case":
 			return firstMenuSharedCaseSentence(parentName);
 		case "menu-forms-in-menu-above":

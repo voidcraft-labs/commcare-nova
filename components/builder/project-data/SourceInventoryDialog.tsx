@@ -328,16 +328,23 @@ export function SourceInventoryDialog({
 							{status.staged && (
 								<div className="space-y-1">
 									<p role="status">
-										Your refresh has read {status.staged.rowsRead}{" "}
+										{status.staged.transfer
+											? "Transfer review"
+											: "Your refresh"}{" "}
+										has read {status.staged.rowsRead}{" "}
 										{status.staged.rowsRead === 1 ? "row" : "rows"}. The
 										completed copy stays available.
+										{status.staged.transfer &&
+											" You can continue from Manage in Nova."}
 									</p>
 									<Button
 										variant="outline"
 										disabled={pending}
 										onClick={() => void cancel()}
 									>
-										Cancel my refresh
+										{status.staged.transfer
+											? "Cancel transfer review"
+											: "Cancel my refresh"}
 									</Button>
 								</div>
 							)}

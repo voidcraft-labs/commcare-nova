@@ -719,11 +719,17 @@ export function createBlueprintDocStore() {
 	 * translation entries deliberately fall back. */
 	function directFieldPatchInverse(
 		before: BlueprintDoc,
+		after: BlueprintDoc,
 		forward: AdmittedMutationBatch,
 	): AdmittedMutationBatch | undefined {
 		if (forward.length !== 1) return undefined;
 		const mutation = forward[0];
 		if (mutation?.kind !== "updateField") return undefined;
+		/* A field patch writes no form, so a form it changed was settled by the
+		 * batch (a case write's mark the new answer no longer needs, dropped by
+		 * `mutations/index.ts::dropUnneededCaseWriteMarks`): only the complete
+		 * diff puts that back. */
+		if (after.forms !== before.forms) return undefined;
 		const patchKeys = Object.keys(mutation.patch);
 		if (patchKeys.length === 0 || patchKeys.includes("optionsSource")) {
 			return undefined;
@@ -780,14 +786,20 @@ export function createBlueprintDocStore() {
 				: undefined;
 		const scalarInverse =
 			rename === undefined
-				? directFieldPatchInverse(before, forward)
+				? directFieldPatchInverse(before, store.getState(), forward)
 				: undefined;
 		undoStack.push({
 			forward,
 			inverse:
 				rename === undefined
 					? (scalarInverse ?? deltaBetween(store.getState(), before, forward))
-					: admitMutationBatch([invertCasePropertyRenameMutation(rename)]),
+					: admitMutationBatch([
+							invertCasePropertyRenameMutation(
+								rename,
+								before,
+								store.getState(),
+							),
+						]),
 		});
 		// Bounded so a long session cannot grow the history without limit. The
 		// oldest step drops rather than the newest: an author reaches for the edit
@@ -817,7 +829,7 @@ export function createBlueprintDocStore() {
 			placementHoldEntry(change.target, change.to),
 		);
 		return admitMutationBatch([
-			invertCasePropertyRenameMutation(rename),
+			invertCasePropertyRenameMutation(rename, before, after),
 			...(holds.length > 0
 				? [{ kind: "holdPlacements", holds } satisfies Mutation]
 				: []),

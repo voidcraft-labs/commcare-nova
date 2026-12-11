@@ -1,6 +1,6 @@
-// A form check of a form that reads what its search found runs that search
-// first, as the worker reaches it. A Search action its display condition
-// hides is one the worker never runs, which no searchAnswers can change.
+// A form check runs the inline Search that supplies what the form reads.
+// HQ keeps the separate Search action's visibility condition, but it does
+// not control the inline Search (proof/formplayer/test_several_case_close.py).
 
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -93,14 +93,16 @@ function check(
 }
 
 it.each([
-	["pressing Search with its defaults", undefined],
-	["supplying answers", [{ name: "patient_name", value: "Kofi" }]],
-])(
-	"names the hidden Search action, not missing answers, when %s",
+	["default answers", undefined],
+	["supplied answers", [{ name: "patient_name", value: "Kofi" }]],
+] as const)(
+	"runs inline Search with %s when the separate action's condition is false",
 	async (_case, answers) => {
-		await expect(check(searchedForm(false), answers)).rejects.toThrow(
-			/Search action is hidden for this worker/,
-		);
+		const supplied = answers === undefined ? undefined : [...answers];
+		await expect(check(searchedForm(false), supplied)).resolves.toEqual({
+			searchAnswers: supplied ?? [],
+			searchResults: { rows: [], totalMatches: 0 },
+		});
 	},
 );
 

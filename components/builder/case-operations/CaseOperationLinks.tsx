@@ -26,6 +26,7 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { CaseTypePicker } from "@/components/builder/shared/CaseTypePicker";
 import type { ExpressionCardEditor } from "@/components/builder/shared/ExpressionCardEditor";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
+import type { EditorFormFieldDecl } from "@/components/builder/shared/formFieldPresentation";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import {
@@ -44,6 +45,7 @@ import {
 	type CaseOperation,
 	type CaseOperationLink,
 	RESERVED_CASE_OPERATION_TYPES,
+	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
 import { type Expression, literal, term } from "@/lib/domain/expression";
 import { useRemovedRowFocus } from "@/lib/ui/hooks/useRemovedRowFocus";
@@ -53,6 +55,12 @@ import {
 	RUNTIME_TARGET_OPERATION_SCOPE,
 } from "./editorScope";
 import { nextLinkIdentifier, seedCaseOperationLink } from "./seeds";
+
+const unavailableConnectionTypes = new Set(
+	[...RESERVED_CASE_OPERATION_TYPES].filter(
+		(type) => type !== USERCASE_CASE_TYPE,
+	),
+);
 
 /** What a LINK's target picker needs: everything but the two axes the link
  *  itself fixes (never a new case, always able to unlink). */
@@ -65,6 +73,13 @@ type LinkEditorScope = Pick<
 	ComponentProps<typeof ExpressionCardEditor>,
 	"caseTypes" | "currentCaseType" | "userProperties" | "formFields"
 >;
+
+type RelationshipQuestionChoice = Pick<
+	EditorFormFieldDecl,
+	"uuid" | "label" | "id"
+> & {
+	readonly displayPath?: string;
+};
 
 const RELATIONSHIP_LABEL = {
 	child: "Belongs to that case",
@@ -85,6 +100,7 @@ export function CaseOperationLinks({
 	precedingOperations,
 	initialSessionCaseType,
 	editorScope,
+	relationshipFields,
 	canEdit,
 	editVerdict,
 	onChange,
@@ -99,6 +115,7 @@ export function CaseOperationLinks({
 	readonly precedingOperations: readonly CaseOperation[];
 	readonly initialSessionCaseType: string | undefined;
 	readonly editorScope: LinkEditorScope;
+	readonly relationshipFields: readonly RelationshipQuestionChoice[];
 	readonly canEdit: boolean;
 	readonly editVerdict: (
 		links: CaseOperationLink[] | undefined,
@@ -147,6 +164,7 @@ export function CaseOperationLinks({
 					precedingOperations={precedingOperations}
 					initialSessionCaseType={initialSessionCaseType}
 					editorScope={editorScope}
+					relationshipFields={relationshipFields}
 					canEdit={canEdit}
 					targetTypeVerdict={(targetType) =>
 						editVerdict(
@@ -203,6 +221,7 @@ function LinkRow({
 	precedingOperations,
 	initialSessionCaseType,
 	editorScope,
+	relationshipFields,
 	canEdit,
 	targetTypeVerdict,
 	linkVerdict,
@@ -219,6 +238,7 @@ function LinkRow({
 	readonly precedingOperations: readonly CaseOperation[];
 	readonly initialSessionCaseType: string | undefined;
 	readonly editorScope: LinkEditorScope;
+	readonly relationshipFields: readonly RelationshipQuestionChoice[];
 	readonly canEdit: boolean;
 	readonly targetTypeVerdict: (
 		targetType: string,
@@ -245,6 +265,8 @@ function LinkRow({
 					precedingOperations,
 					initialSessionCaseType,
 				);
+	const holdsTypeLabel =
+		link.keepTargetId || link.target?.kind === "worker-record";
 	const runtimeTargetExpression =
 		link.target?.kind === "expression" ? link.target.expr : targetDraft;
 
@@ -311,7 +333,12 @@ function LinkRow({
 					value={link.target}
 					ariaLabel="Connect to"
 					disabled={!canEdit}
-					context={{ ...targetContext, newOnly: false, allowsNone: true }}
+					context={{
+						...targetContext,
+						newOnly: false,
+						allowsNone: true,
+						offerWorkerRecord: true,
+					}}
 					choiceVerdict={(target) => linkVerdict(retarget(target))}
 					onRequestExpression={() => setTargetDraft(term(literal("")))}
 					onChange={(target) => {
@@ -409,13 +436,26 @@ function LinkRow({
 
 			<div className="space-y-1.5">
 				<p className="text-[13px] font-medium text-nova-text-secondary">
-					Kind of case at the other end
+					{holdsTypeLabel
+						? "Saved case type label"
+						: "Kind of case at the other end"}
 				</p>
+				{(holdsTypeLabel || link.target?.kind === "op") && (
+					<p className="text-[13px] text-nova-text-muted">
+						The target above supplies the case ID. CommCare keeps this label on
+						the connection.
+					</p>
+				)}
 				<CaseTypePicker
 					value={link.targetType}
 					disabled={!canEdit}
-					exclude={RESERVED_CASE_OPERATION_TYPES}
-					ariaLabel="Kind of case at the other end"
+					exclude={unavailableConnectionTypes}
+					offerWorkerRecord
+					ariaLabel={
+						holdsTypeLabel
+							? "Saved case type label"
+							: "Kind of case at the other end"
+					}
 					choiceVerdict={targetTypeVerdict}
 					onChange={(targetType) => onChange({ ...link, targetType })}
 				/>
@@ -425,15 +465,16 @@ function LinkRow({
 				<p className="text-[13px] font-medium text-nova-text-secondary">
 					How they are related
 				</p>
-				{link.relationshipQuestion === undefined ? (
-					<RelationshipMenu
-						value={link.relationship}
-						canEdit={canEdit}
-						onChange={(relationship) => onChange({ ...link, relationship })}
-					/>
-				) : (
-					<p className="text-[14px] text-nova-text">
-						From the question that names this case
+				<RelationshipMenu
+					link={link}
+					fields={relationshipFields}
+					canEdit={canEdit}
+					verdict={linkVerdict}
+					onChange={onChange}
+				/>
+				{link.relationshipQuestion !== undefined && (
+					<p className="text-[13px] text-nova-text-muted">
+						The answer uses the value “child” or “extension”.
 					</p>
 				)}
 			</div>
@@ -442,27 +483,62 @@ function LinkRow({
 }
 
 function RelationshipMenu({
-	value,
+	link,
+	fields,
 	canEdit,
+	verdict,
 	onChange,
 }: {
-	readonly value: CaseOperationLink["relationship"];
+	readonly link: CaseOperationLink;
+	readonly fields: readonly RelationshipQuestionChoice[];
 	readonly canEdit: boolean;
-	readonly onChange: (next: CaseOperationLink["relationship"]) => void;
+	readonly verdict: (
+		link: CaseOperationLink,
+	) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
+	readonly onChange: (next: CaseOperationLink) => void;
 }) {
 	const triggerRef = useRef<HTMLButtonElement>(null);
+	const [open, setOpen] = useState(false);
+	const { relationshipQuestion, ...base } = link;
+	const selected = fields.find(({ uuid }) => uuid === relationshipQuestion);
+	const caption =
+		relationshipQuestion === undefined
+			? RELATIONSHIP_LABEL[link.relationship]
+			: selected === undefined
+				? "From a question"
+				: selected.label.trim() || selected.id;
+	const questions = open ? fields : [];
+	const choices = [
+		...(["child", "extension"] as const).map((relationship) => ({
+			key: relationship,
+			label: RELATIONSHIP_LABEL[relationship],
+			detail: RELATIONSHIP_DETAIL[relationship],
+			link: { ...base, relationship },
+		})),
+		...questions.map((field) => ({
+			key: field.uuid,
+			label: field.label.trim() || field.id,
+			detail: field.displayPath ?? field.id,
+			link: {
+				...base,
+				relationship: "child" as const,
+				relationshipQuestion: field.uuid,
+			},
+		})),
+	];
+	const chosen = relationshipQuestion ?? link.relationship;
 	return (
-		<DropdownMenu>
+		<DropdownMenu onOpenChange={setOpen}>
 			<DropdownMenuTrigger
 				ref={triggerRef}
 				disabled={!canEdit}
-				aria-label={`How they are related: ${RELATIONSHIP_LABEL[value]}`}
+				aria-label={`How they are related: ${caption}`}
 				render={
 					<Button type="button" variant="field" className="group w-full" />
 				}
 			>
 				<span className="min-w-0 flex-1 break-words text-left text-nova-violet-bright">
-					{RELATIONSHIP_LABEL[value]}
+					{caption}
 				</span>
 				<Icon
 					icon={tablerChevronDown}
@@ -480,26 +556,30 @@ function RelationshipMenu({
 					style={{ minWidth: "var(--anchor-width)" }}
 				>
 					<DropdownMenuPopup className="min-w-0">
-						{(["child", "extension"] as const).map((relationship) => (
-							<DropdownMenuItem
-								key={relationship}
-								onClick={() => onChange(relationship)}
-								className={
-									relationship === value
-										? "bg-nova-violet/10 text-nova-violet-bright"
-										: ""
-								}
-							>
-								<span className="min-w-0 flex-1 text-left">
-									<span className="block break-words">
-										{RELATIONSHIP_LABEL[relationship]}
+						{choices.map((choice) => {
+							const admitted = open
+								? verdict(choice.link)
+								: ({ ok: true } as const);
+							return (
+								<DropdownMenuItem
+									key={choice.key}
+									disabled={!admitted.ok}
+									onClick={() => onChange(choice.link)}
+									className={
+										choice.key === chosen
+											? "bg-nova-violet/10 text-nova-violet-bright"
+											: ""
+									}
+								>
+									<span className="min-w-0 flex-1 text-left">
+										<span className="block break-words">{choice.label}</span>
+										<span className="block break-words text-xs text-nova-text-muted">
+											{admitted.ok ? choice.detail : admitted.reason}
+										</span>
 									</span>
-									<span className="block break-words text-xs text-nova-text-muted">
-										{RELATIONSHIP_DETAIL[relationship]}
-									</span>
-								</span>
-							</DropdownMenuItem>
-						))}
+								</DropdownMenuItem>
+							);
+						})}
 					</DropdownMenuPopup>
 				</DropdownMenuPositioner>
 			</DropdownMenuPortal>

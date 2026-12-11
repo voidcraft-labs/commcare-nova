@@ -82,7 +82,11 @@ const INPUT = {
 	app_id: APP,
 	...TARGET,
 	entry_point_uuid: ENTRY,
-	selections: [{ module_uuid: MODULE, case_ids: ["hq-b /?", "hq-a"] }],
+	// Ordered occurrences, a repeat, and more than the list's maximum of three:
+	// a link carries them as given, and only a space has no spelling HQ keeps.
+	selections: [
+		{ module_uuid: MODULE, case_ids: ["hq-b/?", "hq-a", "hq-b/?", "hq-c"] },
+	],
 };
 async function asUser<T>(
 	run: (client: Client) => Promise<T>,
@@ -336,7 +340,7 @@ it("returns the working-app URL only after exact released resources match and th
 			const result = JSON.parse(resultText(await call(client)));
 			expect(result).toEqual({
 				app_id: APP,
-				url: `${HOST}/a/clinic/app/v1/working-app/visit/?selected_cases=hq-b+%2F%3F%2Chq-a`,
+				url: `${HOST}/a/clinic/app/v1/working-app/visit/?selected_cases=hq-b%2F%3F%2Chq-a%2Chq-b%2F%3F%2Chq-c`,
 				checked_at: expect.any(String),
 				released_build_id: "released-build",
 				released_version: 3,
@@ -884,8 +888,8 @@ it("refuses unauthorized callers, SDK-invalid identities, and invalid case selec
 				[],
 				[{ module_uuid: MODULE, case_ids: [" "] }],
 				[{ module_uuid: MODULE, case_ids: ["a,b"] }],
-				[{ module_uuid: MODULE, case_ids: ["a", "a"] }],
-				[{ module_uuid: MODULE, case_ids: ["a", "b", "c", "d"] }],
+				[{ module_uuid: MODULE, case_ids: ["a b"] }],
+				[{ module_uuid: MODULE, case_ids: ["a", "b c"] }],
 				[INPUT.selections[0], INPUT.selections[0]],
 			]) {
 				const result = await call(client, { ...INPUT, selections });

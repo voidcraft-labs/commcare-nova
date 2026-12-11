@@ -154,11 +154,11 @@ CASE_SCALAR_TRIM = "".join(chr(unit) for unit in range(0x21))
 UNSHOWN_MEDIA = "unshown-form-media-removed"
 LEGACY_RELATED_CASE_TEXT = "legacy-related-case-text-rekeyed"
 LEGACY_SEARCH_GROUP_WORDING = "legacy-search-group-wording-rekeyed"
+CALCULATED_SORT_WORDING = "calculated-sort-wording-rekeyed"
 SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
 SEARCH_GROUP_WORDING_DUPLICATE_PATH = "/translations/*/identical_search_group_heading"
 SEARCH_GROUP_WORDING_REPLACED_PATH = "/translations/*/replaced_dormant_search_group_heading"
 SEARCH_GROUP_WORDING_REMOVED_DORMANT_PATH = "/translations/*/removed_dormant_search_group_heading"
-LEGACY_SEARCH_GROUP_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 POSITIONAL_SEARCH_GROUP_KEY = re.compile(r"group_header_([0-9]+)")
 
 SEARCH_ORDER_SUFFIX = "search-order-unused-suffix-removed"
@@ -170,16 +170,6 @@ ANY_RUN = "**"
 BELOW = "**"
 EVERYWHERE = ("",)
 
-
-def legacy_search_group_key(key, row_count):
-    if not LEGACY_SEARCH_GROUP_KEY.fullmatch(key):
-        return False
-    position = POSITIONAL_SEARCH_GROUP_KEY.fullmatch(key)
-    if position is None:
-        return True
-    digits = position[1].lstrip("0") or "0"
-    bound = str(row_count)
-    return (len(digits), digits) >= (len(bound), bound)
 
 class ChangesError(ValueError):
     """``proof/first-publish-changes.json``, or a document's ``first-publish.json``, is not one the judge can hold
@@ -223,7 +213,7 @@ class Change:
     def app_wide(self) -> bool:
         return self.kinds == (APP_WIDE,)
 
-    def matches_value(self, difference) -> bool:
+    def matches_value(self, difference, sites=None) -> bool:
         """The value a row permits where its path and kind alone cannot distinguish the declared change."""
         if self.change in {"web-apps-turned-on", "web-apps-turned-off"} and difference.at in {
             "/cloudcare_enabled",
@@ -250,19 +240,8 @@ class Change:
         if self.change == SEARCH_ORDER_SUFFIX:
             return search_order_unused_suffix_removed(difference)
         if self.change == "search-value-guards" and difference.kind == "changed":
-            if suite_validation_test_change(difference):
-                return redundant_search_quote_guard(difference.before, difference.after) is not None
-            if (
-                difference.check == "source" and difference.artifact == "app.json"
-                and _shaped("/modules/*/search_config/properties/*/validations/*/test", difference.path)
-                and isinstance(difference.before, str)
-            ):
-                from proof.checks.xpath_tree import tree
-
-                # A generated source guard can already acquire another clause.
-                # Only the newly admitted authored lowercase test needs this certificate here.
-                if lowercase_search_answer(tree(difference.before)) is not None:
-                    return redundant_search_quote_guard(difference.before, difference.after) is not None
+            if suite_validation_test_change(difference) or source_validation_test_change(difference):
+                return search_guard_change_owner(difference, sites) is not None
         # Formplayer's Java String.trim removes boundary U+0000 through U+0020 (caseScalarTextValueCalculation).
         if (
             self.change == "case-names-checked"
@@ -332,10 +311,19 @@ def suite_validation_test_change(difference):
     )
 
 
-def lowercase_search_answer(original):
-    """The answer path and field read by the anchored plain lowercase check, from a parsed XPath tree."""
+def source_validation_test_change(difference):
+    return (
+        difference.check == "source" and difference.kind == "changed"
+        and difference.artifact == "app.json"
+        and _shaped("/modules/*/search_config/properties/*/validations/*/test", difference.path)
+        and isinstance(difference.before, str)
+    )
+
+
+def regex_search_answer(original):
+    """The answer path and field read by a saved regex check, from a parsed XPath tree."""
     match original:
-        case ("call", "regex", (answer, ("str", "^[a-z]+$"))):
+        case ("call", "regex", (answer, ("str", str()))):
             pass
         case _:
             return None
@@ -373,29 +361,79 @@ def quote_guard_answer(test):
                 return search_validation_answer_name(answer)
 
 
-def redundant_search_quote_guard(before, after):
-    """Only an exact same-answer conjunction that leaves the lowercase check unchanged."""
+def _appended_validation_clauses(before, after):
+    """The added clauses, if the worker's original authored test is intact."""
     from proof.checks.xpath_tree import tree
 
-    if not isinstance(before, str) or not isinstance(after, str):
+    original, updated = tree(before), tree(after)
+    if original is None or updated is None:
+        return ()
+    clauses = updated[1] if updated[0] == "AND" else (updated,)
+    if original == ("call", "true", ()):
+        return clauses if original not in clauses else ()
+    authored = original[1] if original[0] == "AND" else (original,)
+    if clauses[:len(authored)] != authored:
+        return ()
+    return clauses[len(authored):]
+
+
+def _xpath_nodes(value):
+    if isinstance(value, tuple):
+        yield value
+        for child in value:
+            yield from _xpath_nodes(child)
+
+
+def _rejected_query_values(query):
+    """Conditions that make the published Search wrapper send `match-none()`."""
+    from proof.checks.xpath_tree import tree
+
+    for node in _xpath_nodes(tree(query)):
+        match node:
+            case ("call", "if", (condition, ("str", "match-none()"), _)):
+                yield from condition[1] if condition[0] == "OR" else (condition,)
+
+
+def search_guard_change_owner(difference, sites):
+    """Certify a new assertion on the same field whose answer can trip its published query."""
+    from proof.checks.xpath_tree import tree
+
+    if sites is None:
         return None
-    original = tree(before)
-    checked = lowercase_search_answer(original)
-    if checked is None:
+    if source_validation_test_change(difference):
+        steps = unescaped(difference.at)
+        owner = sites.builds.get(("app.json", "search-property", steps[1], steps[4]))
+    else:
+        steps = _xml_steps(difference.at)
+        owner = sites.builds.get((difference.artifact, *steps[1:-2]))
+    if owner is None:
         return None
-    answer, field = checked
-    parts = (
-        ("call", "count", (answer,)),
-        ("call", "contains", (answer, ("str", "'"))),
-        ("call", "contains", (answer, ("str", '"'))),
-    )
-    updated = tree(after)
-    for contains in (parts[1:], parts[:0:-1]):
-        condition = ("AND", (parts[0], *contains))
-        guard = ("call", "not", (condition,))
-        if updated == ("AND", (original, guard)):
-            return field
-    return None
+    field = owner[-1]
+    additions = _appended_validation_clauses(difference.before, difference.after)
+    if not additions:
+        return None
+    if len(additions) == 1 and quote_guard_answer(additions[0]) == field:
+        return owner
+
+    # A compound or computed guard must agree with a rejection the actual
+    # published query evaluates. A neighbouring field's independent guard
+    # cannot be used to justify a change on this prompt.
+    queries = sites.published_search_queries.get(owner[1]) or ()
+    rejected = {value for query in queries for value in _rejected_query_values(query)}
+    for check in additions:
+        match check:
+            case ("call", "not", (condition,)) if condition in rejected:
+                if not any(search_validation_answer_name(node) == field for node in _xpath_nodes(condition)):
+                    return None
+            case _:
+                # Preserve the existing source disclosure where a generated
+                # quote-only assertion acquired another generated clause.
+                # Real builds also check the corresponding suite tests.
+                if not (source_validation_test_change(difference)
+                        and quote_guard_answer(tree(difference.before)) == field
+                        and not queries):
+                    return None
+    return owner
 
 
 def trimmed_case_name(before, after):
@@ -533,6 +571,7 @@ class Sites:
     - ``media``: each media resource of a built media suite by the media path it installs (``jr://file/...``);
     - ``search_groups``: one pair of legacy/current locale keys and its witnessed languages by actual source menu/row.
     - ``search_group_duplicates``: previous wording stored under the normalized heading key, as language and value pairs.
+    - ``published_search_queries``: the final query wrappers by their menu, for changed validation tests.
     - ``search_order_rows``: each menu's ordered sort occurrence in A by the original literal and the position
       in its real stored default-properties array.
     """
@@ -544,9 +583,11 @@ class Sites:
     builds: Mapping = field(default_factory=dict)
     media: Mapping = field(default_factory=dict)
     served: Mapping = field(default_factory=dict)
+    calculated_sort_wording: Mapping = field(default_factory=dict)
     search_groups: Mapping = field(default_factory=dict)
     search_group_duplicates: Mapping = field(default_factory=dict)
     search_order_rows: Mapping = field(default_factory=dict)
+    published_search_queries: Mapping = field(default_factory=dict)
 
     def as_json(self):
         """The sites as the ``changes`` check's evidence writes them, each map a list of ``[key, value]``
@@ -569,7 +610,7 @@ class Sites:
         return cls(**{name: {read(key): read(held) for key, held in value.get(name) or ()} for name in SITE_MAPS})
 
 
-SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "search_groups", "search_group_duplicates", "search_order_rows")
+SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries")
 NO_SITES = Sites()
 
 
@@ -1022,22 +1063,22 @@ def _search_group_wording_pair(difference, places, siblings) -> bool:
     owned = {tuple(unescaped(place)) for place in places}
 
     if difference.path == SEARCH_GROUP_WORDING_REMOVED_DORMANT_PATH:
-        if (language != "es" or difference.kind != "removed" or difference.after is not None
+        position = POSITIONAL_SEARCH_GROUP_KEY.fullmatch(found[2])
+        if (difference.kind != "removed" or difference.after is not None
                 or not isinstance(difference.before, str) or not difference.before.strip()
-                or POSITIONAL_SEARCH_GROUP_KEY.fullmatch(found[2]) is None
-                or ("app", *unescaped(difference.at)) not in owned):
+                or position is None or ("app", *unescaped(difference.at)) not in owned):
             return False
         canonical = found[2]
-        english_destination = ("app", "translations", "en", f"search_property.m{menu}.{canonical}")
-        row = POSITIONAL_SEARCH_GROUP_KEY.fullmatch(canonical)[1]
+        row = position[1]
         owner = ("menu", menu, "search_config", "properties", row, "group_key")
-        return english_destination in owned and owner in owned and any(
+        return owner in owned and any(
             other.check == difference.check and other.document == difference.document
             and other.artifact == difference.artifact
-            and other.path in (SEARCH_GROUP_WORDING_REPLACED_PATH, SEARCH_GROUP_WORDING_DUPLICATE_PATH)
+            and other.path in (SEARCH_GROUP_WORDING_PATH, SEARCH_GROUP_WORDING_REPLACED_PATH,
+                               SEARCH_GROUP_WORDING_DUPLICATE_PATH)
             and other.kind == "removed"
-            and len(steps := unescaped(other.at)) == 3 and steps[:2] == ["translations", "en"]
-            and steps[2].startswith(f"search_property.m{menu}.")
+            and len(steps := unescaped(other.at)) == 3 and steps[0] == "translations"
+            and ("app", "translations", steps[1], f"search_property.m{menu}.{canonical}") in owned
             and any(
                 field.check == difference.check and field.document == difference.document
                 and field.artifact == difference.artifact and field.kind == "changed"
@@ -1529,10 +1570,10 @@ def inert_holds(pointer: str, places: ClaimPlaces) -> bool:
     )
 
 
-def _held_by(difference, change: Change, places: ClaimPlaces) -> bool:
+def _held_by(difference, change: Change, places: ClaimPlaces, sites: Sites) -> bool:
     """Whether a row of ``change`` names ``difference``'s class, or the inert allowance holds it for
     forms-and-settings-rewritten; never a difference at a place Nova keeps."""
-    if held(difference) or not change.matches_value(difference):
+    if held(difference) or not change.matches_value(difference, sites):
         return False
     if any(row.matches(difference) for row in change.rows):
         return True
@@ -1560,18 +1601,18 @@ def holders(
     scored = []
     for change in changes:
         where = applying.get(change.change)
-        if where is None or not _held_by(difference, change, places):
+        if where is None or not _held_by(difference, change, places, sites):
             continue
         if change.change == UNSHOWN_MEDIA:
             owner = _unshown_media_location(difference, sites)
             # A nearby slot or an unknown location anywhere below this form cannot authorize a removal.
             score = len(owner) if owner and any(tuple(unescaped(place)) == owner for place in where) else None
-        elif change.change == "search-value-guards" and suite_validation_test_change(difference):
-            steps = _xml_steps(difference.at)
-            owner = sites.builds.get((difference.artifact, *steps[1:-2]))
-            field = redundant_search_quote_guard(difference.before, difference.after)
+        elif change.change == "search-value-guards" and (
+            suite_validation_test_change(difference) or source_validation_test_change(difference)
+        ):
+            owner = search_guard_change_owner(difference, sites)
             score = (
-                len(owner) - 1 if owner is not None and owner[-1] == field
+                len(owner) - 1 if owner is not None
                 and any(tuple(unescaped(place)) == owner[:-1] for place in where) else None
             )
         elif change.change == LEGACY_SEARCH_GROUP_WORDING:
@@ -1582,6 +1623,12 @@ def holders(
                 if difference.check == "source" else search_group_wording.holds(difference, where, siblings, sites)
             )
             score = 1 + len(unescaped(difference.at)) if matches else None
+        elif change.change == CALCULATED_SORT_WORDING:
+            from proof.checks import calculated_sort_wording
+
+            score = 1 + len(unescaped(difference.at)) if calculated_sort_wording.holds(
+                difference, where, siblings, sites,
+            ) else None
         elif change.change == SEARCH_ORDER_SUFFIX:
             owner = _search_order_location(difference, sites)
             score = len(owner) if owner and any(tuple(unescaped(place)) == owner for place in where) else None
@@ -1695,7 +1742,8 @@ def naming(difference, changes, applying, sites=NO_SITES) -> str | None:
         (row, change)
         for change in changes
         for row in change.rows
-        if change.change != LEGACY_SEARCH_GROUP_WORDING or row.check == "source"
+        if change.change != CALCULATED_SORT_WORDING
+        and (change.change != LEGACY_SEARCH_GROUP_WORDING or row.check == "source")
     ]
     holders_of: dict[Row, set[str]] = {}
     for row, change in named_rows:
@@ -1705,7 +1753,7 @@ def naming(difference, changes, applying, sites=NO_SITES) -> str | None:
         for row, change in named_rows
         if len(holders_of[row]) == 1
         and row.matches(difference)
-        and change.matches_value(difference)
+        and change.matches_value(difference, sites)
         and (change.change != UNSHOWN_MEDIA or _unshown_media_location(difference, sites))
     ]
     if not matching:

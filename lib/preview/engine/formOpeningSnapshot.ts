@@ -3,11 +3,13 @@ import { withSnapshotDecimals } from "@/lib/case-store/restoredCaseValue";
 import type { CaseRow } from "@/lib/case-store/store";
 import {
 	type BlueprintDoc,
+	formContentUuid,
 	operationSavesOnlyChanged,
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
 import { formStructure } from "@/lib/domain/expression/formStructure";
+import { walkExpression } from "@/lib/domain/expression/walk";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
@@ -16,6 +18,8 @@ import type {
 	WebFormActivityEntry,
 	WebFormActivityNotice,
 } from "@/lib/domain/webFormActivity";
+import { needsAuthoredCaseReadyIds } from "./deviceInstanceTemplate";
+import type { DeviceReceiptRange } from "./deviceJournal";
 import type { EntrySessionData } from "./entrySessionData";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import { formNeedsWorkerHistory } from "./formWorkerHistory";
@@ -70,11 +74,11 @@ export function openingCaseData(
 }
 
 export function restoreOpeningCases(
-	snapshot: FormOpeningCaseData,
+	restored: FormOpeningCaseData,
 ): CaseDatabaseSnapshot {
 	return {
-		...snapshot,
-		rows: withSnapshotDecimals(snapshot.rows, snapshot.propertyTypes).map(
+		...restored,
+		rows: withSnapshotDecimals(restored.rows, restored.propertyTypes).map(
 			(row) => ({
 				...row,
 				opened_on: row.opened_on === null ? null : new Date(row.opened_on),
@@ -121,7 +125,44 @@ export interface ReceiptRunTransition {
 	readonly signature: string;
 }
 
+export const androidEntryPointOpeningSchema = z.strictObject({
+	entryPoint: uuidSchema,
+	blankCaseIds: z.array(z.string().min(1)),
+	signature: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+export type AndroidEntryPointOpening = z.infer<
+	typeof androidEntryPointOpeningSchema
+>;
+
+export const sealedPreviewSelectionSchema = z.strictObject({
+	id: uuidSchema,
+	revision: uuidSchema,
+	sourceModule: uuidSchema.optional(),
+	endpoint: uuidSchema.optional(),
+	fixtureDigest: z
+		.string()
+		.regex(/^[0-9a-f]{64}$/)
+		.optional(),
+	linkedFrom: z
+		.strictObject({
+			entry: z.string().min(1),
+			form: uuidSchema,
+			module: uuidSchema.optional(),
+		})
+		.optional(),
+});
+
+export type SealedPreviewSelection = z.infer<
+	typeof sealedPreviewSelectionSchema
+>;
+
 export interface FormOpeningProjection {
+	/** The moment the worker reached the form, carried by its signed entry. */
+	readonly startedAt?: string;
+	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
+	readonly recordSelection?: SealedPreviewSelection;
+	readonly endpointSearches?: readonly import("./xpathInstances").CompletedFormSearch[];
 	readonly webActivity?: WebFormActivityEntry;
 	/** A bound restore's start is the conservative proof of when the
 	 * worker could first see the rows. Held through the choice walk. */
@@ -139,20 +180,29 @@ export interface FormOpeningProjection {
 		readonly selection: Uuid;
 		readonly caseId: string;
 	}[];
+	/** Android endpoint arguments unavailable on the phone at opening. */
+	readonly androidEndpointBlankCases?: readonly string[];
 	/** The entry's own cases and its automatically reached values are signed
 	 * separately: a blank text value is distinct from an absent selection. */
 	readonly primaryCaseIds: readonly string[];
+	/** Source of a verified selection carried across the first menu. */
+	readonly firstMenuSupplier?: Uuid;
 	/** This exact ordered selection was opened without a full device restore. */
 	readonly boundedFlatClose?: { readonly expiresAt: number };
 	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;
-	/** The cases the submission that opened this entry left on the device
-	 * (`afterSubmission`), held there until sync though a restore may omit
+	/** The cases the submissions before this entry left on the device
+	 * (`receiptRange`), held there until sync though a restore may omit
 	 * them (a case it closed). */
 	readonly submittedCaseIds?: readonly string[];
+	/** The receipts kept in the sealed opening for the next manual choice. */
+	readonly submittedReceiptRange?: DeviceReceiptRange;
 	readonly datums: Readonly<Record<string, string>>;
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;
-	readonly selectedCases?: EntrySessionData["selectedCases"];
+	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
+	/** The next list that may use the signed entry's earlier datums. */
+	readonly pendingSelectionModule?: Uuid;
+	readonly caseListLookupCounts?: readonly number[];
 	/** Includes automatic, related and worker-record selections used for opening assignments. */
 	readonly reachedCaseIds?: readonly (readonly [Uuid, string])[];
 	/** The completed searches that supplied this opening. An empty list signs
@@ -166,6 +216,8 @@ export interface FormOpeningProjection {
 	readonly startingSearchAnswers?: readonly (readonly [string, string])[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
+	/** The same initial values used by ready actions that assigned signed IDs. */
+	readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 	/** Values available to expressions for the worker that opened this entry. */
 	readonly workerIdentity?: import("./identity").ResolvedPreviewIdentity;
 	readonly caseListSearchText?: string;
@@ -174,11 +226,20 @@ export interface FormOpeningProjection {
 }
 
 export const signedOpeningSchema = z.strictObject({
-	version: z.literal(1),
+	/* Any version parses so that an opening signed in an earlier shape is
+	 * refused by its verification, which asks for the form to be reopened. */
+	version: z.number().int(),
 	content: z.string(),
 	signature: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type SignedFormOpening = z.infer<typeof signedOpeningSchema>;
+
+export const androidLookupOpeningSchema = z.strictObject({
+	entry: z.uuid(),
+	blueprintDigest: z.string().regex(/^[0-9a-f]{64}$/),
+	evidence: signedOpeningSchema,
+});
+export type AndroidLookupOpening = z.infer<typeof androidLookupOpeningSchema>;
 export const formOpeningBindingSchema = z.strictObject({
 	module: uuidSchema,
 	run: z.uuid(),
@@ -193,6 +254,26 @@ export interface FormOpeningState {
 	readonly blueprintDigest: string;
 	readonly entry: string;
 	readonly next?: EntrySessionData["nextSelection"];
+}
+
+/** The form reads the moment it started (`now` on the form-start clock),
+ * which only the signed opening records. */
+export function formReadsStartingTime(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): boolean {
+	const content = formContentUuid(doc, formUuid);
+	return expressionSlotValues(doc, { entity: "form", uuid: content }).some(
+		({ expression }) => {
+			let observed = false;
+			walkExpression(expression, {
+				visitExpression(node) {
+					observed ||= node.kind === "now" && node.clock === "form-start";
+				},
+			});
+			return observed;
+		},
+	);
 }
 
 /** These inputs first exist when this form entry opens. A missing binding
@@ -226,7 +307,9 @@ export function formOpeningHoldsEntryInputs(
 		form.activityKeyText !== undefined ||
 		form.caseSelections !== undefined ||
 		form.computedDatums?.length ||
-		form.openingAssignments?.length
+		form.openingAssignments?.length ||
+		formReadsStartingTime(doc, formUuid) ||
+		needsAuthoredCaseReadyIds(doc, formUuid)
 	)
 		return true;
 	const operations = form.caseOperations ?? [];
@@ -234,6 +317,9 @@ export function formOpeningHoldsEntryInputs(
 		operations.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
+				operation.links?.some(
+					(link) => link.target?.kind === "worker-record",
+				) ||
 				operation.writes?.some((write) => write.via) ||
 				operationSavesOnlyChanged(operation) ||
 				(operation.action !== "own" &&
@@ -251,9 +337,19 @@ export function formOpeningHoldsEntryInputs(
 	];
 	return (
 		owners.some((owner) =>
-			expressionSlotValues(doc, owner).some(({ expression }) =>
-				expressionReadsCaseDatabase(expression, doc),
-			),
+			expressionSlotValues(doc, owner).some(({ expression }) => {
+				if (expressionReadsCaseDatabase(expression, doc)) return true;
+				let observed = false;
+				walkExpression(expression, {
+					visitExpression(node) {
+						const kind: string = node.kind;
+						observed ||=
+							kind === "case-list-lookup-count" ||
+							kind === "case-list-lookup-counts";
+					},
+				});
+				return observed;
+			}),
 		) ||
 		collectConfigLookupTableIds(
 			undefined,

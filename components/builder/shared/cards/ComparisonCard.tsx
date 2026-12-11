@@ -88,7 +88,11 @@ export function ComparisonCard({ value, onChange, path }: ComparisonCardProps) {
 
 	const setRight = (right: Parameters<typeof eq>[1]) => {
 		const builder = KIND_BUILDERS[value.kind];
-		onChange(builder(value.left, right));
+		onChange(
+			value.searchCountRuntime !== undefined && right.kind === "double"
+				? { ...value, right }
+				: builder(value.left, right),
+		);
 	};
 	// A form answer from a select with written choices is compared with one
 	// of its choices ("A choice of this question").

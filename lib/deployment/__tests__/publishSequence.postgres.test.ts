@@ -51,10 +51,7 @@ import {
 	isSaveCounterPath,
 	withHqPeer,
 } from "@/__tests__/helpers/hqSaveCounter";
-import {
-	readHttpRequestBody,
-	readMultipartRequest,
-} from "@/__tests__/helpers/httpPeer";
+import { readMultipartRequest } from "@/__tests__/helpers/httpPeer";
 import {
 	type RetainedPublishRead,
 	replyRetained,
@@ -67,6 +64,7 @@ import {
 	testMediaAssetId,
 } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { writeHorizonOverSavedApp } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
 import { caseOperationFixture } from "@/lib/commcare/__tests__/caseOperationFixture";
 import { readXmlEvidence } from "@/lib/commcare/__tests__/xmlEvidence";
 import { compileCcz } from "@/lib/commcare/compiler";
@@ -115,6 +113,10 @@ import { getEntryPointLink } from "../entryPointLinks";
 import { ABSENT_RESOURCE_DIGEST } from "../hqResourceBaseline";
 import { checkInstallationPublish } from "../installationProfilePublish";
 import {
+	pendingLookupRewrites,
+	startLookupRewrite,
+} from "../lookupJsonCoordination";
+import {
 	previewProjectSpaceFor,
 	readPreviewDeploymentAnswer,
 } from "../previewSpace";
@@ -153,6 +155,7 @@ import {
 	recordPushedResources,
 } from "../store";
 import type { DeploymentConfirmationKey, RemoteChangeDiscard } from "../types";
+import { jsonLookupPeer } from "./lookupJsonPeer";
 import { servePlaceInventory } from "./placeInventoryPeer";
 import { servePublishedImage, storeProjectImages } from "./publishedImage";
 import { clinicVisitsDocument, reloadHeadFor } from "./publishFixtures";
@@ -247,10 +250,12 @@ function publish(
 	discardRemoteChanges?: readonly RemoteChangeDiscard[],
 	requireHqImport: (() => void) | null = null,
 	confirmInstallationProfiles?: string,
+	lookupContinuation?: string,
 ): Promise<PublishOutcome> {
 	return publishAppToHq({
 		requireHqImport,
 		confirmInstallationProfiles,
+		lookupContinuation,
 		scope: SCOPE,
 		...TARGET,
 		doc,
@@ -3401,13 +3406,28 @@ describe("a publish over an app Nova brought in", () => {
 			});
 		};
 		const bodies: { appId: unknown; app: Record<string, unknown> }[] = [];
+		const firstBodies: typeof bodies = [];
 		await withPeer(async (peer) => {
 			accepted(peer, 201);
 			serve(peer, SOURCE, "source-shell");
-			accepted(peer, 200);
+			accepted(peer, 200, HQ_APP, firstBodies);
 			serve(peer, SOURCE, "source-live");
 			mediaTaken(peer, `commcare/${hash}.png`);
 			expect((await publish(doc)).landed).toBe(true);
+			const firstKey = await h
+				.db()
+				.selectFrom("app_hq_case_key_aliases")
+				.select(["wire_prefix", "local_prefix"])
+				.executeTakeFirstOrThrow();
+			expect(firstKey.local_prefix).toBe(firstKey.wire_prefix);
+			expect(
+				Object.values(
+					firstBodies[0].app._attachments as Record<string, unknown>,
+				).join("\n"),
+			).toContain(firstKey.wire_prefix);
+			expect(
+				zips.map((zip) => zip.getEntries().map((entry) => entry.entryName)),
+			).toEqual([[`commcare/${hash}.png`]]);
 			await bringIn(
 				peer,
 				doc,
@@ -3493,7 +3513,7 @@ describe("a publish over an app Nova brought in", () => {
 		expect(republished).toEqual([heldPath]);
 	});
 
-	it("records the publish's own descriptor, which differs from the bring-in's only in the Search key, where the advisory is available", async () => {
+	it("keeps ownership of the native Search profile key when large Search is available", async () => {
 		const doc = await seed(
 			buildDoc({
 				appName: "Patient search",
@@ -3567,12 +3587,12 @@ describe("a publish over an app Nova brought in", () => {
 			]);
 			return write;
 		});
-		const pushed = (await baselineRow()).ownership as Record<string, unknown>;
-		const { profileCustomProperties: readCustom, ...readRest } =
-			read.ownership ?? fail();
-		const { profileCustomProperties: pushedCustom, ...pushedRest } = pushed;
-		expect(pushedRest).toEqual(readRest);
-		expect(pushedCustom).not.toEqual(readCustom);
+		const pushed = await baselineRow();
+		expect(pushed.origin).toBe("push");
+		expect(read.ownership?.profileCustomProperties).toEqual([
+			"cc-index-case-search-results",
+		]);
+		expect(pushed.ownership).toEqual(read.ownership);
 	});
 
 	it("keeps a language's name and a setting HQ holds no value for as HQ has them", async () => {
@@ -4199,278 +4219,6 @@ describe("the save counter a publish's reads are bound to", () => {
 
 // ── Tables that travel through CommCare HQ's JSON resources ─────────────
 
-/**
- * CommCare HQ's lookup resources for the project space, kept as state and
- * answered as `fixtures/resources/v0_1.py` and `v0_6.py` answer: the table
- * list and detail with each field's properties, a create answered 201 with
- * no body, a row create appended at the largest rank plus one and answered
- * with the saved row, `FixtureResource`'s rows in rank order (one value per
- * field as a string where every field holds one, else `field_list`), and
- * each row's detail. `answer` lets a case lose an answer: a write it names
- * still lands, and is answered 500, which says nothing of whether it did; a
- * read it names is answered 500 and read nothing. `drop` loses a request
- * before CommCare HQ reads it: nothing is done, and it is answered 500 as a
- * lost answer is. `after` runs once a request has done its work and before
- * its answer goes back, as something happening in Nova, or a person's edit
- * in CommCare HQ (`edit`), between two requests.
- *
- * Every request is kept in `exchanges` with the answer the model gave, and
- * every person's edit in CommCare HQ the case makes (`edit`) in its place
- * among them, so `proof/hq/test_lookup_json_publish.py` can send the same
- * requests to CommCare HQ's own resources and hold each answer Nova's
- * publish read to the one HQ gives.
- */
-function jsonLookupPeer(
-	peer: MockAgent,
-	answer: {
-		readOnly?: boolean;
-		mayEditData?: () => boolean;
-		lose?: (method: string, path: string) => boolean;
-		drop?: (method: string, path: string) => boolean;
-		after?: (method: string, path: string) => Promise<void>;
-	} = {},
-) {
-	type Row = {
-		id: string;
-		table: string;
-		sortKey: number;
-		fields: Record<
-			string,
-			{ field_value: string; properties: Record<string, string> }[]
-		>;
-		attributes: Record<string, string>;
-	};
-	const tables = new Map<string, Record<string, unknown>>();
-	const rows = new Map<string, Row>();
-	const writes: string[] = [];
-	const exchanges: JsonLookupExchange[] = [];
-	let minted = 0;
-	const mint = () => (++minted).toString(16).padStart(32, "0");
-	const api = "/a/clinic/api/";
-	const ordered = (table: string) =>
-		[...rows.values()]
-			.filter((row) => row.table === table)
-			.sort((a, b) => a.sortKey - b.sortKey || (a.id < b.id ? -1 : 1));
-	if (!answer.readOnly)
-		peer
-			.get(HOST)
-			.intercept({
-				path: (path) => path.startsWith(`${api}device-log/v1/?`),
-				method: "GET",
-			})
-			.reply(() =>
-				answer.mayEditData?.() === false
-					? { statusCode: 403, data: "" }
-					: { statusCode: 200, data: { objects: [] } },
-			)
-			.persist();
-	peer
-		.get(HOST)
-		.intercept({
-			path: (path) =>
-				path.startsWith(`${api}lookup_table`) ||
-				path.startsWith(`${api}fixture/v1/`),
-			method: /^(GET|POST|PUT|DELETE)$/,
-		})
-		.reply(async (opts) => {
-			const url = new URL(opts.path, HOST);
-			const path = url.pathname;
-			const sent = await readHttpRequestBody(opts);
-			const body = sent.length === 0 ? undefined : JSON.parse(sent.toString());
-			const exchange = {
-				kind: "request" as const,
-				method: opts.method,
-				path: `${path}${url.search}`,
-				body: body ?? null,
-			};
-			if (answer.drop?.(opts.method, path)) {
-				exchanges.push({
-					...exchange,
-					status: 500,
-					answer: null,
-					lost: "request",
-				});
-				return { statusCode: 500, data: "" };
-			}
-			if (opts.method !== "GET") writes.push(`${opts.method} ${path}`);
-			const answered = handle(opts.method, url, path, body);
-			const lost = answer.lose?.(opts.method, path) ?? false;
-			exchanges.push({
-				...exchange,
-				status: answered.statusCode,
-				answer: answered.data === "" ? null : structuredClone(answered.data),
-				...(lost && { lost: "answer" as const }),
-			});
-			await answer.after?.(opts.method, path);
-			return lost ? { statusCode: 500, data: "" } : answered;
-		})
-		.persist();
-	/** A person's edit of a row in CommCare HQ, kept among the exchanges. */
-	function edit(change: JsonLookupHqEdit) {
-		const row = rows.get(change.rowId) ?? fail();
-		if (change.kind === "delete-row") rows.delete(change.rowId);
-		else row.fields = structuredClone(change.fields);
-		exchanges.push(structuredClone(change));
-	}
-	function handle(
-		method: string,
-		url: URL,
-		path: string,
-		// biome-ignore lint/suspicious/noExplicitAny: a parsed request body
-		body: any,
-	): { statusCode: number; data: string | Record<string, unknown> } {
-		if (path === `${api}lookup_table/v1/` && method === "GET")
-			return {
-				statusCode: 200,
-				data: { objects: [...tables.values()], meta: { next: null } },
-			};
-		if (path === `${api}lookup_table/v1/` && method === "POST") {
-			if ([...tables.values()].some((t) => t.tag === body.tag))
-				return { statusCode: 400, data: "" };
-			const id = mint();
-			tables.set(id, { id, ...body });
-			return { statusCode: 201, data: "" };
-		}
-		const tableDetail = path.match(/lookup_table\/v1\/([a-f0-9]{32})\/$/);
-		if (tableDetail && method === "GET") {
-			const table = tables.get(tableDetail[1] ?? "");
-			return table
-				? { statusCode: 200, data: table }
-				: { statusCode: 404, data: "" };
-		}
-		if (path === `${api}lookup_table_item/v2/` && method === "POST") {
-			const ranks = ordered(body.data_type_id).map((row) => row.sortKey);
-			const row: Row = {
-				id: mint(),
-				table: body.data_type_id,
-				sortKey: ranks.length === 0 ? 0 : Math.max(...ranks) + 1,
-				fields: Object.fromEntries(
-					Object.entries(
-						body.fields as Record<
-							string,
-							{ field_list: Row["fields"][string] }
-						>,
-					).map(([name, value]) => [name, value.field_list]),
-				),
-				attributes: body.item_attributes,
-			};
-			rows.set(row.id, row);
-			return {
-				statusCode: 201,
-				data: {
-					id: row.id,
-					data_type_id: row.table,
-					sort_key: row.sortKey,
-					fields: body.fields,
-					item_attributes: row.attributes,
-				},
-			};
-		}
-		const rowDetail = path.match(/lookup_table_item\/v[12]\/([a-f0-9]{32})\/$/);
-		if (rowDetail && method === "GET") {
-			const row = rows.get(rowDetail[1] ?? "");
-			if (!row) return { statusCode: 404, data: "" };
-			return {
-				statusCode: 200,
-				data: {
-					id: row.id,
-					data_type_id: row.table,
-					sort_key: row.sortKey,
-					item_attributes: row.attributes,
-					fields: Object.fromEntries(
-						Object.entries(row.fields).map(([name, list]) => [
-							name,
-							{ field_list: list },
-						]),
-					),
-				},
-			};
-		}
-		if (path === `${api}fixture/v1/` && method === "GET") {
-			const table = tables.get(url.searchParams.get("fixture_type_id") ?? "");
-			const held = table ? ordered(table.id as string) : [];
-			return {
-				statusCode: 200,
-				data: {
-					meta: { next: null, total_count: held.length },
-					objects: held.map((row) => {
-						const scalar = Object.values(row.fields).every(
-							(list) => list.length === 1,
-						);
-						return {
-							id: row.id,
-							fixture_type: table?.tag,
-							fields: Object.fromEntries(
-								Object.entries(row.fields).map(([name, list]) => [
-									name,
-									scalar ? list[0]?.field_value : { field_list: list },
-								]),
-							),
-						};
-					}),
-				},
-			};
-		}
-		const putRow = path.match(/lookup_table_item\/v2\/([a-f0-9]{32})\/$/);
-		if (putRow && method === "PUT") {
-			const row = rows.get(putRow[1] ?? "");
-			if (!row || row.table !== body.data_type_id)
-				return { statusCode: 404, data: "" };
-			row.sortKey = body.sort_key;
-			row.fields = Object.fromEntries(
-				Object.entries(
-					body.fields as Record<string, { field_list: Row["fields"][string] }>,
-				).map(([name, value]) => [name, value.field_list]),
-			);
-			row.attributes = body.item_attributes;
-			/* The v0.6 row resource returns data (`always_return_data`): the
-			 * saved row, answered 200 (`proof/hq/test_lookup_json_publish.py`). */
-			return {
-				statusCode: 200,
-				data: {
-					id: row.id,
-					data_type_id: row.table,
-					sort_key: row.sortKey,
-					fields: body.fields,
-					item_attributes: row.attributes,
-				},
-			};
-		}
-		if (putRow && method === "DELETE") {
-			if (!rows.delete(putRow[1] ?? "")) return { statusCode: 404, data: "" };
-			return { statusCode: 204, data: "" };
-		}
-		return { statusCode: 404, data: "" };
-	}
-	return { tables, rows, writes, exchanges, edit };
-}
-
-/** A person's edit of one row in CommCare HQ's table page, between Nova's requests. */
-type JsonLookupHqEdit =
-	| { readonly kind: "delete-row"; readonly rowId: string }
-	| {
-			readonly kind: "edit-row";
-			readonly rowId: string;
-			readonly fields: Record<
-				string,
-				{ field_value: string; properties: Record<string, string> }[]
-			>;
-	  };
-
-/** One request the JSON peer answered, or one edit a person made in CommCare HQ. */
-type JsonLookupExchange =
-	| {
-			readonly kind: "request";
-			readonly method: string;
-			readonly path: string;
-			readonly body: unknown;
-			readonly status: number;
-			readonly answer: unknown;
-			/** The answer never reached Nova, or the request never reached CommCare HQ. */
-			readonly lost?: "answer" | "request";
-	  }
-	| JsonLookupHqEdit;
-
 const editorScope = { projectId: PROJECT, actorId: ACTOR, role: "editor" };
 
 /** The table `typesDocument` made: its id, its columns by export name, and its rows in order. */
@@ -4480,6 +4228,7 @@ async function typesTable() {
 		.selectFrom("lookup_tables")
 		.select("id")
 		.where("project_id", "=", PROJECT)
+		.where("tag", "=", "types")
 		.executeTakeFirstOrThrow();
 	const table = await getLookupTable(editorScope, tableId);
 	const column = (wireName: string) =>
@@ -4498,6 +4247,21 @@ async function typesTable() {
 		columns: { code: column("code"), name: column("name") },
 		rowIds: rows.map((row) => row.id),
 	};
+}
+
+async function openTypesRewriteWindow() {
+	const { tableId } = await typesTable();
+	const [pending] = await pendingLookupRewrites(editorScope, tableId);
+	if (!pending) throw new Error("Expected a pending lookup rewrite");
+	const grant = await publishSession(ACTOR);
+	if (grant.kind !== "session") throw new Error("Expected a browser session");
+	const expiresAt = await startLookupRewrite(
+		editorScope,
+		tableId,
+		pending,
+		grant.sessionId,
+	);
+	expect(expiresAt).toEqual(expect.any(String));
 }
 
 /** Edit `typesDocument`'s rows in Nova, as its Project data page does. */
@@ -4529,6 +4293,7 @@ async function editTypesRows(
 async function typesDocument(
 	extraRows = 0,
 	paged = false,
+	includeVillages = false,
 ): Promise<BlueprintDoc> {
 	const scope = { projectId: PROJECT, actorId: ACTOR, role: "editor" };
 	await h.seedProjectMember(ACTOR, PROJECT, "editor");
@@ -4547,13 +4312,37 @@ async function typesDocument(
 		rows: [
 			{ [code.id]: "001", [name.id]: " Clinic " },
 			{ [code.id]: "002", [name.id]: "Hospital" },
-			...Array.from({ length: extraRows }, (_, index) => ({
-				[code.id]: String(index + 3),
-				[name.id]:
-					paged && index < 24 ? "x".repeat(45_000) : `Facility ${index + 3}`,
-			})),
+			...Array.from(
+				{ length: includeVillages ? 0 : extraRows },
+				(_, index) => ({
+					[code.id]: String(index + 3),
+					[name.id]:
+						paged && index < 24 ? "x".repeat(45_000) : `Facility ${index + 3}`,
+				}),
+			),
 		],
 	});
+	const villages = includeVillages
+		? await createLookupTable(scope, {
+				name: "Villages",
+				tag: "villages",
+				columns: [
+					{ wireName: "code", label: "Code", dataType: "text" },
+					{ wireName: "name", label: "Name", dataType: "text" },
+				],
+			})
+		: undefined;
+	if (villages) {
+		const [villageCode, villageName] = villages.columns;
+		await replaceLookupRows(scope, {
+			tableId: villages.id,
+			expectedTableRevision: villages.tableRevision,
+			rows: Array.from({ length: extraRows }, (_, index) => ({
+				[villageCode.id]: `village-${index}`,
+				[villageName.id]: index < 24 ? "x".repeat(45_000) : `Village ${index}`,
+			})),
+		});
+	}
 	return buildDoc({
 		appName: "Facility kinds",
 		modules: [
@@ -4574,6 +4363,20 @@ async function typesDocument(
 									labelColumnId: name.id,
 								},
 							},
+							...(villages
+								? [
+										{
+											id: "village",
+											kind: "single_select" as const,
+											optionsSource: {
+												kind: "lookup" as const,
+												tableId: villages.id,
+												valueColumnId: villages.columns[0].id,
+												labelColumnId: villages.columns[1].id,
+											},
+										},
+									]
+								: []),
 						],
 					},
 				],
@@ -4638,12 +4441,13 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			expect(requests(peer).some((line) => line.includes("fixapi"))).toBe(
 				false,
 			);
+			const [table] = hq.tables.values();
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
+				`PUT /a/clinic/api/lookup_table/v1/${table?.id}/`,
 				"POST /a/clinic/api/lookup_table_item/v2/",
 				"POST /a/clinic/api/lookup_table_item/v2/",
 			]);
-			const [table] = hq.tables.values();
 			expect(table).toMatchObject({ tag: "types", is_global: true });
 			expect(
 				[...hq.rows.values()].map((row) => row.fields.name?.[0]?.field_value),
@@ -4691,7 +4495,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				.select(["write_kind", "actor_user_id", "settled_at"])
 				.where("write_kind", "=", "lookup-json")
 				.execute();
-			expect(jsonWrites).toHaveLength(3);
+			expect(jsonWrites).toHaveLength(4);
 			for (const write of jsonWrites) {
 				expect(write.actor_user_id).toBe(ACTOR);
 				expect(write.settled_at).not.toBeNull();
@@ -4730,7 +4534,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				},
 			});
 			expect(hq.writes).toHaveLength(200);
-			expect(hq.rows.size).toBe(199);
+			expect(hq.rows.size).toBe(198);
 			const firstId = [...hq.rows.keys()][0] ?? fail();
 			expect(hq.rows.get(firstId)?.fields.name[0]?.field_value).toBe(value);
 			expect(
@@ -4746,7 +4550,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			expect(resumed.landed ? null : resumed.refusal).toBeNull();
 			expect(hq.rows.size).toBe(203);
 			expect(hq.writes).toEqual(
-				Array(4).fill("POST /a/clinic/api/lookup_table_item/v2/"),
+				Array(5).fill("POST /a/clinic/api/lookup_table_item/v2/"),
 			);
 			expect(hq.rows.get(firstId)?.fields.name[0]?.field_value).toBe(value);
 			expect(requests(peer).some((line) => line.includes("fixapi"))).toBe(
@@ -4755,10 +4559,238 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 		});
 	}, 20_000);
 
+	it("extends a published lookup table through direct publish and manual install", async () => {
+		const doc = await seed(await typesDocument());
+		const addColumn = async (
+			wireName: string,
+			label: string,
+			position: string,
+		) => {
+			const { tableId, tableRevision, columns, rowIds } = await typesTable();
+			await withAppTx(async (tx) =>
+				applyLookupAuthoringBatchInTransaction(
+					tx,
+					await authorizeLookupWriteInTransaction(tx, editorScope, "edit"),
+					{
+						operationId: v7(),
+						updateTables: [
+							{
+								tableId,
+								expectedTableRevision: tableRevision,
+								columnOperations: [
+									{
+										kind: "add",
+										key: "new",
+										column: { wireName, label, dataType: "text" },
+									},
+								],
+								rowOperations: rowIds.map((rowId, index) => ({
+									kind: "update",
+									rowId,
+									cells: [
+										{
+											columnId: columns.code,
+											value: index === 0 ? "001" : "002",
+										},
+										{
+											columnId: columns.name,
+											value: index === 0 ? " Clinic " : "Hospital",
+										},
+										{ columnKey: "new", value: position },
+									],
+								})),
+							},
+						],
+					},
+				),
+			);
+		};
+		await withPeer(async (peer) => {
+			const hq = jsonLookupPeer(peer);
+			accepted(peer, 201);
+			serve(peer, SOURCE, "source-shell");
+			serve(peer, SOURCE, "source-shell");
+			accepted(peer, 200);
+			serve(peer, SOURCE, "source-after-create-then-update");
+			const first = await publish(doc);
+			expect(first.landed ? null : first.refusal).toBeNull();
+			const [id] = hq.tables.keys();
+			const rowIds = [...hq.rows.keys()];
+			const shapeWrites = () =>
+				hq.writes.filter(
+					(line) => line === `PUT /a/clinic/api/lookup_table/v1/${id}/`,
+				);
+			hq.writes.length = 0;
+			await addColumn("district", "District", "North");
+			serve(peer, SOURCE, "source-after-create-then-update");
+			expect(refusal(await publish(doc)).failure.code).toBe(
+				"hq_lookup_coordination_needed",
+			);
+			expect(hq.writes).toEqual([]);
+			await openTypesRewriteWindow();
+			serve(peer, SOURCE, "source-after-create-then-update");
+			serve(peer, SOURCE, "source-after-create-then-update");
+			accepted(peer, 200);
+			serve(peer, SOURCE, "source-after-create-then-update");
+			const direct = await publish(doc);
+			expect(direct.landed ? null : direct.refusal).toBeNull();
+			expect(shapeWrites()).toHaveLength(2);
+			expect(hq.rows.get(rowIds[0])?.fields.district[0]?.field_value).toBe(
+				"North",
+			);
+			const grant = await publishSession(ACTOR);
+			await addColumn("site", "Site", "Hill");
+			const boundary = await prepareExportBoundary({
+				mode: "hq-json",
+				manualLookupInstaller: true,
+				access: SCOPE,
+				doc,
+				compiledAtSeq: 0,
+				attachmentTarget: null,
+				archiveActor: () => ({ appId: APP, grant }),
+			});
+			if (!boundary.ok) throw new Error(JSON.stringify(boundary.violations));
+			const request = {
+				actorUserId: ACTOR,
+				grant,
+				target: TARGET,
+				manifest: manualLookupManifest(APP, boundary.prepared),
+			};
+			const review = await installManualLookupData(request);
+			if (review.status !== "review") throw new Error(JSON.stringify(review));
+			const install = { ...request, confirm: review.confirmation };
+			const checkpoint = await installManualLookupData(install);
+			if (checkpoint.status !== "checkpoint")
+				throw new Error(JSON.stringify(checkpoint));
+			expect(shapeWrites()).toHaveLength(2);
+			await openTypesRewriteWindow();
+			await expect(
+				installManualLookupData({
+					...install,
+					lookupContinuation: checkpoint.lookupContinuation,
+				}),
+			).resolves.toMatchObject({ status: "complete", tables: 1 });
+			expect(shapeWrites()).toHaveLength(4);
+			expect([...hq.tables.keys()]).toEqual([id]);
+			expect([...hq.rows.keys()]).toEqual(rowIds);
+			expect(hq.rows.get(rowIds[0])?.fields.site[0]?.field_value).toBe("Hill");
+			expect(
+				requests(peer).filter((line) => line === `POST ${IMPORT}`),
+			).toHaveLength(3);
+		});
+	}, 20_000);
+
+	it("rechecks both lookup tables across a multi-table continuation before sending app content", async () => {
+		const doc = await seed(await typesDocument(203, true, true));
+		await withPeer(async (peer) => {
+			const hq = jsonLookupPeer(peer);
+			accepted(peer, 201);
+			serve(peer, SOURCE, "source-shell");
+			const checkpoint = refusal(await publish(doc));
+			expect(checkpoint.failure.code).toBe("hq_lookup_publish_checkpoint");
+			const token = checkpoint.lookupContinuation ?? fail();
+			const types =
+				[...hq.tables.values()].find(({ tag }) => tag === "types") ?? fail();
+			const villages =
+				[...hq.tables.values()].find(({ tag }) => tag === "villages") ?? fail();
+			const typeRows = [...hq.rows.values()].filter(
+				({ table }) => table === types.id,
+			);
+			expect(typeRows).toHaveLength(2);
+			expect(
+				[...hq.rows.values()].filter(({ table }) => table === villages.id),
+			).toHaveLength(198);
+			const [edited] = typeRows;
+			const original = structuredClone(edited.fields);
+			hq.edit({
+				kind: "edit-row",
+				rowId: edited.id,
+				fields: {
+					...original,
+					name: [{ field_value: "Edited in HQ", properties: {} }],
+				},
+			});
+			hq.writes.length = 0;
+			serve(peer, SOURCE, "source-shell");
+			expect(
+				refusal(await publish(doc, undefined, null, undefined, token)),
+			).toMatchObject({
+				phase: "resources",
+				failure: { code: "hq_resource_state_unknown" },
+			});
+			expect(hq.writes).toEqual([]);
+			expect(
+				requests(peer).filter((line) => line === `POST ${IMPORT}`),
+			).toHaveLength(1);
+			hq.edit({ kind: "edit-row", rowId: edited.id, fields: original });
+			const before = new Set(hq.rows.keys());
+			serve(peer, SOURCE, "source-shell");
+			serve(peer, SOURCE, "source-shell");
+			accepted(peer, 200);
+			serve(peer, SOURCE, "source-after-create-then-update");
+			const continued = await publish(doc);
+			expect(continued.landed ? null : continued.refusal).toBeNull();
+			expect(
+				[...hq.rows.values()].filter(({ table }) => table === villages.id),
+			).toHaveLength(203);
+			expect([...before].every((id) => hq.rows.has(id))).toBe(true);
+			expect(hq.writes).toEqual(
+				Array(5).fill("POST /a/clinic/api/lookup_table_item/v2/"),
+			);
+		});
+	}, 30_000);
+
+	it("rechecks a lookup table edited in Nova just after the last row was sent", async () => {
+		const doc = await seed(await typesDocument());
+		await withPeer(async (peer) => {
+			let rowPosts = 0;
+			let edited = false;
+			const hq = jsonLookupPeer(peer, {
+				after: async (method, path) => {
+					if (method === "POST" && path.endsWith("/lookup_table_item/v2/"))
+						rowPosts++;
+					if (
+						method === "GET" &&
+						path.endsWith("/fixture/v1/") &&
+						rowPosts === 2 &&
+						!edited
+					) {
+						edited = true;
+						await editTypesRows((rowIds, columns) => [
+							{
+								kind: "update",
+								rowId: rowIds[0] ?? fail(),
+								cells: [
+									{ columnId: columns.code, value: "001" },
+									{ columnId: columns.name, value: " Clinic East " },
+								],
+							},
+						]);
+					}
+				},
+			});
+			accepted(peer, 201);
+			serve(peer, SOURCE, "source-shell");
+			serve(peer, SOURCE, "source-shell");
+			expect(refusal(await publish(doc))).toMatchObject({
+				phase: "resources",
+				failure: { code: "hq_lookup_publish_checkpoint" },
+			});
+			expect(edited).toBe(true);
+			expect(hq.rows.size).toBe(2);
+			expect(
+				requests(peer).filter((line) => line === `POST ${IMPORT}`),
+			).toHaveLength(1);
+		});
+	});
+
 	it("stops before any CommCare HQ writes if its connected account cannot edit lookup data", async () => {
 		const doc = await seed(await typesDocument());
 		await withPeer(async (peer) => {
-			const hq = jsonLookupPeer(peer, { mayEditData: () => false });
+			const hq = jsonLookupPeer(peer, {
+				stopsBeforeRestore: true,
+				mayEditData: () => false,
+			});
 			expect(refusal(await publish(doc))).toMatchObject({
 				phase: "preflight",
 				failure: {
@@ -4854,7 +4886,6 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 		expect(boundary.prepared.pagedJsonRows?.size).toBe(1);
 		const manifest = manualLookupManifest(APP, boundary.prepared);
 		const request = { actorUserId: ACTOR, grant, target: TARGET, manifest };
-
 		await withPeer(async (peer) => {
 			let mayEditData = true;
 			const hq = jsonLookupPeer(peer, { mayEditData: () => mayEditData });
@@ -4883,7 +4914,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				status: "checkpoint",
 				message: expect.stringContaining("Continue installing"),
 			});
-			expect(hq.rows.size).toBe(199);
+			expect(hq.rows.size).toBe(198);
 			const firstId = [...hq.rows.keys()][0] ?? fail();
 			expect(hq.rows.get(firstId)?.fields.name[0]?.field_value).toBe(value);
 
@@ -4905,7 +4936,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			});
 			expect(hq.rows.size).toBe(203);
 			expect(hq.writes).toEqual(
-				Array(4).fill("POST /a/clinic/api/lookup_table_item/v2/"),
+				Array(5).fill("POST /a/clinic/api/lookup_table_item/v2/"),
 			);
 			expect(hq.rows.get(firstId)?.fields.name[0]?.field_value).toBe(value);
 			expect(
@@ -4952,12 +4983,13 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			serve(peer, SOURCE, "source-after-create-then-update");
 			const again = await publish(doc);
 			expect(again.landed ? null : again.refusal).toBeNull();
+			const created = [...hq.tables.values()].find((t) => t.tag === "kinds");
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
+				`PUT /a/clinic/api/lookup_table/v1/${created?.id}/`,
 				"POST /a/clinic/api/lookup_table_item/v2/",
 				"POST /a/clinic/api/lookup_table_item/v2/",
 			]);
-			const created = [...hq.tables.values()].find((t) => t.tag === "kinds");
 			/* The table under the old tag, and its rows, are as they were. */
 			expect(hq.tables.get(old?.id as string)).toEqual(old);
 			expect(
@@ -4978,7 +5010,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 		});
 	});
 
-	it("settles a table create whose answer was lost by its tag on the next publish, and carries on from there", async () => {
+	it("settles a table creation witness after losing the acknowledgement and its first observation", async () => {
 		const doc = await seed(await typesDocument());
 		await withPeer(async (peer) => {
 			const tablesPath = "/a/clinic/api/lookup_table/v1/";
@@ -5008,8 +5040,8 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			expect(hq.writes).toEqual([`POST ${tablesPath}`]);
 			expect(hq.tables.size).toBe(1);
 
-			/* The table under the tag is the one Nova's create made, so the
-			 * next publish finds it there, records it, and sends the rows. */
+			/* The journal's creation marker proves the table Nova made.
+			 * Resume by removing the marker before sending rows. */
 			hq.writes.length = 0;
 			serve(peer, SOURCE, "source-shell");
 			serve(peer, SOURCE, "source-shell");
@@ -5017,11 +5049,12 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			serve(peer, SOURCE, "source-after-create-then-update");
 			const again = await publish(doc);
 			expect(again.landed ? null : again.refusal).toBeNull();
+			const [table] = hq.tables.values();
 			expect(hq.writes).toEqual([
+				`PUT /a/clinic/api/lookup_table/v1/${table?.id}/`,
 				"POST /a/clinic/api/lookup_table_item/v2/",
 				"POST /a/clinic/api/lookup_table_item/v2/",
 			]);
-			const [table] = hq.tables.values();
 			expect(
 				((await state()) ?? fail()).active.filter(
 					(resource) => resource.kind === "lookup-table",
@@ -5114,8 +5147,10 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			 * sends CommCare HQ nothing more. */
 			await publish(doc).catch((error: unknown) => error);
 			expect(removed).toBe(true);
+			const [held] = hq.tables.values();
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
+				`PUT /a/clinic/api/lookup_table/v1/${held?.id}/`,
 				`POST ${rowsPath}`,
 			]);
 			/* The refused request was never journaled. */
@@ -5125,7 +5160,11 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 					.selectFrom("lookup_json_operations")
 					.select("state")
 					.execute(),
-			).toEqual([{ state: "applied" }, { state: "applied" }]);
+			).toEqual([
+				{ state: "applied" },
+				{ state: "applied" },
+				{ state: "applied" },
+			]);
 		});
 	});
 
@@ -5157,8 +5196,10 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				landed: false,
 				refusal: { phase: "resources", failure: { code: "app_not_ready" } },
 			});
+			const [held] = hq.tables.values();
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
+				`PUT /a/clinic/api/lookup_table/v1/${held?.id}/`,
 				`POST ${rowsPath}`,
 			]);
 			/* The refused request was never journaled. */
@@ -5168,7 +5209,11 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 					.selectFrom("lookup_json_operations")
 					.select("state")
 					.execute(),
-			).toEqual([{ state: "applied" }, { state: "applied" }]);
+			).toEqual([
+				{ state: "applied" },
+				{ state: "applied" },
+				{ state: "applied" },
+			]);
 		});
 	});
 
@@ -5197,6 +5242,12 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			]);
 
 			hq.writes.length = 0;
+			serve(peer, SOURCE, "source-after-create-then-update");
+			expect(refusal(await publish(doc)).failure.code).toBe(
+				"hq_lookup_coordination_needed",
+			);
+			expect(hq.writes).toEqual([]);
+			await openTypesRewriteWindow();
 			serve(peer, SOURCE, "source-after-create-then-update");
 			accepted(peer, 200);
 			serve(peer, SOURCE, "source-after-create-then-update");
@@ -5307,7 +5358,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			};
 			const name = (value: string) => ({ value });
 
-			/* The first publish creates the table, then each row. */
+			/* The first publish verifies the rowless table before writing rows. */
 			accepted(peer, 201);
 			serve(peer, SOURCE, "source-shell");
 			serve(peer, SOURCE, "source-shell");
@@ -5345,6 +5396,11 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			await editTypesRows(() => [
 				{ kind: "move", rowId: r3, afterRowId: null },
 			]);
+			current();
+			expect(refusal(await publish(doc)).failure.code).toBe(
+				"hq_lookup_coordination_needed",
+			);
+			await openTypesRewriteWindow();
 			expect(
 				(await writesOf(landed)).every((line) => line.startsWith("PUT")),
 			).toBe(true);
@@ -5431,6 +5487,11 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 					],
 				},
 			]);
+			current();
+			expect(refusal(await publish(doc)).failure.code).toBe(
+				"hq_lookup_coordination_needed",
+			);
+			await openTypesRewriteWindow();
 			fault = "edit-between";
 			hq.writes.length = 0;
 			current();
@@ -5441,9 +5502,20 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			);
 
 			const [table] = hq.tables.values();
+			const actual = JSON.stringify(hq.exchanges);
+			const markers = [...new Set(actual.match(/nova_create_[a-f0-9]{32}/g))];
+			expect(markers).toHaveLength(1);
+			// The journal uses a new witness for each real publish. The pinned
+			// replay keeps one deterministic spelling of that proved identity.
+			const exchanges = JSON.parse(
+				actual.replaceAll(
+					markers[0],
+					"nova_create_622630ce82d8468885cfee2095b2baf9",
+				),
+			);
 			const recorded = {
 				domain: "clinic",
-				exchanges: hq.exchanges,
+				exchanges,
 				table: table?.id,
 				final: [...hq.rows.values()]
 					.filter((row) => row.table === table?.id)
@@ -5468,7 +5540,10 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 	it("stops before the app's content where CommCare HQ holds a table under the tag that Nova didn't make", async () => {
 		const doc = await seed(await typesDocument());
 		await withPeer(async (peer) => {
-			const hq = jsonLookupPeer(peer, { readOnly: true });
+			const hq = jsonLookupPeer(peer, {
+				readOnly: true,
+				stopsBeforeRestore: true,
+			});
 			hq.tables.set("f".repeat(32), {
 				id: "f".repeat(32),
 				tag: "types",
@@ -5654,6 +5729,108 @@ describe("named installations on a destination", () => {
 			});
 		},
 	);
+	it("says it needs the previous languages when the publication is behind a fold baseline nothing certified", async () => {
+		const uuid = installationUuid("language-horizon"),
+			key = uuid.replaceAll("-", "");
+		// Published with French, which the installation runs.
+		const doc = clinicVisitsDocument();
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra: {} },
+		};
+		doc.appSettings.installationProfiles = {
+			[uuid]: {
+				uuid,
+				name: "Field office",
+				languages: ["fra"],
+				requiresPracticeWorker: false,
+			},
+		};
+		await seed(doc);
+		const raw = (name: "source-shell" | "source-after-create-then-update") => ({
+			...retainedBodyJson(retainedPublishRead(name)),
+			langs: ["en", "fr"],
+			build_profiles: {
+				[key]: {
+					name: "Field office",
+					langs: ["fr"],
+					practice_mobile_worker_id: "",
+					doc_type: "BuildProfile",
+				},
+			},
+		});
+		await withPeer(async (peer) => {
+			accepted(peer, 201);
+			request(peer, SOURCE).reply(200, raw("source-shell"));
+			request(peer, SOURCE).reply(200, raw("source-shell"));
+			accepted(peer, 200);
+			request(peer, SOURCE).reply(200, raw("source-after-create-then-update"));
+			expect((await publish(doc)).landed).toBe(true);
+			// A cutover's fold baseline lands after the publication, and no
+			// certified comparison carries the publication across it.
+			const horizon = await writeHorizonOverSavedApp(h.db(), APP);
+			const published = await readAppBaseline(SCOPE, TARGET);
+			expect(
+				published && published.origin !== "unread"
+					? {
+							origin: published.origin,
+							behind: (published.novaRevision ?? horizon) < horizon,
+							certified: published.foldBinding !== undefined,
+						}
+					: published,
+			).toEqual({ origin: "push", behind: true, certified: false });
+			// Then the person moves the installation to Spanish and removes
+			// French. Spanish needs content before the profile edit, and the
+			// installation keeps French until that edit: the publish prepares an
+			// app holding both, from the languages the installation still runs.
+			const desired = await commitGuardedBatchProposal({
+				appId: APP,
+				expectedProjectId: PROJECT,
+				actorUserId: ACTOR,
+				batchId: crypto.randomUUID(),
+				kind: "autosave",
+				mutations: [
+					{
+						kind: "addLanguage",
+						language: { language: "spa" },
+						wireCode: "es",
+					},
+					{
+						kind: "setAppSettings",
+						settings: {
+							installationProfile: {
+								operation: "update",
+								uuid,
+								patch: { languages: ["spa"] },
+							},
+						},
+					},
+					{ kind: "removeLanguage", code: "fra" },
+				],
+			});
+			const author = await managedPublisher(
+				hydratePersistedBlueprint(desired.committedDoc),
+			);
+			const before = requests(peer).length;
+			request(peer, SOURCE)
+				.reply(200, raw("source-after-create-then-update"))
+				.persist();
+			const outcome = await author.publish(undefined, desired.seq);
+			// The person gets the sentence and the way forward, not the
+			// invariant error a fold through earlier history would throw, and
+			// HQ is sent nothing.
+			const later = requests(peer).slice(before);
+			expect({ message: refusal(outcome).failure.message, later }).toEqual({
+				message: expect.stringContaining(
+					"Nova needs the app’s previous published languages to prepare this change.",
+				),
+				later: later.filter((line) => !line.startsWith("POST ")),
+			});
+		});
+	});
 	it("creates a profile on the shell, verifies its assigned key, and only records the final app after the complete map is read back", async () => {
 		const uuid = installationUuid("night-team");
 		const key = uuid.replaceAll("-", "");

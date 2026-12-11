@@ -224,6 +224,7 @@ export const ModuleCard = memo(function ModuleCard({
 						rootModuleUuids={rootModuleUuids}
 						childModuleUuidsByRoot={childModuleUuidsByRoot}
 						hasChildren={childModuleUuids.length > 0}
+						placementFollowsSource={Boolean(mod.formsFromMenu)}
 						searchActive={searchResult !== null}
 						locked={locked}
 						onPlacementCommitted={onPlacementCommitted}

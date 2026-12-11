@@ -36,6 +36,7 @@ import type { MediaAssetId } from "@/lib/domain/multimedia";
 import type { ProjectedMenuBadge } from "../menuBadge";
 import type { InstanceSink } from "../xpath/wire/instances";
 import { type AssetManifest, requireAssetRef } from "./assetWirePath";
+import { placedMediaRef } from "./placedFiles";
 
 /** The HQ-shell media dicts a carrier needs stamped. Empty objects when
  *  the carrier has no media — matching the shell's default and the
@@ -43,6 +44,8 @@ import { type AssetManifest, requireAssetRef } from "./assetWirePath";
 export interface NavMediaDicts {
 	readonly media_image: Record<string, string>;
 	readonly media_audio: Record<string, string>;
+	readonly use_default_image_for_all?: true;
+	readonly use_default_audio_for_all?: true;
 }
 
 /**
@@ -81,27 +84,82 @@ export function localizedNavMediaDicts(
 	where: string,
 	localization: import("../localization").CommCareLocalization,
 ): NavMediaDicts {
-	if (!carrier?.mediaByLanguage && !carrier?.mediaByFormerCode)
-		return buildNavMediaDicts(
-			carrier?.icon,
-			carrier?.audioLabel,
-			manifest,
-			where,
-			localization.languages,
-		);
+	const switches = {
+		...(carrier?.sharedMediaInAllLanguages?.icon && {
+			use_default_image_for_all: true as const,
+		}),
+		...(carrier?.sharedMediaInAllLanguages?.audioLabel && {
+			use_default_audio_for_all: true as const,
+		}),
+	};
+	if (
+		!carrier ||
+		(!carrier.mediaByLanguage &&
+			!carrier.mediaByFormerCode &&
+			!localization.languages.some(
+				(code) =>
+					localization.navigationSourcePath(
+						code,
+						carrier,
+						"icon",
+						"ordinary",
+					) !== undefined ||
+					localization.navigationSourcePath(
+						code,
+						carrier,
+						"audio",
+						"ordinary",
+					) !== undefined,
+			))
+	)
+		return {
+			...switches,
+			...buildNavMediaDicts(
+				carrier?.icon,
+				carrier?.audioLabel,
+				manifest,
+				where,
+				localization.languages,
+			),
+		};
 	const media_image: Record<string, string> = {};
 	const media_audio: Record<string, string> = {};
+	const print = (
+		asset: IconRef,
+		code: string,
+		role: "icon" | "audioLabel",
+		files: AssetManifest,
+	) =>
+		placedMediaRef(
+			asset,
+			localization.navigationSourcePath(
+				code,
+				carrier,
+				role === "icon" ? "icon" : "audio",
+				"ordinary",
+			),
+			files,
+		) ?? requireAssetRef(asset, files, where);
 	if (manifest)
 		for (const code of localization.languages) {
 			const stored = localization.storedMenuMedia(code, carrier);
+			if (stored.iconAddress !== undefined)
+				media_image[code] = stored.iconAddress;
+			if (stored.audioAddress !== undefined)
+				media_audio[code] = stored.audioAddress;
 			for (const [role, dictionary] of [
 				["icon", media_image],
 				["audioLabel", media_audio],
 			] as const) {
 				const asset = stored[role];
-				if (asset != null)
+				if (
+					asset != null &&
+					(role === "audioLabel"
+						? stored.audioAddress === undefined
+						: stored.iconAddress === undefined)
+				)
 					dictionary[code] =
-						asset === "blank" ? "" : requireAssetRef(asset, manifest, where);
+						asset === "blank" ? "" : print(asset, code, role, manifest);
 			}
 		}
 	if (manifest)
@@ -109,18 +167,35 @@ export function localizedNavMediaDicts(
 			carrier.mediaByFormerCode ?? {},
 		)) {
 			if (localization.languages.includes(code)) continue;
+			if (slots.ordinaryIconAddress !== undefined)
+				media_image[code] = slots.ordinaryIconAddress;
+			if (slots.ordinaryAudioAddress !== undefined)
+				media_audio[code] = slots.ordinaryAudioAddress;
 			for (const [role, dictionary] of [
 				["icon", media_image],
 				["audioLabel", media_audio],
 			] as const) {
 				const asset = slots[role];
-				if (asset != null)
+				if (
+					asset != null &&
+					(role === "audioLabel"
+						? slots.ordinaryAudioAddress === undefined
+						: slots.ordinaryIconAddress === undefined)
+				)
 					dictionary[code] =
-						asset === "blank" ? "" : requireAssetRef(asset, manifest, where);
+						asset === "blank" ? "" : print(asset, code, role, manifest);
 			}
 		}
-	return { media_image, media_audio };
+	return { ...switches, media_image, media_audio };
 }
+
+/** A navigation image can use a saved URL outside the asset manifest. */
+export type NavigationImageReference = IconRef | { readonly address: string };
+
+/** A localized recording can use a saved reference outside the asset manifest. */
+export type NavigationAudioReference =
+	| MediaAssetId
+	| { readonly address: string };
 
 /** The local-suite nav node + the app_strings entries its media locales
  *  resolve against. `strings` is empty when the carrier has no media. */
@@ -149,8 +224,8 @@ export interface NavMenuNode {
 export function buildNavMenuNode(
 	textLocaleId: string,
 	mediaLocaleBase: string,
-	icon: IconRef | undefined,
-	audioLabel: MediaAssetId | undefined,
+	icon: NavigationImageReference | undefined,
+	audioLabel: NavigationAudioReference | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
 	badge?: { value: ProjectedMenuBadge; instances: InstanceSink },
@@ -196,8 +271,8 @@ export function buildNavMenuNode(
  */
 export function buildActionDisplay(
 	labelLocaleId: string,
-	icon: IconRef | undefined,
-	audioLabel: MediaAssetId | undefined,
+	icon: NavigationImageReference | undefined,
+	audioLabel: NavigationAudioReference | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
 ): NavMenuNode {
@@ -215,8 +290,8 @@ export function buildActionDisplay(
  *  the app strings their locales resolve against. None without a manifest. */
 function mediaTextsOf(
 	mediaLocaleBase: string,
-	icon: IconRef | undefined,
-	audioLabel: MediaAssetId | undefined,
+	icon: NavigationImageReference | undefined,
+	audioLabel: NavigationAudioReference | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
 ): { readonly texts: Element[]; readonly strings: Record<string, string> } {
@@ -225,14 +300,20 @@ function mediaTextsOf(
 	if (manifest === undefined) return { texts, strings };
 	if (icon) {
 		const iconLocale = `${mediaLocaleBase}.icon`;
-		strings[iconLocale] = requireAssetRef(icon, manifest, where);
+		strings[iconLocale] =
+			typeof icon === "string"
+				? requireAssetRef(icon, manifest, where)
+				: icon.address;
 		texts.push(
 			el("text", { form: "image" }, [el("locale", { id: iconLocale })]),
 		);
 	}
 	if (audioLabel) {
 		const audioLocale = `${mediaLocaleBase}.audio`;
-		strings[audioLocale] = requireAssetRef(audioLabel, manifest, where);
+		strings[audioLocale] =
+			typeof audioLabel === "string"
+				? requireAssetRef(audioLabel, manifest, where)
+				: audioLabel.address;
 		texts.push(
 			el("text", { form: "audio" }, [el("locale", { id: audioLocale })]),
 		);

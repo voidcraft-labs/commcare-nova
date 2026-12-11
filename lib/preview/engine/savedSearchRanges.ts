@@ -1,3 +1,8 @@
+import {
+	RANGE_DRAFT_PARTS,
+	searchDraftKey,
+	searchDraftPart,
+} from "./searchDraftKeys";
 import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
@@ -5,8 +10,10 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	recordFromEntries,
 	type SearchInputDef,
+	type Uuid,
 	userPropertySlugsByUuid,
 } from "@/lib/domain";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { previewPlatformRules } from "../platform";
 import { loadExpressionLookupData } from "./caseDataBindingHelpers";
@@ -22,7 +29,6 @@ import {
 	literalRangeDefault,
 	needsRangeOpening,
 	type OpenedSearchRange,
-	RANGE_ANSWER_SUFFIXES,
 } from "./searchRangeOpening";
 
 type Authorized = Extract<AuthorizedPreviewContext, { kind: "ready" }>;
@@ -34,8 +40,8 @@ interface RangeScope {
 }
 
 function answerParts(name: string, values: ReadonlyMap<string, string>) {
-	return RANGE_ANSWER_SUFFIXES.map(
-		(suffix) => values.get(name + suffix) ?? null,
+	return RANGE_DRAFT_PARTS.map(
+		(part) => values.get(searchDraftKey(name, part)) ?? null,
 	);
 }
 
@@ -103,12 +109,12 @@ export async function openSavedSearchRanges(
 	const opening = randomBytes(16).toString("hex");
 	return fields.map((field) => {
 		const answers: Record<string, string> = {};
-		for (const suffix of RANGE_ANSWER_SUFFIXES) {
-			const key = field.name + suffix;
+		for (const part of RANGE_DRAFT_PARTS) {
+			const key = searchDraftKey(field.name, part);
 			const value = values.get(key);
 			if (value !== undefined) answers[key] = value;
 		}
-		if (values.has(field.name + ":starting")) {
+		if (values.has(searchDraftKey(field.name, "starting"))) {
 			const fieldDigest = canonicalJsonDigest(field);
 			const signatures = [
 				signature(
@@ -129,7 +135,10 @@ export async function openSavedSearchRanges(
 					new Map(Object.entries(answers)),
 					zone,
 				);
-				if (!shown.unavailable && shown.draft.has(field.name + ":starting"))
+				if (
+					!shown.unavailable &&
+					shown.draft.has(searchDraftKey(field.name, "starting"))
+				)
 					signatures.push(
 						signature(
 							args,
@@ -141,9 +150,10 @@ export async function openSavedSearchRanges(
 						).toString("hex"),
 					);
 			}
-			answers[field.name + ":opening"] = [opening, ...new Set(signatures)].join(
-				".",
-			);
+			answers[searchDraftKey(field.name, "opening")] = [
+				opening,
+				...new Set(signatures),
+			].join(".");
 		}
 		return { field, answers };
 	});
@@ -158,14 +168,19 @@ export function matchesSavedSearchRanges(
 	values?: ReadonlyMap<string, string>,
 ): boolean {
 	if (!values) return true;
-	const names = [...values.keys()]
-		.filter((key) => key.endsWith(":starting"))
-		.map((key) => key.slice(0, -":starting".length));
+	const names = [...values.keys()].flatMap((key) => {
+		const draft = searchDraftPart(key);
+		return draft?.part === "starting" ? [draft.name] : [];
+	});
 	if (names.length === 0) return true;
+	/* A menu listing another menu's forms lists that menu's case type. */
 	const mod =
-		args.moduleUuid === undefined
+		args.moduleUuid === undefined || context.blueprint === undefined
 			? undefined
-			: context.blueprint?.modules[args.moduleUuid];
+			: menuWithInheritedCaseSettings(
+					context.blueprint,
+					args.moduleUuid as Uuid,
+				);
 	if (!mod || mod.caseType !== args.caseType) return false;
 	let heldOpening: string | undefined;
 	const byName = new Map(
@@ -184,8 +199,8 @@ export function matchesSavedSearchRanges(
 		const fieldDigest = canonicalJsonDigest(saved);
 		if (fieldDigest !== canonicalJsonDigest(field)) return false;
 		const literal = literalRangeDefault(saved.default);
-		if (literal === undefined || values.has(name + ":opening")) {
-			const receipt = values.get(name + ":opening");
+		if (literal === undefined || values.has(searchDraftKey(name, "opening"))) {
+			const receipt = values.get(searchDraftKey(name, "opening"));
 			if (
 				!receipt ||
 				!/^[a-f0-9]{32}\.[a-f0-9]{64}(?:\.[a-f0-9]{64})?$/.test(receipt)
@@ -219,9 +234,10 @@ export function matchesSavedSearchRanges(
 			zone,
 		);
 		const matches = (answer: ReadonlyMap<string, string>) =>
-			RANGE_ANSWER_SUFFIXES.every(
-				(suffix) => answer.get(name + suffix) === values.get(name + suffix),
-			);
+			RANGE_DRAFT_PARTS.every((part) => {
+				const key = searchDraftKey(name, part);
+				return answer.get(key) === values.get(key);
+			});
 		if (matches(original)) continue;
 		if (
 			previewPlatformRules(context.device.platform).searchRangeStartingValue !==

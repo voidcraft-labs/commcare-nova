@@ -19,11 +19,12 @@ import {
 } from "@/lib/domain";
 import { caseParentSelectionVerdict } from "@/lib/domain/caseParentSelection";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
+import { retainedNavigationPackageProblem } from "@/lib/domain/mediaPlacement";
 import {
 	menuMediaProblemDetails,
 	navigationMediaProblem,
 	navigationMediaProblemText,
-} from "@/lib/domain/navigationMedia";
+} from "@/lib/domain/navigationPackaging";
 import { type ValidationError, validationError } from "../errors";
 import type { LookupTypeIndex } from "../lookupTypeContext";
 import { ancestorExistsCannotNestSubcase } from "./case-list/ancestorExistsCannotNestSubcase";
@@ -32,7 +33,6 @@ import { caseFormContext } from "./case-list/caseFormContext";
 import { caseListDeviceLookup } from "./case-list/caseListDeviceLookup";
 import { caseListLoadBehavior } from "./case-list/caseListLoadBehavior";
 import { caseMapLayers } from "./case-list/caseMapLayers";
-import { caseTileGrouping } from "./case-list/caseTileGrouping";
 import { caseTileHiddenCalculatedSort } from "./case-list/caseTileHiddenCalculatedSort";
 import { caseTileLayout } from "./case-list/caseTileLayout";
 import { columnKindPropertyType } from "./case-list/columnKindPropertyType";
@@ -73,8 +73,6 @@ import {
 import { caseSearchConfigRequiresCaseType } from "./case-search/caseSearchConfigRequiresCaseType";
 import { excludedOwnerIdsTypeCheck } from "./case-search/excludedOwnerIdsTypeCheck";
 import {
-	formsReadSearchNoButtonDisplayCondition,
-	formsReadSearchRequiresCaseFirstModule,
 	formsReadSearchUniqueInstance,
 	formsReadSearchWithListFirst,
 } from "./case-search/formsReadSearch";
@@ -96,16 +94,11 @@ function localizedMenuMedia(
 	for (const carrier of [
 		mod,
 		mod.caseListMenuItem,
-		mod.caseListRegistrationForm?.kind === "always"
-			? mod.caseListRegistrationForm
-			: undefined,
+		mod.caseListRegistrationForm,
 	]) {
-		const problem = navigationMediaProblem(
-			carrier,
-			app,
-			doc,
-			carrier === mod && mod.heldKind !== "advanced",
-		);
+		const problem =
+			navigationMediaProblem(carrier, app, doc) ??
+			retainedNavigationPackageProblem(doc, carrier);
 		if (problem)
 			return [
 				validationError(
@@ -396,7 +389,6 @@ export const MODULE_RULES: readonly ModuleRule[] = [
 	ancestorExistsCannotNestSubcase,
 	...CASE_LIST_ORDER_RULES,
 	caseTileLayout,
-	caseTileGrouping,
 	searchInputNameUniqueness,
 	searchInputReservedName,
 	searchInputModeMatchesPropertyType,
@@ -423,8 +415,6 @@ export const MODULE_RULES: readonly ModuleRule[] = [
 	caseSearchConfigRequiresCaseType,
 	// Forms read the search lowers to CommCare's inline search; these are
 	// the shapes it cannot carry.
-	formsReadSearchRequiresCaseFirstModule,
-	formsReadSearchNoButtonDisplayCondition,
 	formsReadSearchUniqueInstance,
 	formsReadSearchWithListFirst,
 	caseListRegistrationForm,

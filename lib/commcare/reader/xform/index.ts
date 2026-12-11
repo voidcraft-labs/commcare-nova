@@ -34,11 +34,11 @@ import { heldXmlParse } from "../../xmlParse";
 import type { ClaimSite } from "../accounting";
 import { applicationReading } from "../appShell";
 import { numericSortColumns } from "../caseList/details";
-import type { DraftForm, ReadContext } from "../context";
+import type { DraftForm, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
 import type { ExpressionReadEnv, GeneratedValue } from "../expressions";
 import { externalKey } from "../identity";
-import { isJsonObject, pointerToken } from "../jsonCursor";
+import { isJsonObject, objectMembers, pointerToken } from "../jsonCursor";
 import type { DefaultEvent, ReadMode } from "../pendingExpressions";
 import { placeKey, whereText } from "../place";
 import { dateRangeGuesses } from "../search/dateRangeGuesses";
@@ -213,6 +213,12 @@ export interface DraftField {
 	readonly field: Record<string, unknown>;
 	/** Which scalar check its constraint carried. */
 	scalarCheck?: "allow" | "reject";
+	/** The whole constraint and its authored part, settled after the case writes read. */
+	scalarConstraint?: {
+		readonly element: Element;
+		readonly original: string;
+		readonly authored: string | undefined;
+	};
 	/** A Hidden Value holding both a calculate and a default outside every repeat, whose node,
 	 *  and its bind's type where `typeDeferred`, `afterBinding.ts::settleBothSources` claims. */
 	bothSources?: { readonly typeDeferred: boolean };
@@ -222,6 +228,12 @@ export interface DraftField {
 	readonly place: HqPlace;
 	/** Its expressions, which `mintFields` registers under its UUID. */
 	readonly expressions: DraftExpression[];
+	/** A filtered itemset may also be a general form query. Choose the compact
+	 * source only when its complete filter binds and prints in the record profile. */
+	filteredChoices?: {
+		claimCompact?: () => void;
+		useQuery: () => void;
+	};
 }
 
 /** The names the source gives its nodes, which the expression stage binds a source's paths by. */
@@ -480,7 +492,7 @@ function readForm(
 			});
 		}
 	}
-	const readSources = builtFormInstanceSources(
+	const { sources: readSources, scanned } = builtFormInstanceSources(
 		parsed,
 		ctx.input.source,
 		instanceSources,
@@ -541,10 +553,10 @@ function readForm(
 		formPlace,
 		lookup: ctx.input.lookup,
 		instanceSources: readSources,
+		scannedInstances: scanned,
 		intents,
 		unreadTable: (table) => ctx.facts.unreadTables.push(table),
 		carrierRead: (id) => carrierInstances.add(id),
-		target: ctx.input.target,
 	});
 	const connectBlocks = readConnectBlocks({
 		parsed,
@@ -974,7 +986,7 @@ function fieldPath(field: DraftField): string[] {
 }
 
 /** The fields of a form in document order: each container, then what it holds. */
-function inDocumentOrder(xform: ReadXForm): DraftField[] {
+export function inDocumentOrder(xform: ReadXForm): DraftField[] {
 	const order: DraftField[] = [];
 	const walk = (parent: DraftField | null) => {
 		for (const field of xform.childrenOf(parent)) {
@@ -1068,6 +1080,10 @@ export function mintFields(ctx: ReadContext): void {
 					if (uuid === undefined) continue;
 					field.field.uuid = uuid;
 					for (const expression of field.expressions) {
+						// Structural stages still see the authored part. The reader
+						// binds the whole constraint after the case operations are placed.
+						if (expression.slot === "validate" && field.scalarConstraint)
+							continue;
 						const ref = draftExpressionRef(field, uuid, expression);
 						if (ref === undefined) continue;
 						ctx.pending.register(
@@ -1264,49 +1280,6 @@ function sourceNames(
 	};
 }
 
-function directFormWithoutSessionSupplier(ctx: ReadContext): Uuid | undefined {
-	// Only an ordinary standalone survey opened from the root command is
-	// established to have no selection, link, or configured datum upstream.
-	const [menu] = ctx.draft.modules;
-	const form = menu?.forms[0];
-	const source = ctx.input.source;
-	if (
-		source.cloudcareEnabled ||
-		source.raw.cloudcare_enabled !== false ||
-		source.raw.use_custom_suite !== false ||
-		source.modules.length !== 1 ||
-		source.modules[0].forms.length !== 1 ||
-		menu?.docType !== "Module" ||
-		form?.docType !== "Form" ||
-		menu.json.peek("module_type") !== "basic" ||
-		menu.json.peek("case_type") !== "" ||
-		menu.json.peek("root_module_id") ||
-		form.json.peek("form_type") !== "module_form" ||
-		form.json.peek("requires") !== "none" ||
-		form.json.peek("post_form_workflow") !== "default"
-	)
-		return undefined;
-	for (const key of ["fixture_select", "parent_select"]) {
-		const setting = menu.json.peek(key);
-		if (
-			setting != null &&
-			(!isJsonObject(setting) ||
-				(setting.active !== false && setting.active !== undefined))
-		)
-			return undefined;
-	}
-	for (const key of [
-		"form_links",
-		"arbitrary_datums",
-		"function_datum_endpoints",
-	]) {
-		const value = form.json.peek(key);
-		if (value != null && (!Array.isArray(value) || value.length !== 0))
-			return undefined;
-	}
-	return form.uuid;
-}
-
 /**
  * What the expression stage reads beside the document, built from each form's reading and keyed
  * by the form's UUID: the source's own names, the unit each referenced text id was read as (its
@@ -1324,12 +1297,15 @@ export function expressionEnvOf(ctx: ReadContext): ExpressionReadEnv {
 	const operationIdPaths = new Map<Uuid, ReadonlyMap<string, Uuid>>();
 	const formPlaces = new Map<Uuid, HqPlace>();
 	const computedDatums = new Map<Uuid, ReadonlySet<string>>();
+	const severalCaseSubcases = new Map<Uuid, ReadonlySet<string>>();
 	for (const module of ctx.draft.modules)
 		for (const form of module.forms) {
 			operationIdPaths.set(form.uuid, form.operationIdPaths);
 			formPlaces.set(form.uuid, form.place);
 			if (form.docType === "AdvancedForm")
 				computedDatums.set(form.uuid, computedDatumIds(form.json));
+			const several = severalCaseSubcaseDatums(module, form);
+			if (several.size > 0) severalCaseSubcases.set(form.uuid, several);
 			const xform = form.xform;
 			if (xform === null) continue;
 			if (xform.sourceNames !== undefined)
@@ -1360,7 +1336,7 @@ export function expressionEnvOf(ctx: ReadContext): ExpressionReadEnv {
 		numericSortColumns: numericSortColumns(ctx),
 		formPlaces,
 		computedDatums,
-		directFormWithoutSessionSupplier: directFormWithoutSessionSupplier(ctx),
+		severalCaseSubcaseDatums: severalCaseSubcases,
 		...(ctx.input.held !== undefined && {
 			knownCaseTypes: ctx.input.held.caseTypes,
 		}),
@@ -1370,6 +1346,36 @@ export function expressionEnvOf(ctx: ReadContext): ExpressionReadEnv {
 /** The ids an advanced form's `arbitrary_datums` compute
  *  (`ArbitraryDatum.datum_id`), which its entry adds to the session. The case
  *  management reader claims the key; this reads it without claiming. */
+/**
+ * The session values HQ's entry gives the Case Management subcases of an
+ * ordinary form in an ordinary menu whose list chooses several cases: each
+ * subcase outside a repeat, `case_id_new_<type>_<i>` by its position among
+ * the subcases (`entries.py::EntriesHelper.get_new_case_id_datums_meta`,
+ * `forms.py::Form.session_var_for_action`; such a form requires a case, so
+ * no `open_case` comes first). HQ's build writes no case block of such a
+ * form (`xform.py::XForm._create_casexml`), so no case is created under any
+ * of them.
+ */
+function severalCaseSubcaseDatums(
+	module: DraftModule,
+	form: DraftForm,
+): ReadonlySet<string> {
+	const names = new Set<string>();
+	if (module.docType !== "Module" || form.docType !== "Form") return names;
+	const details = module.json.peek("case_details");
+	const short = isJsonObject(details) ? details.short : undefined;
+	if (!isJsonObject(short) || short.multi_select !== true) return names;
+	if (form.json.peek("requires") !== "case") return names;
+	const actions = form.json.peek("actions");
+	if (!isJsonObject(actions)) return names;
+	for (const [index, subcase] of (
+		objectMembers(actions.subcases) ?? []
+	).entries())
+		if (!subcase.repeat_context && typeof subcase.case_type === "string")
+			names.add(`case_id_new_${subcase.case_type}_${index}`);
+	return names;
+}
+
 function computedDatumIds(json: DraftForm["json"]): ReadonlySet<string> {
 	const datums = json.peek("arbitrary_datums");
 	const ids = new Set<string>();

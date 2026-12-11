@@ -51,6 +51,7 @@ export interface PreviewDevice {
 	readonly searchConfiguration?: {
 		readonly target?: PreviewSearchTarget;
 		readonly revision: string;
+		readonly withoutWorkerProfileRecords?: true;
 	};
 	readonly platform: Platform;
 	/** The UUID part of Android's `deviceid`; ignored on Web Apps. */
@@ -76,6 +77,7 @@ const previewDeviceSchema = z
 			.strictObject({
 				target: previewSearchTargetSchema.optional(),
 				revision: z.string().min(1),
+				withoutWorkerProfileRecords: z.literal(true).optional(),
 			})
 			.optional(),
 		androidDeviceId: z.uuid(),
@@ -103,6 +105,26 @@ export function previewDeviceInput(value: unknown): PreviewDevice {
 		androidDeviceId,
 		appLanguage,
 		...(windowWidth !== undefined && { windowWidth }),
+	};
+}
+
+/** Rebind the client selector to the settings read by the server. */
+export function withRecordedWorkerRestore(
+	device: PreviewDevice | undefined,
+	workerRecords: boolean | null,
+): PreviewDevice | undefined {
+	const configuration = device?.searchConfiguration;
+	if (device === undefined || configuration === undefined) return device;
+	const { withoutWorkerProfileRecords: _supplied, ...selection } =
+		configuration;
+	return {
+		...device,
+		searchConfiguration: {
+			...selection,
+			...(workerRecords === false && {
+				withoutWorkerProfileRecords: true as const,
+			}),
+		},
 	};
 }
 

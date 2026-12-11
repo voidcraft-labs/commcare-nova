@@ -390,7 +390,7 @@ describe("conditional numeric writes", () => {
 				{
 					...capturedProgram,
 					caseTypeSchemas,
-					scopes: program("yes", "1", "0").scopes,
+					scopes: program("yes", "1", "invalid decimal").scopes,
 					operations: [
 						{
 							...create,
@@ -424,10 +424,10 @@ describe("conditional numeric writes", () => {
 				"late-failing-slot",
 			),
 		).rejects.toMatchObject({
-			cause: { code: "22012" },
+			cause: { code: "22P02" },
 			rejection: {
 				kind: "expression",
-				reason: "division-by-zero",
+				reason: "invalid-value",
 				operationUuid: OP_UUID,
 				slot: "property: flow",
 				fieldUuids: [DURATION_FIELD],
@@ -925,9 +925,9 @@ describe("conditional numeric writes", () => {
 				caseType: INSPECTION.name,
 			});
 			expect(rows).toHaveLength(1);
-			expect(rows[0]?.properties).toEqual(
-				answer ? { tags: ["urgent", "review"] } : {},
-			);
+			expect(rows[0]?.properties).toEqual({
+				tags: answer ? ["urgent", "review"] : [],
+			});
 		},
 	);
 
@@ -977,8 +977,26 @@ describe("conditional numeric writes", () => {
 	);
 
 	it.each([
+		["7.5", "0", "Infinity"],
+		["-7.5", "0", "-Infinity"],
+		["0", "0", ""],
+	] as const)(
+		"keeps the native result of %s divided by %s",
+		async (volume, duration, written) => {
+			const store = makeStore();
+			await submit(store, program("yes", volume, duration));
+			const [row] = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: INSPECTION.name,
+			});
+			expect(row.properties).toEqual({ flow: written, note: "retained" });
+		},
+	);
+
+	it.each([
 		["", "", "22P02"],
-		["7.5", "0", "22012"],
+		["7.5", "invalid decimal", "22P02"],
 	])(
 		"retains real errors and rolls back when the guard is true (%s, %s)",
 		async (volume, duration, code) => {
@@ -1012,7 +1030,7 @@ describe("conditional numeric writes", () => {
 });
 
 describe("numeric answer branches", () => {
-	it("omits a blank event value, clears its summary, and preserves zero and earlier events", async () => {
+	it("keeps a submitted blank event leaf and summary leaf, preserving zero and earlier events", async () => {
 		const store = makeStore();
 		const { caseId: summaryId } = await store.insert({
 			appId: APP_ID,
@@ -1025,7 +1043,7 @@ describe("numeric answer branches", () => {
 		const events: CaseRow[] = [];
 		const declarations = [
 			["yes", "7.5", "30", "15"],
-			["no", "", "", undefined],
+			["no", "", "", ""],
 			["no", "0", "", "0"],
 		] as const;
 		for (const [
@@ -1080,7 +1098,7 @@ describe("numeric answer branches", () => {
 			const currentSummary = rows.find((row) => row.case_id === summaryId);
 			expect(currentSummary?.properties).toEqual({
 				note: "summary",
-				...(expected === undefined ? {} : { flow: expected }),
+				flow: expected,
 			});
 			for (const event of events) {
 				expect(rows.find((row) => row.case_id === event.case_id)).toEqual(
@@ -1092,9 +1110,7 @@ describe("numeric answer branches", () => {
 					row.case_id !== summaryId &&
 					!events.some((prior) => prior.case_id === row.case_id),
 			);
-			expect(event?.properties).toEqual(
-				expected === undefined ? {} : { flow: expected },
-			);
+			expect(event?.properties).toEqual({ flow: expected });
 			if (!event) throw new Error("Submitted inspection event is missing.");
 			events.push(event);
 		}

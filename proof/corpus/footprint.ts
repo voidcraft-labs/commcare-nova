@@ -171,12 +171,12 @@ import {
 	moduleParent,
 	moduleSearchWorkflow,
 	postSubmitModuleFacts,
-	projectedModulePreorder,
 	resolveFormLinkTarget,
 	type SearchInputDef,
 	type TranslationUnitOwner,
 	type Uuid,
 	userPropertyTargetKey,
+	workerModuleOrder,
 } from "@/lib/domain";
 import {
 	caseContextLine,
@@ -205,7 +205,7 @@ export interface WireModule {
 /** Where a document's modules and forms sit in the app JSON Nova emits for it. */
 export function wireLayout(doc: BlueprintDoc): WireModule[] {
 	const plan = emissionPlan(doc);
-	return projectedModulePreorder(plan.doc).map((uuid) => {
+	return workerModuleOrder(plan.doc).map((uuid) => {
 		const synthetic = plan.synthetic.get(uuid);
 		return {
 			uuid,

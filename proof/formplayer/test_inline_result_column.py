@@ -1,6 +1,7 @@
 """Stock worker meaning of the retained own-row inline Results column."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -11,6 +12,7 @@ from proof.formplayer.walk import screen_kind
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
+from proof.hq.seams import flags
 from proof.matrix.authoring import Authoring
 from proof.matrix.registry import HQ_APPS, load_variants, named_change
 from proof.observe import casedata
@@ -95,6 +97,73 @@ def test_inline_results_own_row_reads_on_the_signed_worker_route(
     detail, = without["details"]["details"]
     assert detail["headers"] == ["Name"] and detail["details"] == ["missing"], detail
     assert "details" not in taken["no-match"], taken["no-match"]
+
+
+def test_inline_results_read_the_profile_selected_case_tree(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence,
+):
+    stamp = "2025-12-01T08:00:00.000Z"
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        casedata.CaseRecord("home", "household", "Ada's home", casedata.USER_ID, stamp, stamp, None, ()),
+        casedata.CaseRecord(
+            "served", "patient", "Ada", casedata.USER_ID, stamp, stamp, "ext-007",
+            (("code", "keep"), ("village", "  north  ")),
+            (("parent", "household", "home", "child"),),
+        ),
+        casedata.CaseRecord(
+            "control", "patient", "Unlinked control", casedata.USER_ID, stamp, stamp, None, (("code", "keep"),),
+        ),
+    ))
+    current = "instance('results:inline')/results/case[@case_id = current()/@case_id]"
+    formulas = {
+        "Village": f"concat('[', {current}/village, ']')",
+        "Connection": f"concat('[', {current}/index/parent/@relationship, ']')",
+        "External id attribute": f"concat('[', {current}/@external_id, ']')",
+        "External id element": f"concat('[', {current}/external_id, ']')",
+        "Last modified": f"concat('[', {current}/last_modified, ']')",
+    }
+    observations = {}
+    with apps.published(formplayer_documents["case-list-inline"], core_runner) as published, flags(
+        replace(published.unit.configuration, flags=published.unit.configuration.flags | {"CUSTOM_PROPERTIES"}),
+        published.unit.record,
+    ):
+        for indexed in (False, True):
+            def configure(body):
+                _with_inline_columns(body)
+                properties = body.setdefault("profile", {}).setdefault("custom_properties", {})
+                if indexed:
+                    properties["cc-index-case-search-results"] = "yes"
+                else:
+                    properties.pop("cc-index-case-search-results", None)
+                short = body["modules"][0]["case_details"]["short"]
+                short["columns"] = [_ordinary_column("name", "Name")] + [
+                    {**_ordinary_column(formula, label), "useXpathExpression": True}
+                    for label, formula in formulas.items()
+                ]
+
+            label = "indexed" if indexed else "raw"
+            with apps.served(published, formplayer_runner, label=label, change=configure,
+                             database=database) as served, served.run(label):
+                served.hq.capture_search_fixtures = True
+                web = apps.web(formplayer_runner, served)
+                opening = web.navigate(["0"])
+                assert screen_kind(opening) == "query", opening
+                results = web.navigate(["0"], query_data=_query_data(opening["queryKey"], {"code": "keep"}))
+                evidence(f"inline-result-case-tree-{label}", {
+                    "opening": opening, "results": results,
+                    "searches": [{"params": search.params, "fixture": search.fixture.decode() if search.fixture else None}
+                                 for search in served.hq.searches],
+                })
+                assert {entity["id"] for entity in results["entities"]} == {"served", "control"}, results
+                entity = next(entity for entity in results["entities"] if entity["id"] == "served")
+                observations[label] = dict(zip(results["headers"], entity["data"], strict=True))
+    assert observations["indexed"]["Connection"] == "[child]", observations
+    assert observations["raw"]["Connection"] == "[]", observations
+    assert all(side["Village"] == "[north]" for side in observations.values()), observations
+    assert observations["indexed"]["External id attribute"] == "[ext-007]", observations
+    assert observations["raw"]["External id attribute"] == "[]", observations
+    assert observations["indexed"]["Last modified"] == "[2025-12-01]", observations
+    assert observations["raw"]["Last modified"] == "[2025-12-01T08:00:00.000000Z]", observations
 
 
 @pytest.mark.parametrize("route", ["retained", "parent-first", "ordinary-casedb"])
@@ -244,3 +313,52 @@ def test_retained_advanced_manual_loads_keep_their_selected_link_beside_a_second
             entry, = suite.xpath("./entry[form=$xmlns]", xmlns=form.xmlns)
             nodeset, = entry.xpath("./session/datum[@id='case_id_load_member1']/@nodeset")
             assert "[index/parent=" in nodeset and "my-parent" not in nodeset
+
+
+def test_inline_results_draw_a_random_list_filter_for_each_case_on_each_load(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence,
+):
+    """A searching menu's list filter of ``random() > 0.5`` over an inline Search's results: HQ's build puts the
+    filter on the results nodeset (``entries.py::EntriesHelper.get_datum_meta_module``, the inline arm, which is not
+    a case search endpoint's), never in the request (``remote_requests.py::_build_datum_nodeset``), and Formplayer
+    tests each result with a fresh ``XPathRandomFunc`` draw as it builds the list. All 24 results found, the list
+    keeps a strict, non-empty share on every request (a single draw for the list keeps all or none) and a different
+    share across requests. Plausible failure: HQ's search reads the filter and refuses the call, or the list draws
+    once."""
+    stamp = "2025-12-01T08:00:00.000Z"
+    database = casedata.CaseDatabase(
+        casedata.USER_ID, casedata.USERNAME, (), tuple(
+            casedata.CaseRecord(
+                f"drawn-{i}", "patient", f"drawn-{i}", casedata.USER_ID, stamp, stamp, None, (("code", "keep"),),
+            )
+            for i in range(24)
+        ),
+    )
+    every = {case.case_id for case in database.cases}
+
+    def with_random_filter(body):
+        _with_inline_columns(body)
+        body["modules"][0]["case_details"]["short"]["filter"] = "random() > 0.5"
+        return body
+
+    loads = []
+    with apps.published(formplayer_documents["case-list-inline"], core_runner) as published:
+        with apps.served(published, formplayer_runner, label="inline-random-filter", change=with_random_filter,
+                         database=database) as served:
+            with served.run("random-filter"):
+                web = apps.web(formplayer_runner, served)
+                for _ in range(8):
+                    opening = web.navigate(["0"])
+                    assert screen_kind(opening) == "query", opening
+                    # One page holds every result the request keeps (Web Apps' own page size is ten).
+                    results = web.navigate(
+                        ["0"], query_data=_query_data(opening["queryKey"], {"code": "keep"}), cases_per_page=50,
+                    )
+                    assert screen_kind(results) == "entities", results
+                    assert results["pageCount"] <= 1, results
+                    loads.append(sorted(row["id"] for row in results.get("entities") or []))
+            assert not served.hq.failures(), served.hq.failures()
+    evidence("inline-random-filter-loads", {"every": sorted(every), "loads": loads})
+    assert all(set(kept) <= every for kept in loads), loads
+    assert all(0 < len(kept) < len(every) for kept in loads), loads
+    assert len({tuple(kept) for kept in loads}) > 1, loads

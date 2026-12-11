@@ -8,6 +8,7 @@ import { isCalendarCaseProperty } from "@/lib/domain/standardCaseProperties";
 
 type ProseProjector = (template: ProseTemplate) => string;
 
+import type { ImageMapEntry } from "@/lib/domain";
 import {
 	type CaseProperty,
 	type Column,
@@ -16,6 +17,7 @@ import {
 	type PropertyColumn,
 	TIME_SINCE_UNIT_DAYS,
 } from "@/lib/domain";
+import type { CaseImageOverride } from "@/lib/domain/caseImageFiles";
 import type { ExpressionContext } from "@/lib/domain/expression";
 import {
 	type CaseReading,
@@ -55,6 +57,18 @@ export type ColumnDisplayContext = {
 		column: Column["uuid"],
 		row: CaseMappingRow,
 	) => string | undefined;
+	readonly imageFile?: (
+		row: ImageMapEntry,
+		column: Column["uuid"],
+	) => {
+		readonly reference?: CaseImageOverride;
+		readonly visible?: CaseImageOverride;
+		readonly sourcePath?: string;
+		readonly androidRelativePath?: true;
+		readonly androidNetworkAddress?: true;
+		readonly androidMissingFile?: true;
+	};
+	readonly caseImagePresentation?: "row" | "tile" | "detail";
 	readonly caseProperties: readonly CaseProperty[];
 	/** The catalog entry of the property each column read through a relation
 	 *  shows, from the case type its walk reaches, by column. Absent or
@@ -86,6 +100,9 @@ export type ColumnDisplayContext = {
 	readonly listIconAction?: {
 		readonly disabled: boolean;
 		readonly groupCaseId?: string;
+		readonly targetColumn?: (
+			column: Extract<Column, { kind: "image-map" }>,
+		) => Extract<Column, { kind: "image-map" }> | undefined;
 		readonly run: (
 			column: Extract<Column, { kind: "image-map" }>,
 			id: string,
@@ -213,6 +230,8 @@ export function projectColumnDisplay(
 				context.projectProse,
 				context.readsCaseImageDescriptions !== false,
 				(row) => context.imageDescription?.(column.uuid, row),
+				context.imageFile && ((row) => context.imageFile?.(row, column.uuid)),
+				context.caseImagePresentation === "tile",
 			);
 		case "calculated":
 			return projectCalculatedValue(
@@ -287,26 +306,28 @@ export function columnRawText(
 }
 
 /** A column reads the value the device holds for the row. In a device's case
- * database both system dates are the worker's day (Core's `DateData`). In HQ's
+ * database the source already holds both system calendar dates. In HQ's
  * search results `date_opened` is the UTC day and `last_modified` HQ's instant
  * text (`casexml/apps/case/xml/generator.py::date_to_xml_string`,
- * `::datetime_to_xml_string`). The raw row accessor stays unchanged: it also
- * serves stored data. */
+ * `::datetime_to_xml_string`). */
 function caseListDisplaySourceValue(
 	row: CaseRowWithCalculated,
 	field: string,
 	reading: Extract<CaseReading, "casedb" | "results"> = "casedb",
 ) {
 	const source = caseRowDisplaySourceValue(row, field, reading);
-	if (!isCalendarCaseProperty(field) || source === null || source === undefined)
+	if (
+		reading === "casedb" ||
+		!isCalendarCaseProperty(field) ||
+		source === null ||
+		source === undefined
+	)
 		return source;
 	const date = source instanceof Date ? source : new Date(String(source));
 	if (Number.isNaN(date.getTime())) return source;
-	if (reading === "results")
-		return field === "date_opened"
-			? date.toISOString().slice(0, 10)
-			: hqInstantText(date.getTime());
-	return XPathDate.localDateOf(date.getTime()).toISOString();
+	return field === "date_opened"
+		? date.toISOString().slice(0, 10)
+		: hqInstantText(date.getTime());
 }
 
 /**
@@ -440,6 +461,14 @@ function projectImageMappedValue(
 	projectProse: ProseProjector,
 	readsDescription: boolean,
 	description: (row: CaseMappingRow) => string | undefined,
+	imageFile:
+		| ((
+				row: ImageMapEntry,
+		  ) =>
+				| ReturnType<NonNullable<ColumnDisplayContext["imageFile"]>>
+				| undefined)
+		| undefined,
+	backgroundImages: boolean,
 ): PreviewFormattedValue {
 	const index = firstMatchingRuleIndex(mapping, source, row);
 	if (index === undefined) return unsupportedStoredValue();
@@ -451,7 +480,23 @@ function projectImageMappedValue(
 	const altText = !readsDescription
 		? undefined
 		: match && (description(match) ?? match.altText);
-	return match?.assetId === undefined
+	const resolved = match && imageFile?.(match);
+	if (resolved?.androidRelativePath)
+		return {
+			kind: "unavailable-image",
+			text: altText ?? "",
+			reason: "relative",
+		};
+	if (resolved?.androidNetworkAddress && !backgroundImages)
+		return {
+			kind: "unavailable-image",
+			text: altText ?? "",
+			reason: "network",
+		};
+	if (resolved?.androidMissingFile)
+		return { kind: "missing-image", text: altText ?? "" };
+	const file = imageFile ? resolved?.visible : match?.assetId;
+	return match === undefined || file === undefined
 		? {
 				kind: "value",
 				text: readsDescription && match ? altText || "\u00a0" : "",
@@ -462,7 +507,9 @@ function projectImageMappedValue(
 					? projectProse(option.label)
 					: (match.value ?? match.altText ?? ""),
 				...(altText !== undefined && { altText }),
-				assetId: match.assetId,
+				...(typeof file === "string"
+					? { assetId: file }
+					: { address: file.address }),
 			};
 }
 
@@ -607,6 +654,11 @@ export function projectCalculatedValue(
 		return { kind: "value", text, dateTime: iso };
 	}
 	if (typeof value === "string") {
+		// `date(n)` of a number arrives as Core's text of its day, or `NaN`
+		// (`compileExpression.ts::deviceDayNumberText`); its day shows as a
+		// calculated date's does.
+		const day = temporalType === "date" ? isoCalendarDay(value) : undefined;
+		if (day !== undefined) return projectCalculatedValue(day, temporalType);
 		return { kind: "value", text: value };
 	}
 	if (typeof value === "boolean") {
@@ -622,6 +674,25 @@ export function projectCalculatedValue(
 		text: "Unavailable",
 		message: "Preview can't display this calculated value in a case list",
 	};
+}
+
+/** A `yyyy-MM-dd` text as the UTC midnight of that day, as a `date` column
+ *  arrives; any other text is none. */
+function isoCalendarDay(text: string): Date | undefined {
+	if (text.length !== 10 || text[4] !== "-" || text[7] !== "-")
+		return undefined;
+	const [year, month, day] = [
+		text.slice(0, 4),
+		text.slice(5, 7),
+		text.slice(8, 10),
+	].map((part) => (/^\d+$/.test(part) ? Number(part) : Number.NaN));
+	const value = new Date(Date.UTC(year, month - 1, day));
+	return Number.isNaN(value.getTime()) ||
+		value.getUTCFullYear() !== year ||
+		value.getUTCMonth() !== month - 1 ||
+		value.getUTCDate() !== day
+		? undefined
+		: value;
 }
 
 const CALCULATED_DATE_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
@@ -654,13 +725,25 @@ export type PreviewFormattedValue =
 			readonly dateTime?: string;
 	  }
 	| {
+			readonly kind: "unavailable-image";
+			readonly text: string;
+			readonly reason: "relative" | "network";
+	  }
+	| {
+			readonly kind: "missing-image";
+			readonly text: string;
+	  }
+	| ({
 			readonly kind: "image";
 			readonly altText?: string;
 			readonly text: string;
-			readonly assetId: NonNullable<
-				Extract<Column, { kind: "image-map" }>["mapping"][number]["assetId"]
-			>;
-	  }
+	  } & (
+			| {
+					readonly assetId: Extract<CaseImageOverride, string>;
+					readonly address?: never;
+			  }
+			| { readonly address: string; readonly assetId?: never }
+	  ))
 	| {
 			readonly kind: "fallback";
 			readonly text: string;

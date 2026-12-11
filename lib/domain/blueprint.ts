@@ -33,6 +33,7 @@ import {
 	appLocalizationSchema,
 	effectiveAppLocalization,
 } from "./localization";
+import { retainedMediaPlacementSchema } from "./mediaPlacement";
 import { projectedModulePreorder } from "./moduleHierarchy";
 import { isOwnerOnlyCaseSearchConfig, moduleSchema } from "./modules";
 import { mediaAssetIdSchema } from "./multimedia";
@@ -129,6 +130,9 @@ const projectSearchEdit = z.discriminatedUnion("operation", [
 ]);
 
 export const appSettingsSchema = z.strictObject({
+	/** Physical HQ order when different from Builder preorder with folded
+	 * registration menus appended. A folded menu is named by its form UUID. */
+	retainedMenuOrder: z.array(uuidSchema).min(1).optional(),
 	captureLocation: z.literal(true).optional(),
 	caseSharing: z.boolean().optional(),
 	/** Searches that a connected project space runs. Only the display name
@@ -137,6 +141,13 @@ export const appSettingsSchema = z.strictObject({
 		uuidSchema,
 		z.strictObject({ name: projectSearchName }),
 	).optional(),
+	retainedMediaPlacements: z
+		.array(retainedMediaPlacementSchema)
+		.min(1)
+		.optional(),
+	/** When HQ supplies an unindexed tree, remember whether its profile
+	 * requests indexing that the project space does not currently enable. */
+	searchResultMode: z.enum(["unindexed", "indexing-unavailable"]).optional(),
 	installationProfiles: ownRecordSchema(
 		uuidSchema,
 		installationProfileSchema,
@@ -159,9 +170,16 @@ export type AppSettings = z.infer<typeof appSettingsSchema>;
 export const appSettingsPatchSchema = z
 	.strictObject({
 		captureLocation: z.boolean().optional(),
+		retainedMenuOrder: z.array(uuidSchema).min(1).nullable().optional(),
 		caseSharing: z.boolean().nullable().optional(),
 		projectSearch: projectSearchEdit.optional(),
 		installationProfile: installationProfileChangeSchema.optional(),
+		/** The production HQ reader records placement alongside the document. */
+		retainedMediaPlacements: appSettingsSchema.shape.retainedMediaPlacements
+			.unwrap()
+			.nullable()
+			.optional(),
+		searchResultMode: appSettingsSchema.shape.searchResultMode.nullable(),
 		showSavedForms: z.boolean().optional(),
 		showIncompleteForms: z.boolean().optional(),
 		firstMenuLayout: z.literal("grid").nullable().optional(),
@@ -659,6 +677,40 @@ export function blueprintTopologyIssues(
 			["moduleOrder"],
 			"moduleOrder must keep every root immediately before its contiguous child modules.",
 		);
+	}
+
+	const storedMenuOrder = doc.appSettings.retainedMenuOrder;
+	if (storedMenuOrder !== undefined) {
+		const storedModules = storedMenuOrder.filter((uuid) =>
+			Object.hasOwn(doc.modules, uuid),
+		);
+		const folded = new Set(
+			Object.values(doc.modules).flatMap((module) => {
+				const slot = module.caseListRegistrationForm;
+				return slot?.kind === "after-empty-search" &&
+					doc.formOrder[module.uuid]?.includes(slot.formUuid)
+					? [slot.formUuid]
+					: [];
+			}),
+		);
+		const storedTree = projectedModulePreorder({
+			...doc,
+			moduleOrder: storedModules,
+		});
+		if (
+			new Set(storedMenuOrder).size !== storedMenuOrder.length ||
+			storedMenuOrder.some(
+				(uuid) => !Object.hasOwn(doc.modules, uuid) && !folded.has(uuid),
+			) ||
+			storedModules.length !== doc.moduleOrder.length ||
+			storedTree.length !== doc.moduleOrder.length ||
+			storedTree.some((uuid, index) => uuid !== doc.moduleOrder[index])
+		)
+			topologyIssue(
+				issues,
+				["appSettings", "retainedMenuOrder"],
+				"The saved menu order must describe the same menus and sibling order.",
+			);
 	}
 
 	const expectedFormParents = new Set(Object.keys(doc.modules));

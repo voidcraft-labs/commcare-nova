@@ -31,6 +31,7 @@ import {
 	type GeneratedNodePurpose,
 	generatedBaseName,
 } from "../../xform/generatedNodes";
+import { isAllocatedName } from "../../xform/namespace";
 import {
 	JAVAROSA_NS,
 	type NamespaceScope,
@@ -57,8 +58,8 @@ import {
 } from "../claims";
 import { sameSyntax, sameXPathText } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
-import type { ReaderInput } from "../types";
 import type { XmlCursor } from "../xmlCursor";
+import { attachmentTargetIn } from "./attachmentAddress";
 import type { ControlNode } from "./body";
 import type { DraftField, NodeRole } from "./index";
 import {
@@ -280,17 +281,7 @@ function printingContext(): WireElementContext {
 	};
 }
 
-/** Whether a name is `base`, or `base` followed by `_` and a whole number from 1 with no
- *  leading zero, the suffix the allocator's `Namespace.peek` gives. */
-export function isAllocatedName(name: string, base: string): boolean {
-	if (name === base) return true;
-	if (!name.startsWith(`${base}_`)) return false;
-	const suffix = name.slice(base.length + 1);
-	if (suffix.length === 0 || suffix[0] === "0") return false;
-	for (const character of suffix)
-		if (character < "0" || character > "9") return false;
-	return true;
-}
+export { isAllocatedName } from "../../xform/namespace";
 
 /** A constraint count's ordinal: a whole number from 0 with no leading zero. */
 function isOrdinal(text: string): boolean {
@@ -736,18 +727,23 @@ function ownerValueOf(
 /**
  * The role of a node with no control that is one of Nova's, proposed against `owners`, the
  * fields the join has found; undefined where no rule's tree matches, and the node is then a
- * Hidden Value. `target` is `ReaderInput.target`, which the `url` rule's tree names.
+ * Hidden Value. A generated URL can name an earlier project space.
  */
 export function recognizeGenerated(
 	node: DataNode,
 	binds: ReadonlyMap<DataNode, BindFacts>,
 	owners: readonly DraftField[],
-	target: ReaderInput["target"],
 ): GeneratedRole | undefined {
 	const bind = binds.get(node);
 	const root = dataRootName(node);
 	if (bind === undefined || node.children.length > 0) return undefined;
 	const calculate = bind.logic.calculate;
+	const calculated =
+		calculate === undefined ? undefined : readFormSyntax(calculate);
+	const attachment =
+		calculated?.ok && calculated.node
+			? attachmentTargetIn(calculated.node)
+			: undefined;
 	const siblings = owners.filter(
 		(owner) => owner.node !== node && owner.node.parent === node.parent,
 	);
@@ -789,7 +785,8 @@ export function recognizeGenerated(
 			calculate !== undefined &&
 			bindHoldsOnly(bind, ["type", "calculate", "relevant"]) &&
 			presentWhileOwner(bind, ownerPath) &&
-			sameTree(calculate, captureUrlCalculate(ownerPath, target))
+			attachment !== undefined &&
+			sameTree(calculate, captureUrlCalculate(ownerPath, attachment))
 		)
 			return {
 				kind: "generated-candidate",
@@ -1266,7 +1263,19 @@ function containerOf(node: DataNode): CaseRegionContainer {
 		return "selected-case";
 	if (name.startsWith("nova_count_nova_keyed_")) return "keyed-count";
 	if (name.startsWith("nova_keyed_") && node.template) return "keyed";
-	if (name.startsWith("nova_condition_")) return "condition";
+	if (name.startsWith("nova_condition_") && node.parent !== null) {
+		const parent = node.parent;
+		if (
+			(!parent.template &&
+				(isAllocatedName(parent.name, OPERATIONS) ||
+					isAllocatedName(parent.name, SUBCASES))) ||
+			(parent.name === "item" &&
+				parent.parent !== null &&
+				isAllocatedName(parent.parent.name, SELECTED_CASES)) ||
+			(parent.name.startsWith("nova_keyed_") && parent.template)
+		)
+			return "condition";
+	}
 	return undefined;
 }
 
@@ -1368,8 +1377,9 @@ function scaffoldingControl(control: ControlNode | undefined): boolean {
  * The case region: every data node that is case scaffolding, with the container its name and
  * shape tell. A node is scaffolding where every leaf at or under it lies in a Save to Case
  * element, is a keyed create's count node, an operation's clock node, or a selected-cases
- * wrapper's query node, and every control naming it or a node under it is a group with no
- * label and no appearance or such a group's repeat. The outermost such node takes the region
+ * wrapper's query node. Each control naming it or a node under it must also use a
+ * recognized container and have the generated control's shape. The outermost
+ * such node takes the region
  * with everything under it.
  */
 export function readCaseRegion(
@@ -1390,9 +1400,23 @@ export function readCaseRegion(
 				clockNode(leaf, input.binds) ||
 				selectedCasesQueryNode(leaf, input.binds, input.setvalues),
 		) &&
-		subtree(node).every(
-			(at) => inSaveToCase(at) || scaffoldingControl(input.controlOf.get(at)),
-		);
+		subtree(node).every((at) => {
+			if (inSaveToCase(at)) return true;
+			const control = input.controlOf.get(at);
+			const bind = input.binds.get(at);
+			const container = containerOf(at);
+			// A bare authored group or repeat can hold only case changes.
+			// Generated structural controls are recognizable from their placement.
+			if (control !== undefined && container === undefined) return false;
+			if (
+				control?.tag === "group" &&
+				container !== "condition" &&
+				bind !== undefined &&
+				Object.keys(bind.logic).length > 0
+			)
+				return false;
+			return scaffoldingControl(control);
+		});
 	for (const node of input.order) {
 		if (region.has(node) || input.taken(node)) continue;
 		if (node.role === "SaveToCase") {

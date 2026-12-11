@@ -31,7 +31,7 @@ describe("supported DOCX conversion", () => {
 			Buffer.from(
 				xml.replace(
 					"<w:t>Question</w:t></w:r></w:p>",
-					() => "<w:t>Question</w:t></w:r></w:p>" + paragraph + bullet,
+					() => `<w:t>Question</w:t></w:r></w:p>${paragraph}${bullet}`,
 				),
 			),
 		);

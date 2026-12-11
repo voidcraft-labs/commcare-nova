@@ -83,7 +83,6 @@ from proof.checks.changes import (
     SEARCH_GROUP_WORDING_REPLACED_PATH,
     SEARCH_GROUP_WORDING_REMOVED_DORMANT_PATH,
     legacy_related_case_formula,
-    legacy_search_group_key,
 )
 from proof.checks.differences import Difference, pointer_token
 
@@ -378,8 +377,8 @@ def preserved_search_group_wording(a, b):
             members = rows[index + 1:end]
             if (isinstance(key, str) and header.get("name") == key and key not in fields
                     and heading_keys.count(key) == 1
-                    and members and all(row.get("group_key") == key and isinstance(row.get("name"), str)
-                                        for row in members)):
+                    and all(row.get("group_key") == key and isinstance(row.get("name"), str)
+                            for row in members)):
                 found[index] = (key, header.get("label"), tuple(row["name"] for row in members))
         return found
 
@@ -394,66 +393,79 @@ def preserved_search_group_wording(a, b):
         canonical = groups(after)
         for index, (old, labels, members) in groups(before).items():
             new = f"group_header_{index}"
-            bilingual_fallback = (
-                isinstance(labels, dict)
-                and isinstance(labels.get("en"), str) and bool(labels["en"].strip())
-                and "es" not in labels
-                and a.get("langs") == a.get("build_langs") == ["en", "es"]
-                and languages == {"en", "es"}
-                and a.get("translation_strategy") == "select-known"
-                and canonical.get(index) in (
-                    (new, labels, members),
-                    (new, {**labels, "es": labels["en"]}, members),
-                )
-            )
-            before_fields = before["search_config"]["properties"]
-            if (not legacy_search_group_key(old, len(before_fields))
-                    or not isinstance(labels, dict)
-                    or not (bilingual_fallback or (
-                        canonical.get(index) == (new, labels, members)
-                        and all(isinstance(labels.get(code), str) and labels[code].strip() for code in languages)
-                    ))):
+            emitted = canonical.get(index)
+            if (old == new or not isinstance(labels, dict) or emitted is None
+                    or emitted[0] != new or emitted[2] != members or not isinstance(emitted[1], dict)):
                 continue
+            before_fields = before["search_config"]["properties"]
             if any(row.get("name") == new or row.get("group_key") == new for row in before_fields):
                 continue
             old, new = (f"search_property.m{menu}.{key}" for key in (old, new))
-            saved_destinations = [(code, table[new]) for code, table in originals.items()
-                                  if isinstance(table, dict) and new in table]
-            for code, source in originals.items():
-                target = published.get(code)
-                if code not in languages or not isinstance(source, dict) or not isinstance(target, dict) or old in target:
-                    continue
+            if not _same_search_heading_locales(a, b, old, new, labels, emitted[1]):
+                continue
+            writes = []
+            dormant = []
+            for code in languages:
+                source = originals.get(code) or {}
+                target = published.get(code) or {}
+                if not isinstance(source, dict) or not isinstance(target, dict) or old in target:
+                    break
                 wording = source.get(old)
-                if not isinstance(wording, str) or not wording.strip() or target.get(new) != wording:
-                    continue
-                previous = discarded = None
-                if bilingual_fallback:
-                    if code != "en" or not 1 <= len(saved_destinations) <= 2:
-                        continue
-                    spanish_before = originals.get("es", {})
-                    spanish_after = published.get("es", {})
-                    if not isinstance(spanish_before, dict) or not isinstance(spanish_after, dict):
-                        continue
-                    if old in spanish_before or old in spanish_after or new in spanish_after:
-                        continue
-                    previous = source.get(new)
-                    if not isinstance(previous, str) or not previous.strip():
-                        continue
-                    if new in spanish_before:
-                        spanish = spanish_before[new]
-                        if not isinstance(spanish, str) or not spanish.strip():
-                            continue
-                        discarded = ("es", spanish)
-                    if len(saved_destinations) != 1 + (discarded is not None):
-                        continue
-                elif saved_destinations:
-                    if len(languages) != 1 or len(saved_destinations) != 1:
-                        continue
-                    (destination_code, previous), = saved_destinations
-                    if destination_code != code or not isinstance(previous, str) or not previous.strip():
-                        continue
-                found.add((str(menu), str(index), code, old, new, previous, discarded))
+                previous = source.get(new)
+                if isinstance(wording, str) and wording.strip() and target.get(new) == wording:
+                    writes.append((code, previous))
+                elif new in target:
+                    break
+                elif isinstance(previous, str) and previous.strip():
+                    dormant.append((code, previous))
+            else:
+                for code, previous in writes:
+                    for discarded in dormant or [None]:
+                        found.add((str(menu), str(index), code, old, new, previous, discarded))
     return found
+
+
+def _same_search_heading_locales(a, b, old, new, old_labels, new_labels):
+    """Native generated and ordinary text agree on every named and default locale.
+
+    The order of named locales comes from the app. The default face of a
+    build uses its profile's language order. Compare the two independently,
+    including a blank value skipping the default merge.
+    """
+    fields = ("langs", "build_langs", "build_profiles", "translation_strategy")
+    empty = {"build_profiles": {}, "translation_strategy": "select-known"}
+    if any(a.get(field, empty.get(field)) != b.get(field, empty.get(field)) for field in fields):
+        return False
+    if a.get("translation_strategy", "select-known") != "select-known":
+        return False
+    if any(value is not None and not isinstance(value, str)
+           for labels in (old_labels, new_labels) for value in labels.values()):
+        return False
+
+    def texts(app, key, labels):
+        langs = app.get("langs") or []
+        builds = [app.get("build_langs") or langs]
+        builds.extend(profile["langs"] for profile in (app.get("build_profiles") or {}).values())
+        overrides = app.get("translations") or {}
+
+        def read(code, order):
+            saved = (overrides.get(code) or {}).get(key)
+            if isinstance(saved, str) and saved:
+                return saved
+            for candidate in (code, *order):
+                value = labels.get(candidate)
+                if value is not None:
+                    return value
+            return (labels[min(labels)] or "") if labels else ""
+
+        named = tuple(read(code, langs) for code in langs)
+        defaults = tuple(
+            next((wording.strip() for code in order if (wording := read(code, order)).strip()), "")
+            for order in builds
+        )
+        return named, defaults
+
+    return texts(a, old, old_labels) == texts(b, new, new_labels)
 
 def compare_sources(document, a, b, held_paths=frozenset(), suites=(None, None)) -> list[Difference]:
     """Every difference between two source answers of one app, A's and B's (the module's docstring)."""
@@ -511,3 +523,21 @@ def differences(document, records) -> list[Difference]:
             suites,
         )
     return found
+
+
+
+def search_guard_sites(document, records):
+    """Pair each raw authored field with the exact query published for that menu."""
+    from proof.checks import changes, proof2
+
+    sites = []
+    for name in sorted(document.exports):
+        a = observations.api_reads(records, name, "a", "authored")
+        b = observations.api_reads(records, name, "b", "published")
+        if a is None or b is None:
+            continue
+        authored = _source(a, f"{document.id}'s {name}/a authored read")
+        published = _source(b, f"{document.id}'s {name}/b published read")
+        sites.append(proof2.build_sites({}, authored))
+        sites.append(proof2.published_search_query_sites(published))
+    return changes.merged_sites(*sites)

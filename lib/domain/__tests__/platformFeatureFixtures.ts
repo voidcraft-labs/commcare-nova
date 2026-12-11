@@ -175,14 +175,17 @@ function calculated(calculate: string): BlueprintDoc {
 }
 
 /** The use of a hidden value's calculate, at the root of its expression. */
-function calculateUse(feature: PlatformFeatureId): PlatformFeatureUse {
+function calculateUse(
+	feature: PlatformFeatureId,
+	path: readonly (string | number)[] = [],
+): PlatformFeatureUse {
 	return {
 		feature,
 		owner: FIELD_OWNER,
 		site: {
 			kind: "expression",
 			ref: { entity: "field", uuid: FIXTURE_FIELD, slot: "calculate" },
-			path: [],
+			path,
 		},
 	};
 }
@@ -459,6 +462,24 @@ function advancedConnectionProducer(identifier: string): BlueprintDoc {
 	});
 }
 
+function advancedPropertyProducer(property: string): BlueprintDoc {
+	return survey([], {
+		configure(doc) {
+			doc.forms[FIXTURE_FORM].caseOperations = [
+				{
+					uuid: FIXTURE_OPEN,
+					id: "open_member",
+					action: "create",
+					caseType: "member",
+					name: term(literal("Member")),
+					target: { kind: "new" },
+					writes: [{ property, value: term(literal("Reviewed")) }],
+				},
+			];
+		},
+	});
+}
+
 export const PLATFORM_FEATURE_FIXTURES = {
 	"menu-layout": {
 		with: () =>
@@ -643,6 +664,30 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"caseSearchConfig.formsReadSearch",
 		),
 	},
+	"register-after-empty-search": {
+		with: () =>
+			caseApp({
+				searchInputs: [input("text")],
+				module: {
+					caseSearchConfig: { formsReadSearch: true },
+					caseListRegistrationForm: {
+						kind: "after-empty-search",
+						formUuid: REGISTER_FORM,
+					},
+				},
+				registrationMenu: true,
+			}),
+		without: () =>
+			caseApp({
+				searchInputs: [input("text")],
+				module: { caseSearchConfig: { formsReadSearch: true } },
+			}),
+		use: slotUse(
+			"register-after-empty-search",
+			MODULE_OWNER,
+			"caseListRegistrationForm",
+		),
+	},
 	"search-on-clear": {
 		with: () =>
 			caseApp({
@@ -681,6 +726,21 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		},
 		without: () => caseApp(),
 		use: slotUse("form-submit-wording", FORM_OWNER, "submitLabel"),
+	},
+	"form-submission-confirmation": {
+		with: () => {
+			const doc = caseApp();
+			doc.forms[FIXTURE_FORM].submissionConfirmation = {
+				text: "Visit recorded.",
+			};
+			return doc;
+		},
+		without: () => caseApp(),
+		use: slotUse(
+			"form-submission-confirmation",
+			FORM_OWNER,
+			"submissionConfirmation",
+		),
 	},
 	"auto-select-confirm": {
 		with: () => {
@@ -783,6 +843,45 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			}),
 		without: () => followupCalculated("0"),
 		use: calculateUse("case-list-lookup-count"),
+	},
+	"case-list-lookup-optional-counts": {
+		with: () =>
+			caseApp({
+				fields: [
+					f({
+						kind: "hidden",
+						id: "value",
+						uuid: FIXTURE_FIELD,
+						calculate: {
+							kind: "count",
+							via: { kind: "case-list-lookup-counts" },
+						},
+					}),
+				],
+			}),
+		without: () => followupCalculated("0"),
+		use: calculateUse("case-list-lookup-optional-counts"),
+	},
+	"case-list-lookup-values": {
+		with: () =>
+			caseApp({
+				fields: [
+					f({
+						kind: "hidden",
+						id: "value",
+						uuid: FIXTURE_FIELD,
+						calculate: {
+							kind: "count",
+							via: {
+								kind: "case-list-lookup-counts",
+								includesOpeningValue: true,
+							},
+						},
+					}),
+				],
+			}),
+		without: () => followupCalculated("0"),
+		use: calculateUse("case-list-lookup-values", ["count", "via"]),
 	},
 	"case-list-search-text": {
 		with: () =>
@@ -1100,6 +1199,15 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"answer-root-name-requires-android",
 			FORM_OWNER,
 			"dataRootName",
+		),
+	},
+	"advanced-case-property-name-requires-android": {
+		with: () => advancedPropertyProducer("aЖ١"),
+		without: () => advancedPropertyProducer("aZ1"),
+		use: slotUse(
+			"advanced-case-property-name-requires-android",
+			FORM_OWNER,
+			`caseOperations[${FIXTURE_OPEN}].writes[0]`,
 		),
 	},
 	"advanced-index-name-requires-android": {
@@ -1565,6 +1673,27 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		without: () => caseApp({ list: tiled({ verticalAlign: "middle" }) }),
 		use: slotUse("tile-grouping", MODULE_OWNER, "caseListConfig.tile.grouping"),
 	},
+	"web-tile-connection-name": {
+		with: () =>
+			caseApp({
+				list: (config) => {
+					tiled({ verticalAlign: "middle" })(config);
+					config.tile = { grouping: { identifier: "ʰ", headerRows: 1 } };
+				},
+			}),
+		without: () =>
+			caseApp({
+				list: (config) => {
+					tiled({ verticalAlign: "middle" })(config);
+					config.tile = { grouping: { identifier: "parent", headerRows: 1 } };
+				},
+			}),
+		use: slotUse(
+			"web-tile-connection-name",
+			MODULE_OWNER,
+			"caseListConfig.tile.grouping.identifier",
+		),
+	},
 	"case-list-faster-loading": {
 		with: () =>
 			caseApp({
@@ -1898,6 +2027,40 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"caseListConfig.searchInputs[0].kind",
 		),
 	},
+	"search-choice-translation-label": {
+		with: () => {
+			const tableId = lookupTableIdSchema.parse(
+				"018f0000-0000-7000-8000-0000000000a1",
+			);
+			return caseApp({
+				searchInputs: [
+					simpleSearchInputDef(
+						FIXTURE_INPUT,
+						"region",
+						"Region",
+						"select",
+						"status",
+						{
+							options: {
+								kind: "query",
+								tableId,
+								rows: { kind: "table-rows", tableId, where: [] },
+								rowLabel: term({ kind: "choice-row-node" }),
+								rowValue: term({ kind: "choice-row-node" }),
+								labelAsTranslationId: true,
+							},
+						},
+					),
+				],
+			});
+		},
+		without: () => caseApp({ searchInputs: [input("text")] }),
+		use: slotUse(
+			"search-choice-translation-label",
+			INPUT_OWNER,
+			"caseListConfig.searchInputs[0].options",
+		),
+	},
 	"search-screen-text": {
 		with: () =>
 			caseApp({
@@ -1923,6 +2086,40 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			INPUT_OWNER,
 			"caseListConfig.searchInputs[0].required",
 		),
+	},
+	"search-original-validation-context": {
+		with: () =>
+			caseApp({
+				searchInputs: [
+					input("text", {
+						validation: {
+							rule: eq(
+								{
+									kind: "input",
+									searchInputUuid: FIXTURE_INPUT,
+									originalSearchContext: true,
+								},
+								literal("Ready"),
+							),
+						},
+					}),
+				],
+			}),
+		without: () => caseApp({ searchInputs: [input("text")] }),
+		use: {
+			feature: "search-original-validation-context",
+			owner: INPUT_OWNER,
+			site: {
+				kind: "expression",
+				ref: {
+					entity: "module",
+					uuid: FIXTURE_MODULE,
+					slot: "search_input_validation_rule",
+					member: { searchInputUuid: FIXTURE_INPUT },
+				},
+				path: ["left"],
+			},
+		},
 	},
 	"search-starting-dates": {
 		with: () =>
@@ -1980,6 +2177,68 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		without: () => caseApp({ searchInputs: [input("text")] }),
 		use: slotUse(
 			"search-field-groups",
+			MODULE_OWNER,
+			"caseListConfig.searchInputGroups",
+		),
+	},
+	"search-unmatched-heading": {
+		with: () =>
+			caseApp({
+				module: { caseSearchConfig: {} },
+				searchInputs: [{ ...input("text"), savedGroupKey: "ungrouped" }],
+				list: (config) => {
+					config.searchInputGroups = [
+						{ uuid: testUuid("unmatched-heading"), label: "Personal details" },
+					];
+				},
+			}),
+		without: () =>
+			caseApp({
+				module: { caseSearchConfig: {} },
+				searchInputs: [{ ...input("text"), savedGroupKey: "ungrouped" }],
+			}),
+		use: slotUse(
+			"search-unmatched-heading",
+			MODULE_OWNER,
+			"caseListConfig.searchInputGroups",
+		),
+	},
+	"search-missing-heading-wording": {
+		with: () => {
+			const group = testUuid("heading-without-wording");
+			return caseApp({
+				module: { caseSearchConfig: {} },
+				searchInputs: [{ ...input("text"), group }],
+				list: (config) => {
+					config.searchInputGroups = [
+						{
+							uuid: group,
+							label: "Personal details",
+							savedGroupKey: "heading_association",
+							savedLabelKey: "heading_caption",
+						},
+					];
+				},
+			});
+		},
+		without: () => {
+			const group = testUuid("heading-with-wording");
+			return caseApp({
+				module: { caseSearchConfig: {} },
+				searchInputs: [{ ...input("text"), group }],
+				list: (config) => {
+					config.searchInputGroups = [
+						{
+							uuid: group,
+							label: "Personal details",
+							savedGroupKey: "heading_association",
+						},
+					];
+				},
+			});
+		},
+		use: slotUse(
+			"search-missing-heading-wording",
 			MODULE_OWNER,
 			"caseListConfig.searchInputGroups",
 		),

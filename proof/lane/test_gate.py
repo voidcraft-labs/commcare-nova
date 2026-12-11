@@ -250,6 +250,40 @@ def test_the_gate_fails_a_failed_item_and_one_whose_setup_or_teardown_failed(tmp
         assert _run(*_lane(tmp_path / outcome, outcome=outcome))["sections"]["tests"]["holds"], outcome
 
 
+def test_the_gate_names_every_failing_item_once_with_each_outcome_it_ended_in(tmp_path):
+    """The aggregate is where a run's failures are read, so its tests section names every failing item, past any
+    count a log would cut, and each once, however many counted runs failed it (here a document's group and a
+    package group that collected the same item), with every outcome it ended in. The plausible failures: a list
+    cut at its first few dozen, which hid most of a run's failures, and one item listed once per run."""
+    output, queue, committed = _lane(tmp_path)
+    nodes = [f"checks/test_bar.py::test[d{index:02}]" for index in range(60)]
+    shared = nodes[0]
+    package = lane_blocks.Block(lane_blocks.block_id(["proof/checks"]), 1.0, (lane_blocks.QueuedGroup("proof/checks"),))
+    record = lane_blocks.group_record(
+        group="proof/checks", fresh=False, collected=nodes, outcomes=dict.fromkeys(nodes, "failed"), worker=1
+    )
+    lane_blocks.write_json(
+        lane_blocks.block_dir(output, package.id) / lane_blocks.MANIFEST,
+        lane_blocks.manifest(package, phase="main", shard="s1", groups=[record]),
+    )
+    document = lane_blocks.block_dir(output, lane_blocks.block_id(["corpus:a"])) / lane_blocks.MANIFEST
+    manifest = json.loads(document.read_text())
+    manifest["groups"][0]["collected"] = [shared]
+    manifest["groups"][0]["outcomes"] = {shared: "error"}
+    document.write_text(json.dumps(manifest))
+    value = json.loads(queue.read_text())
+    value["blocks"].append(lane_blocks.queue_json(lane_blocks.Queue((package,)))["blocks"][0])
+    queue.write_text(json.dumps(value))
+
+    tests = _run(output, queue, committed)["sections"]["tests"]
+    assert not tests["holds"]
+    assert tests["problems"][0] == "60 distinct items of the 62 run failed:"
+    listed = tests["problems"][1:]
+    assert listed == [f"  {shared} (error, failed)"] + [f"  {node} (failed)" for node in nodes[1:]]
+    # The job summary lists them all too.
+    assert all(line.strip() in gate._markdown({"sections": {"tests": tests}}) for line in listed)
+
+
 def test_the_gate_fails_a_difference_the_register_does_not_hold(tmp_path):
     difference = {
         "check": "bar",

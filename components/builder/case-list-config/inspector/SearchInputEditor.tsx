@@ -46,7 +46,14 @@ import tablerDatabase from "@iconify-icons/tabler/database";
 import tablerExclamationCircle from "@iconify-icons/tabler/exclamation-circle";
 import tablerPlus from "@iconify-icons/tabler/plus";
 import tablerWand from "@iconify-icons/tabler/wand";
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type RefObject,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	type SearchableChoice,
 	SearchableChoiceCombobox,
@@ -54,6 +61,8 @@ import {
 import { ToggleRow } from "@/components/builder/inspector/inspectorChrome";
 import { useSourceLanguageBehindLens } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { ControlWording } from "@/components/builder/localization/ControlWording";
+import { useBuilderLookupCatalog } from "@/components/builder/lookup/BuilderLookupCatalogProvider";
+import { LookupChoiceNameOption } from "@/components/builder/lookup/LookupChoiceNameOption";
 import { firstComparisonDefault } from "@/components/builder/shared/cards/comparisonSeed";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
 import { editorAxesOf } from "@/components/builder/shared/editorAxes";
@@ -64,6 +73,7 @@ import {
 import type { PredicateEditContext } from "@/components/builder/shared/editorSchemas";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { InlineError } from "@/components/builder/shared/primitives/CardShell";
+import { XPathField } from "@/components/builder/XPathField";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -88,9 +98,17 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
+import { Label } from "@/components/shadcn/label";
+import {
+	Select,
+	SelectContent,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/shadcn/select";
 import { fixedSearchRangeDates } from "@/lib/doc/expressionText";
 import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
+import { useModule } from "@/lib/doc/hooks/useEntity";
 import {
 	useExpressionSlotContext,
 	useExpressionSlotContextBuilder,
@@ -101,17 +119,28 @@ import {
 } from "@/lib/doc/hooks/usePlatformNotes";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import {
+	useExpressionEditorContext,
+	useExpressionProjection,
+	useParseFormExpression,
+} from "@/lib/doc/hooks/useXPathSlots";
+import {
+	type AddressSearchInput,
 	advancedSearchInputDef,
 	applicableSearchModes,
 	type CaseProperty,
 	type CasePropertyDataType,
 	type CaseType,
 	COMMCARE_SEARCH_INVALID_MESSAGE,
+	type CommitOutcome,
+	canSubscribeToSearchAddress,
 	DEFAULT_SEARCH_MODE_KIND,
 	effectiveDataType,
+	isSelectSearchInput,
 	isSelectSearchInputType,
 	type LookupOptionsSource,
 	multiSelectSearchInputRefusal,
+	type OrdinarySearchInputOptions,
+	type QueriedSearchInputOptions,
 	SEARCH_ADDRESS_PARTS,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
 	SEARCH_INPUT_TYPE_PROPERTY_TYPES,
@@ -119,15 +148,22 @@ import {
 	SEARCH_MODE_PROPERTY_TYPES,
 	type SearchAddressReceiver,
 	type SearchInputDef,
+	type SearchInputGroup,
+	type SearchInputLookupOptions,
 	type SearchInputMode,
 	type SearchInputRequired,
 	type SearchInputType,
 	type SearchInputValidation,
 	type SelectSearchInputType,
 	type SimpleSearchInputDef,
+	sameSearchAddressEvent,
+	searchAddressReceiveExpression,
+	searchAddressReceiverSources,
 	searchInputDefault,
+	searchInputLookupSortColumnId,
 	searchInputNameRefusal,
 	searchInputOptions,
+	searchInputRequestKey,
 	simpleSearchInputDef,
 	type UserProperty,
 	type Uuid,
@@ -140,12 +176,14 @@ import {
 	type ExpressionSlotRef,
 	type RelationPath,
 	relationStep,
+	tableColumn,
+	term,
 } from "@/lib/domain/expression";
 import { languageDisplayLabel } from "@/lib/domain/languageRegistry";
 import {
 	hiddenSearchFieldRefusal,
 	parentPathSearchRequestKey,
-	parentPathSearchSettingsFit,
+	projectSearchOf,
 	projectSpaceMatchingFits,
 	searchForBlankRefusal,
 	takesMultipleSearchChoices,
@@ -164,6 +202,7 @@ import {
 	propertyTypeLabel,
 } from "@/lib/domain/propertyDisplay";
 import { isDeviceOnlyCaseProperty } from "@/lib/domain/standardCaseProperties";
+import { useCanEdit } from "@/lib/session/hooks";
 import { DISCLOSURE_ROW_CLS } from "@/lib/styles";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
 import {
@@ -188,11 +227,14 @@ import {
 	SEARCH_INPUT_TYPE_LABELS,
 	SEARCH_MODE_DESCRIPTIONS,
 	SEARCH_MODE_LABELS,
+	searchFieldBlankRefusal,
 	searchFieldCandidateRefusal,
 	searchInputDecls,
 	seedCustomCondition,
 	seedDefaultExpression,
 	typeCandidate,
+	withAddressPickerChange,
+	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
 import {
@@ -221,10 +263,16 @@ export interface SearchInputEditorProps {
 	 *  check and the `input(...)` references the inner editors may
 	 *  resolve. */
 	readonly siblings: readonly SearchInputDef[];
+	readonly groups?: readonly SearchInputGroup[];
 	readonly caseTypes: readonly CaseType[];
 	readonly currentCaseType: string;
 	readonly userProperties?: readonly UserProperty[];
-	readonly onChange: (next: SearchInputDef) => void;
+	/** Saves `next` in place of this field, and each of `alsoChanged` in place
+	 *  of the sibling with its id, in one edit. */
+	readonly onChange: (
+		next: SearchInputDef,
+		alsoChanged?: readonly SearchInputDef[],
+	) => CommitOutcome | undefined;
 	/** Opens one of this field's conditions in the center-canvas workbench:
 	 *  the custom match, the required condition, or the check rule. */
 	readonly onEditCondition: (slot: SearchConditionSlot) => void;
@@ -284,7 +332,7 @@ function SearchInputPlatformNotes({
  *  or a non-canonical relation walk authored elsewhere (chat, MCP). */
 type BindingScope = "self" | "parent" | "custom";
 
-type TransitionFocus = "binding" | "type" | "match";
+type TransitionFocus = "binding" | "type" | "match" | "address";
 
 interface PendingInputTransition {
 	readonly source: SearchInputDef;
@@ -326,8 +374,15 @@ function classifyVia(via: RelationPath | undefined): BindingScope {
  */
 export function SearchInputEditor(props: SearchInputEditorProps) {
 	if (props.value.kind === "hidden") {
+		const value = props.value;
 		return (
 			<div className="space-y-5">
+				{value.startingValueInactive && value.value !== undefined && (
+					<p className="text-sm">
+						The connected project space keeps this value saved and leaves the
+						field empty when Search opens.
+					</p>
+				)}
 				<HiddenSearchValueEditor
 					moduleUuid={props.moduleUuid}
 					value={props.value}
@@ -338,6 +393,19 @@ export function SearchInputEditor(props: SearchInputEditorProps) {
 					userProperties={props.userProperties}
 					onChange={props.onChange}
 				/>
+				<AddressFillSetting
+					hidden
+					inputs={props.siblings}
+					receiver={value.addressReceiver}
+					review={props.addressRemovalReview}
+					onChange={(addressReceiver) => {
+						const { addressReceiver: _previous, ...input } = value;
+						props.onChange({
+							...input,
+							...(addressReceiver && { addressReceiver }),
+						});
+					}}
+				/>
 				<SearchInputPlatformNotes
 					moduleUuid={props.moduleUuid}
 					inputUuid={props.value.uuid}
@@ -345,35 +413,158 @@ export function SearchInputEditor(props: SearchInputEditorProps) {
 			</div>
 		);
 	}
-	if (props.value.kind === "address") {
-		const input = props.value;
-		return (
-			<div className="space-y-5">
-				{props.moduleUuid && <ControlWording owner={input.uuid} />}
-				<FieldRow label="Label">
-					<BlurCommitTextInput
-						value={input.label}
-						onCommit={(label) => props.onChange({ ...input, label })}
-						ariaLabel="Address search label"
-					/>
-				</FieldRow>
-				<FieldRow label="Hint">
-					<BlurCommitTextInput
-						value={input.hint ?? ""}
-						onCommit={(hint) =>
-							props.onChange({ ...input, hint: hint.trim() || undefined })
-						}
-						ariaLabel="Address search hint"
-					/>
-				</FieldRow>
-				<SearchInputPlatformNotes
-					moduleUuid={props.moduleUuid}
-					inputUuid={input.uuid}
-				/>
-			</div>
-		);
-	}
+	if (props.value.kind === "address")
+		return <AddressPickerEditor {...props} value={props.value} />;
 	return <VisibleSearchInputEditor {...props} value={props.value} />;
+}
+
+/**
+ * Inspector body for an address picker. Showing the picker or its blank
+ * checkbox makes the box tick each hidden choice field that receives its
+ * address, so where such a field can't search for blank
+ * (`withAddressPickerChange`), the change names those fields and turns their
+ * Also find blank off in the same edit, as the receiver's own side does.
+ */
+function AddressPickerEditor(
+	props: Omit<SearchInputEditorProps, "value"> & {
+		readonly value: AddressSearchInput;
+	},
+) {
+	const input = props.value;
+	const [pending, setPending] = useState<{
+		readonly source: AddressSearchInput;
+		readonly change: ReturnType<typeof withAddressPickerChange>;
+		readonly title: string;
+	} | null>(null);
+	const change = (next: AddressSearchInput, title: string) => {
+		const result = withAddressPickerChange(next, props.siblings);
+		if (result.turnedOff.length === 0) {
+			props.onChange(next);
+			return;
+		}
+		setPending({ source: input, change: result, title });
+	};
+	const turnedOff = pending?.change.turnedOff ?? [];
+	const names = new Intl.ListFormat("en", {
+		style: "long",
+		type: "conjunction",
+	}).format(turnedOff.map(({ row }) => `“${row.label || row.name}”`));
+	const description =
+		turnedOff.length === 0
+			? ""
+			: [
+					`Also find blank will be turned off on ${names}. In Web Apps, this picker’s blank checkbox ticks ${turnedOff.length === 1 ? "that hidden field once its" : "those hidden fields once their"} choices refresh.`,
+					...new Set(turnedOff.map(({ reason }) => reason)),
+					"You can undo this change.",
+				].join(" ");
+	return (
+		<div className="space-y-5">
+			{props.moduleUuid && <ControlWording owner={input.uuid} />}
+			<FieldRow label="Label">
+				<BlurCommitTextInput
+					value={input.label}
+					onCommit={(label) => props.onChange({ ...input, label })}
+					ariaLabel="Address search label"
+				/>
+			</FieldRow>
+			<FieldRow label="Hint">
+				<BlurCommitTextInput
+					value={input.hint ?? ""}
+					onCommit={(hint) =>
+						props.onChange({ ...input, hint: hint.trim() || undefined })
+					}
+					ariaLabel="Address search hint"
+				/>
+			</FieldRow>
+			<ToggleRow
+				label="Hide the address picker"
+				description="Web Apps keeps the picker’s settings and hides it from workers."
+				checked={input.hidden === true}
+				onChange={(hidden) => {
+					const { hidden: _hidden, ...shown } = input;
+					change(
+						hidden ? { ...shown, hidden: true } : shown,
+						"Show the address picker?",
+					);
+				}}
+			/>
+
+			<ToggleRow
+				label="Show the blank checkbox"
+				description="The picker’s box can also mark connected fields to include blank answers when Web Apps refreshes them."
+				checked={input.allowBlank === true}
+				onChange={(enabled) => {
+					const { allowBlank: _blank, ...rest } = input;
+					change(
+						enabled ? { ...rest, allowBlank: true } : rest,
+						"Show the blank checkbox?",
+					);
+				}}
+			/>
+			<DefaultValueSlot
+				slot={
+					props.moduleUuid
+						? {
+								entity: "module",
+								uuid: props.moduleUuid,
+								slot: "search_input_default",
+								member: { searchInputUuid: input.uuid },
+							}
+						: undefined
+				}
+				candidate={input}
+				value={searchInputDefault(input)}
+				inputType="text"
+				caseTypes={props.caseTypes}
+				currentCaseType={props.currentCaseType}
+				userProperties={props.userProperties ?? []}
+				rowIndex={props.index}
+				onChange={(next) => {
+					const { savedDefault: _saved, ...rest } = input;
+					props.onChange({ ...rest, default: next });
+				}}
+			/>
+			<SearchInputPlatformNotes
+				moduleUuid={props.moduleUuid}
+				inputUuid={input.uuid}
+			/>
+			<AlertDialog
+				open={pending !== null}
+				onOpenChange={(open) => {
+					if (!open) setPending(null);
+				}}
+			>
+				<AlertDialogContent className="text-left">
+					<AlertDialogHeader>
+						<AlertDialogTitle>{pending?.title}</AlertDialogTitle>
+						<AlertDialogDescription className="text-left">
+							{description}
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							variant="destructive"
+							onClick={() => {
+								const confirmed = pending;
+								setPending(null);
+								if (
+									confirmed !== null &&
+									searchInputsMatch(confirmed.source, input)
+								)
+									props.onChange(
+										confirmed.change.picker,
+										confirmed.change.turnedOff.map(({ row }) => row),
+									);
+							}}
+						>
+							Change
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+		</div>
+	);
 }
 
 interface VisibleSearchInputEditorProps
@@ -382,6 +573,7 @@ interface VisibleSearchInputEditorProps
 }
 
 function AddressFillSetting({
+	hidden,
 	inputs,
 	receiver,
 	onChange,
@@ -391,6 +583,7 @@ function AddressFillSetting({
 	readonly receiver: SearchAddressReceiver | undefined;
 	readonly onChange: (receiver: SearchAddressReceiver | undefined) => void;
 	readonly review?: SearchInputEditorProps["addressRemovalReview"];
+	readonly hidden?: boolean;
 }) {
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const reviewToken = review?.token;
@@ -399,19 +592,71 @@ function AddressFillSetting({
 		const frame = requestAnimationFrame(() => triggerRef.current?.focus());
 		return () => cancelAnimationFrame(frame);
 	}, [reviewToken]);
-	const addresses = inputs.filter((input) => input.kind === "address");
+	const addresses = inputs.filter(
+		(input) =>
+			input.kind === "address" && canSubscribeToSearchAddress(input.name),
+	);
 	if (addresses.length === 0 && receiver === undefined && review === undefined)
 		return null;
-	const linked = receiver?.kind === "address" ? receiver : undefined;
+	const linked =
+		receiver?.kind === "address" || receiver?.kind === "address-events"
+			? receiver
+			: undefined;
+	const subscriptionFor = (picker: SearchInputDef) => {
+		const otherSources = addresses
+			.filter(
+				(input) =>
+					input.uuid !== picker.uuid &&
+					sameSearchAddressEvent(input.name, picker.name),
+			)
+			.map(({ uuid }) => uuid);
+		return {
+			kind: "picker" as const,
+			source: picker.uuid,
+			...(otherSources.length > 0 && { otherSources, eventName: picker.name }),
+		};
+	};
+	const sourceIds = searchAddressReceiverSources(receiver);
+	const selection = addresses.filter((input) => sourceIds.includes(input.uuid));
+	const selector = searchAddressReceiveExpression(receiver, inputs);
 	const clearing = receiver?.kind === "address-clear" ? receiver : undefined;
-	const source = addresses.find(
-		(input) => input.uuid === (linked?.source ?? clearing?.source),
+	const group = linked
+		? inputs.filter(
+				(input) =>
+					input.kind !== "address" &&
+					searchAddressReceiveExpression(input.addressReceiver, inputs) ===
+						selector,
+			)
+		: [];
+	const first = group[0];
+	const assignsPosition =
+		first &&
+		first.kind !== "hidden" &&
+		first.kind !== "address" &&
+		first.type === "select" &&
+		!group.some(
+			(input) =>
+				input.kind === "hidden" ||
+				(input.kind !== "address" && input.type === "text"),
+		);
+	const source = selection.length === 1 ? selection[0] : undefined;
+	const removable = selection.filter(
+		(picker) => !subscriptionFor(picker).otherSources?.length,
 	);
-	const label = source?.label || source?.name;
+	const label = selection.length
+		? selection.map((input) => input.label || input.name).join(", ")
+		: undefined;
+	const additional = addresses.filter(
+		(input) => !sourceIds.includes(input.uuid),
+	);
 	const savedTopic =
 		receiver?.kind === "unsubscribed" || receiver?.kind === "unsubscribed-topic"
 			? receiver.topic
-			: undefined;
+			: receiver?.kind === "dormant-subscription"
+				? receiver.selector
+				: receiver?.kind === "address-events" && selection.length === 0
+					? selector
+					: undefined;
 	return (
 		<FieldRow
 			label="Fill from an address"
@@ -419,10 +664,27 @@ function AddressFillSetting({
 				clearing
 					? "Picking or clearing this address clears the answer in Web Apps."
 					: savedTopic === undefined
-						? "Workers can still edit the answer in Web Apps."
+						? hidden
+							? "Picking an address fills this hidden answer in Web Apps."
+							: "Workers can still edit the answer in Web Apps."
 						: "This saved topic has no address field to fill the answer. You can choose a field below."
 			}
 		>
+			{group.length > 1 && (
+				<p className="text-sm text-muted-foreground">
+					These fields receive the address together in Web Apps. A text field
+					gives the group the address text. When all fields are choices, their
+					labels are matched together and the first field determines the
+					selection.
+				</p>
+			)}
+			{assignsPosition && (
+				<p className="text-sm text-muted-foreground">
+					Web Apps fills the saved value matching the label’s position, starting
+					at 0. This can select a different choice or clear the field. When no
+					label matches uniquely, Web Apps looks for the value -1.
+				</p>
+			)}
 			{review && (
 				<p className="text-[12px] text-nova-text-muted">
 					Choose No address field or another address field to remove the link to{" "}
@@ -438,20 +700,31 @@ function AddressFillSetting({
 				</DropdownMenuTrigger>
 				<DropdownMenuContent>
 					<DropdownMenuRadioGroup
-						value={source?.uuid ?? savedTopic ?? ""}
+						value={source?.uuid ?? savedTopic ?? (receiver ? "linked" : "")}
 						onValueChange={(choice) => {
+							if (choice === source?.uuid) return;
 							const selected = addresses.find((input) => input.uuid === choice);
-							onChange(
-								selected === undefined
-									? undefined
-									: clearing
-										? { ...clearing, source: selected.uuid }
-										: {
-												kind: "address",
-												source: selected.uuid,
-												parts: linked?.parts ?? ["city"],
-											},
-							);
+							if (!selected) {
+								onChange(undefined);
+								return;
+							}
+							const event = subscriptionFor(selected);
+							const parts =
+								linked?.parts ?? (clearing ? [clearing.component] : ["city"]);
+							const suffix = linked?.suffix ?? clearing?.suffix;
+							const fields = { parts, ...(suffix !== undefined && { suffix }) };
+							if (event.otherSources) {
+								onChange({
+									kind: "address-events",
+									subscriptions: [{ before: "", event }],
+									trailingSpace: "",
+									...fields,
+								});
+							} else if (clearing) {
+								onChange({ ...clearing, source: selected.uuid });
+							} else {
+								onChange({ kind: "address", source: selected.uuid, ...fields });
+							}
 						}}
 					>
 						<DropdownMenuRadioItem value="" closeOnClick>
@@ -469,6 +742,115 @@ function AddressFillSetting({
 					</DropdownMenuRadioGroup>
 				</DropdownMenuContent>
 			</DropdownMenu>
+			{linked?.kind === "address-events" &&
+				selection.length > 1 &&
+				removable.length > 0 && (
+					<DropdownMenu>
+						<DropdownMenuTrigger
+							render={<Button type="button" variant="ghost" />}
+						>
+							Remove an address field
+						</DropdownMenuTrigger>
+						<DropdownMenuContent>
+							<DropdownMenuRadioGroup
+								value=""
+								onValueChange={(choice) => {
+									const subscriptions = linked.subscriptions.filter(
+										({ event }) =>
+											event.kind !== "picker" || event.source !== choice,
+									);
+									const [remaining] = subscriptions;
+									if (
+										subscriptions.length === 1 &&
+										remaining?.event.kind === "picker" &&
+										remaining.event.namespace === undefined &&
+										remaining.event.otherSources === undefined &&
+										remaining.event.eventName === undefined &&
+										remaining.before === "" &&
+										linked.trailingSpace === ""
+									) {
+										onChange({
+											kind: "address",
+											source: remaining.event.source,
+											parts: linked.parts,
+											...(linked.suffix === undefined
+												? {}
+												: { suffix: linked.suffix }),
+										});
+									} else if (subscriptions.length > 0) {
+										onChange({ ...linked, subscriptions });
+									}
+								}}
+							>
+								{removable.map((input) => (
+									<DropdownMenuRadioItem
+										key={input.uuid}
+										value={input.uuid}
+										closeOnClick
+									>
+										{input.label || input.name}
+									</DropdownMenuRadioItem>
+								))}
+							</DropdownMenuRadioGroup>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				)}
+			{linked && additional.length > 0 && (
+				<DropdownMenu>
+					<DropdownMenuTrigger
+						render={<Button type="button" variant="ghost" />}
+					>
+						Add another address field
+					</DropdownMenuTrigger>
+					<DropdownMenuContent>
+						<DropdownMenuRadioGroup
+							value=""
+							onValueChange={(choice) => {
+								const added = additional.find((input) => input.uuid === choice);
+								if (!added) return;
+								const subscriptions =
+									linked.kind === "address-events"
+										? linked.subscriptions
+										: [
+												{
+													before: "",
+													event: {
+														kind: "picker" as const,
+														source: linked.source,
+													},
+												},
+											];
+								onChange({
+									kind: "address-events",
+									parts: linked.parts,
+									...(linked.suffix !== undefined && { suffix: linked.suffix }),
+									subscriptions: [
+										...subscriptions,
+										{
+											before: " ",
+											event: subscriptionFor(added),
+										},
+									],
+									trailingSpace:
+										linked.kind === "address-events"
+											? linked.trailingSpace
+											: "",
+								});
+							}}
+						>
+							{additional.map((input) => (
+								<DropdownMenuRadioItem
+									key={input.uuid}
+									value={input.uuid}
+									closeOnClick
+								>
+									{input.label || input.name}
+								</DropdownMenuRadioItem>
+							))}
+						</DropdownMenuRadioGroup>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			)}
 			{review && (
 				<Button
 					type="button"
@@ -480,7 +862,9 @@ function AddressFillSetting({
 				</Button>
 			)}
 			{linked?.parts.map((part, index) => (
-				<DropdownMenu key={part}>
+				<DropdownMenu
+					key={`${part}-${linked.parts.slice(0, index).filter((value) => value === part).length}`}
+				>
 					<DropdownMenuTrigger
 						render={<Button type="button" variant="outline" />}
 					>
@@ -520,35 +904,36 @@ function AddressFillSetting({
 					</DropdownMenuContent>
 				</DropdownMenu>
 			))}
-			{linked && linked.parts.length < SEARCH_ADDRESS_PARTS.length && (
-				<DropdownMenu>
-					<DropdownMenuTrigger
-						render={<Button type="button" variant="ghost" />}
-					>
-						Add fallback
-					</DropdownMenuTrigger>
-					<DropdownMenuContent>
-						<DropdownMenuRadioGroup
-							value=""
-							onValueChange={(choice) => {
-								const part = SEARCH_ADDRESS_PARTS.find(
-									(value) => value === choice,
-								);
-								if (part !== undefined)
-									onChange({ ...linked, parts: [...linked.parts, part] });
-							}}
+			{linked &&
+				SEARCH_ADDRESS_PARTS.some((part) => !linked.parts.includes(part)) && (
+					<DropdownMenu>
+						<DropdownMenuTrigger
+							render={<Button type="button" variant="ghost" />}
 						>
-							{SEARCH_ADDRESS_PARTS.filter(
-								(value) => !linked.parts.includes(value),
-							).map((value) => (
-								<DropdownMenuRadioItem key={value} value={value}>
-									{value.replaceAll("_", " ")}
-								</DropdownMenuRadioItem>
-							))}
-						</DropdownMenuRadioGroup>
-					</DropdownMenuContent>
-				</DropdownMenu>
-			)}
+							Add fallback
+						</DropdownMenuTrigger>
+						<DropdownMenuContent>
+							<DropdownMenuRadioGroup
+								value=""
+								onValueChange={(choice) => {
+									const part = SEARCH_ADDRESS_PARTS.find(
+										(value) => value === choice,
+									);
+									if (part !== undefined)
+										onChange({ ...linked, parts: [...linked.parts, part] });
+								}}
+							>
+								{SEARCH_ADDRESS_PARTS.filter(
+									(value) => !linked.parts.includes(value),
+								).map((value) => (
+									<DropdownMenuRadioItem key={value} value={value}>
+										{value.replaceAll("_", " ")}
+									</DropdownMenuRadioItem>
+								))}
+							</DropdownMenuRadioGroup>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				)}
 		</FieldRow>
 	);
 }
@@ -559,12 +944,36 @@ function VisibleSearchInputEditor({
 	value,
 	index,
 	siblings,
+	groups = [],
 	caseTypes,
 	currentCaseType,
 	userProperties = [],
 	onChange,
 	onEditCondition,
 }: VisibleSearchInputEditorProps) {
+	const hintSuppliesCaption = (candidate: VisibleSearchInputDef) => {
+		const hintKey = `${searchInputRequestKey(candidate)}.hint`;
+		return (
+			siblings.some((input) => searchInputRequestKey(input) === hintKey) ||
+			groups.some((group) => group.savedGroupKey === hintKey)
+		);
+	};
+	const hiddenFieldRefusal = (candidate: VisibleSearchInputDef) =>
+		hiddenSearchFieldRefusal(candidate, hintSuppliesCaption(candidate));
+	function rebuild(
+		row: SimpleSearchInputDef,
+		patch: RowPatch,
+	): SimpleSearchInputDef;
+	function rebuild(
+		row: VisibleSearchInputDef,
+		patch: RowPatch,
+	): VisibleSearchInputDef;
+	function rebuild(
+		row: VisibleSearchInputDef,
+		patch: RowPatch,
+	): VisibleSearchInputDef {
+		return rebuildRow(row, patch, siblings);
+	}
 	const [pendingStandardReplacement, setPendingStandardReplacement] =
 		useState<PendingStandardReplacement | null>(null);
 	const [pendingInputTransition, setPendingInputTransition] =
@@ -580,6 +989,8 @@ function VisibleSearchInputEditor({
 	const typeTriggerRef = useRef<HTMLButtonElement>(null);
 	const matchTriggerRef = useRef<HTMLButtonElement>(null);
 	const projectProse = useProseProjection();
+	const usesProjectSearch =
+		projectSearchOf(useModule(moduleUuid)) !== undefined;
 	const parentKey = parentPathSearchRequestKey(value);
 	const parentCandidate =
 		value.kind === "simple"
@@ -651,9 +1062,8 @@ function VisibleSearchInputEditor({
 
 	/* A rename the gate would refuse is held with its reason instead of
 	 * bouncing off the gate: a name outside the Search field name grammar
-	 * (`searchInputNameRefusal`, the schema's own sentence), and on a
-	 * multiple-choice field a name that is not the property it searches,
-	 * since such a field matches only then (`multiSelectSearchInputRefusal`). */
+	 * (`searchInputNameRefusal`, the schema's own sentence), or a name that
+	 * would stop a multiple-choice field sending all its values. */
 	const [nameRefusal, setNameRefusal] = useState<string | null>(null);
 	const setName = (name: string) => {
 		// An empty name is the row's own empty state, which the row says below.
@@ -673,14 +1083,14 @@ function VisibleSearchInputEditor({
 		// A hidden text field searches the property of its own name.
 		const hiddenRefusal =
 			value.hidden === true
-				? hiddenSearchFieldRefusal(rebuildRow(value, { name }))
+				? hiddenFieldRefusal(rebuild(value, { name }))
 				: undefined;
 		if (hiddenRefusal !== undefined) {
 			setNameRefusal(hiddenRefusal);
 			return;
 		}
 		setNameRefusal(null);
-		onChange(rebuildRow(value, { name }));
+		onChange(rebuild(value, { name }));
 	};
 	/* The reason a multiple-choice widget is withheld from this row, if any:
 	 * the same verdict the commit gate applies. */
@@ -703,7 +1113,7 @@ function VisibleSearchInputEditor({
 		}
 		return refusals;
 	}, [platforms, value.type]);
-	const setLabel = (label: string) => onChange(rebuildRow(value, { label }));
+	const setLabel = (label: string) => onChange(rebuild(value, { label }));
 	const requestInputTransition = (
 		next: VisibleSearchInputDef,
 		focus: TransitionFocus,
@@ -775,12 +1185,12 @@ function VisibleSearchInputEditor({
 			currentDefault === undefined ||
 			((type === "date-range") === (value.type === "date-range") &&
 				defaultFits(
-					rebuildRow(value, {
+					rebuild(value, {
 						type,
 						...(options === undefined ? {} : { options }),
 					}),
 				));
-		const next = rebuildRow(value, {
+		const next = rebuild(value, {
 			type,
 			...(options === undefined ? {} : { options }),
 			...(keepMode ? {} : { mode: undefined }),
@@ -798,7 +1208,8 @@ function VisibleSearchInputEditor({
 		// the source editor to complete it.
 		if (
 			isSelectSearchInputType(type) &&
-			searchInputOptions(value) === undefined
+			(!isSelectSearchInput(value) ||
+				(value.options.kind === "restored-case-names" && type !== "select"))
 		) {
 			setPendingChoiceType(type);
 			return;
@@ -807,15 +1218,15 @@ function VisibleSearchInputEditor({
 		applyType(type);
 	};
 	const setDefault = (next: Expression | undefined) =>
-		onChange(rebuildRow(value, { default: next }));
+		onChange(rebuild(value, { default: next }));
 	const setHint = (hint: string) =>
-		onChange(rebuildRow(value, { hint: hint === "" ? undefined : hint }));
+		onChange(rebuild(value, { hint: hint === "" ? undefined : hint }));
 	const setRequired = (required: SearchInputRequired | undefined) =>
-		onChange(rebuildRow(value, { required }));
+		onChange(rebuild(value, { required }));
 	const setValidation = (validation: SearchInputValidation | undefined) =>
-		onChange(rebuildRow(value, { validation }));
+		onChange(rebuild(value, { validation }));
 	const setOptions = (options: LookupOptionsSource) =>
-		onChange(rebuildRow(value, { options }));
+		onChange(rebuild(value, { options }));
 
 	// ── Simple-arm mutators ──
 
@@ -918,19 +1329,16 @@ function VisibleSearchInputEditor({
 			}
 		}
 		const currentDefault = searchInputDefault(value);
-		if (
-			currentDefault !== undefined &&
-			!defaultFits(rebuildRow(value, patch))
-		) {
+		if (currentDefault !== undefined && !defaultFits(rebuild(value, patch))) {
 			patch.default = undefined;
 		}
 
-		const bound = rebuildRow(value, patch);
+		const bound = rebuild(value, patch);
 		// A hidden text field that no longer searches the property of its own
 		// name can't stay hidden: the transition says Web Apps will show it.
 		const next =
-			bound.hidden === true && hiddenSearchFieldRefusal(bound) !== undefined
-				? rebuildRow(bound, { hidden: undefined })
+			bound.hidden === true && hiddenFieldRefusal(bound) !== undefined
+				? rebuild(bound, { hidden: undefined })
 				: bound;
 		const targetLabel =
 			propertyDef === undefined
@@ -949,7 +1357,7 @@ function VisibleSearchInputEditor({
 		// widget in the same row replacement instead of saving a date+range
 		// combination that Preview and CommCare interpret differently.
 		if (kind === "range" && value.type !== "date-range") {
-			const next = rebuildRow(value, {
+			const next = rebuild(value, {
 				type: "date-range",
 				mode: undefined,
 				default: undefined,
@@ -961,7 +1369,7 @@ function VisibleSearchInputEditor({
 			kind === DEFAULT_SEARCH_MODE_KIND[value.type]
 				? undefined
 				: buildMode(kind);
-		onChange(rebuildRow(value, { mode }));
+		onChange(rebuild(value, { mode }));
 	};
 
 	// ── Match-picker arm conversion ──
@@ -978,7 +1386,7 @@ function VisibleSearchInputEditor({
 
 	const applyCustomConversion = (source: SimpleSearchInputDef) => {
 		if (!searchInputsMatch(source, value)) return;
-		const options = searchInputOptions(source);
+		const options = isSelectSearchInput(source) ? source.options : undefined;
 		onChange(
 			advancedSearchInputDef(
 				source.uuid,
@@ -1031,7 +1439,9 @@ function VisibleSearchInputEditor({
 				: undefined) ?? pickSeedProperty(ct, used);
 		if (propertyDef === undefined) return null;
 		const dataType = effectiveDataType(propertyDef);
-		const currentOptions = searchInputOptions(value);
+		const currentOptions = isSelectSearchInput(value)
+			? value.options
+			: undefined;
 		// A choice list survives the conversion while the recovered property can
 		// still hold a chosen token; otherwise the widget follows the property.
 		const keepChoices =
@@ -1104,7 +1514,8 @@ function VisibleSearchInputEditor({
 			withSearchForBlankItCanCarry(
 				keepDefault
 					? withDefault
-					: rebuildRow(withDefault, { default: undefined }),
+					: rebuild(withDefault, { default: undefined }),
+				siblings,
 			);
 		const resultingMode = effectiveModeKind(next);
 		const targetPropertyLabel = propertyDisplayLabel(propertyDef, projectProse);
@@ -1183,22 +1594,49 @@ function VisibleSearchInputEditor({
 					</FieldRow>
 				)}
 
-				{parentKey === undefined &&
-					value.hidden !== true &&
-					(value.type === "text" || value.type === "multi-select") && (
-						<AddressFillSetting
-							inputs={siblings}
-							receiver={value.addressReceiver}
-							review={addressRemovalReview}
-							onChange={(addressReceiver) => {
-								const { addressReceiver: _previous, ...input } = value;
-								onChange({
-									...input,
-									...(addressReceiver === undefined ? {} : { addressReceiver }),
-								});
-							}}
-						/>
-					)}
+				{(value.type === "text" ||
+					value.type === "select" ||
+					value.type === "multi-select") && (
+					<AddressFillSetting
+						hidden={value.hidden}
+						inputs={siblings}
+						receiver={value.addressReceiver}
+						review={addressRemovalReview}
+						onChange={(addressReceiver) => {
+							const { row: next, searchForBlankRemoved } = withAddressReceiver(
+								value,
+								addressReceiver,
+								siblings,
+							);
+							if (!searchForBlankRemoved) {
+								onChange(next);
+								return;
+							}
+							// A picker's box ticks a hidden choice field's search for
+							// blank (`hiddenSearchFieldSendsBlank`), which this field's
+							// search can't carry: name the change first.
+							const reason =
+								value.kind === "simple" || value.kind === "parameter"
+									? searchFieldBlankRefusal(
+											{ ...value, addressReceiver },
+											siblings,
+										)
+									: undefined;
+							transitionFocusRef.current = "address";
+							setPendingInputTransition({
+								source: value,
+								next,
+								focus: "address",
+								title: "Fill this field from the address?",
+								description: [
+									"Also find blank will be turned off. In Web Apps, the address picker's own Also find blank box ticks it on this hidden choice field once its choices refresh.",
+									...(reason === undefined ? [] : [reason]),
+									"You can undo this change.",
+								].join(" "),
+							});
+						}}
+					/>
+				)}
 				{value.kind === "simple" && (
 					<FieldRow label="Case information">
 						<BindingPicker
@@ -1220,7 +1658,13 @@ function VisibleSearchInputEditor({
 							? "Choose the table the choices come from to finish this change"
 							: value.type === "text"
 								? freeTextQuoteMarksHint(platforms)
-								: undefined
+								: value.type === "date-range" &&
+										value.kind === "parameter" &&
+										!usesProjectSearch &&
+										value.sendAnswer &&
+										value.name.includes("/")
+									? "CommCare checks the date on the result case using this whole field name."
+									: undefined
 					}
 				>
 					<TypePicker
@@ -1232,6 +1676,7 @@ function VisibleSearchInputEditor({
 								: searchFieldCandidateRefusal(
 										typeCandidate(value, type),
 										propertyDataType,
+										hintSuppliesCaption(value),
 									)
 						}
 						multiSelectRefusal={multiSelectRefusal}
@@ -1246,7 +1691,7 @@ function VisibleSearchInputEditor({
 						<SearchChoiceSourceEditor
 							slot={inputSlot("search_input_options")}
 							candidateForSource={(options) =>
-								rebuildRow(value, { type: pendingChoiceType, options })
+								rebuild(value, { type: pendingChoiceType, options })
 							}
 							value={undefined}
 							caseTypes={caseTypes}
@@ -1264,7 +1709,7 @@ function VisibleSearchInputEditor({
 						label="Choices"
 						hint={
 							value.kind === "parameter"
-								? "The project space uses the selected values to find matches"
+								? "Search can use the selected values as answers"
 								: takesMultipleSearchChoices(value.type)
 									? "People tick any that apply, and a case matches when it holds one of them"
 									: "People pick one, and a case matches when it holds that value"
@@ -1276,16 +1721,35 @@ function VisibleSearchInputEditor({
 								{value.options.status === "closed" ? "Closed" : "Open"}{" "}
 								{value.options.caseType} records on the worker’s device
 							</p>
-						) : (
-							<SearchChoiceSourceEditor
-								slot={inputSlot("search_input_options")}
-								candidateForSource={(options) => rebuildRow(value, { options })}
-								value={searchInputOptions(value)}
-								caseTypes={caseTypes}
-								userProperties={userProperties}
-								rowIndex={index}
-								onCommit={setOptions}
+						) : isSelectSearchInput(value) && value.options.kind === "query" ? (
+							<SearchChoiceQueryEditor
+								moduleUuid={moduleUuid}
+								value={value}
+								source={value.options}
+								onChange={(options) => onChange(rebuild(value, { options }))}
 							/>
+						) : (
+							<>
+								<SearchChoiceSourceEditor
+									slot={inputSlot("search_input_options")}
+									candidateForSource={(options) => rebuild(value, { options })}
+									value={searchInputOptions(value)}
+									caseTypes={caseTypes}
+									userProperties={userProperties}
+									rowIndex={index}
+									onCommit={setOptions}
+								/>
+								{isSelectSearchInput(value) &&
+								value.options.kind === "lookup" &&
+								moduleUuid !== undefined ? (
+									<UseCalculatedSearchChoices
+										source={value.options}
+										onChange={(options) =>
+											onChange(rebuild(value, { options }))
+										}
+									/>
+								) : null}
+							</>
 						)}
 					</FieldRow>
 				) : null}
@@ -1293,7 +1757,7 @@ function VisibleSearchInputEditor({
 				{value.kind === "parameter" ? (
 					<ToggleRow
 						label="Send this answer"
-						description="The project space receives the answer under this field’s name. With this off, other named values can still use the answer."
+						description="Search receives the answer under this field’s name. With this off, other named values can still use the answer."
 						checked={value.sendAnswer}
 						onChange={(sendAnswer) => onChange({ ...value, sendAnswer })}
 					/>
@@ -1313,12 +1777,13 @@ function VisibleSearchInputEditor({
 									? searchFieldCandidateRefusal(
 											modeCandidate(value, kind),
 											propertyDataType,
+											hintSuppliesCaption(value),
 										)
 									: undefined
 							}
 							customRefusal={
 								value.kind === "simple" && value.hidden === true
-									? hiddenSearchFieldRefusal({
+									? hiddenFieldRefusal({
 											...value,
 											kind: "advanced",
 											predicate: { kind: "match-all" },
@@ -1346,20 +1811,12 @@ function VisibleSearchInputEditor({
 							description={
 								parentCandidate === undefined
 									? "Send the answer to the project space using this field’s name."
-									: parentCandidate.startsWith("parent/parent/")
-										? "Match the answer against the information on the grandparent case."
-										: "Match the answer against the information on the parent case."
+									: `Match the answer using the linked case property ${parentCandidate}.`
 							}
 							checked={value.matching === "project-space"}
-							disabledReason={
-								parentCandidate !== undefined &&
-								!parentPathSearchSettingsFit(value)
-									? "Use a label with no starting value, checks or address filling."
-									: undefined
-							}
 							onChange={(enabled) =>
 								onChange(
-									rebuildRow(value, {
+									rebuild(value, {
 										matching: enabled ? "project-space" : undefined,
 									}),
 								)
@@ -1373,31 +1830,27 @@ function VisibleSearchInputEditor({
 					checked={value.hidden === true}
 					onChange={(enabled) =>
 						onChange(
-							rebuildRow(value, {
+							rebuild(value, {
 								hidden: enabled ? true : undefined,
 							}),
 						)
 					}
 					disabledReason={
-						parentKey !== undefined
-							? "A parent Search field stays visible."
-							: value.hidden === true
-								? undefined
-								: hiddenSearchFieldRefusal(value)
+						value.hidden === true ? undefined : hiddenFieldRefusal(value)
 					}
 				/>
 
 				{(value.allowBlank === true ||
 					(value.kind === "simple" &&
 						value.hidden !== true &&
-						searchForBlankRefusal(value) === undefined)) && (
+						searchForBlankRefusal(value, siblings) === undefined)) && (
 					<ToggleRow
 						label="Also find blank"
 						description="In Web Apps, people can include cases where this is blank."
 						checked={value.allowBlank === true}
 						onChange={(enabled) =>
 							onChange(
-								rebuildRow(value, {
+								rebuild(value, {
 									allowBlank: enabled ? true : undefined,
 								}),
 							)
@@ -1434,53 +1887,49 @@ function VisibleSearchInputEditor({
 
 				<InlineError errors={resolved.typeCouplingErrors} />
 
-				{parentKey === undefined && (
-					<DefaultValueSlot
-						slot={inputSlot("search_input_default")}
-						candidate={value}
-						value={searchInputDefault(value)}
-						inputType={value.type}
-						caseTypes={caseTypes}
-						currentCaseType={currentCaseType}
-						userProperties={userProperties}
+				<DefaultValueSlot
+					slot={inputSlot("search_input_default")}
+					candidate={value}
+					value={searchInputDefault(value)}
+					inputType={value.type}
+					caseTypes={caseTypes}
+					currentCaseType={currentCaseType}
+					userProperties={userProperties}
+					rowIndex={index}
+					onChange={setDefault}
+				/>
+
+				{(value.hidden !== true || value.required !== undefined) && (
+					<RequiredSlot
+						expressionContext={requiredContext}
+						value={value.required}
 						rowIndex={index}
-						onChange={setDefault}
+						summaryContext={{
+							caseTypes,
+							currentCaseType,
+							knownInputs,
+							projectProse,
+						}}
+						onChange={setRequired}
+						onEditCondition={() => onEditCondition("required")}
 					/>
 				)}
 
-				{parentKey === undefined &&
-					(value.hidden !== true || value.required !== undefined) && (
-						<RequiredSlot
-							expressionContext={requiredContext}
-							value={value.required}
-							rowIndex={index}
-							summaryContext={{
-								caseTypes,
-								currentCaseType,
-								knownInputs,
-								projectProse,
-							}}
-							onChange={setRequired}
-							onEditCondition={() => onEditCondition("required")}
-						/>
-					)}
-
-				{parentKey === undefined &&
-					(value.hidden !== true || value.validation !== undefined) && (
-						<CheckSlot
-							expressionContext={validationContext}
-							value={value.validation}
-							rowIndex={index}
-							summaryContext={{
-								caseTypes,
-								currentCaseType,
-								knownInputs,
-								projectProse,
-							}}
-							onChange={setValidation}
-							onEditRule={() => onEditCondition("validation")}
-						/>
-					)}
+				{(value.hidden !== true || value.validation !== undefined) && (
+					<CheckSlot
+						expressionContext={validationContext}
+						value={value.validation}
+						rowIndex={index}
+						summaryContext={{
+							caseTypes,
+							currentCaseType,
+							knownInputs,
+							projectProse,
+						}}
+						onChange={setValidation}
+						onEditRule={() => onEditCondition("validation")}
+					/>
+				)}
 
 				<SearchInputPlatformNotes
 					moduleUuid={moduleUuid}
@@ -1607,7 +2056,9 @@ function VisibleSearchInputEditor({
 							? bindingTriggerRef
 							: transitionFocusRef.current === "match"
 								? matchTriggerRef
-								: typeTriggerRef
+								: transitionFocusRef.current === "address"
+									? undefined
+									: typeTriggerRef
 					}
 					className="text-left"
 				>
@@ -2112,6 +2563,7 @@ function BindingPicker({
 				);
 	const parentDepth =
 		row.via?.kind === "ancestor" &&
+		row.via.via.every((step) => step.identifier === "parent") &&
 		parentPathSearchRequestKey(row) !== undefined
 			? row.via.via.length
 			: 0;
@@ -2340,7 +2792,7 @@ interface RowPatch {
 	readonly hint?: string | undefined;
 	readonly required?: SearchInputRequired | undefined;
 	readonly validation?: SearchInputValidation | undefined;
-	readonly options?: LookupOptionsSource;
+	readonly options?: OrdinarySearchInputOptions;
 	readonly allowBlank?: true | undefined;
 	readonly hidden?: true | undefined;
 }
@@ -2360,17 +2812,23 @@ function visibleSlotsOf(value: VisibleSearchInputDef): {
 	};
 }
 
+/** `value` with `patch` applied. `inputs` is the menu's Search field list,
+ *  which says whether an address picker's box ticks a hidden field's
+ *  (`hiddenSearchFieldSendsBlank`). */
 function rebuildRow(
 	value: SimpleSearchInputDef,
 	patch: RowPatch,
+	inputs: readonly SearchInputDef[],
 ): SimpleSearchInputDef;
 function rebuildRow(
 	value: VisibleSearchInputDef,
 	patch: RowPatch,
+	inputs: readonly SearchInputDef[],
 ): VisibleSearchInputDef;
 function rebuildRow(
 	value: VisibleSearchInputDef,
 	patch: RowPatch,
+	inputs: readonly SearchInputDef[],
 ): VisibleSearchInputDef {
 	const type = patch.type ?? value.type;
 	const name = patch.name ?? value.name;
@@ -2383,8 +2841,7 @@ function rebuildRow(
 		"allowBlank" in patch ? patch.allowBlank : value.allowBlank;
 	const hidden = "hidden" in patch ? patch.hidden : value.hidden;
 	const addressReceiver =
-		hidden !== true &&
-		(type === "text" || type === "select" || type === "multi-select")
+		type === "text" || type === "select" || type === "multi-select"
 			? value.addressReceiver
 			: undefined;
 	const visible = {
@@ -2396,33 +2853,13 @@ function rebuildRow(
 		...(hidden === true && { hidden }),
 	};
 	const dflt = "default" in patch ? patch.default : searchInputDefault(value);
-	if (
-		value.type === "select" &&
-		"options" in value &&
-		value.options.kind === "restored-case-names" &&
-		type === "select" &&
-		patch.options === undefined
-	) {
-		const retained = { ...value, name, label, ...visible, default: dflt };
-		for (const slot of [
-			"hint",
-			"required",
-			"validation",
-			"allowBlank",
-			"hidden",
-			"addressReceiver",
-		] as const)
-			if (!(slot in visible)) delete retained[slot];
-		return value.kind === "simple" && retained.kind === "simple"
-			? { ...retained, property: patch.property ?? value.property }
-			: retained;
-	}
 
 	// A choice widget's list rides along whenever the target is still a choice
 	// widget; every other widget drops it. The type picker stages a choice
 	// widget until a list exists, so a select without options never reaches here.
 	const options = isSelectSearchInputType(type)
-		? (patch.options ?? searchInputOptions(value))
+		? (patch.options ??
+			(isSelectSearchInput(value) ? value.options : undefined))
 		: undefined;
 	if (isSelectSearchInputType(type) && options === undefined) {
 		throw new Error(
@@ -2438,9 +2875,9 @@ function rebuildRow(
 			sendAnswer: value.sendAnswer,
 			...visible,
 		};
-		if (type === "date-range") return { ...common, type };
 		if (isSelectSearchInputType(type)) {
-			if (!options) throw new Error("A choice field needs a table of choices.");
+			if (options === undefined)
+				throw new Error("A Search choice field needs a source.");
 			return { ...common, type, options, ...(dflt && { default: dflt }) };
 		}
 		return { ...common, type, ...(dflt && { default: dflt }) };
@@ -2466,14 +2903,19 @@ function rebuildRow(
 		// in the same edit, so the edit never makes the field refused.
 		if (
 			visible.allowBlank === true &&
-			searchForBlankRefusal({
-				name,
-				property,
-				via,
-				type,
-				mode: type === "date-range" ? { kind: "range" } : mode,
-				...native,
-			}) !== undefined
+			searchForBlankRefusal(
+				{
+					name,
+					property,
+					via,
+					type,
+					mode: type === "date-range" ? { kind: "range" } : mode,
+					...native,
+					...(hidden === true && { hidden }),
+					...(addressReceiver !== undefined && { addressReceiver }),
+				},
+				inputs,
+			) !== undefined
 		)
 			delete (visible as { allowBlank?: true }).allowBlank;
 		if (type === "date-range") {
@@ -2523,6 +2965,189 @@ function rebuildRow(
 			default: dflt,
 			...(options === undefined ? {} : { options }),
 		},
+	);
+}
+
+const SEARCH_CHOICE_QUERY_PARTS = {
+	rows: ["search_choice_rows", "Choice rows"],
+	rowLabel: ["search_choice_label", "Choice label"],
+	rowValue: ["search_choice_value", "Saved value"],
+	rowSort: ["search_choice_sort", "Sort value (optional)"],
+} as const;
+
+type SearchChoiceQueryEditorProps = {
+	moduleUuid: Uuid | undefined;
+	value: VisibleSearchInputDef;
+	source: QueriedSearchInputOptions;
+	onChange: (source: QueriedSearchInputOptions) => CommitOutcome | undefined;
+};
+
+function UseCalculatedSearchChoices({
+	source,
+	onChange,
+}: {
+	source: SearchInputLookupOptions;
+	onChange: (source: QueriedSearchInputOptions) => CommitOutcome | undefined;
+}) {
+	const canEdit = useCanEdit();
+	const [failure, setFailure] = useState<string>();
+	if (!canEdit) return null;
+	return (
+		<>
+			<Button
+				type="button"
+				variant="ghost"
+				onClick={() => {
+					const { tableId, filter, labelColumnId, valueColumnId } = source;
+					const outcome = onChange({
+						kind: "query",
+						tableId,
+						rows: {
+							kind: "table-rows",
+							tableId,
+							where: filter === undefined ? [] : [filter],
+						},
+						rowLabel: term(tableColumn(tableId, labelColumnId)),
+						rowValue: term(tableColumn(tableId, valueColumnId)),
+						rowSort: term(
+							tableColumn(tableId, searchInputLookupSortColumnId(source)),
+						),
+					});
+					setFailure(outcome?.ok === false ? outcome.messages[0] : undefined);
+				}}
+			>
+				Calculate choices
+			</Button>
+			{failure && <p role="alert">{failure}</p>}
+		</>
+	);
+}
+
+function SearchChoiceQueryEditor(props: SearchChoiceQueryEditorProps) {
+	const tableId = useId();
+	const catalog = useBuilderLookupCatalog();
+	const platforms = useDeclaredPlatforms();
+	const canEdit = useCanEdit();
+	const [failure, setFailure] = useState<readonly string[]>([]);
+	const tables = catalog.kind === "ready" ? catalog.definitions : [];
+	const source = props.source;
+	const change = (next: QueriedSearchInputOptions) => {
+		const result = props.onChange(next);
+		setFailure(result?.ok === false ? result.messages : []);
+	};
+	return (
+		<div className="space-y-3">
+			<div>
+				<Label htmlFor={tableId}>Table selected in CommCare HQ</Label>
+				<Select
+					value={source.tableId}
+					disabled={!canEdit || catalog.kind !== "ready"}
+					onValueChange={(selected) => {
+						const table = tables.find(({ id }) => id === selected);
+						if (table && table.id !== source.tableId)
+							change({ ...source, tableId: table.id });
+					}}
+				>
+					<SelectTrigger id={tableId} wrapValue className="mt-1 w-full">
+						<SelectValue>
+							{(selected) =>
+								tables.find(({ id }) => id === selected)?.name ??
+								(catalog.kind === "loading"
+									? "Loading Project data tables"
+									: "Table unavailable")
+							}
+						</SelectValue>
+					</SelectTrigger>
+					<SelectContent>
+						{tables.map((table) => (
+							<LookupChoiceNameOption
+								key={table.id}
+								value={table.id}
+								name={table.tag}
+								label={table.name}
+								part="tag"
+								slot="search_input_options"
+								platforms={platforms}
+							/>
+						))}
+					</SelectContent>
+				</Select>
+			</div>
+			{source.labelAsTranslationId && (
+				<div className="space-y-2">
+					<p className="text-sm text-muted-foreground">
+						This field uses translation keys. Web Apps shows its choice labels
+						as blank.
+					</p>
+					{canEdit && (
+						<Button
+							type="button"
+							variant="ghost"
+							onClick={() => {
+								const { labelAsTranslationId: _marker, ...plain } = source;
+								change(plain);
+							}}
+						>
+							Use choice labels as text
+						</Button>
+					)}
+				</div>
+			)}
+			<InlineError errors={failure} />
+			{(
+				Object.keys(
+					SEARCH_CHOICE_QUERY_PARTS,
+				) as (keyof typeof SEARCH_CHOICE_QUERY_PARTS)[]
+			).map((part) => (
+				<SearchChoiceQueryExpression key={part} {...props} part={part} />
+			))}
+		</div>
+	);
+}
+
+function SearchChoiceQueryExpression({
+	moduleUuid,
+	value,
+	source,
+	onChange,
+	part,
+}: SearchChoiceQueryEditorProps & {
+	part: keyof typeof SEARCH_CHOICE_QUERY_PARTS;
+}) {
+	const canEdit = useCanEdit();
+	const [name, label] = SEARCH_CHOICE_QUERY_PARTS[part];
+	const slot =
+		moduleUuid === undefined
+			? undefined
+			: ({
+					entity: "module",
+					uuid: moduleUuid,
+					slot: name,
+					member: { searchInputUuid: value.uuid },
+				} as const);
+	const candidate = { entity: "search-input", value } as const;
+	const projection = useExpressionProjection(source[part], slot, candidate);
+	const parse = useParseFormExpression(slot, candidate);
+	const context = useExpressionEditorContext(slot, candidate);
+	return (
+		<div>
+			<span>{label}</span>
+			<XPathField
+				value={projection.text}
+				getEditorContext={context}
+				onSave={
+					canEdit && slot !== undefined
+						? (text) => {
+								if (part === "rowSort" && !text.trim()) {
+									const { rowSort: _sort, ...rest } = source;
+									return onChange(rest);
+								}
+								return onChange({ ...source, [part]: parse(text) });
+							}
+						: undefined
+				}
+			/>
+		</div>
 	);
 }
 
@@ -2812,6 +3437,10 @@ function DefaultValueSlot({
 	onChange,
 }: DefaultValueSlotProps) {
 	const constraint = constraintForDefault(inputType);
+	const inactive =
+		value !== undefined && candidate.startingValueInactive === true;
+	const inactiveHint =
+		"The connected project space keeps this value saved and leaves the field empty when Search opens.";
 	const [editingDates, setEditingDates] = useState(false);
 	const [editingCalculation, setEditingCalculation] = useState(false);
 	const fixed =
@@ -2823,7 +3452,11 @@ function DefaultValueSlot({
 		return (
 			<FieldRow
 				label="Starting dates"
-				hint="People can change these dates before searching"
+				hint={
+					inactive
+						? inactiveHint
+						: "People can change these dates before searching"
+				}
 			>
 				{editingDates ? (
 					<SearchRangeStartingDates
@@ -2875,7 +3508,13 @@ function DefaultValueSlot({
 	return (
 		<FieldRow
 			label="Starting value"
-			hint="Pre-fills the field, and people can change it before searching"
+			hint={
+				inactive
+					? inactiveHint
+					: candidate.kind === "address"
+						? "Web Apps can read this value when Search opens. The address box opens empty."
+						: "Pre-fills the field, and people can change it before searching"
+			}
 		>
 			{value === undefined ? (
 				<Button

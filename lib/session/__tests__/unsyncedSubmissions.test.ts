@@ -2,41 +2,58 @@
  * The submissions a Preview run's device holds until it syncs, which every
  * later signed opening of the run lays over the restore. The plausible
  * failures: an entry kept past a sync, another run's entries read as this
- * run's, or the list growing past what an opening takes.
+ * run's, or a long run losing its first submission.
  */
 import { describe, expect, it } from "vitest";
-import {
-	createBuilderSessionStore,
-	MAX_UNSYNCED_ENTRIES,
-} from "@/lib/session/store";
+import { createBuilderSessionStore } from "@/lib/session/store";
 
 describe("a Preview run's unsynced submissions", () => {
-	it("keeps each entry of its run once, in order, until the device syncs", () => {
-		const store = createBuilderSessionStore();
-		const run = store.getState().previewSessionId;
-		store.getState().notePreviewSubmission(run, "first");
-		store.getState().notePreviewSubmission(run, "second");
-		store.getState().notePreviewSubmission(run, "first");
-		expect(store.getState().previewUnsyncedEntries).toEqual({
-			run,
-			keys: ["first", "second"],
+	it("uses receipt order when responses arrive out of order", () => {
+		const { getState } = createBuilderSessionStore();
+		const {
+			previewSessionId: run,
+			previewJournalGeneration: generation,
+			notePreviewSubmission,
+		} = getState();
+		notePreviewSubmission(run, generation, "later", {
+			order: "2",
+			hasLocalCases: true,
 		});
-		store.getState().markPreviewDeviceSynced(Date.now());
-		expect(store.getState().previewUnsyncedEntries).toBeUndefined();
+		notePreviewSubmission(run, generation, "earlier", {
+			order: "1",
+			hasLocalCases: true,
+		});
+		expect(getState().previewUnsyncedEntries).toEqual({
+			run,
+			generation,
+			last: "later",
+			order: "2",
+			hasLocalCases: true,
+		});
 	});
 
-	it("starts afresh for another run and keeps the newest an opening takes", () => {
-		const store = createBuilderSessionStore();
-		store.getState().notePreviewSubmission("earlier-run", "old");
-		store.getState().notePreviewSubmission("this-run", "new");
-		expect(store.getState().previewUnsyncedEntries).toEqual({
-			run: "this-run",
-			keys: ["new"],
+	it("starts a fresh journal at Sync and ignores unacknowledged pre-Sync replies", () => {
+		const { getState } = createBuilderSessionStore();
+		const {
+			previewSessionId: run,
+			previewJournalGeneration: generation,
+			notePreviewSubmission,
+		} = getState();
+		notePreviewSubmission(run, generation, "before-sync", { order: "31" });
+		getState().markPreviewDeviceSynced(Date.now());
+		const fresh = getState().previewJournalGeneration;
+		expect(fresh).not.toBe(generation);
+		notePreviewSubmission(run, generation, "late-reply", {
+			order: "32",
+			hasLocalCases: true,
 		});
-		for (let i = 0; i < MAX_UNSYNCED_ENTRIES + 3; i++)
-			store.getState().notePreviewSubmission("this-run", `entry-${i}`);
-		const keys = store.getState().previewUnsyncedEntries?.keys ?? [];
-		expect(keys).toHaveLength(MAX_UNSYNCED_ENTRIES);
-		expect(keys.at(-1)).toBe(`entry-${MAX_UNSYNCED_ENTRIES + 2}`);
+		expect(getState().previewUnsyncedEntries).toBeUndefined();
+		notePreviewSubmission(run, fresh, "after-sync", { order: "1" });
+		expect(getState().previewUnsyncedEntries).toEqual({
+			run,
+			generation: fresh,
+			last: "after-sync",
+			order: "1",
+		});
 	});
 });

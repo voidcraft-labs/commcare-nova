@@ -10,7 +10,7 @@ import type {
 } from "@/lib/domain";
 import {
 	isOwnerOnlyCaseSearchConfig,
-	isVisibleSearchInput,
+	searchAddressReceiverSources,
 	searchInputDefault,
 	searchInputScreenExpressions,
 } from "@/lib/domain";
@@ -177,10 +177,8 @@ export function searchInputRemovalDependencies(
 			input.label.trim() || input.name.trim() || "Another search field";
 		if (
 			target.kind === "address" &&
-			isVisibleSearchInput(input) &&
-			(input.addressReceiver?.kind === "address" ||
-				input.addressReceiver?.kind === "address-clear") &&
-			input.addressReceiver.source === target.uuid
+			input.kind !== "address" &&
+			searchAddressReceiverSources(input.addressReceiver).includes(target.uuid)
 		) {
 			dependencies.push({
 				kind: "search-address-receiver",
@@ -326,12 +324,46 @@ export function searchInputUpdateMutation(
 	const retainedDefault =
 		source === "editor" &&
 		current.kind === "address" &&
-		replacement.kind === "address"
+		replacement.kind === "address" &&
+		!Object.hasOwn(replacement, "default")
 			? current.savedDefault
 			: undefined;
+	const updated = structuredClone(replacement);
+	if (
+		source === "editor" &&
+		current.kind !== "hidden" &&
+		current.kind !== "address" &&
+		current.validation?.keepMessage === true &&
+		updated.kind !== "hidden" &&
+		updated.kind !== "address" &&
+		updated.validation?.message !== undefined
+	)
+		updated.validation.keepMessage = true;
+	if (
+		source === "editor" &&
+		current.kind !== "hidden" &&
+		current.validation?.guardPositions !== undefined &&
+		updated.kind !== "hidden" &&
+		updated.validation !== undefined
+	)
+		updated.validation.guardPositions = current.validation.guardPositions;
+	const hasStartingValue =
+		updated.kind === "hidden"
+			? updated.value !== undefined
+			: retainedDefault !== undefined ||
+				searchInputDefault(updated) !== undefined;
+	const { startingValueInactive, ...rest } = updated;
+	const inactive =
+		source === "editor" ? current.startingValueInactive : startingValueInactive;
 	const { uuid: _uuid, ...searchInput } = {
-		...structuredClone(replacement),
+		...rest,
 		...(retainedDefault !== undefined && { savedDefault: retainedDefault }),
+		...(hasStartingValue && inactive && { startingValueInactive: inactive }),
+		...(source === "editor" &&
+			replacement.group === undefined &&
+			current.savedGroupKey !== undefined && {
+				savedGroupKey: current.savedGroupKey,
+			}),
 		uuid: current.uuid,
 	};
 	return {

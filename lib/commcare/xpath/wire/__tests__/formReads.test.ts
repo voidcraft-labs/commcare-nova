@@ -12,9 +12,10 @@ import {
 	effectiveQueryRepeatPlacement,
 	queryRepeatPlacementNeeds,
 } from "@/lib/domain/queryRepeatPlacement";
+import { parseFormExpression } from "../../expressionAst";
 import { formNodeProjection } from "../../formNodeProjection";
 import { w } from "../builders";
-import { formReads } from "../formReads";
+import { contextualWildcardRead, formReads } from "../formReads";
 import { toWire } from "../fromExpression";
 import { serializeWire } from "../serialize";
 
@@ -116,6 +117,102 @@ function fixture() {
 }
 
 describe("form reads use native identity coordinates", () => {
+	it("preserves the document root test and its ordered predicates", () => {
+		const { doc, lower } = fixture();
+		const slot = { entity: "field", uuid: RESULT, slot: "calculate" } as const;
+		for (const source of [
+			"count(/*[1]/outer/item/*)",
+			"count(/data[0]/outer/item/*)",
+			"count(/*[1])",
+		]) {
+			const expression = parseFixtureExpression(doc, slot, source);
+			expect(
+				serializeWire(lower(expression), { target: "xform", constraint: false })
+					.text,
+			).toBe(source);
+		}
+	});
+
+	it("uses Core's concrete trigger for a relative wildcard that reaches its own question", () => {
+		const { doc, projection } = fixture();
+		const slot = { entity: "field", uuid: RESULT, slot: "calculate" } as const;
+		const source = { kind: "field", uuid: RESULT } as const;
+		const [relative] = formReads(
+			parseFixtureExpression(doc, slot, "count(../*[2])"),
+		);
+		const [absolute] = formReads(
+			parseFixtureExpression(
+				doc,
+				slot,
+				"count(/data/outer/item/inner/item/*[2])",
+			),
+		);
+		expect(contextualWildcardRead(relative, projection, source)).toEqual(
+			source,
+		);
+		expect(
+			contextualWildcardRead(absolute, projection, source),
+		).toBeUndefined();
+	});
+
+	it("keeps a wildcard as a child step of a named question or group", () => {
+		const { doc, lower } = fixture();
+		const slot = { entity: "field", uuid: RESULT, slot: "calculate" } as const;
+		const expression = parseFixtureExpression(
+			doc,
+			slot,
+			"count(/data/outer/item/*[1]/*)",
+		);
+		const position = {
+			kind: "form-child-path",
+			anchor: { kind: "field", uuid: OUTER },
+			steps: [{ kind: "children" }],
+		};
+		expect(expression).toMatchObject({
+			kind: "count",
+			via: {
+				kind: "term",
+				term: {
+					kind: "form-node",
+					node: {
+						...position,
+						steps: [...position.steps, { kind: "children" }],
+					},
+					filters: [{ step: position, where: [number(1)] }],
+				},
+			},
+		});
+		expect(
+			serializeWire(lower(expression), { target: "xform", constraint: false })
+				.text,
+		).toBe("count(/data/outer/item/*[1]/*)");
+	});
+
+	it("refuses a namespace wildcard, which Core cannot address as a child step", () => {
+		// XPathPathExpr.getReference turns only `*` into a name wildcard; `ns:*`
+		// is an XPathUnsupportedException there, so it never means every child.
+		const { doc } = fixture();
+		const slot = { entity: "field", uuid: RESULT, slot: "calculate" } as const;
+		for (const source of [
+			"count(ns:*)",
+			"count(child::ns:*)",
+			"count(/data/outer/ns:*)",
+			"count(/data/outer/child::ns:*)",
+			"count(/data/outer/item/*[1]/ns:*)",
+		]) {
+			const parsed = parseFormExpression(source, {
+				doc: { ...doc },
+				slot,
+				lookup: "unavailable",
+			});
+			expect(parsed.ok, source).toBe(false);
+			expect(
+				parsed.ok ? [] : parsed.issues.map((issue) => issue.code),
+				source,
+			).toEqual(["wildcard"]);
+		}
+	});
+
 	it("counts query wrappers and row nodes as separate physical ancestors", () => {
 		const { lower } = fixture();
 		expect(

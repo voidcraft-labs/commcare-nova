@@ -689,6 +689,8 @@ export interface SetupArtifactLookupTable {
 	readonly pushed: boolean;
 	/** True when Nova took over a table it did not create. */
 	readonly adopted: boolean;
+	/** The HQ project space that continues to manage this table. */
+	readonly managedInHq?: string;
 }
 
 /**
@@ -710,24 +712,24 @@ function lookupTablesSection(
 		id: table.tag,
 		text: `${table.name} (${table.tag})`,
 		detail: [
-			table.pushed
-				? `Nova keeps this on “${input.domain}”, replacing its rows whenever you publish.`
-				: `Nova will put this on “${input.domain}” the next time you publish.`,
-			...(table.adopted
-				? [
-						"You chose to use the table already on that project space rather than a new one, so publishing replaces its rows.",
-					]
+			table.managedInHq
+				? `CommCare HQ manages this table on “${table.managedInHq}”.`
+				: table.pushed
+					? `Nova manages this table on “${input.domain}”.`
+					: `Nova will put this table on “${input.domain}” the next time you publish.`,
+			...(table.adopted && !table.managedInHq
+				? ["You chose to keep the table already on this project space."]
 				: []),
 		],
 	}));
 	return {
 		id: "lookup-tables",
 		title: "Project data",
-		summary: `The lookup tables this app reads. Nova puts these on “${input.domain}” before it sends the app, because the app looks them up by name while somebody is using it.`,
+		summary: `The lookup tables this app reads by name while somebody uses it on “${input.domain}”.`,
 		url: `${hqBase(input.server)}/a/${input.domain}/fixtures/`,
 		steps,
 		caveats: [
-			"Publishing replaces the rows of these tables on CommCare HQ with the rows in Nova. Anything edited there is overwritten.",
+			"Nova checks destination tables before updating them. You can review changes made in CommCare HQ before publishing.",
 			"Renaming a table in Project data makes a new one on CommCare HQ. The old one stays where it is, so nothing anybody else built on it breaks.",
 		],
 	};

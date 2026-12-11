@@ -7,7 +7,10 @@ import {
 	type MultiSelectField,
 	type SelectOption,
 } from "@/lib/domain";
-import { choiceLayoutForPlatform } from "@/lib/domain/questionDisplay";
+import {
+	choiceLayoutForPlatform,
+	webChoiceWidgetUsesLabels,
+} from "@/lib/domain/questionDisplay";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import type { FieldState } from "@/lib/preview/engine/types";
 import { workerChoiceProse } from "@/lib/preview/workerProse";
@@ -20,6 +23,7 @@ import { AndroidChoiceGrid } from "./AndroidChoiceGrid";
 import { ChoicePresentation } from "./ChoicePresentation";
 import { focusChosenChoice, retainChoiceFocus } from "./choiceLabelActivation";
 import { LookupChoicesEmpty, LookupChoicesLoading } from "./LookupChoiceStates";
+import { useChoiceWidgetValues } from "./useChoiceWidgetValues";
 import { ValidationError } from "./ValidationError";
 
 interface SelectMultiFieldProps {
@@ -28,7 +32,7 @@ interface SelectMultiFieldProps {
 	state: FieldState;
 	/** Visible question label rendered by InteractiveFormRenderer. */
 	labelledBy?: string;
-	onChange: (value: string) => void;
+	onChange: (value: string) => Promise<boolean>;
 	onBlur: () => void;
 }
 
@@ -56,7 +60,7 @@ export function SelectMultiField({
 	const platform = usePreviewPlatform();
 	const textForm = useFieldTextForm(field.uuid);
 	// `key` is display identity: see the single-select twin.
-	const options: ReadonlyArray<{
+	const rows: ReadonlyArray<{
 		key: string;
 		value: string;
 		label: string;
@@ -75,13 +79,25 @@ export function SelectMultiField({
 						),
 				}))
 			: [];
-	const selected = new Set(state.value ? state.value.split(" ") : []);
+	const isEditMode = useEditMode() === "edit";
+	const rules = usePreviewPlatformRules();
+	const byLabel =
+		!isEditMode &&
+		rules.choiceWidgetsCanBindByLabel &&
+		webChoiceWidgetUsesLabels(field);
+	const { options, value, change, toggleLabel } = useChoiceWidgetValues(
+		rows,
+		state.value,
+		true,
+		platform,
+		onChange,
+		byLabel,
+	);
+	const selected = new Set(value ? value.split(" ") : []);
 	const hint = field.extended_hint ?? field.hint;
 	const showError = state.touched && !state.valid;
-	const isEditMode = useEditMode() === "edit";
 	/* Choice media draws on Android and in edit mode; Web Apps draws none
 	 * (manifest `questions/choice-image`, `choice-audio-video`). */
-	const rules = usePreviewPlatformRules();
 	const drawChoiceMedia = isEditMode || rules.choiceMedia;
 	const labelRendering = isEditMode
 		? PREVIEW_LABEL_RENDERING
@@ -91,11 +107,20 @@ export function SelectMultiField({
 	 * it so (Android); Web Apps formats every choice (`rules.plainChoice`). */
 	const plainChoiceAsWritten = isEditMode || rules.plainChoice === "literal";
 
-	const toggle = (optValue: string) => {
+	const toggle = (choiceValue: string) => {
+		const choice = options.find(({ value }) => value === choiceValue);
+		if (!choice) return;
+		if (toggleLabel) return toggleLabel(choice);
 		const next = new Set(selected);
-		if (next.has(optValue)) next.delete(optValue);
-		else next.add(optValue);
-		onChange([...next].join(" "));
+		if (next.has(choice.value)) next.delete(choice.value);
+		else next.add(choice.value);
+		// Android submits checked entries in the widget's current order.
+		change(
+			options
+				.filter((option) => next.has(option.value))
+				.map((option) => option.value)
+				.join(" "),
+		);
 	};
 
 	if (dynamicChoices && state.choices === undefined) {
@@ -113,7 +138,7 @@ export function SelectMultiField({
 					multiple
 					labelledBy={labelledBy}
 					path={state.path}
-					value={state.value}
+					value={value}
 					editMode={isEditMode}
 					onChoose={toggle}
 					onBlur={onBlur}
@@ -140,9 +165,9 @@ export function SelectMultiField({
 							? (state.resolvedHint ?? projectProse(hint))
 							: undefined
 					}
-					value={state.value}
+					value={value}
 					onBlur={onBlur}
-					onChange={onChange}
+					onChange={change}
 					multiple
 				/>
 				{showError && state.errorMessage && (

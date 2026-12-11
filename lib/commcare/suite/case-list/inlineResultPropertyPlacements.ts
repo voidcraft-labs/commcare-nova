@@ -40,8 +40,6 @@ export function inlineResultPropertyColumnSupported(
 		inlineSearchInstance(module.searchResultsName) !==
 			DEFAULT_INLINE_RESULT_INSTANCE ||
 		config.tile !== undefined ||
-		config.detailTile !== undefined ||
-		config.detailTabs !== undefined ||
 		config.selection !== undefined ||
 		column.notOnList ||
 		column.visibleInList === false ||

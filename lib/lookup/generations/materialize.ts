@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
+import { v7 } from "uuid";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { ownRecordValue } from "@/lib/domain/records";
@@ -105,18 +106,27 @@ function editorRow(row: InventoryRow, definition: LookupTableDefinition) {
 		if (text === undefined) throw moved();
 		attributes[member.id] = value(["attribute", member.id], text);
 	}
-	if (Object.keys(row.attributes).length !== Object.keys(attributes).length)
-		throw moved();
+	const declaredAttributes = new Set(
+		definition.attributes?.map(({ wireName }) => wireName),
+	);
+	const dormantAttributes = Object.fromEntries(
+		Object.entries(row.attributes)
+			.filter(([name]) => !declaredAttributes.has(name))
+			.map(([name, text]) => [name, value(["dormant-attribute", name], text)]),
+	);
 	const values: Record<string, string> = {};
 	const occurrences: Record<
 		string,
-		{ text: string; properties: Record<string, string> }[]
+		{
+			text: string;
+			properties: Record<string, string>;
+			restoredAttributes?: Record<string, string>;
+		}[]
 	> = {};
-	let found = 0;
+
 	for (const column of definition.columns) {
 		const items = ownRecordValue(row.fields, column.wireName);
 		if (!items) continue; // A retained gone column and an absent source field carry no authored value.
-		found++;
 		if (column.dataType !== "text") throw moved();
 		if (!column.repeated) {
 			if (items.length !== 1 || Object.keys(items[0].properties).length)
@@ -128,20 +138,54 @@ function editorRow(row: InventoryRow, definition: LookupTableDefinition) {
 			column.properties?.map((member) => [member.wireName, member.id]),
 		);
 		occurrences[column.id] = items.map((item, index) => {
-			const props: Record<string, string> = {};
+			const props: [string, string][] = [];
+			const restored: [string, string][] = [];
 			for (const [name, text] of Object.entries(item.properties)) {
 				const id = ids.get(name);
-				if (!id) throw moved();
-				props[id] = value(["property", column.id, String(index), id], text);
+				if (id)
+					props.push([
+						id,
+						value(["property", column.id, String(index), id], text),
+					]);
+				else
+					restored.push([
+						name,
+						value(["source-property", column.id, String(index), name], text),
+					]);
 			}
 			return {
 				text: value(["occurrence", column.id, String(index)], item.value),
-				properties: props,
+				properties: Object.fromEntries(props),
+				...(restored.length > 0 && {
+					restoredAttributes: Object.fromEntries(restored),
+				}),
 			};
 		});
 	}
-	if (found !== Object.keys(row.fields).length) throw moved();
+	const declaredFields = new Set(
+		definition.columns.map(({ wireName }) => wireName),
+	);
+	const dormantFields = Object.fromEntries(
+		Object.entries(row.fields)
+			.filter(([name]) => !declaredFields.has(name))
+			.map(([name, items]) => [
+				name,
+				items.map((item, index) => ({
+					value: value(["dormant-value", name, String(index)], item.value),
+					properties: Object.fromEntries(
+						Object.entries(item.properties).map(([detail, text]) => [
+							detail,
+							value(["dormant-detail", name, String(index), detail], text),
+						]),
+					),
+				})),
+			]),
+	);
 	const content = {
+		...((Object.keys(dormantAttributes).length > 0 ||
+			Object.keys(dormantFields).length > 0) && {
+			dormant: { attributes: dormantAttributes, fields: dormantFields },
+		}),
 		...(Object.keys(attributes).length ? { attributes } : {}),
 		...(Object.keys(occurrences).length ? { occurrences } : {}),
 	};
@@ -150,7 +194,7 @@ function editorRow(row: InventoryRow, definition: LookupTableDefinition) {
 
 async function persistSlot(
 	tx: Tx,
-	target: Target,
+	target: Pick<Target, "projectId" | "tableId">,
 	rowId: string,
 	{ slot, text }: ExternalSlot,
 ) {
@@ -183,6 +227,7 @@ export async function materializeGeneration(
 	actorId: string,
 	definition: LookupTableDefinition,
 	count: number,
+	observe?: (novaRowId: string, nativeRow: InventoryRow) => Promise<void>,
 ) {
 	const { projectId, tableId, generationId } = target;
 	await sql`DELETE FROM lookup_cell_value_refs WHERE project_id=${projectId} AND table_id=${tableId}`.execute(
@@ -191,6 +236,54 @@ export async function materializeGeneration(
 	await sql`DELETE FROM lookup_rows r WHERE project_id=${projectId} AND table_id=${tableId}
         AND NOT EXISTS(SELECT 1 FROM lookup_generation_rows g WHERE (g.project_id,g.table_id,g.row_id)=(r.project_id,r.table_id,r.id)
             AND g.generation_id=${generationId})`.execute(tx);
+	return writeInventoryRows(
+		tx,
+		target,
+		tableId,
+		actorId,
+		definition,
+		count,
+		false,
+		observe,
+	);
+}
+
+/** Copy an authorized complete source generation into an independently
+ * managed table. The source keeps its row IDs, HQ mappings and storage. */
+export function copyInventoryRows(
+	tx: Tx,
+	source: Target,
+	destination: LookupTableId,
+	actorId: string,
+	definition: LookupTableDefinition,
+	count: number,
+	bindSourceAssignments = false,
+) {
+	if (source.tableId === destination) throw moved();
+	return writeInventoryRows(
+		tx,
+		source,
+		destination,
+		actorId,
+		definition,
+		count,
+		bindSourceAssignments,
+	);
+}
+
+async function writeInventoryRows(
+	tx: Tx,
+	source: Target,
+	tableId: LookupTableId,
+	actorId: string,
+	definition: LookupTableDefinition,
+	count: number,
+	bindSourceAssignments = false,
+	observe?: (novaRowId: string, nativeRow: InventoryRow) => Promise<void>,
+) {
+	const { projectId } = source;
+	const retainIdentities = source.tableId === tableId;
+	const useSourceAssignmentIds = retainIdentities || bindSourceAssignments;
 	const order = iterateBalancedKeys(null, null, count);
 	const inserts: ReturnType<typeof sql>[] = [];
 	const external: { rowId: string; part: ExternalSlot }[] = [];
@@ -204,19 +297,26 @@ export async function materializeGeneration(
 			tx,
 		);
 		for (const part of external)
-			await persistSlot(tx, target, part.rowId, part.part);
+			await persistSlot(tx, { projectId, tableId }, part.rowId, part.part);
 		inserts.length = 0;
 		external.length = 0;
 		bytes = 0;
 	};
-	for await (const { row, rowId } of inventoryRows(tx, target, count)) {
+	for await (const { row, rowId: sourceRowId } of inventoryRows(
+		tx,
+		source,
+		count,
+	)) {
 		const { values, content, external: large } = editorRow(row, definition);
+		const rowId = retainIdentities ? sourceRowId : v7();
+		await observe?.(rowId, row);
 		const key = order.next();
 		if (key.done) throw moved();
 		const fields = JSON.stringify(values),
 			details = JSON.stringify(content);
 		inserts.push(
-			sql`(${projectId},${tableId},${rowId},${key.value},${fields}::jsonb,${details}::jsonb,${row.sourceId},${row.sortKey ?? null},${actorId},${actorId})`,
+			sql`(${projectId},${tableId},${rowId},${key.value},${fields}::jsonb,${details}::jsonb,
+				${useSourceAssignmentIds ? row.sourceId : null},${retainIdentities ? (row.sortKey ?? null) : null},${actorId},${actorId})`,
 		);
 		for (const part of large) external.push({ rowId, part });
 		bytes += Buffer.byteLength(fields) + Buffer.byteLength(details);

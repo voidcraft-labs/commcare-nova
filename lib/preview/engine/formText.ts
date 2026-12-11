@@ -18,6 +18,7 @@ import {
 	itextTranslationUnitId,
 } from "@/lib/commcare/xform/itextIds";
 import { constraintCarryingQuestions } from "@/lib/commcare/xform/validationMessage";
+import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { formExpressionSlotValues } from "@/lib/doc/fieldWalk";
 import {
 	type BlueprintDoc,
@@ -37,6 +38,7 @@ import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { Expression, ItextUnit } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import type { XPathFormText } from "../xpath/types";
+import { needsDevicePrimaryTree } from "./deviceInstanceTemplate";
 import { previewFormNodeProjection } from "./formExpressionRuntime";
 
 const EMPTY_FORM_TEXT: XPathFormText = { itext: {}, selects: {} };
@@ -163,7 +165,9 @@ export function previewFormText(
 					});
 	}
 
-	const projection = previewFormNodeProjection(doc, formUuid);
+	const projection = needsDevicePrimaryTree(doc, form)
+		? formNodeProjection(doc, form, { surface: "wire" })
+		: previewFormNodeProjection(doc, formUuid);
 	const selects: Record<string, readonly (readonly [string, string])[] | null> =
 		{};
 	for (const field of form.fields.values()) {

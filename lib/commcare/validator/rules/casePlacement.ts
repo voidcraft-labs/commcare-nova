@@ -151,7 +151,7 @@ function holdsOf(
 		holds.push({
 			subject: { kind: "own-close" },
 			operation: undefined,
-			placement: { kind: "save-to-case", path: ownClose.path },
+			placement: ownClose,
 		});
 	return holds;
 }
@@ -262,6 +262,7 @@ function samePlace(a: CasePlacement, b: CasePlacement): boolean {
 	if (a.kind === "save-to-case" && b.kind === "save-to-case")
 		return (
 			a.repeat === b.repeat &&
+			a.parent === b.parent &&
 			a.path.length === b.path.length &&
 			a.path.every((segment, i) => b.path[i] === segment)
 		);
@@ -318,15 +319,21 @@ function blockPathFindings(
 			planned.get(hold.operation.uuid)?.held === true
 		)
 			return [];
-		return [{ hold, repeat: hold.placement.repeat, path: hold.placement.path }];
+		return [
+			{
+				hold,
+				parent: hold.placement.parent ?? hold.placement.repeat,
+				path: hold.placement.path,
+			},
+		];
 	});
-	const scopes = new Set(saveToCase.map((held) => held.repeat));
-	for (const repeat of scopes) {
-		const here = saveToCase.filter((held) => held.repeat === repeat);
+	const scopes = new Set(saveToCase.map((held) => held.parent));
+	for (const parent of scopes) {
+		const here = saveToCase.filter((held) => held.parent === parent);
 		// The scope's own namespace: its authored questions and activities,
 		// beside each held path's first segment.
 		const questionUuids =
-			caseSlotFacts(doc, formUuid).submittedChildren.get(repeat ?? formUuid) ??
+			caseSlotFacts(doc, formUuid).submittedChildren.get(parent ?? formUuid) ??
 			[];
 		const questions = questionUuids.flatMap((uuid) => {
 			const field = doc.fields[uuid];
@@ -388,7 +395,10 @@ function blockPathFindings(
 				restSegments.set(segment, owners);
 			}
 		const scopeOperations = ctx.operations.filter(
-			(operation) => operation.forEach?.repeat === repeat,
+			(operation) =>
+				(operation.placement?.kind === "save-to-case"
+					? (operation.placement.parent ?? operation.forEach?.repeat)
+					: operation.forEach?.repeat) === parent,
 		);
 		const operationsTaken = new Set<string>([
 			...scopeOperations.map((operation) => operation.id),

@@ -51,6 +51,7 @@ import {
 	OP,
 	read,
 	U,
+	UNDER_TEST,
 } from "./advancedPlacementFixture";
 
 const OWN = OP("own");
@@ -197,6 +198,23 @@ const ROWS: readonly ClauseRow[] = [
 		]),
 		accepted: followup([
 			own({ writes: [{ property: "age", value: read("age") }] }),
+		]),
+	},
+	{
+		clause: "reserved-property-name",
+		action: "load",
+		source:
+			"helpers/validators.py::IndexedFormBaseValidator.check_case_properties",
+		subject: OWN,
+		refused: followup([
+			own({
+				writes: [
+					{ property: "status", value: read("name"), reservedName: true },
+				],
+			}),
+		]),
+		accepted: followup([
+			own({ writes: [{ property: "remark", value: read("name") }] }),
 		]),
 	},
 	{
@@ -369,6 +387,23 @@ const ROWS: readonly ClauseRow[] = [
 		),
 	},
 	{
+		clause: "reserved-property-name",
+		action: "open",
+		source:
+			"helpers/validators.py::IndexedFormBaseValidator.check_case_properties",
+		subject: OP("kid"),
+		refused: registration(
+			create("kid", {
+				writes: [
+					{ property: "status", value: read("name"), reservedName: true },
+				],
+			}),
+		),
+		accepted: registration(
+			create("kid", { writes: [{ property: "age", value: read("age") }] }),
+		),
+	},
+	{
 		clause: "condition-not-stateable",
 		action: "open",
 		source: "xform.py::XForm.action_relevance",
@@ -521,6 +556,90 @@ describe("advanced action clauses", () => {
 });
 
 describe("the advanced procedure", () => {
+	// An update of the worker's record that the form's own chain loads
+	// renames it or changes its owner in the load itself, as HQ's
+	// `LoadUpdateAction` does for any case it loads. Whether it does is read
+	// from where the change is planned, never from where a publish recorded
+	// it (`caseOperations.ts::workerRecordFindings`), so the verdict is the
+	// same before and after a publish.
+	it("judges a rename of the worker's record the chain loads the same before and after a publish", () => {
+		const household = OP("household-selection");
+		const worker = OP("worker-selection");
+		const { doc, formUuid } = advancedFixture(
+			followup(
+				[
+					own({ writes: [{ property: "remark", value: read("name") }] }),
+					{
+						uuid: OP("worker"),
+						id: "worker",
+						action: "update",
+						caseType: "commcare-user",
+						target: {
+							kind: "expression",
+							expr: {
+								kind: "term",
+								term: {
+									kind: "session-datum",
+									datum: { kind: "form-selection", selection: worker },
+								},
+							},
+						},
+						rename: read("name"),
+					} as CaseOperation,
+				],
+				{
+					configure: (built) => {
+						built.forms[UNDER_TEST] = {
+							...built.forms[UNDER_TEST],
+							caseSelections: [
+								{
+									uuid: household,
+									name: "Household",
+									caseType: "household",
+									tag: "load_household0",
+									source: { kind: "choose", module: HOUSEHOLDS },
+								},
+								{
+									uuid: worker,
+									name: "Worker’s record",
+									caseType: "commcare-user",
+									tag: "load_worker1",
+									source: { kind: "worker-record" },
+								},
+							],
+						};
+					},
+				},
+			),
+		);
+		const planned = planPlacements(doc, formUuid).placements.get(OP("worker"));
+		expect(planned?.placement).toEqual({
+			kind: "advanced",
+			tag: "load_worker1",
+		});
+		const published = {
+			...doc,
+			forms: {
+				...doc.forms,
+				[formUuid]: {
+					...doc.forms[formUuid],
+					caseOperations: doc.forms[formUuid].caseOperations?.map(
+						(operation) =>
+							operation.uuid === OP("worker") && planned !== undefined
+								? { ...operation, placement: planned.placement }
+								: operation,
+					),
+				},
+			},
+		};
+		const codes = (snapshot: typeof doc) =>
+			runValidation(snapshot, LOOKUP_CONTEXT_UNAVAILABLE).map(
+				({ code }) => code,
+			);
+		expect(codes(doc)).toEqual([]);
+		expect(codes(published)).toEqual([]);
+	});
+
 	it("keeps the verified root label modes on the selected case's Advanced follow-up load", () => {
 		const { doc, formUuid } = advancedFixture({
 			menu: "members",

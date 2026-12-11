@@ -32,22 +32,26 @@
 import {
 	CASE_TYPE_REGEX,
 	MAX_CASE_INDEX_IDENTIFIER_LENGTH,
-	MAX_CASE_PROPERTY_LENGTH,
 	MAX_CASE_TYPE_LENGTH,
 } from "@/lib/commcare/constants";
 import {
 	ADVANCED_CASE_INDEX_IDENTIFIER_FORMAT_MESSAGE,
 	authoredCasePropertyNameSchema,
 	type BlueprintDoc,
+	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
+	casePropertyNameFitsHqSubmission,
 	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
 	type FreeNameOffer,
+	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
+	heldOnlyCaseWriteNameSentence,
 	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
+	isHeldOnlyCaseWriteName,
 	isReservedCaseOperationWrite,
 	type Uuid,
 } from "@/lib/domain";
@@ -514,18 +518,25 @@ const CASE_OPERATION_PROPERTY_OK: CaseOperationPropertyVerdict = { ok: true };
  * Reserved properties are the ones the operation's own facets own (the
  * name, the owner) or that are a fact of the case or a word CommCare HQ
  * reserves, so writing one through the generic slot would mean something a
- * property write does not. A case operation's write is always in the form's
- * source, so the names HQ's form builder can't keep there are refused too:
+ * property write does not. The names HQ's form builder can't keep in an ordinary
+ * case change are refused too:
  * the three it can't open a form with, and `close`, which it reads as
  * closing the case. `alreadyWritten` is the set this operation already
  * writes: one operation may not write the same property twice. A write
  * `throughIndex` saves to a case above the operation's own, whose name and
- * owner it may save (`CASE_FACETS_THROUGH_INDEX`).
+ * owner it may save (`CASE_FACETS_THROUGH_INDEX`). A name CommCare keeps
+ * for a case's own information is saved only on a write an app brought in
+ * from CommCare HQ already holds (`isHeldOnlyCaseWriteName`), whose mark no
+ * editor can add: a caller that may be sending such a write back as it is
+ * (`mayBeHeld`, the case change tools' input) leaves it to the commit gate,
+ * which knows whether the write carries the mark; every other caller refuses
+ * it with the gate's own sentence (`heldOnlyCaseWriteNameSentence`).
  */
 export function caseOperationWritePropertyVerdict(
 	property: string,
 	alreadyWritten: ReadonlySet<string>,
 	throughIndex = false,
+	mayBeHeld = false,
 ): CaseOperationPropertyVerdict {
 	const trimmed = property.trim();
 	if (trimmed.length === 0) {
@@ -538,8 +549,23 @@ export function caseOperationWritePropertyVerdict(
 			userMessage: CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
 		};
 	}
+	if (!casePropertyNameFitsHqSubmission(trimmed))
+		return {
+			ok: false,
+			code: "too_long",
+			userMessage: HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
+		};
+	if (isHeldOnlyCaseWriteName(trimmed) && !mayBeHeld)
+		return {
+			ok: false,
+			code:
+				trimmed === CASE_DEVICE_NAME_PROPERTY
+					? "invalid_case_property_name"
+					: "reserved",
+			userMessage: heldOnlyCaseWriteNameSentence(trimmed),
+		};
 	const authoredName = authoredCasePropertyNameSchema.safeParse(trimmed);
-	if (!authoredName.success) {
+	if (!authoredName.success && !isHeldOnlyCaseWriteName(trimmed)) {
 		return {
 			ok: false,
 			code: "invalid_case_property_name",
@@ -548,14 +574,8 @@ export function caseOperationWritePropertyVerdict(
 				"Enter a valid Nova case property name.",
 		};
 	}
-	if (trimmed.length > MAX_CASE_PROPERTY_LENGTH) {
-		return {
-			ok: false,
-			code: "too_long",
-			userMessage: `Keep it to ${MAX_CASE_PROPERTY_LENGTH} characters or fewer.`,
-		};
-	}
 	if (
+		!isHeldOnlyCaseWriteName(trimmed) &&
 		isReservedCaseOperationWrite({
 			property: trimmed,
 			...(throughIndex && { via: [] }),
@@ -568,7 +588,12 @@ export function caseOperationWritePropertyVerdict(
 		};
 	}
 	const sourceProblem = sourceWritePropertyProblem(trimmed);
-	if (sourceProblem !== undefined) {
+	// An Advanced action may keep a Unicode property. The commit gate
+	// checks the actual placement and declared worker platforms.
+	if (
+		sourceProblem !== undefined &&
+		sourceProblem !== "invalid_property_name"
+	) {
 		return {
 			ok: false,
 			code: sourceProblem,
@@ -593,11 +618,10 @@ export function isReservedCaseOperationProperty(property: string): boolean {
 /**
  * Adjudicate a link identifier — the name of one connection between two
  * cases ("parent", "host", "referred_by"). It is an XML element name on
- * the wire, capped by CommCare's index-identifier length, never a name
- * HQ's form builder can't open a form with, and unique within its operation.
- * The candidate validator checks whether a link called `close` or `create`
- * changes the actions of its actual Save to Case block.
- * An Advanced-name candidate goes to that same validator for its placement.
+ * the wire, capped by CommCare's index-identifier length and unique within its
+ * operation. Authoring candidates defer form source names to the validator.
+ * It distinguishes generated Case Management links from Save to Case XML
+ * and checks whether the source link changes the block's actions.
  */
 export function caseOperationLinkIdentifierVerdict(
 	identifier: string,
@@ -628,7 +652,9 @@ export function caseOperationLinkIdentifierVerdict(
 			userMessage: `Keep it to ${MAX_CASE_INDEX_IDENTIFIER_LENGTH} characters or fewer.`,
 		};
 	}
-	const nameProblem = caseOperationIdNameProblem(trimmed);
+	const nameProblem = allowAdvancedCandidate
+		? undefined
+		: caseOperationIdNameProblem(trimmed);
 	if (nameProblem !== undefined) {
 		return {
 			ok: false,

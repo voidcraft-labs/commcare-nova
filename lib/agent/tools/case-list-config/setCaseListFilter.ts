@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { enableCaseSearchMutation } from "@/lib/doc/caseSearchConfigMutations";
 import type { Mutation } from "@/lib/doc/types";
-import { conditionSchema, type Expression } from "@/lib/domain/expression";
+import type { Expression } from "@/lib/domain/expression";
+import { caseNodeTestSchema } from "@/lib/domain/expression/types";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import type { ToolInvocationContext } from "../../workspace/types";
 import {
@@ -23,7 +24,7 @@ export const setCaseListFilterInputSchema = moduleAddressSchema
 			.describe(
 				"Change the device list, the online search, or both. Omitting this sets both.",
 			),
-		filter: conditionSchema
+		filter: caseNodeTestSchema
 			.nullable()
 			.describe(
 				"Replacement Predicate, or null to clear the filter and show every case of the module's type.",

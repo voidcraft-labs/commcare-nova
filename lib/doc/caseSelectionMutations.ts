@@ -15,7 +15,7 @@ export type CaseSelectionChangePlan =
 	| {
 			readonly ok: true;
 			readonly mutations: readonly Mutation[];
-			readonly clearsPersistentTile: boolean;
+			readonly willHidePersistentTile: boolean;
 	  }
 	| {
 			readonly ok: false;
@@ -26,11 +26,8 @@ export type CaseSelectionChangePlan =
  * Plan the one canonical selection edit shared by Builder, SA, and MCP.
  *
  * `undefined` means the ordinary one-case flow and is emitted as an explicit
- * `null` clear so it survives both JSON wires. Enabling multiple selection
- * also removes only `tile.persistOnForms`: that presentation requires a
- * scalar selected case, while the tile itself and any grouping remain valid.
- * Every other compatibility rule stays in the absolute document gate, so a
- * caller receives the same findings on all three authoring surfaces.
+ * `null` clear so it survives both JSON wires. The tile setting remains
+ * available when the list returns to one-case selection.
  */
 export function planCaseSelectionChange(
 	module: Pick<Module, "uuid" | "caseListConfig">,
@@ -41,27 +38,22 @@ export function planCaseSelectionChange(
 		return { ok: false, reason: "missing-case-list" };
 	}
 
-	const clearsPersistentTile =
-		selection?.kind === "multiple" && config.tile?.persistOnForms === true;
 	const selectionChanged = !deepEqual(config.selection, selection);
-	if (!selectionChanged && !clearsPersistentTile) {
-		return { ok: true, mutations: [], clearsPersistentTile: false };
-	}
-
-	const patch: Extract<Mutation, { kind: "setCaseListMeta" }>["patch"] = {};
-	if (selectionChanged) {
-		patch.selection = selection ?? null;
-	}
-	if (clearsPersistentTile) {
-		const { persistOnForms: _persistOnForms, ...retainedTile } =
-			config.tile ?? {};
-		patch.tile = structuredClone(retainedTile);
-	}
-
 	return {
 		ok: true,
-		mutations: [{ kind: "setCaseListMeta", uuid: module.uuid, patch }],
-		clearsPersistentTile,
+		mutations: selectionChanged
+			? [
+					{
+						kind: "setCaseListMeta",
+						uuid: module.uuid,
+						patch: { selection: selection ?? null },
+					},
+				]
+			: [],
+		willHidePersistentTile:
+			config.selection?.kind !== "multiple" &&
+			selection?.kind === "multiple" &&
+			config.tile?.persistOnForms === true,
 	};
 }
 
@@ -69,7 +61,7 @@ export interface CaseSelectionTransition {
 	readonly moduleUuid: Uuid;
 	readonly moduleName: string;
 	readonly selection: CaseSelection | undefined;
-	readonly clearsPersistentTile: boolean;
+	readonly willHidePersistentTile: boolean;
 	readonly reasons: readonly CaseSelectionTransitionReason[];
 }
 
@@ -718,7 +710,7 @@ export function planCaseSelectionTransition(
 			moduleUuid: entry.module.uuid,
 			moduleName: entry.module.name,
 			selection: entry.selection,
-			clearsPersistentTile: entry.plan.clearsPersistentTile,
+			willHidePersistentTile: entry.plan.willHidePersistentTile,
 			reasons: edges
 				.filter(
 					(edge) =>

@@ -227,19 +227,85 @@
 		"gates": []
 	},
 	{
+		"id": "expressions-and-data/companion-lookup-counts",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "The ordered Android lookup counts from an entry’s selection steps, read by its form, its opening values and its links",
+		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
+		"valueClass": "ordered-lookup-counts",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: present counts in the order the Android entry frame holds them, in the form's logic, its opening values and its links. A step without a result contributes no node. A lookup with zero keys contributes a zero.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The session path, optionally with the saved one-based position.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/companion-lookup-values",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "A computed opening value shares an entry slot with its Android companion lookup results",
+		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
+		"valueClass": "opening-value-and-ordered-lookup-counts",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the opening value is first and any Android results follow it. Web Apps has the opening value.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "DIFFERENT (only the opening value) / RUNS",
+			"webApps": { "reading": "different", "note": "only the opening value" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The session path and its optional one-based position, with its opening value stored on the entry.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/fingerprintquery-as-an-opening-value",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "An opening value named fingerprintquery on an entry with no companion result supplier",
+		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
+		"valueClass": "named-opening-fingerprint-value",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a reference to the named opening value, with its filter or position. The reference follows the opening value if it is renamed.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The opening value's current session path with the same predicates.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "expressions-and-data/bare-fingerprint-query-without-a-supplier",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",
-		"item": "A Hidden Value's bare fingerprint query count in a standalone Android form with no supplier",
+		"item": "A calculation that requires a companion lookup value in a form with no supplier",
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"valueClass": "bare-fingerprint-query-without-a-supplier",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: Core cannot open the form when the calculation reads the missing value directly or falls through to its second result after checking for one result",
+		"dispositionCell": "**REFUSED**: broken at runtime: Core cannot open the form when the calculation reaches a read of a missing lookup value",
 		"subject": "expressions",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Core cannot open the form when the calculation reads the missing value directly or falls through to its second result after checking for one result"
+				"named": "Core cannot open the form when the calculation reaches a read of a missing lookup value"
 			}
 		],
 		"platforms": {
@@ -256,19 +322,25 @@
 		"id": "expressions-and-data/guarded-fingerprint-query-without-a-supplier",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",
-		"item": "A root Hidden Value in a direct Android survey keeps its text fallback when the absent lookup count is checked before reading its first or second value",
+		"item": "A guarded comparison supplies a fallback when the form's companion lookup nodes are absent",
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the survey always supplies the same fallback text. Nova saves that text as the calculation.",
+		"dispositionCell": "**HELD**: The calculation retains the comparison, lookup position and fallback. It can observe a new companion result if a later edit adds a supplier.",
 		"valueClass": "guarded-fingerprint-query-without-a-supplier",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "UNAVAILABLE / RUNS",
-			"webApps": { "reading": "unavailable" },
+			"cell": "DIFFERENT (runs without companion results) / RUNS",
+			"webApps": {
+				"reading": "different",
+				"note": "runs without companion results"
+			},
 			"android": { "reading": "runs" }
 		},
-		"emission": { "cell": "the fallback literal only", "markers": [] },
+		"emission": {
+			"cell": "the conditional expression over the ordered result nodes",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -278,7 +350,7 @@
 		"item": "session `data/fingerprintquery`",
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: unguarded reads and frames without one identifiable lookup supplier",
+		"dispositionCell": "**HELD-NEW**: a read in a case list, a later selection or a display condition; an opening value beside one named for the companion slot; and, in any place, a read spelled any other way than the plain `session/data/fingerprintquery` path with a position or filter only on its last step",
 		"valueClass": "count-outside-a-guarded-single-supplier",
 		"subject": "case-list-callout",
 		"owner": "case-list-and-detail",
@@ -886,14 +958,41 @@
 		"gates": []
 	},
 	{
+		"id": "expressions-and-data/scoped-search-input-results-read",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "A standard Web Apps Search results calculation reads its submitted field by identity",
+		"surfaceKeys": ["instance-scheme:search-input"],
+		"valueClass": "scoped-results-detail",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the submitted answers are available in a typed Results branch, including cases where a field was not submitted.",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (Formplayer keeps the inputs, `QueryScreen.updateSession`; Android sets only the results on the query step, `QueryRequestActivity`, so a read throws)",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable",
+				"note": "Formplayer keeps the inputs, `QueryScreen.updateSession`; Android sets only the results on the query step, `QueryRequestActivity`, so a read throws"
+			}
+		},
+		"emission": {
+			"cell": "path",
+			"markers": []
+		},
+		"gates": [],
+		"slotChanges": []
+	},
+	{
 		"id": "expressions-and-data/search-input-results-read-in-the-search-results-detail",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",
-		"item": "`search-input:results[:…]` read in the search results detail of a search that is not inline",
+		"item": "`search-input:results[:…]` read on a menu whose search is not inline, in a slot of the search results detail (a column, sort, list action, callout, or a detail tab's condition, rows or nodeset filter), or in a menu slot outside the walked reads of `search-input-results-read-before-a-search-loads-it` and `search-input-results-read-in-a-menu-s-display-condition-or-badge`: a search filter's own rows, a menu with no search of its own, or an instance other than `search-input:results`",
 		"surfaceKeys": ["instance-scheme:search-input"],
 		"valueClass": "results-detail",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a typed search-input reference (typed expression model); step 7: Nova projects one case list onto both the module's list and its search results detail (`compiler.ts`)",
+		"dispositionCell": "**HELD-NEW**: a typed search-input reference (typed expression model); step 7: Nova projects one case list onto both the module's list and its search results detail (`compiler.ts`). A read outside the search results detail that no walk has decided stays here until one does: a search filter's own rows, a menu with no search of its own, a child menu's slots, or a Search's answers under another instance name (`surfaceUses.ts::beforeASearchClass`).",
 		"subject": "data-sources",
 		"owner": "case-list-and-detail",
 		"platforms": {
@@ -909,6 +1008,58 @@
 		},
 		"emission": {
 			"cell": "path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/search-input-results-read-before-a-search-loads-it",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "`search-input:results` read, on a menu whose own search is not inline, in a slot CommCare reads before a search has loaded the answers: the case list filter, the search button's display condition or the form context line",
+		"surfaceKeys": ["instance-scheme:search-input"],
+		"valueClass": "case-list-before-a-search",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. No detail of the search holds these slots: the search results details are copies of the case list's two details (`models/modules.py::Module.search_detail`, `details.py::DetailContributor.build_detail`), while HQ writes the filter into the menu's own case list (`entries.py::EntriesHelper.get_filter_xpath`), the button's condition into the case list's search action alone (`details.py::DetailContributor._get_relevant_expression`), and the context line into its own detail (`details.py::DetailContributor._get_persistent_case_context_detail`). CommCare reads each where no search has loaded the answers. The filter stops the case list on Web Apps and Android, and on Web Apps it stops the case chosen after a search as well; the button's condition stops the case list on Web Apps and the app on Android; the context line stops opening the chosen case on Web Apps, and on Android it shows the worker an error, opens the form and stops its save, so the device keeps no record of it (`proof/webapps/test_search.py::test_formplayer_reads_search_answers_outside_the_results_detail`, `proof/android/test_case_lists.py::test_android_reads_search_answers_outside_the_results_detail`). A detail tab's nodeset filter, which the reader holds as the same slot as the case list filter, is copied into the search results detail and stays in that entry's class.",
+		"subject": "data-sources",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps and Android can't use the case list or its form with this read, because no search has loaded the answers here."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "`search-input:results` read in a menu's display condition or badge, on a menu whose own search is not inline",
+		"surfaceKeys": ["instance-scheme:search-input"],
+		"valueClass": "menu-display-before-a-search",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime. CommCare reads both as it lists the app's menus, before any search has loaded the answers (`suite_xml/sections/menus.py::MenuContributor._generate_menu`; Core's `MenuLoader.getMenuDisplayables`). Web Apps stops at the read and shows none of the app's menus (`proof/webapps/test_search.py::test_formplayer_reads_search_answers_outside_the_results_detail`). On Android a display condition stops the menu loader, which lists no menu and shows the worker the error, and a badge shows the worker the error once it settles, whose dismissal closes the menu (`MenuAdapter.setupBadgeView`, `UserfacingErrorHandling.createErrorDialog`; `proof/android/test_case_lists.py::test_android_reads_search_answers_outside_the_results_detail`, walked from the app's first menu).",
+		"subject": "data-sources",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps and Android can't show the app's menus with this read, because no search has loaded the answers when they list them."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
 			"markers": []
 		},
 		"gates": []
@@ -994,12 +1145,13 @@
 		],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE",
+			"cell": "RUNS / DIFFERENT",
 			"webApps": {
 				"reading": "runs"
 			},
 			"android": {
-				"reading": "unavailable"
+				"reading": "different",
+				"note": "The phone keeps result rows. A rule that reaches an unloaded Search answer stops the form. A different branch can run against the returned cases."
 			}
 		},
 		"emission": {
@@ -1023,12 +1175,13 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE",
+			"cell": "RUNS / DIFFERENT",
 			"webApps": {
 				"reading": "runs"
 			},
 			"android": {
-				"reading": "unavailable"
+				"reading": "different",
+				"note": "A parent query on the phone also loads only its results. A rule that reaches a parent Search answer stops the form."
 			}
 		},
 		"emission": {
@@ -3487,6 +3640,34 @@
 			},
 			"android": {
 				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"area": "expressions-and-data",
+		"section": "XPath functions and structure",
+		"item": "a read of a case property whose name a worker's XPath reads and Nova's property names leave out (one starting with a letter past ASCII or an underscore, or holding a period), in any expression a form, menu, case list, badge or repeat count holds, or in a case preload",
+		"surfaceKeys": [],
+		"noSurfaceKey": "a relation between a read and the names Nova's case property grammar holds, which no surface item states",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: Nova's case property names do not hold the name yet. Nothing in CommCare HQ needs changing: Core's lexer reads the name (`Lexer.java::isAlpha`)",
+		"subject": "case-property-names",
+		"owner": "xform",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS (a name the oldest supported Android's name table holds)",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs",
+				"note": "Android API 23 cannot parse a read of a name outside its name table, such as one holding a Georgian letter (`proof/android/lookup_names/runtimes.json`)."
 			}
 		},
 		"emission": {

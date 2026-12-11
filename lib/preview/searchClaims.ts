@@ -15,7 +15,9 @@
 // a search action's claim is its remote request's own `<post>`, posted as
 // soon as the result is chosen; in a menu whose forms read the search
 // (CommCare's inline search) the claim sits in each case form's entry, posted
-// once a form is chosen (`entries.py::add_post_to_entry`). Under a selected
+// once a form is chosen (`entries.py::add_post_to_entry`). Web Apps posts
+// it. Android clears the session because a form is not a remote request
+// (`HomeScreenBaseActivity.launchRemoteSync`). Under a selected
 // parent the form's post also offers every other case datum of the entry
 // (`buildInlineClaimPost`'s `parentSelect`).
 
@@ -25,11 +27,18 @@ import {
 	moduleFormsReadSearch,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	formCaseSelections,
+	menuEmittedAdvanced,
+} from "@/lib/domain/advancedEntryDatums";
 import type { NavigationDeviceCases } from "@/lib/preview/engine/displayConditionEvaluation";
 import type {
 	PreviewCaseChoice,
 	PreviewMenuCaseSelection,
 } from "@/lib/session/types";
+import { previewCaseSelectionPath } from "./caseSelectionNavigation";
+
+export const INLINE_SEARCH_REFRESH_REQUIRED = "Session refresh required";
 
 /** One chosen row as the running app carries it, marked `claimable` when a
  *  search found it and the worker's device does not hold it. */
@@ -76,7 +85,7 @@ export function claimPostsAtResult(
  * ({@link parentSelectClaimChoices}). None for any other form.
  */
 export function formEntryClaimChoices(args: {
-	readonly doc: Pick<BlueprintDoc, "modules" | "forms">;
+	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid;
 	readonly formUuid: Uuid;
 	readonly chosen: readonly PreviewCaseChoice[];
@@ -84,13 +93,18 @@ export function formEntryClaimChoices(args: {
 }): readonly PreviewCaseChoice[] {
 	const mod = args.doc.modules[args.moduleUuid];
 	const form = args.doc.forms[args.formUuid];
-	if (
-		mod === undefined ||
-		form === undefined ||
-		!moduleFormsReadSearch(mod) ||
-		!CASE_LOADING_FORM_TYPES.has(form.type)
-	)
+	if (mod === undefined || form === undefined || !moduleFormsReadSearch(mod))
 		return [];
+	if (menuEmittedAdvanced(args.doc, args.moduleUuid)) {
+		const last = args.chosen.at(-1);
+		return last !== undefined &&
+			formCaseSelections(args.doc, args.formUuid).some(
+				({ source }) => source.kind === "choose",
+			)
+			? [last]
+			: [];
+	}
+	if (!CASE_LOADING_FORM_TYPES.has(form.type)) return [];
 	return [
 		...args.chosen,
 		...parentSelectClaimChoices(args.doc, args.moduleUuid, args.selections),
@@ -103,19 +117,14 @@ export function formEntryClaimChoices(args: {
  * through, nearest first. None for a module with no parent selection.
  */
 export function parentSelectClaimChoices(
-	doc: Pick<BlueprintDoc, "modules">,
+	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
 ): readonly PreviewCaseChoice[] {
-	const choices: PreviewCaseChoice[] = [];
-	const seen = new Set<Uuid>([moduleUuid]);
-	let current = doc.modules[moduleUuid]?.parentCaseModuleUuid;
-	while (current !== undefined && !seen.has(current)) {
-		seen.add(current);
-		choices.push(...(selections[current]?.cases ?? []));
-		current = doc.modules[current]?.parentCaseModuleUuid;
-	}
-	return choices;
+	return previewCaseSelectionPath(doc, moduleUuid)
+		.slice(0, -1)
+		.reverse()
+		.flatMap(({ detail }) => selections[detail]?.cases ?? []);
 }
 
 /**

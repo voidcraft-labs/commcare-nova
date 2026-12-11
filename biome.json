@@ -5,7 +5,7 @@
 		}
 	},
 	"files": {
-		"maxSize": 1310720,
+		"maxSize": 2097152,
 		"includes": [
 			"**",
 			"!!.*",
@@ -14,6 +14,8 @@
 			"!!**/__fixtures__/*.snapshot.json",
 			"!!config/commcare-classic-languages.json",
 			"!!lib/commcare/surface/surface.json",
+			"!!lib/domain/expression/vocabulary/*.generated.json",
+			"!!lib/domain/expression/vocabulary/*.frozen.json",
 			"!!lib/commcare/hq/__tests__/fixtures",
 			"!!lib/media/__tests__/fixtures",
 			"!!lib/case-store/migrations/20260728000000_canonical_identity_foundation/*.generated.mjs",
@@ -22,6 +24,7 @@
 			"!!lib/preview/xpath/vendor/javaPatternRuntime.generated.js",
 			"!!proof/ci/vendor/artifact.bundle.mjs",
 			"!!proof/controls",
+			"!!proof/native/core/resources/function-vectors",
 			"!!proof/hq/fixtures/advanced-rule-shapes.json",
 			"!!proof/hq-apps",
 			"!!proof/hq-reads",

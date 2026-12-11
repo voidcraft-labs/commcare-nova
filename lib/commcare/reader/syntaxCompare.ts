@@ -17,11 +17,13 @@
  *   contextualizes both to the predicate's node.
  * - cond: in a record slot, `cond(c1, v1, …, cn, vn, d)` and
  *   `if(c1, v1, if(…, if(cn, vn, d)))` (`expr/XPathCondFunc.java::evalBody`
- *   stops at the first true test): the source's `cond` becomes nested `if`.
+ *   stops at the first true test): the source's `cond` becomes nested `if`
+ *   where Nova uses that spelling. A Save to Case calculate keeps `cond`.
  * - is-selected: `is-selected(a, b)` and `selected(a, b)`: Core's parser
  *   builds one function for either name (`parser/ast/ASTNodeFunctionCall.java`,
- *   `selected` falling through to `is-selected` and `XPathSelectedFunc`): the
- *   source's `is-selected` becomes `selected`.
+ *   `selected` falling through to `is-selected` and `XPathSelectedFunc`): on
+ *   either side, `is-selected` becomes `selected`, since Nova's print can
+ *   write either name.
  *
  * A case row's `name` step is no spelling of `case_name`: Core's `casedb`
  * holds the case's name as `case_name` and answers any other step with a
@@ -38,12 +40,25 @@ import type { RuleSet } from "@/lib/domain/expression/profiles";
 import { recordFromEntries } from "@/lib/domain/records";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { chargeWork, rethrowWorkStop } from "../workMeter";
-import { type FormSyntax, literalInstanceId } from "../xpath/formSyntax";
+import {
+	type FormSyntax,
+	formSyntaxKey,
+	literalInstanceId,
+} from "../xpath/formSyntax";
 import { readFormSyntax } from "./syntaxRead";
 
 export interface CompareOptions {
 	/** `record` reads `cond` as nested `if`; `form` never does. */
 	readonly ruleSet: RuleSet;
+	/** A Save to Case calculate prints the same conditional call it reads. */
+	readonly preserveCond?: true;
+	/** In Search validation the query manager establishes the answer node. */
+	readonly searchAnswerContext?: true;
+	/** A selected row ID can start at the bind itself, or name it with current(). */
+	readonly selectedRowPaths?: {
+		readonly current: string;
+		readonly relative: string;
+	};
 	/** Maps a form's own instance id, in the source tree, to Nova's id for the same source. */
 	readonly instanceId?: (id: string) => string;
 	/** Maps HQ's itext id, in the source tree, to Nova's id for the same text unit. */
@@ -155,10 +170,10 @@ function readSyntax(
 	}
 }
 
-/** A tree normalized by the table. The source side alone takes the local
- *  name maps, the `cond` row and the `is-selected` row, since Nova's print
- *  spells its own names, never writes `cond` in a record slot and never writes
- *  `is-selected`. */
+/** A tree normalized by the table. Both sides take the `is-selected` row.
+ *  The source side alone takes the local name maps and the `cond` row, since
+ *  Nova's print spells its own names. A Save to Case calculate compares
+ *  `cond` on both sides as written. */
 function comparable(
 	node: FormSyntax,
 	options: CompareOptions,
@@ -188,11 +203,33 @@ function comparable(
 					right: normalize(at.right, position),
 				};
 			case "child": {
+				if (options.selectedRowPaths !== undefined) {
+					const key = formSyntaxKey(at);
+					if (
+						key === options.selectedRowPaths.current ||
+						(!position.predicate && key === options.selectedRowPaths.relative)
+					)
+						return {
+							kind: "call",
+							name: "selected-case-row-id",
+							args: [],
+							from: at.from,
+							to: at.to,
+						};
+				}
 				const left =
 					at.left === undefined ? undefined : normalize(at.left, position);
 				const step = normalize(at.step, position);
+				// The leading self step and the unprefixed child name address
+				// the same node of the current record. Descendant walks differ.
 				if (
-					position.predicate &&
+					options.ruleSet === "record" &&
+					!at.descendant &&
+					left?.kind === "self"
+				)
+					return { ...step, from: at.from, to: at.to };
+				if (
+					(position.predicate || options.searchAnswerContext) &&
 					!at.descendant &&
 					left?.kind === "self" &&
 					step.kind === "self"
@@ -211,20 +248,21 @@ function comparable(
 					where: normalize(at.where, { predicate: true }),
 				};
 			case "call": {
+				if (at.name === "is-selected" && at.args.length === 2)
+					return {
+						...at,
+						name: "selected",
+						args: at.args.map((arg) => normalize(arg, position)),
+					};
 				if (side === "source") {
 					if (
 						options.ruleSet === "record" &&
+						options.preserveCond !== true &&
 						at.name === "cond" &&
 						at.args.length >= 3 &&
 						at.args.length % 2 === 1
 					)
 						return normalize(nestedIf(at), position);
-					if (at.name === "is-selected" && at.args.length === 2)
-						return {
-							...at,
-							name: "selected",
-							args: at.args.map((arg) => normalize(arg, position)),
-						};
 					const id = literalInstanceId(at);
 					if (id !== undefined && options.instanceId !== undefined)
 						return {
@@ -258,7 +296,9 @@ function comparable(
 
 /** `cond(c1, v1, …, cn, vn, d)` as the nested `if` it equals, each synthetic
  *  call spanning the `cond`. */
-function nestedIf(node: Extract<FormSyntax, { kind: "call" }>): FormSyntax {
+export function nestedIf(
+	node: Extract<FormSyntax, { kind: "call" }>,
+): FormSyntax {
 	const args = node.args;
 	let result = args[args.length - 1];
 	for (let index = args.length - 3; index >= 0; index -= 2)

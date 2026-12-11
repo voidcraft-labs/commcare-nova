@@ -82,7 +82,7 @@ def authored(base, *, documents, driver, core_runner, variants=()) -> Authored:
 
             authoring = Authoring(state=state, documents=documents, base=base.id, driver=driver, operation=operation)
             with authoring.step("api-user"):
-                credential = operations.seed_api_user(state, READER, edit_locations=True)
+                credential = operations.seed_api_user(state, READER, edit_locations=True, mobile_access=True)
             # The builder opens each of its steps' operations itself (``build:<what>``): a form builder save it
             # makes runs between operations, each of the builder's requests its own (``ops.builder_save``).
             app_id = base.build(authoring)

@@ -152,6 +152,7 @@ ordinary fallback.
 | `Detail.persist_case_context`, `persist_tile_on_forms` or `pull_down_tile` `false` | **INERT**: HQ's Case List page writes each `false` on every save of a short detail (`views/modules.py::_update_short_details`), and every reader tests each by truth, as its `null` default (`suite_xml/sections/details.py::DetailContributor.get_section_elements`, `entries.py::EntriesHelper.get_detail_persistent_attr`, `get_detail_inline_attr`, `models/case_list.py::Detail.has_persistent_tile`) | n/a | omit |
 | `Detail.case_tile_group` (`index_identifier`, `header_rows`) | **HELD**: `tile.grouping {identifier, headerRows}` keeps a hyphen or period after the first character of the connection name | RUNS / IGNORED (flat list) | `case_tile_group`; CASE_LIST_TILE |
 | Custom tile group index with a leading hyphen or two connection names joined by one space | **REFUSED**: the current Case List editor keeps the value and Core cannot install the generated group XPath | — | — |
+| Case tile group selecting with `last()` | **REFUSED**: HQ’s editor retains the selector and its build passes. Pinned Formplayer, running Core, stops on `cannot handle function 'last'`. A numeric `position()` comparison works in the neighboring control. | `proof/webapps/test_tiles.py::test_tile_index_position_uses_device_connection_order` | — |
 | Custom tile group index with two plain path steps | **REFUSED**: the editor keeps the value, but a Core case index is a scalar link. The Web Apps list stops when it tries to read a child of that link. | — | — |
 | Other `case_tile_group.index_identifier` values outside `[A-Za-z_][A-Za-z0-9_.-]*` | **HELD-NEW**: a grouping index name Nova's `tile.grouping.identifier` cannot spell | n/a | omit |
 | `Detail.persist_case_context` + `persistent_case_context_xml` | **HELD-NEW**: `caseListConfig.persistentContext` (one-field persistent tile; value lifts into ValueExpression, else the typed expression model), where no persistent tile applies | RUNS / RUNS | both keys; SHOW_PERSIST_CASE_CONTEXT_SETTING |
@@ -350,7 +351,7 @@ ordinary fallback.
 | `lookup_name` | **HELD-NEW**: `callout.name` | IGNORED / RUNS | `lookup_name` |
 | `lookup_image` (`jr://`) | **HELD-NEW**: `callout.icon` (media asset) | IGNORED / RUNS | `lookup_image` |
 | `lookup_autolaunch` | **HELD-NEW**: `callout.autoLaunch` | IGNORED / RUNS | `lookup_autolaunch` |
-| `lookup_extras[] {key, value}` | **HELD-NEW**: `callout.extras` | IGNORED / RUNS | `lookup_extras` |
+| `lookup_extras[] {key, value}` | **HELD-NEW**: Android normally evaluates each extra before a worker chooses a case, with no default case instance. The legacy ICDS mode sends the saved expression text unless `force_xpath_parsing` has the exact token `yes`. The same saved multiplication sends `12` in normal mode and `3 * 4` in legacy mode. Core refuses `substring()` in normal and forced modes. | IGNORED / RUNS | `lookup_extras` |
 | `lookup_responses[] {key}` | **HELD-NEW**: `callout.responses` | IGNORED / RUNS | `lookup_responses` |
 | callout with no extras or no responses | **REFUSED**: not HQ-editable: the callout editor requires at least one of each (`case_list_callout.js::validate`) | — | — |
 | `lookup_display_results` + `lookup_field_header` + `lookup_field_template` | **HELD-NEW**: `callout.resultsColumn {header, expression}` | IGNORED / RUNS | the three keys |

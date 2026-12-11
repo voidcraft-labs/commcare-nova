@@ -6,12 +6,13 @@ a choice writer can offer a different set. Literal defaults were checked only
 when the entire expression was a literal; branch results and several writer
 paths were missed.
 
-The shared gate now follows returned branches, hidden values, inline choice
-identities, case operations and renames, automation updates, and values carried
-through retype. It uses the expression checker's real lookup type context.
-Unbounded outputs need an explicit choice-valued mapping or no starting value.
-This is conservative static analysis of authored producers, not an enum on
-historical or externally supplied records.
+The initial repair followed authored writers and required a bounded set of
+starting codes. The same writer audit remains available for finding records
+and forms to review. The shared authoring gate follows reachable expression
+outputs and the form's guaranteed initialization and visibility. A conditional
+default, a case property with historical values, or a default that runs only
+on repeat insertion can travel with the form. Preview checks the actual value
+when that part of the form runs.
 
 ## Pinned native evidence
 
@@ -49,10 +50,12 @@ Android/Formplayer consequences are source-backed, not emulator observations.
 
 ## Preview and repair
 
-Preview exposes an authoring diagnostic around the form and in form evaluation.
-It preserves the saved answer and names the selected platform's consequence.
-The builder offers editing, selected-record details, another record, and retry.
-It does not invent a temporary choice or emit a fallback expression.
+Web Apps Preview and retained App Tests report an unavailable code when the
+question appears, including after another answer changes its relevance. On
+Android, Preview shows the matching options and saves the widget's selection
+when the worker leaves the screen. The builder can inspect the selected case,
+edit the question or retry with another case. Opening the form leaves the
+stored source case intact.
 
 The read-only scanner reads each exact document, sequence, and Project lookup
 definitions in one snapshot. A reviewed plan fences each app and question by

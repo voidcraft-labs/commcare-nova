@@ -18,6 +18,13 @@ arms and meanings a particular slot admits. Form logic follows Core's coercions;
 record positions retain their typed query contract. Never infer a stored slot's
 profile from its expression's root kind.
 
+A form can count ordered companion result nodes or use a fallback when they
+are missing. Its whole expression determines platform availability. The Web
+Apps check follows short-circuit and conditional branches with the missing
+node set, using Core's numeric truth and equality thresholds. A value read
+that would unpack a missing result requires the Android result channel.
+The source-bound single count still requires one identifiable supplier.
+
 ## Identity and spelling
 
 Fields, choices, repeat rows, session datums, lookup columns, and location
@@ -30,17 +37,22 @@ the worker record. `datumRefKey` is the sole domain identity key for a datum.
 `FieldSpelling` keeps hashtag (absent), absolute, relative, or current spelling.
 There is no stored climb: Core contextualizes paths through repeats, and filtered
 steps are what suppress that contextualization. `FormNodeRef` identifies logical
-fields, query wrappers, generated repeat nodes, Connect nodes, roots, and repeat
-attributes. `formNodeKey` is the sole identity key, including the node role.
+fields, query wrappers, generated repeat nodes, Connect nodes, form metadata,
+roots, and repeat attributes. `formNodeKey` is the sole identity key, including the node role.
 `formNodes.ts` owns the graph; physical names come from wire projection callbacks.
 No wire element names belong in the stored document.
 
 A form step holds a nonempty predicate tuple. The optional filter tuple is itself
 nonempty and contains each full form-node identity once. The checker establishes
 root-to-target order and configuration existence. Generated-node paths use
-relative/current spelling; ordinary repeat attributes retain all field spellings.
-The form root has no filters. Every predicate is an `Expression`, since a numeric
-predicate selects a position and must not be coerced to boolean.
+relative/current spelling. Positioned activities and form metadata can also use
+absolute paths. Ordinary repeat attributes retain all field spellings. The
+metadata tree has one stable role per supplied value and a wildcard for its
+ordered children. Location is available when the form captures it.
+The form root takes a filter only under an absolute spelling, where the root is
+the path's first step (`typeChecker.ts`, `form-filter-step`). Every predicate is
+an `Expression`, since a numeric predicate selects a position and must not be
+coerced to boolean.
 
 Computed operand slots retain one literal spelling. A direct property remains
 direct in match and multi-select subjects; a direct literal or choice remains
@@ -134,6 +146,13 @@ record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
 that need it; row nodes and sequences have no scalar projection. Case-query row
 typing follows an explicit record-type predicate or identity-bearing case-id
 comparison. A custom property's qualifier never invents the query's row type.
+In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
+evaluated (`XPathSleepFunc.evalBody`); the list filter and the calculated sort
+of a menu without Search hold it (`vocabulary/caseRowDraws.ts`), and the case
+store compiles it to that value with no wait. Its wait there is not held to
+the number-literal check: Core reads text that is no number as a wait of 0
+(`FunctionUtils.toInt`). Form logic keeps its untyped
+reading, which Preview's form worker evaluates and waits in.
 
 A `RecordQueryContext` is the separate SQL/query inference boundary. It has only
 catalog, binding, and lexical row facts, with no authored slot, native instance
@@ -145,14 +164,33 @@ operation's write the settled `hiddenHeld` and settles the types again under
 it until it stands, so a writer opinion reads a Hidden Value as the gate does
 (a yes or no Hidden Value stands as an `if`'s condition there too).
 
-Form positions keep Core's coercions and refuse only comparisons Core would
-answer wrongly, one finding per comparison: a time ordered before or after
-(`time-ordering`); a date against a date and time with no `date()` on either
-side, an ordering of a date and time against a known value that is none, and
-`true()`/`false()` against a known non-yes/no value (`incompatible-values`,
-reasons `date-datetime`, `datetime-ordering` and `boolean`); then a provably
-non-numeric literal in an ordering. A string literal opposite a typed operand
-takes the type its ISO date, date-and-time or `HH:MM[:SS]` shape spells. Record
+Form positions keep Core's coercions. An equality prints as the bare
+operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
+and time Core holds as a Date (an answer, `now()`; compared by ISO day) and a
+yes or no against any value (the other side turned into one by
+`FunctionUtils.toBoolean`) are held. An ordering is Core's own numeric
+ordering (printed as the bare operator, `XPathCmpExpr.evalRaw` through
+`FunctionUtils.toNumeric`) where `typeChecker.ts::coreNumericOrdering` says
+so: a text or choice against anything but a clock or a date and time, and a
+date and time Core holds as a Date against a value of another known kind
+but a clock, which Core orders by its day number. A date and time held as
+text (a case property, a table column, a literal), and a literal an author's
+typed ordering reads as no number or no moment, keep the typed refusal for
+an author. Whether an ordering is Core's is worked out from its operands'
+types wherever it is checked, printed or read, never stored, so retyping an
+operand changes it in the same batch on every editor. The one stored fact is
+`heldCoreOrdering`: a reading of CommCare HQ's source keeps Core's ordering
+of the shapes an author's text binds typed, and only there; it counts only
+while Core's ordering still applies to the operands' types, and a record
+slot refuses it (`held-core-ordering`). The form rule
+set then refuses only, one finding per comparison: a time ordered before or
+after (`time-ordering`, NaN in Core); and, for Nova's typed ordering, which
+compares moments, a date against a date and time and a date
+and time against a known value that is none (`incompatible-values`, reasons
+`date-datetime` and `datetime-ordering`), a provably non-numeric literal, and
+the instant comparisons a device lowers. A string literal opposite a typed
+operand takes the type its ISO date, date-and-time or `HH:MM[:SS]` shape
+spells; in an ordering every string literal does. Record
 positions keep the typed condition/value grammar, scalar compatibility (a
 date/datetime pair is `incompatible-values` reason `date-datetime`),
 relationship resolution, assignment representation rules, and slot-specific
@@ -167,9 +205,10 @@ positions (`if` branches, `coalesce`'s last, `switch` results) carry the mark
 to their consumer. A date-and-time literal finer than a millisecond is
 `datetime-literal-precision` in every profile; a `format-date` pattern that is
 not one fixed CommCare pattern is `format-date-pattern-not-fixed` where the
-profile targets the case store. `here()` is admitted only where the profile's
-`here` fact holds, a case-list calculated column; elsewhere it is
-`arm-unavailable` reason `here`. Where the slot admits it, a leaf a declared
+profile targets the case store. `here()` is admitted where its cell holds
+(`vocabulary/cells.ts::hereCell`): where Core installs the handler, a case
+list's calculated column, order calculation and mapping condition, and a
+lookup's result; elsewhere it is `arm-unavailable` reason `here`. Where the slot admits it, a leaf a declared
 platform lacks is `arm-unavailable` reason `platform-unavailable`, read from
 `ExpressionContext.platforms` (`declaredPlatforms`, filled by `slotContext`),
 beside the reasons `here` and `places-unavailable`. `choice-name` is unavailable everywhere, reason
@@ -247,8 +286,11 @@ worker's day. Which subtree is which is one position function,
 this checker reads for its position-dependent findings and the emitter and
 the fold read through `lib/commcare/csql/positions.ts`. `ruleSets.ts` owns their scalar tables; editor
 constraints read those tables rather than introducing another checker. Form
-literals must have an exact supported spelling, and static choice defaults must
-name a current choice. Numeric defaults use `numericAnswerText`'s native answer
+literals must have an exact supported spelling. A static choice default is
+refused (`default-not-a-choice`) only where no output it can give succeeds: a
+blank token in a select's answer initialized as the form opens, or, in an app
+that runs on Web Apps alone, a value naming no current choice of a question
+always presented with its starting choice (`checkChoiceDefault`). Numeric defaults use `numericAnswerText`'s native answer
 spelling: Core's integer tolerance and signed-long conversion, then the shared
 OpenJDK 17 formatter for decimal answers. The finding's value uses the same
 spelling; JavaScript's `String(number)` is not the select's answer text. Shared
@@ -336,13 +378,45 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   lists (`CheckError.caseLists`). Form text spells it
   `instance('commcaresession')/session/data/stringquery`; the record dialect
   has no spelling, and no Postgres-target slot admits it.
-- `case-list-lookup-count {module}` names the list whose Android companion
-  lookup contributed a result to the form’s session. Only a directly reached
-  basic follow-up with one list selection and no alternate entry or child return admits the read
-  (`caseListLookupCountSource`). It is numeric when the one result count is
-  present, including zero, and blank otherwise. It counts distinct returned
-  keys even when no worker-visible match has that key. The form text spells
-  it `case-list-lookup-count()`, and browser Preview leaves it absent.
+- `case-list-lookup-count {module}` identifies the one physical selection
+  supplying an Android companion result across a form's entries. Every
+  entry must offer one selection from the same lookup detail. This includes
+  parent and Advanced lists, mirror menus and shadow forms. A filled
+  selection where no lookup ran contributes no count. The count includes
+  distinct keys outside the list, preserves a returned zero and is blank
+  when absent. Unconnected browser Preview leaves the result absent.
+- `case-list-lookup-counts()` reads the ordered result nodes. A step that
+  returned an empty identification contributes zero. A step that supplied no
+  identification contributes nothing. Core gives the nodes one shared name,
+  `fingerprintquery`, and supplies no selection identity. A 1-based position
+  addresses that result sequence. A filter over the sequence reads its
+  current result as a numeric node. A slot admits the sequence where
+  `SlotProfile.caseListLookupCounts` holds: every expression Core evaluates
+  on the entry's frame, so a form's own logic, its opening values
+  (`form_entry_value`) and its links (`form_link_condition`,
+  `form_link_datum_xpath`); elsewhere it is `arm-unavailable` reason
+  `case-list-lookup-count-slot`. A case list, a later selection's source and a
+  display condition stay outside, and so does an opening value in a form that
+  keeps one named `fingerprintquery` (`SESSION_DATUM_NOT_SUPPLIED`), which joins
+  the shared slot only once Core computes it.
+  The Android lookup's arguments and returned-key calculation can read the
+  same sequence before its own case selection is made. Both calculations
+  see earlier steps only. HQ appends an Advanced form's computed opening
+  values after its case loads, so a named opening value cannot supply the
+  lookup that preceded it. Preview authenticates the earlier result receipts
+  in frame order and binds their counts to a lookup that reads the sequence.
+  A form with no current companion supplier can keep a count comparison and
+  fallback expression. Adding a supplier later gives the same expression
+  access to the new result nodes. Previously stored literal calculations keep
+  their values. Core cannot open the form if a required scalar calculation
+  reads an absent result node. A count can inspect that absence and return zero.
+- An entry can put a computed opening value in the same session
+  slot. Core writes that value first and appends every returned count in
+  selection order. `case-list-lookup-values()` addresses this shared slot
+  and gives each position text semantics. An ordinary opening with no
+  companion result still holds the computed value. Web Apps holds that value
+  without any companion counts. The physical slot is
+  independent of the supply identities used by ordinary opening expressions.
 - The session context fields type by what Core writes: `drift` and
   `window_width` as whole numbers (`int`, held as strings), the other five as
   text. `window_width` is admitted only where `SlotProfile.windowWidth` holds,
@@ -372,7 +446,17 @@ readers read what the question held: `instantOperand.ts::byType` classes it
 `typed` and its comparisons lower by instant. Form logic has no spelling of
 `datetime-coerce`, whose only Core spelling is `date()`, already `date-coerce`'s;
 the record rule set keeps its own `datetime-coerce` and types every `date()` a
-date.
+date. A form brought in from HQ can already use Core's direct reading of
+timestamp text. `date-coerce.deviceReading` preserves that expression through
+Preview, expression editing and publishing. Nova displays it as
+`device-date(...)` in the form editor and emits CommCare's plain `date(...)`
+with the same argument. The presentation spelling is only a form-authoring
+function. An explicit date-and-time bind preserves a calculated clock, and a
+direct Basic calendar-day case write keeps the day in its separate case leaf.
+`device-datetime-default(...)` preserves the native cast of an opening
+assignment. It supplies the whole Date and time starting value. The emitter
+prints the argument itself, which the device assigns to the typed answer.
+The checker validates the argument and the starting-value position.
 
 ## Blank semantics: a locked invariant
 
@@ -388,9 +472,11 @@ to widen.
 else: `Pattern.compile(re).matcher(str).find()`, so the pattern is Java
 `Pattern` syntax and unanchored. CSQL has no regex function and Postgres's
 regex dialect differs from Java's, so the leaf is admitted only where the
-device alone evaluates it: the slot profile's `patternMatching`, true for a
-Search prompt's `required.when` and `validation.rule` and false everywhere
-else. `lib/commcare/csql/representability.ts` refuses it with
+device alone evaluates it: the admission cell
+`vocabulary/cells.ts::patternCell`, held in form logic and, among record
+rules, at a Search prompt's `required.when` and `validation.rule` (the
+`search-prompt-check` site of `vocabulary/sites.ts`), and refused in every
+other record rule. `lib/commcare/csql/representability.ts` refuses it with
 `pattern-match-not-csql`, the checker with `pattern-match-unavailable`, and
 `walk.ts::expressionUsesPattern` is the reader Preview uses to route a
 pattern-bearing constraint to the XPath worker. It is deliberately not the
@@ -425,7 +511,9 @@ Python or Postgres.
   `proof/native/core/NumericCoercionRuntimeTest.java` over one checked-in
   control.
 - Strings are excluded from `ORDERED_TYPES`: locale-dependent string ordering is
-  rarely meaningful for a case-list filter, so `gt`/`lt` refuse text. An
+  rarely meaningful for a case-list filter, so `gt`/`lt` refuse text, except in
+  a worker search slot (`ruleSets.ts::ordersSearchText`) and in a condition
+  CommCare HQ's search orders by its index (`searchIndexedComparison.ts`). An
   operand of an ordering every value of which is `null` (the literal, or a
   `coalesce` of it) is `ordered-values` reason `blank`: a device reads it
   as no number and answers no for every case, and CommCare HQ's search refuses
@@ -496,7 +584,11 @@ pairwise node-set, or cross-product semantics.
 `jsonSchema.ts::caseTypeToJsonSchema` feeds the case store's write-time AJV
 validator. Properties without a declared `data_type` default to
 `{ type: "string" }`. `int` is bounded to int4's signed 32-bit range so AJV's
-acceptance set matches the Postgres `::integer` cast. Select values validate as
+acceptance set matches the Postgres `::integer` cast. `int`, `decimal`, `date`,
+`time`, `datetime` and `geopoint` also accept `""`, the present empty leaf a
+submission writes, which HQ's search index holds apart from an absent
+property; `decimal` also accepts a submitted decimal's text
+(`SUBMITTED_DECIMAL_FORMAT`). Select values validate as
 plain strings, never an option enum: the write path validates the merged row,
 so an enum would turn every option edit into a row poisoner.
 

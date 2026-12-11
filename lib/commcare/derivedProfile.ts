@@ -1,8 +1,8 @@
 /**
  * Derived CommCare profile properties owned by Nova.
  *
- * These are wire optimizations inferred from the app Nova already authors.
- * They are never stored in BlueprintDoc and never exposed as settings. The
+ * These wire properties come from the authored app and its retained Search
+ * result mode. The keys themselves belong to CommCare's profile. The
  * direct-update path uses the exported key tuple as its complete allowlist:
  * it may replace or remove only these keys while preserving every profile
  * value owned by the target project space.
@@ -40,6 +40,29 @@ export function hasEffectiveSearch(doc: BlueprintDoc): boolean {
 	});
 }
 
+/** Whether a CommCare HQ app source's profile asks Formplayer to index
+ *  Search results; HQ honours the setting only for the exact value "yes". */
+export function profileRequestsSearchIndexing(source: unknown): boolean {
+	if (typeof source !== "object" || source === null) return false;
+	const profile = (source as { readonly profile?: unknown }).profile;
+	if (typeof profile !== "object" || profile === null) return false;
+	const properties = (profile as { readonly custom_properties?: unknown })
+		.custom_properties;
+	return (
+		typeof properties === "object" &&
+		properties !== null &&
+		(properties as Record<string, unknown>)[
+			NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS[0]
+		] === "yes"
+	);
+}
+
+function requestsSearchIndexing(doc: BlueprintDoc): boolean {
+	return (
+		doc.appSettings.searchResultMode !== "unindexed" && hasEffectiveSearch(doc)
+	);
+}
+
 /**
  * Project the profile optimization justified by the current document.
  *
@@ -51,7 +74,7 @@ export function hasEffectiveSearch(doc: BlueprintDoc): boolean {
 export function derivedProfileProperties(
 	doc: BlueprintDoc,
 ): Readonly<Record<string, string>> {
-	return hasEffectiveSearch(doc)
+	return requestsSearchIndexing(doc)
 		? ({
 				"cc-index-case-search-results": "yes",
 			} satisfies NovaDerivedProfileProperties)

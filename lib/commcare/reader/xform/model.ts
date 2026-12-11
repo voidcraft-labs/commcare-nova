@@ -184,13 +184,12 @@ export function pathSteps(
 	return steps;
 }
 
-/** A path read from `context`, a node path with an optional final `@name`:
- *  absolute from the data root `root`, or from `current()`, which is `context`. */
-export function resolveContextPath(
-	node: FormSyntax,
-	context: readonly string[],
-	root: string,
-): string[] | undefined {
+function contextPathSyntax(node: FormSyntax):
+	| {
+			readonly start: "root" | "current" | undefined;
+			readonly steps: readonly string[];
+	  }
+	| undefined {
 	const steps: string[] = [];
 	let start: "root" | "current" | undefined;
 	const walk = (at: FormSyntax): boolean => {
@@ -218,14 +217,60 @@ export function resolveContextPath(
 				steps.push("..");
 				return true;
 			case "axis":
-				if (at.axis !== "attribute" || at.value.kind !== "name") return false;
+				if (at.axis === "child" && at.value.kind === "name")
+					return walk(at.value);
+				if (
+					(at.axis === "parent" || at.axis === "self") &&
+					at.value.kind === "call" &&
+					at.value.name === "node" &&
+					at.value.args.length === 0
+				) {
+					steps.push(at.axis === "parent" ? ".." : ".");
+					return true;
+				}
+				if (
+					at.axis !== "attribute" ||
+					at.value.kind !== "name" ||
+					at.value.wildcard
+				)
+					return false;
 				steps.push(`@${at.value.name}`);
 				return true;
 			default:
 				return false;
 		}
 	};
-	if (!walk(node) || start === undefined) return undefined;
+	return walk(node) ? { start, steps } : undefined;
+}
+
+/** At a calculate's top level, current() and the relative context name the
+ * same repeat row. Keep the complete path so stepping out of a repeat and
+ * back into it cannot be equated with a reference within its current row. */
+export function relativeContextPathSteps(
+	node: FormSyntax,
+): readonly string[] | undefined {
+	const read = contextPathSyntax(node);
+	return read && read.start !== "root"
+		? read.steps.filter((step) => step !== ".")
+		: undefined;
+}
+
+/** A path read from `context`, a node path with an optional final `@name`:
+ *  absolute from the data root `root`, from `current()`, or a bare relative
+ *  path when the evaluator is at `context` and no predicate changes it. */
+export function resolveContextPath(
+	node: FormSyntax,
+	context: readonly string[],
+	root: string,
+	options?: {
+		readonly leadingParentsOnly: true;
+		readonly allowRelative?: true;
+	},
+): string[] | undefined {
+	const read = contextPathSyntax(node);
+	if (!read || (read.start === undefined && !options?.allowRelative))
+		return undefined;
+	const { start, steps } = read;
 	let at: string[];
 	let rest = steps;
 	if (start === "root") {
@@ -233,14 +278,17 @@ export function resolveContextPath(
 		at = [];
 		rest = steps.slice(1);
 	} else at = [...context];
+	let descended = start === "root";
 	for (const step of rest) {
 		if (step === ".") continue;
 		if (step === "..") {
-			if (at.length === 0) return undefined;
+			if (at.length === 0 || (options?.leadingParentsOnly && descended))
+				return undefined;
 			at.pop();
 			continue;
 		}
 		at.push(step);
+		descended = true;
 	}
 	return at;
 }
@@ -256,8 +304,9 @@ export function readNodePath(
 	text: string,
 	tree: DataTree,
 	base: DataNode | null,
+	predicates: "refuse" | "pass" = "refuse",
 ): NodePathRead {
-	const steps = pathSteps(text);
+	const steps = pathSteps(text, predicates);
 	if (steps === undefined) {
 		// `/` alone is the document's root, above the data root: a path naming no node.
 		const read = readFormSyntax(text);

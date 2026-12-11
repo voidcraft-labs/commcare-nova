@@ -11,6 +11,7 @@
 // derives the same ids.
 
 import { v5 as uuidv5 } from "uuid";
+import { selectAnswerTokens } from "./expression/choiceValue";
 import { type DatumRef, datumRefKey } from "./expression/types";
 
 /** Fixed namespace of Nova's entry case ids. Changing it changes every id a
@@ -57,4 +58,39 @@ export function entryDatumCaseId(
 	key: string,
 ): string {
 	return uuidv5(`${appId}\0${entryKey}\0${key}`, ENTRY_CASE_ID_NAMESPACE);
+}
+
+/** One native calculate-created case ID in a live repeat row. The row token
+ * survives reindexing and lets the case processor derive the same fresh ID. */
+export function repeatRowCaseId(
+	appId: string,
+	entryKey: string,
+	operation: string,
+	rowKey: string,
+): string {
+	return entryDatumCaseId(appId, entryKey, `repeat-row:${operation}:${rowKey}`);
+}
+
+/** The IDs a several-case Save to Case repeat reads. The form joins the
+ * selection into one space-delimited answer before applying selected-at(). */
+export function selectedCaseEffectTargets(
+	selection: readonly string[],
+): readonly string[] {
+	return selectAnswerTokens(selection.join(" "));
+}
+
+/** The fresh case a selected-case iteration produces in a form entry. */
+export function selectedCaseEffectId(
+	appId: string,
+	entryKey: string,
+	operation: string,
+	selectedCase: string,
+	position: number,
+	rowKey?: string,
+): string {
+	return entryDatumCaseId(
+		appId,
+		entryKey,
+		`selected-case:${JSON.stringify([operation, selectedCase, position, rowKey ?? null])}`,
+	);
 }

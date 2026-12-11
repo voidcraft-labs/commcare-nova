@@ -25,6 +25,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/lookup-with-text-extras",
 		"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum",
 		"menus-and-case-lists/lookup-extras-explicit-evaluation",
+		"menus-and-case-lists/lookup-extras-ordered-protocol-rows",
+		"menus-and-case-lists/lookup-extras-global-calculations",
+		"menus-and-case-lists/lookup-case-row-result-expression",
 		"menus-and-case-lists/lookup-name",
 		"menus-and-case-lists/lookup-image-jr",
 		"menus-and-case-lists/lookup-autolaunch",
@@ -47,11 +50,11 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/inline-search-default-search-on-a-module-without-visible-inputs",
 		"case-search/inline-search-default-search-on-a-module-with-visible-inputs",
 		"menus-and-case-lists/inline-search-in-a-parent-select-module-hq-adds-xpath-query",
-		"menus-and-case-lists/case-list-form-on-a-search-first-host-pointing-at-a-registration",
 		"expressions-and-data/search-input-read-in-form-expressions-of-an-inline-search-module",
 		"expressions-and-data/search-input-read-in-the-forms-of-a-child-menu-of-an-inline-search-menu",
-		"expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search",
-		"menus-and-case-lists/inline-search-result-own-text-property",
+	],
+	"register-after-empty-search": [
+		"menus-and-case-lists/case-list-form-on-a-search-first-host-pointing-at-a-registration",
 	],
 	"search-on-clear": ["case-search/search-on-clear"],
 	"list-first": [
@@ -59,6 +62,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/list-first-with-a-search-that-skips-to-results",
 	],
 	"form-submit-wording": ["forms-and-case-writes/submit-label-non-default"],
+	"form-submission-confirmation": [
+		"forms-and-case-writes/submit-notification-label",
+	],
 	"auto-select-confirm": [
 		"menus-and-case-lists/auto-select-case-on-an-advanced-module",
 	],
@@ -68,6 +74,8 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/detail-max-select-value-on-a-multi-select-basic-list",
 		"menus-and-case-lists/detail-max-select-value-for-flat-close",
 		"menus-and-case-lists/detail-max-select-value-for-flat-followup",
+		"menus-and-case-lists/detail-max-select-value-101-outside-flat-close",
+		"menus-and-case-lists/detail-max-select-value-above-100",
 		"expressions-and-data/selected-cases-search-selected-cases-parent-selected-cases-jr",
 	],
 	"search-field-single-date": [
@@ -84,7 +92,14 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"connect-app": [
 		"application-and-settings/connect-app-opened-in-the-connect-app",
 	],
-	"case-list-lookup-count": ["expressions-and-data/companion-lookup-count"],
+	"case-list-lookup-count": [
+		"expressions-and-data/companion-lookup-count",
+		"expressions-and-data/companion-lookup-counts",
+	],
+	"case-list-lookup-optional-counts": [
+		"expressions-and-data/guarded-fingerprint-query-without-a-supplier",
+	],
+	"case-list-lookup-values": ["expressions-and-data/companion-lookup-values"],
 	"case-list-search-text": ["expressions-and-data/session-data-stringquery"],
 	"window-width": [
 		"expressions-and-data/session-context-window-width",
@@ -171,8 +186,18 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"combined-question-display": [
 		"questions/multi-token-strings-e-g-minimal-hint-as-placeholder-signature-2",
 	],
+	"advanced-case-property-name-requires-android": [
+		"forms-and-case-writes/advanced-case-property-unicode-name",
+		"forms-and-case-writes/basic-android-case-property-name",
+		"forms-and-case-writes/basic-android-secondary-case-property-name",
+		"forms-and-case-writes/basic-child-android-case-property-name",
+		"forms-and-case-writes/basic-worker-android-case-property-name",
+		"forms-and-case-writes/basic-update-key-with-an-accented-latin-name",
+		"forms-and-case-writes/basic-update-key-with-a-cyrillic-letter",
+	],
 	"advanced-index-name-requires-android": [
 		"forms-and-case-writes/advanced-open-connection-unicode-name",
+		"forms-and-case-writes/subcases-reference-id-unicode-writer",
 	],
 	"answer-name-requires-android": [
 		"questions/submitted-answer-name-only-android-stores",
@@ -269,19 +294,32 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/long-detail-custom-tile-case-detail-laid-out-as-a-tile",
 	],
 	"search-result-detail-text": [
+		"expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search",
 		"menus-and-case-lists/standalone-search-result-detail-text",
+		"menus-and-case-lists/standalone-search-result-calculation",
 		"menus-and-case-lists/standalone-search-result-list-text",
 		"menus-and-case-lists/standalone-search-result-detail-fixed-text",
+		"menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt",
+		"expressions-and-data/scoped-search-input-results-read",
 	],
 	"raw-custom-tile-field": [
 		"menus-and-case-lists/invisible-or-address-column-in-a-custom-tile",
 	],
 	"raw-grouped-tile-body-field": [
 		"menus-and-case-lists/android-only-value-in-a-grouped-tile-body",
+		"menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body",
+		"menus-and-case-lists/address-in-a-web-apps-grouped-tile-body",
 	],
 	"tile-grouping": [
 		"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows",
 		"menus-and-case-lists/case-tile-group-by-connected-case-type",
+		"menus-and-case-lists/case-tile-group-by-filtered-connection",
+		"menus-and-case-lists/case-tile-group-reads-the-current-case",
+		"menus-and-case-lists/case-tile-group-by-wildcard-or-position",
+		"menus-and-case-lists/case-tile-group-header-covers-all-cells",
+	],
+	"web-tile-connection-name": [
+		"menus-and-case-lists/case-tile-group-web-apps-connection-name",
 	],
 	"case-list-faster-loading": [
 		"menus-and-case-lists/module-show-case-list-optimization-options",
@@ -322,9 +360,18 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"link-column": [
 		"menus-and-case-lists/10-markdown-any-property-or-expression",
 	],
+	"search-choice-translation-label": [
+		"case-search/search-choice-translation-key-label",
+	],
 	"search-address-picker": [
 		"case-search/address-picker-on-a-search-screen",
+		"case-search/legacy-address-input-kept-as-address-appearance",
+		"case-search/address-picker-redundant-input",
+		"case-search/address-picker-with-a-saved-text-default",
 		"case-search/address-picker-receiver-on-a-search-screen",
+		"case-search/address-receiver-single-choice-lookup-position",
+		"case-search/address-receiver-shared-with-a-choice-field",
+		"case-search/address-receiver-combined-event-subscriptions",
 		"case-search/address-receiver-clears-text",
 	],
 	"search-screen-text": [
@@ -338,11 +385,24 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/required-condition-counts-restored-cases",
 		"case-search/validations-0-test-text",
 		"case-search/a-required-or-validation-test-with-no-message-in-any-language",
+		"case-search/name-check-allows-both-quote-delimiters",
 	],
 	"search-starting-dates": ["case-search/default-value-on-a-date-range-input"],
 	"barcode-search-field": ["case-search/appearance-barcode-scan"],
 	"search-field-groups": ["case-search/is-group-group-key"],
-	"search-for-blank": ["case-search/allow-blank-value"],
+	"search-unmatched-heading": [
+		"case-search/field-key-without-a-search-heading",
+	],
+	"search-missing-heading-wording": [
+		"case-search/search-heading-key-without-wording",
+	],
+	"search-original-validation-context": [
+		"case-search/validation-calls-original-context",
+	],
+	"search-for-blank": [
+		"case-search/allow-blank-value",
+		"case-search/allow-blank-value-on-a-hidden-prompt",
+	],
 	"hidden-search-field": [
 		"case-search/hidden-exclude-with-a-default-value-on-a-prompt-with-no-itemset",
 		"case-search/hidden-exclude-without-a-default-value-on-a-prompt-with-no",
@@ -387,6 +447,14 @@ export const PLATFORM_FEATURE_ENTRIES = {
 
 /** HELD entries that differ by platform and that no author choice reaches, with why. */
 export const AMBIENT_PLATFORM_ENTRIES = {
+	"application-and-settings/translations-generated-case-image":
+		"Builders attach Project media to a case image mapping. The network and relative paths with different Android behavior come from retained HQ locale strings.",
+	"application-and-settings/translations-generated-navigation-icon-address":
+		"Only an HQ import can supply a generated web address. Android resolves it when it draws the menu or prepares its options.",
+	"application-and-settings/translations-generated-navigation-relative-icon-address":
+		"Only an HQ import can supply the relative icon path. The Builder can replace it with a Project image.",
+	"application-and-settings/translations-generated-navigation-relative-audio-address":
+		"Only an HQ import can supply the relative recording path. The Builder can replace it with a Project recording.",
 	"questions/any-other-per-row-token-the-first-token-web-apps-per-row-pattern":
 		"Nova writes the normalized number of items or repeats per row. The spelling of an equivalent number is determined at export.",
 	"questions/a-multi-token-string-holding-tokens-no-runtime-reads-on-that":
@@ -407,14 +475,14 @@ export const AMBIENT_PLATFORM_ENTRIES = {
 		"The platform declaration's own wire form; Android reads no cloudcare_enabled.",
 	"case-search/auto-launch-false-in-an-app-with-cloudcare-enabled-false":
 		"The wire form of list first in an app that declares Android only, which no Web App reads; `list-first` states list first's readings.",
+	"case-search/inline-search-true-with-auto-launch-false":
+		"The list-first workflow supplies the platform difference. The saved inline flag has no runtime effect until the workflow changes.",
 	"case-search/address-receiver-on-an-unmatched-topic-without-a-component":
 		"Only an HQ import can supply the saved topic. Nova authors receivers by picker identity.",
+	"case-search/address-receiver-dormant-subscription":
+		"An HQ import can keep a subscription with no publisher, without changing manual input on either platform.",
 	"case-search/address-receiver-with-an-unused-suffix":
 		"Only an HQ import can supply the extra segment. Nova keeps the picker and the component.",
-	"case-search/address-picker-with-a-saved-text-default":
-		"Only an HQ import can supply the saved address text. The worker's picker opens blank.",
-	"expressions-and-data/guarded-fingerprint-query-without-a-supplier":
-		"Only an imported standalone Android survey can supply this guarded source. Nova keeps the resulting text.",
 	"expressions-and-data/commcaresession-jr-instance-session":
 		"The session instance itself; each context field's feature states its difference.",
 	"expressions-and-data/lookup-table-rows-in-the-local-archive-suite":

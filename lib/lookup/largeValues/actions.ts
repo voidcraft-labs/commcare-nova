@@ -66,15 +66,16 @@ export async function readLookupValueAction(
 	const request = lookupValueReadRequestSchema.safeParse(input);
 	if (!request.success) return unavailable;
 	return authenticated(projectId, "view", (scope, sessionId) =>
-		withAppTx(async (tx) => {
-			await lockProjectDataGrant(
-				tx,
-				scope.actorId,
-				{ kind: "session", sessionId },
-				[],
-			);
-			return readLookupValueInTransaction(tx, scope, request.data);
-		}),
+		withAppTx((tx) =>
+			readLookupValueInTransaction(tx, scope, request.data, (locked) =>
+				lockProjectDataGrant(
+					locked,
+					scope.actorId,
+					{ kind: "session", sessionId },
+					[],
+				),
+			),
+		),
 	);
 }
 export async function editLookupValueAction(

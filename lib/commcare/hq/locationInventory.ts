@@ -48,19 +48,30 @@ export async function readHqPlaceInventory(
 	creds: CommCareCredentials,
 	domain: string,
 	cancel?: AbortSignal,
+	authorizePage?: () => Promise<void>,
 ): Promise<HqPlaceInventory> {
 	for (let attempt = 0; attempt < 2; attempt++) {
-		const levels = await listHqLocationTypes(creds, domain, { cancel });
+		const levels = await listHqLocationTypes(creds, domain, {
+			cancel,
+			authorizePage,
+		});
 		if ("success" in levels) {
 			if (levels.cause === "moved") continue;
 			return { kind: "failed", error: levels, request: "location-types" };
 		}
-		const places = await listHqLocationObservations(
-			creds,
-			domain,
-			levels,
-			cancel,
-		);
+		let places: Awaited<ReturnType<typeof listHqLocationObservations>>;
+		try {
+			places = await listHqLocationObservations(
+				creds,
+				domain,
+				levels,
+				cancel,
+				authorizePage,
+			);
+		} catch (error) {
+			releaseLocationInventory(levels);
+			throw error;
+		}
 		if ("success" in places) {
 			releaseLocationInventory(levels);
 			if (places.cause === "moved") continue;

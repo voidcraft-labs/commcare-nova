@@ -1,4 +1,5 @@
 import { lookupReadSteps } from "@/lib/commcare/lookup/read";
+import { caseNameUsesSavedValidation } from "@/lib/domain/caseScalarTextGuard";
 import { declaresWebApps } from "@/lib/domain/platforms";
 import {
 	availableCasesNodeset,
@@ -6,6 +7,7 @@ import {
 	fieldTakesCaseChoices,
 } from "../caseOptions";
 import { caseTypeHopMap } from "../caseTypeDepths";
+import { queriedChoicePaths } from "../queriedChoices";
 import { assertAnswerDataReachesReceiver } from "./submittedData";
 /**
  * XForm XML emitter.
@@ -68,7 +70,7 @@ import type { HqCaseSaveReference } from "@/lib/commcare/types";
 import { fieldAppearance } from "@/lib/commcare/xform/appearance";
 import { UPLOAD_MEDIATYPE_BY_CAPTURE_KIND } from "@/lib/commcare/xform/captureUpload";
 import {
-	type AttachmentUrlTarget,
+	type CaptureUrlTarget,
 	captureUrlCalculate,
 	captureUrlNodePath,
 } from "@/lib/commcare/xform/captureUrlNode";
@@ -429,6 +431,18 @@ function buildActivityParts(
 export interface BuildXFormOptions {
 	/** A reading compares even a form whose submitted answers are being refused. The export and device paths check the emitted primary data. */
 	readonly readingComparison?: true;
+	/** The device model uses the same trees for generated trigger dependencies. */
+	readonly observeWire?: WireElementContext["observe"];
+	/** Primary-instance discovery uses the same layout without resolving reads
+	 * of case effects from the tree being discovered. */
+	readonly expressionProjection?: import("../xpath/formNodeProjection").FormNodeProjection;
+	/** Keep case operation identity beside the actual emitted data path. */
+	readonly observeCaseOperations?: (
+		sites: Pick<
+			import("./caseOps").CaseOperationsEmission,
+			"operations" | "selections"
+		>,
+	) => void;
 	/** Device builds may install an ordered subset of the app languages. */
 	readonly installationProfileUuid?: Uuid;
 	xmlns: string;
@@ -489,7 +503,7 @@ export interface BuildXFormOptions {
 	 * withholds the same writes from the same input, so the two cannot
 	 * disagree about whether the property is written.
 	 */
-	attachmentTarget?: AttachmentUrlTarget;
+	attachmentTarget?: CaptureUrlTarget;
 	/**
 	 * The id prefix a create keyed by an answer writes, by operation, where a
 	 * source already holds one that is not the document's derivation. Absent,
@@ -710,6 +724,18 @@ export function buildXFormSource(
 	formUuid: Uuid,
 	opts: BuildXFormOptions,
 ): XFormSource {
+	const html = buildXFormTree(doc, formUuid, opts);
+	return {
+		xml: `<?xml version="1.0"?>\n${serializeXml(html)}`,
+		caseSaveReferences: caseSaveReferences(html),
+	};
+}
+
+export function buildXFormTree(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	opts: BuildXFormOptions,
+): Element {
 	const localization = commCareLocalization(doc, opts.installationProfileUuid);
 
 	// The case types this form can READ, name → the index walk from its own
@@ -729,6 +755,7 @@ export function buildXFormSource(
 			formRootName: doc.forms[formUuid]?.dataRootName,
 		},
 		instances,
+		observe: opts.observeWire,
 	};
 	const lookupSelects = deriveLookupSelectKit(
 		doc,
@@ -752,6 +779,7 @@ export function buildXFormSource(
 		opts.lookupNaming,
 		{
 			formCaseProperty: lookupSelects.formCaseProperty,
+			attachmentTarget: opts.attachmentTarget,
 			userPropertySlugs: lookupSelects.userPropertySlugs,
 			organizationLevels: doc.organizationLevels ?? {},
 			...(opts.lookupNaming === undefined
@@ -774,7 +802,10 @@ export function buildXFormSource(
 					const entryContext = formLinkProjectionContext(doc, {
 						expressionDoc: opts.expressionDoc,
 						entryMetadataOnly: true,
-						attachmentTarget: opts.attachmentTarget ?? null,
+						...(opts.attachmentTarget !== undefined &&
+						"previewAttachmentPrefix" in opts.attachmentTarget
+							? { captures: true }
+							: { attachmentTarget: opts.attachmentTarget ?? null }),
 						lookupNaming: opts.lookupNaming,
 					});
 					datumId = entryDatumIdResolver(
@@ -785,6 +816,7 @@ export function buildXFormSource(
 			},
 		},
 		opts.expressionDoc,
+		{ projection: opts.expressionProjection },
 	);
 	const itextUnits = formItextUnits(expressions.form);
 	const itextUnitIds = new Map(
@@ -953,6 +985,7 @@ export function buildXFormSource(
 					localization.media(language, media),
 					opts.assets,
 					"buildXForm",
+					(role) => localization.formMediaSourcePath(language, media, role),
 				),
 				...(protectedMessage?.forms.get(language) ?? []),
 			]);
@@ -1051,8 +1084,10 @@ export function buildXFormSource(
 		opts.attachmentTarget ?? null,
 		undefined,
 		opts.keyedCaseIdPrefixes,
+		opts.observeWire,
 	);
 	if (caseOperations !== null) {
+		opts.observeCaseOperations?.(caseOperations);
 		attachCaseOperationData(dataEl, caseOperations.dataChildren);
 		binds.push(...caseOperations.binds);
 		setvalues.push(...caseOperations.setvalues);
@@ -1116,7 +1151,7 @@ export function buildXFormSource(
 		attachCaseOperationBody(body, caseOperations.bodyChildren);
 	}
 
-	const html = el(
+	return el(
 		"h:html",
 		{
 			"xmlns:h": "http://www.w3.org/1999/xhtml",
@@ -1139,13 +1174,6 @@ export function buildXFormSource(
 		},
 		[el("h:head", {}, headChildren), body],
 	);
-
-	// Single serialization of the whole tree. The XML declaration is the one
-	// byte the serializer doesn't emit, so it's prepended literally.
-	return {
-		xml: `<?xml version="1.0"?>\n${serializeXml(html)}`,
-		caseSaveReferences: caseSaveReferences(html),
-	};
 }
 
 /**
@@ -1208,7 +1236,7 @@ function buildFieldParts(
 	expressions: FormExpressionEmission,
 	assets: AssetManifest | undefined,
 	lookupSelects: LookupSelectEmissionKit | undefined,
-	attachmentTarget: AttachmentUrlTarget | undefined,
+	attachmentTarget: CaptureUrlTarget | undefined,
 	generatedNodes: GeneratedNodePlan,
 	caseScalarText: FormCaseScalarText,
 	textForm: Pick<Form, "plainText">,
@@ -1291,17 +1319,22 @@ function buildFieldParts(
 	// `addItext` uses to register the entry, not just on raw media-slot
 	// presence — otherwise media-OFF (no manifest) with a media-only help set
 	// would emit a body ref against a non-registered entry.
-	const labelMedia = isContainer(field)
-		? undefined
-		: readFieldMedia(field, "label_media");
-	const helpMedia = readFieldMedia(field, "help_media");
+	// Media a form from CommCare HQ retains is written back where HQ kept it;
+	// an authored label media slot belongs to a question, never a container.
+	const labelMedia =
+		field.retainedMedia?.label ??
+		(isContainer(field) ? undefined : readFieldMedia(field, "label_media"));
+	const helpMedia =
+		field.retainedMedia?.help ?? readFieldMedia(field, "help_media");
 	const canValidate = fieldKindCarriesValidation(field.kind);
 	// A case name or an external id is checked at the question a worker
 	// answers, on the kinds `caseScalarTextGuardIsChecked` names; Preview's
 	// form engine checks the same ones.
 	const scalarGuard = caseScalarText.guards.get(fieldUuid);
 	const checksScalar =
-		scalarGuard !== undefined && caseScalarTextGuardIsChecked(field.kind);
+		scalarGuard !== undefined &&
+		caseScalarTextGuardIsChecked(field.kind) &&
+		(scalarGuard !== "reject" || !caseNameUsesSavedValidation(field));
 	// A label or a help text shown as typed writes no markdown form; a hint
 	// and a validation message never write one.
 	const labelMarkdown = !labelShowsAsTyped(
@@ -1347,7 +1380,7 @@ function buildFieldParts(
 		itext(
 			textId("hint"),
 			hint,
-			undefined,
+			field.retainedMedia?.hint,
 			false,
 			false,
 			false,
@@ -1373,7 +1406,7 @@ function buildFieldParts(
 		? itext(
 				textId("constraintMsg"),
 				validateMsg,
-				undefined,
+				field.retainedMedia?.constraintMsg,
 				false,
 				true,
 				false,
@@ -1832,6 +1865,23 @@ function buildFieldParts(
 					]),
 		]);
 	}
+	if (
+		(field.kind === "single_select" || field.kind === "multi_select") &&
+		field.optionsSource.kind === "query"
+	) {
+		const paths = queriedChoicePaths(
+			field.optionsSource,
+			fieldUuid,
+			expressions.lower,
+		);
+		caseItemset = xel("itemset", { xpath: { nodeset: paths.rows } }, context, [
+			xel("label", { xpath: { ref: paths.label } }, context),
+			xel("value", { xpath: { ref: paths.value } }, context),
+			...(paths.sort
+				? [xel("sort", { xpath: { ref: paths.sort } }, context)]
+				: []),
+		]);
+	}
 	const itemset =
 		caseItemset ??
 		(lookupSource !== undefined && lookupSelects !== undefined
@@ -2205,7 +2255,7 @@ function buildContainer(
 	expressions: FormExpressionEmission,
 	assets: AssetManifest | undefined,
 	lookupSelects: LookupSelectEmissionKit | undefined,
-	attachmentTarget: AttachmentUrlTarget | undefined,
+	attachmentTarget: CaptureUrlTarget | undefined,
 	generatedNodes: GeneratedNodePlan,
 	caseScalarText: FormCaseScalarText,
 	textForm: Pick<Form, "plainText">,
@@ -2244,7 +2294,14 @@ function buildContainer(
 		] as const) {
 			const id = textId(suffix);
 			if (
-				addItext(id, field[slot], undefined, false, false, false).registered
+				addItext(
+					id,
+					field[slot],
+					field.retainedMedia?.[suffix],
+					false,
+					false,
+					false,
+				).registered
 			) {
 				captions.push(
 					xel(

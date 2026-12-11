@@ -1,9 +1,13 @@
-import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { entryOperationCaseType } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
 import { isExpression } from "./expression/types";
 import { walkExpressionTerms } from "./expression/walk";
-import type { CaseOperation, Form } from "./forms";
+import { entrySelectionSettings } from "./formEntryCases";
+import {
+	type CaseOperation,
+	type Form,
+	hasUpdateOnlyCaseFacets,
+} from "./forms";
 import { isProseTemplate } from "./prose";
 import {
 	FORM_REFERENCE_SLOTS,
@@ -12,7 +16,12 @@ import {
 	readSlotValues,
 	translatedFieldProse,
 } from "./referenceSlots";
-import { USERCASE_CASE_TYPE } from "./usercase";
+import {
+	addressesWorkerRecord,
+	USERCASE_CASE_TYPE,
+} from "./workerRecordTarget";
+
+export { addressesWorkerRecord } from "./workerRecordTarget";
 
 /** One form that reads or saves to the worker's own record. */
 export interface WorkerRecordRequirement {
@@ -49,47 +58,21 @@ export function readsWorkerRecord(value: unknown): boolean {
 	return reads;
 }
 
-/** An explicit selection uses the worker property catalog when its declared
- * type is the worker record. Its ID still comes from the entry and must be
- * resolved against the authenticated worker's actual cases at submission. */
-export function addressesWorkerRecord(
-	form: Pick<Form, "caseSelections">,
-	operation: CaseOperation,
-	menuCaseType?: string,
-): boolean {
-	if (operation.action === "own") return menuCaseType === USERCASE_CASE_TYPE;
-	const target = operation.target;
-	if (target.kind === "worker-record") return true;
-	if (
-		operation.caseType !== USERCASE_CASE_TYPE ||
-		target.kind !== "expression" ||
-		target.expr.kind !== "term" ||
-		target.expr.term.kind !== "session-datum"
-	)
-		return false;
-	const ref = target.expr.term.datum;
+function changesWorkerRecord(operation: CaseOperation): boolean {
 	return (
-		ref.kind === "form-selection" &&
-		!!entrySelectionSettings(form)?.some(
-			(row) =>
-				row.uuid === ref.selection && row.caseType === USERCASE_CASE_TYPE,
-		)
+		(operation.writes?.length ?? 0) > 0 ||
+		hasUpdateOnlyCaseFacets(operation) ||
+		(operation.action === "own" && operation.name !== undefined)
 	);
 }
 
 /** Whether one of the form's case operations saves to the worker's record. */
-export function savesToWorkerRecord(
-	form: Pick<Form, "caseOperations" | "caseSelections">,
-	execution: "any" | "root-unconditional" = "any",
-): boolean {
+function savesToWorkerRecord(form: Form, menuCaseType?: string): boolean {
 	return (form.caseOperations ?? []).some(
 		(operation) =>
-			operation.action === "update" &&
-			(execution === "any" ||
-				(operation.condition === undefined &&
-					operation.forEach === undefined)) &&
-			addressesWorkerRecord(form, operation) &&
-			(operation.writes?.length ?? 0) > 0,
+			(operation.action === "update" || operation.action === "own") &&
+			addressesWorkerRecord(form, operation, menuCaseType) &&
+			changesWorkerRecord(operation),
 	);
 }
 
@@ -98,8 +81,8 @@ export function savesToWorkerRecord(
  * form order. A form's XPath and prose read it, in any language's
  * translation that shows values of its own as well, its form links' conditions
  * and link datums among them; an update of the worker's record among its case
- * operations saves to it. A property explicitly read from the worker's record also counts in a
- * navigation expression.
+ * operations saves to it. Linking an ordinary case to the worker's own
+ * record reads that record. Navigation expressions count as reads too.
  */
 export function workerRecordRequirements(
 	doc: BlueprintDoc,
@@ -143,6 +126,13 @@ export function workerRecordRequirements(
 						(row) => row.source.kind === "worker-record",
 					),
 				) ||
+				Boolean(
+					(parent || form).caseOperations?.some((operation) =>
+						operation.links?.some(
+							(link) => link.target?.kind === "worker-record",
+						),
+					),
+				) ||
 				module.caseType === USERCASE_CASE_TYPE ||
 				Boolean(
 					entrySelectionSettings(form)?.some(
@@ -162,16 +152,10 @@ export function workerRecordRequirements(
 				Boolean(
 					parent?.caseOperations?.some(
 						(op) =>
-							(op.writes?.length ?? 0) > 0 &&
+							changesWorkerRecord(op) &&
 							entryOperationCaseType(doc, formUuid, op) === USERCASE_CASE_TYPE,
 					),
-				) ||
-				savesToWorkerRecord(form) ||
-				(module.caseType === USERCASE_CASE_TYPE &&
-					form.caseOperations?.some(
-						(operation) =>
-							operation.action === "own" && (operation.writes?.length ?? 0) > 0,
-					) === true);
+				) || savesToWorkerRecord(form, module.caseType);
 			if (reads || writes)
 				requirements.push({
 					formUuid,

@@ -10,15 +10,16 @@ import { resolveAppScopeInTransaction } from "@/lib/db/appAccess";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { hqConnectionDigest, lockedConnection } from "@/lib/db/settings";
 import {
+	assignmentOperationScope,
 	type DestinationOwnerAccess,
 	readDestinationRowOwners,
+	type TargetLookupRowOwners,
 } from "@/lib/deployment/destinationRowOwners";
 import {
 	type InstallLookupBinding,
 	readInstallLookupBinding,
 } from "@/lib/deployment/installLookupRestore";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
-import { readLookupFixtureDataInTransaction } from "@/lib/lookup/fixtureSnapshot";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
@@ -36,7 +37,7 @@ export async function authorizeAssignmentExport(
 	scope: { appId: string; projectId: string; actorUserId: string },
 	grant: ProjectDataGrant,
 	target: { server: string; domain: string },
-	purpose: "export" | "publish" = "export",
+	purpose: DestinationOwnerAccess["purpose"] = "export",
 	connectionDigest?: string,
 ) {
 	const app = await resolveAppScopeInTransaction(
@@ -48,7 +49,7 @@ export async function authorizeAssignmentExport(
 	if (app.projectId !== scope.projectId) return dataAccessLost();
 	const key = await lockProjectDataGrant(tx, scope.actorUserId, grant, [
 		...NOVA_MCP_FLOOR_SCOPES,
-		purpose === "publish" ? "nova.hq.write" : "nova.projects.data.export",
+		assignmentOperationScope(purpose),
 	]);
 	const settings = await lockedConnection(tx, scope.actorUserId);
 	if (
@@ -67,7 +68,7 @@ export async function authorizeAssignmentExport(
 	// The app resolver holds the membership gate and its row. A removed
 	// and subsequently re-granted membership cannot redeem the old plan.
 	const member =
-		purpose === "publish"
+		purpose !== "export"
 			? (
 					await sql<{
 						id: string;
@@ -77,7 +78,7 @@ export async function authorizeAssignmentExport(
 					)
 				).rows[0]
 			: undefined;
-	if (purpose === "publish" && !member) return dataAccessLost();
+	if (purpose !== "export" && !member) return dataAccessLost();
 	return canonicalJsonDigest([
 		...(member ? [member] : []),
 		key,
@@ -89,6 +90,7 @@ export async function authorizeAssignmentExport(
 export async function readAssignmentCarriers(
 	access: DestinationOwnerAccess,
 	snapshot: LookupFixtureDataSnapshot,
+	retainedTableIds?: ReadonlySet<string>,
 ) {
 	const tables = snapshot.definitions.filter(
 		(t) => t.workerAccess === "assigned" && t.hq?.managedBy !== "commcare-hq",
@@ -100,19 +102,27 @@ export async function readAssignmentCarriers(
 	}[] = [];
 	const owners = new Map<
 		LookupTableId,
-		Map<LookupRowId, { users: string[]; groups: string[]; locations: string[] }>
+		Map<LookupRowId, TargetLookupRowOwners>
+	>();
+	const destinations = new Map<
+		LookupTableId,
+		Awaited<ReturnType<typeof readDestinationRowOwners>>
 	>();
 	for (const table of tables) {
-		const read = await readDestinationRowOwners(access, table.id);
+		const read = await readDestinationRowOwners(access, table.id, {
+			retainsNativeIds: retainedTableIds?.has(table.id),
+		});
 		witnesses.push({
 			tableId: table.id,
 			digest: read.digest,
 			localDigest: read.localDigest,
 		});
 		owners.set(table.id, read.byRow);
+		destinations.set(table.id, read);
 	}
-	const privateSnapshot = await withAppTx(
-		async (tx) => {
+	const carried = new Map(snapshot.streamedTables);
+	if (tables.length) {
+		const sizes = await withAppTx(async (tx) => {
 			await authorizeAssignmentExport(
 				tx,
 				access.scope,
@@ -120,36 +130,22 @@ export async function readAssignmentCarriers(
 				access.target,
 				access.purpose,
 			);
-			const data = await readLookupFixtureDataInTransaction(
+			return sql<{ id: LookupTableId; row_count: number }>`
+				SELECT t.id, t.row_count FROM lookup_tables t JOIN lookup_project_state s USING (project_id)
+				WHERE t.project_id=${access.scope.projectId} AND t.id=ANY(${tables.map((t) => t.id)}::uuid[])
+				AND s.revision=${snapshot.projectRevision}::bigint AND t.worker_access='assigned'
+				AND (t.hq_remote_id IS NULL OR t.hq_taken_over_at IS NOT NULL)`.execute(
 				tx,
-				access.scope.projectId,
-				tables.map((t) => t.id),
-				"project-editor",
 			);
-			if (
-				data.projectRevision !== snapshot.projectRevision ||
-				data.definitions.some(
-					(t) =>
-						t.workerAccess !== "assigned" || t.hq?.managedBy === "commcare-hq",
-				)
-			)
-				return dataAccessLost();
-			return data;
-		},
-		{ isolationLevel: "repeatable read" },
-	);
-	const rowsByTable = new Map(snapshot.rowsByTable);
-	for (const [id, rows] of privateSnapshot.rowsByTable) {
-		const assignments = owners.get(id);
-		if (!assignments) return dataAccessLost();
-		for (const row of rows)
-			if (!assignments.has(row.id))
-				assignments.set(row.id, { users: [], groups: [], locations: [] });
-		rowsByTable.set(id, rows);
+		});
+		if (sizes.rows.length !== tables.length) return dataAccessLost();
+		for (const table of sizes.rows)
+			carried.set(table.id, { rowCount: table.row_count });
 	}
 	return {
-		snapshot: { ...snapshot, rowsByTable },
+		snapshot: { ...snapshot, streamedTables: carried },
 		owners,
+		destinations,
 		witness: { target: access.target, tables: witnesses },
 	};
 }
@@ -169,6 +165,7 @@ export function installLookupWitness(
 export async function verifyAssignmentWitness(
 	access: DestinationOwnerAccess,
 	witness: AssignmentWitness,
+	retainsNativeIds?: boolean,
 ) {
 	if (witness.restore) {
 		const current = await installLookupWitness(
@@ -179,7 +176,9 @@ export async function verifyAssignmentWitness(
 		if (current.digest !== witness.restore.digest) return dataAccessLost();
 	}
 	for (const item of witness.tables) {
-		const current = await readDestinationRowOwners(access, item.tableId);
+		const current = await readDestinationRowOwners(access, item.tableId, {
+			retainsNativeIds,
+		});
 		if (current.digest !== item.digest) return dataAccessLost();
 	}
 }

@@ -800,10 +800,13 @@ export async function copyAssetObjectIfAbsent(args: {
 export function streamAsset(
 	gcsObjectKey: string,
 	generation?: string,
+	range?: { readonly start: number; readonly end: number },
 ): Readable {
 	return getBucket()
 		.file(gcsObjectKey, generation === undefined ? undefined : { generation })
-		.createReadStream();
+		.createReadStream(
+			range === undefined ? undefined : { ...range, validation: false },
+		);
 }
 
 /**
@@ -828,8 +831,12 @@ export function streamAsset(
  */
 export async function getStoredObjectSize(
 	gcsObjectKey: string,
+	generation?: string,
 ): Promise<number | null> {
-	const file = getBucket().file(gcsObjectKey);
+	const file = getBucket().file(
+		gcsObjectKey,
+		generation === undefined ? undefined : { generation },
+	);
 	try {
 		const [metadata] = await file.getMetadata();
 		// GCS reports `size` as a string of bytes.

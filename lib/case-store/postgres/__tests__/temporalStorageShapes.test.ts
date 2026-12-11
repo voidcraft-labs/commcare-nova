@@ -16,8 +16,8 @@ import type { CasePropertyDataType } from "@/lib/domain";
 import { DATE_DATA_TYPES } from "@/lib/domain";
 import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import {
+	paddedTimeOfDay,
 	storageDatetimeValue,
-	storageTimeValue,
 } from "@/lib/domain/temporalValues";
 import { NAIVE_TEMPORAL_TEXT_RE } from "../../sql/dataTypeTokens";
 
@@ -33,7 +33,7 @@ const datetimeSchema = validatorFor("datetime");
 const dateSchema = validatorFor("date");
 
 describe("temporal storage shapes clear the row schema", () => {
-	it("accepts every clock a person can enter, once tagged for storage", () => {
+	it("accepts each submitted clock with millisecond precision", () => {
 		for (const entered of [
 			"14:30",
 			"14:30:05",
@@ -41,10 +41,10 @@ describe("temporal storage shapes clear the row schema", () => {
 			"00:00:00.000",
 			"23:59:59.999",
 		]) {
-			const stored = storageTimeValue(entered);
+			const stored = paddedTimeOfDay(entered);
 			expect(
 				timeSchema(stored),
-				`${entered} -> ${stored} was rejected by format: "time"`,
+				`${entered} -> ${stored} was rejected by the time property declaration`,
 			).toBe(true);
 		}
 	});
@@ -72,11 +72,10 @@ describe("temporal storage shapes clear the row schema", () => {
 		expect(dateSchema(null)).toBe(false);
 	});
 
-	it("still rejects the naive shapes — which is why the tag exists", () => {
-		// The premise of the whole design. If either of these ever passes,
-		// Nova can store CommCare's own spelling and the `Z` tag (plus the
-		// preload strip that undoes it) can go.
-		expect(timeSchema("14:30:00.000")).toBe(false);
+	it("accepts the worker's unzoned clock and requires an offset for an instant", () => {
+		expect(timeSchema("14:30:00.000")).toBe(true);
+		expect(timeSchema("")).toBe(true);
+		expect(timeSchema("24:30:00.000")).toBe(false);
 		expect(datetimeSchema("2026-01-15T10:00:00.000")).toBe(false);
 	});
 
@@ -86,7 +85,7 @@ describe("temporal storage shapes clear the row schema", () => {
 	// they are asserted here: widening either one turns every stored wall
 	// clock into a moment offset by the viewer's zone, silently and
 	// everywhere at once.
-	describe("the time storage tag stays a tag", () => {
+	describe("standalone clocks keep their wall time", () => {
 		it("keeps time out of the viewer-local format-date renderer", () => {
 			expect(DATE_DATA_TYPES.has("time")).toBe(false);
 			// The set is still the one format-date's gate reads, and it does

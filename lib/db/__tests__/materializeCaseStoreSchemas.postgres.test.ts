@@ -151,11 +151,30 @@ describe("materializeCaseStoreSchemas — multi-case-type completion", () => {
 		expect(beforeIndexes.map(({ name }) => name)).toEqual([
 			"cases_app_type_idx",
 			"cases_pkey",
+			"cases_project_app_restored_type_idx",
 			"cases_project_app_type_idx",
+			// `lib/case-store/fixedCaseIndexes.ts`: a worker's profile case is
+			// found by its HQ user and by the profile it was first made from.
+			"cases_worker_profile_lookup",
+			"cases_worker_profile_origin",
 		]);
-		expect(beforeIndexes.every(({ valid, plain }) => valid && plain)).toBe(
-			true,
-		);
+		expect(
+			beforeIndexes
+				.filter(({ name }) => name.startsWith("cases_worker_profile_"))
+				.map(({ definition }) => definition.replace(/^.* USING btree /, "")),
+		).toEqual([
+			"(app_id, project_id, external_id) WHERE (case_type = 'commcare-user'::text)",
+			"(app_id, project_id, worker_profile_origin_id) WHERE (case_type = 'commcare-user'::text)",
+		]);
+		expect(beforeIndexes.every(({ valid }) => valid)).toBe(true);
+		expect(beforeIndexes.filter(({ plain }) => !plain)).toEqual([
+			expect.objectContaining({
+				name: "cases_project_app_restored_type_idx",
+				definition: expect.stringMatching(
+					/\(project_id, app_id, btrim\(case_type,[\s\S]+WHERE \(case_type <> btrim\(case_type,/,
+				),
+			}),
+		]);
 		const patient: CaseType = {
 			name: "patient",
 			properties: [

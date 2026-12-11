@@ -35,9 +35,14 @@ import {
 } from "@/lib/domain";
 import type { Term } from "@/lib/domain/expression/types";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
-import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
-import { USERCASE_BUILT_IN_KEYS } from "@/lib/domain/usercase";
-import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
+import {
+	isSavedCasePropertySharingMetadata,
+	isStandardCaseListProperty,
+} from "@/lib/domain/standardCaseProperties";
+import {
+	USERCASE_BUILT_IN_KEYS,
+	workerRecordWriteNameAllowed,
+} from "@/lib/domain/usercase";
 import { circumstanceFinding, type Finding } from "@/lib/publish/hqFindings";
 import type { HqLocationType } from "../hq/locations";
 import { userPropertySlugVerdict } from "../validator/userPropertySlug";
@@ -191,18 +196,39 @@ export function holdsWorkerProperty(slug: string): boolean {
 	);
 }
 
-/**
- * Whether a write of the worker's record to `key` is one a reading holds, as the commit gate holds
- * such a write (`validator/rules/caseOperations.ts::validateWorkerRecordProperty`): a worker
- * property the reading declares (`holdsWorkerProperty`), and none of the keys CommCare HQ keeps in
- * step with the worker's profile (`USERCASE_BUILT_IN_KEYS`, which HQ's user-case sync writes over,
- * `callcenter/sync_usercase.py::_get_user_case_fields`). Every reader of such a write asks it where
- * it reads the key: `basicActions.ts::readUpdateMap` (`usercase_update`),
- * `advancedActions.ts::readProperties` (the worker's load) and `saveToCase.ts::refusedRowKey` (a
- * block of `commcare-user`).
- */
+/** A worker case can hold custom case updates independently of profile data. */
 export function holdsWorkerRecordWrite(key: string): boolean {
-	return !USERCASE_BUILT_IN_KEYS.includes(key) && holdsWorkerProperty(key);
+	return workerRecordWriteNameAllowed(key);
+}
+
+/** The keys of a Case Management action's map that save its case's name and
+ *  owner: HQ's build writes `name` as the block's `case_name` and `owner_id`
+ *  as written (`xform.py::XFormCaseBlock.add_case_updates`), and Core
+ *  (`CaseXmlParser.updateCase`) and HQ's server
+ *  (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`) set the
+ *  case's name and owner from them. */
+export const ACTION_FACET_KEYS: ReadonlySet<string> = new Set([
+	"name",
+	"owner_id",
+]);
+
+/** Whether a reading holds a key of an action's map on the worker's case
+ *  that HQ's build writes: its name or owner, or a custom property. */
+export function holdsWorkerActionKey(key: string): boolean {
+	return ACTION_FACET_KEYS.has(key) || holdsWorkerRecordWrite(key);
+}
+
+/** Whether a reading holds a row of a Save to Case block's `update` on the
+ *  worker's own record: its name and owner (`case_name`, `owner_id`), the
+ *  status and modification leaves HQ's server and Core keep as values of the
+ *  case (`isSavedCasePropertySharingMetadata`), or a custom property. */
+export function holdsWorkerBlockRow(property: string): boolean {
+	return (
+		property === "case_name" ||
+		property === "owner_id" ||
+		isSavedCasePropertySharingMetadata(property) ||
+		holdsWorkerRecordWrite(property)
+	);
 }
 
 /** Each distinct name of `names`, in code-unit order. */
@@ -221,28 +247,12 @@ function onePerKey(names: readonly string[]): readonly string[] {
 	});
 }
 
-/**
- * The slugs a reading declares worker properties for, of the names its logic reads of the worker
- * (`read`) and the names its writes of the worker's record save to (`written`), each a slug Nova
- * can hold (`holdsWorkerProperty`), in code-unit order. Two names that differ only in their
- * capitalization are two names to CommCare (Core's session user data and the worker's case hold
- * each by its own element, `SessionInstanceBuilder.addUserProperties`, and HQ's user-case sync
- * writes each key as it stands, `callcenter/sync_usercase.py::_get_user_case_fields`), but one
- * to CommCare HQ's user-data schema and the gate (`foldKey`), so a reading declares one of them:
- * the first written in code-unit order where a write names one, since the gate holds a write of
- * the worker's record to a declared property (`validateWorkerRecordProperty`); else the first
- * read from the session (`session`, a subset of `read`), since the gate holds a session read of
- * worker information only by identity (`undeclared-worker-field`); else the first read. A read
- * of another from the worker's own case stays the name-backed read the parser binds where a
- * held property spells its slug in other letters only
- * (`xpath/referenceBindings.ts::formUserProperty`), a session read of another is refused at its
- * slot (`workerDataNameRefused`), and a write of another is refused
- * (`caseManagement/index.ts::refuseWritesOfFoldedWorkerNames`).
- */
-export function heldWorkerSlugs(
+/** HQ profile slugs are case-insensitively unique. Prefer a session read
+ * when the same name is also read from the case. Case keys retain their
+ * exact spelling independently of this choice. */
+function heldWorkerSlugs(
 	read: readonly string[],
-	written: readonly string[],
-	session: readonly string[] = [],
+	session: readonly string[],
 ): readonly string[] {
 	const keys = new Set<string>();
 	const take = (names: readonly string[]) => {
@@ -252,7 +262,7 @@ export function heldWorkerSlugs(
 		for (const slug of taken) keys.add(foldKey(slug));
 		return taken;
 	};
-	return distinct([...take(written), ...take(session), ...take(read)]);
+	return distinct([...take(session), ...take(read)]);
 }
 
 /** Whether a location property can take `slug` as the gate holds one: its schema's slug and
@@ -307,8 +317,7 @@ export function workerDataNameRefused(
 /**
  * The worker properties and the location properties an app's logic reads,
  * from what the first pass over its expressions met: a worker property for
- * each name read of the worker's own data, or written to the worker's
- * record, that `heldWorkerSlugs` holds, and a location property for each
+ * each eligible name read of the worker's own data, and a location property for each
  * slug read as a place's `location_data` that the gate takes for one
  * (`holdsLocationProperty`), one of each `foldKey`, the first
  * in code-unit order (HQ's location fields compare slugs as worker fields
@@ -324,7 +333,7 @@ export function worldEntitiesFromReads(
 	worldReads: {
 		readonly userFields: readonly string[];
 		readonly sessionUserFields?: readonly string[];
-		readonly writtenUserFields?: readonly string[];
+		readonly knownWorkerFields?: readonly string[];
 		readonly locationDataSlugs: readonly string[];
 	},
 	claims: IdentityClaims,
@@ -333,10 +342,11 @@ export function worldEntitiesFromReads(
 	readonly locationProperties: readonly LocationProperty[];
 } {
 	const userProperties: UserProperty[] = [];
+	const session = worldReads.sessionUserFields ?? [];
+	const known = new Set(worldReads.knownWorkerFields);
 	for (const slug of heldWorkerSlugs(
-		worldReads.userFields,
-		worldReads.writtenUserFields ?? [],
-		worldReads.sessionUserFields ?? [],
+		worldReads.userFields.filter((slug) => known.has(slug)),
+		session,
 	)) {
 		const claim = claims.claim(externalKey.userProperty(slug), whereText(APP));
 		if (!claim.ok) continue;
@@ -445,24 +455,11 @@ function worldReadsOf(doc: BlueprintDoc): {
 	readonly byName: readonly string[];
 	readonly userFields: readonly string[];
 	readonly sessionUserFields: readonly string[];
-	readonly writtenUserFields: readonly string[];
 	readonly locationDataSlugs: readonly string[];
 } {
 	const byName: string[] = [];
 	const userFields: string[] = [];
 	const sessionUserFields: string[] = [];
-	const writtenUserFields = doc.moduleOrder.flatMap((module) =>
-		(doc.formOrder[module] ?? []).flatMap((uuid) => {
-			const form = doc.forms[uuid];
-			return (form?.caseOperations ?? []).flatMap((operation) =>
-				addressesWorkerRecord(form, operation, doc.modules[module]?.caseType)
-					? (operation.writes ?? []).flatMap((write) =>
-							holdsWorkerRecordWrite(write.property) ? [write.property] : [],
-						)
-					: [],
-			);
-		}),
-	);
 	const locationDataSlugs: string[] = [];
 	const worker = (slug: string, source: unknown, named: boolean) => {
 		if (source === "worker-record" && USERCASE_BUILT_IN_KEYS.includes(slug))
@@ -518,13 +515,12 @@ function worldReadsOf(doc: BlueprintDoc): {
 		byName,
 		userFields,
 		sessionUserFields,
-		writtenUserFields,
 		locationDataSlugs,
 	};
 }
 
 /**
- * `doc` with a worker property for each field its logic reads by name that no property of its
+ * `doc` with a worker property for each session field its logic reads by name that no property of its
  * names, even in other letters: the name-backed read and the read of a property of that slug
  * print one source, and a reading mints the property, labelled with its slug, under the UUID a
  * re-read of the app gives it, which is none the document's own properties hold
@@ -539,8 +535,12 @@ export function namedWorkerReadsAreProperties(doc: BlueprintDoc): BlueprintDoc {
 	const held = new Set(
 		Object.values(doc.userProperties ?? {}).map((one) => foldKey(one.slug)),
 	);
+	const reads = worldReadsOf(doc);
+	const named = new Set(reads.byName);
 	const minted = onePerKey(
-		worldReadsOf(doc).byName.filter(holdsWorkerProperty),
+		reads.sessionUserFields.filter(
+			(slug) => named.has(slug) && holdsWorkerProperty(slug),
+		),
 	).filter((slug) => !held.has(foldKey(slug)));
 	if (minted.length === 0) return doc;
 	const claims = claimsUnder(heldResolver(doc));
@@ -565,10 +565,27 @@ export function namedWorkerReadsAreProperties(doc: BlueprintDoc): BlueprintDoc {
 	});
 }
 
+/** Case Management can discover a worker property when it settles a
+ * starting value, after earlier expressions have already bound by name. */
+export function bindDeclaredWorkerReads(doc: BlueprintDoc): BlueprintDoc {
+	const properties = Object.values(doc.userProperties ?? {});
+	if (properties.length === 0) return doc;
+	const named = new Set(worldReadsOf(doc).byName);
+	const bound = new Map(
+		properties.flatMap(({ slug, uuid }) =>
+			named.has(slug) ? [[slug, uuid] as const] : [],
+		),
+	);
+	if (bound.size === 0) return doc;
+	return withCandidate(doc, (draft) =>
+		rebindWorkerReads(doc, draft, new Map(), bound),
+	);
+}
+
 /**
  * `doc` with its worker and location properties as a reading gives them
  * (`worldEntitiesFromReads` over what its logic reads): no export carries a property, only the
- * slug a read prints, so each property its logic reads is labelled with its slug and has no
+ * slug a read prints, so each known property its logic reads is labelled with its slug and has no
  * choices and no requirement, one nothing reads is absent, and they stand in the order of their
  * slugs. Where its logic reads a property and, by name, a field whose slug differs from it only
  * in capitalization, the reading holds the one `heldWorkerSlugs` gives, so a property that is not
@@ -577,14 +594,17 @@ export function namedWorkerReadsAreProperties(doc: BlueprintDoc): BlueprintDoc {
  * property it holds is the read of that property.
  */
 export function worldPropertiesAsRead(doc: BlueprintDoc): BlueprintDoc {
-	const {
-		userFields,
-		sessionUserFields,
-		writtenUserFields,
-		locationDataSlugs,
-	} = worldReadsOf(doc);
+	const { userFields, sessionUserFields, locationDataSlugs } =
+		worldReadsOf(doc);
 	const { userProperties, locationProperties } = worldEntitiesFromReads(
-		{ userFields, sessionUserFields, writtenUserFields, locationDataSlugs },
+		{
+			userFields,
+			sessionUserFields,
+			knownWorkerFields: Object.values(doc.userProperties ?? {}).map(
+				({ slug }) => slug,
+			),
+			locationDataSlugs,
+		},
 		claimsUnder(heldResolver(doc)),
 	);
 	const same = <T extends { readonly uuid: Uuid }>(

@@ -499,10 +499,11 @@ public class MenuScreensRuntimeTest {
   * offers its form directly. Entering that menu on a fresh session asks
   * for a new case. Exercise both Nova's local suite and HQ's own build. */
  @Test public void previousOnFirstMenuKeepsThePatientForTheNextCommand()throws Exception{
-  for(boolean hq:new boolean[]{false,true}){
-   Suite suite=suite("first-menu-previous",hq);
-   String label="first-menu-previous hq="+hq;
-   SessionWrapper session=session(suite,MockDataUtils.getStaticStorage(),new String[]{"patient-a","patient"});
+  for(boolean hq:new boolean[]{false,true})for(boolean otherType:new boolean[]{false,true}){
+   String scenario=otherType?"first-menu-previous-other-type":"first-menu-previous";
+   Suite suite=suite(scenario,hq);
+   String label=scenario+" hq="+hq;
+   SessionWrapper session=session(suite,MockDataUtils.getStaticStorage(),new String[]{"patient-a","patient"},new String[]{"clinic-a","clinic"});
    session.setCommand("m0-f0");
    assertEquals(label,SessionFrame.STATE_DATUM_VAL,session.getNeededData(session.getEvaluationContext()));
    session.setEntityDatum(session.getNeededDatum().getDataId(),"patient-a");
@@ -515,9 +516,36 @@ public class MenuScreensRuntimeTest {
    session.setCommand("m1-f0");
    assertNull(label,session.getNeededData(session.getEvaluationContext()));
    assertEquals(label,"patient-a",session.getData().get("case_id"));
-   SessionWrapper fresh=session(suite,MockDataUtils.getStaticStorage(),new String[]{"patient-a","patient"});
+   SessionWrapper fresh=session(suite,MockDataUtils.getStaticStorage(),new String[]{"patient-a","patient"},new String[]{"clinic-a","clinic"});
    fresh.setCommand("m1");
    assertEquals(label,SessionFrame.STATE_DATUM_VAL,fresh.getNeededData(fresh.getEvaluationContext()));
+  }
+ }
+ /** The other menu's actual form writes through that same retained datum. */
+ @Test public void aCarriedCaseTakesTheOtherMenusUpdateWithoutChangingType()throws Exception{
+  String scenario="first-menu-previous-other-type";
+  for(boolean hq:new boolean[]{false,true}){
+   String label=scenario+" writes hq="+hq;
+   String command="m1-f0";
+   String xmlns=suite(scenario,hq).getEntries().get(command).getXFormNamespace();
+   SuiteFormRun run=new SuiteFormRun("menu-screens",scenario,hq,
+    scenario+".m1f0"+(hq?".hq.xml":".xml"),xmlns,command,record->{},(session,runtime,entry)->{
+     session.clearAllState();
+     session.setCommand("m0-f0");
+     EvaluationContext context=session.getEvaluationContext(runtime);
+     assertEquals(label,SessionFrame.STATE_DATUM_VAL,session.getNeededData(context));
+     session.setEntityDatum(session.getNeededDatum().getDataId(),"patient-a");
+     assertNull(label,session.getNeededData(session.getEvaluationContext(runtime)));
+     assertTrue(label,session.finishExecuteAndPop(session.getEvaluationContext(runtime)));
+     session.setCommand("m1");
+     session.setCommand(command);
+     assertNull(label,session.getNeededData(session.getEvaluationContext(runtime)));
+    }).fill();
+   assertEquals(label,"patient-a",run.datum("case_id"));
+   run.apply();
+   assertEquals(label,"Answer 1",run.record("patient-a").getProperty("note"));
+   assertEquals(label,"patient",run.record("patient-a").getTypeId());
+   assertNull(label,run.record("clinic-a").getProperty("note"));
   }
  }
  /** The submenu's explicit module return copies the patient before its command. After
@@ -546,7 +574,7 @@ public class MenuScreensRuntimeTest {
   * form there opens one chosen case; an ordinary alpha menu's form links to the alpha form above. The link's
   * frame holds the alpha case ahead of the form's command, and once the worker steps back from that form, Core
   * keeps the case: choosing the ordinary beta menu asks for a form and never for a beta case, and the beta form
-  * opens on the alpha case. Nova's gate refuses the link (`FORM_LINK_TARGET_SHARES_FIRST_MENU_CASE`). */
+  * opens on the alpha case. The same ID is retained with either a same-type or different-type next menu. */
  @Test public void aFrameThroughAFirstMenuThatSharesOneCaseLeavesItsCaseForTheNextForm()throws Exception{
   for(boolean hq:new boolean[]{false,true}) for(String scenario:new String[]{"first-menu-link","step-back-control"}){
    String label=scenario+" hq="+hq;

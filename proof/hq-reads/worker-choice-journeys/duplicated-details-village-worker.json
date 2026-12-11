@@ -1,0 +1,4 @@
+{
+	"formula": "concat(instance('item-list:unusual_villages')/unusual_villages_list/unusual_villages[2]/@id, '-', instance('item-list:unusual_villages')/unusual_villages_list/unusual_villages[2]/name/@zone)",
+	"value": "v2-north"
+}

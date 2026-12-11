@@ -49,6 +49,7 @@ import {
 import type { RewriteControl } from "@/lib/commcare/emissionRewrites";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
+import { searchChoicePaths } from "@/lib/commcare/queriedChoices";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import {
@@ -56,6 +57,7 @@ import {
 	type InstanceDecl,
 	InstanceSink,
 } from "@/lib/commcare/xpath/wire/instances";
+import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	makeTranslationUnitId,
@@ -63,6 +65,7 @@ import {
 	type SearchInputGroup,
 	type SearchInputLookupOptions,
 	type SearchInputType,
+	searchAddressReceiveExpression,
 	searchInputDefault,
 	searchInputLookupSortColumnId,
 	searchInputOptions,
@@ -74,14 +77,16 @@ import type { Expression } from "@/lib/domain/expression";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import type { ModuleExpressionSlotRef } from "@/lib/domain/expression/types";
 import {
+	type QueriedSearchInputOptions,
 	type RestoredCaseNameSearchOptions,
+	SEARCH_LABEL_KEY_PATTERN,
 	searchInputRequestKey,
+	searchInputSendsAnswer,
 } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import { savedAddressDefaultWire } from "./savedAddressDefault";
-import { groupedSearchWire, searchGroupElement } from "./searchGroups";
-import { simpleArmNeedsXPathQueryEmission } from "./simpleArmDerivation";
+import { searchGroupElement, searchRowsWire } from "./searchGroups";
 
 /**
  * The Element-returning shape `buildSearchPrompts` produces for the
@@ -272,23 +277,10 @@ export function searchPromptWire(
 		rewrites: (slot) => rewrites?.(slot),
 	};
 	const mapping = promptAttributeMapping(input);
-	const receiver = input.kind === "hidden" ? undefined : input.addressReceiver;
-	let receive: string | undefined;
-	if (receiver?.kind === "address")
-		receive = addressReceiveExpression(
-			allInputs,
-			receiver.source,
-			receiver.parts,
-		);
-	else if (receiver?.kind === "address-clear") {
-		const selector =
-			receiver.suffix === undefined
-				? receiver.component
-				: `${receiver.component}-${receiver.suffix}`;
-		receive = addressReceiveExpression(allInputs, receiver.source, [selector]);
-	} else if (receiver?.kind === "unsubscribed")
-		receive = `${receiver.topic}-${receiver.fields}`;
-	else if (receiver?.kind === "unsubscribed-topic") receive = receiver.topic;
+	const receive = searchAddressReceiveExpression(
+		input.addressReceiver,
+		allInputs,
+	);
 	// When `input.label` is empty the locale registers `input.name`
 	// — gives the runtime something readable to render rather than
 	// the locale id itself.
@@ -298,19 +290,22 @@ export function searchPromptWire(
 		source: makeTranslationUnitId("search-input", input.uuid, "label"),
 	};
 	const hint =
-		input.kind !== "hidden" && input.hint !== undefined
+		input.hint !== undefined
 			? {
 					text: input.hint,
 					source: makeTranslationUnitId("search-input", input.uuid, "hint"),
 				}
 			: undefined;
 	const options = searchInputOptions(input);
+	const choice = "options" in input ? input.options : undefined;
 	const itemset =
-		"options" in input && input.options.kind === "restored-case-names"
-			? restoredCaseNameItemset(input.options, emission)
-			: options === undefined
-				? undefined
-				: buildItemset(options, emission);
+		choice?.kind === "restored-case-names"
+			? restoredCaseNameItemset(choice, emission)
+			: choice?.kind === "query"
+				? queriedSearchItemset(choice, emission)
+				: options === undefined
+					? undefined
+					: buildItemset(options, emission);
 	const required = buildRequired(input, emission);
 	const validation = buildValidation(input, runtimeValidation, emission);
 	const seed =
@@ -342,22 +337,11 @@ export function searchPromptWire(
 			input.kind === "address"
 				? input.excludeFromRequest === true
 				: searchInputSuppressesAutoMatch(input),
-		allowBlank: input.kind !== "hidden" && input.allowBlank === true,
+		allowBlank: input.allowBlank === true,
 		...(itemset === undefined ? {} : { itemset }),
 		...(required === undefined ? {} : { required }),
 		...(validation === undefined ? {} : { validation }),
 	};
-}
-
-function addressReceiveExpression(
-	inputs: readonly SearchInputDef[],
-	source: SearchInputDef["uuid"],
-	parts: readonly string[],
-): string | undefined {
-	const input = inputs.find((candidate) => candidate.uuid === source);
-	return input?.kind === "address"
-		? `${input.name}-${parts.join("||")}`
-		: undefined;
 }
 
 // ── Public surface ───────────────────────────────────────────────
@@ -402,16 +386,42 @@ export function buildSearchPrompts(
 	const translationUnits: Record<string, WireStringSource> = {};
 	const instances = new InstanceSink();
 	const context: WireElementContext = { mode: { target: "suite" }, instances };
+	const referenced = new Set<string>();
+	const writeText = (
+		localeId: string,
+		text: string,
+		unit?: WireStringSource,
+	) => {
+		strings[localeId] = text;
+		if (unit === undefined) delete translationUnits[localeId];
+		else translationUnits[localeId] = unit;
+	};
 	const register = (localeId: string, value: SearchPromptText) => {
-		strings[localeId] = value.text;
-		translationUnits[localeId] = value.source;
+		referenced.add(localeId);
+		writeText(localeId, value.text, value.source);
 		return el("text", {}, [el("locale", { id: localeId })]);
 	};
 
-	const groupWire = groupedSearchWire(searchInputs, groups);
-	const keyByGroup = new Map(groupWire.map(({ uuid, key }) => [uuid, key]));
-
-	for (const input of searchInputs) {
+	const headings: Element[] = [];
+	for (const row of searchRowsWire(searchInputs, groups)) {
+		if (row.kind === "heading") {
+			const { group } = row;
+			const { element, localeId } = searchGroupElement(moduleId, group.key);
+			headings.push(element);
+			referenced.add(localeId);
+			writeText(
+				composeSearchPropertyLocaleId(moduleId, group.labelKey),
+				group.label,
+				group.labelUnit,
+			);
+			writeText(
+				composeHintLocaleId(moduleId, group.labelKey),
+				group.hint ?? "",
+				group.hintUnit,
+			);
+			continue;
+		}
+		const { input, groupKey } = row;
 		const wire = searchPromptWire(
 			input,
 			runtimeValidations.get(input.name),
@@ -430,16 +440,23 @@ export function buildSearchPrompts(
 					register(composeHintLocaleId(moduleId, wire.key), wire.hint),
 				]),
 			);
+		} else {
+			// HQ assigns this key even if the row carries no hint.
+			writeText(composeHintLocaleId(moduleId, wire.key), "");
 		}
 		const children = [el("display", {}, displayChildren)];
 		if (wire.itemset !== undefined) {
+			const projectionReads = new InstanceSink();
+			const projection = { ...context, instances: projectionReads };
 			children.push(
 				xel("itemset", { xpath: { nodeset: wire.itemset.nodeset } }, context, [
-					xel("label", { xpath: { ref: wire.itemset.label } }, context),
-					xel("value", { xpath: { ref: wire.itemset.value } }, context),
-					xel("sort", { xpath: { ref: wire.itemset.sort } }, context),
+					xel("label", { xpath: { ref: wire.itemset.label } }, projection),
+					xel("value", { xpath: { ref: wire.itemset.value } }, projection),
+					xel("sort", { xpath: { ref: wire.itemset.sort } }, projection),
 				]),
 			);
+			// HQ’s suite post-processor scans the nodeset. Fixtures read
+			// by the label, value or sort come from the rest of the entry.
 		}
 		if (wire.required !== undefined) {
 			const message = wire.required.message;
@@ -478,12 +495,10 @@ export function buildSearchPrompts(
 				{
 					attributes: {
 						...composePromptAttributes(wire),
-						...(input.group !== undefined && {
-							group_key: keyByGroup.get(input.group) ?? "",
-						}),
+						...(groupKey !== undefined && { group_key: groupKey }),
 					},
 					xpath: {
-						...(wire.defaultValue === undefined
+						...(wire.defaultValue === undefined || input.startingValueInactive
 							? {}
 							: { default: wire.defaultValue }),
 						...(wire.exclude ? { exclude: w.call("true", []) } : {}),
@@ -495,16 +510,32 @@ export function buildSearchPrompts(
 		);
 	}
 
-	const headingElements = groupWire.map((group) => {
-		const { element, localeId } = searchGroupElement(moduleId, group.key);
-		strings[localeId] = group.label;
-		translationUnits[localeId] = group.labelUnit;
-		return element;
-	});
+	// The last physical row owns a shared key, including an empty hint.
+	// Keep only the keys the query will load from its locale tables.
+	// A heading with a separate lookup key can get its wording from an app
+	// translation. Android never reads the heading, so its local archive can
+	// use a blank for a heading that has no such wording.
+	for (const group of groups ?? []) {
+		if (
+			group.savedGroupKey === undefined ||
+			!SEARCH_LABEL_KEY_PATTERN.test(group.savedGroupKey)
+		)
+			continue;
+		const localeId = composeSearchPropertyLocaleId(
+			moduleId,
+			group.savedGroupKey,
+		);
+		if (!Object.hasOwn(strings, localeId)) writeText(localeId, "");
+	}
+	for (const key of Object.keys(strings)) {
+		if (referenced.has(key)) continue;
+		delete strings[key];
+		delete translationUnits[key];
+	}
 
 	return {
 		elements,
-		groups: headingElements,
+		groups: headings,
 		strings,
 		translationUnits,
 		instances: instances.declarations(),
@@ -532,10 +563,7 @@ export function buildSearchPrompts(
  * instance, never to match a case property named after it.
  */
 export function searchInputSuppressesAutoMatch(input: SearchInputDef): boolean {
-	if (input.kind === "parameter" || input.kind === "hidden")
-		return !input.sendAnswer;
-	if (input.kind !== "simple") return true;
-	return simpleArmNeedsXPathQueryEmission(input);
+	return !searchInputSendsAnswer(input);
 }
 
 /**
@@ -682,6 +710,26 @@ function restoredCaseNameItemset(
 	};
 }
 
+function queriedSearchItemset(
+	options: QueriedSearchInputOptions,
+	emission: PromptEmissionContext,
+): SearchPromptItemset {
+	const naming = emission.lookupNaming;
+	if (!naming)
+		throw new Error("The Search prompt’s editor table has no wire name.");
+	const { rows, label, value, sort } = searchChoicePaths(
+		options,
+		(expression, slot) => compileDefaultExpression(expression, slot, emission),
+	);
+	return {
+		instanceId: naming.tableFor(options.tableId).fixtureId,
+		nodeset: rows,
+		label: options.labelAsTranslationId ? w.call("jr:itext", [label]) : label,
+		value,
+		sort,
+	};
+}
+
 /**
  * Lower a lookup-backed choice list to its `<itemset>`. The nodeset
  * iterates the suite fixture's rows (`instance('item-list:<tag>')`, the
@@ -690,10 +738,9 @@ function restoredCaseNameItemset(
  * `value` name the two columns' current wire names as row-relative
  * steps, `sort` names the column whose text orders the choices (Core sorts
  * them by it, `ItemsetBinding.sortChoices`), and an authored row filter
- * becomes the nodeset predicate. The
- * search screen has no case, so the filter's case anchor is
- * unaddressable; the validator admits only table columns and globals
- * there.
+ * becomes the nodeset predicate. A filter can read the candidate row,
+ * the search answers and the worker's device data. A search has no case
+ * selected at this point.
  */
 function buildItemset(
 	options: SearchInputLookupOptions,
@@ -713,6 +760,7 @@ function buildItemset(
 			types: emission.types("search_input_options"),
 			naming: lookupNaming,
 			instanceScope: "suite",
+			bindings: { searchInputInstanceId: emission.searchInputInstanceId },
 			...withRewrites(emission.rewrites("search_input_options")),
 		}),
 		label: w.context(lookupReadSteps(table, options.labelColumnId)),
@@ -796,7 +844,7 @@ export function promptCheckText(
 				"validation-message",
 			),
 		});
-	if (runtimeValidation)
+	if (runtimeValidation && !authored?.keepMessage)
 		parts.push({
 			text: runtimeValidation.message,
 			unit: makeTranslationUnitId(
@@ -831,6 +879,22 @@ function buildValidation(
 		);
 	if (runtimeValidation) {
 		const authored = tests[0];
+		const heldPositions =
+			input.kind === "hidden" ? undefined : input.validation?.guardPositions;
+		const clausesOf = (test: WireExpr) =>
+			test.k === "and" ? test.items : [test];
+		const guard = clausesOf(runtimeValidation.test);
+		if (authored && heldPositions?.length === guard.length) {
+			const combined = [...clausesOf(authored)];
+			const placed = guard
+				.map((test, index) => ({ test, at: heldPositions[index] }))
+				.sort((left, right) => left.at - right.at);
+			for (const { at, test } of placed) combined.splice(at, 0, test);
+			return {
+				test: w.and(...combined),
+				...(message !== undefined && { message }),
+			};
+		}
 		// A check can select the device’s default message and leave rejection
 		// to the Search guard. An explicit message keeps its own check.
 		if (
@@ -839,7 +903,11 @@ function buildValidation(
 			authored.fn === "true"
 		)
 			tests.pop();
-		tests.push(runtimeValidation.test);
+		// A check can already include one or more of the transport clauses.
+		const textOf = (test: WireExpr) =>
+			serializeWire(test, { target: "suite" }).text;
+		const held = new Set(tests.flatMap(clausesOf).map(textOf));
+		tests.push(...guard.filter((test) => !held.has(textOf(test))));
 	}
 	return { test: w.and(...tests), ...(message !== undefined && { message }) };
 }
@@ -850,9 +918,8 @@ const NO_UNITS: readonly TranslationUnitId[] = [];
 /**
  * Lower a search-screen predicate (`required.when` / `validation.rule`)
  * to the on-device XPath Core evaluates against the search-input
- * instance. No case is selected on that screen, so the case anchor is
- * unaddressable; the validator admits only globals and the module's
- * own `input(...)` reads, which print as absolute instance paths.
+ * instance. The case anchor is unaddressable before a selection, so a
+ * case count reads the worker's restore through its named instance.
  */
 function emitScreenPredicate(
 	predicate: Expression,
@@ -920,7 +987,7 @@ function composePromptAttributes(
  */
 function compileDefaultExpression(
 	expression: Expression,
-	slot: "search_input_default" | "search_input_hidden_value",
+	slot: SearchPromptSlot,
 	emission: PromptEmissionContext,
 ): WireExpr {
 	const { lookupNaming } = emission;

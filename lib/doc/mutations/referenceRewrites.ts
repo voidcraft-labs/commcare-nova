@@ -1,6 +1,8 @@
 /** Registry-driven case-property renames over the one Expression tree. */
 import {
 	type BlueprintDoc,
+	type CaseOperation,
+	type CaseOperationWrite,
 	type CaseType,
 	type Field,
 	FORM_REFERENCE_SLOTS,
@@ -12,8 +14,14 @@ import {
 	type ProseTemplate,
 	readSlotValues,
 } from "@/lib/domain";
+import {
+	followsRestoredWritePath,
+	linkedWritePropertyScope,
+} from "@/lib/domain/caseWriteViews";
+import { nameAfterReachedPropertyRename } from "@/lib/domain/columnRelation";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
+	type CaseEffectPropertyNameResolver,
 	type CasePropertyNameResolver,
 	mapCasePropertiesInExpression,
 } from "@/lib/domain/expression/rewrite";
@@ -22,9 +30,11 @@ import { moduleCaseProperties } from "../moduleCaseProperties";
 
 export interface FieldSlotRewriteOps {
 	resolveCaseProperty: CasePropertyNameResolver;
+	resolveCaseEffect?: CaseEffectPropertyNameResolver;
 	caseTypes: readonly CaseType[];
 }
 export interface FormSlotRewriteContext extends FieldSlotRewriteOps {
+	doc: BlueprintDoc;
 	/** The case type of the form's module: the own arm's case type, which it
 	 *  does not store. Absent for a form in a module without one. */
 	moduleCaseType?: string;
@@ -42,6 +52,7 @@ function rewriteExpressions(
 				value,
 				ops.resolveCaseProperty,
 				ops.caseTypes,
+				ops.resolveCaseEffect,
 			);
 	}
 	return changed;
@@ -73,6 +84,7 @@ export function rewriteFieldReferenceSlots(
 								expression,
 								ops.resolveCaseProperty,
 								ops.caseTypes,
+								ops.resolveCaseEffect,
 							),
 					);
 				break;
@@ -110,6 +122,41 @@ export function rewriteFieldReferenceSlots(
 	return changed;
 }
 
+export function renamedCaseOperationProperty(
+	form: Form,
+	operation: CaseOperation,
+	write: CaseOperationWrite,
+	ops: FormSlotRewriteContext,
+): string {
+	if (followsRestoredWritePath(write)) {
+		const scope = linkedWritePropertyScope(
+			ops.doc,
+			form.uuid,
+			operation,
+			write,
+			ops.caseTypes,
+		);
+		return nameAfterReachedPropertyRename(
+			write.property,
+			scope,
+			ops.resolveCaseProperty,
+		).name;
+	}
+	const operationCaseType =
+		operation.action === "own"
+			? ops.moduleCaseType
+			: (operation.retype ?? operation.caseType);
+	const destination = resolveRelationDestination(
+		write.via === undefined ? undefined : { kind: "ancestor", via: write.via },
+		operationCaseType,
+		ops.caseTypes,
+	);
+	return destination.ok
+		? (ops.resolveCaseProperty(destination.caseType, write.property) ??
+				write.property)
+		: write.property;
+}
+
 export function rewriteFormReferenceSlots(
 	form: Form,
 	ops: FormSlotRewriteContext,
@@ -120,28 +167,19 @@ export function rewriteFormReferenceSlots(
 			changed += rewriteExpressions(form, slot.path, ops);
 		if (slot.slot === "case_operation_write_property") {
 			for (const operation of form.caseOperations ?? []) {
-				const operationCaseType =
-					operation.action === "own"
-						? ops.moduleCaseType
-						: (operation.retype ?? operation.caseType);
 				for (const write of operation.writes ?? []) {
-					if (write.fromLinkedRecord) continue;
-					// A write keyed through `via` saves to the case its indices
-					// reach, so the property it names is that case's.
-					const destination = resolveRelationDestination(
-						write.via === undefined
-							? undefined
-							: { kind: "ancestor", via: write.via },
-						operationCaseType,
-						ops.caseTypes,
+					const name = renamedCaseOperationProperty(
+						form,
+						operation,
+						write,
+						ops,
 					);
-					if (!destination.ok) continue;
-					const next = ops.resolveCaseProperty(
-						destination.caseType,
-						write.property,
-					);
-					if (next !== undefined && next !== write.property) {
-						write.property = next;
+					if (name !== write.property) {
+						write.property = name;
+						// The reading's mark holds the leaf CommCare HQ saves under
+						// its own name; under another name the write is a new one
+						// and the gate judges it as any author's.
+						delete write.reservedName;
 						changed++;
 					}
 				}

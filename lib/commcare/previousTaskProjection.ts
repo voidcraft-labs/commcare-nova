@@ -228,15 +228,23 @@ function choicesWithId(
 }
 
 interface HomeSelectionConsumers {
+	/** Every menu, anywhere in the app, whose list takes the kept case under
+	 *  its datum ID with the same count: what Android carries it to across
+	 *  Back to Home. */
 	readonly modules: ReadonlySet<Uuid>;
+	/** The menus of the frame's own destination that take it. */
 	readonly destinationModules: ReadonlySet<Uuid>;
-	readonly conflict: boolean;
+	/** Whether the destination asks for that datum ID as another number of
+	 *  cases. Only a list that chooses several cases sets a count
+	 *  (`FrameDatum.maximum`), and no Android runs one (`platforms.ts`'s
+	 *  `several-cases`), so a count that differs is met on Web Apps alone,
+	 *  which rebuilds only the destination a worker chose. */
 	readonly destinationConflict: boolean;
 }
 
 /** Android keeps the physical selections before the first command across
  * Back to Home. Web Apps rebuilds only the chosen destination. A datum
- * shared with a different case type or multiplicity cannot be carried. */
+ * is matched by its ID, including when the next list offers another type. */
 export function homeSelectionConsumers(
 	doc: BlueprintDoc,
 	context: FormLinkProjectionContext,
@@ -265,11 +273,7 @@ export function homeSelectionConsumers(
 			for (const choice of choices) {
 				if (!choice.requiresSelection || choice.query || choice.id !== root.id)
 					continue;
-				if (
-					choice.caseType !== root.caseType ||
-					choice.maximum !== root.maximum
-				)
-					conflict = true;
+				if (choice.maximum !== root.maximum) conflict = true;
 				else if (
 					choice.selectionSourceModuleUuid &&
 					choice.selectionSourceModuleUuid !== root.selectionSourceModuleUuid
@@ -280,7 +284,7 @@ export function homeSelectionConsumers(
 		};
 		const reached = owners(destination);
 		consumers.set(root, {
-			...owners(choicesWithId(doc, context).get(root.id) ?? []),
+			modules: owners(choicesWithId(doc, context).get(root.id) ?? []).modules,
 			destinationModules: reached.modules,
 			destinationConflict: reached.conflict,
 		});

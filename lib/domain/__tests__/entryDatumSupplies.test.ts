@@ -335,6 +335,14 @@ describe("entry datums at their evaluation points", () => {
 			{ ref: { kind: "selected-case", module: ROOT }, scalar: true },
 			implicitChoice(ROOT_FORM, ROOT),
 			{ ref: { kind: "new-child-case", caseType: "visit" }, scalar: true },
+			{
+				ref: {
+					kind: "new-child-case",
+					caseType: "visit",
+					operation: testUuid("datum-op-visit"),
+				},
+				scalar: true,
+			},
 		]);
 	});
 

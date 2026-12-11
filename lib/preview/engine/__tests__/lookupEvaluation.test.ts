@@ -4,6 +4,10 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import {
+	coveringFixtureColumn,
+	fixtureUsesIdSpans,
+} from "@/lib/commcare/lookup/fixtureIteration";
 import { lookupTypeIndexFromNaming } from "@/lib/commcare/lookup/naming";
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
@@ -22,12 +26,16 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
-import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
+import {
+	lookupMemberIdSchema,
+	lookupRowIdSchema,
+} from "@/lib/domain/lookupIds";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { evaluateRuntimeAsync } from "@/lib/preview/xpath/asyncEvaluator";
 import { evaluateRuntime } from "@/lib/preview/xpath/evaluator";
 import { XPathNodeSet } from "@/lib/preview/xpath/runtimeValues";
 import {
@@ -287,17 +295,41 @@ describe("evaluateLookupChoices", () => {
 		expect(choices.map((c) => c.value)).toEqual(["c3", "d4"]);
 	});
 
-	it("names an unusable assigned label even when the authored filter hides its row", () => {
+	it("checks blank labels and duplicate codes only among the rows offered together", () => {
 		const invalid = row("018f0000-0000-7000-8000-0000000000a4", {
 			code: "d4",
 			region: "west",
 		});
+		const other = row("018f0000-0000-7000-8000-0000000000a5", {
+			code: "a1",
+			region: "east",
+			clinic_name: "East Clinic",
+		});
+		const same = row("018f0000-0000-7000-8000-0000000000a6", {
+			code: "a1",
+			region: "north",
+			clinic_name: "North Clinic",
+		});
+		const filtered = (region: string) =>
+			source(eq(term(tableColumn(TABLE, COL_REGION)), literal(region)));
+		const start = data([...ROWS, invalid, other]);
+		expect(
+			evaluateLookupChoices(filtered("north"), start).some(
+				(c) => c.value === "a1",
+			),
+		).toBe(true);
+		expect(evaluateLookupChoices(filtered("east"), start)).toContainEqual(
+			expect.objectContaining({ label: "East Clinic", value: "a1" }),
+		);
+		expect(() => evaluateLookupChoices(filtered("west"), start)).toThrow(
+			/leave that column blank \(row 4 first\)/,
+		);
 		expect(() =>
 			evaluateLookupChoices(
-				source(eq(term(tableColumn(TABLE, COL_REGION)), literal("north"))),
-				data([...ROWS, invalid]),
+				filtered("north"),
+				data([...ROWS, invalid, other, same]),
 			),
-		).toThrow(/1 row\(s\) leave that column blank \(row 4 first\)/);
+		).toThrow(/appear in more than one row/);
 	});
 
 	it("labels and sorts choices by their text trimmed, as Core builds them from the restored fixture", () => {
@@ -305,7 +337,7 @@ describe("evaluateLookupChoices", () => {
 		// ItemSetUtils.buildSelectChoice reads the label off that tree.
 		const padded = [
 			row("018f0000-0000-7000-8000-0000000000b1", {
-				code: "z9",
+				code: "  z9\t",
 				clinic_name: " Zeta Clinic\t",
 			}),
 			row("018f0000-0000-7000-8000-0000000000b2", {
@@ -322,6 +354,7 @@ describe("evaluateLookupChoices", () => {
 			}),
 			COL_NAME,
 		);
+		expect(choices.map(({ value }) => value)).toEqual(["a1", "z9"]);
 		// Untrimmed, " Zeta Clinic" would sort before "Alpha Clinic".
 		expect(choices.map(({ label }) => label)).toEqual([
 			"Alpha Clinic",
@@ -398,4 +431,193 @@ describe("evaluateLookupChoices", () => {
 			/not declared on lookup table/,
 		);
 	});
+});
+
+it("compares leading plain fixture attributes with Core’s numeric inference until a scalar predicate intervenes", async () => {
+	const area = lookupMemberIdSchema.parse(
+		"018f0000-0000-7000-8000-0000000000d1",
+	);
+	const rows = ROWS.map((row, i) => ({
+		...row,
+		attributes: { [area]: ["01", "1", "3"][i] },
+	}));
+	const fixture = previewLookupData({
+		projectRevision: "1",
+		rowsByTable: new Map([[TABLE, rows]]),
+		definitions: [
+			{
+				...DEFINITION,
+				attributes: [{ id: area, wireName: "area", label: "Area" }],
+			},
+		],
+	});
+	const instances = lookupXPathInstances(fixture);
+	const context = {
+		contextPath: "",
+		position: undefined,
+		getValue: () => undefined,
+		resolveXPathInstance: (id: string) => instances.get(id),
+	};
+	for (const [predicates, expected] of [
+		["[@area = '1']", 2],
+		["[@area = '01'][@area != '1']", 0],
+		["[@area = '1' and true()]", 1],
+		["[true()][@area = '1']", 1],
+		["['1' = @area]", 1],
+		["[@area != '3']", 2],
+	] as const) {
+		const expression = `count(instance('clinics')/clinics_list/clinics${predicates})`;
+		expect(evaluateRuntime(expression, context)).toBe(expected);
+		expect(await evaluateRuntimeAsync(expression, context, {})).toBe(expected);
+	}
+});
+
+it.each(["plain", "code", "region"])(
+	"reads repeated fixture fields with the delivered %s index on both evaluators",
+	async (index) => {
+		const fixture = previewLookupData({
+			projectRevision: "1",
+			definitions: [
+				{
+					...DEFINITION,
+					columns: DEFINITION.columns.map((c) => ({
+						...c,
+						...(c.id === COL_REGION && { repeated: true as const }),
+						...(c.wireName === index && { index: "indexed" as const }),
+					})),
+				},
+			],
+			rowsByTable: new Map([
+				[
+					TABLE,
+					ROWS.map((row, i) => ({
+						...row,
+						occurrences: {
+							[COL_REGION]: [["west"], [], ["south", "east"]][i].map(
+								(text) => ({ text, properties: {} }),
+							),
+						},
+					})),
+				],
+			]),
+		});
+		const instances = lookupXPathInstances(fixture);
+		const scope = {
+			contextPath: "",
+			position: undefined,
+			getValue: () => undefined,
+			resolveXPathInstance: (id: string) => instances.get(id),
+		};
+		for (const [predicate, expected] of [
+			["[region = 'south']", index === "region" ? 1 : "multiple"],
+			["[region = 'east']", index === "region" ? 0 : "multiple"],
+			["[region = 'east' and true()]", "multiple"],
+			["[code != 'c3'][region = '']", 1],
+			["[region[2] = 'east']", 1],
+		] as const) {
+			const expression = `count(instance('clinics')/clinics_list/clinics${predicate})`;
+			if (expected === "multiple") {
+				expect(() => evaluateRuntime(expression, scope)).toThrow(/multiple/);
+				await expect(evaluateRuntimeAsync(expression, scope)).rejects.toThrow(
+					/multiple/,
+				);
+			} else {
+				expect(evaluateRuntime(expression, scope)).toBe(expected);
+				expect(await evaluateRuntimeAsync(expression, scope)).toBe(expected);
+			}
+		}
+		if (index === "region") {
+			const expression =
+				"count(instance('clinics')/clinics_list/clinics[region = replace('south!', '!', '')])";
+			expect(await evaluateRuntimeAsync(expression, scope)).toBe(1);
+		}
+	},
+);
+
+it.each([
+	["dense-id-spans", [1, 2, 0]],
+	["covering-index", [1, 2, 0]],
+] as const)(
+	"resolves ordered indexed choices back to their signed rows under %s",
+	async (fixtureIteration, order) => {
+		const fixture = previewLookupData({
+			projectRevision: "1",
+			definitions: [
+				{
+					...DEFINITION,
+					columns: DEFINITION.columns.map((c) =>
+						c.id === COL_REGION
+							? { ...c, repeated: true, index: "indexed" }
+							: c,
+					),
+				},
+			],
+			rowsByTable: new Map([
+				[
+					TABLE,
+					ROWS.map((row, i) => ({
+						...row,
+						occurrences: {
+							[COL_REGION]: [["west"], [], ["south", "east"]][i].map(
+								(text) => ({ text, properties: {} }),
+							),
+						},
+					})),
+				],
+			]),
+		});
+		const instances = lookupXPathInstances(fixture, { fixtureIteration });
+		const context = {
+			contextPath: "",
+			position: undefined,
+			getValue: () => undefined,
+			resolveXPathInstance: (id: string) => instances.get(id),
+		};
+		for (const [suffix, indices] of [
+			["[true()]", order],
+			["[2]", [order[1]]],
+		] as const) {
+			const path = `instance('clinics')/clinics_list/clinics${suffix}`;
+			for (const rows of [
+				evaluateRuntime(path, context),
+				await evaluateRuntimeAsync(path, context, {}),
+			]) {
+				expect(lookupChoicesFromNodeset(source(), fixture, rows)).toEqual(
+					indices.map((i) => ({
+						key: ROWS[i].id,
+						value: ROWS[i].values[COL_CODE],
+						label: ROWS[i].values[COL_NAME],
+					})),
+				);
+			}
+		}
+	},
+);
+
+it.each([
+	[1000, false],
+	[1001, true],
+	[99999, true],
+	[100000, false],
+] as const)(
+	"uses Android's dense record spans at %i rows: %s",
+	(count, expected) => {
+		expect(fixtureUsesIdSpans("dense-id-spans", count)).toBe(expected);
+		expect(fixtureUsesIdSpans("covering-index", count)).toBe(false);
+	},
+);
+
+it("keeps the pinned JVM's covering index with colliding fixture names and resized buckets", () => {
+	const colliding = Array.from({ length: 128 }, (_, i) =>
+		i
+			.toString(2)
+			.padStart(7, "0")
+			.split("")
+			.map((bit) => (bit === "0" ? "Aa" : "BB"))
+			.join(""),
+	);
+	expect(coveringFixtureColumn(["alias", "id"])).toBe("alias");
+	expect(coveringFixtureColumn(colliding.slice(0, 12))).toBe("AaAaAaBBAaBBBB");
+	expect(coveringFixtureColumn(colliding.slice(0, 31))).toBe("AaAaBBBBBBBBAa");
+	expect(coveringFixtureColumn(colliding.slice(0, 90))).toBe("AaAaAaBBBBBBAa");
 });

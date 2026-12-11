@@ -7,7 +7,7 @@ import type {
 } from "@/lib/domain/lookupIds";
 import type { LOOKUP_DATA_TYPES } from "./constants";
 import type { NamedLookupRowContent } from "./rowContent";
-import type { LookupSourceFacts } from "./source";
+import type { LookupFixtureLayout, LookupSourceFacts } from "./source";
 
 export type {
 	LookupColumnId,
@@ -74,10 +74,24 @@ export interface LookupMember {
 export interface LookupOccurrence {
 	text: string;
 	properties: Partial<Record<LookupMemberId, string>>;
+	/** Physical attributes HQ sends with this value after removing the detail
+	 * from its table definition. They come from an authenticated source row. */
+	restoredAttributes?: Readonly<Record<string, string>>;
+}
+
+export interface LookupDormantRowData {
+	attributes: Record<string, string>;
+	fields: Record<
+		string,
+		{ value: string; properties: Record<string, string> }[]
+	>;
 }
 
 /** Field absence, an explicit empty list, and one empty value stay distinct. */
 export interface LookupRowContent {
+	/** HQ stores these members after their definition is removed. A worker
+	 * does not receive them until the source declares the members again. */
+	dormant?: LookupDormantRowData;
 	attributes?: Partial<Record<LookupMemberId, string>>;
 	occurrences?: Partial<Record<LookupColumnId, LookupOccurrence[]>>;
 }
@@ -147,7 +161,7 @@ export interface LookupHqOrigin extends LookupManifestHqOrigin {
 	readonly refreshedAt: string;
 	/**
 	 * Columns CommCare HQ's table no longer has, kept because an app still
-	 * reads them. Only a refresh keeps one, so a table Nova manages has none.
+	 * reads them or because historical rows await a complete refresh. A table Nova manages has none.
 	 */
 	readonly goneColumnIds: readonly LookupColumnId[];
 }
@@ -199,6 +213,7 @@ export interface LookupTableSnapshot extends LookupTableRevisions {
 
 /** Rows-free table definition used by validation and compilation contexts. */
 export interface LookupTableDefinition {
+	fixtureLayout?: LookupFixtureLayout;
 	workerAccess?: "assigned";
 	attributes?: readonly LookupMember[];
 	id: LookupTableId;

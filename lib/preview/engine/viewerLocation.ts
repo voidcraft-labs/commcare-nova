@@ -23,7 +23,12 @@
 // Pure: no I/O, no React, no browser API, so the server action, the hooks
 // and the tests share one definition.
 
-import { type CaseListConfig, type Column, columnOnList } from "@/lib/domain";
+import {
+	type CaseListConfig,
+	type CaseListOrderPlan,
+	type Column,
+	columnOnList,
+} from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { javaRosaPointDistance } from "@/lib/preview/xpath/javaRosaGeo";
@@ -84,25 +89,34 @@ export function positionSettles(accuracy: number | undefined): boolean {
 export function columnsReadHere(
 	config: CaseListConfig | undefined,
 	screen: "list" | "detail",
+	order?: CaseListOrderPlan,
 ): boolean {
 	if (config === undefined) return false;
+	const calculations =
+		order?.calculations.map(({ sort }) => sort) ?? config.calculatedSorts;
 	if (
 		screen === "list" &&
-		config.calculatedSorts?.some((rule) => expressionReadsHere(rule.expression))
+		(calculations?.some((rule) => expressionReadsHere(rule.expression)) ||
+			[...(order?.fields ?? []), ...(order?.carriers ?? [])].some(
+				({ key }) =>
+					key?.kind === "distance-property" ||
+					key?.kind === "distance-calculated",
+			))
 	)
 		return true;
 	return config.columns.some(
 		(column) =>
 			(screen === "list" &&
-				columnOnList(column) &&
-				column.sort?.comparator === "distance") ||
+				order === undefined &&
+				column.sort?.comparator === "distance" &&
+				columnSortRuns(column)) ||
 			(column.kind === "worker-distance" &&
-				columnShowsOn(column, config, screen) &&
+				columnShowsOn(column, config, screen, order) &&
 				(screen === "detail" ||
 					column.visibleInList !== false ||
-					!!column.sort)) ||
+					columnSortRuns(column, order))) ||
 			(column.kind === "calculated" &&
-				columnShowsOn(column, config, screen) &&
+				columnShowsOn(column, config, screen, order) &&
 				expressionReadsHere(column.expression)),
 	);
 }
@@ -111,11 +125,27 @@ function columnShowsOn(
 	column: Column,
 	config: CaseListConfig,
 	screen: "list" | "detail",
+	order?: CaseListOrderPlan,
 ): boolean {
 	if (screen === "detail") return column.visibleInDetail !== false;
 	// A column that is not on the list is no field of it in either layout.
 	if (!columnOnList(column)) return false;
+	const namedSlots = config.tile?.namedSlots;
+	if (namedSlots) {
+		if (Object.values(namedSlots).includes(column.uuid)) return true;
+		return columnSortRuns(column, order);
+	}
 	return config.tile === undefined || column.visibleInList !== false;
+}
+
+function columnSortRuns(column: Column, order?: CaseListOrderPlan): boolean {
+	if (order === undefined)
+		return columnOnList(column) && column.sort !== undefined;
+	return (
+		order.fields.some(
+			(field) => field.column.uuid === column.uuid && field.rule !== undefined,
+		) || order.carriers.some((carrier) => carrier.column === column.uuid)
+	);
 }
 
 function expressionReadsHere(expression: Expression): boolean {

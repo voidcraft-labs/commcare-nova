@@ -67,11 +67,12 @@ function withDatetimeQuestion(doc: BlueprintDoc): BlueprintDoc {
 	});
 }
 
-function withFormsReadSearch(doc: BlueprintDoc): BlueprintDoc {
+/** The fixture's menu lets workers choose several cases, which Android can't. */
+function withSeveralCases(doc: BlueprintDoc): BlueprintDoc {
 	return produce(doc, (draft) => {
-		const module = draft.modules[FIXTURE_MODULE];
-		if (module === undefined) throw new Error("No fixture module.");
-		module.caseSearchConfig = { formsReadSearch: true };
+		const list = draft.modules[FIXTURE_MODULE]?.caseListConfig;
+		if (list === undefined) throw new Error("No fixture case list.");
+		list.selection = { kind: "multiple", maximum: 10 };
 	});
 }
 
@@ -150,11 +151,11 @@ function expectAdmitted(
 }
 
 describe("planDeclarationChoices over production documents", () => {
-	it("offers only Android for a grouped body field marked to show only on Android", () => {
+	it("offers every declaration for a grouped body with a Search Only field", () => {
 		const doc = fixture("raw-grouped-tile-body-field");
-		const choices = plan(doc, false);
-		expect(choices.names).toEqual(["android"]);
-		expect(choices.proposal).toBe("android");
+		const choices = plan(doc, true);
+		expect(choices.names).toEqual(["both", "android", "web-apps"]);
+		expect(choices.proposal).toBe("both");
 		expectAdmitted(doc, choices.choices);
 	});
 	it("offers every declaration for content that runs everywhere, proposing both where HQ serves Web Apps", () => {
@@ -197,7 +198,7 @@ describe("planDeclarationChoices over production documents", () => {
 	});
 
 	it("offers Web Apps only with the split where Android cannot run another use", () => {
-		const doc = withDatetimeQuestion(fixture("forms-read-search"));
+		const doc = withDatetimeQuestion(fixture("several-cases"));
 		for (const webAppsOnInHq of [true, false]) {
 			const choices = plan(doc, webAppsOnInHq);
 			expect(choices.names).toEqual(["web-apps with the split"]);
@@ -215,7 +216,7 @@ describe("planDeclarationChoices over production documents", () => {
 	});
 
 	it("offers nothing for uses neither platform runs, naming each with its platform", () => {
-		const doc = withFormsReadSearch(fixture("case-list-here"));
+		const doc = withSeveralCases(fixture("case-list-here"));
 		for (const webAppsOnInHq of [true, false]) {
 			const choices = planDeclarationChoices(doc, { webAppsOnInHq });
 			expect(choices.kind).toBe("none");
@@ -223,7 +224,7 @@ describe("planDeclarationChoices over production documents", () => {
 			expect(
 				choices.blocking.map(({ use, platform }) => [use.feature, platform]),
 			).toEqual([
-				["forms-read-search", "android"],
+				["several-cases", "android"],
 				["case-list-here", "web-apps"],
 			]);
 			expect(choices.splitRefused).toBeUndefined();
@@ -232,7 +233,7 @@ describe("planDeclarationChoices over production documents", () => {
 
 	it("names the question whose refused split is why nothing runs", () => {
 		const doc = withSelfReadThroughAFilter(
-			withDatetimeQuestion(fixture("forms-read-search")),
+			withDatetimeQuestion(fixture("several-cases")),
 		);
 		for (const webAppsOnInHq of [true, false]) {
 			const choices = planDeclarationChoices(doc, { webAppsOnInHq });

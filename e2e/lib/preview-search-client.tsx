@@ -8,20 +8,27 @@ import {
 import { SearchInputForm } from "@/components/preview/shared/SearchInputForm";
 import { DatePicker } from "@/components/shadcn/date-picker";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import {
+	availableLookupContext,
+	DESTINATIONS_LOOKUP,
+} from "@/lib/__tests__/lookupFixtures";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
+	hiddenSearchInputDef,
+	lookupRowIdSchema,
 	plainColumn,
 	proseText,
 	type SearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
-import { eq, input, literal } from "@/lib/domain/expression";
+import { eq, input, literal, term } from "@/lib/domain/expression";
 import { admittedControllerDoc } from "@/lib/preview/engine/__tests__/fixtures/controllerDoc";
 import {
 	previewAsMe,
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
+import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
 import { serverPreviewDevice } from "@/lib/preview/engine/previewDevice";
 import { useSearchInputRunState } from "@/lib/preview/hooks/useSearchInputRunState";
 import {
@@ -62,9 +69,37 @@ const unmessaged = new URLSearchParams(window.location.search).has(
 	"unmessaged",
 );
 const addressUuid = testUuid("search-address");
-const addressPicker = new URLSearchParams(window.location.search).has(
-	"address",
+const addressBlank = new URLSearchParams(window.location.search).has(
+	"address-blank",
 );
+const requiredAddressReceiver =
+	new URLSearchParams(window.location.search).get("address-blank") === "text";
+/* `?address-blank=hidden` adds two fields Web Apps does not draw, filled from
+ * the address and searching for blank: an area typed as text and a sector
+ * chosen from a list. */
+const hiddenAddressReceivers =
+	new URLSearchParams(window.location.search).get("address-blank") === "hidden";
+const addressPicker =
+	addressBlank || new URLSearchParams(window.location.search).has("address");
+const repeatedHeadings = new URLSearchParams(window.location.search).has(
+	"repeated-headings",
+);
+const firstHeading = testUuid("first-search-heading");
+const searchInputGroups = repeatedHeadings
+	? [
+			{
+				uuid: firstHeading,
+				label: "Visit details",
+				sharedHeadingKey: firstHeading,
+			},
+			{ uuid: testUuid("middle-search-heading"), label: "Patient details" },
+			{
+				uuid: testUuid("last-search-heading"),
+				label: "Visit details",
+				sharedHeadingKey: firstHeading,
+			},
+		]
+	: undefined;
 const inputs: SearchInputDef[] = [
 	...(addressPicker
 		? [
@@ -75,6 +110,7 @@ const inputs: SearchInputDef[] = [
 					name: "address",
 					label: "Find an address",
 					excludeFromRequest: true as const,
+					...(addressBlank && { allowBlank: true as const }),
 				},
 			]
 		: []),
@@ -107,7 +143,12 @@ const inputs: SearchInputDef[] = [
 					parts: ["us_state" as const, "city" as const],
 				},
 			}),
-			...(searchesForBlank && { allowBlank: true as const }),
+			...((searchesForBlank || requiredAddressReceiver) && {
+				allowBlank: true as const,
+			}),
+			...(requiredAddressReceiver && {
+				required: { message: "Enter a patient name or include blank names." },
+			}),
 			...(unmessaged && { required: { noMessage: true as const } }),
 		},
 	),
@@ -126,8 +167,71 @@ const inputs: SearchInputDef[] = [
 				}
 			: undefined,
 	),
+	...(addressBlank
+		? [
+				simpleSearchInputDef(
+					testUuid("search-address-region"),
+					"region",
+					"District",
+					"select",
+					"region",
+					{
+						allowBlank: true,
+						options: DESTINATIONS_LOOKUP.optionsSource,
+						addressReceiver: {
+							kind: "address",
+							source: addressUuid,
+							parts: ["city"],
+						},
+					},
+				),
+			]
+		: []),
+	...(hiddenAddressReceivers
+		? [
+				simpleSearchInputDef(
+					testUuid("search-address-area"),
+					"area",
+					"Area",
+					"text",
+					"area",
+					{
+						allowBlank: true,
+						hidden: true,
+						addressReceiver: {
+							kind: "address",
+							source: addressUuid,
+							parts: ["city"],
+						},
+					},
+				),
+				simpleSearchInputDef(
+					testUuid("search-address-sector"),
+					"sector",
+					"Sector",
+					"select",
+					"sector",
+					{
+						allowBlank: true,
+						hidden: true,
+						options: DESTINATIONS_LOOKUP.optionsSource,
+						addressReceiver: {
+							kind: "address",
+							source: addressUuid,
+							parts: ["city"],
+						},
+					},
+				),
+			]
+		: []),
 	...(hiddenField
 		? [
+				hiddenSearchInputDef(
+					testUuid("search-local-zone"),
+					"zone",
+					"Local zone",
+					term(literal("east")),
+				),
 				simpleSearchInputDef(
 					testUuid("search-region"),
 					"region",
@@ -144,7 +248,11 @@ const inputs: SearchInputDef[] = [
 				),
 			]
 		: []),
-];
+].map((input, index) =>
+	searchInputGroups === undefined
+		? input
+		: { ...input, group: searchInputGroups[index]?.uuid },
+);
 const caseType = {
 	name: "patient",
 	properties: [
@@ -160,6 +268,8 @@ const caseType = {
 			data_type: "date" as const,
 		},
 		{ name: "region", label: proseText("Region"), data_type: "text" as const },
+		{ name: "area", label: proseText("Area"), data_type: "text" as const },
+		{ name: "sector", label: proseText("Sector"), data_type: "text" as const },
 	],
 };
 const moduleUuid = testUuid("native-search-module");
@@ -176,6 +286,7 @@ const doc = buildDoc({
 					plainColumn(testUuid("native-search-name"), "case_name", "Name"),
 				],
 				searchInputs: inputs,
+				...(searchInputGroups !== undefined && { searchInputGroups }),
 			},
 			forms: [
 				{
@@ -195,8 +306,45 @@ doc.localization = {
 	translations: { spa: {}, "eng-GB": {} },
 };
 const docStore = createBlueprintDocStore();
-docStore.getState().load(admittedControllerDoc(doc));
-const environment = { doc, moduleUuid };
+const { tableId, definition, valueColumnId, labelColumnId } =
+	DESTINATIONS_LOOKUP;
+docStore
+	.getState()
+	.load(
+		admittedControllerDoc(
+			doc,
+			addressBlank ? availableLookupContext([definition]) : undefined,
+		),
+	);
+const environment = {
+	doc,
+	moduleUuid,
+	...(addressBlank && {
+		lookup: previewLookupData({
+			projectRevision: "1",
+			definitions: [definition],
+			rowsByTable: new Map([
+				[
+					tableId,
+					[
+						{
+							id: lookupRowIdSchema.parse(
+								"01912d68-783e-7000-8000-00000000d001",
+							),
+							values: { [valueColumnId]: "0", [labelColumnId]: "Plain" },
+						},
+						{
+							id: lookupRowIdSchema.parse(
+								"01912d68-783e-7000-8000-00000000d002",
+							),
+							values: { [valueColumnId]: "1", [labelColumnId]: "Example Town" },
+						},
+					],
+				],
+			]),
+		}),
+	}),
+};
 const SEARCH_DEVICE = serverPreviewDevice({
 	platform: platform ?? "web-apps",
 	appLanguage: "en",
@@ -222,18 +370,16 @@ function SearchHeading({
 function Surface({ revision }: { revision: number }) {
 	const { selectLanguage } = useBuilderLanguage();
 	const [authoringDate, setAuthoringDate] = useState("2024-01-15");
+	const session = previewSessionValues(
+		previewAsMe({ id: "worker", name: "Worker", email: "worker@example.org" }),
+		SEARCH_DEVICE,
+	);
 	const run = useSearchInputRunState({
 		scopeKey: "native-search",
+		rules: platformRules,
 		searchInputs: inputs,
 		environment,
-		session: previewSessionValues(
-			previewAsMe({
-				id: "worker",
-				name: "Worker",
-				email: "worker@example.org",
-			}),
-			SEARCH_DEVICE,
-		),
+		session,
 	});
 	return (
 		<main style={{ padding: 12 }} data-render-revision={revision}>
@@ -260,7 +406,9 @@ function Surface({ revision }: { revision: number }) {
 				platformRules={platformRules}
 				caseType={caseType}
 				searchInputs={inputs}
+				searchInputGroups={searchInputGroups}
 				environment={environment}
+				{...(addressBlank && { session })}
 				value={run.draft}
 				onChange={run.changeDraft}
 				onSubmit={run.submit}

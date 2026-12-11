@@ -54,7 +54,10 @@ import {
 	commCareLocalization,
 	repeatForLanguages,
 } from "@/lib/commcare/localization";
-import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
+import {
+	identityLookupWireNaming,
+	type LookupWireNaming,
+} from "@/lib/commcare/lookup/naming";
 import {
 	type AssetManifest,
 	requireAssetRef,
@@ -78,19 +81,30 @@ import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	declaresWebApps,
+	effectiveCaseSearchConfig,
 	effectivePostSubmit,
 	makeTranslationUnitId,
 	moduleHasCaseListMenuItem,
 	moduleParent,
 	moduleShowsFormsInMenuAbove,
 	orderedColumns,
-	projectedModulePreorder,
 	type Uuid,
+	workerModuleOrder,
 } from "@/lib/domain";
-import { projectSearchOf } from "@/lib/domain/modules";
+import {
+	activeRetainedMediaPlacements,
+	mediaSiteKey,
+} from "@/lib/domain/mediaPlacement";
+import {
+	dormantRegistrationMedia,
+	projectSearchOf,
+} from "@/lib/domain/modules";
 import type { NavigationMedia } from "@/lib/domain/navigationMedia";
+import { recordFromEntries } from "@/lib/domain/records";
 import { advancedActionsWithEntry } from "./advancedEntryValues";
+import { caseImageOverridesForHq } from "./caseImageOverrides";
 import { type FormCaseWirePlan, planFormCaseWire } from "./casePlacementPlan";
+import { compileSuiteNavigation } from "./compileParts";
 import {
 	caseListFormLabelUnit,
 	caseListMenuItemLabelUnit,
@@ -129,6 +143,13 @@ import {
 import { wireBuildProfiles } from "./installationProfiles";
 import { hqMenuBadges, projectMenuBadge } from "./menuBadge";
 import { emittedModuleKind } from "./moduleKind";
+import { placedMediaRef, withPlacedMediaFiles } from "./multimedia/placedFiles";
+import {
+	lookupSessionColumnModules,
+	provideLookupSessionBuild,
+	withLookupSessionColumn,
+	withLookupSessionColumns,
+} from "./suite/case-list/lookupSessionColumn";
 import { requiredProjectSearchId } from "./suite/case-search/projectSearch";
 import { buildXFormSource } from "./xform/builder";
 import { serializeWire } from "./xpath/wire/serialize";
@@ -195,6 +216,14 @@ export function toHqFormLink(
  * logo reaches an app built on CommCare HQ when a person adds it there.
  */
 export interface ExpandOptions {
+	/** Suite inspection uses the same HQ entry shells without XForm bodies. */
+	readonly entryMetadataOnly?: true;
+	/** The lists that hold the hidden column Nova writes where a list's
+	 *  lookup sends a session read nothing else loads
+	 *  (`suite/case-list/lookupSessionColumn.ts`), where the caller has
+	 *  decided them: none for the build that decides where it goes. Decided
+	 *  from the document when absent. */
+	readonly lookupSessionLists?: ReadonlySet<Uuid>;
 	/** Compare the partly read form while the reader accounts for its receiver actions and platform choices. */
 	readonly readingComparison?: true;
 	/** Device builds may install an ordered subset of the app languages. */
@@ -248,7 +277,7 @@ function formSourceProjection(
 ) {
 	const { doc } = plan;
 	const identity = opts.identity ?? DERIVED_WIRE_IDENTITY;
-	const assets = opts.assets;
+	const assets = opts.assets && withPlacedMediaFiles(authoredDoc, opts.assets);
 	return (moduleUuid: Uuid, formUuid: Uuid) => {
 		const mod = doc.modules[moduleUuid];
 		const form = doc.forms[formUuid];
@@ -268,42 +297,43 @@ function formSourceProjection(
 		const multipleCaseDatum =
 			ownCaseDatum?.maxSelectValue !== undefined ? ownCaseDatum : undefined;
 
-		const source = form.shadowOf
-			? undefined
-			: buildXFormSource(doc, formUuid, {
-					readingComparison: opts.readingComparison,
-					installationProfileUuid: opts.installationProfileUuid,
-					xmlns,
-					expressionDoc: authoredDoc,
-					datumId: entryDatumIdResolver(
-						entryDatumIds(doc, linkContext, moduleUuid, formUuid),
-					),
-					// Raw `mod.caseType` (not the case-activity-gated `caseType`) so the
-					// reachable-case-type depth map matches the deep validator's accept
-					// map, which builds from `mod.caseType` directly.
-					...(mod.caseType && { moduleCaseType: mod.caseType }),
-					// A form can read any query that its entry actually loaded. The
-					// generated empty-results command takes its answers from its host.
-					searchAnswers:
-						synthetic === undefined
-							? searchAnswersOf(authoredDoc, moduleUuid, formUuid)
-							: searchAnswersOf(authoredDoc, synthetic.hostModuleUuid),
-					...(ownCaseDatumId !== undefined &&
-						multipleCaseDatum === undefined && {
-							selectedCaseIdRef: sessionDataRef(ownCaseDatumId),
+		const source =
+			form.shadowOf || opts.entryMetadataOnly
+				? undefined
+				: buildXFormSource(doc, formUuid, {
+						readingComparison: opts.readingComparison,
+						installationProfileUuid: opts.installationProfileUuid,
+						xmlns,
+						expressionDoc: authoredDoc,
+						datumId: entryDatumIdResolver(
+							entryDatumIds(doc, linkContext, moduleUuid, formUuid),
+						),
+						// Raw `mod.caseType` (not the case-activity-gated `caseType`) so the
+						// reachable-case-type depth map matches the deep validator's accept
+						// map, which builds from `mod.caseType` directly.
+						...(mod.caseType && { moduleCaseType: mod.caseType }),
+						// A form can read any query that its entry actually loaded. The
+						// generated empty-results command takes its answers from its host.
+						searchAnswers:
+							synthetic === undefined
+								? searchAnswersOf(authoredDoc, moduleUuid, formUuid)
+								: searchAnswersOf(authoredDoc, synthetic.hostModuleUuid),
+						...(ownCaseDatumId !== undefined &&
+							multipleCaseDatum === undefined && {
+								selectedCaseIdRef: sessionDataRef(ownCaseDatumId),
+							}),
+						...(multipleCaseDatum !== undefined && {
+							selectedCasesInstanceId: multipleCaseDatum.id,
 						}),
-					...(multipleCaseDatum !== undefined && {
-						selectedCasesInstanceId: multipleCaseDatum.id,
-					}),
-					...(assets && { assets }),
-					...(opts.lookupNaming && { lookupNaming: opts.lookupNaming }),
-					...(opts.attachmentTarget && {
-						attachmentTarget: opts.attachmentTarget,
-					}),
-					...(opts.keyedCaseIdPrefixes && {
-						keyedCaseIdPrefixes: opts.keyedCaseIdPrefixes,
-					}),
-				});
+						...(assets && { assets }),
+						...(opts.lookupNaming && { lookupNaming: opts.lookupNaming }),
+						...(opts.attachmentTarget && {
+							attachmentTarget: opts.attachmentTarget,
+						}),
+						...(opts.keyedCaseIdPrefixes && {
+							keyedCaseIdPrefixes: opts.keyedCaseIdPrefixes,
+						}),
+					});
 
 		return { source, xmlns, ownCaseDatumId };
 	};
@@ -324,7 +354,7 @@ export function expandedFormSources(
 	});
 	const project = formSourceProjection(authoredDoc, plan, linkContext, opts);
 	const sources = new Map<Uuid, string>();
-	for (const moduleUuid of projectedModulePreorder(plan.doc)) {
+	for (const moduleUuid of workerModuleOrder(plan.doc)) {
 		for (const formUuid of orderedFormUuids(plan.doc, moduleUuid)) {
 			const source = project(moduleUuid, formUuid).source;
 			if (source !== undefined) sources.set(formUuid, source.xml);
@@ -365,7 +395,8 @@ export function* expandDocSteps(
 	const plan = emissionPlan(authoredDoc);
 	const doc = plan.doc;
 	const attachments: Record<string, string> = {};
-	const assets = opts.assets;
+	const assets = opts.assets && withPlacedMediaFiles(authoredDoc, opts.assets);
+	let placements: ReturnType<typeof activeRetainedMediaPlacements> | undefined;
 	const localization = commCareLocalization(
 		authoredDoc,
 		opts.installationProfileUuid,
@@ -376,7 +407,7 @@ export function* expandDocSteps(
 	// sequences. Every index this expander assigns (`mIdx`, menu/command order,
 	// form-link target `m{i}-f{j}`) addresses those arrays; the compiler walks
 	// the same sequences in lockstep.
-	const sortedModuleUuids = projectedModulePreorder(doc);
+	const sortedModuleUuids = workerModuleOrder(doc);
 	const sortedFormOrder: Record<string, Uuid[]> = {};
 	for (const moduleUuid of sortedModuleUuids) {
 		sortedFormOrder[moduleUuid] = orderedFormUuids(doc, moduleUuid);
@@ -428,6 +459,12 @@ export function* expandDocSteps(
 		linkContext,
 		opts,
 	);
+	// The case lists' document: each list that holds the hidden column
+	// loading the session its lookup sends holds it here
+	// (`suite/case-list/lookupSessionColumn.ts`).
+	const lookupSessionLists =
+		opts.lookupSessionLists ?? lookupSessionColumnModules(authoredDoc);
+	const listDoc = withLookupSessionColumns(doc, lookupSessionLists);
 	yield;
 
 	const moduleShellOf = (moduleUuid: Uuid, mIdx: number) => {
@@ -556,6 +593,9 @@ export function* expandDocSteps(
 			}
 			if (form.submitLabel !== undefined)
 				formShellObj.submit_label = localization.formSubmitLabels(formUuid);
+			if (form.submissionConfirmation !== undefined)
+				formShellObj.submit_notification_label =
+					localization.formSubmissionConfirmations(formUuid);
 			// Whether the form's entry asks for a case first: a basic form's
 			// `requires`, and for an advanced form whether its plan holds a
 			// load that is not the worker's (`AdvancedForm.requires`).
@@ -630,8 +670,7 @@ export function* expandDocSteps(
 				"expandDoc form media",
 				localization,
 			);
-			formShellObj.media_image = formMedia.media_image;
-			formShellObj.media_audio = formMedia.media_audio;
+			Object.assign(formShellObj, formMedia);
 			if (form.shadowOf) {
 				if (formShellObj.doc_type !== "AdvancedForm")
 					throw new Error("A shared form entry needs an advanced menu.");
@@ -662,8 +701,8 @@ export function* expandDocSteps(
 		// stays at the shell defaults regardless of authored content.
 		const search = projectSearchOf(mod);
 		const projection = projectCaseListForHq(
-			mod,
-			doc,
+			lookupSessionLists.has(moduleUuid) ? withLookupSessionColumn(mod) : mod,
+			listDoc,
 			assets,
 			opts.lookupNaming,
 			undefined,
@@ -785,6 +824,13 @@ export function* expandDocSteps(
 		if (moduleShowsFormsInMenuAbove(mod)) shell.put_in_root = true;
 
 		if (noMatches !== undefined) {
+			const registration = mod.caseListRegistrationForm;
+			const hasRegistrationFiles =
+				registration?.icon ||
+				registration?.audioLabel ||
+				registration?.mediaByLanguage ||
+				registration?.mediaByFormerCode ||
+				registration?.sharedMediaInAllLanguages;
 			const formId = formUniqueIdOf.get(noMatches.formUuid);
 			if (formId === undefined) {
 				throw new Error(
@@ -805,6 +851,13 @@ export function* expandDocSteps(
 					mod.caseListRegistrationForm?.afterSubmit === "new-case"
 						? "default"
 						: "case_list",
+				...(hasRegistrationFiles &&
+					localizedNavMediaDicts(
+						registration,
+						assets,
+						"expandDoc empty search registration media",
+						localization,
+					)),
 				relevancy_expression: hqXPath(
 					noMatchesRelevancy(
 						inlineSearchInstance(
@@ -859,8 +912,53 @@ export function* expandDocSteps(
 					alwaysOffered.target?.kind === "chosen-parent"
 						? "case_list"
 						: "default",
-				media_image: media.media_image,
-				media_audio: media.media_audio,
+				...media,
+			};
+		}
+
+		const dormant = dormantRegistrationMedia(mod, authoredDoc.forms);
+		const dormantFormId = dormant && formUniqueIdOf.get(dormant.formUuid);
+		if (dormant && dormantFormId) {
+			placements ??= activeRetainedMediaPlacements(authoredDoc);
+			const heldFiles = placements;
+			const mediaMap = (
+				role: "icon" | "audio",
+				property: "icon" | "audioLabel",
+			) =>
+				assets === undefined
+					? {}
+					: recordFromEntries(
+							Object.entries(dormant.filesByCode).flatMap(
+								([language, files]) => {
+									const asset = files[property];
+									if (!asset) return [];
+									const path = heldFiles.get(
+										mediaSiteKey({
+											kind: "register-package",
+											owner: moduleUuid,
+											role,
+											language,
+											layer: "ordinary",
+										}),
+									)?.sourcePath;
+									return [
+										[
+											language,
+											placedMediaRef(asset, path, assets) ??
+												requireAssetRef(asset, assets, "HQ installation media"),
+										] as const,
+									];
+								},
+							),
+						);
+			shell.case_list_form = {
+				doc_type: "CaseListForm",
+				form_id: dormantFormId,
+				label: {},
+				post_form_workflow:
+					dormant.postSubmit === "case-list" ? "case_list" : "default",
+				media_image: mediaMap("icon", "icon"),
+				media_audio: mediaMap("audio", "audioLabel"),
 			};
 		}
 
@@ -874,8 +972,7 @@ export function* expandDocSteps(
 			"expandDoc module media",
 			localization,
 		);
-		shell.media_image = moduleMedia.media_image;
-		shell.media_audio = moduleMedia.media_audio;
+		Object.assign(shell, moduleMedia);
 		// `case_list.media_image` / `media_audio` are stamped below, with
 		// the case list menu entry: the only shape where CCHQ emits a
 		// case-list menu command for the icon to land on.
@@ -889,6 +986,15 @@ export function* expandDocSteps(
 		// any module).
 		if (hasCases) {
 			shell.search_config = projection.searchConfig;
+		} else if (projection.searchConfig.additional_case_types?.length) {
+			shell.search_config.additional_case_types =
+				projection.searchConfig.additional_case_types;
+		}
+		const savedInline = mod.heldInactiveSearchInline;
+		if (savedInline && (!hasCases || !effectiveCaseSearchConfig(mod))) {
+			shell.search_config.inline_search = true;
+			shell.search_config.auto_launch = savedInline.opensSearchFirst;
+			shell.search_config.default_search = savedInline.showsDefaultResults;
 		}
 		if (mod.searchResultsName !== undefined)
 			shell.search_config.instance_name = mod.searchResultsName;
@@ -916,8 +1022,7 @@ export function* expandDocSteps(
 				"expandDoc case-list media",
 				localization,
 			);
-			shell.case_list.media_image = caseListMedia.media_image;
-			shell.case_list.media_audio = caseListMedia.media_audio;
+			Object.assign(shell.case_list, caseListMedia);
 		}
 
 		// An advanced menu holds no `parent_select`: its forms load the
@@ -999,7 +1104,10 @@ export function* expandDocSteps(
 		applicationShell(doc.appName, modules, attachments, {
 			cloudcareEnabled: declaresWebApps(doc),
 			caseSharing: authoredDoc.appSettings.caseSharing,
-			...appLevelValues(authoredDoc, localization, { options: opts, plan }),
+			...appLevelValues(authoredDoc, localization, {
+				options: { ...opts, assets },
+				plan,
+			}),
 			profileProperties: appProfileProperties(authoredDoc),
 			androidPackages: requiredAndroidPackages(
 				authoredDoc.appSettings.requiredAndroidApps,
@@ -1059,37 +1167,54 @@ function navigationMediaOverrides(
 	assets: AssetManifest | undefined,
 ): ReadonlyMap<string, Record<string, string>> {
 	const byLanguage = new Map<string, Record<string, string>>();
-	if (!assets) return byLanguage;
 	const add = (prefix: string, carrier: NavigationMedia | undefined) => {
 		if (!carrier?.mediaByLanguage) return;
 		for (const language of localization.languages) {
-			const { icon, audioLabel } = localization.menuMediaOverride(
-				language,
-				carrier,
-			);
-			if (icon === undefined && audioLabel === undefined) continue;
+			const { icon, iconAddress, audioLabel, audioAddress } =
+				localization.menuMediaOverride(language, carrier);
+			if (
+				iconAddress === undefined &&
+				audioAddress === undefined &&
+				(!assets || (icon === undefined && audioLabel === undefined))
+			)
+				continue;
 			const values = byLanguage.get(language) ?? {};
-			if (icon !== undefined)
-				values[`${prefix}.icon`] = requireAssetRef(
-					icon,
-					assets,
-					"navigation icon translation",
-				);
-			if (audioLabel !== undefined)
-				values[`${prefix}.audio`] = requireAssetRef(
-					audioLabel,
-					assets,
-					"navigation audio translation",
-				);
+			if (iconAddress !== undefined) values[`${prefix}.icon`] = iconAddress;
+			else if (icon !== undefined && assets)
+				values[`${prefix}.icon`] =
+					placedMediaRef(
+						icon,
+						localization.navigationSourcePath(
+							language,
+							carrier,
+							"icon",
+							"override",
+						),
+						assets,
+					) ?? requireAssetRef(icon, assets, "navigation icon translation");
+			if (audioAddress !== undefined) values[`${prefix}.audio`] = audioAddress;
+			else if (audioLabel !== undefined && assets)
+				values[`${prefix}.audio`] =
+					placedMediaRef(
+						audioLabel,
+						localization.navigationSourcePath(
+							language,
+							carrier,
+							"audio",
+							"override",
+						),
+						assets,
+					) ??
+					requireAssetRef(audioLabel, assets, "navigation audio translation");
 			byLanguage.set(language, values);
 		}
 	};
 	const doc = plan.doc;
-	for (const [index, uuid] of projectedModulePreorder(doc).entries()) {
+	for (const [index, uuid] of workerModuleOrder(doc).entries()) {
 		const menu = doc.modules[uuid];
 		add(`modules.m${index}`, menu);
 		add(`case_lists.m${index}`, menu.caseListMenuItem);
-		add(`case_list_form.m${index}`, alwaysOfferedRegistrationOf(doc, uuid));
+		add(`case_list_form.m${index}`, menu.caseListRegistrationForm);
 		for (const [at, form] of orderedFormUuids(doc, uuid).entries())
 			add(`forms.m${index}f${at}`, doc.forms[form]);
 	}
@@ -1138,6 +1263,14 @@ function appLevelValues(
 					localization,
 					projection.options.assets,
 				);
+	const caseImageOverrides =
+		projection === undefined
+			? undefined
+			: caseImageOverridesForHq(
+					projection.plan,
+					localization,
+					projection.options,
+				);
 	const appNameByLanguage = localization.textMap(
 		makeTranslationUnitId("app", "name"),
 	);
@@ -1173,6 +1306,7 @@ function appLevelValues(
 						),
 						...overrides[language],
 						...mediaOverrides?.get(language),
+						...caseImageOverrides?.get(language),
 					},
 				];
 			}),
@@ -1240,3 +1374,13 @@ export function expandAppShell(
 	if (profiles) shell.build_profiles = profiles;
 	return shell as HqAppShell;
 }
+
+// Nova's build of a document, which the hidden column that loads a lookup's
+// session is decided by (`suite/case-list/lookupSessionColumn.ts`), the
+// local suite's compiler asking it too; `lookupSessionBuild.ts` is the same
+// build for callers outside the emitters.
+provideLookupSessionBuild((doc, options) => {
+	const build = { ...options, lookupNaming: identityLookupWireNaming() };
+	const app = expandDoc(doc, build);
+	return { app, navigation: compileSuiteNavigation(app, doc, build) };
+});

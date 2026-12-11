@@ -28,7 +28,7 @@
  * token definition, held in lockstep by the divergence-corpus test.
  */
 import { ExternalTokenizer } from "@lezer/lr";
-import { noGapIdent, noGapSlash } from "./parser.terms";
+import { hashtagRootEnd, noGapIdent, noGapSlash } from "./parser.terms";
 
 /** The grammar's skip set: tab, newline, form feed, carriage return, space. */
 const SKIP_CHARS = new Set([9, 10, 12, 13, 32]);
@@ -44,7 +44,17 @@ function isSegmentChar(ch: number): boolean {
 	);
 }
 
-export const hashtagGuard = new ExternalTokenizer((input) => {
+export const hashtagGuard = new ExternalTokenizer((input, stack) => {
+	// Vellum writes a bare #form for the primary node. A following slash
+	// must still be part of a contiguous, well-formed hashtag path.
+	if (stack.canShift(hashtagRootEnd)) {
+		let offset = 0;
+		while (SKIP_CHARS.has(input.peek(offset))) offset += 1;
+		if (input.peek(offset) !== 47) {
+			input.acceptToken(hashtagRootEnd);
+			return;
+		}
+	}
 	const prev = input.peek(-1);
 	if (prev < 0 || SKIP_CHARS.has(prev)) return;
 	const next = input.next;

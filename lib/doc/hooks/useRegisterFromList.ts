@@ -16,6 +16,7 @@ import {
 	alwaysOfferedRegistrationMutations,
 } from "@/lib/doc/alwaysOfferedRegistration";
 import {
+	type AfterEmptySearchRegistration,
 	type AlwaysOfferedRegistration,
 	afterEmptySearchRegistrationFormOf,
 	alwaysOfferedRegistrationOf,
@@ -50,6 +51,7 @@ export interface RegisterFromListFacts {
 	readonly targetName?: string;
 	/** The form the host offers after an empty search, which takes the slot. */
 	readonly afterEmptySearchFormName: string | undefined;
+	readonly afterEmptySearchSlot: AfterEmptySearchRegistration | undefined;
 	readonly choices: readonly Omit<
 		AlwaysOfferedRegistrationChoice,
 		"mutations"
@@ -125,6 +127,10 @@ export function useRegisterFromList(hostUuid: Uuid): RegisterFromListFacts {
 			caseType: host?.caseType,
 			stored,
 			storedFormName: storedForm?.name,
+			afterEmptySearchSlot:
+				host?.caseListRegistrationForm?.kind === "after-empty-search"
+					? host.caseListRegistrationForm
+					: undefined,
 			afterEmptySearchFormName:
 				afterEmptySearch === undefined
 					? undefined

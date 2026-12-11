@@ -1,8 +1,11 @@
 // lib/domain/forms.ts
 
 import { z } from "zod";
-import { formIconRefSchema } from "./builtinIcons";
-import { authoredCasePropertyNameSchema } from "./casePropertyName";
+import { iconRefSchema } from "./builtinIcons";
+import {
+	authoredCasePropertyNameSchema,
+	readCasePropertyNameSchema,
+} from "./casePropertyName";
 import { formEntryPointSchema } from "./entryPoints";
 import {
 	conditionSchema,
@@ -27,6 +30,7 @@ import { mediaAssetIdSchema } from "./multimedia";
 import {
 	formerNavigationMediaSchema,
 	navigationMediaSchema,
+	sharedNavigationMediaSchema,
 } from "./navigationMedia";
 import {
 	advancedTagSchema,
@@ -34,7 +38,9 @@ import {
 	casePlacementSchema,
 	ownClosePlacementSchema,
 } from "./placements";
+import { ownRecordSchema } from "./records";
 import { type Uuid, uuidSchema } from "./uuid";
+import { XML_NCNAME_PATTERN } from "./xmlName";
 
 /** One physical form text, even when several question or choice slots use it:
  *  the slot that carries it and every other slot that shares it. */
@@ -363,7 +369,7 @@ export function formLinkEntries(
  * by a form field through Nova's stable namespaced-id derivation); later
  * operations may name an earlier create, the loaded
  * session case, a runtime expression, or the submitting worker's own record
- * (`worker-record`, the target of an `update` of `commcare-user` only). The
+ * (`worker-record`, the target of an `update` of `commcare-user` or a case link). The
  * validator owns the contextual rules (earlier-create order, repeat
  * correlation, session type, text expression result, and the worker record's
  * one operation per form) because those require the containing
@@ -452,6 +458,173 @@ export const RESERVED_CASE_OPERATION_TYPES: ReadonlySet<string> = new Set([
 	"user-owner-mapping-case",
 ]);
 
+/** Whether the create can label a new ordinary record with a system type
+ * without granting it a worker identity or connecting it as a claim. */
+export function caseCreateHasNoManagedIdentity(
+	operation: CaseOperation,
+): boolean {
+	return (
+		operation.action === "create" &&
+		!operation.links?.length &&
+		!operation.writes?.some(
+			({ property }) => property === "external_id" || property === "hq_user_id",
+		)
+	);
+}
+
+/** Whether an update carries the worker guard that keeps a calculated
+ * create's deterministic ID tied to its original type. */
+export function caseOperationProtectsAuthoredKey(
+	operation: CaseOperation,
+): boolean {
+	return (
+		operation.action === "update" &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRetypeKeyGuard
+		) &&
+		(operation.retypeExpression !== undefined ||
+			(operation.retype !== undefined &&
+				(operation.retype !== operation.caseType ||
+					(operation.placement?.kind === "save-to-case" &&
+						operation.placement.keepRetypeKeyGuard === true))))
+	);
+}
+
+/** The guards an operation's block may carry, in the order they stand. */
+export const GUARD_KINDS = ["type", "retype", "text"] as const;
+export type GuardKind = (typeof GUARD_KINDS)[number];
+
+const guardTypeExpressionSchema = z.strictObject({
+	guard: z.enum(GUARD_KINDS),
+	value: valueSchema,
+});
+
+/** A write to a fixed text column an operation's writes reach: `external_id`,
+ * `location_id`, and `hq_user_id`, which HQ copies into the external id. Its
+ * value is normalized and held by the text guard. */
+export function writesFixedTextColumn(write: { property: string }): boolean {
+	return (
+		write.property === "external_id" ||
+		write.property === "location_id" ||
+		write.property === "hq_user_id"
+	);
+}
+
+/**
+ * The guards an operation's block carries, in the order they stand. A type
+ * guard holds each link to a case an expression names to that link's type;
+ * a retype guard keeps an authored-key id from being retyped; a text guard
+ * refuses a fixed-column value Core and HQ would trim, cap or leave blank.
+ */
+export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
+	const kinds: GuardKind[] = [];
+	if (
+		(operation.links ?? []).some(
+			(link) => link.target?.kind === "expression" && !link.keepTargetId,
+		)
+	)
+		kinds.push("type");
+	if (caseOperationProtectsAuthoredKey(operation)) kinds.push("retype");
+	const withoutNativeTextGuard =
+		operation.action === "create" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.createScalars?.noTextGuard === true;
+	const renameNeedsGuard =
+		operation.rename !== undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRenameGuard
+		);
+	const ownerNeedsGuard =
+		operation.action === "update" &&
+		operation.owner !== undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.nativeOwnerUpdate !== undefined &&
+			!operation.placement.nativeOwnerUpdate.guarded
+		);
+	if (
+		!withoutNativeTextGuard &&
+		(operation.action === "create" ||
+			renameNeedsGuard ||
+			ownerNeedsGuard ||
+			(operation.writes ?? []).some(
+				(write) =>
+					writesFixedTextColumn(write) && write.nativeScalar === undefined,
+			))
+	)
+		kinds.push("text");
+	return kinds;
+}
+
+/** A calculation held by a specific saved guard, or the last guard by default. */
+export function guardTypeExpressionOf(
+	operation: CaseOperation,
+	kind = operationGuardKinds(operation).at(-1),
+): Expression | undefined {
+	return operation.guardTypeExpressions?.find(({ guard }) => guard === kind)
+		?.value;
+}
+
+/** The literal result of a specific saved guard, or the last guard by default. */
+export function fixedRetypeGuardType(
+	operation: CaseOperation,
+	kind?: GuardKind,
+): string | undefined {
+	if (
+		(operation.action !== "update" && operation.action !== "create") ||
+		operation.placement?.kind !== "save-to-case"
+	)
+		return undefined;
+	const active = operationGuardKinds(operation);
+	const selected = kind ?? active.at(-1);
+	if (
+		selected === undefined ||
+		!active.includes(selected) ||
+		guardTypeExpressionOf(operation, selected) !== undefined
+	)
+		return undefined;
+	return (
+		operation.placement.fixedGuardTypes?.[selected] ??
+		operation.placement.fixedRetypeGuardType
+	);
+}
+
+/** The type physically written in a guard’s skipped branch when retained. */
+export function savedSkippedGuardType(
+	operation: CaseOperation,
+	kind = operationGuardKinds(operation).at(-1),
+): string | undefined {
+	if (kind === undefined || operation.placement?.kind !== "save-to-case")
+		return undefined;
+	return (
+		operation.placement.skippedGuardTypes?.[kind] ??
+		operation.placement.skippedRetypeGuardType
+	);
+}
+
+/** A saved guard may assign the original declared type after the main block
+ * has finished saving its other fields. */
+export function skippedRetypeGuardType(
+	operation: CaseOperation,
+	kind?: GuardKind,
+): string | undefined {
+	if (
+		(operation.action !== "update" && operation.action !== "create") ||
+		operation.retypeCondition === undefined ||
+		operation.retypeCondition.kind === "match-all" ||
+		operationGuardKinds(operation).length === 0 ||
+		guardTypeExpressionOf(operation, kind) !== undefined
+	)
+		return undefined;
+	return (
+		fixedRetypeGuardType(operation, kind) ??
+		savedSkippedGuardType(operation, kind) ??
+		(operation.action === "update" ? operation.caseType : undefined)
+	);
+}
+
 /**
  * The indices a write walks from its operation's case to the case it saves
  * to, each step the one a `prop` read's `ancestor` arm takes. Absent: the
@@ -479,15 +652,33 @@ export const formOpeningAssignmentSchema = z.strictObject({
 export type FormOpeningAssignment = z.infer<typeof formOpeningAssignmentSchema>;
 
 export const caseOperationWriteSchema = z.strictObject({
-	property: authoredCasePropertyNameSchema,
+	property: readCasePropertyNameSchema,
 	value: valueSchema,
 	condition: conditionSchema.optional(),
-	/** Resolve this single link against the selected record when the worker submits. */
+	/** Follow these links from the selected record using the worker’s opening snapshot. */
 	fromLinkedRecord: z.literal(true).optional(),
 	/** Saves to the case these indices reach rather than the operation's own. */
 	via: caseWriteViaSchema.optional(),
 	/** Saves only when the answer differs from the case's current value. */
 	onlyIfChanged: z.literal(true).optional(),
+	/** The saved row checks that the source field exists in this submission. */
+	requiresPresentAnswer: z.literal(true).optional(),
+	/** A native Save to Case leaf that bypasses Nova's generated column guard. */
+	nativeScalar: z.enum(["raw", "trimmed"]).optional(),
+	/** An untyped Case Management leaf copies the answer's actual scalar class. */
+	untypedAnswer: z.literal(true).optional(),
+	/**
+	 * A Save to Case leaf read from CommCare HQ whose name CommCare keeps for
+	 * a case's own information: a held-only name (`standardCaseProperties.ts::
+	 * isHeldOnlyCaseWriteName`), which the gate admits only with the mark, and
+	 * a `date_opened` leaf that saves what a case change of Nova's own can't
+	 * (`caseWriteMark.ts::openingDayWriteNeedsMark`), whose value the mark
+	 * holds as the block saves it. Only the reading sets it, and no editor
+	 * states it; a write keeps it only while it needs it (`caseWriteMark.ts::
+	 * caseWriteMarkFlips`, which the reader settles a reading by and the
+	 * reducer settles every batch by).
+	 */
+	reservedName: z.literal(true).optional(),
 });
 export type CaseOperationWrite = {
 	property: string;
@@ -496,6 +687,10 @@ export type CaseOperationWrite = {
 	fromLinkedRecord?: true;
 	via?: CaseWriteVia;
 	onlyIfChanged?: true;
+	requiresPresentAnswer?: true;
+	nativeScalar?: "raw" | "trimmed";
+	untypedAnswer?: true;
+	reservedName?: true;
 };
 
 /**
@@ -504,7 +699,7 @@ export type CaseOperationWrite = {
  * validator refuses.
  */
 export const caseWriteKeySchema = z.strictObject({
-	property: authoredCasePropertyNameSchema,
+	property: readCasePropertyNameSchema,
 	via: caseWriteViaSchema.optional(),
 });
 export type CaseWriteKey = {
@@ -513,7 +708,7 @@ export type CaseWriteKey = {
 };
 
 /** The key of `write`. */
-export function caseWriteKeyOf(write: CaseOperationWrite): CaseWriteKey {
+export function caseWriteKeyOf(write: CaseWriteKey): CaseWriteKey {
 	return write.via === undefined
 		? { property: write.property }
 		: { property: write.property, via: write.via };
@@ -541,8 +736,38 @@ export const caseOperationLinkSchema = z.strictObject({
 	relationship: z.enum(["child", "extension"]),
 	/** A required answer chooses the relationship of a held Advanced create. */
 	relationshipQuestion: uuidSchema.optional(),
+	/** A native Save to Case index submits the target ID independently of its type label. */
+	keepTargetId: z.literal(true).optional(),
 });
 export type CaseOperationLink = z.infer<typeof caseOperationLinkSchema>;
+
+/**
+ * Whether a link's saved-ID flag (`keepTargetId`) still describes it after
+ * its target changes from `previous` to `next`: a target an expression
+ * names, the same session case or worker record, or the same earlier case
+ * change. Any other target is a new index the flag never described. The
+ * reducer, the link retargeting intent and the edit rebase all ask this.
+ */
+export function linkKeepsSavedTargetId(
+	previous: CaseTarget | null | undefined,
+	next: CaseTarget | null | undefined,
+): boolean {
+	if (next?.kind === "expression") return true;
+	if (next?.kind === "session" || next?.kind === "worker-record")
+		return previous?.kind === next.kind;
+	return (
+		next?.kind === "op" &&
+		previous?.kind === "op" &&
+		previous.opUuid === next.opUuid
+	);
+}
+
+/** A direct index saves the ID and type label independently. */
+export function linksCaseIdWithoutTypeAssertion(
+	link: CaseOperationLink,
+): boolean {
+	return link.keepTargetId === true || link.target?.kind === "op";
+}
 
 /**
  * One declared case effect of a form submission.
@@ -556,7 +781,15 @@ export type CaseOperationLink = z.infer<typeof caseOperationLinkSchema>;
  * keeps the change in CommCare HQ, held so a later publish keeps it there.
  * No mutation payload carries it.
  */
+const submittedCaseAttributionShape = {
+	/** Explicit values supplied by a form at submission. An empty slot uses
+	 * the submitting worker and form completion time. */
+	modifiedAt: valueSchema.optional(),
+	modifiedBy: valueSchema.optional(),
+} as const;
+
 const caseOperationCommonShape = {
+	...submittedCaseAttributionShape,
 	uuid: uuidSchema,
 	id: z.string(),
 	caseType: z.string(),
@@ -577,6 +810,7 @@ const caseOperationCommonShape = {
  * own, and it runs once per submission, never per repeat row.
  */
 export const ownCaseOperationSchema = z.strictObject({
+	...submittedCaseAttributionShape,
 	uuid: uuidSchema,
 	id: z.string(),
 	action: z.literal("own"),
@@ -601,8 +835,12 @@ export const ownCaseOperationSchema = z.strictObject({
 	closeAfter: z.never().optional(),
 	forEach: z.never().optional(),
 	rename: z.never().optional(),
+	renameCondition: z.never().optional(),
 	renameOnlyIfChanged: z.never().optional(),
 	retype: z.never().optional(),
+	guardTypeExpressions: z.never().optional(),
+	retypeExpression: z.never().optional(),
+	retypeCondition: z.never().optional(),
 });
 
 // An imported create can retain a calculation without making its case type
@@ -622,8 +860,15 @@ export type CaseTypeCalculation = z.infer<typeof caseTypeCalculationSchema>;
 
 const ownerAfterCreateSchema = z.strictObject({
 	value: valueSchema,
-	condition: conditionSchema,
+	condition: conditionSchema.optional(),
 	keepOwnerTextAfterWrites: z.literal(true).optional(),
+	nativeUpdate: z
+		.strictObject({
+			position: z.number().int().nonnegative(),
+			raw: z.literal(true).optional(),
+			guarded: z.literal(true).optional(),
+		})
+		.optional(),
 });
 export type OwnerAfterCreate = z.infer<typeof ownerAfterCreateSchema>;
 
@@ -639,7 +884,7 @@ export function caseTypeChoiceRunConditionReason(
 	choice: CaseTypeChoice | undefined,
 ): string | undefined {
 	return choice?.reapplyPrimaryAtEnd || choice?.keepPrimaryGuardLabel
-		? "This imported case type choice runs every time the form is submitted."
+		? "This case type choice, brought in from CommCare HQ, runs every time the form is submitted."
 		: undefined;
 }
 
@@ -654,6 +899,8 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		action: z.literal("create"),
 		typeCalculation: caseTypeCalculationSchema.optional(),
 		typeChoice: caseTypeChoiceSchema.optional(),
+		/** Computes the new case's actual type when the editor has no fixed type. */
+		typeExpression: valueSchema.optional(),
 		ownerCondition: conditionSchema.optional(),
 		ownerAfterCreate: ownerAfterCreateSchema.optional(),
 		closeAfter: z.literal(true).optional(),
@@ -664,9 +911,13 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		owner: valueSchema.optional(),
 		ownerOnlyIfChanged: z.literal(true).optional(),
 		links: z.array(caseOperationLinkSchema).optional(),
-		rename: z.never().optional(),
+		rename: valueSchema.optional(),
+		renameCondition: conditionSchema.optional(),
 		renameOnlyIfChanged: z.never().optional(),
-		retype: z.never().optional(),
+		retype: z.string().optional(),
+		retypeExpression: valueSchema.optional(),
+		guardTypeExpressions: z.array(guardTypeExpressionSchema).min(1).optional(),
+		retypeCondition: conditionSchema.optional(),
 	}),
 	z.strictObject({
 		...caseOperationCommonShape,
@@ -679,8 +930,13 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		owner: valueSchema.optional(),
 		ownerOnlyIfChanged: z.literal(true).optional(),
 		rename: valueSchema.optional(),
+		renameCondition: conditionSchema.optional(),
 		renameOnlyIfChanged: z.literal(true).optional(),
 		retype: z.string().optional(),
+		/** The value a case's update submits for its new type. */
+		retypeExpression: valueSchema.optional(),
+		guardTypeExpressions: z.array(guardTypeExpressionSchema).min(1).optional(),
+		retypeCondition: conditionSchema.optional(),
 		links: z.array(caseOperationLinkSchema).optional(),
 	}),
 	z.strictObject({
@@ -694,14 +950,80 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		owner: z.never().optional(),
 		ownerOnlyIfChanged: z.never().optional(),
 		rename: z.never().optional(),
+		renameCondition: z.never().optional(),
 		renameOnlyIfChanged: z.never().optional(),
 		retype: z.never().optional(),
+		guardTypeExpressions: z.never().optional(),
+		retypeExpression: z.never().optional(),
+		retypeCondition: z.never().optional(),
 		links: z.never().optional(),
 	}),
 ]);
 
 /** A block which closes is a close operation unless it also carries
  * a facet that only an update can represent. Plain property writes fit both. */
+/** Why a case change can't change its new case's owner after creating it,
+ * one cause per value, in the order {@link laterOwnerIneligibility} checks. */
+export type LaterOwnerIneligibility =
+	| "save-to-case"
+	| "create"
+	| "survey"
+	| "only-change"
+	| "repeat"
+	| "case-id"
+	| "condition"
+	| "close"
+	| "case-type"
+	| "owner-setting"
+	| "link";
+
+/** The first reason `operation` can't change its new case's owner after
+ * creating it, or `undefined` where it can. A later owner CommCare HQ saved
+ * in Save to Case (`nativeUpdate`) needs only to stay a Save to Case change;
+ * any other one works on the ordinary fresh root create alone. */
+export function laterOwnerIneligibility(
+	operation: CaseOperation,
+	formType: FormType,
+	singleOperation: boolean,
+): LaterOwnerIneligibility | undefined {
+	if (
+		operation.action === "create" &&
+		operation.ownerAfterCreate?.nativeUpdate !== undefined
+	)
+		return operation.placement?.kind === "save-to-case"
+			? undefined
+			: "save-to-case";
+	if (operation.action !== "create" || operation.target.kind !== "new")
+		return "create";
+	if (formType !== "survey") return "survey";
+	if (!singleOperation) return "only-change";
+	if (operation.forEach !== undefined) return "repeat";
+	if (
+		operation.target.idFrom !== undefined ||
+		operation.target.expr !== undefined
+	)
+		return "case-id";
+	if (operation.condition !== undefined) return "condition";
+	if (
+		operation.closeAfter !== undefined ||
+		operation.closeCondition !== undefined
+	)
+		return "close";
+	if (
+		operation.typeCalculation !== undefined ||
+		operation.typeChoice !== undefined ||
+		operation.typeExpression !== undefined
+	)
+		return "case-type";
+	if (
+		operation.ownerCondition !== undefined ||
+		operation.ownerOnlyIfChanged !== undefined
+	)
+		return "owner-setting";
+	if ((operation.links?.length ?? 0) > 0) return "link";
+	return undefined;
+}
+
 /** The ordinary fresh root create is the only case change whose block may
  * set an initial owner and then change it under a separate condition. */
 export function canSetOwnerAfterCreate(
@@ -710,33 +1032,21 @@ export function canSetOwnerAfterCreate(
 	singleOperation: boolean,
 ): boolean {
 	return (
-		formType === "survey" &&
-		singleOperation &&
-		operation.action === "create" &&
-		operation.target.kind === "new" &&
-		operation.target.idFrom === undefined &&
-		operation.target.expr === undefined &&
-		operation.forEach === undefined &&
-		operation.condition === undefined &&
-		operation.closeAfter === undefined &&
-		operation.closeCondition === undefined &&
-		operation.typeCalculation === undefined &&
-		operation.typeChoice === undefined &&
-		operation.ownerCondition === undefined &&
-		operation.ownerOnlyIfChanged === undefined &&
-		(operation.links?.length ?? 0) === 0
+		laterOwnerIneligibility(operation, formType, singleOperation) === undefined
 	);
 }
 
 export function hasUpdateOnlyCaseFacets(operation: {
 	readonly rename?: unknown;
 	readonly retype?: unknown;
+	readonly retypeExpression?: unknown;
 	readonly owner?: unknown;
 	readonly links?: readonly unknown[];
 }): boolean {
 	return (
 		operation.rename !== undefined ||
 		operation.retype !== undefined ||
+		operation.retypeExpression !== undefined ||
 		operation.owner !== undefined ||
 		(operation.links?.length ?? 0) > 0
 	);
@@ -790,6 +1100,8 @@ export function operationSavesOnlyChanged(operation: {
 }
 
 type CaseOperationFacets = {
+	modifiedAt?: Expression;
+	modifiedBy?: Expression;
 	uuid: Uuid;
 	id: string;
 	name?: Expression;
@@ -805,6 +1117,7 @@ type CaseOperationFacets = {
 export type OwnCaseOperation = CaseOperationFacets & {
 	action: "own";
 	caseType?: undefined;
+	typeExpression?: undefined;
 	target?: undefined;
 	condition?: undefined;
 	ownerCondition?: undefined;
@@ -813,8 +1126,12 @@ export type OwnCaseOperation = CaseOperationFacets & {
 	closeAfter?: undefined;
 	forEach?: undefined;
 	rename?: undefined;
+	renameCondition?: undefined;
 	renameOnlyIfChanged?: undefined;
 	retype?: undefined;
+	guardTypeExpressions?: undefined;
+	retypeExpression?: undefined;
+	retypeCondition?: undefined;
 };
 
 /** A create, update or close: it names its case type and its target. */
@@ -823,6 +1140,7 @@ export type TargetedCaseOperation = CaseOperationFacets & {
 	caseType: string;
 	typeCalculation?: CaseTypeCalculation;
 	typeChoice?: CaseTypeChoice;
+	typeExpression?: Expression;
 	/** Keep the root Text answer in this imported create’s submission. */
 	keepNameText?: true;
 	target: CaseTarget;
@@ -833,8 +1151,12 @@ export type TargetedCaseOperation = CaseOperationFacets & {
 	closeAfter?: true;
 	forEach?: { repeat: Uuid };
 	rename?: Expression;
+	renameCondition?: Expression;
 	renameOnlyIfChanged?: true;
 	retype?: string;
+	guardTypeExpressions?: z.infer<typeof guardTypeExpressionSchema>[];
+	retypeExpression?: Expression;
+	retypeCondition?: Expression;
 };
 
 /**
@@ -850,6 +1172,12 @@ export type TargetedCaseOperation = CaseOperationFacets & {
  */
 export type CaseOperation = OwnCaseOperation | TargetedCaseOperation;
 
+export function caseHasSubmittedAttribution(operation: CaseOperation): boolean {
+	return (
+		operation.modifiedAt !== undefined || operation.modifiedBy !== undefined
+	);
+}
+
 /**
  * The same strict runtime parser with its output viewed through the common
  * read model. Generic containers use this when they do not need arm-specific
@@ -864,6 +1192,59 @@ export function isOwnCaseOperation(
 	operation: CaseOperation,
 ): operation is OwnCaseOperation {
 	return operation.action === "own";
+}
+
+/**
+ * A close or a fixed-column change routed by a selected or allocated ID
+ * needs the row itself. An unconditional type assignment also defines the
+ * schema for any properties saved directly in that block, regardless of
+ * which type a previous block left on the case.
+ */
+export function targetsCaseIdWithoutTypeAssertion(
+	operation: CaseOperation,
+): boolean {
+	if (
+		(operation.action === "update" || operation.action === "close") &&
+		operation.target.kind === "expression" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.keepTargetId === true
+	)
+		return true;
+	if (
+		operation.action === "own" ||
+		operation.action === "create" ||
+		(operation.target.kind !== "op" && operation.target.kind !== "session") ||
+		operation.links?.some((link) => link.target !== null)
+	)
+		return false;
+	const assignsType =
+		operation.retype !== undefined || operation.retypeExpression !== undefined;
+	// Nova's existing same-type assignments rely on the source type check
+	// to make that assignment idempotent, including on a deterministic ID.
+	if (
+		operation.retype === operation.caseType &&
+		operation.retypeExpression === undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRetypeKeyGuard
+		)
+	)
+		return false;
+	if (
+		assignsType &&
+		(operation.retypeCondition === undefined ||
+			operation.retypeCondition.kind === "match-all") &&
+		!operation.writes?.some((write) => write.via !== undefined)
+	)
+		return true;
+	return (
+		!operation.writes?.length &&
+		(operation.action === "close" ||
+			operation.closeAfter === true ||
+			operation.rename !== undefined ||
+			operation.owner !== undefined ||
+			assignsType)
+	);
 }
 
 /**
@@ -916,6 +1297,11 @@ export function caseOperationRunsPerSelectedCase(
 	operation: CaseOperation,
 ): boolean {
 	if (operation.action === "own") return true;
+	if (
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.runsPerSelectedCase
+	)
+		return true;
 	if (operation.action === "create")
 		return (operation.links ?? []).some(
 			(link) => link.target?.kind === "session",
@@ -937,6 +1323,95 @@ export function orderedCaseOperations(form: {
 	return [...(form.caseOperations ?? [])];
 }
 
+/** Reorder the surviving recorded siblings while leaving slots for new
+ * siblings in the sequence chosen by the current editor. */
+export function orderHeldCaseChangeSiblings<T>(
+	items: readonly T[],
+	held: readonly string[] | undefined,
+	nameOf: (item: T) => string | undefined,
+): T[] {
+	if (!held?.length) return [...items];
+	const order = new Map(held.map((name, index) => [name, index]));
+	const rank = (item: T) => order.get(nameOf(item) ?? "");
+	const surviving = items.flatMap((item) => {
+		const index = rank(item);
+		return index === undefined ? [] : [{ item, index }];
+	});
+	surviving.sort((a, b) => a.index - b.index);
+	let next = 0;
+	return items.map((item) =>
+		rank(item) === undefined ? item : surviving[next++].item,
+	);
+}
+
+/** Relative positions of each adopted case-change group in the data
+ * instance and editor controls. The two orders can differ. */
+export const caseChangeGroupPositionsSchema = z
+	.array(
+		z.strictObject({
+			group: z.string().regex(XML_NCNAME_PATTERN),
+			parent: uuidSchema.optional(),
+			defaultPosition: z.enum(["first", "last"]),
+			beforeDataField: z.union([uuidSchema, z.literal("end")]).optional(),
+			beforeControlField: z.union([uuidSchema, z.literal("end")]).optional(),
+			/** For a selected-case repeat, the groups in its row and the
+			 * original order of the generated case blocks within each group. */
+			selectedRowGroups: z
+				.array(
+					z.strictObject({
+						group: z.string().regex(XML_NCNAME_PATTERN),
+						children: z.array(z.string().regex(XML_NCNAME_PATTERN)),
+					}),
+				)
+				.min(1)
+				.optional(),
+		}),
+	)
+	.min(1)
+	.refine(
+		(positions) =>
+			new Set(positions.map(({ group, parent }) => `${parent ?? ""}/${group}`))
+				.size === positions.length,
+	);
+
+/** An explicit operation move changes the relative slots of the moved
+ * changes in the selected row. Keep the other controls and case blocks in
+ * their held slots. */
+export function caseChangeGroupsAfterOperationMove(
+	form: Pick<Form, "caseChangeGroups">,
+	operations: readonly CaseOperation[],
+) {
+	return form.caseChangeGroups?.map((outer) => {
+		if (!outer.selectedRowGroups) return outer;
+		return {
+			...outer,
+			selectedRowGroups: outer.selectedRowGroups.map((inner) => {
+				const order = operations.flatMap((operation) => {
+					const position = operation.placement;
+					if (
+						operation.action === "own" ||
+						position?.kind !== "save-to-case" ||
+						(position.parent ?? position.repeat) !== outer.parent ||
+						position.path[0] !== outer.group ||
+						position.path[2] !== inner.group ||
+						!position.path[3]
+					)
+						return [];
+					return [position.path[3]];
+				});
+				return {
+					...inner,
+					children: orderHeldCaseChangeSiblings(
+						inner.children,
+						order,
+						(name) => name,
+					),
+				};
+			}),
+		};
+	});
+}
+
 export const formSchema = z.strictObject({
 	/** Source or first-published names of the records this form opens. */
 	heldSelectionTags: z.record(uuidSchema, advancedTagSchema).optional(),
@@ -946,6 +1421,11 @@ export const formSchema = z.strictObject({
 	shadowOf: sharedFormSchema.optional(),
 	computedDatums: z.array(computedEntryValueSchema).optional(),
 	openingAssignments: z.array(formOpeningAssignmentSchema).optional(),
+	/** Adopted assignments keep their saved map order when questions move. */
+	heldOpeningOrder: z.literal(true).optional(),
+	/** Adopted case-change groups can have different positions in the
+	 * submitted data and in the form editor's controls. */
+	caseChangeGroups: caseChangeGroupPositionsSchema.optional(),
 	/** The opened record's saved assignment map in an adopted basic form.
 	 * Its case editor preserves that map. New forms get an editor with an
 	 * Add property control for these values. */
@@ -954,6 +1434,17 @@ export const formSchema = z.strictObject({
 	 * default; an explicitly empty source is a button with no text. Other
 	 * languages use the form's submit-label translation unit. */
 	submitLabel: z.strictObject({ text: z.string().optional() }).optional(),
+	/** The Web Apps receipt, keyed by the account language on the server.
+	 * HQ keeps saved text for a language after it is removed from the app,
+	 * and shows a worker the text saved under their account language's code
+	 * whatever that code is (`submission_post.py::_get_form_submission_text`),
+	 * so a key outside the app languages' code grammar is held as saved. */
+	submissionConfirmation: z
+		.strictObject({
+			text: z.string().optional(),
+			otherAccountLanguages: ownRecordSchema(z.string(), z.string()).optional(),
+		})
+		.optional(),
 	dataRootName: formRootNameSchema.optional(),
 	entryPoint: formEntryPointSchema.optional(),
 	/** Case creations whose IDs a caller supplies when opening this form through a deep link.
@@ -1040,9 +1531,10 @@ export const formSchema = z.strictObject({
 	 * Image shown on the form's menu tile — the per-form
 	 * affordance within a module's menu.
 	 */
-	icon: formIconRefSchema.optional(),
-	mediaByLanguage: navigationMediaSchema(formIconRefSchema).optional(),
-	mediaByFormerCode: formerNavigationMediaSchema(formIconRefSchema).optional(),
+	icon: iconRefSchema.optional(),
+	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
+	mediaByLanguage: navigationMediaSchema(iconRefSchema).optional(),
+	mediaByFormerCode: formerNavigationMediaSchema(iconRefSchema).optional(),
 	/** Audio version of the form's menu label, for audio-prompt playback. */
 	audioLabel: mediaAssetIdSchema.optional(),
 });
@@ -1059,12 +1551,41 @@ export function ownCaseOperationHasEffects(
 	);
 }
 
-/** A guarded or repeated change binds its worker target to the opened case database. */
+/** A physical case selection addresses a restored record by its entry ID. */
+export function isSelectedEntryCaseTarget(
+	target: CaseTarget | null | undefined,
+): boolean {
+	if (
+		target?.kind !== "expression" ||
+		target.expr.kind !== "term" ||
+		target.expr.term.kind !== "session-datum"
+	)
+		return false;
+	const { kind } = target.expr.term.datum;
+	return kind === "form-selection" || kind === "selected-case";
+}
+
+/** An Advanced index keeps the selected ID and the saved index type
+ * independently of any case type assignment earlier in the form. */
+export function advancedIndexHoldsSelectedId(
+	placement: CaseOperation["placement"],
+	target: CaseTarget | null,
+): boolean {
+	return (
+		placement?.kind === "advanced" &&
+		(target?.kind === "session" || isSelectedEntryCaseTarget(target))
+	);
+}
+
+/** A guarded, repeated, owner or name update binds its worker target to the opened case database. */
 export function workerUpdateUsesOpeningCase(operation: CaseOperation): boolean {
 	return (
 		operation.action === "update" &&
 		operation.target.kind === "worker-record" &&
-		(operation.condition !== undefined || operation.forEach !== undefined)
+		(operation.condition !== undefined ||
+			operation.forEach !== undefined ||
+			operation.owner !== undefined ||
+			operation.rename !== undefined)
 	);
 }
 

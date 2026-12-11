@@ -10,23 +10,34 @@
 "use client";
 import { useMemo } from "react";
 import { useReferencedAssetRows } from "@/components/builder/media/useReferencedAssetRows";
-import type { Column, MediaAssetId } from "@/lib/domain";
+import type { BlueprintDoc, Column } from "@/lib/domain";
+import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
+import { caseImageMapAssets } from "@/lib/domain/caseImageFiles";
+import { collectAssetRefs } from "@/lib/domain/mediaRefs";
 import {
 	type ImageReference,
+	installedImageReferences,
 	mediaImageReference,
 } from "@/lib/preview/engine/caseListFilterFields";
 
-export function useImageReference(columns: readonly Column[]): ImageReference {
+export function useImageReference(
+	doc: BlueprintDoc,
+	columns: readonly Column[],
+): ImageReference {
 	const assetIds = [
 		...new Set(
 			columns.flatMap((column) =>
 				column.kind === "image-map"
-					? column.mapping.flatMap((entry) => entry.assetId ?? [])
+					? column.mapping.flatMap(caseImageMapAssets)
 					: [],
 			),
 		),
 	];
-	const rows = useReferencedAssetRows(assetIds);
+	const hasRetainedPaths =
+		assetIds.length > 0 && !!doc.appSettings.retainedMediaPlacements?.length;
+	const exactPaths = hasRetainedPaths || assetIds.some(isBuiltinIconRef);
+	const requested = hasRetainedPaths ? [...collectAssetRefs(doc)] : assetIds;
+	const rows = useReferencedAssetRows(requested);
 	const paths = assetIds.map((id) => {
 		const row = rows[id];
 		return [id, row ? mediaImageReference(row) : undefined] as const;
@@ -35,8 +46,20 @@ export function useImageReference(columns: readonly Column[]): ImageReference {
 	 * themselves change only when a row arrives, so the reference keys on them. */
 	const key = paths.map(([id, path]) => `${id}=${path ?? ""}`).join("|");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for the paths it joins
-	return useMemo(() => {
-		const byId = new Map<MediaAssetId, string | undefined>(paths);
-		return (assetId: MediaAssetId) => byId.get(assetId);
+	const ordinary = useMemo(() => {
+		const byId = new Map(paths);
+		return (assetId: (typeof assetIds)[number]) => byId.get(assetId);
 	}, [key]);
+	const physicalKey = exactPaths
+		? JSON.stringify(
+				requested.map((id) => [id, rows[id] === undefined, rows[id]]),
+			)
+		: "";
+	// biome-ignore lint/correctness/useExhaustiveDependencies: physicalKey covers the requested rows
+	const physical = useMemo(
+		() =>
+			exactPaths ? installedImageReferences(doc, requested, rows) : undefined,
+		[doc, exactPaths, physicalKey],
+	);
+	return physical ?? ordinary;
 }

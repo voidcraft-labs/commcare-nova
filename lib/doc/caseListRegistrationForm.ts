@@ -7,12 +7,9 @@
 // when it is off, because the slot's rule
 // (`CASE_LIST_REGISTRATION_REQUIRES_FORMS_READ_SEARCH`) reads the module,
 // and a two-batch flip would leave the first batch failing the gate.
-// Clearing it is the mirror image: a registration form on the menu makes
-// the module forms-first, which `FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE`
-// refuses, and a `#search/` read outside the forms of a menu whose forms
-// read the search is `INVALID_SEARCH_REF`, so the clear turns Forms read the
-// search off and drops the starting values read from the search in the same
-// batch. The carried-answer fields are the scaffold every editor offers: one
+// Clearing the action turns inline Search off and removes its Search-based
+// starting values. An ordinary registration entry has no query supplying those
+// values. The carried-answer fields are the scaffold every editor offers: one
 // field per Search field, seeded from `#search/<name>` and saved to the
 // field's property where it has one.
 
@@ -211,6 +208,13 @@ export function caseListRegistrationMutations(
 		];
 	}
 	const current = mod?.caseListRegistrationForm;
+	const {
+		kind: _kind,
+		formUuid: _form,
+		label: _label,
+		afterSubmit: _return,
+		...media
+	} = current?.kind === "after-empty-search" ? current : {};
 	const afterSubmit =
 		entry.afterSubmit ??
 		(current?.kind === "after-empty-search" && current.formUuid === formUuid
@@ -233,6 +237,7 @@ export function caseListRegistrationMutations(
 				caseListRegistrationForm: {
 					kind: "after-empty-search",
 					formUuid,
+					...media,
 					...(entry.label !== undefined && { label: entry.label }),
 					...(afterSubmit === "new-case" && { afterSubmit }),
 				},

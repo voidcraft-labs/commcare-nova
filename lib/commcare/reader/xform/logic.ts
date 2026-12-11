@@ -367,10 +367,13 @@ function readBindLogic(
 				push("validate", logic.constraint, "constraint", CONSTRAINT);
 			else {
 				field.scalarCheck = folded.check;
-				if (folded.authored === undefined)
-					cursor.take({ element, attribute: "constraint" }, X.scalarCheck)
-						.value;
-				else push("validate", folded.authored, "constraint", CONSTRAINT);
+				field.scalarConstraint = {
+					element,
+					original: logic.constraint,
+					authored: folded.authored,
+				};
+				if (folded.authored !== undefined)
+					push("validate", folded.authored, "constraint", CONSTRAINT);
 			}
 		} else if (!CONTAINER_KINDS.has(kind))
 			cursor.refuse(

@@ -24,6 +24,7 @@ import { Immer } from "immer";
 import { v7 } from "uuid";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { createHqSourceFlagReader } from "@/lib/commcare/client";
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import {
 	type HqAlignedModule,
 	type HqAppReading,
@@ -39,6 +40,7 @@ import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { wirePathFor } from "@/lib/commcare/multimedia/assetWirePath";
 import {
 	heldAppOf,
+	knownUnwrittenSearchIndexingOf,
 	type ReadDraft,
 	type ReaderInput,
 	type ReaderLookupCatalog,
@@ -130,6 +132,8 @@ export interface LaneDeclaration {
 }
 
 export interface LaneReadInput {
+	/** The synthetic HQ project that served these replies, when it has a named runtime behavior. */
+	readonly sourceDomain?: string;
 	/** The Nova app id the reading mints or matches under: the corpus document's `doc.appId`,
 	 *  which for an `hq-authored` document is the base's id, as a targeted document's is its own. */
 	readonly appId: string;
@@ -138,6 +142,13 @@ export interface LaneReadInput {
 	 *  paths of a base's held files under `hqAuthored` (`storedDocument`). Absent for a base's first reading,
 	 *  which has no document yet. */
 	readonly document?: unknown;
+	/** A read back's: the overlay keys of the publish of Nova's that left the state read (the corpus's
+	 *  `<import>.ownership.json`, `proof/checks/proof6.py::publish_ownership`), which production's re-read
+	 *  is told from the deployment's baseline (`lib/deployment/hqChanges/readings.ts`). Absent where no
+	 *  publish of Nova's left it, which tells the reading nothing. */
+	readonly ownership?: {
+		readonly profileCustomProperties: readonly string[];
+	};
 	/** HQ's answers, as the unit recorded them or `proof/hq-apps/` retains them. */
 	readonly source: RetainedHqAnswer;
 	readonly application: RetainedHqAnswer;
@@ -150,11 +161,17 @@ export interface LaneReadInput {
 		readonly all: RetainedHqAnswer;
 		readonly flagged?: RetainedHqAnswer;
 		readonly caseListActions?: RetainedHqAnswer;
+		readonly advancedCaseSearch?: RetainedHqAnswer;
 	};
 	/** Required for `identity: "mint"`: HQ's own project data answers, and its files. */
 	readonly projectData?: {
 		readonly lookupTables: RetainedHqAnswer;
+		readonly workerRestore?: {
+			readonly username: string;
+			readonly answer: RetainedHqAnswer;
+		};
 		readonly lookupDefinitions?: Readonly<Record<string, RetainedHqAnswer>>;
+		readonly lookupPages?: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly fixtureDetails?: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly fixtureRows: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly locationTypes?: RetainedHqAnswer;
@@ -548,6 +565,7 @@ async function firstReading(
 		key: {
 			projectId: "proof-lane",
 			...LANE_TARGET,
+			domain: input.sourceDomain ?? LANE_TARGET.domain,
 			remoteAppId: remoteAppIdOf(input.application),
 		},
 		readingId: LANE_READING_ID,
@@ -988,15 +1006,30 @@ async function readBack(
 
 	let reading = await readHqAppForReading(
 		creds,
-		LANE_TARGET.domain,
+		input.sourceDomain ?? LANE_TARGET.domain,
 		remoteAppId,
 	);
 	if (reading.kind === "changed")
-		reading = await readHqAppForReading(creds, LANE_TARGET.domain, remoteAppId);
+		reading = await readHqAppForReading(
+			creds,
+			input.sourceDomain ?? LANE_TARGET.domain,
+			remoteAppId,
+		);
 	if (reading.kind !== "read") return account(readingStop(reading));
 	const { source, modules } = reading;
 
-	const readFlag = createHqSourceFlagReader(creds, LANE_TARGET.domain);
+	const readFlag = createHqSourceFlagReader(
+		creds,
+		input.sourceDomain ?? LANE_TARGET.domain,
+	);
+	let advancedCaseSearchApplied: boolean | undefined;
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
+		const flag = await readFlag("advanced-case-search");
+		if (flag.kind === "not-a-member") return account(atApp("not-a-member"));
+		if (flag.kind === "failed")
+			return account(atApp(hqReadCircumstance(flag.failure)));
+		advancedCaseSearchApplied = flag.kind === "applied";
+	}
 	let caseListActionsApplied: boolean | undefined;
 	if (sourceUsesCaseListActionSetting(source.raw)) {
 		const flag = await readFlag("no-matches-registration");
@@ -1017,11 +1050,20 @@ async function readBack(
 	const { doc } = stored;
 	const files = mediaIndexOf(stored, input.servedMedia);
 	const levels = levelsAsPublished(doc);
+	/* The source read is what HQ held after that publish, as a baseline is. */
+	const unwrittenSearchIndexing =
+		input.ownership === undefined
+			? undefined
+			: knownUnwrittenSearchIndexingOf(
+					doc,
+					input.ownership.profileCustomProperties,
+					source,
+				);
 	const readerInput: ReaderInput = {
 		appId: input.appId,
 		target: {
 			origin: COMMCARE_SERVERS[LANE_TARGET.server].baseUrl,
-			domain: LANE_TARGET.domain,
+			domain: input.sourceDomain ?? LANE_TARGET.domain,
 		},
 		source,
 		modules,
@@ -1045,11 +1087,17 @@ async function readBack(
 		recordDialect: recordDialectRoundTrip,
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
+		...(unwrittenSearchIndexing !== undefined && {
+			knownUnwrittenSearchIndexing: unwrittenSearchIndexing,
+		}),
 		held: heldAppOf(doc),
 	};
 	const discovery = sourceFactoryReads({
 		creds,
-		domain: LANE_TARGET.domain,
+		domain: input.sourceDomain ?? LANE_TARGET.domain,
 		working: reading,
 		source,
 	});

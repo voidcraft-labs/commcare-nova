@@ -10,6 +10,44 @@ from proof.matrix import ops
 WEB_APPS_LOGO = "hq_logo_web_apps"
 
 
+def case_list_image_override(authoring, app_id):
+    from lxml import etree
+
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+    from proof.matrix.variants.menus_and_case_lists import case_list_icon_column_over_values
+
+    case_list_icon_column_over_values(authoring, app_id)
+    path = "jr://file/commcare/image/status-override.png"
+    _pages.attach_media(authoring, app_id, path)
+    _pages.save_form_media(authoring, app_id, 0, 0, image=path)
+    app = operations.held_app(authoring.state, app_id)
+    suite = etree.fromstring(app.create_suite())
+    [key] = suite.xpath("./detail[@id='m0_case_short']/field/template[@form='image']//variable[@name='ka']/locale/@id")
+    _pages.save_ui_translations(authoring, app_id, {"en": {**app.translations.get("en", {}), key: path}})
+    kept = operations.held_app(authoring.state, app_id)
+    assert parse_app_strings(kept.create_app_strings("en"))[key] == path
+    assert path in kept.all_media_paths()
+    assert kept.modules[0].case_details.short.columns[5].enum[1].value["en"].endswith("/active.png")
+
+
+def unmapped_generated_form_recording(authoring, app_id):
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+
+    carried = "jr://file/commcare/audio/data/animal_name.mp3"
+    omitted = "jr://file/commcare/audio/data/unmapped-form-recording.mp3"
+    key = "forms.m0f0.audio"
+    _pages.save_form_media(authoring, app_id, 0, 0, audio=carried)
+    ops.set_json(authoring, app_id, "/translations", {"en": {key: omitted}})
+    app = operations.held_app(authoring.state, app_id)
+    assert parse_app_strings(app.create_app_strings("en"))[key] == omitted
+    assert carried in app.all_media_paths()
+    assert omitted not in app.all_media_paths()
+
+
 def menu_icon_override_with_only_a_map_entry(authoring, app_id):
     _menu_icon_override_with_form_carrier(authoring, app_id, None)
 
@@ -23,6 +61,21 @@ def menu_icon_override_with_carrier_outside_named_profile(authoring, app_id):
     ops.set_json(authoring, app_id, "/build_profiles", {
         "english": {"doc_type": "BuildProfile", "name": "English", "langs": ["en"]},
     })
+
+
+def case_list_image_override_holding_a_nul(authoring, app_id):
+    """The active image map key's English override holds a NUL, which HQ's build writes as stored."""
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+
+    case_list_image_override(authoring, app_id)
+    app = operations.held_app(authoring.state, app_id)
+    english = dict(app.translations["en"])
+    [key] = [key for key, value in english.items() if value == "jr://file/commcare/image/status-override.png"]
+    english[key] = "jr://file/commcare/image/status\x00override.png"
+    ops.set_json(authoring, app_id, "/translations", {**app.translations, "en": english})
+    kept = operations.held_app(authoring.state, app_id)
+    assert parse_app_strings(kept.create_app_strings("en"))[key] == english[key]
 
 
 def _menu_icon_override_with_form_carrier(authoring, app_id, carrier_language):
@@ -53,6 +106,44 @@ def _menu_icon_override_with_form_carrier(authoring, app_id, carrier_language):
         assert parse_app_strings(app.create_app_strings("en"))[key] == path
         assert path not in app.all_media_paths(lang="en")
         assert (path in app.all_media_paths()) == (carrier_language is not None)
+
+
+def menu_icon_override_naming_a_pruned_map_key(authoring, app_id):
+    """The English menu icon names a mapped key outside ``jr://file/`` no ordinary carrier requests."""
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+
+    mapped = "jr://file/commcare/image/data/animal_name.png"
+    pruned = "commcare/image/data/animal_name.png"
+    app = operations.held_app(authoring.state, app_id)
+    entries = {path: item.to_json() for path, item in app.multimedia_map.items()}
+    ops.set_json(authoring, app_id, "/multimedia_map", {**entries, pruned: entries[mapped]})
+    key = "modules.m0.icon"
+    ops.set_json(authoring, app_id, "/translations", {"en": {key: pruned}})
+    with authoring.step("variant:pruned-menu-icon-source"):
+        app = operations.held_app(authoring.state, app_id)
+        assert app.multimedia_map[pruned].media_type == "CommCareImage"
+        assert app.modules[0].uses_image()
+        assert parse_app_strings(app.create_app_strings("en"))[key] == pruned
+        assert pruned not in app.all_media_paths()
+
+
+def menu_icon_override_with_an_empty_first_line(authoring, app_id):
+    """The English menu icon holds nothing before a carriage return, then a mapped path."""
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+
+    app = operations.held_app(authoring.state, app_id)
+    [path] = [value for value in app.modules[0].media_image.values() if value]
+    key = "modules.m0.icon"
+    value = "\r" + path
+    ops.set_json(authoring, app_id, "/translations", {"en": {key: value}})
+    with authoring.step("variant:menu-icon-empty-first-line-source"):
+        app = operations.held_app(authoring.state, app_id)
+        assert app.modules[0].uses_image()
+        # HQ writes the carriage return as stored; Core ends the line there and defines no string.
+        assert f"\n{key}={value}\n" in "\n" + app.create_app_strings("en")
+        assert parse_app_strings(app.create_app_strings("default"))[key] == value
 
 
 def menu_audio_override_with_only_a_map_entry(authoring, app_id):
@@ -107,6 +198,86 @@ def menu_audio_override_with_a_nonfile_value(authoring, app_id):
         "en": "jr://file/commcare/audio/data/animal_name.mp3",
     })
     ops.set_json(authoring, app_id, "/translations", {"en": {"modules.m0.audio": "not-an-installation-file"}})
+
+
+def _app_strings_media_address(authoring, app_id, key, address):
+    """``address`` saved for ``key`` on the App Strings page, as HQ's build then writes it into English."""
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+
+    _pages.save_ui_translations(authoring, app_id, {"en": {key: address}})
+    app = operations.held_app(authoring.state, app_id)
+    assert app.translations["en"][key] == address
+    assert parse_app_strings(app.create_app_strings("en"))[key] == address
+    return app
+
+
+def menu_icon_named_by_a_bare_word(authoring, app_id):
+    """The menu's icon string names no file, mount or network address, so no worker loads an image."""
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.icon", "not-an-installation-file")
+    assert "not-an-installation-file" not in app.multimedia_map
+
+
+def menu_icon_at_a_server_path(authoring, app_id):
+    """The menu's icon string is a path on a server, which neither Web Apps' media map nor Android resolves."""
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.icon", "/hq/multimedia/file/missing.png")
+    assert "/hq/multimedia/file/missing.png" not in app.multimedia_map
+
+
+def menu_icon_under_an_unknown_mount(authoring, app_id):
+    """The menu's icon string names a reference root Core does not mount."""
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.icon", "jr://unmapped/icon.png")
+    assert "jr://unmapped/icon.png" not in app.multimedia_map
+
+
+def menu_recording_without_relative_context(authoring, app_id):
+    """The menu's spoken label string is a relative path, which Android has no menu context to resolve."""
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.audio", "./recording.mp3")
+    assert app.modules[0].media_audio["en"] in app.multimedia_map
+
+
+def form_recording_without_relative_context(authoring, app_id):
+    """The first form's spoken label string is a relative path, which Android has no menu context to resolve."""
+    app = _app_strings_media_address(authoring, app_id, "forms.m0f0.audio", "./visit.mp3")
+    assert app.modules[0].forms[0].media_audio["en"] in app.multimedia_map
+
+
+def menu_icon_through_the_android_media_mount(authoring, app_id):
+    """The menu's icon string names Android's media mount (``jr://media/site/menu.png``), and the first form's
+    ordinary icon installs the file that mount reaches (``commcare/media/site/menu.png``)."""
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+
+    installed = "jr://file/commcare/media/site/menu.png"
+    held = operations.held_app(authoring.state, app_id)
+    item = held.multimedia_map[held.modules[0].forms[0].media_image["en"]].to_json()
+    ops.set_json(authoring, app_id, "/multimedia_map/jr:~1~1file~1commcare~1media~1site~1menu.png", item)
+    _pages.save_form_media(authoring, app_id, 0, 0, image=installed)
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.icon", "jr://media/site/menu.png")
+    assert app.modules[0].forms[0].media_image["en"] == installed
+    assert installed in app.all_media_paths()
+
+
+def menu_recording_with_a_mixed_case_file_prefix(authoring, app_id):
+    """The menu's spoken label string spells the first form's installed recording with ``JR://FILE/``, which
+    Android's file factory accepts and HQ's media map does not name."""
+    _menu_recording_alias_of_the_form_recording(authoring, app_id, "JR://FILE/commcare/audio/")
+
+
+def menu_recording_with_an_internal_relative_segment(authoring, app_id):
+    """The menu's spoken label string reaches the first form's installed recording through a ``./`` segment."""
+    _menu_recording_alias_of_the_form_recording(authoring, app_id, "jr://file/commcare/audio/./")
+
+
+def _menu_recording_alias_of_the_form_recording(authoring, app_id, prefix):
+    from proof.hq import operations
+
+    ordinary = operations.held_app(authoring.state, app_id).modules[0].forms[0].media_audio["en"]
+    assert ordinary.startswith("jr://file/commcare/audio/")
+    address = prefix + ordinary.removeprefix("jr://file/commcare/audio/")
+    app = _app_strings_media_address(authoring, app_id, "modules.m0.audio", address)
+    assert address not in app.multimedia_map and ordinary in app.all_media_paths()
 
 
 def translation_overrides_a_detail_tab_title(authoring, app_id):

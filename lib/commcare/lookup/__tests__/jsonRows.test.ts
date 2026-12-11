@@ -13,6 +13,7 @@ import {
 	lookupMemberIdSchema,
 	lookupRowIdSchema,
 } from "@/lib/domain/lookupIds";
+import { storedLookupRowContentSchema } from "@/lib/lookup/schema";
 import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
@@ -105,6 +106,55 @@ describe("a lookup table in CommCare HQ's JSON shape", () => {
 		);
 		expect(Object.hasOwn(absent.fields, "__proto__")).toBe(false);
 		expect(absent.fields.name).toEqual([{ value: "", properties: {} }]);
+	});
+
+	it("preserves a restored occurrence detail without adding it to the definition", () => {
+		const content = lookupJsonRowContent(
+			naming,
+			row({
+				attributes: { [CODE]: "v1" },
+				occurrences: {
+					[ALIAS]: [
+						{
+							text: "Clinic",
+							properties: {},
+							restoredAttributes: { zone: " valley " },
+						},
+						{ text: "Dispensary", properties: {} },
+					],
+				},
+			}),
+		);
+		expect(
+			Object.getOwnPropertyDescriptor(content.fields, "__proto__")?.value,
+		).toEqual([
+			{ value: "Clinic", properties: { zone: " valley " } },
+			{ value: "Dispensary", properties: {} },
+		]);
+		expect(lookupJsonDefinition(naming).fields[1].properties).toEqual(["lang"]);
+	});
+
+	it("keeps an own source detail named like an Object prototype member", () => {
+		const content = storedLookupRowContentSchema.parse({
+			attributes: { [CODE]: "v1" },
+			occurrences: {
+				[ALIAS]: [
+					{
+						text: "Clinic",
+						properties: {},
+						restoredAttributes: Object.fromEntries([
+							["__proto__", "preserved"],
+						]),
+					},
+				],
+			},
+		});
+		const sent = lookupJsonRowContent(naming, row(content));
+		const field = Object.getOwnPropertyDescriptor(sent.fields, "__proto__")
+			?.value[0];
+		expect(
+			Object.getOwnPropertyDescriptor(field.properties, "__proto__")?.value,
+		).toBe("preserved");
 	});
 
 	it("refuses a row missing a declared detail", () => {

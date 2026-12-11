@@ -39,12 +39,13 @@ import {
 	type ModuleExpressionContexts,
 	moduleExpressionContexts,
 } from "../../expressionContext";
+import type { ColumnFieldWordOf } from "../../wireIdentity";
 import { w } from "../../xpath/wire/builders";
 import { toWire } from "../../xpath/wire/fromExpression";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
 import { classifyRelatedCaseSearchExpression } from "../case-search/relatedCaseProjection";
-import { columnPropertyPath } from "../wire";
+import { columnPropertyPath, hqColumnFieldText } from "../wire";
 import { bindCaseTextVariables, caseTextKeyVariants } from "./calculationText";
 import {
 	intervalColumnDisplayXpath,
@@ -56,7 +57,11 @@ import {
 	inlineResultPropertyWire,
 	ownInlineResultProperty,
 } from "./inlineResultProperty";
-import { resultDetailTextWire } from "./resultDetailText";
+import {
+	resultCalculationChoice,
+	resultCalculationExpressionWire,
+	resultDetailTextWire,
+} from "./resultDetailText";
 
 /**
  * HQ's `XPathEnum` builder discovers a `translatable-enum` column's variables
@@ -141,6 +146,7 @@ export function hqExpressionField(
 		lookupNaming,
 	),
 	rewrites?: RewriteControl,
+	resultRewrites?: RewriteControl,
 ): WireExpr {
 	if (column.kind === "calculated") {
 		const inlineProperty = ownInlineResultProperty(column, mod.caseType);
@@ -159,6 +165,40 @@ export function hqExpressionField(
 					: !("onList" in branch) || branch.onList !== true)
 			)
 				return resultDetailTextWire(branch);
+		}
+		if (column.searchResultCalculation) {
+			const { expression, searchOnly } = column.searchResultCalculation;
+			const options = {
+				columnUuid: column.uuid,
+				menu: mod,
+				expressions,
+				bindings: {
+					...detailBindings(doc, mod),
+					lookup: {
+						naming: lookupNaming ?? identityLookupWireNaming(),
+						instanceScope: "suite" as const,
+					},
+				},
+				target: "hq-json" as const,
+				rewrites,
+			};
+			const result = resultCalculationExpressionWire(expression, {
+				...options,
+				branch: "search-result",
+				rewrites: resultRewrites,
+			});
+			const branch = searchOnly
+				? result
+				: resultCalculationChoice(
+						result,
+						resultCalculationExpressionWire(column.expression, options),
+					);
+			return column.texts
+				? bindCaseTextVariables(
+						branch,
+						caseTextKeyVariants(branch, column.texts),
+					)
+				: branch;
 		}
 		if (effectiveCaseSearchConfig(mod) !== undefined) {
 			const related = classifyRelatedCaseSearchExpression(
@@ -247,6 +287,7 @@ export function hqExpressionFieldText(
 		lookupNaming,
 	),
 	rewrites?: RewriteControl,
+	resultRewrites?: RewriteControl,
 ): string {
 	try {
 		return serializeWire(
@@ -258,6 +299,7 @@ export function hqExpressionFieldText(
 				lookupNaming,
 				expressions,
 				rewrites,
+				resultRewrites,
 			),
 			{ target: "hq-json", interpolation: "none" },
 		).text;
@@ -293,6 +335,21 @@ function canonicalJson(value: unknown): string {
 	return JSON.stringify(value) ?? "null";
 }
 
+export function shortListPropertyText(
+	module: Pick<Module, "caseListConfig">,
+	column: Column,
+	property: string,
+	columnFieldWord?: ColumnFieldWordOf,
+): string {
+	return hqColumnFieldText(
+		property,
+		columnFieldWord?.(column.uuid, "short"),
+		module.caseListConfig?.tile?.alternatePropertyColumns?.includes(
+			column.uuid,
+		),
+	);
+}
+
 /**
  * The options of a module's order plan. `mediaOn` is whether the export
  * carries a media manifest; the validator and Preview pass `true`, the plan of every production export. Readers 1 and 2 pass their
@@ -307,11 +364,16 @@ export function caseListOrderOptions(
 	mediaOn: boolean,
 	lookupNaming?: LookupWireNaming,
 	columnRewrites?: ColumnRewrites,
+	columnFieldWord?: ColumnFieldWordOf,
 ): CaseListOrderOptions {
 	const expressions = moduleExpressionContexts(doc, mod.uuid, lookupNaming);
 	const caseTypes = effectiveCaseTypes(doc);
 	return {
 		mediaOn,
+		...(mod.caseListConfig?.tile?.namedSlots !== undefined && {
+			propertyJoinText: (column, property) =>
+				shortListPropertyText(mod, column, property, columnFieldWord),
+		}),
 		relatedProperties: (via) =>
 			propertiesReachedByColumn({ via }, mod.caseType, caseTypes),
 		sortType: (sort) =>
@@ -341,6 +403,7 @@ export function caseListOrderOptions(
 				lookupNaming,
 				expressions,
 				columnRewrites?.(column.uuid),
+				columnRewrites?.(column.uuid, "search-result"),
 			),
 	};
 }
@@ -371,7 +434,10 @@ function orderValueType(
 
 /** The reader's control over one calculated column's print, by the column's UUID, asked once
  *  per print; undefined where the column prints as an export prints it. */
-export type ColumnRewrites = (columnUuid: string) => RewriteControl | undefined;
+export type ColumnRewrites = (
+	columnUuid: string,
+	branch?: "search-result",
+) => RewriteControl | undefined;
 
 /**
  * The plan of one module's list, over the module's effective case type
@@ -383,6 +449,7 @@ export function moduleCaseListOrderPlan(
 	doc: BlueprintDoc,
 	mediaOn: boolean,
 	lookupNaming?: LookupWireNaming,
+	columnFieldWord?: ColumnFieldWordOf,
 ): CaseListOrderPlan {
 	const config = mod.caseListConfig;
 	if (config === undefined) return EMPTY_CASE_LIST_ORDER_PLAN;
@@ -392,6 +459,13 @@ export function moduleCaseListOrderPlan(
 	return caseListOrderPlan(
 		config,
 		caseProperties,
-		caseListOrderOptions(mod, doc, mediaOn, lookupNaming),
+		caseListOrderOptions(
+			mod,
+			doc,
+			mediaOn,
+			lookupNaming,
+			undefined,
+			columnFieldWord,
+		),
 	);
 }

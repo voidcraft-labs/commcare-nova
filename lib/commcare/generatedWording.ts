@@ -9,16 +9,22 @@ import {
 	effectiveCaseSearchConfig,
 	localizeTranslationUnit,
 	makeTranslationUnitId,
-	projectedModulePreorder,
 	snapshotTranslationUnits,
 	type TranslationUnitId,
+	workerModuleOrder,
 } from "@/lib/domain";
 import {
 	type GeneratedWordingRole,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
-import { searchInputRequestKey } from "@/lib/domain/modules";
+import {
+	menuFormUuidsOf,
+	menuWithInheritedCaseSettings,
+} from "@/lib/domain/listedForms";
+import {
+	searchHeadingWordingKeys,
+	searchInputRequestKey,
+} from "@/lib/domain/modules";
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import type { EmissionPlan } from "./emissionPlan";
 import type { ExpandOptions } from "./expander";
@@ -34,8 +40,8 @@ import { buildLongDetail } from "./suite/case-list/longDetail";
 import { buildShortDetail } from "./suite/case-list/shortDetail";
 import { moduleUsesInlineSearch } from "./suite/case-search/inlineSearch";
 import {
-	groupedSearchWire,
 	searchGroupLocaleId,
+	searchRowsWire,
 } from "./suite/case-search/searchGroups";
 import { formSubmitLabelLocaleId } from "./suite/formStrings";
 
@@ -65,13 +71,19 @@ export function generatedWordingKeys(
 ): Map<string, TranslationUnitId> {
 	const keys = new Map<string, TranslationUnitId>();
 	const units = snapshotTranslationUnits(authored);
-	const register = (key: string, owner: string, role: GeneratedWordingRole) => {
-		const unit = generatedWordingId(owner, role);
+	const register = (
+		key: string,
+		owner: string,
+		role: GeneratedWordingRole,
+		...slot: string[]
+	) => {
+		const unit = generatedWordingId(owner, role, ...slot);
 		const held = units.get(unit);
 		if (held && !held.generated?.dormant) keys.set(key, unit);
 	};
 
 	register("cchq.case", "app", "caseTitle");
+	register("lang.current", "app", "detailLanguage");
 	for (const [key, unit] of appNameWordingKeys(authored)) keys.set(key, unit);
 	// The archive and reader are already walking every detail. For an HQ
 	// import file, only derive details (and search checks) whose
@@ -92,7 +104,9 @@ export function generatedWordingKeys(
 					(unit.owner.kind === "module" &&
 						(unit.generated.role === "caseDetailTabTitle" ||
 							unit.generated.role === "searchDetailTabTitle" ||
-							unit.generated.role === "lookupResultHeading"))
+							unit.generated.role === "lookupResultHeading" ||
+							unit.generated.role === "caseSortName" ||
+							unit.generated.role === "searchSortName"))
 				)
 					detailModules.add(unit.owner.moduleUuid);
 				if (
@@ -104,7 +118,7 @@ export function generatedWordingKeys(
 		}
 	}
 	const doc = plan.doc;
-	for (const [m, moduleUuid] of projectedModulePreorder(doc).entries()) {
+	for (const [m, moduleUuid] of workerModuleOrder(doc).entries()) {
 		const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 		if (!mod) throw new Error("The menu or its source is missing.");
 		const menu = `m${m}`;
@@ -153,23 +167,26 @@ export function generatedWordingKeys(
 				"searchDescription",
 			);
 			const list = mod.caseListConfig;
-			if (list?.searchInputGroups && effectiveCaseSearchConfig(mod))
-				for (const group of groupedSearchWire(
-					list.searchInputs,
-					list.searchInputGroups,
-				))
-					register(
-						searchGroupLocaleId(menu, group.key),
-						group.uuid,
-						"searchGroupHeading",
-					);
+
 			const searchChecks =
 				projection &&
 				searchModules.has(moduleUuid) &&
 				effectiveCaseSearchConfig(mod)
 					? generatedSearchChecks(authored, moduleUuid, projection.lookupNaming)
 					: undefined;
-			for (const input of mod.caseListConfig?.searchInputs ?? []) {
+			for (const row of searchRowsWire(
+				list?.searchInputs ?? [],
+				list?.searchInputGroups,
+			)) {
+				if (row.kind === "heading") {
+					register(
+						searchGroupLocaleId(menu, row.group.labelKey),
+						row.group.uuid,
+						"searchGroupHeading",
+					);
+					continue;
+				}
+				const { input } = row;
 				const prefix = `search_property.${menu}.${searchInputRequestKey(input)}`;
 				register(prefix, input.uuid, "promptLabel");
 				register(`${prefix}.hint`, input.uuid, "promptHint");
@@ -181,6 +198,34 @@ export function generatedWordingKeys(
 						"promptValidation",
 					);
 			}
+			if (list !== undefined)
+				for (const key of searchHeadingWordingKeys(list, {
+					activeValidationCaptions:
+						searchChecks === undefined
+							? undefined
+							: new Set(searchChecks.keys()),
+				}).keys())
+					register(
+						searchGroupLocaleId(menu, key),
+						moduleUuid,
+						"searchGroupLookupWording",
+						key,
+					);
+		}
+		const listing = doc.modules[moduleUuid].formsFromMenu;
+		if (listing) {
+			const visible = new Set(menuFormUuidsOf(doc, moduleUuid));
+			for (const [f, formUuid] of orderedFormUuids(
+				doc,
+				listing.menuUuid,
+			).entries())
+				if (visible.has(formUuid))
+					register(
+						formSubmitLabelLocaleId(m, f),
+						formUuid,
+						"submitButton",
+						moduleUuid,
+					);
 		}
 		for (const [f, formUuid] of orderedFormUuids(doc, moduleUuid).entries()) {
 			register(`forms.${menu}f${f}`, formUuid, "formTitle");
@@ -221,7 +266,7 @@ export function generatedWordingOverrides(
 		if (entries)
 			for (const [key, id] of keys) {
 				const entry = ownRecordValue(entries, id);
-				if (!entry) continue;
+				if (!entry || entry.value === "") continue;
 				const unit = units.get(id);
 				if (!unit?.generated || unit.generated.dormant) continue;
 				const localized = presentedSearchWording(

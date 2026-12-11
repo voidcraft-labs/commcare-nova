@@ -3,8 +3,13 @@ import type {
 	LookupFixtureRow,
 } from "@/lib/lookup/types";
 import type { HqFixtureRow } from "../hq/lookupTables";
-import { type LookupTableWireNaming, lookupWireNaming } from "./naming";
-import { workerFixtureRow } from "./row";
+import { lookupDeclarationProperties } from "./declarations";
+import { lookupJsonRowContent } from "./jsonRows";
+import {
+	type LookupTableWireNaming,
+	lookupCarrierDeclarations,
+	lookupWireNaming,
+} from "./naming";
 import { streamingLookupRowsDigest } from "./rowsDigest";
 
 export interface ExpectedLookupData {
@@ -13,6 +18,10 @@ export interface ExpectedLookupData {
 	isGlobal: boolean;
 	fields: readonly string[];
 	fieldProperties: Readonly<Record<string, readonly string[]>>;
+	exactFieldDeclarations?: readonly {
+		readonly name: string;
+		readonly properties: readonly string[];
+	}[];
 	attributes: readonly string[];
 }
 
@@ -22,25 +31,7 @@ export function intendedHqRow(
 	naming: LookupTableWireNaming,
 	row: LookupFixtureRow,
 ): HqFixtureRow {
-	const tree = workerFixtureRow(naming, row);
-	const fields: Record<
-		string,
-		{ value: string; properties: Readonly<Record<string, string>> }[]
-	> = Object.create(null);
-	for (const col of naming.columns) fields[col.wireName] = [];
-	for (const child of tree.children)
-		fields[child.name].push({
-			value: child.value,
-			properties: child.attributes,
-		});
-	/* A repeated column a row holds no list of is a field CommCare HQ's row
-	 * does not hold at all. The worker fixture writes it as one empty element,
-	 * as HQ's restore does (`fixturegenerators.py::ItemListsProvider.to_xml`),
-	 * so the tree alone reads it as an empty value; HQ's row keeps no key. */
-	for (const col of naming.columns)
-		if (col.repeated && row.occurrences?.[col.id] === undefined)
-			delete fields[col.wireName];
-	return { id: row.id, fields, itemAttributes: tree.attributes };
+	return { id: row.id, ...lookupJsonRowContent(naming, row) };
 }
 
 export function expectedLookupData(
@@ -48,18 +39,19 @@ export function expectedLookupData(
 	count: number,
 	digest: string,
 ): ExpectedLookupData {
+	const declarations = lookupCarrierDeclarations(naming);
 	return {
 		count,
 		digest,
 		isGlobal: naming.distribution !== "assigned",
-		fields: naming.columns.map((c) => c.wireName),
-		fieldProperties: Object.fromEntries(
-			naming.columns.map((c) => [
-				c.wireName,
-				(c.properties ?? []).map((p) => p.wireName),
-			]),
-		),
-		attributes: (naming.attributes ?? []).map((a) => a.wireName),
+		fields: declarations.fields.map(({ name }) => name),
+		fieldProperties: lookupDeclarationProperties(declarations.fields),
+		...(naming.sourceDeclarations?.fields && {
+			exactFieldDeclarations: declarations.fields.map(
+				({ name, properties }) => ({ name, properties }),
+			),
+		}),
+		attributes: declarations.rowAttributes,
 	};
 }
 

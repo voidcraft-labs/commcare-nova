@@ -1,5 +1,6 @@
 /** Which forms a worker can reach from one particular menu. Ownership remains in formOrder. */
 import type { BlueprintDoc } from "./blueprint";
+import { emptyCaseListConfig } from "./emptyCaseListConfig";
 import type { Form } from "./forms";
 import type { Module } from "./modules";
 import { isDeeplySettled } from "./settled";
@@ -11,10 +12,18 @@ export type PreparedMenuForm = Pick<Form, "type"> & {
 	readonly formUuid: Uuid;
 };
 
+/** What `menuFormUuidsOf` reads: the document, or a menu source carrying its
+ *  menus and forms (`menuProjection.ts::PreviewMenuSource`). */
+type MenuFormSource = {
+	readonly modules: Readonly<Record<string, Module>>;
+	readonly forms: Readonly<Record<string, Form>>;
+	readonly formOrder: Readonly<Record<string, readonly Uuid[]>>;
+};
+
 /** The module's menu forms, in order: every form of the module except its
  *  case list registration form. */
 export function menuFormUuidsOf(
-	doc: MenuFormDoc,
+	doc: MenuFormSource,
 	moduleUuid: Uuid,
 	prepared?: PreparedMenuForm,
 ): Uuid[] {
@@ -95,8 +104,8 @@ export function sourceMenuOfListedForm(
 	return route.formsFromMenu?.menuUuid ?? routeMenuUuid;
 }
 
-/** The settings of the route's actual list. The source supplies the type and selection
- * cardinality. The route owns its columns, search, ordering and display conditions. */
+/** The source supplies the list's record types and selection cardinality.
+ * The route owns its columns, search, ordering and display conditions. */
 export function menuWithInheritedCaseSettings(
 	doc: Pick<BlueprintDoc, "modules">,
 	uuid: Uuid,
@@ -110,9 +119,12 @@ export function menuWithInheritedCaseSettings(
 	return {
 		...route,
 		caseType: source.caseType,
-		...(route.caseListConfig && {
+		...((route.caseListConfig ||
+			source.caseListConfig?.additionalCaseTypes?.length ||
+			source.caseListConfig?.selection) && {
 			caseListConfig: {
-				...route.caseListConfig,
+				...(route.caseListConfig ?? emptyCaseListConfig()),
+				additionalCaseTypes: source.caseListConfig?.additionalCaseTypes,
 				selection: source.caseListConfig?.selection,
 			},
 		}),
@@ -122,7 +134,10 @@ export function menuWithInheritedCaseSettings(
 /** Ownership for an ordinary menu, membership for a route. Some owned forms are reached
  * through search; callers that distinguish such forms can apply their own placed refusal. */
 export function routeContainsForm(
-	doc: Pick<BlueprintDoc, "formOrder" | "modules">,
+	doc: {
+		readonly modules: BlueprintDoc["modules"];
+		readonly formOrder: Readonly<Partial<Record<Uuid, readonly Uuid[]>>>;
+	},
 	moduleUuid: Uuid,
 	formUuid: Uuid,
 ): boolean {

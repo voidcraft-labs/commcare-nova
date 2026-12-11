@@ -27,12 +27,14 @@ type CaseSearchConfigPatch = NonNullable<
 const SETTINGS = [
 	"relatedRecordIdProperty",
 	"relatedRecords",
+	"resultRecordTypes",
 	"excludedOwnerIds",
 	"searchScreenTitle",
 	"searchScreenSubtitle",
 	"searchButtonDisplayCondition",
 	"workflow",
 	"formsReadSearch",
+	"inactiveFormsReadSearch",
 	"searchOnClear",
 	"requestOrder",
 ] as const satisfies readonly (keyof CaseSearchConfigPatch)[];

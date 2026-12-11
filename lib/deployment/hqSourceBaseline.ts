@@ -15,10 +15,15 @@
 
 import { translationKeyOwner } from "@/lib/commcare/appStringKeys";
 import {
+	NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS,
+	profileRequestsSearchIndexing,
+} from "@/lib/commcare/derivedProfile";
+import {
 	type HqMediaMapItem,
 	readMultimediaMap,
 	unreadableMediaIdentity,
 } from "@/lib/commcare/hq/mediaMap";
+import { offersSearch } from "@/lib/commcare/reader/menus/modules";
 import { servedSchemaPropertyDefault } from "@/lib/commcare/surface/schemaDefaults";
 import { withoutPathOnlyLogoRefs } from "@/lib/commcare/targetLogoRefs";
 import { ownedProfilePart } from "@/lib/commcare/targetOverlay";
@@ -62,6 +67,65 @@ function eachObject(list: unknown, visit: (item: JsonObject) => void): void {
 	for (const item of list) if (isObject(item)) visit(item);
 }
 
+/** A baseline written before this marker sorted preload keys. Its
+ * original order cannot be recovered from those source bytes alone. */
+export const ORDERED_PRELOAD_BASELINE_KEY = "__nova_ordered_preloads";
+
+function preloadMaps(form: unknown): readonly (JsonObject | undefined)[] {
+	const actions = isObject(form) ? form.actions : undefined;
+	if (!isObject(actions)) return [];
+	const loads = Array.isArray(actions.load_update_cases)
+		? actions.load_update_cases
+		: [];
+	return [actions.case_preload, actions.usercase_preload, ...loads].map(
+		(action) =>
+			isObject(action) && isObject(action.preload) ? action.preload : undefined,
+	);
+}
+
+function orderedPreloadKeys(form: unknown): readonly (readonly string[])[] {
+	return preloadMaps(form).map((map) => (map ? Object.keys(map) : []));
+}
+
+/** Namespaces for which a historical baseline no longer attests execution order. */
+export function unrecordedPreloadNamespaces(
+	source: unknown,
+): ReadonlySet<string> {
+	const namespaces = new Set<string>();
+	if (
+		!isObject(source) ||
+		source[ORDERED_PRELOAD_BASELINE_KEY] === true ||
+		!Array.isArray(source.modules)
+	)
+		return namespaces;
+	for (const menu of source.modules)
+		for (const form of formsOf(menu))
+			if (
+				isObject(form) &&
+				typeof form.xmlns === "string" &&
+				orderedPreloadKeys(form).some((keys) => keys.length > 1)
+			)
+				namespaces.add(form.xmlns);
+	return namespaces;
+}
+
+/** Canonical source text keeps the ordered map HQ turns into setvalues. */
+export function hqSourceBaselineText(source: unknown): string {
+	return canonicalJsonText(
+		source,
+		(path) =>
+			path[0] === "modules" &&
+			path[2] === "forms" &&
+			path[4] === "actions" &&
+			((path.length === 7 &&
+				(path[5] === "case_preload" || path[5] === "usercase_preload") &&
+				path[6] === "preload") ||
+				(path.length === 8 &&
+					path[5] === "load_update_cases" &&
+					path[7] === "preload")),
+	);
+}
+
 /**
  * The stored form of one app source read.
  *
@@ -87,7 +151,7 @@ export function normalizeHqAppSource(source: unknown):
 	| { readonly malformed: string } {
 	const read = normalizedHqAppSource(source);
 	if ("malformed" in read) return read;
-	const text = canonicalJsonText(read.normalized);
+	const text = hqSourceBaselineText(read.normalized);
 	return {
 		normalized: read.normalized,
 		text,
@@ -151,6 +215,15 @@ export function normalizedHqAppSource(
 	normalized._attachments = attachments;
 	delete normalized.admin_password;
 	delete normalized.admin_password_charset;
+	delete normalized[ORDERED_PRELOAD_BASELINE_KEY];
+	if (
+		normalized.modules.some((menu) =>
+			formsOf(menu).some((form) =>
+				orderedPreloadKeys(form).some((keys) => keys.length > 1),
+			),
+		)
+	)
+		normalized[ORDERED_PRELOAD_BASELINE_KEY] = true;
 	return { normalized };
 }
 
@@ -210,6 +283,20 @@ function ownedTranslations(
 		if (keys.length > 0) owned[language] = pick(entry, keys);
 	}
 	return owned;
+}
+
+function sourceOffersSearch(source: unknown): boolean {
+	return (
+		isObject(source) &&
+		Array.isArray(source.modules) &&
+		source.modules.some((menu) => isObject(menu) && offersSearch(menu))
+	);
+}
+
+export function sourceRequestsSearchIndexing(source: unknown): boolean {
+	// The old adopted-app ownership could omit the profile key before Nova
+	// held the result tree, so its effective request is compared on both reads.
+	return sourceOffersSearch(source) && profileRequestsSearchIndexing(source);
 }
 
 function project(
@@ -293,6 +380,8 @@ export type AppChangePart =
 			readonly name: string;
 			/** Its menu's name, from HQ's current read. */
 			readonly menuName: string;
+			/** A pre-cutover baseline discarded the native assignment order. */
+			readonly needsStartingValueOrderReview?: true;
 	  };
 
 /** Null, false, zero, an empty string, list or map. */
@@ -676,6 +765,8 @@ export function hqDiscardDigest(
 	removed: readonly RemovedHqFile[],
 	disclosure: "preview" | "complete" | "unavailable" = "preview",
 	layoutReplacements: readonly string[] = [],
+	listFirstSearchRemoval: readonly number[] = [],
+	listedSubmitWordingLoss: readonly string[] = [],
 ): string {
 	return canonicalJsonDigest({
 		v: 2,
@@ -684,6 +775,8 @@ export function hqDiscardDigest(
 		source,
 		removed: removed.map((file) => file.digest),
 		...(layoutReplacements.length > 0 && { layoutReplacements }),
+		...(listFirstSearchRemoval.length > 0 && { listFirstSearchRemoval }),
+		...(listedSubmitWordingLoss.length > 0 && { listedSubmitWordingLoss }),
 		disclosure,
 	});
 }
@@ -752,19 +845,26 @@ export function diffHqAppSource(input: {
 		...langsOf(input.baseline),
 		...langsOf(input.current),
 	]);
-	const before = project(
-		input.baseline,
-		input.ownership,
-		input.languageNames,
-		codes,
-	);
-	const after = project(
-		input.current,
-		input.ownership,
-		input.languageNames,
-		codes,
-	);
+	const compareSearchRequest =
+		input.languageNames === "target" &&
+		(sourceOffersSearch(input.baseline) || sourceOffersSearch(input.current));
+	const ownership = compareSearchRequest
+		? {
+				...input.ownership,
+				profileCustomProperties: input.ownership.profileCustomProperties.filter(
+					(key) =>
+						!(
+							NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS as readonly string[]
+						).includes(key),
+				),
+			}
+		: input.ownership;
+	const before = project(input.baseline, ownership, input.languageNames, codes);
+	const after = project(input.current, ownership, input.languageNames, codes);
 	const langs = langsOf(input.current);
+	const knowsPreloadOrder =
+		isObject(input.baseline) &&
+		input.baseline[ORDERED_PRELOAD_BASELINE_KEY] === true;
 	const parts: AppChangePart[] = [];
 
 	const fileChanges: AppChangePart[] = [];
@@ -813,11 +913,17 @@ export function diffHqAppSource(input: {
 			}
 			if (earlierForms.length !== currentForms.length) continue;
 			for (const [form, currentForm] of currentForms.entries()) {
+				const earlierOrder = orderedPreloadKeys(earlierForms[form]);
+				const needsStartingValueOrderReview =
+					!knowsPreloadOrder && earlierOrder.some((keys) => keys.length > 1);
 				if (
 					!equalUnderSchema(
 						formWithAttachment(earlierForms[form], before.attachments),
 						formWithAttachment(currentForm, after.attachments),
-					)
+					) ||
+					needsStartingValueOrderReview ||
+					(knowsPreloadOrder &&
+						!sameJson(earlierOrder, orderedPreloadKeys(currentForm)))
 				) {
 					parts.push({
 						kind: "form",
@@ -829,6 +935,9 @@ export function diffHqAppSource(input: {
 							form,
 						),
 						menuName,
+						...(needsStartingValueOrderReview && {
+							needsStartingValueOrderReview: true,
+						}),
 					});
 				}
 			}
@@ -843,7 +952,13 @@ export function diffHqAppSource(input: {
 		);
 	if (appKeysDiffer("name")) parts.push({ kind: "name" });
 	if (appKeysDiffer("languages")) parts.push({ kind: "languages" });
-	if (appKeysDiffer("settings")) parts.push({ kind: "settings" });
+	if (
+		appKeysDiffer("settings") ||
+		(compareSearchRequest &&
+			profileRequestsSearchIndexing(input.baseline) !==
+				profileRequestsSearchIndexing(input.current))
+	)
+		parts.push({ kind: "settings" });
 	if (appKeysDiffer("text")) parts.push({ kind: "text" });
 	const mediaChanged = input.mediaChanged ?? 0;
 	if (mediaChanged > 0) parts.push({ kind: "media", count: mediaChanged });

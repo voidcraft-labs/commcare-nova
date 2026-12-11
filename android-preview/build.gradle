@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+android {
+    namespace 'app.commcare.nova.androidpreview'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'app.commcare.nova.androidpreview'
+        minSdk 23
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+        def origin = providers.gradleProperty('novaPreviewOrigin').getOrElse('https://commcare.app')
+        def uri = new URI(origin)
+        if (uri.host == null || !uri.path.isEmpty() || uri.userInfo || uri.query || uri.fragment) {
+            throw new GradleException('novaPreviewOrigin needs a scheme, host and optional port.')
+        }
+        buildConfigField 'String', 'NOVA_ORIGIN', "\"${origin}\""
+        manifestPlaceholders = [novaPreviewHost: uri.host, novaPreviewScheme: uri.scheme]
+    }
+
+    testOptions.unitTests.includeAndroidResources = true
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType('release')) { variant ->
+        variant.enable = providers.gradleProperty('novaPreviewOrigin').getOrElse('https://commcare.app') == 'https://commcare.app'
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.15.0'
+    implementation 'org.commcarehq.commcare:support-library:12.5'
+    implementation 'com.simprints:libsimprints:2024.2.2'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.16.1'
+}

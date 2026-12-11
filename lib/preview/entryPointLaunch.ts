@@ -1,6 +1,8 @@
 import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
 import {
 	type BlueprintDoc,
+	entrySelectionKey,
+	matchSuppliedEntrySelections,
 	moduleEntriesOffTheMenu,
 	moduleFormsReadSearch,
 	moduleHasOwnScreen,
@@ -8,10 +10,18 @@ import {
 	suppliedCreationIssue,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	formCaseSelections,
+	ownFormSelectionIndex,
+} from "@/lib/domain/advancedEntryDatums";
 import { entryPointInventory } from "@/lib/domain/entryPoints";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { menuOffersRecordType } from "@/lib/domain/modules";
 import { previewExpressionContext } from "@/lib/preview/engine/expressionContext";
-import type { PreviewMenuCaseSelection } from "@/lib/session/types";
+import type {
+	PreviewEntryChoice,
+	PreviewMenuCaseSelection,
+} from "@/lib/session/types";
 import { parentCaseConstraint } from "./caseSelectionNavigation";
 import { caseRowToFormPreload } from "./engine/caseDataBindingClient";
 import { readPreviewScreen } from "./engine/dataRefusal";
@@ -22,12 +32,13 @@ import {
 	navigationSelectedCase,
 } from "./engine/displayConditionEvaluation";
 import { caseListStepSession } from "./engine/entrySessionData";
+import { carriedFirstMenuSelection } from "./engine/frameLanding";
 import type { PreviewSearchSessionValues } from "./engine/identity";
 import type { PreviewLookupStatus } from "./engine/useLookupPreviewData";
 import type { CaseDatabaseSnapshot } from "./engine/xpathInstances";
 import type {
-	EntryPointLaunchResult,
 	EntryPointSelection,
+	PreparedEntryPointLaunch,
 } from "./entryPointLaunchTypes";
 import {
 	previewContributorGatingModules,
@@ -58,6 +69,11 @@ export function prepareEntryPointLaunch(args: {
 	readonly personaUuid?: string;
 	readonly selections: readonly EntryPointSelection[];
 	readonly creations?: readonly SuppliedCaseCreation[];
+	/** Web Apps checks visibility on its restore after the claim posts. */
+	readonly waitForClaimBeforeVisibility?: true;
+	/** Web Apps checks the complete list predicate, including the parent, on
+	 * the server as it rebuilds a plain scalar datum. */
+	readonly verifyParentInBrowseDatum?: true;
 	readonly database: CaseDatabaseSnapshot;
 	/** The chosen cases this worker's device does not hold, read from the
 	 *  Project past the worker's restore (`onlyOutsideRestore`). */
@@ -73,9 +89,10 @@ export function prepareEntryPointLaunch(args: {
 		| "entryPointClaims"
 		| "entryPointCaseNotHeld"
 		| "poppedEntrySelections"
+		| "severalCaseSelection"
 	>;
-}): EntryPointLaunchResult {
-	const refuse = (message: string): EntryPointLaunchResult => ({
+}): PreparedEntryPointLaunch {
+	const refuse = (message: string): PreparedEntryPointLaunch => ({
 		kind: "refused",
 		message,
 	});
@@ -93,11 +110,8 @@ export function prepareEntryPointLaunch(args: {
 		creations,
 	);
 	if (creationIssue) return refuse(creationIssue);
-	if (
-		args.selections.length !== required.length ||
-		new Set(args.selections.map((x) => x.moduleUuid)).size !==
-			args.selections.length
-	)
+	const supplied = matchSuppliedEntrySelections(required, args.selections);
+	if (!supplied)
 		return refuse("Choose cases for each required selection and try again.");
 	const rows = new Map(args.database.rows.map((row) => [row.case_id, row]));
 	const unavailableIds = new Set([
@@ -120,20 +134,29 @@ export function prepareEntryPointLaunch(args: {
 	// This plan crosses a Server Action boundary; React requires plain objects.
 	const menuSelections: Record<string, PreviewMenuCaseSelection> = {};
 	const firstMenuSelections: Record<string, PreviewMenuCaseSelection> = {};
-	for (const requirement of required) {
-		const selection = args.selections.find(
-			(x) => x.moduleUuid === requirement.moduleUuid,
-		);
+	const entryChoices: PreviewEntryChoice[] = [];
+	for (const [index, requirement] of required.entries()) {
+		const selection = supplied[index];
+		// Formplayer instantiates every argument value in its supplied
+		// order. The limit on the list only governs the worker's checks.
+		if (
+			requirement.cardinality === "multiple" &&
+			!args.rules.severalCaseSelection
+		)
+			return refuse("Open this link in Web Apps to supply several cases.");
 		if (
 			!selection ||
 			selection.caseIds.length === 0 ||
-			selection.caseIds.length > requirement.maximum ||
 			(requirement.cardinality === "one" && selection.caseIds.length !== 1) ||
-			new Set(selection.caseIds).size !== selection.caseIds.length ||
 			selection.caseIds.some((id) => !id)
 		)
+			return refuse("Choose the required cases and try again.");
+		if (
+			requirement.cardinality === "multiple" &&
+			selection.caseIds.some((id) => id.includes(","))
+		)
 			return refuse(
-				"Choose the required number of distinct cases and try again.",
+				"Choose case IDs with no commas for a link that takes several cases.",
 			);
 		const selectedRows = selection.caseIds.map(
 			(id) => rows.get(id) ?? outsideRows.get(id),
@@ -143,7 +166,7 @@ export function prepareEntryPointLaunch(args: {
 				(row) =>
 					!row ||
 					!menuOffersRecordType(
-						args.doc.modules[requirement.moduleUuid],
+						menuWithInheritedCaseSettings(args.doc, requirement.moduleUuid),
 						row.case_type,
 					),
 			)
@@ -151,7 +174,7 @@ export function prepareEntryPointLaunch(args: {
 			return refuse(
 				"One or more cases are unavailable to this Preview worker. Choose cases this worker has. Preview uses this worker’s cases, including ones they chose from a search.",
 			);
-		menuSelections[requirement.moduleUuid] = {
+		const menuChoice = {
 			caseType: requirement.caseType,
 			cases: selectedRows.map((row) => {
 				if (!row)
@@ -162,24 +185,45 @@ export function prepareEntryPointLaunch(args: {
 				if (blank) blankCaseIds.push(row.case_id);
 				return {
 					caseId: row.case_id,
-					caseName: row.case_name,
+					...(row.case_type !== requirement.caseType && {
+						caseType: row.case_type,
+					}),
+					caseName: blank ? "" : row.case_name,
 					caseProperties: blank
 						? {}
 						: Object.fromEntries(caseRowToFormPreload(row)),
 				};
 			}),
 		};
+		menuSelections[entrySelectionKey(requirement)] = menuChoice;
+		menuSelections[requirement.moduleUuid] ??= menuChoice;
+		if (requirement.selectionUuid) {
+			const [choice] = menuChoice.cases;
+			if (choice)
+				entryChoices.push({
+					...choice,
+					selectionUuid: requirement.selectionUuid,
+				});
+		}
 		for (const recipient of requirement.destinationConsumers ?? [])
-			menuSelections[recipient] = menuSelections[requirement.moduleUuid];
+			menuSelections[recipient] = carriedFirstMenuSelection(
+				menuChoice,
+				requirement.moduleUuid,
+			);
 		for (const recipient of requirement.firstMenuConsumers ?? []) {
 			if (args.rules.poppedEntrySelections === "session")
-				firstMenuSelections[recipient] = menuSelections[requirement.moduleUuid];
+				firstMenuSelections[recipient] =
+					recipient === requirement.moduleUuid
+						? menuChoice
+						: carriedFirstMenuSelection(menuChoice, requirement.moduleUuid);
 		}
 	}
 	for (const requirement of required) {
 		if (
+			requirement.selectionUuid !== undefined ||
+			(args.verifyParentInBrowseDatum && requirement.cardinality === "one") ||
 			args.doc.modules[requirement.moduleUuid]?.parentCaseModuleUuid ===
-			undefined
+				undefined
 		)
 			continue;
 		const { parentCase } = previewMenuCaseContext(
@@ -215,6 +259,19 @@ export function prepareEntryPointLaunch(args: {
 				);
 		}
 	}
+
+	const target = item.target;
+	const ownIndex =
+		target.kind === "form" && entryChoices.length > 0
+			? ownFormSelectionIndex(args.doc, target.formUuid)
+			: undefined;
+	const ownSelection =
+		target.kind === "form" && ownIndex !== undefined
+			? formCaseSelections(args.doc, target.formUuid)[ownIndex]?.uuid
+			: undefined;
+	const ownEntryChoice = entryChoices.find(
+		({ selectionUuid }) => selectionUuid === ownSelection,
+	);
 	const deviceCases: NavigationDeviceCases = {
 		snapshot: args.database,
 		caseTypes: args.doc.caseTypes ?? [],
@@ -226,7 +283,7 @@ export function prepareEntryPointLaunch(args: {
 		args.rules.entryPointDisplayConditions === "ignored" ||
 		(item.target.kind === "form" &&
 			item.entryPoint.ignoreDisplayConditions === true);
-	if (!bypass) {
+	if (!bypass && !args.waitForClaimBeforeVisibility) {
 		/* A form off the menu, or inside a module off the menu or under one,
 		 * opens from an entry point only when it ignores display conditions. */
 		if (
@@ -281,13 +338,19 @@ export function prepareEntryPointLaunch(args: {
 				item.target.moduleUuid,
 				menuSelections,
 			).selectedCase;
+			const caseId =
+				entryChoices.length > 0
+					? ownEntryChoice?.caseId
+					: selection?.cases.length === 1
+						? selection.cases[0].caseId
+						: undefined;
 			const selectedCase =
-				selection?.cases.length === 1
+				caseId !== undefined
 					? navigationSelectedCase(
 							args.doc,
 							item.target.moduleUuid,
 							item.target.formUuid,
-							selection.cases[0].caseId,
+							caseId,
 							caseListStepSession(args.doc, item.target.moduleUuid, {
 								menuSelections,
 								caseDatabase: args.database,
@@ -321,19 +384,22 @@ export function prepareEntryPointLaunch(args: {
 				);
 		}
 	}
-	const target = item.target;
-	/* Web Apps' claim frame posts a claim for every chosen case before it
+	/* Web Apps' claim frame posts a claim for each chosen case missing from its restore before it
 	 * navigates, except in a menu whose forms read the search; Android keeps
 	 * only the last command and never reaches the claim. */
 	const claimCaseIds =
 		args.rules.entryPointClaims === "posted" &&
 		!moduleFormsReadSearch(args.doc.modules[target.moduleUuid])
-			? required.flatMap(
-					(requirement) =>
-						menuSelections[requirement.moduleUuid]?.cases.map(
-							(choice) => choice.caseId,
-						) ?? [],
-				)
+			? [
+					...new Set(
+						required.flatMap(
+							(requirement) =>
+								menuSelections[entrySelectionKey(requirement)]?.cases
+									.map((choice) => choice.caseId)
+									.filter((caseId) => !rows.has(caseId)) ?? [],
+						),
+					),
+				]
 			: [];
 	return {
 		kind: "ready",
@@ -362,18 +428,22 @@ export function prepareEntryPointLaunch(args: {
 				? {
 						formTarget: {
 							formUuid: target.formUuid,
+							...(entryChoices.length > 0 && { entryChoices }),
 							...(creations.length > 0 && {
 								entrySupplies: {
 									entryPointUuid: args.entryPointUuid,
 									creations,
 								},
 							}),
-							cases:
-								previewMenuCaseContext(
-									{ ...args.doc, caseTypes: args.doc.caseTypes ?? [] },
-									target.moduleUuid,
-									menuSelections,
-								).selectedCase?.cases ?? [],
+							cases: entryChoices.length
+								? ownEntryChoice
+									? [ownEntryChoice]
+									: []
+								: (previewMenuCaseContext(
+										{ ...args.doc, caseTypes: args.doc.caseTypes ?? [] },
+										target.moduleUuid,
+										menuSelections,
+									).selectedCase?.cases ?? []),
 						},
 					}
 				: {}),

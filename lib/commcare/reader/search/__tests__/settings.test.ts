@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { expandDoc } from "@/lib/commcare/expander";
 import type { SearchInputDef } from "@/lib/domain";
 import {
 	concat,
@@ -82,6 +83,91 @@ it("reconciles renamed and moved HQ heading rows through their fields", async ()
 	).toEqual(
 		[...prior.searchInputs].reverse().map((input) => [input.name, input.group]),
 	);
+});
+
+describe("a Search match outside the typed case catalog", () => {
+	it.each([
+		["_x", false, false],
+		["date-opened", false, false],
+		["external-id", false, false],
+		["équipement", false, false],
+		["_x", true, false],
+		["_x", false, true],
+	])(
+		"keeps %s with exclude=%s and hidden=%s",
+		async (name, exclude, hidden) => {
+			const reading = await readLists(doc(), {
+				edit: (app) => {
+					const search = app.modules[0].search_config;
+					if (search === undefined || !Array.isArray(search.properties))
+						throw new Error("A Search is required.");
+					const [stored] = search.properties;
+					search.properties = [{ ...stored, name, exclude, hidden }];
+				},
+			});
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).searchInputs).toMatchObject([
+				hidden
+					? { name, kind: "hidden", sendAnswer: true }
+					: { name, kind: "parameter", sendAnswer: !exclude, type: "text" },
+			]);
+			expect(
+				reading.ctx.doc?.caseTypes
+					?.find(({ name }) => name === "patient")
+					?.properties.some((property) => property.name === name),
+			).toBe(false);
+		},
+	);
+
+	it("retains a default range under a literal key that is not a CSQL path", async () => {
+		const property = "parent//last_visit";
+		const defaultValue = "'__range__2025-03-01__2025-03-31'";
+		const reading = await readLists(doc(), {
+			edit(app) {
+				app.modules[0].search_config.default_properties = [
+					{ property, defaultValue },
+				];
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).searchFilters).toMatchObject([
+			{ target: { kind: "property", property, literalRangeOnly: true } },
+		]);
+		const held = reading.ctx.doc;
+		if (!held) throw new Error("Expected the default Search to read.");
+		expect(
+			expandDoc(held).modules[0].search_config.default_properties,
+		).toContainEqual(expect.objectContaining({ property, defaultValue }));
+	});
+
+	it("keeps the starting dates on a date range bound to a stored case key", async () => {
+		const reading = await readLists(doc(), {
+			edit: (app) => {
+				const search = app.modules[0].search_config;
+				if (search === undefined || !Array.isArray(search.properties))
+					throw new Error("A Search is required.");
+				const [stored] = search.properties;
+				search.properties = [
+					{
+						...stored,
+						name: "date-opened",
+						input_: "daterange",
+						default_value: "'2025-03-01 to 2025-03-31'",
+					},
+				];
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).searchInputs).toMatchObject([
+			{
+				name: "date-opened",
+				kind: "parameter",
+				sendAnswer: true,
+				type: "date-range",
+				default: term(literal("2025-03-01 to 2025-03-31")),
+			},
+		]);
+	});
 });
 
 describe("a search's settings", () => {
@@ -202,24 +288,36 @@ describe("a search's settings", () => {
 		);
 	});
 
-	it("refuses Nova's own spelling of an owner exclusion whose list clause was removed, as a value outside the search's", async () => {
-		const reading = await readLists(
-			doc({ excludedOwnerIds: term(literal("abc")) }),
-			{
-				edit: (app) => {
-					const short = (
-						app.modules[0] as { case_details: { short: { filter?: unknown } } }
-					).case_details.short;
-					short.filter = null;
+	it.each([false, true])(
+		"keeps a normalized Search-only owner exclusion with an ordinary list filter: %s",
+		async (hasFilter) => {
+			const reading = await readLists(
+				doc({ excludedOwnerIds: term(literal("  abc   def ")) }),
+				{
+					edit: (app) => {
+						const short = (
+							app.modules[0] as {
+								case_details: { short: { filter?: unknown } };
+							}
+						).case_details.short;
+						short.filter = hasFilter ? "notes != 'none'" : null;
+					},
 				},
-			},
-		);
-		// The setting still holds the shared rule's `normalize-space` wrapper,
-		// which the search-only setting's value does not take.
-		expect(closedCodes(reading)).toEqual([
-			"case-search/blacklisted-owner-ids-expression-outside-valueexpression",
-		]);
-	});
+			);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(searchOf(reading)?.excludedOwnerIds).toBeUndefined();
+			expect(listOf(reading).searchFilters).toEqual([
+				expect.objectContaining({
+					target: { kind: "excluded-owners", placement: "search-setting" },
+					value: {
+						kind: "call",
+						fn: "normalize-space",
+						args: [term(literal("  abc   def "))],
+					},
+				}),
+			]);
+		},
+	);
 
 	it("keeps search on clear unless HQ sees the case list itself auto-select", async () => {
 		// HQ's `Module.is_auto_select` reads the short detail's `auto_select` whether or not the list
@@ -401,19 +499,14 @@ describe("a search's settings", () => {
 		},
 	);
 
-	it.each([
-		{ right: "userid", admitted: true },
-		{ right: "appversion", admitted: true },
-		{ right: "assembled version", admitted: false },
-	])(
-		"accounts for the list filter's owner clause when a device ID is ordered against $right",
-		async ({ right, admitted }) => {
-			// The list mirrors the same request. An unsupported ordering should
-			// yield the Search refusal alone, without a second list finding.
+	it.each(["userid", "appversion", "assembled version"] as const)(
+		"reads the owner exclusion and its list clause when a device ID is ordered against %s",
+		async (right) => {
 			const context = "instance('commcaresession')/session/context";
-			const operand = admitted
-				? `${context}/${right}`
-				: `concat(${context}/appversion, '')`;
+			const assembled = right === "assembled version";
+			const operand = assembled
+				? `concat(${context}/appversion, '')`
+				: `${context}/${right}`;
 			const expression = `if(${context}/deviceid < ${operand}, 'a', 'b')`;
 			const reading = await readLists(
 				doc({ excludedOwnerIds: term(literal("abc")) }),
@@ -436,24 +529,17 @@ describe("a search's settings", () => {
 					},
 				},
 			);
-			if (admitted) {
-				expect(closedCodes(reading)).toEqual([]);
-				expect(searchOf(reading)?.excludedOwnerIds).toMatchObject({
-					kind: "if",
-					cond: {
-						kind: "lt",
-						left: term(sessionContext("deviceid")),
-						right: {
-							kind: "term",
-							term: { kind: "session-context", field: right },
-						},
-					},
-				});
-			} else {
-				expect(closedCodes(reading)).toEqual([
-					"case-search/blacklisted-owner-ids-expression-outside-valueexpression",
-				]);
-			}
+			expect(closedCodes(reading)).toEqual([]);
+			expect(searchOf(reading)?.excludedOwnerIds).toMatchObject({
+				kind: "if",
+				cond: {
+					kind: "lt",
+					left: term(sessionContext("deviceid")),
+					right: assembled
+						? concat(term(sessionContext("appversion")), term(literal("")))
+						: term(sessionContext(right)),
+				},
+			});
 		},
 	);
 
@@ -904,7 +990,12 @@ describe("a search's default filters", () => {
 
 	/** The patients' search with one more default filter, keyed and valued as given, and the
 	 *  search's related-case property where one is given. */
-	const keyed = (property: string, defaultValue: string, related?: string) =>
+	const keyed = (
+		property: string,
+		defaultValue: string,
+		related?: string,
+		firstPassOnly = true,
+	) =>
 		readLists(doc(), {
 			edit: (app) => {
 				const config = app.modules[0]?.search_config;
@@ -919,7 +1010,7 @@ describe("a search's default filters", () => {
 				if (related !== undefined)
 					config.custom_related_case_property = related;
 			},
-			firstPassOnly: true,
+			firstPassOnly,
 		});
 	const runtime =
 		"case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case";
@@ -932,14 +1023,37 @@ describe("a search's default filters", () => {
 		"x_commcare_custom_related_case_property",
 		"case_type",
 	])
-		it(`raises a \`${key}\` filter whose value is computed at runtime by its refusal, not by the key's own row`, async () => {
-			const reading = await keyed(
+		it(`binds the calculated ${key} value and reports an unknown session choice at the expression`, async () => {
+			const missing = await keyed(
 				key,
 				"instance('commcaresession')/session/data/choice",
+				undefined,
+				false,
 			);
-			expect(codes(reading)).toContain(runtime);
-			expect(codes(reading)).not.toContain(sortKey);
-			expect(codes(reading)).not.toContain(typeKey);
+			expect(missing.findings).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						code: "expressions-and-data/session-data-datum-the-entry-does-not-supply",
+						place: expect.objectContaining({ kind: "search" }),
+					}),
+				]),
+			);
+			expect(codes(missing)).not.toContain(sortKey);
+			expect(codes(missing)).not.toContain(typeKey);
+			const bound = await keyed(
+				key,
+				"concat('paper', '_record')",
+				undefined,
+				false,
+			);
+			expect(closedCodes(bound)).toEqual([]);
+			expect(listOf(bound).searchFilters).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						value: concat(term(literal("paper")), term(literal("_record"))),
+					}),
+				]),
+			);
 		});
 
 	it("holds a literal sort Nova reads, and raises one it does not and a literal case type by their own rows", async () => {
@@ -947,7 +1061,9 @@ describe("a search's default filters", () => {
 		expect(codes(held)).not.toContain(sortKey);
 		expect(codes(held)).not.toContain(runtime);
 		const sort = await keyed("commcare_sort", "'+name:fuzzy'");
-		expect(codes(sort)).toContain(sortKey);
+		expect(codes(sort)).toContain(
+			"case-search/default-order-with-an-unmapped-comparison",
+		);
 		expect(codes(sort)).not.toContain(runtime);
 		const type = await keyed("case_type", "'patient'");
 		expect(listOf(type).searchFilters).toMatchObject([
@@ -966,6 +1082,93 @@ describe("a search's default filters", () => {
 			"case-search/an-x-commcare-custom-related-case-property-entry-together-with",
 		]);
 	});
+
+	// HQ looks the literal name up among each match's own saved properties
+	// (`get_case_property(name, dynamic_only=True)`): a record attribute, a
+	// spelling Nova's catalog keeps another way, a name no saved property can
+	// carry and a blank all find no saved ID that Nova's records hold.
+	it.each([
+		["'date-opened'", "date-opened"],
+		["'name'", "name"],
+		["''", ""],
+		["' '", " "],
+		["'a b'", "a b"],
+		["5", 5],
+	] as const)(
+		"keeps the literal related-record property %s as the value the device sends, and publishes it as saved",
+		async (text, value) => {
+			const reading = await keyed(
+				"x_commcare_custom_related_case_property",
+				text,
+				undefined,
+				false,
+			);
+			expect(closedCodes(reading), JSON.stringify(reading.findings)).toEqual(
+				[],
+			);
+			const filters = listOf(reading).searchFilters ?? [];
+			const held = filters.find(
+				(one) => "target" in one && one.target.kind === "related-id-property",
+			);
+			expect(held).toMatchObject({ value: term(literal(value)) });
+			expect(
+				[...reading.ctx.close().claims.records()].some(
+					(one) =>
+						one.entry === sortKey &&
+						/\/default_properties\/\d+\/property$/.test(one.where),
+				),
+			).toBe(true);
+			if (held === undefined) return;
+			const again = await readLists(
+				patients([], { search: {}, list: { searchFilters: [held] } }),
+			);
+			expect(closedCodes(again), JSON.stringify(again.findings)).toEqual([]);
+			expect(
+				again.app.modules[0].search_config.default_properties,
+			).toMatchObject([
+				{
+					property: "x_commcare_custom_related_case_property",
+					defaultValue: text,
+				},
+			]);
+			expect(listOf(again).searchFilters).toMatchObject([
+				{
+					target: { kind: "related-id-property" },
+					value: term(literal(value)),
+				},
+			]);
+		},
+	);
+
+	it.each([
+		["'followup'", "'other'"],
+		["'followup'", "'followup'"],
+		["'date-opened'", "concat('care', '_record')"],
+		[
+			"concat('care', '_record')",
+			"instance('commcaresession')/session/context/username",
+		],
+	])(
+		"refuses the related-record property sent by two default filters, %s and %s",
+		async (first, second) => {
+			const reading = await readLists(doc(), {
+				edit: (app) => {
+					const config = app.modules[0]?.search_config;
+					if (config === undefined) return;
+					config.default_properties = [first, second].map((defaultValue) => ({
+						doc_type: "DefaultCaseSearchProperty",
+						property: "x_commcare_custom_related_case_property",
+						defaultValue,
+					}));
+				},
+			});
+			expect(new Set(closedCodes(reading))).toEqual(
+				new Set([
+					"case-search/x-commcare-custom-related-case-property-in-two-default-filters",
+				]),
+			);
+		},
+	);
 });
 
 it("keeps a Search button condition that counts the worker's restored cases", async () => {

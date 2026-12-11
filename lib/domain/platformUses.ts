@@ -19,15 +19,18 @@ import {
 	formCaseSelections,
 	formSelectionShowsConfirm,
 	menuEmittedAdvanced,
+	menuEntriesAreAdvanced,
 } from "./advancedEntryDatums";
 import { afterSubmitCanGoHome } from "./afterSubmit";
 import type { BlueprintDoc } from "./blueprint";
 import { advancedCaseIndexNeedsAndroid } from "./caseOperationIdentifiers";
+import { advancedCasePropertyNeedsAndroid } from "./casePropertyName";
 import {
 	type EntryPointTarget,
 	entryPointInventory,
 	listedFormLinkPause,
 } from "./entryPoints";
+import { orderedCompanionResultUse } from "./expression/companionResult";
 import {
 	type ExpressionContext,
 	type LookupTypeIndex,
@@ -37,13 +40,17 @@ import { serverOnlySearchSlot } from "./expression/profiles";
 import { walkSearchRuntimeValues } from "./expression/searchRuntimeValues";
 import { scalarDataType, typeOf } from "./expression/typeChecker";
 import type { CheckPath, Expression, SlotContextRef } from "./expression/types";
+import { slotSite } from "./expression/vocabulary/sites";
 import { walkExpressionNodes } from "./expression/walk";
 import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
 import { inlineOptionsOf } from "./fields/selectOptionsSource";
-import { formBehaviorRoles } from "./forms";
+import { CASE_LOADING_FORM_TYPES, formBehaviorRoles } from "./forms";
+import { generatedWordingId } from "./generatedWording";
+import { basicMenuSelectionPath, menuFormUuidsOf } from "./listedForms";
 import {
 	effectiveAppLocalization,
+	languageEntries,
 	makeTranslationUnitId,
 	translationSourceFingerprint,
 	translationSourceFingerprintsEqual,
@@ -61,12 +68,15 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 	moduleSearchWorkflow,
+	SEARCH_LABEL_KEY_PATTERN,
 	type SearchInputDef,
+	searchHeadingWordingKeys,
 	searchOpensOnList,
 	searchScreenTitleText,
 	tileCellFor,
 	tileCellIsGroupBody,
 	tileCellOnlyOnAndroid,
+	tileGroupingNeedsWebApps,
 } from "./modules";
 import { holdsLabelOnlyMedia } from "./multimedia";
 import {
@@ -83,6 +93,7 @@ import {
 } from "./platforms";
 import { firstMenuCaseRead } from "./postSubmit";
 import { expressionSlotValues } from "./referenceSlots";
+import { searchResultAlwaysReadsAnswer } from "./searchResultDetail";
 import {
 	answerRequiresAndroid,
 	submittedElementNameNeedsAndroid,
@@ -158,6 +169,27 @@ const CALL_FEATURES: ReadonlyMap<string, PlatformFeatureId> = new Map([
 	["upper-case", "case-conversion"],
 	["replace", "text-pattern"],
 ]);
+
+/**
+ * The features whose platform notes describe form logic, which Web Apps works
+ * out again each time the worker answers a question: `random()`, `uuid()` and
+ * `sleep()`. In a case list's filter and calculated sort both platforms
+ * evaluate them once for each case as the list loads (`NodeEntityFactory`
+ * on Android, Formplayer's entity loader in Web Apps), so those notes would
+ * be false there; the notes beside the filter and the sort say what differs
+ * (`CaseAvailabilityComposer.tsx`, `SortPriorityStack.tsx`).
+ */
+const FORM_LOGIC_FEATURES: ReadonlySet<PlatformFeatureId> = new Set([
+	"random-and-unique-id",
+	"pause",
+]);
+
+/** Whether a slot is a case list's filter or calculated sort, which a device
+ *  evaluates once for each case as the list loads. */
+function evaluatedPerListedCase(ref: SlotContextRef): boolean {
+	const site = slotSite(ref.slot);
+	return site === "detail-node-test" || site === "detail-order";
+}
 
 /** The session context fields a term is a feature by. */
 const SESSION_CONTEXT_FEATURES: ReadonlyMap<string, PlatformFeatureId> =
@@ -270,6 +302,9 @@ export function platformFeatureUses(
 	doc: BlueprintDoc,
 	options: {
 		readonly features?: ReadonlySet<PlatformFeatureId>;
+		readonly activeSearchValidationCaptions?: (
+			module: Uuid,
+		) => ReadonlySet<Uuid>;
 		readonly lookupTables?: LookupTypeIndex;
 	} = {},
 ): PlatformFeatureUse[] {
@@ -291,23 +326,43 @@ export function platformFeatureUses(
 		if (!walksExpressions) return [];
 		const uses: PlatformFeatureUse[] = [];
 		for (const value of expressionSlotValues(doc, carrier)) {
+			if (
+				wanted("case-list-lookup-count") ||
+				wanted("case-list-lookup-optional-counts")
+			) {
+				const use = orderedCompanionResultUse(value.expression);
+				if (use !== undefined) {
+					const feature =
+						use === "optional"
+							? "case-list-lookup-optional-counts"
+							: "case-list-lookup-count";
+					if (wanted(feature))
+						uses.push({
+							feature,
+							owner: ownerOf(value.ref),
+							site: { kind: "expression", ref: value.ref, path: [] },
+						});
+				}
+			}
 			let candidate = false;
 			walkExpressionNodes(value.expression, (node) => {
 				if (!candidate && mayBeWanted(node, wanted)) candidate = true;
 			});
 			if (!candidate) continue;
 			const owner = ownerOf(value.ref);
+			const perListedCase = evaluatedPerListedCase(value.ref);
 			const visit = (
 				node: Expression,
 				path: CheckPath,
 				nodeCtx: ExpressionContext,
 			) => {
 				for (const feature of nodeFeatures(node, nodeCtx, wanted))
-					uses.push({
-						feature,
-						owner,
-						site: { kind: "expression", ref: value.ref, path },
-					});
+					if (!(perListedCase && FORM_LOGIC_FEATURES.has(feature)))
+						uses.push({
+							feature,
+							owner,
+							site: { kind: "expression", ref: value.ref, path },
+						});
 			};
 			const context = slotContext(doc, value.ref, lookupTables);
 			if (context === undefined) continue;
@@ -394,11 +449,13 @@ export function platformFeatureUses(
 		if (module === undefined) continue;
 		out.push(
 			...moduleUses(
+				doc,
 				moduleUuid,
 				module,
 				wanted,
 				expressionUses,
 				searchTitleTranslated(doc, moduleUuid),
+				options.activeSearchValidationCaptions,
 			),
 		);
 		if (
@@ -425,6 +482,17 @@ export function platformFeatureUses(
 			const formUses: PlatformFeatureUse[] = [];
 			if (wanted("form-submit-wording") && form.submitLabel !== undefined)
 				formUses.push(slotUse("form-submit-wording", formOwner, "submitLabel"));
+			if (
+				wanted("form-submission-confirmation") &&
+				form.submissionConfirmation !== undefined
+			)
+				formUses.push(
+					slotUse(
+						"form-submission-confirmation",
+						formOwner,
+						"submissionConfirmation",
+					),
+				);
 			if (checksAutomaticLists && menuEmittedAdvanced(doc, moduleUuid)) {
 				for (const [index, choice] of formCaseSelections(
 					doc,
@@ -477,7 +545,7 @@ export function platformFeatureUses(
 					),
 				);
 			if (wanted("advanced-index-name-requires-android")) {
-				for (const operation of form.caseOperations ?? [])
+				for (const operation of form.caseOperations ?? []) {
 					for (const [index, link] of (operation.links ?? []).entries())
 						if (advancedCaseIndexNeedsAndroid(link.identifier))
 							formUses.push(
@@ -487,7 +555,33 @@ export function platformFeatureUses(
 									`caseOperations[${operation.uuid}].links[${index}]`,
 								),
 							);
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (
+							write.via?.some((step) =>
+								advancedCaseIndexNeedsAndroid(step.identifier),
+							)
+						)
+							formUses.push(
+								slotUse(
+									"advanced-index-name-requires-android",
+									formOwner,
+									`caseOperations[${operation.uuid}].writes[${index}]`,
+								),
+							);
+				}
 			}
+
+			if (wanted("advanced-case-property-name-requires-android"))
+				for (const operation of form.caseOperations ?? [])
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (advancedCasePropertyNeedsAndroid(write.property))
+							formUses.push(
+								slotUse(
+									"advanced-case-property-name-requires-android",
+									formOwner,
+									`caseOperations[${operation.uuid}].writes[${index}]`,
+								),
+							);
 
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))
 				formUses.push(
@@ -627,32 +721,67 @@ function searchTitleTranslated(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
 	});
 }
 
+/** A Basic entry can use an Advanced menu's list as a Search source. */
+function basicEntryQueriesMenu(doc: BlueprintDoc, supplying: Uuid): boolean {
+	return doc.moduleOrder.some((route) => {
+		const owner = doc.modules[route];
+		if (!owner || menuEntriesAreAdvanced(doc, route)) return false;
+		const showsCases =
+			moduleHasCaseListMenuItem(owner) ||
+			menuFormUuidsOf(doc, route).some((form) => {
+				const entry = doc.forms[form];
+				return entry !== undefined && CASE_LOADING_FORM_TYPES.has(entry.type);
+			});
+		return (
+			showsCases &&
+			basicMenuSelectionPath(doc, route).some(
+				({ detail }) => detail === supplying,
+			)
+		);
+	});
+}
+
 function moduleUses(
+	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	module: Module,
 	wanted: (feature: PlatformFeatureId) => boolean,
 	expressionUses: ExpressionUses,
 	/** Whether a language other than the source shows a search title of its own. */
 	titleTranslated: boolean,
+	activeSearchValidationCaptions?: (module: Uuid) => ReadonlySet<Uuid>,
 ): PlatformFeatureUse[] {
 	const owner: PlatformFeatureOwner = { kind: "module", moduleUuid };
 	const list = module.caseListConfig;
 	const search = effectiveCaseSearchConfig(module);
 	const workflow = moduleSearchWorkflow(module);
-	// A menu whose forms read the search is one finding: the reads of what was
-	// searched for and found in its forms, and its case list registration
-	// form, ride on it.
+	// Physical basic entries can use the search. The saved setting also
+	// survives on an advanced menu whose own forms choose from the restore.
 	const formsReadSearch = moduleFormsReadSearch(module);
+	const usesSearch =
+		!formsReadSearch ||
+		!menuEntriesAreAdvanced(doc, moduleUuid) ||
+		basicEntryQueriesMenu(doc, moduleUuid);
 	const own: PlatformFeatureUse[] = [];
 	if (list?.deviceLookup !== undefined && wanted("case-list-android-lookup"))
 		own.push(
 			slotUse("case-list-android-lookup", owner, "caseListConfig.deviceLookup"),
 		);
-	if (formsReadSearch && wanted("forms-read-search"))
+	if (formsReadSearch && wanted("forms-read-search") && usesSearch)
 		own.push(
 			slotUse("forms-read-search", owner, "caseSearchConfig.formsReadSearch"),
 		);
-	if (search?.searchOnClear && wanted("search-on-clear"))
+	if (
+		formsReadSearch &&
+		usesSearch &&
+		module.caseListRegistrationForm?.kind === "after-empty-search" &&
+		wanted("register-after-empty-search")
+	)
+		own.push(
+			slotUse("register-after-empty-search", owner, "caseListRegistrationForm"),
+		);
+
+	if (search?.searchOnClear === true && wanted("search-on-clear"))
 		own.push(
 			slotUse("search-on-clear", owner, "caseSearchConfig.searchOnClear"),
 		);
@@ -715,8 +844,21 @@ function moduleUses(
 	// A menu's badge: Android hides and shortens what Web Apps shows whole.
 	if (module.badge !== undefined && wanted("menu-badge"))
 		own.push(slotUse("menu-badge", owner, "badge"));
-	if (list?.tile?.grouping !== undefined && wanted("tile-grouping"))
-		own.push(slotUse("tile-grouping", owner, "caseListConfig.tile.grouping"));
+	if (list?.tile?.grouping !== undefined) {
+		if (wanted("tile-grouping"))
+			own.push(slotUse("tile-grouping", owner, "caseListConfig.tile.grouping"));
+		if (
+			wanted("web-tile-connection-name") &&
+			tileGroupingNeedsWebApps(list.tile.grouping)
+		)
+			own.push(
+				slotUse(
+					"web-tile-connection-name",
+					owner,
+					"caseListConfig.tile.grouping.identifier",
+				),
+			);
+	}
 	// A search with no title holds no text for Android to leave out, so only
 	// an authored title text is a use, in the source language or another.
 	const authoredTitleText =
@@ -789,6 +931,34 @@ function moduleUses(
 		own.push(
 			slotUse("search-field-groups", owner, "caseListConfig.searchInputGroups"),
 		);
+	if (search !== undefined && list?.searchInputGroups) {
+		if (
+			wanted("search-unmatched-heading") &&
+			list.searchInputs.some((input) => input.savedGroupKey !== undefined)
+		)
+			own.push(
+				slotUse(
+					"search-unmatched-heading",
+					owner,
+					"caseListConfig.searchInputGroups",
+				),
+			);
+		if (
+			wanted("search-missing-heading-wording") &&
+			searchHeadingKeysWithoutWording(
+				doc,
+				moduleUuid,
+				activeSearchValidationCaptions,
+			).size > 0
+		)
+			own.push(
+				slotUse(
+					"search-missing-heading-wording",
+					owner,
+					"caseListConfig.searchInputGroups",
+				),
+			);
+	}
 	own.push(...byOwner(owner));
 	const out = inFeatureOrder(own);
 
@@ -798,14 +968,22 @@ function moduleUses(
 		const slot = (path: string) => `caseListConfig.columns[${index}].${path}`;
 		if (
 			column.kind === "calculated" &&
-			column.searchResultDetail &&
-			wanted("search-result-detail-text")
+			wanted("search-result-detail-text") &&
+			(column.searchResultDetail ||
+				(column.searchResultCalculation &&
+					searchResultAlwaysReadsAnswer(
+						column.searchResultCalculation.expression,
+					)))
 		)
 			uses.push(
 				slotUse(
 					"search-result-detail-text",
 					target,
-					slot("searchResultDetail"),
+					slot(
+						column.searchResultCalculation
+							? "searchResultCalculation"
+							: "searchResultDetail",
+					),
 				),
 			);
 		if (column.kind === "worker-distance" && wanted("worker-distance"))
@@ -915,7 +1093,10 @@ function moduleUses(
 		out.push(...inFeatureOrder(uses));
 	}
 
-	for (const [index, input] of (list?.searchInputs ?? []).entries()) {
+	for (const [index, input] of (usesSearch
+		? (list?.searchInputs ?? [])
+		: []
+	).entries()) {
 		const target = inputOwner(input.uuid);
 		const uses: PlatformFeatureUse[] = [
 			...byOwner(target),
@@ -949,6 +1130,16 @@ function searchInputUses(
 	if (input.hidden === true && wanted("hidden-search-field"))
 		uses.push(slotUse("hidden-search-field", owner, `${path}.hidden`));
 	const type = "type" in input ? input.type : undefined;
+	if (
+		(type === "select" || type === "checkboxes") &&
+		"options" in input &&
+		input.options.kind === "query" &&
+		input.options.labelAsTranslationId &&
+		wanted("search-choice-translation-label")
+	)
+		uses.push(
+			slotUse("search-choice-translation-label", owner, `${path}.options`),
+		);
 	if (type === "date" && wanted("search-field-single-date"))
 		uses.push(slotUse("search-field-single-date", owner, `${path}.type`));
 	if (type === "multi-select" && wanted("search-field-multiple-choice"))
@@ -1184,4 +1375,48 @@ export function targetConditionUses(
 			? []
 			: [{ feature, condition, uses: own }];
 	});
+}
+
+/**
+ * The saved heading keys of a menu's Search that name no wording in any language: each key
+ * CommCare HQ's build asks Formplayer to look up for a heading (`remote_requests.py::
+ * build_query_prompt_groups` reads `search_property.m<n>.<group_key>`) that no field, heading or
+ * app string supplies, and each saved key the locale grammar cannot name. Web Apps cannot open
+ * such a Search; Android shows its fields in order.
+ */
+export function searchHeadingKeysWithoutWording(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	activeSearchValidationCaptions?: (module: Uuid) => ReadonlySet<Uuid>,
+): ReadonlySet<string> {
+	const list = doc.modules[moduleUuid]?.caseListConfig;
+	const groups = list?.searchInputGroups;
+	if (list === undefined || groups === undefined) return new Set();
+	const localization = effectiveAppLocalization(doc.localization);
+	const checks = groups.some(({ savedGroupKey }) =>
+		savedGroupKey?.endsWith(".validation.0.text"),
+	)
+		? activeSearchValidationCaptions?.(moduleUuid)
+		: undefined;
+	const missing = new Set<string>();
+	for (const key of searchHeadingWordingKeys(list, {
+		activeValidationCaptions: checks,
+		includeImplicitBlanks: true,
+	}).keys()) {
+		const id = generatedWordingId(moduleUuid, "searchGroupLookupWording", key);
+		if (
+			!localization.languageOrder.some((language) => {
+				const value = languageEntries(localization, language)?.[id]?.value;
+				return typeof value === "string" && value !== "";
+			})
+		)
+			missing.add(key);
+	}
+	for (const { savedGroupKey } of groups)
+		if (
+			savedGroupKey !== undefined &&
+			!SEARCH_LABEL_KEY_PATTERN.test(savedGroupKey)
+		)
+			missing.add(savedGroupKey);
+	return missing;
 }

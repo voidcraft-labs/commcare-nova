@@ -1241,6 +1241,11 @@
 			{
 				"check": "source",
 				"artifact": "app.json",
+				"path": "/modules/*/search_config/properties/*/input_"
+			},
+			{
+				"check": "source",
+				"artifact": "app.json",
 				"path": "/modules/*/search_config/properties/*/group_key"
 			},
 			{
@@ -1316,6 +1321,11 @@
 			{
 				"check": "source",
 				"artifact": "app.json",
+				"path": "/modules/*/case_details/short/lookup_field_template"
+			},
+			{
+				"check": "source",
+				"artifact": "app.json",
 				"path": "/modules/*/search_config/search_button_label"
 			},
 			{
@@ -1328,6 +1338,12 @@
 				"artifact": "suite.xml",
 				"path": "/suite/detail[@id=*]/field[*]/sort[*]/@blanks",
 				"kind": "added"
+			},
+			{
+				"check": "proof2",
+				"artifact": "suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/sort[*]/@order",
+				"kind": "changed"
 			}
 		]
 	},
@@ -1502,6 +1518,65 @@
 				"artifact": "formplayer@*",
 				"path": "/runs/*/steps/*/response/queryResponse/groupHeaders/*",
 				"kind": "added"
+			}
+		]
+	},
+	{
+		"change": "calculated-sort-wording-rekeyed",
+		"placeKinds": ["app"],
+		"rows": [
+			{
+				"check": "source",
+				"artifact": "app.json",
+				"path": "/translations/*/*"
+			},
+			{
+				"check": "proof2",
+				"artifact": "suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/header[*]/text[*]/locale[*]/@id",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/header[*]/text[*]/locale[*]/@id",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "app_strings:*",
+				"path": "/m*.*.*_*_*.header",
+				"kind": "added"
+			},
+			{
+				"check": "proof2",
+				"artifact": "app_strings:*",
+				"path": "/m*.*.*_*_*.header",
+				"kind": "removed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "app_strings:*",
+				"path": "/m*.*.*_*_*.header",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/app_strings:*",
+				"path": "/m*.*.*_*_*.header",
+				"kind": "added"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/app_strings:*",
+				"path": "/m*.*.*_*_*.header",
+				"kind": "removed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*/app_strings:*",
+				"path": "/m*.*.*_*_*.header",
+				"kind": "changed"
 			}
 		]
 	},

@@ -1918,11 +1918,11 @@
 		"id": "application-and-settings/translations-generated-key-with-no-effect",
 		"area": "application-and-settings",
 		"section": "Application",
-		"item": "a key matching a generated pattern, in a language, whose value is blank, or that names no string of this app, or whose value equals the string HQ's build generates there where no wording of Nova's writes that key",
+		"item": "a key matching a generated pattern, in a language, whose value is blank, or that only a producer whose string no screen reads spells (`generatedStringProducers.ts`: a form's submit notification label, the search again strings, the search command, the referral title and list, a detail title key, or a string only a feature the manifest refuses yields), or that names no string of this app, or whose value equals the string HQ's build generates there where no wording of Nova's writes that key",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-key-no-effect",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: no runtime and no CommCare HQ page shows it: a blank value is dropped from the build (`app_strings.py::DumpKnownAppStrings.app_strings_parts`, `non_empty_only`); a key naming no string of this app is written into the app strings file but no screen, form or detail of the app refers to it; and an equal value is the string HQ generates",
+		"dispositionCell": "**INERT**: no runtime and no CommCare HQ page shows it: a blank value is dropped from the build (`app_strings.py::SelectKnownAppStrings.app_strings_parts`, `non_empty_only`); a runtime reads an app string only where the suite names its locale (`suite/model/Text.java`) or, for Submit, where Formplayer spells it from the command (`MenuSessionRunnerService.java::generateFormEntrySession`), and no suite HQ builds names an unread producer's key or a key naming no string of this app, which is written into the app strings file and read by nothing; and an equal value is the string HQ generates",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"
@@ -1970,7 +1970,7 @@
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-navigation-file",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the language's Project media asset and the ordinary media map keep their own values. An ordinary form file in a different language can carry a basic menu’s icon or spoken-label override when every installation using it includes a carrier language.",
+		"dispositionCell": "**HELD**: the language's Project media asset and the ordinary media map keep their own values. An ordinary media field in a different language can carry the replacement. An installation that excludes the only carrier keeps the translated address and shows the native unavailable-file result.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -1985,14 +1985,202 @@
 		"gates": []
 	},
 	{
+		"id": "application-and-settings/translations-generated-case-image",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A generated image file in a case list, detail, or standalone Search results",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-case-image",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps each saved language’s image with the view and the mapping row that uses it.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / DIFFERENT (network images load in tiles and stop ordinary rows when bound)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "different",
+				"note": "Case tiles load network images in the background. Ordinary list and detail rows load on the UI thread. A relative file path can stop the screen when Android binds the image."
+			}
+		},
+		"emission": {
+			"cell": "A file under the image rule’s current view-specific generated key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "application-and-settings/translations-generated-navigation-icon-address",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A generated navigation icon refers to a network address",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-icon-address",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserves the exact address and the installation. Web Apps passes direct HTTP to the browser and looks up other values in the released media map. Android stops when a screen opens with a visible HTTP or HTTPS navigation icon and its UI thread cannot load the image.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (loading the network address stops the menu from opening)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "loading the network address stops the menu from opening"
+			}
+		},
+		"emission": {
+			"cell": "The saved network address under the navigation item’s current icon key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "application-and-settings/translations-generated-navigation-relative-icon-address",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A generated navigation icon uses a relative path without a menu media context",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-relative-icon-address",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the saved value. Web Apps shows no image. Android cannot open a menu row whose relative reference has no context.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (the relative icon has no media context)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "the relative icon has no media context"
+			}
+		},
+		"emission": {
+			"cell": "The saved address under the navigation item’s current icon key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A generated navigation locale names an icon address outside its ordinary media map, local package and network address, including a mapped key no ordinary carrier requests and a first line that holds nothing before a carriage return",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-unresolved-icon-address",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserves the exact locale value. Web Apps draws no supplied image and Android uses the ordinary fallback icon when it cannot load the reference. HQ's build prunes a mapped key no ordinary carrier or logo requests, so the release installs no file for it. A first line holding nothing defines no string in that language. HQ's default table keeps the first build language's value whole, carriage return and all, so where that language holds such a value the default table defines no icon either; otherwise the language shows the default table's icon.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved value under the navigation item's current generated locale key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "application-and-settings/translations-generated-navigation-audio-without-local-reference",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A navigation audio locale override holds legacy text, a web address or a mapped key no ordinary carrier requests in place of a local recording",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-audio-without-local-reference",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserves the saved audio address on its navigation item and language. Android list menus require an installed recording, while a grid long press can play a network recording. A Web Apps list shows the audio control and resolves the address using its released media map or direct HTTP.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved translation value under the navigation item’s current generated audio key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "application-and-settings/translations-generated-navigation-relative-audio-address",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "An App Strings recording uses a relative path without a menu media context",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-relative-audio-address",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the saved value. Web Apps displays the list control without a playable source. Android stops when a list row or grid long press tries to resolve the relative recording.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (the relative recording has no media context)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "the relative recording has no media context"
+			}
+		},
+		"emission": {
+			"cell": "The saved address under the navigation item’s current audio key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "application-and-settings/translations-generated-navigation-installed-media-alias",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "An App Strings navigation icon or recording uses an Android address that reaches an ordinary installed file",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-installed-media-alias",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the translated address and the ordinary carrier’s installed path. Android resolves its media mount and file aliases when the installation includes the file. Web Apps receives the saved address.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The translated address under the generated icon or audio key and the installed ordinary path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "application-and-settings/translations-generated-navigation-local-address-without-file",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A navigation locale names a local path whose file is absent from the release",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-local-address-without-file",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserves the exact local address while the worker sees the native missing-image or silent-audio result.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The saved local address under the navigation item's current generated locale key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "application-and-settings/translations-generated-navigation-file-not-packaged",
 		"area": "application-and-settings",
 		"section": "Application",
-		"item": "a generated navigation locale names a file a matching ordinary media surface does not carry",
+		"item": "a generated navigation locale (a menu's, form's, case list item's or Register button's icon or recording) whose value the navigation reading neither packages nor keeps as an address: one holding a NUL, one overriding an item whose own media map holds a file Nova leaves out, one that starts as a web address but does not parse, an asset no installation carrier Nova models packages, and an address its adopted carrier does not read back",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-navigation-file-not-packaged",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: the locale can choose this file only while a native package includes it. A carrier in another language can put the file in a full release. The separate named-installation row identifies the proved basic menu icon omission. Other path and audio cases need their own package evidence.",
+		"dispositionCell": "**HELD-NEW**: a generated navigation value Nova neither packages nor keeps as an address. Held elsewhere: a file an ordinary carrier packages under its own rows, and a path no ordinary carrier requests as the address HQ's build leaves (HQ prunes a mapped key nothing else requests). Not yet held here: a value holding a NUL, which has no Nova spelling since Postgres text holds none; an override on an item whose own file Nova leaves out, which has no file to activate its generated key after a publish (`NavMenuItemMediaMixin.uses_image`), so the override would stop showing; a value that starts `http://` or `https://` but does not parse as a web address; an asset that only a carrier Nova's installation model does not find packages (`navigationPackaging.ts::ordinaryAssetInInstallation`); and an address its adopted carrier does not read back. Other path and audio cases need their own package evidence.",
 		"subject": "translation-overrides",
 		"owner": "settings-nova-comes-to-own",
 		"platforms": { "kind": "not-applicable", "cell": "n/a" },
@@ -2006,17 +2194,23 @@
 		"item": "A generated menu icon whose only ordinary form image is in another language excluded by a named single-language installation",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-icon-outside-installation-languages",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the named Android installation keeps the translated icon address and omits its file.",
-		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "The release with both languages includes the file. The named single-language Android installation keeps the generated locale address but leaves out the ordinary form image in the excluded language. Android selects the address without an installed file."
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The saved icon and its ordinary carrier survive. Android selects the translated address in the named installation and shows the menu's fallback when the package omits the file.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		},
+		"emission": {
+			"cell": "The saved path under the navigation item's current generated locale key",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -2026,17 +2220,23 @@
 		"item": "A generated menu icon points to an unmapped local file without an ordinary carrier for the language",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-icon-without-mapping",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the generated locale replaces the menu's icon with an address for which neither reader can find a file.",
-		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ emits the overriding icon URL in app strings. Without a multimedia map entry, Android cannot install a file at that address, and Web Apps cannot resolve the address. Neither reader falls back to the ordinary custom icon."
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The saved path continues to override the ordinary custom icon. Workers see the fallback when the release has no image at that address.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		},
+		"emission": {
+			"cell": "The saved path under the navigation item's current generated locale key",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -2046,17 +2246,23 @@
 		"item": "A translated menu recording whose ordinary form carriers are outside a named installation",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-audio-outside-installation-languages",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: HQ’s named installation keeps the translated menu’s recording address but leaves the file out.",
-		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "The release with both languages includes the file. HQ keeps the address in the installation that shows the translated menu and omits the recording carried only by the excluded language."
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The translated recording and the original form carrier survive. Android's named installation retains the address and plays no recording when it excludes the file.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		},
+		"emission": {
+			"cell": "The saved path under the navigation item's current generated locale key",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -2066,21 +2272,21 @@
 		"item": "A generated menu audio locale names a mapped recording with no ordinary carrier",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-audio-only-in-media-map",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: HQ keeps the translated file path in the menu locale but omits the recording from its media package when no ordinary field, form or menu requests it",
-		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ keeps the translated file path in the menu locale but omits the recording from its media package when no ordinary field, form or menu requests it"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The saved path continues to select an unavailable recording when the full release has no ordinary carrier for it.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "The saved path under the navigation item's current generated locale key",
 			"markers": []
 		},
 		"gates": []
@@ -2092,28 +2298,34 @@
 		"item": "A generated menu icon points to a mapped local image that no part of the app carries",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-icon-only-in-media-map",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: a saved multimedia map entry alone does not put this image in the release.",
-		"subject": "translation-overrides",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ emits the generated override in app strings and removes the unused image map entry from the release. Android selects the override without an installed file, and Web Apps offers no image for that menu. A mapped image carried by another language can still be included in a full release."
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The saved path continues to override the ordinary icon when the full release prunes the unused multimedia map entry.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		},
+		"emission": {
+			"cell": "The saved path under the navigation item's current generated locale key",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
 		"id": "application-and-settings/translations-generated-key-anything-else",
 		"area": "application-and-settings",
 		"section": "Application",
-		"item": "effective generated translation that no retained wording or navigation file owns",
+		"item": "an effective override of a generated file key (a menu's, form's, case list item's or Register button's icon or recording, or an image map's image) that the navigation and case image readings leave, an image map's image path holding a NUL among them",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-key-other",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: an effective generated override outside the retained wording and navigation-file roles",
+		"dispositionCell": "**HELD-NEW**: an effective override of a generated file key that neither the navigation reading (`navMedia.ts::accountNavigationMediaOverride`) nor the case image reading (`imageOverrides.ts::accountCaseImageOverride`) takes, a case image path holding a NUL, which Postgres text cannot hold, among them",
 		"subject": "translation-overrides",
 		"owner": "settings-nova-comes-to-own",
 		"platforms": {
@@ -4470,14 +4682,14 @@
 		"id": "application-and-settings/profile-custom-properties-cc-index-case-search-results-equal-to",
 		"area": "application-and-settings",
 		"section": "Settings and profile",
-		"item": "`profile.custom_properties['cc-index-case-search-results']` equal to Nova's derivation",
+		"item": "`profile.custom_properties['cc-index-case-search-results']` for the app's Search",
 		"surfaceKeys": [
 			"schema:Application.profile",
 			"profile-property:cc-index-case-search-results"
 		],
 		"valueClass": "custom-property-index-case-search-results",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: derived by Nova from its search configuration (`lib/commcare/derivedProfile.ts`)",
+		"dispositionCell": "**HELD**: keeps the result mode of a Search brought in from CommCare HQ. For a new Nova app, the search configuration derives indexing (`lib/commcare/derivedProfile.ts`).",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

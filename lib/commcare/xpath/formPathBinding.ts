@@ -1,12 +1,23 @@
 import {
+	restoredCaseKey,
+	restoredLeafType,
+} from "@/lib/domain/expression/chosenCase";
+import {
 	activeRowScope,
 	type CaseRowScope,
+	choiceRowsAlwaysEmpty,
 	type ExpressionContext,
 	pushRowScope,
 	type RowScope,
 	readsProjectSearchResults,
 	withFormContextNode,
+	withProjectedNode,
 } from "@/lib/domain/expression/context";
+import {
+	isSearchPromptDeviceExpression,
+	serverOnlySearchSlot,
+} from "@/lib/domain/expression/profiles";
+import { positionedRestoredSearchCase } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	datumRefKey,
@@ -14,10 +25,18 @@ import {
 	type FieldSpelling,
 	type FormNodeRef,
 	type FormStepFilter,
+	isQueriedChoiceSlot,
+	isSearchChoiceSlot,
 	isTerm,
+	restoredCaseAttribute,
 	SESSION_CONTEXT_FIELDS,
 	type Term,
 } from "@/lib/domain/expression/types";
+import {
+	walkExpressionNodes,
+	walkExpressionTerms,
+} from "@/lib/domain/expression/walk";
+import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import {
 	locationPropertiesOf,
 	organizationLevelsOf,
@@ -27,18 +46,24 @@ import {
 	isStandardCaseListProperty,
 } from "@/lib/domain/standardCaseProperties";
 import { asUuid } from "@/lib/domain/uuid";
+import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
 import {
 	type EntryDatumId,
 	entryDatumIds,
+	entryDatumRefs,
 	formLinkProjectionContext,
 } from "../formLinkProjection";
 import { bindLookupRead, lookupReadSyntax } from "../lookup/readPath";
 import { CASE_LIST_SEARCH_TEXT_DATA_NAME } from "../sessionContext";
-import { inlineSearchInstance } from "../suite/case-search/types";
+import {
+	inlineSearchInstance,
+	searchInputInstanceForModule,
+} from "../suite/case-search/types";
 import type { FormNodeProjection } from "./formNodeProjection";
 import { FormParseRefusal, refuse } from "./formParseIssues";
 import type { FormParseScope } from "./formParseScope";
 import {
+	anyNameTest,
 	type FormSyntax,
 	literalInstanceId,
 	readFormSyntax,
@@ -48,7 +73,10 @@ export interface FormPathBinder {
 	readonly scope: FormParseScope;
 	readonly projection?: FormNodeProjection;
 	bind(node: FormSyntax, context: ExpressionContext): Expression;
-	term(value: Term, node: FormSyntax): Expression;
+	term(
+		value: Term,
+		node: { readonly from: number; readonly to: number },
+	): Expression;
 	remember<T extends Expression | Term>(
 		value: T,
 		node: { readonly from: number; readonly to: number },
@@ -137,6 +165,12 @@ function plain(step: Step | undefined, expected: string): boolean {
 	const named = name(step.node);
 	return named?.name === expected && !named.attribute;
 }
+function anyChild(node: FormSyntax): boolean {
+	return (
+		anyNameTest(node) ||
+		(node.kind === "axis" && node.axis === "child" && anyChild(node.value))
+	);
+}
 function expressionTerm(
 	value: Expression | Term | undefined,
 ): Term | undefined {
@@ -145,6 +179,65 @@ function expressionTerm(
 		: value !== undefined && isTerm(value)
 			? value
 			: undefined;
+}
+
+/** A reviewed source expression can retain a physical detail when the
+ * builder changes its comparison or position through the formula editor. */
+function sourceLookupProperty(
+	binder: FormPathBinder,
+	table: LookupTableId,
+	column: LookupColumnId,
+	name: string,
+) {
+	if (!XML_NCNAME_PATTERN.test(name)) return undefined;
+	if (binder.scope.reading) return { sourceName: name };
+	const current = binder.scope.current;
+	if (current === undefined) return undefined;
+	let held = false;
+	function matches(read: import("@/lib/domain/lookupRead").LookupRead) {
+		if (
+			typeof read === "string" ||
+			!("columnId" in read) ||
+			read.columnId !== column
+		)
+			return;
+		const property = read.propertyId;
+		const filter = read.where?.propertyId;
+		held ||=
+			(typeof property === "object" && property.sourceName === name) ||
+			(typeof filter === "object" && filter.sourceName === name);
+	}
+	walkExpressionTerms(current, (term) => {
+		if (term.kind === "table-column" && term.tableId === table)
+			matches(term.columnId);
+	});
+	if (!held)
+		walkExpressionNodes(current, (expression) => {
+			if (expression.kind === "table-lookup" && expression.tableId === table)
+				matches(expression.resultColumnId);
+		});
+	return held ? { sourceName: name } : undefined;
+}
+
+/** An identity predicate as the row's type inference reads it. An untyped
+ *  restored row in a Search slot binds `@case_id` as the restored record's
+ *  attribute, and that read still names the one case whose id the other side
+ *  gives, so a key equal to the case chosen in a menu types the row as that
+ *  menu's case (`typeChecker.ts::expressionRowScope`). */
+function identityKey(predicate: Expression): Expression {
+	if (predicate.kind !== "eq") return predicate;
+	const key = (side: Expression): Expression =>
+		side.kind === "term" &&
+		side.term.kind === "restored-property" &&
+		side.term.attribute === true &&
+		side.term.name === "case_id"
+			? { kind: "term", term: { kind: "prop", property: "case_id" } }
+			: side;
+	return {
+		...predicate,
+		left: key(predicate.left),
+		right: key(predicate.right),
+	};
 }
 
 function rowValue(
@@ -161,6 +254,13 @@ function rowValue(
 			whole,
 			"This path needs one property of the selected row.",
 		);
+	if (
+		steps.length === 1 &&
+		first.where.length === 0 &&
+		anyChild(first.node) &&
+		isQueriedChoiceSlot(context.slot.slot)
+	)
+		return { kind: "choice-row-node", detail: "children" };
 	if (row.kind === "worker-group") {
 		const firstName = name(first.node);
 		if (
@@ -259,7 +359,8 @@ function rowValue(
 				property: (id, name) =>
 					table.columns
 						.find((column) => column.id === id)
-						?.properties?.find((member) => member.wireName === name)?.id,
+						?.properties?.find((member) => member.wireName === name)?.id ??
+					sourceLookupProperty(binder, row.tableId, id, name),
 			});
 		if (!read)
 			refuse(
@@ -297,6 +398,18 @@ function rowValue(
 			tail.length === 0
 		)
 			return { kind: "search-result-field", name: named.name };
+		if (
+			named.attribute &&
+			row.root === "casedb" &&
+			!tail.length &&
+			((restoredCaseAttribute(named.name) &&
+				(isQueriedChoiceSlot(context.slot.slot) ||
+					isSearchPromptDeviceExpression(context.slot.slot))) ||
+				(isQueriedChoiceSlot(context.slot.slot) &&
+					!CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) &&
+					choiceRowsAlwaysEmpty(context)))
+		)
+			return { kind: "restored-property", name: named.name, attribute: true };
 		if (named.attribute && !CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name))
 			refuse(
 				"case-row-attribute",
@@ -305,6 +418,32 @@ function rowValue(
 			);
 		if (named.attribute && named.name === "case_type" && tail.length === 0)
 			return { kind: "case-row-type" };
+		if (
+			!named.attribute &&
+			named.name === "index" &&
+			row.root === "casedb" &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			(tail.length === 1 || tail.length === 2)
+		) {
+			const child = tail[0].node;
+			const all = anyNameTest(child);
+			const identifier = all ? undefined : name(child);
+			const member = tail[1] && name(tail[1].node);
+			if (
+				(all || (identifier && !identifier.attribute)) &&
+				((all && !member) ||
+					(member?.attribute &&
+						(member.name === "relationship" || member.name === "case_type")))
+			)
+				return {
+					kind: "restored-links",
+					...(identifier && { identifier: identifier.name }),
+					...(member && {
+						detail:
+							member.name === "relationship" ? "relationship" : "record-type",
+					}),
+				};
+		}
 		if (!named.attribute && named.name === "index" && tail.length === 1) {
 			const identifier = name(tail[0].node);
 			if (identifier !== undefined && !identifier.attribute)
@@ -320,6 +459,30 @@ function rowValue(
 				whole,
 				`${named.name} is a single value, so this path can't go past it. You can read the related record with its own query.`,
 			);
+		// A business property can share its name with a metadata attribute or
+		// with an HQ detail-screen alias. In an XForm these are literal child nodes.
+		if (
+			!named.attribute &&
+			row.root === "casedb" &&
+			((context.ruleSet === "form" &&
+				CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name)) ||
+				(isQueriedChoiceSlot(context.slot.slot) &&
+					(CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) ||
+						["name", "date-opened", "external-id"].includes(named.name))))
+		) {
+			return { kind: "restored-property", name: named.name };
+		}
+		if (
+			row.root === "casedb" &&
+			row.caseType === undefined &&
+			(isSearchPromptDeviceExpression(context.slot.slot) ||
+				serverOnlySearchSlot(context.profile))
+		)
+			return {
+				kind: "restored-property",
+				name: named.name,
+				...(named.attribute && { attribute: true }),
+			};
 		const property =
 			!named.attribute &&
 			named.name === "name" &&
@@ -327,7 +490,21 @@ function rowValue(
 				? "case_name"
 				: named.name;
 		let caseType = row.caseType;
+		if (
+			!named.attribute &&
+			row.root === "casedb" &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			caseType !== undefined &&
+			!isStandardCaseListProperty(property) &&
+			!context.facts.caseTypes
+				.find((type) => type.name === caseType)
+				?.properties.some((field) => field.name === property)
+		) {
+			return { kind: "restored-property", name: property };
+		}
 		if (caseType === undefined && !isStandardCaseListProperty(property)) {
+			if (row.root === "casedb" && isQueriedChoiceSlot(context.slot.slot))
+				return { kind: "restored-property", name: property };
 			const declares = (type: string) =>
 				context.facts.caseTypes.some(
 					(candidate) =>
@@ -432,6 +609,61 @@ function rowValue(
 	);
 }
 
+/** Prefer an existing lookup read when it can represent the whole path,
+ * including the selected occurrence or its detail. Other predicates run
+ * at the named leaf and retain their original order and numeric semantics. */
+function projectedExpression(
+	binder: FormPathBinder,
+	steps: readonly Step[],
+	context: ExpressionContext,
+	whole: FormSyntax,
+	of?: Expression,
+): Expression {
+	const term = (parts: readonly Step[], spelling: FormSyntax) => {
+		const value = rowValue(binder, parts, context, spelling);
+		return of
+			? binder.remember(
+					{
+						kind: "project",
+						of,
+						value: binder.remember(value, {
+							from: parts[0].node.from,
+							to: spelling.to,
+						}),
+					},
+					whole,
+				)
+			: binder.term(value, spelling);
+	};
+	const last = steps.at(-1);
+	if (
+		!last?.where.length ||
+		!(
+			isQueriedChoiceSlot(context.slot.slot) ||
+			(isSearchPromptDeviceExpression(context.slot.slot) &&
+				of?.kind === "cases" &&
+				of.source === "casedb")
+		)
+	)
+		return term(steps, whole);
+	if (activeRowScope(context)?.kind === "table") {
+		try {
+			return term(steps, whole);
+		} catch (error) {
+			if (!(error instanceof FormParseRefusal)) throw error;
+		}
+	}
+	const base = term([...steps.slice(0, -1), { ...last, where: [] }], last.node);
+	const selected = withProjectedNode(context, base);
+	const [first, ...rest] = last.where.map((predicate) =>
+		binder.bind(predicate, selected),
+	);
+	return binder.remember(
+		{ kind: "filtered-nodes", of: base, where: [first, ...rest] },
+		whole,
+	);
+}
+
 function instancePath(
 	binder: FormPathBinder,
 	path: ReadPath,
@@ -497,7 +729,8 @@ function instancePath(
 	if (
 		(source?.kind === "selected" || reading === undefined) &&
 		plain(steps[0], "results") &&
-		plain(steps[1], "value") &&
+		steps[1] &&
+		plain({ ...steps[1], where: [] }, "value") &&
 		steps.length === 2
 	) {
 		const chosen = entryDatums().find(
@@ -506,11 +739,18 @@ function instancePath(
 				row.id === (source?.kind === "selected" ? source.datum : localId),
 		);
 		const ref = chosen?.refs.find((ref) => ref.kind === "selected-case");
-		if (ref !== undefined && ref.kind === "selected-case")
+		if (ref?.kind === "selected-case") {
+			const values: Expression = { kind: "selected-cases", module: ref.module };
+			if (!steps[1].where.length) return binder.remember(values, whole);
+			const selected = withProjectedNode(context, values);
+			const [first, ...rest] = steps[1].where.map((predicate) =>
+				binder.bind(predicate, selected),
+			);
 			return binder.remember(
-				{ kind: "selected-cases", module: ref.module },
+				{ kind: "filtered-nodes", of: values, where: [first, ...rest] },
 				whole,
 			);
+		}
 	}
 	if (source?.kind === "selected")
 		refuse(
@@ -519,10 +759,36 @@ function instancePath(
 			`This form has no matching list of chosen records at instance('${localId}') on this path.`,
 		);
 	if (id === "commcaresession") {
+		const predicates = steps.at(-1)?.where ?? [];
+		if (
+			steps.length === 3 &&
+			plain(steps[0], "session") &&
+			plain(steps[1], "context") &&
+			anyChild(steps[2].node)
+		) {
+			const values: Expression = {
+				kind: "term",
+				term: { kind: "session-context-nodes" },
+			};
+			if (!predicates.length) return binder.remember(values, whole);
+			const selected = withProjectedNode(context, values);
+			const [first, ...rest] = predicates.map((predicate) =>
+				binder.bind(predicate, selected),
+			);
+			return binder.remember(
+				{ kind: "filtered-nodes", of: values, where: [first, ...rest] },
+				whole,
+			);
+		}
+		const filteredOpeningValue =
+			context.ruleSet === "form" &&
+			steps.length === 3 &&
+			plain(steps[1], "data");
 		if (
 			!plain(steps[0], "session") ||
 			steps.length < 3 ||
-			steps.some((step) => step.where.length > 0)
+			steps.slice(0, -1).some((step) => step.where.length > 0) ||
+			(predicates.length > 0 && !filteredOpeningValue)
 		)
 			refuse(
 				"unknown-datum",
@@ -593,12 +859,31 @@ function instancePath(
 					`instance('${leaf.name}')/results/value`,
 				);
 			const hint = expressionTerm(binder.hint(whole));
+			const refs = entryDatumRefs(datum);
 			const ref =
 				hint?.kind === "session-datum" &&
-				datum.refs.some((ref) => datumRefKey(ref) === datumRefKey(hint.datum))
+				refs.some((ref) => datumRefKey(ref) === datumRefKey(hint.datum))
 					? hint.datum
-					: datum.refs[0];
-			return binder.term({ kind: "session-datum", datum: ref }, whole);
+					: (refs.find(
+							(ref) =>
+								ref.kind === "new-child-case" && ref.operation !== undefined,
+						) ?? refs[0]);
+			const value = binder.term({ kind: "session-datum", datum: ref }, whole);
+			if (predicates.length === 0) return value;
+			if (ref.kind !== "entry-value")
+				refuse(
+					"unknown-datum",
+					whole,
+					"This filter needs a named opening value.",
+				);
+			const projected = withProjectedNode(context, value);
+			const [first, ...rest] = predicates.map((predicate) =>
+				binder.bind(predicate, projected),
+			);
+			return binder.remember(
+				{ kind: "filtered-nodes", of: value, where: [first, ...rest] },
+				whole,
+			);
 		}
 		refuse(
 			"unknown-datum",
@@ -606,7 +891,8 @@ function instancePath(
 			`This form doesn't open with a session value at this path. You can read a question or a case property instead.`,
 		);
 	}
-	if (id === "results") {
+	const companionSearch = context.companionSearchStorage;
+	if (id === "results" && companionSearch !== id) {
 		const ownType =
 			form === undefined
 				? undefined
@@ -619,12 +905,40 @@ function instancePath(
 			} instead.`,
 		);
 	}
-	if (id === "search-input:results" || id.startsWith("search-input:results:")) {
+	const searchChoice = isSearchChoiceSlot(context.slot.slot);
+	if (
+		id === "search-input:results" ||
+		id.startsWith("search-input:results:") ||
+		(searchChoice && id === "search-input")
+	) {
+		const earlierSearch = searchChoice
+			? [...(context.searchChoiceSuppliers ?? [])].find(
+					([, name]) => id === `search-input:results:${name}`,
+				)?.[0]
+			: undefined;
+		if (
+			searchChoice &&
+			earlierSearch === undefined &&
+			id !== "search-input" &&
+			context.slot.entity === "module" &&
+			id !==
+				searchInputInstanceForModule(
+					binder.scope.doc.modules[context.slot.uuid],
+				)
+		)
+			refuse(
+				"search-answer-unloaded",
+				whole,
+				"This choice needs answers from a Search that hasn't run on every route to this screen.",
+			);
 		// Core builds this instance as <input><field name="…">answer</field>
 		// …</input> (`VirtualInstances.java::buildSearchInputInstance`), so an
 		// answer is read as /input/field[@name = '<name>'] with the name quoted.
 		const field = steps[1];
-		const named = field === undefined ? undefined : name(field.node);
+		const anyField =
+			field !== undefined && searchChoice && anyChild(field.node);
+		const named =
+			field === undefined || anyField ? undefined : name(field.node);
 		const predicate = field?.where.length === 1 ? field.where[0] : undefined;
 		const keyed =
 			predicate?.kind === "binary" &&
@@ -632,6 +946,33 @@ function instancePath(
 			predicate.right.kind === "string"
 				? { key: name(predicate.left), value: predicate.right.value }
 				: undefined;
+		if (
+			searchChoice &&
+			field &&
+			steps.length === 2 &&
+			plain(steps[0], "input") &&
+			(anyField || (named?.name === "field" && !named.attribute)) &&
+			(anyField || keyed?.key?.name !== "name" || !keyed.key.attribute)
+		) {
+			const rows = binder.term(
+				{
+					kind: "search-field-nodes",
+					...(earlierSearch !== undefined && { supplier: earlierSearch }),
+					...(anyField && { anyChild: true as const }),
+					...(id === "search-input" && { legacySearchInstance: true as const }),
+				},
+				{ from: whole.from, to: field.node.to },
+			);
+			if (!field.where.length) return rows;
+			const scoped = withProjectedNode(context, rows);
+			const [first, ...rest] = field.where.map((test) =>
+				binder.bind(test, scoped),
+			);
+			return binder.remember(
+				{ kind: "filtered-nodes", of: rows, where: [first, ...rest] },
+				whole,
+			);
+		}
 		if (
 			steps.length !== 2 ||
 			!plain(steps[0], "input") ||
@@ -649,9 +990,17 @@ function instancePath(
 		// app, a menu's own slot (its filter, a Search field's condition) reads
 		// the fields its profile holds. Without the reading hook a slot with
 		// no form finds no field here.
+		if (companionSearch && id !== `search-input:${companionSearch}`)
+			refuse(
+				"search-answer-unloaded",
+				whole,
+				"This lookup reads the answers from its own Search.",
+			);
 		const fields =
 			form?.searchInputs ??
-			(binder.scope.reading === undefined
+			(binder.scope.reading === undefined &&
+			companionSearch === undefined &&
+			!searchChoice
 				? undefined
 				: context.profile.searchInputs);
 		const supplier = form?.searchSuppliers?.find(
@@ -673,9 +1022,12 @@ function instancePath(
 				"This form’s entry has not loaded that search. Choose a case through this search to use its answers.",
 			);
 		const external =
-			supplier?.module === form?.moduleUuid ? undefined : supplier?.module;
+			earlierSearch ??
+			(supplier?.module === form?.moduleUuid ? undefined : supplier?.module);
 		const input = fields?.find(
-			(input) => input.name === keyed.value && input.supplier === external,
+			(input) =>
+				("wireName" in input ? (input.wireName ?? input.name) : input.name) ===
+					keyed.value && input.supplier === external,
 		);
 		if (input === undefined)
 			refuse(
@@ -687,6 +1039,7 @@ function instancePath(
 			{
 				kind: "input",
 				searchInputUuid: input.uuid,
+				...(id === "search-input" && { legacySearchInstance: true as const }),
 				...(external !== undefined && { supplier: external }),
 			},
 			whole,
@@ -701,7 +1054,14 @@ function instancePath(
 	let predicates: readonly FormSyntax[];
 	const consumed = 2;
 	const rowsStep = steps[1];
-	if (id === "casedb" || id.startsWith("results:")) {
+	if (id === "casedb" || id === companionSearch || id.startsWith("results:")) {
+		const companionResults = id === companionSearch;
+		if (companionSearch && id !== "casedb" && !companionResults)
+			refuse(
+				"search-results-remote",
+				whole,
+				"This lookup reads the results from its own Search.",
+			);
 		if (
 			!plain(steps[0], id === "casedb" ? "casedb" : "results") ||
 			rowsStep === undefined ||
@@ -714,24 +1074,34 @@ function instancePath(
 			);
 		predicates = rowsStep.where;
 		const last = predicates.at(-1);
+		const inResultColumn =
+			id !== "casedb" &&
+			context.slot.slot === "case_list_column_expression" &&
+			context.slot.member.branch === "search-result";
+		const promptCaseQuery =
+			id === "casedb" && isSearchPromptDeviceExpression(context.slot.slot);
 		const position =
-			id === "casedb" &&
-			context.ruleSet === "record" &&
-			binder.scope.reading !== undefined &&
-			predicates.length === 2 &&
+			(inResultColumn ||
+				promptCaseQuery ||
+				(id === "casedb" &&
+					context.ruleSet === "record" &&
+					(serverOnlySearchSlot(context.profile) ||
+						(binder.scope.reading !== undefined &&
+							predicates.length === 2)))) &&
 			last?.kind === "number" &&
 			Number.isInteger(last.value) &&
 			last.value >= 1 &&
 			last.value <= 2_147_483_647 &&
-			steps.length === consumed + 1
+			(inResultColumn || promptCaseQuery || steps.length === consumed + 1)
 				? last.value
 				: undefined;
 		if (position !== undefined) predicates = predicates.slice(0, -1);
 		const resultSupplier = form?.searchSuppliers?.find(
 			(search) => inlineSearchInstance(search.resultsName) === id,
 		);
+		let includeRelated = false;
 		if (
-			id.startsWith("results:") &&
+			(companionResults || id.startsWith("results:")) &&
 			!readsProjectSearchResults(context, resultSupplier?.module)
 		) {
 			const guard = predicates[0];
@@ -749,13 +1119,8 @@ function instancePath(
 				expected.right.kind === "call" &&
 				expected.right.name === "true" &&
 				expected.right.args.length === 0;
-			if (!excluded)
-				refuse(
-					"search-results-unexcluded",
-					whole,
-					`Search results also hold cases CommCare adds to show related details. You can read the cases the search found with instance('${id}')/results/case[not(commcare_is_related_case = true())].`,
-				);
-			predicates = predicates.slice(1);
+			if (excluded) predicates = predicates.slice(1);
+			else includeRelated = true;
 		}
 		if (id.startsWith("results:") && form && resultSupplier === undefined)
 			refuse(
@@ -763,6 +1128,16 @@ function instancePath(
 				whole,
 				"This form’s entry has not loaded that search.",
 			);
+		const currentSearchResultRow =
+			inResultColumn && rowsStep.where.length === 0;
+		const wholeRoster =
+			inResultColumn &&
+			predicates.length === 1 &&
+			position === undefined &&
+			last?.kind === "call" &&
+			last.name === "true" &&
+			last.args.length === 0;
+		if (wholeRoster) predicates = [];
 		base = {
 			kind: "cases",
 			...(resultSupplier !== undefined &&
@@ -771,6 +1146,11 @@ function instancePath(
 				}),
 			source: id === "casedb" ? "casedb" : "search-results",
 			where: [],
+			...(includeRelated && { includeRelatedSearchRows: true }),
+			...(currentSearchResultRow && {
+				currentSearchResultRow: true,
+				includeRelatedSearchRows: true,
+			}),
 			...(position === 1 && { first: true }),
 			...(position !== undefined &&
 				position > 1 && { restoredPosition: position }),
@@ -801,7 +1181,7 @@ function instancePath(
 				if (!n?.attribute || (n.name !== "case_type" && n.name !== "case_id"))
 					continue;
 				if (n.name === "case_type" && value.kind !== "string") continue;
-				identityPredicates.push(binder.bind(node, neutral));
+				identityPredicates.push(identityKey(binder.bind(node, neutral)));
 				return;
 			}
 		};
@@ -814,18 +1194,26 @@ function instancePath(
 			inferred?.kind === "case"
 				? inferred
 				: { kind: "case", root: id === "casedb" ? "casedb" : "results:inline" };
-		// A search's rows are the searched module's case type, so a custom
-		// property binds to that type even where another type declares it too.
-		const source =
-			resultSupplier?.module ?? context.supplies.searchResults?.module;
-		const searched =
-			id.startsWith("results:") &&
-			typed.caseType === undefined &&
-			source !== undefined &&
-			!readsProjectSearchResults(context, source)
-				? context.facts.moduleCaseTypes.get(source)
-				: undefined;
-		row = searched === undefined ? typed : { ...typed, caseType: searched };
+		row = typed;
+	} else if (
+		(id === "groups" || id === "locations") &&
+		steps.length === 1 &&
+		name(steps[0].node)?.name === id &&
+		!name(steps[0].node)?.attribute
+	) {
+		const root: Extract<Expression, { kind: "worker-groups" | "locations" }> = {
+			kind: id === "groups" ? "worker-groups" : "locations",
+			rootOnly: true,
+			where: [],
+		};
+		const scoped = withProjectedNode(context, root);
+		return binder.remember(
+			{
+				...root,
+				where: steps[0].where.map((test) => binder.bind(test, scoped)),
+			},
+			whole,
+		);
 	} else if (id === "groups") {
 		if (
 			!plain(steps[0], "groups") ||
@@ -883,17 +1271,28 @@ function instancePath(
 				`This form can't read ${id}. A form can read records (casedb), the session (commcaresession), the Project's data tables by their tag, and places (locations).`,
 			);
 		const table = tables[0];
+		const anyChildRow =
+			rowsStep !== undefined &&
+			(isQueriedChoiceSlot(context.slot.slot) ||
+				isSearchPromptDeviceExpression(context.slot.slot) ||
+				serverOnlySearchSlot(context.profile)) &&
+			anyChild(rowsStep.node);
 		if (
 			!plain(steps[0], `${tag}_list`) ||
 			rowsStep === undefined ||
-			name(rowsStep.node)?.name !== tag
+			(!anyChildRow && name(rowsStep.node)?.name !== tag)
 		)
 			refuse(
 				"table-path-mismatch",
 				whole,
 				`The rows of ${tag} are at instance('${localId}')/${tag}_list/${tag}.`,
 			);
-		base = { kind: "table-rows", tableId: table.id, where: [] };
+		base = {
+			kind: "table-rows",
+			tableId: table.id,
+			where: [],
+			...(anyChildRow && { anyChildRow: true as const }),
+		};
 		row = { kind: "table", root: "table", tableId: table.id };
 		predicates = rowsStep.where;
 	}
@@ -907,8 +1306,11 @@ function instancePath(
 		predicates.length === 1 &&
 		binder.scope.reading !== undefined &&
 		context.ruleSet === "record";
+	// A lookup names its rows by the table's tag; rows read through `*` keep
+	// that spelling as a projection of the rows.
 	if (
 		base.kind === "table-rows" &&
+		!base.anyChildRow &&
 		(predicates.length === 2 || firstOfAll) &&
 		last?.kind === "number" &&
 		last.value === 1 &&
@@ -942,16 +1344,59 @@ function instancePath(
 					steps[consumed - 1].node.to),
 	});
 	if (projected.length === 0) return base;
-	const value = binder.remember(
-		rowValue(
-			binder,
-			projected,
-			rowContext,
-			projected.length === 1 ? projected[0].node : whole,
-		),
-		{ from: projected[0].node.from, to: whole.to },
-	);
-	return binder.remember({ kind: "project", of: base, value }, whole);
+	const restoredPosition = positionedRestoredSearchCase(base);
+	if (
+		context.ruleSet === "record" &&
+		serverOnlySearchSlot(context.profile) &&
+		restoredPosition !== undefined &&
+		row.kind === "case" &&
+		row.caseType === undefined &&
+		projected.length === 1 &&
+		projected[0].where.length === 0
+	) {
+		const leaf = name(projected[0].node);
+		if (
+			leaf &&
+			(!leaf.attribute ||
+				CASE_NODE_ATTRIBUTE_PROPERTIES.has(leaf.name) ||
+				restoredCaseAttribute(leaf.name))
+		)
+			return binder.remember(
+				{
+					kind: "project",
+					of: base,
+					value: {
+						kind: "restored-property",
+						name: leaf.name,
+						...(leaf.attribute && { attribute: true }),
+					},
+				},
+				whole,
+			);
+	}
+	if (
+		(context.profile.scope === "submission" ||
+			context.slot.slot === "calculate") &&
+		restoredCaseKey(base) &&
+		projected.length === 1 &&
+		projected[0].where.length === 0
+	) {
+		const leaf = name(projected[0].node);
+		if (leaf && restoredLeafType(leaf.name, !!leaf.attribute))
+			return binder.remember(
+				{
+					kind: "project",
+					of: base,
+					value: {
+						kind: "restored-property",
+						name: leaf.name,
+						...(leaf.attribute && { attribute: true }),
+					},
+				},
+				whole,
+			);
+	}
+	return projectedExpression(binder, projected, rowContext, whole, base);
 }
 
 export function bindFormPath(
@@ -984,12 +1429,23 @@ export function bindFormPath(
 		path.root.args.length === 0 &&
 		path.steps.length > 0
 	) {
-		if (context.rows.slice(1).some((row) => row.kind === "case"))
-			reading.listedCaseInQuery?.();
-		return binder.term(
-			rowValue(binder, path.steps, { ...context, rows: [listed] }, whole),
+		const value = rowValue(
+			binder,
+			path.steps,
+			{ ...context, rows: [listed] },
 			whole,
 		);
+		if (context.rows.slice(1).some((row) => row.kind === "case")) {
+			if (
+				context.slot.slot === "case_list_column_expression" &&
+				context.slot.member.branch === "search-result" &&
+				value.kind === "prop" &&
+				value.via === undefined
+			)
+				return binder.term({ ...value, listedCase: true }, whole);
+			reading.listedCaseInQuery?.();
+		}
+		return binder.term(value, whole);
 	}
 	if (reading !== undefined && path.root?.kind === "root") {
 		const generated = generatedValuePath(path);
@@ -1126,12 +1582,209 @@ function bindFormNodePath(
 	const first = path.steps[0];
 	const row = activeRowScope(context);
 	if (
+		path.root?.kind === "call" &&
+		path.root.name === "current" &&
+		path.root.args.length === 0 &&
+		path.steps.length === 0 &&
+		row === undefined &&
+		context.projectedNode === undefined &&
+		context.slot.entity === "module" &&
+		context.slot.slot === "search_input_validation_rule"
+	)
+		return binder.term(
+			{
+				kind: "input",
+				searchInputUuid: context.slot.member.searchInputUuid,
+				originalSearchContext: true,
+			},
+			whole,
+		);
+	if (
+		path.root === undefined &&
+		path.steps.length > 0 &&
+		path.steps.every(
+			({ node, where }) =>
+				where.length === 0 &&
+				(node.kind === "self" ||
+					(node.kind === "axis" &&
+						node.axis === "self" &&
+						node.value.kind === "call" &&
+						node.value.name === "node" &&
+						node.value.args.length === 0)),
+		) &&
+		row === undefined &&
+		context.projectedNode === undefined &&
+		context.slot.entity === "module" &&
+		context.slot.slot === "search_input_validation_rule"
+	)
+		return binder.term(
+			{
+				kind: "input",
+				searchInputUuid: context.slot.member.searchInputUuid,
+				relativeToAnswer: true,
+			},
+			whole,
+		);
+	if (
+		path.root === undefined &&
+		(context.projectedNode ||
+			(context.slot.slot !== "choice_rows" &&
+				context.slot.slot !== "search_choice_rows" &&
+				isQueriedChoiceSlot(context.slot.slot)))
+	) {
+		if (
+			context.projectedRestoredCase &&
+			isSearchPromptDeviceExpression(context.slot.slot) &&
+			path.steps.length === 2 &&
+			first?.node.kind === "parent" &&
+			path.steps.every((step) => !step.where.length)
+		) {
+			const member = name(path.steps[1].node);
+			if (member)
+				return binder.term(
+					{
+						kind: "restored-property",
+						name: member.name,
+						parentRow: true,
+						...(member.attribute && { attribute: true }),
+					},
+					whole,
+				);
+		}
+		const lookupValue = context.projectedLookupColumn;
+		if (lookupValue && first?.node.kind === "parent") {
+			const parents = path.steps.findIndex(
+				({ node, where }) => node.kind !== "parent" || where.length > 0,
+			);
+			if (parents === lookupValue.parentRowDepth) {
+				const value = rowValue(
+					binder,
+					path.steps.slice(parents),
+					pushRowScope(context, {
+						kind: "table",
+						root: "table",
+						tableId: lookupValue.tableId,
+					}),
+					whole,
+				);
+				if (value.kind === "table-column")
+					return binder.term(
+						{ ...value, lookupRowParentDepth: lookupValue.parentRowDepth },
+						whole,
+					);
+			}
+		}
+		// Form emission writes the predicate's "." as "./." so HQ keeps
+		// the row context when it processes the expression.
+		if (
+			first?.node.kind === "self" &&
+			path.steps.length <= 2 &&
+			path.steps.every(
+				(step) => step.node.kind === "self" && !step.where.length,
+			)
+		)
+			return binder.term({ kind: "choice-row-node" }, whole);
+		if (
+			path.steps.length === 1 &&
+			first &&
+			!first.where.length &&
+			context.projectedNode === "search-field"
+		) {
+			const detail = name(first.node);
+			if (detail?.attribute && detail.name === "name")
+				return binder.term(
+					{ kind: "choice-row-node", detail: "search-field-name" },
+					whole,
+				);
+		}
+		if (
+			path.steps.length === 1 &&
+			first &&
+			!first.where.length &&
+			context.projectedLookupColumn
+		) {
+			const detail = name(first.node);
+			const { tableId, columnId } = context.projectedLookupColumn;
+			if (
+				detail?.attribute &&
+				columnId !== undefined &&
+				binder.scope.lookup !== "unavailable"
+			) {
+				const table = binder.scope.lookup.get(tableId);
+				const member = table?.columns
+					.find((c) => c.id === columnId)
+					?.properties?.find((property) => property.wireName === detail.name);
+				const propertyId =
+					member?.id ??
+					sourceLookupProperty(binder, tableId, columnId, detail.name);
+				if (propertyId)
+					return binder.term(
+						{
+							kind: "table-column",
+							tableId,
+							columnId: { columnId, propertyId },
+							relativeToValue: true,
+						},
+						whole,
+					);
+			}
+		}
+		if (
+			!row &&
+			path.steps.length === 1 &&
+			first &&
+			!first.where.length &&
+			(context.projectedNode === "link" ||
+				context.projectedNode === "group-detail")
+		) {
+			const detail = name(first.node);
+			if (
+				detail?.attribute &&
+				((context.projectedNode === "link" &&
+					(detail.name === "case_type" || detail.name === "relationship")) ||
+					(context.projectedNode === "group-detail" && detail.name === "key"))
+			)
+				return binder.term(
+					{
+						kind: "choice-row-node",
+						detail:
+							detail.name === "key"
+								? "group-key"
+								: detail.name === "case_type"
+									? "record-type"
+									: "relationship",
+					},
+					whole,
+				);
+		}
+		if (
+			!row &&
+			context.contextNode === undefined &&
+			first?.node.kind !== "hashtag"
+		)
+			refuse(
+				"row-step-after-value",
+				whole,
+				"Use the selected value itself here.",
+			);
+	}
+	if (
 		path.root === undefined &&
 		first?.node.kind !== "hashtag" &&
 		row !== undefined &&
 		row.kind !== "repeat"
 	)
-		return binder.term(rowValue(binder, path.steps, context, whole), whole);
+		return projectedExpression(
+			binder,
+			context.ruleSet === "record" &&
+				first?.node.kind === "self" &&
+				first.where.length === 0 &&
+				path.steps.length > 1
+				? path.steps.slice(1)
+				: path.steps,
+			context,
+			whole,
+		);
 	const form = context.form;
 	const projection = binder.projection;
 	if (form === undefined || projection === undefined)
@@ -1149,7 +1802,10 @@ function bindFormNodePath(
 	// A reading of CommCare HQ's form binds an absolute path through the
 	// source's own node names, wire-only steps included (a model-iteration
 	// repeat's `item`); authoring binds it by the fields' logical ids.
-	let logical = spelling === "absolute" && binder.scope.reading === undefined;
+	let logical =
+		spelling === "absolute" &&
+		binder.scope.reading === undefined &&
+		!path.steps.some((step) => anyChild(step.node));
 	let logicalPath: readonly string[] = [];
 	let current =
 		spelling === "absolute"
@@ -1158,15 +1814,48 @@ function bindFormNodePath(
 				? context.sourceNode
 				: context.contextNode;
 	const filters: FormStepFilter[] = [];
+	let rootWildcard = false;
 	let hasName = false;
 	let steps = path.steps;
 	if (spelling === "absolute") {
-		if (!plain(steps[0], form.dataRootName ?? "data"))
+		const root = steps[0];
+		rootWildcard = root !== undefined && anyChild(root.node);
+		const rootName =
+			root === undefined || rootWildcard ? undefined : name(root.node);
+		if (
+			root === undefined ||
+			(!rootWildcard &&
+				(rootName?.attribute ||
+					rootName?.name !== (form.dataRootName ?? "data")))
+		)
 			refuse(
 				"unknown-field",
 				whole,
 				`This form's absolute answer path starts at /${form.dataRootName ?? "data"}. You can also use #form/question.`,
 			);
+		if (root.where.length > 0) {
+			const filterContext = {
+				...withFormContextNode(context, projection.graph.root),
+				inFormStepTest: true as const,
+				rows: [],
+			};
+			filters.push({
+				step: projection.graph.root,
+				where: root.where.map((predicate) =>
+					binder.bind(predicate, filterContext),
+				) as [Expression, ...Expression[]],
+			});
+		}
+		steps = steps.slice(1);
+	}
+	if (
+		steps[0]?.node.kind === "hashtag" &&
+		steps[0].node.namespace === "form" &&
+		steps[0].node.segments.length === 0 &&
+		!steps[0].where.length
+	) {
+		current = projection.graph.root;
+		spelling = "absolute";
 		steps = steps.slice(1);
 	}
 	if (steps[0]?.node.kind === "hashtag") {
@@ -1213,6 +1902,7 @@ function bindFormNodePath(
 		hasName = true;
 		const filterContext = {
 			...withFormContextNode(context, current),
+			inFormStepTest: true as const,
 			rows: [],
 		};
 		if (steps[0].where.length > 0)
@@ -1264,7 +1954,13 @@ function bindFormNodePath(
 				);
 			current = parent;
 		} else if (node.kind !== "self") {
-			const named = name(node);
+			const metadataChildren =
+				current.kind === "form-meta" &&
+				current.role === "container" &&
+				anyChild(node) &&
+				step === steps.at(-1);
+			const wildcard = anyChild(node);
+			const named = wildcard ? { name: "*", attribute: false } : name(node);
 			if (named === undefined)
 				refuse(
 					"axis",
@@ -1272,9 +1968,30 @@ function bindFormNodePath(
 					"This path needs one named step at a time. You can write each step, such as ../group/question.",
 				);
 			let matches: FormNodeRef[];
-			if (
+			if (metadataChildren && current.kind === "form-meta") {
+				matches = [{ ...current, role: "children" }];
+			} else if (current.kind === "form-child-path") {
+				const dynamic = wildcard
+					? { kind: "children" as const }
+					: {
+							kind: named.attribute
+								? ("attribute" as const)
+								: ("child" as const),
+							name: named.name,
+						};
+				matches = [{ ...current, steps: [...current.steps, dynamic] }];
+			} else if (wildcard) {
+				matches = [
+					{
+						kind: "form-child-path",
+						anchor: current,
+						steps: [{ kind: "children" }],
+					},
+				];
+			} else if (
 				logical &&
 				!named.attribute &&
+				!(current.kind === "form-root" && named.name === "meta") &&
 				(current.kind === "field" || current.kind === "form-root") &&
 				!(
 					current.kind === "field" &&
@@ -1292,6 +2009,15 @@ function bindFormNodePath(
 							: id === alias,
 					)
 					.map((uuid) => ({ kind: "field", uuid }));
+				if (matches.length === 0 && alias === undefined)
+					matches = projection.graph
+						.children(current)
+						.filter(
+							(candidate) =>
+								candidate.kind === "repeat" &&
+								candidate.role === "count-result" &&
+								projection.step(candidate)?.name === named.name,
+						);
 			} else
 				matches = projection.graph.children(current).filter((candidate) => {
 					const value = projection.step(candidate);
@@ -1300,6 +2026,17 @@ function bindFormNodePath(
 						Boolean(value.attribute) === named.attribute
 					);
 				});
+			if (matches.length === 0) {
+				matches = (projection.caseEffectChildren?.(current) ?? []).filter(
+					(candidate) => {
+						const value = projection.step(candidate);
+						return (
+							value?.name === named.name &&
+							Boolean(value.attribute) === named.attribute
+						);
+					},
+				);
+			}
 			if (matches.length !== 1)
 				refuse(
 					spelling === undefined || spelling === "absolute"
@@ -1324,6 +2061,7 @@ function bindFormNodePath(
 				);
 			const filterContext = {
 				...withFormContextNode(context, current),
+				inFormStepTest: true as const,
 				rows: [],
 			};
 			filters.push({
@@ -1334,21 +2072,23 @@ function bindFormNodePath(
 			});
 		}
 	}
-	if (current.kind === "form-root" && spelling === "absolute")
-		refuse(
-			"form-root",
-			whole,
-			"/data names the whole form. You can name the question or group whose answer you want to read.",
-		);
+	if (
+		(current.kind === "form-child-path" ||
+			current.kind === "form-case-effect") &&
+		spelling === undefined
+	)
+		spelling = "absolute";
 	const filterProperty =
 		filters.length === 0
 			? {}
 			: { filters: filters as [FormStepFilter, ...FormStepFilter[]] };
+	const rootProperty = rootWildcard ? { rootWildcard: true as const } : {};
 	if (current.kind === "field")
 		return binder.term(
 			{
 				...current,
 				...(spelling === undefined ? {} : { spelling }),
+				...rootProperty,
 				...filterProperty,
 			},
 			whole,
@@ -1358,6 +2098,7 @@ function bindFormNodePath(
 			{
 				...current,
 				...(spelling === undefined ? {} : { spelling }),
+				...rootProperty,
 				...filterProperty,
 			},
 			whole,
@@ -1365,7 +2106,15 @@ function bindFormNodePath(
 	if (
 		spelling !== "relative" &&
 		spelling !== "current" &&
-		!(spelling === "absolute" && "activity" in current)
+		!(
+			spelling === "absolute" &&
+			("activity" in current ||
+				current.kind === "form-meta" ||
+				current.kind === "form-root" ||
+				current.kind === "form-child-path" ||
+				current.kind === "form-case-effect" ||
+				(current.kind === "repeat" && current.role === "count-result"))
+		)
 	)
 		refuse(
 			"unknown-field",
@@ -1373,7 +2122,13 @@ function bindFormNodePath(
 			"This generated value needs a relative path from the question that reads it.",
 		);
 	return binder.term(
-		{ kind: "form-node", node: current, spelling, ...filterProperty },
+		{
+			kind: "form-node",
+			node: current,
+			spelling,
+			...rootProperty,
+			...filterProperty,
+		},
 		whole,
 	);
 }

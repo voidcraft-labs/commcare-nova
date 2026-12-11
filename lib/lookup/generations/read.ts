@@ -3,7 +3,13 @@ import { sql } from "kysely";
 import { withAppTx } from "@/lib/db/pg";
 import { LookupError } from "../errors";
 import { lookupSourceFactsSchema } from "../source";
-import { type InventoryAccess, lockInventoryScope } from "./scope";
+import { lookupTableRevisions } from "../writerTransaction";
+import {
+	handBackInventoryScope,
+	type InventoryAccess,
+	lockInventoryScope,
+	transferInventoryScope,
+} from "./scope";
 
 export interface InventoryCursor {
 	generationId: string;
@@ -35,15 +41,17 @@ export async function readInventoryStatus(
 		}>`SELECT id,next_ordinal,started_at,through_digest
 			FROM lookup_generations WHERE project_id=${scope.projectId} AND table_id=${tableId} AND id=${table.active_generation_id}
 			AND state='complete' AND scope_digest=${scopeDigest}`.execute(tx);
+		const transferScope = transferInventoryScope(scopeDigest);
 		const staged = await sql<{
 			id: string;
 			next_ordinal: string;
 			expires_at: Date;
-		}>`SELECT id,next_ordinal,expires_at FROM lookup_generations
+			scope_digest: string;
+		}>`SELECT id,next_ordinal,expires_at,scope_digest FROM lookup_generations
 			WHERE project_id=${scope.projectId} AND table_id=${tableId} AND state IN ('staging','paused') AND actor_id=${scope.actorId}
-			AND scope_digest=${scopeDigest} AND expires_at>clock_timestamp()`.execute(
-			tx,
-		);
+			AND scope_digest IN (${scopeDigest}, ${transferScope})
+			AND expected_revision=${lookupTableRevisions(table).tableRevision} AND expires_at>clock_timestamp()
+			ORDER BY started_at DESC, id DESC`.execute(tx);
 		const live = active.rows[0],
 			pending = staged.rows[0];
 		return {
@@ -63,10 +71,40 @@ export async function readInventoryStatus(
 				? {
 						generationId: pending.id,
 						rowsRead: Number(pending.next_ordinal),
+						...(pending.scope_digest === transferScope && {
+							transfer: true as const,
+						}),
 						expiresAt: pending.expires_at.toISOString(),
 					}
 				: null,
 		};
+	});
+}
+
+/** Only the administrator's own pending transfer is visible. No staged rows
+ * can be read before custody and the verified inventory commit together. */
+export async function readHandBackInventoryStatus(access: InventoryAccess) {
+	return withAppTx(async (tx) => {
+		const { scopeDigest } = await lockInventoryScope(tx, access, "hand-back");
+		const { scope, tableId } = access;
+		const {
+			rows: [pending],
+		} = await sql<{
+			id: string;
+			next_ordinal: string;
+			expires_at: Date;
+		}>`SELECT id,next_ordinal,expires_at FROM lookup_generations
+			WHERE project_id=${scope.projectId} AND table_id=${tableId}
+			AND actor_id=${scope.actorId} AND scope_digest=${handBackInventoryScope(scopeDigest)}
+			AND state IN ('staging','paused') AND expires_at>clock_timestamp()
+			ORDER BY started_at DESC, id DESC LIMIT 1`.execute(tx);
+		return pending
+			? {
+					generationId: pending.id,
+					rowsRead: Number(pending.next_ordinal),
+					expiresAt: pending.expires_at.toISOString(),
+				}
+			: null;
 	});
 }
 

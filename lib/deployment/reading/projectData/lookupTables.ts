@@ -15,6 +15,7 @@ import type {
 import { alternativeLookupCarrier } from "@/lib/commcare/lookup/carrier";
 import { lookupFixtureCellText } from "@/lib/commcare/lookup/cellText";
 import { lookupHqCellTextFindings } from "@/lib/commcare/lookup/hqCellText";
+import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import {
 	MAX_HQ_FIXTURE_WORKBOOK_ROWS,
 	TYPES_SHEET,
@@ -46,7 +47,10 @@ import {
 	lookupStoredTagSchema,
 	lookupWireNameSchema,
 } from "@/lib/lookup/schema";
-import { requiresLookupProjection } from "@/lib/lookup/source";
+import {
+	matchesLookupFixtureFields,
+	requiresLookupProjection,
+} from "@/lib/lookup/source";
 import type {
 	LookupColumn,
 	LookupFixtureDataSnapshot,
@@ -65,6 +69,7 @@ import {
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import type { SiblingLookupMapping } from "../../store";
 import type { CanonicalLookupTable } from "../../types";
+import { bindHqLookupOccurrence } from "../../workerLookupRows";
 import { manifestFinding } from "./findings";
 import type { ReaderProjectDataReads, ReadingProjectData } from "./index";
 import {
@@ -84,7 +89,7 @@ function compareCodeUnits(left: string, right: string): number {
 }
 
 /** One candidate table as the read gave it. */
-export type HqLookupTableRead =
+export type HqLookupTableRead = (
 	| {
 			readonly kind: "read";
 			readonly table: HqLookupTable;
@@ -104,7 +109,8 @@ export type HqLookupTableRead =
 	 * stopped there and kept nothing.
 	 */
 	| { readonly kind: "over-byte-limit"; readonly table: HqLookupTable }
-	| { readonly kind: "rows-unreadable"; readonly table: HqLookupTable };
+	| { readonly kind: "rows-unreadable"; readonly table: HqLookupTable }
+) & { readonly requireRowDetails?: true };
 
 // ---------------------------------------------------------------------------
 // Cells
@@ -129,6 +135,7 @@ export function lookupFieldShapeObserver(table: HqLookupTable) {
 		table.fields.map((field) => [field, 0] as [string, number]),
 	);
 	const repeated = new Set<string>();
+	const nonSingleton = new Set<string>();
 	return {
 		observe(row: HqFixtureRow) {
 			count++;
@@ -136,12 +143,14 @@ export function lookupFieldShapeObserver(table: HqLookupTable) {
 				const seen = presence.get(field);
 				if (seen === undefined) continue;
 				presence.set(field, seen + 1);
-				if (
-					typeof value !== "string" &&
-					(value.length !== 1 ||
-						value.some((item) => Object.keys(item.properties).length))
-				)
-					repeated.add(field);
+				if (typeof value !== "string") {
+					if (value.length !== 1) nonSingleton.add(field);
+					if (
+						value.length !== 1 ||
+						value.some((item) => Object.keys(item.properties).length)
+					)
+						repeated.add(field);
+				}
 			}
 		},
 		finish() {
@@ -156,6 +165,9 @@ export function lookupFieldShapeObserver(table: HqLookupTable) {
 								!!properties.length ||
 								repeated.has(field) ||
 								(presence.get(field) ?? 0) < count,
+							// A missing field physically has one blank child in the restore.
+							...(count > 0 &&
+								!nonSingleton.has(field) && { singleValue: true as const }),
 							index: "unobserved" as const,
 						},
 					] as const;
@@ -174,14 +186,47 @@ export function lookupSourceFieldDetails(
 	return observer.finish();
 }
 
+function dormantSourceRow(
+	row: HqFixtureRow,
+	fields: ReadonlySet<string>,
+	attributes: ReadonlySet<string>,
+) {
+	const storedFields = Object.entries(row.fields).filter(
+		([name]) => !fields.has(name),
+	);
+	const storedAttributes = Object.entries(row.itemAttributes ?? {}).filter(
+		([name]) => !attributes.has(name),
+	);
+	if (!storedFields.length && !storedAttributes.length) return undefined;
+	return {
+		attributes: recordFromEntries(storedAttributes),
+		fields: recordFromEntries(
+			storedFields.map(
+				([name, items]) =>
+					[
+						name,
+						typeof items === "string"
+							? [{ value: items, properties: {} }]
+							: items.map(({ value, properties }) => ({
+									value,
+									properties: { ...properties },
+								})),
+					] as const,
+			),
+		),
+	};
+}
+
 export function managedLookupContentOf(
 	table: HqLookupTable,
 	rows: readonly HqFixtureRow[],
 ): ManagedLookupContent {
 	const fieldDetails = lookupSourceFieldDetails(table, rows);
+	const fields = new Set(table.fields),
+		attributes = new Set(table.itemAttributes);
 	return {
-		fields: table.fields,
-		attributes: table.itemAttributes,
+		fields: [...fields],
+		attributes: [...attributes],
 		fieldDetails,
 		rows: rows.map((row) =>
 			recordFromEntries(
@@ -192,33 +237,37 @@ export function managedLookupContentOf(
 				}),
 			),
 		),
-		rowDetails: rows.map((row) => ({
-			remoteId: row.id,
-			...(row.sortKey === undefined ? {} : { sortKey: row.sortKey }),
-			attributes: recordFromEntries(
-				table.itemAttributes.flatMap((name) => {
-					const value = ownRecordValue(row.itemAttributes, name);
-					return value === undefined ? [] : [[name, value] as const];
-				}),
-			),
-			occurrences: recordFromEntries(
-				table.fields.flatMap((field) => {
-					const value = ownRecordValue(row.fields, field);
-					if (!fieldDetails[field].repeated || value === undefined) return [];
-					return [
-						[
-							field,
-							typeof value === "string"
-								? [{ text: value, properties: {} }]
-								: value.map((item) => ({
-										text: item.value,
-										properties: item.properties,
-									})),
-						] as const,
-					];
-				}),
-			),
-		})),
+		rowDetails: rows.map((row) => {
+			const dormant = dormantSourceRow(row, fields, attributes);
+			return {
+				remoteId: row.id,
+				...(dormant && { dormant }),
+				...(row.sortKey === undefined ? {} : { sortKey: row.sortKey }),
+				attributes: recordFromEntries(
+					table.itemAttributes.flatMap((name) => {
+						const value = ownRecordValue(row.itemAttributes, name);
+						return value === undefined ? [] : [[name, value] as const];
+					}),
+				),
+				occurrences: recordFromEntries(
+					table.fields.flatMap((field) => {
+						const value = ownRecordValue(row.fields, field);
+						if (!fieldDetails[field].repeated || value === undefined) return [];
+						return [
+							[
+								field,
+								typeof value === "string"
+									? [{ text: value, properties: {} }]
+									: value.map((item) => ({
+											text: item.value,
+											properties: item.properties,
+										})),
+							] as const,
+						];
+					}),
+				),
+			};
+		}),
 	};
 }
 
@@ -299,39 +348,8 @@ export function lookupTableFindings(
 	}
 	const tagFinding = nameFinding("tag", tag, place);
 	if (tagFinding !== null) findings.push(tagFinding);
-	// CommCare HQ's Manage Tables page saves a table with no field
-	// (`fixtures/views.py::update_tables` checks only the tag and the field
-	// names); Nova's table holds one column at least. A field added there
-	// settles it.
-	if (table.fields.length === 0) {
-		findings.push(
-			circumstanceFinding("table-has-no-fields", place, { name: tag }),
-		);
-	}
-	// CommCare HQ holds two fields of one name: nothing in `fixtures` checks a
-	// field list for repeats. Manage Tables renames a field onto another's name
-	// (`fixtures/views.py::_update_types` keeps the untouched field beside the
-	// renamed one), the lookup table API saves the list it is sent
-	// (`resources/v0_1.py::LookupTableResource.obj_create`, `obj_update`), and
-	// a workbook upload takes its `field N` headers as they stand
-	// (`upload/workbook.py::_FixtureTableDefinition.from_row`). A row holds one
-	// value per name (`LookupTableRow.fields` is a dict), and Nova's table one
-	// column per name, so a field renamed there settles it.
-	const seenFields = new Set<string>();
-	const repeated = new Set<string>();
-	for (const field of table.fields) {
-		if (seenFields.has(field)) {
-			if (!repeated.has(field)) {
-				repeated.add(field);
-				findings.push(
-					circumstanceFinding("table-field-repeated", place, {
-						name: `${tag} (the field ${field})`,
-					}),
-				);
-			}
-			continue;
-		}
-		seenFields.add(field);
+	const seenFields = new Set(table.fields);
+	for (const field of seenFields) {
 		const fieldFinding = nameFinding("field", field, place);
 		if (fieldFinding !== null) findings.push(fieldFinding);
 	}
@@ -458,7 +476,7 @@ export function readerLookupCatalog(
 			name,
 			tag: binding.tag,
 			...(attributes.length ? { attributes } : {}),
-			columns: fields.map((field, index) => {
+			columns: [...new Set(fields)].map((field, index) => {
 				if (!Object.hasOwn(binding.columns, field)) {
 					throw new Error(
 						`The lookup table bound to ${binding.tableId} has no column for its field ${index + 1}.`,
@@ -561,10 +579,9 @@ function columnsEqual(
 	return (
 		canonicalJsonText(memberNames(table.attributes)) ===
 			canonicalJsonText(read.table.itemAttributes) &&
-		table.columns.length === read.table.fields.length &&
+		matchesLookupFixtureFields(table, read.table.fields) &&
 		table.columns.every(
-			(column, index) =>
-				column.wireName === read.table.fields[index] &&
+			(column) =>
 				column.dataType === "text" &&
 				canonicalJsonText(memberNames(column.properties)) ===
 					canonicalJsonText(
@@ -585,6 +602,20 @@ function rowsEqual(
 	rows: readonly LookupFixtureRow[],
 ): boolean {
 	if (rows.length !== read.rows.length) return false;
+	const fields = new Set(read.table.fields);
+	const attributes = new Set(read.table.itemAttributes);
+	for (const [index, row] of read.rows.entries()) {
+		const source = dormantSourceRow(row, fields, attributes);
+		const project = rows[index]?.dormant;
+		if (
+			canonicalJsonText(source?.attributes ?? NO_ENTRIES) !==
+				canonicalJsonText(project?.attributes ?? NO_ENTRIES) ||
+			canonicalJsonText(source?.fields ?? NO_ENTRIES) !==
+				canonicalJsonText(project?.fields ?? NO_ENTRIES)
+		)
+			return false;
+	}
+
 	// The administrative API may flatten a singleton. Compare ordered values
 	// with their metadata only where HQ declared details, or either side has
 	// a real repeated list. The old scalar missing/empty equivalence stays
@@ -632,7 +663,6 @@ function rowsEqual(
 	const byWireName = new Map(
 		table.columns.map((column) => [column.wireName, column]),
 	);
-	const fields = new Set(read.table.fields);
 	const unnamed = table.columns.filter(
 		(column) => !fields.has(column.wireName),
 	);
@@ -872,10 +902,10 @@ export function boundSourceFixture(
 				);
 			return { id, wireName, label: columnLabelFor(wireName) };
 		});
-	const columns = table.fields.map((wireName) => {
+	const columns = content.fields.map((wireName) => {
 		const shape = ownRecordValue(content.fieldDetails, wireName);
 		const properties = members(
-			shape?.properties ?? [],
+			[...new Set(shape?.properties ?? [])],
 			ownRecordValue(binding.memberIds?.properties, wireName),
 		);
 		return {
@@ -889,7 +919,7 @@ export function boundSourceFixture(
 		};
 	});
 	const attributes = members(
-		table.itemAttributes,
+		[...new Set(table.itemAttributes)],
 		binding.memberIds?.attributes,
 	);
 	return {
@@ -916,20 +946,7 @@ export function boundSourceFixture(
 					return [
 						[
 							column.id,
-							list.map((item) => ({
-								text: item.text,
-								properties: recordFromEntries(
-									(column.properties ?? []).flatMap((property) => {
-										const value = ownRecordValue(
-											item.properties,
-											property.wireName,
-										);
-										return value === undefined
-											? []
-											: [[property.id, value] as const];
-									}),
-								),
-							})),
+							list.map((item) => bindHqLookupOccurrence(column, item)),
 						] as const,
 					];
 				}),
@@ -1231,7 +1248,15 @@ export function readingLookupSnapshot(
 					`The reading holds no rows of the Project's lookup table ${standing.table.id}.`,
 				);
 			}
-			definitions.push(standing.table);
+			const observed =
+				standing.table.hq?.managedBy === "commcare-hq" &&
+				standing.table.hq.server === data.gathered.origin.server &&
+				standing.table.hq.domain === data.gathered.origin.domain &&
+				standing.table.hq.remoteId === read.table.id &&
+				data.sourceIndices?.get(read.table.id);
+			definitions.push(
+				observed ? withFixtureIndex(standing.table, observed) : standing.table,
+			);
 			if (rows !== undefined && !scoped)
 				rowsByTable.set(standing.table.id, rows);
 			continue;
@@ -1250,7 +1275,7 @@ export function readingLookupSnapshot(
 			restricted ? [] : read.rows,
 			binding,
 		);
-		definitions.push({
+		const sourceTable: LookupTableDefinition = {
 			id: definition.id,
 			name: definition.name,
 			tag: definition.tag,
@@ -1272,9 +1297,16 @@ export function readingLookupSnapshot(
 				goneColumnIds: [],
 			},
 			...(source.attributes.length ? { attributes: source.attributes } : {}),
-		});
+		};
+		const observedIndex = data.sourceIndices?.get(read.table.id);
+		definitions.push(
+			observedIndex
+				? withFixtureIndex(sourceTable, observedIndex)
+				: sourceTable,
+		);
 		if (!restricted) rowsByTable.set(binding.tableId, source.rows);
 	}
+
 	return {
 		projectId: data.gathered.project.projectId,
 		projectRevision: data.gathered.project.projectRevision,

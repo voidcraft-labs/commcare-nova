@@ -1,0 +1,4 @@
+{
+	"formula": "string(instance('item-list:unusual_villages')/unusual_villages_list/unusual_villages[2]/@name)",
+	"value": "Mbeya"
+}

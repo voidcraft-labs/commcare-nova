@@ -11,6 +11,13 @@
 			"runtime": "Android/sdk_google_phone_arm64/generic_arm64:6.0/MASTER/8690019:userdebug/test-keys",
 			"rangeSha256": "c03a5af908e2f502c027ae350e7c85dc26b430206656ace54bd4e6929f6bf350",
 			"sdk": 23,
+			"caseBindings": {
+				"child.home": true,
+				"Ωhome": true,
+				"აhome": false,
+				"AⅣhome": false,
+				"中home": false
+			},
 			"systemImageRevision": 33,
 			"initial": 2252,
 			"continuationOnly": 372

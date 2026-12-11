@@ -38,6 +38,8 @@ import type {
 	HqLookupJsonDefinition,
 	HqLookupJsonRow,
 } from "@/lib/commcare/hq/lookupJson";
+import { lookupJsonRowDigest } from "@/lib/commcare/lookup/jsonRows";
+import type { PagedLookupJsonRow } from "@/lib/commcare/lookup/pagedJsonRows";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
 /** The lowest and highest rank `LookupTableRow.sort_key`, a Postgres `integer`, holds. */
@@ -54,13 +56,7 @@ export const RANK_STEP = 1024;
 /** A row's content as the JSON resource carries it, without its rank. */
 export type HqLookupJsonContent = Omit<HqLookupJsonRow, "sortKey">;
 
-/** The digest the ledger, the plan and a read-back compare a row's content by. */
-export function lookupJsonRowDigest(content: HqLookupJsonContent): string {
-	return canonicalJsonDigest({
-		fields: content.fields,
-		itemAttributes: content.itemAttributes,
-	});
-}
+export { lookupJsonRowDigest };
 
 /** The digest of a definition, as the ledger records it. */
 export function lookupJsonDefinitionDigest(
@@ -74,9 +70,31 @@ export function lookupJsonDefinitionDigest(
 }
 
 /** One row of the table Nova holds, in Nova's order. */
-export interface LookupJsonLocalRow {
-	readonly novaRowId: string;
-	readonly content: HqLookupJsonContent;
+export type LookupJsonLocalRow =
+	| { readonly novaRowId: string; readonly content: HqLookupJsonContent }
+	| PagedLookupJsonRow;
+
+export function lookupJsonLocalRowDigest(row: LookupJsonLocalRow): string {
+	return "contentDigest" in row
+		? row.contentDigest
+		: lookupJsonRowDigest(row.content);
+}
+
+type LookupJsonPlannedRow =
+	| HqLookupJsonRow
+	| (Omit<PagedLookupJsonRow, "novaRowId"> & { readonly sortKey: number });
+
+function plannedRow(
+	row: LookupJsonLocalRow,
+	sortKey: number,
+): LookupJsonPlannedRow {
+	return "content" in row
+		? { ...row.content, sortKey }
+		: {
+				contentDigest: row.contentDigest,
+				readContent: row.readContent,
+				sortKey,
+			};
 }
 
 /** What the ledger recorded of one row after its last acknowledged write. */
@@ -85,6 +103,17 @@ export interface LookupJsonLedgerRow {
 	readonly remoteId: string;
 	readonly sortKey: number;
 	readonly digest: string;
+}
+
+/** HQ sorts rows by rank and, within a tie, the native UUID. */
+export function lookupJsonRowComesBefore(
+	first: { readonly sortKey: number; readonly id: string },
+	second: { readonly sortKey: number; readonly id: string },
+) {
+	return (
+		first.sortKey < second.sortKey ||
+		(first.sortKey === second.sortKey && first.id < second.id)
+	);
 }
 
 /** The destination ledger of one table on one project space. */
@@ -111,6 +140,30 @@ export interface LookupJsonRemote {
 
 export type LookupJsonOperation =
 	| {
+			readonly kind: "update-distribution";
+			readonly remoteId: string;
+			readonly tag: string;
+			readonly beforeGlobal: boolean;
+			readonly isGlobal: boolean;
+	  }
+	| {
+			readonly kind: "update-retained-attributes";
+			readonly remoteId: string;
+			readonly beforeDigest: string;
+			readonly definition: HqLookupJsonDefinition;
+	  }
+	| {
+			readonly kind: "update-table";
+			readonly remoteId: string;
+			readonly beforeDigest: string;
+			readonly definition: HqLookupJsonDefinition;
+			readonly retireItemAttributes?: true;
+			readonly activateFixture?: {
+				readonly count: number;
+				readonly digest: string;
+			};
+	  }
+	| {
 			readonly kind: "create-table";
 			readonly definition: HqLookupJsonDefinition;
 	  }
@@ -124,13 +177,13 @@ export type LookupJsonOperation =
 			readonly kind: "update-row";
 			readonly novaRowId: string;
 			readonly remoteId: string;
-			readonly row: HqLookupJsonRow;
+			readonly row: LookupJsonPlannedRow;
 			readonly before: { readonly sortKey: number; readonly digest: string };
 	  }
 	| {
 			readonly kind: "create-row";
 			readonly novaRowId: string;
-			readonly row: HqLookupJsonRow;
+			readonly row: LookupJsonPlannedRow;
 	  };
 
 export type LookupJsonReviewReason =
@@ -162,7 +215,7 @@ function review(reason: LookupJsonReviewReason): LookupJsonPlan {
 }
 
 /** Whether CommCare HQ's rows are exactly the ledger's, each at its recorded rank and content. */
-function remoteMatchesLedger(
+export function remoteMatchesLedger(
 	ledger: LookupJsonLedger,
 	remote: LookupJsonRemote,
 ): boolean {
@@ -280,15 +333,83 @@ export function lookupJsonRanks(
 	return ranks;
 }
 
+function keepsOrder(before: readonly string[], after: readonly string[]) {
+	let cursor = 0;
+	for (const name of after) if (name === before[cursor]) cursor++;
+	return cursor === before.length;
+}
+
+/** A staged addition keeps the relative order and identity of the old
+ * declaration. The worker observation and affected readers decide whether
+ * changing how much the fixture exposes is safe to activate. */
+export function isAdditiveLookupJsonDefinition(
+	before: HqLookupJsonDefinition,
+	after: HqLookupJsonDefinition,
+): boolean {
+	const fields = new Map(
+		after.fields.map(({ name, properties }) => [name, properties]),
+	);
+	return (
+		before.tag === after.tag &&
+		keepsOrder(
+			before.fields.map(({ name }) => name),
+			after.fields.map(({ name }) => name),
+		) &&
+		keepsOrder(before.itemAttributes, after.itemAttributes) &&
+		before.fields.every(({ name, properties }) =>
+			keepsOrder(properties, fields.get(name) ?? []),
+		)
+	);
+}
+
 /** The writes that make CommCare HQ's table the one Nova holds, or why none may be planned. */
+/** The native metadata resource can change row attributes while keeping
+ * every physical field declaration, including repeated names and indexes. */
+/** Whether the fields the author indexed in Nova differ from the indexed
+ * fields recorded for a table that keeps CommCare HQ's index. The JSON
+ * resources cannot set an index, so such a table cannot go there as it is.
+ * Names decide, as a multiset: a field removed or moved shifts the position
+ * of every declaration after it without changing an index, and an indexed
+ * field Nova no longer declares is a change to the field list, which the
+ * definition check names on its own. */
+export function retainedLookupIndexDiffers(
+	declared: readonly { readonly name: string; readonly indexed?: boolean }[],
+	recordedIndexedFields: readonly string[],
+): boolean {
+	const names = new Set(declared.map((field) => field.name));
+	const inNova = declared
+		.filter((field) => field.indexed)
+		.map((field) => field.name)
+		.sort();
+	const inHq = recordedIndexedFields.filter((name) => names.has(name)).sort();
+	return JSON.stringify(inNova) !== JSON.stringify(inHq);
+}
+
+export function maintainsLookupFieldDeclarations(
+	before: HqLookupJsonDefinition,
+	after: HqLookupJsonDefinition,
+) {
+	return (
+		before.tag === after.tag &&
+		canonicalJsonDigest(before.fields) === canonicalJsonDigest(after.fields)
+	);
+}
+
 export function planLookupJsonPublish(input: {
 	readonly definition: HqLookupJsonDefinition;
 	readonly rows: readonly LookupJsonLocalRow[];
 	readonly ledger: LookupJsonLedger | null;
 	/** Null where no table holds the tag. */
 	readonly remote: LookupJsonRemote | null;
+	/** Observed at the held ID with the worker fixture's index state checked. */
+	readonly verifiedPriorShape?: HqLookupJsonDefinition;
+	/** The native definition and distribution stay in place for an adopted table. */
+	readonly retainedGlobal?: boolean;
+	/** An assignment workbook needs distinct compact ranks. Preserve the
+	 * requested row order and address the same native row IDs. */
+	readonly denseAssignmentRanks?: boolean;
 }): LookupJsonPlan {
-	const { definition, rows, ledger, remote } = input;
+	const { definition, rows, ledger, remote, verifiedPriorShape } = input;
 	const definitionDigest = lookupJsonDefinitionDigest(definition);
 	const operations: LookupJsonOperation[] = [];
 	if (new Set(rows.map((row) => row.novaRowId)).size !== rows.length)
@@ -296,6 +417,7 @@ export function planLookupJsonPublish(input: {
 
 	if (ledger === null) {
 		if (remote !== null) return review("tag-held-elsewhere");
+		if (input.retainedGlobal !== undefined) return review("table-moved");
 		const ranks = lookupJsonRanks(rows.map(() => null));
 		if (ranks === null) return review("no-rank-room");
 		operations.push({ kind: "create-table", definition });
@@ -303,7 +425,7 @@ export function planLookupJsonPublish(input: {
 			operations.push({
 				kind: "create-row",
 				novaRowId: row.novaRowId,
-				row: { ...row.content, sortKey: ranks[index] as number },
+				row: plannedRow(row, ranks[index] as number),
 			});
 		});
 		return { kind: "operations", operations };
@@ -316,14 +438,58 @@ export function planLookupJsonPublish(input: {
 		ledger.tag !== definition.tag
 	)
 		return review("table-moved");
-	if (!remote.isGlobal) return review("not-global");
+	if (remote.isGlobal !== (input.retainedGlobal ?? true))
+		return review("not-global");
 	if (remote.definitionDigest !== ledger.definitionDigest)
 		return review("definition-changed");
 	if (!remoteMatchesLedger(ledger, remote)) return review("rows-changed");
 
 	const held = new Map(ledger.rows.map((row) => [row.novaRowId, row]));
-	if (definitionDigest !== ledger.definitionDigest)
+	const schemaChange = definitionDigest !== ledger.definitionDigest;
+	if (
+		schemaChange &&
+		(!verifiedPriorShape ||
+			(input.retainedGlobal !== undefined &&
+				!maintainsLookupFieldDeclarations(verifiedPriorShape, definition)) ||
+			lookupJsonDefinitionDigest(verifiedPriorShape) !==
+				ledger.definitionDigest ||
+			verifiedPriorShape.tag !== definition.tag)
+	)
 		return review("schema-change");
+
+	const retainedAttributes = new Set(definition.itemAttributes);
+	const bridgeAttributes = verifiedPriorShape?.itemAttributes.filter((name) =>
+		retainedAttributes.has(name),
+	);
+	if (
+		schemaChange &&
+		verifiedPriorShape &&
+		bridgeAttributes &&
+		bridgeAttributes.length < verifiedPriorShape.itemAttributes.length
+	) {
+		// Native restores require every declared item attribute on each row.
+		// Remove those declarations before any row loses its stored keys.
+		return {
+			kind: "operations",
+			operations: [
+				{
+					kind:
+						input.retainedGlobal === undefined
+							? "update-table"
+							: "update-retained-attributes",
+					remoteId: ledger.remoteTableId,
+					beforeDigest: ledger.definitionDigest,
+					definition: {
+						...verifiedPriorShape,
+						itemAttributes: bridgeAttributes,
+					},
+					...(input.retainedGlobal === undefined && {
+						retireItemAttributes: true,
+					}),
+				},
+			],
+		};
+	}
 
 	const local = new Set(rows.map((row) => row.novaRowId));
 	for (const row of ledger.rows)
@@ -335,9 +501,37 @@ export function planLookupJsonPublish(input: {
 				before: { sortKey: row.sortKey, digest: row.digest },
 			});
 
-	const ranks = lookupJsonRanks(
-		rows.map((row) => held.get(row.novaRowId)?.sortKey ?? null),
-	);
+	const recordedRows = rows.map((row) => held.get(row.novaRowId));
+	const currentRanks = recordedRows.map((row) => row?.sortKey ?? null);
+	const newRows = currentRanks.filter((rank) => rank === null).length;
+	const keepNativeRanks = recordedRows.every((row, index) => {
+		if (!row) return false;
+		const previous = recordedRows[index - 1];
+		return (
+			!previous ||
+			lookupJsonRowComesBefore(
+				{ id: previous.remoteId, sortKey: previous.sortKey },
+				{ id: row.remoteId, sortKey: row.sortKey },
+			)
+		);
+	});
+	let ranks = input.denseAssignmentRanks
+		? rows.map((_, index) => index)
+		: keepNativeRanks
+			? (currentRanks as number[])
+			: lookupJsonRanks(currentRanks);
+	const needsAppendRoom =
+		ranks !== null &&
+		newRows > 0 &&
+		currentRanks.some(
+			(rank, index) =>
+				rank !== null &&
+				(ranks?.[index] ?? RANK_CEILING) > RANK_CEILING - newRows,
+		);
+	// HQ appends a row before Nova can place it. Compact the owned
+	// retained rows first when that append would otherwise overflow.
+	if (ranks === null || needsAppendRoom)
+		ranks = lookupJsonRanks(currentRanks.map(() => null));
 	if (ranks === null) return review("no-rank-room");
 	const creates: LookupJsonOperation[] = [];
 	rows.forEach((row, index) => {
@@ -347,23 +541,33 @@ export function planLookupJsonPublish(input: {
 			creates.push({
 				kind: "create-row",
 				novaRowId: row.novaRowId,
-				row: { ...row.content, sortKey },
+				row: plannedRow(row, sortKey),
 			});
 			return;
 		}
 		if (
 			recorded.sortKey === sortKey &&
-			recorded.digest === lookupJsonRowDigest(row.content)
+			recorded.digest === lookupJsonLocalRowDigest(row)
 		)
 			return;
 		operations.push({
 			kind: "update-row",
 			novaRowId: row.novaRowId,
 			remoteId: recorded.remoteId,
-			row: { ...row.content, sortKey },
+			row: plannedRow(row, sortKey),
 			before: { sortKey: recorded.sortKey, digest: recorded.digest },
 		});
 	});
 	operations.push(...creates);
+	if (schemaChange)
+		operations.push({
+			kind:
+				input.retainedGlobal === undefined
+					? "update-table"
+					: "update-retained-attributes",
+			remoteId: ledger.remoteTableId,
+			beforeDigest: ledger.definitionDigest,
+			definition,
+		});
 	return { kind: "operations", operations };
 }

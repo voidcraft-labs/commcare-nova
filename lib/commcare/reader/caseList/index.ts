@@ -34,22 +34,33 @@ import {
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
-import { resolveSearchResultDetailRoute } from "@/lib/domain/searchResultDetail";
+import {
+	canonicalSearchAnswerColumn,
+	resolveSearchResultDetailRoute,
+} from "@/lib/domain/searchResultDetail";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { HqPlace } from "@/lib/publish/hqFindings";
+import { moduleExpressionContexts } from "../../expressionContext";
+import { caseListStepDatumId } from "../../formLinkProjection";
 import {
 	type CaseListRewrites,
 	projectCaseListForHq,
 } from "../../hqJson/caseList";
-import { HqXPath, hqXPathText } from "../../hqJson/xpath";
+import { HqXPath, hqXPath, hqXPathText } from "../../hqJson/xpath";
 import { hqOfferedChildCaseTypes } from "../../hqOfferedChildTypes";
 import { listIconActionIssue } from "../../listIconAction";
+import type { LookupWireNaming } from "../../lookup/naming";
+import {
+	deviceLookupExtraFormulaWire,
+	deviceLookupResultFormulaWire,
+} from "../../suite/case-list/deviceLookup";
 import {
 	inlineResultPropertyColumnSupported,
 	inlineResultPropertyPlacementsSupported,
 } from "../../suite/case-list/inlineResultPropertyPlacements";
 import { hqMappingKeyIsExpression } from "../../suite/case-list/keyVariable";
 import { rethrowWorkStop } from "../../workMeter";
+import { serializeWire } from "../../xpath/wire/serialize";
 import { withCandidate } from "../candidate";
 import type { DraftApp, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
@@ -95,6 +106,7 @@ import {
 	readColumnVia,
 	sameState,
 } from "./details";
+import { type LookupResultKey, lookupResultKey } from "./lookupResultKey";
 import {
 	CALCULATED_FIELD,
 	implicitRuleColumn,
@@ -102,7 +114,11 @@ import {
 	retainSortComparisons,
 } from "./order";
 import { withReadTexts } from "./readTexts";
-import { readResultDetailText } from "./resultDetailText";
+import {
+	readResultDetailText,
+	sameGuardedSearchResultFormula,
+} from "./resultDetailText";
+import { parseTileGroupSourceIdentifier } from "./tileGroupingSyntax";
 
 export { joinDetailColumns } from "./details";
 
@@ -336,7 +352,7 @@ function columnDifference(
 	screen: "short" | "long",
 	fieldHandedOff: boolean,
 	optimizationsOn: boolean,
-	normalizedResultText?: string,
+	resultCalculation?: { readonly fixedText?: string; readonly roster?: string },
 ): string | undefined {
 	// A load behavior as HQ keeps it (`columns.ts::storedLoadBehavior`).
 	const behavior = (column: JsonObject) =>
@@ -373,19 +389,29 @@ function columnDifference(
 				(_key, index) => `translated_row_${index}`,
 			);
 		};
-		if (
-			format === "translatable-enum"
-				? !sameXPathText(translated(stored, a), translated(ours, b))
-				: !sameField(a, b) &&
-					!(
-						normalizedResultText !== undefined &&
-						b.text !== undefined &&
-						sameJson(readResultDetailText(b.text), {
-							text: normalizedResultText,
-							localText: readResultDetailText(a.text ?? "")?.localText,
-						})
-					)
-		)
+		const translatedCalculation = format === "translatable-enum";
+		const originalText = translatedCalculation ? translated(stored, a) : a.text;
+		const printedText = translatedCalculation ? translated(ours, b) : b.text;
+		const same = translatedCalculation
+			? sameXPathText(originalText ?? "", printedText ?? "")
+			: sameField(a, b);
+		const sameResultGuard =
+			resultCalculation?.roster !== undefined &&
+			originalText !== undefined &&
+			printedText !== undefined &&
+			sameGuardedSearchResultFormula(
+				originalText,
+				printedText,
+				resultCalculation.roster,
+			);
+		const sameLiteralResult =
+			resultCalculation?.fixedText !== undefined &&
+			b.text !== undefined &&
+			sameJson(readResultDetailText(b.text), {
+				text: resultCalculation.fixedText,
+				localText: readResultDetailText(a.text ?? "")?.localText,
+			});
+		if (!same && !sameResultGuard && !sameLiteralResult)
 			return "schema:DetailColumn.field";
 	}
 	// HQ's build reads no header of a Search Only column (`detail_screen.py::Invisible`).
@@ -568,18 +594,29 @@ function sortDifference(
 		"blanks",
 		"display",
 	] as const;
-	stored.forEach((row, index) => {
-		if (keptIndices.has(index)) return;
+	// Leaving an earlier row out moves each row after it up one, so the
+	// stored row at each later position, a kept one too, stands where the
+	// first publish writes another or none. HQ's build folds the list's
+	// earlier rows once (`util.py::get_sort_and_sort_only_columns`), so the
+	// reading records that one cause once, at the first row it changes, and
+	// names every other row it changes beside it.
+	const firstLeftOut = stored.findIndex((_, index) => !keptIndices.has(index));
+	const changed = stored.flatMap((row, index) => {
+		if (keptIndices.has(index) && (firstLeftOut < 0 || index < firstLeftOut))
+			return [];
 		const emitted = ours[index];
 		if (emitted && sortKeys.every((key) => sameJson(row[key], emitted[key])))
-			return;
-		sameState(
-			ctx,
-			ORDER_CLAIMS.earlier.entry,
-			`${reading.short.pointer}/sort_elements/${index}`,
-			"list-settings-respelled",
-		);
+			return [];
+		return [`${reading.short.pointer}/sort_elements/${index}`];
 	});
+	const [firstChanged, ...alsoAt] = changed;
+	if (firstChanged !== undefined)
+		ctx.facts.sameStateRewrites.push({
+			entry: ORDER_CLAIMS.earlier.entry,
+			path: firstChanged,
+			register: "list-settings-respelled",
+			...(alsoAt.length > 0 ? { alsoAt } : {}),
+		});
 	const keyOf = (element: JsonObject) =>
 		element.field === "" ? element.sort_calculation : element.field;
 	const lastField = new Map<unknown, number>();
@@ -737,10 +774,14 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 			"member" in ref && "rowUuid" in ref.member
 				? `${ref.member.columnUuid}/${ref.member.rowUuid}`
 				: "member" in ref && "columnUuid" in ref.member
-					? ref.member.columnUuid
+					? "branch" in ref.member && ref.member.branch === "search-result"
+						? `${ref.member.columnUuid}/search-result`
+						: ref.member.columnUuid
 					: "member" in ref && "sortUuid" in ref.member
 						? ref.member.sortUuid
-						: undefined;
+						: "member" in ref && "tabUuid" in ref.member
+							? ref.member.tabUuid
+							: undefined;
 		held.set(member === undefined ? ref.slot : `${ref.slot}/${member}`, {
 			tree: expression,
 			level,
@@ -772,18 +813,50 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 				at(`case_list_sort_expression/${uuid}`, rule?.expression),
 			);
 		},
-		column: (columnUuid) => {
+		column: (columnUuid, branch) => {
 			const column = mod.caseListConfig?.columns.find(
 				(one) => one.uuid === columnUuid,
 			);
-			return column?.kind === "calculated"
+			if (column?.kind !== "calculated") return undefined;
+			return branch === "search-result"
 				? levelControl(
-						at(`case_list_column_expression/${columnUuid}`, column.expression),
+						at(
+							`case_list_column_expression/${columnUuid}/search-result`,
+							column.searchResultCalculation?.expression,
+						),
 					)
-				: undefined;
+				: levelControl(
+						at(`case_list_column_expression/${columnUuid}`, column.expression),
+					);
 		},
 		filter: () =>
 			levelControl(at("case_list_filter", mod.caseListConfig?.filter)),
+		tab: (uuid) =>
+			levelControl(
+				at(
+					`case_detail_tab_condition/${uuid}`,
+					mod.caseListConfig?.detailTabs?.find((tab) => tab.uuid === uuid)
+						?.displayCondition,
+				),
+			),
+		tabFilter: (uuid) => {
+			const rows = mod.caseListConfig?.detailTabs?.find(
+				(tab) => tab.uuid === uuid,
+			)?.rowSource;
+			return levelControl(
+				at(
+					`case_detail_tab_filter/${uuid}`,
+					rows?.kind === "children" ? rows.condition : undefined,
+				),
+			);
+		},
+		contextLine: () =>
+			levelControl(
+				at(
+					"case_form_context_line",
+					caseContextLine(mod.caseListConfig?.contextAboveForm),
+				),
+			),
 	};
 }
 
@@ -940,7 +1013,13 @@ function listDifference(
 			"long",
 			handed.long.has(index),
 			mod.caseListConfig?.optimizations === true,
-			fixedText,
+			{
+				fixedText,
+				roster:
+					held?.kind === "calculated" && held.searchResultCalculation
+						? "results"
+						: undefined,
+			},
 		);
 		if (key !== undefined) return key;
 	}
@@ -955,6 +1034,12 @@ function listDifference(
 	)
 		return "schema:Detail.columns";
 	for (const [position, { column, index }] of shortStored.entries()) {
+		const joined = reading.joined.columns.findIndex(
+			(one) => one.short === index,
+		);
+		const held = mod.caseListConfig?.columns.find(
+			(one) => one.uuid === reading.uuids[joined],
+		);
 		const key = columnDifference(
 			codes,
 			sourceCode(ctx),
@@ -964,6 +1049,9 @@ function listDifference(
 			"short",
 			handed.short.has(index),
 			mod.caseListConfig?.optimizations === true,
+			held?.kind === "calculated" && held.searchResultCalculation
+				? { roster: "results" }
+				: undefined,
 		);
 		if (key !== undefined) return key;
 	}
@@ -1061,7 +1149,11 @@ function listDifference(
 		isJsonObject(group) &&
 		typeof group.index_identifier === "string" &&
 		group.index_identifier !== ""
-			? [group.index_identifier, group.header_rows]
+			? [
+					parseTileGroupSourceIdentifier(group.index_identifier) ??
+						group.index_identifier,
+					group.header_rows,
+				]
 			: null;
 	if (!sameJson(identifier(groupA), identifier(groupB)))
 		return "schema:Detail.case_tile_group";
@@ -1245,6 +1337,115 @@ function refuseTabChildTypesNoFormAdds(
  * declarations made before binding are taken back first, so each is made again only where the
  * bound document's writers, a Hidden Value's among them, still give the property no type.
  */
+/**
+ * Each calculated lookup value's saved spelling as the publish leaves it in CommCare HQ. Nova
+ * writes the saved spelling as the value's protocol text only while its own print of the value
+ * is that text (`deviceLookup.ts::deviceLookupArgumentRows`), and its own print otherwise: where
+ * the publish prints the value otherwise (a rewrite the reading withheld and recorded, such as a
+ * comparison of moments, `instant-comparison`), CommCare HQ holds Nova's print afterwards. A
+ * spelling that is Nova's print byte for byte says nothing the value does not, so the reading
+ * holds a spelling only where it is another spelling of Nova's print, as for a fixed or a worker
+ * value (`details.ts::textDeviceLookup`): a value Nova wrote reads back with none, and the
+ * document is the one its own re-read gives.
+ */
+function lookupValueSpellingsAsPrinted(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	naming: LookupWireNaming | undefined,
+): BlueprintDoc {
+	const lookup = doc.modules[moduleUuid]?.caseListConfig?.deviceLookup;
+	if (
+		!lookup?.extras.some(
+			(extra) => "formula" in extra && extra.savedSpelling !== undefined,
+		)
+	)
+		return doc;
+	const expressions = moduleExpressionContexts(doc, moduleUuid, naming);
+	const datumId = caseListStepDatumId(doc, moduleUuid, "chainId");
+	/** The values whose saved spelling the publish does not keep. */
+	const printed = new Set<Uuid>();
+	for (const extra of lookup.extras) {
+		if (!("formula" in extra) || extra.savedSpelling === undefined) continue;
+		const text = serializeWire(
+			deviceLookupExtraFormulaWire(
+				extra.formula,
+				extra.uuid,
+				expressions,
+				"hq-json",
+				naming,
+				datumId,
+			),
+			{ target: "hq-json", interpolation: "none" },
+		).text;
+		if (
+			extra.savedSpelling === text ||
+			!sameXPathText(extra.savedSpelling, text)
+		)
+			printed.add(extra.uuid);
+	}
+	if (printed.size === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const extra of draft.modules[moduleUuid]?.caseListConfig?.deviceLookup
+			?.extras ?? [])
+			if ("formula" in extra && printed.has(extra.uuid))
+				delete extra.savedSpelling;
+	});
+}
+
+/**
+ * The canonical row `lookup-value-spellings-nova-prints`: a calculated lookup value holding a
+ * saved spelling the publish does not keep (Nova's print byte for byte, or no spelling of it),
+ * and the same value with none. Nova writes the saved spelling only where it is another
+ * spelling of its print, and its print otherwise (`deviceLookup.ts::deviceLookupArgumentRows`),
+ * so both print one `lookup_extras` row, and the reader returns the value with none, as its
+ * reading does (`lookupValueSpellingsAsPrinted`).
+ */
+export function lookupValueSpellingsNovaPrints(
+	doc: BlueprintDoc,
+): BlueprintDoc {
+	let next = doc;
+	for (const moduleUuid of doc.moduleOrder)
+		next = lookupValueSpellingsAsPrinted(next, moduleUuid, undefined);
+	return next;
+}
+
+export function lookupResultFormulasAsKeys(doc: BlueprintDoc): BlueprintDoc {
+	const keys = new Map<Uuid, LookupResultKey>();
+	for (const moduleUuid of doc.moduleOrder) {
+		const lookup = doc.modules[moduleUuid]?.caseListConfig?.deviceLookup;
+		if (
+			lookup?.resultFormula === undefined ||
+			lookup.resultHeading === undefined
+		)
+			continue;
+		const printed = hqXPathText(
+			hqXPath(
+				deviceLookupResultFormulaWire(
+					lookup.resultFormula,
+					moduleExpressionContexts(doc, moduleUuid, undefined),
+					"hq-json",
+					undefined,
+					caseListStepDatumId(doc, moduleUuid, "chainId"),
+				),
+			),
+		);
+		const key = lookupResultKey(printed);
+		if (key !== undefined) keys.set(moduleUuid, key);
+	}
+	if (keys.size === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const [moduleUuid, key] of keys) {
+			const lookup = draft.modules[moduleUuid]?.caseListConfig?.deviceLookup;
+			if (lookup === undefined) continue;
+			delete lookup.resultFormula;
+			if (key.resultProperty !== undefined)
+				lookup.resultProperty = key.resultProperty;
+			if (key.resultKeyAffixes !== undefined)
+				lookup.resultKeyAffixes = key.resultKeyAffixes;
+		}
+	});
+}
+
 export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 	// A calculated column shown on both screens is registered from one detail; the other
 	// detail's `field` holds the same tree (the join's equality), so the expression stage's
@@ -1292,8 +1493,61 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			inputs.lookupNaming,
 		);
 		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading);
+		ctx.doc = lookupValueSpellingsAsPrinted(
+			ctx.doc,
+			module.uuid,
+			inputs.lookupNaming,
+		);
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
+		ctx.doc = settleSearchAnswerColumns(ctx.doc, module.uuid);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
+		const resultBindings = new Set<string>();
+		for (const i of ctx.pending.of("module", module.uuid)) {
+			const next = registrations[i];
+			if (
+				next.ref.entity !== "module" ||
+				next.ref.slot !== "case_list_column_expression"
+			)
+				continue;
+			if (ctx.pending.outcome(i).expression !== undefined)
+				resultBindings.add(
+					JSON.stringify([
+						next.ref.member.columnUuid,
+						next.ref.member.branch ?? null,
+					]),
+				);
+		}
+		for (const [index, joined] of reading.joined.columns.entries()) {
+			if (!joined.proposal.resultFormula) continue;
+			const uuid = reading.uuids[index];
+			if (
+				!resultBindings.has(JSON.stringify([uuid, "search-result"])) ||
+				(joined.proposal.expression !== undefined &&
+					!resultBindings.has(JSON.stringify([uuid, null])))
+			)
+				continue;
+			joined.proposal.json.take(
+				"field",
+				COLUMN_CLAIMS.searchResultCalculation,
+				String,
+			).value;
+			// A search-only calculation shown on both details: the other detail's field.
+			for (const twin of reading.twins) {
+				const ref = registrations[twin.registration]?.ref;
+				if (
+					ref?.entity === "module" &&
+					ref.slot === "case_list_column_expression" &&
+					ref.member.columnUuid === uuid &&
+					ref.member.branch === "search-result"
+				)
+					twin.site.json.take(
+						"field",
+						COLUMN_CLAIMS.searchResultCalculation,
+						String,
+					).value;
+			}
+		}
+
 		const doc = ctx.doc;
 		const mod = doc.modules[module.uuid];
 		if (mod === undefined) continue;
@@ -1382,6 +1636,32 @@ function settleInlineResultPropertyColumns(
 	}
 }
 
+/**
+ * A column over the Search's answers alone, on a menu whose forms read its Search, in the one
+ * shape an edit stores (`lib/domain/searchResultDetail.ts::canonicalSearchAnswerColumn`): the
+ * Short detail reads such a formula as the search-only calculation, which a sort, a tile or a
+ * case list menu item keeps from running, so there it is the ordinary calculation that prints
+ * the same field.
+ */
+function settleSearchAnswerColumns(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+): BlueprintDoc {
+	const module = doc.modules[moduleUuid];
+	const settled = (module?.caseListConfig?.columns ?? []).flatMap(
+		(column, index) => {
+			const canonical = module && canonicalSearchAnswerColumn(module, column);
+			return canonical === undefined ? [] : [{ index, canonical }];
+		},
+	);
+	if (settled.length === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		const config = draft.modules[moduleUuid]?.caseListConfig;
+		for (const { index, canonical } of settled)
+			if (config) config.columns[index] = structuredClone(canonical);
+	});
+}
+
 /** Place-bound result expressions are resolved after Search has declared
  * the prompt identities. The literal ordinary branch takes no Search scope. */
 function settleSearchResultDetailColumns(
@@ -1411,13 +1691,15 @@ function settleSearchResultDetailColumns(
 			branch = { text: source.text };
 		} else {
 			const prompts = config.searchInputs.filter(
-				(prompt) =>
-					prompt.name === source.inputName ||
-					searchInputRequestKey(prompt) === source.inputName,
+				(prompt) => searchInputRequestKey(prompt) === source.inputName,
 			);
 			if (prompts.length === 0 && source.onList !== true) {
-				branch = { text: source.prefix + source.suffix };
-			} else if (prompts.length === 1 && prompts[0].name === source.inputName) {
+				branch = {
+					unboundInputName: source.inputName,
+					prefix: source.prefix,
+					suffix: source.suffix,
+				};
+			} else if (prompts.length === 1) {
 				branch = {
 					inputUuid: prompts[0].uuid,
 					prefix: source.prefix,
@@ -1436,17 +1718,16 @@ function settleSearchResultDetailColumns(
 				"field",
 				"text" in branch
 					? COLUMN_CLAIMS.searchResultDetailFixedText
-					: branch.onList
-						? COLUMN_CLAIMS.searchResultList
-						: COLUMN_CLAIMS.searchResultDetail,
+					: "unboundInputName" in branch
+						? COLUMN_CLAIMS.searchResultDetailUnbound
+						: branch.onList
+							? COLUMN_CLAIMS.searchResultList
+							: COLUMN_CLAIMS.searchResultDetail,
 				String,
 			).value;
 			branches.set(column.uuid, branch);
 		} else {
-			joined.proposal.json.refuse(
-				"field",
-				COLUMN_CLAIMS.searchResultDetailUnavailable,
-			);
+			joined.proposal.json.refuse("field", COLUMN_CLAIMS.fieldSearchInstances);
 		}
 	}
 	if (branches.size === 0) return doc;

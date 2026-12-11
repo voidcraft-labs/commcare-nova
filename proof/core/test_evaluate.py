@@ -23,6 +23,7 @@ from reading XPath out of a fixture.
 from __future__ import annotations
 
 import base64
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -116,6 +117,208 @@ def test_a_failure_is_recorded_where_core_constructed_it(core_runner):
     sites = {value["expression"]: value["error"]["site"] for value in first}
     assert sites == {expression: core_site(*where) for expression, where in FAILING.items()}
     assert len(set(sites.values())) == 5
+
+
+def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runner):
+    text = {
+        "string-length('A😀B')": "4",
+        "string-length(substr('A😀B', 1, 2))": "1",
+        "concat(substr('A😀B', 1, 2), substr('A😀B', 2, 3))": "😀",
+        "substr('A😀B', -3, -1)": "😀",
+        "substr('abc', 0, 4)": "",
+        "substr('abcd', 2.9, 3.9)": "c",
+        "substr('abc', 'bad', 2)": "ab",
+        "substring-before('east/east/west', '/')": "east",
+        "substring-after('east/east/west', '/')": "east/west",
+        "substring-after('east', 'absent')": "east",
+        "translate('aaa', 'aa', 'b')": "",
+        "translate('abc', 'aac', 'pqr')": "pbr",
+        "upper-case('straße')": "STRASSE",
+        "lower-case('ΟΣ')": "ος",
+        "sort('😀 A ')": "A 😀 ",
+        "sort('b a b', false())": "b b a",
+        "selected-at('a  b', 1)": "b",
+        "count-selected('a  b')": "2",
+        "count-selected(' a  b  ')": "3",
+        "count-selected('    ')": "0",
+        "selected-at(' a  b  ', 0)": "",
+        "selected-at(' a  b  ', 2.9)": "b",
+        "is-selected('AB B', 'A')": "false",
+        "sort-by('b a c', '1 1 0')": "c a b",
+        "sort-by('b a c b', '1 1 0 1', false())": "b b a c",
+        "join-chunked('/', -2, '😀A', 'B')": "😀/AB",
+        "join-chunked('/', 0, '', 'A')": "A",
+        "boolean('false')": "true",
+        "boolean('')": "false",
+        "boolean(0.0000000000001)": "false",
+        "boolean(-0.00000000001)": "true",
+        "boolean-from-string('TRUE')": "true",
+        "boolean-from-string('  true ')": "false",
+        "boolean-from-string(1)": "true",
+        "contains('A😀B', substr('A😀B', 1, 2))": "true",
+        "contains('aĀa', '愁')": "false",
+        "ends-with('A😀B', '😀B')": "true",
+        "ends-with('a', 'aa')": "false",
+        "ends-with('', '')": "true",
+        "checklist(0, 0)": "true",
+        "checklist(1.9, 1.9, 'false', 0, 0.0000000000001, '')": "true",
+        "checklist(-2, -1, 19, 20)": "true",
+        "checklist(0, 'bad', 'yes')": "false",
+        "weighted-checklist(-2, -2, true(), -2, false(), 'bad')": "true",
+        "weighted-checklist(0, 3, true(), 'bad')": "false",
+        "weighted-checklist(1, 1, 1, 10000000000000000, 1, -10000000000000000, 1, 1)": "true",
+        "checksum('verhoeff', '')": "0",
+        "checksum('verhoeff', '41310785898')": "4",
+        "checksum('verhoeff', '٤١٣1０7٨5٨9٨')": "4",
+        "checksum('verhoeff', 236)": "3",
+        "checksum(concat('ver', 'hoeff'), '７')": "0",
+        "id-compress(0, 'CD', 'AB', 'ABCDE', 1)": "AA",
+        "id-compress(9, 'CD', 'AB', 'ABCDE', 1)": "BE",
+        "id-compress(10.9, 'CD', 'AB', 'ABCDE', 1.9)": "DAA",
+        "id-compress(0, 'CD', 'A', '', 0)": "A",
+        "string-length(id-compress(1, '😀', 'A', '', 0))": "2",
+        "string-length(id-compress(1, 'CD', 'A', '01', 63))": "64",
+        "index-of('a b a', 'a')": "0",
+        "index-of('a b a', 'c')": "",
+        "index-of(' a  b a ', '')": "0",
+        "number(index-of('b a', 'missing'))": "NaN",
+        "join('/')": "",
+        "join('/', 'b  a ')": "b  a ",
+        "join('/', distinct-values(' b  a b '))": "/b/a",
+        "index-of(distinct-values('b  a b c'), 'c')": "2",
+    }
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=list(text),
+    )
+    observed = {row["expression"]: row.get("value", row.get("error")) for row in result["values"]}
+    assert observed == text
+
+
+def test_json_property_uses_object_string_values_and_permissive_syntax(core_runner):
+    def xpath_text(value: str) -> str:
+        if "'" not in value:
+            return "'" + value + "'"
+        parts = value.split("'")
+        quote = '"' + "'" + '"'
+        return "concat(" + (", " + quote + ", ").join(f"'{part}'" for part in parts) + ")"
+
+    vectors = [
+        ('{"value":"Ada","nested":[{},null]}', "value", "Ada"),
+        ("{name:Ada;number:1,} trailing", "name", "Ada"),
+        (r"{name:'Ada\'s case',arr:[ , 1]}", "name", "Ada's case"),
+        ("{name:'Ada',arr:[1,,2]}", "name", ""),
+        ("{name:'Ada',embedded:{other:1,other:2}}", "name", ""),
+        ("{name:'Ada',name:0}", "name", ""),
+        ("{true:'yes'}", "true", "yes"),
+        ("{value:FALSE}", "value", ""),
+        ("{value:null}", "value", ""),
+        ("{value:01}", "value", "01"),
+        ("{value:01.0}", "value", ""),
+        ("{value:1.0f}", "value", ""),
+        ("{value:1e9999}", "value", ""),
+        ("{9223372036854775807:'long'}", "9223372036854775807", "long"),
+        ("{-.5:'decimal',-0.00:'zero'}", "-0.5", "decimal"),
+        ("{-0.00:'zero'}", "-0.0", "zero"),
+        ("{1e2:'exponent'}", "1E+2", "exponent"),
+        ("{0x1.0p2:'hex'}", "4.0", "hex"),
+        (r"{name:'\uD83D\uDE00'}", "name", "😀"),
+        (r"{name:'\uD83D'}", "name", "1"),
+        (r"{name:'\u0000'}", "name", "1"),
+        (r"{\uD83D:'bad'}", "name", ""),
+        ("['outside']", "0", ""),
+    ]
+    expressions = {}
+    for source, key, value in vectors:
+        call = f"json-property({xpath_text(source)}, {xpath_text(key)})"
+        if source.endswith((r"uD83D'}", r"u0000'}")):
+            call = f"string-length({call})"
+        expressions[call] = value
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=list(expressions),
+    )
+    assert {row["expression"]: row.get("value", row.get("error")) for row in result["values"]} == expressions
+
+
+def test_checksum_rejects_an_unknown_algorithm_and_non_decimal_utf16_units(core_runner):
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=["checksum('Verhoeff', '236')", "checksum('verhoeff', '𝟚36')", "checksum('verhoeff', 66671496237)"],
+    )
+    assert [row["error"]["class"] for row in result["values"]] == [
+        "org.javarosa.xpath.XPathUnsupportedException",
+    ] * 3
+
+
+def test_a_weighted_checklist_with_no_factors_fails_when_core_evaluates_it(core_runner):
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=["weighted-checklist(-1, -1)"],
+    )
+    row, = result["values"]
+    assert row["error"]["class"] == "java.lang.RuntimeException"
+    assert row["error"]["site"] == core_site(
+        "org/javarosa/xpath/expr/FunctionUtils.java", "subsetArgList", 'throw new RuntimeException("error in subsetting arglist")'
+    )
+
+
+def test_id_compression_reports_overlapping_alphabets_and_overflowing_divisors(core_runner):
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=["id-compress(0, 'AB', 'BC', '01', 1)", "id-compress(1, 'CD', 'A', '01', 64)"],
+    )
+    overlap, overflow = result["values"]
+    assert overlap["error"]["class"] == "org.javarosa.xpath.XPathException"
+    assert overflow["error"]["class"] == "java.lang.ArithmeticException"
+
+
+def test_case_sequences_skip_missing_children_and_keep_held_classes(core_runner):
+    restore = etree.fromstring(with_cases_named(["2", "10", "4"]))
+    for case in tuple(restore.iter(f"{{{CASE_XMLNS}}}case")):
+        if not case.attrib["case_id"].startswith("ordered-"):
+            case.getparent().remove(case)
+            continue
+        name = case.findtext(f".//{{{CASE_XMLNS}}}case_name")
+        if name != "10":
+            update = etree.SubElement(case, f"{{{CASE_XMLNS}}}update")
+            etree.SubElement(update, f"{{{CASE_XMLNS}}}marker").text = "aa bb" if name == "2" else "last"
+            etree.SubElement(update, f"{{{CASE_XMLNS}}}weight").text = "-2" if name == "2" else "3"
+    model = number_form("true()").replace(
+        b"</instance>", b'</instance><instance id="casedb" src="jr://instance/casedb"/>', 1,
+    )
+    cases = "instance('casedb')/casedb/case[@case_type='coverage_basic']"
+    expressions = {
+        f"join('/', {cases}/marker)": "aa bb/last",
+        f"index-of({cases}/marker, 'aa')": "",
+        f"index-of({cases}/marker, '')": "",
+        f"index-of({cases}/date_opened, string({cases}[1]/date_opened))": "",
+        f"index-of(distinct-values({cases}/date_opened), string({cases}[1]/date_opened))": "0",
+        f"checklist(2, 2, {cases}/marker)": "true",
+        f"checklist(0, 0, {cases}/absent)": "true",
+        f"weighted-checklist(1, 1, {cases}/marker, {cases}/weight)": "true",
+        f"weighted-checklist(5, 5, {cases}[1]/marker, 5)": "true",
+        f"weighted-checklist(0, 0, {cases}/absent, {cases}/absent)": "true",
+    }
+    result = core_runner.evaluate(
+        restoreBase64=restore64(etree.tostring(restore)),
+        formBase64=base64.b64encode(model).decode(),
+        expressions=[*expressions,
+                     f"weighted-checklist(0, 0, {cases}/marker, {cases}/case_name)",
+                     f"weighted-checklist(5, 5, {cases}/marker, 5)"],
+    )
+    *successful, mismatch, nonscalar = result["values"]
+    observed = {row["expression"]: row.get("value", row.get("error")) for row in successful}
+    assert observed == expressions
+    assert mismatch["error"]["class"] == "org.javarosa.xpath.XPathTypeMismatchException"
+    assert nonscalar["error"]["site"] == core_site(
+        "org/javarosa/xpath/XPathNodeset.java", "unpack", "Refine path expression to match only one node."
+    )
 
 
 def test_position_requires_a_nodeset_when_a_candidate_is_evaluated(core_runner):
@@ -252,6 +455,56 @@ def test_values_are_cores_comparisons(core_runner, basic_app):
         ("boolean", "true"),
         ("boolean", "true"),
     ]
+
+
+FORM_COMPARISONS = Path(__file__).parent / "form-comparisons.json"
+XSD_TYPES = {"date": "xsd:date", "datetime": "xsd:dateTime", "int": "xsd:int", "text": "xsd:string"}
+
+
+def test_form_comparisons_are_cores_own(core_runner):
+    """Each comparison of ``form-comparisons.json`` over typed answers gives Core's own value: an equality of a
+    date with a date and time compares their ISO days, a yes or no against text or a date turns the other side into
+    one (``XPathEqExpr.testEquality``, ``FunctionUtils.toBoolean``), and an ordering of a date and time against a
+    date, a number, a date's text or other text compares day numbers or NaN (``XPathCmpExpr.evalRaw``,
+    ``FunctionUtils.toNumeric``). Nova reads each of these as the comparison Core runs and Preview is held to the
+    same values (``coreComparison.readBack.test.ts``). The plausible failure is a value that follows Nova's typed
+    comparison of moments instead: ``/data/dob + 1 >= /data/seen`` is true here only by day numbers, and false if the
+    date and time were ordered by its instant. The refused vectors compare a date and time held as text, which Core
+    answers alike for every answer (never a day; NaN as a number), and which Nova keeps refusing."""
+    spec = json.loads(FORM_COMPARISONS.read_text())
+    answers = spec["answers"]
+    nodes = "".join(f"<{name}/>" for name in answers)
+    binds = "".join(
+        f'<bind nodeset="/data/{name}" type="{XSD_TYPES[answer["type"]]}"/>' for name, answer in answers.items()
+    )
+    seeds = "".join(
+        f"<setvalue event=\"xforms-ready\" ref=\"/data/{name}\" value=\"'{answer['value']}'\"/>"
+        for name, answer in answers.items()
+        if "value" in answer
+    )
+    form = (
+        '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
+        ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+        "<h:head><h:title>Comparisons</h:title><model>"
+        f'<instance><data xmlns="http://example.org/comparisons">{nodes}</data></instance>'
+        f"{binds}{seeds}"
+        "</model></h:head><h:body/></h:html>"
+    ).encode()
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(form).decode(),
+        expressions=[vector["source"] for vector in spec["vectors"] + spec["refused"]],
+    )
+    assert [(vector["source"], value["type"], value["value"]) for vector, value in zip(
+        spec["vectors"] + spec["refused"], result["values"], strict=True
+    )] == [(vector["source"], "boolean", vector["core"]) for vector in spec["vectors"] + spec["refused"]]
+    # The typed answers are the ones the expressions read, as Core holds them.
+    seeded = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(form).decode(),
+        expressions=["string(/data/dob)", "string(/data/seen)", "string(/data/age + 1)"],
+    )
+    assert [value["value"] for value in seeded["values"]] == ["2024-01-01", "2024-01-02", "6"]
 
 
 def test_selected_looks_for_the_trimmed_key_between_single_spaces(core_runner, basic_app):
@@ -455,6 +708,56 @@ def test_case_list_rows_come_in_the_order_the_lists_sort_gives(core_runner, tmp_
         rows = m2_list(core_runner, m2_list_variant(tmp_path / f"{kind}-sort.ccz", sorted_by_name(kind)), restore)
         orders[kind] = [row["fields"][0] for row in rows["rows"] if row["fields"][0] in {"2", "10"}]
     assert orders == {"string": ["10", "2"], "int": ["2", "10"]}
+
+
+def test_case_list_positions_belong_to_the_nodeset_before_detail_sort(core_runner, tmp_path):
+    restore = etree.fromstring(with_cases_named(["2", "10", "4"]))
+    for case in restore.iter(f"{{{CASE_XMLNS}}}case"):
+        if not case.attrib["case_id"].startswith("ordered-"):
+            case.getparent().remove(case)
+
+    observed = {}
+    for sort_type in ("string", "int"):
+        for label, predicate in {
+            "all": "true()",
+            "position": "2",
+            "fraction": "2.9",
+            "float-division": "0.3 div 0.1",
+            "string": "'2'",
+            "cast": "double('2')",
+            "position-call": "position()",
+            "mixed": "if(case_name = '2', true(), 2)",
+            "mixed-cond": "cond(case_name = '2', true(), 2)",
+            "numeric-and": "2 and true()",
+            "inner-position": "count(instance('casedb')/casedb/case[@case_type='coverage_basic'][position() = 2][case_name = '10'])",
+            "later": "2][case_name = '4'",
+            "earlier": "case_name = '4'][1",
+        }.items():
+            suite = etree.fromstring(read_archive_entry(BASIC_APP, "suite.xml"))
+            entry, = suite.xpath("entry[command/@id='m2-f1']")
+            datum, = entry.xpath("session/datum[@id='case_id']")
+            datum.set("nodeset", f"{datum.get('nodeset')}[{predicate}]")
+            field, = suite.xpath("detail[@id='m2_case_short']/field[1]")
+            field.find("template/text/xpath").set("function", "case_name")
+            sort = field.find("sort")
+            sort.attrib.update({"type": sort_type, "order": "1", "direction": "ascending"})
+            sort.find("text/xpath").set("function", "case_name")
+            archive = archive_variant(BASIC_APP, tmp_path / f"{sort_type}-{label}.ccz", {"suite.xml": etree.tostring(suite)})
+            rows = m2_list(core_runner, archive, restore64(etree.tostring(restore)))["rows"]
+            observed[sort_type, label] = [row["fields"][0] for row in rows]
+
+    assert observed["string", "all"] == ["10", "2", "4"]
+    assert observed["int", "all"] == ["2", "4", "10"]
+    for sort_type in ("string", "int"):
+        assert observed[sort_type, "position"] == observed[sort_type, "fraction"] == observed[sort_type, "cast"] == ["10"]
+        assert observed[sort_type, "float-division"] == ["10"]
+        assert observed[sort_type, "position-call"] == observed[sort_type, "all"]
+        assert observed[sort_type, "numeric-and"] == observed[sort_type, "all"]
+        assert set(observed[sort_type, "mixed"]) == {"2", "10"}
+        assert observed[sort_type, "mixed-cond"] == observed[sort_type, "mixed"]
+        assert observed[sort_type, "inner-position"] == ["2"]
+        assert observed[sort_type, "string"] == observed[sort_type, "later"] == []
+        assert observed[sort_type, "earlier"] == ["4"]
 
 
 def test_a_case_lists_text_reads_the_requests_clock(core_runner, tmp_path):

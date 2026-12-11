@@ -1,0 +1,7 @@
+{
+	"status": 200,
+	"headers": {
+		"Content-Type": "application/json; charset=utf-8"
+	},
+	"body": "{\"meta\": {\"limit\": 1000, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 2}, \"objects\": [{\"fields\": {\"code\": \"north\", \"name\": \"North clinic\"}, \"fixture_type\": \"visit_sites\", \"id\": \"d637e0e79af94939a3e156a80485300a\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"south\", \"name\": \"South clinic\"}, \"fixture_type\": \"visit_sites\", \"id\": \"3a4086632ed2427bbc54aad4402bc247\", \"resource_uri\": \"\"}]}"
+}

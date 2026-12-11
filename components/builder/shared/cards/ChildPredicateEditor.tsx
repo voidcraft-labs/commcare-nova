@@ -48,6 +48,8 @@ import {
 	or,
 	type SlotConstraint,
 } from "@/lib/domain/expression";
+import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
+import { caseDatumPositionAvailable } from "@/lib/domain/expression/typeChecker";
 import {
 	predicateEditContextFrom,
 	useEditorErrorsAt,
@@ -66,6 +68,7 @@ import {
 } from "../editorSchemas";
 import type { EditorPath } from "../path";
 import { CardShell, PredicateRowShell } from "../primitives/CardShell";
+import { ExpressionPicker } from "../primitives/ExpressionPicker";
 import {
 	pathsEqual,
 	predicateFocusDescription,
@@ -194,7 +197,23 @@ export function PredicateFocusBoundary(props: ChildPredicateEditorProps) {
  * kind-replace menu in the header.
  */
 export function ChildPredicateEditor(props: ChildPredicateEditorProps) {
-	if (!isPredicateCardValue(props.value)) {
+	const { expressionContext } = usePredicateEditContext();
+	const caseDatum = caseDatumPositionAvailable(expressionContext);
+	if (
+		!isPredicateCardValue(props.value) ||
+		(caseDatum &&
+			props.value.kind === "if" &&
+			!caseDatumTestAlwaysBoolean(props.value))
+	) {
+		if (caseDatum) {
+			const { footerAction, ...editor } = props;
+			return (
+				<div className="space-y-2">
+					<ExpressionPicker {...editor} />
+					{footerAction}
+				</div>
+			);
+		}
 		return (
 			<p role="status" className="text-[13px] text-nova-text-muted">
 				This saved expression is not available in the condition editor.

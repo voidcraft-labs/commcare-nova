@@ -24,6 +24,7 @@ import org.robolectric.shadows.ShadowLooper;
 
 import org.commcare.AppUtils;
 import org.javarosa.core.model.User;
+import org.commcare.resources.model.InvalidResourceException;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -119,7 +120,21 @@ final class Device {
     }
 
     /** Installs the archive at {@code path} as a new app and returns Android's install status. */
+    static final class Installation {
+        final AppInstallStatus status;
+        final InvalidResourceException invalidResource;
+
+        Installation(AppInstallStatus status, InvalidResourceException invalidResource) {
+            this.status = status;
+            this.invalidResource = invalidResource;
+        }
+    }
+
     static AppInstallStatus install(String path) {
+        return installObserved(path).status;
+    }
+
+    static Installation installObserved(String path) {
         String reference = archiveReference(path);
         ApplicationRecord record = new ApplicationRecord(PropertyUtils.genUUID().replace("-", ""),
                 ApplicationRecord.STATUS_UNINITIALIZED);
@@ -151,7 +166,7 @@ final class Device {
         if (failure[0] != null) {
             throw new IllegalStateException("Android's install task raised for " + path, failure[0]);
         }
-        return status[0];
+        return new Installation(status[0], task.getInvalidResourceException());
     }
 
     /**

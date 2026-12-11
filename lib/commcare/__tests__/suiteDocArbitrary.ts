@@ -51,6 +51,9 @@ import {
 	declareSessionWorkerFields,
 	resolveCaseListConfig,
 } from "@/lib/__tests__/docHelpers";
+import { groupedRootCaseNeverChosen } from "@/lib/commcare/validator/rules/groupedRootCase";
+import { rebuildFieldParent } from "@/lib/doc/fieldParent";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { declaredForContent } from "@/lib/doc/platformDeclaration";
 import { authoredSearchWorkflow } from "@/lib/doc/searchWorkflowPlan";
 import {
@@ -1030,9 +1033,48 @@ function lowerToDoc(spec: DocGenSpec): BlueprintDoc {
 	// The worker fields the drawn conditions read from the session, declared
 	// as the gate asks (`undeclared-worker-field`), with no random draw.
 	declareSessionWorkerFields(drawn);
-	return declaredForContent(
-		mappedAsTheCutoverMaps(orderRulesTheGateAdmits(drawn), caseWrites),
+	return groupingTheNestedGateAdmits(
+		declaredForContent(
+			mappedAsTheCutoverMaps(orderRulesTheGateAdmits(drawn), caseWrites),
+		),
 	);
+}
+
+/**
+ * Drops the first module's case grouping where the nesting every consumer
+ * of this generator applies (the second module made a child of the first:
+ * `suiteOracle.fuzz.test.ts`, `menuScreenDocArbitrary.ts`,
+ * `proof/corpus/fuzzSample.ts`) would leave a submenu reading a grouped
+ * case its menus never ask for, which the gate refuses
+ * (`NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN`, native evidence in
+ * `proof/native/core/TileGroupingRuntimeTest.java`). With the submenu of
+ * another case type this generator draws, that is a grouped first module
+ * whose first form opens a chosen case beside a form that opens without
+ * one. The gate's own rule decides it, on the nested copy, so the arbitrary
+ * draws exactly what the gate admits; the rewrite runs after the draw with
+ * no random call, so every other draw stays.
+ */
+function groupingTheNestedGateAdmits(doc: BlueprintDoc): BlueprintDoc {
+	const [root, child] = doc.moduleOrder;
+	if (root === undefined || child === undefined) return doc;
+	const rootModule = doc.modules[root];
+	const config = rootModule?.caseListConfig;
+	if (config?.tile?.grouping === undefined) return doc;
+	const nested = structuredClone(doc);
+	nested.modules[child] = { ...nested.modules[child], parentModuleUuid: root };
+	rebuildFieldParent(nested);
+	if (
+		groupedRootCaseNeverChosen(nested, LOOKUP_CONTEXT_UNAVAILABLE).length === 0
+	)
+		return doc;
+	const { grouping: _grouping, ...tile } = config.tile;
+	return {
+		...doc,
+		modules: {
+			...doc.modules,
+			[root]: { ...rootModule, caseListConfig: { ...config, tile } },
+		},
+	};
 }
 
 /** A copy of the module with each column's order rule set by `sortOf`. */

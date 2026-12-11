@@ -16,6 +16,7 @@ import { useCallback, useId } from "react";
 import { InlineField } from "@/components/builder/detail/formSettings/InlineField";
 import { ToggleRow } from "@/components/builder/inspector/inspectorChrome";
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
+import { NavigationDefaultFileSwitch } from "@/components/builder/media/NavigationDefaultFileSwitch";
 import { useNavigationFileLens } from "@/components/builder/media/useNavigationFileLens";
 import { PlatformNoteRow } from "@/components/builder/shared/PlatformNoteRow";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
@@ -168,6 +169,8 @@ export function CaseListMenuItemSection({
 						</span>
 						<SingleAssetSlot
 							value={lens.icon}
+							emptyReading={lens.emptyIconReading}
+							clearEmptyLabel={lens.clearIconAddressLabel}
 							reading={lens.reading("icon")}
 							removalLabel={lens.removalLabel("icon")}
 							kind="image"
@@ -182,7 +185,20 @@ export function CaseListMenuItemSection({
 										caseListItem: true,
 										language: lens.language,
 										icon: icon ?? null,
-										audioLabel: lens.audioLabel ?? null,
+									},
+								])
+							}
+						/>
+						<NavigationDefaultFileSwitch
+							slot="icon"
+							lens={lens}
+							onChange={(checked) =>
+								commitMany([
+									{
+										kind: "setModuleMedia",
+										uuid: moduleUuid,
+										caseListItem: true,
+										useDefaultFile: { icon: checked },
 									},
 								])
 							}
@@ -195,6 +211,8 @@ export function CaseListMenuItemSection({
 						<SingleAssetSlot
 							value={lens.audioLabel}
 							reading={lens.reading("audioLabel")}
+							emptyReading={lens.emptyAudioReading}
+							clearEmptyLabel={lens.clearAudioAddressLabel}
 							removalLabel={lens.removalLabel("audioLabel")}
 							kind="audio"
 							slotKey={`caselist:${moduleUuid}:audioLabel:${lens.language}`}
@@ -206,8 +224,21 @@ export function CaseListMenuItemSection({
 										uuid: moduleUuid,
 										caseListItem: true,
 										language: lens.language,
-										icon: lens.icon ?? null,
 										audioLabel: audioLabel ?? null,
+									},
+								])
+							}
+						/>
+						<NavigationDefaultFileSwitch
+							slot="audioLabel"
+							lens={lens}
+							onChange={(checked) =>
+								commitMany([
+									{
+										kind: "setModuleMedia",
+										uuid: moduleUuid,
+										caseListItem: true,
+										useDefaultFile: { audioLabel: checked },
 									},
 								])
 							}

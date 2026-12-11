@@ -2,9 +2,10 @@
  * persisted checkpoints: where a session starts and returns, which page
  * actions each platform offers, and what a submission's `app_home` opens. */
 import { beforeAll, expect, it } from "vitest";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { RUNTIME_VERSION } from "@/lib/db/appTests";
-import type { BlueprintDoc } from "@/lib/domain";
+import { type BlueprintDoc, proseText } from "@/lib/domain";
 import { platformUnavailableSentence } from "@/lib/preview/platform";
 import { createEvaluationApp } from "../../engine/__tests__/evaluationFixture";
 import { sectionEntryDoc } from "../../engine/__tests__/fixtures/sectionEntry";
@@ -52,20 +53,29 @@ async function begin(input: Record<string, unknown>) {
 		input: { purpose: "Run the app on each platform", ...input },
 	});
 	let request = 0;
-	const step = async (action: AppTestAction, sessionId?: string) => {
+	const advance = async (
+		input: Pick<Parameters<typeof continueAppTest>[1], "action" | "actions">,
+	) => {
 		current = await continueAppTest(scope, {
 			testId: current.testId,
 			requestId: `step-${++request}`,
 			expectedStep: current.step,
-			...(sessionId === undefined
-				? { action }
-				: { actions: [{ sessionId, action }] }),
+			...input,
 		});
 		return current.observation as Record<string, unknown>;
 	};
+	const step = (action: AppTestAction, sessionId?: string) =>
+		advance(
+			sessionId === undefined
+				? { action }
+				: { actions: [{ sessionId, action }] },
+		);
+	const batch = (sessionId: string, actions: readonly AppTestAction[]) =>
+		advance({ actions: actions.map((action) => ({ sessionId, action })) });
 	return {
 		started: current.observation as Record<string, unknown>,
 		step,
+		batch,
 		testId: () => current.testId,
 	};
 }
@@ -336,17 +346,18 @@ it.each([
 				{ id: "phone", platform: "android" },
 			],
 		});
-		for (const action of entry) await run.step(action, sessionId);
-		await run.step({ kind: "menu", moduleUuid }, sessionId);
-		await run.step({ kind: "form", formUuid }, sessionId);
-		await run.step(
-			{
-				kind: "answer",
-				answers: [{ path: "name", value: `Asha ${sessionId}` }],
-			},
-			sessionId,
-		);
-		expect(await run.step({ kind: "submit" }, sessionId)).toMatchObject({
+		expect(
+			await run.batch(sessionId, [
+				...entry,
+				{ kind: "menu", moduleUuid },
+				{ kind: "form", formUuid },
+				{
+					kind: "answer",
+					answers: [{ path: "name", value: `Asha ${sessionId}` }],
+				},
+				{ kind: "submit" },
+			]),
+		).toMatchObject({
 			sessionId,
 			savedInTest: true,
 			screen: landing,
@@ -354,6 +365,7 @@ it.each([
 		});
 		await run.step({ kind: "finish" });
 	},
+	20_000,
 );
 
 const FIX = { latitude: 12.97, longitude: 77.59, altitude: 920, accuracy: 8 };
@@ -411,4 +423,116 @@ it("refuses to continue a test started under the previous runtime", async () => 
 	await expect(run.step({ kind: "observe" })).rejects.toThrow(
 		"Nova's test runtime changed. Start a new test.",
 	);
+});
+
+it("checks the retained Android icon of a menu the journey actually chooses", async () => {
+	const doc = sectionEntryDoc();
+	const [moduleUuid] = doc.moduleOrder;
+	doc.modules[moduleUuid].mediaByLanguage = {
+		eng: {
+			ordinaryIconAddress: "jr://file/commcare/image/removed.png",
+			iconAddressOverride: "http://menu-icons.example.test/visit.png",
+		},
+	};
+	await seed(doc);
+	const run = await begin({
+		sessions: [
+			{ id: "phone", platform: "android" },
+			{ id: "web", platform: "web-apps" },
+		],
+	});
+	expect(await run.step({ kind: "continue" }, "phone")).toMatchObject({
+		screen: "home",
+	});
+	expect(await run.step({ kind: "menu", moduleUuid }, "phone")).toMatchObject({
+		action: "menu",
+		completed: false,
+		error:
+			"CommCare for Android cannot open this choice because its icon uses a web address.",
+		sessions: expect.arrayContaining([
+			{
+				id: "phone",
+				screen: "home",
+				platform: "android",
+				language: "eng",
+				personaUuid: null,
+			},
+		]),
+	});
+	expect(await run.step({ kind: "menu", moduleUuid }, "web")).toMatchObject({
+		screen: "menu",
+	});
+	await run.step({ kind: "finish" });
+});
+
+it("checks the Register icon before Android can choose an existing record", async () => {
+	const doc = buildDoc({
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				caseListMenuItem: {},
+				forms: [],
+			},
+			{
+				name: "Intake",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Register patient",
+						type: "registration",
+						fields: [
+							f({
+								kind: "text",
+								id: "case_name",
+								label: proseText("Name"),
+								caseWrite: { caseType: "patient", property: "case_name" },
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const [moduleUuid, intake] = doc.moduleOrder;
+	doc.modules[moduleUuid].caseListRegistrationForm = {
+		kind: "always",
+		formUuid: doc.formOrder[intake][0],
+		afterSubmit: "case-list",
+		mediaByLanguage: {
+			eng: {
+				ordinaryIconAddress: "jr://file/commcare/image/removed.png",
+				iconAddressOverride: "http://menu-icons.example.test/register.png",
+			},
+		},
+	};
+	await seed(doc);
+	const run = await begin({
+		scenario: {
+			records: [{ id: "patient-1", caseType: "patient", name: "Maya" }],
+		},
+		sessions: [
+			{ id: "phone", platform: "android" },
+			{ id: "web", platform: "web-apps" },
+		],
+	});
+	await run.step({ kind: "continue" }, "phone");
+	expect(await run.step({ kind: "menu", moduleUuid }, "phone")).toMatchObject({
+		action: "menu",
+		completed: false,
+		error:
+			"CommCare for Android cannot open this record list because its Register icon uses a web address.",
+	});
+	expect(await run.step({ kind: "menu", moduleUuid }, "web")).toMatchObject({
+		screen: "browse",
+		name: "Patients",
+	});
+	await run.step({ kind: "finish" });
 });

@@ -90,6 +90,8 @@ def _tiled_case_menu(state, editor_driver, identifier):
             ("type", json.dumps("case")),
             ("short", json.dumps(columns)),
             ("caseTileTemplate", json.dumps("person_simple")),
+            ("multi_select", json.dumps(False)),
+            ("auto_select", json.dumps(False)),
             ("case_tile_group", json.dumps({"index_identifier": identifier, "header_rows": 2})),
         ],
     )
@@ -205,3 +207,51 @@ def test_a_form_left_for_a_visit_with_a_parent_reopens(reopened):
     assert form["form"]["loaded"], form
     assert not hq_own_reports.reopen_ends_at_empty_parent_ids(form)
     assert (form.get("SessionStateDescriptor.getSessionDescriptor") or "").endswith(f" {reopened['companion']}"), form
+
+
+@pytest.mark.parametrize("identifier", ["café", "ʰ"], ids=["common-letter", "newer-android-letter"])
+def test_android_grouped_tile_keeps_the_index_in_the_selected_case(hq, editor_driver, identifier):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from lxml import etree
+
+    from proof.android import observe as android
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.formplayer import hq as formplayer_hq
+    from proof.observe.record import Blobs
+
+    selector = f"{identifier}/@relationship"
+    database = _database(
+        _case("household-1", PARENT_TYPE, "Hill house", 0),
+        _case("visit-with-parent", CASE_TYPE, "Bo", 1,
+              [(identifier, PARENT_TYPE, "household-1", "child")]),
+    )
+    with hq_check(CONFIGURATION) as (state, _):
+        app_id, _ = _tiled_case_menu(state, editor_driver, selector)
+        module = operations.held_app(state, app_id).modules[0]
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, module.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused
+        with formplayer_hq.serve(state, None, app_id, database=database, label="android-index-name") as served:
+            archive = android.release_archive(served)
+            with ZipFile(BytesIO(archive)) as files:
+                suite = etree.fromstring(files.read("suite.xml"))
+            grouping = suite.xpath(".//detail/group/@function")
+            assert grouping and all(selector in expression for expression in grouping), grouping
+            blobs = Blobs()
+            result = android.app(served, blobs, label="android-index-name", archive=archive, commands=[FOLLOWUP])
+        outcome = blobs.get_json(result["answer"])
+    write_evidence("android-grouped-tile-index-name", {"grouping": grouping, "answer": outcome})
+    assert outcome["install"] == "Installed", outcome
+    assert outcome["signIn"].startswith("Success("), outcome
+    walk = outcome["walks"][FOLLOWUP]
+    assert "raised" not in walk, walk
+    [selection] = [step["list"] for step in walk["steps"] if "list" in step]
+    assert selection["chose"] == "visit-with-parent", selection
+    [form] = [step["form"] for step in walk["steps"] if "form" in step]
+    assert form["loaded"], form
+    [visit] = [row for row in form["saved"]["cases"] if row["id"] == "visit-with-parent"]
+    assert visit["indices"][identifier] == {
+        "target": "household-1", "type": PARENT_TYPE, "relationship": "child",
+    }

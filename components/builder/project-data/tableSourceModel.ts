@@ -115,3 +115,19 @@ export function appsStillListed(
 	const ids = new Set(listed.map((app) => app.appId));
 	return chosen.filter((id) => ids.has(id));
 }
+
+/**
+ * A separate table's name or export name once its review is read again (as
+ * ticking "Keep saved worker assignments" does): the new suggestion while the
+ * text is still the suggestion last shown, and the person's own text once
+ * they changed it, so a re-read never throws away what they typed.
+ */
+export function draftAfterReview(
+	current: string,
+	shownSuggestion: string | undefined,
+	nextSuggestion: string,
+): string {
+	return shownSuggestion === undefined || current === shownSuggestion
+		? nextSuggestion
+		: current;
+}

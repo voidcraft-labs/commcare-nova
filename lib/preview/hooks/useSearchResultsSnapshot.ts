@@ -55,6 +55,7 @@ import {
 	type StandingSearchResponseStatus,
 	standingSearchResponseStatus,
 } from "../standingSearchRunAgain";
+import { searchResultsDocument, type WorkerListPurpose } from "../workerModule";
 import { useDocumentDigest } from "./useDocumentDigest";
 import { useRegistrationReturnSearch } from "./useRegistrationReturnSearch";
 import {
@@ -214,6 +215,11 @@ export function useSearchResultsSnapshot(args: {
 	readonly appId: string | undefined;
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid | undefined;
+	/** The menu whose form or list the worker is on, where it is not
+	 *  `moduleUuid`, and the purpose of the list that ran the Search: with
+	 *  them, the document that list sent (`workerModule.ts::searchResultsDocument`). */
+	readonly route?: Uuid;
+	readonly purpose?: WorkerListPurpose;
 	readonly formUuid?: Uuid;
 	readonly searchState: PreviewSearchState | undefined;
 	readonly keptFrame?: import("../engine/formOpeningSnapshot").FormSearchFrameReference;
@@ -225,10 +231,19 @@ export function useSearchResultsSnapshot(args: {
 	const personaUuid = usePreviewPersonaUuid();
 	const device = usePreviewDevice();
 	const [retries, setRetries] = useState(0);
-	const module =
+	/* The document the menu's Results list ran its Search on, which its
+	 * kept response names, and the menu as it reads there: a menu listing
+	 * another menu's forms reads that menu's case type. */
+	const listed =
 		args.moduleUuid === undefined
 			? undefined
-			: args.doc.modules[args.moduleUuid];
+			: searchResultsDocument(
+					args.doc,
+					args.moduleUuid,
+					args.route,
+					args.purpose,
+				);
+	const module = listed?.menu;
 	const completed =
 		args.searchState?.kind === "completed" ? args.searchState : undefined;
 	const stepSession = useCaseListStepSession(args.doc, args.moduleUuid);
@@ -297,7 +312,9 @@ export function useSearchResultsSnapshot(args: {
 		!completed.rerunPastList &&
 		completed.registeredCaseId === undefined &&
 		completed.resultReceipt !== undefined;
-	const document = useDocumentDigest(readsKeptResponse ? args.doc : undefined);
+	const document = useDocumentDigest(
+		readsKeptResponse ? listed?.doc : undefined,
+	);
 	const responseStatus: StandingSearchResponseStatus | { kind: "waiting" } =
 		!readsKeptResponse
 			? { kind: "current" }
@@ -343,19 +360,17 @@ export function useSearchResultsSnapshot(args: {
 		if (key === undefined) return;
 		let current = true;
 		const input = latest.current;
-		const mod =
-			input.moduleUuid === undefined
-				? undefined
-				: input.doc.modules[input.moduleUuid];
+		if (input.appId === undefined || input.moduleUuid === undefined) return;
+		const listed = searchResultsDocument(
+			input.doc,
+			input.moduleUuid,
+			input.route,
+			input.purpose,
+		);
+		const mod = listed.menu;
 		const search =
 			input.searchState?.kind === "completed" ? input.searchState : undefined;
-		if (
-			input.appId === undefined ||
-			input.moduleUuid === undefined ||
-			mod?.caseType === undefined ||
-			search === undefined
-		)
-			return;
+		if (mod?.caseType === undefined || search === undefined) return;
 		const restarted = latestRestart.current;
 		const returned =
 			restarted.kind === "ready" && search.searchesFromStart
@@ -367,7 +382,7 @@ export function useSearchResultsSnapshot(args: {
 			caseType: mod.caseType,
 			moduleUuid: input.moduleUuid,
 			formUuid: input.formUuid,
-			blueprint: toRscSerializableDoc(input.doc),
+			blueprint: toRscSerializableDoc(listed.doc),
 			caseListConfig: mod.caseListConfig,
 			excludedOwnerIdsExpression: mod.caseSearchConfig?.excludedOwnerIds,
 			/* After the case list registration form registers a case, the search is that

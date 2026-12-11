@@ -204,6 +204,36 @@ def test_a_plain_table_with_every_field_in_every_row_has_no_content_class():
     ]
 
 
+def test_lookup_parity_holds_large_tables_to_the_same_observations_across_pages():
+    table = {"id": "table", "tag": "clinic.codes", "is_global": True, "fields": [{"field_name": "code"}]}
+    def page(start, rows, total):
+        return {"status": 200, "body": json.dumps({
+            "meta": {"offset": start, "total_count": total, "next": "?more" if start + len(rows) < total else None},
+            "objects": rows,
+        })}
+    count = 5001
+    by_offset = {start: page(start, [{"id": str(i), "fields": {"code": str(i)} if i + 1 < count else {}}
+                                     for i in range(start, min(start + 1000, count))], count)
+                 for start in range(0, count, 1000)}
+    pages = {f"fixture-page-table-{offset}": answer for offset, answer in by_offset.items() if offset}
+    data = {"lookupTables": page(0, [table], 1), "fixtureRows": {table["tag"]: by_offset[0]}, "lookupPages": pages}
+    found = lookup_parity.differences("paged", parity.manifest(), {table["tag"]}, {"projectData": data}, [])
+    assert {d.at for d in found} == {
+        "/lookup-model:LookupTable.tag/unclaimed@lookup-tables/clinic.codes/tag",
+        "/lookup-model:LookupTableRow.fields/unclaimed@lookup-tables/clinic.codes/fields/0",
+    }
+    # A denial on another referenced table's second page stops the production read
+    # before it can adopt either table, including the otherwise complete large one.
+    other = {**table, "id": "other", "tag": "workers.offices"}
+    data["lookupTables"] = page(0, [table, other], 2)
+    data["fixtureRows"][other["tag"]] = page(0, [{"id": "a", "fields": {"code": "a"}}], 2)
+    pages["fixture-page-other-1"] = {"status": 403, "body": ""}
+    assert lookup_parity.differences("paged", parity.manifest(), {table["tag"], other["tag"]}, {"projectData": data}, []) == []
+    del pages["fixture-page-table-5000"]
+    with pytest.raises(observations.RecordIncomplete, match="offset 5000"):
+        lookup_parity.differences("paged", parity.manifest(), {table["tag"]}, {"projectData": data}, [])
+
+
 def _use(standing=HELD, entries=()):
     return parity.Decided(Use(KEY, "app.json", WHERE), standing, tuple(entries))
 
@@ -415,6 +445,66 @@ def test_a_variant_s_added_uses_are_the_one_its_change_makes_and_none_for_its_ba
     assert parity.added_uses(variant, copy.deepcopy(variant)) == []
 
 
+def test_an_opening_value_reading_the_ordered_counts_is_decided_from_its_expression():
+    """Contract: an advanced form's opening value that counts the ordered companion lookup counts is decided HELD
+    under ``expressions-and-data/companion-lookup-counts`` from the retained expression, as the observed lane's value
+    class (``ordered_lookup_counts``) decides it, so the row is judged against the reader's record at the datum's
+    function. The plausible failure: the variant check drops a session expression it reads no Core parse of, and
+    the row is decided by nothing (``hq-advanced/opening-value-reads-the-companion-lookup-counts``); the same read
+    by a path the class does not hold stays undecided."""
+    root = Path(__file__).resolve().parents[1]
+    rows = json.loads((root / "matrix/variants.json").read_text(encoding="utf-8"))
+    by_id = {row["id"]: row for row in rows}
+    row = by_id["hq-advanced/opening-value-reads-the-companion-lookup-counts"]
+    answer = root / "hq-apps" / row["base"] / "app-source.json"
+    base = json.loads(json.loads(answer.read_text(encoding="utf-8"))["body"])
+    entry = row["entry"]
+
+    def changed(one):
+        variant = copy.deepcopy(base)
+        variant["modules"][1]["forms"][0]["arbitrary_datums"] = copy.deepcopy(one["change"]["value"])
+        return variant
+
+    where = "/modules/1/forms/0/arbitrary_datums/0/datum_function"
+    use = Use("session-path:session/data/fingerprintquery", "app.json", where)
+    uses, differences = parity.variant_differences(base, changed(row), [], [entry])
+    assert [(one.use.key, one.use.where, one.standing, [item.id for item in one.entries]) for one in uses] == [
+        (use.key, where, HELD, [entry]),
+    ]
+    assert _whats(differences) == ["unclaimed"]
+    claimed = parity.Record("app.json", where, use.key, entry, "held")
+    assert parity.variant_differences(base, changed(row), [claimed], [entry])[1] == []
+    other = by_id["hq-advanced/opening-value-reads-the-companion-lookup-counts-by-another-path"]
+    assert parity.variant_differences(base, changed(other), [], [entry])[0] == []
+
+
+def test_a_positive_class_an_allowing_entry_shadows_decides_its_row_s_use():
+    """Contract: a use a row's own positive HELD class proves is decided under that class even where an allowing
+    entry names the key, which ``manifest_usage.standing`` reads first, so the row whose change makes the class is
+    judged against the reader's record of it. The plausible failure: the use is held alike, with no entry, in the base
+    and the variant, so ``added_uses`` finds nothing and the row is decided by nothing
+    (``hq-media/translation-overrides-a-menu-icon-without-a-map-entry``)."""
+    root = Path(__file__).resolve().parents[1]
+    rows = json.loads((root / "matrix/variants.json").read_text(encoding="utf-8"))
+    row = next(row for row in rows if row["id"] == "hq-media/translation-overrides-a-menu-icon-without-a-map-entry")
+    answer = root / "hq-apps" / row["base"] / "app-source.json"
+    base = json.loads(json.loads(answer.read_text(encoding="utf-8"))["body"])
+    entry = row["entry"]
+    variant = copy.deepcopy(base)
+    variant["translations"] = copy.deepcopy(row["change"]["value"])
+    use = Use("schema:Application.translations", "app.json", "/translations")
+
+    uses, differences = parity.variant_differences(base, variant, [], [entry])
+    assert [(one.use, one.standing, [item.id for item in one.entries]) for one in uses] == [(use, HELD, [entry])]
+    assert _whats(differences) == ["unclaimed"]
+    claimed = parity.Record("app.json", "/translations", use.key, entry, "held", "/translations/en/modules.m0.icon")
+    assert parity.variant_differences(base, variant, [claimed], [entry])[1] == []
+    # The module's own icon is no override, so the class proves nothing and the row's use is the base's.
+    own = copy.deepcopy(base)
+    own["translations"] = {"en": {"modules.m0.icon": base["modules"][0]["media_image"]["en"]}}
+    assert parity.added_uses(base, own, entries=[entry]) == []
+
+
 def test_a_retained_location_write_needs_a_claim_on_its_own_update_member():
     root = Path(__file__).resolve().parents[1]
     rows = json.loads((root / "matrix/variants.json").read_text(encoding="utf-8"))
@@ -610,7 +700,13 @@ def test_saved_search_group_heading_uses_only_a_valid_grouped_layout():
     assert [(use.standing, use.at) for use in uses] == [(HELD, f"/translations/en/{legacy_key}")]
     assert _whats(differences) == ["unclaimed"]
     rows[:] = [legacy, {**member, "name": "group_header_0"}]
-    assert parity.variant_differences(base, variant, "", [entry]) == ([], [])
+    # Pinned Web Apps shows both the legacy heading and the prompt whose
+    # name occupies the first positional key. Only the saved legacy key
+    # belongs to this heading's translation.
+    variant["translations"]["en"][key] = "The prompt wording"
+    uses, differences = parity.variant_differences(base, variant, "", [entry])
+    assert [(use.standing, use.at) for use in uses] == [(HELD, f"/translations/en/{legacy_key}")]
+    assert _whats(differences) == ["unclaimed"]
 
 
 @pytest.mark.parametrize(
@@ -757,3 +853,30 @@ def test_retained_fixed_write_precedes_the_basic_update_only_as_an_ordinary_text
     else:
         assert [(one.use.key, one.standing) for one in uses] == [("mug:SaveToCase", HELD)]
         assert [difference.path for difference in differences] == ["/mug:SaveToCase/unclaimed"]
+
+
+@pytest.mark.parametrize("loads_session", [False, True])
+def test_callout_session_reachability_uses_the_suite_from_the_variant(loads_session):
+    base = json.loads((Path(__file__).parents[1] / "hq-apps/hq-case-lists/app.json").read_text())
+    variant = copy.deepcopy(base)
+    variant["modules"][0]["case_details"]["short"].update(
+        lookup_enabled=True,
+        lookup_action="org.example.SCAN",
+        lookup_name="Scan",
+        lookup_extras=[{"key": "worker", "value": "instance('commcaresession')/session/context/username"}],
+        lookup_responses=[{"key": "case"}],
+    )
+    instance = '<instance id="commcaresession" src="jr://instance/session"/>' if loads_session else ""
+    suite = etree.fromstring(f'''<suite><entry><command id="m0-f1"/>{instance}
+        <session><datum id="case_id" detail-select="m0_case_short"/></session></entry></suite>''')
+    key = "schema:Detail.lookup_extras"
+    where = "/modules/0/case_details/short/lookup_extras"
+    entry = "menus-and-case-lists/" + (
+        "lookup-extras-worker-context" if loads_session else "lookup-extra-reads-unloaded-session"
+    )
+    claims = [parity.Record("app.json", where, key, entry, "held" if loads_session else "fix-in-hq")]
+    uses, differences = parity.variant_differences(
+        base, variant, claims, [entry], variant_entry_suites=(suite,),
+    )
+    assert [(use.use.key, use.standing) for use in uses] == [(key, HELD if loads_session else REFUSED)]
+    assert not differences

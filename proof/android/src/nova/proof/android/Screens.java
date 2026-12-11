@@ -92,9 +92,14 @@ final class Screens {
 
     static JSONObject read(JSONObject request) throws Exception {
         JSONObject found = new JSONObject();
-        AppInstallStatus status = Device.install(request.getString("archive"));
-        found.put("install", String.valueOf(status));
-        if (status != AppInstallStatus.Installed) {
+        Device.Installation install = Device.installObserved(request.getString("archive"));
+        found.put("install", String.valueOf(install.status));
+        if (install.status != AppInstallStatus.Installed) {
+            if (request.optBoolean("installDiagnostics") && install.invalidResource != null) {
+                found.put("invalidResource", new JSONObject()
+                        .put("resource", install.invalidResource.resourceName)
+                        .put("message", install.invalidResource.getMessage()));
+            }
             return found;
         }
         // What the install alone left, before any worker logs in, and the profile as its readers give it: the
@@ -129,7 +134,9 @@ final class Screens {
         found.put("home", Home.read());
         Lists.searches = request.optJSONArray("searches");
         Lists.lookupReturns = request.optJSONArray("caseLookupReturns");
-        Lists.legacyLookupMode = request.optBoolean("caseLookupLegacyMode");
+        Lists.lookupReturnsByDetail = request.optJSONObject("caseLookupReturnsByDetail");
+        Lists.legacyLookupMode = request.has("caseLookupLegacyMode")
+                ? request.getBoolean("caseLookupLegacyMode") : null;
         Queries.answer = request.has("queryAnswer") ? request.getString("queryAnswer") : null;
         Queries.findsNothing = request.optBoolean("queryFindsNothing");
         Queries.namedAnswers = request.optJSONObject("searchAnswers");
@@ -169,6 +176,11 @@ final class Screens {
             String startSetting = settings.getString(MainConfigurablePreferences.PREFS_LOCALE_KEY, null);
             try {
                 for (List<String> start : starts) {
+                    if (request.optBoolean("caseLookupForEveryLanguage")) {
+                        Lists.lookupReturns = request.optJSONArray("caseLookupReturns");
+                        JSONObject byDetail = request.optJSONObject("caseLookupReturnsByDetail");
+                        Lists.lookupReturnsByDetail = byDetail == null ? null : new JSONObject(byDetail.toString());
+                    }
                     Deque<List<String>> pending = new ArrayDeque<>();
                     pending.add(start);
                     // Every path the app's own menus offer, however many: a menu offers finitely many items, a
@@ -380,10 +392,11 @@ final class Screens {
                         + " cannot say where it leads.");
             }
             if (target.equals(MenuActivity.class.getName())) {
-                if (forms == 0 && depth < choices.size()) {
+                if (depth < choices.size()) {
                     String choice = choices.get(depth++);
                     // A menu this walk's own start already read: only what is chosen there, and whether the
-                    // menu still offers it.
+                    // menu still offers it. A choice left when a form ends is made on the menu home starts
+                    // after it, in the same session, as a worker goes on from there.
                     if (!Menus.choose(started, step, shadow, choice)) {
                         break;
                     }

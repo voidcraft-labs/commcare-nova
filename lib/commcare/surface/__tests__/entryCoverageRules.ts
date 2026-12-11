@@ -15,6 +15,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { READ_CIRCUMSTANCES } from "@/lib/publish/hqFindings";
 import type { KeptRow } from "../keptAtHq";
 import type { Disposition, InventoryEntry } from "../schema";
 import type { SchemaDefaultReader } from "../schemaDefaults";
@@ -130,18 +131,16 @@ function familyOf(key: string): string {
 	return colon < 0 ? key : key.slice(0, colon);
 }
 
-/** The circumstance a row may expect in place of an entry: the reading leaves something unclaimed, which names a
- *  surface key (the row's `key`) and no manifest entry (`proof/matrix/registry.py::UNRECOGNIZED`). */
-const UNRECOGNIZED = "unrecognized";
+const circumstances: ReadonlySet<string> = new Set(READ_CIRCUMSTANCES);
 
-/** The manifest entries a row names: its entry, its second's and each of its also's, but the circumstance
- *  `unrecognized`, which shows no entry. */
+/** A variant can name a general reader finding beside its manifest evidence.
+ * The native matrix checks those findings against the full expected set. */
 function namedEntries(row: VariantRow): string[] {
 	return [
 		row.entry,
 		...(row.second === undefined ? [] : [row.second.entry]),
 		...(row.also ?? []).map((one) => one.entry),
-	].filter((entry) => entry !== UNRECOGNIZED);
+	].filter((entry) => !circumstances.has(entry));
 }
 
 /** Each entry a base's `claimed` lists, with the first base (in id order) that lists it. */

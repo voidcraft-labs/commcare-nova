@@ -13,44 +13,13 @@
  */
 
 import { gzipSync } from "node:zlib";
-import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { normalizeHqAppSource } from "@/lib/deployment/hqSourceBaseline";
 import type { AppBaselineWrite } from "@/lib/deployment/types";
 import { type BlueprintDoc, plainColumn } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import { buildUrl } from "@/lib/routing/location";
-
-export const KEPT_BASELINE_SEED = {
-	/** The app whose project space keeps both settings on. */
-	kept: { appName: "Smoke — Kept settings", domain: "kept-settings" },
-	/** Its twin, whose project space keeps both at a new app's values. */
-	twin: { appName: "Smoke — Kept defaults", domain: "kept-defaults" },
-	caseType: "patient",
-	patients: {
-		moduleUuid: testUuid("kept-baseline-patients"),
-		moduleName: "Patients",
-		columnUuid: testUuid("kept-baseline-name-column"),
-		formName: "Visit",
-	},
-	intake: {
-		moduleUuid: testUuid("kept-baseline-intake"),
-		moduleName: "Intake",
-		formUuid: testUuid("kept-baseline-intake-form"),
-		formName: "Intake",
-		questionLabel: "Blood pressure",
-	},
-	/** The case the near miss finds. */
-	match: "Ada Smith",
-	/** A case nothing typed here matches. */
-	other: "Ben Okafor",
-	/** One letter from "Smith": a fuzzy match at distance 1, and no exact one. */
-	nearMiss: "Smyth",
-	/** When CommCare HQ was read, as the baseline stores it. */
-	observedAt: "2026-11-10T09:00:00.000Z",
-	/** Nova's own settings, as a publish's ownership descriptor names them. */
-	ownedProfileProperties: ["cc-show-saved", "cc-show-incomplete"],
-} as const;
+import { KEPT_BASELINE_SEED } from "./keptBaselineFixture";
 
 /** One of the two apps, under its name. */
 export function buildKeptBaselineBlueprint(

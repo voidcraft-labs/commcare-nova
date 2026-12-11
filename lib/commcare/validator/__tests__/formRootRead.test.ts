@@ -101,20 +101,27 @@ function carrierFixture(slot: ExpressionSlotRef) {
 	return doc;
 }
 
-describe("whole-form reads at every form expression carrier", () => {
-	it.each(formCarriers)("refuses bare and nested /data in $slot", (slot) => {
+describe("binding the primary root at each expression carrier", () => {
+	it.each(formCarriers)("binds the root identity in $slot", (slot) => {
 		const doc = carrierFixture(slot);
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const scope = { doc, slot, lookup: new Map() };
-		for (const [source, from, to] of [
-			["/data", 0, 5],
-			["count(/data)", 6, 11],
-		] as const) {
-			expect(parseFormExpression(source, scope), source).toMatchObject({
-				ok: false,
-				issues: [{ code: "form-root", from, to }],
-			});
-		}
+		const rootNode = {
+			kind: "term",
+			term: {
+				kind: "form-node",
+				node: { kind: "form-root", form: ids.form },
+				spelling: "absolute",
+			},
+		};
+		expect(parseFormExpression("/data", scope)).toMatchObject({
+			ok: true,
+			expression: rootNode,
+		});
+		expect(parseFormExpression("count(/data)", scope)).toMatchObject({
+			ok: true,
+			expression: { kind: "count", via: rootNode },
+		});
 		expect(parseFormExpression("'/data'", scope)).toMatchObject({
 			ok: true,
 			expression: { kind: "term", term: { kind: "literal", value: "/data" } },

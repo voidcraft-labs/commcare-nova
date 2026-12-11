@@ -6,12 +6,14 @@
  * does, and a proposal whose print differs is withdrawn at its site. A
  * proposer never looks at a name to decide.
  */
+
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
-import { reachedPropertyType } from "@/lib/domain/columnRelation";
+import { companionResultSequenceInScope } from "@/lib/domain/expression/companionResult";
 import {
 	activeRowScope,
 	type ExpressionContext,
 	pushRowScope,
+	withProjectedNode,
 } from "@/lib/domain/expression/context";
 import {
 	DISTANCE_UNITS,
@@ -24,6 +26,7 @@ import {
 } from "@/lib/domain/expression/geopoint";
 import {
 	type InstantSpelling,
+	instantOperand,
 	instantSpellingMember,
 	instantTextOfMicros,
 	literalInstantMicros,
@@ -31,6 +34,7 @@ import {
 } from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
+import { isSearchPromptDeviceExpression } from "@/lib/domain/expression/profiles";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
 import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import {
@@ -47,13 +51,16 @@ import {
 import { organizationLevelsOf } from "@/lib/domain/organization";
 import {
 	isCalendarCaseProperty,
-	isStandardCaseListProperty,
+	SYSTEM_DATETIME_CASE_PROPERTIES,
 } from "@/lib/domain/standardCaseProperties";
+import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import type { Uuid } from "@/lib/domain/uuid";
 import { caseTypeHopMap } from "../../caseTypeDepths";
 import {
 	CASE_LIST_LOOKUP_COUNT_DATA_NAME,
 	CASE_LIST_SEARCH_TEXT_DATA_NAME,
+	companionOpeningCanHaveResults,
+	hasCompanionOpeningValue,
 } from "../../sessionContext";
 import { type SourceTable, tableOf } from "../../sourceKeys";
 import { rethrowWorkStop } from "../../workMeter";
@@ -62,9 +69,12 @@ import {
 	type FormSyntax,
 	formSyntaxKey,
 	literalInstanceId,
+	visitSyntax,
 } from "../../xpath/formSyntax";
 import { formUserProperty } from "../../xpath/referenceBindings";
+import { mayHoldInstantText } from "../../xpath/wire/instant";
 import { sameJson } from "../jsonCursor";
+import { nestedIf } from "../syntaxCompare";
 
 /** One member per fold of the three tables, in table order. */
 export type FoldId =
@@ -74,18 +84,22 @@ export type FoldId =
 	| "own-case-read"
 	| "worker-record-read"
 	| "operation-id"
+	| "selected-case-row-id"
 	| "acting-user"
+	| "attribution-clock"
 	| "unowned"
 	| "owner-at-level"
 	| "absent-node-guard"
 	| "search-text"
 	| "lookup-count"
+	| "lookup-counts"
 	| "empty-rows-guard"
 	| "handed-on-rows-guard"
 	| "cond"
 	| "checklist-guard"
 	| "instant-comparison"
 	| "device-instant-text"
+	| "native-date-reading"
 	| "is-blank"
 	| "normalize-space"
 	| "quotient"
@@ -110,6 +124,9 @@ export type FoldId =
 export interface OperationPlaceReads {
 	readonly operationIds: ReadonlyMap<string, Uuid>;
 	readonly fields: ReadonlyMap<string, Uuid>;
+	readonly selectedCaseRowId?: string;
+	readonly relativeSelectedCaseRowId?: string;
+	readonly targetPath?: readonly string[];
 }
 
 export interface FoldEnv {
@@ -123,9 +140,11 @@ export interface FoldEnv {
 	readonly root?: FormSyntax;
 	/** A list column can read an untyped index walk. An ordinary worker list can
 	 *  compare the case reached by its direct host index with one text value. */
-	readonly readsReached?: "column" | "host-filter";
+	readonly readsReached?: true;
 	/** Fold sites withdrawn so far, as `foldId:from:to` of this slot's source. */
 	readonly withdrawn: ReadonlySet<string>;
+	/** Whether another fold at this exact expression was withdrawn. */
+	wasWithdrawn(id: FoldId, node: FormSyntax): boolean;
 	/** Claims a site of its own for this fold over `span` (a fold that folds
 	 *  several runs of one node, each its own site): false where that site is
 	 *  withdrawn. A fold that claims none takes the node's own span. */
@@ -398,6 +417,18 @@ const ORDERINGS: ReadonlySet<string> = new Set([">", ">=", "<", "<="]);
  *  same bytes as the untyped one, and only the typed one passes the checker.
  *  A blank in an ordering is `null`, which prints as the blank. The search
  *  row reader types a CSQL string by the same rule. */
+/** A server Search comparison asks HQ to interpret the written bound.
+ * Reading it as a typed literal would replace its precision or spelling. */
+export function usesWrittenSystemDateBound(
+	anchor: Expression | undefined,
+): boolean {
+	return (
+		anchor?.kind === "term" &&
+		anchor.term.kind === "prop" &&
+		SYSTEM_DATETIME_CASE_PROPERTIES.has(anchor.term.property)
+	);
+}
+
 export function shapedLiteral(
 	value: string,
 	opposite: Expression | undefined,
@@ -932,6 +963,10 @@ const formRead: Fold = {
 		// A Save to Case block reads an answer of its own repeat from the node
 		// it stands in, through `current()`: the read with no spelling, which
 		// prints that binding whether a rewrite is withheld or not.
+		// An authored form-path predicate has both an original and a
+		// candidate node. Folding current() into an unqualified read
+		// changes which of those nodes the device uses.
+		if (context.inFormStepTest) return undefined;
 		const placed = env.place?.fields.get(formSyntaxKey(core(node)));
 		if (placed !== undefined)
 			return api.term({ kind: "field", uuid: placed }, node);
@@ -1153,8 +1188,26 @@ const workerRecordRead: Fold = {
 		if (step === undefined || step.attribute || step.where.length > 0)
 			return undefined;
 		if (more.length > 0) return undefined;
-		if (caseTypeTest(read.row.where[0]) === undefined) return undefined;
-		if (binary(read.row.where[1], "=") === undefined) return undefined;
+		if (caseTypeTest(read.row.where[0]) !== USERCASE_CASE_TYPE)
+			return undefined;
+		const identity = binary(read.row.where[1], "=");
+		if (identity === undefined) return undefined;
+		const key = flat(identity.left);
+		const user = flat(identity.right);
+		if (
+			key?.root !== undefined ||
+			key?.steps.length !== 1 ||
+			key.steps[0]?.name !== "hq_user_id" ||
+			key.steps[0].attribute ||
+			key.steps[0].where.length > 0 ||
+			instanceId(user) !== "commcaresession" ||
+			user?.steps.length !== 3 ||
+			user.steps[0]?.name !== "session" ||
+			user.steps[1]?.name !== "context" ||
+			user.steps[2]?.name !== "userid" ||
+			user.steps.some(({ attribute, where }) => attribute || where.length > 0)
+		)
+			return undefined;
 		return api.term(
 			formUserProperty({ doc: env.doc }, step.name, "worker-record"),
 			node,
@@ -1204,6 +1257,41 @@ export function contextPathText(
 	return `/${names.join("/")}`;
 }
 
+const selectedCaseRowId: Fold = {
+	id: "selected-case-row-id",
+	ruleSets: ["record"],
+	propose(node, context, api, env) {
+		if (
+			!isCaseOperationSlot(context) ||
+			env.place?.selectedCaseRowId === undefined
+		)
+			return undefined;
+		const key = formSyntaxKey(core(node));
+		const inPredicate = () => {
+			if (env.root === undefined) return true;
+			let found = false;
+			visitSyntax(env.root, (part) => {
+				if (
+					part.kind === "filter" &&
+					part.where.from <= node.from &&
+					node.to <= part.where.to
+				)
+					found = true;
+			});
+			return found;
+		};
+		if (
+			key !== env.place.selectedCaseRowId &&
+			(key !== env.place.relativeSelectedCaseRowId || inPredicate())
+		)
+			return undefined;
+		return api.remember(
+			{ kind: "term", term: { kind: "selected-case-row-id" } },
+			node,
+		);
+	},
+};
+
 const operationId: Fold = {
 	id: "operation-id",
 	ruleSets: ["record"],
@@ -1234,7 +1322,11 @@ const actingUser: Fold = {
 	id: "acting-user",
 	ruleSets: ["record"],
 	propose(node, context, api) {
-		if (!isOwnerSlot(context)) return undefined;
+		if (
+			!isOwnerSlot(context) &&
+			slotName(context) !== "case_operation_modified_by"
+		)
+			return undefined;
 		const path = flat(node);
 		if (
 			path === undefined ||
@@ -1245,6 +1337,37 @@ const actingUser: Fold = {
 		)
 			return undefined;
 		return api.remember({ kind: "acting-user" }, node);
+	},
+};
+
+const attributionClock: Fold = {
+	id: "attribution-clock",
+	ruleSets: ["record"],
+	propose(node, context, api, env) {
+		const slot = slotName(context);
+		if (
+			slot !== "case_operation_modified_at" &&
+			slot !== "case_operation_modified_by"
+		)
+			return undefined;
+		if (context.form === undefined) return undefined;
+		const root = context.form.dataRootName ?? "data";
+		const relativeFrom = env.place?.targetPath;
+		const absolute = absolutePathText(node);
+		const path =
+			absolute ??
+			(relativeFrom === undefined
+				? undefined
+				: contextPathText(node, relativeFrom));
+		const clock =
+			path === `/${root}/meta/timeStart`
+				? "form-start"
+				: path === `/${root}/meta/timeEnd`
+					? "form-completion"
+					: undefined;
+		if (clock === undefined) return undefined;
+		if (absolute === undefined) env.ownReading();
+		return api.remember({ kind: "now", clock }, node);
 	},
 };
 
@@ -1379,6 +1502,11 @@ const lookupCount: Fold = {
 	id: "lookup-count",
 	ruleSets: ["form"],
 	propose(node, context, api, env) {
+		if (
+			context.form &&
+			hasCompanionOpeningValue(env.doc, context.form.formUuid)
+		)
+			return undefined;
 		const supplier = context.caseListLookupCountSource;
 		const guard = call(node, "if", 3);
 		const equal = binary(guard?.args[0], "=");
@@ -1410,6 +1538,65 @@ const lookupCount: Fold = {
 		if (wholeCount) env.ownReading();
 		return api.remember(
 			{ kind: "case-list-lookup-count", module: supplier },
+			node,
+		);
+	},
+};
+
+/** A path to the actual ordered result nodes, with the native position if present. */
+const lookupCounts: Fold = {
+	id: "lookup-counts",
+	ruleSets: ["form"],
+	propose(node, context, api, env) {
+		if (!companionResultSequenceInScope(context)) return undefined;
+		const form = context.form;
+		const includesOpeningValue =
+			form !== undefined && hasCompanionOpeningValue(env.doc, form.formUuid);
+		// Another opening value sees the shared slot only once Core has computed
+		// the opening value named for it, so no one sequence describes it.
+		if (includesOpeningValue && context.slot.slot === "form_entry_value")
+			return undefined;
+		// An opening value on its own is an ordinary named value.
+		if (
+			includesOpeningValue &&
+			!companionOpeningCanHaveResults(env.doc, form.moduleUuid, form.formUuid)
+		)
+			return undefined;
+		const path = flat(node);
+		if (instanceId(path) !== "commcaresession" || path?.steps.length !== 3)
+			return undefined;
+		const [session, data, count] = path.steps;
+		if (
+			session.name !== "session" ||
+			data.name !== "data" ||
+			count.name !== CASE_LIST_LOOKUP_COUNT_DATA_NAME ||
+			path.steps.some((step) => step.attribute) ||
+			session.where.length !== 0 ||
+			data.where.length !== 0
+		)
+			return undefined;
+		const sequence = {
+			kind: "case-list-lookup-counts" as const,
+			...(includesOpeningValue && { includesOpeningValue: true as const }),
+		};
+		const predicate = count.where[0];
+		const position = numberValue(predicate);
+		if (
+			count.where.length === 1 &&
+			position !== undefined &&
+			Number.isInteger(position) &&
+			position >= 1 &&
+			position <= 2_147_483_647
+		)
+			return api.remember({ ...sequence, position }, node);
+		const base = api.remember<Expression>(sequence, node);
+		if (!predicate) return base;
+		const scope = withProjectedNode(context, base);
+		const [first, ...rest] = count.where.map((predicate) =>
+			api.bind(predicate, scope),
+		);
+		return api.remember(
+			{ kind: "filtered-nodes", of: base, where: [first, ...rest] },
 			node,
 		);
 	},
@@ -1507,6 +1694,11 @@ const condFold: Fold = {
 			cond.args.length % 2 !== 1
 		)
 			return undefined;
+		if (
+			context.slot.slot === "case_list_filter" &&
+			!context.profile.targets.has("CS")
+		)
+			return api.bind(nestedIf(cond), context);
 		const bound = cond.args.map((arg) => api.bind(arg, context));
 		const values = bound.flatMap((_, index) =>
 			index % 2 === 1 || index === bound.length - 1 ? [index] : [],
@@ -1523,6 +1715,8 @@ const condFold: Fold = {
 			const at = values.indexOf(index);
 			return at === -1 ? arg : (typed[at] as Expression);
 		});
+		if (context.slot.slot === "case_operation_write_value")
+			return api.remember({ kind: "call", fn: "cond", args }, node);
 		let result = args[args.length - 1] as Expression;
 		for (let index = args.length - 3; index >= 0; index -= 2)
 			result = {
@@ -1933,24 +2127,53 @@ function momentBranches(node: Expression): Expression {
 	return node;
 }
 
+function deviceInstantOperand(node: FormSyntax): FormSyntax | undefined {
+	const branch = call(node, "if", 3);
+	if (branch === undefined) return undefined;
+	const [first] = clauses(branch.args[0] as FormSyntax, "and");
+	const test = binary(first, "=");
+	const separator = call(test?.left, "substr", 3);
+	const operand = branch.args[2];
+	if (
+		separator === undefined ||
+		stringValue(test?.right) !== "T" ||
+		numberValue(separator.args[1]) !== 10 ||
+		numberValue(separator.args[2]) !== 11 ||
+		!same(separator.args[0], operand)
+	)
+		return undefined;
+	return operand;
+}
+
+const nativeDateReading: Fold = {
+	id: "native-date-reading",
+	ruleSets: ["form"],
+	propose(node, context, api, env) {
+		const argument = call(node, "date", 1)?.args[0];
+		if (argument === undefined) return;
+		const value = api.bind(argument, context);
+		const normalizationWasFolded =
+			deviceInstantOperand(argument) !== undefined &&
+			!env.wasWithdrawn("device-instant-text", argument);
+		if (
+			!normalizationWasFolded &&
+			mayHoldInstantText(instantOperand(value, context, { literals: "shaped" }))
+		)
+			return api.remember(
+				{ kind: "date-coerce", value, deviceReading: true },
+				node,
+			);
+		env.ownReading();
+		return api.remember({ kind: "date-coerce", value }, node);
+	},
+};
+
 const deviceInstantText: Fold = {
 	id: "device-instant-text",
 	ruleSets: ["form", "record"],
 	propose(node, context, api) {
-		const branch = call(node, "if", 3);
-		if (branch === undefined) return undefined;
-		const [first] = clauses(branch.args[0] as FormSyntax, "and");
-		const test = binary(first, "=");
-		const separator = call(test?.left, "substr", 3);
-		const operand = branch.args[2];
-		if (
-			separator === undefined ||
-			stringValue(test?.right) !== "T" ||
-			numberValue(separator.args[1]) !== 10 ||
-			numberValue(separator.args[2]) !== 11 ||
-			!same(separator.args[0], operand)
-		)
-			return undefined;
+		const operand = deviceInstantOperand(node);
+		if (operand === undefined) return;
 		// A record literal is read in the device's own date only where it is
 		// a typed date and time: the text of an untyped one prints as it is.
 		// So is each literal spelled as a date and time a branch gives.
@@ -1973,6 +2196,43 @@ const isBlank: Fold = {
 	id: "is-blank",
 	ruleSets: ["form", "record"],
 	propose(node, context, api) {
+		const presentAndFilled = binary(node, "and");
+		const present = presentCount(presentAndFilled?.left);
+		const filled = binary(presentAndFilled?.right, "!=");
+		const filledValue = call(filled?.left, "string", 1)?.args[0];
+		if (
+			present !== undefined &&
+			same(present, filledValue) &&
+			stringValue(filled?.right) === ""
+		)
+			return api.remember(
+				{
+					kind: "not",
+					clause: {
+						kind: "is-blank",
+						left: api.bind(present, context),
+						spelling: "present-and-not-empty",
+					},
+				},
+				node,
+			);
+		const direct = binary(node, "=") ?? binary(node, "!=");
+		const string = call(direct?.left, "string", 1);
+		if (
+			direct !== undefined &&
+			string !== undefined &&
+			stringValue(direct.right) === ""
+		) {
+			const blank: Expression = {
+				kind: "is-blank",
+				left: api.bind(string.args[0] as FormSyntax, context),
+				spelling: "string-equals-empty",
+			};
+			return api.remember(
+				direct.op === "=" ? blank : { kind: "not", clause: blank },
+				node,
+			);
+		}
 		const test = binary(node, "=");
 		const length = call(test?.left, "string-length", 1);
 		const text = call(length?.args[0], "string", 1);
@@ -2799,26 +3059,6 @@ const reachedProperty: Fold = {
 			return undefined;
 		const row = activeRowScope(context);
 		if (row?.kind !== "case" || row.caseType === undefined) return undefined;
-		if (env.readsReached === "host-filter") {
-			const equality = binary(env.root, "=");
-			const literal = stringValue(equality?.right);
-			if (
-				first.identifier !== "host" ||
-				rest.length !== 0 ||
-				property === "name" ||
-				isStandardCaseListProperty(property) ||
-				equality === undefined ||
-				!same(equality.left, node) ||
-				literal === undefined ||
-				literal.trim() === "" ||
-				reachedPropertyType(
-					{ field: property, via: [first] },
-					row.caseType,
-					env.doc.caseTypes ?? [],
-				) !== "text"
-			)
-				return undefined;
-		}
 		return api.term(
 			{
 				kind: "prop",
@@ -3124,6 +3364,9 @@ const relationCount: Fold = {
 	id: "relation-count",
 	ruleSets: ["record"],
 	propose(node, context, api) {
+		// Search prompts have no selected case to anchor a child count.
+		// Bind the restored collection and its comparison in full.
+		if (isSearchPromptDeviceExpression(context.slot.slot)) return undefined;
 		const ancestor = ancestorCount(node, context, api);
 		if (ancestor !== undefined) return api.remember(ancestor, node);
 		// A count over every relation of one identifier: the ancestor's
@@ -3221,17 +3464,21 @@ export const EXPRESSION_FOLDS: readonly Fold[] = [
 	ownCaseRead,
 	workerRecordRead,
 	operationId,
+	selectedCaseRowId,
 	actingUser,
+	attributionClock,
 	unowned,
 	ownerAtLevel,
 	absentNodeGuard,
 	searchText,
 	lookupCount,
+	lookupCounts,
 	emptyRowsGuard,
 	handedOnRowsGuard,
 	condFold,
 	checklistGuard,
 	instantComparison,
+	nativeDateReading,
 	deviceInstantText,
 	isBlank,
 	normalizeSpace,

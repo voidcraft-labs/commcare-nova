@@ -25,44 +25,10 @@
 // `BrowserValuesProvider` (reading `tz_offset_millis`) as the
 // `DateUtils` timezone provider before every request.
 //
-// ── The one place Nova cannot match the wire ──
-//
-// A `time` case property compiles to `{format: "time"}` and a `datetime` to
-// `{format: "date-time"}` (`lib/domain/expression/jsonSchema.ts`), which
-// ajv-formats reads as RFC 3339 — where an offset is REQUIRED. So the naive
-// wall clock `14:30:00.000` cannot be stored as-is. Nova therefore appends a
-// `Z` STORAGE TAG to a time. The tag is a label on a wall clock, not a claim
-// about an instant, and it is only safe because nothing reads a bare time as
-// one:
-//
-//   - `format-date`'s applicability gate is `DATE_DATA_TYPES`
-//     (`lib/domain/casePropertyTypes.ts`), which is `{date, datetime}` —
-//     a time never reaches the viewer-local renderer.
-//   - `NAIVE_TEMPORAL_TEXT_PATTERN` (`lib/case-store/sql/dataTypeTokens.ts`)
-//     requires a leading calendar date, so a bare time never reaches the
-//     zone pinning either.
-//
-// Widen either of those to include `time` and the tag silently becomes an
-// instant, moving every stored wall clock by the viewer's offset.
-//
-// The tag is NOT stripped back off on the way in. The form engine holds a
-// time exactly as the case store holds it, and the question widget renders
-// that value — which it must do anyway, since neither `14:30:00.000` nor
-// `14:30:00.000Z` is something to show a person. Stripping on read looked
-// tidier (the instance would then hold what the device's instance holds)
-// but bought nothing observable: a bare time parses to `null` in the XPath
-// evaluator either way and no comparison can see the difference. What it
-// cost was real — two separate preload paths and the typed case-property
-// resolver each had to remember to strip, and a single miss meant the same
-// property read one way through a field and another through an expression.
-//
-// Datetime needs no such tag: once the offset is real, the wire shape and
-// the storage shape are the same string. The only divergence left is the
-// whole-hour offset spelling — `formatTimeISO8601` writes `-05` where this
-// module writes `-05:00`. Both denote the same instant and today's
-// ajv-formats accepts both, but only the second is RFC 3339 canonical, so
-// Nova stores the spelling that cannot be invalidated by a stricter
-// validator later.
+// New time answers carry the same bare HH:MM:SS.mmm that HQ indexes.
+// The schema also accepts a historical Z or imported offset. Exact HQ
+// search compares the stored spelling, so migrations preserve those bytes.
+// A datetime identifies an instant and keeps its offset.
 
 import { javaZoneOffsetMs } from "./javaZoneOffset";
 
@@ -150,35 +116,8 @@ function canonicalDesignator(designator: string): string {
 	return `${designator[0]}${digits.slice(0, 2)}:${digits.length > 2 ? digits.slice(2) : "00"}`;
 }
 
-/**
- * The stored spelling of a time answer: the wire's wall clock plus the `Z`
- * storage tag the strict `format: "time"` schema requires. A fragment that
- * already carries an offset keeps it — an imported value's own zone is
- * authoritative and this function never overrides one.
- *
- * Text that is not a time comes back untouched, so a value the caller
- * reached here by mistake (a bare date arriving from the `date → time`
- * migration cast, say) still reads as itself in the cast-failure message
- * the person is shown, rather than as a mangled hybrid.
- */
-export function storageTimeValue(fragment: string): string {
-	const parsed = parseTimeOfDay(fragment);
-	if (parsed === null) return fragment.trim();
-	return `${parsed.clock}${parsed.designator === "" ? "Z" : parsed.designator}`;
-}
-
-/**
- * The wire's `HH:MM:SS.mmm` with whatever zone the fragment already
- * carried, and none added — `storageTimeValue` without the `Z` tag, and
- * `wireTimeOfDay` without the amnesia.
- *
- * This is the shape a DATETIME's clock half takes while its date half is
- * still missing. Neither sibling fits there: the `Z` tag belongs to a
- * standalone time answer and would later be mistaken for the whole
- * datetime's real offset, while dropping the designator would throw away
- * the zone an existing answer was entered in the moment someone cleared
- * its date.
- */
+/** Canonicalize the wall clock and preserve any supplied zone. Used by
+ * direct case edits, sample data and the clock half of a partial datetime. */
 export function paddedTimeOfDay(fragment: string): string {
 	const parsed = parseTimeOfDay(fragment);
 	return parsed === null

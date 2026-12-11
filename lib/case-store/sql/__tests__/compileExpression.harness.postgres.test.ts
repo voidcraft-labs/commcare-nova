@@ -55,6 +55,7 @@ import {
 	CORE_DATE_PARITY_ZONES,
 	type CoreDateParityZone,
 } from "@/lib/preview/xpath/__tests__/fixtures/coreDateParity";
+import doubleTextOracle from "@/lib/preview/xpath/__tests__/fixtures/double-text-openjdk17.json";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
 import type { EvalContext } from "@/lib/preview/xpath/types";
 import {
@@ -69,6 +70,51 @@ import { expect, makeCaseRow, test } from "./setup";
 // ---------------------------------------------------------------
 // Stable fixture IDs / schema
 // ---------------------------------------------------------------
+
+test("reads stored decimal numbers with the pinned OpenJDK spellings for the same binary64 values", async ({
+	db,
+}) => {
+	const expected = doubleTextOracle.map(([, text]) => text);
+	const { rows } = await sql<{
+		text: string;
+	}>`select public.nova_device_decimal_text(spelling::float8) as text
+		from unnest(${expected}::text[]) with ordinality as sample(spelling, ordinal)
+		order by ordinal`.execute(db);
+	expect(rows.map((row) => row.text)).toEqual(expected);
+});
+
+test("reads a Decimal written by a case update with the untyped bind's native numeric answer text", async ({
+	db,
+}) => {
+	const values = [
+		"-0",
+		"7",
+		"2.5",
+		"1.0000000005",
+		"2147483648",
+		"10000000.5",
+		"9223372036854775808",
+		"-9223372036854775808",
+		"1e23",
+	];
+	const { rows } = await sql<{
+		text: string;
+	}>`select public.nova_case_number_text(v::float8) as text
+		from unnest(${values}::text[]) with ordinality as sample(v,n) order by n`.execute(
+		db,
+	);
+	expect(rows.map((row) => row.text)).toEqual([
+		"0",
+		"7",
+		"2.5",
+		"1",
+		"2147483648",
+		"1.00000005E7",
+		"9223372036854775807",
+		"-9223372036854775808",
+		"9.999999999999999E22",
+	]);
+});
 
 const APP_ID = "app-expression-compiler";
 const OWNER_ID = "owner-expression-compiler";
@@ -183,6 +229,7 @@ describe("compileExpression — round-trip — form bindings", () => {
 		for (const dataType of ["date", "datetime"] as const) {
 			const fields = new Map([[uuid, ""]]);
 			const ctx = makeCtx(db, {
+				reading: "casedb",
 				formFieldTypes: new Map([[uuid, dataType]]),
 				bindings: { formFields: fields },
 			});
@@ -279,6 +326,7 @@ describe("compileExpression — round-trip — form bindings", () => {
 		const text = testUuid("numeric-branch-text");
 		for (const type of ["int", "decimal"] as const) {
 			const ctx = makeCtx(db, {
+				reading: "casedb",
 				formFieldTypes: new Map([
 					[flag, "single_select"],
 					[amount, type],
@@ -318,10 +366,12 @@ describe("compileExpression — round-trip — form bindings", () => {
 				${fallback} AS fallback, pg_typeof(${fallback})::text AS fallback_type,
 				${blankText} AS blank_text
 			`.execute(db);
+			// `double()` is a device's binary64 number in a `casedb` reading
+			// (`compileArith`'s contract), so the switch over it is one too.
 			expect(rows).toEqual([
 				{
 					selected: null,
-					type: "numeric",
+					type: "double precision",
 					fallback: "15",
 					fallback_type: "numeric",
 					blank_text: "",
@@ -664,8 +714,14 @@ describe("compileExpression — round-trip — row-backed branch arithmetic", ()
 				expect(selected.type).toBe("numeric");
 				expect(Number(selected.value)).toBe(type === "int" ? 14 : 15);
 
+				// The selected branch divides by zero as Core does
+				// (`XPathArithExpr.java::evalRaw`): an infinity, and NaN (null in
+				// SQL) for zero by zero, where an unselected branch would give the
+				// fallback.
 				fields.set(duration, "0");
-				await expectError("22012");
+				expect(await read()).toEqual({ value: "Infinity", type: "numeric" });
+				fields.set(volume, "0");
+				expect(await read()).toEqual({ value: null, type: "numeric" });
 				fields.set(volume, "");
 				fields.set(duration, "");
 				await expectError("22P02");
@@ -828,20 +884,17 @@ describe("compileExpression — round-trip — coercion arms", () => {
 		expect(rows).toEqual([{ matches: true }]);
 	});
 
-	test("datetime-coerce pins every non-padded naive spelling Postgres accepts", async ({
+	test("datetime-coerce uses the HQ grammar for non-padded naive dates and clocks", async ({
 		db,
 		pgClient,
 	}) => {
-		// The naive-shape grammar must cover single-digit month/day/
-		// hour/minute/second and a run-of-spaces separator — any naive
-		// spelling it misses falls to the bare `timestamptz` arm and
-		// silently re-inherits the session zone.
+		// HQ's datetime parser accepts a non-padded clock or a datetime
+		// with non-padded date components. It refuses a non-padded date
+		// alone and a doubled date/time separator.
 		await pgClient.query("SET LOCAL TIME ZONE 'America/Los_Angeles'");
 		const spellings: ReadonlyArray<[spelling: string, expected: string]> = [
-			["2026-1-1", "2026-01-01 00:00:00+00"],
 			["2026-01-01 20:00", "2026-01-01 20:00:00+00"],
 			["2026-01-01 8:00:00", "2026-01-01 08:00:00+00"],
-			["2026-01-01  20:00:00", "2026-01-01 20:00:00+00"],
 			["2026-1-1T20:0:0", "2026-01-01 20:00:00+00"],
 		];
 		for (const [spelling, expected] of spellings) {
@@ -859,6 +912,14 @@ describe("compileExpression — round-trip — coercion arms", () => {
 				.execute();
 			expect(rows, spelling).toEqual([{ matches: true }]);
 		}
+		for (const spelling of ["2026-1-1", "2026-01-01  20:00:00"])
+			expect(() =>
+				compileExpression(datetimeCoerce(term(literal(spelling))), makeCtx(db)),
+			).toThrow(
+				expect.objectContaining({
+					reason: expect.objectContaining({ kind: "query-value-invalid" }),
+				}),
+			);
 	});
 
 	test("a naive datetime literal is UTC in a non-UTC session", async ({
@@ -954,7 +1015,7 @@ describe("compileExpression — round-trip — coercion arms", () => {
 		// yields a DATE, and equals the truncation.
 		const expr = compileExpression(
 			dateCoerce(datetimeCoerce(term(literal("2026-01-01T12:00:00Z")))),
-			makeCtx(db),
+			makeCtx(db, { reading: "casedb" }),
 		);
 		const rows = await db
 			.selectFrom(sql`(values (1))`.as("v"))
@@ -967,13 +1028,13 @@ describe("compileExpression — round-trip — coercion arms", () => {
 		expect(rows).toEqual([{ matches: true }]);
 	});
 
-	test("date-coerce of a date and time is the viewer's day of the moment where a device reads it, and the written day in HQ's search", async ({
+	test("date-coerce of a date and time is the viewer's day of the moment where a device reads it, and rejects that input to HQ's date()", async ({
 		db,
 	}) => {
 		// A device reads the stored text in its own date and clock before
 		// `date()` parses it (`instant.ts::deviceInstantText`), so 03:30 UTC on
-		// 2 January is 1 January in New York and 2 January in Kolkata; HQ's
-		// search takes the day as written.
+		// 2 January is 1 January in New York and 2 January in Kolkata. HQ applies the date-only parser to
+		// that written instant string and refuses it.
 		const day = async (overrides: Partial<ExpressionCompileContext>) => {
 			const compiled = compileExpression(
 				dateCoerce(term(datetimeLiteral("2026-01-02T03:30:00Z"))),
@@ -997,12 +1058,12 @@ describe("compileExpression — round-trip — coercion arms", () => {
 				bindings: { viewerTimeZone: "Asia/Kolkata" },
 			}),
 		).toBe("2026-01-02");
-		expect(
-			await day({
+		await expect(
+			day({
 				reading: "search",
 				bindings: { viewerTimeZone: "America/New_York" },
 			}),
-		).toBe("2026-01-02");
+		).rejects.toMatchObject({ reason: { kind: "query-value-invalid" } });
 	});
 
 	test("double casts a numeric string to numeric", async ({ db }) => {
@@ -1760,13 +1821,12 @@ describe("compileExpression — round-trip — format-date arm", () => {
 	});
 });
 
-test("a casedb date_opened before 1900 is the device's day at the zone's standard offset", async ({
+test("a fresh restore keeps the UTC modification day across historical local offsets", async ({
 	db,
 	pgClient,
 }) => {
-	// 10:00Z on 31 December 1899 is 00:00 on 1 January 1900 at Kiritimati's
-	// standard +14:00, where Java reads it; the tzdb's local mean time
-	// (-10:29:20) would put it on 30 December.
+	// The date in HQ's restore is 31 December. At this instant, Java's
+	// standard offset would give 1 January and tzdb would give 30 December.
 	await pgClient.query("SET LOCAL TIME ZONE 'UTC'");
 	await db
 		.insertInto("cases")
@@ -1776,12 +1836,12 @@ test("a casedb date_opened before 1900 is the device's day at the zone's standar
 				case_type: "patient",
 				app_id: APP_ID,
 				project_id: OWNER_ID,
-				opened_on: new Date("1899-12-31T10:00:00Z"),
+				modified_on: new Date("1899-12-31T10:00:00Z"),
 			}),
 		)
 		.execute();
 	const expr = compileExpression(
-		term(prop("patient", "date_opened")),
+		term(prop("patient", "last_modified")),
 		makeCtx(db, {
 			reading: "casedb",
 			bindings: { viewerTimeZone: "Pacific/Kiritimati" },
@@ -1792,7 +1852,7 @@ test("a casedb date_opened before 1900 is the device's day at the zone's standar
 		.where("c.case_id", "=", PATIENT_CASE_ID)
 		.select(sql<string>`${expr}::text`.as("v"))
 		.executeTakeFirstOrThrow();
-	expect(row.v).toBe("1900-01-01");
+	expect(row.v).toBe("1899-12-31");
 });
 
 /** The four device zones of the Core date parity table. */
@@ -2306,7 +2366,9 @@ describe("compileExpression — round-trip — count arm", () => {
 		});
 		const deviceCount = compileExpression(
 			count(children),
-			makeCtx(restore.creator, {
+			// The statement `restore.creator` starts declares the closure; the
+			// count's subqueries read it by name.
+			makeCtx(db, {
 				currentCaseType: "household",
 				restrictToRestoreScope: restore.restrict,
 			}),

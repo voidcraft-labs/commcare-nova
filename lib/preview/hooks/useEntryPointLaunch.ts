@@ -16,8 +16,10 @@ import {
 import {
 	effectiveCaseTypes,
 	entryPointInventory,
+	menuRecordTypes,
 	type Uuid,
 } from "@/lib/domain";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { useLocation, useNavigate } from "@/lib/routing/hooks";
 import { readBuilderHistoryMove } from "@/lib/routing/useClientPath";
@@ -26,14 +28,19 @@ import {
 	usePreviewEntryPointLaunch,
 } from "@/lib/session/hooks";
 import { useBuilderSessionApi } from "@/lib/session/provider";
-import { launchEntryPointAction } from "../entryPointLaunchAction";
+import {
+	launchEntryPointAction,
+	updateEndpointCaseArgumentsAction,
+} from "../entryPointLaunchAction";
 import type {
+	EndpointArgumentEdit,
 	EntryPointLaunchResult,
-	EntryPointSelection,
+	EntryPointLaunchSelection,
 	ListIconSource,
 } from "../entryPointLaunchTypes";
 import { invalidateCaseData } from "./caseDataInvalidation";
 import { showFrameFirstMenu } from "./showFrameFirstMenu";
+import { useSetPreviewStandingSearchState } from "./usePreviewStandingSearch";
 
 export function useEntryPointLaunch() {
 	const session = useBuilderSessionApi();
@@ -41,6 +48,7 @@ export function useEntryPointLaunch() {
 	const device = usePreviewDevice();
 	const reconciler = useReconcilerContext()?.reconciler;
 	const navigate = useNavigate();
+	const setStandingSearch = useSetPreviewStandingSearchState();
 	const origin = useLocation();
 	const generation = useRef(0);
 	useEffect(
@@ -52,10 +60,11 @@ export function useEntryPointLaunch() {
 	return useCallback(
 		async (
 			entryPointUuid: string,
-			selections: readonly EntryPointSelection[],
+			selections: readonly EntryPointLaunchSelection[],
 			personaUuid?: string,
 			creations?: readonly import("@/lib/domain").SuppliedCaseCreation[],
 			listIcon?: ListIconSource,
+			argumentRun?: Uuid,
 		): Promise<EntryPointLaunchResult> => {
 			const request = ++generation.current;
 			const before = session.getState();
@@ -88,6 +97,8 @@ export function useEntryPointLaunch() {
 				personaUuid,
 				listIcon,
 				listIconRun: listIcon ? before.previewSessionId : undefined,
+				viewerTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+				...(argumentRun && { argumentRun }),
 				expectedSeq,
 				device: withNavigationWidth(device),
 			});
@@ -106,13 +117,12 @@ export function useEntryPointLaunch() {
 					kind: "refused",
 					message: "The app or Preview worker changed. Try again.",
 				};
+			/* A claim changes the restore even if a display condition stops
+			 * the destination from opening. */
+			if (result.claimCaseIds?.length)
+				for (const caseType of effectiveCaseTypes(capturedDoc))
+					invalidateCaseData(before.appId, caseType.name);
 			if (result.kind === "ready") {
-				/* Web Apps' claim frame claimed the chosen cases before the
-				 * launch answered: claim rows the worker owns, so its device is
-				 * read again, as a device restores after a new claim. */
-				if (result.claimCaseIds.length > 0)
-					for (const caseType of effectiveCaseTypes(capturedDoc))
-						invalidateCaseData(before.appId, caseType.name);
 				/* A case the phone lacks opens with blank preloads: the form reads
 				 * no saved values for it (Android). */
 				const blank = new Set(result.blankCaseIds);
@@ -172,10 +182,52 @@ export function useEntryPointLaunch() {
 				)
 					showFrameFirstMenu(navigate, session, launch.firstMenuSelections);
 				navigate.push(launch.location);
+				if (launch.searchRecovery) {
+					const { moduleUuid, state } = launch.searchRecovery;
+					setStandingSearch(moduleUuid, state);
+				}
 			}
 			return result;
 		},
-		[device, doc, navigate, origin, reconciler, session],
+		[device, doc, navigate, origin, reconciler, session, setStandingSearch],
+	);
+}
+
+export function useEditEndpointArguments(
+	entryPointUuid: Uuid,
+	personaUuid: string | undefined,
+) {
+	const session = useBuilderSessionApi();
+	const device = usePreviewDevice();
+	const reconciler = useReconcilerContext()?.reconciler;
+	return useCallback(
+		async (moduleUuid: Uuid, run: Uuid, edit: EndpointArgumentEdit) => {
+			const before = session.getState();
+			if (
+				!before.appId ||
+				before.accessPhase !== "authorized" ||
+				!reconciler ||
+				(await reconciler.waitForHumanSaveBarrier()).kind !== "saved"
+			)
+				return {
+					kind: "refused",
+					message: "Wait for the app to finish saving and try again.",
+				} as const;
+			return updateEndpointCaseArgumentsAction({
+				appId: before.appId,
+				entryPointUuid,
+				moduleUuid,
+				personaUuid,
+				run,
+				edit:
+					edit.kind === "append"
+						? { ...edit, caseIds: [...edit.caseIds] }
+						: edit,
+				expectedSeq: reconciler.getSnapshot().baseSeq,
+				device: withNavigationWidth(device),
+			});
+		},
+		[device, entryPointUuid, personaUuid, reconciler, session],
 	);
 }
 
@@ -243,14 +295,22 @@ export function useEntryPointPreviewSetup(uuid: Uuid) {
 			personas: Object.values(doc.personas ?? {}),
 			requirements: projection?.available
 				? projection.requiredSelections.map((requirement) => {
-						const parentModuleUuid =
-							doc.modules[requirement.moduleUuid]?.parentCaseModuleUuid;
+						const module = menuWithInheritedCaseSettings(
+							doc,
+							requirement.moduleUuid,
+						);
+						const parentModuleUuid = module?.parentCaseModuleUuid;
 						const parentCaseType = parentModuleUuid
-							? doc.modules[parentModuleUuid]?.caseType
+							? menuWithInheritedCaseSettings(doc, parentModuleUuid)?.caseType
 							: undefined;
 						return {
 							...requirement,
+							caseTypes: menuRecordTypes(
+								requirement.caseType,
+								module?.caseListConfig,
+							),
 							name:
+								requirement.selectionName ??
 								doc.modules[requirement.moduleUuid]?.name ??
 								requirement.caseType,
 							parentCaseType,

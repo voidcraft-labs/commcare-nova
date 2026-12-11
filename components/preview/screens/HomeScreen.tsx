@@ -33,6 +33,7 @@ import {
 	moduleLanding,
 } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
 import {
 	type NavigationItemVisibility,
@@ -52,6 +53,7 @@ import {
 	OFF_THE_MENU_SUMMARY,
 	previewCaseListMenuEntry,
 	previewHiddenScreenEntries,
+	previewHomeScreenEntries,
 	previewMenuCaseContext,
 	previewModuleOwnVisibility,
 	previewModuleScreenIsBareCaseList,
@@ -72,7 +74,11 @@ import {
 } from "@/lib/session/hooks";
 import { DeviceHomeScreen } from "./DeviceHomeScreen";
 import { PreviewMenuChoice, PreviewMenuChoices } from "./MenuLayout";
-import { PreviewCaseListRow, PreviewFormRow } from "./MenuScreenRows";
+import {
+	PreviewCaseListRow,
+	PreviewFormRow,
+	PreviewNavigationIcon,
+} from "./MenuScreenRows";
 import { choosePreviewMenuTile } from "./moduleScreenNavigation";
 
 const FIRST_MENU: MenuScreen = { kind: "first-menu" };
@@ -112,14 +118,17 @@ function ModuleListHome() {
 	const isReady = useBuilderIsReady();
 	const mode = useEditMode();
 	const hasData = useDocHasData();
-	const menuSource = usePreviewMenuSource(language.language);
+	const menuSource = usePreviewMenuSource(
+		language.language,
+		language.profileUuid,
+	);
 	const menuCaseSelections = usePreviewMenuCaseSelections();
 	const setPreviewParentCaseRequest = useSetPreviewParentCaseRequest();
 	const setPreviewCaseTarget = useSetPreviewCaseTarget();
 	/* The first menu lists, in place, the forms and case lists of every menu
 	 * that shows its forms there; edit mode keeps every top-level menu as the
 	 * container of its forms. */
-	const entries = useMemo(
+	const initialEntries = useMemo(
 		() =>
 			mode === "edit"
 				? authoringScreenEntries(menuSource.doc, FIRST_MENU)
@@ -169,38 +178,49 @@ function ModuleListHome() {
 	 * whole screen, which takes the list's place (`readPreviewScreen`). */
 	const screenRead = useMemo(
 		() =>
-			readPreviewScreen(() =>
-				previewScreenWithBadges({
-					platform: device.platform,
-					localizedValues,
-					doc: menuSource.doc,
+			readPreviewScreen(() => {
+				const entries =
+					mode === "edit"
+						? initialEntries
+						: previewHomeScreenEntries(
+								menuSource.doc,
+								initialEntries,
+								ownModuleVisibility,
+							);
+				return {
 					entries,
-					ownModuleVisibility,
-					authoring: mode === "edit",
-					session,
-					lookup,
-					deviceCases,
-					selectedCaseOf: (entry) => {
-						const choices = previewMenuCaseContext(
-							menuSource,
-							entry.moduleUuid,
-							menuCaseSelections,
-						).selectedCase?.cases;
-						return choices?.length === 1
-							? navigationSelectedCase(
-									menuSource.doc,
-									entry.moduleUuid,
-									entry.formUuid,
-									choices[0].caseId,
-								)
-							: undefined;
-					},
-				}),
-			),
+					...previewScreenWithBadges({
+						platform: device.platform,
+						localizedValues,
+						doc: menuSource.doc,
+						entries,
+						ownModuleVisibility,
+						authoring: mode === "edit",
+						session,
+						lookup,
+						deviceCases,
+						selectedCaseOf: (entry) => {
+							const choices = previewMenuCaseContext(
+								menuSource,
+								entry.moduleUuid,
+								menuCaseSelections,
+							).selectedCase?.cases;
+							return choices?.length === 1
+								? navigationSelectedCase(
+										menuSource.doc,
+										entry.moduleUuid,
+										entry.formUuid,
+										choices[0].caseId,
+									)
+								: undefined;
+						},
+					}),
+				};
+			}),
 		[
 			device.platform,
 			localizedValues,
-			entries,
+			initialEntries,
 			ownModuleVisibility,
 			menuSource,
 			menuCaseSelections,
@@ -210,6 +230,8 @@ function ModuleListHome() {
 			deviceCases,
 		],
 	);
+	const entries =
+		screenRead.kind === "read" ? screenRead.value.entries : initialEntries;
 	const entryVisibility =
 		screenRead.kind === "read"
 			? screenRead.value.visibility
@@ -329,6 +351,13 @@ function ModuleListHome() {
 								badge={badges?.get(key)}
 								key={key}
 								form={form}
+								iconAddress={menuSource.iconAddressAt(
+									menuSource.doc.forms[form.uuid],
+								)}
+								audioAddress={
+									menuSource.audioAt(menuSource.doc.forms[form.uuid])
+										.audioAddress
+								}
 								index={mIdx}
 								label={
 									(localizedValues.get(
@@ -341,8 +370,10 @@ function ModuleListHome() {
 									const launch = formLaunch({
 										formType: form.type,
 										moduleHasCaseType:
-											menuSource.modules[entry.moduleUuid]?.caseType !==
-											undefined,
+											menuWithInheritedCaseSettings(
+												menuSource.doc,
+												entry.moduleUuid,
+											)?.caseType !== undefined,
 									});
 									if (
 										form.shadowOf ||
@@ -383,10 +414,22 @@ function ModuleListHome() {
 							{ isCaseFirst: false, hasSelectedCase: false },
 						);
 						if (caseList === undefined) return null;
+						const navigationAudio = menuSource.audioAt(
+							menuSource.doc.modules[entry.moduleUuid]?.caseListMenuItem,
+						);
 						return (
 							<PreviewCaseListRow
 								key={key}
-								entry={caseList}
+								entry={{
+									...caseList,
+									icon: menuSource.modules[entry.moduleUuid]?.caseListMenuItem
+										?.icon,
+									audioLabel: navigationAudio.audioLabel,
+								}}
+								audioAddress={navigationAudio.audioAddress}
+								iconAddress={menuSource.iconAddressAt(
+									menuSource.doc.modules[entry.moduleUuid]?.caseListMenuItem,
+								)}
 								index={mIdx}
 								label={
 									(localizedValues.get(
@@ -402,10 +445,17 @@ function ModuleListHome() {
 					}
 					const mod = menuSource.modules[entry.moduleUuid];
 					if (mod === undefined) return null;
+					/* A menu listing another menu's forms lists that menu's case type. */
+					const listedCaseType = menuWithInheritedCaseSettings(
+						menuSource.doc,
+						mod.uuid,
+					)?.caseType;
 					const localizedModuleName =
 						(localizedValues.get(generatedWordingId(mod.uuid, "menuTitle")) as
 							| string
 							| undefined) ?? mod.name;
+					const presentation =
+						menuSource.modules[entry.presentedBy ?? mod.uuid] ?? mod;
 					const formCount = menuFormCounts[mod.uuid] ?? 0;
 					const hasChildren = moduleHasChildren(menuSource, mod.uuid);
 					const menuCaseContext = previewMenuCaseContext(
@@ -416,7 +466,7 @@ function ModuleListHome() {
 					return (
 						<PreviewMenuChoice
 							key={key}
-							audioLabel={mod.audioLabel}
+							{...menuSource.audioAt(menuSource.doc.modules[presentation.uuid])}
 							label={localizedModuleName}
 						>
 							<motion.button
@@ -465,31 +515,30 @@ function ModuleListHome() {
 								}
 								className="nova-focusable w-full flex items-center gap-4 p-4 rounded-xl bg-pv-surface border border-pv-input-border hover:border-pv-input-focus hover:translate-y-[-1px] transition-all duration-200 cursor-pointer text-left group"
 							>
-								{mod.icon ? (
-									// Module menu-tile icon: CommCare shows it on the
-									// module's home-screen tile.
-									<ProjectMediaImage
-										assetId={mod.icon}
-										alt=""
-										className="w-10 h-10 rounded-lg object-cover shrink-0"
-									/>
-								) : (
-									<div className="w-10 h-10 rounded-lg bg-pv-accent/10 flex items-center justify-center shrink-0">
-										<Icon
-											icon={tablerGridDots}
-											width="20"
-											height="20"
-											className="text-pv-accent-bright"
-										/>
-									</div>
-								)}
+								<PreviewNavigationIcon
+									assetId={presentation.icon}
+									address={menuSource.iconAddressAt(
+										menuSource.doc.modules[presentation.uuid],
+									)}
+									className="w-10 h-10 rounded-lg object-cover shrink-0"
+									fallback={
+										<div className="w-10 h-10 rounded-lg bg-pv-accent/10 flex items-center justify-center shrink-0">
+											<Icon
+												icon={tablerGridDots}
+												width="20"
+												height="20"
+												className="text-pv-accent-bright"
+											/>
+										</div>
+									}
+								/>
 								<div className="flex-1 min-w-0">
 									<div className="font-medium text-nova-text group-hover:text-pv-accent-bright transition-colors">
 										{localizedModuleName}
 									</div>
-									{mode === "edit" && mod.caseType && (
+									{mode === "edit" && listedCaseType && (
 										<Badge variant="muted" className="mt-1">
-											{mod.caseType}
+											{listedCaseType}
 										</Badge>
 									)}
 								</div>

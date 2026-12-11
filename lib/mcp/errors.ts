@@ -151,6 +151,17 @@ export type HqToolErrorType =
  *     back to CommCare HQ while the upload was getting ready. Nova stopped
  *     before sending any lookup table or the app's content; uploading again
  *     leaves that table as it is.
+ *   - `hq_lookup_publish_checkpoint` — Nova stopped partway through
+ *     publishing the app's lookup tables, before the app's content, and kept
+ *     what it already sent. The payload carries `lookup_continuation`; an
+ *     upload that sends it back goes on from the tables already published
+ *     and checked.
+ *   - `hq_lookup_coordination_needed` — updating a lookup table there needs
+ *     a time when workers aren't syncing and nobody is editing the table, so
+ *     Nova stopped before changing it or sending the app's content. The
+ *     message names the table; the payload carries `lookup_continuation`.
+ *     The publisher starts the update window on the table's Project data
+ *     page, then uploads again with the continuation.
  *   - `hq_organization_mismatch` — the app's organization does not fit the
  *     levels the project space defines, so CommCare HQ would refuse its
  *     places. Nothing was sent. Distinct from a conflict because no
@@ -211,6 +222,8 @@ export type UploadErrorType =
 	| "remote_app_missing"
 	| "hq_resource_conflict"
 	| "hq_table_content_unsupported"
+	| "hq_lookup_publish_checkpoint"
+	| "hq_lookup_coordination_needed"
 	| "hq_managed_data_changed"
 	| "managed_table_handed_back"
 	| "hq_organization_mismatch"

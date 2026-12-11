@@ -14,7 +14,6 @@ import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
-import { platformBuilderSentence } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
 	type Column,
@@ -383,7 +382,7 @@ describe("grouping the tile", () => {
 	});
 
 	it.each(["text", "map location"] as const)(
-		"offers the %s Android-only body cut only for an Android app",
+		"allows the %s carrier in a tile group on either platform",
 		(carrier) => {
 			const { doc, moduleUuid } = bandedDoc();
 			const config = doc.modules[moduleUuid].caseListConfig;
@@ -407,7 +406,6 @@ describe("grouping the tile", () => {
 			if (!placed.ok)
 				throw new Error("An ordinary tile can hide a field in Web Apps");
 			const cells = [tileCell(0, 0, 12, 1), tile];
-			expect(tileGroupHeaderRowChoices(cells, [tile])).toEqual([]);
 			expect(tileGroupHeaderRowChoices(cells)).toEqual([1]);
 			const grouping = planTileGrouping(
 				moduleUuid,
@@ -415,20 +413,11 @@ describe("grouping the tile", () => {
 				config.tile,
 			);
 			const web = accepts(placed.nextDoc, grouping);
-			if (web.ok)
-				throw new Error("A Web Apps tile cannot hide that grouped body field");
-			expect(web.findings).toMatchObject([
-				{
-					code: "PLATFORM_FEATURE_UNAVAILABLE",
-					details: {
-						feature: "raw-grouped-tile-body-field",
-						columnUuid: body.uuid,
-					},
-				},
-			]);
-			expect(platformBuilderSentence(web.findings[0])).toContain(
-				'Column "Village" is visible below the group heading in Web Apps',
-			);
+			expect(web.ok).toBe(true);
+			if (!web.ok) return;
+			expect(
+				web.nextDoc.modules[moduleUuid]?.caseListConfig?.tile?.grouping,
+			).toEqual({ identifier: "parent", headerRows: 1 });
 			const android = accepts(placed.nextDoc, [
 				{ kind: "setAppSettings", settings: { runsOnlyOn: "android" } },
 				...grouping,
@@ -437,26 +426,22 @@ describe("grouping the tile", () => {
 		},
 	);
 
-	it("is refused at a depth the builder withholds", () => {
-		// The other half of the same contract: a heading covering both bands
-		// leaves nothing per case, and the gate says so rather than the
-		// author discovering it on the device.
+	it("lets a builder show all fields once per group", () => {
 		const { doc, moduleUuid } = bandedDoc();
-		const verdict = accepts(doc, [
-			...planTileGrouping(
+		const verdict = accepts(
+			doc,
+			planTileGrouping(
 				moduleUuid,
 				{ identifier: "parent", headerRows: 2 },
 				doc.modules[moduleUuid]?.caseListConfig?.tile,
 			),
-		]);
-		expect(verdict.ok).toBe(false);
-		if (verdict.ok) return;
-		expect(
-			verdict.findings.some(
-				(finding) =>
-					finding.code === "CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE",
-			),
-		).toBe(true);
+		);
+		expect(verdict.ok).toBe(true);
+		if (verdict.ok)
+			expect(
+				verdict.nextDoc.modules[moduleUuid]?.caseListConfig?.tile?.grouping
+					?.headerRows,
+			).toBe(2);
 	});
 
 	it("goes away with the tile, and the drawing still comes back", () => {

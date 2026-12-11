@@ -62,8 +62,16 @@ export function writesMoment(
 		FieldCaseWriteView,
 		"caseType" | "property" | "fromLinkedRecord"
 	>[],
-	write: Pick<FieldCaseWriteView, "caseType" | "property" | "fromLinkedRecord">,
+	write: Pick<
+		FieldCaseWriteView,
+		| "caseType"
+		| "property"
+		| "fromLinkedRecord"
+		| "calendarDay"
+		| "untypedAnswer"
+	>,
 ): boolean {
+	if (write.calendarDay || write.untypedAnswer) return false;
 	if (fieldValueType(field, caseTypes, writes) !== "datetime") return false;
 	const written = caseTypes
 		.find((type) => type.name === write.caseType)
@@ -73,13 +81,14 @@ export function writesMoment(
 	return written !== "date";
 }
 
-/** The hidden assignment that keeps an explicit instant with no opening value. */
+/** A calculated Hidden Value with an explicit date-and-time bind and no
+ * opening assignment. The writer's inference decides its returned shapes. */
 export function keepsHiddenClock(field: Field | undefined): boolean {
 	return (
 		field?.kind === "hidden" &&
 		field.answerType === "datetime" &&
 		field.default_value === undefined &&
 		field.relevant === undefined &&
-		field.calculate?.kind === "now"
+		field.calculate !== undefined
 	);
 }

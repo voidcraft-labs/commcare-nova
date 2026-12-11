@@ -58,6 +58,7 @@ import {
 	MAX_PROJECT_CAPTURE_ROWS,
 	stagedCaptureObjectKeyFor,
 } from "@/lib/domain/captureFormats";
+import { resolveAppScopeInTransaction } from "./appAccess";
 import { loadAppInTransaction } from "./apps";
 import {
 	lockFormAttachmentProjectQuota,
@@ -905,6 +906,40 @@ export async function formAttachmentsArePrepared(args: {
 				row.status === "submitted",
 		)
 	);
+}
+
+/** Read the bytes pointer of a submitted file under one app and membership fence. */
+export async function readSubmittedFormAttachment(args: {
+	readonly appId: string;
+	readonly actorUserId: string;
+	readonly attachmentName: string;
+	readonly androidProjectId?: string;
+}) {
+	return withAppTx(async (tx) => {
+		const scope = await resolveAppScopeInTransaction(
+			tx,
+			args.appId,
+			args.actorUserId,
+		);
+		if (
+			args.androidProjectId !== undefined &&
+			args.androidProjectId !== scope.projectId
+		)
+			return undefined;
+		return tx
+			.selectFrom("form_attachments")
+			.select([
+				"gcs_object_key",
+				"object_generation",
+				"content_type",
+				"attachment_name",
+			])
+			.where("app_id", "=", args.appId)
+			.where("project_id", "=", scope.projectId)
+			.where("attachment_name", "=", args.attachmentName)
+			.where("status", "=", "submitted")
+			.executeTakeFirst();
+	});
 }
 
 /**

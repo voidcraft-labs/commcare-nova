@@ -1,0 +1,288 @@
+import type { LookupOptionsSourceCarrier } from "@/lib/doc/lookupReferences";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { slotContext } from "@/lib/domain/expression/context";
+import {
+	type CallFunction,
+	COMPARISON_KINDS,
+	type Expression,
+	type SlotContextRef,
+} from "@/lib/domain/expression/types";
+import { walkExpression } from "@/lib/domain/expression/walk";
+import { lookupReadTypes } from "@/lib/domain/lookupRead";
+import type { LookupTableDefinition } from "@/lib/lookup/types";
+import {
+	batchFixtureComparison,
+	directExpressionChildren,
+	evaluateSyntaxNode,
+	parseAdmittedXPath,
+	xpathPredicateContext,
+	xpathPredicateMatches,
+} from "@/lib/preview/xpath/evaluator";
+import {
+	XPathFixtureIndexTypeError,
+	XPathInvalidPathError,
+	type XPathNode,
+	XPathNodeSet,
+	XPathNodesetCardinalityError,
+} from "@/lib/preview/xpath/runtimeValues";
+import type { EvalContext } from "@/lib/preview/xpath/types";
+import { lookupOptionsNodeset } from "../lookupOptions";
+import type { FormNodeProjection } from "../xpath/formNodeProjection";
+
+import { toWireNodes } from "../xpath/wire/fromExpression";
+import { serializeWire } from "../xpath/wire/serialize";
+import {
+	type ChoiceProjectionFixtures,
+	choiceFixtureResolver,
+} from "./choiceProjection";
+import { lookupWireNaming } from "./naming";
+
+/** These expressions depend only on the delivered fixture and the position
+ * of each candidate. Run the actual emitted path, including the order of
+ * successive predicates. A worker/session/form read needs its entry context. */
+const fixtureOperators = new Set<Expression["kind"]>([
+	"term",
+	"match-all",
+	"match-none",
+	"and",
+	"or",
+	"not",
+	...COMPARISON_KINDS,
+	"arith",
+	"double",
+	"negate",
+	"if",
+	"coalesce",
+	"switch",
+	"concat",
+	"is-blank",
+	"between",
+	"in",
+	"match",
+	"matches-pattern",
+	"multi-select-contains",
+	"call",
+	"table-lookup",
+	"table-rows",
+	"filtered-nodes",
+]);
+const fixtureFunctions = new Set<CallFunction>([
+	"abs",
+	"acos",
+	"asin",
+	"atan",
+	"atan2",
+	"boolean",
+	"boolean-from-string",
+	"ceiling",
+	"checklist",
+	"cond",
+	"contains",
+	"cos",
+	"count-selected",
+	"ends-with",
+	"exp",
+	"floor",
+	"index-of",
+	"int",
+	"join",
+	"log",
+	"log10",
+	"lower-case",
+	"max",
+	"min",
+	"normalize-space",
+	"number",
+	"pi",
+	"position",
+	"pow",
+	"replace",
+	"round",
+	"selected-at",
+	"sin",
+	"sqrt",
+	"string",
+	"string-length",
+	"substr",
+	"substring-after",
+	"substring-before",
+	"sum",
+	"tan",
+	"translate",
+	"upper-case",
+	"weighted-checklist",
+]);
+
+export function fixtureDeterminesChoices(
+	carrier: LookupOptionsSourceCarrier,
+	closedQuestions?: ReadonlySet<Uuid>,
+): boolean {
+	let local = true;
+	for (const predicate of carrier.predicates)
+		walkExpression(predicate, {
+			visitExpression(node) {
+				if (
+					!fixtureOperators.has(node.kind) ||
+					(node.kind === "call" && !fixtureFunctions.has(node.fn))
+				)
+					local = false;
+			},
+			visitTerm(term) {
+				if (
+					term.kind !== "literal" &&
+					!(
+						term.kind === "field" &&
+						!term.filters &&
+						!term.role &&
+						closedQuestions?.has(term.uuid)
+					) &&
+					!(term.kind === "table-column")
+				)
+					local = false;
+			},
+		});
+	return local;
+}
+
+export function fixtureFilterRefused(error: unknown) {
+	return (
+		error instanceof XPathFixtureIndexTypeError ||
+		error instanceof XPathInvalidPathError ||
+		error instanceof XPathNodesetCardinalityError
+	);
+}
+
+function isQueriedFormChoice(
+	field: BlueprintDoc["fields"][string] | undefined,
+) {
+	return (
+		field !== undefined &&
+		"optionsSource" in field &&
+		field.optionsSource.kind === "query"
+	);
+}
+
+export function fixtureChoiceFilter(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	predicatesToCheck = carrier.predicates,
+	form?: FormNodeProjection,
+	fixtures?: ChoiceProjectionFixtures,
+	/** Whether a leading comparison of an indexed column runs as the device's
+	 * storage query. Off for part of a filter checked on its own. */
+	storageQuery = true,
+) {
+	const { source, owner } = carrier;
+	const queried =
+		owner.kind === "field"
+			? isQueriedFormChoice(doc.fields[owner.fieldUuid])
+			: doc.modules[owner.moduleUuid]?.caseListConfig?.searchInputs.some(
+					(input) =>
+						input.uuid === owner.inputUuid &&
+						"options" in input &&
+						input.options.kind === "query",
+				);
+	const ref: SlotContextRef =
+		owner.kind === "field"
+			? {
+					entity: "field",
+					uuid: owner.fieldUuid,
+					slot: queried ? "choice_rows" : "lookup_options_source",
+				}
+			: {
+					entity: "module",
+					uuid: owner.moduleUuid,
+					slot: queried ? "search_choice_rows" : "search_input_options",
+					member: { searchInputUuid: owner.inputUuid },
+				};
+	const tables = [
+		table,
+		...(fixtures?.definitions.filter(({ id }) => id !== table.id) ?? []),
+	];
+	const types = slotContext(
+		doc,
+		ref,
+		new Map(
+			tables.map((definition) => [definition.id, lookupReadTypes(definition)]),
+		),
+	);
+	if (!types) throw new Error("The choice list has no evaluation context.");
+	const naming = lookupWireNaming(tables);
+	const scope = {
+		form,
+		target: "preview",
+		types,
+		naming,
+		instanceScope: owner.kind === "field" ? "xform" : "suite",
+	} as const;
+	const nodes: Expression = {
+		kind: "table-rows",
+		tableId: source.tableId,
+		where: [...predicatesToCheck],
+	};
+	const wire = queried
+		? toWireNodes(nodes, {
+				...scope,
+				bindings: { lookup: { naming, instanceScope: scope.instanceScope } },
+			})
+		: lookupOptionsNodeset({ ...source, filter: predicatesToCheck[0] }, scope);
+	if (wire.k !== "path") throw new Error("The choice list needs a row path.");
+	const predicates =
+		wire.steps
+			.at(-1)
+			?.predicates.map((predicate) =>
+				serializeWire(predicate, { target: "preview" }),
+			) ?? [];
+	const needed = new Set(
+		predicates.flatMap(({ instances }) => [...instances].map(({ id }) => id)),
+	);
+	const resolveFixture = choiceFixtureResolver(
+		doc,
+		owner,
+		tables,
+		needed,
+		fixtures,
+	);
+	const steps = predicates.map(({ text: source }) => {
+		const [predicate] = directExpressionChildren(
+			parseAdmittedXPath(source).topNode,
+		);
+		if (!predicate) throw new Error("The lookup row predicate is empty.");
+		return { source, predicate };
+	});
+	const counter = steps.map(() => 0);
+	const empty: EvalContext = {
+		contextPath: "",
+		position: undefined,
+		getValue: () => {
+			throw new XPathInvalidPathError(null);
+		},
+	};
+	return (row: XPathNode, entry: EvalContext = empty, counts = counter) => {
+		const outer = {
+			...entry,
+			resolveXPathInstance: (id: string) =>
+				resolveFixture(id) ?? entry.resolveXPathInstance?.(id),
+		};
+		let eligible = storageQuery;
+		return steps.every(({ source, predicate }, i) => {
+			const index = counts[i] ?? 0;
+			counts[i] = index + 1;
+			const context = xpathPredicateContext(outer, row, index);
+			const batch = batchFixtureComparison(
+				new XPathNodeSet([row]),
+				eligible,
+				predicate,
+				source,
+				outer,
+			);
+			if (batch) return batch.size !== 0;
+			eligible = false;
+			return xpathPredicateMatches(
+				evaluateSyntaxNode(predicate, source, context),
+				index,
+			);
+		});
+	};
+}

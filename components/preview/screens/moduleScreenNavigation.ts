@@ -2,13 +2,17 @@ import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	type ModuleLanding,
+	menuFormUuidsOf,
 	type Uuid,
 } from "@/lib/domain";
+import { previewCaseSelectionPath } from "@/lib/preview/caseSelectionNavigation";
 import { previewParentCaseBeforeMenu } from "@/lib/preview/engine/parentCaseSelection";
 import {
+	type PreviewCaseListTarget,
 	type PreviewMenuSource,
 	previewCaseListFormRequest,
 	previewMenuCaseContext,
+	previewSearchAgainReturn,
 } from "@/lib/preview/menuProjection";
 import { parentCaseSelectorLocation } from "@/lib/preview/screenProjection";
 import type { NavigateActions } from "@/lib/routing/navigation";
@@ -246,7 +250,10 @@ export function previewTargetKeptForParentCase(
 	const resume = request.resumeLocation;
 	if (target === undefined || resume === undefined || !isListLocation(resume))
 		return undefined;
-	const caseLoading = (source.formOrder[resume.moduleUuid] ?? []).filter(
+	/* The forms that list's menu offers, as its screen reads them
+	 * (`useOrderedMenuForms`): a menu listing another menu's forms owns none
+	 * of its own. */
+	const caseLoading = menuFormUuidsOf(source, resume.moduleUuid).filter(
 		(formUuid) => {
 			const form = source.forms[formUuid];
 			return form !== undefined && CASE_LOADING_FORM_TYPES.has(form.type);
@@ -254,4 +261,67 @@ export function previewTargetKeptForParentCase(
 	);
 	const held = previewCaseListFormRequest(target, caseLoading);
 	return held === undefined ? undefined : { formUuid: held };
+}
+
+/** The lists a worker chooses on after `list` on the way to a form `asking`
+ * opens (`caseSelectionNavigation.ts::previewCaseSelectionPath`), the last of
+ * which is `asking` itself; `undefined` where `list` is `asking`'s own list
+ * or no list on that way. On a menu listing another menu's forms, the parent
+ * list is the listing menu's parent screen (`listedForms.ts::
+ * basicMenuSelectionPath`), as HQ's suite shows the source's parent datum
+ * with the listing menu's parent selection detail
+ * (`entries.py::EntriesHelper.get_datum_meta_module`). */
+export function previewListsChosenAfter(
+	doc: BlueprintDoc,
+	asking: Uuid,
+	list: Uuid,
+): readonly Uuid[] | undefined {
+	const lists = previewCaseSelectionPath(doc, asking).map(
+		({ detail }) => detail,
+	);
+	const at = lists.indexOf(list);
+	return at === -1 || at === lists.length - 1 ? undefined : lists.slice(at + 1);
+}
+
+/**
+ * Where a form goes back to an earlier list on its way, `list`, whose choice
+ * no longer serves it (Web Apps refused the case chosen there, or the Search
+ * run there no longer stands): that list, asking for its case again as the
+ * menu that opens the form (`laterLists`' last) asked for it, then each list
+ * chosen after it (`laterLists`). The list reads its cases for that menu
+ * (`workerModule.ts::searchSelectionSource` over the request's last return),
+ * so on a menu listing another menu's forms it shows the source's parent
+ * cases the worker chose from, and choosing one goes on toward the form, as
+ * a device's session asks for the datums after the one it stepped back to.
+ * A form that opens on a case chosen on that menu's list resumes there,
+ * holding the form as `previewCaseListReturn` holds it; any other form
+ * resumes itself. Back from the list cancels to the form's menu.
+ */
+export function previewEarlierListAgain(args: {
+	readonly target: PreviewCaseListTarget | undefined;
+	readonly form: { readonly moduleUuid: Uuid; readonly formUuid: Uuid };
+	readonly list: Uuid;
+	readonly laterLists: readonly Uuid[];
+	readonly opensOnChosenCase: boolean;
+}): {
+	readonly target: { readonly formUuid: Uuid } | undefined;
+	readonly request: PreviewParentCaseRequest;
+	readonly location: Location;
+} {
+	const asking = args.laterLists.at(-1) ?? args.form.moduleUuid;
+	return {
+		target: args.opensOnChosenCase
+			? previewSearchAgainReturn(args.target, args.form, asking).target
+			: undefined,
+		request: {
+			selectingModuleUuid: args.list,
+			returnModuleUuids:
+				args.laterLists.length > 0 ? args.laterLists : [asking],
+			resumeLocation: args.opensOnChosenCase
+				? { kind: "cases", moduleUuid: asking }
+				: { kind: "form", ...args.form },
+			cancelLocation: { kind: "module", moduleUuid: args.form.moduleUuid },
+		},
+		location: parentCaseSelectorLocation(args.list),
+	};
 }

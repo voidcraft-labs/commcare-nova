@@ -54,7 +54,10 @@ export {
 	ViewerTimeZoneUnreadableError,
 } from "./errors";
 export { withProjectContext, withSchemaContext } from "./projectContext";
-export { isInvalidCaseLocationError } from "./sql/compileCaseDistance";
+export {
+	isInvalidCaseLocationError,
+	isInvalidDistanceCenterError,
+} from "./sql/compileCaseDistance";
 export type { LookupTableSchemas } from "./sql/compileLookup";
 export type {
 	FormFieldBindingValue,
@@ -67,6 +70,7 @@ export type {
 	JsonPrimitive,
 	JsonValue,
 } from "./sql/database";
+export { isUuidLengthOverLimitError } from "./sql/uuidLength";
 export type {
 	ApplyCasePropertyRenameArgs,
 	ApplyCaseTypeSchemaRetirementArgs,
@@ -87,6 +91,7 @@ export type {
 	CaseUpdateArgs,
 	ConversionImpact,
 	CountArgs,
+	DetailFixtureRow,
 	DeviceCaseDatabase,
 	GenerateSampleDataArgs,
 	GroupedQueryArgs,
@@ -95,6 +100,7 @@ export type {
 	ParkedValueEntry,
 	ParkedValueStanding,
 	QueryArgs,
+	ReadOnlyWorkerProfile,
 	RelatedRead,
 	ResetSampleDataArgs,
 	RestoreScope,

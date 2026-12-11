@@ -45,8 +45,10 @@ import {
 	fieldPreload,
 	formOfField,
 	isCaptureField,
+	isLinkedRecordWritePath,
 	moduleUuidOfForm,
 	type OwnCaseOperation,
+	operationCaseType,
 	ownCaseOperationId,
 	sameCaseWriteKey,
 	startingValueMisfit,
@@ -55,8 +57,13 @@ import {
 	valueKindPhrase,
 	writerOffersPreload,
 } from "@/lib/domain";
+import {
+	chainLoadOfTarget,
+	formCaseSelections,
+} from "@/lib/domain/advancedEntryDatums";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { caseOperationMultiplicityScopes } from "./caseOperationOrder";
+import { formCasePlacementView } from "./casePlacements";
 import { deepEqual } from "./deepEqual";
 import { entryCaseCreationsLeftBy } from "./entryCaseCreationCascade";
 import { descendantFieldUuids } from "./fieldWalk";
@@ -150,15 +157,9 @@ function withoutDefault(field: Field): Field {
  * blank answer saves blank and clears the case's value. Undefined where the
  * question fits.
  *
- * Only the whole-number misfit is also the gate's
- * (`WHOLE_NUMBER_STARTS_ON_DECIMAL`). A choice misfit is read from the
- * property's type, and a writer of a text-typed property, a Hidden Value
- * most often, may give only values among the question's choices, so the
- * gate can't refuse a choice question's starting value on its type alone;
- * the value-level guarantee is issue #856's. Here it refuses only a choice
- * question's own new save, which would be born opening on the property, as
- * `main` refused a choice question's save to a text property
- * (`fieldKindMatchesPropertyType`'s declared-type check there).
+ * This rule decides which new saves automatically add a starting value.
+ * An existing or explicitly entered starting expression keeps its actual
+ * result and casts it when the worker opens the question.
  */
 function startingValueRefusal(
 	doc: BlueprintDoc,
@@ -260,6 +261,31 @@ export interface CaseWriteFormContext {
 	/** Each multiplicity scope's position in the order the wire meets them
 	 *  (`caseOperationMultiplicityScopes`), the form root first. */
 	readonly scopeRank: ReadonlyMap<Uuid | undefined, number>;
+}
+
+/** A linked answer starts at the case chosen at entry. Case Management can
+ * keep the write on the own action or on the first manual advanced load. */
+export function linkedAnswerOperation(doc: BlueprintDoc, formUuid: Uuid) {
+	const form = doc.forms[formUuid];
+	if (!form) return undefined;
+	const placement = formCasePlacementView(doc, formUuid);
+	const first = formCaseSelections(doc, formUuid)[0];
+	return form.caseOperations?.find((operation) => {
+		const kept = placement.operations.find(
+			(row) => row.operationUuid === operation.uuid,
+		)?.entry.placement;
+		if (operation.action === "own")
+			return (
+				(form.type === "followup" || form.type === "close") &&
+				(kept?.kind === "basic" || kept?.kind === "advanced")
+			);
+		return (
+			operation.action === "update" &&
+			kept?.kind === "advanced" &&
+			first?.source.kind === "choose" &&
+			chainLoadOfTarget(doc, formUuid, operation.target) === 0
+		);
+	});
 }
 
 export function caseWriteFormContext(
@@ -916,7 +942,6 @@ function viewIsDestination(
 		view.caseType === destination.caseType &&
 		view.fromLinkedRecord === destination.fromLinkedRecord &&
 		view.property === destination.property &&
-		view.onlyIfChanged === (destination.onlyIfChanged === true) &&
 		sameCaseWriteKey(
 			{ property: view.property, ...(view.via && { via: view.via }) },
 			{
@@ -986,8 +1011,26 @@ export function planFieldCaseWrite(
 		removed.length === 1 &&
 		(replace !== undefined || views.length === 1) &&
 		viewIsDestination(removed[0], destination)
-	)
-		return { ok: true, mutations: [], notes: [] };
+	) {
+		const view = removed[0];
+		if (view.onlyIfChanged === (destination.onlyIfChanged === true))
+			return { ok: true, mutations: [], notes: [] };
+		if (view.slot === "write")
+			return {
+				ok: true,
+				notes: [],
+				mutations: [
+					formEdit(ctx.formUuid, {
+						caseOperationPatch: {
+							operation: "update-write",
+							uuid: view.operationUuid,
+							key: caseWriteKeyOf(view),
+							patch: { onlyIfChanged: destination.onlyIfChanged ?? null },
+						},
+					}),
+				],
+			};
+	}
 
 	const draft = draftFor(ctx);
 	for (const view of removed) removeViewWrite(draft, view);
@@ -1038,23 +1081,22 @@ export function planFieldCaseWrite(
 				(view) =>
 					view.fromLinkedRecord && view.caseType === destination.caseType,
 			);
+		const linkedSource = destination.fromLinkedRecord
+			? linkedAnswerOperation(doc, ctx.formUuid)
+			: undefined;
 		const linkedOperation = original
 			? operationIn(draft, original.operationUuid)
-			: undefined;
+			: linkedSource &&
+					operationCaseType(doc, ctx.formUuid, linkedSource) ===
+						destination.caseType
+				? operationIn(draft, linkedSource.uuid)
+				: undefined;
 		if (destination.fromLinkedRecord) {
-			const step = destination.via?.[0];
-			if (
-				destination.via?.length !== 1 ||
-				!step ||
-				(step.identifier !== "parent" && step.identifier !== "user") ||
-				step.throughCaseType !== undefined ||
-				(!linkedOperation &&
-					(!ctx.own || ctx.moduleCaseType !== destination.caseType))
-			)
+			if (!isLinkedRecordWritePath(destination.via) || !linkedOperation)
 				return {
 					ok: false,
 					message:
-						"This save needs the selected record and its parent or user connection.",
+						"Choose a connection path from a record selected for this form.",
 				};
 		}
 		const resolved = destination.fromLinkedRecord

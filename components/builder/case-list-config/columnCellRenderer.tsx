@@ -17,7 +17,12 @@
 // through `renderCalculatedCell`.
 
 "use client";
+import { Icon } from "@iconify/react/offline";
+import archiveIcon from "@iconify-icons/tabler/archive";
+import infoIcon from "@iconify-icons/tabler/info-circle";
+import { useState } from "react";
 import { ProjectMediaImage } from "@/components/builder/media/ProjectMediaResource";
+import { AndroidUnavailableScreenMedia } from "@/components/preview/shared/AndroidScreenMediaScope";
 import {
 	Popover,
 	PopoverContent,
@@ -66,6 +71,29 @@ export function renderColumnCell(
 	context: ColumnDisplayContext,
 ): React.ReactNode {
 	const displayed = projectColumnDisplay(column, row, context);
+	if (displayed.kind === "unavailable-image")
+		return (
+			<AndroidUnavailableScreenMedia
+				className="inline-block size-5"
+				reason={
+					displayed.reason === "network"
+						? "network-case-image"
+						: "relative-case-image"
+				}
+			/>
+		);
+	const presentation = context.caseImagePresentation;
+	if (displayed.kind === "missing-image")
+		return <AndroidMissingCaseImage presentation={presentation} />;
+	const shownImage =
+		displayed.kind === "image" && displayed.address && presentation ? (
+			<AndroidNetworkCaseImage
+				key={displayed.address}
+				address={displayed.address}
+				alt={displayed.altText ?? displayed.text}
+				presentation={presentation}
+			/>
+		) : undefined;
 	if (
 		column.kind === "image-map" &&
 		column.entryPointUuid &&
@@ -74,18 +102,19 @@ export function renderColumnCell(
 	) {
 		const action = context.listIconAction;
 		const id = action.groupCaseId ?? row.case_id;
+		const target = action.targetColumn ? action.targetColumn(column) : column;
 		return (
 			<button
 				type="button"
-				disabled={action.disabled || !id}
+				disabled={action.disabled || !id || !target}
 				aria-label={displayed.altText || column.header || displayed.text}
 				className="inline-flex min-h-11 min-w-11 items-center justify-center rounded focus-visible:outline-2 focus-visible:outline-nova-violet"
 				onClick={(event) => {
 					event.stopPropagation();
-					action.run(column, id);
+					if (target) action.run(target, id);
 				}}
 			>
-				{renderPreviewValue(displayed, context.language)}
+				{shownImage ?? renderPreviewValue(displayed, context.language)}
 			</button>
 		);
 	}
@@ -93,19 +122,7 @@ export function renderColumnCell(
 		column.kind === "formatted-text" ||
 		(column.kind === "calculated" && column.showAs === "formatted-text")
 	) {
-		if (!displayed.text || displayed.kind !== "value")
-			return renderPreviewValue(displayed, context.language);
-		if (context.tileText === "html")
-			return <NativeTileText value={displayed.text} />;
-		if (context.linkColumnInList === "raw-text") return displayed.text;
-		return (
-			<PreviewMarkdown
-				rendering={context.markdownRendering ?? PREVIEW_LABEL_RENDERING}
-				inline
-			>
-				{displayed.text}
-			</PreviewMarkdown>
-		);
+		return renderFormattedPreviewCell(displayed, context);
 	}
 	if (column.kind === "link" && context.linkColumnInList === "raw-text") {
 		/* Android's list draws the column's markdown as written. */
@@ -182,7 +199,78 @@ export function renderColumnCell(
 			renderEmptyCell(context.language)
 		);
 	}
-	return renderPreviewValue(displayed, context.language);
+	return shownImage ?? renderPreviewValue(displayed, context.language);
+}
+
+function AndroidMissingCaseImage({
+	presentation,
+}: {
+	readonly presentation: ColumnDisplayContext["caseImagePresentation"];
+}) {
+	if (!presentation || presentation === "detail") return null;
+	return (
+		<Icon
+			icon={presentation === "row" ? archiveIcon : infoIcon}
+			aria-hidden="true"
+			className="inline-block size-5 text-nova-text-muted"
+		/>
+	);
+}
+
+function AndroidNetworkCaseImage({
+	address,
+	alt,
+	presentation,
+}: {
+	readonly address: string;
+	readonly alt: string;
+	readonly presentation: ColumnDisplayContext["caseImagePresentation"];
+}) {
+	const [failed, setFailed] = useState(false);
+	if (failed) return <AndroidMissingCaseImage presentation={presentation} />;
+	return (
+		// biome-ignore lint/performance/noImgElement: Resolve the worker’s image in the browser.
+		<img
+			src={address}
+			referrerPolicy="no-referrer"
+			alt={alt}
+			onError={() => setFailed(true)}
+			className="inline-block size-5 rounded-sm object-cover"
+		/>
+	);
+}
+
+function renderFormattedPreviewCell(
+	displayed: PreviewFormattedValue,
+	context: ColumnDisplayContext,
+): React.ReactNode {
+	if (!displayed.text || displayed.kind !== "value")
+		return renderPreviewValue(displayed, context.language);
+	if (context.tileText === "html")
+		return <NativeTileText value={displayed.text} />;
+	if (context.linkColumnInList === "raw-text") return displayed.text;
+	return (
+		<PreviewMarkdown
+			rendering={context.markdownRendering ?? PREVIEW_LABEL_RENDERING}
+			inline
+		>
+			{displayed.text}
+		</PreviewMarkdown>
+	);
+}
+
+export function renderCalculatedDetailCell(
+	column: Extract<Column, { kind: "calculated" }>,
+	value: CalculatedValue | undefined,
+	context: ColumnDisplayContext,
+): React.ReactNode {
+	const displayed = projectCalculatedValue(
+		value,
+		context.calculatedTemporalTypes.get(column.uuid),
+	);
+	return column.showAs === "formatted-text"
+		? renderFormattedPreviewCell(displayed, context)
+		: renderPreviewValue(displayed, context.language);
 }
 
 export function renderCalculatedCell(
@@ -196,14 +284,30 @@ function renderPreviewValue(
 	value: PreviewFormattedValue,
 	language?: LanguageTag,
 ): React.ReactNode {
+	if (
+		value.kind !== "image" &&
+		value.kind !== "value" &&
+		value.kind !== "fallback"
+	)
+		return null;
 	if (value.kind === "image") {
 		return (
 			<SimpleTooltip content={value.text}>
-				<ProjectMediaImage
-					assetId={value.assetId}
-					alt={value.altText ?? value.text}
-					className="inline-block size-5 rounded-sm object-cover"
-				/>
+				{value.assetId ? (
+					<ProjectMediaImage
+						assetId={value.assetId}
+						alt={value.altText ?? value.text}
+						className="inline-block size-5 rounded-sm object-cover"
+					/>
+				) : (
+					// biome-ignore lint/performance/noImgElement: Resolve the worker’s image in the browser.
+					<img
+						src={value.address}
+						referrerPolicy="no-referrer"
+						alt={value.altText ?? value.text}
+						className="inline-block size-5 rounded-sm object-cover"
+					/>
+				)}
 			</SimpleTooltip>
 		);
 	}

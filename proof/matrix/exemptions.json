@@ -143,6 +143,10 @@
 		"reason": "not-in-app-source",
 		"note": "Every key is of a lookup family, which no app's source holds; lib/deployment/reading/projectData/__tests__/lookupTables.test.ts reads CommCare HQ's retained lookup answers."
 	},
+	"forms-and-case-writes/subcases-reference-id-invalid-name": {
+		"reason": "hq-never-serves-the-value",
+		"note": "HQ’s application schema raises BadValueError on a non-string Basic child connection before it can serve app source. The hq-case-management child-case-index variants exercise zero, a positive number, both booleans, a list and an object through the native schema."
+	},
 	"forms-and-case-writes/a-now-hidden-value-saved-straight-to-a-case": {
 		"reason": "no-surface-key",
 		"note": "The entry names no surface key, and it allows what it describes."

@@ -12,7 +12,8 @@
 //   against the same identifier.
 //
 // The compiled result is an aliased subquery the caller
-// `innerJoin`s — not a list of `JoinExpression` clauses to splice.
+// joins laterally or reads in a correlated subquery — not a list of
+// `JoinExpression` clauses to splice.
 // The subquery holds every intermediate alias / tenant filter /
 // `depth = 1` filter / case-type filter; callers see a single
 // "innerJoin this on `<leaf>.anchor_case_id = anchor.case_id`"
@@ -50,15 +51,28 @@
 
 import {
 	type AliasedExpression,
-	type Kysely,
+	type Expression,
 	type RawBuilder,
 	type Selectable,
 	sql,
 } from "kysely";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import type { RestoredColumnCountMatch } from "@/lib/domain/expression/ruleSets";
+import type { CaseReading } from "@/lib/domain/expression/temporalType";
 import type { RelationPath, RelationStep } from "@/lib/domain/expression/types";
-import type { Database } from "./database";
+import {
+	type DeviceCaseKeys,
+	type DeviceCaseReadMetadata,
+	deviceCaseKeys,
+	readsSubmittedDeviceCases,
+} from "../postgres/deviceCaseRead";
+import type { CaseIndicesTable, CasesTable, Database } from "./database";
+import {
+	caseTypeAt,
+	type RestoredPropertyTypes,
+	restoredPropertyText,
+} from "./restoredCaseText";
+import type { SubqueryDb } from "./statementDb";
 
 /**
  * Canonical depth-0 leaf alias. Deeper nestings get
@@ -94,11 +108,13 @@ export function leafAliasForDepth(depth: number): string {
  */
 export interface RelationPathLeafRow extends Selectable<Database["cases"]> {
 	anchor_case_id: string;
+	__nova_device_case_metadata: DeviceCaseReadMetadata | null;
 }
 
 /** Compile context. */
 export interface RelationPathCompileContext {
-	db: Kysely<Database>;
+	/** The statement's subquery handle: every leaf starts from it. */
+	db: SubqueryDb;
 	/** First half of `(app_id, project_id)`. */
 	appId: string;
 	/**
@@ -110,9 +126,16 @@ export interface RelationPathCompileContext {
 	projectId: string;
 	/**
 	 * Outer query's alias for the anchor `cases` row. Recorded for
-	 * caller-side `onRef`; the subquery itself is uncorrelated.
+	 * caller-side `onRef`. The subquery is uncorrelated except over the
+	 * submitted-device overlay, where its first hop reads by this alias's
+	 * `case_id` (`keyedHops`), so a caller places it in a correlated
+	 * subquery or joins it `LATERAL`.
 	 */
 	anchorAlias: string;
+	reading?: CaseReading;
+	/** The completed Search stores its cases and indices apart from casedb. */
+	sealedSearchResults?: true;
+	deviceCaseMetadata?: true;
 	/** Relation-walk nesting depth — see file header for the alias-isolation rationale. */
 	relationPathDepth?: number;
 	/**
@@ -135,10 +158,13 @@ export interface RelationPathCompileContext {
  * (`TermCompileContext` and the predicate / expression contexts built on it).
  */
 export interface RelationPathContextSource {
-	readonly db: Kysely<Database>;
+	readonly db: SubqueryDb;
 	readonly appId: string;
 	readonly projectId: string;
 	readonly anchorAlias: string;
+	readonly reading?: CaseReading;
+	readonly sealedSearchResults?: true;
+	readonly deviceCaseMetadata?: true;
 	readonly relationPathDepth?: number;
 	readonly restrictToRestoreScope?: <QB>(qb: QB, casesAlias: string) => QB;
 }
@@ -166,6 +192,9 @@ export function relationPathContextFrom(
 		appId: source.appId,
 		projectId: source.projectId,
 		anchorAlias: overrides?.anchorAlias ?? source.anchorAlias,
+		reading: source.reading,
+		sealedSearchResults: source.sealedSearchResults,
+		deviceCaseMetadata: source.deviceCaseMetadata,
 		relationPathDepth:
 			overrides?.relationPathDepth ?? source.relationPathDepth ?? 0,
 		...(source.restrictToRestoreScope === undefined
@@ -178,8 +207,8 @@ export function relationPathContextFrom(
  * Compiled result. `self` is the no-traversal degenerate (callers
  * read off the anchor directly, no identity join). `joined` is the
  * subquery-as-join shape every other arm produces — callers thread
- * `buildLeafSubquery()` into an `innerJoin` with
- * `onRef("<leafAlias>.anchor_case_id", "=", "<anchorAlias>.case_id")`.
+ * `buildLeafSubquery()` into an `innerJoinLateral` or a correlated
+ * subquery with `"<leafAlias>.anchor_case_id" = "<anchorAlias>.case_id"`.
  *
  * `buildLeafSubquery` is a function (not a pre-built expression)
  * so callers can place the subquery anywhere in the outer query
@@ -285,35 +314,170 @@ export function compileRelationPath(
  * Loosely typed for the same reason the multi-hop loop is: per-iteration
  * alias permutations aren't enumerable.
  */
+function readsSealedResults(
+	ctx: Pick<RelationPathContextSource, "reading" | "sealedSearchResults">,
+) {
+	return ctx.reading === "results" && ctx.sealedSearchResults === true;
+}
+
+function savedPropertiesProjection(
+	ctx: RelationPathCompileContext,
+	alias: string,
+) {
+	return readsSealedResults(ctx)
+		? sql`null::jsonb`.as("saved_case_properties")
+		: sql.ref(`${alias}.saved_case_properties`).as("saved_case_properties");
+}
+
+function casesTable<A extends string>(
+	ctx: Pick<RelationPathContextSource, "reading" | "sealedSearchResults">,
+	alias: A,
+): `cases as ${A}` {
+	return (
+		readsSealedResults(ctx)
+			? `detail_result_cases as ${alias}`
+			: `cases as ${alias}`
+	) as `cases as ${A}`;
+}
+
+export function caseIndicesTable<A extends string>(
+	ctx: Pick<RelationPathContextSource, "reading" | "sealedSearchResults">,
+	alias: A,
+): `case_indices as ${A}` {
+	return (
+		readsSealedResults(ctx)
+			? `detail_result_indices as ${alias}`
+			: `case_indices as ${alias}`
+	) as `case_indices as ${A}`;
+}
+
+/**
+ * The sealed Search results (`store.ts::withDetailPopulation`) by key: the
+ * delivered cases by ID and their edges by each end, from the one-row
+ * `detail_result_keys` the statement holds beside `detail_result_cases` and
+ * `detail_result_indices`. Each relation holds exactly the rows of those two
+ * that carry the key.
+ */
+const SEALED_RESULT_KEYS: DeviceCaseKeys = (() => {
+	const underKey = (grouped: string, key: Expression<string>) =>
+		sql`coalesce((select ${sql.ref(`detail_result_keys.${grouped}`)} from detail_result_keys) -> ${key}, '[]'::jsonb)`;
+	const sealedCases = (key: Expression<string>) =>
+		sql<Selectable<CasesTable>>`(
+			select sealed_case.*
+			from jsonb_populate_recordset(null::cases, ${underKey("rows_by_id", key)}) as sealed_case
+		)`;
+	const sealedEdges = (grouped: string, key: Expression<string>) =>
+		sql<Selectable<CaseIndicesTable>>`(
+			select sealed_edge.*
+			from jsonb_populate_recordset(null::case_indices, ${underKey(grouped, key)}) as sealed_edge
+		)`;
+	return {
+		caseWithId: sealedCases,
+		edgesFrom: (key) => sealedEdges("edges_from", key),
+		edgesTo: (key) => sealedEdges("edges_to", key),
+	};
+})();
+
+/**
+ * Every hop of a walk over the submitted-device overlay
+ * (`postgres/deviceCaseRead.ts`) or over the sealed Search results reads its
+ * rows by key. Over the overlay `cases` and `case_indices` are views, and a
+ * join to one by the hop's key reads the whole patch, or with a poor estimate
+ * the whole tenant, once per row the walk starts from. The sealed results are
+ * relations Postgres holds no statistics or index for, so a join to them by
+ * the hop's key reads every delivered case once per row the walk reaches. Each
+ * keyed hop names its key, so the walk starts from the anchor itself
+ * (`anchorKey`): every caller correlates the leaf on `<anchorAlias>.case_id`,
+ * as a correlated subquery or a lateral join.
+ */
+function keyedHops(
+	ctx: RelationPathCompileContext,
+): DeviceCaseKeys | undefined {
+	return readsSealedResults(ctx) ? SEALED_RESULT_KEYS : deviceCaseKeys(ctx.db);
+}
+
+function anchorKey(ctx: RelationPathCompileContext) {
+	return sql.ref<string>(`${ctx.anchorAlias}.case_id`);
+}
+
+/** The edges a hop reads. The first hop reads from the anchor, a column of
+ * the enclosing query; a later hop reads from the hop before it in the same
+ * FROM list, so its keyed source is `LATERAL`. The hop's own conditions still
+ * apply, and its key's condition is then already true. */
+function edgeSource<A extends string>(
+	ctx: RelationPathCompileContext,
+	alias: A,
+	keyed:
+		| { direction: "from" | "to"; key: string; lateral: boolean }
+		| undefined,
+): `case_indices as ${A}` {
+	const keys = keyedHops(ctx);
+	if (keys === undefined || keyed === undefined)
+		return caseIndicesTable(ctx, alias);
+	const key =
+		keyed.key === "anchor" ? anchorKey(ctx) : sql.ref<string>(keyed.key);
+	const edges =
+		keyed.direction === "from" ? keys.edgesFrom(key) : keys.edgesTo(key);
+	return (keyed.lateral ? sql`LATERAL ${edges}` : edges).as(
+		alias,
+	) as unknown as `case_indices as ${A}`;
+}
+
+/** The case a hop reaches, by the key its edge names, joined `LATERAL` over
+ * the overlay. The join's own `ON` is then already true. */
+function caseSource<A extends string>(
+	ctx: RelationPathCompileContext,
+	alias: A,
+	key: string,
+): `cases as ${A}` {
+	const keys = keyedHops(ctx);
+	return keys === undefined
+		? casesTable(ctx, alias)
+		: (sql`LATERAL ${keys.caseWithId(sql.ref(key))}`.as(
+				alias,
+			) as unknown as `cases as ${A}`);
+}
+
 function whereVisible<QB>(
 	ctx: RelationPathCompileContext,
 	qb: QB,
 	casesAlias: string,
 ): QB {
-	const notHeld = (qb as { where: (filter: RawBuilder<boolean>) => QB }).where(
-		caseHasNoUndismissedParkedValues(sql.ref(`${casesAlias}.case_id`)),
-	);
+	const notHeld = readsSealedResults(ctx)
+		? qb
+		: (qb as { where: (filter: RawBuilder<boolean>) => QB }).where(
+				caseHasNoUndismissedParkedValues(sql.ref(`${casesAlias}.case_id`)),
+			);
 	return ctx.restrictToRestoreScope === undefined
 		? notHeld
 		: ctx.restrictToRestoreScope(notHeld, casesAlias);
 }
 
-/** An uncorrelated population for the device list’s own case type. */
+/** The worker's restored population for a count or existence test. */
 export function restoredTypeRows(
-	ctx: RelationPathContextSource,
-	caseType: string,
+	ctx: RelationPathContextSource & RestoredPropertyTypes,
+	caseType: string | undefined,
+	alias = "restored_type_case",
 	match?: RestoredColumnCountMatch,
 ) {
-	const alias = "restored_type_case";
-	const rows = ctx.db
-		.selectFrom(`cases as ${alias}`)
+	let rows = ctx.db
+		.selectFrom(casesTable(ctx, alias))
 		.where(`${alias}.app_id`, "=", ctx.appId)
-		.where(`${alias}.project_id`, "=", ctx.projectId)
-		.where(`${alias}.case_type`, "=", caseType);
+		.where(`${alias}.project_id`, "=", ctx.projectId);
+	if (caseType !== undefined)
+		rows = rows.where(caseTypeAt(alias, "casedb"), "=", caseType);
 	if (match === undefined) return whereVisible(ctx, rows, alias);
 	// Missing case properties expose the same empty text as an explicitly blank answer.
-	const property = (name: string) =>
-		sql<string>`coalesce(${sql.ref(`${alias}.properties`)} ->> ${name}, '')`;
+	const property = (name: string) => {
+		const column = (member: string) => sql.ref(`${alias}.${member}`);
+		const raw =
+			name === "case_name" || name === "external_id" || name === "location_id"
+				? column(name)
+				: name === "date_opened" || name === "last_modified"
+					? sql`to_char(timezone('UTC', ${column(name === "date_opened" ? "opened_on" : "modified_on")}), 'YYYY-MM-DD')`
+					: undefined;
+		return sql<string>`coalesce(${restoredPropertyText(alias, name, ctx, raw)}, '')`;
+	};
 	const comparand =
 		match.match.kind === "property"
 			? property(match.match.value)
@@ -362,8 +526,18 @@ function buildAncestorLeaf(args: {
 	const firstStep = via[0];
 
 	const firstHop = ctx.db
-		.selectFrom("case_indices as ci0")
-		.innerJoin("cases as cs0", "cs0.case_id", "ci0.ancestor_id")
+		.selectFrom(
+			edgeSource(ctx, "ci0", {
+				direction: "from",
+				key: "anchor",
+				lateral: false,
+			}),
+		)
+		.innerJoin(
+			caseSource(ctx, "cs0", "ci0.ancestor_id"),
+			"cs0.case_id",
+			"ci0.ancestor_id",
+		)
 		.where("ci0.identifier", "=", firstStep.identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -377,7 +551,7 @@ function buildAncestorLeaf(args: {
 	const firstHopWithType =
 		firstStep.throughCaseType !== undefined
 			? firstHopWithProject.where(
-					"cs0.case_type",
+					caseTypeAt("cs0", ctx.reading),
 					"=",
 					firstStep.throughCaseType,
 				)
@@ -400,6 +574,9 @@ function buildAncestorLeaf(args: {
 			"cs0.location_id as location_id",
 			"cs0.parent_case_id as parent_case_id",
 			"cs0.properties as properties",
+			"cs0.legacy_time_tags as legacy_time_tags",
+			savedPropertiesProjection(ctx, "cs0"),
+			deviceMetadataProjection(ctx, "cs0"),
 		]);
 		return projected.as(leafAlias) as unknown as AliasedExpression<
 			RelationPathLeafRow,
@@ -419,11 +596,19 @@ function buildAncestorLeaf(args: {
 		const cs = `cs${i}`;
 		qb = qb
 			.innerJoin(
-				`case_indices as ${ci}`,
+				edgeSource(ctx, ci, {
+					direction: "from",
+					key: `${prevCasesAlias}.case_id`,
+					lateral: true,
+				}),
 				`${ci}.case_id`,
 				`${prevCasesAlias}.case_id`,
 			)
-			.innerJoin(`cases as ${cs}`, `${cs}.case_id`, `${ci}.ancestor_id`)
+			.innerJoin(
+				caseSource(ctx, cs, `${ci}.ancestor_id`),
+				`${cs}.case_id`,
+				`${ci}.ancestor_id`,
+			)
 			.where(`${ci}.identifier`, "=", step.identifier)
 			.where(`${ci}.depth`, "=", 1)
 			.where(`${cs}.app_id`, "=", ctx.appId);
@@ -433,7 +618,7 @@ function buildAncestorLeaf(args: {
 			cs,
 		);
 		if (step.throughCaseType !== undefined) {
-			qb = qb.where(`${cs}.case_type`, "=", step.throughCaseType);
+			qb = qb.where(caseTypeAt(cs, ctx.reading), "=", step.throughCaseType);
 		}
 		prevCasesAlias = cs;
 		leafCasesAlias = cs;
@@ -455,6 +640,9 @@ function buildAncestorLeaf(args: {
 		`${leafCasesAlias}.location_id as location_id`,
 		`${leafCasesAlias}.parent_case_id as parent_case_id`,
 		`${leafCasesAlias}.properties as properties`,
+		`${leafCasesAlias}.legacy_time_tags as legacy_time_tags`,
+		savedPropertiesProjection(ctx, leafCasesAlias),
+		deviceMetadataProjection(ctx, leafCasesAlias),
 	]);
 	return projected.as(leafAlias) as unknown as AliasedExpression<
 		RelationPathLeafRow,
@@ -476,8 +664,18 @@ function buildSubcaseLeaf(args: {
 	const { ctx, identifier, ofCaseType, leafAlias } = args;
 
 	const base = ctx.db
-		.selectFrom("case_indices as ci0")
-		.innerJoin("cases as cs0", "cs0.case_id", "ci0.case_id")
+		.selectFrom(
+			edgeSource(ctx, "ci0", {
+				direction: "to",
+				key: "anchor",
+				lateral: false,
+			}),
+		)
+		.innerJoin(
+			caseSource(ctx, "cs0", "ci0.case_id"),
+			"cs0.case_id",
+			"ci0.case_id",
+		)
 		.where("ci0.identifier", "=", identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -490,7 +688,7 @@ function buildSubcaseLeaf(args: {
 
 	const withType =
 		ofCaseType !== undefined
-			? withProject.where("cs0.case_type", "=", ofCaseType)
+			? withProject.where(caseTypeAt("cs0", ctx.reading), "=", ofCaseType)
 			: withProject;
 
 	const projected = withType.select([
@@ -509,6 +707,9 @@ function buildSubcaseLeaf(args: {
 		"cs0.location_id as location_id",
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
+		"cs0.legacy_time_tags as legacy_time_tags",
+		savedPropertiesProjection(ctx, "cs0"),
+		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
 	return projected.as(leafAlias) as unknown as AliasedExpression<
@@ -534,8 +735,18 @@ function buildAnyRelationLeaf(args: {
 	// `ofCaseType` here narrows the same way `throughCaseType` does
 	// on a single-hop ancestor.
 	const ancestorBase = ctx.db
-		.selectFrom("case_indices as ci0")
-		.innerJoin("cases as cs0", "cs0.case_id", "ci0.ancestor_id")
+		.selectFrom(
+			edgeSource(ctx, "ci0", {
+				direction: "from",
+				key: "anchor",
+				lateral: false,
+			}),
+		)
+		.innerJoin(
+			caseSource(ctx, "cs0", "ci0.ancestor_id"),
+			"cs0.case_id",
+			"ci0.ancestor_id",
+		)
 		.where("ci0.identifier", "=", identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -546,7 +757,11 @@ function buildAnyRelationLeaf(args: {
 	);
 	const ancestorWithType =
 		ofCaseType !== undefined
-			? ancestorWithProject.where("cs0.case_type", "=", ofCaseType)
+			? ancestorWithProject.where(
+					caseTypeAt("cs0", ctx.reading),
+					"=",
+					ofCaseType,
+				)
 			: ancestorWithProject;
 	const ancestorBranch = ancestorWithType.select([
 		"ci0.case_id as anchor_case_id",
@@ -564,13 +779,26 @@ function buildAnyRelationLeaf(args: {
 		"cs0.location_id as location_id",
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
+		"cs0.legacy_time_tags as legacy_time_tags",
+		savedPropertiesProjection(ctx, "cs0"),
+		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
 	// Both branches must project the same column names in the same
 	// order for `unionAll` to accept them.
 	const subcaseBase = ctx.db
-		.selectFrom("case_indices as ci0")
-		.innerJoin("cases as cs0", "cs0.case_id", "ci0.case_id")
+		.selectFrom(
+			edgeSource(ctx, "ci0", {
+				direction: "to",
+				key: "anchor",
+				lateral: false,
+			}),
+		)
+		.innerJoin(
+			caseSource(ctx, "cs0", "ci0.case_id"),
+			"cs0.case_id",
+			"ci0.case_id",
+		)
 		.where("ci0.identifier", "=", identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -581,7 +809,11 @@ function buildAnyRelationLeaf(args: {
 	);
 	const subcaseWithType =
 		ofCaseType !== undefined
-			? subcaseWithProject.where("cs0.case_type", "=", ofCaseType)
+			? subcaseWithProject.where(
+					caseTypeAt("cs0", ctx.reading),
+					"=",
+					ofCaseType,
+				)
 			: subcaseWithProject;
 	const subcaseBranch = subcaseWithType.select([
 		"ci0.ancestor_id as anchor_case_id",
@@ -599,11 +831,28 @@ function buildAnyRelationLeaf(args: {
 		"cs0.location_id as location_id",
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
+		"cs0.legacy_time_tags as legacy_time_tags",
+		savedPropertiesProjection(ctx, "cs0"),
+		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
 	return ancestorBranch
 		.unionAll(subcaseBranch)
 		.as(leafAlias) as unknown as AliasedExpression<RelationPathLeafRow, string>;
+}
+
+/** A related case has the same before-Sync dates as a directly selected
+ * case. On an ordinary server read the underlying table has no such column. */
+function deviceMetadataProjection(
+	ctx: RelationPathCompileContext,
+	alias: string,
+) {
+	return (
+		(ctx.deviceCaseMetadata || readsSubmittedDeviceCases(ctx.db)) &&
+		!readsSealedResults(ctx)
+			? sql`${sql.ref(`${alias}.__nova_device_case_metadata`)}`
+			: sql`null::jsonb`
+	).as("__nova_device_case_metadata");
 }
 
 // Type-erased multi-hop loop helpers. The TS template-literal
@@ -615,7 +864,9 @@ function buildAnyRelationLeaf(args: {
 interface DynamicQuery {
 	where: (...args: ReadonlyArray<unknown>) => DynamicQuery;
 	innerJoin: (...args: ReadonlyArray<unknown>) => DynamicQuery;
-	select: (selections: ReadonlyArray<string>) => DynamicSelection;
+	select: (
+		selections: ReadonlyArray<string | AliasedExpression<unknown, string>>,
+	) => DynamicSelection;
 }
 
 interface DynamicSelection {

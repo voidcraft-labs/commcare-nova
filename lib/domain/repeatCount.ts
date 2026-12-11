@@ -61,6 +61,7 @@ export function directRepeatCountReference(
 	const field = expression.term;
 	if (
 		field.role !== undefined ||
+		field.rootWildcard ||
 		field.filters !== undefined ||
 		(field.spelling !== undefined && field.spelling !== "absolute")
 	)
@@ -87,7 +88,7 @@ export interface RepeatCountCarrierPlan {
  * complete; name binding must never ask this plan about physical presence.
  * Creating the plan reads no expression, and each requested count is memoized.
  * A direct count's carrier is still materialized when another expression
- * reads its `count-result`. */
+ * reads its `count-result`, or the retained form already used that carrier. */
 export function planRepeatCountCarriers(
 	form: FormStructure,
 	referencedCountResults: ReadonlySet<Uuid>,
@@ -120,7 +121,9 @@ export function planRepeatCountCarriers(
 				expression,
 				...(directReference === undefined ? {} : { directReference }),
 				materialized:
-					directReference === undefined || referencedCountResults.has(uuid),
+					directReference === undefined ||
+					field.retainsCountCarrier === true ||
+					referencedCountResults.has(uuid),
 			};
 			carriers.set(uuid, result);
 			return result;

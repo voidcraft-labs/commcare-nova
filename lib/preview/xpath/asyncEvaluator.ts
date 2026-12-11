@@ -2,12 +2,15 @@ import type { SyntaxNode } from "@lezer/common";
 import { toBoolean, toNumber, xpathToString } from "./coerce";
 import { type DayNumberEpoch, evaluateInDeviceZone } from "./coreDays";
 import {
-	applyStructuralStep,
-	contextualizeAbsolutePathSelection,
+	applyContextualPathStep,
 	directExpressionChildren,
 	evaluateSyntaxNode,
+	fixtureComparisonFallback,
 	getBinaryOperands,
+	isInstanceRootFilter,
 	parseAdmittedXPath,
+	planFixtureComparison,
+	xpathPredicateCandidates,
 	xpathPredicateContext,
 	xpathPredicateMatches,
 } from "./evaluator";
@@ -132,14 +135,9 @@ async function evaluateAsyncNode(
 		if (!isXPathNodeSet(base)) {
 			throw new Error("XPath path root did not evaluate to a nodeset.");
 		}
-		const selected = step ? applyStructuralStep(base, step, source) : base;
-		return contextualizeAbsolutePathSelection(
-			node,
-			step,
-			source,
-			context,
-			selected,
-		);
+		return step
+			? applyContextualPathStep(base, node, step, source, context)
+			: base;
 	}
 	if (type === "UnaryNegativeExpr") {
 		const [operand] = getBinaryOperands(node);
@@ -355,7 +353,13 @@ async function evaluateAsyncInvoke(
 			}
 			return first.multiplicity;
 		}
-		return context.position ?? context.contextNode?.multiplicity ?? 0;
+		if (context.position !== undefined) return context.position;
+		// Core reads the context reference's last step
+		// (`XPathPositionFunc.java::position`); a context with no node has
+		// none, and Core fails there.
+		if (context.contextNode === undefined)
+			throw new Error("position() has no row or node to count here.");
+		return context.contextNode.multiplicity;
 	}
 
 	const formTextInvocation = invokeFormTextFunction(
@@ -398,10 +402,27 @@ async function evaluateAsyncFilter(
 			"Unsupported standalone XPath filter expression in JavaRosa.",
 		);
 	}
+	if (isInstanceRootFilter(baseNode, source)) return base;
+	const plan = planFixtureComparison(
+		base,
+		baseNode.type.name !== "Filtered" || base.batchedFixturePredicate,
+		predicate,
+		source,
+		context,
+	);
+	if (plan) {
+		try {
+			const batch = plan.select(
+				await evaluateAsyncNode(plan.right, source, context, tools),
+			);
+			if (batch) return batch;
+		} catch (error) {
+			if (!plan.fallbackOnInvalidPath || !fixtureComparisonFallback(error))
+				throw error;
+		}
+	}
 	const selected = [];
-	for (let index = 0; index < base.candidates.length; index += 1) {
-		const candidate = base.candidates[index];
-		if (!candidate) continue;
+	for (const [candidate, index] of xpathPredicateCandidates(base)) {
 		const value = await evaluateAsyncNode(
 			predicate,
 			source,

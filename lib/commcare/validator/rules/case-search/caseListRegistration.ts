@@ -29,8 +29,7 @@
  *     an after-submit link cannot open a form that lives only behind the
  *     Register action.
  *
- * The `always` arm names a registration form of the host's case type in
- * another menu, which stays on its own menu and which the host's case list
+ * The `always` arm names a registration form of the host's case type which stays on its own menu and which the host's case list
  * always offers. Its findings come from `caseListRegistrationApp` alone, an
  * app rule because the arm reads a form in another module.
  *
@@ -59,13 +58,11 @@
 import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
-	CASE_LOADING_FORM_TYPES,
 	caseListRegistrationReturnOf,
 	caseSelectionCardinality,
 	type Module,
-	menuFormUuidsOf,
 	moduleFormsReadSearch,
-	moduleShowsFormsInMenuAbove,
+	moduleMountsCaseListFormAction,
 	moduleUuidOfForm,
 	type Uuid,
 } from "@/lib/domain";
@@ -74,10 +71,13 @@ import {
 	rootBasicSubcaseCreates,
 } from "@/lib/domain/basicCaseSlots";
 import {
+	dormantRegistrationTargetIsValid,
 	eligibleCaseListAction,
 	sameCaseListActionTarget,
 } from "@/lib/domain/caseListActionTargets";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { dormantRegistrationMedia } from "@/lib/domain/modules";
 import { advancedFormLoads } from "../../../advancedSelections";
 import { emissionPlan } from "../../../emissionPlan";
 import {
@@ -284,9 +284,10 @@ function rootRegistrationOfType(
  */
 export function caseListRegistrationApp(doc: BlueprintDoc): ValidationError[] {
 	return doc.moduleOrder.flatMap((moduleUuid) => {
-		const mod = doc.modules[moduleUuid];
+		const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 		const slot = mod?.caseListRegistrationForm;
-		if (mod === undefined || slot === undefined) return [];
+		if (mod === undefined) return [];
+		if (slot === undefined) return dormantRegistrationFindings(doc, mod);
 		const errors =
 			slot.kind === "after-empty-search"
 				? afterEmptySearchFindings(doc, mod, moduleUuid, slot.formUuid)
@@ -295,6 +296,35 @@ export function caseListRegistrationApp(doc: BlueprintDoc): ValidationError[] {
 		if (conditionalReturn) errors.push(conditionalReturn);
 		return errors;
 	});
+}
+
+function dormantRegistrationFindings(
+	doc: BlueprintDoc,
+	module: Module,
+): ValidationError[] {
+	const carrier = dormantRegistrationMedia(module, doc.forms);
+	if (!carrier) return [];
+	const { formUuid } = carrier;
+	const reason = !dormantRegistrationTargetIsValid(doc, module.uuid, formUuid)
+		? "registration"
+		: emittedModuleKind(doc, module.uuid) === "advanced" &&
+				advancedCaseListHostBreak(doc, module.uuid)
+			? "advanced-load"
+			: undefined;
+	if (!reason) return [];
+	const problem =
+		reason === "registration"
+			? "The form no longer creates the case CommCare HQ needs for this Register setting."
+			: "The forms no longer load cases the same way on this advanced menu.";
+	return [
+		validationError(
+			"DORMANT_REGISTRATION_MEDIA_INVALID",
+			"module",
+			`"${module.name}" keeps a saved Register setting that can supply files or a return destination. ${problem} You can restore the form's Case Management settings.`,
+			{ moduleUuid: module.uuid, moduleName: module.name },
+			{ formUuid, formName: doc.forms[formUuid]?.name ?? "", reason },
+		),
+	];
 }
 
 /** HQ saves the form before it rebuilds the return frame. A query in that
@@ -549,43 +579,14 @@ function alwaysFindings(
 				{ ...details, reason: "no-case-type" },
 			),
 		);
-	} else {
-		const blockingFormUuid = menuFormUuidsOf(doc, hostUuid).find((uuid) => {
-			const type = doc.forms[uuid]?.type;
-			return (
-				type === undefined ||
-				(doc.forms[uuid].caseSelections === undefined
-					? !CASE_LOADING_FORM_TYPES.has(type)
-					: !doc.forms[uuid].caseSelections?.some(
-							(row) => row.source.kind === "choose",
-						))
-			);
-		});
-		if (blockingFormUuid !== undefined) {
-			const blockingFormName = doc.forms[blockingFormUuid]?.name ?? "";
-			errors.push(
-				validationError(
-					"CASE_LIST_REGISTRATION_HOST_NOT_CASE_FIRST",
-					"module",
-					`"${host.name}" offers "${form.name}" on its case list, but "${blockingFormName}" in "${host.name}" opens without a case, and CommCare HQ offers registration from a case list only where every form of the menu opens a case. You can move "${blockingFormName}" to another menu, or stop offering "${form.name}" on the list.`,
-					loc,
-					{
-						...details,
-						reason: "form-opens-without-a-case",
-						blockingFormUuid,
-						blockingFormName,
-					},
-				),
-			);
-		}
 	}
 
-	if (moduleShowsFormsInMenuAbove(host)) {
+	if (!moduleMountsCaseListFormAction(host)) {
 		errors.push(
 			validationError(
 				"CASE_LIST_REGISTRATION_HOST_SHOWS_FORMS_ABOVE",
 				"module",
-				`"${host.name}" shows its forms in the menu above, and CommCare offers no Register on the case list of such a menu, so "${form.name}" would never be offered. You can give "${host.name}" its own screen again (forms_in_menu_above null), or stop offering "${form.name}" there.`,
+				`"${host.name}" shows its forms in the menu above, and CommCare hides Register on its row list, so "${form.name}" would never be offered. You can show cases as tiles, give "${host.name}" its own screen again (forms_in_menu_above null), or stop offering "${form.name}" there.`,
 				loc,
 				{ ...details, reason: "host" },
 			),

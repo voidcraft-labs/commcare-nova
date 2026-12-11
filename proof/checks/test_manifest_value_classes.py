@@ -125,7 +125,7 @@ def _basic_root_datetime_owner_shapes():
 def _root_advanced_inline_search_shapes():
     key, where = "schema:AdvancedModule", "/modules/0"
 
-    def source(*, inline=True, prompts=True, manual=True, automatic=False, **placement):
+    def source(*, inline=True, prompts=True, manual=True, automatic=False, exclude=False, defaults=False, **placement):
         load = _load("load_patient_0")
         if not manual:
             load["auto_select"] = {"doc_type": "AutoSelectCase", "mode": "usercase"}
@@ -136,7 +136,8 @@ def _root_advanced_inline_search_shapes():
                 "inline_search": inline,
                 "auto_launch": True,
                 "default_search": automatic,
-                "properties": [_prompt("patient_name")] if prompts else [],
+                "properties": [_prompt("patient_name", exclude=exclude)] if prompts else [],
+                "default_properties": [_prompt("case_name", hidden=True)] if defaults else [],
             },
             **placement,
         )
@@ -144,10 +145,12 @@ def _root_advanced_inline_search_shapes():
     return (
         refused("app", source(), key, where),
         refused("app", source(automatic=True), key, where),
-        accepted("app", source(inline=False), key, where),
-        accepted("app", source(prompts=False), key, where),
-        accepted("app", source(manual=False), key, where),
-        accepted("app", source(automatic=True, root_module_id="other-menu"), key, where),
+        refused("app", source(exclude=True), key, where),
+        refused("app", source(prompts=False, defaults=True), key, where),
+        accepted("app", source(inline=False), key, where, standing="held"),
+        accepted("app", source(prompts=False), key, where, standing="held"),
+        accepted("app", source(manual=False), key, where, standing="held"),
+        accepted("app", source(automatic=True, root_module_id="other-menu"), key, where, standing="held"),
     )
 
 
@@ -248,8 +251,8 @@ def _bounded_flat_close_shapes():
             ),
             refused("app", followup(501), key, where),
             refused("app", followup(2_147_483_647), key, where),
-            accepted("app", app(501), key, where, standing=manifest_usage.HELD_NEW),
-            accepted("app", {**followup(501), "auto_gps_capture": True}, key, where, standing=manifest_usage.HELD_NEW),
+            accepted("app", app(501), key, where, standing=manifest_usage.HELD),
+            accepted("app", {**followup(501), "auto_gps_capture": True}, key, where, standing=manifest_usage.HELD),
             accepted("app", followup(web_apps=False), key, where, standing=manifest_usage.REFUSED),
             accepted(
                 "app",
@@ -284,7 +287,7 @@ def _bounded_flat_close_shapes():
 
 
 
-def test_retained_parity_reads_the_form_before_judging_a_large_followup():
+def test_retained_parity_distinguishes_the_bounded_followup_and_other_large_web_apps_forms():
     from proof.checks import parity
 
     supported = deepcopy(_bounded_flat_close_shapes()[parity.FLAT_FOLLOWUP_MAXIMUM][1].source)
@@ -296,7 +299,7 @@ def test_retained_parity_reads_the_form_before_judging_a_large_followup():
     )
     for source, entry, standing in (
         (supported, parity.FLAT_FOLLOWUP_MAXIMUM, manifest_usage.HELD),
-        (unsupported, parity.OTHER_LARGE_MAXIMUM, manifest_usage.HELD_NEW),
+        (unsupported, parity.OTHER_LARGE_MAXIMUM, manifest_usage.HELD),
     ):
         uses = [
             (use.use.where, use.standing)
@@ -342,8 +345,8 @@ def test_a_configured_project_search_uses_an_endpoint_datum_and_owns_its_paramet
 def test_native_sort_and_address_markers_hold_only_the_supported_search_query(manifest):
     for attributes, order, expected_address, expected_order in [
         ('input="address"', "'+-name:exact,-@owner_id:date'", True, True),
-        ('input="address" receive="other"', "concat('name', ':exact')", False, False),
-        ('input="address" allow_blank_value="true"', "'+location_id:exact'", False, False),
+        ('input="address" receive="other"', "concat('name', ':exact')", False, True),
+        ('input="address" allow_blank_value="true"', "'+location_id:exact'", True, True),
     ]:
         xml = f"""
         <suite><remote-request><session><query>
@@ -387,6 +390,8 @@ def test_the_retained_extended_open_index_is_decided_at_its_reference(identifier
 SOURCE_FAMILIES_FILE = Path(__file__).parent / "fixtures" / "source-families.json"
 SOURCE_FAMILIES = json.loads(SOURCE_FAMILIES_FILE.read_text(encoding="utf-8"))["families"]
 ALLOWING = ("HELD", "TARGET-OWNED", "INERT")
+# A case property name past the 255 characters HQ's Data Dictionary catalogs, which a case write keeps.
+LONG_KEY = "w" + "x" * 255
 
 
 def _held_new_readers(manifest):
@@ -526,16 +531,138 @@ def _uses(xml, manifest, key, artifact="form:0.0", readings=None):
 
 
 
-def test_keyed_repeat_requires_an_earlier_root_close(manifest):
+@pytest.mark.parametrize(("source", "steps", "label", "value", "sort", "supplied", "expected"), [
+    ("jr://instance/casedb", "casedb/case[@case_id='clinic']/index/*[@relationship='extension'][1]",
+     "@case_type", ".", "@relationship", False, True),
+    ("jr://instance/casedb", "casedb/case/index/parent[position()=2]", "@relationship", ".", None, False, True),
+    ("jr://instance/casedb", "casedb/case/index/parent[last()-1]", "@relationship", ".", None, False, False),
+    ("jr://instance/casedb", "casedb/case", "case_name[1]", "service_code[position()=1]", "../case/name", False, False),
+    ("jr://instance/casedb", "casedb/case", "case_name", "@status", None, False, True),
+    ("jr://fixture/user-groups", "groups/group/group_data/data[@key='day']", ".", "@key", "@key", False, True),
+    ("jr://fixture/user-groups", "groups/group/group_data/data", ".", "@case_id", None, False, False),
+    ("jr://instance/selected-entities/picked", "results/value[2]", ".", ".", None, True, True),
+    ("jr://instance/selected-entities/picked", "results/value[2]", ".", ".", None, False, False),
+    ("jr://instance/selected-entities/picked", "results/value[2]", "@key", ".", None, True, False),
+    ("jr://instance/session", "results/value", ".", ".", None, True, False),
+])
+def test_worker_choice_projection_belongs_to_its_supplied_row(manifest, source, steps, label, value, sort, supplied, expected):
+    binding = f"instance('picked')/{steps}"
+    children = f'<label ref="{label}"/><value ref="{value}"/>' + (f'<sort ref="{sort}"/>' if sort else "")
+    xml = _form(data="<q/>", model=f'<instance id="picked" src="{source}"/>',
+                body=f'<select1 ref="/data/q"><itemset nodeset="{binding}">{children}</itemset></select1>')
+    use, = _uses(xml, manifest, "xform:select1/itemset")
+    form = use.at.document
+    datum = '<instance-datum id="picked"/>' if supplied else '<instance-datum id="other"/>'
+    form.entry_suites = (etree.fromstring(f"<suite><entry><form>{form.xmlns}</form><session>{datum}</session></entry></suite>"),)
+    assert classes.queried_worker_choice_value(use) is expected
+
+
+@pytest.mark.parametrize(("scope", "case_id", "calculate", "case_type", "creates", "expected"), [
+    ("root", "uuid()", "/data/q", "household", True, True),
+    ("repeat", "uuid()", "/data/q", "household", True, True),
+    ("repeat", "concat('nova-case-v1:k:', current()/../../../../q)", "concat(/data/q, '-x')", "household", True, True),
+    ("root", "'household-01'", "/data/q", "household", True, True),
+    ("root", "uuid()", "' '", "household", True, False),
+    ("root", "uuid()", "replace('', '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')", "household", True, False),
+    ("root", "'household-01'", "/data/q", "household", False, False),
+    ("root", "'worker-01'", "/data/q", "commcare-user", False, False),
+])
+def test_a_later_owner_on_any_create(manifest, scope, case_id, calculate, case_type, creates, expected):
+    """Contract: ``later_owner_on_create`` decides the condition on a later owner of every Save to Case create,
+    at the root or in each row of a repeat, under any case id, and nothing else: an owner blank on every
+    submission, an update's owner and the worker's record's owner are other entries' uses. The plausible
+    failures: the class held only on Nova's own guarded fresh root create, and a blank owner counted held."""
+    case = f'<case xmlns="{CASE_NS}" case_id="" date_modified="" user_id="">'
+    start = "<create><case_type/><case_name/><owner_id/></create>" if creates else ""
+    block = f'<change vellum:role="SaveToCase" vellum:case_type="{case_type}">{case}{start}<update><owner_id/></update></case></change>'
+    parent = "/data/rows" if scope == "repeat" else "/data"
+    data = f'<q/><rows jr:template="">{block}</rows>' if scope == "repeat" else f"<q/>{block}"
+    path = f"{parent}/change/case"
+    identity = (
+        f'<bind nodeset="{path}/@case_id" calculate={quoteattr(case_id)}/>'
+        if scope == "repeat" or not creates
+        else f'<setvalue event="xforms-ready" ref="{path}/@case_id" value={quoteattr(case_id)}/>'
+    )
+    model = (
+        f'<bind nodeset="{path}/update/owner_id" relevant="/data/q = \'yes\'" calculate={quoteattr(calculate)}/>'
+        + identity
+    )
+    use, = _uses(_form(data=data, model=model), manifest, "xform:model/bind@relevant")
+    assert classes.later_owner_on_create(use) is expected
+
+
+_LATER_OWNER_CHECK = (
+    "(not({condition}) or string-length(current()/../../../change/case/update/owner_id) > 0"
+    " and string-length(current()/../../../change/case/update/owner_id) <= 255)"
+)
+_OTHER_CONDITION_CHECK = _LATER_OWNER_CHECK.replace("{condition}", "/data/q = 'no'")
+_CREATE_CHECKS = (
+    "string-length(current()/../../../change/case/create/case_name) > 0"
+    " and string-length(current()/../../../change/case/create/case_name) <= 255"
+    " and string-length(current()/../../../change/case/create/owner_id) > 0"
+    " and string-length(current()/../../../change/case/create/owner_id) <= 255"
+)
+
+
+@pytest.mark.parametrize(("scope", "guard", "expected"), [
+    # Nova's print: the later owner checked under its condition, then the create's name and owner.
+    ("root", f"if({_LATER_OWNER_CHECK} and {_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')", True),
+    # In a repeat's row the condition is printed again from the guard's case id, and reads the same answer.
+    ("repeat", f"if({_LATER_OWNER_CHECK} and {_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')", True),
+    # The form builder's own answer as the later owner, which Nova's guard does not check.
+    ("root", f"if({_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')", True),
+    # One bound edited.
+    ("root", f"if({_LATER_OWNER_CHECK.replace('<= 255', '<= 254')} and {_CREATE_CHECKS},"
+             " current()/../../../change/case/@case_id, '')", False),
+    # The condition's arm removed, so the guard refuses the case whenever the later owner is blank.
+    ("root", "if(string-length(current()/../../../change/case/update/owner_id) > 0"
+             " and string-length(current()/../../../change/case/update/owner_id) <= 255"
+             f" and {_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')", False),
+    # Another condition than the row's.
+    ("root", f"if({_OTHER_CONDITION_CHECK} and {_CREATE_CHECKS}, current()/../../../change/case/@case_id, '')",
+     False),
+])
+def test_a_later_owner_beside_nova_s_text_guard(manifest, scope, guard, expected):
+    """Contract: ``later_owner_on_create`` holds a later owner beside a text guard
+    (``nova_guard_<name>_text``) only where the guard is one Nova's emitter writes for the create: its checks
+    of the create's name and owner, led by the later owner's under the row's condition where Nova checks it, the
+    condition compared by the answer it reads from each bind. The plausible failure: a guard edited or printed
+    wrong counted held, where the reader files the block outside Nova's shape (``blockGateRefusals.test.ts``,
+    "reads Nova's guarded later owner with ...")."""
+    case = f'<case xmlns="{CASE_NS}" case_id="" date_modified="" user_id="">'
+    block = (
+        f'<change vellum:role="SaveToCase" vellum:case_type="household">{case}'
+        "<create><case_type/><case_name/><owner_id/></create><update><owner_id/></update></case></change>"
+        f'<nova_guard_change_text vellum:role="SaveToCase" vellum:case_type="household">{case}'
+        "<update/></case></nova_guard_change_text>"
+    )
+    parent = "/data/rows" if scope == "repeat" else "/data"
+    data = f'<q/><rows jr:template=""><a/>{block}</rows>' if scope == "repeat" else f"<q/>{block}"
+    path = f"{parent}/change/case"
+    # The row's condition as each bind reads one answer: an absolute path at the root, a relative one in a row.
+    condition = "current()/../../../../a = 'yes'" if scope == "repeat" else "/data/q = 'yes'"
+    guarded = "current()/../../../a = 'yes'" if scope == "repeat" else "/data/q = 'yes'"
+    model = (
+        f'<bind nodeset="{path}/update/owner_id" relevant={quoteattr(condition)} calculate="/data/q"/>'
+        f'<bind nodeset="{path}/@case_id" calculate="uuid()"/>'
+        f'<bind nodeset="{parent}/nova_guard_change_text/case/@case_id"'
+        f" calculate={quoteattr(guard.replace('{condition}', guarded))}/>"
+    )
+    use, = _uses(_form(data=data, model=model), manifest, "xform:model/bind@relevant")
+    assert classes.later_owner_on_create(use) is expected
+
+
+@pytest.mark.parametrize("closed_type", ["visit", "household"])
+def test_keyed_repeat_requires_an_earlier_root_close(manifest, closed_type):
     case = "http://commcarehq.org/case/transaction/v2"
-    close = (f'<actions><shut vellum:role="SaveToCase" vellum:case_type="visit">'
+    close = (f'<actions><shut vellum:role="SaveToCase" vellum:case_type="{closed_type}">'
              f'<case xmlns="{case}" case_id=""><close/></case></shut></actions>')
     repeat = (f'<members><name/><actions><make vellum:role="SaveToCase" vellum:case_type="visit">'
               f'<case xmlns="{case}" case_id=""><create><case_type/></create></case></make></actions></members>')
     key = "current()/../../../../name"
     prefix = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:"
     expr = f"if(string-length({key}) > 0 and string-length({key}) <= 205, concat('{prefix}', {key}), '')"
-    target = "instance('casedb')/casedb/case[@case_id = /data/selected and @case_type = 'visit']/@case_id"
+    target = f"instance('casedb')/casedb/case[@case_id = /data/selected and @case_type = '{closed_type}']/@case_id"
     model = (
         '<bind nodeset="/data/selected" type="xsd:string"/>'
         '<bind nodeset="/data/actions/shut/case/@case_id" '
@@ -551,6 +678,58 @@ def test_keyed_repeat_requires_an_earlier_root_close(manifest):
 
     assert held(close + repeat)
     assert not held(repeat + close)
+
+
+WORKER_TARGET = ("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+                 "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+
+
+def _worker_block_form(outer, inner, *, condition=False):
+    """A form whose one worker update stands in ``inner``'s rows inside ``outer``'s (each ``"count"``, a counted
+    repeat, ``"query"``, a model iteration as the form builder writes one, or None, no repeat there)."""
+    case = "http://commcarehq.org/case/transaction/v2"
+    block = ('<worker vellum:role="SaveToCase" vellum:case_type="commcare-user">'
+             f'<case xmlns="{case}" case_id="" date_modified="" user_id=""><update><visits/></update></case></worker>')
+    if condition:
+        block = f"<nova_condition_worker>{block}</nova_condition_worker>"
+    data, path, body, model = f"<nova_operations>{block}</nova_operations>", "", "", ""
+    for name, kind in (("rows", inner), ("outer", outer)):
+        if kind == "count":
+            data, path = f'<{name} jr:template="">{data}</{name}>', f"/{name}{path}"
+        elif kind == "query":
+            data = f'<{name} ids="" count="" current_index="" vellum:role="Repeat"><item>{data}</item></{name}>'
+            path = f"/{name}/item{path}"
+    for name, kind in (("outer", outer), ("rows", inner)):
+        if kind is None:
+            continue
+        prefix = "/data/outer" + ("/item" if outer == "query" else "") if name == "rows" and outer else "/data"
+        nodeset = f"{prefix}/{name}" + ("/item" if kind == "query" else "")
+        body += f'<repeat nodeset="{nodeset}"/>'
+    path = f"/data{path}/nova_operations"
+    if condition:
+        model += f'<bind nodeset="{path}/nova_condition_worker" relevant="/data/save = 1"/>'
+        path += "/nova_condition_worker"
+    model += f'<bind nodeset="{path}/worker/case/@case_id" calculate={quoteattr(WORKER_TARGET)}/>'
+    return _form(data=f"<save/>{data}", model=model, body=body)
+
+
+@pytest.mark.parametrize(("outer", "inner", "condition", "expected"), [
+    pytest.param(None, "count", False, "repeat", id="one-counted-repeat"),
+    pytest.param(None, "query", False, "repeat", id="one-model-iteration"),
+    pytest.param(None, "count", True, "repeat", id="one-repeat-under-a-condition"),
+    pytest.param("count", "count", False, "nested", id="counted-in-counted"),
+    pytest.param("count", "count", True, "nested", id="counted-in-counted-under-a-condition"),
+    pytest.param("query", "count", False, "nested", id="counted-in-a-model-iteration-row"),
+    pytest.param("count", "query", False, None, id="model-iteration-in-a-counted-row"),
+])
+def test_a_worker_update_in_a_repeat_is_decided_by_its_repeat_levels(manifest, outer, inner, condition, expected):
+    """A model iteration's container and its rows' repeat are one level, so one model iteration is one repeat; a
+    worker update two levels down is the nested class; a model iteration inside another repeat is left to its own
+    refused class."""
+    xml = _worker_block_form(outer, inner, condition=condition)
+    use, = (use for use in _uses(xml, manifest, "vellum-markup:model/instance//*@vellum:role")
+            if use.at.element.get("{http://commcarehq.org/xforms/vellum}role") == "SaveToCase")
+    assert classes.worker_record_save_to_case_shape(use) == expected
 
 def _android_callout_payload(mutation=None):
     appearance = "intent:other" if mutation == "orphan" else "intent:meter"
@@ -1433,6 +1612,11 @@ INPUT_SUITE = b"""<suite version="1">
 </suite>"""
 
 
+def _prompt_key_suite(key):
+    """``SEARCH_SUITE`` with its one Search field keyed ``key``."""
+    return SEARCH_SUITE.replace(b'key="indices.parent"', f"key={quoteattr(key)}".encode())
+
+
 def test_a_suites_search_instances_and_prompts(manifest):
     found = manifest_usage.Uses()
     manifest_usage.runtime_xml_uses(SEARCH_SUITE, "SuiteParser", manifest, "local.ccz/suite.xml", found)
@@ -1490,6 +1674,47 @@ def test_a_form_the_register_action_opens_is_reached_through_the_searching_entry
     named = INLINE_QUERY.replace("results:inline", "results:Family")
     assert classes._reached_without_a_query(register_entry(named), "results:Family") is False
 
+
+
+ENDPOINT_SUITE = """<suite version="1">
+  <entry><form>http://example.org/f</form><command id="m0-f0"><text><locale id="c"/></text></command>
+    <instance id="results:inline" src="jr://instance/remote/results:inline"/>
+    <session>{query}<datum id="case_id" nodeset="instance('results:inline')/results/case" value="./@case_id"/>
+    </session></entry>
+  <endpoint id="visit"><argument id="case_id"/><stack><push><command value="'m0'"/>{pushed}
+    <datum id="case_id" value="$case_id"/><command value="'m0-f0'"/></push></stack></endpoint>
+  {other}
+</suite>"""
+ENDPOINT_QUERY = (
+    '<query id="results:inline" value="https://example.org/case_fixture"><data key="case_id" ref="$case_id"/></query>'
+)
+ENDPOINT_MENU = '<menu id="m0"><text><locale id="m"/></text><command id="m0-f0"/></menu>'
+
+
+def test_a_deep_link_s_push_starts_its_own_frame():
+    """Contract: a deep link runs its stack on a session it starts empty (Formplayer's
+    ``MenuController.navigateToEndpoint`` builds a new menu session; Android's ``AndroidSessionWrapper.
+    executeEndpointStack``), so the form its ``<push>`` opens is reached after a query exactly where the push's steps
+    before the form's command, or the entry's own session, hold one, as a ``<create>``'s. The plausible failures: an
+    endpoint's push read as saying nothing, so a deep link into an inline search form leaves its read of the answers
+    undecided (``endpoint-inline``), and one read as holding a query it does not hold."""
+
+    def entry(query, pushed, other=""):
+        root = etree.fromstring(ENDPOINT_SUITE.format(query=query, pushed=pushed, other=other).encode())
+        [found] = [each for each in root if each.tag == "entry"]
+        return found
+
+    # Reached by the menu and by the link: each holds the query.
+    both = entry(INLINE_QUERY, ENDPOINT_QUERY, ENDPOINT_MENU)
+    assert classes._reached_without_a_query(both, "results:inline") is False
+    # Reached by the link alone: its push's query is the frame's.
+    assert classes._reached_without_a_query(entry("", ENDPOINT_QUERY), "results:inline") is False
+    assert classes._reached_without_a_query(entry("", ""), "results:inline") is True
+    # The menu reaches the form with no query, whatever the link holds.
+    assert classes._reached_without_a_query(entry("", ENDPOINT_QUERY, ENDPOINT_MENU), "results:inline") is True
+    # A push in no endpoint and on no case list still says nothing.
+    stray = "<detail-free><stack><push><command value=\"'m0-f0'\"/></push></stack></detail-free>"
+    assert classes._reached_without_a_query(entry(INLINE_QUERY, ENDPOINT_QUERY, stray), "results:inline") is None
 
 
 def test_csql_comparisons_by_what_stands_on_their_value_side(hq, manifest, core_runner):
@@ -1568,6 +1793,7 @@ class Shape:
     readings: bool = False
     media: tuple = ()
     named: bool = True  # whether the class's entry names the key (False: a use of the class the check never sees)
+    address_options: dict | None = None
     case_types: dict | None = None  # declared types, supplied beside the recorded export as a retained control's are
     # The configurations an app JSON was sent under (``App.configurations``), which a flag's class reads.
     configurations: tuple | None = None
@@ -1581,6 +1807,7 @@ class Shape:
     # Whether Nova's reader read that app (``App.read``): a corpus document's, which a class only that reader
     # settles takes as held.
     read: bool = False
+    lookup_fields: tuple = ()
     # Positive rules whose supporting class is the only one that names the marker leave other shapes unheld.
     standing: str | None = None
 
@@ -1642,6 +1869,13 @@ def _search_module(**config):
 
 def _prompt(name, **fields):
     return {"doc_type": "CaseSearchProperty", "name": name, **fields}
+
+
+# A Search prompt's choice list, which Formplayer sends the client as ``itemsetChoices`` (``QueryResponseBean``).
+OWNER_CHOICES = {
+    "doc_type": "Itemset", "instance_id": "item-list:owners",
+    "nodeset": "instance('item-list:owners')/owners_list/owners", "label": "name", "value": "id", "sort": "name",
+}
 
 
 def _default(prop, value=None):
@@ -2229,6 +2463,14 @@ def _settings_and_forms():
     def links(**link):
         return {"doc_type": "FormLink", "form_id": "f2", **link}
 
+    def automatic(requires="none", case_type="patient", *, source=QUESTIONS, several=False, subcases=()):
+        """A form of a ``case_type`` menu (choosing several cases where ``several``) whose XForm is ``source``,
+        linked automatically to a patient follow-up (``f2``)."""
+        form = {**_form_json(requires, subcases=list(subcases)), "form_links": [links(datums=[])]}
+        module = _module([form], case_type=case_type, **(multi if several else {}))
+        target = {**_form_json("case"), "unique_id": "f2"}
+        return _with_forms(_app([module, _module([target], unique_id="m2")]), f=source, f2=QUESTIONS)
+
     translated_icon = "jr://file/commcare/image/mapped.png"
 
     def icon_profile(languages, carrier):
@@ -2263,6 +2505,16 @@ def _settings_and_forms():
     case_id = "instance('commcaresession')/session/data/case_id"
     workflow = "/modules/0/forms/0/post_form_workflow"
     translations = "schema:Application.translations"
+    def generated_case_image(key):
+        rule = {"model": "case", "field": "status", "format": "enum-image", "enum": [{"key": "active"}]}
+        detail = {"doc_type": "DetailPair", "short": {"doc_type": "Detail", "columns": [rule]}}
+        return _app([_module(case_type="person", case_details=detail)],
+                    translations={"en": {key: "jr://file/commcare/image/patient.png"}})
+
+    def navigation_icon(value):
+        return _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
+                    translations={"en": {"modules.m0.icon": value}})
+
     return {
         # Application and settings
         "application-and-settings/34p-hq-build-spec-below-nova-s-floor": (
@@ -2298,28 +2550,66 @@ def _settings_and_forms():
             refused("app", app(langs=["en", "fr", "en"]), "schema:Application.langs", "/langs"),
             accepted("app", app(langs=["en", "pt-br"]), "schema:Application.langs", "/langs"),
         ),
+        "application-and-settings/translations-generated-case-image": (
+            refused("app", generated_case_image("m0.case_short.case_status_1.enum.kactive"),
+                    translations, "/translations"),
+            accepted("app", generated_case_image("m0.search_short.case_status_1.enum.kactive"),
+                     translations, "/translations", standing=manifest_usage.HELD),
+        ),
+        "application-and-settings/translations-generated-navigation-icon-address": (
+            refused("app", navigation_icon("https://example.invalid/icon.png"), translations, "/translations"),
+            refused("app", navigation_icon("https://example.invalid/icon.png\rsource note"), translations, "/translations"),
+            accepted("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+        ),
+        "application-and-settings/translations-generated-navigation-relative-icon-address": (
+            refused("app", navigation_icon("./clinic.png"), translations, "/translations"),
+            accepted("app", navigation_icon("clinic.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+        ),
+        "application-and-settings/translations-generated-navigation-unresolved-icon-address": (
+            refused("app", navigation_icon("not-an-installation-file"), translations, "/translations"),
+            refused("app", navigation_icon("/hq/multimedia/file/missing.png"), translations, "/translations"),
+            refused("app", navigation_icon("jr://unmapped/icon.png"), translations, "/translations"),
+            # A mapped key no ordinary carrier requests leaves the release with HQ's pruning.
+            refused("app", {**navigation_icon("commcare/image/pruned.png"),
+                            "multimedia_map": {"commcare/image/pruned.png": {"media_type": "CommCareImage"}}},
+                    translations, "/translations"),
+            accepted("app", navigation_icon("http://example.invalid/icon.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+            accepted("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+            accepted("app", navigation_icon("jr://file/commcare/image/missing.png\rnote"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+        ),
+        "application-and-settings/translations-generated-navigation-local-address-without-file": (
+            refused("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations"),
+            accepted("app", navigation_icon("https://example.invalid/icon.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+        ),
         "application-and-settings/translations-generated-menu-icon-without-mapping": (
             refused("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                     translations={"en": {"modules.m0.icon": "jr://file/commcare/image/missing.png"}}),
                     translations, "/translations"),
+            refused("app", navigation_icon("jr://file/commcare/image/missing.png\rnote"), translations, "/translations"),
             accepted("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                      translations={"en": {"modules.m0.icon": "http://example.invalid/icon.png"}}),
-                     translations, "/translations"),
+                     translations, "/translations", standing=manifest_usage.HELD),
             accepted("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                      multimedia_map={"jr://file/commcare/image/mapped.png": {"multimedia_id": "supplied"}},
                      translations={"en": {"modules.m0.icon": "jr://file/commcare/image/mapped.png"}}),
-                     translations, "/translations"),
+                     translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-generated-menu-audio-only-in-media-map": (
             refused("app", audio_profile(), translations, "/translations"),
-            accepted("app", audio_profile(carrier="en"), translations, "/translations"),
-            accepted("app", audio_profile(carrier="fr"), translations, "/translations"),
+            accepted("app", audio_profile(carrier="en"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", audio_profile(carrier="fr"), translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-generated-menu-audio-outside-installation-languages": (
             refused("app", audio_profile(["en"], "fr"), translations, "/translations"),
-            accepted("app", audio_profile(["en"], "en"), translations, "/translations"),
-            accepted("app", audio_profile(["en", "fr"], "fr"), translations, "/translations"),
-            accepted("app", audio_profile(["fr"], "fr"), translations, "/translations"),
+            accepted("app", audio_profile(["en"], "en"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", audio_profile(["en", "fr"], "fr"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", audio_profile(["fr"], "fr"), translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-generated-menu-icon-only-in-media-map": (
             refused("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
@@ -2329,19 +2619,19 @@ def _settings_and_forms():
                     translations, "/translations"),
             accepted("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                      translations={"en": {"modules.m0.icon": "jr://file/commcare/image/mapped.png"}}),
-                     translations, "/translations"),
+                     translations, "/translations", standing=manifest_usage.HELD),
             unsettled("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png",
                                                         "fr": "jr://file/commcare/image/mapped.png"})],
                      langs=["en", "fr"], multimedia_map={"jr://file/commcare/image/mapped.png": {
                          "media_type": "CommCareImage", "multimedia_id": "mapped-image"
                      }}, translations={"en": {"modules.m0.icon": "jr://file/commcare/image/mapped.png"}}),
-                     translations, "/translations"),
+                     translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-generated-menu-icon-outside-installation-languages": (
             refused("app", icon_profile(["en"], "fr"), translations, "/translations"),
-            accepted("app", icon_profile(["en"], "en"), translations, "/translations"),
-            accepted("app", icon_profile(["en", "fr"], "fr"), translations, "/translations"),
-            accepted("app", icon_profile(["fr"], "fr"), translations, "/translations"),
+            accepted("app", icon_profile(["en"], "en"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", icon_profile(["en", "fr"], "fr"), translations, "/translations", standing=manifest_usage.HELD),
+            accepted("app", icon_profile(["fr"], "fr"), translations, "/translations", standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-key-that-is-no-locale-record-under-its-own-name": (
             refused("app", app(translations={"en": {" home.start": "Begin"}}), translations, "/translations"),
@@ -2500,7 +2790,7 @@ def _settings_and_forms():
                 subcases,
             ),
             accepted(
-                "app", _app([_module([_form_json(subcases=[_subcase()])])]), "schema:FormActions.subcases", subcases
+                "app", _app([_module([_form_json(subcases=[_subcase()])])]), "schema:FormActions.subcases", subcases, standing=manifest_usage.HELD
             ),
         ),
         "forms-and-case-writes/subcases-reference-id-any-other-value": (
@@ -2514,7 +2804,62 @@ def _settings_and_forms():
                 "app",
                 _app([_module([_form_json(subcases=[_subcase(reference_id="")])])]),
                 "schema:FormActions.subcases",
-                subcases,
+                subcases, standing=manifest_usage.HELD,
+            ),
+        ),
+        "forms-and-case-writes/subcases-reference-id-unicode-writer": (
+            refused(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="métrique")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            accepted(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="mother")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+                standing=manifest_usage.HELD,
+            ),
+        ),
+        "forms-and-case-writes/subcases-reference-id-invalid-xml-name": (
+            refused(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="parent/region")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            refused(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="not a name")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            accepted(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="mother")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+        ),
+        "forms-and-case-writes/subcases-ineffective-reference-id-invalid-xml-name": (
+            refused(
+                "app", _app([_module([_form_json("none", subcases=[_subcase(reference_id="parent/region")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            accepted(
+                "app", _app([_module([_form_json("none", subcases=[_subcase(reference_id="mother")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+        ),
+        "forms-and-case-writes/subcases-reference-id-invalid-name": (
+            refused(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id=123)])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            accepted(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="mother")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+        ),
+        "forms-and-case-writes/subcases-reference-id-outside-android-floor": (
+            refused(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="ʰ")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            accepted(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="Ωhome")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
             ),
         ),
         "forms-and-case-writes/subcases-relationship-extension": (
@@ -3102,6 +3447,34 @@ def _settings_and_forms():
                 "schema:Form.form_links",
                 "/modules/0/forms/0/form_links",
             ),
+            # An automatic link: HQ writes a datum it fills from nothing as the session's value of its own id,
+            # which a registration's session does not hold, with or without a Save to Case create of its type.
+            refused("app", automatic(), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
+            refused(
+                "app",
+                automatic(source=SAVE_TO_CASE_FORM),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
+            # A follow-up of another type that creates no patient: its session's case_id, the household, fills the
+            # datum's place, so Web Apps lists patients and Android opens the destination on the household
+            # (``automatic-form-link-reading-the-form-s-own-case-of-another-type``), not this entry's empty case.
+            accepted("app", automatic("case", "household"), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
+            # The same follow-up making a patient in a repeat, which HQ gives no session value, is no such link.
+            refused(
+                "app",
+                automatic("case", "household", subcases=[_subcase(case_type="patient", repeat_context="/data/rep")]),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
+            # Matched by type to the follow-up's own case, and the place of a Save to Case create's own entry.
+            accepted("app", automatic("case"), "schema:Form.form_links", "/modules/0/forms/0/form_links"),
+            accepted(
+                "app",
+                automatic("case", "household", source=SAVE_TO_CASE_FORM),
+                "schema:Form.form_links",
+                "/modules/0/forms/0/form_links",
+            ),
         ),
         "forms-and-case-writes/form-links-datums-with-other-names-or-on-a-module-target": (
             refused(
@@ -3361,6 +3734,10 @@ def _advanced_actions():
     to_household = {"case_indices": [_index("load_household_0")]}
     # A child menu under a basic case-selecting root of the same type: HQ gives its load the root's ``case_id``.
     root = _module([_form_json("case")], unique_id="r")
+    automatic_root = _advanced_app([_load("load_patient_0", auto_select={
+        "doc_type": "AutoSelectCase", "mode": "raw", "value_key": "'parent-case'",
+    })], unique_id="r")["modules"][0]
+    automatic_root["forms"][0]["unique_id"] = "root-form"
     child_menu = {"root_module_id": "r"}
     renamed_index = "/modules/1/forms/0/actions/open_cases/0/case_indices/0/tag"
     question = {"relationship": "question", "relationship_question": "/data/q"}
@@ -3767,6 +4144,17 @@ def _advanced_actions():
                 "schema:CaseIndex.tag",
                 renamed_index,
             ),
+            accepted(
+                "app",
+                _advanced_app(
+                    [_load("load_patient_0")],
+                    [_open("open_visit_0", case_indices=[_index("load_patient_0")])],
+                    modules_before=[automatic_root],
+                    **child_menu,
+                ),
+                "schema:CaseIndex.tag",
+                renamed_index,
+            ),
         ),
         "forms-and-case-writes/caseindex-relationship-question-inside-a-repeat": (
             refused(
@@ -3939,7 +4327,10 @@ def _search_and_menus():
     def plain(**module):
         return _module(unique_id=module.pop("unique_id", "p"), **module)
 
-    def icon_action(endpoint="visit", *, automatic=True, requires="case", grouping=None, template="custom", complete=True):
+    def icon_action(
+        endpoint="visit", *, automatic=True, requires="case", grouping=None,
+        template="custom", complete=True, body_action=None,
+    ):
         target = {**_form_json(requires), "session_endpoint_id": "visit"}
         label = "Pragma-Submit-Automatically" if automatic else "survey-label"
         icon = _column(fmt="clickable-icon", endpoint_action_id=endpoint)
@@ -3955,6 +4346,10 @@ def _search_and_menus():
             else:
                 icon.update(grid_x=0, grid_y=0, width=12, height=1)
                 fields = [_column("notes", grid_x=0, grid_y=1, width=12, height=1)]
+                if body_action:
+                    fields = [{**icon, "grid_y": 1}]
+                    if body_action == "no-heading-action":
+                        icon = _column("heading", grid_x=0, grid_y=0, width=12, height=1)
             app = columns_app(
                 icon,
                 *fields,
@@ -4021,6 +4416,8 @@ def _search_and_menus():
     module_input = ("instance-scheme:search-input", "/modules/0/module_filter")
     search_input = "instance('search-input:results')/input/field"
     legacy_input = "instance('search-input')/input/field"
+    # A search with a field, on its own screen: one HQ offers (``util.py::module_offers_search``).
+    searched = {"doc_type": "CaseSearch", "properties": [_prompt("village")]}
     return {
         # Case search
         "case-search/a-server-order-naming-a-property-nova-reserves": (
@@ -4035,6 +4432,7 @@ def _search_and_menus():
                 search(_search_module(default_properties=[_default("commcare_sort", "'-@status:exact,+priority,+hq_user_id:exact'")])),
                 "schema:DefaultCaseSearchProperty.property",
                 f"{config}/default_properties/0/property",
+                standing=manifest_usage.HELD,
             ),
             refused(
                 "app",
@@ -4062,6 +4460,7 @@ def _search_and_menus():
                 ),
                 "schema:CaseSearchCustomSortProperty.property_name",
                 f"{config}/custom_sort_properties/1/property_name",
+                standing=manifest_usage.HELD,
             ),
         ),
         "case-search/a-related-record-property-only-devices-hold": (
@@ -4106,6 +4505,7 @@ def _search_and_menus():
                 search(_search_module(default_properties=[_default("commcare_sort", "'+hq_user_id:exact'")])),
                 "schema:DefaultCaseSearchProperty.property",
                 f"{config}/default_properties/0/property",
+                standing=manifest_usage.HELD,
             ),
             refused(
                 "app",
@@ -4128,6 +4528,7 @@ def _search_and_menus():
                 )),
                 "schema:CaseSearchCustomSortProperty.property_name",
                 f"{config}/custom_sort_properties/0/property_name",
+                standing=manifest_usage.HELD,
             ),
         ),
         "case-search/instance-name-containing-casedb-ledgerdb-fixture-or-session": (
@@ -4140,19 +4541,19 @@ def _search_and_menus():
             accepted("app", search(_search_module(instance_name="Recherche_été2")), "schema:CaseSearch.instance_name", f"{config}/instance_name"),
         ),
         "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": (
-            refused(
+            *(refused(
                 "app",
-                search(_search_module(default_properties=[_default("commcare_sort", "concat('a', 'b')")])),
+                search(_search_module(default_properties=[_default(key, "concat('a', 'b')")])),
                 "schema:CaseSearch.default_properties",
                 f"{config}/default_properties",
-                readings=True,
-            ),
+                standing=manifest_usage.HELD, readings=True,
+            ) for key in ("commcare_sort","case_type","x_commcare_custom_related_case_property")),
             accepted(
                 "app",
                 search(_search_module(default_properties=[_default("commcare_sort", "'name'")])),
                 "schema:CaseSearch.default_properties",
                 f"{config}/default_properties",
-                readings=True,
+                standing=manifest_usage.HELD, readings=True,
             ),
         ),
         "case-search/an-x-commcare-custom-related-case-property-entry-together-with": (
@@ -4187,6 +4588,50 @@ def _search_and_menus():
                 ),
                 "schema:DefaultCaseSearchProperty.property",
                 f"{config}/default_properties/0/property",
+            ),
+        ),
+        "case-search/x-commcare-custom-related-case-property-in-two-default-filters": (
+            *(refused(
+                "app",
+                search(_search_module(default_properties=[
+                    _default("x_commcare_custom_related_case_property", first),
+                    _default("x_commcare_custom_related_case_property", second),
+                ])),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/1/property",
+            ) for first, second in (("'care'", "'care'"), ("''", "'care'"), ("'care'", "concat('a', 'b')"))),
+            accepted(
+                "app",
+                search(_search_module(default_properties=[
+                    _default("status", "'open'"),
+                    _default("x_commcare_custom_related_case_property", "'care'"),
+                ])),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/1/property",
+            ),
+            # Another default filter beside the two keyed so is in no such class.
+            accepted(
+                "app",
+                search(_search_module(default_properties=[
+                    _default("status", "'open'"),
+                    _default("x_commcare_custom_related_case_property", "'care'"),
+                    _default("x_commcare_custom_related_case_property", "'other'"),
+                ])),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/0/property",
+            ),
+            # Beside the dedicated setting the key is the together-with entry's.
+            accepted(
+                "app",
+                search(_search_module(
+                    custom_related_case_property="care",
+                    default_properties=[
+                        _default("x_commcare_custom_related_case_property", "'care'"),
+                        _default("x_commcare_custom_related_case_property", "'other'"),
+                    ],
+                )),
+                "schema:DefaultCaseSearchProperty.property",
+                f"{config}/default_properties/1/property",
             ),
         ),
         "case-search/default-properties-entry-keyed-x-commcare-data-registry": (
@@ -4389,6 +4834,60 @@ def _search_and_menus():
                 f"{prompts}/name",
             ),
         ),
+        "case-search/legacy-address-input-without-address-appearance": (
+            refused(
+                "app",
+                search(_search_module(properties=[_prompt("place", appearance="barcode_scan", input_="address")])),
+                "schema:CaseSearchProperty.input_",
+                f"{prompts}/input_",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[_prompt("place", input_="address")])),
+                "schema:CaseSearchProperty.input_",
+                f"{prompts}/input_",
+            ),
+        ),
+        "case-search/legacy-address-input-kept-as-address-appearance": (
+            refused("app", search(_search_module(properties=[_prompt("café", input_="address")])),
+                    "schema:CaseSearchProperty.input_", f"{prompts}/input_"),
+            accepted("app", search(_search_module(properties=[_prompt("1site", input_="address")])),
+                     "schema:CaseSearchProperty.input_", f"{prompts}/input_", standing=manifest_usage.REFUSED),
+        ),
+        "case-search/address-picker-redundant-input": (
+            refused("app", search(_search_module(properties=[_prompt("-", appearance="address", input_="address")])),
+                    "schema:CaseSearchProperty.input_", f"{prompts}/input_"),
+            accepted("app", search(_search_module(properties=[_prompt("home", input_="address")])),
+                     "schema:CaseSearchProperty.input_", f"{prompts}/input_", standing=manifest_usage.HELD),
+        ),
+        "case-search/address-picker-name-begins-with-a-digit": (
+            refused(
+                "app",
+                search(_search_module(properties=[_prompt("1site", input_="address", appearance="address")])),
+                "schema:CaseSearchProperty.appearance",
+                f"{prompts}/appearance",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[_prompt("site1", input_="address", appearance="address")])),
+                "schema:CaseSearchProperty.appearance",
+                f"{prompts}/appearance",
+            ),
+        ),
+        "case-search/address-picker-name-web-apps-cannot-select": (
+            *(refused("app", search(_search_module(properties=[_prompt(name, appearance="address", **fields)])),
+                      "schema:CaseSearchProperty.appearance", f"{prompts}/appearance")
+              for name, fields in (("-1home", {}), ("home.address", {}), ("home address", {}), ("a:b", {}),
+                                   ("home.address", {"input_": "address"}),
+                                   ("home.address", {"receiver_expression": "home-city"}),
+                                   ("home.address", {"itemset": {"doc_type": "Itemset", "nodeset": "x"}}))),
+            # A leading digit, a check and another input are other classes'; a plain identifier holds.
+            *(accepted("app", search(_search_module(properties=[_prompt(name, appearance="address", **fields)])),
+                       "schema:CaseSearchProperty.appearance", f"{prompts}/appearance")
+              for name, fields in (("1home", {}), ("home", {}), ("été", {}), ("-", {}), ("--x", {}),
+                                   ("home.address", {"input_": "select1"}),
+                                   ("home.address", {"validations": [{"doc_type": "Assertion", "test": "true()"}]}))),
+        ),
         "case-search/appearance-address-with-required-or-validations": (
             refused(
                 "app",
@@ -4430,9 +4929,31 @@ def _search_and_menus():
             ),
         ),
         "case-search/additional-record-type-without-menu": (
+            accepted(
+                "app",
+                search(
+                    {**_search_module(additional_case_types=["household", "retired"]), "case_type": ""},
+                    _module(case_type="household"),
+                ),
+                "schema:CaseSearch.additional_case_types",
+                f"{config}/additional_case_types",
+            ),
             refused(
                 "app",
-                search(_search_module(additional_case_types=["patient", "household"])),
+                search(
+                    {**_search_module(additional_case_types=["household", "retired"]),
+                     "case_type": "", "doc_type": "AdvancedModule"},
+                    _module(case_type="household"),
+                ),
+                "schema:CaseSearch.additional_case_types",
+                f"{config}/additional_case_types",
+            ),
+            refused(
+                "app",
+                search(
+                    _search_module(additional_case_types=["facility", "household"]),
+                    _module(case_type="facility"),
+                ),
                 "schema:CaseSearch.additional_case_types",
                 f"{config}/additional_case_types",
             ),
@@ -4442,6 +4963,18 @@ def _search_and_menus():
                     _search_module(additional_case_types=["patient", "household"]),
                     _module(case_type="household"),
                 ),
+                "schema:CaseSearch.additional_case_types",
+                f"{config}/additional_case_types",
+            ),
+            accepted(
+                "app",
+                search(_search_module(additional_case_types=["patient", "household"])),
+                "schema:CaseSearch.additional_case_types",
+                f"{config}/additional_case_types",
+            ),
+            accepted(
+                "app",
+                search(_search_module(additional_case_types=["household", "visit"])),
                 "schema:CaseSearch.additional_case_types",
                 f"{config}/additional_case_types",
             ),
@@ -4457,7 +4990,43 @@ def _search_and_menus():
                 "app",
                 search(_search_module(properties=[
                     _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
-                    _prompt("region", group_key="unknown"),
+                    _prompt("region", group_key="malformed\u0000heading"),
+                ])),
+                "schema:CaseSearchProperty.group_key",
+                f"{config}/properties/1/group_key",
+            ),
+            refused(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("ward#older", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="g"),
+                ])),
+                "schema:CaseSearchProperty.group_key",
+                f"{prompts}/group_key",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("ward=older#", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="g"),
+                ])),
+                "schema:CaseSearchProperty.group_key",
+                f"{prompts}/group_key",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="ward\nolder"),
+                ])),
+                "schema:CaseSearchProperty.group_key",
+                f"{config}/properties/1/group_key",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="legacy=ward"),
                 ])),
                 "schema:CaseSearchProperty.group_key",
                 f"{config}/properties/1/group_key",
@@ -4472,33 +5041,49 @@ def _search_and_menus():
                 f"{config}/properties/1/group_key",
             ),
         ),
-        "case-search/search-group-shares-its-display-key-with-a-field": (
+        "case-search/search-heading-name-or-key-outside-nova-s-grammar": (
+            refused(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("ward=older", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="g"),
+                ])),
+                "schema:CaseSearchProperty.name",
+                f"{prompts}/name",
+            ),
             refused(
                 "app",
                 search(_search_module(properties=[
                     _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
-                    _prompt("region", group_key="g", hidden=True),
-                    _prompt("next", is_group=True, group_key="next", label={"en": "Next"}),
-                    _prompt("g", group_key="next", label={"en": "Account code"}),
+                    _prompt("region", group_key="ward\nolder"),
                 ])),
                 "schema:CaseSearchProperty.group_key",
-                f"{config}/properties/0/group_key",
+                f"{config}/properties/1/group_key",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("ward#older", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("region", group_key="g"),
+                ])),
+                "schema:CaseSearchProperty.name",
+                f"{prompts}/name",
             ),
             accepted(
                 "app",
                 search(_search_module(properties=[
                     _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
-                    _prompt("region", group_key="g", hidden=True),
-                ]), _search_module(properties=[_prompt("g")])),
+                    _prompt("region", group_key="g"),
+                ])),
                 "schema:CaseSearchProperty.group_key",
-                f"{config}/properties/0/group_key",
+                f"{config}/properties/1/group_key",
             ),
         ),
         "case-search/search-group-heading-unreadable": (
             refused(
                 "app",
                 search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": ""}),
+                    _prompt("g", is_group=True, group_key="g", label={"en": {"words": "Group"}}),
                     _prompt("region", group_key="g"),
                 ])),
                 "schema:CaseSearchProperty.label",
@@ -4507,7 +5092,7 @@ def _search_and_menus():
             accepted(
                 "app",
                 search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("g", is_group=True, group_key="g", label={"en": ""}),
                     _prompt("region", group_key="g"),
                 ])),
                 "schema:CaseSearchProperty.label",
@@ -4535,6 +5120,7 @@ def _search_and_menus():
                 search(_search_module(properties=[_prompt("dob", allow_blank_value=True)])),
                 "schema:CaseSearchProperty.allow_blank_value",
                 f"{prompts}/allow_blank_value",
+                standing=manifest_usage.HELD,
             ),
         ),
         "case-search/allow-blank-value-on-a-prompt-named-owner-id": (
@@ -4556,20 +5142,53 @@ def _search_and_menus():
                 "schema:CaseSearchProperty.allow_blank_value",
                 f"{prompts}/allow_blank_value",
             ),
+            # A hidden owner an address picker's box ticks sends the blank once it draws again, which a prompt
+            # with choices does after each answer (``query.js::notifyFieldChange``), and a text prompt never does.
+            refused(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("owner_id", hidden=True, allow_blank_value=True, receiver_expression="home-region",
+                            input_="select1", itemset=OWNER_CHOICES),
+                    _prompt("home", appearance="address", exclude=True, allow_blank_value=True),
+                ])),
+                "schema:CaseSearchProperty.allow_blank_value",
+                f"{prompts}/allow_blank_value",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("owner_id", hidden=True, allow_blank_value=True, receiver_expression="home-region"),
+                    _prompt("home", appearance="address", exclude=True, allow_blank_value=True),
+                ])),
+                "schema:CaseSearchProperty.allow_blank_value",
+                f"{prompts}/allow_blank_value",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("owner_id", hidden=True, allow_blank_value=True, receiver_expression="home-region",
+                            input_="select1", itemset=OWNER_CHOICES),
+                    _prompt("home", appearance="address", exclude=True),
+                ])),
+                "schema:CaseSearchProperty.allow_blank_value",
+                f"{prompts}/allow_blank_value",
+            ),
         ),
         "case-search/name-check-allows-both-quote-delimiters": tuple(
-            verdict(
+            Shape(
                 "app", guarded_name_check(checked, pattern, **options),
-                "schema:Assertion.test", f"{prompts}/validations/0/test",
+                "schema:Assertion.test", f"{prompts}/validations/0/test", matches, standing=manifest_usage.HELD,
             )
-            for verdict, checked, pattern, options in [
-                (refused, "village", "^[a-z]+$", {}),
-                (refused, "client_name", "^.+$", {}),
-                (refused, "client_name", "^[a-z].*$", {}),
-                (accepted, "client_name", "^[a-z]+$", {}),
-                (accepted, "client_name", "^[a-z].*$", {"property_name": "village"}),
-                (accepted, "client_name", "^.+$", {"text": {"en": "Check the name"}}),
-                (accepted, "client_name", "^.+$", {"property_name": "village"}),
+            for matches, checked, pattern, options in [
+                (True, "village", "^[a-z]+$", {}),
+                (True, "client_name", "^.+$", {}),
+                (True, "client_name", "^[a-z].*$", {}),
+                (False, "client_name", "^[a-z]+$", {}),
+                (False, "client_name", "^[a-z].*$", {"property_name": "village"}),
+                (True, "client_name", "^.+$", {"text": {"en": "Check the name"}}),
+                (True, "client_name", "^[A-Z].*$", {}),
+                (True, "client_name", "^[A-Z].*$", {"text": {"en": "Check the name"}}),
+                (False, "client_name", "^.+$", {"property_name": "village"}),
             ]
         ),
         "case-search/validations-1": (
@@ -4668,13 +5287,24 @@ def _search_and_menus():
                 (accepted, "home-wide-extra", "address"),
                 (accepted, "home-region", "address"),
                 (accepted, "home||city", "address"),
+                (accepted, "home-city name", "address"),
+                (accepted, "space topic-region", "address"),
+                (refused, "home.bad[pattern]-region", "address"),
             )
         ) + (
-            refused("app", search(_search_module(properties=[
+            accepted("app", search(_search_module(properties=[
                 _prompt("village", receiver_expression="home-city-extra"),
                 _prompt("district", receiver_expression="home-city"),
                 _prompt("home", appearance="address", exclude=True),
             ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression"),
+        ),
+        "case-search/address-picker-receiver-on-a-search-screen": tuple(
+            make("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression="home-city-extra"),
+                _prompt("district", receiver_expression=other),
+                _prompt("home", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression", standing=manifest_usage.HELD)
+            for make, other in ((refused, "home-city"), (accepted, "home-region"))
         ),
         "case-search/address-receiver-uses-a-reserved-component-name": tuple(
             make(
@@ -4710,6 +5340,38 @@ def _search_and_menus():
                 (accepted, "home", None),
             )
         ),
+        "case-search/address-subscription-prevents-web-search-from-opening": tuple(
+            make("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression=receiver),
+                _prompt("home", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression")
+            for make, receiver in (
+                (refused, "textchange-region"),
+                (refused, "home mousewheel-region"),
+                (accepted, "home-region"),
+            )
+        ),
+        "case-search/address-receiver-combined-event-subscriptions": tuple(
+            make("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression=receiver),
+                _prompt("home", appearance="address", exclude=True),
+                _prompt("office", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression",
+                standing=manifest_usage.HELD)
+            for make, receiver in ((refused, "home office-region"), (accepted, "home-region"))
+        ),
+        "case-search/address-receiver-dormant-subscription": tuple(
+            make("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression=receiver),
+                _prompt("home", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression",
+                standing=manifest_usage.HELD)
+            for make, receiver in (
+                (refused, "office clinic-region"),
+                (refused, "space topic-region"),
+                (accepted, "home clinic-region"),
+            )
+        ),
         "case-search/address-receiver-single-choice-lookup-position": tuple(
             make(
                 "app",
@@ -4719,11 +5381,17 @@ def _search_and_menus():
                 ])),
                 "schema:CaseSearchProperty.receiver_expression",
                 f"{prompts}/receiver_expression",
+                standing=manifest_usage.HELD,
+                address_options={f"{prompts}/receiver_expression": choices} if choices is not None else None,
             )
-            for make, input_, receiver in (
-                (refused, "select1", "home-region"),
-                (accepted, "select", "home-region"),
-                (accepted, "select1", "away-region"),
+            for make, input_, receiver, choices in (
+                (refused, "select1", "home-region", [("d1", "Upper"), ("d2", "Lower")]),
+                (refused, "select1", "home-region", [("1", "Upper"), ("0", "Lower")]),
+                (refused, "select1", "home-region", [("4", "Same"), ("7", "Same")]),
+                (refused, "select1", "home-region", [("0", "Same"), ("-1", "Same")]),
+                (refused, "select1", "home-region", None),
+                (accepted, "select", "home-region", None),
+                (accepted, "select1", "away-region", None),
             )
         ),
         "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": tuple(
@@ -4734,10 +5402,16 @@ def _search_and_menus():
                 f"{prompts}/receiver_expression",
             )
             for make, fields in (
-                (refused, {"appearance": "barcode_scan"}),
                 (refused, {"input_": "daterange"}),
-                # the date input HQ's page shows over a stored address appearance
-                (refused, {"appearance": "address", "input_": "date"}),
+                (refused, {"input_": "date"}),
+                # a barcode field with a choice list, whose receiver HQ's build writes
+                (refused, {"appearance": "barcode_scan", "itemset": {"doc_type": "Itemset", "nodeset": "x"}}),
+                # HQ's build writes no receiver beside a stored appearance and no choice list: INERT
+                (accepted, {"appearance": "barcode_scan"}),
+                (accepted, {"appearance": "address", "input_": "date"}),
+                (accepted, {"appearance": "barcode_scan", "input_": "date"}),
+                (accepted, {"appearance": "barcode_scan", "input_": "daterange"}),
+                (accepted, {"appearance": "address"}),
                 (accepted, {}),  # a plain text field
                 # a selection's lookup choice shows over a stored barcode appearance
                 (
@@ -4756,6 +5430,7 @@ def _search_and_menus():
                 search(_search_module(properties=fields)),
                 "schema:CaseSearchProperty.receiver_expression",
                 f"{config}/properties/1/receiver_expression",
+                standing=manifest_usage.HELD,
             )
             for make, fields in (
                 (refused, [
@@ -4841,6 +5516,16 @@ def _search_and_menus():
                 for name in ("endpoint_id", "data_registry", "x_commcare_endpoint_id_extra", '"x_commcare_data_registry"')
             ),
             *(
+                refused("app", search(_search_module(**setting)),
+                        "schema:DefaultCaseSearchProperty.property", f"{config}/default_properties/0/property")
+                for setting in (
+                    {"default_properties": [_default("commcare_sort", "'++priority:phonetic'")]},
+                    {"default_properties": [_default("commcare_sort", "'++priority:unknown'")],
+                     "custom_sort_properties": [{"doc_type": "CaseSearchCustomSortProperty",
+                                                  "property_name": "priority", "sort_type": "exact"}]},
+                )
+            ),
+            *(
                 accepted(
                     "app", search(_search_module(**setting)),
                     "schema:DefaultCaseSearchProperty.property", f"{config}/default_properties/0/property",
@@ -4852,14 +5537,10 @@ def _search_and_menus():
                          "properties": [_prompt(name)]}
                         for name in ("commcare_sort", "x_commcare_endpoint_id", "x_commcare_data_registry")
                     ),
-                    {"default_properties": [_default("commcare_sort", "'++priority:phonetic'")]},
                     {"default_properties": [_default("commcare_sort", "'++priority:unknown'"),
                                             _default("commcare_sort", "'+priority::ignored'")]},
                     {"default_properties": [_default("commcare_sort", "'++priority:unknown'")],
                      "case_search_endpoint_id": 7},
-                    {"default_properties": [_default("commcare_sort", "'++priority:unknown'")],
-                     "custom_sort_properties": [{"doc_type": "CaseSearchCustomSortProperty",
-                                                  "property_name": "priority", "sort_type": "exact"}]},
                 )
             ),
         ),
@@ -4897,12 +5578,15 @@ def _search_and_menus():
                 _app([plain(), plain(unique_id="s"), plain(unique_id="c", root_module_id="p")]),
                 "schema:Application.modules",
                 "/modules",
+                standing=manifest_usage.HELD,
             ),
+            # A child in the run after its parent is the ordinary order ``application-and-settings/modules`` holds.
             accepted(
                 "app",
                 _app([plain(), plain(unique_id="c", root_module_id="p"), plain(unique_id="s")]),
                 "schema:Application.modules",
                 "/modules",
+                standing=manifest_usage.HELD,
             ),
         ),
         "menus-and-case-lists/module-unique-id-missing": (
@@ -5172,6 +5856,14 @@ def _search_and_menus():
             ),
         ),
         "menus-and-case-lists/clickable-icon-with-an-unusable-form-endpoint": (
+            refused(
+                "app", icon_action(grouping="parent", body_action="no-heading-action"),
+                "format:clickable-icon", f"{short}/columns/1/format",
+            ),
+            unsettled(
+                "app", icon_action(grouping="parent", body_action="paired"),
+                "format:clickable-icon", f"{short}/columns/1/format",
+            ),
             refused(
                 "app", icon_action(grouping="parent/@case_type"), "format:clickable-icon", f"{short}/columns/0/format",
             ),
@@ -5738,7 +6430,16 @@ def _search_and_menus():
                 ),
                 "schema:Detail.case_tile_group",
                 f"{short}/case_tile_group",
+                standing=manifest_usage.HELD,
             ),
+        ),
+        "menus-and-case-lists/case-tile-group-header-rows-outside-core-integer": tuple(
+            make("app", columns_app(_column(grid_x=0, grid_y=0, width=12, height=1), short={
+                "case_tile_template": "custom",
+                "case_tile_group": {"index_identifier": "parent", "header_rows": count},
+            }), "schema:CaseTileGroupConfig.header_rows", f"{short}/case_tile_group/header_rows")
+            for make, count in ((refused, 2_147_483_648), (refused, -2_147_483_649),
+                                (accepted, 2_147_483_647), (accepted, -2_147_483_648), (accepted, 0))
         ),
         "menus-and-case-lists/custom-tile-cell-outside-the-grid": (
             refused(
@@ -6018,6 +6719,7 @@ def _search_and_menus():
                 ),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app",
@@ -6029,6 +6731,7 @@ def _search_and_menus():
                 ),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
         ),
         "menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case": (
@@ -6037,28 +6740,50 @@ def _search_and_menus():
                 _app([plain(forms=[_form_json("none")], case_list_form={"form_id": "r"})]),
                 "schema:CaseListForm.form_id",
                 "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app",
                 _app([plain(forms=[_form_json("case")], case_list_form={"form_id": "r"})]),
                 "schema:CaseListForm.form_id",
                 "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
         ),
         "menus-and-case-lists/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile": (
             refused(
                 "app",
                 columns_app(
-                    put_in_root=True, case_list_form={"form_id": "r"}, short={"case_tile_template": "person_simple"}
+                    put_in_root=True, case_list_form={"form_id": "r"}, short={"case_tile_template": "custom"}
                 ),
                 "schema:CaseListForm.form_id",
                 "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app",
                 columns_app(case_list_form={"form_id": "r"}, short={"case_tile_template": "person_simple"}),
                 "schema:CaseListForm.form_id",
                 "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app",
+                columns_app(
+                    put_in_root=True, case_list_form={"form_id": "r"}, short={"case_tile_template": "person_simple"}
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
+            ),
+            refused(
+                "app",
+                columns_app(
+                    put_in_root=True, case_list_form={"form_id": "r"}, short={"case_tile_template": "icon_text_grid"}
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
         ),
         "menus-and-case-lists/case-list-form-return-search-needs-the-created-case": (
@@ -6496,6 +7221,81 @@ def _search_and_menus():
             ),
             accepted("app", read_in_slot(f"count({legacy_input}) > 0"), *module_input, readings=True),
         ),
+        # On a menu whose own search runs on its own screen, the case list's filter, the search button's condition
+        # and the form context line read the answers before a search loads them; a column and a detail tab's
+        # nodeset filter are in the search results detail, and a menu that offers no search or an inline one is
+        # not the walked circumstance.
+        "expressions-and-data/search-input-results-read-before-a-search-loads-it": (
+            refused(
+                "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"},
+                                            search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            refused(
+                "app", _app([_detail_module(search_config={
+                    **searched, "search_button_display_condition": f"count({search_input}) = 0",
+                })]),
+                "instance-scheme:search-input", f"{config}/search_button_display_condition", readings=True,
+            ),
+            refused(
+                "app", _app([_detail_module(short=lined(f"concat(name, count({search_input}))"),
+                                            search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/persistent_case_context_xml", readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"},
+                                            search_config={**searched, "inline_search": True})]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"})]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(columns=[_column(f"count({search_input})", useXpathExpression=True)],
+                                            search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/columns/0/field", readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(
+                    long_columns=[_column(), _column("village")], search_config=searched,
+                    long={"tabs": [tab(0), tab(1, has_nodeset=True, nodeset_case_type="patient",
+                                                nodeset_filter=f"village = {search_input}[@name = 'village']")]},
+                )]),
+                "instance-scheme:search-input", f"{long_}/tabs/1/nodeset_filter", readings=True,
+            ),
+            accepted("app", _app([_module(module_filter=f"count({search_input}) = 0", search_config=searched)]),
+                     *module_input, readings=True),
+            accepted(
+                "app", _app([_detail_module(short={"filter": f"count({legacy_input}) = 0"}, search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            # A suite's declaration of the instance is no read in these slots.
+            accepted("suite", INPUTS_SUITE, "instance-scheme:search-input", "entry[1]/instance[1]/@id"),
+        ),
+        # A menu's display condition and badge are read as the app's menus are listed, before any search.
+        "expressions-and-data/search-input-results-read-in-a-menu-s-display-condition-or-badge": (
+            refused("app", _app([_module(module_filter=f"count({search_input}) = 0", search_config=searched)]),
+                    *module_input, readings=True),
+            refused(
+                "app", _app([_module(search_config=searched, custom_icons=[
+                    {"doc_type": "CustomIcon", "form": "badge", "text": {}, "xpath": f"count({search_input})"},
+                ])]),
+                "instance-scheme:search-input", "/modules/0/custom_icons/0/xpath", readings=True,
+            ),
+            accepted("app", read_in_slot(f"count({search_input}) = 0"), *module_input, readings=True),
+            accepted(
+                "app", _app([_module(module_filter=f"count({search_input}) = 0",
+                                     search_config={**searched, "inline_search": True})]),
+                *module_input, readings=True,
+            ),
+            accepted(
+                "app", _app([_detail_module(short={"filter": f"village = {search_input}[@name = 'village']"},
+                                            search_config=searched)]),
+                "instance-scheme:search-input", f"{short}/filter", readings=True,
+            ),
+            accepted("suite", INPUTS_SUITE, "instance-scheme:search-input", "entry[1]/instance[1]/@id"),
+        ),
         "expressions-and-data/a-media-reference-with-no-file-on-a-slot-android-s-install": (
             # With the verification on: a reference whose file the local archive lacks, and one it holds.
             refused(
@@ -6765,6 +7565,44 @@ SESSION_LAUNCH_SUITE = b"""<suite version="1">
   <endpoint id="visit"><argument id="case_id"/>
     <stack><push><datum id="case_id" value="$case_id"/><command value="'claim_command.visit.case_id'"/></push></stack>
   </endpoint></suite>"""
+# A menu of another case type placed under a root menu whose tiles are grouped by parent: the child's entry carries
+# the root's computed ``case_id_parent_ids``, which reads the root's chosen ``case_id``, an id the entry never asks
+# for (HQ's ``EntriesHelper.add_parent_datums``). Where every entry of the root asks for that case first, Core
+# collects it before the root lists the child menu (``CommCareSession.getDataNeededByAllEntries``), so the read is
+# supplied (``TileGroupingRuntimeTest.aChildMenuOfAnotherTypeOpensWhereEveryRootFormAsksForTheRootCaseFirst``);
+# where the root also holds a registration it asks for nothing, and the read stops the form
+# (``aChildMenuOfAnotherTypeCannotOpenWhereTheRootMenuAsksForNoCase``).
+def _grouped_root_child_suite(registration):
+    parent_ids = (
+        "join(' ', distinct-values(instance('casedb')/casedb/case[@case_id = "
+        "instance('commcaresession')/session/data/case_id]/index/parent))"
+    )
+    instances = '<instance id="casedb" src="jr://instance/casedb"/><instance id="commcaresession" src="jr://instance/session"/>'
+    register = (
+        '<entry><form>http://example.org/r</form><command id="m0-f1"><text><locale id="r"/></text></command>'
+        '<session><datum id="case_id_new_visit_0" function="uuid()"/></session></entry>'
+        if registration
+        else ""
+    )
+    return f"""<suite version="1">
+  <entry><form>http://example.org/f</form><command id="m0-f0"><text><locale id="f"/></text></command>{instances}
+    <session><datum id="case_id" value="./@case_id" nodeset="instance('casedb')/casedb/case[@case_type = 'visit']"/>
+      <datum id="case_id_parent_ids" function={quoteattr(parent_ids)}/></session></entry>
+  {register}
+  <entry><form>http://example.org/h</form><command id="m1-f0"><text><locale id="h"/></text></command>{instances}
+    <session><datum id="case_id_parent_ids" function={quoteattr(parent_ids)}/>
+      <datum id="case_id_household" value="./@case_id"
+        nodeset="instance('casedb')/casedb/case[@case_type = 'household']"/></session>
+    <stack><create><command value="'m0'"/>
+      <datum id="case_id" value="instance('commcaresession')/session/data/case_id"/>
+      <command value="'m1'"/></create></stack></entry>
+  <menu id="m0"><text><locale id="m0"/></text><command id="m0-f0"/>{'<command id="m0-f1"/>' if registration else ''}</menu>
+  <menu id="m1" root="m0"><text><locale id="m1"/></text><command id="m1-f0"/></menu>
+</suite>""".encode()
+
+
+GROUPED_ROOT_CHILD_SUITE = _grouped_root_child_suite(registration=False)
+GROUPED_ROOT_CHILD_BESIDE_REGISTRATION_SUITE = _grouped_root_child_suite(registration=True)
 # A suite expression reading a variable (a menu's display condition).
 VARIABLES_SUITE = b"""<suite version="1"><menu id="m0" relevant="$v = 1"><text><locale id="m"/></text></menu></suite>"""
 # A case's system date read by name, ordered against a date, which is never a time of day; and another property
@@ -6858,6 +7696,8 @@ CASE_PROPERTY_COLLISION_FORM = _form(
 def _save_to_case_effects():
     role = "{http://example.org/t}op[1]/@vellum:role"
     create = "<create><owner_id/></create>"
+    case_type = "vellum-markup:model/instance//*@vellum:case_type"
+    owner_type_path = "{http://example.org/t}op[1]/@vellum:case_type"
 
     def with_link(name, actions):
         return _form(
@@ -6869,7 +7709,40 @@ def _save_to_case_effects():
             model=f'<bind nodeset="/data/op/case/index/{name}" calculate="\'household-01\'"/>',
         )
 
+    def close_case(target, case_type):
+        return _form(
+            data=(f'<op vellum:role="SaveToCase" vellum:case_type="{case_type}">'
+                  f'<case xmlns="{CASE_NS}" case_id="" date_modified="" user_id=""><close/></case></op>'),
+            model=f'<bind nodeset="/data/op/case/@case_id" calculate={quoteattr(target)}/>',
+        )
+
+    registration_target = "instance('commcaresession')/session/data/case_id_new_patient_0"
+
+    def registration(target, *, condition=ALWAYS, insert=""):
+        xml = close_case(target, "patient").decode()
+        if insert:
+            xml = xml.replace("</model>", insert + "</model>")
+        return _app(
+            [_module([_form_json("none", open_case={"condition": condition})], case_type="patient")],
+            _attachments={"f.xml": xml},
+        )
+
     return {
+        "questions/savetocase-reaches-registration-case-before-managed-create": (
+            refused("app", registration(registration_target), ROLE, role),
+            accepted("app", registration("'previously-created'"), ROLE, role),
+            accepted("app", registration(registration_target, condition=NEVER), ROLE, role),
+            accepted("app", registration(registration_target,
+                         insert='<bind nodeset="/data/op/case" relevant="false()"/>'), ROLE, role),
+        ),
+        "questions/close-the-worker-record-in-save-to-case": [
+            refused("form", close_case(
+                "instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+                "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id",
+                "commcare-user",
+            ), case_type, owner_type_path),
+            accepted("form", close_case("'selected-patient'", "patient"), case_type, owner_type_path),
+        ],
         "questions/savetocase-link-name-changes-actions-on-save": [
             refused("form", with_link("close", create), ROLE, role),
             refused("form", with_link("create", "<update/>"), ROLE, role),
@@ -6919,11 +7792,14 @@ def _data_binds_and_itext():
     def usercase_app(**actions):
         return _with_forms(_app([_module([_form_json("none", **actions)])]), f=usercase)
 
-    # A SaveToCase block of the worker's record, with rows no worker property takes (`external_id`, `case_type`)
-    # and one it takes (`team`), and another case's block writing `external_id`.
+    # A SaveToCase block of the worker's record, with the case's own rows (`case_name`, `owner_id`), values it keeps
+    # under reserved words (`status`, `date_opened`), custom properties (`external_id`, `team`, a 256-character
+    # name), and rows Nova holds no write of (`case_type`, `name`, `date-opened`), and another case's block writing
+    # `external_id`.
     worker_block = form(
         data=f"""<w vellum:role="SaveToCase" vellum:case_type="commcare-user">{case}<update><external_id/>
-          <case_type/><status/><team/></update></case></w>
+          <case_type/><status/><team/><case_name/><owner_id/><name/><date_opened/><date-opened/><{LONG_KEY}/>
+          </update></case></w>
           <p vellum:role="SaveToCase" vellum:case_type="patient">{case}<update><external_id/></update></case></p>"""
     )
     worker_row = f"{data}w[1]/{{{CASE_NS}}}case[1]/{{{CASE_NS}}}update[1]/{{{CASE_NS}}}"
@@ -7042,6 +7918,21 @@ def _data_binds_and_itext():
             <label ref="jr:itext(name)"/><value ref="id"/></itemset></select1>
           <select1 ref="/data/t"><itemset nodeset="instance('items')/items_list/items">
             <label ref="name"/><value ref="id"/></itemset></select1>""",
+    )
+    main_itemsets = form(
+        data="<s/><hidden/><roster><member/></roster><t/>",
+        body='<input ref="/data/s"/><group><repeat nodeset="/data/roster"><input ref="/data/roster/member"/></repeat></group>'
+             + "".join(f'<{tag} ref="/data/t"><itemset nodeset="{source}"><label ref="."/><value ref="."/></itemset></{tag}>'
+                       for tag, source in [("select1", "/data/s[true()]"), ("select", "/data/roster/member"), ("select1", "/data/hidden"),
+                                           ("select1", "/data/*[1]"), ("select1", "/data/roster")]),
+    )
+    unscanned_itemsets = form(
+        data="<q/>",
+        model='<instance id="declared.one" src="jr://fixture/item-list:items"/>',
+        body="".join(f'<{tag} ref="/data/q"><itemset nodeset="instance(&apos;{name}&apos;)/zones/zone">'
+                     f'<label ref="name"/><value ref="id"/></itemset></{tag}>'
+                     for tag, name in (("select1", "item-list:meeting.1"), ("select", "meeting 1"),
+                                       ("select1", "declared.one"), ("select1", "missing_name"))),
     )
     positioned_itemsets = form(
         data="<s/><t/>",
@@ -7381,24 +8272,46 @@ def _data_binds_and_itext():
             accepted("form", nodes, node, f"{data}other[1]/{data}attachment[1]"),
         ),
         "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes": (
-            refused("form", worker_block, node, f"{worker_row}external_id[1]"),
-            refused("form", worker_block, node, f"{worker_row}case_type[1]"),  # the sync writes the case's type
-            refused("form", worker_block, node, f"{worker_row}status[1]"),
+            accepted("form", worker_block, node, f"{worker_row}external_id[1]"),
+            accepted("form", worker_block, node, f"{worker_row}case_type[1]"),  # the retype's own class
+            # HQ's server and Core keep the status leaf as a value of the case (eab3f92a).
+            accepted("form", worker_block, node, f"{worker_row}status[1]"),
+            accepted("form", worker_block, node, f"{worker_row}date_opened[1]"),  # Core's opening day (03a16f7e)
+            accepted("form", worker_block, node, f"{worker_row}case_name[1]"),  # the case's own name
+            accepted("form", worker_block, node, f"{worker_row}owner_id[1]"),  # and owner
+            refused("form", worker_block, node, f"{worker_row}name[1]"),
+            refused("form", worker_block, node, f"{worker_row}date-opened[1]"),
+            accepted("form", worker_block, node, f"{worker_row}{LONG_KEY}[1]"),  # past the Data Dictionary's 255
             accepted("form", worker_block, node, f"{worker_row}team[1]"),  # a worker property's name
             accepted("form", worker_block, node, patient_row),  # another case's block
-            refused("app", worker_update("first_name"), "schema:UpdateCaseAction.update", usercase_map),
-            refused("app", worker_update("Status"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_update("first_name"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_update("hq_user_id"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_update("external_id"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_load("first_name"), "schema:LoadUpdateAction.case_properties", load_map),
+            accepted("app", worker_update("Status"), "schema:UpdateCaseAction.update", usercase_map),
             accepted("app", worker_update("team"), "schema:UpdateCaseAction.update", usercase_map),
+            # HQ's build writes `name` as the case's name and `owner_id` as its owner.
+            accepted("app", worker_update("name"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_update("owner_id"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_load("name"), "schema:LoadUpdateAction.case_properties", load_map),
+            accepted("app", worker_update(LONG_KEY), "schema:UpdateCaseAction.update", usercase_map),
             accepted("app", worker_update("status"), "schema:UpdateCaseAction.update", usercase_map),  # the bar's
-            refused("app", worker_load("user_type"), "schema:LoadUpdateAction.case_properties", load_map),
+            accepted("app", worker_load("user_type"), "schema:LoadUpdateAction.case_properties", load_map),
             accepted("app", worker_load("team"), "schema:LoadUpdateAction.case_properties", load_map),
+        ),
+        "questions/a-savetocase-retype-of-the-worker-s-record": (
+            refused("form", worker_block, node, f"{worker_row}case_type[1]"),  # the next user sync makes a second
+            accepted("form", worker_block, node, f"{worker_row}name[1]"),
+            accepted("form", worker_block, node, f"{worker_row}external_id[1]"),
+            accepted("form", worker_block, node, patient_row),  # another case's block
         ),
         "questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts": (
             refused("form", reserved, node, f"{update_row}status[1]"),
-            accepted("form", reserved, node, f"{update_row}size[1]"),  # a name Nova holds
-            accepted("form", reserved, node, hand_row),  # a hand-written case block's
-            accepted("form", worker_block, node, f"{worker_row}status[1]"),  # the worker's record's class
-            accepted("form", reserved, node, f"{data}plain[1]/{data}status[1]"),  # a question's node
+            accepted("form", reserved, node, f"{update_row}size[1]", standing=manifest_usage.HELD),  # another name
+            accepted("form", reserved, node, hand_row, standing=manifest_usage.HELD),  # a hand-written case block's
+            # the worker's record's class
+            accepted("form", worker_block, node, f"{worker_row}status[1]", standing=manifest_usage.HELD),
+            accepted("form", reserved, node, f"{data}plain[1]/{data}status[1]", standing=manifest_usage.HELD),
         ),
         "questions/authored-data-meta-block": (
             refused("form", nodes, root_child, f"{data}meta[1]"),
@@ -7543,6 +8456,18 @@ def _data_binds_and_itext():
                 "bind[1]/@readonly",
             ),
             accepted("form", _protected_form(), "xform:model/bind@readonly", "bind[2]/@readonly", readings=True),
+        ),
+        "questions/undeclared-choice-instance-outside-hq-scan": (
+            refused("form", unscanned_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),
+            refused("form", unscanned_itemsets, "xform:select/itemset@nodeset", "select[1]/itemset[1]/@nodeset"),
+            *(accepted("form", unscanned_itemsets, "xform:select1/itemset@nodeset", f"select1[{i}]/itemset[1]/@nodeset")
+              for i in (2, 3)),
+        ),
+        "questions/itemset-introduces-an-unbound-repeat": (
+            refused("form", main_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),
+            refused("form", main_itemsets, "xform:select/itemset@nodeset", "select[1]/itemset[1]/@nodeset"),
+            *(accepted("form", main_itemsets, "xform:select1/itemset@nodeset", f"select1[{i}]/itemset[1]/@nodeset")
+              for i in (2, 3, 4)),
         ),
         "questions/itemset-position-called-on-a-number": (
             refused("form", positioned_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),
@@ -7909,6 +8834,34 @@ def _data_binds_and_itext():
                 "entry[2]/stack[1]/create[3]/datum[1]/@value",
                 readings=True,
             ),
+            accepted(
+                "suite",
+                GROUPED_ROOT_CHILD_SUITE,
+                "session-path:session/data/*",
+                "entry[2]/session[1]/datum[1]/@function",
+                readings=True,
+            ),
+            accepted(
+                "suite",
+                GROUPED_ROOT_CHILD_SUITE,
+                "session-path:session/data/*",
+                "entry[2]/stack[1]/create[1]/datum[1]/@value",
+                readings=True,
+            ),
+            refused(
+                "suite",
+                GROUPED_ROOT_CHILD_BESIDE_REGISTRATION_SUITE,
+                "session-path:session/data/*",
+                "entry[3]/session[1]/datum[1]/@function",
+                readings=True,
+            ),
+            refused(
+                "suite",
+                GROUPED_ROOT_CHILD_BESIDE_REGISTRATION_SUITE,
+                "session-path:session/data/*",
+                "entry[3]/stack[1]/create[1]/datum[1]/@value",
+                readings=True,
+            ),
         ),
         "expressions-and-data/var-in-a-form-expression": (
             refused("form", variables, "xpath-token:VAR", "bind[1]/@calculate", readings=True),
@@ -8103,6 +9056,72 @@ def test_retained_long_text_parity_requires_an_exact_unambiguous_text_role(manif
     assert decided_entries == ([] if entry is None else [f"questions/{entry}"])
 
 
+def _question_relationship(constraint, kind="string", *, identifier="parent", control="input", owner=False,
+                          repeat_context="", case_sharing=False, from_fixture=False, after_open=False):
+    """An advanced form whose one create links to the chosen household load under ``identifier``, taking the
+    relationship from the root question ``/data/q`` (a ``control`` bound to ``kind``), optionally beside an owner
+    update, a repeated create, case sharing, a lookup-table load or an earlier index naming an open action."""
+    index = _index(
+        "load_household_0", reference_id=identifier, relationship="question",
+        relationship_question="/data/q",
+    )
+    chosen = _load("load_household_0", case_type="household", **(
+        {"load_case_from_fixture": {"doc_type": "LoadCaseFromFixture"}} if from_fixture else {}
+    ))
+    create = {
+        "name_update": {"question_path": "/data/q", "doc_type": "ConditionalCaseUpdate"},
+        "open_condition": {"doc_type": "FormActionCondition", "type": "always"},
+        "close_condition": {"doc_type": "FormActionCondition", "type": "never"},
+    }
+    earlier = [_open("open_batch_0", case_type="batch", **create)] if after_open else []
+    if repeat_context:
+        create["repeat_context"] = repeat_context
+    if owner:
+        create["case_properties"] = {"owner_id": _update("/data/q")}
+    app = _advanced_app([chosen], [*earlier, _open(
+        "open_visit_0", case_indices=[*([_index("open_batch_0")] if after_open else []), index], **create,
+    )])
+    if case_sharing:
+        app["case_sharing"] = True
+    constraint_attr = "" if constraint is None else f" constraint={quoteattr(constraint)}"
+    form = _form(
+        data="<q/>",
+        model=f'<bind nodeset="/data/q" required="true()" type="xsd:{kind}"{constraint_attr}/>',
+        body=f'<{control} ref="/data/q"/>',
+    )
+    return _with_forms(app, f=form)
+
+
+@pytest.mark.parametrize("beside", [
+    {"owner": True},
+    {"repeat_context": "/data/q"},
+    {"case_sharing": True},
+    {"from_fixture": True},
+    {"after_open": True},
+], ids=["owner-update", "repeated-create", "case-sharing", "lookup-table-load", "after-an-open-index"])
+def test_a_relationship_answer_that_is_not_text_is_in_the_answer_class_only_on_a_plain_create(beside, manifest):
+    """Contract: ``...-advanced-open-relationship-from-text-or-choice-answer`` is the union of the two classes it
+    was folded from. A Text answer is in it wherever it sits (the class it kept); a Number or Date answer only
+    on a plain create (the class it absorbed, which excluded an owner update, a repeated create, case sharing, a
+    lookup-table load and an index after one naming an open action). The plausible failure: the fold drops one
+    boundary without the other, so a Number answer beside an owner update stands in this class while Nova's reader
+    claims ``...-the-index-naming-a`` for it (``advancedActions.ts``, ``questionWithOwnerOrRepeat``) or refuses
+    it."""
+    entry_id = "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer"
+    def verdict(source):
+        create = 1 if len(source["modules"][0]["forms"][0]["actions"]["open_cases"]) == 2 else 0
+        place = f"/modules/0/forms/0/actions/open_cases/{create}/case_indices/{create}/relationship"
+        found = _shape_uses(accepted("app", source, "schema:CaseIndex.relationship", place), manifest)
+        uses = [use for use in found.uses if use.key == "schema:CaseIndex.relationship" and use.where.endswith(place)]
+        assert len(uses) == 1, [use.where for use in found.uses]
+        return manifest.readers[entry_id](uses[0], manifest)
+
+    assert verdict(_question_relationship(None, "int", **beside)) is False
+    assert verdict(_question_relationship(None, "date", **beside)) is False
+    assert verdict(_question_relationship(". = 'child'", **beside)) is True
+    assert verdict(_question_relationship(None, "int")) is True
+
+
 def _held_new():
     """The shapes of the HELD-NEW classes beside an allowing class of their key: a use the class takes (``refused``:
     its reader says True, and the use stands held-new) and one beside it that the allowing class holds."""
@@ -8122,6 +9141,11 @@ def _held_new():
         row["update_mode"] = mode
         update = {"doc_type": "UpdateCaseAction", "condition": condition, "update": {key: row}}
         return _with_forms(_app([_module([_form_json("case", update_case=update)])]), f=xml)
+
+    def advanced_unicode_update(key):
+        return _advanced_app([
+            _load("load_patient0", case_properties={key: _update("/data/q")}),
+        ])
 
     def registry_update(key):
         app = own_update(key, mode="edit")
@@ -8173,6 +9197,10 @@ def _held_new():
     no_case_type = own_update("aЖ", mode="edit")
     no_case_type["modules"][0]["case_type"] = ""
 
+    def basic_worker_update(key):
+        action = {"doc_type": "UpdateCaseAction", "condition": ALWAYS, "update": {key: _update("/data/q")}}
+        return _with_forms(_app([_module([_form_json("case", usercase_update=action)])]), f=QUESTIONS)
+
     def child_update(key):
         subcase = _subcase(case_properties={key: _update("/data/q")})
         return _with_forms(_app([_module([_form_json("none", subcases=[subcase])])]), f=QUESTIONS)
@@ -8191,33 +9219,36 @@ def _held_new():
             open_condition={"doc_type": "FormActionCondition", "type": condition},
         )])
 
-    def question_relationship(constraint):
-        index = _index(
-            "load_household_0", reference_id="parent", relationship="question",
-            relationship_question="/data/q",
-        )
-        app = _advanced_app([household], [_open(
-            "open_visit_0", case_indices=[index],
-            name_update={"question_path": "/data/q", "doc_type": "ConditionalCaseUpdate"},
+    def connects_to_earlier_open(identifier, *, repeat_context="", earlier_context=""):
+        app = opened(identifier, index_tag="open_batch_0", repeat_context=repeat_context)
+        form = next(module["forms"][0] for module in app["modules"] if module.get("forms"))
+        form["actions"]["open_cases"].insert(0, _open(
+            "open_batch_0",
+            case_type="batch",
+            repeat_context=earlier_context,
+            case_indices=[_index("load_household_0", reference_id="source_clinic")] if earlier_context else [],
+            name_update={"question_path": "/data/rep/name", "doc_type": "ConditionalCaseUpdate"},
             open_condition={"doc_type": "FormActionCondition", "type": "always"},
-            close_condition={"doc_type": "FormActionCondition", "type": "never"},
-        )])
-        constraint_attr = "" if constraint is None else f" constraint={quoteattr(constraint)}"
-        form = _form(
-            data="<q/>",
-            model=f'<bind nodeset="/data/q" required="true()"{constraint_attr}/>',
-            body='<input ref="/data/q"/>',
-        )
-        return _with_forms(app, f=form)
+        ))
+        return app
+
+    question_relationship = _question_relationship
 
     relationship = "schema:CaseIndex.relationship"
     relationship_place = f"{opens}/0/case_indices/0/relationship"
     finite_relationship = question_relationship(". = 'child' or . = 'extension'")
     unrestricted_relationship = question_relationship(None)
+    text_relationship = question_relationship(". = 'child'")
+    integer_relationship = question_relationship(None, "int")
+    named_relationship = question_relationship(None, identifier="host")
+    named_integer_relationship = question_relationship(None, "int", identifier="host")
+    named_choice_relationship = question_relationship(None, identifier="host", control="select1")
 
     def load_indexed(identifier):
         index = _index("load_household_0", reference_id=identifier)
         return _advanced_app([household, _load("load_patient_1", case_index=index)])
+
+    load_reference = f"{loads}/1/case_index/reference_id"
 
     def search(**prompt):
         return _app([_search_module(properties=[_prompt(**prompt)])])
@@ -8253,46 +9284,104 @@ def _held_new():
         body="""<select1 ref="/data/s"><item><value>a'b"c</value></item><item><value>a'b</value></item></select1>""",
     )
     named = _form(data="<q/>").replace(b"<data ", b'<visit uiVersion="1" ').replace(b"</data>", b"</visit>")
-    def owner_form(create, leaf, case_id, *, case_type="household"):
+    def owner_form(create, leaf, case_id, guard=None, extra="", guard_updates="<case_type/>"):
+        """A Save to Case block ``change`` whose ``leaf`` owner row has a condition; with ``guard``, a Save to Case
+        block ``guard`` beside it whose case ID is the change's only where ``guard``'s checks hold, as HQ's form
+        builder keeps Nova's text guard, updating ``guard_updates``; ``extra`` binds after the owner's."""
         start = "<create><owner_id/></create>" if create and leaf == "create" else (
             "<create><case_type/></create>" if create else ""
         )
         update = "<update><owner_id/></update>" if leaf == "update" else ""
+        guard_data = "" if guard is None else (
+            f'<guard vellum:role="SaveToCase" vellum:case_type="household">{case}<update>{guard_updates}</update>'
+            "</case></guard>"
+        )
+        guard_bind = "" if guard is None else (
+            f'<bind nodeset="/data/guard/case/@case_id" calculate="if({guard},'
+            ' current()/../../../change/case/@case_id, &apos;&apos;)"/>'
+        )
         return _form(
-            data=f'<q/><change vellum:role="SaveToCase" vellum:case_type="{case_type}">{case}{start}{update}</case></change>',
+            data=f'<q/><change vellum:role="SaveToCase" vellum:case_type="household">{case}{start}{update}</case></change>'
+                 + guard_data,
             model=f'<bind nodeset="/data/change/case/{leaf}/owner_id" relevant="/data/q &gt; 5" calculate="/data/q"/>'
                   + (f'<setvalue event="xforms-ready" ref="/data/change/case/@case_id" value="{case_id}"/>'
-                     if create else f'<bind nodeset="/data/change/case/@case_id" calculate="{case_id}"/>'),
+                     if create else f'<bind nodeset="/data/change/case/@case_id" calculate="{case_id}"/>')
+                  + guard_bind + extra,
         )
 
+    guarded_owner = "current()/../../../change/case/create/owner_id"
+    requires_owner = (
+        f"string-length({guarded_owner}) &gt; 0 and string-length({guarded_owner}) &lt;= 255"
+    )
+    skips_owner = f"not(/data/q &gt; 5) or {requires_owner}"
     alias = owner_form(True, "create", "'household-01'")
-    always_present = alias.replace(b"/data/q &gt; 5", b"( true() )")
+    alias_guarded = owner_form(True, "create", "'household-01'", requires_owner)
+    always_present = alias_guarded.replace(b"/data/q &gt; 5", b"( true() )")
     fresh = owner_form(True, "create", "uuid()")
+    fresh_guarded = owner_form(True, "create", "uuid()", requires_owner)
+    fresh_skipping = owner_form(True, "create", "uuid()", f"({skips_owner})")
+    alias_skipping = owner_form(True, "create", "'household-01'", f"({skips_owner})")
+    # Core refuses a blank case ID on any block (``CaseXmlParserUtil.validateMandatoryProperty``), whatever it
+    # updates: the requiring block need not be Nova's guard in name or shape.
+    guard_updates_more = owner_form(
+        True, "create", "'household-01'", requires_owner, guard_updates="<case_type/><checked/>",
+    )
+
+    def sent_on(condition, where="/data"):
+        """The requiring block's sending under ``condition`` on the node at ``where``."""
+        return owner_form(
+            True, "create", "'household-01'", requires_owner,
+            extra=f'<bind nodeset="{where}" relevant="{condition}"/>',
+        )
+
+    # Both blocks under one condition wider than the owner's: the guard goes with a blank case ID where it
+    # holds and the owner's does not.
+    shared_wider = sent_on("/data/q &gt; 1")
+    # Both blocks under the owner's own condition: the guard never goes without the owner.
+    shared_same = sent_on("/data/q &gt; 5")
+    # The guard under a condition of its own the create does not share: the form does not show it goes
+    # without the owner.
+    guard_own = sent_on("/data/q &gt; 5", "/data/guard/case")
     update_owner = owner_form(False, "update", "'household-01'")
-    create_owner_update = owner_form(True, "update", "uuid()")
-    worker_owner = owner_form(False, "update", "'worker-01'", case_type="commcare-user")
     owner_key, owner_site = "xform:model/bind@relevant", "bind[1]/@relevant"
     return {
         "questions/savetocase-owner-condition-on-an-aliased-create": (
-            refused("form", alias, owner_key, owner_site),
+            refused("form", alias_guarded, owner_key, owner_site),
+            refused("form", fresh_guarded, owner_key, owner_site),
+            refused("form", guard_updates_more, owner_key, owner_site),
+            refused("form", shared_wider, owner_key, owner_site),
+            accepted("form", shared_same, owner_key, owner_site),
+            accepted("form", guard_own, owner_key, owner_site),
+            accepted("form", alias, owner_key, owner_site),
+            accepted("form", fresh, owner_key, owner_site),
+            accepted("form", fresh_skipping, owner_key, owner_site),
+            accepted("form", alias_skipping, owner_key, owner_site),
             accepted("form", always_present, owner_key, owner_site),
-            accepted("form", fresh, owner_key, owner_site),
-            accepted("form", update_owner, owner_key, owner_site),
-        ),
-        "questions/savetocase-update-owner-condition": (
-            refused("form", create_owner_update, owner_key, owner_site),
-            refused("form", worker_owner, owner_key, owner_site),
-            accepted("form", fresh, owner_key, owner_site),
             accepted("form", update_owner, owner_key, owner_site),
         ),
         "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
             refused("app", unrestricted_relationship, relationship, relationship_place),
-            accepted("app", finite_relationship, relationship, relationship_place),
+            accepted("app", finite_relationship, relationship, relationship_place,
+                     standing=manifest_usage.HELD),
+            accepted("app", integer_relationship, relationship, relationship_place,
+                     standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
             refused("app", finite_relationship, relationship, relationship_place),
             accepted("app", unrestricted_relationship, relationship, relationship_place,
-                     standing=manifest_usage.REFUSED),
+                     standing=manifest_usage.HELD),
+        ),
+        "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": (
+            refused("app", text_relationship, relationship, relationship_place),
+            # Any bind type: HQ's build binds the relationship to the answer whatever its type
+            # (``xform.py::XForm._create_casexml_advanced``).
+            refused("app", integer_relationship, relationship, relationship_place),
+            refused("app", named_relationship, relationship, relationship_place),
+            refused("app", named_integer_relationship, relationship, relationship_place),
+            refused("app", named_choice_relationship, relationship, relationship_place),
+            accepted("app", finite_relationship, relationship, relationship_place, standing=manifest_usage.HELD),
+            accepted("app", unrestricted_relationship, relationship, relationship_place,
+                     standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/basic-update-key-with-an-unaddressable-uncased-letter": (
             refused("app", own_update("n名字"), update_map, updates),
@@ -8304,10 +9393,11 @@ def _held_new():
         ),
         "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": (
             refused("app", own_update("estado_é"), update_map, updates),
-            accepted("app", own_update("estado_e"), update_map, updates),
+            accepted("app", own_update("estado_e"), update_map, updates, standing=manifest_usage.HELD),
             refused("app", own_update("estado_é", mode="edit"), update_map, updates),
-            accepted("app", own_update("estado_é", question="/data/s"), update_map, updates),
-            accepted("app", own_update("estado_é", question="/data/rep/name"), update_map, updates),
+            accepted("app", own_update("estado_é", question="/data/s"), update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", own_update("estado_é", question="/data/rep/name"), update_map, updates,
+                     standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/basic-update-key-with-a-roman-numeral": (
             refused("app", own_update("aⅣ", mode="edit"), update_map, updates),
@@ -8318,9 +9408,84 @@ def _held_new():
         "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": (
             refused("app", own_update("aЖ", mode="edit"), update_map, updates),
             refused("app", own_update("aЖ"), update_map, updates),
-            accepted("app", own_update("aZ", mode="edit"), update_map, updates),
-            accepted("app", own_update("aЖ", mode="edit", question="/data/s"), update_map, updates),
-            accepted("app", registry_update("aЖ"), update_map, updates),
+            accepted("app", own_update("aZ", mode="edit"), update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", own_update("aЖ", mode="edit", question="/data/s"), update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", registry_update("aЖ"), update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", secondary_cyrillic, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", relative_cyrillic, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", spaced_cyrillic, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", previous_open_mapping, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", phone_input, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", readonly_input, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", competing_trigger, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", aliased_trigger, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", shadowed_trigger, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", rebound_shadow_trigger, update_map, updates, standing=manifest_usage.HELD),
+            refused("app", matching_shadow, update_map, updates),
+            accepted("app", duplicate_bind, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", aliased_bind, update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", no_case_type, update_map, updates, standing=manifest_usage.HELD),
+        ),
+        "forms-and-case-writes/basic-android-secondary-case-property-name": (
+            refused("app", secondary_cyrillic, update_map, updates),
+            accepted("app", own_update("aЖ", mode="edit"), update_map, updates,
+                     standing=manifest_usage.HELD),
+        ),
+        "forms-and-case-writes/basic-android-case-property-name": (
+            refused("app", own_update("aΩ"), update_map, updates),
+            refused("app", relative_cyrillic, update_map, updates),
+            refused("app", registry_update("aЖ"), update_map, updates),
+            accepted("app", own_update("estado_é"), update_map, updates, standing=manifest_usage.HELD),
+            accepted("app", secondary_cyrillic, update_map, updates, standing=manifest_usage.HELD),
+        ),
+        "forms-and-case-writes/basic-worker-android-case-property-name": (
+            refused("app", basic_worker_update("notaЖ"), update_map, updates.replace("update_case", "usercase_update")),
+            accepted("app", basic_worker_update("note"), update_map,
+                     updates.replace("update_case", "usercase_update"), standing=manifest_usage.HELD),
+            # Not Android's: the oldest supported Android reads no Roman numeral letter and Web Apps saves no
+            # non-ASCII element, so the key is the refused non-ASCII row's.
+            accepted("app", basic_worker_update("aⅣ"), update_map,
+                     updates.replace("update_case", "usercase_update"), standing=manifest_usage.REFUSED),
+        ),
+        "forms-and-case-writes/basic-child-android-case-property-name": (
+            refused("app", child_update("größe"), child_map, children),
+            refused("app", child_update("notaЖ"), child_map, children),
+            accepted("app", child_update("note"), child_map, children, standing=manifest_usage.HELD),
+            # A Han letter is outside both lexer tables: the key is the refused non-ASCII row's.
+            accepted("app", child_update("n名字"), child_map, children, standing=manifest_usage.REFUSED),
+        ),
+        "forms-and-case-writes/advanced-case-property-unicode-name": (
+            refused("app", advanced_unicode_update("aЖ١"), "schema:LoadUpdateAction.case_properties",
+                    f"{loads}/0/case_properties"),
+            refused("app", advanced_unicode_update("aéΩ"), "schema:LoadUpdateAction.case_properties",
+                    f"{loads}/0/case_properties"),
+            # Android API 23's lexer reads neither a Roman numeral nor a Han letter, and Web Apps saves no
+            # non-ASCII element: each key is the refused non-ASCII row's.
+            accepted("app", advanced_unicode_update("aéⅣ"), "schema:LoadUpdateAction.case_properties",
+                     f"{loads}/0/case_properties", standing=manifest_usage.REFUSED),
+            accepted("app", advanced_unicode_update("a中"), "schema:LoadUpdateAction.case_properties",
+                     f"{loads}/0/case_properties", standing=manifest_usage.REFUSED),
+        ),
+        "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
+            accepted("app", own_update("größe"), update_map, updates),
+            accepted("app", child_update("größe"), child_map, children),
+            refused("app", child_update("n名字"), child_map, children),
+            # Formplayer's table reads a Georgian letter and Android's API 23 one does not: Web Apps saves no
+            # non-ASCII element and Android cannot parse the bind, so no worker writes it.
+            refused("app", own_update("aა"), update_map, updates),
+            refused("app", child_update("aა"), child_map, children),
+            # A preload names the property only in XPath: one neither lexer reads, and its readable neighbour.
+            refused("app", _app([_module([_form_json(case_preload={"condition": ALWAYS, "preload": {"/data/q": "n名字"}})])]),
+                    "schema:Form.actions", "/modules/0/forms/0/actions"),
+            accepted("app", _app([_module([_form_json(case_preload={"condition": ALWAYS, "preload": {"/data/q": "nა"}})])]),
+                     "schema:Form.actions", "/modules/0/forms/0/actions"),
+            accepted("app", own_update("size"), update_map, updates),
+            accepted("app", own_update("estado_é"), update_map, updates),
+            accepted("app", own_update("estado_é", mode="edit"), update_map, updates),
+            accepted("app", own_update("aⅣ"), update_map, updates),
+            accepted("app", own_update("aⅣ", mode="edit"), update_map, updates),
+            accepted("app", own_update("aЖ"), update_map, updates),
+            accepted("app", own_update("aΩ"), update_map, updates),
             accepted("app", secondary_cyrillic, update_map, updates),
             accepted("app", relative_cyrillic, update_map, updates),
             accepted("app", spaced_cyrillic, update_map, updates),
@@ -8331,39 +9496,16 @@ def _held_new():
             accepted("app", aliased_trigger, update_map, updates),
             accepted("app", shadowed_trigger, update_map, updates),
             accepted("app", rebound_shadow_trigger, update_map, updates),
-            refused("app", matching_shadow, update_map, updates),
+            accepted("app", matching_shadow, update_map, updates),
             accepted("app", duplicate_bind, update_map, updates),
             accepted("app", aliased_bind, update_map, updates),
-            accepted("app", no_case_type, update_map, updates),
-        ),
-        "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
-            accepted("app", own_update("größe"), update_map, updates),
-            refused("app", child_update("größe"), child_map, children),
-            accepted("app", own_update("size"), update_map, updates),
-            accepted("app", own_update("estado_é"), update_map, updates),
-            accepted("app", own_update("estado_é", mode="edit"), update_map, updates),
-            accepted("app", own_update("aⅣ"), update_map, updates),
-            accepted("app", own_update("aⅣ", mode="edit"), update_map, updates),
-            accepted("app", own_update("aЖ"), update_map, updates),
-            refused("app", own_update("aΩ"), update_map, updates),
-            refused("app", secondary_cyrillic, update_map, updates),
-            refused("app", relative_cyrillic, update_map, updates),
-            refused("app", spaced_cyrillic, update_map, updates),
-            refused("app", previous_open_mapping, update_map, updates),
-            refused("app", phone_input, update_map, updates),
-            refused("app", readonly_input, update_map, updates),
-            refused("app", competing_trigger, update_map, updates),
-            refused("app", aliased_trigger, update_map, updates),
-            refused("app", shadowed_trigger, update_map, updates),
-            refused("app", rebound_shadow_trigger, update_map, updates),
-            accepted("app", matching_shadow, update_map, updates),
-            refused("app", duplicate_bind, update_map, updates),
-            refused("app", aliased_bind, update_map, updates),
             accepted("app", own_update("n名字"), update_map, updates),
             # The case update's XML name is outside the held value class.
             accepted("app", own_update("aª"), update_map, updates),
         ),
         "forms-and-case-writes/root-open-index-unavailable-on-either-worker": (
+            refused("app", connects_to_earlier_open("აprobe"), reference, f"{opens}/1/case_indices/0/reference_id"),
+            accepted("app", connects_to_earlier_open("batch_parent"), reference, f"{opens}/1/case_indices/0/reference_id"),
             refused("app", opened("აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("aprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("Ωprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
@@ -8371,18 +9513,31 @@ def _held_new():
             accepted("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
             refused("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", index_tag="open_other"), reference, f"{opens}/0/case_indices/0/reference_id"),
-            accepted("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            refused("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            refused("app", question_relationship(None, identifier="აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            accepted("app", question_relationship(None, identifier="aprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", load_indexed("აprobe"), reference, f"{loads}/1/case_index/reference_id"),
         ),
         "forms-and-case-writes/repeat-open-index-unavailable-on-either-worker": (
+            refused("app", connects_to_earlier_open("აprobe", repeat_context="/data/rep", earlier_context="/data/rep"),
+                    reference, f"{opens}/1/case_indices/0/reference_id"),
+            refused("app", connects_to_earlier_open("აprobe", repeat_context="/data/rep"),
+                    reference, f"{opens}/1/case_indices/0/reference_id"),
+            accepted("app", connects_to_earlier_open("aprobe", repeat_context="/data/rep", earlier_context="/data/rep"),
+                     reference, f"{opens}/1/case_indices/0/reference_id"),
+            refused("app", opened("აprobe", repeat_context="/data/rep", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            refused("app", opened("აprobe", repeat_context="/data/rep", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
             refused("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("aprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
         ),
         "forms-and-case-writes/index-identifier-outside-an-xml-element-name": (
+            refused("app", opened("აprobe", index_tag="open_other"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            accepted("app", connects_to_earlier_open("აprobe"), reference, f"{opens}/1/case_indices/0/reference_id"),
+            accepted("app", connects_to_earlier_open("batch_parent"), reference, f"{opens}/1/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
-            refused("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            accepted("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("Ωprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("Équipe"), reference, f"{opens}/0/case_indices/0/reference_id"),
@@ -8409,22 +9564,137 @@ def _held_new():
             accepted("app", opened("my-parent"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", load_indexed("mét·rique"), reference, f"{loads}/1/case_index/reference_id"),
         ),
+        # A chosen load's name reaches only its list filter, ``[index/<name>=…]``, so what the name does is what
+        # that filter does: no worker runs one that does not parse, ``index/*``, a path past an index, or an
+        # attribute of the index element; every other filter lists cases.
+        "forms-and-case-writes/load-index-name-no-worker-runs-in-the-list-filter": (
+            refused("app", load_indexed("me\u0301trique"), reference, load_reference),
+            refused("app", load_indexed("mét·rique"), reference, load_reference),
+            refused("app", load_indexed("1parent"), reference, load_reference),
+            refused("app", load_indexed(""), reference, load_reference),
+            refused("app", load_indexed("my parent"), reference, load_reference),
+            refused("app", load_indexed("*"), reference, load_reference),
+            refused("app", load_indexed("my/parent"), reference, load_reference),
+            refused("app", load_indexed("@relationship"), reference, load_reference),
+            accepted("app", load_indexed("my-parent"), reference, load_reference),
+            accepted("app", load_indexed("métrique"), reference, load_reference),
+            accepted("app", load_indexed("აprobe"), reference, load_reference),
+            accepted("app", load_indexed("parent "), reference, load_reference),
+            accepted("app", load_indexed("parent[1]"), reference, load_reference),
+            accepted("app", load_indexed("parent or true()"), reference, load_reference),
+            accepted("app", opened("me\u0301trique"), reference, f"{opens}/0/case_indices/0/reference_id"),
+        ),
+        "forms-and-case-writes/load-index-name-a-worker-runs-that-nova-does-not-hold": (
+            refused("app", load_indexed("აprobe"), reference, load_reference),
+            refused("app", load_indexed("ʰparent"), reference, load_reference),
+            refused("app", load_indexed("parent "), reference, load_reference),
+            refused("app", load_indexed(" ʰparent"), reference, load_reference),
+            refused("app", load_indexed("parent[1]"), reference, load_reference),
+            refused("app", load_indexed("parent or true()"), reference, load_reference),
+            accepted("app", load_indexed("my-parent"), reference, load_reference),
+            accepted("app", load_indexed("Ωprobe"), reference, load_reference),
+            accepted("app", load_indexed("1parent"), reference, load_reference),
+            accepted("app", load_indexed("me\u0301trique"), reference, load_reference),
+            accepted("app", load_indexed("*"), reference, load_reference),
+            accepted("app", load_indexed("my/parent"), reference, load_reference),
+            accepted("app", load_indexed("@relationship"), reference, load_reference),
+            accepted("app", opened("აprobe", index_tag="open_other"), reference, f"{opens}/0/case_indices/0/reference_id"),
+        ),
         "case-search/prompt-key-outside-nova-s-name-grammar": (
-            refused("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            refused("app", search(name="parent/" * 8 + "village",
-                                  label={"en": "Village"}, input_="date"),
+            # HQ's build writes the label under the name, stripped and on one line of the app strings, and
+            # Core reads a key up to its first ``=`` and before an unescaped ``#``: an excluded field too.
+            *(refused("app", search(name=key, exclude=exclude), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("zone=code", "zone ", "zone\u00a0", "zone#code", "zone\ncode", "zone\rcode", "zone\x01")
+              for exclude in (False, True)),
+            accepted("app", search(name="zone\\#code"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name=" zone"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="zone\tcode"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # A heading's name is the heading classes': Android shows the fields under it.
+            accepted("app", _app([_search_module(properties=[
+                _prompt("ward=older", is_group=True, group_key="g", label={"en": "Group"}),
+                _prompt("region", group_key="g"),
+            ])]), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # A related key HQ's search cannot read is another class's.
+            accepted("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="_x"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="date-opened"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="@status"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            *(accepted("app", search(name=key, exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("_x", "1st_zone", "region.name", "region:name", "region name", "region/name", "région")),
+            refused("app", search(name="s=1", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # Nova's own archive writes the field's label under its suite key, which Core reads the same way.
+            *(refused("suite", _prompt_key_suite(key), "parser:QueryPromptParser/prompt@key", "prompt[1]/@key")
+              for key in ("zone=code", "zone ", "zone\u00a0", "zone#code", "zone\ncode", "zone\rcode")),
+            *(accepted("suite", _prompt_key_suite(key), "parser:QueryPromptParser/prompt@key", "prompt[1]/@key")
+              for key in ("dob", "zone\\#code", " zone", "_x", "@status", "parent/dob", "région")),
+            # An apostrophe and a key HQ reads as request configuration are other classes'.
+            accepted("suite", _prompt_key_suite("zone's"), "parser:QueryPromptParser/prompt@key", "prompt[1]/@key"),
+            accepted("suite", SEARCH_SUITE, "parser:QueryPromptParser/prompt@key", "prompt[1]/@key"),
+        ),
+        "case-search/related-prompt-key-hq-s-search-cannot-read": (
+            refused("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            refused("app", search(name="parent/siteÀ"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            *(refused("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("/village", "parent/village + 1", "(parent/village or x)", "parent/village < 5")),
+            # A Date Range answer reaches HQ's range matcher by its literal key; a blank beside it does not.
+            refused("app", search(name="parent//dob", input_="daterange", allow_blank_value=True),
                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/" * 7 + "village",
-                                   label={"en": "Village"}, input_="date"),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            refused("app", search(name="_x"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="parent//dob", input_="daterange"), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            accepted("app", search(name="parent//dob", exclude=True), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            accepted("app", search(name="parent/visits > 5 or village"), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            # A count of related records is a query HQ compiles; another function call on the left is not.
+            accepted("app", search(name='subcase-count("parent", parent/age > 1)'), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            refused("app", search(name='subcase-exists("parent", parent/age > 1)'), "schema:CaseSearchProperty.name",
+                    f"{prompts}/name"),
+            refused("app", search(name='subcase-count("parent", parent/age > 1) > 2'), "schema:CaseSearchProperty.name",
+                    f"{prompts}/name"),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent/dob", "parent/" * 8 + "village", "parent/ name", "(parent)/name", "parent/ns:district",
+                          "parent/village[1]", "parent//host/name", "_x", "zone=code")),
             accepted("app", search(name="parent/village", label={"en": "Village"}, input_="date"),
                      "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/parent/village", label={"en": "Village"}, input_="date"),
+        ),
+        "case-search/related-prompt-key-hq-reads-as-several-conditions": (
+            *(refused("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent/visits > 5 or village", "parent/visits < 5 and village")),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent//dob", "(parent/village or x)", "parent/dob", "village or x")),
+            accepted("app", search(name="parent/visits > 5 or village", exclude=True),
                      "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            # Excluded from the search, the prompt names no case property.
-            accepted("app", search(name="_x", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+        ),
+        "case-search/related-prompt-key-hq-reads-as-a-count-of-related-records": (
+            *(refused("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ('subcase-count("parent", parent/age > 1)', '(subcase-count("host", parent/age > 1))')),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ('subcase-exists("parent", parent/age > 1)', 'subcase-count("parent", parent/age > 1) > 2',
+                          'subcase-count("parent", age > 1)', "parent/visits > 5 or village", "parent//dob",
+                          "parent/dob")),
+            accepted("app", search(name='subcase-count("parent", parent/age > 1)', exclude=True),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+        ),
+        "case-search/date-range-matching-a-related-case-property": (
+            *(Shape("app", search(name=name, input_="daterange"),
+                    "schema:CaseSearchProperty.name", f"{prompts}/name", True)
+              for name in ("parent/last_visit", "host/parent/last_visit", "indices.host/name", "parent/@case_id", "parent/ name", "(parent)/name", "parent//last_visit")),
+            accepted("app", search(name="last_visit", input_="daterange"),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name", standing=manifest_usage.HELD),
+            accepted("app", search(name="parent/last_visit", input_="date"),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name", standing=manifest_usage.HELD),
+            accepted("app", search(name="parent/last_visit", input_="daterange", exclude=True),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name", standing=manifest_usage.HELD),
+        ),
+        "case-search/prompt-key-containing-an-apostrophe": (
+            refused("app", search(name="worker's zone", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            refused("app", search(name="worker's \"zone\"", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name='worker "zone"', exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="worker's zone", is_group=True, group_key="worker's zone"),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
         ),
         "questions/data-root-name-that-workers-cannot-address": (
             refused("form", named.replace(b"visit", "患者".encode()), "xform:model/instance/*", f"instance[1]/{data}患者[1]"),
@@ -8443,48 +9713,6 @@ def _held_new():
                      "schema:Detail.max_select_value", f"{short}/max_select_value"),
             accepted("app", columns(multi_select=False, max_select_value=2_147_483_648),
                      "schema:Detail.max_select_value", f"{short}/max_select_value"),
-        ),
-        "menus-and-case-lists/detail-max-select-value-above-100": (
-            refused(
-                "app",
-                columns(multi_select=True, max_select_value=501),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            accepted(
-                "app",
-                columns(multi_select=True, max_select_value=99),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # The follow-up must be read separately before judging a 500-case maximum.
-            accepted(
-                "app",
-                columns(multi_select=True, max_select_value=500),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # A list that selects one case reads no maximum.
-            accepted(
-                "app",
-                columns(multi_select=False, max_select_value=150),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # Null is HQ's model's None, which Core reads as 100.
-            accepted(
-                "app",
-                columns(multi_select=True, max_select_value=None),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # No number is a value HQ's model refuses as it wraps the app, which Nova's reader leaves unclaimed.
-            unsettled(
-                "app",
-                columns(multi_select=True, max_select_value="150"),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
         ),
         "menus-and-case-lists/mapping-condition-outside-predicate": (
             refused(
@@ -8511,23 +9739,32 @@ def _held_new():
         "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body": (
             refused("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             refused("app", width_zero_tile(identifier="parent/@case_type"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(y=0), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(web_apps=False), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(grouped=False), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
+            accepted("app", width_zero_tile(y=0), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(web_apps=False), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(grouped=False), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
         ),
         "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": (
             refused("app", width_zero_tile(fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             refused("app", width_zero_tile(fmt="address", identifier="parent/@case_type"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(y=0, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(web_apps=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(grouped=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format"),
+            accepted("app", width_zero_tile(y=0, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(web_apps=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(grouped=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
         ),
         "menus-and-case-lists/case-tile-group-by-connected-case-type": (
             refused(
                 "app", tile("parent/@case_type"),
                 "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            refused(
+                "app", tile("parent/@relationship"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent/@unsupported"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.REFUSED,
             ),
             accepted(
                 "app", tile("parent"),
@@ -8539,6 +9776,67 @@ def _held_new():
                 "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
                 standing=manifest_usage.HELD,
             ),
+        ),
+        "menus-and-case-lists/case-tile-group-by-filtered-connection": (
+            refused("app", tile("my.parent[@relationship = 'child']"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("my-parent[not(. = 'one')][@case_type = 'visit']/@relationship"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("my.parent[starts-with(concat(@relationship, '.'), 'child.')]/@relationship"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("./my.parent[boolean(@relationship) and @relationship='child']/./@relationship"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("child::my.parent[if(@relationship = concat('ch', 'ild'), true(), false())]/attribute::relationship"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("parent/@relationship"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+            accepted("app", tile("parent[../case_name = 'Test']"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+        ),
+        "menus-and-case-lists/case-tile-group-by-wildcard-or-position": (
+            refused("app", tile("*"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[@relationship = 'child'][1.9]/@case_type"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[contains(string(@relationship), 'hil')][1]/@case_type"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[2]/@relationship[. = 'extension'][1]"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent[1]"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("parent/*"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.REFUSED),
+            accepted("app", tile("*[@not_supported = 'child']"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+        ),
+        "menus-and-case-lists/case-tile-group-web-apps-connection-name": (
+            refused("app", tile("ʰ"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("ʰ[@relationship = 'child']"), "schema:CaseTileGroupConfig.index_identifier",
+                    f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("café"), "schema:CaseTileGroupConfig.index_identifier",
+                     f"{short}/case_tile_group/index_identifier", standing=manifest_usage.HELD),
+        ),
+        "menus-and-case-lists/case-tile-group-by-missing-connection-attribute": (
+            refused("app", tile("parent/@unsupported"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[@relationship = 'child'][2]/@routeLabel"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("./parent/attribute::routeLabel[1]"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("parent/@relationship"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+        ),
+        "menus-and-case-lists/case-tile-group-uses-last-position": (
+            refused("app", tile("parent[last()]"), "schema:CaseTileGroupConfig.index_identifier",
+                    f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[position() = last()]/@case_type"), "schema:CaseTileGroupConfig.index_identifier",
+                    f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("*[position() = 1]/@case_type"), "schema:CaseTileGroupConfig.index_identifier",
+                     f"{short}/case_tile_group/index_identifier", standing=manifest_usage.HELD),
+            accepted("app", tile("*[true() or last()][1]/@case_type"), "schema:CaseTileGroupConfig.index_identifier",
+                     f"{short}/case_tile_group/index_identifier", standing=manifest_usage.HELD),
+            accepted("app", tile("*[false()][last()]/@case_type"), "schema:CaseTileGroupConfig.index_identifier",
+                     f"{short}/case_tile_group/index_identifier", standing=manifest_usage.HELD),
         ),
         "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": (
             refused(
@@ -8582,6 +9880,21 @@ def _held_new():
                 f"{short}/case_tile_group/index_identifier",
             ),
         ),
+        "menus-and-case-lists/case-tile-group-parent-step-after-index": (
+            refused(
+                "app", tile("../case_name"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            refused(
+                "app", tile("parent/parent::node()/@case_id"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent[../../case_name = 'Ada']"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+        ),
         "menus-and-case-lists/case-tile-group-path-through-a-scalar-index": (
             refused(
                 "app",
@@ -8602,12 +9915,79 @@ def _held_new():
                 f"{short}/case_tile_group/index_identifier",
             ),
         ),
+        "menus-and-case-lists/case-tile-group-identifier-with-unbalanced-delimiters": (
+            refused(
+                "app", tile("parent["),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent[contains(@relationship, '[')]"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+        ),
+        "menus-and-case-lists/case-tile-group-reads-the-current-case": (
+            refused("app", tile("parent[../../case_name = 'Ada']"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+            refused("app", tile("*[count(../../visit) > 0][1]/@relationship"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+            refused("app", tile("parent[../case_name = 'Ada']"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent[../../index/peer = 'h-1']"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent/@relationship[../../peer/@case_type = 'household']"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent[count(../*) = 1]"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent[../*]"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent/@relationship[count(../../*/@case_type) > 0]"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent[count(current()/index/*) = 2]"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("parent[@relationship = 'extension']"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+        ),
         "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
             refused(
                 "app",
-                tile("parent/@relationship"),
+                tile("parent[current()/index/*[last()] = 'test']"),
                 "schema:CaseTileGroupConfig.index_identifier",
                 f"{short}/case_tile_group/index_identifier",
+            ),
+            refused(
+                "app",
+                tile("parent[@relationship]"),
+                "schema:CaseTileGroupConfig.index_identifier",
+                f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent[current()/index/* = 'test']"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app", tile("parent[count(current()/index/*[1]) = 1]"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app", tile("parent[../*]"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app", tile("parent[../case_name = 'Test']"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app", tile("parent/@relationship"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app",
@@ -8693,6 +10073,15 @@ def _listed_forms_and_first_menu():
         "post_form_workflow": "case_list",
     }
     registration = _module([{**_form_json("none", open_case={"condition": ALWAYS}), "unique_id": "reg"}], unique_id="r")
+
+    def household_registration(*subcases):
+        """A registration opening a household, as a household host's Register asks, with ``subcases`` beside it."""
+        form = _form_json("none", open_case={"condition": ALWAYS}, subcases=list(subcases))
+        return _module([{**form, "unique_id": "reg"}], unique_id="r", case_type="household")
+
+    def patient_subcase(**fields):
+        return {"case_type": "patient", "repeat_context": "", "condition": ALWAYS, **fields}
+    follow_up_register = _module([{**_form_json(), "unique_id": "reg"}], unique_id="r", case_type="visit")
     return {
         "menus-and-case-lists/mirror-form-deep-links-on-a-menu-listing-survey-forms": (
             refused(
@@ -8835,24 +10224,16 @@ def _listed_forms_and_first_menu():
                 "/modules/0/forms/0/function_datum_endpoints",
             ),
         ),
-        "forms-and-case-writes/first-menu-selection-used-for-different-records": (
-            # The review's deep link opens through the first menu, which keeps the patient for the household
-            # menu's form that reads ``case_id`` as a household.
-            refused(
-                "app",
-                first_menu(review, household),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-            accepted(
-                "app",
-                first_menu(review),
-                "schema:Form.session_endpoint_id",
-                "/modules/1/forms/0/session_endpoint_id",
-            ),
-        ),
         "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case": (
             refused(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register}, household_registration(), household
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            accepted(
                 "app",
                 first_menu({**review, "case_list_form": register}, registration, household),
                 "schema:CaseListForm.form_id",
@@ -8861,6 +10242,77 @@ def _listed_forms_and_first_menu():
             accepted(
                 "app",
                 first_menu({**review, "case_list_form": register}, registration),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            refused(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": {**register, "post_form_workflow": "default"}},
+                    household_registration(),
+                    household,
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            accepted(
+                "app",
+                first_menu({**review, "case_type": "household", "case_list_form": register}, follow_up_register, household),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            # A case the registration creates of the first menu's type is the session value HQ's return matches by
+            # type (`get_new_case_id_datums_meta`), whatever the subcase's condition; one in a repeat has no datum.
+            accepted(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register},
+                    household_registration(patient_subcase()),
+                    household,
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            accepted(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register},
+                    household_registration(patient_subcase(condition=NEVER)),
+                    household,
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            refused(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register},
+                    household_registration(patient_subcase(repeat_context="/data/members")),
+                    household,
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            # A registration opening a case of the first menu's type in its own menu holds it the same way.
+            accepted(
+                "app",
+                first_menu(
+                    {**review, "case_type": "household", "case_list_form": register},
+                    _module(
+                        [
+                            {
+                                **_form_json(
+                                    "none",
+                                    open_case={"condition": ALWAYS},
+                                    subcases=[{"case_type": "household", "repeat_context": "", "condition": ALWAYS}],
+                                ),
+                                "unique_id": "reg",
+                            }
+                        ],
+                        unique_id="r",
+                    ),
+                    household,
+                ),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
             ),
@@ -9241,6 +10693,76 @@ def _connect_activities():
     }
 
 
+def _grouped_root_child_shapes():
+    """A visit menu whose case list groups its tiles by parent, its first form a follow-up, with a household menu
+    under it (``groupedRootChildFixture.ts``, built as HQ builds it). Beside a registration the root lists its forms
+    with no case chosen, so the child's carried group of parents reads a case no step chose
+    (``TileGroupingRuntimeTest``); alone, the root asks for the visit first; a child showing its form in the root's
+    screen keeps the root forms first too."""
+    group = ("join(' ', distinct-values(instance('casedb')/casedb/case[@case_id = "
+             "instance('commcaresession')/session/data/case_id]/index/parent))")
+    several = ("join(' ', distinct-values(instance('casedb')/casedb/case[selected(join(' ', "
+               "instance('selected_cases')/results/value), @case_id)]/index/parent))")
+    session = '<instance id="casedb" src="jr://instance/casedb"/><instance id="commcaresession" src="jr://instance/session"/>'
+    chosen = '<instance id="casedb" src="jr://instance/casedb"/><instance id="selected_cases" src="jr://instance/selected-entities/selected_cases"/>'
+
+    def suite(menus, *, multiple=False):
+        case, function, instances = (
+            ("selected_cases", several, chosen) if multiple else ("case_id", group, session)
+        )
+        tag = 'instance-datum max-select-value="10"' if multiple else "datum"
+        visits = "instance('casedb')/casedb/case[@case_type='visit']"
+        households = "instance('casedb')/casedb/case[@case_type='household']"
+        return f"""<suite>
+            <entry><command id="m0-f0"/>{instances}<session>
+              <{tag} id="{case}" nodeset="{visits}" value="./@case_id"/>
+              <datum id="{case}_parent_ids" function="{function}"/>
+            </session></entry>
+            <entry><command id="m0-f1"/><session><datum id="case_id_new_visit_0" function="uuid()"/></session></entry>
+            <entry><command id="m1-f0"/>{instances}<session>
+              <datum id="{case}_parent_ids" function="{function}"/>
+              <datum id="case_id_household" nodeset="{households}" value="./@case_id"/>
+            </session></entry>
+            {menus}
+            </suite>""".encode()
+
+    def use(shape, menus, *, registration=True, multiple=False):
+        forms = [{"doc_type": "Form", "unique_id": "visit", "requires": "case"}]
+        if registration:
+            forms.append({"doc_type": "Form", "unique_id": "register", "requires": "none"})
+        short = {
+            "case_tile_template": "custom",
+            "case_tile_group": {"doc_type": "CaseTileGroupConfig", "index_identifier": "parent", "header_rows": 1},
+        }
+        root = _detail_module(short=short, unique_id="visits", case_type="visit", forms=forms)
+        child = _module(
+            [{"doc_type": "Form", "unique_id": "check", "requires": "case"}],
+            unique_id="households", case_type="household", root_module_id="visits",
+        )
+        sources = {"visit": _form(data="<note/>"), "check": _form(data="<remark/>")}
+        if registration:
+            sources["register"] = _form(data="<name/>")
+        app = _with_forms(_app([root, child]), **sources)
+        return shape(
+            "app", app, "schema:CaseTileGroupConfig.index_identifier",
+            "/modules/0/case_details/short/case_tile_group/index_identifier",
+            entry_suites=(suite(menus, multiple=multiple),),
+        )
+
+    beside = '<menu id="m0"><command id="m0-f0"/><command id="m0-f1"/></menu><menu id="m1" root="m0"><command id="m1-f0"/></menu>'
+    alone = '<menu id="m0"><command id="m0-f0"/></menu><menu id="m1" root="m0"><command id="m1-f0"/></menu>'
+    above = '<menu id="m0"><command id="m0-f0"/></menu><menu id="m0"><command id="m1-f0"/></menu>'
+    return {
+        "menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for": (
+            use(refused, beside),
+            use(refused, beside, multiple=True),
+            use(refused, above, registration=False),
+            use(accepted, alone, registration=False),
+            use(accepted, alone, registration=False, multiple=True),
+        ),
+    }
+
+
 def _case_list_lookup_shapes():
     valid = {
         "lookup_enabled": True,
@@ -9250,12 +10772,27 @@ def _case_list_lookup_shapes():
         "lookup_responses": [{"key": "primary"}, {"key": "fallback"}],
     }
 
-    def use(shape, key, *, detail="short", **changes):
-        app = _app([_detail_module(**{detail: {**valid, **changes}})])
-        return shape("app", app, f"schema:Detail.{key}", f"/case_details/{detail}/{key}")
+    def use(shape, key, *, detail="short", entry_suites=(), **changes):
+        forms = [{"doc_type": "Form", "unique_id": "visit", "requires": "case"}] if entry_suites else []
+        app = _app([_detail_module(forms=forms, **{detail: {**valid, **changes}})])
+        if entry_suites:
+            app = _with_forms(app, visit=_form(data="<note/>"))
+        return shape("app", app, f"schema:Detail.{key}", f"/case_details/{detail}/{key}", entry_suites=entry_suites)
+
+    def opening(session):
+        return f'''<suite><entry><command id="m0-f0"/>{session}
+            <session><datum id="case_id" detail-select="m0_case_short"/></session>
+            </entry></suite>'''.encode()
+
+    loaded = opening('<instance id="commcaresession" src="jr://instance/session"/>')
+    worker = [{"key": "worker", "value": "instance('commcaresession')/session/context/username"}]
 
     dynamic = [{"key": "mode", "value": "properties/mode"}]
     return {
+        "menus-and-case-lists/null-entry-in-case-columns": (
+            use(refused, "columns", columns=[_column(), None]),
+            use(accepted, "columns", columns=[_column()]),
+        ),
         "menus-and-case-lists/callout-with-no-extras-or-no-responses": (
             use(refused, "lookup_extras", lookup_responses=[]),
             use(accepted, "lookup_extras"),
@@ -9265,11 +10802,17 @@ def _case_list_lookup_shapes():
             use(accepted, "lookup_action"),
         ),
         "menus-and-case-lists/lookup-enabled-lookup-action": (
+            use(refused, "lookup_action", lookup_action=""),
+            use(refused, "lookup_action", lookup_name=""),
+            use(refused, "lookup_action", lookup_action=" "),
+            use(refused, "lookup_action", lookup_name=" \t"),
+            use(accepted, "lookup_action", lookup_name=" Scan a card"),
+            use(accepted, "lookup_action", lookup_action="org.example.SCAN "),
             use(accepted, "lookup_action", lookup_extras=dynamic),
-            use(refused, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+            use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+2"}]),
             use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1 + 2"}]),
-            use(refused, "lookup_action", lookup_responses=[{"key": "repeat"}, {"key": "repeat"}]),
+            use(accepted, "lookup_action", lookup_responses=[{"key": " repeat "}, {"key": " repeat "}]),
             use(accepted, "lookup_action"),
             use(accepted, "lookup_action", lookup_enabled=False, lookup_extras=dynamic),
         ),
@@ -9291,10 +10834,13 @@ def _case_list_lookup_shapes():
             use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1 + 2"}]),
             replace(use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "'3'"}]),
                     standing=manifest_usage.HELD),
-            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "2147483647 + 1"}]),
-            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1.0 + 2"}]),
+            replace(use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "2147483647 + 1"}]),
+                    standing=manifest_usage.HELD),
+            replace(use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1.0 + 2"}]),
+                    standing=manifest_usage.HELD),
             use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
-            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+            replace(use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+                    standing=manifest_usage.HELD),
             replace(
                 use(accepted, "lookup_extras", lookup_extras=[
                     {"key": "mode", "value": "1 + 2"}, {"key": "force_xpath_parsing", "value": "yes"},
@@ -9316,16 +10862,64 @@ def _case_list_lookup_shapes():
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "'scan'"}]),
         ),
         "menus-and-case-lists/lookup-extras-key-value": (
-            use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
             use(accepted, "lookup_extras", lookup_extras=dynamic),
             use(accepted, "lookup_extras"),
             use(accepted, "lookup_extras", lookup_extras=[
                 {"key": "worker", "value": "instance('commcaresession')/session/context/username"},
             ]),
-            use(refused, "lookup_extras", lookup_extras=[
+            use(refused, "lookup_extras", entry_suites=(loaded,), lookup_extras=[
                 {"key": "worker", "value": "instance('commcaresession')/session/context/@username"},
             ]),
+        ),
+        "menus-and-case-lists/lookup-extra-reads-unloaded-session": (
+            use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=worker),
+            use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=worker),
+            use(unsettled, "lookup_extras", lookup_extras=worker),
+        ),
+        "menus-and-case-lists/lookup-extras-ordered-protocol-rows": (
+            use(refused, "lookup_extras", lookup_extras=[
+                {"key": "force_xpath_parsing", "value": "yes"},
+                {"key": "mode", "value": "properties/mode"},
+                {"key": "mode", "value": "3  *  4"},
+                {"key": "force_xpath_parsing", "value": "'yes'"},
+                {"key": "region", "value": "North district"},
+            ]),
+            use(accepted, "lookup_extras", lookup_extras=[
+                {"key": "mode", "value": "'first'"},
+                {"key": "mode", "value": "substring('unknown', 0, 2)"},
+            ]),
+            use(refused, "lookup_extras", lookup_extras=[{"key": "", "value": "'unnamed'"}]),
+        ),
+        "menus-and-case-lists/lookup-extras-global-calculations": (
+            use(refused, "lookup_extras", lookup_extras=[
+                {"key": "mode", "value": "concat('visit-', substr('north', 0, 2))"},
+                {"key": "quantity", "value": "3  *  4"},
+                {"key": "force_xpath_parsing", "value": "yes"},
+            ]),
+            use(refused, "lookup_extras", lookup_extras=[{"key": "quantity", "value": "1+ 2"}]),
+            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "substring('unknown', 0, 2)"}]),
+        ),
+        "menus-and-case-lists/lookup-case-row-result-expression": (
+            use(refused, "lookup_field_template",
+                lookup_field_template="concat('id:', substring-after(scan_id, '-'))",
+                lookup_field_header={"en": "Match"}, lookup_display_results=True),
+            use(refused, "lookup_field_template", case_tile_template="custom",
+                lookup_field_template="concat('id:', substring-after(scan_id, '-'))",
+                lookup_field_header={"en": "Match"}, lookup_display_results=True),
+            use(accepted, "lookup_field_template", lookup_field_template="substring(scan_id, 1, 2)",
+                lookup_field_header={"en": "Match"}, lookup_display_results=True),
+            use(refused, "lookup_field_template", lookup_field_template="''",
+                lookup_field_header={"en": ""}, lookup_display_results=True),
+        ),
+        "menus-and-case-lists/lookup-result-mapping-without-an-expression": (
+            use(refused, "lookup_field_template", lookup_field_template=" ",
+                lookup_field_header={"en": "Match"}, lookup_display_results=True),
+            use(refused, "lookup_field_template", lookup_field_template=" ",
+                lookup_field_header={"en": ""}, lookup_display_results=True),
+            use(accepted, "lookup_field_template", lookup_field_template="''",
+                lookup_field_header={"en": "Match"}, lookup_display_results=True),
         ),
         "menus-and-case-lists/lookup-case-id-result-without-a-header-map": (
             use(refused, "lookup_display_results", lookup_field_template="@case_id",
@@ -9334,8 +10928,11 @@ def _case_list_lookup_shapes():
                 lookup_field_header={}, lookup_display_results=True),
             use(accepted, "lookup_display_results", lookup_field_template="@case_id",
                 lookup_field_header={"en": ""}, lookup_display_results=True),
-            use(accepted, "lookup_display_results", lookup_field_template="external_id",
+            use(refused, "lookup_display_results", lookup_field_template="external_id",
                 lookup_field_header={}, lookup_display_results=True),
+            use(refused, "lookup_display_results", lookup_field_template="substring-after(scan_id, '-')",
+                lookup_field_header={}, lookup_display_results=True),
+            use(refused, "lookup_display_results", lookup_field_template="@case_id", lookup_display_results=True),
             use(accepted, "lookup_display_results", lookup_field_template="@case_id",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
         ),
@@ -9348,11 +10945,15 @@ def _case_list_lookup_shapes():
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
             use(accepted, "lookup_field_template", lookup_field_template="concat('prefix', @case_id)",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
-            use(refused, "lookup_field_template", lookup_field_template="concat('prefix', scan_id, notes)",
+            use(accepted, "lookup_field_template", lookup_field_template="concat('prefix', scan_id, notes)",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
-            use(refused, "lookup_field_template", lookup_field_template="external_id",
+            use(accepted, "lookup_field_template", lookup_field_template="external_id",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
-            use(refused, "lookup_field_template", lookup_field_template="@case_id", lookup_display_results=True),
+            use(refused, "lookup_field_template", lookup_field_template="substring(scan_id, 1, 2)",
+                lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
+            use(accepted, "lookup_field_template", lookup_field_template="@case_id", lookup_display_results=True),
+            use(refused, "lookup_field_template", lookup_field_template="@case_id",
+                lookup_field_header={"en": ["Invalid heading"]}, lookup_display_results=True),
             use(accepted, "lookup_field_template", lookup_field_template="@case_id",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
             use(accepted, "lookup_field_template", lookup_field_template="@case_id", lookup_display_results=False),
@@ -9406,8 +11007,70 @@ def _lookup_count_shapes():
     guarded_second_source = guarded_source.replace(
         b"fingerprintquery[1]", b"fingerprintquery[2]",
     )
+    absent_in_reached_branch = guarded_second_source.replace(
+        b"fingerprintquery) = 0", b"fingerprintquery) = 2",
+    )
+    assert absent_in_reached_branch != guarded_second_source
+    ordered = _form(data="<count/>", model=(
+        f'<bind nodeset="/data/count" calculate="concat(count({path}), &apos;:&apos;,'
+        f' if(count({path}) &gt;= 2, string({path}[2]), &apos;-&apos;))"/>'
+    ))
+    early_second = ordered.replace(b'&gt;= 2', b'&gt;= 1')
+    unguarded_second = ordered.replace(b'&gt;= 2', b'&gt;= 0')
+    filtered = _form(data="<count/>", model=(
+        f'<bind nodeset="/data/count" calculate="count({path}[number(.) &gt;= 2])"/>'
+    ))
     site = "bind[1]/@calculate"
+    # A link and an opening value read the counts on the entry's frame, as a form's own logic does.
+    present = f"count({path}) &gt; 0"
+    first = f"if(count({path}) &gt; 0, {path}[1], &apos;none&apos;)"
+
+    def frame_suite(*selections, link=present, value=first):
+        return (
+            f'<suite version="1">{lookup}<entry><form>http://example.org/t</form>'
+            '<command id="m0-f0"><text><locale id="c"/></text></command>'
+            '<instance id="casedb" src="jr://instance/casedb"/>'
+            '<instance id="commcaresession" src="jr://instance/session"/>'
+            f'<session>{"".join(selections)}<datum id="seen" function="{value}"/></session>'
+            f'<stack><create if="{link}"><command value="&apos;m0&apos;"/><datum id="case_id" value="{value}"/>'
+            '</create></stack></entry></suite>'
+        ).encode()
+
+    def linked(*, opening=False, xpath=f"count({path}) > 0"):
+        form = {
+            **_form_json(),
+            "post_form_workflow": "form",
+            "form_links": [{
+                "doc_type": "FormLink", "xpath": xpath, "form_id": "f",
+                "datums": [{"doc_type": "FormDatum", "name": "case_id",
+                            "xpath": f"if(count({path}) > 0, {path}[1], 'none')"}],
+            }],
+            **({
+                "doc_type": "AdvancedForm",
+                "arbitrary_datums": [{"datum_id": "fingerprintquery", "datum_function": "'Declared result'",
+                                      "doc_type": "ArbitraryDatum"}],
+            } if opening else {}),
+        }
+        return _app([_module([form], **({"doc_type": "AdvancedModule", "module_type": "advanced"}
+                                        if opening else {}))])
+
+    named_slot = '<datum id="fingerprintquery" function="&apos;Opening result&apos;"/>'
+    link_site = "/modules/0/forms/0/form_links/0/xpath"
+    link_datum_site = "/modules/0/forms/0/form_links/0/datums/0/xpath"
     return {
+        "expressions-and-data/fingerprintquery-as-an-opening-value": (
+            refused("form", raw, key, site, readings=True,
+                    entry_suites=(suite('<datum id="fingerprintquery" function="&apos;Opening result&apos;"/>'),)),
+            accepted("form", raw, key, site, readings=True, entry_suites=(suite(select),)),
+        ),
+        "expressions-and-data/companion-lookup-values": (
+            refused("form", raw, key, site, readings=True, entry_suites=(suite(
+                '<datum id="fingerprintquery" function="&apos;Opening result&apos;"/>', select,
+            ),)),
+            accepted("form", raw, key, site, readings=True, entry_suites=(suite(select),)),
+            accepted("form", guarded, key, site, readings=True, uses=2, entry_suites=(suite(select),),
+                     standing=manifest_usage.HELD),
+        ),
         "expressions-and-data/guarded-fingerprint-query-without-a-supplier": (
             refused("app", survey(guarded_source), key, site, readings=True, uses=2, authored=True),
             refused("app", survey(guarded_second_source), key, site, readings=True, uses=2, authored=True),
@@ -9418,15 +11081,42 @@ def _lookup_count_shapes():
         ),
         "expressions-and-data/bare-fingerprint-query-without-a-supplier": (
             refused("app", survey(raw), key, site, readings=True, authored=True),
+            refused("app", survey(absent_in_reached_branch), key, site, readings=True, uses=2, authored=True),
             accepted("app", survey(guarded_source), key, site, readings=True, uses=2, authored=True),
             accepted("app", survey(raw, advanced=True), key, site, readings=True, authored=True),
         ),
+        "expressions-and-data/companion-lookup-counts": (
+            refused("form", ordered, key, site, readings=True, uses=3),
+            refused("form", early_second, key, site, readings=True, uses=3),
+            refused("form", filtered, key, site, readings=True),
+            accepted("form", unguarded_second, key, site, readings=True, uses=3,
+                     standing=manifest_usage.UNDECIDED),
+            accepted("form", raw, key, site, readings=True, standing=manifest_usage.UNDECIDED),
+            refused("app", linked(), key, link_site, readings=True),
+            refused("app", linked(), key, link_datum_site, readings=True, uses=2),
+            refused("suite", frame_suite(select), key, "stack[1]/create[1]/@if", readings=True),
+            refused("suite", frame_suite(select), key, "create[1]/datum[1]/@value", readings=True, uses=2),
+            refused("suite", frame_suite(select), key, "session[1]/datum[2]/@function", readings=True, uses=2),
+            # A position no guard proves present, as in a form's own logic.
+            accepted("app", linked(xpath=f"{path}[1] > 0"), key, link_site, readings=True,
+                     standing=manifest_usage.UNDECIDED),
+            # The opening value named for the companion slot joins it only once Core computes it.
+            accepted("app", linked(opening=True), key, link_site, readings=True,
+                     standing=manifest_usage.UNDECIDED),
+            accepted("suite", frame_suite(named_slot, select), key, "stack[1]/create[1]/@if", readings=True,
+                     standing=manifest_usage.UNDECIDED),
+        ),
         "expressions-and-data/companion-lookup-count": (
-            accepted("form", raw, key, site, readings=True),
-            accepted("form", wrong_guard, key, site, readings=True, uses=2),
-            unsettled("form", guarded, key, site, readings=True, uses=2),
-            accepted("form", guarded, key, site, readings=True, uses=2,
-                     entry_suites=(suite(select.replace("case_id", "parent_id"), select),)),
+            accepted("form", raw, key, site, readings=True, standing=manifest_usage.UNDECIDED),
+            replace(accepted("form", wrong_guard, key, site, readings=True, uses=2),
+                    standing=manifest_usage.HELD),
+            replace(unsettled("form", guarded, key, site, readings=True, uses=2),
+                    standing=manifest_usage.HELD),
+            replace(accepted("form", guarded, key, site, readings=True, uses=2,
+                             entry_suites=(suite(select.replace("case_id", "parent_id"), select),)),
+                    standing=manifest_usage.HELD),
+            refused("form", guarded, key, site, readings=True, uses=2,
+                    entry_suites=(suite(select.replace("visits", "another_detail").replace("case_id", "parent_id"), select),)),
             refused("form", guarded, key, site, readings=True, uses=2,
                     entry_suites=(suite(select),)),
             refused("form", unindexed_guard, key, site, readings=True, uses=2,
@@ -9443,8 +11133,24 @@ def _search_wire_shapes():
 
     outside = {"standing": manifest_usage.UNHELD}
     return {
+        "case-search/field-key-without-a-search-heading": (
+            refused("app", _app([_search_module(properties=[
+                _prompt("heading", is_group=True, group_key="first"), _prompt("place", group_key="second"),
+            ])]), "schema:CaseSearchProperty.group_key", "/properties/1/group_key"),
+            accepted("app", _app([_search_module(properties=[
+                _prompt("heading", is_group=True, group_key="first"), _prompt("place", group_key="first"),
+            ])]), "schema:CaseSearchProperty.group_key", "/properties/1/group_key", standing=manifest_usage.HELD),
+            refused("suite", suite('<group key="first"/><prompt key="place" group_key="second"/>'),
+                    "parser:QueryPromptParser/prompt@group_key", "prompt[1]/@group_key"),
+            accepted("suite", suite('<group key="first"/><prompt key="place" group_key="first"/>'),
+                     "parser:QueryPromptParser/prompt@group_key", "prompt[1]/@group_key", standing=manifest_usage.HELD),
+            accepted("suite", suite('<prompt key="place" group_key="second"/>'),
+                     "parser:QueryPromptParser/prompt@group_key", "prompt[1]/@group_key", standing=manifest_usage.HELD),
+        ),
         "case-search/address-picker-on-a-search-screen": (
             refused("app", _app([_search_module(properties=[_prompt("place", appearance="address")])]),
+                    "prompt-appearance:address", "/properties/0/appearance"),
+            refused("app", _app([_search_module(properties=[_prompt("place", appearance="address", input_="address")])]),
                     "prompt-appearance:address", "/properties/0/appearance"),
             accepted("app", _app([_search_module(properties=[_prompt("place", appearance="address", input_="date")])]),
                      "prompt-appearance:address", "/properties/0/appearance", **outside),
@@ -9454,15 +11160,36 @@ def _search_wire_shapes():
                      "prompt-input:address", "prompt[1]/@input", **outside),
             refused("suite", suite('<prompt key="village" input="address" default="&apos;Old address&apos;"/>'),
                     "prompt-input:address", "prompt[1]/@input"),
-            accepted("suite", suite('<prompt key="village" input="address" default="&apos;Old address&apos;"/>'
+            refused("suite", suite('<prompt key="village" input="address" default="&apos;Old address&apos;"/>'
                                     '<prompt key="where" receive="village-city"/>'),
-                     "prompt-input:address", "prompt[1]/@input", **outside),
+                     "prompt-input:address", "prompt[1]/@input"),
         ),
         "case-search/case-search-endpoint-id": (
             refused("suite", suite('<data key="x_commcare_endpoint_id" ref="&apos;17&apos;"/>'),
                     "csql-key:x_commcare_endpoint_id", "data[1]/@key"),
             accepted("suite", suite('<data key="x_commcare_endpoint_id" ref="17"/>'),
                      "csql-key:x_commcare_endpoint_id", "data[1]/@key", **outside),
+        ),
+        "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom": (
+            refused("suite", suite('<data key="commcare_sort" ref="5"/>'),
+                    "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            refused("suite", suite(
+                '<data key="commcare_sort" ref="&apos;+priority:unknown&apos;"/>'
+                '<data key="commcare_sort" ref="concat(&apos;-&apos;, &apos;visit:&apos;)"/>'
+            ), "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            accepted("suite", suite('<data key="commcare_sort" ref="&apos;-visit:date&apos;"/>'),
+                     "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            accepted("suite", suite('<data key="commcare_sort" ref="concat(&apos;-&apos;, &apos;visit&apos;)"/>'),
+                     "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            accepted("suite", suite(
+                '<data key="x_commcare_endpoint_id" ref="&apos;17&apos;"/>'
+                '<data key="commcare_sort" ref="5"/>'
+            ), "csql-key:commcare_sort", "data[2]/@key", standing=manifest_usage.HELD),
+            refused("app", _app([_search_module(default_properties=[_default("commcare_sort", "5")])]),
+                    "schema:CaseSearch.default_properties", "/search_config/default_properties", standing=manifest_usage.HELD),
+            unsettled("app", _app([_search_module(default_properties=[
+                _default("x_commcare_custom_related_case_property", "'name'"),
+            ])]), "schema:CaseSearch.default_properties", "/search_config/default_properties", standing=manifest_usage.HELD),
         ),
         "case-search/default-filter-resets-order-with-index-fallback": (
             refused("suite", suite(
@@ -9477,11 +11204,11 @@ def _search_wire_shapes():
             accepted("suite", suite(
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;++priority:unknown&apos;"/>'
-            ), "csql-key:commcare_sort", "data[2]/@key", **outside),
-            accepted("suite", suite(
+            ), "csql-key:commcare_sort", "data[2]/@key", standing=manifest_usage.REFUSED),
+            refused("suite", suite(
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
-            ), "csql-key:commcare_sort", "data[1]/@key", **outside),
+            ), "csql-key:commcare_sort", "data[1]/@key"),
             accepted("suite", suite(
                 '<data key="x_commcare_endpoint_id" ref="&apos;17&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
@@ -9490,22 +11217,24 @@ def _search_wire_shapes():
         "case-search/default-filter-orders-the-records-the-search-sends": (
             refused("suite", suite('<data key="commcare_sort" ref="&apos;+-name:exact,-@owner_id:date&apos;"/>'),
                     "csql-key:commcare_sort", "data[1]/@key"),
-            accepted("suite", suite('<data key="commcare_sort" ref="&apos;+location_id:exact&apos;"/>'),
-                     "csql-key:commcare_sort", "data[1]/@key", **outside),
+            refused("suite", suite('<data key="commcare_sort" ref="&apos;+location_id:exact&apos;"/>'),
+                    "csql-key:commcare_sort", "data[1]/@key"),
+            accepted("suite", suite('<data key="commcare_sort" ref="&apos;+village:unknown&apos;"/>'),
+                     "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.REFUSED),
         ),
     }
 
 
 @pytest.mark.parametrize(("config", "expected"), [
     ({}, True),
-    ({"default_search": False}, False),
-    ({"properties": [_prompt("priority")]}, False),
-    ({"additional_case_types": ["other"]}, False),
-    ({"custom_sort_properties": [{"property_name": "priority", "sort_type": "exact"}]}, False),
-    ({"default_properties": [_default("commcare_sort", "'+priority:'")]}, False),
+    ({"default_search": False}, True),
+    ({"properties": [_prompt("priority")]}, True),
+    ({"additional_case_types": ["other"]}, True),
+    ({"custom_sort_properties": [{"property_name": "priority", "sort_type": "exact"}]}, True),
+    ({"default_properties": [_default("commcare_sort", "'+priority:'")]}, True),
     ({"default_properties": [_default("commcare_sort", 8)]}, False),
     ({"default_properties": [_default("commcare_sort", "'-priority::ignored'")]}, True),
-    ({"default_properties": [_default("commcare_sort", "'+name::ignored'")]}, False),
+    ({"default_properties": [_default("commcare_sort", "'+name::ignored'")]}, True),
 ])
 def test_case_search_index_fallback_has_an_exact_source_owner(manifest, config, expected):
     source = _app([_search_module(**({
@@ -9560,7 +11289,7 @@ def _standalone_result_detail_app(prompt, guarded=True):
     module = _search_module(auto_launch=True, properties=[
         _prompt("village"), _prompt("district", input_="date"), _prompt("window", input_="daterange"),
         _prompt("checked", input_="checkbox"), _prompt("code", appearance="barcode_scan"),
-        _prompt("region", input_="select1"),
+        _prompt("region", input_="select1"), _prompt("places", input_="select"),
     ])
     module["case_details"] = {
         "doc_type": "DetailPair",
@@ -9617,6 +11346,13 @@ def test_menu_audio_refusal_needs_a_mapped_override_before_inspecting_forms(
     assert classes.generated_menu_audio_only_in_media_map(field, manifest) is expected
 
 
+def _standalone_detail_hiding_choice():
+    app = _standalone_result_detail_app("region")
+    field = next(field for field in app["modules"][0]["search_config"]["properties"] if field["name"] == "region")
+    field["hidden"] = True
+    return app
+
+
 def _standalone_result_detail_shapes():
     key = "schema:DetailColumn.field"
     field = "/case_details/long/columns/0/field"
@@ -9639,23 +11375,29 @@ def _standalone_result_detail_shapes():
             accepted("app", list_app(False, "string(village)"), key, short),
         ),
         "menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt": (
-            refused("app", _standalone_result_detail_app("checked"), key, field),
-            accepted("app", _standalone_result_detail_app("not_offered"), key, field),
-            accepted("app", _standalone_result_detail_app("village"), key, field),
-            accepted("app", _standalone_result_detail_app("village", guarded=False), key, field),
+            accepted("app", _standalone_result_detail_app("checked"), key, field, standing=manifest_usage.HELD),
+            accepted("app", _standalone_result_detail_app("places"), key, field, standing=manifest_usage.HELD),
+            accepted("app", _standalone_detail_hiding_choice(), key, field, standing=manifest_usage.HELD),
+            refused("app", _standalone_result_detail_app("not_offered"), key, field),
+            accepted("app", _standalone_result_detail_app("village"), key, field, standing=manifest_usage.HELD),
+            accepted("app", _standalone_result_detail_app("village", guarded=False), key, field,
+                     standing=manifest_usage.HELD),
         ),
     }
 
 
 @pytest.mark.parametrize(("prompt", "guarded", "settings", "expected"), [
     ("village", True, {}, True),
+    ("village", True, {"appearance": "address", "default_value": "'Seeded on entry'"}, True),
     ("village", True, {"hidden": True}, True),
     ("village", True, {"hidden": True, "exclude": True}, False),
-    ("village", True, {"hidden": True, "input_": "text"}, False),
-    ("district", True, {"hidden": True}, False),
+    ("village", True, {"hidden": True, "input_": "text"}, True),
+    ("district", True, {"hidden": True}, True),
     ("district", True, {}, True),
     ("window", True, {}, True),
-    ("checked", True, {}, False),
+    ("checked", True, {}, True),
+    ("places", True, {}, True),
+    ("places", True, {"hidden": True}, True),
     ("code", True, {}, True),
     ("region", True, {}, True),
     ("not_offered", True, {}, False),
@@ -9672,10 +11414,59 @@ def test_standalone_result_detail_positive_classifier(manifest, prompt, guarded,
     assert classes.standalone_result_detail_text(field, manifest) is expected
 
 
+@pytest.mark.parametrize(("route", "second", "guarded", "expected"), [
+    ("results", "district", False, True),
+    ("details", "district", True, True),
+    ("details", "district", False, False),
+    ("results", "not_offered", False, False),
+    ("details", "not_offered", True, False),
+    ("default_search", "district", False, True),
+    ("inline", "district", True, False),
+    ("android", "district", True, False),
+])
+def test_compound_search_calculation_requires_the_route_and_all_answer_nodes(
+    manifest, route, second, guarded, expected,
+):
+    body = _standalone_result_detail_app("village")
+    (module,) = body["modules"]
+    day = f"instance('search-input:results')/input/field[@name = '{second}']"
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    expression = f"concat(./case_name, ': ', string({village}), if(count({day}) > 0, string({day}), 'any district'))"
+    if guarded:
+        expression = f"if(count(current()/../../results) > 0, {expression}, ./case_name)"
+    detail = module["case_details"].pop("long")
+    module["case_details"]["short" if route in {"results", "default_search"} else "long"] = detail
+    detail["columns"][0]["field"] = expression
+    if route == "default_search":
+        module["search_config"]["default_search"] = True
+    elif route == "inline":
+        module["search_config"]["inline_search"] = True
+    elif route == "android":
+        body["cloudcare_enabled"] = False
+    field, = _app_uses(body, manifest, "schema:DetailColumn.field")
+    assert classes.standalone_result_calculation(field, manifest) is expected
+
+
+@pytest.mark.parametrize(("result", "expected"), [
+    ("./case_name", True),
+    ("count(instance('casedb')/casedb/case[@case_type = 'client'])", True),
+    ("instance('missing')/x", False),
+    ("unverified-function(./case_name)", False),
+    ("count(instance('casedb')/casedb/case[unverified-function(./case_name)])", False),
+])
+def test_guarded_search_result_does_not_classify_an_unrecognized_branch(manifest, result, expected):
+    body = _standalone_result_detail_app("village")
+    body["modules"][0]["case_details"]["long"]["columns"][0]["field"] = (
+        f"cond(count(current()/../../results) > 0, {result}, ./case_name)"
+    )
+    field, = _app_uses(body, manifest, "schema:DetailColumn.field")
+    assert classes.standalone_result_calculation(field, manifest) is expected
+
+
 def _search_case_choice_editor_source():
     nodeset = "instance('casedb')/casedb/case[@case_type = 'patient'][@status = 'open']"
 
-    def app(*, editor_table=None, source=nodeset):
+    def app(*, editor_table=None, source=nodeset, **bindings):
         itemset = {
             "doc_type": "Itemset",
             "nodeset": source,
@@ -9683,11 +11474,72 @@ def _search_case_choice_editor_source():
             "value": "case_name",
             "sort": "case_name",
         }
+        itemset.update(bindings)
         if editor_table is not None:
             itemset["instance_id"] = editor_table
-        return _app([_search_module(properties=[_prompt("name", input_="select1", itemset=itemset)])])
+        menu = _search_module(properties=[_prompt("name", input_="select1", itemset=itemset)])
+        menu["forms"] = [_form_json("none")]
+        return _app([menu], _attachments={"f.xml": _form().decode()})
+
+    table = "item-list:districts"
+    rows = f"instance('{table}')/districts_list/districts"
+
+    def binding(shape, key, value, **options):
+        return shape("app", app(editor_table=table, source=rows, **{key: value}),
+                     f"schema:Itemset.{key}", f"/itemset/{key}", **options)
+
+    def frame(*declared):
+        instances = "".join(f'<instance id="{name}" src="{source}"/>' for name, source in declared)
+        return (f'<suite><remote-request><command id="search_command.m0"/>{instances}'
+                '<session><query><prompt key="name"/></query></session>'
+                '</remote-request></suite>').encode()
 
     return {
+        "case-search/choice-nodes-from-a-missing-lookup-column": (
+            refused("app", app(editor_table=table, source=rows + "/missing"),
+                    "schema:Itemset.nodeset", "/itemset/nodeset",
+                    lookup_fields=({"districts": {"id", "name"}},)),
+            accepted("app", app(editor_table=table, source=rows + "/name[. != '']"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset",
+                     lookup_fields=({"districts": {"id", "name"}},)),
+            unsettled("app", app(editor_table=table, source=rows + "/name"),
+                      "schema:Itemset.nodeset", "/itemset/nodeset"),
+            accepted("app", app(editor_table=table, source=rows + "/name"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset", lookup_fields=({},)),
+            unsettled("app", app(editor_table=table, source=rows + "/name"),
+                      "schema:Itemset.nodeset", "/itemset/nodeset",
+                      lookup_fields=({"districts": {"name"}}, {"districts": {"id"}})),
+        ),
+        "case-search/choice-projection-fixture-is-not-loaded": (
+            binding(refused, "sort", "instance('groups')/groups", entry_suites=(frame(),)),
+            binding(accepted, "sort", "instance('groups')/groups",
+                    entry_suites=(frame(("groups", "jr://fixture/user-groups")),)),
+            binding(refused, "value", "if(false(), name, instance('locations')/locations)",
+                    entry_suites=(frame(),)),
+            binding(accepted, "value", "if(true(), name, instance('locations')/locations)",
+                    entry_suites=(frame(),)),
+            binding(unsettled, "sort", "instance('groups')/groups"),
+        ),
+        "case-search/choice-binding-climbs-to-a-parent": (
+            refused("app", app(editor_table=table, source=rows + "/../name"),
+                    "schema:Itemset.nodeset", "/itemset/nodeset"),
+            accepted("app", app(editor_table=table, source=rows + "[../place = 'north']"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset"),
+            *(binding(refused, key, "parent::node()/name") for key in ("label", "value", "sort")),
+            *(binding(accepted, key, "name[../id = 'd2']") for key in ("label", "value", "sort")),
+        ),
+        "case-search/choice-translation-key-label-closes-early": (
+            binding(refused, "label", "jr:itext(name[position() = 1])"),
+            binding(refused, "label", "jr:itext('a)b')"),
+            binding(accepted, "label", "jr:itext(name)"),
+            binding(accepted, "label", "name[position() = 1]"),
+        ),
+        "case-search/choice-binding-does-not-name-the-lookup-root": (
+            refused("app", app(editor_table=table, source=f"instance('{table}')/*/districts"),
+                    "schema:Itemset.nodeset", "/itemset/nodeset"),
+            accepted("app", app(editor_table=table, source=f"instance('{table}')/districts_list/*"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset"),
+        ),
         "case-search/case-itemset-without-an-editor-source": (
             refused("app", app(), "schema:Itemset.nodeset", "/itemset/nodeset"),
             accepted("app", app(editor_table="item-list:districts"), "schema:Itemset.nodeset", "/itemset/nodeset"),
@@ -9697,17 +11549,72 @@ def _search_case_choice_editor_source():
     }
 
 
+def _inline_preference_shapes():
+    key, where = "schema:CaseSearch.inline_search", "/modules/0/search_config/inline_search"
+
+    def source(*, automatic=False, prompt=False):
+        return _app(
+            [_search_module(inline_search=True, auto_launch=automatic,
+                            properties=[_prompt("case_name")] if prompt else [])],
+            cloudcare_enabled=False,
+        )
+
+    return {
+        "case-search/inline-preference-without-search-rows": (
+            refused("app", source(), key, where),
+            refused("app", source(automatic=True), key, where),
+            accepted("app", source(prompt=True), key, where, standing=manifest_usage.HELD),
+        ),
+        "case-search/inline-search-true-with-auto-launch-false": (
+            refused("app", source(prompt=True), key, where),
+            accepted("app", source(automatic=True, prompt=True), key, where, standing=manifest_usage.HELD),
+        ),
+    }
+
+
+def _navigation_audio_address_shapes():
+    local = "jr://file/commcare/audio/data/default.mp3"
+    url = "https://example.org/audio/visit.mp3"
+    key = "schema:Application.translations"
+
+    def app(value, locale_key="modules.m0.audio"):
+        return _app([_module([_form_json("none")], media_audio={"en": local})],
+                    langs=["en"], translations={"en": {locale_key: value}})
+
+    return (
+        refused("app", app(url), key, "/translations"),
+        refused("app", app("legacy audio address"), key, "/translations"),
+        refused("app", {**app("commcare/audio/pruned.mp3"),
+                        "multimedia_map": {"commcare/audio/pruned.mp3": {"media_type": "CommCareAudio"}}},
+                key, "/translations"),
+        accepted("app", app(url, locale_key="modules.m1.audio"), key, "/translations", standing=manifest_usage.HELD),
+        accepted("app", app(local), key, "/translations", standing=manifest_usage.HELD),
+    )
+
+
 SHAPES = {
+    "application-and-settings/translations-generated-navigation-audio-without-local-reference": _navigation_audio_address_shapes(),
+    "application-and-settings/translations-generated-navigation-relative-audio-address": (
+        refused("app", _app([_module(media_audio={"en": "jr://file/commcare/audio/original.mp3"})],
+                              translations={"en": {"modules.m0.audio": "./visit.mp3\rnote"}}),
+                "schema:Application.translations", "/translations"),
+        accepted("app", _app([_module(media_audio={"en": "jr://file/commcare/audio/original.mp3"})],
+                               translations={"en": {"modules.m0.audio": "https://example.invalid/visit.mp3"}}),
+                 "schema:Application.translations", "/translations", standing=manifest_usage.HELD),
+    ),
+    **_inline_preference_shapes(),
     "menus-and-case-lists/advanced-inline-search-without-entry-query": _root_advanced_inline_search_shapes(),
     "forms-and-case-writes/basic-case-owner-written-from-a-datetime-answer": _basic_root_datetime_owner_shapes(),
     "menus-and-case-lists/detail-auto-select-true-on-a-single-select-basic-list": _basic_auto_select_shapes(),
-    **_bounded_flat_close_shapes(),
+    **{entry: shapes for entry, shapes in _bounded_flat_close_shapes().items()
+       if entry != "menus-and-case-lists/detail-max-select-value-for-flat-followup"},
     **_direct_host_text_filter_shapes(),
     **_standalone_result_detail_shapes(),
     **_search_case_choice_editor_source(),
     **_android_callout_shapes(),
     **_lookup_count_shapes(),
     **_case_list_lookup_shapes(),
+    **_grouped_root_child_shapes(),
     **_connect_activities(),
     **_questions(),
     **_settings_and_forms(),
@@ -9798,6 +11705,10 @@ def _shape_uses(shape, manifest, readings=None):
     for document in found.documents:
         if isinstance(document, (classes.App, classes.Form, classes.Runtime)):
             document.case_types = shape.case_types
+        if isinstance(document, classes.App):
+            document.lookup_fields = shape.lookup_fields
+            if shape.address_options is not None:
+                document.address_options = shape.address_options
         if isinstance(document, classes.Form) and shape.entry_suites:
             document.entry_suites = tuple(etree.fromstring(suite) for suite in shape.entry_suites)
     if readings is not None:
@@ -9840,7 +11751,12 @@ def _holds_its_shapes(entry_id, manifest, readings=None):
                         for other in manifest.entries.get(shape.key, ())
                     )
                 else:
-                    assert (entry in held) == (shape.verdict is not False or shape.standing == manifest_usage.UNHELD)
+                    attributed = (
+                        shape.verdict is True
+                        or (shape.verdict is None and kind == manifest_usage.UNDECIDED)
+                        or shape.standing == manifest_usage.UNHELD
+                    )
+                    assert (entry in held) == attributed
             elif shape.verdict:
                 refuses = not manifest_usage.is_build(use.artifact) or entry.judges_builds()
                 assert kind == (manifest_usage.REFUSED if refuses else manifest_usage.SOURCE) and entry in held
@@ -9859,14 +11775,16 @@ def test_a_reader_places_each_shape_of_its_class(entry_id, manifest):
     ("parent/village", None, "case-search/prompt-key-matching-a-direct-parent-property"),
     ("parent/parent/village", None, "case-search/prompt-key-matching-two-parent-links"),
     ("parent/parent/parent/village", None, "case-search/prompt-key-matching-three-parent-links"),
-    ("parent/parent/parent/parent/village", None, None),
+    ("parent/parent/parent/parent/village", None, "case-search/prompt-key-matching-three-parent-links"),
+    ("parent/" * 9 + "village", None, "case-search/prompt-key-matching-three-parent-links"),
     ("parent/parent/parent/village", "date", "case-search/prompt-key-matching-three-parent-links-for-a-date"),
     ("parent/parent/parent/parent/village", "date", "case-search/prompt-key-matching-four-parent-links-for-a-date"),
     ("parent/parent/parent/parent/parent/village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
     ("parent/parent/parent/parent/parent/parent/village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
     ("parent/" * 7 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
-    ("parent/" * 8 + "village", "date", None),
-    ("host/parent/village", None, None),
+    ("parent/" * 8 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
+    ("parent/" * 12 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
+    ("host/parent/village", None, "case-search/prompt-key-matching-two-parent-links"),
     ("parent/location_id", None, None),
     ("parent/village", "date", "case-search/prompt-key-matching-a-direct-parent-date"),
     ("parent/parent/village", "date", "case-search/prompt-key-matching-two-parent-links-for-a-date"),
@@ -9893,7 +11811,9 @@ def test_retained_search_matches_only_proven_parent_prompt_paths(manifest, name,
     ("home||city", "home", "select", False),
     ("home", "home", None, False),
     ("home-city-extra", "home", None, False),
-    ("home||city||region", "home", None, False),
+    ("home||city||region", "home", None, True),
+    ("absent", "home", None, True),
+    ("absent", "absent", None, False),
 ])
 def test_retained_search_unmatched_topic_is_scoped_to_plain_text_and_no_publisher(manifest, receive, publisher, input_, held):
     from proof.checks import parity
@@ -9917,8 +11837,7 @@ def test_literal_itemset_row_position_is_scoped_to_retained_parity(manifest):
     from proof.checks import parity
 
     held = "questions/itemset-filter-lifting-into-predicate"
-    deferred = "questions/itemset-filter-outside-predicate"
-    assert {held, deferred}.isdisjoint(manifest.readers)
+    assert held not in manifest.readers
     source = _form(
         data="<choice/>",
         model='<instance id="items" src="jr://fixture/item-list:items"/>',
@@ -9950,9 +11869,9 @@ def test_literal_itemset_row_position_is_scoped_to_retained_parity(manifest):
         "[1]/itemset[1]/@nodeset", "[2]/itemset[1]/@nodeset", "[3]/itemset[1]/@nodeset",
         "[4]/itemset[1]/@nodeset", "[5]/itemset[1]/@nodeset",
     ]
-    other, = parity._forms_variant_uses(found, manifest, {deferred})
-    assert other.standing == manifest_usage.HELD_NEW
-    assert [entry.id for entry in other.entries] == [deferred]
+    other, = parity._forms_variant_uses(found, manifest, {parity.QUERIED_CHOICES})
+    assert other.standing == manifest_usage.HELD
+    assert [entry.id for entry in other.entries] == [parity.QUERIED_CHOICES]
     assert other.use.where.endswith("select1[6]/itemset[1]/@nodeset")
 
 
@@ -10152,12 +12071,40 @@ KNOWN_GAPS = frozenset(
         "questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters",
         "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
         "questions/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none",
+        "questions/a-savetocase-create-with-no-case-type-or-no-case-name",
         "questions/a-savetocase-link-name-longer-than-commcare-hq-stores",
         "questions/bare-repeat-with-no-group-wrapper",
         "questions/send-submission",
         "questions/unknown-body-control-vellum-readonly-e-g-range",
     }
 )
+
+
+def test_an_app_form_s_undeclared_choice_instance_is_decided_only_by_hq_s_observed_scan(manifest):
+    """Contract: whether HQ's build declares an app form's undeclared choice instance is what its FormBase pipeline
+    scanned on every build profile, as the observation ran it, so the class decides it only from that scan: refused
+    where no profile's scan names the instance, accepted where one does, and undecided where the reading holds no
+    observation (a variant's parity reads its source without one, ``parity.source_uses``). The plausible failure:
+    the class asking for a scan in a reading that cannot hold one, which raises through the matrix's parity of every
+    variant over the base."""
+    xml = _form(
+        data="<q/>",
+        body='<select1 ref="/data/q"><itemset nodeset="instance(&apos;item-list:meeting.1&apos;)/zones/zone">'
+        '<label ref="name"/><value ref="id"/></itemset></select1>',
+    )
+    app = _with_forms(_app([_module([_form_json("none")])]), f=xml)
+    tables = ("questions", "expressions", "strings", "csql", "trees", "conditions", "media", "authoredMedia")
+
+    def verdict(scans):
+        (use,) = _app_uses(app, manifest, "xform:select1/itemset@nodeset")
+        if scans is not None:
+            use.at.document.readings = manifest_usage.Readings.of({table: {} for table in tables})
+            use.at.document.scans = scans
+        return classes.itemset_undeclared_unscanned_source(use, manifest)
+
+    assert verdict(None) is None
+    assert verdict({'["en"]': {"names": ["commcaresession"]}}) is True
+    assert verdict({'["en"]': {"names": ["item-list:meeting.1"]}}) is False
 
 
 def test_every_keyed_refused_class_has_a_reader_or_is_a_known_gap(manifest):
@@ -10273,19 +12220,19 @@ def test_the_pollsensor_hqs_build_writes_is_held_in_a_local_archive_and_refused_
     ("manual", "concat('Old ', instance('commcaresession')/session/context/appversion)", True),
     ("manual", "concat('Old ', instance('commcaresession')/session/context/drift)", True),
     ("manual", "concat('Old ', instance('commcaresession')/session/context/applanguage)", False),
-    ("linked", "concat('Old ', 'address')", False),
-    ("automatic", "concat('Old ', 'address')", False),
+    ("linked", "concat('Old ', 'address')", True),
+    ("automatic", "concat('Old ', 'address')", True),
     ("manual", "''", False),
     ("manual", '"Old address"', False),
-    ("linked", "'Old address'", False),
-    ("bare-topic", "'Old address'", False),
-    ("excluded", "'Old address'", False),
-    ("automatic", "'Old address'", False),
-    ("inline", "'Old address'", False),
-    ("clear", "'Old address'", False),
-    ("grouped", "'Old address'", False),
+    ("linked", "'Old address'", True),
+    ("bare-topic", "'Old address'", True),
+    ("excluded", "'Old address'", True),
+    ("automatic", "'Old address'", True),
+    ("inline", "'Old address'", True),
+    ("clear", "'Old address'", True),
+    ("grouped", "'Old address'", True),
 ])
-def test_saved_address_default_is_decided_only_for_the_manual_unlinked_shape(manifest, layout, stored, held):
+def test_retained_default_spellings_have_their_own_claim_across_search_layouts(manifest, layout, stored, held):
     from proof.checks import parity
 
     picker = _prompt("village", appearance="address", default_value=stored)

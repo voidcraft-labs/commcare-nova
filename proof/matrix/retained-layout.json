@@ -7,6 +7,7 @@
 				"app-source.json",
 				"app.json",
 				"application.json",
+				"assigned-choice-reads.json",
 				"base.json",
 				"current-version.json",
 				"expected.json",
@@ -14,12 +15,14 @@
 				"locations.json",
 				"locations-v1.json",
 				"lookup-tables.json",
+				"worker-restore.json",
 				"media-reads.json",
 				"media.json",
 				"places.json",
 				"practice-workers.json",
 				"project-spaces-case-list-actions.json",
 				"project-searches.json",
+				"project-spaces-advanced-case-search.json",
 				"project-spaces-flag.json",
 				"project-spaces.json",
 				"seed.json",
@@ -27,6 +30,7 @@
 				"tables.json"
 			],
 			"patterns": [
+				"(?:lookup-page|fixture-page-[0-9a-f]{32})-[1-9][0-9]*\\.json",
 				"fixture-rows-[A-Za-z_][A-Za-z0-9_.-]*\\.json",
 				"fixture-rows~[0-9a-f]{1,6}(?:-[0-9a-f]{1,6}){0,31}\\.json",
 				"(?:lookup-definition|fixture-detail)-[0-9a-f]{32}\\.json"
@@ -40,7 +44,7 @@
 		"hq-reads": {
 			"directory": "[a-z0-9]+(?:-[a-z0-9]+)*",
 			"files": [],
-			"patterns": ["[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\\.json"]
+			"patterns": ["[A-Za-z0-9_@]+(?:-[A-Za-z0-9_@]+)*\\.json"]
 		}
 	},
 	"held": {

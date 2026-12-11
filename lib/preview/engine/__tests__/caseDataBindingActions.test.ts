@@ -27,6 +27,7 @@ import {
 	type LookupColumnId,
 	type LookupTableId,
 	type Module,
+	NEW_APP_SETTINGS,
 	plainColumn,
 	simpleSearchInputDef,
 	USERCASE_CASE_TYPE,
@@ -147,6 +148,11 @@ describe("readCaseDatabaseSnapshot", () => {
 vi.mock("@/lib/auth-utils", () => ({
 	getSession: vi.fn(),
 }));
+
+// Without a Nova session, a worker action looks for a signed Android Preview
+// cookie for the requesting host. These requests carry no host, so none is
+// found and the action answers as signed out.
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 
 const { prepareCaptureSubmissionBytesMock } = vi.hoisted(() => ({
 	prepareCaptureSubmissionBytesMock: vi.fn(),
@@ -423,11 +429,19 @@ const EMPTY_CASE_DATABASE_PATCH = { rows: [], indices: [] } as const;
 function actionStore(overrides: Partial<CaseStore> = {}): CaseStore {
 	return {
 		query: appCaseQuery(),
+		readDetailCaseRows: vi.fn(),
+		readDetailFixtureRows: vi.fn(),
 		querySearchResults: vi.fn(),
 		readSearchResultInstance: vi.fn(),
+		readEndpointCaseFixture: vi.fn(),
 		holdsDeviceCases: vi.fn(async () => true),
+		readHeldDeviceCaseIds: vi.fn(
+			async ({ caseIds }: { caseIds: readonly string[] }) => new Set(caseIds),
+		),
 		readDeviceCaseDatabase: vi.fn(async () => ({ rows: [], indices: [] })),
 		readCaseDatabasePatch: vi.fn(async () => ({ rows: [], indices: [] })),
+		readPhysicalCaseLinks: vi.fn(async () => []),
+		readSubmittedCaseDatabaseJournal: vi.fn(async () => []),
 		readSubmittedCaseDatabasePatch: vi.fn(async () => undefined),
 		queryGrouped: vi.fn(),
 		queryAutomaticSelection: vi.fn(),
@@ -2304,6 +2318,8 @@ describe("loadCasesAction", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 		expect(loadAppMock).toHaveBeenCalledTimes(1);
 		expect(
@@ -2597,6 +2613,8 @@ describe("loadCasesAction", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 	});
 
@@ -3280,7 +3298,7 @@ describe("loadCasesAction", () => {
 		const store = {
 			...actionStore(),
 			query: appCaseQuery(),
-			querySearchResults: searchResultPages(51, [first], [second]),
+			querySearchResults: searchResultPages(51, [first], [first], [second]),
 		} satisfies CaseStore;
 		vi.mocked(withProjectContext).mockResolvedValue(store);
 		const tables = [
@@ -3402,8 +3420,8 @@ describe("loadCasesAction", () => {
 				...opened.fields.map((field) => field.answers),
 			) as Record<string, string>;
 			expect(held).toMatchObject({
-				"dob:starting": "opening 1 0",
-				"last_seen:starting": "opening 1 1",
+				"=starting:dob": "opening 1 0",
+				"=starting:last_seen": "opening 1 1",
 			});
 			expect(readWorkerLookupProjectionMock).toHaveBeenCalledExactlyOnceWith(
 				{
@@ -3427,6 +3445,20 @@ describe("loadCasesAction", () => {
 				kind: "rows",
 				rows: [first],
 			});
+			// Receipts opened before the answer keys used a separate namespace
+			// still authenticate the same ordered values.
+			const legacy = {
+				"dob:starting": held["=starting:dob"],
+				"dob:opening": held["=opening:dob"],
+				"last_seen:starting": held["=starting:last_seen"],
+				"last_seen:opening": held["=opening:last_seen"],
+			};
+			expect(
+				await readCasesForSavedRange({ ...request, inputValues: legacy }),
+			).toMatchObject({
+				kind: "rows",
+				rows: [first],
+			});
 			expect(
 				await readCasesForSavedRange({
 					...request,
@@ -3437,19 +3469,19 @@ describe("loadCasesAction", () => {
 			expect(
 				await readCasesForSavedRange({
 					...request,
-					inputValues: { ...held, "last_seen:starting": "later date" },
+					inputValues: { ...held, "=starting:last_seen": "later date" },
 				}),
 			).toMatchObject({ kind: "invalid-search", repair: "inputs" });
 			expect(
 				await readCasesForSavedRange({
 					...request,
-					inputValues: { ...held, "last_seen:opening": held["dob:opening"] },
+					inputValues: { ...held, "=opening:last_seen": held["=opening:dob"] },
 				}),
 			).toMatchObject({ kind: "invalid-search", repair: "inputs" });
 			expect(
 				await readCasesForSavedRange({
 					...request,
-					inputValues: { ...held, "dob:from": "2024-05-01" },
+					inputValues: { ...held, "=from:dob": "2024-05-01" },
 				}),
 			).toMatchObject({ kind: "invalid-search", repair: "inputs" });
 			expect(
@@ -3461,7 +3493,7 @@ describe("loadCasesAction", () => {
 			expect(
 				again.kind === "opened" &&
 					again.fields.map(
-						({ field, answers }) => answers[`${field.name}:starting`],
+						({ field, answers }) => answers[`=starting:${field.name}`],
 					),
 			).toEqual(["opening 2 0", "later date"]);
 			if (again.kind !== "opened")
@@ -3481,7 +3513,7 @@ describe("loadCasesAction", () => {
 				viewerTimeZone: "UTC",
 			});
 			expect(
-				utc.kind === "opened" && utc.fields[1].answers["last_seen:starting"],
+				utc.kind === "opened" && utc.fields[1].answers["=starting:last_seen"],
 			).toBe("opening 2 1");
 			const { LookupError } = await import("@/lib/lookup/errors");
 			readWorkerLookupProjectionMock.mockRejectedValueOnce(
@@ -3655,6 +3687,8 @@ describe("countCasesOwnedByAction", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 	});
 
@@ -3772,6 +3806,8 @@ describe("claimSearchedCasesAction", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 	});
 
@@ -3872,6 +3908,111 @@ describe("claimSearchedCasesAction", () => {
 		).toEqual({
 			kind: "refused",
 			message: "Couldn't open this case. Try again in a moment.",
+		});
+	});
+
+	/** A menu that lists the Clients menu's forms with a Search of its own.
+	 *  The commit gate keeps its case type and selection on Clients. */
+	async function asRouteWorker(store: CaseStore) {
+		const { getSession } = await import("@/lib/auth-utils");
+		const { withProjectContext } = await import("@/lib/case-store");
+		vi.mocked(getSession).mockResolvedValueOnce({
+			user: { id: OWNER_A },
+			session: { id: "preview-session" },
+		} as unknown as Awaited<ReturnType<typeof getSession>>);
+		const doc = buildDoc({
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			caseTypes: [{ name: "client", properties: [] }],
+			modules: [
+				{
+					uuid: testUuid("route-claim-source"),
+					name: "Clients",
+					caseType: "client",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						selection: { kind: "multiple", maximum: 3 },
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({ kind: "text", id: "visit_note", label: "Visit note" }),
+							],
+						},
+					],
+				},
+				{
+					uuid: testUuid("route-claim-menu"),
+					name: "Listed visits",
+					caseSearchConfig: {},
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+				},
+			],
+		});
+		doc.modules[testUuid("route-claim-menu")].formsFromMenu = {
+			menuUuid: testUuid("route-claim-source"),
+		};
+		assertAdmittedPreviewDoc(doc);
+		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
+		vi.mocked(withProjectContext).mockResolvedValueOnce(store);
+	}
+
+	it("claims from a menu that lists another menu's forms, on that menu's case type and selection", async () => {
+		const claimCases = vi
+			.fn<CaseStore["claimCases"]>()
+			.mockResolvedValueOnce({ created: ["c-1", "c-2"], alreadyClaimed: [] });
+		await asRouteWorker(actionStore({ claimCases }));
+		const { claimSearchedCasesAction } = await import("../caseDataBinding");
+		expect(
+			await claimSearchedCasesAction({
+				appId: APP_ID,
+				caseIds: ["c-1", "c-2"],
+				sources: [
+					{
+						moduleUuid: testUuid("route-claim-menu"),
+						caseIds: ["c-1", "c-2"],
+						answers: [],
+					},
+				],
+				prior: [],
+			}),
+		).toEqual({
+			kind: "claimed",
+			created: ["c-1", "c-2"],
+			alreadyClaimed: [],
+		});
+		expect(
+			claimCases.mock.calls[0]?.[0].fromSearches?.[0]?.query,
+		).toMatchObject({ appId: APP_ID, caseType: "client" });
+	});
+
+	it("seals a several-case Search selection from such a menu with the selection it lists", async () => {
+		const claimCases = vi
+			.fn<CaseStore["claimCases"]>()
+			.mockResolvedValueOnce({ created: ["c-1"], alreadyClaimed: [] });
+		await asRouteWorker(actionStore({ claimCases }));
+		const { claimSearchedCasesAction } = await import("../caseDataBinding");
+		expect(
+			await claimSearchedCasesAction({
+				appId: APP_ID,
+				caseIds: [],
+				sources: [],
+				prior: [],
+				selection: {
+					id: testUuid("route-claim-selection"),
+					revision: testUuid("route-claim-revision"),
+					previewRun: testUuid("route-claim-run"),
+					source: { moduleUuid: testUuid("route-claim-menu"), answers: [] },
+				},
+			}),
+		).toEqual({ kind: "claimed-selection", created: 1 });
+		expect(claimCases.mock.calls[0]?.[0].sealedSearches?.[0]).toMatchObject({
+			maximum: 3,
+			audience: { module: testUuid("route-claim-menu") },
+			query: { caseType: "client" },
 		});
 	});
 });
@@ -4000,9 +4141,10 @@ describe("resetSampleCasesAction", () => {
 			await resetSampleCasesAction(APP_ID, PATIENT_CASE_TYPE, personaUuid),
 		).toEqual({ kind: "ok", inserted: 5 });
 
+		// No device was supplied, so the store keeps no device case order.
 		expect(vi.mocked(withProjectContext).mock.calls).toEqual([
-			[PROJECT_A, OWNER_A, personaUuid],
-			[PROJECT_A, OWNER_A, personaUuid],
+			[PROJECT_A, OWNER_A, personaUuid, undefined],
+			[PROJECT_A, OWNER_A, personaUuid, undefined],
 		]);
 		expect(resolveAuthorizedAppSnapshotMock.mock.calls).toEqual([
 			[APP_ID, OWNER_A, "edit"],
@@ -4093,6 +4235,54 @@ describe("resetSampleCasesAction", () => {
 });
 
 describe("loadCaseDataAction session projection", () => {
+	/* Details read their dates in the worker's zone, the Android
+	 * projections included. A zone the server cannot read answers with the
+	 * zone before anything is read, never a read in UTC. */
+	it("answers Details in a time zone the server cannot read with that zone, before reading", async () => {
+		const { getSession } = await import("@/lib/auth-utils");
+		const { withProjectContext } = await import("@/lib/case-store");
+		const { log } = await import("@/lib/logger");
+		vi.mocked(getSession).mockResolvedValueOnce({
+			user: { id: OWNER_A },
+			session: { id: "preview-session" },
+		} as unknown as Awaited<ReturnType<typeof getSession>>);
+		const stubStore = {
+			...actionStore(),
+			query: appCaseQuery([
+				{
+					...buildSyntheticRow({ name: "Alice" }),
+					case_id: ALICE_CASE_ID,
+					calculated: {},
+				},
+			]),
+			applySubmission: vi.fn(),
+		} satisfies CaseStore;
+		vi.mocked(withProjectContext).mockResolvedValueOnce(stubStore);
+		const reported = vi.spyOn(log, "error");
+		try {
+			const { loadCaseDataAction } = await import("../caseDataBinding");
+			expect(
+				await loadCaseDataAction(
+					APP_ID,
+					"patient",
+					ALICE_CASE_ID,
+					0,
+					undefined,
+					[PATIENT_CASE_TYPE],
+					"Nowhere/Land",
+				),
+			).toEqual({
+				kind: "error",
+				message: unreadableViewerTimeZoneMessage("Nowhere/Land"),
+				timeZone: "Nowhere/Land",
+			});
+			expect(stubStore.query).not.toHaveBeenCalled();
+			expect(reported).not.toHaveBeenCalled();
+		} finally {
+			reported.mockRestore();
+		}
+	});
+
 	it("threads authenticated session bindings into a Details calculated projection", async () => {
 		const { getSession } = await import("@/lib/auth-utils");
 		const { withProjectContext } = await import("@/lib/case-store");
@@ -4316,6 +4506,8 @@ describe("loadCaseDataAction session projection", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 	});
 

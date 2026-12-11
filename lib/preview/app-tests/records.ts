@@ -7,18 +7,37 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
-import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
+import {
+	androidSearchResultColumns,
+	projectAndroidSearchResultColumns,
+} from "../engine/androidSearchResultColumns";
 import { readCases } from "../engine/caseDataBindingHelpers";
+import type { LoadCasesResult } from "../engine/caseDataBindingTypes";
+import { previewNavigationMedia } from "../engine/navigationMedia";
+import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import { searchOutcomeFromLoad } from "../engine/searchPhase";
+import {
+	retainSearchCalculation,
+	submittedSearchResultDetailAnswers,
+} from "../engine/searchResultDetailProjection";
+import { searchResultsSnapshotFromInstance } from "../engine/searchResultsSnapshot";
 import {
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
-import type { AppTestContext } from "./context";
+import { previewPlatformRules } from "../platform";
+import {
+	type AppTestContext,
+	appTestFlatSelection,
+	appTestSearchResultWorld,
+} from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
-import { isCaseListMenuItemList } from "./navigation";
+import { appTestParentRequestOf, isCaseListMenuItemList } from "./navigation";
 import type { AppTestSessionState } from "./types";
 
 /** The session an App Test's server-side search reads. */
@@ -40,7 +59,43 @@ export function appTestSearchWorld(
 		timeZone: context.clock.timeZone,
 		restoreScope: context.restoreScope,
 		selections: state.selections,
+		earlierSearchAnswers: appTestRouteSearchAnswers(context, state),
 	};
+}
+
+/** The signed journey's navigation history owns the queries. A draft or
+ * a failed search cannot supply an earlier answer instance. */
+function appTestRouteSearchAnswers(
+	context: AppTestContext,
+	state: AppTestSessionState,
+) {
+	const answers = new Map<string, Readonly<Record<string, string>>>();
+	for (let index = state.history.length - 1; index >= 0; index--) {
+		const frame = state.history[index];
+		if (
+			frame.kind === "form" ||
+			frame.kind === "home" ||
+			frame.kind === "device-home"
+		)
+			break;
+		if (
+			frame.kind !== "records" ||
+			!frame.completedInlineSearch ||
+			answers.has(frame.moduleUuid) ||
+			!(state.selections[frame.moduleUuid]?.cases.length ?? 0)
+		)
+			continue;
+		const inputs =
+			context.doc.modules[frame.moduleUuid].caseListConfig?.searchInputs ?? [];
+		const values = new Map(
+			frame.searchAnswers?.map(({ name, value }) => [name, value]),
+		);
+		answers.set(
+			frame.moduleUuid,
+			Object.fromEntries(searchInputInstanceValues(inputs, values, "tool")),
+		);
+	}
+	return answers;
 }
 
 /**
@@ -71,6 +126,8 @@ export async function prepareAppTestRecords(
 			appTestSearchWorld(context, scope, state),
 			{
 				moduleUuid: screen.moduleUuid,
+				selectingForModuleUuid:
+					appTestParentRequestOf(screen)?.requestingModuleUuid,
 				advancedListItem:
 					isCaseListMenuItemList(context, screen) &&
 					menuEmittedAdvanced(context.doc, screen.moduleUuid),
@@ -100,6 +157,11 @@ export async function prepareAppTestRecords(
 		screen: {
 			...screen,
 			searchAnswers: search.submitted,
+			completedInlineSearch: undefined as true | undefined,
+			resultDetails: undefined as Extract<
+				AppTestSessionState["screen"],
+				{ kind: "records" }
+			>["resultDetails"],
 			searchEntry: {
 				draft: search.draft,
 				errors: search.errors,
@@ -110,6 +172,7 @@ export async function prepareAppTestRecords(
 			registeredCaseId,
 			listsNoRow,
 			offset: answers === undefined ? screen.offset : 0,
+			checkedCaseIds: answers === undefined ? screen.checkedCaseIds : undefined,
 		},
 	};
 	return { state: next, search, searched, read, refusal };
@@ -154,13 +217,49 @@ export async function appTestRecords(
 	const prepared = await prepareAppTestRecords(context, scope, state, answers);
 	const { state: next, search, searched, read, refusal } = prepared;
 	const screen = next.screen;
+	const menu = context.doc.modules[screen.moduleUuid];
+	const resultColumns =
+		searched &&
+		search.submitted !== undefined &&
+		context.rules.searchResultDetailText
+			? searchResultDetailColumns(context.doc, menu)
+			: [];
+	const resultSearchAnswers =
+		resultColumns.length > 0
+			? submittedSearchResultDetailAnswers(
+					resultColumns,
+					new Map(search.submitted?.map(({ name, value }) => [name, value])),
+					search.defaultSearch === true,
+					menu.caseListConfig?.searchInputs,
+					"tool",
+				)
+			: undefined;
 	const boundedFlatClose =
+		automaticMaximum !== undefined &&
 		!screen.formEntry &&
-		!!authoredBoundedFlatSelection(
+		!!appTestFlatSelection(
 			context.doc,
 			screen.moduleUuid,
 			context.doc.formOrder[screen.moduleUuid]?.[0],
 		);
+	const captured: {
+		snapshot?: typeof screen.resultSnapshot;
+		primaryIds?: ReadonlySet<string>;
+	} = {};
+	screen.offeredResultIds = undefined;
+	const androidResults =
+		searched &&
+		previewPlatformRules(context.device.platform).searchResultCalculations ===
+			"returned-records";
+	const androidColumns =
+		androidResults && automaticMaximum === undefined
+			? androidSearchResultColumns(menu, "list")
+			: [];
+	const retainInstance =
+		searched &&
+		(hasSearchRecordTabs(context.doc, menu) ||
+			(androidResults &&
+				androidSearchResultColumns(menu, "detail").length > 0));
 	const result =
 		refusal !== undefined
 			? ({
@@ -171,17 +270,80 @@ export async function appTestRecords(
 			: read === undefined
 				? undefined
 				: await readingSurface("list", () =>
-						readCases(context.store, {
-							...read,
-							...(automaticMaximum === undefined
-								? { page: { offset: screen.offset ?? 0, limit: 50 } }
-								: {
-										datumOrder: true,
-										automaticMaximum,
-										...(boundedFlatClose && { boundedFlatClose: true }),
-									}),
-						}),
+						readCases(
+							context.store,
+							{
+								...read,
+								...(resultSearchAnswers && { resultSearchAnswers }),
+								...(automaticMaximum === undefined
+									? { page: { offset: screen.offset ?? 0, limit: 50 } }
+									: {
+											datumOrder: true,
+											automaticMaximum,
+											...(boundedFlatClose && { boundedFlatClose: true }),
+										}),
+							},
+							read.searchPopulation?.request &&
+								(retainInstance || androidColumns.length > 0)
+								? {
+										...(retainInstance && {
+											keepInstance: async (instance) => {
+												captured.snapshot = searchResultsSnapshotFromInstance(
+													instance,
+													false,
+													read.searchResultStorage === "indexed"
+														? true
+														: undefined,
+												);
+												captured.primaryIds = new Set(instance.primaryIds);
+												return undefined;
+											},
+										}),
+										...(androidColumns.length > 0 && {
+											projectRows: (rows, instance) =>
+												projectAndroidSearchResultColumns({
+													doc: context.doc,
+													menu,
+													columns: androidColumns,
+													rows,
+													results: searchResultsSnapshotFromInstance(
+														instance,
+														false,
+														read.searchResultStorage === "indexed"
+															? true
+															: undefined,
+													),
+													loadWorld: () =>
+														appTestSearchResultWorld(context, next),
+													locale: read.order?.locale,
+													timeZone: context.clock.timeZone,
+												}),
+										}),
+									}
+								: undefined,
+						),
 					);
+	screen.resultSnapshot = captured.snapshot;
+	const primary = captured.primaryIds;
+	if (primary && result?.kind === "rows" && automaticMaximum === undefined) {
+		screen.offeredResultIds = offeredAppTestRows(result).flatMap(
+			({ case_id }) => (primary.has(case_id) ? [case_id] : []),
+		);
+	}
+	const detailIds = resultColumns.flatMap((column) =>
+		"onDetail" in column && column.onDetail ? [column.columnUuid] : [],
+	);
+	if (
+		result?.kind === "rows" &&
+		detailIds.length > 0 &&
+		automaticMaximum === undefined
+	)
+		screen.resultDetails = result.rows.map((row) => ({
+			caseId: row.case_id,
+			values: detailIds.map((id) =>
+				retainSearchCalculation(id, row.calculated[id] ?? null),
+			),
+		}));
 	const candidateUuid = afterEmptySearchRegistrationFormOf(
 		context.doc,
 		screen.moduleUuid,
@@ -191,6 +353,8 @@ export async function appTestRecords(
 	// Each action serializes a completed read, so its launch and search share
 	// this one attempt. No caller can provide a stale or privileged launch.
 	const outcome = result && searchOutcomeFromLoad(result);
+	if (searched && moduleFormsReadSearch(menu) && outcome?.kind === "completed")
+		screen.completedInlineSearch = true;
 	const emptySearch =
 		search.hasSubmitted &&
 		outcome?.kind === "completed" &&
@@ -223,9 +387,23 @@ export async function appTestRecords(
 	});
 	const regular = alwaysOfferedRegistrationOf(context.doc, screen.moduleUuid);
 	const offerVisible =
-		regular?.showWhen?.kind === "empty-search"
+		!(
+			!previewPlatformRules(state.platform).searchResultListActions && searched
+		) &&
+		(regular?.showWhen?.kind === "empty-search"
 			? emptySearch
-			: search.formActionRelevant;
+			: search.formActionRelevant);
+	// Android prepares this options-menu icon on the browse screen itself,
+	// before a worker needs to choose Register or an existing record.
+	if (
+		previewPlatformRules(state.platform).addressedMedia === "media-mount" &&
+		offerVisible &&
+		regular !== undefined &&
+		previewNavigationMedia(context.doc, context.language).iconAddressAt(regular)
+	)
+		throw new AppTestActionError(
+			"CommCare for Android cannot open this record list because its Register icon uses a web address.",
+		);
 	return {
 		state: next,
 		search,
@@ -242,6 +420,14 @@ export async function appTestRecords(
 					? alwaysOfferedRegistrationForm(context, screen.moduleUuid)
 					: undefined,
 	};
+}
+
+export function offeredAppTestRows(
+	result: Extract<LoadCasesResult, { kind: "rows" }>,
+) {
+	return result.grouped
+		? result.grouped.groups.flatMap((group) => group.rows.slice(0, 1))
+		: result.rows;
 }
 
 /** A registration a records screen offers: the form, the menu that holds

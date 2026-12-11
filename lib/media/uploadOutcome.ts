@@ -59,17 +59,13 @@ export interface MediaAttachOutcome {
 /**
  * Resolve each file in HQ's unmatched-file report to the carriers it serves.
  *
- * `assetWirePath` is the resolved manifest's asset → wire-path projection
- * (built by the caller, which owns the `lib/commcare` manifest); this module
- * joins it with the doc's reference walk to turn each unmatched wire path back
- * into the carrier(s) it serves. `hqErrors` are HQ's own processing-error
- * strings (separate from unmatched files), always failures that can't be
- * pinned to a carrier.
+ * The caller projects each carrier to the outgoing manifest entries it uses.
+ * HQ processing errors carry no physical path and have no named carrier.
  */
 export function interpretMediaAttach(args: {
 	readonly unmatched: readonly UnmatchedMediaFile[];
 	readonly hqErrors: readonly string[];
-	readonly assetWirePath: ReadonlyMap<string, string>;
+	readonly assetWirePath: (ref: AssetRef) => Iterable<string>;
 	readonly doc: BlueprintDoc;
 }): MediaAttachOutcome {
 	const { unmatched, hqErrors, assetWirePath, doc } = args;
@@ -80,11 +76,11 @@ export function interpretMediaAttach(args: {
 	// collects all of them under one path.
 	const refsByWirePath = new Map<string, AssetRef[]>();
 	for (const ref of walkAssetRefs(doc)) {
-		const wirePath = assetWirePath.get(ref.assetId);
-		if (!wirePath) continue;
-		const list = refsByWirePath.get(wirePath);
-		if (list) list.push(ref);
-		else refsByWirePath.set(wirePath, [ref]);
+		for (const wirePath of assetWirePath(ref)) {
+			const list = refsByWirePath.get(wirePath);
+			if (list) list.push(ref);
+			else refsByWirePath.set(wirePath, [ref]);
+		}
 	}
 
 	const failures: MediaAttachFailure[] = unmatched.map((file) => {
@@ -142,7 +138,7 @@ export interface MediaAttachResult {
  */
 export function reportMediaAttach(args: {
 	readonly result: MediaAttachResult;
-	readonly assetWirePath: ReadonlyMap<string, string>;
+	readonly assetWirePath: (ref: AssetRef) => Iterable<string>;
 	readonly doc: BlueprintDoc;
 	readonly logPrefix: string;
 	readonly logContext: Record<string, unknown>;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store";
 import type { SearchInputDef } from "@/lib/domain";
@@ -16,6 +17,7 @@ import {
 	input,
 	isBlank,
 	literal,
+	lte,
 	matchesPattern,
 	prop,
 	sessionContext,
@@ -28,8 +30,12 @@ import {
 import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { toBoolean } from "../../xpath/coerce";
 import type { PreviewSearchSessionValues } from "../identity";
-import type { SearchScreenXPath } from "../searchExpressionEvaluation";
 import {
+	type SearchScreenXPath,
+	searchConstraintsReadRestoredCases,
+} from "../searchExpressionEvaluation";
+import {
+	readSearchScreenConditionsAtOpen,
 	searchInputConstraintErrors,
 	searchInputConstraintErrorsOnDevice,
 	searchInputRequiredMarks,
@@ -76,9 +82,9 @@ const ssn = simpleSearchInputDef(SSN, "ssn", "SSN", "text", "ssn", {
 });
 const INPUTS = [name, phone, ssn];
 
-it.each([false, true])(
-	"checks required against restored cases, with property matching %s",
-	(matching) => {
+it.each(["any type", "one type", "matching text"] as const)(
+	"checks required against restored cases (%s)",
+	(selection) => {
 		const input = {
 			...name,
 			required: {
@@ -86,15 +92,18 @@ it.each([false, true])(
 					count({
 						kind: "cases",
 						source: "casedb",
-						where: [
-							eq(
-								{ kind: "case-row-type" },
-								{ kind: "case-type", caseType: "person" },
-							),
-							...(matching
-								? [eq(prop("person", "phone"), literal("yes"))]
-								: []),
-						],
+						where:
+							selection === "any type"
+								? []
+								: [
+										eq(
+											{ kind: "case-row-type" },
+											{ kind: "case-type", caseType: "person" },
+										),
+										...(selection === "matching text"
+											? [eq(prop("person", "phone"), literal("yes"))]
+											: []),
+									],
 					}),
 					literal(0),
 				),
@@ -132,8 +141,12 @@ it.each([false, true])(
 			).get("name");
 		expect(mark(environment)).toBeUndefined();
 		expect(mark(withCases([]))).toBe(false);
-		expect(mark(withCases([caseRow("outside")]))).toBe(false);
-		expect(mark(withCases([caseRow("person", "no")]))).toBe(!matching);
+		expect(mark(withCases([caseRow("outside")]))).toBe(
+			selection === "any type",
+		);
+		expect(mark(withCases([caseRow("person", "no")]))).toBe(
+			selection !== "matching text",
+		);
 		const one = withCases([caseRow("outside"), caseRow("person")]);
 		expect(mark(one)).toBe(true);
 		expect(
@@ -161,7 +174,283 @@ it.each([false, true])(
 	},
 );
 
+it("casts zero or one restored case node as false and reports a plural cast at Search entry", () => {
+	const fields: SearchInputDef[] = [
+		{
+			...name,
+			required: {
+				when: {
+					kind: "call",
+					fn: "boolean",
+					args: [
+						{ kind: "cases" as const, source: "casedb" as const, where: [] },
+					],
+				},
+			},
+		},
+	];
+	const environment = constraintEnvironment(fields);
+	const values = new Map<string, string>();
+	const withRows = (rows: CaseRow[]) => ({
+		...environment,
+		caseDatabase: { rows, indices: [] },
+	});
+	const first = choiceRow("a", "person", "Amina");
+	const other = choiceRow("b", "person", "Other");
+	for (const rows of [[], [first]])
+		expect(
+			searchInputRequiredMarks(
+				WEB_APPS_RULES,
+				fields,
+				values,
+				SESSION,
+				withRows(rows),
+			).get("name"),
+		).toBe(false);
+	expect(() =>
+		readSearchScreenConditionsAtOpen(
+			fields,
+			values,
+			SESSION,
+			withRows([first, other]),
+		),
+	).toThrow("XPath nodeset has more than one node");
+});
+
+it("reads the worker’s eligible case order for a field requirement and validation", () => {
+	const comparison = eq(
+		{
+			kind: "project",
+			of: {
+				kind: "cases",
+				source: "casedb",
+				restoredPosition: 2,
+				where: [
+					{
+						kind: "neq",
+						left: term({ kind: "restored-property", name: "case_name" }),
+						right: term(literal("Skip me")),
+					},
+				],
+			},
+			value: { kind: "restored-property", name: "case_name" },
+		},
+		literal("Amina"),
+	);
+	const fields: SearchInputDef[] = [
+		{
+			...name,
+			required: { when: comparison, message: "Give a name for Amina" },
+			validation: {
+				rule: comparison,
+				message: "This case is outside the worker’s Search order",
+			},
+		},
+	];
+	const environment = constraintEnvironment(fields);
+	expect(searchConstraintsReadRestoredCases(fields)).toBe(true);
+	const a = choiceRow("a", "person", "Amina");
+	const b = choiceRow("b", "visitor", "Other");
+	const ignored = choiceRow("c", "visitor", "Skip me");
+	const check = (rows: CaseRow[], value: string) =>
+		searchInputConstraintErrors(
+			WEB_APPS_RULES,
+			fields,
+			new Map([["name", value]]),
+			SESSION,
+			{ ...environment, caseDatabase: { rows, indices: [] } },
+		).get("name");
+	expect(check([b, ignored, a], "")).toBe("Give a name for Amina");
+	expect(check([b, ignored, a], "Amina")).toBeUndefined();
+	expect(check([a, ignored, b], "Other")).toBe(
+		"This case is outside the worker’s Search order",
+	);
+	expect(check([ignored, a], "")).toBeUndefined();
+});
+
+it("filters the selected property node without creating one for a missing property", () => {
+	const fields: SearchInputDef[] = [
+		{
+			...name,
+			required: {
+				when: eq(
+					count({
+						kind: "filtered-nodes",
+						of: {
+							kind: "project",
+							of: { kind: "cases", source: "casedb", first: true, where: [] },
+							value: { kind: "restored-property", name: "phone" },
+						},
+						where: [
+							eq({ kind: "choice-row-node" }, literal("")),
+							eq(
+								{
+									kind: "restored-property",
+									name: "case_type",
+									attribute: true,
+									parentRow: true,
+								},
+								literal("person"),
+							),
+						],
+					}),
+					literal(1),
+				),
+			},
+		},
+	];
+	const environment = constraintEnvironment(fields);
+	const blank = {
+		...choiceRow("blank", "person", "Amina"),
+		properties: { phone: "" },
+	};
+	const missing = choiceRow("missing", "person", "Irene");
+	const nonblank = {
+		...blank,
+		case_id: "nonblank",
+		properties: { phone: "123" },
+	};
+	const outside = { ...blank, case_id: "outside", case_type: "outside" };
+	function required(rows: CaseRow[]) {
+		return searchInputRequiredMarks(
+			WEB_APPS_RULES,
+			fields,
+			new Map(),
+			SESSION,
+			{
+				...environment,
+				caseDatabase: { rows, indices: [] },
+			},
+		).get("name");
+	}
+	expect(required([])).toBe(false);
+	expect(required([missing, blank])).toBe(false);
+	expect(required([blank, missing])).toBe(true);
+	expect(required([nonblank, blank])).toBe(false);
+	expect(required([outside, blank])).toBe(false);
+});
+
+it("checks a nonblank answer against a filtered restore across types", () => {
+	const answer = simpleSearchInputDef(
+		NAME,
+		"name",
+		"Name",
+		"text",
+		"case_name",
+		{
+			validation: {
+				rule: gt(
+					count({
+						kind: "cases",
+						source: "casedb",
+						where: [
+							eq({ kind: "restored-property", name: "ward" }, literal("north")),
+							gt(
+								{
+									kind: "call",
+									fn: "number",
+									args: [term({ kind: "restored-property", name: "visits" })],
+								},
+								literal(1),
+							),
+						],
+					}),
+					literal(0),
+				),
+				message: "Give a name with a restored visiting record.",
+			},
+		},
+	);
+	const fields = [answer];
+	const environment = constraintEnvironment(fields);
+	const row = (
+		id: string,
+		caseType: string,
+		ward: string,
+		visits: string,
+	): CaseRow => ({
+		app_id: "worker-search",
+		case_id: id,
+		case_type: caseType,
+		case_name: id,
+		owner_id: "worker",
+		status: "open",
+		closed_on: null,
+		external_id: null,
+		modified_on: new Date(0),
+		opened_on: new Date(0),
+		parent_case_id: null,
+		properties: { ward, visits },
+	});
+	const controls = [
+		row("x", "visitor", "north", "1"),
+		row("y", "person", "south", "12"),
+		row("z", "visitor", "north", "pending"),
+	];
+	const check = (rows: CaseRow[], value = "Amina", platform = WEB_APPS_RULES) =>
+		searchInputConstraintErrors(
+			platform,
+			fields,
+			new Map([["name", value]]),
+			SESSION,
+			{
+				...environment,
+				caseDatabase: { rows, indices: [] },
+			},
+		).get("name");
+	expect(check(controls)).toBe("Give a name with a restored visiting record.");
+	expect(
+		check([...controls, row("match", "other", "north", "2")]),
+	).toBeUndefined();
+	expect(check(controls, "")).toBeUndefined();
+	expect(check(controls, "Amina", ANDROID_RULES)).toBeUndefined();
+});
+
 describe("searchInputConstraintErrors", () => {
+	it("checks the same current Search answer in plain and device predicates", async () => {
+		const current = { ...input(NAME), relativeToAnswer: true as const };
+		const plain = {
+			...name,
+			required: undefined,
+			validation: {
+				rule: lte(
+					{ kind: "call", fn: "string-length", args: [term(current)] },
+					literal(20),
+				),
+				message: "Use up to 20 characters",
+			},
+		};
+		const pattern = {
+			...plain,
+			validation: {
+				...plain.validation,
+				rule: matchesPattern(current, "^.{1,20}$"),
+			},
+		};
+		for (const value of ["", "a".repeat(20), "a".repeat(21)]) {
+			const values = new Map([["name", value]]);
+			const expected = value.length > 20 ? plain.validation.message : undefined;
+			expect(
+				searchInputConstraintErrors(
+					WEB_APPS_RULES,
+					[plain],
+					values,
+					SESSION,
+					constraintEnvironment([plain]),
+				).get("name"),
+			).toBe(expected);
+			const device = await searchInputConstraintErrorsOnDevice(
+				WEB_APPS_RULES,
+				[pattern],
+				values,
+				SESSION,
+				constraintEnvironment([pattern]),
+				{ evaluateOnDevice: evaluatePatternSource },
+			);
+			expect(device.get("name")).toBe(expected);
+		}
+	});
+
 	it("fires an unconditional requirement on a blank answer with the authored or default message", () => {
 		const errors = searchInputConstraintErrors(
 			WEB_APPS_RULES,

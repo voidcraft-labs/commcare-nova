@@ -42,7 +42,7 @@ test("Search headings move their fields, survive reload, and collapse in Web App
 		);
 	});
 	await page
-		.getByRole("button", { name: "Move Visit details heading up" })
+		.getByRole("button", { name: "Move Visit details up", exact: true })
 		.click();
 	const committed = await saved;
 	expect(committed.ok()).toBe(true);
@@ -56,12 +56,19 @@ test("Search headings move their fields, survive reload, and collapse in Web App
 	const main = page.locator("main");
 	await main.getByRole("button", { name: /^Patients\b/ }).click();
 	const search = main.getByRole("search", { name: "Find a patient" });
-	const headings = search.locator("summary");
+	// Each heading is a disclosure button that shows or hides its fields. The
+	// date fields' calendar buttons also carry aria-expanded, so the headings
+	// are found by their names, in the order the screen shows them.
+	const headings = search.getByRole("button", {
+		name: /^(Visit details|Identification)$/,
+	});
 	await expect(headings).toHaveText(["Visit details", "Identification"]);
 	const village = search.getByRole("textbox", { name: "Village", exact: true });
 	await village.fill("North");
 	await headings.first().click();
+	await expect(headings.first()).toHaveAttribute("aria-expanded", "false");
 	await expect(village).toBeHidden();
 	await headings.first().click();
+	await expect(headings.first()).toHaveAttribute("aria-expanded", "true");
 	await expect(village).toHaveValue("North");
 });

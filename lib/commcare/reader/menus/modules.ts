@@ -20,7 +20,6 @@ import {
 	otherwiseDestinationsOffered,
 	type PostSubmitDestination,
 	postSubmitDestinationsOffered,
-	projectedModulePreorder,
 	resolveFormLinkTarget,
 	SlugsTaken,
 	screenChoosesCaseFirst,
@@ -39,9 +38,12 @@ import {
 	parentStepRead,
 } from "../../hq/entryFacts";
 import { sourceModuleMenuLayout } from "../../hq/menuLayout";
-import { suiteFormScope, suiteMenuScope } from "../../hq/suiteDetailSources";
+import {
+	intersectObservedSuiteSources,
+	suiteFormScope,
+	suiteMenuScope,
+} from "../../hq/suiteDetailSources";
 import { hiddenMenuEntryPoints } from "../../validator/rules/hiddenFromMenu";
-import { chargeWork } from "../../workMeter";
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import type { HeldTexts } from "../caseList/columns";
@@ -169,10 +171,6 @@ const MENU = {
 		take,
 		`${M}/child-menu-of-another-case-type-under-a-parent-with-no-forms`,
 		"root_module_id",
-	),
-	order: refuse(
-		`${M}/menu-order-that-separates-a-child-from-its-parent`,
-		"schema:Application.modules",
 	),
 	putInRoot: perClass(
 		MENU_CLASSES,
@@ -1175,23 +1173,13 @@ function navigationSuiteRead(
 	ctx: ReadContext,
 	suiteNavigation: readonly string[],
 ): Pick<PendingExpression, "suiteNavigation" | "navigationSources"> {
-	const scopes = ctx.input.suiteDetails;
-	let navigationSources: Map<string, string | null> | undefined;
-	for (const key of suiteNavigation) {
-		const found = scopes?.get(key);
-		if (!found) continue;
-		if (!navigationSources) {
-			chargeWork("compare", found.size);
-			navigationSources = new Map(found);
-			continue;
-		}
-		chargeWork("compare", navigationSources.size + found.size);
-		for (const [id, source] of navigationSources)
-			if (found.get(id) !== source) navigationSources.set(id, null);
-		for (const id of found.keys())
-			if (!navigationSources.has(id)) navigationSources.set(id, null);
-	}
-	return { suiteNavigation, navigationSources };
+	return {
+		suiteNavigation,
+		navigationSources: intersectObservedSuiteSources(
+			ctx.input.suiteDetails,
+			suiteNavigation,
+		),
+	};
 }
 
 /** The navigation item reads the first icon. Missing language entries fall back to
@@ -1496,7 +1484,7 @@ function readFormSettings(
 		{ image: "form_icon", audio: "form_audio_label" },
 		form.place,
 	);
-	if (media.icon !== undefined || media.audioLabel !== undefined)
+	if (Object.keys(media).length > 0)
 		ctx.writeDraft(() => {
 			Object.assign(form.form, media);
 		});
@@ -1566,7 +1554,7 @@ export function readModules(ctx: ReadContext, app: DraftApp): void {
 			module,
 			displayOnlyChildren.get(module.uniqueId) ?? [],
 		);
-		if (media.icon !== undefined || media.audioLabel !== undefined)
+		if (Object.keys(media).length > 0)
 			ctx.writeDraft(() => {
 				Object.assign(module.module, media);
 			});
@@ -1581,7 +1569,6 @@ export function readModules(ctx: ReadContext, app: DraftApp): void {
 			registerFormFilter(ctx, module, form, scopes);
 		}
 	writeMenuIds(ctx, app, folded);
-	checkMenuOrder(ctx, app, folded);
 }
 
 /** `Module.id`: a slug of the source language's name among the menus read, else the first
@@ -1612,35 +1599,6 @@ function writeMenuIds(
 			Object.assign(module.module, { id });
 		});
 	}
-}
-
-/** HQ's menu order must be Nova's: each child right after its parent's block. */
-function checkMenuOrder(
-	ctx: ReadContext,
-	app: DraftApp,
-	folded: ReadonlySet<DraftModule>,
-): void {
-	const menus = app.modules.filter((module) => !folded.has(module));
-	const modules: Record<string, { parentModuleUuid?: Uuid }> =
-		recordFromEntries([]);
-	for (const module of menus)
-		modules[module.uuid] = {
-			...(module.module.parentModuleUuid === undefined
-				? {}
-				: { parentModuleUuid: module.module.parentModuleUuid }),
-		};
-	const moduleOrder = menus.map((module) => module.uuid);
-	const preorder = projectedModulePreorder({
-		modules: modules as BlueprintDoc["modules"],
-		moduleOrder,
-	});
-	const index = preorder.findIndex((uuid, at) => uuid !== moduleOrder[at]);
-	if (index === -1) return;
-	const child =
-		menus.find((module) => module.uuid === preorder[index]) ?? menus[index];
-	// The order is the app's list of menus, which the refusal stands at too.
-	if (child !== undefined)
-		ctx.accounting.findingAt(MENU.order, child.place, "/modules");
 }
 
 // ── Pass 2 ──────────────────────────────────────────────────────────────

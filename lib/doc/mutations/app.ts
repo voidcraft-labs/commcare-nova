@@ -8,6 +8,7 @@ import {
 	type CaseType,
 	effectiveAppLocalization,
 	languageTag,
+	makeTranslationUnitId,
 } from "@/lib/domain";
 import { compareCaseRelations } from "@/lib/domain/caseRelations";
 import {
@@ -17,8 +18,10 @@ import {
 import {
 	editableLanguageEntries,
 	reboundLanguageCodes,
+	translationSourceFingerprint,
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
+import { recordFromEntries } from "@/lib/domain/records";
 import {
 	reviewedTranslationValueMode,
 	translationUnitsById,
@@ -142,6 +145,22 @@ export function applyAppMutation(
 				delete draft.appSettings.formMenuLayout;
 			else if (mut.settings.formMenuLayout !== undefined)
 				draft.appSettings.formMenuLayout = mut.settings.formMenuLayout;
+			if (mut.settings.retainedMenuOrder === null)
+				delete draft.appSettings.retainedMenuOrder;
+			else if (mut.settings.retainedMenuOrder !== undefined)
+				draft.appSettings.retainedMenuOrder = [
+					...mut.settings.retainedMenuOrder,
+				];
+			if (mut.settings.retainedMediaPlacements === null)
+				delete draft.appSettings.retainedMediaPlacements;
+			else if (mut.settings.retainedMediaPlacements !== undefined)
+				draft.appSettings.retainedMediaPlacements = structuredClone(
+					mut.settings.retainedMediaPlacements,
+				);
+			if (mut.settings.searchResultMode === null)
+				delete draft.appSettings.searchResultMode;
+			else if (mut.settings.searchResultMode !== undefined)
+				draft.appSettings.searchResultMode = mut.settings.searchResultMode;
 			if (mut.settings.requiredAndroidApps !== undefined) {
 				if (mut.settings.requiredAndroidApps.length === 0)
 					delete draft.appSettings.requiredAndroidApps;
@@ -200,6 +219,30 @@ export function applyAppMutation(
 			localization.languageOrder.push(tag);
 			localization.translations[tag] = {};
 			localization.wireCodes[tag] = mut.wireCode;
+			for (const form of Object.values(draft.forms)) {
+				const confirmation = form.submissionConfirmation;
+				const other = confirmation?.otherAccountLanguages;
+				const value = other?.[mut.wireCode];
+				if (typeof value !== "string" || other === undefined) continue;
+				const unit = makeTranslationUnitId(
+					"form",
+					form.uuid,
+					"submission-confirmation",
+				);
+				localization.translations[tag][unit] = {
+					value,
+					sourceFingerprint: translationSourceFingerprint(
+						"text",
+						confirmation?.text ?? "",
+					),
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: localization.sourceLanguage,
+				};
+				delete other[mut.wireCode];
+				if (confirmation !== undefined && !Object.keys(other).length)
+					delete confirmation.otherAccountLanguages;
+			}
 			return;
 		}
 		case "removeLanguage": {
@@ -227,6 +270,21 @@ export function applyAppMutation(
 				localization.defaultLanguage,
 				localization.defaultLanguage,
 			);
+			const code = localization.wireCodes[mut.code];
+			for (const form of Object.values(draft.forms)) {
+				if (form.submissionConfirmation === undefined) continue;
+				const unit = makeTranslationUnitId(
+					"form",
+					form.uuid,
+					"submission-confirmation",
+				);
+				const value = localization.translations[mut.code]?.[unit]?.value;
+				if (typeof value !== "string") continue;
+				form.submissionConfirmation.otherAccountLanguages ??= recordFromEntries(
+					[],
+				);
+				form.submissionConfirmation.otherAccountLanguages[code] = value;
+			}
 			delete localization.translations[mut.code];
 			delete localization.wireCodes[mut.code];
 			if (localization.rtlProjectLanguages) {

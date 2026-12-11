@@ -1,3 +1,5 @@
+import type { LookupChoice } from "../engine/types";
+import type { ChoiceProjection } from "./choiceRows";
 import type { DayNumberEpoch } from "./coreDays";
 import type { XPathInitializationContext } from "./initializationContext";
 import type { XPathFormText } from "./types";
@@ -11,7 +13,7 @@ import type { VolatileObservation } from "./volatileValues";
  * not add request payloads to diagnostics.
  */
 
-export const XPATH_WORKER_PROTOCOL_VERSION = 10 as const;
+export const XPATH_WORKER_PROTOCOL_VERSION = 13 as const;
 
 /** Build identity shared by the host chunk and the independently bundled
  * public Worker. Production receives Cloud Build's immutable UUID; local and
@@ -42,6 +44,13 @@ export type SerializedXPathValue =
 	| SerializedXPathDate;
 
 export interface XPathWorkerNodeSnapshot {
+	readonly invalidCaseOpenedDate?: true;
+	readonly fixtureSourceIndex?: number;
+	readonly fixtureIndexOnlyQuery?: boolean;
+	readonly indexedFixtureFields?: readonly string[];
+	readonly plainFixtureElement?: true;
+	readonly fixedFixtureTemplate?: true;
+	readonly strictAttributeTemplate?: true;
 	readonly name: string;
 	readonly path: string;
 	readonly kind: "element" | "attribute";
@@ -58,6 +67,7 @@ export interface XPathWorkerNodeSnapshot {
 
 export interface XPathWorkerInstanceSnapshot {
 	readonly id: string | null;
+	readonly aliases?: readonly string[];
 	readonly root: XPathWorkerNodeSnapshot;
 }
 
@@ -119,7 +129,10 @@ export interface XPathRuntimeRequest {
 	/** Scalar is the ordinary XPath contract. Query-bound repeats need each
 	 * selected node's lexical value so Preview can seed the same per-iteration
 	 * `@id` values as JavaRosa without cloning nodes or paths back. */
-	readonly resultMode?: "scalar" | "nodeset-values-or-scalar";
+	readonly resultMode?:
+		| "scalar"
+		| "nodeset-values-or-scalar"
+		| ChoiceProjection;
 }
 
 interface XPathWorkerMessageIdentity {
@@ -200,6 +213,7 @@ export interface XPathRuntimeSuccess {
 	readonly profile: XPathWorkerProfile;
 	readonly value: SerializedXPathValue;
 	readonly nodesetValues?: readonly string[];
+	readonly choices?: readonly LookupChoice[];
 	readonly observations?: readonly VolatileObservation[];
 }
 
@@ -210,14 +224,14 @@ export interface XPathRuntimeSuccess {
  * diagnostic `error` rather than inside it; the host presents it as a
  * refusal and never reports it.
  */
-export interface XPathEmptyInstanceRefusal {
-	readonly instanceId: string;
-}
+export type XPathWorkerDataRefusal =
+	| { readonly instanceId: string; readonly missingInstance?: true }
+	| { readonly kind: "invalid-case-opened-date" };
 
 export interface XPathRuntimeFailure {
 	readonly ok: false;
 	readonly error: XPathRuntimeError;
-	readonly refusal?: XPathEmptyInstanceRefusal;
+	readonly refusal?: XPathWorkerDataRefusal;
 }
 
 export type XPathRuntimeResult = XPathRuntimeSuccess | XPathRuntimeFailure;
@@ -227,6 +241,7 @@ export interface XPathWorkerEvaluateSuccess extends XPathWorkerMessageIdentity {
 	readonly ok: true;
 	readonly value: SerializedXPathValue;
 	readonly nodesetValues?: readonly string[];
+	readonly choices?: readonly LookupChoice[];
 	readonly observations?: readonly VolatileObservation[];
 }
 
@@ -234,7 +249,7 @@ export interface XPathWorkerEvaluateFailure extends XPathWorkerMessageIdentity {
 	readonly operation: "evaluate";
 	readonly ok: false;
 	readonly error: XPathRuntimeError;
-	readonly refusal?: XPathEmptyInstanceRefusal;
+	readonly refusal?: XPathWorkerDataRefusal;
 }
 
 /** Pause the host's CPU watchdog only while a JavaRosa function intentionally

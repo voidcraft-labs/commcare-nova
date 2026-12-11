@@ -1,3 +1,5 @@
+import { inertLookupWireNaming } from "@/lib/commcare/lookup/naming";
+import { rethrowWorkStop } from "@/lib/commcare/workMeter";
 import {
 	activityWireContent,
 	CONNECT_BLOCK_SHAPES,
@@ -6,13 +8,16 @@ import {
 	type FormNodeProjection,
 	formNodeProjection,
 } from "@/lib/commcare/xpath/formNodeProjection";
-import { formReads } from "@/lib/commcare/xpath/wire/formReads";
+import {
+	contextualWildcardRead,
+	formReads,
+} from "@/lib/commcare/xpath/wire/formReads";
 import {
 	type BlueprintDoc,
+	choiceSourceExpressions,
 	FIELD_PROSE_SLOTS,
 	type Field,
 	fieldProseTemplate,
-	optionsSourceFilter,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -32,6 +37,10 @@ import { formRootName } from "@/lib/domain/formAnswerRoot";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
+import {
+	deviceFormProgram,
+	needsDevicePrimaryTree,
+} from "./deviceInstanceTemplate";
 import type { FieldTreeNode } from "./fieldTree";
 import type { FormExpressionRuntime } from "./formExpressionRuntime";
 import { stripIndices } from "./instancePaths";
@@ -39,14 +48,24 @@ import { stripIndices } from "./instancePaths";
 function formReadPaths(
 	expression: Expression,
 	projection: FormNodeProjection,
-	pathOf = (node: FormNodeRef): string | undefined =>
-		projection.path(node)?.toXPath(),
+	pathOf: (node: FormNodeRef) => string | readonly string[] | undefined = (
+		node,
+	) => projection.path(node)?.toXPath(),
+	source?: FormNodeRef,
 ): string[] {
 	return [
 		...new Set(
-			formReads(expression).flatMap(({ node }) => {
-				const path = pathOf(node);
-				return path === undefined ? [] : [path];
+			formReads(expression).flatMap((read) => {
+				const node = contextualWildcardRead(read, projection, source);
+				if (node === undefined) return [];
+				const targets =
+					node.kind === "form-meta" && node.role === "children"
+						? projection.graph.children({ ...node, role: "container" })
+						: [node];
+				return targets.flatMap((target) => {
+					const path = pathOf(target);
+					return typeof path === "string" ? [path] : (path ?? []);
+				});
 			}),
 		),
 	];
@@ -258,6 +277,26 @@ export class TriggerDag {
 		this.settleFreeEdges = [];
 		this.fieldPaths = collectFieldPaths(tree, prefix);
 		this.collectExpressions(tree, prefix);
+		const program = runtime.deviceProgram();
+		for (const scope of program?.selectedScopes ?? [])
+			this.repeatPaths.add(scope.row);
+		for (const [path, rules] of program?.rules ?? []) {
+			const expressions = rules.map(({ type, source, dependencies }) => {
+				for (const dependency of dependencies) this.addEdge(dependency, path);
+				return { type, expr: source, dependencies };
+			});
+			this.nodes.set(path, { path, expressions });
+		}
+		for (const [path, parents] of program?.relevanceDependencies ?? []) {
+			// A generated leaf can have an entry value and inherited relevance
+			// without its own bind. Keep it in the ordering between ancestors
+			// that change its visibility and the formulas that read it.
+			if (!this.nodes.has(path))
+				this.nodes.set(path, { path, expressions: [] });
+			this.derivedNodes.set(path, parents);
+			for (const parent of parents) this.addEdge(parent, path);
+		}
+
 		/* JavaRosa's show/hide trigger cascades to every descendant. These
 		 * runtime edges make a calculation or condition that reads the hidden
 		 * subtree run again when the container changes relevance, even though no
@@ -305,17 +344,27 @@ export class TriggerDag {
 	getAffectedInitialization(
 		changedPaths: readonly string[],
 		repeatCount: RepeatCountResolver,
+		mode: "cascade" | "direct" = "cascade",
 	): InitializationExpression[] {
 		const changes = changedPaths.map((anchor) => ({
 			steps: anchorSteps(anchor),
-			reached: this.initializationReach(stripIndices(anchor)),
+			path: stripIndices(anchor),
+			reached:
+				mode === "cascade"
+					? this.initializationReach(stripIndices(anchor))
+					: undefined,
 		}));
 		const result: InitializationExpression[] = [];
 		const seen = new Set<string>();
 		for (const path of this.sortedPaths) {
-			for (const { type } of this.initializationDependencies.get(path) ?? []) {
+			for (const { type, dependencies } of this.initializationDependencies.get(
+				path,
+			) ?? []) {
 				for (const change of changes) {
-					if (!change.reached.get(path)?.has(type)) continue;
+					const triggered = change.reached
+						? change.reached.get(path)?.has(type)
+						: dependencies.includes(change.path);
+					if (!triggered) continue;
 					for (const concrete of this.narrowed(
 						path,
 						repeatCount,
@@ -860,11 +909,37 @@ export class TriggerDag {
 				this.repeatPaths.add(path);
 				if (f.repeat_mode === "query_bound")
 					this.registerQueryWrapper(path, this.countPlaced(f.uuid));
+				else if (f.repeat_mode === "count_bound")
+					this.registerRepeatCount(prefix, f.uuid);
 				if (node.children) this.collectExpressions(node.children, path);
 			} else {
 				this.registerExpressions(path, f);
 			}
 		}
+	}
+
+	private registerRepeatCount(parent: string, uuid: Uuid): void {
+		const runtime = this.runtime;
+		const carrier = runtime?.repeatCountCarriers.get(uuid);
+		if (runtime === undefined || carrier === undefined) return;
+		const slot = { entity: "field", uuid, slot: "repeat_count" } as const;
+		const count = runtime.expression(slot);
+		if (count === undefined) return;
+		const path = `${parent}/${carrier}`;
+		const dependencies = formReadPaths(
+			count,
+			runtime.projection,
+			runtime.readPaths,
+			runtime.context(slot).sourceNode,
+		);
+		this.recordFilteredReads(path, count);
+		this.nodes.set(path, {
+			path,
+			expressions: [
+				{ type: "calculate", expr: runtime.lower(count, slot), dependencies },
+			],
+		});
+		for (const dependency of dependencies) this.addEdge(dependency, path);
 	}
 
 	/** A query repeat's result, as the engine writes it on the wrapper and
@@ -913,7 +988,8 @@ export class TriggerDag {
 			const dependencies = formReadPaths(
 				expression,
 				runtime.projection,
-				runtime.readPath,
+				runtime.readPaths,
+				runtime.context(ref).sourceNode,
 			);
 			if (edge === "trigger") this.recordFilteredReads(path, expression);
 			expressions.push({
@@ -944,7 +1020,8 @@ export class TriggerDag {
 				const dependencies = formReadPaths(
 					expression,
 					runtime.projection,
-					runtime.readPath,
+					runtime.readPaths,
+					runtime.context(ref).sourceNode,
 				);
 				this.recordFilteredReads(target, expression);
 				this.nodes.set(target, {
@@ -987,7 +1064,8 @@ export class TriggerDag {
 					for (const dependency of formReadPaths(
 						part.expression,
 						runtime.projection,
-						runtime.readPath,
+						runtime.readPaths,
+						{ kind: "field", uuid: field.uuid },
 					))
 						if (dependency !== path)
 							this.settleFreeEdges.push([dependency, path]);
@@ -1004,12 +1082,12 @@ export class TriggerDag {
 			field.optionsSource.kind !== "inline"
 		) {
 			expressions.push({ type: "choices", expr: "" });
-			const filter = optionsSourceFilter(field.optionsSource);
-			if (filter !== undefined)
+			for (const expression of choiceSourceExpressions(field.optionsSource))
 				for (const dependency of formReadPaths(
-					filter,
+					expression,
 					runtime.projection,
-					runtime.readPath,
+					runtime.readPaths,
+					{ kind: "field", uuid: field.uuid },
 				))
 					this.addEdge(dependency, path);
 		}
@@ -1121,7 +1199,10 @@ export class TriggerDag {
 	): void {
 		const form = formStructure(doc, formUuid);
 		if (form === undefined) return;
-		const projection = formNodeProjection(doc, form, { surface: "wire" });
+		const projection = formNodeProjection(doc, form, {
+			surface: "wire",
+			tolerateInvalidCaseLayout: true,
+		});
 		const counts = planRepeatCountCarriers(
 			form,
 			referencedCountResults(doc, formUuid),
@@ -1145,6 +1226,26 @@ export class TriggerDag {
 			if (!this.nodes.has(path))
 				this.nodes.set(path, { path, expressions: [] });
 		};
+		if (needsDevicePrimaryTree(doc, form, true)) {
+			try {
+				const program = deviceFormProgram(
+					doc,
+					form,
+					projection,
+					inertLookupWireNaming(),
+					"/preview-attachments/",
+				);
+				for (const [from, to] of program.nativeDependencies) {
+					ensure(from);
+					ensure(to);
+					this.addEdge(from, to);
+				}
+			} catch (error) {
+				rethrowWorkStop(error);
+				// A form whose case layout cannot be built is reported by
+				// validation. Other authored rules still need their cycle check.
+			}
+		}
 		const add = (
 			expression: Expression,
 			target: FormNodeRef,
@@ -1155,7 +1256,12 @@ export class TriggerDag {
 			if (path === undefined) return;
 			ensure(path);
 			this.nodes.get(path)?.expressions.push({ type, expr: "" });
-			for (const dependency of formReadPaths(expression, projection, pathOf)) {
+			for (const dependency of formReadPaths(
+				expression,
+				projection,
+				pathOf,
+				target,
+			)) {
 				if (allowSelf || dependency !== path) this.addEdge(dependency, path);
 			}
 		};
@@ -1222,7 +1328,12 @@ export class TriggerDag {
 					if (ids !== undefined) {
 						ensure(ids);
 						if (query !== undefined)
-							for (const dependency of formReadPaths(query, projection, pathOf))
+							for (const dependency of formReadPaths(
+								query,
+								projection,
+								pathOf,
+								{ kind: "repeat", repeat: uuid, role: "query-ids" },
+							))
 								this.addEdge(dependency, ids);
 						if (rowId !== undefined) this.addEdge(ids, rowId);
 					}
@@ -1268,6 +1379,7 @@ export class TriggerDag {
 						count.expression,
 						projection,
 						pathOf,
+						{ kind: "repeat", repeat: uuid, role: "count-result" },
 					)) {
 						this.addEdge(dependency, rowPath);
 						countEdges.set(`${dependency}\u0000${rowPath}`, rowPath);

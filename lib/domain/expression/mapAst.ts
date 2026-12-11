@@ -83,6 +83,8 @@ function guardDirectTerm(
 			valid = [
 				"prop",
 				"case-row-type",
+				"restored-property",
+				"restored-links",
 				"search-result-field",
 				"case-index",
 				"table-column",

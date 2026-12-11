@@ -26,7 +26,11 @@ import {
 	effectiveAppLocalization,
 	makeTranslationUnitId,
 } from "@/lib/domain/localization";
-import { projectedModulePreorder } from "@/lib/domain/moduleHierarchy";
+import {
+	physicalFormOrder,
+	projectedModulePreorder,
+	workerModuleOrder,
+} from "@/lib/domain/moduleHierarchy";
 import { recordFromEntries } from "@/lib/domain/records";
 import {
 	circumstanceFinding,
@@ -35,11 +39,11 @@ import {
 	type HqPlace,
 } from "@/lib/publish/hqFindings";
 import { inventoryIndex } from "../surface/inventory";
+import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
-import { workerRecordWriteSlugs } from "./caseManagement";
 import type { ReadContext } from "./context";
-import { readerDefect } from "./defects";
+import { type ReaderDefectWhy, readerDefect } from "./defects";
 import {
 	type ExpressionClaim,
 	type ExpressionReading,
@@ -55,6 +59,7 @@ import {
 	instanceIdsRead,
 	unreadDeclarationUse,
 } from "./expressions/surfaceUses";
+import { externalKey } from "./identity";
 import { pointerToken } from "./jsonCursor";
 import { manifestFindingOf } from "./languages";
 import {
@@ -62,11 +67,18 @@ import {
 	pendingPlaceholder,
 } from "./pendingExpressions";
 import { appPlace, whereText } from "./place";
-import { searchRowUserFields } from "./search";
+import { searchRowDependencySlots, searchRowUserFields } from "./search";
+import { searchRowSessionUserDataNames } from "./search/rows";
 import { refusedInstanceNameOf } from "./search/settings";
 import { sourceFormExpression } from "./syntaxCompare";
+import { sharedFormSyntax } from "./syntaxRead";
 import { worldEntitiesFromReads } from "./worldEntities";
-import { type DraftField, expressionEnvOf, type ReadXForm } from "./xform";
+import {
+	type DraftField,
+	expressionEnvOf,
+	inDocumentOrder,
+	type ReadXForm,
+} from "./xform";
 import { registerAttributeUses } from "./xform/attributeUses";
 
 // ── The provisional document ─────────────────────────────────────────────
@@ -165,7 +177,7 @@ export function menuAndFormIdsAsRead(doc: BlueprintDoc): BlueprintDoc {
 	const formIds = new SlugsTaken();
 	const menus = new Map<Uuid, string>();
 	const forms = new Map<Uuid, string>();
-	for (const moduleUuid of projectedModulePreorder(doc)) {
+	for (const moduleUuid of workerModuleOrder(doc)) {
 		const module = doc.modules[moduleUuid];
 		if (module === undefined) continue;
 		const unit = makeTranslationUnitId("module", moduleUuid, "name");
@@ -182,12 +194,12 @@ export function menuAndFormIdsAsRead(doc: BlueprintDoc): BlueprintDoc {
 						.find((text) => text !== "") ?? "");
 		const id = menuIds.take(name, "menu");
 		if (id !== module.id) menus.set(moduleUuid, id);
-		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
-			const form = doc.forms[formUuid];
-			if (form === undefined) continue;
-			const formId = formIds.take(form.name, "form");
-			if (formId !== form.id) forms.set(formUuid, formId);
-		}
+	}
+	for (const formUuid of physicalFormOrder(doc)) {
+		const form = doc.forms[formUuid];
+		if (form === undefined) continue;
+		const formId = formIds.take(form.name, "form");
+		if (formId !== form.id) forms.set(formUuid, formId);
 	}
 	if (menus.size === 0 && forms.size === 0) return doc;
 	return withCandidate(doc, (draft) => {
@@ -222,6 +234,15 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 	const folded = new Set(draft.foldedMenus.map((one) => one.menu));
 	const menus = draft.modules.filter((module) => !folded.has(module));
 	const present = new Map(menus.map((module) => [module.uuid, module]));
+	const formsAtSource = draft.modules
+		.flatMap((module) => module.forms)
+		.sort((a, b) => a.menu - b.menu || a.index - b.index);
+	const formSlugs = new Map(
+		formsAtSource.map((form) => [
+			form.uuid,
+			mintedId(form.form.id, form.form.name ?? "", "form", formIds),
+		]),
+	);
 	for (const module of menus) {
 		const { parentModuleUuid, ...own } = module.module;
 		if (own.formsFromMenu) delete own.caseType;
@@ -250,7 +271,9 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 			forms[form.uuid] = {
 				...form.form,
 				uuid: form.uuid,
-				id: mintedId(form.form.id, formName, "form", formIds),
+				id:
+					formSlugs.get(form.uuid) ??
+					mintedId(form.form.id, formName, "form", formIds),
 				name: formName,
 				type: form.form.type ?? "survey",
 			} as Form;
@@ -260,10 +283,27 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 		}
 		formOrder[module.uuid] = order;
 	}
+	const storedMenuOrder = menus.map((module) => module.uuid);
 	const moduleOrder = projectedModulePreorder({
 		modules,
-		moduleOrder: menus.map((module) => module.uuid),
+		moduleOrder: storedMenuOrder,
 	});
+	const foldedForms = new Map(
+		draft.foldedMenus.map((entry) => [entry.menu, entry.formUuid]),
+	);
+	const storedPhysicalOrder = draft.modules.map(
+		(module) => foldedForms.get(module) ?? module.uuid,
+	);
+	const byHost = new Map(
+		draft.foldedMenus.map((entry) => [entry.hostUuid, entry.formUuid]),
+	);
+	const naturalPhysicalOrder = [
+		...moduleOrder,
+		...moduleOrder.flatMap((uuid) => {
+			const form = byHost.get(uuid);
+			return form === undefined ? [] : [form];
+		}),
+	];
 	const doc: PersistableDoc = {
 		appId: input.appId,
 		appName: draft.appName?.value ?? "",
@@ -274,6 +314,9 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 			: { localization: draft.localization }),
 		appSettings: {
 			...draft.appSettings,
+			...(storedPhysicalOrder.some(
+				(uuid, index) => uuid !== naturalPhysicalOrder[index],
+			) && { retainedMenuOrder: storedPhysicalOrder }),
 			...(draft.appSettings.projectSearches && {
 				projectSearches: draft.appSettings.projectSearches,
 			}),
@@ -701,6 +744,31 @@ function slotWords(ref: {
  *  (`PendingExpression.deferRefusal`), with the steps that apply the refusal. */
 const DEFERRED = new WeakMap<ReadContext, Map<number, (() => void)[]>>();
 
+/** By reading, each registration the expression stage held a tree for whose claims wait for its
+ *  registrar (`PendingExpression.deferClaims`), with the steps that apply them. */
+const HELD_DEFERRED = new WeakMap<ReadContext, Map<number, (() => void)[]>>();
+
+/** Whether the expression stage held a tree for the registration at `index` and its claims wait
+ *  for the stage that registered it. */
+export function claimsDeferred(ctx: ReadContext, index: number): boolean {
+	return HELD_DEFERRED.get(ctx)?.has(index) === true;
+}
+
+/** Applies the claims of the tree held for the registration at `index` that waited for its
+ *  registrar, as the expression stage made them: the registrar keeps that tree. */
+export function settleDeferredClaims(ctx: ReadContext, index: number): void {
+	const steps = HELD_DEFERRED.get(ctx)?.get(index);
+	if (steps === undefined) return;
+	HELD_DEFERRED.get(ctx)?.delete(index);
+	for (const step of steps) step();
+}
+
+/** Drops the claims of the tree held for the registration at `index` that waited for its
+ *  registrar, which reads the slot again and claims what it reads. */
+export function dropDeferredClaims(ctx: ReadContext, index: number): void {
+	HELD_DEFERRED.get(ctx)?.delete(index);
+}
+
 /** Whether the expression stage refused the registration at `index` and its refusal waits for
  *  the stage that registered it. */
 export function refusalDeferred(ctx: ReadContext, index: number): boolean {
@@ -745,6 +813,8 @@ export function replaceDeferredRefusal(ctx: ReadContext, index: number): void {
 export function settleDeferredRefusals(ctx: ReadContext): void {
 	for (const index of [...(DEFERRED.get(ctx)?.keys() ?? [])])
 		settleDeferredRefusal(ctx, index);
+	for (const index of [...(HELD_DEFERRED.get(ctx)?.keys() ?? [])])
+		settleDeferredClaims(ctx, index);
 }
 
 /** One claim of an expression reading, applied to the node `at` its registration was read from:
@@ -802,9 +872,14 @@ export function applyExpressionClaim(
 		claim.key,
 		claim.place,
 		claim.detail,
-		ctx.pending.list()[claim.source]?.usesOnly === true
-			? { unlessClaimed: true }
-			: undefined,
+		{
+			...(ctx.pending.list()[claim.source]?.usesOnly && {
+				unlessClaimed: true,
+			}),
+			...(ctx.pending.list()[claim.source]?.sharedSourceClasses && {
+				additionalClass: true,
+			}),
+		},
 	);
 }
 
@@ -824,9 +899,13 @@ function claimExpressionEntry(
 	key: string,
 	place: HqPlace,
 	detail?: FindingDetail,
-	options?: { readonly unlessClaimed?: true },
+	options?: { readonly unlessClaimed?: true; readonly additionalClass?: true },
 ): void {
 	const named = inventoryIndex().entry(entryId)?.surfaceKeys.includes(key);
+	if (named && options?.additionalClass) {
+		ctx.accounting.claimEntryClass(at, entryId, key, place, detail);
+		return;
+	}
 	ctx.accounting.claimEntry(at, entryId, key, place, detail, {
 		...options,
 		...(named === false && { keyless: true }),
@@ -888,19 +967,20 @@ function formTextRefusal(
 }
 
 /** One `unrecognized` row of an expression reading: the finding, the defect that says the reader
- *  could not write the slot back, and, where the row's registration was read from a node `at`,
- *  that node covered by the finding. */
+ *  could not write the slot back (or `why`, where the caller knows the defect better), and,
+ *  where the row's registration was read from a node `at`, that node covered by the finding. */
 export function applyExpressionCircumstance(
 	ctx: ReadContext,
 	row: ExpressionReading["circumstances"][number],
 	at: ClaimSite | undefined,
+	why?: ReaderDefectWhy,
 ): void {
 	const detail = { name: row.detail.name };
 	ctx.accounting.circumstance("unrecognized", row.place, detail);
 	ctx.accounting.defect(
 		row.place,
 		row.detail.name,
-		readerDefect.expressionNotWrittenBack(row.place, row.detail.reason),
+		why ?? readerDefect.expressionNotWrittenBack(row.place, row.detail.reason),
 	);
 	if (row.detail.reason === "no-case-datum")
 		ctx.accounting.defect(
@@ -982,20 +1062,30 @@ function readsOfRefusedInlineInstances(
 export function applyExpressionReading(
 	ctx: ReadContext,
 	reading: ExpressionReading,
+	searchRows: readonly PendingExpression[] = [],
 ): void {
 	ctx.doc = freeze(reading.doc, true);
 	ctx.pending.answer(reading.bound, reading.claims, reading.levels);
 	const pending = ctx.pending.list();
-	const underInline = readsOfRefusedInlineInstances(ctx, reading);
-	// A refusal its registrar settles waits for it (`PendingExpression.deferRefusal`).
+	const covered = new Map(readsOfRefusedInlineInstances(ctx, reading));
+	const missingChoiceSources = new Map<Uuid, Finding>();
+	// A refusal its registrar settles waits for it (`PendingExpression.deferRefusal`), and so do
+	// the claims of a tree its registrar may still read again (`PendingExpression.deferClaims`).
 	const deferred = new Map<number, (() => void)[]>();
+	const heldDeferred = new Map<number, (() => void)[]>();
 	const apply = (source: number, step: () => void) => {
-		if (underInline.has(source)) return;
-		if (
-			source < 0 ||
-			pending[source]?.deferRefusal !== true ||
-			reading.bound[source] !== undefined
-		) {
+		if (covered.has(source)) return;
+		if (source < 0) {
+			step();
+			return;
+		}
+		if (reading.bound[source] !== undefined) {
+			if (pending[source]?.deferClaims === true)
+				heldDeferred.set(source, [...(heldDeferred.get(source) ?? []), step]);
+			else step();
+			return;
+		}
+		if (pending[source]?.deferRefusal !== true) {
 			step();
 			return;
 		}
@@ -1003,27 +1093,95 @@ export function applyExpressionReading(
 	};
 	for (const claim of reading.claims) {
 		if (claim.source < 0) continue;
-		// A tree a registrar's own read claims (`PendingExpression.readerClaimed`) takes no claim
-		// of the stage at its node; where the stage held no tree, its claims are why, and stand.
+		// A registrar can own the source field without owning the XPath uses
+		// inside it. Retain those uses and any reason why the tree failed to bind,
+		// but none inside a tree that expands a property name the field holds,
+		// whose uses are no XPath the app writes.
 		if (
 			pending[claim.source]?.readerClaimed === true &&
+			(claim.key === pending[claim.source].key ||
+				pending[claim.source].expandsAPropertyName === true) &&
 			reading.bound[claim.source] !== undefined
 		)
 			continue;
+		const ref = pending[claim.source].ref;
+		const refusal = claim.refusal ?? claim;
+		if (
+			ref.entity === "field" &&
+			(ref.slot === "choice_row_label" ||
+				ref.slot === "choice_row_value" ||
+				ref.slot === "choice_row_sort") &&
+			refusal.entryId ===
+				"questions/itemset-over-casedb-or-another-instance-advanced-data-source"
+		) {
+			// These relative projections need the row binding. Report the missing
+			// source once, while retaining independent, specific projection findings.
+			const source = missingChoiceSources.get(ref.uuid);
+			if (source !== undefined) covered.set(claim.source, source);
+		}
 		apply(claim.source, () =>
 			applyExpressionClaim(ctx, claim, ctx.pending.site(claim.source).at),
 		);
+		if (
+			ref.entity === "field" &&
+			ref.slot === "choice_rows" &&
+			refusal.detail.reason === "parse:instance-unknown"
+		) {
+			const parsed = sharedFormSyntax(pending[claim.source].text);
+			if (
+				!parsed.ok ||
+				!parsed.node ||
+				rootInstance(parsed.node) !== refusal.detail.name
+			)
+				continue;
+			const source =
+				covered.get(claim.source) ??
+				ctx.accounting
+					.findings()
+					.find(
+						(finding) =>
+							finding.code === refusal.entryId &&
+							whereText(finding.place) === whereText(claim.place),
+					);
+			if (source !== undefined) missingChoiceSources.set(ref.uuid, source);
+		}
 	}
 	claimDeclarations(ctx, reading);
+	// A question's choice filter still in its lookup slot is one the first try
+	// held there (`resolveFilteredChoices`): each filter the try could not hold
+	// was read again as the question's choice query. A refusal of one here is
+	// the reader's own, whatever entry the refusal names.
+	const lookupFilter = (source: number) => {
+		const ref = source >= 0 ? pending[source]?.ref : undefined;
+		return ref?.entity === "field" && ref.slot === "lookup_options_source";
+	};
 	for (const row of reading.circumstances)
 		apply(row.source, () =>
 			applyExpressionCircumstance(
 				ctx,
 				row,
 				row.source >= 0 ? ctx.pending.site(row.source).at : undefined,
+				lookupFilter(row.source)
+					? readerDefect.lookupFilterUnbound(row.place)
+					: undefined,
 			),
 		);
-	for (const [source, finding] of underInline)
+	const unrecognizedAt = new Set(
+		reading.circumstances.map((row) => row.source),
+	);
+	pending.forEach((registration, index) => {
+		if (
+			lookupFilter(index) &&
+			reading.bound[index] === undefined &&
+			!unrecognizedAt.has(index)
+		)
+			ctx.accounting.defect(
+				registration.place,
+				registration.key,
+				readerDefect.lookupFilterUnbound(registration.place),
+			);
+	});
+	for (const [source, finding] of covered)
 		ctx.accounting.cover(ctx.pending.site(source).at, finding);
 	// A tree a registrar's own read claims holds its slot only once the stage binds it: one the
 	// stage held no tree for and named no reason for is the reader's own gap, never a slot kept
@@ -1032,7 +1190,7 @@ export function applyExpressionReading(
 		if (
 			registration.readerClaimed !== true ||
 			reading.bound[index] !== undefined ||
-			underInline.has(index) ||
+			covered.has(index) ||
 			reading.claims.some(
 				(claim) =>
 					claim.source === index &&
@@ -1054,6 +1212,7 @@ export function applyExpressionReading(
 		);
 	});
 	DEFERRED.set(ctx, deferred);
+	HELD_DEFERRED.set(ctx, heldDeferred);
 	for (const at of reading.ownerless) {
 		const registration = pending[at];
 		if (registration === undefined) continue;
@@ -1084,20 +1243,8 @@ export function applyExpressionReading(
 				place: { kind: "lookup-table", tag },
 				declaredOnly: true,
 			});
-	for (const { source, ...rewrite } of reading.rewrites) {
-		const at = ctx.pending.site(source).at;
-		const registration = ctx.pending.list()[source];
-		ctx.facts.rewrites.push(
-			"json" in at
-				? { ...rewrite, pointer: `${at.json.pointer}/${pointerToken(at.key)}` }
-				: registration.mode.target === "xform"
-					? {
-							...rewrite,
-							formExpression: sourceFormExpression(registration.text),
-						}
-					: rewrite,
-		);
-	}
+	for (const { source, ...rewrite } of reading.rewrites)
+		recordExpressionRewrite(ctx, source, rewrite);
 	ctx.facts.expressionRounds = reading.rounds;
 	const sources = new Map<Uuid, ReadonlyMap<string, string>>();
 	for (const module of ctx.draft.modules)
@@ -1107,13 +1254,96 @@ export function applyExpressionReading(
 	ctx.readsLocations =
 		reading.worldReads.locationDataSlugs.length > 0 ||
 		reading.bound.some((tree) => tree !== undefined && readsPlaces(tree)) ||
-		pending.some((registration) => {
+		[...pending, ...searchRows].some((registration) => {
 			const form = slotForm(reading.doc, registration.ref);
 			return textReadsPlaces(
 				registration,
 				form === undefined ? undefined : sources.get(form),
 			);
 		});
+}
+
+/** Record the export difference at the checked source, including any registration rebound later. */
+export function recordExpressionRewrite(
+	ctx: ReadContext,
+	source: number,
+	rewrite: Omit<ExpressionReading["rewrites"][number], "source">,
+): void {
+	const at = ctx.pending.site(source).at;
+	const registration = ctx.pending.list()[source];
+	ctx.facts.rewrites.push(
+		"json" in at
+			? { ...rewrite, pointer: `${at.json.pointer}/${pointerToken(at.key)}` }
+			: registration.mode.target === "xform"
+				? {
+						...rewrite,
+						formExpression: sourceFormExpression(registration.text),
+					}
+				: rewrite,
+	);
+}
+
+/** Try the compact condition against the actual form, table and case catalog.
+ * A form query can still bind even when the condition editor cannot express it.
+ * Resolve all candidates together, before registering uses or committing claims. */
+function* resolveFilteredChoices(
+	ctx: ReadContext,
+): Generator<void, void, void> {
+	const proposals = ctx.draft.modules.flatMap((module) =>
+		module.forms.flatMap((form) =>
+			form.xform
+				? inDocumentOrder(form.xform).flatMap((field) => {
+						const proposal = field.filteredChoices;
+						const uuid = field.uuid;
+						if (!uuid || !proposal) return [];
+						const at = ctx.pending
+							.of("field", uuid)
+							.find(
+								(i) =>
+									ctx.pending.list()[i].ref.slot === "lookup_options_source",
+							);
+						if (at === undefined)
+							throw new Error(
+								"The filtered question has no registered condition.",
+							);
+						return [{ field, proposal, uuid, at }];
+					})
+				: [],
+		),
+	);
+	if (!proposals.length) return;
+	const trial = yield* readExpressionsSteps(
+		provisionalDocument(ctx),
+		proposals.map(({ at }) => ctx.pending.list()[at]),
+		expressionEnvOf(ctx),
+	);
+	for (const [index, { field, proposal, uuid, at }] of proposals.entries()) {
+		if (trial.bound[index] !== undefined) {
+			proposal.claimCompact?.();
+			continue;
+		}
+		const before = field.expressions.length;
+		ctx.writeDraft(proposal.useQuery);
+		for (const entry of field.expressions.slice(before)) {
+			if (entry.slot === "choice_rows")
+				ctx.pending.registerFullChoiceRows(at, entry.text);
+			else if (
+				entry.slot === "choice_row_value" ||
+				entry.slot === "choice_row_label" ||
+				entry.slot === "choice_row_sort"
+			)
+				ctx.pending.register(
+					{
+						ref: { entity: "field", uuid, slot: entry.slot },
+						text: entry.text,
+						mode: entry.mode,
+						place: field.place,
+						key: entry.key,
+					},
+					entry.at,
+				);
+		}
+	}
 }
 
 /**
@@ -1123,7 +1353,7 @@ export function applyExpressionReading(
  * the expression reader is kept only for what it learns the app reads of the worker and of
  * places, which the drafts then hold, together with the worker properties the searches' filter
  * rows read, which the search stage names (`searchRowUserFields`), and the worker properties
- * the writes of the worker's record save to (`caseManagement/index.ts::workerRecordWriteSlugs`),
+ * only the worker profile fields supported by session reads or retained identity,
  * which the gate holds to a declared one; the second, over the
  * document that holds them, is the reading, and the one applied.
  */
@@ -1137,6 +1367,7 @@ export function bindExpressions(ctx: ReadContext): void {
 export function* bindExpressionsSteps(
 	ctx: ReadContext,
 ): Generator<void, void, void> {
+	yield* resolveFilteredChoices(ctx);
 	registerAttributeUses(ctx);
 	const env = expressionEnvOf(ctx);
 	const pending = ctx.pending.list();
@@ -1152,7 +1383,8 @@ export function* bindExpressionsSteps(
 		);
 	}
 	yield;
-	const first = yield* readExpressionsSteps(firstDoc, pending, env);
+	const searchRows = [...searchRowDependencySlots(ctx)];
+	const first = yield* readExpressionsSteps(firstDoc, pending, env, searchRows);
 	yield;
 	const rows = searchRowUserFields(ctx);
 	const world = worldEntitiesFromReads(
@@ -1162,8 +1394,18 @@ export function* bindExpressionsSteps(
 			sessionUserFields: [
 				...first.worldReads.sessionUserFields,
 				...rows.sessionUserFields,
+				...searchRows.flatMap(({ text }) =>
+					searchRowSessionUserDataNames(text),
+				),
 			],
-			writtenUserFields: workerRecordWriteSlugs(ctx),
+			knownWorkerFields: [
+				...first.worldReads.userFields,
+				...rows.userFields,
+			].filter(
+				(slug) =>
+					ctx.input.resolver.knownUuidOf?.(externalKey.userProperty(slug)) !==
+					undefined,
+			),
 		},
 		ctx.identities,
 	);
@@ -1177,7 +1419,9 @@ export function* bindExpressionsSteps(
 	 * reading is the first. */
 	const doc = provisionalDocument(ctx);
 	const reading =
-		doc === firstDoc ? first : yield* readExpressionsSteps(doc, pending, env);
+		doc === firstDoc
+			? first
+			: yield* readExpressionsSteps(doc, pending, env, searchRows);
 	yield;
-	applyExpressionReading(ctx, reading);
+	applyExpressionReading(ctx, reading, searchRows);
 }

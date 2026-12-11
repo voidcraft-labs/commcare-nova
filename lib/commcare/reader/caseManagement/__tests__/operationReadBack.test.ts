@@ -20,6 +20,7 @@
  * different document with no finding, which a test that asks only for no
  * finding passes.
  */
+
 import { type Element, isTag } from "domhandler";
 import { removeElement, replaceElement } from "domutils";
 import { produce } from "immer";
@@ -72,6 +73,7 @@ import {
 	exportedBody,
 	inputFor,
 } from "../../__tests__/novaExport";
+import { withPublishedKeyOrigins } from "../../__tests__/publishedDocuments";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
 import {
 	judgeReadBack,
@@ -181,6 +183,9 @@ function surveyCreate(
 		readonly conditional?: boolean;
 		readonly computed?: boolean;
 		readonly hidden?: boolean;
+		/** The create changes its case's type in its own block, under a
+		 *  condition. */
+		readonly retyped?: boolean;
 	} = {},
 ) {
 	const doc = ownArm(
@@ -213,6 +218,10 @@ function surveyCreate(
 				}),
 				...(options.conditional === true && {
 					condition: eq(formField(id("flag")), literal("y")),
+				}),
+				...(options.retyped === true && {
+					retype: "patient",
+					retypeCondition: eq(formField(id("flag")), literal("y")),
 				}),
 			} as CaseOperation,
 		];
@@ -281,11 +290,53 @@ const OWN_ARMS: Record<string, () => BlueprintDoc> = {
 			},
 			{ several: true },
 		),
+	"a several-case form's, saving each selected ID": () =>
+		ownArm(
+			"followup",
+			{
+				writes: [
+					{ property: "note", value: term({ kind: "selected-case-row-id" }) },
+				],
+			},
+			{ several: true },
+		),
+	"a several-case form's, with generated conditional name and owner checks":
+		() =>
+			produce(
+				ownArm(
+					"followup",
+					{ writes: [{ property: "note", value: answer("note") }] },
+					{ several: true },
+				),
+				(draft) => {
+					const row = term({ kind: "selected-case-row-id" });
+					draft.forms[id("form")].caseOperations?.unshift({
+						uuid: id("move-row"),
+						id: "move_row",
+						action: "update",
+						target: { kind: "session" },
+						caseType: "patient",
+						rename: answer("name"),
+						renameCondition: eq(row, literal("rename-me")),
+						owner: answer("flag"),
+						ownerCondition: eq(row, literal("transfer-me")),
+					});
+				},
+			),
 	"a several-case form's, renaming": () =>
 		ownArm(
 			"followup",
 			{
 				name: answer("name"),
+				writes: [{ property: "note", value: answer("note") }],
+			},
+			{ several: true },
+		),
+	"a several-case form's, changing the owner": () =>
+		ownArm(
+			"followup",
+			{
+				owner: answer("name"),
 				writes: [{ property: "note", value: answer("note") }],
 			},
 			{ several: true },
@@ -325,6 +376,15 @@ const UPDATES_BESIDE_A_BARE_OWN: Record<string, () => BlueprintDoc> = {
 		updateBesideBareOwn({
 			writes: [{ ...computedScore, condition: conditionalNote.condition }],
 		}),
+	// The own arm of a follow-up in a block that closes is a close form's.
+	"closing its case": () =>
+		updateBesideBareOwn({ writes: [computedScore], closeAfter: true }),
+	"closing its case under a condition": () =>
+		updateBesideBareOwn({
+			writes: [computedScore],
+			closeAfter: true,
+			closeCondition: eq(formField(id("flag")), literal("y")),
+		}),
 };
 
 /** A targeted document as Nova's load boundary hydrates it. */
@@ -361,6 +421,10 @@ const DOCUMENTS: Record<string, () => BlueprintDoc> = {
 		surveyCreate({ computed: true }),
 	"a survey's create of its menu's case type, named by a Hidden Value, for a fixed write":
 		() => surveyCreate({ hidden: true }),
+	// A type change in the create's own block, which the registration's own
+	// arm does not hold: the block is the create.
+	"a survey's create of its menu's case type, changing its type under a condition":
+		() => surveyCreate({ retyped: true }),
 	"every Save to Case shape": saveToCaseShapesApp,
 	"an advanced menu": () => hydrated(advancedModule()),
 	"an extension a link carries": () => hydrated(extensionCarried()),
@@ -468,7 +532,9 @@ describe("every place Nova keeps a case operation in", () => {
 				(current, choice) => choice.apply(current),
 				doc,
 			);
-			expect(caseFacts(outcome.draft.doc)).toEqual(caseFacts(want));
+			expect(caseFacts(outcome.draft.doc)).toEqual(
+				caseFacts(withPublishedKeyOrigins(want)),
+			);
 			// A generated node read as a question of the person's own (a
 			// trimmed sibling no change reads) adds a field.
 			expect(outcome.draft.doc.fieldOrder).toEqual(want.fieldOrder);
@@ -503,6 +569,39 @@ describe("every place Nova keeps a case operation in", () => {
 		},
 	);
 
+	// A fact an update can state that the own arm cannot hold (here a rename's
+	// condition, which the arm's guards do not tell apart): the update is no
+	// member of the row, so the canonical document keeps it whole, and a
+	// reading of its export gives that document back.
+	const KEEPING_UPDATES: Record<string, () => BlueprintDoc> = {
+		"a rename under a condition, beside a fixed text write": () =>
+			updateBesideBareOwn({
+				rename: answer("name"),
+				renameCondition: eq(formField(id("flag")), literal("y")),
+				writes: [
+					{ property: "external_id", value: term(literal("intake-01")) },
+				],
+			}),
+	};
+
+	it.each(Object.keys(KEEPING_UPDATES))(
+		"keeps an update beside a bare own arm stating %s",
+		async (name) => {
+			const doc = (KEEPING_UPDATES[name] as () => BlueprintDoc)();
+			expect(updateBesideBareOwnAsOwnArm(doc)).toBe(doc);
+			const outcome = await readBack(doc);
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The export did not read.");
+			const want = READER_CANONICAL_CHOICES.reduce(
+				(current, choice) => choice.apply(current),
+				doc,
+			);
+			expect(caseFacts(outcome.draft.doc)).toEqual(
+				caseFacts(withPublishedKeyOrigins(want)),
+			);
+		},
+	);
+
 	it("leaves an update that writes an answer as it is, which prints its own block", () => {
 		const doc = updateBesideBareOwn({
 			writes: [{ property: "note", value: answer("note") }],
@@ -529,6 +628,240 @@ describe("every place Nova keeps a case operation in", () => {
 			}),
 		);
 	});
+
+	it("keeps the index type label separate from a child menu's final selected case", async () => {
+		const doc = hydrated(advancedChildModule());
+		const plan = Object.values(doc.forms).find((form) =>
+			form.caseOperations?.some(({ id }) => id === "note"),
+		);
+		if (plan === undefined) throw new Error("Missing the child menu's form.");
+		const outcome = await readBack(doc, {
+			xml: (xml) =>
+				xml.replace(
+					'<parent case_type="household" relationship="child"/>',
+					'<parent case_type="visit" relationship="child"/>',
+				),
+		});
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(
+			outcome.draft.doc.forms[plan.uuid].caseOperations?.find(
+				({ id }) => id === "note",
+			),
+		).toMatchObject({
+			links: [
+				{
+					identifier: "parent",
+					relationship: "child",
+					targetType: "visit",
+					target: { kind: "session" },
+					keepTargetId: true,
+				},
+			],
+		});
+	});
+
+	it.each(["patient", "clinic"] as const)(
+		"round trips a link to the selected %s when the worker chooses a patient before a clinic",
+		async (destination) => {
+			const patientMenu = id("patients");
+			const clinicMenu = id("clinics");
+			const formUuid = id("visit");
+			const patient = id("chosen-patient");
+			const clinic = id("chosen-clinic");
+			const chosenClinic = term({
+				kind: "session-datum",
+				datum: { kind: "form-selection", selection: clinic },
+			});
+			const doc = buildDoc(
+				{
+					appName: "Clinic visits",
+					caseTypes: ["patient", "clinic", "visit"].map((name) => ({
+						name,
+						properties: [],
+					})),
+					modules: [
+						{
+							uuid: patientMenu,
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListOf([
+								plainColumn(id("patient-name"), "case_name", "Patient"),
+							]),
+							forms: [
+								{
+									uuid: formUuid,
+									name: "Record visit",
+									type: "followup",
+									fields: [
+										f({
+											kind: "text",
+											id: "note",
+											uuid: id("note"),
+											label: proseText("Visit"),
+										}),
+									],
+								},
+							],
+						},
+						{
+							uuid: clinicMenu,
+							name: "Clinics",
+							caseListMenuItem: {},
+							caseType: "clinic",
+							forms: [],
+							caseListConfig: caseListOf([
+								plainColumn(id("clinic-name"), "case_name", "Clinic"),
+							]),
+						},
+					],
+				},
+				(draft) => {
+					draft.forms[formUuid].caseSelections = [
+						{
+							uuid: patient,
+							name: "Patient",
+							tag: "patient",
+							caseType: "patient",
+							source: { kind: "choose", module: patientMenu },
+						},
+						{
+							uuid: clinic,
+							name: "Clinic",
+							tag: "clinic",
+							caseType: "clinic",
+							source: { kind: "choose", module: clinicMenu },
+						},
+					];
+					draft.forms[formUuid].caseOperations = [
+						{
+							uuid: id("record-visit"),
+							id: "record_visit",
+							action: "create",
+							caseType: "visit",
+							target: { kind: "new" },
+							name: answer("note"),
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "record_visit"],
+							},
+							links: [
+								{
+									identifier: "recorded_at",
+									relationship: "child",
+									targetType: destination,
+									...(destination === "patient"
+										? { target: { kind: "session" } }
+										: {
+												target: { kind: "expression", expr: chosenClinic },
+												keepTargetId: true,
+											}),
+								},
+							],
+						},
+					];
+				},
+			);
+			const outcome = await readBack(doc);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const imported = outcome.draft.doc.forms[formUuid];
+			const chosen = imported.caseSelections?.find(
+				(row) => row.caseType === "clinic",
+			);
+			if (chosen === undefined)
+				throw new Error("The clinic selection was lost.");
+			expect(chosen.source).toEqual({ kind: "choose", module: clinicMenu });
+			const link = imported.caseOperations?.find(
+				({ id }) => id === "record_visit",
+			)?.links?.[0];
+			expect(link).toEqual({
+				identifier: "recorded_at",
+				relationship: "child",
+				targetType: destination,
+				...(destination === "patient"
+					? { target: { kind: "session" } }
+					: {
+							target: {
+								kind: "expression",
+								expr: term({
+									kind: "session-datum",
+									datum: { kind: "form-selection", selection: chosen.uuid },
+								}),
+							},
+							keepTargetId: true,
+						}),
+			});
+		},
+	);
+
+	it.each([
+		{ shared: false, raw: false },
+		{ shared: true, raw: false },
+		{ shared: false, raw: true },
+		{ shared: true, raw: true },
+	])(
+		"keeps an independent owner condition for each selected case with shared update $shared and raw owner $raw",
+		async ({ shared, raw }) => {
+			const ownerCondition = eq(formField(id("note")), literal("transfer"));
+			const condition = eq(formField(id("flag")), literal("go"));
+			const doc = ownArm(
+				"followup",
+				shared ? { writes: [computedScore] } : {},
+				{ several: true },
+			);
+			const updated = produce(doc, (draft) => {
+				draft.forms[id("form")].caseOperations?.push({
+					uuid: id("update"),
+					id: "conditional_owner",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					condition,
+					owner: term(literal("team-01")),
+					ownerCondition,
+					writes: [{ property: "note", value: term(literal("visited")) }],
+				});
+			});
+			const rawOwnerXml = (xml: string) => {
+				const bind = xml.match(
+					/<bind [^>]*nodeset="[^"]*conditional_owner\/case\/update\/owner_id"[^>]*>/,
+				)?.[0];
+				if (bind === undefined)
+					throw new Error("The emitted case change is missing its owner bind.");
+				return xml.replace(
+					bind,
+					bind.replace(/calculate="[^"]*"/, 'calculate="&apos;team-01&apos;"'),
+				);
+			};
+			const outcome = await readBack(
+				updated,
+				raw ? { xml: rawOwnerXml } : undefined,
+			);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const pulled = outcome.draft.doc.forms[id("form")];
+			expect(
+				pulled.caseOperations?.find(
+					(operation) => operation.uuid === id("update"),
+				),
+			).toMatchObject({
+				action: "update",
+				condition,
+				ownerCondition,
+				...(raw && {
+					placement: {
+						nativeOwnerUpdate: { position: 0, raw: true, guarded: true },
+					},
+				}),
+			});
+			expect(exportedBody(outcome.draft.doc)).toEqual(
+				exportedBody(updated, raw ? { xml: rawOwnerXml } : undefined),
+			);
+		},
+	);
 
 	it("puts an operation in every place the plan gives one", () => {
 		const places = new Set<string>();

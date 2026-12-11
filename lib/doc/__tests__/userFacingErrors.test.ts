@@ -138,14 +138,8 @@ describe("userFacingError — voice", () => {
 	);
 
 	it.each([
-		["project-search", "add the address to a case Search screen"],
 		["receiver-type", "link one of those fields or clear the link"],
-		["single-choice", "Web Apps may choose a different answer"],
 		["source-link", "an address field from the same Search screen"],
-		[
-			"duplicate-receiver",
-			"different address parts or different address fields",
-		],
 		[undefined, "You can open the Search screen to review them."],
 	] as const)(
 		"renders the Search address notice for reason %s",
@@ -787,11 +781,6 @@ describe("userFacingError — the checker's and writer agreement's reasons", () 
 				systemDate: "last_modified",
 			},
 			'The display condition for "Clients" compares when the case was last changed with a moment. On a device CommCare keeps only the day a case was last changed, so it can\'t tell. You can wrap both sides in date() to compare days.',
-		],
-		[
-			"XPATH_INCOMPATIBLE_VALUES",
-			{ reason: "boolean" },
-			'A formula on "visit_check" in "Register Client" compares a true-or-false result with another kind of value, and anything that isn\'t blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own.',
 		],
 		[
 			"XPATH_MANY_VALUES",

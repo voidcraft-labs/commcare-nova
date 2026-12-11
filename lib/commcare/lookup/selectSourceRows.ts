@@ -3,14 +3,13 @@
  *
  * The rows-free commit validator proves identity and typing; only the export
  * boundary sees rows, so this module owns the checks a definition snapshot
- * cannot prove. A select source rejects, across the
- * COMPLETE source table (never merely the filtered result):
+ * cannot prove. Check the rows offered together after assignment and filtering:
  *
  * - a missing or empty value cell, and any value containing XML whitespace
  *   (`U+0009`, `U+000A`, `U+000D`, `U+0020`) — a select value is an XML
  *   token, and a multi-select answer joins tokens with spaces;
  * - duplicate values after scalar lexicalization, by exact code-point
- *   equality — no trim, case folding, or Unicode normalization; and
+ *   equality of restored text (element edges trimmed, attributes intact); and
  * - a missing label or one whose lexicalized value trims to empty. The check
  *   never alters the emitted label; duplicate labels stay valid; and
  * - a table with no rows at all. CommCare checks an itemset's path before it
@@ -37,12 +36,40 @@ import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { deviceLookupRowNode } from "@/lib/preview/engine/xpathInstances";
+import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { type ValidationError, validationError } from "../validator/errors";
+import { fixtureFilterRefused } from "./choiceFixtureSelection";
+import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
 import {
+	ANSWER_COMBINATIONS_EXCEEDED,
+	ChoiceAnswerLimitReached,
+	type ChoiceFormEntry,
+	type ChoiceMembership,
+	type ChoicePopulation,
+	choiceMemberships,
+	choicePartition,
+	choicePopulation,
+	choiceTraversalColumns,
+	compatibleChoicePrefixes,
+	fixtureMembershipTest,
+	ordinalMembership,
+	possibleChoiceFixtures,
+	projectedAnswersWithinLimit,
+	projectedChoiceAnswers,
+	projectedChoiceEntries,
+	projectionReadsAnswer,
+} from "./choiceReachability";
+import { orderedFixtureRows } from "./fixtureIteration";
+import { hqWorkerRow } from "./hqFixtureText";
+import {
+	deviceAtomText,
 	lookupReadNodes,
 	type ResolvedLookupRead,
 	resolveLookupRead,
 } from "./read";
+import { LookupFixtureShape, workerFixtureRow } from "./row";
+import { ANDROID_SPINNER_DUPLICATE_MESSAGE } from "./searchAddressChoices";
 import { lookupTableManagedInDomain } from "./xmlText";
 
 const XML_WHITESPACE = /[\t\n\r ]/;
@@ -117,18 +144,36 @@ export function lookupChoiceBaseFindings(args: {
 	readonly owner: string;
 	readonly table: LookupTableDefinition;
 	readonly rows: readonly LookupFixtureRow[];
+	/** Zero-based fixture positions that the question offers together. */
+	readonly positions?: Iterable<number>;
+	readonly memberships?: ReadonlyMap<number, ChoiceMembership>;
+	/** Search prompt views key their options by the saved answer. */
+	readonly searchPrompt?: boolean;
+	readonly androidSpinner?: boolean;
+	readonly projections?: Partial<
+		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
+	>;
+	/** Parts that read an earlier answer whose values Nova does not list.
+	 * Their text is unknown without the answer, so nothing is said of it. */
+	readonly unread?: ReadonlySet<ChoiceRole>;
 	readonly valueColumn: ResolvedLookupRead;
 	readonly labelColumn: ResolvedLookupRead;
 }): ValidationError[] {
 	const { source, location, owner, table, rows, valueColumn, labelColumn } =
 		args;
+	const invalidPaths: RowOffence[] = [];
 	const ambiguous: RowOffence[] = [];
 	const blankValues: RowOffence[] = [];
 	const whitespaceValues: RowOffence[] = [];
 	const blankLabels: RowOffence[] = [];
 	const positionsByValue = new Map<string, RowOffence[]>();
 
-	rows.forEach((row, index) => {
+	const checkRow = (index: number) => {
+		const row = rows[index];
+		if (!row)
+			throw new Error(
+				`The selected lookup row ${index + 1} is outside its fixture.`,
+			);
 		const offence = { position: index + 1, rowId: row.id };
 		const scalar = (
 			read: LookupOptionsSourceCarrier["source"]["valueColumnId"],
@@ -138,40 +183,105 @@ export function lookupChoiceBaseFindings(args: {
 			const first = nodes.next();
 			if (first.done) return "";
 			if (!nodes.next().done) return undefined;
-			return first.value.text;
+			return deviceAtomText(first.value);
 		};
-		const value = scalar(source.valueColumnId, valueColumn);
-		const label = scalar(source.labelColumnId, labelColumn);
-		const sort = source.sortColumnId;
-		const sortResolved =
-			sort === undefined ? undefined : resolveLookupRead(table, sort);
-		if (
-			value === undefined ||
-			label === undefined ||
-			(sort && sortResolved && scalar(sort, sortResolved) === undefined)
-		) {
-			ambiguous.push(offence);
+		const project = (
+			role: ChoiceRole,
+			read: typeof source.valueColumnId,
+			resolved: ResolvedLookupRead,
+		) => {
+			if (args.unread?.has(role)) return null;
+			const selected = args.projections?.[role];
+			return selected ? selected(row) : scalar(read, resolved);
+		};
+		let value: string | undefined | null,
+			label: string | undefined | null,
+			sortText: string | undefined | null;
+		try {
+			value = project("value", source.valueColumnId, valueColumn);
+			label = project("label", source.labelColumnId, labelColumn);
+			const sort = source.sortColumnId;
+			const sortResolved = sort && resolveLookupRead(table, sort);
+			sortText =
+				sort && sortResolved ? project("sort", sort, sortResolved) : label;
+			if (
+				value === undefined ||
+				label === undefined ||
+				sortText === undefined
+			) {
+				ambiguous.push(offence);
+				return;
+			}
+		} catch (error) {
+			if (!fixtureFilterRefused(error)) throw error;
+			invalidPaths.push(offence);
 			return;
 		}
-		if (value === "") {
+		if (value === null) {
+			// Unknown without the answer.
+		} else if (value === "") {
 			blankValues.push(offence);
 		} else if (XML_WHITESPACE.test(value)) {
 			whitespaceValues.push(offence);
-		} else {
+		} else if (!args.searchPrompt || args.androidSpinner) {
 			const seen = positionsByValue.get(value);
 			if (seen === undefined) positionsByValue.set(value, [offence]);
 			else seen.push(offence);
 		}
 
-		if (label.trim().length === 0) blankLabels.push(offence);
-	});
+		if (label !== null && label.trim().length === 0) blankLabels.push(offence);
+	};
+	if (args.positions) {
+		for (const index of args.positions) checkRow(index);
+	} else for (let i = 0; i < rows.length; i++) checkRow(i);
 
 	const duplicateOffences: RowOffence[] = [];
 	const duplicateValues: string[] = [];
 	for (const [value, offences] of positionsByValue) {
 		if (offences.length < 2) continue;
-		duplicateValues.push(value);
-		duplicateOffences.push(...offences);
+		if (!args.memberships) {
+			duplicateValues.push(value);
+			for (const offence of offences) duplicateOffences.push(offence);
+			continue;
+		}
+		const representatives = new Map<string, RowOffence>();
+		const prefixGroups = new Map<
+			string,
+			{ prefixes: readonly string[]; offence: RowOffence }[]
+		>();
+		const conflicts = new Set<RowOffence>();
+		for (const offence of offences) {
+			const membership = args.memberships.get(offence.position - 1);
+			if (!membership) continue;
+			for (const group of membership) {
+				const key = choicePartition(group);
+				if (typeof group !== "string") {
+					const peers = prefixGroups.get(key) ?? [];
+					let identical = false;
+					for (const peer of peers) {
+						if (!compatibleChoicePrefixes(peer.prefixes, group.prefixes))
+							continue;
+						conflicts.add(peer.offence);
+						conflicts.add(offence);
+						if (peer.prefixes.every((p, i) => p === group.prefixes[i]))
+							identical = true;
+					}
+					if (!identical) peers.push({ prefixes: group.prefixes, offence });
+					prefixGroups.set(key, peers);
+					continue;
+				}
+				const prior = representatives.get(key);
+				if (prior) {
+					conflicts.add(prior);
+					conflicts.add(offence);
+				} else representatives.set(key, offence);
+			}
+		}
+		if (conflicts.size) {
+			duplicateValues.push(value);
+			for (const offence of offences)
+				if (conflicts.has(offence)) duplicateOffences.push(offence);
+		}
 	}
 
 	const managedInDomain = lookupTableManagedInDomain(table);
@@ -183,6 +293,16 @@ export function lookupChoiceBaseFindings(args: {
 	};
 
 	const errors: ValidationError[] = [];
+	if (invalidPaths.length)
+		errors.push(
+			validationError(
+				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
+				location.scope,
+				`${owner} reads a path that is unavailable in “${table.name}” on the device. You can review the choices and their source rows.`,
+				location,
+				{ ...baseDetails, ...offenceDetails(invalidPaths) },
+			),
+		);
 	if (ambiguous.length)
 		errors.push(
 			validationError(
@@ -228,9 +348,13 @@ export function lookupChoiceBaseFindings(args: {
 	if (duplicateOffences.length > 0) {
 		errors.push(
 			validationError(
-				"LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE",
+				args.androidSpinner
+					? "LOOKUP_SEARCH_ANDROID_DUPLICATE"
+					: "LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE",
 				location.scope,
-				`${owner} builds its choices from lookup table "${table.name}", using "${valueColumn.label}" as the saved value, but ${duplicateValues.length} value(s) appear in more than one row (for example "${duplicateValues[0]}"). ${rowRemedy(managedInDomain, "Make the values unique", "another value column")}`,
+				args.androidSpinner
+					? ANDROID_SPINNER_DUPLICATE_MESSAGE
+					: `${owner} builds its choices from lookup table "${table.name}", using "${valueColumn.label}" as the saved value, but ${duplicateValues.length} value(s) appear in more than one row (for example "${duplicateValues[0]}"). ${rowRemedy(managedInDomain, "Make the values unique", "another value column")}`,
 				location,
 				{
 					...baseDetails,
@@ -309,16 +433,40 @@ function emptySourceFinding(
 export function lookupSelectSourceRowFindings(
 	doc: BlueprintDoc,
 	snapshot: LookupFixtureDataSnapshot,
+	verifiedSources?: ReadonlyMap<string, readonly ValidationError[]>,
+	hqDelivery = false,
 ): ValidationError[] {
 	const tablesById = new Map(
 		snapshot.definitions.map((table) => [table.id, table]),
 	);
 	const errors: ValidationError[] = [];
+	const delivered = new Map<string, readonly LookupFixtureRow[]>();
+	const verifiedTables = new Set<string>();
+	for (const table of snapshot.definitions) {
+		const observed = verifiedSources?.get(table.id);
+		if (
+			observed &&
+			!snapshot.rowsByTable.has(table.id) &&
+			table.hq?.managedBy === "commcare-hq" &&
+			table.hq.source?.distribution === "global" &&
+			table.hq.source.inventory === "unavailable"
+		) {
+			errors.push(...observed);
+			verifiedTables.add(table.id);
+		}
+	}
 	for (const carrier of collectLookupOptionsSourceCarriers(doc)) {
 		const table = tablesById.get(carrier.source.tableId);
 		if (table === undefined) continue;
-		const rows = snapshot.rowsByTable.get(carrier.source.tableId);
+		let rows = snapshot.rowsByTable.get(carrier.source.tableId);
+		if (rows && (hqDelivery || table.hq?.managedBy === "commcare-hq")) {
+			const normalized =
+				delivered.get(table.id) ?? rows.map((row) => hqWorkerRow(table, row));
+			delivered.set(table.id, normalized);
+			rows = normalized;
+		}
 		if (rows === undefined) {
+			if (verifiedTables.has(table.id)) continue;
 			errors.push(
 				validationError(
 					"LOOKUP_WORKER_SOURCE_UNAVAILABLE",
@@ -340,20 +488,297 @@ export function lookupSelectSourceRowFindings(
 			errors.push(emptySourceFinding(carrier, table));
 			continue;
 		}
-		const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
-		const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
-		if (valueColumn === undefined || labelColumn === undefined) continue;
-		errors.push(
-			...lookupChoiceBaseFindings({
-				source: carrier.source,
-				location: carrier.location,
-				owner: describeLookupOptionsSourceOwner(carrier.owner),
-				table,
-				rows,
-				valueColumn,
-				labelColumn,
-			}),
+		const [first, ...others] = possibleChoiceFixtures(table, [carrier]);
+		const findings = choiceFindingsForTable(
+			doc,
+			carrier,
+			first.table,
+			rows,
+			first.coveringField,
+			snapshot,
 		);
+		if (
+			others.some(
+				(other) =>
+					JSON.stringify(findings) !==
+					JSON.stringify(
+						choiceFindingsForTable(
+							doc,
+							carrier,
+							other.table,
+							rows,
+							other.coveringField,
+							snapshot,
+						),
+					),
+			)
+		) {
+			errors.push(
+				validationError(
+					"LOOKUP_CHOICE_INDEX_UNOBSERVED",
+					carrier.location.scope,
+					`The choices from “${table.name}” depend on how CommCare HQ indexes the table. You can reconnect to its project space to read a current worker fixture.`,
+					carrier.location,
+					{ tableId: table.id, tableName: table.name },
+				),
+			);
+			continue;
+		}
+		errors.push(...findings);
 	}
 	return errors;
+}
+
+function choiceFindingsForTable(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	rows: readonly LookupFixtureRow[],
+	possibleCoveringField: string | undefined,
+	fixtures: LookupFixtureDataSnapshot,
+): ValidationError[] {
+	const findings = new Map<string, ValidationError>();
+	const answers = projectedChoiceAnswers(doc, carrier);
+	// Each combination of listed answers is its own pass. A part that reads
+	// answers Nova does not list, or more combinations than one check makes,
+	// is left unread in the one pass without an answer.
+	const entries =
+		answers.kind === "listed" &&
+		projectedAnswersWithinLimit(answers, rows.length)
+			? projectedChoiceEntries(doc, carrier, answers)
+			: [undefined];
+	for (const entry of entries) {
+		// The two workers can traverse an indexed table in different orders.
+		const readers =
+			carrier.androidSpinner && !doc.appSettings.runsOnlyOn
+				? (["android", "web-apps"] as const)
+				: [undefined];
+		for (const reader of readers) {
+			const check = (exceeded: boolean) =>
+				choiceFindingsForEntry(
+					doc,
+					carrier,
+					table,
+					rows,
+					possibleCoveringField,
+					fixtures,
+					entry,
+					reader,
+					exceeded,
+				);
+			let found: ValidationError[];
+			try {
+				found = check(false);
+			} catch (error) {
+				if (!(error instanceof ChoiceAnswerLimitReached)) throw error;
+				found = check(true);
+			}
+			for (const finding of found)
+				findings.set(JSON.stringify(finding), finding);
+		}
+	}
+	return [...findings.values()];
+}
+
+function choiceFindingsForEntry(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	rows: readonly LookupFixtureRow[],
+	possibleCoveringField: string | undefined,
+	fixtures: LookupFixtureDataSnapshot,
+	entry: ChoiceFormEntry | undefined,
+	reader: "android" | "web-apps" | undefined,
+	answerCombinationsExceeded: boolean,
+): ValidationError[] {
+	const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
+	const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
+	if (valueColumn === undefined || labelColumn === undefined) return [];
+	const population: ChoicePopulation = entry
+		? { kind: "fixture-filter", predicates: carrier.predicates }
+		: answerCombinationsExceeded
+			? ANSWER_COMBINATIONS_EXCEEDED
+			: choicePopulation(doc, carrier, table);
+	const indexed = table.columns
+		.filter((c) => c.index === "indexed")
+		.map((c) => c.wireName);
+	const testRow = fixtureMembershipTest(
+		doc,
+		carrier,
+		table,
+		population,
+		entry,
+		fixtures,
+	);
+	const fixture = { ...table, rowElementName: table.tag };
+	const needsShape =
+		testRow || carrier.projections || population.kind === "filtered";
+	const shape = new LookupFixtureShape(indexed.length !== 0);
+	if (needsShape) for (const row of rows) shape.observe(fixture, row);
+	const template = needsShape ? shape.template() : undefined;
+	const refused: RowOffence[] = [];
+	let memberships =
+		population.kind === "filtered"
+			? choiceMemberships(population, table, rows, template, (i) =>
+					refused.push({ position: i + 1, rowId: rows[i].id }),
+				)
+			: undefined;
+	let positions: Iterable<number> | undefined = memberships?.keys();
+	if (population.kind === "none") positions = [];
+	else if (population.kind === "ordinal" || testRow) {
+		const selected = new Map<number, string[]>();
+		const failed = new Set<number>();
+		const plain = table.columns.every((c) => c.index === undefined);
+		const original = rows.map((_, i) => i);
+		for (const [strategy, field] of choiceTraversalColumns(
+			doc,
+			carrier,
+			table,
+			rows.length,
+			possibleCoveringField,
+			reader ? [reader] : carrier.androidSpinner ? ["android"] : undefined,
+		).entries()) {
+			const column = field && table.columns.find((c) => c.wireName === field);
+			const resolved = column && resolveLookupRead(table, column.id);
+			const ordered =
+				column && resolved
+					? orderedFixtureRows(original, (i) =>
+							javaTrim(
+								lookupReadNodes(rows[i], column.id, resolved).next().value
+									?.text ?? "",
+							),
+						)
+					: original;
+			const test =
+				strategy === 0
+					? testRow
+					: fixtureMembershipTest(
+							doc,
+							carrier,
+							table,
+							population,
+							entry,
+							fixtures,
+						);
+			for (const [ordinal, i] of ordered.entries()) {
+				try {
+					const reached =
+						population.kind === "ordinal"
+							? ordinalMembership(population, ordinal + 1)
+							: test?.(
+									deviceLookupRowNode(
+										workerFixtureRow(fixture, rows[i]),
+										template,
+										plain,
+										indexed,
+									),
+								);
+					if (reached) {
+						const keys = selected.get(i) ?? [];
+						for (const key of reached) keys.push(`${strategy}:${key}`);
+						selected.set(i, keys);
+					}
+				} catch (error) {
+					if (!fixtureFilterRefused(error)) throw error;
+					failed.add(i);
+				}
+			}
+		}
+		for (const i of original)
+			if (failed.has(i)) refused.push({ position: i + 1, rowId: rows[i].id });
+		memberships = selected;
+		positions = original.filter((i) => selected.has(i));
+	}
+	if (refused.length) {
+		return [
+			validationError(
+				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
+				carrier.location.scope,
+				`The filter on “${table.name}” cannot run on the delivered rows. You can check that each path supplies a single value and each indexed comparison uses text.`,
+				carrier.location,
+				{
+					tableId: table.id,
+					tableName: table.name,
+					...offenceDetails(refused),
+				},
+			),
+		];
+	}
+	const projections: Partial<
+		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
+	> = {};
+	const unread = new Set<ChoiceRole>();
+	if (carrier.projections) {
+		for (const role of ["label", "value", "sort"] as const) {
+			const expression = carrier.projections[role];
+			if (!expression) continue;
+			if (!entry && projectionReadsAnswer(expression)) {
+				unread.add(role);
+				continue;
+			}
+			const projected = compileChoiceProjection(
+				doc,
+				carrier,
+				table,
+				role,
+				expression,
+				entry,
+				fixtures,
+			);
+			projections[role] = (row) => {
+				const atom = projected(
+					row,
+					deviceLookupRowNode(
+						workerFixtureRow(fixture, row),
+						template,
+						table.columns.every((c) => c.index === undefined),
+						indexed,
+					),
+				);
+				return atom === "ambiguous"
+					? undefined
+					: atom
+						? deviceAtomText(atom)
+						: "";
+			};
+		}
+	}
+	const unverified =
+		(population.kind === "during-entry" && !testRow) ||
+		("possibleOnly" in population && population.possibleOnly);
+	const findings = lookupChoiceBaseFindings({
+		source: carrier.source,
+		location: carrier.location,
+		searchPrompt: carrier.owner.kind === "search-input",
+		androidSpinner: reader !== "web-apps" && carrier.androidSpinner,
+		projections,
+		unread,
+		owner: describeLookupOptionsSourceOwner(carrier.owner),
+		table,
+		rows,
+		positions,
+		memberships,
+		valueColumn,
+		labelColumn,
+	});
+	if (unverified && findings.length) {
+		const combinations =
+			population.kind === "during-entry" && population.answerCombinations;
+		return [
+			validationError(
+				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
+				carrier.location.scope,
+				combinations
+					? `“${table.name}” contains rows that need the question’s filter to supply usable choices. The filter reads more combinations of earlier answers than Nova checks, so Nova could not verify which rows the worker can reach together. You can review the filter and the source rows.`
+					: `“${table.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`,
+				carrier.location,
+				{
+					...findings[0].details,
+					tableId: table.id,
+					...(combinations && { reason: "answer-combinations" }),
+				},
+			),
+		];
+	}
+	return findings;
 }

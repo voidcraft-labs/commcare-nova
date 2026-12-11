@@ -1,3 +1,4 @@
+import { choiceTableColumns } from "@/lib/domain/fields/selectOptionsSource";
 import {
 	type LookupRead,
 	readColumnId,
@@ -347,6 +348,11 @@ export type LookupOptionsSourceOwner =
 /** One persisted lookup-backed choice list with its extraction-time provenance. */
 export interface LookupOptionsSourceCarrier {
 	readonly owner: LookupOptionsSourceOwner;
+	readonly androidSpinner?: true;
+	readonly predicates: readonly Expression[];
+	readonly projections?: Partial<
+		Record<"value" | "label" | "sort", Expression>
+	>;
 	readonly source: LookupOptionsSource & { sortColumnId?: LookupRead };
 	readonly location: LookupReferenceValidationLocation;
 }
@@ -376,18 +382,56 @@ export function collectLookupOptionsSourceCarriers(
 		if (field.kind !== "single_select" && field.kind !== "multi_select") {
 			continue;
 		}
-		if (field.optionsSource.kind !== "lookup") continue;
+		const source = choiceTableColumns(field.optionsSource);
+		if (!source) continue;
+		const query =
+			field.optionsSource.kind === "query" ? field.optionsSource : undefined;
+		const projections = query && {
+			...(query.rowLabel.kind === "filtered-nodes" && {
+				label: query.rowLabel,
+			}),
+			...(query.rowValue.kind === "filtered-nodes" && {
+				value: query.rowValue,
+			}),
+			...(query.rowSort?.kind === "filtered-nodes" && { sort: query.rowSort }),
+		};
 		carriers.push({
+			...(projections && Object.keys(projections).length && { projections }),
 			owner: { kind: "field", fieldUuid: field.uuid, fieldId: field.id },
-			source: field.optionsSource,
+			predicates:
+				field.optionsSource.kind === "query" &&
+				field.optionsSource.rows.kind === "table-rows"
+					? field.optionsSource.rows.where
+					: source.filter
+						? [source.filter]
+						: [],
+			source,
 			location: fieldLocation(doc, field, parents),
 		});
 	}
 	for (const module of sortedModules(doc)) {
 		for (const input of module.caseListConfig?.searchInputs ?? []) {
-			const options = searchInputOptions(input);
+			const query =
+				"options" in input && input.options.kind === "query"
+					? input.options
+					: undefined;
+			const options = query
+				? choiceTableColumns(query)
+				: searchInputOptions(input);
 			if (options === undefined) continue;
+			const projections = query && {
+				...(query.rowLabel.kind === "filtered-nodes" && {
+					label: query.rowLabel,
+				}),
+				...(query.rowValue.kind === "filtered-nodes" && {
+					value: query.rowValue,
+				}),
+				...(query.rowSort?.kind === "filtered-nodes" && {
+					sort: query.rowSort,
+				}),
+			};
 			carriers.push({
+				...(projections && Object.keys(projections).length && { projections }),
 				owner: {
 					kind: "search-input",
 					moduleUuid: module.uuid,
@@ -396,6 +440,15 @@ export function collectLookupOptionsSourceCarriers(
 					inputLabel: input.label,
 				},
 				source: options,
+				...(doc.appSettings.runsOnlyOn !== "web-apps" &&
+					input.kind !== "hidden" &&
+					input.type === "select" && { androidSpinner: true as const }),
+				predicates:
+					query?.rows.kind === "table-rows"
+						? query.rows.where
+						: options.filter
+							? [options.filter]
+							: [],
 				location: searchInputOptionsLocation(module, input),
 			});
 		}
@@ -426,7 +479,11 @@ function extractSearchInputOptions(
 	for (const module of sortedModules(doc)) {
 		for (const input of module.caseListConfig?.searchInputs ?? []) {
 			const location = searchInputOptionsLocation(module, input);
-			if ("options" in input && input.options.kind === "restored-case-names") {
+			if (
+				"options" in input &&
+				(input.options.kind === "restored-case-names" ||
+					input.options.kind === "query")
+			) {
 				references.push({
 					carrierUuid: input.uuid,
 					subpath: ["tableId"],
@@ -634,6 +691,7 @@ function extractRegisteredExpressions(
 					if ("datum" in member) subpath = ["datum", datumRefKey(member.datum)];
 				} else if ("columnUuid" in member) carrierUuid = member.columnUuid;
 				else if ("sortUuid" in member) carrierUuid = member.sortUuid;
+				else if ("extraUuid" in member) carrierUuid = member.extraUuid;
 				else if ("tabUuid" in member) carrierUuid = member.tabUuid;
 				else if ("optionUuid" in member) carrierUuid = member.optionUuid;
 				else if ("filterUuid" in member) carrierUuid = member.filterUuid;

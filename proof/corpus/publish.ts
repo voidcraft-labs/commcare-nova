@@ -1,4 +1,5 @@
 import type { InstallationProfileBinding } from "@/lib/commcare/wireIdentity";
+import { readRetainedAssignedAudience } from "./retainedAssignedAudience";
 
 /**
  * What Nova's publish sends CommCare HQ for one corpus document, captured
@@ -105,6 +106,8 @@ import type { InstallationProfileBinding } from "@/lib/commcare/wireIdentity";
  */
 
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
 import type { HqApplication, HqApplicationProfile } from "@/lib/commcare";
@@ -117,6 +120,7 @@ import {
 	uploadAppMediaBundle,
 } from "@/lib/commcare/client";
 import { expandDoc, type HqAppShell } from "@/lib/commcare/expander";
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import type { HqApplicationModule } from "@/lib/commcare/hq/application";
 import { alignHqForms } from "@/lib/commcare/hq/appReading";
 import { type HqAppSource, readHqAppSource } from "@/lib/commcare/hq/appSource";
@@ -145,6 +149,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
+import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import {
 	type ExpectedLookupData,
 	inlineWorkbookReceipts,
@@ -216,6 +221,7 @@ import {
 	checkHqChanges,
 	type FetchedHqChanges,
 	type HqChangesBasis,
+	judgeLookupChoicesNow,
 	type PairedBaseline,
 	projectDataFindingsNow,
 	publishChangeSentences,
@@ -463,6 +469,8 @@ export interface PublishDocument {
 	readonly doc: PersistableDoc;
 	/** The Project's lookup data: every table the document may reference, with complete ordered rows. */
 	readonly lookup?: LookupFixtureDataSnapshot;
+	/** The HQ editor capture that supplied this app and its tables. */
+	readonly retainedDirectory?: string;
 	/** Every uploaded asset the document references, by asset id. Built-in icons need no entry. */
 	readonly media?: ReadonlyMap<string, UploadedMedia>;
 	/** The app's `mutation_seq`, which a `.ccz` stamps into its profile. */
@@ -1005,40 +1013,96 @@ interface PreparedDocument {
  * writes to (`lookupTarget`), so a table CommCare HQ manages there is left
  * out of its workbook. A document that is not admitted at all throws.
  */
-function exportBoundary(
+async function exportBoundary(
 	source: PublishDocument,
 	mode: CaptureExportMode,
 	attachmentTarget: AttachmentUrlTarget | null,
 	lookupTarget?: LookupTarget,
 	heldMediaPaths?: ReadonlyMap<MediaAssetId, string>,
 ) {
+	const audience =
+		mode === "hq-upload" &&
+		lookupTarget?.server === PROOF_SERVER &&
+		source.retainedDirectory
+			? await readRetainedAssignedAudience(
+					source.retainedDirectory,
+					lookupTarget.domain,
+				)
+			: undefined;
 	const doc = hydrateAdmittedDocument({
 		id: source.id,
 		doc: source.doc,
 		...(source.lookup !== undefined && { lookup: source.lookup }),
 	});
-	return prepareExportBoundaryWithReads(
-		{
-			mode,
-			access: {
-				projectId: projectOf(source),
-				role: "editor",
-				actorUserId: PROOF_PROJECT,
+	const prepare = () =>
+		prepareExportBoundaryWithReads(
+			{
+				mode,
+				access: {
+					projectId: projectOf(source),
+					role: "editor",
+					actorUserId: PROOF_PROJECT,
+				},
+				doc,
+				compiledAtSeq: source.compiledAtSeq,
+				attachmentTarget,
+				...(lookupTarget !== undefined && { lookupTarget }),
+				...(audience && { assignedChoiceTarget: audience.target }),
+				...(heldMediaPaths !== undefined && { heldMediaPaths }),
 			},
-			doc,
-			compiledAtSeq: source.compiledAtSeq,
-			attachmentTarget,
-			...(lookupTarget !== undefined && { lookupTarget }),
-			...(heldMediaPaths !== undefined && { heldMediaPaths }),
-		},
-		{
-			lookupFixtureData: async (_scope, tableIds) =>
-				lookupFixtureData(source, tableIds),
-			mediaRows: async (ids) => mediaRows(source, ids),
-			mediaManifest: (manifestDoc, _projectId, held) =>
-				mediaManifest(source, manifestDoc, held),
-		},
-	);
+			{
+				lookupFixtureData: async (_scope, tableIds) =>
+					lookupFixtureData(source, tableIds),
+				lookupFixtureIndex: async (_scope, table) => {
+					const directory = source.retainedDirectory;
+					if (!directory)
+						throw new Error(
+							`No retained HQ table schema for ${source.id}/${table.tag}`,
+						);
+					const captured = async (name: string) =>
+						JSON.parse(await readFile(join(directory, name), "utf8"));
+					const listing = JSON.parse(
+						(await captured("lookup-tables.json")).body,
+					);
+					const entries = listing.objects.filter(
+						(item: { tag: string }) => item.tag === table.tag,
+					);
+					const schemas = (await captured("tables.json")).filter(
+						(item: { tag: string }) => item.tag === table.tag,
+					);
+					if (
+						entries.length !== 1 ||
+						entries[0].id !== table.hq?.remoteId ||
+						schemas.length !== 1 ||
+						schemas[0].is_global !== true
+					)
+						throw new Error(
+							`No matching global HQ table for ${source.id}/${table.tag}`,
+						);
+					const fields: { name: string; is_indexed: boolean }[] =
+						schemas[0].fields;
+					if (
+						fields.length !== table.columns.length ||
+						fields.some(
+							(field, i) =>
+								field.name !== table.columns[i].wireName ||
+								typeof field.is_indexed !== "boolean",
+						)
+					)
+						throw new Error(
+							`Different HQ field schema for ${source.id}/${table.tag}`,
+						);
+					return withFixtureIndex(
+						table,
+						new Set(fields.filter((f) => f.is_indexed).map((f) => f.name)),
+					);
+				},
+				mediaRows: async (ids) => mediaRows(source, ids),
+				mediaManifest: (manifestDoc, _projectId, held) =>
+					mediaManifest(source, manifestDoc, held),
+			},
+		);
+	return audience ? audience.replay(prepare) : prepare();
 }
 
 /**
@@ -2974,9 +3038,10 @@ function captureProjectSide(source: PublishDocument): ReadingProjectSide {
  * source, and the application resource whose summary the peer models,
  * aligned by `alignHqForms`), the files the reference publishes, the
  * publish's own comparison, the flag a write saved only if changed needs,
- * the Project's data, both readings and the files they name, each fetched
- * from the peer and judged (`judgeReadingMedia`), then `checkHqChanges`
- * itself. No review stages a file's bytes: the capture holds no library to
+ * the Project's data, both readings, the lookup choices on the platforms
+ * the app runs on (`judgeLookupChoicesNow`), the files the readings name,
+ * each fetched from the peer and judged (`judgeReadingMedia`), then
+ * `checkHqChanges` itself. No review stages a file's bytes: the capture holds no library to
  * publish one to, and a bring-in names each file it takes by the asset of
  * the Project that holds its bytes (`projectAssetOf`).
  */
@@ -2987,6 +3052,8 @@ async function reviewOverPeer(input: {
 	readonly pushedRevision: number;
 	/** The target-identity record the deployment holds (`store.ts::readTargetIdentity`). */
 	readonly targetIdentity: TargetIdentity;
+	/** Holds what the lookup choices' read stages until the last check over its data. */
+	readonly scratch: DisposableStack;
 }): Promise<{
 	readonly review: HqChangesReview;
 	/** What the review read, from the publish's own comparison on; null where it found the app unchanged. */
@@ -3137,15 +3204,22 @@ async function reviewOverPeer(input: {
 
 	/* The flag a write saved only if changed needs. */
 	const baseSource = sourceFromBaseline(baseline.source);
+	const readFlag = createHqSourceFlagReader(CREDENTIALS, domain);
+	let advancedCaseSearchApplied: boolean | undefined;
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
+		const flag = await readFlag("advanced-case-search");
+		if (flag.kind !== "applied" && flag.kind !== "not-applied")
+			throw new Error(
+				`The mixed case type setting could not be read (${flag.kind}).`,
+			);
+		advancedCaseSearchApplied = flag.kind === "applied";
+	}
 	let caseListActionsApplied: boolean | undefined;
 	if (
 		sourceUsesCaseListActionSetting(source.raw) ||
 		sourceUsesCaseListActionSetting(baseSource.raw)
 	) {
-		const flag = await createHqSourceFlagReader(
-			CREDENTIALS,
-			domain,
-		)("no-matches-registration");
+		const flag = await readFlag("no-matches-registration");
 		if (flag.kind === "not-a-member")
 			throw new Error(
 				"The project space was inaccessible for the case-list action check.",
@@ -3203,6 +3277,9 @@ async function reviewOverPeer(input: {
 		},
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 		data: projectData.data,
 	};
 
@@ -3211,10 +3288,14 @@ async function reviewOverPeer(input: {
 		appId,
 		target: { origin: COMMCARE_SERVERS[PROOF_SERVER].baseUrl, domain },
 		baselineSource: baseline.source,
+		baselineCustomProperties: baseline.ownership.profileCustomProperties,
 		now: { source, modules: alignment.modules },
 		data: projectData.data,
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 		reference,
 		targetIdentity: input.targetIdentity,
 		media: { published, base: null, now: null },
@@ -3243,20 +3324,35 @@ async function reviewOverPeer(input: {
 	}
 	/* What the Project's data the reading now reads holds that Nova can't
 	 * hold, which production adds to the reading's own findings. */
-	const projectFindings = projectDataFindingsNow(
-		basis,
-		projectData.data,
-		nowFirst,
-	);
 	if (nowFirst.kind === "account") {
 		return {
-			review: accountReview([...nowFirst.findings, ...projectFindings]),
+			review: accountReview([
+				...nowFirst.findings,
+				...projectDataFindingsNow(basis, projectData.data, nowFirst),
+			]),
 			basis,
 			fetched,
 			checked: null,
 			summary,
 		};
 	}
+	/* The lookup choices on the platforms the app runs on, with the indexes
+	 * they need read from the peer, as production judges them. */
+	const choices = await judgeLookupChoicesNow(
+		CREDENTIALS,
+		fetched,
+		nowFirst,
+		input.scratch,
+	);
+	if (choices.kind === "answer")
+		return { review: choices.review, basis, fetched, checked: null, summary };
+	const judgedFetched: FetchedHqChanges = { ...fetched, data: choices.data };
+	const projectFindings = projectDataFindingsNow(
+		basis,
+		choices.data,
+		nowFirst,
+		choices.lookupChoices.findings,
+	);
 	/* Each side's files less the paths it names Nova's own file by
 	 * (`review.ts::plannedMedia`): every path the reference publishes on the
 	 * base's side, and on the side now each one `recorded` or `absent`. */
@@ -3288,7 +3384,7 @@ async function reviewOverPeer(input: {
 		return {
 			review: accountReview([...projectFindings, ...now.media.findings]),
 			basis,
-			fetched,
+			fetched: judgedFetched,
 			checked: null,
 			summary,
 		};
@@ -3319,15 +3415,15 @@ async function reviewOverPeer(input: {
 
 	/* The check: both readings with the files' verdicts, acceptance and the plan. */
 	const result = await checkHqChanges(
-		fetched,
+		judgedFetched,
 		{ base: withJudged(base.plan, judged), now: withJudged(now.plan, judged) },
-		projectData.data,
+		choices.data,
 		new Pieces(),
 	);
 	return {
 		review: result.review,
 		basis,
-		fetched,
+		fetched: judgedFetched,
 		checked: result.kind === "checked" ? result.checked : null,
 		summary,
 	};
@@ -3439,12 +3535,14 @@ async function bringInOverPeer(input: {
 }> {
 	const { peer, prepared, ledger, statement } = input;
 	const id = prepared.source.id;
+	using scratch = new DisposableStack();
 	const reviewed = await reviewOverPeer({
 		peer,
 		prepared,
 		ledger,
 		pushedRevision: input.pushedRevision,
 		targetIdentity: input.targetIdentity,
+		scratch,
 	});
 	const { review, basis, fetched } = reviewed;
 	let { checked } = reviewed;
@@ -3688,6 +3786,7 @@ async function bringInOverPeer(input: {
 		ledger: recorded,
 		pushedRevision: input.pushedRevision,
 		targetIdentity,
+		scratch,
 	});
 	if (again.review.kind !== "nothing" || again.review.reason !== "unchanged") {
 		throw new Error(

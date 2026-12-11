@@ -84,6 +84,20 @@ function args(doc = fixture()) {
 		rules: WEB_APPS_RULES,
 	};
 }
+it("keeps the exact ordered case argument even above the ordinary list limit", () => {
+	const launchArgs = args(fixture(true));
+	const caseIds = ["b", "a", "b", "a"];
+	const result = launch({
+		...launchArgs,
+		selections: [{ moduleUuid: M, caseIds }],
+	});
+	if (result.kind !== "ready") throw new Error(result.message);
+	expect(
+		result.launch.formTarget?.cases?.map((choice) => choice.caseId),
+	).toEqual(caseIds);
+	expect(result.claimCaseIds).toEqual([]);
+});
+
 it.each([
 	["Android", ANDROID_RULES],
 	["Web Apps", WEB_APPS_RULES],
@@ -473,11 +487,18 @@ describe("entry point Preview per platform", () => {
 		).toBe(true);
 	});
 
-	it("claims the chosen cases on Web Apps and nothing on Android", () => {
-		const web = launch(args());
-		expect(web.kind === "ready" && web.claimCaseIds).toEqual(["b"]);
-		const android = launch(androidArgs());
-		expect(android.kind === "ready" && android.claimCaseIds).toEqual([]);
+	it("claims only case arguments absent from the worker’s restore on Web Apps", () => {
+		for (const rules of [WEB_APPS_RULES, ANDROID_RULES]) {
+			const input = { ...args(), rules };
+			const alreadyHeld = launch(input);
+			expect(alreadyHeld).toMatchObject({ kind: "ready", claimCaseIds: [] });
+			input.database.rows = [row("a")];
+			input.notHeld.rows = [row("b")];
+			expect(launch(input)).toMatchObject({
+				kind: "ready",
+				claimCaseIds: rules === WEB_APPS_RULES ? ["b"] : [],
+			});
+		}
 	});
 
 	it("opens a case the phone lacks with its saved values on Web Apps and blank on Android", () => {
@@ -498,4 +519,43 @@ describe("entry point Preview per platform", () => {
 			else expect(chosen.caseProperties).toMatchObject({ village: "north" });
 		}
 	});
+});
+
+it("keeps separate form choices from the same list, including when they name one case", () => {
+	const doc = fixture();
+	const first = testUuid("first-patient");
+	const second = testUuid("second-patient");
+	doc.forms[F].caseSelections = [
+		{
+			uuid: first,
+			name: "First patient",
+			caseType: "patient",
+			tag: "first",
+			source: { kind: "choose", module: M },
+		},
+		{
+			uuid: second,
+			name: "Second patient",
+			caseType: "patient",
+			tag: "second",
+			source: { kind: "choose", module: M },
+		},
+	];
+	for (const secondId of ["b", "a"]) {
+		const result = launch({
+			...args(doc),
+			selections: [
+				{ moduleUuid: M, selectionUuid: second, caseIds: [secondId] },
+				{ moduleUuid: M, selectionUuid: first, caseIds: ["a"] },
+			],
+		});
+		if (result.kind !== "ready") throw new Error(result.message);
+		expect(result.launch.formTarget?.entryChoices).toMatchObject([
+			{ selectionUuid: first, caseId: "a" },
+			{ selectionUuid: second, caseId: secondId },
+		]);
+		expect(
+			result.launch.formTarget?.cases?.map((choice) => choice.caseId),
+		).toEqual([secondId]);
+	}
 });

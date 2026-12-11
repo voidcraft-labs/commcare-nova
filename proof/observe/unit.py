@@ -955,7 +955,7 @@ class _Unit:
         review it holds to them.
 
         Returns ``{"source", "application", "currentVersion", "projectSpaces":
-        {"all", "flagged", "caseListActions"}, "projectData"?: {"lookupTables", "fixtureRows":
+        {"all", "flagged", "caseListActions", "advancedCaseSearch"}, "projectData"?: {"lookupTables", "fixtureRows":
         {<tag>: ...}, "locationTypes", "locations"}, "media"?: [{"path",
         "mediaType", "multimediaId", "status", "sha256", "length"}]}``, each
         answer a blob of it as ``HqAnswer.retained`` writes it, a file's bytes
@@ -986,7 +986,7 @@ class _Unit:
             api_rate_limits(unit),
         ):
             with ops(f"reads:{label}", b"api-user"):
-                credential = operations.seed_api_user(unit, API_READER, edit_locations=True)
+                credential = operations.seed_api_user(unit, API_READER, edit_locations=True, mobile_access=True)
             for name, read in (
                 ("application", operations.application_read),
                 ("source", operations.source_read),
@@ -1019,6 +1019,11 @@ class _Unit:
                             unit, credential, feature_flag=toggles.FOLLOWUP_FORMS_AS_CASE_LIST_FORM.slug
                         )
                     ),
+                    "advancedCaseSearch": kept(
+                        operations.project_spaces_read(
+                            unit, credential, feature_flag=toggles.CASE_SEARCH_ADVANCED.slug
+                        )
+                    ),
                 }
             if label == "authored":
                 found["projectData"] = self._project_data_reads(ops, credential, kept)
@@ -1032,25 +1037,31 @@ class _Unit:
 
         unit = self.unit
         with ops("reads:project-data", b"project-data"):
-            listed = operations.lookup_tables_read(unit, credential)
-            tables = json.loads(listed.body).get("objects", []) if listed.status == 200 else []
-            rows_read = {table["tag"]: operations.fixture_rows_read(unit, table["id"], credential) for table in tables}
-            # The detail reads of a table a plain row list cannot carry, as retain.py makes them of a base.
+            listed, pages, tables = operations.lookup_pages(unit, credential)
+            rows_read = {}
             details = {"lookupDefinitions": {}, "fixtureDetails": {}}
             for table in tables:
-                listed_rows = rows_read[table["tag"]]
-                rows = json.loads(listed_rows.body).get("objects", []) if listed_rows.status == 200 else []
+                first, later, rows = operations.lookup_pages(unit, credential, table["id"])
+                rows_read[table["tag"]] = first
+                pages.update(later)
                 for kind, resource, remote_id in operations.lookup_detail_targets(table, rows):
                     answer = operations.lookup_detail_read(unit, resource, remote_id, credential)
                     details[f"{kind}s"][remote_id] = kept(answer)
             data = {
                 "lookupTables": kept(listed),
+                **({"lookupPages": {key: kept(answer) for key, answer in pages.items()}} if pages else {}),
                 "fixtureRows": {tag: kept(answer) for tag, answer in rows_read.items()},
                 **{kind: found for kind, found in details.items() if found},
                 "locationTypes": kept(operations.location_types_read(unit, credential)),
                 "locations": kept(operations.locations_read(unit, credential)),
                 "locationsV1": kept(operations.location_external_ids_read(unit, credential)),
             }
+            if any(table.get("is_global") for table in tables):
+                restore = operations.global_lookup_restore(unit, credential)
+                data["workerRestore"] = {
+                    "username": restore["username"],
+                    "answer": self.blobs.put_json(restore["answer"]),
+                }
         return data
 
     def _media_reads(self, ops, credential):

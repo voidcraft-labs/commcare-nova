@@ -104,6 +104,17 @@ export const NUMERIC_DATA_TYPES: ReadonlySet<string> = new Set([
 	"decimal",
 ]);
 
+/** A case may retain text from an earlier type with one of these declarations. */
+export function acceptsRetainedCaseText(type: CasePropertyDataType): boolean {
+	return (
+		NUMERIC_DATA_TYPES.has(type) ||
+		DATE_DATA_TYPES.has(type) ||
+		type === "time" ||
+		type === "geopoint" ||
+		type === "multi_select"
+	);
+}
+
 /**
  * Ordered data types — admit `lt` / `lte` / `gt` / `gte` comparisons and
  * `between` ranges: numbers, dates and dates with times, the type
@@ -139,15 +150,25 @@ export const CASTING_PROPERTY_TYPES: ReadonlySet<CasePropertyDataType> =
  * `Recalculate.wrapData` holds) and a location as its four numbers, each
  * Java's `Double.toString`, space-separated (`GeoPointData.getDisplayText`,
  * which a case leaf's calculate copies, and which Preview's location value
- * already spells, `preview/engine/geopointValue.ts`), and CommCare HQ stores
- * that text as it comes: its `adjust_datetimes` rewrites only text that
- * starts with a date. A date and time and a time stay out: HQ rewrites a
- * moment's text to UTC on the way, and a time's text carries the device's
- * offset, so neither is the text a later reader gets; several choices are a
- * list.
+ * already spells, `preview/engine/geopointValue.ts`). A Time answer
+ * contributes `TimeData.uncast()`'s bare wall clock. CommCare HQ stores
+ * that text as it comes. Several choices share the property as their
+ * ordered, space-separated values when a different kind of answer also
+ * writes it. A property with choice writers alone keeps its list shape.
+ * HQ rewrites a datetime's instant to UTC.
  */
 export const TEXT_JOINED_DATA_TYPES: ReadonlySet<CasePropertyDataType> =
-	new Set(["text", "single_select", "int", "decimal", "date", "geopoint"]);
+	new Set([
+		"text",
+		"single_select",
+		"multi_select",
+		"int",
+		"decimal",
+		"date",
+		"datetime",
+		"time",
+		"geopoint",
+	]);
 
 // ── Per-shape predicates ──────────────────────────────────────────
 //
@@ -282,4 +303,21 @@ export function castCanFail(
 			return true;
 		}
 	}
+}
+
+/** Whether a property declared `declared` holds the values a question of
+ *  a kind giving `given` saves: its own type, an integer as a decimal, a
+ *  choice as text, and a date and time as its day
+ *  (`expression/ruleSets.ts::isAnswerWriteAssignable`). */
+export function declaredTypeHolds(
+	given: CasePropertyDataType,
+	declared: CasePropertyDataType,
+): boolean {
+	return (
+		given === declared ||
+		(given === "int" && declared === "decimal") ||
+		(given === "single_select" && declared === "text") ||
+		(given === "single_select" && declared === "multi_select") ||
+		(given === "datetime" && declared === "date")
+	);
 }

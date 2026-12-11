@@ -61,6 +61,7 @@ import {
 import { formRootName } from "@/lib/domain/formAnswerRoot";
 import { choiceLayoutForPlatform } from "@/lib/domain/questionDisplay";
 import { androidDrawsCompact } from "@/lib/preview/androidCompact";
+import { inlineChoiceUnavailable } from "@/lib/preview/engine/choiceAnswerDiagnostic";
 import type { RepeatInstanceIdentity } from "@/lib/preview/engine/engineController";
 import {
 	rebaseOntoContext,
@@ -815,6 +816,13 @@ const InteractiveField = memo(function InteractiveField({
 			tabIndex={showInvalid ? -1 : undefined}
 		>
 			{content}
+			{rules.unavailableInlineChoice === "summary-or-restore" &&
+				inlineChoiceUnavailable(field, state.value) && (
+					<p className="px-2 pt-1 text-xs text-nova-text-muted">
+						Saved answer “{state.value}” is no longer offered. You can choose
+						from the available answers.
+					</p>
+				)}
 		</div>
 	);
 });

@@ -20,13 +20,18 @@
 //   - The no-op gate (`draft === value`) suppresses redundant
 //     emits on focus / blur pulses without typing.
 //
+// `problem` names why a draft cannot be saved: such a draft is not committed,
+// and the reason shows under the input until the draft is fixed or Escape
+// reverts it, so the input never shows text the app does not hold without
+// saying so.
+//
 // `monospace` adds the `font-mono` class for code-shaped values
 // (id-mapping value cells, search-input names); the chrome /
 // padding / focus ring stay identical between modes so a polish
 // pass to the visual style lands in one place.
 
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Input } from "@/components/shadcn/input";
 
 interface BlurCommitTextInputProps {
@@ -34,6 +39,8 @@ interface BlurCommitTextInputProps {
 	readonly onCommit: (next: string) => void;
 	readonly placeholder?: string;
 	readonly ariaLabel: string;
+	/** The id a visible label names the input by. */
+	readonly id?: string;
 	/**
 	 * Render the input with `font-mono` for code-shaped values. The
 	 * monospace class is the only visual difference between the
@@ -43,6 +50,8 @@ interface BlurCommitTextInputProps {
 	 * applied uniformly.
 	 */
 	readonly monospace?: boolean;
+	/** Why a draft cannot be saved, or `undefined` when it can. */
+	readonly problem?: (draft: string) => string | undefined;
 }
 
 /**
@@ -56,7 +65,9 @@ export function BlurCommitTextInput({
 	onCommit,
 	placeholder,
 	ariaLabel,
+	id,
 	monospace = false,
+	problem,
 }: BlurCommitTextInputProps) {
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [draft, setDraft] = useState(value);
@@ -65,10 +76,12 @@ export function BlurCommitTextInput({
 			setDraft(value);
 		}
 	}, [value, draft]);
+	const problemId = useId();
+	const draftProblem = draft === value ? undefined : problem?.(draft);
 	const commit = useCallback(() => {
-		if (draft === value) return;
+		if (draft === value || draftProblem !== undefined) return;
 		onCommit(draft);
-	}, [draft, value, onCommit]);
+	}, [draft, value, onCommit, draftProblem]);
 	/* Enter commits and Escape reverts: the same keyboard contract
 	 * `useCommitField` gives every other text slot in the builder, so
 	 * one input never feels different from its neighbors. Both stop
@@ -95,9 +108,10 @@ export function BlurCommitTextInput({
 	]
 		.filter(Boolean)
 		.join(" ");
-	return (
+	const input = (
 		<Input
 			ref={inputRef}
+			id={id}
 			type="text"
 			value={draft}
 			onChange={(e) => setDraft(e.target.value)}
@@ -107,7 +121,26 @@ export function BlurCommitTextInput({
 			data-1p-ignore
 			placeholder={placeholder}
 			aria-label={ariaLabel}
+			aria-invalid={draftProblem !== undefined || undefined}
+			aria-describedby={draftProblem === undefined ? undefined : problemId}
 			className={cls}
 		/>
+	);
+	if (problem === undefined) return input;
+	return (
+		<div className="min-w-0 flex-1 space-y-1">
+			{input}
+			<p
+				id={problemId}
+				aria-live="polite"
+				className={
+					draftProblem === undefined
+						? "sr-only"
+						: "text-xs leading-snug text-nova-rose"
+				}
+			>
+				{draftProblem}
+			</p>
+		</div>
 	);
 }

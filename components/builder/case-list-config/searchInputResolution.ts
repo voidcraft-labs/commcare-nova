@@ -25,6 +25,7 @@ import tablerSearch from "@iconify-icons/tabler/search";
 import tablerSquareCheck from "@iconify-icons/tabler/square-check";
 import type { ProseProjector } from "@/lib/doc/hooks/useProseProjection";
 import {
+	type AddressSearchInput,
 	applicableSearchModes,
 	type CaseProperty,
 	type CasePropertyDataType,
@@ -36,14 +37,15 @@ import {
 	fuzzyDateMode,
 	fuzzyMode,
 	hiddenSearchFieldRefusal,
-	isSearchAnswerInput,
+	type ProjectParameterSearchInput,
 	parentPathSearchRequestKey,
 	phoneticMode,
+	projectParameterBlankRefusal,
 	projectSpaceMatchingFits,
 	rangeMode,
 	SEARCH_INPUT_TYPE_PROPERTY_TYPES,
 	SEARCH_MODE_PROPERTY_TYPES,
-	type SearchAnswerInput,
+	type SearchAddressReceiver,
 	type SearchInputDef,
 	type SearchInputMode,
 	type SearchInputType,
@@ -418,6 +420,7 @@ export function computeTypeCouplingErrors(
 export function searchFieldCandidateRefusal(
 	candidate: VisibleSearchInputDef,
 	propertyDataType: CasePropertyDataType | undefined,
+	hintSuppliesCaption = false,
 ): string | undefined {
 	if (
 		candidate.kind === "simple" &&
@@ -442,7 +445,8 @@ export function searchFieldCandidateRefusal(
 					? "This match doesn't work with this information"
 					: "This field type doesn't work with this information";
 	}
-	if (candidate.hidden === true) return hiddenSearchFieldRefusal(candidate);
+	if (candidate.hidden === true)
+		return hiddenSearchFieldRefusal(candidate, hintSuppliesCaption);
 	return undefined;
 }
 
@@ -533,7 +537,7 @@ export function rowHasStructuralError(resolved: ResolvedRow): boolean {
 // columns use the case-list's configured search stage.
 
 export function deriveSearchInputDecl(
-	row: SearchAnswerInput,
+	row: SearchInputDef,
 ): EditorSearchInputDecl {
 	return {
 		uuid: row.uuid,
@@ -547,7 +551,6 @@ export function searchInputDecls(
 	rows: readonly SearchInputDef[],
 ): readonly EditorSearchInputDecl[] {
 	return rows
-		.filter(isSearchAnswerInput)
 		.filter((row) => parentPathSearchRequestKey(row) === undefined)
 		.map(deriveSearchInputDecl);
 }
@@ -730,15 +733,107 @@ export function recoverAnchoredProperty(
  * only where the field can carry it (`searchForBlankRefusal`): a match the
  * field now leaves the bare prompt for, or a property under another name,
  * turns it off in the same edit, so the Builder never offers a replacement the
- * gate refuses. `removed` says the search for blank was turned off, which the
- * confirmation names.
+ * gate refuses. `inputs` is the menu's Search field list, which says whether
+ * an address picker's box ticks a hidden field's (`hiddenSearchFieldSendsBlank`).
+ * `removed` says the search for blank was turned off, which the confirmation
+ * names.
  */
-export function withSearchForBlankItCanCarry(row: SimpleSearchInputDef): {
+export function withSearchForBlankItCanCarry(
+	row: SimpleSearchInputDef,
+	inputs: readonly SearchInputDef[],
+): {
 	readonly row: SimpleSearchInputDef;
 	readonly removed: boolean;
 } {
-	if (row.allowBlank !== true || searchForBlankRefusal(row) === undefined)
+	if (
+		row.allowBlank !== true ||
+		searchForBlankRefusal(row, inputs) === undefined
+	)
 		return { row, removed: false };
 	const { allowBlank: _removed, ...rest } = row;
 	return { row: rest, removed: true };
+}
+
+/**
+ * `row` filled by `receiver`, the address parts a picker of the menu writes
+ * into it, or by none. On a hidden choice field the picker's own box ticks the
+ * field's search for blank (`hiddenSearchFieldSendsBlank`), so where the
+ * field's search can't carry a blank (`searchFieldBlankRefusal`), Also find
+ * blank turns off in the same edit and `searchForBlankRemoved` says so for the
+ * confirmation.
+ */
+export function withAddressReceiver(
+	row: VisibleSearchInputDef,
+	receiver: SearchAddressReceiver | undefined,
+	inputs: readonly SearchInputDef[],
+): {
+	readonly row: VisibleSearchInputDef;
+	readonly searchForBlankRemoved: boolean;
+} {
+	const { addressReceiver: _previous, ...rest } = row;
+	const next = {
+		...rest,
+		...(receiver !== undefined && { addressReceiver: receiver }),
+	} as VisibleSearchInputDef;
+	if (next.kind === "advanced")
+		return { row: next, searchForBlankRemoved: false };
+	const removed =
+		next.allowBlank === true &&
+		searchFieldBlankRefusal(next, inputs) !== undefined;
+	if (!removed) return { row: next, searchForBlankRemoved: false };
+	const { allowBlank: _blank, ...kept } = next;
+	return { row: kept, searchForBlankRemoved: true };
+}
+
+/**
+ * Why a Search field that searches its own key can't search for blank, or
+ * `undefined` where it can: `searchForBlankRefusal` for the menu's own search
+ * and `projectParameterBlankRefusal` for a project search's field. The gate
+ * runs the same two.
+ */
+export function searchFieldBlankRefusal(
+	row: SimpleSearchInputDef | ProjectParameterSearchInput,
+	inputs: readonly SearchInputDef[],
+): string | undefined {
+	return row.kind === "simple"
+		? searchForBlankRefusal(row, inputs)
+		: projectParameterBlankRefusal(row, inputs);
+}
+
+/**
+ * The menu's Search fields once address picker `picker` becomes `next`.
+ * Showing a picker or its blank checkbox makes that box tick each hidden
+ * choice field that receives its address (`hiddenSearchFieldBlankPickers`),
+ * so a field whose search can't carry a blank (`searchFieldBlankRefusal`)
+ * gets Also find blank turned off in the same edit, as the receiver's own
+ * side does (`withAddressReceiver`). `turnedOff` lists those fields as they
+ * become, each with the reason, for the confirmation; empty where the edit
+ * leaves every field as it was.
+ */
+export function withAddressPickerChange(
+	next: AddressSearchInput,
+	inputs: readonly SearchInputDef[],
+): {
+	readonly picker: AddressSearchInput;
+	readonly turnedOff: readonly {
+		readonly row: SimpleSearchInputDef | ProjectParameterSearchInput;
+		readonly reason: string;
+	}[];
+} {
+	const after = inputs.map((input) =>
+		input.uuid === next.uuid ? next : input,
+	);
+	const turnedOff = inputs.flatMap((input) => {
+		if (
+			(input.kind !== "simple" && input.kind !== "parameter") ||
+			input.allowBlank !== true ||
+			searchFieldBlankRefusal(input, inputs) !== undefined
+		)
+			return [];
+		const reason = searchFieldBlankRefusal(input, after);
+		if (reason === undefined) return [];
+		const { allowBlank: _blank, ...row } = input;
+		return [{ row, reason }];
+	});
+	return { picker: next, turnedOff };
 }

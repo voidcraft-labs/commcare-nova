@@ -19,7 +19,7 @@ import type {
 } from "@/lib/domain";
 import { entryPointInventory } from "@/lib/domain";
 import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
-import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import { literal, term } from "@/lib/domain/expression";
 import type { ColumnRecordSource } from "@/lib/domain/modules";
@@ -70,6 +70,7 @@ import {
 	heldText,
 	hqDeviceText,
 	LINE_END_DEFINES_KEY,
+	pythonBlank,
 	recordTextRewrite,
 	storedKeyDefinedAfterLineEnd,
 	type UnheldText,
@@ -92,7 +93,10 @@ import {
 import { readInlineResultProperty } from "./inlineResultProperty";
 import { literalText } from "./literalText";
 import { claimRestOfRefusedColumn } from "./refusedWhole";
-import { readResultDetailText } from "./resultDetailText";
+import {
+	readResultDetailText,
+	readSearchResultFormula,
+} from "./resultDetailText";
 
 const A = "menus-and-case-lists/";
 
@@ -128,6 +132,10 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}usexpathexpression-field-xpath-outside-valueexpression`,
 		"schema:DetailColumn.field",
 	),
+	searchResultCalculation: take(
+		`${A}standalone-search-result-calculation`,
+		"schema:DetailColumn.field",
+	),
 	searchResultList: take(
 		`${A}standalone-search-result-list-text`,
 		"schema:DetailColumn.field",
@@ -144,7 +152,7 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}standalone-search-result-detail-fixed-text`,
 		"schema:DetailColumn.field",
 	),
-	searchResultDetailUnavailable: refuse(
+	searchResultDetailUnbound: take(
 		`${A}standalone-search-result-detail-without-its-offered-prompt`,
 		"schema:DetailColumn.field",
 	),
@@ -275,11 +283,11 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}raw-value-in-a-named-case-tile`,
 		"schema:DetailColumn.format",
 	),
-	invisibleGroupedBody: refuse(
+	invisibleGroupedBody: take(
 		`${A}invisible-text-in-a-web-apps-grouped-tile-body`,
 		"schema:DetailColumn.format",
 	),
-	addressGroupedBody: refuse(
+	addressGroupedBody: take(
 		`${A}address-in-a-web-apps-grouped-tile-body`,
 		"schema:DetailColumn.format",
 	),
@@ -718,6 +726,8 @@ export interface ColumnExpressionSource {
 	readonly key: string;
 	/** The column's own read claims the node (`PendingExpression.readerClaimed`). */
 	readonly readerClaimed?: true;
+	/** The text expands the property name the node holds (`PendingExpression.expandsAPropertyName`). */
+	readonly expandsAPropertyName?: true;
 }
 
 /** `Omit` over each arm of a union. */
@@ -743,6 +753,7 @@ export interface ColumnProposal {
 	readonly texts: Readonly<Record<string, Readonly<Record<string, string>>>>;
 	/** A calculated column's expression, registered by the join once the column is minted. */
 	readonly expression?: ColumnExpressionSource;
+	readonly resultFormula?: ColumnExpressionSource;
 	readonly resultDetailText?: NonNullable<
 		ReturnType<typeof readResultDetailText>
 	>;
@@ -821,6 +832,15 @@ export function heldTextsIn(
 ): HeldTexts | undefined {
 	const shown = shownTexts(stored, codes);
 	if (shown === undefined) return undefined;
+	if (role === "case-list-lookup-result-heading") {
+		// HQ writes whitespace as a nonbreaking space. Using a zero-length value
+		// here would omit this locale entry and let a different heading show.
+		for (const code of codes) {
+			const text = shown[code];
+			if (text !== undefined && text !== "" && pythonBlank(text))
+				shown[code] = " ";
+		}
+	}
 	if (source === undefined) return { texts: shown, workersSeeAnother: false };
 	const held = heldText(shown, codes, source, role);
 	return held === undefined
@@ -1038,7 +1058,7 @@ export function classifyField(field: string): FieldClass {
 	// `case_id`, which no case holds (Core holds the id as the attribute alone,
 	// `CaseChildElement`): the column is blank for every case.
 	if (renamed === "case_id") return { kind: "finding", claim: C.caseIdElement };
-	if (!AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(renamed))
+	if (!BASIC_CASE_PROPERTY_NAME_PATTERN.test(renamed))
 		return { kind: "finding", claim: C.hashProperty };
 	return { kind: "property", name: renamed };
 }
@@ -1436,7 +1456,9 @@ export interface ColumnOptions {
 	 *  (`helpers/validators.py::ModuleBaseValidator.validate_detail_columns`). */
 	readonly searchInstancesRead: boolean;
 	readonly standaloneResultDetailText?: boolean;
-	readonly standaloneAndroidTextAnswers?: ReadonlySet<string>;
+	readonly standaloneResultCalculation?: boolean;
+	readonly calculatedSearchInputInstance?: string;
+	readonly standaloneAndroidAnswers?: ReadonlySet<string>;
 	readonly inlineResultProperty?: boolean;
 	/** The walk a column's indices name from the menu's case type, each step typed as Nova types
 	 *  it (`parent` by the catalog's parent, any other index by the type the app links it to), and
@@ -1774,7 +1796,10 @@ function readGeneralCalculation(
 					mode: { target: "hq-json", interpolation: "none" },
 					place: column.place,
 					key: "schema:DetailColumn.field",
-					...(!calculated && { readerClaimed: true as const }),
+					...(!calculated && {
+						readerClaimed: true as const,
+						expandsAPropertyName: true as const,
+					}),
 				},
 			}
 		: undefined;
@@ -1853,19 +1878,6 @@ function readColumn(
 		typeof column.peek("format") === "string"
 			? (column.peek("format") as string)
 			: "plain";
-	if (options.widthZeroValueShowsInWebApps) {
-		const address = format === "address";
-		column.refuse(
-			"format",
-			address ? C.addressGroupedBody : C.invisibleGroupedBody,
-			{
-				reason: address
-					? "Web Apps displays this map value below the group heading."
-					: "Web Apps displays this Search Only value below the group heading.",
-			},
-		);
-		return undefined;
-	}
 	const others =
 		claimOtherKeys(
 			column,
@@ -1886,7 +1898,12 @@ function readColumn(
 		extra: Partial<
 			Pick<
 				ColumnProposal,
-				"texts" | "expression" | "invisible" | "conditions" | "resultDetailText"
+				| "texts"
+				| "expression"
+				| "invisible"
+				| "conditions"
+				| "resultDetailText"
+				| "resultFormula"
 			>
 		> = {},
 	): ColumnProposal | undefined =>
@@ -1909,6 +1926,9 @@ function readColumn(
 					...(extra.conditions && { conditions: extra.conditions }),
 					...(extra.expression !== undefined && {
 						expression: extra.expression,
+					}),
+					...(extra.resultFormula !== undefined && {
+						resultFormula: extra.resultFormula,
 					}),
 					...(extra.resultDetailText !== undefined && {
 						resultDetailText: extra.resultDetailText,
@@ -1991,7 +2011,7 @@ function readColumn(
 		field.xpath &&
 		format === "plain" &&
 		(options.standaloneResultDetailText ||
-			options.standaloneAndroidTextAnswers?.size) &&
+			options.standaloneAndroidAnswers?.size) &&
 		!options.dataRows &&
 		!options.fixtureRow &&
 		loadBehavior === undefined
@@ -2000,7 +2020,7 @@ function readColumn(
 	const unavailableAndroidAnswer =
 		parsedResultText &&
 		"inputName" in parsedResultText &&
-		options.standaloneAndroidTextAnswers?.has(parsedResultText.inputName);
+		options.standaloneAndroidAnswers?.has(parsedResultText.inputName);
 	const resultDetailText =
 		options.standaloneResultDetailText || unavailableAndroidAnswer
 			? parsedResultText
@@ -2021,6 +2041,87 @@ function readColumn(
 			{ resultDetailText },
 		);
 	}
+	if (
+		field.xpath &&
+		options.calculatedSearchInputInstance !== undefined &&
+		(format === "plain" ||
+			format === "markdown" ||
+			format === "translatable-enum") &&
+		!options.inTile &&
+		!options.dataRows &&
+		!options.fixtureRow &&
+		loadBehavior === undefined
+	) {
+		const result = readSearchResultFormula(field.text, {
+			roster: "results",
+			inputInstance: options.calculatedSearchInputInstance,
+			// A standalone search's results detail and the list of a menu whose forms read its
+			// search show only what it found. The Details of such a menu can also open from
+			// another route (a registration's return, another menu's tile or form), so there a
+			// formula is search-only only where an ordinary calculation could hold it too: one
+			// over the answers alone, never the results (`readsOnlySearchAnswers`, on the wire).
+			// Which of the two shapes the document holds the canonical choice settles
+			// (`canonicalSearchAnswerColumn`).
+			searchOnly: true,
+			answersOnly:
+				options.standaloneResultCalculation !== true && screen === "long",
+		});
+		if (result) {
+			const mapped =
+				format === "translatable-enum"
+					? readGeneralCalculation(
+							ctx,
+							column,
+							field.text,
+							header ?? NO_ENTRIES,
+							base,
+							others,
+							C.translatableEnumOther,
+							true,
+						)
+					: undefined;
+			if (format === "translatable-enum" && mapped === undefined) return;
+			if (mapped === undefined) {
+				column.take("useXpathExpression", C.fieldCalculated, Boolean).value;
+				column.take(
+					"format",
+					format === "markdown" ? C.markdownOther : C.plain,
+					String,
+				).value;
+			}
+			const expressionSource = (text: string): ColumnExpressionSource => ({
+				text,
+				at: { json: column, key: "field" },
+				mode: { target: "hq-json", interpolation: "none" },
+				place,
+				key: "schema:DetailColumn.field",
+				readerClaimed: true,
+			});
+			const body = {
+				kind: "calculated" as const,
+				...(format === "markdown" && { showAs: "formatted-text" as const }),
+				...base,
+				expression:
+					result.local === undefined
+						? term(literal(""))
+						: pendingPlaceholder("value"),
+				searchResultCalculation: {
+					expression: pendingPlaceholder("value"),
+					...(result.local === undefined && { searchOnly: true as const }),
+				},
+			};
+			const expressions = {
+				resultFormula: expressionSource(result.result),
+				expression:
+					result.local === undefined
+						? undefined
+						: expressionSource(result.local),
+			};
+			return mapped === undefined
+				? proposal(body, expressions)
+				: { ...mapped, column: body, ...expressions };
+		}
+	}
 	if (field.xpath) {
 		const tree = parse(field.text);
 		const attribute = oneAttribute(tree);
@@ -2029,9 +2130,11 @@ function readColumn(
 			: hiddenOnList
 				? options.namedTile
 					? C.namedInvisible
-					: options.inTile
-						? C.invisibleInTile
-						: C.invisible
+					: options.widthZeroValueShowsInWebApps
+						? C.invisibleGroupedBody
+						: options.inTile
+							? C.invisibleInTile
+							: C.invisible
 				: C.plain;
 		// A load behavior is a calculated value's, so an attribute column that keeps one reads as
 		// the calculation it is (below), which Nova writes back with the behavior.
@@ -2194,9 +2297,11 @@ function readColumn(
 					"format",
 					options.namedTile
 						? C.namedInvisible
-						: options.inTile
-							? C.invisibleInTile
-							: C.invisible,
+						: options.widthZeroValueShowsInWebApps
+							? C.invisibleGroupedBody
+							: options.inTile
+								? C.invisibleInTile
+								: C.invisible,
 					String,
 				).value;
 			return proposal(
@@ -2364,11 +2469,13 @@ function readColumn(
 		// cell and Web Apps hides it on ordinary tiles and group headings.
 		column.take(
 			"format",
-			count > 1
-				? C.severalAddressAdvanced
-				: options.inTile && screen === "short"
-					? C.invisibleInTile
-					: C.address,
+			options.widthZeroValueShowsInWebApps
+				? C.addressGroupedBody
+				: count > 1
+					? C.severalAddressAdvanced
+					: options.inTile && screen === "short"
+						? C.invisibleInTile
+						: C.address,
 			String,
 		).value;
 		return proposal({
@@ -2672,8 +2779,11 @@ function readImageMap(
 	// schema brands it when the reading is parsed.
 	const mapping: (Omit<
 		Extract<Column, { kind: "image-map" }>["mapping"][number],
-		"assetId"
-	> & { assetId?: string })[] = [];
+		"assetId" | "filesByCode"
+	> & {
+		assetId?: string;
+		filesByCode?: Record<string, string | { address: string }>;
+	})[] = [];
 	const texts = recordFromEntries<Readonly<Record<string, string>>>([]);
 	let ok = true;
 	items.forEach((item, index) => {
@@ -2689,15 +2799,15 @@ function readImageMap(
 			})
 		)
 			ok = false;
-		const asset = readImageAsset(ctx, item);
+		const files = readImageAsset(ctx, item);
 		const definition = definitions[index];
-		if (asset === undefined || definition === undefined) ok = false;
+		if (files === undefined || definition === undefined) ok = false;
 		else
 			mapping.push({
 				...("text" in definition
 					? { when: pendingPlaceholder("condition") }
 					: definition),
-				...(asset !== null && { assetId: asset }),
+				...files,
 				...(description !== undefined && { altText: description }),
 			});
 	});
@@ -2714,33 +2824,77 @@ function readImageMap(
 	);
 }
 
-/** The asset of one image map entry's `{lang: jr://...}` map, through the media reader. */
+/** Keep each ordinary file chosen in HQ's case list editor. */
 function readImageAsset(
 	ctx: ReadContext,
 	item: JsonCursor,
-): string | null | undefined {
-	// Each language's image as HQ's build writes its app string, so a path stored in one
-	// language is the image of every language.
-	// A path the reader cannot know is left unclaimed, for the close to name at the entry.
-	const shown = shownTexts(item.peek("value"), appCodes(ctx));
-	if (shown === undefined) return undefined;
+):
+	| {
+			assetId?: string;
+			filesByCode?: Record<string, string | { address: string }>;
+	  }
+	| undefined {
+	const stored = item.peek("value");
+	const codes = appCodes(ctx);
+	const shown = shownTexts(stored, codes);
+	if (shown === undefined || !isJsonObject(stored)) return undefined;
+	const raw = Object.entries(stored).flatMap(([code, value]) =>
+		typeof value === "string" ? [[code, value] as const] : [],
+	);
+	const paths = new Set(raw.map(([, value]) => value).filter(Boolean));
+	// A saved address with no multimedia-map entry has no downloadable
+	// file. Keep the address, including where HQ's locale shows it without
+	// bytes or where it stays dormant under a former language.
+	const retained = new Set(
+		[...paths].filter(
+			(path) =>
+				!path.includes("\u0000") &&
+				(path.startsWith("jr://file/") || /^https?:\/\//i.test(path)) &&
+				ctx.input.media.resolve(path).kind === "no-entry",
+		),
+	);
+	const oneSharedPath =
+		retained.size === 0 &&
+		paths.size === 1 &&
+		raw.length === codes.length &&
+		codes.every((code) => paths.has(stored[code] as string));
+	const preserveMap = paths.size > 0 && !oneSharedPath;
+	const resolvedPaths = new Set(
+		[...paths].filter((path) => !retained.has(path)),
+	);
 	const read = readMediaMap(ctx, shown, {
 		site: { json: item, key: "value" },
 		place: item.place,
 		slot: "image_map_mapping",
+		...(preserveMap && { storedImagePaths: resolvedPaths }),
 		mediaKind: "image",
 	});
-	if (read.kind !== "asset" && read.kind !== "none") return undefined;
+	if (read.kind !== "asset" && read.kind !== "none" && read.kind !== "files")
+		return undefined;
 	item.take("value", C.enumImageValue, languageMap).value;
-	// A path is no text: it is held as shown, and no worker reads another.
-	noteRespelled(
-		ctx,
-		C.enumImageValue.entry,
-		`${item.pointer}/value`,
-		item.peek("value"),
-		{ texts: shown, workersSeeAnother: false },
-	);
-	return read.kind === "none" ? null : read.assetId;
+	if (preserveMap) {
+		const filesByCode = recordFromEntries(
+			raw.map(([code, path]) => {
+				const file =
+					path === ""
+						? "blank"
+						: retained.has(path)
+							? { address: path }
+							: read.kind === "files"
+								? read.byPath.get(path)
+								: undefined;
+				if (file === undefined)
+					throw new Error("A resolved case image map is missing a saved file.");
+				return [code, file] as const;
+			}),
+		);
+		return { filesByCode };
+	}
+	noteRespelled(ctx, C.enumImageValue.entry, `${item.pointer}/value`, stored, {
+		texts: shown,
+		workersSeeAnother: false,
+	});
+	return read.kind === "asset" ? { assetId: read.assetId } : {};
 }
 
 /** The printed text of a wire tree, as HQ JSON holds it. */

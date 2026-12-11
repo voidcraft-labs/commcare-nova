@@ -134,6 +134,31 @@ def test_a_new_unit_finds_its_web_user_by_username(hq, core_runner):
             assert CouchUser.get_by_username(username).get_id == state.web_user.get_id
 
 
+def test_an_earlier_units_error_is_no_cause_of_a_later_units_broken_transaction(hq):
+    """Django keeps the last error that marked a transaction for rollback on the process's one connection and
+    raises every later ``TransactionManagementError`` from it. A unit starts with none, so the error a later unit
+    is told broke its transaction is never one an earlier unit raised (a lookup table's duplicate key once stood
+    in for the data dictionary's missing table in the check below)."""
+    from django.db import connection, transaction
+    from django.db.transaction import TransactionManagementError
+
+    earlier = ValueError("an earlier unit's error")
+    with hq_check(CONFIGURATION):
+        with transaction.atomic():
+            with pytest.raises(ValueError):
+                with transaction.mark_for_rollback_on_error():
+                    raise earlier
+        assert connection.rollback_exc is earlier
+
+    with hq_check(CONFIGURATION):
+        with transaction.atomic():
+            transaction.set_rollback(True)
+            with pytest.raises(TransactionManagementError) as raised:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+        assert earlier not in _chain(raised.value)
+
+
 def test_a_missing_table_fails_loudly_inside_the_data_dictionary_task(hq, core_runner):
     """A path that reaches a table the harness's database lacks fails the
     check, even where the query runs inside a Celery task HQ's save starts:
@@ -171,7 +196,7 @@ def test_a_missing_table_fails_loudly_inside_the_data_dictionary_task(hq, core_r
         if isinstance(error, ProgrammingError)
         and 'relation "data_dictionary_caseproperty" does not exist' in str(error)
     ]
-    assert len(missing) == 1, _chain(raised.value)
+    assert len(missing) == 1, "".join(traceback.format_exception(raised.value))
     # The query ran in the refresh task Application.save starts, and still
     # reached the caller.
     frames = [frame.name for frame in traceback.extract_tb(missing[0].__traceback__)]

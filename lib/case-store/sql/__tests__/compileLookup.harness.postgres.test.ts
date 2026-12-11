@@ -27,6 +27,7 @@ import {
 	tableColumn,
 	tableLookup,
 } from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
 import {
 	type LookupColumnId,
 	lookupColumnIdSchema,
@@ -222,6 +223,32 @@ async function selectScalar(
 	const row = await db.selectNoFrom(expr.as("out")).executeTakeFirstOrThrow();
 	return row.out;
 }
+
+test("counts matching fixture rows in the worker's table and Project", async ({
+	db,
+}) => {
+	await seedRegions(db);
+	const ctx = expressionContextFor(makeCtx(db));
+	const count = (where: Expression[] = []): Expression => ({
+		kind: "count",
+		via: { kind: "table-rows", tableId: REGIONS, where },
+	});
+	const rows = (expression: Expression) =>
+		selectScalar(db, compileExpression(expression, ctx));
+	expect(Number(await rows(count()))).toBe(3);
+	expect(
+		Number(
+			await rows(count([eq(tableColumn(REGIONS, COL_RANK), literal(20))])),
+		),
+	).toBe(2);
+	expect(
+		Number(
+			await rows(
+				count([eq(tableColumn(REGIONS, COL_CODE), literal("missing"))]),
+			),
+		),
+	).toBe(0);
+});
 
 describe("compileLookup — round-trip — first-match selection", () => {
 	test("resolves the first matching row in authored (order_key, id) order", async ({
@@ -485,48 +512,122 @@ describe("compileLookup — round-trip — case-list predicate integration", () 
 	});
 });
 
-test("SQL reads only one worker’s ordered rows, including row details, qualified repeated values and missing details", async ({
-	db,
-}) => {
-	const { table, rows } = lookupAppFixture(false, true);
-	const attr = table.attributes?.[0];
-	const label = table.columns[1];
-	const lang = label.properties?.[0];
-	if (!attr || !lang)
-		throw new Error("The rich witness has no row or field details.");
-	const schemas = workerLookupSchemas(PROJECT_ID, {
-		definitions: [table],
-		rowsByTable: new Map([[table.id, [rows[1]]]]),
-	});
-	const context = expressionContextFor(
-		makeCtx(db, { lookupTableSchemas: schemas }),
-	);
-	const byRegion = (read: LookupRead, code: string) =>
-		compileExpression(
-			tableLookup(
-				table.id,
-				read,
-				eq(tableColumn(table.id, { attributeId: attr.id }), literal(code)),
-			),
-			context,
+test.for([false, true])(
+	"SQL reads the worker’s actual occurrence sequence (repeated declarations %s)",
+	async (copies, { db }) => {
+		const { table, rows } = lookupAppFixture(false, true);
+		const attr = table.attributes?.[0];
+		const label = table.columns[1];
+		const lang = label.properties?.[0];
+		if (!attr || !lang)
+			throw new Error("The rich witness has no row or field details.");
+		const row = rows[1];
+		const items = row.occurrences?.[label.id];
+		if (!items?.length) throw new Error("The witness has no labels.");
+		const restored = {
+			...row,
+			occurrences: {
+				...row.occurrences,
+				[label.id]: items.map((item) =>
+					item.properties[lang.id] === "fr"
+						? { ...item, restoredAttributes: { zone: " valley " } }
+						: item,
+				),
+			},
+		};
+		const schemas = workerLookupSchemas(PROJECT_ID, {
+			definitions: [
+				copies
+					? {
+							...table,
+							hq: {
+								server: "india",
+								domain: "clinic",
+								remoteId: "synthetic",
+								managedBy: "commcare-hq",
+								source: {
+									distribution: "global",
+									inventory: "complete",
+									indexEvidence: "unobserved",
+									fieldLayout: [
+										{ name: label.wireName, properties: [lang.wireName] },
+										{ name: table.columns[0].wireName, properties: [] },
+										{ name: label.wireName, properties: [lang.wireName] },
+									],
+								},
+								broughtInAt: "2026-01-01",
+								refreshedAt: "2026-01-01",
+								goneColumnIds: [],
+								takenOverAt: null,
+								takenOverBy: null,
+							},
+						}
+					: table,
+			],
+			rowsByTable: new Map([[table.id, [restored]]]),
+		});
+		const context = expressionContextFor(
+			makeCtx(db, { lookupTableSchemas: schemas }),
 		);
-	const fr = {
-		columnId: label.id,
-		where: { propertyId: lang.id, equals: "fr" },
-		occurrence: 1,
-	};
-	expect(await selectScalar(db, byRegion(fr, "south"))).toBe("Choix Southland");
-	expect(
-		await selectScalar(db, byRegion({ ...fr, propertyId: lang.id }, "south")),
-	).toBe("fr");
-	expect(await selectScalar(db, byRegion(fr, "north"))).toBeNull();
-	expect(
-		await selectScalar(db, byRegion({ ...fr, occurrence: 2 }, "south")),
-	).toBeNull();
-	await expect(selectScalar(db, byRegion(label.id, "south"))).rejects.toThrow(
-		/more than one row/,
-	);
-});
+		const byRegion = (read: LookupRead, code: string) =>
+			compileExpression(
+				tableLookup(
+					table.id,
+					read,
+					eq(tableColumn(table.id, { attributeId: attr.id }), literal(code)),
+				),
+				context,
+			);
+		const fr = {
+			columnId: label.id,
+			where: { propertyId: lang.id, equals: "fr" },
+			occurrence: 1,
+		};
+		expect(await selectScalar(db, byRegion(fr, "south"))).toBe(
+			"Choix Southland",
+		);
+		expect(
+			await selectScalar(db, byRegion({ ...fr, propertyId: lang.id }, "south")),
+		).toBe("fr");
+		expect(await selectScalar(db, byRegion(fr, "north"))).toBeNull();
+		expect(
+			await selectScalar(db, byRegion({ ...fr, occurrence: 2 }, "south")),
+		).toBe(copies ? "Choix Southland" : null);
+		expect(
+			await selectScalar(db, byRegion({ ...fr, occurrence: 3 }, "south")),
+		).toBeNull();
+		expect(
+			await selectScalar(
+				db,
+				byRegion(
+					{
+						columnId: label.id,
+						where: { propertyId: { sourceName: "zone" }, equals: " valley " },
+						propertyId: { sourceName: "zone" },
+						occurrence: 1,
+					},
+					"south",
+				),
+			),
+		).toBe(" valley ");
+		expect(
+			await selectScalar(
+				db,
+				byRegion(
+					{
+						...fr,
+						where: { propertyId: { sourceName: "lang" }, equals: "fr" },
+						propertyId: { sourceName: "lang" },
+					},
+					"south",
+				),
+			),
+		).toBe("fr");
+		await expect(selectScalar(db, byRegion(label.id, "south"))).rejects.toThrow(
+			/more than one row/,
+		);
+	},
+);
 
 describe("compileLookup — a cell's text read as a device reads it", () => {
 	// commcare-core `TreeElementParser.parse` sets an element's value to

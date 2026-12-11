@@ -27,15 +27,14 @@ import {
 	caseSearchConfigSchema,
 	fieldSchema,
 	formContentUuid,
-	formIconRefSchema,
 	formLinkEntries,
 	formSchema,
 	isFieldProseSlot,
 	languageTag,
 	localizedValueSchema,
-	moduleIconRefSchema,
 	proseTemplateSchema,
 	resolveFormLinkTarget,
+	SEARCH_CHOICE_EXPRESSION_SLOTS,
 	translationEntrySchema,
 	translationUnitProseSlot,
 	translationUnitsById,
@@ -47,6 +46,7 @@ import { automationMessageTemplateSchema } from "@/lib/domain/automations";
 import type { LookupDefinitionIndex } from "@/lib/domain/expression/context";
 import { printFormExpression } from "@/lib/domain/expression/print";
 import {
+	caseNodeTestSchema,
 	conditionSchema,
 	type Expression,
 	type ExpressionSlotRef,
@@ -130,6 +130,36 @@ export async function projectAuthoringReadInContext(
 	}
 }
 
+/** `operation` with each path in `paths` moved into its `readOnly`, keyed by
+ *  the path (`ownerAfterCreate.nativeUpdate`, `links.0.keepTargetId`): what
+ *  is left is what `updateCaseOperation` accepts back. */
+function withReadOnlyParts(
+	operation: Readonly<Record<string, unknown>>,
+	paths: readonly (readonly (string | number)[])[],
+): Record<string, unknown> {
+	if (paths.length === 0) return { ...operation };
+	const editable = structuredClone(operation) as Record<string, unknown>;
+	const readOnly: Record<string, unknown> = {};
+	for (const path of paths) {
+		const key = path.at(-1);
+		let parent: unknown = editable;
+		for (const step of path.slice(0, -1))
+			parent =
+				typeof parent === "object" && parent !== null
+					? (parent as Record<string | number, unknown>)[step]
+					: undefined;
+		if (key === undefined || typeof parent !== "object" || parent === null)
+			continue;
+		const holder = parent as Record<string | number, unknown>;
+		if (holder[key] === undefined) continue;
+		readOnly[path.join(".")] = holder[key];
+		delete holder[key];
+	}
+	return Object.keys(readOnly).length === 0
+		? editable
+		: { ...editable, readOnly };
+}
+
 export function authoringEncoders(
 	options: AuthoringScopeOptions,
 	source?: unknown,
@@ -164,6 +194,29 @@ export function authoringEncoders(
 			);
 			if (entry?.kind === "expression" && entry.slot !== "android_app_input")
 				return { entity: "field", uuid: uuid.data, slot: entry.slot };
+		}
+		if (
+			options.moduleUuid !== undefined &&
+			path[0] === "searchInputs" &&
+			typeof path[1] === "number" &&
+			path[2] === "options"
+		) {
+			const part = path[3];
+			if (
+				part === "rows" ||
+				part === "rowLabel" ||
+				part === "rowValue" ||
+				part === "rowSort"
+			) {
+				const input = records.parse(content.searchInputs)[path[1]];
+				if (input !== undefined)
+					return {
+						entity: "module",
+						uuid: options.moduleUuid,
+						slot: SEARCH_CHOICE_EXPRESSION_SLOTS[part],
+						member: { searchInputUuid: uuidSchema.parse(input.uuid) },
+					};
+			}
 		}
 		if (options.formUuid !== undefined) {
 			const uuid = options.formUuid;
@@ -329,6 +382,8 @@ export function authoringEncoders(
 		},
 		condition: (value, path) =>
 			printer(path).predicate(conditionSchema.parse(value)),
+		caseNodeTest: (value, path) =>
+			printer(path).nodeTest(caseNodeTestSchema.parse(value)),
 		value: (value, path) => printer(path).value(valueSchema.parse(value)),
 		reference: (value, path) => printer(path).term(termSchema.parse(value)),
 		relationship: (value, path) =>
@@ -341,6 +396,7 @@ export function authoringEncoders(
 				? content
 				: printAuthoringText(content, options.doc);
 		},
+		icon: printAuthoringIcon,
 		moduleIcon: printAuthoringIcon,
 		formIcon: printAuthoringIcon,
 	};
@@ -596,6 +652,9 @@ const readProjectors: {
 				...(form.submitLabel !== undefined && {
 					submitLabel: form.submitLabel.text ?? null,
 				}),
+				...(form.submissionConfirmation !== undefined && {
+					submissionConfirmation: form.submissionConfirmation.text ?? null,
+				}),
 				...(openCondition !== undefined && {
 					openCondition: formCondition(
 						form.uuid,
@@ -653,7 +712,7 @@ const readProjectors: {
 		}
 		return {
 			...data,
-			icon: project(moduleIconRefSchema.nullable(), data.icon, options),
+			icon: data.icon === null ? null : printAuthoringIcon(data.icon),
 			badge: project(menuBadgeSchema.nullable(), data.badge, options),
 			display_condition: project(
 				conditionSchema.nullable(),
@@ -671,18 +730,16 @@ const readProjectors: {
 					? null
 					: {
 							...data.caseListMenuItem,
-							icon: project(
-								moduleIconRefSchema.nullable(),
-								data.caseListMenuItem.icon,
-								options,
-							),
+							icon:
+								data.caseListMenuItem.icon === null
+									? null
+									: printAuthoringIcon(data.caseListMenuItem.icon),
 						},
-			caseListRegistrationForm:
-				data.caseListRegistrationForm?.kind === "always"
-					? {
-							...data.caseListRegistrationForm,
-							...(data.caseListRegistrationForm.showWhen?.kind ===
-								"condition" && {
+			caseListRegistrationForm: data.caseListRegistrationForm
+				? {
+						...data.caseListRegistrationForm,
+						...(data.caseListRegistrationForm.kind === "always" &&
+							data.caseListRegistrationForm.showWhen?.kind === "condition" && {
 								showWhen: {
 									kind: "condition",
 									condition: project(
@@ -692,20 +749,24 @@ const readProjectors: {
 									),
 								},
 							}),
-							icon: project(
-								formIconRefSchema.nullable(),
-								data.caseListRegistrationForm.icon,
-								options,
-							),
-						}
-					: data.caseListRegistrationForm,
+						...(data.caseListRegistrationForm.icon !== undefined && {
+							icon:
+								data.caseListRegistrationForm.icon === null
+									? null
+									: printAuthoringIcon(data.caseListRegistrationForm.icon),
+						}),
+					}
+				: data.caseListRegistrationForm,
 			forms: data.forms.map((form) => ({
 				...form,
-				icon: project(formIconRefSchema.nullable(), form.icon, options),
+				icon: form.icon === null ? null : printAuthoringIcon(form.icon),
 			})),
 		};
 	},
-	getCaseOperations: ({ placements, ...data }, { project, scope }) => ({
+	getCaseOperations: (
+		{ placements, readOnly, ...data },
+		{ project, scope },
+	) => ({
 		...data,
 		operations: records
 			.parse(
@@ -718,9 +779,13 @@ const readProjectors: {
 			.map((operation, index) => {
 				const uuid = data.operations[index]?.uuid;
 				const placement = uuid === undefined ? undefined : placements[uuid];
+				const editable = withReadOnlyParts(
+					operation,
+					uuid === undefined ? [] : (readOnly[uuid] ?? []),
+				);
 				return placement === undefined
-					? operation
-					: { ...operation, ...placement };
+					? editable
+					: { ...editable, ...placement };
 			}),
 	}),
 	getTranslatableContent(data, { doc, lookup }) {

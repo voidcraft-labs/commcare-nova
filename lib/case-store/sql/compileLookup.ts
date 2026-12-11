@@ -20,7 +20,12 @@
 // (the wire's captured case anchor), while same-table column terms
 // read the fixture row.
 
-import type { AliasableExpression, Expression, RawBuilder } from "kysely";
+import type {
+	AliasableExpression,
+	AliasedExpression,
+	Expression,
+	RawBuilder,
+} from "kysely";
 import { expressionBuilder, sql } from "kysely";
 import type { StoredLookupColumnDataType } from "@/lib/db/pg";
 import {
@@ -31,11 +36,19 @@ import type {
 	Expression as DomainExpression,
 	TableColumnTerm,
 } from "@/lib/domain/expression/types";
+import type {
+	LookupColumnId,
+	LookupMemberId,
+	LookupTableId,
+} from "@/lib/domain/lookupIds";
 import {
+	type LookupPropertyRef,
 	type LookupRead,
 	lookupReadType,
 	lookupReadTypes,
+	readColumnId,
 } from "@/lib/domain/lookupRead";
+import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type {
 	LookupFixtureDataSnapshot,
 	LookupFixtureRow,
@@ -56,6 +69,14 @@ export type LookupTableSchemas = ReadonlyMap<
 	string,
 	ReadonlyMap<string, StoredLookupColumnDataType>
 > & {
+	readonly declarationCounts?: ReadonlyMap<
+		LookupTableId,
+		ReadonlyMap<LookupColumnId, number>
+	>;
+	readonly declarationProperties?: ReadonlyMap<
+		LookupTableId,
+		ReadonlyMap<LookupColumnId, ReadonlyMap<string, LookupMemberId>>
+	>;
 	readonly projection?: {
 		readonly projectId: string;
 		readonly rows: ReadonlyMap<string, readonly LookupFixtureRow[]>;
@@ -68,11 +89,54 @@ export function workerLookupSchemas(
 	projectId: string,
 	snapshot: Pick<LookupFixtureDataSnapshot, "definitions" | "rowsByTable">,
 ): LookupTableSchemas {
+	const declarationCounts = new Map<
+		LookupTableId,
+		Map<LookupColumnId, number>
+	>();
+	const declarationProperties = new Map<
+		LookupTableId,
+		Map<LookupColumnId, Map<string, LookupMemberId>>
+	>();
+	for (const table of snapshot.definitions) {
+		const properties = new Map(
+			table.columns.flatMap((column) =>
+				column.properties?.length
+					? [
+							[
+								column.id,
+								new Map(
+									column.properties.map((property) => [
+										property.wireName,
+										property.id,
+									]),
+								),
+							] as const,
+						]
+					: [],
+			),
+		);
+		if (properties.size) declarationProperties.set(table.id, properties);
+		const layout = lookupPhysicalDeclarations(table).fields;
+		if (!layout) continue;
+		const ids = new Map(
+			table.columns.map((column) => [column.wireName, column.id]),
+		);
+		const counts = new Map<LookupColumnId, number>();
+		for (const { name } of layout) {
+			const id = ids.get(name);
+			if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+		}
+		declarationCounts.set(table.id, counts);
+	}
 	return Object.assign(
 		new Map(
 			snapshot.definitions.map((table) => [table.id, lookupReadTypes(table)]),
 		),
-		{ projection: { projectId, rows: snapshot.rowsByTable } },
+		{
+			declarationCounts,
+			declarationProperties,
+			projection: { projectId, rows: snapshot.rowsByTable },
+		},
 	);
 }
 
@@ -165,16 +229,74 @@ export function compileTableLookup(
 		lookupRowScope: { tableId: expr.tableId, rowAlias },
 	});
 
+	return projectLookupRows(ctx, expr.tableId, rowAlias)
+		.where(whereExpr)
+		.orderBy(`${rowAlias}.order_key`, "asc")
+		.orderBy(`${rowAlias}.id`, "asc")
+		.limit(1)
+		.select(
+			lookupCellRead(
+				rowAlias,
+				expr.resultColumnId,
+				resultType,
+				lookupFieldLayout(ctx, expr.tableId, expr.resultColumnId),
+			).as("v"),
+		) as unknown as AliasableExpression<unknown>;
+}
+
+/** Count the exact fixture rows the worker has, including repeated row codes. */
+export function compileLookupRowCount(
+	expr: Extract<DomainExpression, { kind: "table-rows" }>,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	return compileLookupCollection(expr, ctx).query.select(
+		eb.fn.countAll<number>().as("n"),
+	) as unknown as AliasableExpression<unknown>;
+}
+
+/** A table collection keeps the selected case as the outer anchor and
+ * binds its fixture row independently for filters, cells and ordering. */
+export function compileLookupCollection(
+	expr: Extract<DomainExpression, { kind: "table-rows" }>,
+	ctx: ExpressionCompileContext,
+) {
+	const rowAlias = `lkr_${ctx.relationPathDepth ?? 0}`;
+	let query = projectLookupRows(ctx, expr.tableId, rowAlias);
+	const rowContext = {
+		...ctx,
+		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
+		lookupRowScope: { tableId: expr.tableId, rowAlias },
+	};
+	const compilePredicate = ctx.compilePredicate;
+	if (expr.where.length > 0 && compilePredicate === undefined)
+		throw new Error(
+			missingPredicateThunkMessage({
+				where: "compileLookup",
+				arm: "table-rows",
+				slot: "A fixture row collection can filter the worker’s rows.",
+			}),
+		);
+	if (compilePredicate !== undefined)
+		for (const where of expr.where)
+			query = query.where(compilePredicate(where, rowContext));
+	return { query, rowAlias, rowContext };
+}
+
+function projectLookupRows(
+	ctx: ExpressionCompileContext,
+	tableId: LookupTableId,
+	rowAlias: string,
+): DynamicLookupRowsQuery {
 	const projection = ctx.lookupTableSchemas?.projection;
 	let query: DynamicLookupRowsQuery;
 	if (projection) {
 		if (projection.projectId !== ctx.projectId)
 			throw new Error("The worker’s lookup data belongs to another Project.");
-		const rows = projection.rows.get(expr.tableId);
+		const rows = projection.rows.get(tableId);
 		if (!rows)
 			throw new Error("This worker’s current lookup rows are unavailable.");
 		const source =
-			ctx.workerLookupRowsSource?.(expr.tableId, rows) ??
+			ctx.workerLookupRowsSource?.(tableId, rows) ??
 			sql`(${workerLookupRows(rows)})`;
 		query = ctx.db.selectFrom(
 			source.as(rowAlias),
@@ -189,28 +311,21 @@ export function compileTableLookup(
 			) as unknown as DynamicLookupRowsQuery
 		)
 			.where(dyn(`${rowAlias}.project_id`, "=", ctx.projectId))
-			.where(dyn(`${rowAlias}.table_id`, "=", expr.tableId))
+			.where(dyn(`${rowAlias}.table_id`, "=", tableId))
 			.where(
 				eb.exists(
 					ctx.db
 						.selectFrom("lookup_tables")
 						.select("id")
 						.where("project_id", "=", ctx.projectId)
-						.where("id", "=", expr.tableId)
+						.where("id", "=", tableId)
 						.where(
 							sql<boolean>`worker_access='all' AND NOT EXISTS (SELECT 1 FROM lookup_rows external_row WHERE (external_row.project_id,external_row.table_id)=(lookup_tables.project_id,lookup_tables.id) AND external_row.external_bytes>0) AND (hq_server is null or hq_taken_over_at is not null or hq_canonical->'source' is null or (hq_canonical #>> '{source,distribution}' = 'global' and hq_canonical #>> '{source,inventory}' = 'complete' and hq_canonical #>> '{source,storage}' is null))`,
 						),
 				),
 			);
 	}
-	return query
-		.where(whereExpr)
-		.orderBy(`${rowAlias}.order_key`, "asc")
-		.orderBy(`${rowAlias}.id`, "asc")
-		.limit(1)
-		.select(
-			lookupCellRead(rowAlias, expr.resultColumnId, resultType).as("v"),
-		) as unknown as AliasableExpression<unknown>;
+	return query;
 }
 
 /** Compile a `table-column` term inside the enclosing lookup's row scope. */
@@ -250,7 +365,29 @@ export function compileLookupColumnTerm(
 		term.columnId,
 		"compileLookupColumnTerm",
 	);
-	return lookupCellRead(scope.rowAlias, term.columnId, dataType);
+	return lookupCellRead(
+		scope.rowAlias,
+		term.columnId,
+		dataType,
+		lookupFieldLayout(ctx, term.tableId, term.columnId),
+	);
+}
+
+function lookupFieldLayout(
+	ctx: TermCompileContext,
+	table: LookupTableId,
+	read: LookupRead,
+) {
+	const column = readColumnId(read);
+	return {
+		copies: column
+			? (ctx.lookupTableSchemas?.declarationCounts?.get(table)?.get(column) ??
+				1)
+			: 1,
+		properties: column
+			? ctx.lookupTableSchemas?.declarationProperties?.get(table)?.get(column)
+			: undefined,
+	};
 }
 
 /** Every code unit Java's `String.trim` strips from either end: U+0001
@@ -277,19 +414,37 @@ function lookupCellRead(
 	rowAlias: string,
 	read: LookupRead,
 	dataType: StoredLookupColumnDataType,
+	{ copies, properties }: ReturnType<typeof lookupFieldLayout>,
 ): AliasableExpression<unknown> {
 	const content = sql.ref(`${rowAlias}.content`);
 	const values = sql.ref(`${rowAlias}.values`);
 	if (typeof read !== "string" && "attributeId" in read)
 		return sql`${content}->'attributes'->>${read.attributeId}::text`;
 	const column = typeof read === "string" ? read : read.columnId;
-	const items = sql`${content}->'occurrences'->${column}::text`;
+	const stored = sql`${content}->'occurrences'->${column}::text`;
+	const items =
+		copies === 1
+			? stored
+			: sql`coalesce(${stored}, jsonb_build_array(jsonb_build_object('text', coalesce(${values}->>${column}::text, ''))))`;
+	const physical =
+		copies === 1
+			? sql`jsonb_array_elements(${items}) WITH ORDINALITY AS occurrence(item,ord)`
+			: sql`(SELECT item, (copy - 1) * jsonb_array_length(${items}) + ord AS ord
+			FROM generate_series(1, ${copies}::integer) AS declaration(copy)
+			CROSS JOIN jsonb_array_elements(${items}) WITH ORDINALITY AS occurrence(item,ord)) AS physical`;
 	const property = typeof read === "string" ? undefined : read.propertyId;
 	const filter = typeof read === "string" ? undefined : read.where;
 	const position = typeof read === "string" ? undefined : read.occurrence;
 	const before = typeof read !== "string" && read.positionBeforeFilter;
-	const selected = sql`SELECT item,ord FROM jsonb_array_elements(${items}) WITH ORDINALITY AS occurrence(item,ord)
-		${filter ? sql`WHERE ${before ? sql`ord = ${position} AND` : sql``} item->'properties'->>${filter.propertyId}::text=${filter.equals}` : sql``}
+	const propertyText = (ref: LookupPropertyRef) => {
+		const id = typeof ref === "string" ? ref : properties?.get(ref.sourceName);
+		if (id) return sql`item->'properties'->>${id}::text`;
+		return typeof ref === "object"
+			? sql`item->'restoredAttributes'->>${ref.sourceName}::text`
+			: sql`null`;
+	};
+	const selected = sql`SELECT item,ord FROM ${physical}
+		${filter ? sql`WHERE ${before ? sql`ord = ${position} AND` : sql``} ${propertyText(filter.propertyId)}=${filter.equals}` : sql``}
 		ORDER BY ord ${position === undefined || before ? sql`` : sql`OFFSET ${position - 1} LIMIT 1`}`;
 	// A Core scalar conversion rejects a nodeset with more than one node. A
 	// scalar subquery has that same property, including after a detail filter.
@@ -298,7 +453,7 @@ function lookupCellRead(
 	// a cell's or an occurrence's text is trimmed as Java's `String.trim`
 	// trims it, and a row attribute or an occurrence's property is not.
 	const field = property
-		? sql`(SELECT item->'properties'->>${property}::text FROM (${selected}) AS matched WHERE (item->'properties') ? ${property}::text)`
+		? sql`(SELECT ${propertyText(property)} FROM (${selected}) AS matched WHERE ${propertyText(property)} IS NOT NULL)`
 		: javaTrim(sql`(SELECT item->>'text' FROM (${selected}) AS matched)`);
 	const sparse =
 		property || filter || (position ?? 1) !== 1
@@ -354,12 +509,19 @@ type DynamicExprBuilder = {
 	) => { key: (key: string) => AliasableExpression<unknown> };
 };
 
-/** First-match scalar subquery shape for `compileTableLookup`. */
-interface DynamicLookupRowsQuery {
+/** Queries over the same fixture row binding used for counts and details. */
+export interface DynamicLookupRowsQuery {
 	where: (predicate: Expression<unknown>) => DynamicLookupRowsQuery;
-	orderBy: (ref: string, dir: "asc") => DynamicLookupRowsQuery;
+	orderBy: (
+		ref: string | RawBuilder<unknown>,
+		dir: "asc" | "desc",
+	) => DynamicLookupRowsQuery;
 	limit: (n: number) => DynamicLookupRowsQuery;
-	select: (selection: {
-		readonly expression: unknown;
-	}) => DynamicLookupRowsQuery;
+	offset: (n: number) => DynamicLookupRowsQuery;
+	select: (
+		selection: AliasedExpression<unknown, string>,
+	) => DynamicLookupRowsQuery;
+	as: <A extends string>(
+		alias: A,
+	) => AliasedExpression<Record<string, unknown>, A>;
 }

@@ -28,7 +28,9 @@ import {
 } from "@/lib/domain";
 import { and } from "@/lib/domain/expression/builders";
 import {
+	expressionFacts,
 	type LookupTypeIndex,
+	referencedCountResults,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
@@ -42,6 +44,7 @@ import {
 	makeTranslationUnitId,
 } from "@/lib/domain/localization";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
+import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
 import { TriggerDag } from "@/lib/preview/engine/triggerDag";
 import { availableCasesNodeset, caseOptionsNodeset } from "../../caseOptions";
 
@@ -87,8 +90,9 @@ import { modelIterationVerdict } from "./repeats";
 /** Every field of a form in the order Nova's document holds them. */
 function documentOrder(doc: BlueprintDoc, formUuid: Uuid): Map<Uuid, number> {
 	const order = new Map<Uuid, number>();
+	const structure = formStructure(doc, formUuid);
 	const walk = (parent: Uuid) => {
-		for (const uuid of doc.fieldOrder[parent] ?? []) {
+		for (const uuid of structure?.fieldOrder.get(parent) ?? []) {
 			order.set(uuid, order.size);
 			walk(uuid);
 		}
@@ -157,7 +161,9 @@ export function emittedLoadOrder(
 		.map(({ step }) => step);
 }
 
-/** The source paths a step's bound value reads: its field, form-node and repeat-row terms. */
+/** The paths a starting value reads, including the dependencies of each
+ * calculation it reads. A preceding assignment can recalculate a hidden
+ * value before this action runs. */
 function readsOf(
 	doc: BlueprintDoc,
 	names: ReadSourceNames,
@@ -169,7 +175,15 @@ function readsOf(
 	const expression = expressionSlotValue(doc, ref as ExpressionSlotRef);
 	if (expression === undefined) return read;
 	const add = (path: readonly string[] | undefined) => {
-		if (path !== undefined) read.add(path.slice(1).join("/"));
+		if (path === undefined) return;
+		const key = path.slice(1).join("/");
+		if (read.has(key)) return;
+		read.add(key);
+		const node = names.at(path);
+		if (node?.kind !== "field") return;
+		const via = doc.fields[node.uuid];
+		if (via?.kind === "hidden" && via.calculate !== undefined)
+			visit(via.calculate);
 	};
 	// A query repeat's node is the count placement's generated node where the source holds
 	// one, and model iteration's attribute otherwise.
@@ -180,21 +194,24 @@ function readsOf(
 	) =>
 		names.nodePath({ kind: "generated", purpose, owner: repeat }) ??
 		names.nodePath({ kind: "repeat-attribute", repeat, attribute });
-	walkExpressionTerms(expression, (term) => {
-		if (term.kind === "field") add(names.fieldPath(term.uuid));
-		else if (term.kind === "repeat-row")
-			add(
-				term.attribute === "id"
-					? queryNode(term.repeat, "query-id", "id")
-					: queryNode(term.repeat, "query-index", "index"),
-			);
-		else if (term.kind === "form-node" && term.node.kind === "repeat") {
-			if (term.node.role === "query-ids")
-				add(queryNode(term.node.repeat, "query-ids", "ids"));
-			if (term.node.role === "query-count")
-				add(queryNode(term.node.repeat, "query-count", "count"));
-		}
-	});
+	const visit = (value: Expression): void => {
+		walkExpressionTerms(value, (term) => {
+			if (term.kind === "field") add(names.fieldPath(term.uuid));
+			else if (term.kind === "repeat-row")
+				add(
+					term.attribute === "id"
+						? queryNode(term.repeat, "query-id", "id")
+						: queryNode(term.repeat, "query-index", "index"),
+				);
+			else if (term.kind === "form-node" && term.node.kind === "repeat") {
+				if (term.node.role === "query-ids")
+					add(queryNode(term.node.repeat, "query-ids", "ids"));
+				if (term.node.role === "query-count")
+					add(queryNode(term.node.repeat, "query-count", "count"));
+			}
+		});
+	};
+	visit(expression);
 	return read;
 }
 
@@ -231,11 +248,34 @@ function checkLoadOrder(
 	const order = effectiveLoadOrder(xform, ctx.pending);
 	const positions = documentOrder(doc, formUuid);
 	const operations = doc.forms[formUuid]?.caseOperations ?? [];
+	const rootGroups = new Map(
+		doc.forms[formUuid]?.caseChangeGroups
+			?.filter(({ parent }) => parent === undefined)
+			.map((position) => [position.group, position]),
+	);
 	const createPositions = new Map(
-		operations.map((operation, index) => [
-			operation.uuid,
-			index - operations.length,
-		]),
+		operations.map((operation, index) => {
+			const group =
+				operation.placement?.kind === "save-to-case"
+					? operation.placement.path[0]
+					: undefined;
+			const anchor =
+				group === undefined
+					? undefined
+					: rootGroups.get(group)?.beforeDataField;
+			const rootPosition =
+				anchor === undefined
+					? undefined
+					: (anchor === "end"
+							? positions.size
+							: (positions.get(anchor) ?? positions.size)) - 0.5;
+			return [
+				operation.uuid,
+				operation.forEach === undefined && rootPosition !== undefined
+					? rootPosition
+					: index - operations.length,
+			];
+		}),
 	);
 	for (const [uuid, position] of positions) {
 		const field = doc.fields[uuid];
@@ -322,26 +362,7 @@ function defaultUnread(
 			if (rowCount) continue;
 			return false;
 		}
-		const seen = new Set<string>();
-		const reach = (read: string): boolean => {
-			if (read === path) return true;
-			if (seen.has(read)) return false;
-			seen.add(read);
-			const node = names.at([names.root, ...read.split("/")]);
-			if (node?.kind !== "field") return false;
-			const through = doc.fields[node.uuid] as Field | undefined;
-			if (through?.kind !== "hidden" || through.calculate === undefined)
-				return false;
-			let reached = false;
-			walkExpressionTerms(through.calculate, (term) => {
-				if (reached || term.kind !== "field") return;
-				const through = names.fieldPath(term.uuid);
-				if (through !== undefined && reach(through.slice(1).join("/")))
-					reached = true;
-			});
-			return reached;
-		};
-		for (const read of readsOf(doc, names, step)) if (reach(read)) return false;
+		if (readsOf(doc, names, step).has(path)) return false;
 	}
 	return true;
 }
@@ -490,6 +511,9 @@ function settleChoices(
 	for (const [field, proposal] of xform.caseChoices) {
 		const uuid = field.uuid;
 		if (uuid === undefined || doc.fields[uuid] === undefined) continue;
+		const held = doc.fields[uuid];
+		if ("optionsSource" in held && held.optionsSource.kind === "query")
+			continue;
 		const nodeset = proposal.itemset.attribs.nodeset ?? "";
 		const read = readFormSyntax(nodeset);
 		const top = read.ok ? read.node : undefined;
@@ -1346,6 +1370,42 @@ function claimInheritedNamespaces(
 	}
 }
 
+/** Keep a count node the HQ form already submits when the normal plan
+ * would replace it with a direct question read. A wildcard can see the
+ * carrier without a named reference to it. */
+function retainCountCarriers(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	source: ReadXForm,
+): BlueprintDoc {
+	const structure = formStructure(doc, formUuid);
+	const names = source.sourceNames;
+	if (structure === undefined || names === undefined) return doc;
+	const retained = [...structure.fields.values()].filter(
+		({ uuid, repeatMode }) =>
+			repeatMode === "count_bound" &&
+			names.nodePath({ kind: "generated", purpose: "count", owner: uuid }) !==
+				undefined,
+	);
+	if (retained.length === 0) return doc;
+	const plan = planRepeatCountCarriers(
+		structure,
+		referencedCountResults(doc, formUuid),
+		expressionFacts(doc),
+	);
+	const needsPlacement = retained.filter(
+		({ uuid }) => !plan.forRepeat(uuid)?.materialized,
+	);
+	if (needsPlacement.length === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const { uuid } of needsPlacement) {
+			const field = draft.fields[uuid];
+			if (field?.kind === "repeat" && field.repeat_mode === "count_bound")
+				field.countCarrier = "retained";
+		}
+	});
+}
+
 /** Stage 10: the checks of each form that need the bound document. */
 export function finishForms(ctx: ReadContext): void {
 	const types = lookupTypes(expressionEnvOf(ctx));
@@ -1357,7 +1417,8 @@ export function finishForms(ctx: ReadContext): void {
 			if (doc === undefined || xform === null) continue;
 			if (doc.forms[form.uuid] === undefined) continue;
 			settleHiddenAnswerTypes(ctx, xform, doc);
-			const bound = ctx.doc ?? doc;
+			const bound = retainCountCarriers(ctx.doc ?? doc, form.uuid, xform);
+			ctx.doc = bound;
 			recordHiddenAnswerSpellings(ctx, form, xform, bound);
 			settleChoices(ctx, bound, xform, types);
 			for (const message of formText(xform)?.protectedMessages ?? [])

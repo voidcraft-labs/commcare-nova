@@ -25,6 +25,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { caseOperationsInSubmissionOrder } from "@/lib/doc/caseOperationOrder";
 import {
 	mutationCommitVerdict,
 	prepareMutationCandidate,
@@ -41,6 +42,7 @@ import {
 	type CaseListConfig,
 	type CaseOperation,
 	makeTranslationUnitId,
+	NEW_APP_SETTINGS,
 	plainColumn,
 	proseText,
 	type SearchInputDef,
@@ -50,7 +52,10 @@ import {
 	translationUnitsById,
 	type Uuid,
 } from "@/lib/domain";
-import { PLATFORM_FEATURE_FIXTURES } from "@/lib/domain/__tests__/platformFeatureFixtures";
+import {
+	FIXTURE_MODULE,
+	PLATFORM_FEATURE_FIXTURES,
+} from "@/lib/domain/__tests__/platformFeatureFixtures";
 import type { Expression } from "@/lib/domain/expression";
 import {
 	and,
@@ -74,14 +79,18 @@ import {
 } from "@/lib/domain/modules";
 import {
 	advancedFixture,
+	HOUSEHOLDS,
+	MEMBERS,
 	OP,
 	read as readField,
 	U,
 } from "../../__tests__/advancedPlacementFixture";
 import { caseOperationFixture } from "../../__tests__/caseOperationFixture";
+import { extensionCaseFixture } from "../../__tests__/extensionCaseFixture";
 import { localizationWireFixture } from "../../__tests__/localizationWireFixture";
 import { expandDoc } from "../../expander";
 import { placementsToHold } from "../../placementHolds";
+import { runValidation } from "../../validator/runner";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import { assembleDocument, READER_CANONICAL_CHOICES } from "../assemble";
 import { patients, uuid } from "../caseList/__tests__/fixtures";
@@ -323,15 +332,23 @@ describe("the assembly", () => {
 	});
 
 	it("names each use no platform runs, alone and beside another finding", async () => {
-		/* The stages read the fixture's export; the bound document then gains a menu whose forms
-		 * read the search beside `here()` in a case list, content no platform runs whole, which
-		 * no export of an admitted document holds. */
+		const width = PLATFORM_FEATURE_FIXTURES["window-width"]
+			.with()
+			.modules[FIXTURE_MODULE]?.caseListConfig?.columns.find(
+				({ header }) => header === "Width",
+			);
+		if (!width) throw new Error("The fixture has no width column.");
+		const extra = { ...width, uuid: testUuid("platform-width-column") };
 		const neither = (doc: BlueprintDoc) =>
 			Object.freeze(
 				produce(doc, (draft) => {
 					delete draft.appSettings.runsOnlyOn;
-					for (const module of Object.values(draft.modules))
-						module.caseSearchConfig = { formsReadSearch: true };
+					const [module] = Object.values(draft.modules);
+					const list = module.caseListConfig;
+					if (!list) throw new Error("The witness has no case list.");
+					list.columns.push(extra);
+					list.listColumnOrder.push(extra.uuid);
+					list.detailColumnOrder.push(extra.uuid);
 				}),
 			);
 		for (const other of [false, true]) {
@@ -348,8 +365,8 @@ describe("the assembly", () => {
 					(finding) => finding.code === "no-platform-runs-everything",
 				)
 				.map((finding) => finding.detail.name);
-			expect(names).toEqual([
-				"“Forms that read the search”, which Android can't run",
+			expect(names.sort()).toEqual([
+				"“Window width”, which Android can't run",
 				"“here() in a case list”, which Web Apps can't run",
 			]);
 			expect(ctx.assembled).toBeUndefined();
@@ -387,7 +404,7 @@ function menuStrings(doc: BlueprintDoc): AppStringTable {
 }
 
 describe("a generated key in the assembly", () => {
-	it("refuses an override of a string no wording writes, and folds it into nothing", async () => {
+	it("reads an override of a string Nova writes with no wording as the reader's defect, and folds it into nothing", async () => {
 		const input = readerInput(
 			await sourceFromBody(shellWithMenu({ "modules.m0": "Patients" })),
 		);
@@ -398,9 +415,11 @@ describe("a generated key in the assembly", () => {
 		const records = [...outcome.claims.records()].filter((record) =>
 			record.entry.includes("translations-generated-key"),
 		);
-		expect(records.map((record) => record.entry)).toEqual([
-			"application-and-settings/translations-generated-key-anything-else",
-		]);
+		expect(records).toEqual([]);
+		expect(outcome.defects).toHaveLength(1);
+		expect(outcome.defects[0]?.why).toContain(
+			"override of a generated string under modules.m#,",
+		);
 		expect(outcome.kind).toBe("account");
 	});
 
@@ -701,7 +720,7 @@ describe("the reader's canonical choices", () => {
 		);
 	});
 
-	it("reads a list filter that simplifies to match-all as none, the two printing one source, and keeps one that narrows", () => {
+	it("reads a compound list filter that simplifies to match-all as none, and retains explicit true and false", () => {
 		const listed = (filter: Expression) =>
 			produce(caseApp(), (draft) => {
 				const module = Object.values(draft.modules)[0];
@@ -711,18 +730,23 @@ describe("the reader's canonical choices", () => {
 					filter,
 				};
 			});
-		for (const filter of [matchAll(), and(matchAll(), matchAll())]) {
-			const doc = listed(filter);
-			const read = choice("match-all-list-filter-is-absent").apply(doc);
-			expect(Object.values(read.modules)[0]?.caseListConfig).not.toHaveProperty(
-				"filter",
-			);
-			expect(expandDoc(read)).toEqual(expandDoc(doc));
-		}
-		const narrowing = listed(matchNone());
-		expect(choice("match-all-list-filter-is-absent").apply(narrowing)).toEqual(
-			narrowing,
+		const doc = listed(and(matchAll(), matchAll()));
+		const canonicalize = choice("match-all-list-filter-is-absent").apply;
+		const read = canonicalize(doc);
+		expect(Object.values(read.modules)[0]?.caseListConfig).not.toHaveProperty(
+			"filter",
 		);
+		expect(expandDoc(read)).toEqual(expandDoc(doc));
+		for (const [rule, wire] of [
+			[matchAll(), "true()"],
+			[matchNone(), "false()"],
+		] as const) {
+			const authored = listed(rule);
+			expect(canonicalize(authored)).toEqual(authored);
+			expect(expandDoc(authored).modules[0].case_details.short.filter).toBe(
+				wire,
+			);
+		}
 	});
 
 	it("reads an opened case's acting-user owner as none, the two printing one source, and keeps an update's", () => {
@@ -1844,7 +1868,11 @@ describe("the reader's canonical choices", () => {
 								name: "Check",
 								type: "survey",
 								fields: [
-									f({ kind: "hidden", id: "role", calculate: "#user/role" }),
+									f({
+										kind: "hidden",
+										id: "role",
+										calculate: term({ kind: "session-user", field: "role" }),
+									}),
 									f({ kind: "text", id: "note", label: "Note" }),
 								],
 							},
@@ -1960,6 +1988,184 @@ describe("the reader's canonical choices", () => {
 		]);
 		expect(row.apply(chosen)).toBe(chosen);
 		expect(levels(await readExport(doc))).toEqual(levels(chosen));
+	});
+
+	const settledBefore = (id: string, doc: BlueprintDoc) =>
+		READER_CANONICAL_CHOICES.slice(
+			0,
+			READER_CANONICAL_CHOICES.indexOf(choice(id)),
+		).reduce((current, one) => one.apply(current), doc);
+
+	it("holds the selected-case row layout the emitter prints, at the form root and inside a repeat", () => {
+		const row = choice("selected-case-row-layouts-are-held");
+		const several = settledBefore(row.id, extensionCaseFixture("multiple"));
+		const held = row.apply(several);
+		const formUuid = several.formOrder[several.moduleOrder[0] as Uuid]?.[0];
+		if (formUuid === undefined) throw new Error("The fixture has no form.");
+		expect(several.forms[formUuid]?.caseChangeGroups).toBeUndefined();
+		expect(held.forms[formUuid]?.caseChangeGroups).toEqual([
+			expect.objectContaining({
+				group: "nova_selected_cases",
+				defaultPosition: "last",
+				selectedRowGroups: [
+					expect.objectContaining({ group: "nova_operations" }),
+				],
+			}),
+		]);
+		sameExport(held, several);
+		const order = (doc: BlueprintDoc) =>
+			caseOperationsInSubmissionOrder(doc, formUuid).map(({ uuid }) => uuid);
+		expect(order(held)).toEqual(order(several));
+		expect(row.apply(held)).toBe(held);
+
+		// In a repeat, the row's blocks print inside the repeat and the form's
+		// own selected-cases group after the form's content, with and without
+		// the layout.
+		const repeated = settledBefore(
+			row.id,
+			extensionCaseFixture("multiple-repeat"),
+		);
+		const repeatedForm = repeated.formOrder[
+			repeated.moduleOrder[0] as Uuid
+		]?.[0] as Uuid;
+		const repeatedHeld = row.apply(repeated);
+		expect(repeatedHeld.forms[repeatedForm]?.caseChangeGroups).toEqual([
+			expect.objectContaining({
+				group: "nova_selected_cases",
+				parent: expect.any(String),
+				selectedRowGroups: [
+					expect.objectContaining({ group: "nova_operations" }),
+				],
+			}),
+		]);
+		sameExport(repeatedHeld, repeated);
+		const repeatedOrder = (doc: BlueprintDoc) =>
+			caseOperationsInSubmissionOrder(doc, repeatedForm).map(
+				({ uuid }) => uuid,
+			);
+		expect(repeatedOrder(repeatedHeld)).toEqual(repeatedOrder(repeated));
+		expect(row.apply(repeatedHeld)).toBe(repeatedHeld);
+	});
+
+	// A form whose repeat and root each change the selected cases prints two
+	// selected-cases groups: the repeat's inside it, the root's after the
+	// form's content. Catches a row that holds one of them alone, and a
+	// derived order that runs the root's group first.
+	it("holds both selected-case groups of a form whose repeat and root change the selected cases", async () => {
+		const row = choice("selected-case-row-layouts-are-held");
+		const records = testUuid("two-group-records");
+		const base = buildDoc({
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "flag", label: proseText("Flag") }],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						selection: { kind: "multiple", maximum: 10 },
+					},
+					forms: [
+						{
+							name: "Review",
+							type: "followup",
+							fields: [
+								f({
+									kind: "repeat",
+									uuid: records,
+									id: "records",
+									label: proseText("Records"),
+									children: [
+										f({ kind: "text", id: "note", label: proseText("Note") }),
+									],
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const formUuid = base.formOrder[base.moduleOrder[0] as Uuid]?.[0] as Uuid;
+		const atRoot = testUuid("two-group-at-root");
+		const inRow = testUuid("two-group-in-row");
+		const doc = produce(base, (draft) => {
+			const form = draft.forms[formUuid];
+			if (form === undefined) return;
+			form.caseOperations = [
+				...(form.caseOperations ?? []),
+				{
+					uuid: atRoot,
+					id: "at_root",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [{ property: "flag", value: term(literal("root")) }],
+				},
+				{
+					uuid: inRow,
+					id: "in_row",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					forEach: { repeat: records },
+					writes: [{ property: "flag", value: term(literal("row")) }],
+				},
+			];
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const order = (of: BlueprintDoc) =>
+			caseOperationsInSubmissionOrder(of, formUuid)
+				.filter(({ action }) => action !== "own")
+				.map(({ uuid }) => uuid);
+		expect(order(doc)).toEqual([inRow, atRoot]);
+
+		const settled = settledBefore(row.id, doc);
+		const held = row.apply(settled);
+		expect(held.forms[formUuid]?.caseChangeGroups).toEqual([
+			expect.objectContaining({
+				group: "nova_selected_cases",
+				parent: records,
+			}),
+			expect.not.objectContaining({ parent: expect.anything() }),
+		]);
+		sameExport(held, settled);
+		expect(order(held)).toEqual(order(settled));
+		const read = await readExport(doc);
+		expect(read.forms[formUuid]?.caseChangeGroups).toEqual(
+			held.forms[formUuid]?.caseChangeGroups,
+		);
+		expect(order(read)).toEqual([inRow, atRoot]);
+	});
+
+	it("holds the link an advanced menu's loads name, and leaves a menu that is not advanced", () => {
+		const row = choice("advanced-parent-links-are-held");
+		const advanced = settledBefore(
+			row.id,
+			advancedFixture({ formType: "followup", menu: "members" }).doc,
+		);
+		const held = row.apply(advanced);
+		expect(advanced.modules[MEMBERS]?.parentCaseLink).toBeUndefined();
+		expect(held.modules[MEMBERS]?.parentCaseLink).toEqual({
+			parentUuid: HOUSEHOLDS,
+			identifier: "parent",
+		});
+		sameExport(held, advanced);
+		expect(row.apply(held)).toBe(held);
+
+		const basic = settledBefore(
+			row.id,
+			advancedFixture({
+				formType: "followup",
+				menu: "members",
+				heldKind: false,
+			}).doc,
+		);
+		expect(row.apply(basic)).toBe(basic);
 	});
 });
 

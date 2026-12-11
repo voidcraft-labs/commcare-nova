@@ -1,5 +1,3 @@
-import { suiteMappingCondition } from "./columns";
-
 // lib/commcare/suite/case-list/shortDetail.ts
 //
 // Suite-XML emission for the case-list short detail —
@@ -105,22 +103,31 @@ import {
 	type Column,
 	caseListWordingUnitId,
 	effectiveCaseTypes,
+	imageMapShowsImages,
 	type Module,
+	moduleMountsCaseListFormAction,
 	moduleShowsFormsInMenuAbove,
 	type TranslationUnitId,
 	type Uuid,
+	workerCalculatedListSorts,
 } from "@/lib/domain";
-import type { FormIconRef } from "@/lib/domain/builtinIcons";
 import { simplifyForEmission } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
-import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	calculatedSortWordingId,
+	generatedWordingId,
+} from "@/lib/domain/generatedWording";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
-import type { MediaAssetId } from "@/lib/domain/multimedia";
+import {
+	activeRetainedMediaPlacements,
+	mediaSiteKey,
+} from "@/lib/domain/mediaPlacement";
 import { resolveSearchResultDetailText } from "@/lib/domain/searchResultDetail";
 import {
 	type ModuleExpressionContexts,
 	moduleExpressionContexts,
 } from "../../expressionContext";
+import { caseListStepDatumId } from "../../formLinkProjection";
 import { projectColumnToDetail } from "../../hqJson/caseList";
 import { listIconEndpointId } from "../../listIconAction";
 import { commCareLocalization } from "../../localization";
@@ -128,8 +135,14 @@ import {
 	type AssetManifest,
 	requireAssetRef,
 } from "../../multimedia/assetWirePath";
-import { buildActionDisplay } from "../../multimedia/navMenuMedia";
+import {
+	buildActionDisplay,
+	type NavigationAudioReference,
+	type NavigationImageReference,
+} from "../../multimedia/navMenuMedia";
+import { placedMediaRef } from "../../multimedia/placedFiles";
 import type { ColumnFieldWordOf } from "../../wireIdentity";
+import type { WireTermBindings } from "../../xpath/wire/fromExpression";
 import {
 	buildCalculatedSortField,
 	buildCarrierField,
@@ -137,7 +150,9 @@ import {
 	imageDescriptions,
 	instanceRootFor,
 	mergeFieldStrings,
+	namedTileImageOrderKey,
 	rawColumnHeaderLocale,
+	suiteMappingCondition,
 } from "./columns";
 import { detailBindings } from "./detailBindings";
 import {
@@ -147,15 +162,18 @@ import {
 	selectTextLocaleId,
 } from "./detailTexts";
 import {
-	deviceLookupExtraWire,
+	deviceLookupArgumentRows,
+	deviceLookupResultWire,
+	lookupArgumentElement,
 	lookupConfidenceColumn,
 	lookupConfidenceLocaleId,
-	lookupEvaluateExtrasControl,
-	lookupEvaluateExtrasWire,
 } from "./deviceLookup";
-import { buildNamedTileFields } from "./namedTile";
+import { buildNamedTileFields, type NamedTileOrderField } from "./namedTile";
 import { withDetailLoadBehavior } from "./optimizations";
-import { moduleCaseListOrderPlan } from "./orderPlanOptions";
+import {
+	moduleCaseListOrderPlan,
+	shortListPropertyText,
+} from "./orderPlanOptions";
 import { planSortNodes } from "./sortKeys";
 import { buildTileGroupElement } from "./tileGroup";
 import type {
@@ -205,14 +223,16 @@ export interface RegisterActionContext {
 	/** The offered form's command: `m{H}-f0` in the hidden module of a form
 	 *  offered after an empty search, `m{M}-f{K}` in its own menu otherwise. */
 	readonly commandId: string;
+	/** The screen that lists the host’s forms. */
+	readonly returnMenuId: string;
 	/** The target entry's non-selection datums, in entry order. */
 	readonly datums: readonly { readonly id: string; readonly value: WireExpr }[];
 	/** The `<action relevant>` XPath. */
 	readonly relevant?: WireExpr;
 	/** `case_list_form.m{H}`, the label's locale and its media locales' base. */
 	readonly labelLocaleId: string;
-	readonly icon?: FormIconRef;
-	readonly audioLabel?: MediaAssetId;
+	readonly icon?: NavigationImageReference;
+	readonly audioLabel?: NavigationAudioReference;
 }
 
 /**
@@ -314,6 +334,9 @@ export function buildShortDetail(args: {
 	/** The case-target rows' source; see `CaseListEmitContext.caseSource`. */
 	readonly caseSource?: "casedb" | `results:${string}`;
 	readonly assets?: AssetManifest;
+	readonly imageMappingLocales?: CaseListEmitContext["imageMappingLocales"];
+	/** Preview reads only physical sort fields, without loading any assets. */
+	readonly namedTileOrderOnly?: true;
 	readonly lookupNaming?: LookupWireNaming;
 	/**
 	 * The target project space holds `USH_EMPTY_CASE_LIST_TEXT`, so the
@@ -329,6 +352,7 @@ export function buildShortDetail(args: {
 	readonly translationUnits: Record<string, TranslationUnitId>;
 	readonly wordingUnits: Record<string, TranslationUnitId>;
 	readonly instances: readonly InstanceDecl[];
+	readonly tileOrderFields?: readonly NamedTileOrderField[];
 } {
 	const { module: mod, moduleIndex, doc } = args;
 	const target: DetailTarget = args.target ?? "case";
@@ -350,14 +374,9 @@ export function buildShortDetail(args: {
 	const searchAction =
 		target === "case" && showsActions ? args.searchAction : undefined;
 	const register =
-		!showsActions || args.registerAction === undefined
+		!moduleMountsCaseListFormAction(mod) || args.registerAction === undefined
 			? undefined
-			: buildRegisterActionBlock(
-					args.registerAction,
-					moduleIndex,
-					wire,
-					args.assets,
-				);
+			: buildRegisterActionBlock(args.registerAction, wire, args.assets);
 	const texts = detailTexts(
 		moduleIndex,
 		args.emptyCaseListText === true,
@@ -392,17 +411,37 @@ export function buildShortDetail(args: {
 	}
 
 	const config = mod.caseListConfig;
+	const alternateColumns = new Map(
+		config.columns.flatMap((column) =>
+			column.kind !== "calculated" &&
+			config.tile?.alternatePropertyColumns?.includes(column.uuid)
+				? [
+						[
+							column.uuid,
+							shortListPropertyText(mod, column, column.field),
+						] as const,
+					]
+				: [],
+		),
+	);
+	const columnFieldWord: ColumnFieldWordOf = (column, screen) =>
+		args.columnFieldWord?.(column, screen) ??
+		(screen === "short" ? alternateColumns.get(column) : undefined);
 	const caseTypes = effectiveCaseTypes(doc);
 	const caseProperties =
 		caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [];
+	const mediaInOrder =
+		args.assets !== undefined || args.namedTileOrderOnly === true;
 	const plan = moduleCaseListOrderPlan(
 		mod,
 		doc,
-		args.assets !== undefined,
+		mediaInOrder,
 		args.lookupNaming,
+		args.columnFieldWord,
 	);
 
 	const ctx: CaseListEmitContext = {
+		searchResultModule: mod,
 		detailBindings: detailBindings(doc, mod),
 		wire,
 		moduleIndex,
@@ -424,8 +463,11 @@ export function buildShortDetail(args: {
 		expressions,
 		...(config.tile !== undefined && { tileLayout: config.tile }),
 		...(args.assets && { assets: args.assets }),
+		...(args.imageMappingLocales && {
+			imageMappingLocales: args.imageMappingLocales,
+		}),
 		...(args.lookupNaming && { lookupNaming: args.lookupNaming }),
-		...(args.columnFieldWord && { columnFieldWord: args.columnFieldWord }),
+		columnFieldWord,
 	};
 
 	const sortNodes = planSortNodes(
@@ -436,10 +478,11 @@ export function buildShortDetail(args: {
 	const fieldContext = { ...ctx, sortByUuid: sortNodes.byUuid };
 	const fields: Element[] = [];
 	const namedFields: {
-		uuid?: Column["uuid"];
+		uuid: Column["uuid"];
 		element: Element;
 		format: string;
 		rawHeader?: string;
+		sortKey?: string;
 	}[] = [];
 	const localization = config.tile?.namedSlots && commCareLocalization(doc);
 	const strings: Record<string, string> = {
@@ -491,17 +534,38 @@ export function buildShortDetail(args: {
 					: undefined;
 			if (rawHeader && !field.rule?.label) {
 				strings[rawHeader] = field.column.header;
-				translationUnits[rawHeader] = makeTranslationUnitId(
+				const base = makeTranslationUnitId(
 					"column",
 					field.column.uuid,
 					"header",
 				);
+				translationUnits[rawHeader] = base;
+				// The named template prints this locale even though the stored
+				// Results field is invisible. Image positions never print it.
+				if (
+					config.tile?.rawSlots?.some(
+						(slot) =>
+							slot.endsWith("Text") &&
+							config.tile?.namedSlots?.[slot] === field.column.uuid,
+					)
+				)
+					Object.assign(
+						wordingUnits,
+						columnOutputWordings(field.column.uuid, target, "short", {
+							[rawHeader]: base,
+						}),
+					);
 			}
 			namedFields.push({
 				...(rawHeader && { rawHeader }),
 				uuid: field.column.uuid,
 				element: emission.element,
 				format: field.hidden ? "invisible" : format,
+				...(!field.hidden &&
+					field.column.kind === "image-map" &&
+					imageMapShowsImages(field.column, mediaInOrder) && {
+						sortKey: namedTileImageOrderKey(field.column, ctx),
+					}),
 			});
 		}
 		fields.push(emission.element);
@@ -510,8 +574,10 @@ export function buildShortDetail(args: {
 				field.column,
 				field.position + 1,
 				ctx,
-			))
+			)) {
 				wordingUnits[key.localeId] = key.id;
+				ctx.imageMappingLocales?.set(key.imageLocaleId, key.imageLocale);
+			}
 		mergeFieldStrings(strings, translationUnits, emission);
 		Object.assign(
 			wordingUnits,
@@ -531,7 +597,11 @@ export function buildShortDetail(args: {
 			wire,
 		);
 		if (localization)
-			namedFields.push({ element: emission.element, format: "invisible" });
+			namedFields.push({
+				uuid: carrier.column,
+				element: emission.element,
+				format: "invisible",
+			});
 		fields.push(emission.element);
 		mergeFieldStrings(strings, translationUnits, emission);
 		if (carrier.label)
@@ -553,19 +623,33 @@ export function buildShortDetail(args: {
 		wordingUnits[locale] = generatedWordingId(mod.uuid, "lookupResultHeading");
 	}
 
+	const tileCalculations = new Set(workerCalculatedListSorts(config, plan));
 	for (const calc of plan.calculations) {
 		const emission = buildCalculatedSortField(calc, ctx);
 		fields.push(emission.element);
+		if (localization && tileCalculations.has(calc))
+			namedFields.push({
+				uuid: calc.sort.uuid,
+				element: emission.element,
+				format: "invisible",
+				sortKey: "",
+			});
 		mergeFieldStrings(strings, translationUnits, emission);
+		for (const key of Object.keys(emission.translationUnits))
+			wordingUnits[key] = calculatedSortWordingId(
+				calc.sort.uuid,
+				target === "search",
+			);
 	}
 
+	const tile =
+		config.tile?.namedSlots &&
+		buildNamedTileFields(config.tile.namedSlots, namedFields);
 	return {
 		element: withDetailLoadBehavior(
 			buildDetailShell(
 				detailId,
-				config.tile?.namedSlots
-					? buildNamedTileFields(config.tile.namedSlots, namedFields)
-					: fields,
+				tile?.elements ?? fields,
 				searchAction,
 				register?.element,
 				config.tile?.grouping,
@@ -576,6 +660,11 @@ export function buildShortDetail(args: {
 				args.lookupNaming,
 				config.deviceLookup,
 				args.assets,
+				caseListStepDatumId(doc, mod.uuid),
+				config.deviceLookup?.icon &&
+					activeRetainedMediaPlacements(doc).get(
+						mediaSiteKey({ kind: "lookup", owner: mod.uuid }),
+					)?.sourcePath,
 			),
 			config,
 			config.columns.filter(
@@ -586,7 +675,19 @@ export function buildShortDetail(args: {
 		translationUnits,
 		wordingUnits,
 		instances: instances.declarations(),
+		...(tile && { tileOrderFields: tile.workerFields }),
 	};
+}
+
+/** Results and Sort by use the physical fields of a built named tile.
+ * The same displayed XPath can move a sort to an earlier slot. */
+export function namedTileOrderFields(
+	args: Parameters<typeof buildShortDetail>[0],
+): readonly NamedTileOrderField[] {
+	return (
+		buildShortDetail({ ...args, namedTileOrderOnly: true }).tileOrderFields ??
+		[]
+	);
 }
 
 /**
@@ -679,12 +780,20 @@ function buildDetailShell(
 	lookupNaming?: LookupWireNaming,
 	deviceLookup?: CaseListDeviceLookup,
 	assets?: AssetManifest,
+	lookupDatumId?: WireTermBindings["datumId"],
+	lookupImageSource?: string,
 ): Element {
 	const titleEl = el("title", {}, [
 		el("text", {}, [el("locale", { id: "cchq.case" })]),
 	]);
 	const children: Element[] = [titleEl];
-	if (deviceLookup !== undefined)
+	if (deviceLookup !== undefined) {
+		// HQ writes lookup arguments and result keys into this detail without
+		// using either to declare instances on the entry that opens it.
+		const lookupWire: WireElementContext = {
+			mode: wire.mode,
+			instances: new InstanceSink(),
+		};
 		children.push(
 			el(
 				"lookup",
@@ -693,51 +802,44 @@ function buildDetailShell(
 					name: deviceLookup.label,
 					...(deviceLookup.icon !== undefined &&
 						assets !== undefined && {
-							image: requireAssetRef(
-								deviceLookup.icon,
-								assets,
-								"case-list lookup icon",
-							),
+							image:
+								placedMediaRef(deviceLookup.icon, lookupImageSource, assets) ??
+								requireAssetRef(
+									deviceLookup.icon,
+									assets,
+									"case-list lookup icon",
+								),
 						}),
 					auto_launch: String(deviceLookup.automatic === true),
 				},
 				[
-					...deviceLookup.extras.map((extra) =>
-						xel(
-							"extra",
-							{
-								attributes: { key: extra.name },
-								xpath: { value: deviceLookupExtraWire(extra) },
-							},
-							wire,
-						),
-					),
-					...(deviceLookup.evaluateExtras === true
-						? [
-								xel(
-									"extra",
-									{
-										attributes: { key: lookupEvaluateExtrasControl.key },
-										xpath: { value: lookupEvaluateExtrasWire() },
-									},
-									wire,
-								),
-							]
-						: []),
+					...deviceLookupArgumentRows(
+						deviceLookup,
+						expressions,
+						"suite",
+						lookupNaming,
+						lookupDatumId,
+					).map((row) => lookupArgumentElement(row, lookupWire)),
 					...deviceLookup.responses.map((key) => el("response", { key })),
 					...(deviceLookup.resultHeading === undefined
 						? []
 						: [
 								lookupConfidenceColumn(
 									moduleIndex,
-									wire,
-									deviceLookup.resultProperty,
-									deviceLookup.resultKeyAffixes,
+									lookupWire,
+									deviceLookupResultWire(
+										deviceLookup,
+										expressions,
+										"suite",
+										lookupNaming,
+										lookupDatumId,
+									),
 								),
 							]),
 				],
 			),
 		);
+	}
 	children.push(...fields);
 	// HQ adds the register action before the search action
 	// (`DetailContributor.build_detail`: `add_register_action`, then
@@ -768,12 +870,11 @@ function buildDetailShell(
  * <text form="image">…</text>?<text form="audio">…</text>?</display>
  * <stack><push><command/><datum…/><datum id="return_to"/></push></stack></action>`,
  * with the media locales it adds to the app strings. `return_to` is the
- * host's menu id (`id_strings.py::menu_id`), `m{H}`: a host that shows its
- * forms in the menu above offers no Register action.
+ * host's menu id (`id_strings.py::menu_id`). A tiled list can display the
+ * action even when its forms stand on the menu above.
  */
 function buildRegisterActionBlock(
 	action: RegisterActionContext,
-	moduleIndex: number,
 	wire: WireElementContext,
 	assets: AssetManifest | undefined,
 ): { readonly element: Element; readonly strings: Record<string, string> } {
@@ -806,7 +907,7 @@ function buildRegisterActionBlock(
 						"datum",
 						{
 							attributes: { id: "return_to" },
-							xpath: { value: w.str(`m${moduleIndex}`) },
+							xpath: { value: w.str(action.returnMenuId) },
 						},
 						wire,
 					),

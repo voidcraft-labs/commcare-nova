@@ -14,19 +14,26 @@ import { isCaptureFieldKind } from "@/lib/domain/fields";
 import { type Element, isTag } from "domhandler";
 import type { LanguageTag, MediaKind, MediaRole } from "@/lib/domain";
 import {
+	mediaAssetIdSchema,
+	type RetainedFormMediaRole,
+} from "@/lib/domain/multimedia";
+import {
 	NO_ENTRIES,
 	recordFromEntries,
 	recordWithValue,
 } from "@/lib/domain/records";
+import { uuidSchema } from "@/lib/domain/uuid";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import { el, text as textNode } from "../../elementBuilders";
 import type { NamespaceScope } from "../../xmlNamespaces";
 import type { ClaimSite } from "../accounting";
 import { applicationReading } from "../appShell";
-import type { Claim } from "../claims";
+import { type Claim, defineClaims, take } from "../claims";
 import type { ReadContext } from "../context";
 import { shownText } from "../hqText";
 import { pointerToken } from "../jsonCursor";
+import { recordMediaPlacementCandidate } from "../mediaPlacementCandidates";
+import { pathsNamedByMediaOverrides } from "../menus/navMedia";
 import { builtScopes, sameElementWhole } from "../sameElement";
 import type { ItextRecipient, ReadFacts } from "../types";
 import { ownText, type XmlCursor } from "../xmlCursor";
@@ -34,6 +41,70 @@ import { X } from "./claims";
 import type { ReadXForm } from "./index";
 import { type ItextReading, itextRecipient } from "./itext";
 import { claimFormValue, formText, type SlotText, valueIsBlank } from "./prose";
+
+function keepItextMediaSite(
+	ctx: ReadContext,
+	slot: SlotText,
+	role: MediaRole,
+	value: Element,
+	assetId: string,
+	path: string,
+	retainedRole?: RetainedFormMediaRole,
+): void {
+	const translation = value.parent?.parent;
+	const language =
+		translation && isTag(translation) ? translation.attribs.lang : undefined;
+	if (!language) return;
+	const field = slot.owner.field;
+	const resolved = mediaAssetIdSchema.safeParse(assetId);
+	if (!resolved.success) return;
+	const asset = resolved.data;
+	// These slots are read before the form registers question and option IDs.
+	recordMediaPlacementCandidate(ctx, () => {
+		if (slot.media === "option_media") {
+			const choices = field.field.optionsSource as
+				| { options?: readonly { uuid?: unknown }[] }
+				| undefined;
+			const owner = uuidSchema.safeParse(
+				choices?.options?.[slot.owner.option ?? -1]?.uuid,
+			);
+			return owner.success
+				? {
+						asset,
+						sourcePath: path,
+						site: { kind: "choice", owner: owner.data, role, language },
+					}
+				: undefined;
+		}
+		if (field.uuid === undefined) return undefined;
+		return {
+			asset,
+			sourcePath: path,
+			site: {
+				kind: "question",
+				owner: field.uuid,
+				role,
+				language,
+				slot: retainedRole ?? (slot.media === "help_media" ? "help" : "label"),
+			},
+		};
+	});
+}
+
+const retainedPackagingMedia = defineClaims("xform.retainedPackagingMedia", {
+	image: take(
+		"questions/form-media-carrier-used-by-a-generated-control",
+		"itext-form:core/image",
+	),
+	audio: take(
+		"questions/form-media-carrier-used-by-a-generated-control",
+		"itext-form:core/audio",
+	),
+	video: take(
+		"questions/form-media-carrier-used-by-a-generated-control",
+		"itext-form:core/video",
+	),
+});
 
 const MEDIA_KINDS: readonly MediaKind[] = ["image", "audio", "video"];
 
@@ -125,6 +196,7 @@ function setMedia(
 	shared: string,
 	byLanguage: ReadonlyMap<LanguageTag, string | null>,
 	defaultLanguage?: LanguageTag,
+	retainedRole?: RetainedFormMediaRole,
 ): void {
 	const field = slot.owner.field.field;
 	const option =
@@ -135,14 +207,21 @@ function setMedia(
 						| undefined
 				)?.options?.[slot.owner.option ?? -1]
 			: undefined;
-	const carrier = slot.media === "option_media" ? option : field;
+	if (retainedRole !== undefined) field.retainedMedia ??= {};
+	const carrier =
+		retainedRole !== undefined
+			? (field.retainedMedia as Record<string, unknown>)
+			: slot.media === "option_media"
+				? option
+				: field;
 	if (!carrier) return;
 	const key =
-		slot.media === "option_media"
+		retainedRole ??
+		(slot.media === "option_media"
 			? "media"
 			: slot.media === "help_media"
 				? "help_media"
-				: "label_media";
+				: "label_media");
 	const previous = (carrier[key] ?? NO_ENTRIES) as Record<string, unknown>;
 	const localized = recordFromEntries(
 		Object.entries(
@@ -185,6 +264,23 @@ function unshownRole(
 		default:
 			return [recipient.slot];
 	}
+}
+
+/** HQ packages the original file for a different control that names its
+ * address in a generated locale. Keep the whole saved language bundle. */
+function packagingRole(
+	ctx: ReadContext,
+	slot: SlotText,
+	values: ReadonlyMap<LanguageTag, Element>,
+): RetainedFormMediaRole | undefined {
+	const names = pathsNamedByMediaOverrides(ctx);
+	if (names.size === 0) return undefined;
+	for (const [language, value] of values) {
+		if (!names.has(ownText(value).trim())) continue;
+		const [role] = unshownRole(itextRecipient(slot.owner, language));
+		if (role !== "item") return role;
+	}
+	return undefined;
 }
 
 /**
@@ -242,7 +338,14 @@ function readSlotMedia(
 				ctx.accounting.finding(X.videoInlineOnlyHelp, place);
 			continue;
 		}
-		if (slot.media === "unheld" || unshownInline) {
+		const retainedRole =
+			slot.media === "unheld" && !inline
+				? packagingRole(ctx, slot, values)
+				: undefined;
+		if (
+			(slot.media === "unheld" && retainedRole === undefined) ||
+			unshownInline
+		) {
 			for (const [language, value] of values) {
 				if (unshownInline && !emitterMediaValue(value, form, scope)) continue;
 				const recipient = itextRecipient(slot.owner, language);
@@ -347,6 +450,15 @@ function readSlotMedia(
 			if (resolution.kind === "asset") {
 				assets.set(language, resolution.assetId);
 				paths.set(path, resolution.assetId);
+				keepItextMediaSite(
+					ctx,
+					slot,
+					role,
+					value,
+					resolution.assetId,
+					path,
+					retainedRole,
+				);
 			} else {
 				if (first) cursor.handOffSubtree(value, "media-reference", path, key);
 				if (!missing.has(path))
@@ -357,18 +469,24 @@ function readSlotMedia(
 						itextRecipients: recipients.get(path),
 						...inheritedAt(path === defaultPath),
 						place,
-						slot: slotString(slot.media),
+						slot:
+							retainedRole === undefined
+								? slotString(slot.media)
+								: "unheld_itext",
 					});
 				missing.add(path);
 			}
 		}
 		const distinct = new Set(assets.values()).size > 1;
 		if (first) {
-			const claim = distinct
-				? inline
-					? X.videoInline.differing
-					: X.mediaDiffering[kind]
-				: heldClaim(slot, role);
+			const claim =
+				retainedRole !== undefined
+					? retainedPackagingMedia[kind]
+					: distinct
+						? inline
+							? X.videoInline.differing
+							: X.mediaDiffering[kind]
+						: heldClaim(slot, role);
 			for (const [language, value] of values)
 				if (assets.has(language)) cursor.takeSubtree(value, claim).value;
 		}
@@ -383,7 +501,11 @@ function readSlotMedia(
 				slot: slotString(slot.media),
 			});
 		const defaultFile = assets.get(defaultLanguage);
-		if (missing.size || defaultFile === undefined) continue;
+		if (
+			(retainedRole === undefined && missing.size) ||
+			defaultFile === undefined
+		)
+			continue;
 		const shared = assets.get(source) ?? defaultFile;
 		// A language whose text holds no value of this kind keeps inheriting
 		// the form default's file (null), so a publish writes what HQ's source
@@ -396,7 +518,9 @@ function readSlotMedia(
 			if (own !== undefined && own !== shared) translated.set(language, own);
 			else if (
 				own === undefined &&
-				(slot.forms.has(language) || shared !== defaultFile)
+				(retainedRole !== undefined ||
+					slot.forms.has(language) ||
+					shared !== defaultFile)
 			)
 				translated.set(language, null);
 		}
@@ -408,6 +532,7 @@ function readSlotMedia(
 			translated.size && defaultLanguage !== languages[0]
 				? defaultLanguage
 				: undefined,
+			retainedRole,
 		);
 	}
 }
@@ -455,9 +580,12 @@ export function readMediaMap(
 		readonly place: HqPlace;
 		readonly slot: string;
 		readonly mediaKind: MediaKind;
+		/** Keep distinct saved paths, including ones under former language codes. */
+		readonly storedImagePaths?: ReadonlySet<string>;
 	},
 ):
 	| { readonly kind: "asset"; readonly assetId: string }
+	| { readonly kind: "files"; readonly byPath: ReadonlyMap<string, string> }
 	| { readonly kind: "none" }
 	| { readonly kind: "handed-off" }
 	| { readonly kind: "differs" } {
@@ -475,31 +603,52 @@ export function readMediaMap(
 		languages.push(code);
 		languagesByPath.set(one.text, languages);
 	}
-	const paths = [...languagesByPath.keys()];
+	const paths = [...(at.storedImagePaths ?? languagesByPath.keys())];
 	if (paths.every((path) => path === "")) return { kind: "none" };
 	// A language that shows no file beside one that shows a file differs, as two files do.
-	if (languagesByPath.has("")) return { kind: "differs" };
+	if (!at.storedImagePaths && languagesByPath.has(""))
+		return { kind: "differs" };
 	for (const languages of languagesByPath.values()) languages.sort();
 	const pointer =
 		"json" in at.site
 			? `${at.site.json.pointer}/${pointerToken(at.site.key)}`
 			: undefined;
-	const hold = (asset: {
-		readonly assetId: string;
-		readonly mediaKind: MediaKind;
-	}) => {
+	const reference = (path: string) => ({
+		path,
+		shownLanguages: languagesByPath.get(path),
+		mediaKind: at.mediaKind,
+		place: at.place,
+		...(pointer !== undefined && { pointer }),
+		slot: at.slot,
+	});
+	const hold = (asset: { readonly assetId: string }) => {
 		for (const path of paths)
 			ctx.facts.mediaReferences.push({
-				path,
-				shownLanguages: languagesByPath.get(path),
+				...reference(path),
 				assetId: asset.assetId,
-				mediaKind: at.mediaKind,
-				place: at.place,
-				...(pointer !== undefined && { pointer }),
-				slot: at.slot,
 			});
 		return { kind: "asset", assetId: asset.assetId } as const;
 	};
+	if (at.storedImagePaths) {
+		const byPath = new Map<string, string>();
+		const pending: ReadFacts["pendingMedia"][number][] = [];
+		for (const path of paths) {
+			const resolution = ctx.input.media.resolve(path);
+			if (resolution.kind === "asset") {
+				ctx.facts.mediaReferences.push({
+					...reference(path),
+					assetId: resolution.assetId,
+				});
+				byPath.set(path, resolution.assetId);
+			} else pending.push({ ...reference(path), resolution: resolution.kind });
+		}
+		if (pending.length > 0) {
+			ctx.accounting.handOffAt(at.site, "media-reference", pending[0].path);
+			ctx.facts.pendingMedia.push(...pending);
+			return { kind: "handed-off" };
+		}
+		return { kind: "files", byPath };
+	}
 	// Several paths are one file where the media index gives every one the same asset.
 	if (paths.length !== 1) {
 		const joined = oneAsset(ctx, paths);
@@ -510,13 +659,8 @@ export function readMediaMap(
 	if (resolution.kind === "asset") return hold(resolution);
 	ctx.accounting.handOffAt(at.site, "media-reference", path);
 	ctx.facts.pendingMedia.push({
-		path,
-		mediaKind: at.mediaKind,
+		...reference(path),
 		resolution: resolution.kind,
-		place: at.place,
-		...(pointer !== undefined && { pointer }),
-		slot: at.slot,
-		shownLanguages: languagesByPath.get(path),
 	});
 	return { kind: "handed-off" };
 }

@@ -215,6 +215,31 @@ describe("a form's answers", () => {
 		]);
 	});
 
+	it.each(["/data/members", "."])(
+		"reads one repeat when the wrapper and its repeat bind the same node through %s",
+		(nodeset) => {
+			const repeated = onlyForm(
+				xform(
+					'<members jr:template=""><name/></members>',
+					'<bind nodeset="/data/members/name" type="xsd:string"/>',
+					`<group ref="/data/members"><label ref="jr:itext('members-label')"/><repeat nodeset="${nodeset}"><input ref="name"/></repeat></group>`,
+				),
+			);
+			expect([...repeated.containers.values()]).toEqual([
+				{
+					path: "/data/members",
+					kind: "repeat",
+					appearance: null,
+					counted: false,
+				},
+			]);
+			expect(repeated.leaves.get("/data/members/name")?.repeats).toEqual([
+				"/data/members",
+			]);
+			expect(repeated.written.get("/data/members")?.labelRef).toBe(true);
+		},
+	);
+
 	it("orders the leaf controls as the body holds them", () => {
 		expect(form.order).toEqual([
 			"/data/name",

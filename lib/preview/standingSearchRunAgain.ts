@@ -19,16 +19,24 @@
  * the edited Search no longer has, a menu whose forms no longer read its
  * Search, device values worked out from Search rows, filter values or worker
  * values the edit changed (the device works them out as it sends the
- * request, so they hold only for what they were worked out from), a Search
- * the server refuses for the edited app, and a platform that
- * keeps the response its step got rather than running it again (Android,
- * which no app whose forms read the Search runs on).
+ * request, so they hold only for what they were worked out from), and a
+ * Search the server refuses for the edited app.
+ *
+ * Android keeps the response its step got and never runs it again
+ * (`formSearchRerun` is false there). A companion whose arguments read the
+ * Search's results reads that kept response (`CaseListScreen`'s
+ * `companionResults`), so after an edit it is told the Search ran on an
+ * earlier app (`SEARCH_RAN_ON_EARLIER_APP`) and offered Search again. A
+ * Details frame is never such a response: a load that kept only a frame
+ * leaves the search without `resultReceipt` (`engine/searchPhase.ts`).
  */
 
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import type { Location } from "@/lib/routing/types";
 import type { StandingSearchRunAgain } from "@/lib/session/previewSearchState";
 import type {
+	PreviewParentCaseRequest,
 	PreviewSearchAnswers,
 	PreviewSearchDeviceValues,
 	PreviewSearchState,
@@ -38,6 +46,24 @@ import type { PreviewSearchSessionValues } from "./engine/identity";
 import { searchDeviceValuesSource } from "./engine/searchCsqlRuntime";
 
 type CompletedSearch = Extract<PreviewSearchState, { kind: "completed" }>;
+
+/** The menu whose entry the worker is on, which decides the document each
+ *  standing Search ran on (`workerModule.ts::searchResultsDocument`): the
+ *  menu that asked for a parent case while its list is on show, as that
+ *  list names it (`CaseListScreen`'s `requestingModuleUuid`), else the menu
+ *  of the screen on show. */
+export function previewSearchRoute(
+	location: Location,
+	parentRequest: PreviewParentCaseRequest | undefined,
+): Uuid | undefined {
+	if (!("moduleUuid" in location)) return undefined;
+	if (
+		location.kind === "cases" &&
+		parentRequest?.selectingModuleUuid === location.moduleUuid
+	)
+		return parentRequest.returnModuleUuids.at(-1) ?? location.moduleUuid;
+	return location.moduleUuid;
+}
 
 /** The response a completed search's forms open on, and the document it was
  *  kept for: the one that served its list once history ran the query again
@@ -81,6 +107,43 @@ export function standingSearchResponseStatus(
 	return { kind: "running-again" };
 }
 
+/** The digests of the documents the standing Searches run on for one
+ *  document the builder holds and one entry (`previewSearchRoute`), by menu
+ *  (`hooks/useDocumentDigest.ts::useSearchDocumentDigests`). */
+export interface SearchDocumentDigests {
+	readonly doc: BlueprintDoc;
+	readonly route: Uuid | undefined;
+	readonly digests: Readonly<Record<string, string>>;
+}
+
+/** `previous` with the digests just worked out for `doc` and `route` added,
+ *  by menu: every digest already worked out for the same document and entry
+ *  stays, so a menu that comes to hold a response never takes the others
+ *  out of the plan (`StandingSearchKeeper` would unmount their runs in
+ *  flight and send them again). `previous` itself where nothing is new;
+ *  only the new ones for another document or entry. */
+export function withSearchDocumentDigests(
+	previous: SearchDocumentDigests | undefined,
+	doc: BlueprintDoc,
+	route: Uuid | undefined,
+	worked: readonly (readonly [string, string])[],
+): SearchDocumentDigests {
+	const kept =
+		previous !== undefined && previous.doc === doc && previous.route === route
+			? previous
+			: undefined;
+	if (
+		kept !== undefined &&
+		worked.every(([menu, digest]) => kept.digests[menu] === digest)
+	)
+		return kept;
+	return {
+		doc,
+		route,
+		digests: { ...kept?.digests, ...Object.fromEntries(worked) },
+	};
+}
+
 /** One standing search to run again for the edited app, with what it ran
  *  with. */
 export interface StandingSearchToRunAgain extends StandingSearchRunAgain {
@@ -104,17 +167,19 @@ function answersFitSearch(
 
 /**
  * The standing searches whose kept response was kept for a document other
- * than `document` (the digest of `doc`): each one the edited app's Search
- * can take (`run`), and each one it cannot (`changed`: its menu no longer has
- * a Search its forms read, its answers name a field that Search no longer
- * has, or its device values were worked out from anything `doc` and the
- * worker's `session` now give otherwise). A search already refused for
- * `document` is in neither.
+ * than the one their menu's Search now runs on (`documentOf`, the digest of
+ * `workerModule.ts::searchResultsDocument` for `doc` and the menu): each one
+ * the edited app's Search can take (`run`), and each one it cannot
+ * (`changed`: its menu no longer has a Search its forms read, its answers
+ * name a field that Search no longer has, or its device values were worked
+ * out from anything `doc` and the worker's `session` now give otherwise). A
+ * search already refused for its document, or whose document is not worked
+ * out yet, is in neither.
  */
 export function standingSearchesToRunAgain(
 	doc: BlueprintDoc,
 	searches: Readonly<Record<string, PreviewSearchState | undefined>>,
-	document: string,
+	documentOf: (moduleUuid: string) => string | undefined,
 	session: PreviewSearchSessionValues,
 ): {
 	readonly run: readonly StandingSearchToRunAgain[];
@@ -123,7 +188,9 @@ export function standingSearchesToRunAgain(
 	const run: StandingSearchToRunAgain[] = [];
 	const changed: StandingSearchToRunAgain[] = [];
 	for (const [moduleUuid, search] of Object.entries(searches)) {
+		const document = documentOf(moduleUuid);
 		if (
+			document === undefined ||
 			standingSearchResponseStatus(search, document, true).kind !==
 				"running-again" ||
 			search?.kind !== "completed"

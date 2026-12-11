@@ -185,7 +185,9 @@ function firstMenuWithHouseholdSearch(inlineSearch: boolean): BlueprintDoc {
 }
 
 describe("deep links", () => {
-	it("keeps a first-menu deep link when another menu's search limits the app to Web Apps", async () => {
+	// Forms that read another menu's search run on Android too, with their
+	// differences explained (8f35eec3), so the reading offers every platform.
+	it("keeps a first-menu deep link beside another menu's search its forms read", async () => {
 		const exported = firstMenuWithHouseholdSearch(true);
 		expect(validEntryPoints(exported)).toEqual([]);
 
@@ -196,7 +198,11 @@ describe("deep links", () => {
 			draft: {
 				declaration: {
 					kind: "choices",
-					choices: [expect.objectContaining({ runsOnlyOn: "web-apps" })],
+					choices: [
+						expect.objectContaining({ runsOnlyOn: undefined }),
+						expect.objectContaining({ runsOnlyOn: "android" }),
+						expect.objectContaining({ runsOnlyOn: "web-apps" }),
+					],
 				},
 			},
 		});
@@ -205,11 +211,24 @@ describe("deep links", () => {
 		);
 	});
 
-	it("still refuses a first-menu deep link with incompatible Android case reuse", async () => {
+	it("keeps a form deep link when the next command would select another case type", async () => {
 		const reading = await readMenusOf(firstMenuWithHouseholdSearch(false));
-		expect(codesOf(reading)).toContain(
-			"forms-and-case-writes/first-menu-selection-used-for-different-records",
+		expect(codesOf(reading)).toEqual([]);
+		expect(reading.doc && formNamed(reading.doc, "Visit").entryPoint?.id).toBe(
+			"visit",
 		);
+		expect(reading.outcome).toMatchObject({
+			kind: "read",
+			draft: {
+				declaration: {
+					kind: "choices",
+					choices: expect.arrayContaining([
+						expect.objectContaining({ runsOnlyOn: "android" }),
+						expect.objectContaining({ runsOnlyOn: "web-apps" }),
+					]),
+				},
+			},
+		});
 	});
 
 	it("reads each slot with its id, and a form's link that ignores display conditions", async () => {

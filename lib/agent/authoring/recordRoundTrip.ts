@@ -31,7 +31,11 @@ import {
 	readScopeOptions,
 } from "./bindings";
 import { queryPrinter } from "./printQueryExpression";
-import { parseQueryPredicate, parseQueryValue } from "./queryExpressions";
+import {
+	parseQueryCaseNodeTest,
+	parseQueryPredicate,
+	parseQueryValue,
+} from "./queryExpressions";
 
 /** Where a read tool hands a record slot to the printer: the stored value it
  *  projects, the path of the slot inside it, and whether the read is a
@@ -83,6 +87,21 @@ function formReadSite(
 			return site([...at, "owner"]);
 		case "case_operation_type_condition":
 			return site([...at, "typeChoice", "condition"]);
+		case "case_operation_type_expression":
+			return site([...at, "typeExpression"]);
+		case "case_operation_retype_expression":
+			return site([...at, "retypeExpression"]);
+		case "case_operation_guard_type_expression": {
+			const guard = ref.member.guard;
+			const formula = operation.guardTypeExpressions?.findIndex(
+				(candidate) => candidate.guard === guard,
+			);
+			return formula === undefined || formula < 0
+				? undefined
+				: site([...at, "guardTypeExpressions", formula, "value"]);
+		}
+		case "case_operation_retype_condition":
+			return site([...at, "retypeCondition"]);
 		case "case_operation_owner_condition":
 			return site([...at, "ownerCondition"]);
 		case "case_operation_later_owner":
@@ -91,6 +110,12 @@ function formReadSite(
 			return site([...at, "ownerAfterCreate", "condition"]);
 		case "case_operation_rename":
 			return site([...at, "rename"]);
+		case "case_operation_modified_at":
+			return site([...at, "modifiedAt"]);
+		case "case_operation_modified_by":
+			return site([...at, "modifiedBy"]);
+		case "case_operation_rename_condition":
+			return site([...at, "renameCondition"]);
 		case "case_operation_write_value":
 		case "case_operation_write_condition": {
 			if (!("property" in member)) return undefined;
@@ -218,13 +243,29 @@ function moduleReadSite(
 								],
 					);
 		}
+		case "device_lookup_extra_value": {
+			const extra =
+				list?.deviceLookup?.extras.findIndex(
+					(item) => "uuid" in item && item.uuid === ref.member.extraUuid,
+				) ?? -1;
+			return extra < 0
+				? undefined
+				: site(list, ["deviceLookup", "extras", extra, "formula"]);
+		}
+		case "device_lookup_result_key":
+			return site(list, ["deviceLookup", "resultFormula"]);
 		case "case_list_column_expression": {
 			const column = (list?.columns ?? []).findIndex(
 				(candidate) => candidate.uuid === ref.member.columnUuid,
 			);
 			return column < 0
 				? undefined
-				: site(list, ["columns", column, "expression"]);
+				: site(
+						list,
+						ref.member.branch === "search-result"
+							? ["columns", column, "searchResultCalculation", "expression"]
+							: ["columns", column, "expression"],
+					);
 		}
 	}
 	const input = (list?.searchInputs ?? []).findIndex(
@@ -237,6 +278,14 @@ function moduleReadSite(
 			return site(list, [...at, "default"]);
 		case "search_input_predicate":
 			return site(list, [...at, "predicate"]);
+		case "search_choice_rows":
+			return site(list, [...at, "options", "rows"]);
+		case "search_choice_label":
+			return site(list, [...at, "options", "rowLabel"]);
+		case "search_choice_value":
+			return site(list, [...at, "options", "rowValue"]);
+		case "search_choice_sort":
+			return site(list, [...at, "options", "rowSort"]);
 		case "search_input_options":
 			return site(list, [...at, "options", "filter"]);
 		case "search_input_required_when":
@@ -375,19 +424,24 @@ export const recordDialectRoundTrip: RecordDialectJudge = (
 	);
 	const condition =
 		slotContext(doc, ref, types)?.profile.expectation.kind === "condition";
+	const nodeTest = ref.slot === "case_list_filter";
 	let text: string;
 	try {
-		text = condition
-			? printer.predicate(expression)
-			: printer.value(expression);
+		text = nodeTest
+			? printer.nodeTest(expression)
+			: condition
+				? printer.predicate(expression)
+				: printer.value(expression);
 	} catch {
 		return unspelledKind(printer, expression) ?? "round-trip";
 	}
 	let read: Expression;
 	try {
-		read = condition
-			? parseQueryPredicate(text, scope)
-			: parseQueryValue(text, scope);
+		read = nodeTest
+			? parseQueryCaseNodeTest(text, scope)
+			: condition
+				? parseQueryPredicate(text, scope)
+				: parseQueryValue(text, scope);
 	} catch {
 		return "round-trip";
 	}

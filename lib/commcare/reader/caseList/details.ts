@@ -1,9 +1,10 @@
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import {
 	BOUNDED_FLAT_CLOSE_MAXIMUM,
-	BOUNDED_FLAT_FOLLOWUP_MAXIMUM,
+	CASE_SELECTION_MAXIMUM,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
+import { columnFieldWordOf, hqColumnFieldText } from "../../suite/wire";
 import { bindCalculationText } from "./calculationText";
 import { mappingIdentityAt } from "./mappingIdentity";
 /**
@@ -36,6 +37,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { moduleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
+import { iconRefSchema, isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import { caseListOrderPlan } from "@/lib/domain/caseListOrder";
 import {
 	caseMappingComparison,
@@ -47,30 +49,41 @@ import {
 	CaseRelationCatalog,
 } from "@/lib/domain/caseRelations";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { literal, term } from "@/lib/domain/expression";
 import { CASE_TYPE_PATTERN } from "@/lib/domain/expression/types";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
 import {
 	CASE_LIST_LOOKUP_WORKER_FIELDS,
 	caseListColumnTextShows,
-	caseListLookupResultPropertySchema,
 	columnSortLabelShows,
 	type DeviceLookupExtra,
+	savedFieldSortId,
 } from "@/lib/domain/modules";
-import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import { recordFromEntries } from "@/lib/domain/records";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { HqPlace } from "@/lib/publish/hqFindings";
-import { sharedSources } from "../../hq/suiteDetailSources";
+import {
+	caseListLookupScopes,
+	lastLookupExtraByName,
+	lookupArgumentsReadSession,
+	lookupSendsPlainText,
+	lookupSessionUnloaded,
+} from "../../hq/lookupArgumentSession";
+import {
+	reachableLookupSuiteSources,
+	sharedSources,
+} from "../../hq/suiteDetailSources";
 import { emptyShortListColumns } from "../../hqJson/caseList";
 import { hqXPath, hqXPathText } from "../../hqJson/xpath";
 import {
-	isLookupEvaluateExtrasControl,
 	lookupCaseKeyWire,
+	lookupEvaluateExtrasControl,
 } from "../../suite/case-list/deviceLookup";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import type { FormSyntax } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
+import { w } from "../../xpath/wire/builders";
 import { sessionContextPath } from "../../xpath/wire/fromExpression";
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
@@ -87,6 +100,7 @@ import {
 import type { DraftModule, ReadContext } from "../context";
 import { detailSourceSpans } from "../fixtureRows";
 import {
+	holdText,
 	hqDeviceText,
 	keyDefinedAfterLineEnd,
 	LINE_END_DEFINES_KEY,
@@ -101,6 +115,8 @@ import {
 	objectMembers,
 	sameJson,
 } from "../jsonCursor";
+import { recordMediaPlacementCandidate } from "../mediaPlacementCandidates";
+import { sourceInstallationSignatureOf } from "../menus/navMedia";
 import { pendingPlaceholder } from "../pendingExpressions";
 import { listFilterWithoutOwnerClause } from "../search/settings";
 import { sourceFactories } from "../sourceFactories";
@@ -126,8 +142,10 @@ import {
 	translatedTexts,
 } from "./columns";
 import { literalText } from "./literalText";
+import { type LookupResultKey, lookupResultKey } from "./lookupResultKey";
 import { CALCULATED_FIELD, readSortElements, type SortReading } from "./order";
 import { claimRestUnderFinding } from "./refusedWhole";
+import { additionalListTypesOf } from "./sourceRecordTypes";
 import {
 	readTile,
 	type TileReading,
@@ -149,6 +167,7 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 	short: take(`${A}detail-columns-short`, "schema:DetailPair.short"),
 	long: take(`${A}detail-columns-long`, "schema:DetailPair.long"),
 	shortColumns: take(`${A}detail-columns-short`, "schema:Detail.columns"),
+	nullColumn: refuse(`${A}null-entry-in-case-columns`, "schema:Detail.columns"),
 	longColumns: take(`${A}detail-columns-long`, "schema:Detail.columns"),
 	/** A long detail holding no column, HQ's own default: no case detail screen of its own. */
 	longColumnsEmpty: take(`${A}long-columns-empty`, "schema:Detail.columns"),
@@ -178,6 +197,14 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		"schema:Detail.instance_name",
 	),
 	multiSelect: take(`${A}detail-multi-select`, "schema:Detail.multi_select"),
+	multiSelectNull: drop(
+		`${A}detail-selection-switch-unset`,
+		"schema:Detail.multi_select",
+	),
+	autoSelectNull: drop(
+		`${A}detail-selection-switch-unset`,
+		"schema:Detail.auto_select",
+	),
 	multiSelectAdvanced: drop(
 		`${A}multi-select-auto-select-or-max-select-value-on-an-advanced-or`,
 		"schema:Detail.multi_select",
@@ -194,7 +221,7 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}detail-max-select-value-for-flat-followup`,
 		"schema:Detail.max_select_value",
 	),
-	maxSelect101Elsewhere: refuse(
+	maxSelect101Elsewhere: take(
 		`${A}detail-max-select-value-101-outside-flat-close`,
 		"schema:Detail.max_select_value",
 	),
@@ -202,7 +229,7 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}detail-max-select-value-above-101-on-android-only-app`,
 		"schema:Detail.max_select_value",
 	),
-	maxSelectAbove: refuse(
+	maxSelectAbove: take(
 		`${A}detail-max-select-value-above-100`,
 		"schema:Detail.max_select_value",
 	),
@@ -315,6 +342,7 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}detail-custom-variables-dict-non-empty`,
 		"schema:Detail.custom_variables_dict",
 	),
+	legacyType: drop(`${A}legacy-detail-type-key`, "schema:Detail.<undeclared>"),
 	legacyVariables: drop(
 		`${A}legacy-detail-custom-variables-key`,
 		"schema:Detail.<undeclared>",
@@ -419,6 +447,10 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}a-custom-long-tile-row-mixing-fields-of-two-tabs-in-an-advanced`,
 		"schema:DetailTab.starting_index",
 	),
+	lookupUnloadedSession: refuse(
+		`${A}lookup-extra-reads-unloaded-session`,
+		"schema:Detail.lookup_extras",
+	),
 	lookupRelativeExtra: refuse(
 		`${A}lookup-extra-relative-without-case-context`,
 		"schema:Detail.lookup_extras",
@@ -426,6 +458,10 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 	lookupMissingResultHeader: refuse(
 		`${A}lookup-case-id-result-without-a-header-map`,
 		"schema:Detail.lookup_display_results",
+	),
+	lookupBlankResultExpression: refuse(
+		`${A}lookup-result-mapping-without-an-expression`,
+		"schema:Detail.lookup_field_template",
 	),
 	lookupNoExtras: refuse(
 		`${A}callout-with-no-extras-or-no-responses`,
@@ -504,6 +540,25 @@ const LOOKUP_EVALUATED_EXTRAS = defineClaims(
 	},
 );
 
+const LOOKUP_WITH_EXTRA_FORMULAS = defineClaims(
+	"caseList.details.lookupExtraFormulas",
+	{
+		extras: take(
+			`${A}lookup-extras-global-calculations`,
+			"schema:Detail.lookup_extras",
+		),
+	},
+);
+const LOOKUP_WITH_ORDERED_EXTRAS = defineClaims(
+	"caseList.details.lookupOrderedExtras",
+	{
+		extras: take(
+			`${A}lookup-extras-ordered-protocol-rows`,
+			"schema:Detail.lookup_extras",
+		),
+	},
+);
+
 const LOOKUP_WITH_INTEGER_SUM = defineClaims(
 	"caseList.details.integerSumLookup",
 	{
@@ -546,32 +601,72 @@ const LOOKUP_WITH_WORKER_EXTRA = defineClaims("caseList.details.workerLookup", {
  * A relative child path needs a main instance, which the list session
  * has not got. Keep more complex expressions under the general refusal. */
 function lookupHasPlainRelativeExtra(extras: unknown[]): boolean {
-	return (
-		!extras.some(
-			(extra) => isJsonObject(extra) && extra.key === "force_xpath_parsing",
-		) &&
-		extras.some((extra) => {
-			if (
-				!isJsonObject(extra) ||
-				typeof extra.key !== "string" ||
-				typeof extra.value !== "string"
-			)
-				return false;
-			const parsed = sharedFormSyntax(extra.value);
-			if (!parsed.ok || parsed.node === undefined) return false;
-			const node = parsed.node;
-			if (node.kind === "name") return !node.wildcard;
-			return (
-				node.kind === "child" &&
-				!node.descendant &&
-				node.left?.kind === "name" &&
-				!node.left.wildcard &&
-				node.step.kind === "name" &&
-				!node.step.wildcard &&
-				extra.value.trim() === `${node.left.name}/${node.step.name}`
-			);
-		})
+	const last = lastLookupExtraByName(extras);
+	return extras.some((extra, index) => {
+		if (
+			!isJsonObject(extra) ||
+			typeof extra.key !== "string" ||
+			extra.key === lookupEvaluateExtrasControl.key ||
+			last.get(extra.key) !== index ||
+			typeof extra.value !== "string"
+		)
+			return false;
+		const parsed = sharedFormSyntax(extra.value);
+		if (!parsed.ok || parsed.node === undefined) return false;
+		const node = parsed.node;
+		if (node.kind === "name") return !node.wildcard;
+		return (
+			node.kind === "child" &&
+			!node.descendant &&
+			node.left?.kind === "name" &&
+			!node.left.wildcard &&
+			node.step.kind === "name" &&
+			!node.step.wildcard &&
+			extra.value.trim() === `${node.left.name}/${node.step.name}`
+		);
+	});
+}
+
+function caseListLookupScopeIds(module: DraftModule): readonly string[] {
+	return caseListLookupScopes(module.index);
+}
+
+/** The lists of a reading that Android cannot open, held because Nova holds
+ *  the app on Web Apps alone, which ignores the lookup: the reading proposes
+ *  no declaration that runs on Android (`assemble.ts::judgeDeclaration`). */
+const listsOffAndroid = new WeakMap<ReadContext, HqPlace[]>();
+
+export function lookupListsOffAndroid(ctx: ReadContext): readonly HqPlace[] {
+	return listsOffAndroid.get(ctx) ?? [];
+}
+
+/** HQ does not scan a callout argument to add its instances to the suite.
+ * Observe the routes into this list and use the declaration another feature
+ * made there, where it exists. An unobserved route is not a native refusal
+ * (`hq/lookupArgumentSession.ts`, which the commit gate asks of Nova's own
+ * build). Android cannot open a list whose routes leave the session out; an
+ * app Nova holds on Web Apps alone, which ignores the lookup, keeps it, as
+ * the commit gate admits it there (`validator/rules/case-list/
+ * caseListDeviceLookupSession.ts`). */
+function lookupSessionIsMissing(
+	ctx: ReadContext,
+	module: DraftModule,
+	extras: unknown,
+	place: HqPlace,
+): boolean {
+	if (!lookupArgumentsReadSession(extras, ctx.input.target.domain))
+		return false;
+	ctx.input.observeSuiteDetail?.(
+		caseListLookupScopeIds(module),
+		"commcaresession",
 	);
+	if (!lookupSessionUnloaded(ctx.input.suiteDetails, module.index))
+		return false;
+	if (ctx.input.held?.runsOnlyOn !== "web-apps") return true;
+	const held = listsOffAndroid.get(ctx) ?? [];
+	held.push(place);
+	listsOffAndroid.set(ctx, held);
+	return false;
 }
 
 const workerExtraText = CASE_LIST_LOOKUP_WORKER_FIELDS.map((field) => ({
@@ -609,6 +704,23 @@ const LOOKUP_PROPERTY_CONFIDENCE_KEYS = defineClaims(
 		),
 		lookup_field_template: take(
 			`${A}lookup-case-property-confidence`,
+			"schema:Detail.lookup_field_template",
+		),
+	},
+);
+const LOOKUP_FORMULA_CONFIDENCE_KEYS = defineClaims(
+	"caseList.details.lookupFormulaConfidence",
+	{
+		lookup_display_results: take(
+			`${A}lookup-case-row-result-expression`,
+			"schema:Detail.lookup_display_results",
+		),
+		lookup_field_header: take(
+			`${A}lookup-case-row-result-expression`,
+			"schema:Detail.lookup_field_header",
+		),
+		lookup_field_template: take(
+			`${A}lookup-case-row-result-expression`,
 			"schema:Detail.lookup_field_template",
 		),
 	},
@@ -657,83 +769,13 @@ function nativeLookupIntegerSum(
 	return undefined;
 }
 
-function lookupResultTextProperty(
-	node: FormSyntax | undefined,
-): string | undefined {
-	while (node?.kind === "group") node = node.value;
-	// Core's detail Text already converts the key to text. These two
-	// wrappers keep the same key, even when its property is absent.
-	if (
-		node?.kind === "call" &&
-		((node.name === "string" && node.args.length === 1) ||
-			(node.name === "concat" &&
-				node.args.length === 2 &&
-				literalText(node.args[1], true) === ""))
-	)
-		node = node.args[0];
-	while (node?.kind === "group") node = node.value;
-	if (node?.kind === "axis" && node.axis === "child") node = node.value;
-	const property = caseListLookupResultPropertySchema.safeParse(
-		node?.kind === "name" && !node.wildcard ? node.name : undefined,
-	);
-	return property.success ? property.data : undefined;
-}
-
-type LookupResultKey = Pick<
-	CaseListDeviceLookup,
-	"resultProperty" | "resultKeyAffixes"
->;
-
-function directLookupResultKey(
-	node: FormSyntax | undefined,
-): LookupResultKey | undefined {
-	while (node?.kind === "group") node = node.value;
-	if (
-		node?.kind === "axis" &&
-		node.axis === "attribute" &&
-		node.value.kind === "name" &&
-		!node.value.wildcard &&
-		node.value.name === "case_id"
-	)
-		return {};
-	const resultProperty = lookupResultTextProperty(node);
-	return resultProperty === undefined ? undefined : { resultProperty };
-}
-
-function lookupResultKey(template: string): LookupResultKey | undefined {
-	const parsed = sharedFormSyntax(template);
-	if (!parsed.ok) return undefined;
-	let { node } = parsed;
-	while (node?.kind === "group") node = node.value;
-	const direct = directLookupResultKey(node);
-	if (direct !== undefined) return direct;
-	if (node?.kind !== "call" || node.name !== "concat" || node.args.length < 2)
-		return undefined;
-	let key: LookupResultKey | undefined;
-	let prefix = "";
-	let suffix = "";
-	for (const arg of node.args) {
-		const literal = literalText(arg, true);
-		if (literal !== undefined) {
-			if (key === undefined) prefix += literal;
-			else suffix += literal;
-		} else {
-			if (key !== undefined) return undefined;
-			key = directLookupResultKey(arg);
-			if (key === undefined) return undefined;
-		}
-	}
-	if (key === undefined || (!prefix && !suffix)) return undefined;
-	return {
-		...key,
-		resultKeyAffixes: {
-			...(prefix !== "" && { prefix }),
-			...(suffix !== "" && { suffix }),
-		},
-	};
-}
-
-type LookupRead = { lookup: CaseListDeviceLookup; heading?: HeldTexts };
+type LookupRead = {
+	lookup: CaseListDeviceLookup;
+	heading?: HeldTexts;
+	extraFormulas: { uuid: Uuid; text: string; index: number }[];
+	resultFormulaText?: string;
+	clearedResultKey: boolean;
+};
 
 function textDeviceLookup(
 	ctx: ReadContext,
@@ -756,36 +798,63 @@ function textDeviceLookup(
 			automatic !== null &&
 			typeof automatic !== "boolean") ||
 		typeof action !== "string" ||
-		action.trim() !== action ||
 		typeof label !== "string" ||
-		label.trim() !== label ||
 		!Array.isArray(rawExtras) ||
 		!Array.isArray(rawResponses)
 	)
 		return undefined;
-	const evaluateExtras = isLookupEvaluateExtrasControl(rawExtras.at(-1));
-	const argumentRows = evaluateExtras ? rawExtras.slice(0, -1) : rawExtras;
+	const sendsPlainText = lookupSendsPlainText(
+		rawExtras,
+		ctx.input.target.domain,
+	);
+	if (!sendsPlainText && lookupHasPlainRelativeExtra(rawExtras))
+		return undefined;
 	const extras: DeviceLookupExtra[] = [];
-	for (const entry of argumentRows) {
+	const extraFormulas: LookupRead["extraFormulas"] = [];
+	const extraCounts = new Map<string, number>();
+	const controls: NonNullable<CaseListDeviceLookup["evaluationControls"]> = [];
+	const last = lastLookupExtraByName(rawExtras);
+	for (const [index, entry] of rawExtras.entries()) {
 		if (
 			!isJsonObject(entry) ||
 			Object.keys(entry).length !== 2 ||
 			typeof entry.key !== "string" ||
-			entry.key.trim() !== entry.key ||
-			entry.key === "force_xpath_parsing" ||
 			typeof entry.value !== "string"
 		)
 			return undefined;
-		const source = entry.value;
-		const parsed = sharedFormSyntax(source);
-		const value = parsed.ok ? literalText(parsed.node) : undefined;
-		if (value !== undefined) {
-			extras.push({ name: entry.key, value });
+		if (entry.key === lookupEvaluateExtrasControl.key) {
+			controls.push({ before: extras.length, value: entry.value });
 			continue;
 		}
-		const sum = parsed.ok
-			? nativeLookupIntegerSum(source, parsed.node)
-			: undefined;
+		const ordinal = extraCounts.get(entry.key) ?? 0;
+		extraCounts.set(entry.key, ordinal + 1);
+		const source = entry.value;
+		if (last.get(entry.key) !== index) {
+			extras.push({ name: entry.key, shadowedText: source });
+			continue;
+		}
+		const parsed = sharedFormSyntax(source);
+		const key = externalKey.deviceLookupExtra(
+			module.uniqueId,
+			entry.key,
+			ordinal,
+		);
+		const knownFormula = ctx.input.resolver.knownUuidOf?.(key) !== undefined;
+		const value =
+			parsed.ok && !knownFormula ? literalText(parsed.node) : undefined;
+		if (value !== undefined) {
+			const canonical = hqXPathText(hqXPath(w.str(value)));
+			extras.push({
+				name: entry.key,
+				value,
+				...(source !== canonical && { savedSpelling: source }),
+			});
+			continue;
+		}
+		const sum =
+			parsed.ok && !knownFormula
+				? nativeLookupIntegerSum(source, parsed.node)
+				: undefined;
 		if (sum !== undefined) {
 			const { left, right, compact } = sum;
 			extras.push({
@@ -800,14 +869,42 @@ function textDeviceLookup(
 			});
 			continue;
 		}
-		const field = workerExtraText.find(({ text }) =>
-			sameXPathText(source, text),
-		)?.field;
-		if (field === undefined) return undefined;
+		const worker =
+			!knownFormula &&
+			!sendsPlainText &&
+			workerExtraText.find(({ text }) => sameXPathText(source, text));
+		if (worker) {
+			extras.push({
+				name: entry.key,
+				expression: {
+					kind: "term",
+					term: { kind: "session-context", field: worker.field },
+				},
+				...(source !== worker.text && { savedSpelling: source }),
+			});
+			continue;
+		}
+		if (!parsed.ok || parsed.node === undefined) {
+			extras.push({ name: entry.key, legacyText: source });
+			continue;
+		}
+		if (sendsPlainText) {
+			extras.push({ name: entry.key, legacyText: source, legacyLiteral: true });
+			continue;
+		}
+		const uuid = ctx.accounting.identity(
+			ctx.identities.claim(key, detail.pointer),
+			detail.place,
+			"schema:Detail.lookup_extras",
+		);
+		if (uuid === undefined) return undefined;
 		extras.push({
 			name: entry.key,
-			expression: { kind: "term", term: { kind: "session-context", field } },
+			uuid,
+			formula: pendingPlaceholder("value"),
+			savedSpelling: source,
 		});
+		extraFormulas.push({ uuid, text: source, index });
 	}
 	const responses = [];
 	for (const entry of rawResponses) {
@@ -815,30 +912,24 @@ function textDeviceLookup(
 			!isJsonObject(entry) ||
 			Object.keys(entry).length !== 1 ||
 			typeof entry.key !== "string" ||
-			entry.key.trim() !== entry.key
+			entry.key === ""
 		)
 			return undefined;
 		responses.push(entry.key);
 	}
 	let heading: HeldTexts | undefined;
 	let resultKey: LookupResultKey | undefined;
+	let resultFormulaText: string | undefined;
+	let clearedResultKey = false;
 	if (results === true) {
+		if (lookupHasEmptyResultHeader(detail)) return undefined;
 		const template = detail.peek("lookup_field_template");
-		if (detail.peek("case_tile_template") || typeof template !== "string")
-			return undefined;
-		resultKey = lookupResultKey(template);
-		if (resultKey === undefined) return undefined;
-		if (resultKey.resultProperty !== undefined) {
-			const search = module.json.peek("search_config");
-			const additional = isJsonObject(search)
-				? search.additional_case_types
-				: undefined;
-			if (
-				module.module.caseType === undefined ||
-				(Array.isArray(additional) &&
-					additional.some((type) => type !== module.module.caseType))
-			)
+		clearedResultKey = template == null || template === "";
+		if (!clearedResultKey) {
+			if (typeof template !== "string" || blankLookupResultExpression(template))
 				return undefined;
+			resultKey = lookupResultKey(template);
+			if (resultKey === undefined) resultFormulaText = template;
 		}
 		heading = heldTextsIn(
 			detail.peek("lookup_field_header"),
@@ -848,34 +939,84 @@ function textDeviceLookup(
 		);
 		if (heading === undefined) return undefined;
 	}
+	const evaluateExtras =
+		controls.length === 1 &&
+		controls[0].before === extras.length &&
+		controls[0].value === lookupEvaluateExtrasControl.value;
 	const value = caseListDeviceLookupSchema.safeParse({
 		action,
 		label,
 		extras,
 		responses,
 		...(automatic === true && { automatic: true }),
-		...(evaluateExtras && { evaluateExtras: true }),
+		...(evaluateExtras
+			? { evaluateExtras: true }
+			: controls.length > 0 && { evaluationControls: controls }),
 		...(heading !== undefined && {
 			resultHeading: sourceText(ctx, heading.texts),
 		}),
 		...resultKey,
+		...(clearedResultKey && { resultFormula: term(literal("")) }),
+		...(resultFormulaText !== undefined && {
+			resultFormula: pendingPlaceholder("value"),
+		}),
 	});
 	if (!value.success) return undefined;
-	return { lookup: value.data, heading };
+	return {
+		lookup: value.data,
+		heading,
+		resultFormulaText,
+		extraFormulas,
+		clearedResultKey,
+	};
+}
+
+function blankLookupResultExpression(raw: unknown): boolean {
+	return typeof raw === "string" && /^[\t\n\r ]+$/.test(raw);
 }
 
 /** HQ writes an empty width-zero header for an empty map. Core requires a text child there. */
 function lookupHasEmptyResultHeader(detail: JsonCursor): boolean {
 	const header = detail.peek("lookup_field_header");
-	const template = detail.peek("lookup_field_template");
 	return (
-		!detail.peek("case_tile_template") &&
 		detail.peek("lookup_display_results") === true &&
-		isJsonObject(header) &&
-		Object.keys(header).length === 0 &&
-		typeof template === "string" &&
-		lookupResultKey(template) !== undefined
+		(header == null ||
+			(isJsonObject(header) && Object.keys(header).length === 0))
 	);
+}
+
+function retainedLookupHeading(
+	ctx: ReadContext,
+	raw: unknown,
+	heading: HeldTexts,
+): CaseListConfig["lookupHeadingSources"] {
+	if (!isJsonObject(raw)) return undefined;
+	const codes = appCodes(ctx);
+	if (
+		codes.every(
+			(code) =>
+				Object.hasOwn(raw, code) &&
+				((typeof raw[code] === "string" && raw[code] !== "") ||
+					heading.texts[code] === ""),
+		)
+	)
+		return undefined;
+	const texts = new Map<string, string | null>();
+	for (const [code, text] of Object.entries(raw)) {
+		if (text === null) {
+			texts.set(code, text);
+			continue;
+		}
+		if (typeof text !== "string" || keyDefinedAfterLineEnd(text))
+			return undefined;
+		const held = text !== "" && pythonBlank(text) ? " " : holdText(text);
+		if (held === undefined) return undefined;
+		texts.set(code, held);
+	}
+	return {
+		source: sourceText(ctx, heading.texts),
+		texts: recordFromEntries(texts),
+	};
 }
 
 const LOOKUP_LONG_KEYS = defineClaims(
@@ -943,6 +1084,8 @@ export interface JoinedColumn {
 	readonly long?: number;
 	/** A column a sort element added: no column of either detail holds it. */
 	readonly carrier?: true;
+	/** Raw property spelling of a sort element without a matching short field. */
+	sortPropertyWord?: string;
 	/** A column only the long detail holds that a sort element puts on the list, as a field
 	 *  of the short detail Nova writes (`order.ts::readSortElements`). */
 	sortField?: true;
@@ -961,7 +1104,11 @@ export interface JoinedDetails {
 
 /** Two proposals of one Nova column: kind, field or expression tree, header in every language,
  *  and the kind's own slots. */
-function sameProposal(a: ColumnProposal, b: ColumnProposal): boolean {
+function sameProposal(
+	a: ColumnProposal,
+	b: ColumnProposal,
+	imagePathKey: (path: string) => string,
+): boolean {
 	const slots = (proposal: ColumnProposal) =>
 		recordFromEntries(
 			Object.entries(proposal.column).filter(
@@ -970,6 +1117,28 @@ function sameProposal(a: ColumnProposal, b: ColumnProposal): boolean {
 		);
 	const restA = slots(a);
 	const restB = slots(b);
+	// Two ordinary image maps can use equal Project bytes at different saved
+	// paths. HQ picks those paths independently for Results and Details.
+	if (a.column.kind === "image-map" && b.column.kind === "image-map") {
+		const paths = (proposal: ColumnProposal) => {
+			const entries = proposal.json.peek("enum");
+			return Array.isArray(entries)
+				? entries.map((entry) =>
+						isJsonObject(entry) && isJsonObject(entry.value)
+							? recordFromEntries(
+									Object.entries(entry.value).map(([code, value]) => [
+										code,
+										typeof value === "string" && value
+											? imagePathKey(value)
+											: value,
+									]),
+								)
+							: undefined,
+					)
+				: [];
+		};
+		if (!sameJson(paths(a), paths(b))) return false;
+	}
 	if (a.column.kind === "calculated" || b.column.kind === "calculated") {
 		if (
 			!sameJson(restA, restB) ||
@@ -978,7 +1147,26 @@ function sameProposal(a: ColumnProposal, b: ColumnProposal): boolean {
 			return false;
 		const ta = a.expression?.text;
 		const tb = b.expression?.text;
-		if (ta === undefined || tb === undefined || !sameXPathText(ta, tb))
+		const resultA = a.resultFormula?.text;
+		const resultB = b.resultFormula?.text;
+		// A search-only calculation has no ordinary expression: its result
+		// formula alone is what both screens hold.
+		const searchOnly =
+			ta === undefined &&
+			tb === undefined &&
+			resultA !== undefined &&
+			resultB !== undefined;
+		if (
+			!searchOnly &&
+			(ta === undefined || tb === undefined || !sameXPathText(ta, tb))
+		)
+			return false;
+		if (
+			resultA !== resultB &&
+			(resultA === undefined ||
+				resultB === undefined ||
+				!sameXPathText(resultA, resultB))
+		)
 			return false;
 	} else if (!sameJson(restA, restB)) return false;
 	if ((a.conditions?.size ?? 0) !== (b.conditions?.size ?? 0)) return false;
@@ -1148,6 +1336,7 @@ export function joinDetailColumns(
 	short: readonly (ColumnProposal | undefined)[],
 	long: readonly (ColumnProposal | undefined)[],
 	named: ReadonlySet<number> = new Set(),
+	imagePathKey: (path: string) => string = (path) => path,
 ): JoinedDetails {
 	const columns: JoinedColumn[] = [];
 	const joinedLong = new Map<number, number>();
@@ -1168,7 +1357,7 @@ export function joinDetailColumns(
 						sameHiddenField(proposal, candidate) &&
 						(sortNamed || sameHeader(proposal, candidate)),
 				)
-			: first((candidate) => sameProposal(proposal, candidate));
+			: first((candidate) => sameProposal(proposal, candidate, imagePathKey));
 		const index = columns.length;
 		if (partner === -1) {
 			columns.push({
@@ -1609,6 +1798,7 @@ interface CaseListShortReading {
 	select?: HeldTexts;
 	deviceLookup?: CaseListDeviceLookup;
 	lookup?: HeldTexts;
+	lookupHeadingSources?: CaseListConfig["lookupHeadingSources"];
 }
 
 /**
@@ -1675,6 +1865,10 @@ function readDetailKeys(
 		detail.refuse("auto_select", D.autoSelectSingle);
 		ok = false;
 	}
+	if (!advanced && detail.peek("multi_select") === null)
+		detail.drop("multi_select", D.multiSelectNull);
+	if (!advanced && detail.peek("auto_select") === null)
+		detail.drop("auto_select", D.autoSelectNull);
 	for (const [key, claim] of [
 		["persist_case_context", D.persistContextFalse],
 		["persist_tile_on_forms", D.persistTileFalse],
@@ -1738,8 +1932,18 @@ function readDetailKeys(
 		if (primary !== undefined || screen !== "long") ok = false;
 	}
 	if (detail.peek("lookup_enabled") === true) {
+		const missingLookupSession =
+			screen === "short" &&
+			wording !== undefined &&
+			detail.peek("case_tile_template") !== "icon_text_grid" &&
+			lookupSessionIsMissing(
+				ctx,
+				module,
+				detail.peek("lookup_extras"),
+				detail.place,
+			);
 		const parsedLookup =
-			screen === "short" && wording
+			screen === "short" && wording && !missingLookupSession
 				? textDeviceLookup(ctx, module, detail)
 				: undefined;
 		if (
@@ -1757,17 +1961,95 @@ function readDetailKeys(
 			}
 			ok = false;
 		} else if (wording && parsedLookup !== undefined) {
-			const { lookup, heading } = parsedLookup;
+			const {
+				lookup,
+				heading,
+				resultFormulaText,
+				extraFormulas,
+				clearedResultKey,
+			} = parsedLookup;
 			wording.lookup = heading;
+			const storedHeading = detail.peek("lookup_field_header");
+			if (heading !== undefined)
+				wording.lookupHeadingSources = retainedLookupHeading(
+					ctx,
+					storedHeading,
+					heading,
+				);
+			const scopeIds = caseListLookupScopeIds(module);
+			const lookupScope = {
+				suiteNavigation: scopeIds,
+				navigationSources: reachableLookupSuiteSources(
+					ctx.input.suiteDetails,
+					scopeIds,
+				),
+				lookupUsesDeclaredInstances: true as const,
+			};
+			// The list owns the ordered protocol as a whole. Each evaluated
+			// value owns its XPath uses at its own row, including repeated uses.
+			const lookupRows = extraFormulas.length
+				? detail.coveredList("lookup_extras", "LookupExtra")
+				: [];
+			for (const { uuid, text, index } of extraFormulas) {
+				const row = lookupRows[index];
+				if (row === undefined)
+					throw new Error(
+						"A calculated Android lookup value lost its source row.",
+					);
+				ctx.pending.register(
+					{
+						ref: {
+							entity: "module",
+							uuid: module.uuid,
+							slot: "device_lookup_extra_value",
+							member: { extraUuid: uuid },
+						},
+						...lookupScope,
+						text,
+						mode: { target: "hq-json", interpolation: "none" },
+						place: detail.place,
+						key: "schema:Detail.lookup_extras",
+						readerClaimed: true,
+					},
+					{ json: row, key: "value" },
+				);
+			}
+			if (resultFormulaText !== undefined)
+				ctx.pending.register(
+					{
+						ref: {
+							entity: "module",
+							uuid: module.uuid,
+							slot: "device_lookup_result_key",
+						},
+						...lookupScope,
+						text: resultFormulaText,
+						mode: { target: "hq-json", interpolation: "none" },
+						place: detail.place,
+						key: "schema:Detail.lookup_field_template",
+					},
+					{ json: detail, key: "lookup_field_template" },
+				);
 			const confidenceKeys =
-				lookup.resultKeyAffixes !== undefined
-					? LOOKUP_AFFIXED_CONFIDENCE_KEYS
-					: lookup.resultProperty === undefined
-						? LOOKUP_CONFIDENCE_KEYS
-						: LOOKUP_PROPERTY_CONFIDENCE_KEYS;
+				clearedResultKey || resultFormulaText !== undefined
+					? LOOKUP_FORMULA_CONFIDENCE_KEYS
+					: lookup.resultKeyAffixes !== undefined
+						? LOOKUP_AFFIXED_CONFIDENCE_KEYS
+						: lookup.resultProperty === undefined
+							? LOOKUP_CONFIDENCE_KEYS
+							: LOOKUP_PROPERTY_CONFIDENCE_KEYS;
 			const storedResultKey = detail.peek("lookup_field_template");
+			if (clearedResultKey)
+				sameState(
+					ctx,
+					confidenceKeys.lookup_field_template.entry,
+					`${detail.pointer}/lookup_field_template`,
+					"list-settings-respelled",
+				);
 			if (
 				heading !== undefined &&
+				!clearedResultKey &&
+				resultFormulaText === undefined &&
 				typeof storedResultKey === "string" &&
 				!sameXPathText(
 					storedResultKey,
@@ -1784,13 +2066,24 @@ function readDetailKeys(
 					`${detail.pointer}/lookup_field_template`,
 					"list-settings-respelled",
 				);
-			noteRespelled(
-				ctx,
-				confidenceKeys.lookup_field_header.entry,
-				`${detail.pointer}/lookup_field_header`,
-				detail.peek("lookup_field_header"),
-				heading,
-			);
+			if (
+				wording.lookupHeadingSources === undefined ||
+				heading?.workersSeeAnother
+			)
+				noteRespelled(
+					ctx,
+					confidenceKeys.lookup_field_header.entry,
+					`${detail.pointer}/lookup_field_header`,
+					storedHeading,
+					heading,
+				);
+			else if (!sameJson(storedHeading, wording.lookupHeadingSources.texts))
+				sameState(
+					ctx,
+					confidenceKeys.lookup_field_header.entry,
+					`${detail.pointer}/lookup_field_header`,
+					"list-settings-respelled",
+				);
 			const image = detail.peek("lookup_image");
 			if (typeof image === "string" && image !== "") {
 				const ref = readMediaMap(
@@ -1804,11 +2097,21 @@ function readDetailKeys(
 					},
 				);
 				if (ref.kind === "asset") {
-					const assetId = mediaAssetIdSchema.safeParse(ref.assetId);
-					if (assetId.success) lookup.icon = assetId.data;
+					const assetId = iconRefSchema.safeParse(ref.assetId);
+					if (assetId.success) {
+						lookup.icon = assetId.data;
+						if (!isBuiltinIconRef(assetId.data))
+							recordMediaPlacementCandidate(ctx, {
+								asset: assetId.data,
+								sourcePath: image,
+								site: { kind: "lookup", owner: module.uuid },
+							});
+					}
 				}
 			}
 			for (const key of CALLOUT_KEYS) {
+				if (key === "lookup_field_template" && resultFormulaText !== undefined)
+					continue;
 				const resultClaim =
 					heading !== undefined &&
 					(key === "lookup_display_results" ||
@@ -1816,17 +2119,26 @@ function readDetailKeys(
 						key === "lookup_field_template")
 						? confidenceKeys[key]
 						: undefined;
-				const extrasClaim =
-					lookup.evaluateExtras === true
-						? LOOKUP_EVALUATED_EXTRAS.extras
-						: lookup.extras.some(
-									(extra) =>
-										"expression" in extra && extra.expression.kind === "arith",
-								)
-							? LOOKUP_WITH_INTEGER_SUM.extras
-							: lookup.extras.some((extra) => "expression" in extra)
-								? LOOKUP_WITH_WORKER_EXTRA.extras
-								: TEXT_LOOKUP_KEYS.lookup_extras;
+				const names = lookup.extras.map(({ name }) => name);
+				const orderedProtocol =
+					lookup.evaluationControls !== undefined ||
+					new Set(names).size !== names.length ||
+					names.some((name) => !name || name.trim() !== name);
+				const extrasClaim = orderedProtocol
+					? LOOKUP_WITH_ORDERED_EXTRAS.extras
+					: extraFormulas.length !== 0
+						? LOOKUP_WITH_EXTRA_FORMULAS.extras
+						: lookup.evaluateExtras === true
+							? LOOKUP_EVALUATED_EXTRAS.extras
+							: lookup.extras.some(
+										(extra) =>
+											"expression" in extra &&
+											extra.expression.kind === "arith",
+									)
+								? LOOKUP_WITH_INTEGER_SUM.extras
+								: lookup.extras.some((extra) => "expression" in extra)
+									? LOOKUP_WITH_WORKER_EXTRA.extras
+									: TEXT_LOOKUP_KEYS.lookup_extras;
 				const claim =
 					resultClaim ??
 					(key === "lookup_extras" ? extrasClaim : TEXT_LOOKUP_KEYS[key]);
@@ -1850,6 +2162,7 @@ function readDetailKeys(
 				!unready &&
 				typeof detail.peek("lookup_action") === "string" &&
 				typeof detail.peek("lookup_name") === "string" &&
+				!lookupSendsPlainText(extras, ctx.input.target.domain) &&
 				lookupHasPlainRelativeExtra(extras);
 			let cause: Claim<"refuse">;
 			if (unready) {
@@ -1857,12 +2170,21 @@ function readDetailKeys(
 				detail.refuse("lookup_extras", cause);
 				detail.refuse("lookup_responses", D.lookupNoResponses);
 				ctx.accounting.finding(D.lookupNoExtras, detail.place);
+			} else if (missingLookupSession) {
+				cause = D.lookupUnloadedSession;
+				detail.refuse("lookup_extras", cause);
 			} else if (relativeExtra) {
 				cause = D.lookupRelativeExtra;
 				detail.refuse("lookup_extras", cause);
 			} else if (lookupHasEmptyResultHeader(detail)) {
 				cause = D.lookupMissingResultHeader;
 				detail.refuse("lookup_display_results", cause);
+			} else if (
+				detail.peek("lookup_display_results") === true &&
+				blankLookupResultExpression(detail.peek("lookup_field_template"))
+			) {
+				cause = D.lookupBlankResultExpression;
+				detail.refuse("lookup_field_template", cause);
 			} else {
 				cause = LOOKUP_ON_KEYS.lookup_enabled;
 				detail.refuse("lookup_enabled", cause);
@@ -1886,7 +2208,8 @@ function readDetailKeys(
 		}
 	}
 	for (const key of detail.undeclared()) {
-		if (key === "custom_variables") detail.drop(key, D.legacyVariables);
+		if (key === "type") detail.drop(key, D.legacyType);
+		else if (key === "custom_variables") detail.drop(key, D.legacyVariables);
 		else if (key === "print_template") detail.drop(key, D.printTemplate);
 		else {
 			// A stored key is no word a person knows from HQ's pages, so the finding names nothing.
@@ -1899,17 +2222,17 @@ function readDetailKeys(
 
 // The form's own close action, expressions and outgoing route all settle
 // after this list has to declare its datum for binding.
-const deferredFlatCloseLimits = new WeakMap<
+const deferredLargeSelectionLimits = new WeakMap<
 	ReadContext,
 	{ module: DraftModule; short: JsonCursor }[]
 >();
 
-export function settleFlatCloseSelectionLimits(
+export function settleLargeSelectionLimits(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	webAppsOnly: boolean,
 ): void {
-	const awaiting = deferredFlatCloseLimits.get(ctx);
+	const awaiting = deferredLargeSelectionLimits.get(ctx);
 	if (!awaiting) return;
 	for (const { module, short } of awaiting) {
 		const candidate = {
@@ -1917,26 +2240,21 @@ export function settleFlatCloseSelectionLimits(
 			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" as const },
 		};
 		const formUuid = doc.formOrder[module.uuid]?.[0];
-		if (
-			formUuid &&
+		const bounded =
 			webAppsOnly &&
-			authoredBoundedFlatSelection(candidate, module.uuid, formUuid)
-		) {
-			const claim =
-				doc.forms[formUuid].type === "close"
+			formUuid !== undefined &&
+			authoredBoundedFlatSelection(candidate, module.uuid, formUuid);
+		const claim =
+			bounded && formUuid
+				? doc.forms[formUuid].type === "close"
 					? D.maxSelectFlatClose
-					: D.maxSelectFlatFollowup;
-			short.take("max_select_value", claim, Number).value;
-		} else {
-			short.refuse(
-				"max_select_value",
-				short.peek("max_select_value") === BOUNDED_FLAT_CLOSE_MAXIMUM
+					: D.maxSelectFlatFollowup
+				: short.peek("max_select_value") === BOUNDED_FLAT_CLOSE_MAXIMUM
 					? D.maxSelect101Elsewhere
-					: D.maxSelectAbove,
-			);
-		}
+					: D.maxSelectAbove;
+		short.take("max_select_value", claim, Number).value;
 	}
-	deferredFlatCloseLimits.delete(ctx);
+	deferredLargeSelectionLimits.delete(ctx);
 }
 
 /** The menu's selection: one case, or several up to a maximum. */
@@ -1988,16 +2306,16 @@ function readSelection(
 		return { ok: false };
 	}
 	// Core's SessionDatumParser parses the suite attribute as a signed Java integer.
-	if (max > BOUNDED_FLAT_FOLLOWUP_MAXIMUM) {
+	if (max > CASE_SELECTION_MAXIMUM) {
 		short.refuse("max_select_value", D.maxSelectOutsideRuntime);
 		return { ok: false };
 	}
 	// A multiple-case datum selects a different Core session state on Android.
 	// A higher integer changes the Web Apps screen limit, never that state.
 	if (
-		max > BOUNDED_FLAT_CLOSE_MAXIMUM &&
+		max > STANDARD_CASE_SELECTION_MAXIMUM &&
 		module.docType === "Module" &&
-		ctx.input.source.raw.cloudcare_enabled === false
+		!ctx.facts.webAppsOnInHq
 	) {
 		short.refuse("max_select_value", D.maxSelectAboveAndroidOnly);
 		return { ok: false };
@@ -2007,21 +2325,13 @@ function readSelection(
 		module.docType === "Module" &&
 		ctx.facts.webAppsOnInHq
 	) {
-		const awaiting = deferredFlatCloseLimits.get(ctx) ?? [];
+		const awaiting = deferredLargeSelectionLimits.get(ctx) ?? [];
 		awaiting.push({ module, short });
-		deferredFlatCloseLimits.set(ctx, awaiting);
+		deferredLargeSelectionLimits.set(ctx, awaiting);
 		return {
 			ok: true,
 			selection: { kind: "multiple", maximum: max, ...automatic },
 		};
-	}
-	if (max === BOUNDED_FLAT_CLOSE_MAXIMUM) {
-		short.refuse("max_select_value", D.maxSelect101Elsewhere);
-		return { ok: false };
-	}
-	if (max > 100) {
-		short.refuse("max_select_value", D.maxSelectAbove);
-		return { ok: false };
 	}
 	const maximum = short.take("max_select_value", D.maxSelect, Number).value;
 	if (maximum === -1)
@@ -2170,6 +2480,7 @@ export function readCaseDetails(
 		] as const) {
 			detail.drop("columns", D.surveyColumns);
 			detail.drop("display", D.display);
+			detail.drop("type", D.legacyType);
 			readDetailTexts(ctx, detail, appCodes(ctx), screen);
 		}
 		return;
@@ -2211,11 +2522,23 @@ export function readCaseDetails(
 			ctx.accounting.findingAt(D.shortEmptyParent, listPlace, pair.pointer);
 		whole &&= need === "unread";
 	}
-	const shortCursors = short.list("columns", "DetailColumn", D.shortColumns);
 	const storedLong = long.peek("columns");
+	const detailColumns = (
+		detail: JsonCursor,
+		stored: unknown,
+		claim: typeof D.shortColumns | typeof D.longColumns,
+	) => {
+		if (Array.isArray(stored) && stored.includes(null)) {
+			detail.refuse("columns", D.nullColumn);
+			whole = false;
+			return [];
+		}
+		return detail.list("columns", "DetailColumn", claim);
+	};
+	const shortCursors = detailColumns(short, storedShort, D.shortColumns);
 	if (Array.isArray(storedLong) && storedLong.length === 0)
 		long.takeDefault("columns", D.longColumnsEmpty);
-	const longCursors = long.list("columns", "DetailColumn", D.longColumns);
+	const longCursors = detailColumns(long, storedLong, D.longColumns);
 	const shared = {
 		selectProperty,
 		optimizationsOn:
@@ -2233,15 +2556,21 @@ export function readCaseDetails(
 		autoLaunch &&
 		search.inline_search === true &&
 		(search.instance_name == null || search.instance_name === "inline");
-	const standalonePromptRoute =
-		isJsonObject(search) &&
-		search.auto_launch === true &&
-		search.inline_search !== true &&
-		search.default_search !== true;
+	const standalonePromptRoute = autoLaunch && search.inline_search !== true;
 	const standaloneResultDetailText =
 		ctx.facts.webAppsOnInHq && standalonePromptRoute;
+	const inlineName =
+		autoLaunch && search.inline_search === true
+			? (typeof search.instance_name === "string" && search.instance_name) ||
+				"inline"
+			: undefined;
+	const calculatedSearchInputInstance = autoLaunch
+		? inlineName === undefined
+			? "search-input:results"
+			: `search-input:results:${inlineName}`
+		: undefined;
 	const caseList = module.json.peek("case_list");
-	const standaloneAndroidTextAnswers =
+	const standaloneAndroidAnswers =
 		ctx.input.source.cloudcareEnabled === false &&
 		standalonePromptRoute &&
 		!search.case_search_endpoint_id &&
@@ -2251,13 +2580,7 @@ export function readCaseDetails(
 		Array.isArray(search.properties)
 			? new Set(
 					search.properties.flatMap((prompt) =>
-						isJsonObject(prompt) &&
-						typeof prompt.name === "string" &&
-						!prompt.hidden &&
-						!prompt.appearance &&
-						(prompt.input_ == null ||
-							prompt.input_ === "" ||
-							prompt.input_ === "text")
+						isJsonObject(prompt) && typeof prompt.name === "string"
 							? [prompt.name]
 							: [],
 					),
@@ -2272,7 +2595,9 @@ export function readCaseDetails(
 			autoLaunch || short.peek("instance_name") === "results",
 		inlineResultProperty,
 		standaloneResultDetailText,
-		standaloneAndroidTextAnswers,
+		standaloneResultCalculation: standalonePromptRoute,
+		calculatedSearchInputInstance,
+		standaloneAndroidAnswers,
 	};
 	const longOptions: ColumnOptions = {
 		...shared,
@@ -2281,6 +2606,8 @@ export function readCaseDetails(
 		filterChangesBuild: false,
 		searchInstancesRead: autoLaunch || long.peek("instance_name") === "results",
 		standaloneResultDetailText,
+		standaloneResultCalculation: standalonePromptRoute,
+		calculatedSearchInputInstance,
 	};
 	const shortReadings = shortCursors.map((column, index) =>
 		readDetailColumn(ctx, module, column, "short", {
@@ -2376,6 +2703,7 @@ export function readCaseDetails(
 			short.peek("columns"),
 			short.peek("sort_elements"),
 		),
+		(path) => sourceInstallationSignatureOf(ctx, path),
 	);
 	const sort = readSortElements(ctx, module, short, joined, shortCursors, {
 		offersSearch: shared.offersSearch,
@@ -2397,17 +2725,25 @@ export function readCaseDetails(
 	// Each property a column or a sort element reads is a property of the catalog: of the case
 	// type its walk reaches, for a column read through a relation.
 	const caseType = module.module.caseType;
+	const listTypes = [
+		caseType,
+		...additionalListTypesOf(module.json.peek("search_config")),
+	];
 	// The case types whose properties a column shows: the list's own on
 	// Results, and a Details tab's child type on Details. A column on neither
 	// detail (a sort's carrier) reads the list's own type.
 	const typesOf = (column: JoinedColumn) => {
+		const childType =
+			column.long === undefined ? undefined : childTypeAt(column.long);
 		const types = new Set([
-			...(column.short !== undefined ? [caseType] : []),
+			...(column.short !== undefined ? listTypes : []),
 			...(column.long !== undefined
-				? [childTypeAt(column.long) ?? caseType]
+				? childType === undefined
+					? listTypes
+					: [childType]
 				: []),
 		]);
-		return [...(types.size > 0 ? types : [caseType])];
+		return [...(types.size > 0 ? types : new Set(listTypes))];
 	};
 	const properties = joined.columns.flatMap((column) => {
 		const body = column.proposal.column;
@@ -2489,6 +2825,22 @@ export function readCaseDetails(
 		uuids[index] = minted ?? (`${module.uuid}-column-${index}` as Uuid);
 	}
 
+	const alternatePropertyColumns = tile.slots
+		? joined.columns.flatMap((column, index) => {
+				const short =
+					column.short === undefined ? undefined : shortCursors[column.short];
+				const raw =
+					column.sortPropertyWord ??
+					(short?.peek("useXpathExpression") === true
+						? undefined
+						: short?.peek("field"));
+				if (typeof raw !== "string") return [];
+				const word = columnFieldWordOf(raw);
+				return word && hqColumnFieldText(word.property) !== word.word
+					? [uuids[index]]
+					: [];
+			})
+		: [];
 	const config: CaseListConfig = {
 		columns: [],
 		...(sort.calculations.length > 0 && {
@@ -2508,6 +2860,9 @@ export function readCaseDetails(
 		}),
 		...(wording.deviceLookup !== undefined && {
 			deviceLookup: wording.deviceLookup,
+			...(wording.lookupHeadingSources !== undefined && {
+				lookupHeadingSources: wording.lookupHeadingSources,
+			}),
 		}),
 		// Claimed by the menu's reading (`menus/modules.ts`), held here with the list it serves.
 		...(module.json.peek("show_case_list_optimization_options") === true && {
@@ -2516,6 +2871,9 @@ export function readCaseDetails(
 		...(tile.config !== undefined && {
 			tile: {
 				...tile.config,
+				...(alternatePropertyColumns.length > 0 && {
+					alternatePropertyColumns,
+				}),
 				...(tile.slots && {
 					namedSlots: recordFromEntries(
 						[...tile.slots].map(
@@ -2932,41 +3290,94 @@ export function readCaseDetails(
 				}
 			}
 		}
+		const keys = column.proposal.textKeys;
+		if (built.kind === "calculated" && keys !== undefined) {
+			const pieces: NonNullable<typeof built.texts> = [];
+			const owners = keys.map((key) =>
+				externalKey.caseCalculationText(uuid, key),
+			);
+			const reserved = new Set(owners.map(externalKeyText));
+			for (const [index, key] of keys.entries()) {
+				const piece = ctx.accounting.identity(
+					ctx.identities.claim(
+						owners[index],
+						`${module.uniqueId}/case-list/${uuid}/text/${index}`,
+						reserved,
+					),
+					column.proposal.json.place,
+					"schema:MappingItem",
+				);
+				if (piece === undefined) {
+					whole = false;
+					return;
+				}
+				pieces.push({
+					uuid: piece,
+					label: sourceText(ctx, column.proposal.texts[key]),
+				});
+			}
+			built.texts = pieces;
+		}
+		const calculationText = (text: string) =>
+			keys !== undefined &&
+			built.kind === "calculated" &&
+			built.texts !== undefined
+				? bindCalculationText(text, keys, built.texts)
+				: text;
+		const resultFormula = column.proposal.resultFormula;
 		const expression = column.proposal.expression;
+		// The column's other detail holds the same tree (the join's equality), so its `field`
+		// is held as the registered one is.
+		const twin =
+			column.proposal.json === shortProposals[column.short ?? -1]?.json
+				? longProposals[column.long ?? -1]
+				: shortProposals[column.short ?? -1];
+		const twinOf = (registration: number) => {
+			if (twin !== undefined && twin.json !== column.proposal.json)
+				twins.push({
+					registration,
+					site: { json: twin.json, key: "field" },
+					place: twin.json.place,
+				});
+		};
+		if (built.kind === "calculated" && resultFormula !== undefined) {
+			// A search-only calculation is the whole field of each detail that shows it.
+			const physical =
+				expression === undefined
+					? screens.filter((_, i) =>
+							i === 0 ? column.short !== undefined : column.long !== undefined,
+						)
+					: [column.short !== undefined ? screens[0] : screens[1]];
+			const registration = ctx.pending.register(
+				{
+					suiteDetails: physical.flatMap((screen) => screen.ids),
+					suiteSources:
+						physical.length === 2
+							? both
+							: physical[0]?.reached
+								? physical[0].sources
+								: undefined,
+					ref: {
+						entity: "module",
+						uuid: module.uuid,
+						slot: "case_list_column_expression",
+						member: { columnUuid: uuid, branch: "search-result" },
+					},
+					text: calculationText(resultFormula.text),
+					mode: resultFormula.mode,
+					place: resultFormula.place,
+					key: resultFormula.key,
+					readerClaimed: true,
+					sharedSourceClasses: true,
+				},
+				resultFormula.at,
+			);
+			if (expression === undefined) twinOf(registration);
+		}
 		if (built.kind === "calculated" && expression !== undefined) {
 			const physical = screens.filter((_, i) =>
 				i === 0 ? column.short !== undefined : column.long !== undefined,
 			);
-			let text = expression.text;
-			const keys = column.proposal.textKeys;
-			if (keys !== undefined) {
-				const pieces: NonNullable<typeof built.texts> = [];
-				const owners = keys.map((key) =>
-					externalKey.caseCalculationText(uuid, key),
-				);
-				const reserved = new Set(owners.map(externalKeyText));
-				for (const [index, key] of keys.entries()) {
-					const piece = ctx.accounting.identity(
-						ctx.identities.claim(
-							owners[index],
-							`${module.uniqueId}/case-list/${uuid}/text/${index}`,
-							reserved,
-						),
-						column.proposal.json.place,
-						"schema:MappingItem",
-					);
-					if (piece === undefined) {
-						whole = false;
-						return;
-					}
-					pieces.push({
-						uuid: piece,
-						label: sourceText(ctx, column.proposal.texts[key]),
-					});
-				}
-				built.texts = pieces;
-				text = bindCalculationText(expression.text, keys, pieces);
-			}
 			const registration = ctx.pending.register(
 				{
 					suiteDetails: physical.flatMap((screen) => screen.ids),
@@ -2982,26 +3393,19 @@ export function readCaseDetails(
 						slot: "case_list_column_expression",
 						member: { columnUuid: uuid },
 					},
-					text,
+					text: calculationText(expression.text),
 					mode: expression.mode,
 					place: expression.place,
 					key: expression.key,
 					...(expression.readerClaimed && { readerClaimed: true }),
+					...(expression.expandsAPropertyName && {
+						expandsAPropertyName: true,
+					}),
+					...(resultFormula !== undefined && { sharedSourceClasses: true }),
 				},
 				expression.at,
 			);
-			// The column's other detail holds the same expression tree (the join's equality), so
-			// its `field` is held as the registered one is.
-			const twin =
-				column.proposal.json === shortProposals[column.short ?? -1]?.json
-					? longProposals[column.long ?? -1]
-					: shortProposals[column.short ?? -1];
-			if (twin !== undefined && twin.json !== column.proposal.json)
-				twins.push({
-					registration,
-					site: { json: twin.json, key: "field" },
-					place: twin.json.place,
-				});
+			twinOf(registration);
 			(built as { expression: unknown }).expression =
 				pendingPlaceholder("value");
 		}
@@ -3247,16 +3651,39 @@ function identitiesByListOrder(
 /** Named Results assignments follow the short fields. Details cells follow
  * the long fields, which a join can attach to a different short field. */
 function remappedCaseTileRefs(
-	config: Pick<CaseListConfig, "tile" | "detailTile">,
+	config: Pick<
+		CaseListConfig,
+		"columns" | "tile" | "detailTile" | "savedNamedTileSortRows"
+	>,
 	short: (uuid: Uuid) => Uuid,
 	long: (uuid: Uuid) => Uuid,
-): Pick<CaseListConfig, "tile" | "detailTile"> {
+): Pick<CaseListConfig, "tile" | "detailTile" | "savedNamedTileSortRows"> {
 	const tile = config.tile;
 	const detailTile = config.detailTile;
+	const aliases = new Map(
+		config.columns.flatMap((column) =>
+			column.sort?.savedFieldSort
+				? [
+						[
+							savedFieldSortId(column.uuid),
+							savedFieldSortId(short(column.uuid)),
+						] as const,
+					]
+				: [],
+		),
+	);
 	return {
+		...(config.savedNamedTileSortRows && {
+			savedNamedTileSortRows: config.savedNamedTileSortRows.map(
+				(uuid) => aliases.get(uuid) ?? short(uuid),
+			),
+		}),
 		...(tile?.namedSlots !== undefined && {
 			tile: {
 				...tile,
+				...(tile.alternatePropertyColumns && {
+					alternatePropertyColumns: tile.alternatePropertyColumns.map(short),
+				}),
 				namedSlots: recordFromEntries(
 					Object.entries(tile.namedSlots).map(([slot, uuid]) => [
 						slot,

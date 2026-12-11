@@ -15,6 +15,7 @@ import {
 	lookupJsonRowDigest,
 	planLookupJsonPublish,
 	RANK_STEP,
+	retainedLookupIndexDiffers,
 } from "../lookupJsonPlan";
 
 const DEFINITION = {
@@ -410,7 +411,38 @@ describe("planLookupJsonPublish", () => {
 		});
 	});
 
-	it("asks for review only where CommCare HQ's integer has no rank left after the last kept row", () => {
+	it("keeps signed native ranks and UUID tie order for a no-op and a content-only edit", () => {
+		const state = published([
+			["a", -7],
+			["b", -7],
+			["c", 0],
+		]);
+		expect(
+			planLookupJsonPublish({
+				...state,
+				definition: DEFINITION,
+				rows: local("a", "b", "c"),
+			}),
+		).toEqual({ kind: "operations", operations: [] });
+		const rows = local("a", "b", "c");
+		rows[1] = { novaRowId: "nova-b", content: content("in place") };
+		expect(
+			planLookupJsonPublish({ ...state, definition: DEFINITION, rows }),
+		).toEqual({
+			kind: "operations",
+			operations: [
+				{
+					kind: "update-row",
+					novaRowId: "nova-b",
+					remoteId: remoteId("b"),
+					row: { ...content("in place"), sortKey: -7 },
+					before: { sortKey: -7, digest: lookupJsonRowDigest(content("b")) },
+				},
+			],
+		});
+	});
+
+	it("compacts retained ranks before appending at the native integer ceiling", () => {
 		const { ledger, remote } = published([["a", 2_147_483_647]]);
 		expect(
 			planLookupJsonPublish({
@@ -419,7 +451,49 @@ describe("planLookupJsonPublish", () => {
 				ledger,
 				remote,
 			}),
-		).toEqual({ kind: "review", reason: "no-rank-room" });
+		).toMatchObject({
+			kind: "operations",
+			operations: [
+				{
+					kind: "update-row",
+					novaRowId: "nova-a",
+					remoteId: ledger.rows[0].remoteId,
+					before: { sortKey: 2_147_483_647 },
+					row: { sortKey: RANK_STEP - 1 },
+				},
+				{
+					kind: "create-row",
+					novaRowId: "nova-new",
+					row: { sortKey: 2 * RANK_STEP - 1 },
+				},
+			],
+		});
+	});
+
+	it("makes temporary append room even when the inserted row already fits below the ceiling", () => {
+		const { ledger, remote } = published([["a", 2_147_483_647]]);
+		expect(
+			planLookupJsonPublish({
+				definition: DEFINITION,
+				rows: local("new", "a"),
+				ledger,
+				remote,
+			}),
+		).toMatchObject({
+			kind: "operations",
+			operations: [
+				{
+					kind: "update-row",
+					novaRowId: "nova-a",
+					row: { sortKey: 2 * RANK_STEP - 1 },
+				},
+				{
+					kind: "create-row",
+					novaRowId: "nova-new",
+					row: { sortKey: RANK_STEP - 1 },
+				},
+			],
+		});
 	});
 });
 
@@ -454,5 +528,61 @@ describe("lookupJsonRanks", () => {
 		expect(ranks.every((rank) => rank >= 0 && rank <= 2_147_483_647)).toBe(
 			true,
 		);
+	});
+});
+
+describe("a retained table's index, as the author set it in Nova", () => {
+	/* CommCare HQ indexes `name`, the second of the two fields. */
+	const recorded = ["name"];
+	const field = (name: string, indexed = false) => ({ name, indexed });
+
+	it("is the same where the fields stand as CommCare HQ holds them", () => {
+		expect(
+			retainedLookupIndexDiffers(
+				[field("code"), field("name", true)],
+				recorded,
+			),
+		).toBe(false);
+	});
+
+	it("is the same where a field ahead of the indexed one was removed or moved", () => {
+		expect(retainedLookupIndexDiffers([field("name", true)], recorded)).toBe(
+			false,
+		);
+		expect(
+			retainedLookupIndexDiffers(
+				[field("name", true), field("code")],
+				recorded,
+			),
+		).toBe(false);
+	});
+
+	it("leaves an indexed field Nova no longer declares to the field list", () => {
+		expect(retainedLookupIndexDiffers([field("code")], recorded)).toBe(false);
+	});
+
+	it("differs where the author turned an index on or off", () => {
+		expect(
+			retainedLookupIndexDiffers(
+				[field("code", true), field("name", true)],
+				recorded,
+			),
+		).toBe(true);
+		expect(
+			retainedLookupIndexDiffers([field("code"), field("name")], recorded),
+		).toBe(true);
+	});
+
+	it("counts each declaration of a field CommCare HQ declares twice", () => {
+		const twice = ["name", "name"];
+		expect(
+			retainedLookupIndexDiffers(
+				[field("name", true), field("name", true)],
+				twice,
+			),
+		).toBe(false);
+		expect(
+			retainedLookupIndexDiffers([field("name", true), field("name")], twice),
+		).toBe(true);
 	});
 });

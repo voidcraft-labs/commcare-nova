@@ -159,6 +159,7 @@ export const MENU_KEY_PARTS = {
 	caseType: "settings",
 	caseListMenuItem: "case-list",
 	caseListRegistrationForm: "case-list",
+	dormantRegistrationMedia: "case-list",
 	purpose: "note",
 	displayCondition: "settings",
 	badge: "settings",
@@ -167,10 +168,12 @@ export const MENU_KEY_PARTS = {
 	menuLayout: "settings",
 	caseListConfig: "case-list",
 	caseSearchConfig: "search",
+	heldInactiveSearchInline: "search",
 	icon: "settings",
 	audioLabel: "settings",
 	mediaByLanguage: "settings",
 	mediaByFormerCode: "settings",
+	sharedMediaInAllLanguages: "settings",
 	heldKind: "settings",
 } as const satisfies Record<keyof Module, MenuPart | null>;
 
@@ -182,6 +185,7 @@ export const MENU_KEY_PARTS = {
 export const CASE_LIST_KEY_PARTS = {
 	additionalCaseTypes: "case-list",
 	calculatedSorts: "case-list",
+	savedNamedTileSortRows: "case-list",
 	columns: "case-list",
 	listColumnOrder: "case-list",
 	detailColumnOrder: "case-details",
@@ -198,6 +202,7 @@ export const CASE_LIST_KEY_PARTS = {
 	selectButtonText: "case-list",
 	optimizations: "case-list",
 	deviceLookup: "case-list",
+	lookupHeadingSources: "case-list",
 	tile: "case-list",
 } as const satisfies Record<keyof CaseListConfig, MenuPart>;
 
@@ -212,8 +217,11 @@ export const FORM_KEY_PARTS = {
 	caseSelections: "case-changes",
 	openingAssignments: "case-changes",
 	heldBasicOpening: "case-changes",
+	heldOpeningOrder: "case-changes",
+	caseChangeGroups: "case-changes",
 	computedDatums: "settings",
 	submitLabel: "settings",
+	submissionConfirmation: "settings",
 	entryPoint: "settings",
 	entryCaseCreations: "settings",
 	uuid: null,
@@ -237,6 +245,7 @@ export const FORM_KEY_PARTS = {
 	audioLabel: "settings",
 	mediaByLanguage: "settings",
 	mediaByFormerCode: "settings",
+	sharedMediaInAllLanguages: "settings",
 	dataRootName: "settings",
 	automaticSubmissionText: "settings",
 	skipAutomaticSyncText: "settings",

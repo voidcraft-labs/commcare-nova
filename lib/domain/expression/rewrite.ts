@@ -1,7 +1,13 @@
 import type { CaseType } from "../blueprint";
 import { reachedPropertyRename } from "../columnRelation";
 import { resolveRelationDestination } from "./relationDestination";
-import type { Expression, PropertyRef, RelationPath } from "./types";
+import type {
+	Expression,
+	FormCaseEffectRef,
+	FormNodeRef,
+	PropertyRef,
+	RelationPath,
+} from "./types";
 import { walkExpressionTerms } from "./walk";
 export interface CasePropertyRename {
 	readonly caseType: string;
@@ -11,6 +17,9 @@ export interface CasePropertyRename {
 export type CasePropertyNameResolver = (
 	caseType: string,
 	property: string,
+) => string | undefined;
+export type CaseEffectPropertyNameResolver = (
+	node: FormCaseEffectRef,
 ) => string | undefined;
 /** Identity resolution is authoritative even for relation steps with no authored type hint. */
 export function relationDestinationCaseType(
@@ -57,9 +66,34 @@ export function mapCasePropertiesInExpression(
 	expression: Expression,
 	resolve: CasePropertyNameResolver,
 	caseTypes: readonly CaseType[],
+	resolveCaseEffect?: CaseEffectPropertyNameResolver,
 ): number {
 	let renamed = 0;
+	const seen = new Set<FormNodeRef>();
+	const rewriteOnce = (node: FormNodeRef) => {
+		const target = node.kind === "form-child-path" ? node.anchor : node;
+		if (
+			target.kind !== "form-case-effect" ||
+			target.facet.role !== "property" ||
+			seen.has(target)
+		)
+			return;
+		seen.add(target);
+		const name = resolveCaseEffect?.(target);
+		if (name === undefined || name === target.facet.name) return;
+		target.facet.name = name;
+		renamed++;
+	};
 	walkExpressionTerms(expression, (term) => {
+		if (resolveCaseEffect !== undefined) {
+			if (term.kind === "form-node") rewriteOnce(term.node);
+			if (
+				term.kind === "field" ||
+				term.kind === "repeat-row" ||
+				term.kind === "form-node"
+			)
+				for (const filter of term.filters ?? []) rewriteOnce(filter.step);
+		}
 		if (term.kind !== "prop" && term.kind !== "form-case") return;
 		const property =
 			term.kind === "form-case"

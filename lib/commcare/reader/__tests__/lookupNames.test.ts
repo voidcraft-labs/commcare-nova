@@ -6,6 +6,7 @@ import {
 	type SuiteDetailSources,
 	suiteFormScope,
 	suiteMenuScope,
+	suiteSearchScope,
 } from "../../hq/suiteDetailSources";
 import { wireTable } from "../../lookup/__tests__/lookupWireCorpus";
 import { lookupWireNaming } from "../../lookup/naming";
@@ -17,6 +18,44 @@ import {
 	inputFor,
 	mirrorMenu,
 } from "./novaExport";
+
+it("uses reachable Search declarations for import and the selected entry for Preview", () => {
+	const id = "item-list:wards";
+	const source = `jr://fixture/${id}`;
+	const declaration = `<instance id="${id}" src="${source}" />`;
+	const prompts = (module: number) => `<session><query>
+		<prompt key="district"><display><text><locale id="search_property.m${module}.district" /></text></display></prompt>
+	</query></session>`;
+	const requested = new Map([[suiteSearchScope(0), new Set([id])]]);
+	const suite = (inlineDeclaration: string) => `<suite>
+		<remote-request><command id="search_command.m0" />${declaration}${prompts(0)}</remote-request>
+		<entry><command id="m1-f0" />${inlineDeclaration}${prompts(0)}</entry>
+		<entry><command id="m0-f0" />${prompts(2)}</entry>
+	</suite>`;
+	expect(readSuiteDetailSources(suite(declaration), requested)).toEqual(
+		new Map([[suiteSearchScope(0), new Map([[id, source]])]]),
+	);
+	expect(readSuiteDetailSources(suite(""), requested)).toEqual(
+		new Map([[suiteSearchScope(0), new Map([[id, source]])]]),
+	);
+	expect(
+		readSuiteDetailSources(suite(""), requested, undefined, true, "m1-f0"),
+	).toEqual(new Map([[suiteSearchScope(0), new Map([[id, null]])]]));
+	expect(
+		readSuiteDetailSources(
+			suite(""),
+			requested,
+			undefined,
+			true,
+			"search_command.m0",
+		),
+	).toEqual(new Map([[suiteSearchScope(0), new Map([[id, source]])]]));
+	expect(
+		readSuiteDetailSources(suite(""), requested, undefined, true, "m0-f0")?.get(
+			suiteSearchScope(0),
+		),
+	).toBeNull();
+});
 
 async function reading(
 	tag: string,

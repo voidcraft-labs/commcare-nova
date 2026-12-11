@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { v4 as uuidv4 } from "uuid";
+import { useBuilderLanguage } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { Button } from "@/components/shadcn/button";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
@@ -10,7 +11,11 @@ import { CASE_LOADING_FORM_TYPES } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
-import { parentCaseConstraint } from "@/lib/preview/caseSelectionNavigation";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	parentCaseConstraint,
+	previewCaseSelectionPath,
+} from "@/lib/preview/caseSelectionNavigation";
 import { loadSearchResultsSnapshotAction } from "@/lib/preview/engine/caseDataBinding";
 import {
 	blueprintRevisionDigest,
@@ -28,8 +33,9 @@ import {
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
-import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
+import { documentDigest } from "@/lib/preview/hooks/useDocumentDigest";
+import { usePreviewEntryAutoCases } from "@/lib/preview/hooks/usePreviewEntryAutoCases";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import {
 	usePreviewStandingSearchesForEntry,
@@ -39,9 +45,11 @@ import { useRegistrationReturnSearch } from "@/lib/preview/hooks/useRegistration
 import { useReloadableResource } from "@/lib/preview/hooks/useReloadableResource";
 import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
 import {
+	dependentMenuSelectionUuids,
 	previewCaseListReturn,
 	previewMenuCaseContext,
 	previewSearchAgainReturn,
+	searchListParentCase,
 } from "@/lib/preview/menuProjection";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import {
@@ -50,7 +58,9 @@ import {
 	startingSearchOutcome,
 	startingSearchRequest,
 } from "@/lib/preview/registrationReturnSearch";
+import { runtimeMessage } from "@/lib/preview/runtimeMessages";
 import { standingSearchResponseStatus } from "@/lib/preview/standingSearchRunAgain";
+import { searchResultsDocument } from "@/lib/preview/workerModule";
 import { useNavigate } from "@/lib/routing/hooks";
 import {
 	pushBuilderHistory,
@@ -63,11 +73,13 @@ import {
 	usePreviewCaseTarget,
 	usePreviewDevice,
 	usePreviewEntryPointLaunch,
+	usePreviewHasLocalCases,
 	usePreviewMenuCaseSelections,
 	usePreviewPersonaUuid,
 	usePreviewResumedDraft,
 	usePreviewSessionId,
 	useSetPreviewCaseTarget,
+	useSetPreviewMenuCaseSelection,
 	useSetPreviewSelectedCase,
 } from "@/lib/session/hooks";
 import { manualSearch } from "@/lib/session/previewSearchState";
@@ -78,6 +90,10 @@ import { CaseListRegistrationRefusal } from "./CaseListRegistrationRefusal";
 import { CaseListScreen } from "./CaseListScreen";
 import { FormScreen } from "./FormScreen";
 import { FORM_PRIMARY_ACTION_CLS } from "./formActionButtonStyles";
+import {
+	previewEarlierListAgain,
+	previewListsChosenAfter,
+} from "./moduleScreenNavigation";
 
 type Screen = Extract<PreviewScreen, { type: "form" }>;
 interface FormEntryScreenProps {
@@ -108,6 +124,16 @@ export function FormEntryScreen({
 	const access = useAccessPhase();
 	const documentState = useBlueprintDocApi().getState();
 	const target = usePreviewCaseTarget();
+	const menus = usePreviewMenuCaseSelections();
+	const carried = previewMenuCaseContext(
+		{ ...doc, caseTypes: doc.caseTypes ?? [] },
+		screen.moduleUuid,
+		menus,
+	).selectedCase;
+	const hasCarriedSelection =
+		carried?.firstMenuSupplier !== undefined ||
+		carried?.recordSelection !== undefined;
+	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
@@ -116,6 +142,31 @@ export function FormEntryScreen({
 		screen.moduleUuid,
 		screen.formUuid,
 	);
+	const navigate = useNavigate();
+	const { language } = useBuilderLanguage();
+	/* The link stopped at its menu's query step: that Search screen refused
+	 * data the worker's device lacks as the launch rebuilt it, so the form
+	 * never opens and its place shows the refusal. Back ends the link's task
+	 * and returns to the menu. */
+	if (
+		mode === "preview" &&
+		target?.formUuid === screen.formUuid &&
+		target.searchRefusal !== undefined
+	)
+		return (
+			<PreviewDataRefusalPanel
+				surface="search"
+				reason={target.searchRefusal}
+				moduleUuid={screen.moduleUuid}
+				action={{
+					label: runtimeMessage(language, "back"),
+					onClick: () => {
+						session.setState({ previewCaseTarget: undefined });
+						navigate.openModule(screen.moduleUuid);
+					},
+				}}
+			/>
+		);
 	if (
 		mode === "preview" &&
 		resumed?.formUuid === screen.formUuid &&
@@ -172,6 +223,10 @@ export function FormEntryScreen({
 		mode !== "preview" ||
 		!(
 			walks ||
+			(target?.formUuid === screen.formUuid &&
+				target.recordSelection !== undefined) ||
+			hasCarriedSelection ||
+			hasLocalCases ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)
 		)
@@ -204,21 +259,24 @@ function ConfiguredFormEntry({
 	const persona = usePreviewPersonaUuid();
 	const device = usePreviewDevice();
 	const current = usePreviewCaseTarget();
+	const entryPoint = usePreviewEntryPointLaunch();
 	const setTarget = useSetPreviewCaseTarget();
 	const setSelectedCase = useSetPreviewSelectedCase();
+	const setMenuSelection = useSetPreviewMenuCaseSelection();
 	const setSearchState = useSetPreviewStandingSearchState();
 	/* The submissions this run's device holds, read when the opening is
 	 * asked for: a later submission changes no opening already loaded. */
-	const unsyncedEntries = () => {
+	const receiptRange = () => {
 		const held = session.getState().previewUnsyncedEntries;
-		return held?.run === run ? [...held.keys] : [];
+		return held?.run === run
+			? { generation: held.generation, last: held.last }
+			: undefined;
 	};
 	const navigate = useNavigate();
 	const session = useBuilderSessionApi();
 	const target = current?.formUuid === screen.formUuid ? current : undefined;
 	const entrySupplies = target?.entrySupplies;
 	const caseListSearchText = target?.caseListSearchText;
-	const entryPoint = usePreviewEntryPointLaunch();
 	const standingSearches = usePreviewStandingSearchesForEntry();
 	const direct =
 		target?.openedByLink ||
@@ -284,11 +342,7 @@ function ConfiguredFormEntry({
 		[menuSource, screen.moduleUuid, selections],
 	);
 	const form = doc.forms[screen.formUuid];
-	const boundedFlatClose = authoredBoundedFlatSelection(
-		doc,
-		screen.moduleUuid,
-		screen.formUuid,
-	);
+	const menu = menuWithInheritedCaseSettings(doc, screen.moduleUuid);
 	// A second entry keeps its own choices, as a form with its own does.
 	const ownChoices = entrySelectionSettings(form) !== undefined;
 	const held = ownChoices
@@ -302,7 +356,7 @@ function ConfiguredFormEntry({
 		!ownChoices &&
 		form !== undefined &&
 		CASE_LOADING_FORM_TYPES.has(form.type) &&
-		doc.modules[screen.moduleUuid]?.caseListConfig?.selection === undefined &&
+		menu?.caseListConfig?.selection === undefined &&
 		!entryWalksChoices(doc, screen.formUuid);
 	const autoParentCase = useMemo(
 		() =>
@@ -316,10 +370,13 @@ function ConfiguredFormEntry({
 		[autoSelect, doc, screen.moduleUuid, menuCaseContext.parentCase],
 	);
 	const restoreScopeKey = useRestoreScopeKey(persona);
-	const autoCases = useCases({
+	const autoCases = usePreviewEntryAutoCases({
+		doc,
+		moduleUuid: screen.moduleUuid,
 		appId: app,
-		caseType: autoSelect ? doc.modules[screen.moduleUuid]?.caseType : undefined,
+		enabled: autoSelect,
 		parentCase: autoParentCase,
+		menuSelections: selections,
 		requestScopeKey: `${screen.moduleUuid}\u0000${screen.formUuid}\u0000${restoreScopeKey}`,
 	});
 	const autoRow =
@@ -337,20 +394,54 @@ function ConfiguredFormEntry({
 		!autoSelect ||
 		(autoCases.state.kind !== "loading" && autoCases.state.kind !== "idle");
 	const bound = held ?? autoBound;
-	const linkedChoices = target?.openedByLink ? target.entryChoices : undefined;
+	const endpointOpenedForm =
+		entryPoint?.location.kind === "form" &&
+		entryPoint.location.formUuid === screen.formUuid &&
+		entryPoint.location.moduleUuid === screen.moduleUuid;
+	const linkedChoices =
+		target?.openedByLink || endpointOpenedForm
+			? target?.entryChoices
+			: undefined;
+	const androidEntryPoint =
+		endpointOpenedForm && linkedChoices?.length
+			? entryPoint.androidOpening
+			: undefined;
+	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
+	const recordSelection =
+		target?.recordSelection ?? menuCaseContext.selectedCase?.recordSelection;
+	const selectingMenu =
+		recordSelection?.sourceModule ?? firstMenuSupplier ?? screen.moduleUuid;
 	const parentChoices = useMemo(() => {
 		const chosen: Record<string, string[]> = {};
-		const seen = new Set([screen.moduleUuid]);
-		let parent = doc.modules[screen.moduleUuid]?.parentCaseModuleUuid;
-		while (parent && !seen.has(parent)) {
-			seen.add(parent);
-			const selected = selections[parent];
+		for (const { detail } of previewCaseSelectionPath(doc, selectingMenu).slice(
+			0,
+			-1,
+		)) {
+			const selected = selections[detail];
 			if (selected?.cases.length)
-				chosen[parent] = selected.cases.map((row) => row.caseId);
-			parent = doc.modules[parent]?.parentCaseModuleUuid;
+				chosen[detail] = selected.cases.map((row) => row.caseId);
 		}
 		return chosen;
-	}, [doc, screen.moduleUuid, selections]);
+	}, [doc, selectingMenu, selections]);
+	const androidLookup = useMemo(
+		() =>
+			[
+				...Object.keys(parentChoices).flatMap((menu) =>
+					(selections[menu]?.cases ?? []).flatMap((row) =>
+						row.androidLookup ? [row.androidLookup] : [],
+					),
+				),
+				...(bound ?? []).flatMap((row) =>
+					"androidLookup" in row && row.androidLookup
+						? [row.androidLookup]
+						: [],
+				),
+			].filter(
+				(lookup, index, all) =>
+					all.findIndex((other) => other.receipt === lookup.receipt) === index,
+			),
+		[parentChoices, selections, bound],
+	);
 	const token = useMemo(
 		() => ({
 			app,
@@ -362,7 +453,11 @@ function ConfiguredFormEntry({
 			bound,
 			autoSettled,
 			parentChoices,
+			firstMenuSupplier,
+			recordSelection,
 			linkedChoices,
+			androidEntryPoint,
+			androidLookup,
 			searchFrames,
 			caseListSearchText,
 			entrySupplies,
@@ -377,7 +472,11 @@ function ConfiguredFormEntry({
 			bound,
 			autoSettled,
 			parentChoices,
+			firstMenuSupplier,
+			recordSelection,
 			linkedChoices,
+			androidEntryPoint,
+			androidLookup,
 			searchFrames,
 			caseListSearchText,
 			entrySupplies,
@@ -421,9 +520,13 @@ function ConfiguredFormEntry({
 							...searchFrames.references.map((frame) => frame.menu),
 							...searchFrames.replays.map((replay) => replay.menu),
 						]) {
+							/* Each menu's Search ran on its own document
+							 * (`workerModule.ts::searchResultsDocument`). */
 							const status = standingSearchResponseStatus(
 								standingSearches[menu],
-								blueprintDigest,
+								await documentDigest(
+									searchResultsDocument(doc, menu, screen.moduleUuid).doc,
+								),
 								runsAgain,
 							);
 							if (status.kind === "running-again") return { kind: "loading" };
@@ -438,9 +541,14 @@ function ConfiguredFormEntry({
 					}
 					const calculationSearches = searchFrames?.references.slice();
 					if (!stored && calculationSearches && searchFrames?.replays.length) {
-						const blueprint = toRscSerializableDoc(doc);
 						for (const { menu, search } of searchFrames.replays) {
-							const mod = doc.modules[menu];
+							/* The document the menu's Results list ran its Search on. */
+							const listed = searchResultsDocument(
+								doc,
+								menu,
+								screen.moduleUuid,
+							);
+							const mod = listed.menu;
 							/* The cases the worker chose on the list the earlier
 							 * response served, which Web Apps keeps confirmed. */
 							const chosen =
@@ -458,17 +566,17 @@ function ConfiguredFormEntry({
 								moduleUuid: menu,
 								caseType: mod.caseType,
 								formUuid: screen.formUuid,
-								blueprint,
+								blueprint: toRscSerializableDoc(listed.doc),
 								caseListConfig: mod.caseListConfig,
 								excludedOwnerIdsExpression:
 									mod.caseSearchConfig?.excludedOwnerIds,
 								inputValues: { ...search.answers },
 								csqlRuntime: search.deviceValues?.value,
-								parentCase: parentCaseConstraint(
-									doc,
+								parentCase: searchListParentCase(
+									menuSource,
 									menu,
-									previewMenuCaseContext(menuSource, menu, selections)
-										.parentCase,
+									selections,
+									screen.moduleUuid,
 								),
 								viewerTimeZone: viewerTimeZone(),
 								personaUuid: persona,
@@ -494,13 +602,17 @@ function ConfiguredFormEntry({
 						}
 					}
 					if (!stored && calculationSearches && searchFrames?.returns.length) {
-						const blueprint = toRscSerializableDoc(doc);
 						for (const {
 							menu,
 							search,
 							run: starting,
 						} of searchFrames.returns) {
-							const mod = doc.modules[menu];
+							const listed = searchResultsDocument(
+								doc,
+								menu,
+								screen.moduleUuid,
+							);
+							const mod = listed.menu;
 							if (starting.kind === "refused")
 								return { kind: "data-refused", reason: starting.reason };
 							if (starting.kind === "unavailable")
@@ -517,16 +629,16 @@ function ConfiguredFormEntry({
 									moduleUuid: menu,
 									caseType: mod.caseType,
 									formUuid: screen.formUuid,
-									blueprint,
+									blueprint: toRscSerializableDoc(listed.doc),
 									caseListConfig: mod.caseListConfig,
 									excludedOwnerIdsExpression:
 										mod.caseSearchConfig?.excludedOwnerIds,
 									...startingSearchRequest(doc, menu, starting),
-									parentCase: parentCaseConstraint(
-										doc,
+									parentCase: searchListParentCase(
+										menuSource,
 										menu,
-										previewMenuCaseContext(menuSource, menu, selections)
-											.parentCase,
+										selections,
+										screen.moduleUuid,
 									),
 									viewerTimeZone: viewerTimeZone(),
 									personaUuid: persona,
@@ -561,8 +673,12 @@ function ConfiguredFormEntry({
 							...(stored
 								? { previous: stored.binding.evidence, restore: true as const }
 								: {
-										bound: bound?.map((choice) => choice.caseId),
+										...(recordSelection
+											? { recordSelection }
+											: { bound: bound?.map((choice) => choice.caseId) }),
+										firstMenuSupplier,
 										parentChoices,
+										...(androidLookup.length && { androidLookup }),
 										calculationSearches,
 										caseListSearchText,
 										entrySupplies: entrySupplies && {
@@ -573,9 +689,8 @@ function ConfiguredFormEntry({
 											selection: row.selectionUuid,
 											caseId: row.caseId,
 										})),
-										...(!boundedFlatClose && {
-											afterSubmission: unsyncedEntries(),
-										}),
+										androidEntryPoint,
+										receiptRange: receiptRange(),
 									}),
 						},
 						device,
@@ -650,35 +765,103 @@ function ConfiguredFormEntry({
 	const failure =
 		choiceFailure ??
 		(initial.state.kind !== "ready" ? initial.state : undefined);
-	if (failure?.kind === "record-unavailable")
+	if (
+		failure?.kind === "record-unavailable" ||
+		failure?.kind === "record-not-selectable"
+	) {
+		const refused =
+			failure.kind === "record-not-selectable" ? failure : undefined;
+		const earlier = refused?.refused === "parent";
+		/* Back to the list the refused record was chosen on: a form step's
+		 * list where the worker chose it inside the form, the earlier list
+		 * with that choice and every choice made under it dropped where a
+		 * parent was refused, asking for its case again on the way to this
+		 * form (`moduleScreenNavigation.ts::previewEarlierListAgain`), and the
+		 * form's own list otherwise. */
+		const chooseAnother = () => {
+			if (refused?.refused === "form-step") {
+				if (choiceFailure) setChoiceFailure(undefined);
+				else restart();
+				return;
+			}
+			setSelectedCase(undefined);
+			const formLocation = {
+				moduleUuid: screen.moduleUuid,
+				formUuid: screen.formUuid,
+			};
+			const caseTarget = session.getState().previewCaseTarget;
+			if (refused && earlier) {
+				setMenuSelection(refused.menu, undefined);
+				for (const below of dependentMenuSelectionUuids(
+					menuSource,
+					refused.menu,
+				))
+					setMenuSelection(below, undefined);
+			}
+			if (refused && earlier) {
+				const again = previewEarlierListAgain({
+					target: caseTarget,
+					form: formLocation,
+					list: refused.menu,
+					laterLists: refused.laterLists,
+					opensOnChosenCase: (bound?.length ?? 0) > 0,
+				});
+				setTarget(again.target);
+				session.getState().setPreviewParentCaseRequest(again.request);
+				navigate.replace(again.location);
+				return;
+			}
+			const back = previewCaseListReturn(caseTarget, formLocation);
+			setTarget(back.target);
+			navigate.replace({ kind: "cases", moduleUuid: back.moduleUuid });
+		};
 		return (
 			<div className="flex h-full flex-col items-center justify-center gap-4 px-6">
 				<div role="status" className="max-w-xs space-y-2 text-center">
-					<h3 className="text-sm font-medium text-nova-text">
-						This record is no longer available
-					</h3>
-					<p className="text-sm text-nova-text-muted">
-						The record may have changed or moved out of this worker's access.
-						Another record can be selected to continue.
-					</p>
+					{refused && earlier ? (
+						<>
+							<h3 className="text-sm font-medium text-nova-text">
+								Web Apps couldn't select an earlier record
+							</h3>
+							<p className="text-sm text-nova-text-muted">
+								{refused.filterDraws
+									? "Web Apps checks each record chosen on the way to this form against its list's filter again, and the record chosen on an earlier list didn't pass this time. That list's filter uses random() or uuid(), which draw a new value on every check. You can choose another record on that list."
+									: "Web Apps checks each record chosen on the way to this form against its list's filter again, and the record chosen on an earlier list no longer passes it. The record may have changed since that list loaded. You can choose another record on that list."}
+							</p>
+						</>
+					) : refused ? (
+						<>
+							<h3 className="text-sm font-medium text-nova-text">
+								Web Apps couldn't select this record
+							</h3>
+							<p className="text-sm text-nova-text-muted">
+								{refused.filterDraws
+									? "Web Apps checks a chosen record against the list's filter again, and this record didn't pass this time. This filter uses random() or uuid(), which draw a new value on every check. Another record can be selected to continue."
+									: "Web Apps checks a chosen record against the list's filter again, and this record no longer passes it. The record may have changed since the list loaded. Another record can be selected to continue."}
+							</p>
+						</>
+					) : (
+						<>
+							<h3 className="text-sm font-medium text-nova-text">
+								This record is no longer available
+							</h3>
+							<p className="text-sm text-nova-text-muted">
+								The record may have changed or moved out of this worker's
+								access. Another record can be selected to continue.
+							</p>
+						</>
+					)}
 				</div>
 				<button
 					type="button"
 					className={FORM_PRIMARY_ACTION_CLS}
-					onClick={() => {
-						setSelectedCase(undefined);
-						const back = previewCaseListReturn(
-							session.getState().previewCaseTarget,
-							{ moduleUuid: screen.moduleUuid, formUuid: screen.formUuid },
-						);
-						setTarget(back.target);
-						navigate.replace({ kind: "cases", moduleUuid: back.moduleUuid });
-					}}
+					onClick={chooseAnother}
 				>
 					Choose another record
 				</button>
 			</div>
 		);
+	}
 	/* The Search the form stood on cannot supply it. Where it is gone, ran on
 	 * an app it could not run again for, or is not the Search the form names,
 	 * reopening would name it again, so the worker runs that menu's Search
@@ -696,9 +879,34 @@ function ConfiguredFormEntry({
 					onClick={() => {
 						if (searchAgain) setSearchState(failure.menu, manualSearch());
 						setSelectedCase(undefined);
+						const caseTarget = session.getState().previewCaseTarget;
+						const formLocation = {
+							moduleUuid: screen.moduleUuid,
+							formUuid: screen.formUuid,
+						};
+						/* A Search run on an earlier list on the way to this form
+						 * is run there again as that list asked for its case. */
+						const laterLists = previewListsChosenAfter(
+							menuSource.doc,
+							screen.moduleUuid,
+							failure.menu,
+						);
+						if (laterLists !== undefined) {
+							const again = previewEarlierListAgain({
+								target: caseTarget,
+								form: formLocation,
+								list: failure.menu,
+								laterLists,
+								opensOnChosenCase: (bound?.length ?? 0) > 0,
+							});
+							setTarget(again.target);
+							session.getState().setPreviewParentCaseRequest(again.request);
+							navigate.replace(again.location);
+							return;
+						}
 						const back = previewSearchAgainReturn(
-							session.getState().previewCaseTarget,
-							{ moduleUuid: screen.moduleUuid, formUuid: screen.formUuid },
+							caseTarget,
+							formLocation,
 							failure.menu,
 						);
 						setTarget(back.target);
@@ -759,7 +967,11 @@ function ConfiguredFormEntry({
 						viewerTimeZone: viewerTimeZone(),
 						navigationWidth: withNavigationWidth(device).windowWidth,
 						previous: opening.binding.evidence,
-						choice: { selection: next.selectionUuid, caseId: row.caseId },
+						choice: {
+							selection: next.selectionUuid,
+							caseId: row.caseId,
+							androidLookup: row.androidLookup,
+						},
 					},
 					device,
 				);
@@ -816,7 +1028,19 @@ function ConfiguredFormEntry({
 					current
 					entryStep={{
 						...next,
+						command: {
+							kind: "form",
+							module: screen.moduleUuid,
+							form: screen.formUuid,
+						},
+						opening: {
+							entry: opening.entry,
+							blueprintDigest: opening.blueprintDigest,
+							evidence: opening.binding.evidence,
+						},
 						sessionData: projection.sessionData,
+						caseListLookupCounts: projection.caseListLookupCounts,
+						selectedCases: projection.selectedCases,
 						onChoose: (row, automatic) => {
 							void choose(row, automatic);
 						},

@@ -1,4 +1,6 @@
-import type { PersistableDoc } from "./blueprint";
+import { menuEmittedAdvanced } from "./advancedEntryDatums";
+import { advancedMenuChainIndex } from "./advancedModule";
+import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import {
 	type CaseRelation,
 	CaseRelationCatalog,
@@ -6,6 +8,7 @@ import {
 } from "./caseRelations";
 import type { RelationPath, RelationStep } from "./expression/types";
 import { walkExpression } from "./expression/walk";
+import { entrySelectionSettings } from "./formEntryCases";
 import { ownRecordValue } from "./records";
 import {
 	type ExpressionCarrierRef,
@@ -18,6 +21,50 @@ interface OwnedRelation {
 	edge: CaseRelation;
 	/** Evidence that the receiving HQ editor can independently change. */
 	written?: true;
+}
+
+/** Manual choices prove the type selected at either end. The named index
+ * in the built entry does not test its stored relationship kind. */
+export function caseChoiceRelations(
+	choices: ReturnType<typeof entrySelectionSettings>,
+): OwnedRelation[] {
+	const result: OwnedRelation[] = [];
+	const chosen = new Map<Uuid, string>();
+	for (const choice of choices ?? []) {
+		if (choice.source.kind !== "choose") continue;
+		const under = choice.source.under;
+		const parent = under && chosen.get(under.selection);
+		if (under && parent)
+			result.push({
+				origin: choice.caseType,
+				edge: { identifier: under.identifier, targetType: parent },
+				written: true,
+			});
+		chosen.set(choice.uuid, choice.caseType);
+	}
+	return result;
+}
+
+/** The index a menu's parent selection follows from its case to the parent
+ * menu's. An advanced menu's loads follow the one its print names
+ * (`advancedEntryDatums.ts::advancedLoadChain`); any other menu names its
+ * held link, or `parent`. */
+function parentSelectionIndex(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	childType: string,
+	parentType: string,
+): string {
+	if (menuEmittedAdvanced(doc, moduleUuid)) {
+		const index = advancedMenuChainIndex(
+			doc,
+			moduleUuid,
+			childType,
+			parentType,
+		);
+		if (index.kind === "one") return index.identifier;
+	}
+	return doc.modules[moduleUuid]?.parentCaseLink?.identifier ?? "parent";
 }
 
 /** Each observation names both ends of an index. A qualifier after an
@@ -66,7 +113,18 @@ export function carrierCaseRelations(
 		if (module.caseType !== undefined && parent !== undefined)
 			edges.push({
 				origin: module.caseType,
-				edge: { identifier: "parent", targetType: parent },
+				edge: {
+					identifier: parentSelectionIndex(
+						doc as BlueprintDoc,
+						uuid,
+						module.caseType,
+						parent,
+					),
+					targetType: parent,
+					...(module.heldKind !== "advanced" && {
+						relationship: "child" as const,
+					}),
+				},
 				written: true,
 			});
 		for (const column of module.caseListConfig?.columns ?? [])
@@ -76,6 +134,7 @@ export function carrierCaseRelations(
 			if (input.kind === "simple") path(module.caseType, input.via);
 	} else if (form !== undefined) {
 		entity = "form";
+		edges.push(...caseChoiceRelations(entrySelectionSettings(form)));
 		for (const operation of form.caseOperations ?? []) {
 			const origin =
 				operation.action === "own"
@@ -155,9 +214,7 @@ export function caseRelationsForReadBack(
 					(one) =>
 						one.targetType === edge.targetType &&
 						(edge.relationship === undefined ||
-							one.relationship === edge.relationship ||
-							(one.relationship === undefined &&
-								edge.relationship === "child")),
+							one.relationship === edge.relationship),
 				)
 			)
 				result.note(type.name, edge);

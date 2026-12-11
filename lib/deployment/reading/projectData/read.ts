@@ -7,11 +7,15 @@ import "server-only";
  * decision is `index.ts`'s; this file only reads.
  */
 
-import { isDeepStrictEqual } from "node:util";
+import { sql } from "kysely";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
-import { readHqSourceFlag } from "@/lib/commcare/client";
+import {
+	createHqSourceFlagReader,
+	readHqSourceFlag,
+} from "@/lib/commcare/client";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
+import { HQ_LOOKUP_INLINE_READ_MAX_ROWS } from "@/lib/commcare/hq/bounds";
 import { classifyHqFailure, type HqFailure } from "@/lib/commcare/hq/failure";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { readHqPlaceInventory } from "@/lib/commcare/hq/locationInventory";
@@ -27,7 +31,11 @@ import type { ConditionalFactory } from "@/lib/commcare/xpath/instanceSources";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
 import { getAppDb } from "@/lib/db/pg";
 import { projectRoleFor } from "@/lib/db/projectMembership";
-import { normalizedHqAppSource } from "@/lib/deployment/hqSourceBaseline";
+import {
+	hqSourceBaselineText,
+	normalizedHqAppSource,
+	sourceRequestsSearchIndexing,
+} from "@/lib/deployment/hqSourceBaseline";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { recordFromEntries } from "@/lib/domain/records";
 import { readLookupFixtureDataInTransaction } from "@/lib/lookup/fixtureSnapshot";
@@ -51,6 +59,7 @@ import { Pieces } from "../pieces";
 import {
 	assembleReadingProjectData,
 	type ReadingPlacesRead,
+	type ReadingProjectAnswers,
 	type ReadingProjectData,
 	rowsToMeasure,
 } from "./index";
@@ -69,6 +78,7 @@ export interface ReadingProjectSide {
 		readonly projectRevision: LookupRevision;
 		readonly definitions: readonly LookupTableDefinition[];
 		readonly rowsByTable: Readonly<Record<string, readonly LookupFixtureRow[]>>;
+		readonly managedDigests?: ReadingProjectAnswers["managedDigests"];
 	}>;
 	/** The apps that reference each table, by table id. */
 	readonly referencingApps: (
@@ -140,6 +150,35 @@ export function postgresProjectSide(input: {
 						wanted.has(definition.tag),
 					);
 					const tableIds = definitions.map((definition) => definition.id);
+					const managedIds = definitions
+						.filter((t) => t.hq?.managedBy === "commcare-hq")
+						.map((t) => t.id);
+					const managed = managedIds.length
+						? await tx
+								.selectFrom("lookup_tables")
+								.select([
+									"id",
+									// Read only the bounded inline inventory. Row contents have a
+									// separate digest, but retain source IDs and ranks independently.
+									"row_count as rowCount",
+									sql<[string | null, number | null][] | null>`CASE WHEN
+										active_generation_id IS NULL AND row_count <= ${HQ_LOOKUP_INLINE_READ_MAX_ROWS}
+										THEN (
+											SELECT COALESCE(jsonb_agg(jsonb_build_array(r.hq_row_id, r.hq_sort_key)
+												ORDER BY r.order_key, r.id), '[]'::jsonb)
+											FROM lookup_rows r
+											WHERE r.project_id = lookup_tables.project_id AND r.table_id = lookup_tables.id
+										)
+									END`.as("rowIdentities"),
+									sql<string | null>`hq_canonical->>'digest'`.as("digest"),
+									sql<string | null>`hq_canonical->>'definitionDigest'`.as(
+										"definitionDigest",
+									),
+								])
+								.where("project_id", "=", projectId)
+								.where("id", "in", managedIds)
+								.execute()
+						: [];
 					const fixture = await readLookupFixtureDataInTransaction(
 						tx,
 						projectId,
@@ -150,6 +189,9 @@ export function postgresProjectSide(input: {
 						projectId,
 						projectRevision: all.projectRevision,
 						definitions,
+						managedDigests: recordFromEntries(
+							managed.map(({ id, ...digests }) => [id, digests]),
+						),
 						rowsByTable: recordFromEntries(fixture.rowsByTable),
 					};
 				});
@@ -233,7 +275,34 @@ export function mayUseProjectFactory(source: string | HqAppSource): boolean {
 					)
 				)
 					return true;
+				const search = menu.search_config;
+				if (
+					isJsonObject(search) &&
+					Array.isArray(search.properties) &&
+					search.properties.some((prompt: unknown) => {
+						const itemset = isJsonObject(prompt) ? prompt.itemset : undefined;
+						return (
+							isJsonObject(itemset) &&
+							[itemset.label, itemset.value, itemset.sort].some(
+								possibleInstance,
+							)
+						);
+					})
+				)
+					return true;
 				if (!isJsonObject(menu.case_details)) return false;
+				const short = menu.case_details.short;
+				if (
+					isJsonObject(short) &&
+					short.lookup_enabled === true &&
+					(possibleInstance(short.lookup_field_template) ||
+						(Array.isArray(short.lookup_extras) &&
+							short.lookup_extras.some(
+								(extra: unknown) =>
+									isJsonObject(extra) && possibleInstance(extra.value),
+							)))
+				)
+					return true;
 				return [menu.case_details.short, menu.case_details.long].some(
 					(detail) =>
 						isJsonObject(detail) &&
@@ -306,7 +375,8 @@ export function sourceFactoryReads(input: {
 		return (
 			"normalized" in before &&
 			"normalized" in current &&
-			isDeepStrictEqual(before.normalized, current.normalized)
+			hqSourceBaselineText(before.normalized) ===
+				hqSourceBaselineText(current.normalized)
 		);
 	};
 	const detailReads = new Map<string, Set<string>>();
@@ -456,6 +526,7 @@ export async function readReadingProjectData(input: {
 	/** `always` reads places whatever the source's text says. */
 	readonly places: "when-source-reads" | "always";
 	/** The caller's way to stop early, joined to each read's own deadline. */
+	readonly readFlag?: ReturnType<typeof createHqSourceFlagReader>;
 	readonly cancel?: AbortSignal;
 }): Promise<
 	| { readonly kind: "read"; readonly data: ReadingProjectData }
@@ -475,6 +546,10 @@ export async function readReadingProjectData(input: {
 	const factoryReads = sourceFactoryReads(input);
 	const pieces = input.pieces ?? new Pieces(cancel);
 	let suiteDetails: Awaited<ReturnType<typeof readWorkingSuiteDetails>>;
+	let projectTables:
+		| Awaited<ReturnType<ReadingProjectSide["tables"]>>
+		| undefined;
+	const detailedTags = new Set<string>();
 	const dependencies = async (
 		listed: Parameters<typeof referencedLookupTags>[0]["listed"],
 	) => {
@@ -482,6 +557,7 @@ export async function readReadingProjectData(input: {
 			...input,
 			listed,
 			pieces,
+			requireRowDetails: (tag: string) => detailedTags.add(tag),
 			observeFactory: factoryReads.observe,
 		};
 		const first = await referencedLookupTags({
@@ -499,9 +575,27 @@ export async function readReadingProjectData(input: {
 			creds,
 			domain,
 			cancel,
-			referencedTags: (listed) => {
+			detailedTags,
+			referencedTags: async (listed) => {
 				gathered = true;
-				return dependencies(listed);
+				const referenced = await dependencies(listed);
+				const candidates = new Map(
+					listed
+						.filter(({ tag }) => referenced.has(tag))
+						.map((table) => [table.tag, table]),
+				);
+				projectTables = await project.tables([...candidates.keys()]);
+				for (const { tag, hq } of projectTables.definitions) {
+					if (
+						hq?.server === input.server &&
+						hq.domain === domain &&
+						hq.remoteId === candidates.get(tag)?.id &&
+						hq.managedBy === "commcare-hq" &&
+						hq.source?.requireRowDetails
+					)
+						detailedTags.add(tag);
+				}
+				return referenced;
 			},
 		});
 		// Even a source using no Project tables can consume a project-scoped
@@ -527,9 +621,30 @@ export async function readReadingProjectData(input: {
 	const factories = await factoryReads.read();
 	if (factories.kind === "failed") return factories;
 	const sourceProjectFactories = factories.facts;
+	let sourceSearchIndexingAvailable: boolean | undefined;
+	if (
+		[input.source, input.alsoSource].some((source) =>
+			sourceRequestsSearchIndexing(source?.raw),
+		)
+	) {
+		const readFlag =
+			input.readFlag ?? createHqSourceFlagReader(creds, domain, { cancel });
+		const flag = await readFlag("large-search-performance");
+		if (flag.kind === "failed") return flag;
+		if (flag.kind === "not-a-member") {
+			return {
+				kind: "failed",
+				failure: {
+					kind: "not-a-member",
+					request: "project-spaces",
+					status: 403,
+				},
+			};
+		}
+		sourceSearchIndexingAvailable = flag.kind === "applied";
+	}
 
-	const tags = lookups.tables.map((read) => read.table.tag);
-	const projectTables = await project.tables(tags);
+	projectTables ??= await project.tables([]);
 	const tableIds = projectTables.definitions.map((definition) => definition.id);
 	const apps = await project.referencingApps(tableIds);
 	const siblings = await project.siblings(tableIds);
@@ -566,6 +681,7 @@ export async function readReadingProjectData(input: {
 		kind: "read",
 		data: {
 			sourceProjectFactories,
+			sourceSearchIndexingAvailable,
 			suiteDetails,
 			...assembleReadingProjectData({
 				origin: { server: input.server, domain },
@@ -578,6 +694,7 @@ export async function readReadingProjectData(input: {
 					projectId: projectTables.projectId,
 					projectRevision: projectTables.projectRevision,
 					definitions: projectTables.definitions,
+					managedDigests: projectTables.managedDigests,
 					rowsByTable: projectTables.rowsByTable,
 					apps,
 					siblings,

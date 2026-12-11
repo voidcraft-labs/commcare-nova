@@ -6,6 +6,7 @@ import type {
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import type {
 	Expression,
+	FormNodeRef,
 	ItextUnit,
 	SlotContextRef,
 	Term,
@@ -64,6 +65,7 @@ export interface FormParseScope {
 	/** The raw-snapshot lift and a reading of CommCare HQ's form supply the
 	 *  physical names a source gave its nodes. */
 	readonly sourceProjection?: FormNodeProjection;
+	readonly sourceNode?: FormNodeRef;
 	readonly authoring?: {
 		readonly resolveFormExactName?: ResolveFieldPath;
 		readonly resolveFormShortName: ResolveFieldPath;

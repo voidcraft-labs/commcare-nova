@@ -30,9 +30,13 @@ import { routeContainsForm } from "@/lib/domain/listedForms";
  * (`workflow.py::WorkflowHelper.get_frame_children`, `_root_module_datums`),
  * and CommCare keeps that case on the first menu when a worker steps back
  * (`CommCareSession.syncState`, `getFirstMissingDatum`), for the next form
- * that asks for a case under the same datum ID. A compatible selection is
- * carried. A command needing a different type or multiplicity receives a
- * placed finding. A static module return also needs the submitting entry
+ * that asks for a case under the same datum ID, whatever type it lists: such
+ * a route is held on both platforms. A destination that asks for that ID as
+ * another number of cases receives a placed finding. Only a list that
+ * chooses several cases sets a number, and no Android runs one
+ * (`platforms.ts`'s `several-cases`), so the destination is judged as Web
+ * Apps meets it wherever the app runs
+ * (`previousTaskProjection.ts::homeSelectionConsumers`). A static module return also needs the submitting entry
  * to supply the datum (`menu-opens-with-first-menu-case`). The
  * pickers, the default and this rule read one answer.
  */
@@ -52,6 +56,7 @@ import {
 	type Module,
 	menuScreenOf,
 	moduleFormsReadSearch,
+	moduleMountsCaseListFormAction,
 	moduleShowsFormsInMenuAbove,
 	postSubmitNotOfferedReason,
 	projectedModulePreorder,
@@ -72,6 +77,7 @@ import {
 	formLinkActionsBuildable,
 	formLinkProjectionContext,
 	frameLeadsWithSelection,
+	matchFrameToSource,
 	moduleFrameActionsBuildable,
 	moduleFrameChildren,
 	owningModuleOf,
@@ -279,11 +285,7 @@ function frameFirstMenuCase(
 		aboveModuleUuid: aboveModuleOf(doc, target.moduleUuid),
 		conflict: [
 			...homeSelectionConsumers(doc, projection.ctx, children).values(),
-		].some((row) =>
-			doc.appSettings?.runsOnlyOn === "web-apps"
-				? row.destinationConflict
-				: row.conflict,
-		),
+		].some((row) => row.destinationConflict),
 	};
 }
 
@@ -347,10 +349,7 @@ export function entryPointSharesFirstMenuCase(
 	}
 	if (!frameLeadsWithSelection(frame)) return undefined;
 	return [...homeSelectionConsumers(doc, projection.ctx, frame).values()].some(
-		(row) =>
-			doc.appSettings?.runsOnlyOn === "web-apps"
-				? row.destinationConflict
-				: row.conflict,
+		(row) => row.destinationConflict,
 	)
 		? { aboveModuleUuid: aboveModuleOf(doc, target.moduleUuid) }
 		: undefined;
@@ -366,17 +365,35 @@ export function entryPointSharesFirstMenuCase(
  * after-submit is in force no return frame is written
  * (`caseListRegistrationReturnOf` gives `own`), and an entry that gives the
  * form no new case of the host's type writes none either.
+ *
+ * `unread` marks a conflict whose shared case the registration's session
+ * holds nothing for: no datum of the form's entry matches it by type
+ * (`_find_best_match`) or carries its ID, so HQ writes it as a read of the
+ * session value under its own ID, which the session lacks. Web Apps answers
+ * the submission with an error once the form is sent, and Android's home
+ * stops at "Error Occurred" there (`proof/formplayer/test_end_of_form.py`,
+ * `proof/android/test_navigation.py`).
  */
 export function caseListReturnFirstMenuCase(
 	doc: BlueprintDoc,
 	hostModuleUuid: Uuid,
-): { readonly conflict: boolean; readonly aboveModuleUuid: Uuid } | undefined {
+):
+	| {
+			readonly conflict: boolean;
+			readonly unread: boolean;
+			readonly aboveModuleUuid: Uuid;
+	  }
+	| undefined {
 	const returnTo = caseListRegistrationReturnOf(doc, hostModuleUuid);
 	if (returnTo === undefined || returnTo.kind === "own") return undefined;
 	const projection = sharedCaseProjection(doc);
 	if (projection === undefined) return undefined;
 	const host = doc.modules[hostModuleUuid];
-	if (host === undefined || !host.caseType || moduleShowsFormsInMenuAbove(host))
+	if (
+		host === undefined ||
+		!host.caseType ||
+		!moduleMountsCaseListFormAction(host)
+	)
 		return undefined;
 	const offered = alwaysOfferedRegistrationOf(doc, hostModuleUuid);
 	if (offered === undefined) return undefined;
@@ -412,13 +429,20 @@ export function caseListReturnFirstMenuCase(
 	if (roots.length === 0) return undefined;
 	const conflict = roots.some(
 		([datum, row]) =>
-			(doc.appSettings?.runsOnlyOn === "web-apps"
-				? row.destinationConflict
-				: row.conflict) ||
+			row.destinationConflict ||
 			(datum.caseType !== host.caseType &&
 				sourceOfFrameSelection(submitting, datum) === undefined),
 	);
-	return { conflict, aboveModuleUuid: aboveModuleOf(doc, hostModuleUuid) };
+	const unread = roots.some(
+		([datum]) =>
+			matchFrameToSource([{ type: "datum", datum }], submitting).unmatched
+				.length > 0 && !submitting.some((source) => source.id === datum.id),
+	);
+	return {
+		conflict,
+		unread,
+		aboveModuleUuid: aboveModuleOf(doc, hostModuleUuid),
+	};
 }
 
 /** The links of `formUuid` whose frames open with the first menu's shared

@@ -8,6 +8,7 @@ import { getAppDb, withAppTx } from "@/lib/db/pg";
 import { reclaimExportBatch } from "@/lib/export/artifacts/store";
 import { reclaimLookupStorageBatch } from "@/lib/lookup/generations/recovery";
 import { reclaimCellStorageBatch } from "@/lib/lookup/largeValues/recovery";
+import { reclaimLookupWorkbookUpload } from "@/lib/lookup/workbookUpload/store";
 import { runMain } from "./lib/main";
 
 const cli = new Command()
@@ -38,6 +39,7 @@ async function main() {
 					async (tx) =>
 						(await reclaimLookupStorageBatch(tx, id)) ||
 						(await reclaimCellStorageBatch(tx, id)) ||
+						(await reclaimLookupWorkbookUpload(tx, id)) ||
 						(await reclaimExportBatch(tx, id)),
 				))
 			)

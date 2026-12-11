@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
@@ -7,6 +8,7 @@ import {
 	lookupSelectDoc,
 } from "@/lib/agent/__tests__/fixtures";
 import { namedFormFixture } from "@/lib/agent/__tests__/namedFormFixture";
+import { noMatchesDoc } from "@/lib/commcare/__tests__/noMatchesWireFixture";
 import { translationUnitsById } from "@/lib/domain";
 import {
 	lookupColumnIdSchema,
@@ -14,6 +16,7 @@ import {
 } from "@/lib/domain/lookupIds";
 import { log } from "@/lib/logger";
 import { parseLookupRevision } from "@/lib/lookup/schema";
+import type { LookupTableDefinition } from "@/lib/lookup/types";
 import { AuthoringInputError, ReadProjectionError } from "../errors";
 import { projectAuthoringReadInContext, type ReadToolName } from "../output";
 
@@ -44,15 +47,19 @@ const services = {
 const serviceName =
 	"{{= instance('services')/services_list/services[code = 'one'][1]/name}}";
 
-async function populatedApp() {
+async function populatedApp(
+	extraTables: readonly LookupTableDefinition[] = [],
+	enableConnect = true,
+) {
+	const definitions = [services, ...extraTables];
 	const h = makeAuthoringHarness(
 		{
 			lookupCatalog: async () => ({
 				projectId: "project-test",
 				projectRevision: parseLookupRevision("1"),
-				definitions: [services],
+				definitions,
 			}),
-			lookupDefinitions: echoLookupDefinitions([services]),
+			lookupDefinitions: echoLookupDefinitions(definitions),
 		},
 		namedFormFixture(
 			[
@@ -67,7 +74,7 @@ async function populatedApp() {
 				{ name: "Learning", forms: [{ name: "Assessment", type: "survey" }] },
 			],
 			// The app becomes a Connect app, which runs on Android alone.
-			{ runsOnlyOn: "android" },
+			{ runsOnlyOn: enableConnect ? "android" : "web-apps" },
 		),
 	);
 	const ok = async (name: string, input: unknown) => {
@@ -218,24 +225,26 @@ async function populatedApp() {
 			},
 		],
 	});
-	await ok("configureConnect", { roles: ["learn"] });
-	await ok("addFields", {
-		moduleUuid: "Learning",
-		formUuid: "Assessment",
-		fields: [
-			{
-				kind: "connect_activity",
-				id: "assessment_result",
-				activity: { kind: "assessment", score: "#form/score" },
-			},
-			{ kind: "int", id: "score", label: "Score" },
-		],
-	});
-	await ok("removeField", {
-		moduleUuid: "Learning",
-		formUuid: "Assessment",
-		fieldUuid: "fixture_placeholder",
-	});
+	if (enableConnect) {
+		await ok("configureConnect", { roles: ["learn"] });
+		await ok("addFields", {
+			moduleUuid: "Learning",
+			formUuid: "Assessment",
+			fields: [
+				{
+					kind: "connect_activity",
+					id: "assessment_result",
+					activity: { kind: "assessment", score: "#form/score" },
+				},
+				{ kind: "int", id: "score", label: "Score" },
+			],
+		});
+		await ok("removeField", {
+			moduleUuid: "Learning",
+			formUuid: "Assessment",
+			fieldUuid: "fixture_placeholder",
+		});
+	}
 	await ok("addLanguage", { language: { language: "fra" } });
 	await ok("setMenuMedia", {
 		items: [
@@ -640,6 +649,28 @@ it("reads a case list item's and a Register button's icons as setMenuMedia takes
 	expect(h.currentDoc()).toEqual(before);
 });
 
+it("reads the addressed icon and shared-file setting on registration after empty Search", async () => {
+	const source = produce(noMatchesDoc(), (doc) => {
+		const slot = doc.modules[doc.moduleOrder[0]]?.caseListRegistrationForm;
+		if (slot?.kind !== "after-empty-search")
+			throw new Error("The fixture has no registration after empty Search.");
+		slot.icon = "nova-icon:register";
+		slot.mediaByLanguage = { eng: { iconAddressOverride: "./clinic.png" } };
+		slot.sharedMediaInAllLanguages = { icon: true };
+	});
+	const h = makeAuthoringHarness({}, source);
+	expect(await h.call("getModule", { moduleUuid: "Patients" })).toMatchObject({
+		caseListRegistrationForm: {
+			kind: "after-empty-search",
+			icon: "register",
+			useDefaultFile: { icon: true },
+			files_by_language: [
+				{ icon: null, icon_address: "./clinic.png", audio_label: null },
+			],
+		},
+	});
+});
+
 it("reads a group's display flags under the names addFields and editField take", async () => {
 	const h = await populatedApp();
 	const added = await h.call("addFields", {
@@ -840,4 +871,319 @@ it("reads captured-file case writes through both form and operation reads", asyn
 	).toMatchObject({ ok: true });
 	const result = await h.call("getCaseOperations", { formUuid: "Visit" });
 	expect(JSON.stringify(result)).toContain("capture-link(#form/portrait)");
+});
+
+it.each([false, true])(
+	"edits a Search choice path using the expressions returned by getModule (translation key %s)",
+	async (labelAsTranslationId) => {
+		const h = await populatedApp([], !labelAsTranslationId);
+		const field = {
+			kind: "simple",
+			type: "select",
+			name: "client_name",
+			label: "Client name",
+			property: "case_name",
+			options: {
+				kind: "query",
+				tableId: services.id,
+				rows: "instance('item-list:services')/services_list/services/code[. = 'one']",
+				rowLabel: ".",
+				rowValue: ".",
+				rowSort: ".",
+				...(labelAsTranslationId && { labelAsTranslationId: true }),
+			},
+		};
+		expect(
+			await h.call("addSearchInputs", {
+				moduleUuid: "Clients",
+				searchInputs: [field],
+			}),
+		).toMatchObject({ ok: true });
+		const read = async () => {
+			const result = z
+				.object({
+					case_list_config: z.object({
+						searchInputs: z.array(
+							z.object({
+								uuid: z.string(),
+								name: z.string(),
+								label: z.string(),
+								options: z.unknown().optional(),
+							}),
+						),
+					}),
+				})
+				.parse(await h.call("getModule", { moduleUuid: "Clients" }));
+			const saved = result.case_list_config.searchInputs.find(
+				({ name }) => name === field.name,
+			);
+			if (!saved)
+				throw new Error("The calculated Search choices were not returned.");
+			return saved;
+		};
+		const before = await read();
+		const options = z
+			.object({
+				rows: z.string(),
+				rowLabel: z.string(),
+				rowValue: z.string(),
+				rowSort: z.string(),
+			})
+			.passthrough()
+			.parse(before.options);
+		expect(options.rows).toContain("services");
+		expect(options.rowValue).toBe(".");
+		expect(options.labelAsTranslationId).toBe(
+			labelAsTranslationId || undefined,
+		);
+		expect(
+			await h.call("updateSearchInput", {
+				moduleUuid: "Clients",
+				searchInputUuid: before.uuid,
+				searchInput: { ...field, label: "Choose a client name", options },
+			}),
+		).toMatchObject({ ok: true });
+		expect(await read()).toEqual({ ...before, label: "Choose a client name" });
+		await expect(
+			h.call("updateSearchInput", {
+				moduleUuid: "Clients",
+				searchInputUuid: before.uuid,
+				searchInput: {
+					...field,
+					options: {
+						...options,
+						rows: "instance('search-input:results:another_query')/input/field",
+					},
+				},
+			}),
+		).rejects.toThrow("hasn't run on every route to this screen");
+		expect(await read()).toEqual({ ...before, label: "Choose a client name" });
+	},
+);
+
+it("requires a second table used by Search choice order to be loaded by the same entry", async () => {
+	const wards: LookupTableDefinition = {
+		id: lookupTableIdSchema.parse("0198c0de-0000-7000-8000-0000000000d0"),
+		name: "Wards",
+		tag: "wards",
+		definitionRevision: parseLookupRevision("0"),
+		columns: [
+			{
+				id: lookupColumnIdSchema.parse("0198c0de-0000-7000-8000-0000000000d1"),
+				wireName: "name",
+				label: "Name",
+				dataType: "text",
+			},
+		],
+	};
+	const h = await populatedApp([wards]);
+	const seed = "instance('item-list:wards')/wards_list/wards[1]/name";
+	const field = {
+		kind: "simple",
+		type: "select",
+		name: "service",
+		label: "Service",
+		property: "case_name",
+		options: {
+			kind: "query",
+			tableId: services.id,
+			rows: "instance('item-list:services')/services_list/services",
+			rowLabel: "name",
+			rowValue: "code",
+			rowSort: seed,
+		},
+	};
+	const before = h.currentDoc();
+	const unbound = await h.call("addSearchInputs", {
+		moduleUuid: "Clients",
+		searchInputs: [field],
+	});
+	expect(JSON.stringify(unbound)).toContain("same Search entry");
+	expect(h.currentDoc()).toEqual(before);
+	expect(
+		await h.call("addSearchInputs", {
+			moduleUuid: "Clients",
+			searchInputs: [
+				{
+					...field,
+					name: "guarded_service",
+					options: {
+						...field.options,
+						rowSort: "name",
+						rowLabel:
+							"name[if(true(), true(), count(instance('item-list:wards')/wards_list/wards) > 0)]",
+					},
+				},
+			],
+		}),
+	).toMatchObject({ ok: true });
+	const alsoReadsWards = {
+		kind: "hidden",
+		name: "seed",
+		label: "Starting ward",
+		value: "lookup('Wards', 'name', true())",
+	};
+	expect(
+		await h.call("addSearchInputs", {
+			moduleUuid: "Clients",
+			searchInputs: [field, alsoReadsWards],
+		}),
+	).toMatchObject({ ok: true });
+	const configured = h.currentDoc();
+	const removingDeclaration = await h.call("removeSearchInput", {
+		moduleUuid: "Clients",
+		searchInputUuid: "seed",
+	});
+	expect(JSON.stringify(removingDeclaration)).toContain("same Search entry");
+	expect(h.currentDoc()).toEqual(configured);
+});
+
+it("keeps the sibling column referenced by a calculated Search choice filter", async () => {
+	const h = await populatedApp();
+	const rows =
+		"instance('item-list:services')/services_list/services/code[../name = 'Service one']";
+	expect(
+		await h.call("addSearchInputs", {
+			moduleUuid: "Clients",
+			searchInputs: [
+				{
+					kind: "simple",
+					type: "select",
+					name: "selected_service",
+					label: "Service",
+					property: "case_name",
+					options: {
+						kind: "query",
+						tableId: services.id,
+						rows,
+						rowLabel: ".",
+						rowValue: ".",
+					},
+				},
+			],
+		}),
+	).toMatchObject({ ok: true });
+	const doc = h.currentDoc();
+	const clients = Object.values(doc.modules).find(
+		({ name }) => name === "Clients",
+	);
+	const field = clients?.caseListConfig?.searchInputs.find(
+		({ name }) => name === "selected_service",
+	);
+	expect(field).toMatchObject({
+		options: {
+			rows: {
+				kind: "filtered-nodes",
+				where: [
+					{
+						left: {
+							kind: "term",
+							term: {
+								kind: "table-column",
+								tableId: services.id,
+								columnId: services.columns[1].id,
+								lookupRowParentDepth: 1,
+							},
+						},
+					},
+				],
+			},
+		},
+	});
+	expect(
+		JSON.stringify(await h.call("getModule", { moduleUuid: "Clients" })),
+	).toContain("../name");
+});
+
+it("adds a Search field read through a relationship beside a queried-choices field", async () => {
+	const h = await populatedApp();
+	expect(
+		await h.call("generateSchema", {
+			caseTypes: [
+				{
+					name: "household",
+					properties: [{ name: "region", label: "Region", data_type: "text" }],
+				},
+			],
+		}),
+	).not.toHaveProperty("error");
+	expect(
+		await h.call("setCaseTypeParent", {
+			caseType: "client",
+			parentType: "household",
+		}),
+	).not.toHaveProperty("error");
+	const result = await h.call("addSearchInputs", {
+		moduleUuid: "Clients",
+		searchInputs: [
+			{
+				kind: "simple",
+				type: "select",
+				name: "service",
+				label: "Service",
+				property: "case_name",
+				options: {
+					kind: "query",
+					tableId: services.id,
+					rows: "instance('item-list:services')/services_list/services",
+					rowLabel: "name",
+					rowValue: "code",
+				},
+			},
+			{
+				kind: "simple",
+				type: "text",
+				name: "household_region",
+				label: "Household region",
+				property: "region",
+				via: "ancestor('parent')",
+			},
+		],
+	});
+	expect(result).toMatchObject({ ok: true });
+	const clients = Object.values(h.currentDoc().modules).find(
+		({ name }) => name === "Clients",
+	);
+	expect(
+		clients?.caseListConfig?.searchInputs.find(
+			({ name }) => name === "household_region",
+		),
+	).toMatchObject({
+		via: { kind: "ancestor", via: [{ identifier: "parent" }] },
+	});
+});
+
+it("loads worker groups from a Search starting value and preserves the same authoring expression", async () => {
+	const h = await populatedApp();
+	expect(
+		await h.call("addSearchInputs", {
+			moduleUuid: "Clients",
+			searchInputs: [
+				{
+					kind: "simple",
+					type: "select",
+					name: "service_by_groups",
+					label: "Service",
+					property: "case_name",
+					options: {
+						kind: "query",
+						tableId: services.id,
+						rows: "instance('item-list:services')/services_list/services",
+						rowLabel: "name",
+						rowValue: "code",
+						rowSort: "instance('groups')/groups",
+					},
+				},
+				{
+					kind: "hidden",
+					name: "group_fixture",
+					label: "Worker groups",
+					value: "count(worker-groups-root())",
+				},
+			],
+		}),
+	).toMatchObject({ ok: true });
+	expect(
+		JSON.stringify(await h.call("getModule", { moduleUuid: "Clients" })),
+	).toContain("count(worker-groups-root())");
 });

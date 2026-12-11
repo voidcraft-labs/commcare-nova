@@ -309,7 +309,7 @@ separately from two unresolved IDs; different question UUIDs alone prove no sepa
 | Root or repeat keyed create mixed with other writes | Hold an order when both readers produce the same contract for aliased ids, using the actual placement and typed effects. Split the residual as `questions/keyed-create-incompatible-case-order` (REFUSED, unrepresentable identity/effect). For a pre-existing K compare a root update to K with a later repeated create of K that sets a different name: device form order and HQ's create-first order can select different final names. Repeat with a fresh distinct id and with equal/no overlapping effects as positive controls. Remedy by giving the new case a distinct key or arranging create before its dependent writes on both readers. |
 | A form retypes a case another change may address as its old type | Track finite possible types across each ordered effect, also across repeat iterations. An earlier create overwriting K as B followed by a write to K uses B's schema. Admit a write on a common property/facet with the same meaning on both possible types. For an incompatible typed write split `questions/retype-leaves-write-without-common-type` (REFUSED, untypeable): a later write of text to B's integer property cannot keep both the typed property's contract and that raw text. Reorder a type-specific update before retype or narrow the target. Test two rows aliasing K and an unrelated id as control. |
 | A block names a different type from the case it reaches | The Vellum block's editor type scopes its exported property inventory and may differ from the actual target. Hold it as an optional **property catalog context**, separate from the reference that identifies and authorizes the target. Preserve `case_references_data.save` and the actual row's schema. A link's declared destination type is also real submitted data: Core and HQ store its type alongside the referenced id. Hold the declaration separately from the per-row type resolved in the tenant, through the group 4 relation model. Looking up the case by a declared type must produce the same result as that reader's lookup, including absence. An editor metadata type alone cannot fail the write. A write whose actual target schema cannot represent its value joins the preceding untypeable class. Control: a form selects a family, a block labelled visit writes a text property on that family, and its link labels a real family as visit; compare both dictionaries, stored records and subsequent relation reads. |
-| Retype keeps a property whose types disagree | Use a lossless shared property type on both types where all writers permit it, and the existing explicit, reviewed schema conversion when the author chooses it. For an existing text value `blue` becoming an integer and a later numeric reader, keeping, coercing and discarding/parking it have visibly different results; the pinned case processors simply retain it. Split that residual as `questions/retype-retains-incompatible-value` (REFUSED, untypeable). A fix is to give both types compatible storage or copy/convert the property deliberately before retyping. Exercise already-saved values, including one unparsable value and one compatible value. An HQ read cannot silently convert a fleet's stored case data. |
+| Retype keeps a property whose types disagree | Preserve the lexical value already in the row when a change of case type carries text into a numeric property. The accepted product decision follows the HQ case processor and Core over HQ's actual restore. A text read returns `007` or `blue` verbatim. Numeric comparison reads the first as seven and the second as nonnumeric. Enforce the destination's numeric type on new answers. Copy the spelling of an existing case value across cases, including when a conditional expression can select either the case leaf or a new numeric answer. Prove unrelated subsequent edits, historical rows, string and number reads, worker restore and SQL filtering. The native control is `proof/editors/test_retype_retained_value.py`. |
 
 A split takes effect only with a positive witness from the reader that establishes the reason, both native and
 HQ observations for a divergence, and an accepted neighbor. For an order conflict run Android and Formplayer
@@ -903,14 +903,18 @@ above keep explicit negative controls. The parent plan owns the shared release r
 | `forms-and-case-writes` | `case-preload-into-a-question-that-holds-no-default` | F3 |
 | `forms-and-case-writes` | `update-mode-edit-off-a-follow-up-form-s-own-update` | F3 |
 | `forms-and-case-writes` | `index-path-through-a-case-type-the-app-does-not-fix` | F3 |
-| `menus-and-case-lists` | `advanced-module-nova-would-write-as-a-basic-one` | F1 |
+| `menus-and-case-lists` | `advanced-module-nova-would-write-as-a-basic-one`, retired: no source CommCare HQ holds reads to a menu Nova would send back with another kind, and a reading that did would be `unrecognized` at the menu or raise a reader defect | F1 |
 | `menus-and-case-lists` | `case-type-commcare-user-on-an-advancedmodule` | F1 |
 | `menus-and-case-lists` | `auto-select-case-on-an-advanced-module` | F1 |
-| `questions` | `a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes` | F4 |
+| `questions` | `a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`, retired: no source CommCare HQ holds reads into an order the gate refuses, and a reading that did would raise a reader defect | F4 |
+| `questions` | `a-savetocase-change-a-device-and-hq-s-server-apply-in-opposite-orders` | F4 |
+| `questions` | `a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike` | F4 |
 | `questions` | `a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type` | F4 |
 | `questions` | `a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat` | F4 |
 | `questions` | `a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record` | F4 |
+| `questions` | `a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record` | F4 |
 | `questions` | `a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it` | F4 |
+| `questions` | `a-savetocase-change-of-the-form-s-own-case-s-name-owner-or-close-or-beside-an-own-savetocase-block` | F4 |
 | `questions` | `a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches` | F4 |
 | `questions` | `a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type` | F4 |
 
@@ -930,7 +934,7 @@ above keep explicit negative controls. The parent plan owns the shared release r
 | `questions` | `face-capture-image-face` | X1 |
 | `questions` | `android-app-callout-input-appearance-intent-id-bind-type-intent` | X1 |
 | `questions` | `itemset-sort-ref` | X4 |
-| `questions` | `itemset-filter-outside-predicate` | X4 |
+| `questions` | `itemset-filter-outside-predicate`, retired: every filter reads under `itemset-filter-lifting-into-predicate` or `queried-worker-choice-rows`, or under its expression's own entry | X4 |
 | `questions` | `itemset-over-casedb-or-another-instance-advanced-data-source` | X4 |
 | `questions` | `savetocase-block-outside-nova-s-own-block-shape` | X3 |
 | `questions` | `savetocase-case-type-given-as-an-xpath` | X3 |

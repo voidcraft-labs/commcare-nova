@@ -632,7 +632,10 @@ describe("the cases above it", () => {
 		).toBe(false);
 	});
 
-	it("keeps attachments outside the typed parent then user write", () => {
+	it("saves an attachment's file URL through the typed parent then user write", () => {
+		// HQ's linked update saves a captured file's URL like any answer, so
+		// the parent then user path keeps it (9a834660, read back by
+		// `basicActions.hqShapes.test.ts`).
 		const { doc, form, via } = parentUserWriteFixture(undefined, false);
 		const photo = testUuid("two-hop-user-attachment");
 		const source = buildDoc({
@@ -660,26 +663,23 @@ describe("the cases above it", () => {
 			},
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(verdict.ok).toBe(false);
-		const attempted = produce(withPhoto, (draft) => {
-			draft.forms[form].caseOperations?.[0].writes?.push({
+		if (!verdict.ok) throw new Error(verdict.reason);
+		const kept = mutationCommitVerdict(
+			withPhoto,
+			verdict.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(kept.ok ? [] : kept.findings).toEqual([]);
+		if (!kept.ok) return;
+		expect(
+			kept.nextDoc.forms[form].caseOperations?.flatMap(
+				(operation) => operation.writes ?? [],
+			),
+		).toContainEqual(
+			expect.objectContaining({
 				property: "linked_note",
 				value: { kind: "term", term: { kind: "capture-link", field: photo } },
 				via,
-			});
-		});
-		const blocked = mutationCommitVerdict(
-			attempted,
-			[],
-			LOOKUP_CONTEXT_UNAVAILABLE,
-		);
-		expect(blocked.ok ? [] : blocked.findings).toContainEqual(
-			expect.objectContaining({
-				code: "CASE_WRITE_VIA_INVALID",
-				message: expect.stringContaining(
-					"A separate case change can save attachments",
-				),
-				details: expect.objectContaining({ property: "linked_note" }),
 			}),
 		);
 	});

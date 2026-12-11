@@ -12,15 +12,20 @@ import {
 } from "@/lib/lookup/generations/read";
 import type { InventoryAccess } from "@/lib/lookup/generations/scope";
 import { cancelInventory } from "@/lib/lookup/generations/store";
+import { HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED } from "@/lib/publish/managedData";
 import { inspectManagedLookupWorker } from "./managedData";
 import { inspectSourceInventory } from "./managedInventory";
 import {
-	attestSourceWorkbook,
-	historicalSourceWorkbook,
 	inspectInlineSourceRow,
-	sourceWorkbookBytes,
 	workerInspection,
 } from "./managedLookupObservation";
+import {
+	beginSourceLookupWorkbookCheck,
+	cancelWorkbookHandBack,
+	discardSourceLookupWorkbookCheck,
+	recordSourceLookupWorkbookCheck,
+	sourceWorkbookStatus,
+} from "./reviewSourceLookupWorkbook";
 
 const cursorSchema = z.strictObject({
 	generationId: z.uuid(),
@@ -92,11 +97,25 @@ export async function cancelManagedInventoryAction(
 	projectId: string,
 	tableId: string,
 	stagedGenerationId: string,
+	handBack = false,
 ) {
 	const id = z.uuid().safeParse(stagedGenerationId);
 	if (!id.success) return unavailable;
 	return authorized(projectId, tableId, async (access) => {
-		await cancelInventory(access, id.data);
+		await cancelInventory(access, id.data, handBack === true);
+		return {};
+	});
+}
+
+export async function cancelWorkbookHandBackAction(
+	projectId: string,
+	tableId: string,
+	uploadId: string,
+) {
+	const id = z.uuid().safeParse(uploadId);
+	if (!id.success) return unavailable;
+	return authorized(projectId, tableId, async (access) => {
+		await cancelWorkbookHandBack(access, id.data);
 		return {};
 	});
 }
@@ -113,26 +132,46 @@ export async function inspectManagedLookupWorkerAction(
 		return { inspection: workerInspection(result.worker) };
 	});
 }
+export async function beginSourceLookupWorkbookCheckAction(
+	projectId: string,
+	tableId: string,
+) {
+	return authorized(projectId, tableId, async (access) => ({
+		token: await beginSourceLookupWorkbookCheck(access),
+	}));
+}
+
+const sourceWorkbookCheckSchema = z.strictObject({
+	uploadId: z.uuid(),
+	sourceReviewToken: z.string().min(1).max(2048),
+	confirmedCurrentWorkbook: z.boolean(),
+	refreshInventory: z.boolean().optional(),
+});
+
+/** Record the check of the workbook a person chose under a source review:
+ *  plain JSON naming the upload its parts went to through the raw
+ *  workbook-upload route, never a `File`, which would send the call as the
+ *  multipart body the edge WAF reads as header injection. */
 export async function attestSourceWorkbookAction(
 	projectId: string,
 	tableId: string,
-	form: FormData,
+	input: z.input<typeof sourceWorkbookCheckSchema>,
 ) {
 	return authorized(projectId, tableId, async (access) => {
-		const file = form.get("workbook");
-		if (
-			!(file instanceof File) ||
-			file.size > sourceWorkbookBytes ||
-			!file.size
-		)
+		const check = sourceWorkbookCheckSchema.safeParse(input);
+		if (!check.success)
+			throw new LookupError("invalid_input", unavailable.message);
+		if (!check.data.confirmedCurrentWorkbook)
 			throw new LookupError(
 				"invalid_input",
-				"You can choose a selected-table workbook up to 768 KiB.",
+				HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
 			);
 		return {
-			receipt: await attestSourceWorkbook(
+			receipt: await recordSourceLookupWorkbookCheck(
 				access,
-				Buffer.from(await file.arrayBuffer()),
+				check.data.uploadId,
+				check.data.sourceReviewToken,
+				check.data.refreshInventory === true,
 			),
 		};
 	});
@@ -141,9 +180,22 @@ export async function readSourceWorkbookReceiptAction(
 	projectId: string,
 	tableId: string,
 ) {
-	return authorized(projectId, tableId, async (access) => ({
-		receipt: await historicalSourceWorkbook(access),
-	}));
+	return authorized(projectId, tableId, sourceWorkbookStatus);
+}
+
+export async function discardSourceWorkbookAction(
+	projectId: string,
+	tableId: string,
+	uploadId: string,
+	token: string,
+) {
+	const picked = z.uuid().safeParse(uploadId);
+	const review = z.string().min(1).max(2048).safeParse(token);
+	if (!picked.success || !review.success) return unavailable;
+	return authorized(projectId, tableId, async (access) => {
+		await discardSourceLookupWorkbookCheck(access, picked.data, review.data);
+		return {};
+	});
 }
 
 export async function inspectInlineSourceRowAction(

@@ -95,6 +95,7 @@ import { externalKey, mintEntityUuid } from "../identity";
 import { isJsonObject, type JsonCursor, sameJson } from "../jsonCursor";
 import { readProjectionInputs } from "../projectionInputs";
 import { refusalDeferredAt } from "../provisional";
+import { sourceFactories } from "../sourceFactories";
 import { sameXPathText } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
 import { joinReadsAlike } from "./joinReadsAlike";
@@ -424,6 +425,7 @@ function derivedField(
 		property: _property,
 		via: _via,
 		mode: _mode,
+		sendAnswer: _sendAnswer,
 		...shared
 	} = rest as Record<string, unknown>;
 	let conditionContext: ExpressionContext | null | undefined;
@@ -1211,6 +1213,7 @@ export function dateFieldDeclarations(
 				const read = readSearchRowConjuncts(row.text, context, {
 					doc: candidate,
 					lookup,
+					factories: sourceFactories(ctx.input),
 				});
 				// A field over a related case types a property of that case, which this menu's
 				// case type does not hold.
@@ -1279,7 +1282,11 @@ export function rowEarlyReads(
 		return { types: out, userFields, sessionUserFields };
 	const naming = readProjectionInputs(ctx).lookupNaming;
 	const readRow = (over: BlueprintDoc, text: string) => {
-		const env = { doc: over, lookup: ctx.input.lookup.definitions };
+		const env = {
+			doc: over,
+			lookup: ctx.input.lookup.definitions,
+			factories: sourceFactories(ctx.input),
+		};
 		const contexts = moduleExpressionContexts(over, module.uuid, naming);
 		let undeclared = false;
 		const attempt = (context: ExpressionContext) => {
@@ -1292,7 +1299,8 @@ export function rowEarlyReads(
 				undeclared = true;
 			return one;
 		};
-		let read = attempt(contexts({ slot: "case_list_filter" }));
+		let read = attempt(contexts({ slot: "case_search_filter" }));
+		if (!read.ok) read = attempt(contexts({ slot: "case_list_filter" }));
 		if (!read.ok)
 			for (const prompt of input.prompts) {
 				const own = fieldConditionContext(contexts, prompt, new Set());
@@ -1308,7 +1316,10 @@ export function rowEarlyReads(
 		let over = doc;
 		let { read, undeclared } = readRow(doc, row.text);
 		if (!read.ok && undeclared) {
-			over = withSessionUserFields(doc, sessionUserDataNames(row.text));
+			over = withSessionUserFields(
+				doc,
+				searchRowSessionUserDataNames(row.text),
+			);
 			({ read } = readRow(over, row.text));
 		}
 		if (!read.ok) continue;
@@ -1349,7 +1360,7 @@ export function rowEarlyReads(
  * order it reads them: the names `rowEarlyReads` gives a worker property to read the row again
  * over, before its reading binds them.
  */
-function sessionUserDataNames(text: string): string[] {
+export function searchRowSessionUserDataNames(text: string): string[] {
 	let read: ReturnType<typeof readFormSyntax>;
 	try {
 		read = readFormSyntax(text);
@@ -1881,7 +1892,11 @@ export function classifySearchRows(
 		effectiveFilterForEmission(mod.caseListConfig?.filter),
 	);
 	const restated = new Set<number>();
-	const env = { doc: start, lookup: ctx.input.lookup.definitions };
+	const env = {
+		doc: start,
+		lookup: ctx.input.lookup.definitions,
+		factories: sourceFactories(ctx.input),
+	};
 	const sourceRows = input.rows.map((row) => row.text);
 	const naming = readProjectionInputs(ctx).lookupNaming;
 	let doc = start;
@@ -2081,6 +2096,7 @@ export function classifySearchRows(
 				(one, index) => index === 0 || (sources[index - 1] as number) <= one,
 			);
 		};
+		const independentClaims = new Set<string>();
 		for (const conjunct of read.conjuncts) {
 			const record = (placement: ConjunctPlacement) =>
 				conjuncts.push({ row: row.index, predicate: conjunct, placement });
@@ -2196,13 +2212,26 @@ export function classifySearchRows(
 							const at =
 								inputs?.findIndex((one) => one.uuid === prompt.uuid) ?? -1;
 							const entry = inputs?.[at];
+							// An excluded field, or one named by a literal stored key
+							// whose request leaves its answer out (`prompts.ts::
+							// readPrompt`), reaches the search through this row alone.
 							if (
 								inputs === undefined ||
 								entry === undefined ||
-								entry.kind !== "advanced"
+								!(
+									entry.kind === "advanced" ||
+									(entry.kind === "parameter" && entry.sendAnswer === false)
+								)
 							)
 								return;
-							const { predicate: _predicate, ...rest } = entry;
+							const {
+								predicate: _predicate,
+								sendAnswer: _sendAnswer,
+								...rest
+							} = entry as SearchInputDef & {
+								predicate?: unknown;
+								sendAnswer?: unknown;
+							};
 							inputs[at] = {
 								...rest,
 								kind: "simple",
@@ -2476,7 +2505,14 @@ export function classifySearchRows(
 							)
 						? ROW_CLAIMS.readsExcludedField
 						: ROW_CLAIMS.readsMatchedField;
-			row.cursor.takePart("defaultValue", "independent-condition", claim);
+			if (!independentClaims.has(claim.entry)) {
+				independentClaims.add(claim.entry);
+				row.cursor.takePart(
+					"defaultValue",
+					`independent-condition:${claim.entry}`,
+					claim,
+				);
+			}
 			record({ kind: "F" });
 		}
 	}
@@ -2657,19 +2693,23 @@ export function classifySearchRows(
 	});
 	const originally = listFilterText(ctx, start, module.uuid);
 	const shared = listFilterText(ctx, combined, module.uuid);
+	const restatedList = withCandidate(doc, (draft) => {
+		const config = draft.modules[module.uuid]?.caseListConfig;
+		if (config) replaceCaseConditions(config, { filter: listNow ?? null });
+	});
 	doc =
 		// Every row restates the list and every clause of the list is restated: the one filter
-		// both send, in the list's own spelling.
+		// both send, in the list's own spelling, where the search reads it as the device does. A
+		// `name` step prints one text to both, which the device reads as the saved `name` leaf and
+		// CommCare HQ's search as the case's name (`case_search/const.py::INDEXED_METADATA_BY_KEY`),
+		// so a list reading the leaf keeps the search's condition apart.
 		requestConditions.length > 0 &&
 		requestConditions.every((one) => one.placement.kind === "B") &&
 		listClauses.length > 0 &&
 		unrestated.length === 0 &&
-		!unread
-			? withCandidate(doc, (draft) => {
-					const config = draft.modules[module.uuid]?.caseListConfig;
-					if (config)
-						replaceCaseConditions(config, { filter: listNow ?? null });
-				})
+		!unread &&
+		typesAsListFilter(restatedList, module.uuid, naming)
+			? restatedList
 			: originally !== undefined &&
 					shared !== undefined &&
 					(originally === shared ||

@@ -8,11 +8,9 @@
  *   `receiver_expression` and `default_value`, which the Case List page writes on every save),
  *   and a `required` whose test is blank, are the key absent, and so are the registry's
  *   workflow and extra cases where no registry is named;
- * - `additional_case_types` naming a type without a menu is refused on a menu that offers no search as on
- *   one that does, since HQ's build widens the menu's own list by it, and naming only the menu's
- *   own type is the key absent;
- * - a prompt without `exclude` whose name Nova's property grammar refuses, or that HQ reads as
- *   the case's name, is a finding at the search, never a document the schema refuses;
+ * - additional types widen the list and Search, including retained types with no menu when
+ *   HQ's Settings save omits the input. A save that sends some types drops any unavailable one.
+ * - a prompt can send a literal stored property key outside Nova's typed property catalog;
  * - Nova's zero-input row beside a list filter is the filter's clauses left unrestated;
  * - a search on a menu that shows its forms above is a finding whatever its three booleans hold;
  * - a row held up to a rewrite reports the rewrite in the reading; a row that splices the device's
@@ -29,6 +27,7 @@
  */
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	NO_SEARCH_SCREEN_TITLE,
@@ -45,6 +44,8 @@ import {
 	whenInput,
 } from "@/lib/domain/expression/builders";
 import { plainColumn } from "@/lib/domain/modules";
+import { projectSpaceCompatibilityProbePlan } from "../../../projectSpaceCompatibility";
+import { nativeSearchFilters } from "../../../validator/rules/case-list/nativeSearchFilters";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import {
 	type AppJson,
@@ -196,44 +197,271 @@ describe("the blanks HQ's Case List page writes", () => {
 	});
 });
 
+it("holds the Search action condition through an HQ inline Search round-trip", async () => {
+	const doc = patients(COLUMNS, { searchInputs: [NOTES] });
+	const reading = await readLists(doc, {
+		edit: (app) => {
+			Object.assign(searchConfig(app), {
+				auto_launch: true,
+				inline_search: true,
+				search_button_display_condition: "false()",
+			});
+		},
+	});
+	expect(closedCodes(reading)).toEqual([]);
+	expect(searchOf(reading)).toMatchObject({
+		formsReadSearch: true,
+		searchButtonDisplayCondition: { kind: "match-none" },
+	});
+	const saved = reading.ctx.doc;
+	if (!saved) throw new Error("The Case Search settings did not read.");
+	expect(searchConfig(await emittedApp(saved))).toMatchObject({
+		auto_launch: true,
+		inline_search: true,
+		search_button_display_condition: "false()",
+	});
+});
+
 describe("additional case types", () => {
-	it("name a type without a menu on an ordinary list", async () => {
-		const reading = await readLists(patients(COLUMNS), {
-			edit: (app) => {
-				searchConfig(app).additional_case_types = ["household"];
-			},
-			firstPassOnly: true,
-		});
-		expect(codes(reading)).toContain(
-			"case-search/additional-record-type-without-menu",
-		);
-	});
-
-	it("name a type without a menu on a search-enabled list", async () => {
-		const reading = await readLists(
-			patients(COLUMNS, { searchInputs: [NOTES] }),
-			{
-				edit: (app) => {
-					searchConfig(app).additional_case_types = ["household"];
+	it.each([false, true])(
+		"rejects contradictory project settings across menus: %s",
+		(separateMenus) => {
+			const restored = patients(COLUMNS, { searchInputs: [NOTES] });
+			const menuUuid = restored.moduleOrder[0];
+			const otherUuid = uuid(92);
+			const doc = produce(restored, (candidate) => {
+				const menu = candidate.modules[menuUuid];
+				if (!menu.caseListConfig) throw Error("Missing list");
+				menu.caseListConfig.additionalCaseTypes = separateMenus
+					? ["facility"]
+					: ["facility", "household"];
+				candidate.modules[otherUuid] = {
+					...menu,
+					uuid: otherUuid,
+					name: "Facilities",
+					caseType: "facility",
+					caseListConfig: {
+						...menu.caseListConfig,
+						additionalCaseTypes: separateMenus
+							? ["patient", "household"]
+							: undefined,
+					},
+					caseSearchConfig: separateMenus
+						? { resultRecordTypes: "primary-only" }
+						: undefined,
+				};
+			});
+			const findings = nativeSearchFilters(
+				doc.modules[menuUuid],
+				menuUuid,
+				doc,
+			);
+			// Without a second menu that needs the other setting, the menu's
+			// own record types need it both on and off.
+			expect(
+				findings.some((finding) =>
+					finding.message.includes(
+						separateMenus
+							? "need different project settings"
+							: "needs one project space setting both on and off",
+					),
+				),
+			).toBe(true);
+		},
+	);
+	it.each([false, true])(
+		"keeps types without menus when the Settings save omits the selection (Search: %s)",
+		async (search) => {
+			const reading = await readLists(
+				patients(
+					[...COLUMNS, plainColumn(uuid(2), "notes", "Notes")],
+					search ? { searchInputs: [NOTES] } : {},
+				),
+				{
+					edit: (app) => {
+						searchConfig(app).additional_case_types = ["household", "visit"];
+					},
 				},
-				firstPassOnly: true,
+			);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).additionalCaseTypes).toEqual([
+				"household",
+				"visit",
+			]);
+			const doc = reading.ctx.doc as BlueprintDoc;
+			for (const name of ["household", "visit"]) {
+				expect(doc.caseTypes?.find((type) => type.name === name)).toMatchObject(
+					{
+						properties: [{ name: "notes" }],
+					},
+				);
+				expect(
+					nativeSearchFilters(
+						doc.modules[doc.moduleOrder[0]],
+						doc.moduleOrder[0],
+						doc,
+					),
+				).toEqual([]);
+			}
+			expect(searchConfig(await emittedApp(doc)).additional_case_types).toEqual(
+				["household", "visit"],
+			);
+		},
+	);
+
+	it("keeps the hidden survey roster while an independent Search stays active", async () => {
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Open",
+							type: "registration",
+							fields: [
+								f({
+									kind: "text",
+									id: "name",
+									caseWrite: { caseType: "patient", property: "case_name" },
+								}),
+								f({
+									kind: "text",
+									id: "notes",
+									caseWrite: { caseType: "patient", property: "notes" },
+								}),
+							],
+						},
+					],
+					caseListConfig: { columns: COLUMNS, searchInputs: [NOTES] },
+					caseSearchConfig: { searchOnClear: true },
+				},
+				{
+					name: "Community survey",
+					forms: [{ name: "Survey", type: "survey" }],
+				},
+			],
+		});
+		const reading = await readLists(doc, {
+			input: (input) => ({ ...input, advancedCaseSearchApplied: true }),
+			edit: (app) => {
+				searchConfig(app, 1).additional_case_types = [
+					"patient",
+					"retired_visit",
+				];
 			},
-		);
-		expect(codes(reading)).toContain(
-			"case-search/additional-record-type-without-menu",
-		);
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading, 1).additionalCaseTypes).toEqual([
+			"patient",
+			"retired_visit",
+		]);
+		const imported = reading.ctx.doc as BlueprintDoc;
+		const activeSearch = imported.moduleOrder[0];
+		expect(
+			nativeSearchFilters(
+				imported.modules[activeSearch],
+				activeSearch,
+				imported,
+			),
+		).toEqual([]);
+		const published = await emittedApp(imported);
+		expect(searchConfig(published, 1).additional_case_types).toEqual([
+			"patient",
+			"retired_visit",
+		]);
+		expect(searchConfig(published).search_on_clear).toBe(true);
 	});
 
-	it("still refuse an unavailable type beside the menu’s own", async () => {
+	it("drops a redundant primary type and retains the other results", async () => {
 		const reading = await readLists(patients(COLUMNS), {
 			edit: (app) => {
 				searchConfig(app).additional_case_types = ["patient", "household"];
 			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).additionalCaseTypes).toEqual(["household"]);
+		expect(
+			searchConfig(await emittedApp(reading.ctx.doc as BlueprintDoc))
+				.additional_case_types,
+		).toEqual(["household"]);
+	});
+
+	it("reports a saved type the editor drops when another additional type is visible", async () => {
+		const reading = await readLists(patients(COLUMNS), {
+			edit: (app) => {
+				app.modules.push({
+					...app.modules[0],
+					unique_id: "a".repeat(32),
+					case_type: "facility",
+					forms: [],
+				});
+				searchConfig(app).additional_case_types = ["facility", "household"];
+			},
 			firstPassOnly: true,
 		});
 		expect(codes(reading)).toContain(
 			"case-search/additional-record-type-without-menu",
 		);
+	});
+
+	it.each([false, true])(
+		"keeps additional types when HQ hides the Settings picker (Search: %s)",
+		async (search) => {
+			const reading = await readLists(
+				patients(COLUMNS, { searchInputs: search ? [NOTES] : [] }),
+				{
+					input: (input) => ({ ...input, advancedCaseSearchApplied: false }),
+					edit: (app) => {
+						searchConfig(app).additional_case_types = ["patient", "household"];
+					},
+				},
+			);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).additionalCaseTypes).toEqual(["household"]);
+			const doc = reading.ctx.doc as BlueprintDoc;
+			const plan = projectSpaceCompatibilityProbePlan(doc).capabilities.find(
+				({ capability }) => capability.id === "mixed-record-case-lists",
+			);
+			expect(plan?.featureFlags).toEqual([]);
+			if (search) {
+				expect(searchOf(reading)).toMatchObject({
+					resultRecordTypes: "primary-only",
+				});
+				expect(plan?.featureFlagsOff).toMatchObject([
+					{ id: "advanced-case-search" },
+				]);
+			} else {
+				expect(searchOf(reading)).toBeUndefined();
+				expect(plan?.featureFlagsOff).toEqual([]);
+			}
+			expect(searchConfig(await emittedApp(doc)).additional_case_types).toEqual(
+				["household"],
+			);
+		},
+	);
+
+	it("lets an inline form keep additional types with the Search editor flag off", async () => {
+		const doc = produce(
+			patients(COLUMNS, { searchInputs: [NOTES] }),
+			(draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+				draft.forms[draft.formOrder[draft.moduleOrder[0]][0]].type = "followup";
+			},
+		);
+		const reading = await readLists(doc, {
+			input: (input) => ({ ...input, advancedCaseSearchApplied: false }),
+			edit: (app) =>
+				Object.assign(searchConfig(app), {
+					additional_case_types: ["household"],
+					auto_launch: true,
+					inline_search: true,
+				}),
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).additionalCaseTypes).toEqual(["household"]);
+		expect(searchOf(reading)).toMatchObject({ formsReadSearch: true });
+		expect(searchOf(reading)).not.toHaveProperty("resultRecordTypes");
 	});
 
 	it.each([
@@ -257,13 +485,9 @@ describe("additional case types", () => {
 });
 
 describe("a bare prompt's name", () => {
-	it.each([
-		["_x", "case-search/prompt-key-outside-nova-s-name-grammar"],
-		["date-opened", "case-search/prompt-key-outside-nova-s-name-grammar"],
-		["external-id", "case-search/prompt-key-outside-nova-s-name-grammar"],
-	])(
-		"%s is a finding at the search, not a property no document holds",
-		async (name, code) => {
+	it.each(["_x", "date-opened", "external-id"])(
+		"keeps %s as a literal key in the published Search",
+		async (name) => {
 			const reading = await readLists(
 				patients(COLUMNS, { searchInputs: [NOTES] }),
 				{
@@ -272,7 +496,17 @@ describe("a bare prompt's name", () => {
 					},
 				},
 			);
-			expect(codes(reading)).toContain(code);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).searchInputs[0]).toMatchObject({
+				kind: "parameter",
+				name,
+				sendAnswer: true,
+			});
+			const published = prompt(
+				await emittedApp(reading.ctx.doc as BlueprintDoc),
+			);
+			expect(published.name).toBe(name);
+			expect(published.exclude ?? false).toBe(false);
 			expect(
 				reading.ctx.draft.caseTypes
 					?.find((type) => type.name === "patient")
@@ -354,6 +588,28 @@ describe("a search on a menu that shows its forms above", () => {
 			"menus-and-case-lists/put-in-root-session-endpoint-id-or-inline-search-or-an-end-of",
 		]);
 	});
+});
+
+it("keeps the saved Search on Clear setting when the project does not run it", async () => {
+	const reading = await readLists(
+		patients(COLUMNS, { searchInputs: [NOTES] }),
+		{
+			input: (input) => ({ ...input, advancedCaseSearchApplied: false }),
+			edit: (app) => {
+				searchConfig(app).search_on_clear = true;
+			},
+		},
+	);
+	expect(closedCodes(reading)).toEqual([]);
+	expect(searchOf(reading)).toMatchObject({ searchOnClear: "inactive" });
+	const doc = reading.ctx.doc as BlueprintDoc;
+	expect(searchConfig(await emittedApp(doc)).search_on_clear).toBe(true);
+	const search = projectSpaceCompatibilityProbePlan(doc).capabilities.find(
+		({ capability }) => capability.id === "case-search",
+	);
+	expect(search?.featureFlagsOff).toMatchObject([
+		{ id: "advanced-case-search" },
+	]);
 });
 
 describe("a search row on the project space's day beside a list on the worker's", () => {

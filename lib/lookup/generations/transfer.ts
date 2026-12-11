@@ -48,6 +48,7 @@ export async function transferGeneration(
 		authority,
 		tag: table.tag,
 		origin,
+		source: { ...origin, canonical },
 		connectionEpoch,
 		username,
 		evidence: {

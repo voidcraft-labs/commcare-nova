@@ -30,9 +30,8 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	adoptedAppBaselineWrite,
 	adoptionPlanFeatureConfirmations,
-	assignMediaPaths,
 } from "../adoption";
-import { hqMediaRecordFromSource } from "../hqMedia";
+import { hqMediaRecordFromObservedFiles } from "../hqMedia";
 import {
 	type AdoptedDeploymentWrite,
 	recordAdoptedDeploymentInTransaction,
@@ -75,22 +74,23 @@ export function adoptedDeploymentWrite(input: {
 	const { key, gathered, chosen, candidate } = input;
 	const { fetched, draft } = gathered;
 	const target = { server: key.server, domain: key.domain };
-	const mediaPaths = assignMediaPaths(gathered.mediaFiles).rows;
 	const doc = candidate.prepared.nextDoc;
+	const prepared = adoptionExportBoundary(
+		doc,
+		gathered.lookup.definitions,
+		gathered.mediaFiles,
+		{ origin: COMMCARE_SERVERS[key.server].baseUrl, domain: key.domain },
+	);
 	const baseline = adoptedAppBaselineWrite({
 		remoteAppId: key.remoteAppId,
 		source: fetched.source,
-		prepared: adoptionExportBoundary(
-			doc,
-			gathered.lookup.definitions,
-			gathered.mediaFiles,
-			{ origin: COMMCARE_SERVERS[key.server].baseUrl, domain: key.domain },
-		),
+		prepared,
 		target,
 		identity: exportIdentityOf(doc, gathered.targetIdentity).identity,
 		novaRevision: 1,
-		mediaFiles: hqMediaRecordFromSource(
-			mediaPaths.map((row) => row.wirePath),
+		mediaFiles: hqMediaRecordFromObservedFiles(
+			[...prepared.assets.values()],
+			gathered.mediaFiles,
 			fetched.source.multimediaMap ?? [],
 		),
 		observedAt: fetched.readAt,

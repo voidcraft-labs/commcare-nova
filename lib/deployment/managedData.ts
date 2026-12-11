@@ -20,6 +20,7 @@ import type { HqLocation } from "@/lib/commcare/hq/locations";
 import { readVerifiedGlobalLookupRows } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	type LookupWorkerProjection,
+	lookupRestoreCursorSchema,
 	readLookupWorkerRestore,
 } from "@/lib/commcare/hq/lookupRestore";
 import {
@@ -33,6 +34,7 @@ import {
 	listHqLookupTables,
 } from "@/lib/commcare/hq/lookupTables";
 import { findHqMobileWorkers } from "@/lib/commcare/hq/workers";
+import { exactIndexesFromLookupRestore } from "@/lib/commcare/lookup/declarations";
 import { COMMCARE_SERVERS, isCommCareServer } from "@/lib/commcare/servers";
 import { xmlTextIssue } from "@/lib/commcare/xmlText";
 import { loadAppInTransaction } from "@/lib/db/apps";
@@ -58,6 +60,7 @@ import {
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import { LookupError, LookupPastInlineCopyError } from "@/lib/lookup/errors";
+import { readHandBackInventoryStatus } from "@/lib/lookup/generations/read";
 import {
 	type InventoryAccess,
 	lockInventoryScope,
@@ -80,7 +83,12 @@ import {
 } from "@/lib/lookup/managedRules";
 import { lookupWireNameSchema } from "@/lib/lookup/schema";
 import { getLookupDefinitions, getLookupManifest } from "@/lib/lookup/service";
-import { lookupSourceFactsSchema } from "@/lib/lookup/source";
+import {
+	lookupSourceFactsSchema,
+	needsDetailedTransferReview,
+	offersLookupTakeoverWorkbook,
+	requiresLookupTakeoverWorkbook,
+} from "@/lib/lookup/source";
 import type {
 	LookupHqOrigin,
 	LookupReferencingAppSummary,
@@ -88,6 +96,10 @@ import type {
 	LookupTableDefinition,
 	LookupTableManifestEntry,
 } from "@/lib/lookup/types";
+import {
+	sourceRecoveryHandles,
+	stageInlineLookupWorkbook,
+} from "@/lib/lookup/workbookUpload/store";
 import {
 	authorizeLookupWriteInTransaction,
 	LookupAuthorityError,
@@ -109,9 +121,10 @@ import {
 	cannotReadManagedPlaces,
 	cannotReadManagedTables,
 	HOLDS_MORE_THAN_ONE_VALUE,
+	HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED,
 	HQ_UNAVAILABLE,
+	HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
 	holdsColumnNamed,
-	MANAGED_TABLE_NO_COLUMNS,
 	MANAGEMENT_NEEDS_ADMIN,
 	MANAGEMENT_REVIEW_MOVED,
 	managedColumnGoneItem,
@@ -122,7 +135,6 @@ import {
 	managedTableGoneItem,
 	managedTableManyValuesItem,
 	managedTableNameItem,
-	managedTableNoColumnsItem,
 	managedTablePastInlineItem,
 	managedTablePastInlineRead,
 	managedTableUnrepresentable,
@@ -142,15 +154,31 @@ import {
 } from "@/lib/publish/managedData";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
-import { transferAssignedSource } from "./assignedSourceTransfer";
+import {
+	assignedSourceReviewEvidence,
+	beginSourceOwnershipReview,
+	LookupSourceReviewMovedError,
+	scopedSourceWorkbookUpload,
+	transferSourceWithWorkbook,
+} from "./assignedSourceTransfer";
 import { deploymentNotFound } from "./errors";
 import { canonicalLookupTable } from "./hqResourceBaseline";
 import { observeLargeLookup } from "./largeLookupReceipt";
+import { LookupWorkbookCheckPausedError } from "./largeLookupWorkbookObservation";
+import {
+	beginLookupJsonSourceAdoption,
+	readInlineLookupSourceRows,
+	retainedLookupPolicyOf,
+} from "./lookupJsonSourceAdoption";
 import {
 	describeUnsupportedLookupContent,
 	type UnsupportedLookupContent,
 } from "./lookupResourcePlan";
-import { refreshSourceInventory } from "./managedInventory";
+import {
+	inspectSourceInventory,
+	inventoryRow,
+	refreshSourceInventory,
+} from "./managedInventory";
 import { transferManagedGeneration } from "./managedTransfer";
 import {
 	boundSourceFixture,
@@ -158,6 +186,12 @@ import {
 	provisionalLookupBinding,
 } from "./reading/projectData/lookupTables";
 import { planManagedPlaces } from "./reading/projectData/places";
+import {
+	confirmHandBackWithWorkbook,
+	handBackWorkbookUploadAccess,
+	openHandBackWorkbookReview,
+	readWorkbookHandBackProgress,
+} from "./reviewSourceLookupWorkbook";
 import type {
 	DeploymentScope,
 	DeploymentTargetKey,
@@ -199,7 +233,6 @@ export type ManagedTableChange =
 			readonly kind: "unsupported";
 			readonly holds: readonly UnsupportedLookupContent[];
 	  }
-	| { readonly kind: "no-columns" }
 	| { readonly kind: "more-than-one-value" }
 	/**
 	 * CommCare HQ's table holds more than one inline read copies (more rows than
@@ -222,6 +255,8 @@ interface ReadColumn {
 /** A managed table as Nova stores it: its columns and what its origin columns hold. */
 interface StoredManagedTable {
 	readonly sourceInventory: boolean;
+	readonly requireRowDetails?: true;
+	readonly recoveredFromWorkbook?: true;
 	readonly projectId: string;
 	readonly id: LookupTableId;
 	readonly name: string;
@@ -291,11 +326,6 @@ async function managedTableChanges(
 			});
 		}
 	}
-	/* CommCare HQ's table editor can remove every field, and the copy's own
-	 * rule holds a table only with a column. */
-	if (table.fields.length === 0 && changes.length === 0) {
-		changes.push({ kind: "no-columns" });
-	}
 	if (read.kind === "past-limit") {
 		changes.push({ kind: "past-inline-read" });
 		return changes;
@@ -355,8 +385,6 @@ export function managedTableChangeItem(
 			return managedTableGoneItem(tag);
 		case "column-gone":
 			return managedColumnGoneItem(change.column, tag, change.uses);
-		case "no-columns":
-			return managedTableNoColumnsItem(tag);
 		case "unsupported":
 			return managedTableUnsupportedItem(
 				tag,
@@ -457,6 +485,8 @@ async function readStoredManagedTables(
 		const canonical = managedCanonicalSchema.parse(table.hq_canonical);
 		return {
 			id: lookupTableIdSchema.parse(table.id),
+			requireRowDetails: canonical.source?.requireRowDetails,
+			recoveredFromWorkbook: canonical.source?.recoveredFromWorkbook,
 			sourceInventory:
 				canonical.source?.inventory === "unavailable" ||
 				canonical.source?.distribution === "assigned" ||
@@ -520,7 +550,10 @@ async function readTable(
 	creds: CommCareCredentials,
 	domain: string,
 	list: readonly HqLookupTable[],
-	stored: Pick<StoredManagedTable, "id" | "projectId" | "tag" | "remoteId">,
+	stored: Pick<
+		StoredManagedTable,
+		"id" | "projectId" | "tag" | "remoteId" | "requireRowDetails"
+	>,
 ): Promise<TableRead> {
 	const peers = list.filter((candidate) => candidate.tag === stored.tag);
 	const [table] = peers;
@@ -529,6 +562,7 @@ async function readTable(
 	/* A table past one inline read is read in pages by a Project data refresh,
 	 * so this read stops after the first page that says so. */
 	let rows = await readSelectedHqLookupRows(creds, domain, table, {
+		requireDetail: stored.requireRowDetails,
 		maxRows: HQ_LOOKUP_INLINE_READ_MAX_ROWS,
 		maxBytes: HQ_LOOKUP_TABLE_ROWS_MAX_BYTES,
 	});
@@ -627,7 +661,7 @@ async function refreshTable(
 	at: Date,
 	grant?: HqManagementGrant | null,
 ): Promise<ManagedRefreshReceipt> {
-	const canonical = canonicalLookupTable(table, rows);
+	const canonical = canonicalLookupTable(table, rows, stored.requireRowDetails);
 	const base = {
 		tableId: stored.id,
 		content: managedLookupContentOf(table, rows),
@@ -794,17 +828,32 @@ export async function reReadManagedTablesForPublish(input: {
 		const reads = await mapWithConcurrency(
 			here,
 			LOOKUP_ROWS_READ_CONCURRENCY,
-			(stored) => readTable(creds, target.domain, list, stored),
+			async (stored) => {
+				const matches = list.filter((table) => table.tag === stored.tag);
+				const [table] = matches;
+				// A retained global reference carries no row inventory. Only its
+				// original target serves it; prepareExportBoundary reads its full
+				// worker fixture before the existing app can be updated.
+				if (
+					stored.sourceInventory &&
+					matches.length === 1 &&
+					table?.isGlobal &&
+					table.id === stored.remoteId &&
+					canonicalLookupTable(table, null).digest === stored.digest
+				)
+					return null;
+				return readTable(creds, target.domain, list, stored);
+			},
 		);
 		for (const [index, stored] of here.entries()) {
 			const read = reads[index];
-			if (read.kind === "failed") {
+			if (read?.kind === "failed") {
 				return { unreadable: read.failure, rows: stored.name };
 			}
 		}
 		for (const [index, stored] of here.entries()) {
 			const read = reads[index];
-			if (read.kind === "failed") continue;
+			if (!read || read.kind === "failed") continue;
 			const changes = await managedTableChanges(
 				stored,
 				read,
@@ -1023,6 +1072,7 @@ export async function readLookupTableOrigins(
 /** `CanonicalLookupTable`, as `hqResourceBaseline.ts::canonicalLookupTable` writes it. */
 const DIGEST = z.string().regex(/^[0-9a-f]{64}$/);
 const canonicalLookupTableSchema = z.object({
+	assignmentCursor: lookupRestoreCursorSchema.optional(),
 	source: lookupSourceFactsSchema.optional(),
 	remoteId: z.string().min(1),
 	tag: z.string(),
@@ -1204,8 +1254,6 @@ function changeRefusal(
 				"unsupported",
 				managedTableUnsupported(describeUnsupportedLookupContent(change.holds)),
 			);
-		case "no-columns":
-			return refusedTable("unsupported", MANAGED_TABLE_NO_COLUMNS);
 		case "more-than-one-value":
 			return refusedTable(
 				"unsupported",
@@ -1491,6 +1539,160 @@ async function reviewStanding(
 	return { ok: true, review };
 }
 
+function takeoverWorkbookSubject(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	reviewDigest: string,
+) {
+	return canonicalJsonDigest({
+		kind: "takeover-assignment-workbook",
+		actor: scope.actorId,
+		project: scope.projectId,
+		tableId,
+		reviewDigest,
+	});
+}
+
+type TakeoverWorkbook = (
+	| { readonly bytes: Buffer }
+	| { readonly uploadId: string }
+) & {
+	readonly reviewToken: string;
+	readonly downloadedDuringReview: boolean;
+};
+
+export function takeoverWorkbookUploadAccess(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	grant: ProjectDataGrant,
+	reviewDigest: string,
+	token: string,
+	recoveryUpload?: string,
+) {
+	return scopedSourceWorkbookUpload(
+		{ scope, tableId, grant },
+		"transfer",
+		token,
+		takeoverWorkbookSubject(scope, tableId, reviewDigest),
+		recoveryUpload,
+	);
+}
+
+/** Older paged global copies can predate exact row-detail storage. Complete
+ * a separately resumable read under the approved review before admitting
+ * either transfer carrier. The updated inventory needs a new confirmation. */
+async function reviewExactGlobalGeneration(
+	scope: LookupScope,
+	review: ManagedTableReview,
+	grant?: ProjectDataGrant,
+): Promise<Refused | null> {
+	const source = review.definition.hq?.source;
+	if (!needsDetailedTransferReview(source)) return null;
+	if (!grant)
+		return refusedTable(
+			"not-permitted",
+			"This transfer needs your current sign-in. You can reconnect and try again.",
+		);
+	const stored = await storedManagedTable(scope, review.tableId);
+	if (!stored) return refusedTable("not-found", LOOKUP_TABLE_NOT_FOUND);
+	try {
+		const refreshed = await refreshSourceInventory(
+			{ scope, tableId: review.tableId, grant },
+			stored,
+			review,
+		);
+		if (!refreshed.ok) return refusedTable(refreshed.reason, refreshed.message);
+		return refusedTable(
+			"review-moved",
+			"Nova verified the full source rows. You can review the refreshed table before transferring its management.",
+		);
+	} catch (error) {
+		const refusal = refusedWrite(
+			error,
+			error instanceof LookupError ? error.message : MANAGEMENT_REVIEW_MOVED,
+		);
+		if (refusal) return refusal;
+		throw error;
+	}
+}
+
+/** Capture the source revision before the builder downloads their workbook. */
+export async function beginLookupTakeoverWorkbookReview(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	reviewDigest: string,
+	grant: ProjectDataGrant,
+	restart = false,
+): Promise<
+	| { readonly ok: true; readonly token: string; readonly uploadId?: string }
+	| Refused
+> {
+	const standing = await reviewStanding(scope, tableId, reviewDigest);
+	if (!standing.ok) return standing;
+	const { review } = standing;
+	const source = review.definition.hq?.source;
+	if (
+		review.managedBy !== "commcare-hq" ||
+		!source ||
+		!offersLookupTakeoverWorkbook(source)
+	)
+		return refusedTable("review-moved", MANAGEMENT_REVIEW_MOVED);
+	if (source.inventory !== "complete")
+		return refusedTable(
+			"unsupported",
+			"You can refresh the source inventory before transferring this table.",
+		);
+	const access = { scope, tableId, grant };
+	try {
+		if (!restart) {
+			const resumed = await withAppTx(async (tx) => {
+				let after:
+					| Awaited<ReturnType<typeof sourceRecoveryHandles>>[number]
+					| undefined;
+				for (;;) {
+					const handles = await sourceRecoveryHandles(tx, access, after);
+					if (!handles.length) return null;
+					for (const { review: token, uploadId } of handles) {
+						const workbook = takeoverWorkbookUploadAccess(
+							scope,
+							tableId,
+							grant,
+							reviewDigest,
+							token,
+							uploadId,
+						);
+						try {
+							if (await workbook.requireReview(tx)) return { token, uploadId };
+						} catch (error) {
+							if (!(error instanceof LookupSourceReviewMovedError)) throw error;
+						}
+					}
+					after = handles.at(-1);
+				}
+			});
+			if (resumed) return { ok: true, ...resumed };
+		}
+		const token = await inspectSourceInventory(
+			access,
+			(verifiedScope) =>
+				beginSourceOwnershipReview(
+					access,
+					verifiedScope,
+					takeoverWorkbookSubject(scope, tableId, reviewDigest),
+					source.distribution === "global",
+				),
+			source.distribution === "global",
+		);
+		return { ok: true, token };
+	} catch (error) {
+		if (error instanceof LookupSourceReviewMovedError)
+			return refusedTable("review-moved", error.message);
+		const refusal = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);
+		if (refusal) return refusal;
+		throw error;
+	}
+}
+
 /**
  * Hand a table CommCare HQ manages to Nova: from now on it is edited in
  * Nova and each publish to its project space replaces CommCare HQ's table
@@ -1506,7 +1708,7 @@ export async function manageLookupTableInNova(
 	tableId: LookupTableId,
 	reviewDigest: string,
 	dataGrant?: ProjectDataGrant,
-	renewedWorkbook?: Buffer,
+	renewedWorkbook?: TakeoverWorkbook,
 ): Promise<ManagedTableOutcome> {
 	const standing = await reviewStanding(scope, tableId, reviewDigest);
 	if (!standing.ok) return standing;
@@ -1514,24 +1716,61 @@ export async function manageLookupTableInNova(
 	if (review.managedBy === "nova") return landed(scope, review.tableId, null);
 	const stored = await storedManagedTable(scope, tableId);
 	if (!stored) return refusedTable("not-found", LOOKUP_TABLE_NOT_FOUND);
-	if (review.definition.hq?.source?.distribution === "assigned") {
+	const renewedReview = await reviewExactGlobalGeneration(
+		scope,
+		review,
+		dataGrant,
+	);
+	if (renewedReview) return renewedReview;
+	const facts = review.definition.hq?.source;
+	if (
+		facts &&
+		(requiresLookupTakeoverWorkbook(facts) ||
+			(renewedWorkbook && offersLookupTakeoverWorkbook(facts)))
+	) {
 		if (!dataGrant || !renewedWorkbook)
 			return refusedTable(
 				"unsupported",
-				"You can download just this table from its project space and attach that new workbook to confirm its worker assignments.",
+				"You can open a workbook review before downloading this table from CommCare HQ.",
 			);
-		if (review.definition.hq.source.inventory !== "complete")
+		if (!renewedWorkbook.downloadedDuringReview)
+			return refusedTable("unsupported", HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED);
+		if (facts.inventory !== "complete")
 			return refusedTable(
 				"unsupported",
 				"You can refresh the source inventory before transferring this table.",
 			);
 		try {
-			await transferAssignedSource(
+			const recoveryUpload =
+				"uploadId" in renewedWorkbook ? renewedWorkbook.uploadId : undefined;
+			const sourceReview = assignedSourceReviewEvidence(
+				renewedWorkbook.reviewToken,
+				takeoverWorkbookSubject(scope, tableId, reviewDigest),
+				recoveryUpload !== undefined,
+			);
+			const access = takeoverWorkbookUploadAccess(
+				scope,
+				tableId,
+				dataGrant,
+				reviewDigest,
+				renewedWorkbook.reviewToken,
+				recoveryUpload,
+			);
+			const uploadId =
+				"bytes" in renewedWorkbook
+					? await stageInlineLookupWorkbook(access, renewedWorkbook.bytes)
+					: renewedWorkbook.uploadId;
+			await transferSourceWithWorkbook(
 				{ scope, tableId, grant: dataGrant },
 				review,
-				renewedWorkbook,
+				{ uploadId, access },
+				sourceReview,
 			);
 		} catch (error) {
+			if (error instanceof LookupWorkbookCheckPausedError)
+				return refusedTable("unavailable", error.message);
+			if (error instanceof LookupSourceReviewMovedError)
+				return refusedTable("review-moved", error.message);
 			const refused = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);
 			if (refused) return refused;
 			throw error;
@@ -1550,12 +1789,17 @@ export async function manageLookupTableInNova(
 				"Nova needs the table’s current worker access settings before it can take over this source.",
 			);
 		try {
-			await transferManagedGeneration(
+			const transferred = await transferManagedGeneration(
 				{ scope, tableId, grant: dataGrant },
 				review,
 			);
+			if (!transferred.ok)
+				return refusedTable(transferred.reason, transferred.message);
 		} catch (error) {
-			const refusal = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);
+			const refusal = refusedWrite(
+				error,
+				error instanceof LookupError ? error.message : MANAGEMENT_REVIEW_MOVED,
+			);
 			if (refusal) return refusal;
 			throw error;
 		}
@@ -1565,6 +1809,7 @@ export async function manageLookupTableInNova(
 	const initial = access
 		? await withAppTx((tx) => lockInventoryScope(tx, access, "transfer"))
 		: undefined;
+	const observedAt = new Date();
 	const source = await readForCopy(scope, stored, "take-over");
 	if (!source.ok) return source;
 	const cannotTransfer = () =>
@@ -1591,8 +1836,23 @@ export async function manageLookupTableInNova(
 		},
 	);
 	if ("success" in verified) return cannotTransfer();
-	const fresh = canonicalLookupTable(source.table, verified.rows);
-	if (fresh.digest !== stored.digest)
+	const repeats =
+		new Set(source.table.fields).size < source.table.fields.length;
+	const indexes = repeats
+		? exactIndexesFromLookupRestore(
+				source.table.fields,
+				verified.indexedFieldSequence,
+			)
+		: undefined;
+	if (indexes === null)
+		return refusedTable("unsupported", HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED);
+	const fresh = canonicalLookupTable(source.table, verified.rows, true);
+	const needsDetailedReview = fresh.digest !== stored.digest;
+	if (
+		needsDetailedReview &&
+		(stored.requireRowDetails ||
+			canonicalLookupTable(source.table, source.rows).digest !== stored.digest)
+	)
 		return refusedTable(
 			"review-moved",
 			"The source table changed since this copy was reviewed. You can refresh it and review the changes.",
@@ -1626,35 +1886,64 @@ export async function manageLookupTableInNova(
 				null,
 				"hq-management",
 			);
-			const retained = await tx
-				.selectFrom("lookup_rows")
-				.select(["hq_row_id", "hq_sort_key"])
-				.where("project_id", "=", scope.projectId)
-				.where("table_id", "=", review.tableId)
-				.orderBy("order_key")
-				.orderBy("id")
-				.limit(verified.rows.length + 1)
-				.execute();
-			if (
-				retained.length !== verified.rows.length ||
-				retained.some(
-					(row, i) =>
-						row.hq_row_id !== verified.rows[i].id ||
-						(row.hq_sort_key !== null &&
-							row.hq_sort_key !== verified.rows[i].sortKey),
-				)
-			)
-				throw new LookupError(
-					"managed_in_hq",
-					"The source row identities have changed. You can refresh the table in Project data before reviewing it again.",
-				);
-			return takeOverManagedLookupTableInTransaction(
+			const nativeRows = verified.rows.map(inventoryRow);
+			const retained = await readInlineLookupSourceRows(
+				tx,
+				authority,
+				review.tableId,
+				nativeRows,
+			);
+			if (needsDetailedReview) {
+				// The regular fixture list may hide details and retired content. Keep
+				// the exact read under the same review before asking to transfer it.
+				await refreshManagedLookupTableInTransaction(tx, authority, {
+					mode: "refresh",
+					tableId: review.tableId,
+					content: managedLookupContentOf(source.table, verified.rows),
+					origin: {
+						server: stored.server,
+						domain: stored.domain,
+						remoteId: source.table.id,
+						canonical: { ...fresh },
+					},
+					at: observedAt,
+					reviewed: review,
+					olderReadYields: false,
+				});
+				return;
+			}
+			await takeOverManagedLookupTableInTransaction(
 				tx,
 				authority,
 				review.tableId,
 				review,
 				new Date(),
-				{ sourceDigest: fresh.digest, indexedFields: verified.indexedFields },
+				{
+					sourceDigest: fresh.digest,
+					indexedFields: verified.indexedFields,
+					indexedDeclarations: indexes,
+				},
+			);
+			const baseline = await beginLookupJsonSourceAdoption(
+				tx,
+				authority,
+				tableId,
+				{
+					server: stored.server,
+					domain: stored.domain,
+					remoteId: source.table.id,
+					canonical: { ...fresh },
+				},
+			);
+			for (const [index, row] of nativeRows.entries())
+				await baseline.observe(retained[index].id, row);
+			await baseline.finish(
+				retainedLookupPolicyOf(
+					true,
+					source.table.fields,
+					verified.indexedFields,
+					indexes,
+				),
 			);
 		});
 	} catch (error) {
@@ -1669,7 +1958,34 @@ export async function manageLookupTableInNova(
 		if (refused !== null) return refused;
 		throw error;
 	}
+	if (needsDetailedReview)
+		return refusedTable(
+			"review-moved",
+			"Nova refreshed the copy with the full row details from CommCare HQ. You can review the table again before transferring it.",
+		);
 	return landed(scope, review.tableId, null);
+}
+
+export async function beginLookupHandBackWorkbookReview(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	reviewDigest: string,
+	grant: ProjectDataGrant,
+	restart = false,
+) {
+	const standing = await reviewStanding(scope, tableId, reviewDigest);
+	if (!standing.ok) return standing;
+	const access = { scope, tableId, grant };
+	try {
+		return {
+			ok: true as const,
+			...(await openHandBackWorkbookReview(access, standing.review, restart)),
+		};
+	} catch (error) {
+		const refusal = refusedWrite(error, MANAGEMENT_REVIEW_MOVED, "hand-back");
+		if (refusal) return refusal;
+		throw error;
+	}
 }
 
 /**
@@ -1687,6 +2003,8 @@ export async function letHqManageLookupTable(
 	scope: LookupScope,
 	tableId: LookupTableId,
 	reviewDigest: string,
+	grant?: ProjectDataGrant,
+	workbook?: TakeoverWorkbook,
 ): Promise<ManagedTableOutcome> {
 	const standing = await reviewStanding(scope, tableId, reviewDigest);
 	if (!standing.ok) return standing;
@@ -1694,10 +2012,62 @@ export async function letHqManageLookupTable(
 	const stored = await storedManagedTable(scope, review.tableId);
 	if (stored === null) return refusedTable("not-found", LOOKUP_TABLE_NOT_FOUND);
 	if (stored.managedBy === "commcare-hq") return landed(scope, stored.id, null);
+	if (workbook) {
+		if (!grant) return refusedTable("not-permitted", MANAGEMENT_NEEDS_ADMIN);
+		if (!workbook.downloadedDuringReview)
+			return refusedTable("unsupported", HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED);
+		const access = { scope, tableId, grant };
+		try {
+			const uploadId =
+				"uploadId" in workbook
+					? workbook.uploadId
+					: await stageInlineLookupWorkbook(
+							handBackWorkbookUploadAccess(access, workbook.reviewToken),
+							workbook.bytes,
+						);
+			const receipt = await confirmHandBackWithWorkbook(
+				access,
+				uploadId,
+				workbook.reviewToken,
+				review,
+			);
+			if (!receipt) throw new Error("A verified hand-back has no inventory.");
+			return landed(scope, tableId, receipt);
+		} catch (error) {
+			if (error instanceof LookupWorkbookCheckPausedError)
+				return refusedTable("unavailable", error.message);
+			const refused = refusedWrite(error, MANAGEMENT_REVIEW_MOVED, "hand-back");
+			if (refused) return refused;
+			throw error;
+		}
+	}
 	const at = new Date();
-	const read = await readForCopy(scope, stored, "hand-back");
-	if (!read.ok) return read;
+	const paged = async (allowed: ProjectDataGrant) => {
+		const streamed = await refreshSourceInventory(
+			{ scope, tableId, grant: allowed },
+			{ ...stored, requireRowDetails: true },
+			undefined,
+			false,
+			review,
+		);
+		if (!streamed.ok)
+			return refusedTable(
+				streamed.reason === "review-moved" ? "review-moved" : streamed.reason,
+				streamed.message,
+			);
+		return landed(scope, tableId, streamed.receipt);
+	};
 	try {
+		const read = await readForCopy(scope, stored, "hand-back");
+		if (!read.ok) {
+			if (
+				grant &&
+				(read.message === managedHandBackPastInlineRead ||
+					read.reason === "unavailable")
+			)
+				return await paged(grant);
+			return read;
+		}
 		const receipt = await refreshTable(
 			scope,
 			stored,
@@ -1708,6 +2078,8 @@ export async function letHqManageLookupTable(
 		);
 		return landed(scope, stored.id, receipt);
 	} catch (error) {
+		if (error instanceof LookupPastInlineCopyError && grant)
+			return paged(grant);
 		const refused = refusedWrite(
 			error,
 			error instanceof Error ? error.message : "",
@@ -2123,6 +2495,7 @@ function serverOf(server: string): { label: string; baseUrl: string } {
 export async function readManagedLookupTableView(
 	scope: LookupScope,
 	tableId: LookupTableId,
+	grant?: ProjectDataGrant,
 ): Promise<{
 	readonly origin: LookupHqOrigin;
 	readonly serverLabel: string;
@@ -2144,6 +2517,10 @@ export async function readManagedLookupTableView(
 	readonly name: string;
 	/** The labels of the columns that are not text, which a hand-back makes text. */
 	readonly typedColumns: readonly string[];
+	readonly handBack?: Awaited<ReturnType<typeof readHandBackInventoryStatus>>;
+	readonly handBackWorkbook?: Awaited<
+		ReturnType<typeof readWorkbookHandBackProgress>
+	>;
 } | null> {
 	const parsed = lookupTableIdSchema.safeParse(tableId);
 	if (!parsed.success) return null;
@@ -2169,11 +2546,28 @@ export async function readManagedLookupTableView(
 			}),
 		});
 	}
+	const connected = await connectedOn(scope.actorId, origin.server);
+	const [handBack, handBackWorkbook] =
+		grant &&
+		connected &&
+		origin.managedBy === "nova" &&
+		roleAllowsApp(scope.role, "delete")
+			? await Promise.all([
+					readHandBackInventoryStatus({ scope, tableId, grant }),
+					readWorkbookHandBackProgress({ scope, tableId, grant }),
+				]).catch((error) => {
+					if (!(error instanceof LookupError) || error.code !== "not_found")
+						throw error;
+					return [null, null] as const;
+				})
+			: ([undefined, undefined] as const);
 	return {
 		origin,
+		handBack,
+		handBackWorkbook,
 		serverLabel: server.label,
 		hqUrl: `${server.baseUrl}/a/${origin.domain}/fixtures/`,
-		connected: await connectedOn(scope.actorId, origin.server),
+		connected,
 		apps,
 		goneColumns,
 		reviewDigest: review.reviewDigest,

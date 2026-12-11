@@ -4,7 +4,10 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import {
+	LOOKUP_CONTEXT_UNAVAILABLE,
+	type LookupValidationContext,
+} from "@/lib/doc/lookupReferences";
 import type { BlueprintDocStore } from "@/lib/doc/provider";
 import type { Mutation } from "@/lib/doc/types";
 import type { Field, Uuid } from "@/lib/domain";
@@ -41,6 +44,7 @@ export type ControllerDocSource = Omit<PersistableDoc, "fields"> & {
  * owners, catalogs and ordering exist, then admit the canonical document. */
 export function admittedControllerDoc(
 	input: ControllerDocSource,
+	lookupContext?: LookupValidationContext,
 ): PersistableDoc {
 	// The existing fixture resolver accepts the staged shape at its boundary;
 	// no running engine or document store sees these source strings.
@@ -54,7 +58,7 @@ export function admittedControllerDoc(
 	const doc = hydratePersistedBlueprint(source as PersistableDoc);
 	resolveDocExpressions(doc);
 	lowerFixtureCaseWrites(doc, caseWrites);
-	assertAdmittedPreviewDoc(doc);
+	assertAdmittedPreviewDoc(doc, lookupContext);
 	return doc;
 }
 

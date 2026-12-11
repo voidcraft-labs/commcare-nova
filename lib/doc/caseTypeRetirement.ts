@@ -61,6 +61,7 @@ import {
 	searchInputOptions,
 	uuidSchema,
 } from "@/lib/domain";
+import { caseTypeFormulaOutputs } from "@/lib/domain/caseTypeFormula";
 import {
 	type Expression,
 	type FormExpressionSlotRef,
@@ -70,6 +71,10 @@ import {
 	type Term,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
+import {
+	fixedRetypeGuardType,
+	skippedRetypeGuardType,
+} from "@/lib/domain/forms";
 import { languageDisplayLabel } from "@/lib/domain/languageRegistry";
 import { translatedFieldProse } from "@/lib/domain/referenceSlots";
 
@@ -610,7 +615,21 @@ function collectFormSlotReferences(
 		) {
 			out.push(sameRef(`${operationLabel} in ${where} targets "${caseType}"`));
 		}
-		if (operation.retype === caseType) {
+		if (
+			operation.retype === caseType ||
+			fixedRetypeGuardType(operation) === caseType ||
+			(operation.placement?.kind === "save-to-case" &&
+				(Object.values(operation.placement.fixedGuardTypes ?? {}).includes(
+					caseType,
+				) ||
+					Object.values(operation.placement.skippedGuardTypes ?? {}).includes(
+						caseType,
+					))) ||
+			skippedRetypeGuardType(operation) === caseType ||
+			operation.guardTypeExpressions?.some(({ value }) =>
+				caseTypeFormulaOutputs(value).names.has(caseType),
+			)
+		) {
 			out.push(
 				sameRef(`${operationLabel} in ${where} retypes to "${caseType}"`),
 			);
@@ -630,6 +649,8 @@ function collectFormSlotReferences(
 				case "case_operation_condition":
 				case "case_operation_close_condition":
 				case "case_operation_type_condition":
+				case "case_operation_retype_condition":
+				case "case_operation_rename_condition":
 				case "case_operation_owner_condition":
 				case "case_operation_later_owner_condition":
 					out.push(
@@ -638,9 +659,20 @@ function collectFormSlotReferences(
 						),
 					);
 					break;
+				case "case_operation_type_expression":
+				case "case_operation_retype_expression":
+				case "case_operation_guard_type_expression":
+					out.push(
+						sameRef(
+							`${operationLabel} in ${where} derives its case type from "${caseType}"`,
+						),
+					);
+					break;
 				case "case_operation_name":
 				case "case_operation_owner":
 				case "case_operation_later_owner":
+				case "case_operation_modified_at":
+				case "case_operation_modified_by":
 				case "case_operation_rename":
 					out.push(
 						sameRef(
@@ -790,6 +822,7 @@ function collectModuleConfigReferences(
 				// the type, so this slot has nothing left to say here.
 				break;
 			case "case_list_column_field":
+			case "case_tile_group_field":
 				// A column's property name follows the type it reads, which is
 				// the module's own or the one its walk reaches.
 				break;
@@ -820,6 +853,29 @@ function collectModuleConfigReferences(
 				// Contextual property names — they follow the module's own
 				// type and never name a type.
 				break;
+			case "device_lookup_extra_value": {
+				for (const extra of list?.deviceLookup?.extras ?? [])
+					if (
+						"formula" in extra &&
+						expressionRefsCaseType(extra.formula, caseType)
+					)
+						out.push(
+							sameRef(
+								`the Android lookup value "${extra.name}" on ${where} uses "${caseType}" information`,
+							),
+						);
+				break;
+			}
+			case "device_lookup_result_key": {
+				const formula = list?.deviceLookup?.resultFormula;
+				if (formula && expressionRefsCaseType(formula, caseType))
+					out.push(
+						sameRef(
+							`the Android lookup key on ${where} uses "${caseType}" information`,
+						),
+					);
+				break;
+			}
 			case "case_list_sort_expression": {
 				for (const rule of list?.calculatedSorts ?? []) {
 					if (expressionRefsCaseType(rule.expression, caseType)) {
@@ -881,10 +937,12 @@ function collectModuleConfigReferences(
 				break;
 			}
 			case "case_list_column_expression": {
-				for (const col of list?.columns ?? []) {
+				for (const { value, indices } of readSlotValues(mod, slot.path)) {
+					const col = list?.columns[indices[0]];
 					if (
-						col.kind === "calculated" &&
-						expressionRefsCaseType(col.expression, caseType)
+						col?.kind === "calculated" &&
+						value &&
+						expressionRefsCaseType(value as Expression, caseType)
 					) {
 						out.push({
 							verbose: `a calculated case-list column ("${col.header}") on ${where} reads a "${caseType}" property`,
@@ -1038,6 +1096,31 @@ function collectModuleConfigReferences(
 				}
 				break;
 			}
+			case "search_choice_rows":
+			case "search_choice_label":
+			case "search_choice_value":
+			case "search_choice_sort": {
+				for (const input of list?.searchInputs ?? []) {
+					const source = "options" in input ? input.options : undefined;
+					if (source?.kind !== "query") continue;
+					const expression = {
+						search_choice_rows: source.rows,
+						search_choice_label: source.rowLabel,
+						search_choice_value: source.rowValue,
+						search_choice_sort: source.rowSort,
+					}[slot.slot];
+					if (
+						expression !== undefined &&
+						expressionRefsCaseType(expression, caseType)
+					)
+						out.push(
+							sameRef(
+								`the choice query for ${searchField(input)} reads "${caseType}" information`,
+							),
+						);
+				}
+				break;
+			}
 			case "search_input_required_when": {
 				for (const input of list?.searchInputs ?? []) {
 					if (
@@ -1153,15 +1236,21 @@ function termRefsCaseType(term: Term, caseType: string): boolean {
 		case "session-user":
 		case "session-user-property":
 		case "session-context":
+		case "session-context-nodes":
 		case "field":
 		case "capture-link":
 		case "table-column":
 		case "fixed-location":
 		case "choice":
 		case "form-node":
+		case "restored-links":
+		case "choice-row-node":
+		case "search-field-nodes":
+		case "restored-property":
 		case "search-result-field":
 		case "case-row-type":
 		case "repeat-row":
+		case "selected-case-row-id":
 		case "location-level":
 		case "worker-group-field":
 		case "location-field":

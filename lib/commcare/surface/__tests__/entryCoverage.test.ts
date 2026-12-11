@@ -274,6 +274,28 @@ describe("the rules over planted inputs", () => {
 		expect(found).toHaveLength(5);
 	});
 
+	it("allows registered reader findings beside demonstrated manifest entries", () => {
+		const inputs = planted();
+		const contextual = {
+			id: "platform-combination",
+			base: "planted-base",
+			entry: "application-and-settings/planted-held",
+			second: { entry: "no-platform-runs-everything" },
+		};
+		expect(
+			rule1({ ...inputs, variants: [...inputs.variants, contextual] }),
+		).toEqual([]);
+		expect(
+			rule1({
+				...inputs,
+				variants: [
+					...inputs.variants,
+					{ ...contextual, also: [{ entry: "no-plattform-runs-everything" }] },
+				],
+			}),
+		).toEqual([expect.stringContaining("names no-plattform-runs-everything")]);
+	});
+
 	it("rule 1 gives an exemption the first reason true of it, and names the bases it cannot read", () => {
 		const world = planted();
 		expect(

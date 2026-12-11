@@ -10,12 +10,18 @@ import {
 	searchDetailSupportingRecords,
 	searchResultsReadScore,
 } from "@/lib/commcare/session";
+import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import {
+	isNativeRelatedSearchParameter,
+	literalDateRangeSearchTarget,
 	readSearchFilterTarget,
 	searchFilterKey,
 } from "@/lib/commcare/suite/case-search/nativeFilters";
 import { includeSearchHierarchy } from "@/lib/commcare/suite/case-search/relatedCaseProjection";
-import { requestOrderKey } from "@/lib/commcare/suite/case-search/requestOrder";
+import {
+	evaluatedRequestOrder,
+	requestOrderText,
+} from "@/lib/commcare/suite/case-search/requestOrder";
 import { searchInputSuppressesAutoMatch } from "@/lib/commcare/suite/case-search/searchPrompts";
 import {
 	type BlueprintDoc,
@@ -27,9 +33,18 @@ import {
 } from "@/lib/domain";
 import { isValidCalendarDate } from "@/lib/domain/calendarDate";
 import {
+	type Expression,
 	effectiveFilterForEmission,
 	substituteUnansweredSearchInputs,
 } from "@/lib/domain/expression";
+import {
+	isBlank,
+	isIn,
+	literal,
+	not,
+	or,
+	prop,
+} from "@/lib/domain/expression/builders";
 import {
 	expressionReferencesAnySearchInput,
 	walkPropertyRefs,
@@ -38,9 +53,9 @@ import {
 	MULTI_SELECT_SEARCH_ANSWER_DELIMITER,
 	parentPathSearchRequestKey,
 } from "@/lib/domain/modules";
-import { effectiveSearchOrder } from "@/lib/domain/searchOrder";
 import type { Uuid } from "@/lib/domain/uuid";
 import { searchesForBlank } from "./runtimeBindings";
+import { searchDraftKey } from "./searchDraftKeys";
 
 /** Core splits even a text prompt in its request and discards trailing
  * empty values. A leading blank is a separate HQ matching argument. */
@@ -48,6 +63,58 @@ function nativeTextSearchValues(answer: string): string[] {
 	const parts = answer.split(MULTI_SELECT_SEARCH_ANSWER_DELIMITER);
 	while (parts.at(-1) === "") parts.pop();
 	return parts;
+}
+
+/** The local predicate the inline datum applies to either result instance. */
+export function inlineSearchResultCondition(
+	module: Pick<Module, "caseListConfig" | "caseSearchConfig">,
+	owner?: { caseType: string; authoredIds?: readonly string[] },
+): Expression | undefined {
+	const search = effectiveCaseSearchConfig(module);
+	if (!moduleFormsReadSearch(module)) return undefined;
+	const filter = module.caseListConfig?.filter;
+	const test =
+		filter === undefined
+			? undefined
+			: effectiveFilterForEmission(
+					substituteUnansweredSearchInputs(filter),
+					"case-datum",
+				);
+	const rule = search?.excludedOwnerIds;
+	if (
+		search?.projectSearch ||
+		rule === undefined ||
+		!excludedOwnerClauseWritten(rule)
+	)
+		return test;
+	const condition =
+		owner && datumOwnerPredicate(owner.caseType, owner.authoredIds);
+	return joinDatumOwnerPredicate(test, condition);
+}
+
+export function datumOwnerPredicate(
+	caseType: string,
+	ownerIds?: readonly string[],
+): Expression | undefined {
+	const [first, ...others] = ownerIds ?? [];
+	if (first === undefined) return undefined;
+	const owner = prop(caseType, "owner_id");
+	return or(
+		isBlank(owner),
+		not(isIn(owner, literal(first), ...others.map((id) => literal(id)))),
+	);
+}
+
+/** A saved owner guard changes the bracket to a Boolean test, even when
+ * this worker's exclusion expression currently evaluates to an empty string. */
+export function joinDatumOwnerPredicate(
+	test?: Expression,
+	owner?: Expression,
+): Expression | undefined {
+	if (test === undefined) return owner;
+	return owner === undefined
+		? { kind: "call", fn: "boolean", args: [test] }
+		: { kind: "and", clauses: [test, owner] };
 }
 
 /** A completed request has its own source order and cap. A search action's
@@ -62,11 +129,15 @@ export function completedSearchRequest(
 	/** The menu's default search ran it, as the list opened: no prompt's
 	 *  answer is sent (`CaseSearchRequest.unsentPrompts`). */
 	defaultSearch = false,
+	endpointCaseIds?: readonly string[],
+	authoredExcludedOwnerIds?: readonly string[],
 ): CaseSearchRequest {
 	const list = module.caseListConfig;
 	const search = effectiveCaseSearchConfig(module);
 	const additionalRequestTypes = new Set(list?.additionalCaseTypes);
-	let relatedRecordProperty = search?.relatedRecordIdProperty;
+	const relatedIdProperties: string[] = search?.relatedRecordIdProperty
+		? [search.relatedRecordIdProperty]
+		: [];
 	const dedicatedHierarchy = !!(
 		world &&
 		list &&
@@ -80,20 +151,19 @@ export function completedSearchRequest(
 	// The default filters' orders reach HQ first, then the dedicated order
 	// (`remote_requests.py::_remote_request_query_datums`), and HQ sorts by
 	// every `commcare_sort` value in turn (`_parse_commcare_sort_properties`).
-	const order = effectiveSearchOrder(
-		list?.searchFilters ?? [],
-		search?.requestOrder ?? [],
-	);
+	const orderValues: string[] = [];
 	const parameters = new Map<
 		string,
 		CaseSearchParameter & { values: string[] }
 	>();
 	for (const filter of module.caseListConfig?.searchFilters ?? []) {
 		if (!("target" in filter)) {
-			if (filter.kind === "request-record-type")
+			if (filter.kind === "order")
+				orderValues.push(requestOrderText(filter.order));
+			else if (filter.kind === "request-record-type")
 				additionalRequestTypes.add(filter.caseType);
 			else if (filter.kind === "related-record-id")
-				relatedRecordProperty = filter.property;
+				relatedIdProperties.push(filter.property);
 			continue;
 		}
 		const key = searchFilterKey(filter.target);
@@ -103,6 +173,18 @@ export function completedSearchRequest(
 				kind: "indexed-value-unavailable",
 				field: key,
 			});
+		if (filter.target.kind === "requested-type") {
+			additionalRequestTypes.add(value);
+			continue;
+		}
+		if (filter.target.kind === "related-id-property") {
+			relatedIdProperties.push(value);
+			continue;
+		}
+		if (filter.target.kind === "result-order") {
+			orderValues.push(value);
+			continue;
+		}
 		if (filter.target.kind === "include-related-records") {
 			// HQ tests the request text for truth, including the non-empty string "false".
 			hierarchyValues.push(value);
@@ -113,24 +195,35 @@ export function completedSearchRequest(
 			key,
 			field: key,
 			target: filter.target,
+			...(isNativeRelatedSearchParameter(key) && {
+				parentPathPrompt: true as const,
+			}),
 			values: [...(existing?.values ?? []), value],
 			readsAnswers:
 				existing?.readsAnswers ||
 				expressionReferencesAnySearchInput(filter.value),
 		});
 	}
+	if (search?.requestOrder?.length)
+		orderValues.push(requestOrderText(search.requestOrder));
 	const unsentPrompts: string[] = [];
 	for (const input of module.caseListConfig?.searchInputs ?? []) {
-		if (input.kind !== "simple" || searchInputSuppressesAutoMatch(input))
+		if (
+			(input.kind !== "simple" &&
+				input.kind !== "hidden" &&
+				input.kind !== "parameter") ||
+			searchInputSuppressesAutoMatch(input)
+		)
 			continue;
 		if (defaultSearch) {
 			unsentPrompts.push(input.name);
 			continue;
 		}
-		const start = answers?.get(`${input.name}:from`);
-		const end = answers?.get(`${input.name}:to`);
+		const type = input.kind === "hidden" ? "text" : input.type;
+		const start = answers?.get(searchDraftKey(input.name, "from"));
+		const end = answers?.get(searchDraftKey(input.name, "to"));
 		const answer =
-			input.type === "date-range"
+			type === "date-range"
 				? start && end && `__range__${start}__${end}`
 				: answers?.get(input.name);
 		// A ticked "search for blank" is a blank value before the answer, which Core
@@ -139,11 +232,16 @@ export function completedSearchRequest(
 		const blank =
 			answers !== undefined && searchesForBlank(input, answers) ? [""] : [];
 		if ((answer === undefined || answer === "") && blank.length === 0) continue;
-		const parentKey = parentPathSearchRequestKey(input);
+		const parentKey =
+			parentPathSearchRequestKey(input) ??
+			((input.kind === "parameter" || input.kind === "hidden") &&
+			isNativeRelatedSearchParameter(input.name)
+				? input.name
+				: undefined);
 		const key = parentKey ?? input.name;
 		if (
 			parentKey !== undefined &&
-			input.type === "date" &&
+			type === "date" &&
 			answer &&
 			!isValidCalendarDate(answer)
 		)
@@ -151,8 +249,36 @@ export function completedSearchRequest(
 				kind: "query-value-invalid",
 				field: input.label,
 			});
-		const target = readSearchFilterTarget(key);
-		if (target === undefined || target.kind === "include-related-records")
+		const target =
+			readSearchFilterTarget(key) ??
+			(type === "date-range" && answer && blank.length === 0
+				? literalDateRangeSearchTarget(key)
+				: undefined);
+		if (
+			target &&
+			(target.kind === "result-order" ||
+				target.kind === "requested-type" ||
+				target.kind === "related-id-property" ||
+				target.kind === "include-related-records")
+		) {
+			const values = [...blank, ...nativeTextSearchValues(answer ?? "")];
+			switch (target.kind) {
+				case "result-order":
+					orderValues.push(...values);
+					break;
+				case "requested-type":
+					for (const value of values) additionalRequestTypes.add(value);
+					break;
+				case "related-id-property":
+					relatedIdProperties.push(...values);
+					break;
+				case "include-related-records":
+					hierarchyValues.push(...values);
+					break;
+			}
+			continue;
+		}
+		if (target === undefined)
 			throw new CaseSearchUnavailableError({
 				kind: "indexed-value-unavailable",
 				field: input.label,
@@ -161,9 +287,9 @@ export function completedSearchRequest(
 			...blank,
 			...(answer === undefined || answer === ""
 				? []
-				: parentKey !== undefined && input.type === "text"
+				: parentKey !== undefined && type === "text"
 					? nativeTextSearchValues(answer)
-					: takesMultipleSearchChoices(input.type)
+					: takesMultipleSearchChoices(type)
 						? splitMultiSelectSearchAnswer(answer)
 						: [answer]),
 		];
@@ -177,38 +303,59 @@ export function completedSearchRequest(
 			values,
 		});
 	}
-	const resultCondition =
-		moduleFormsReadSearch(module) && module.caseListConfig?.filter !== undefined
-			? effectiveFilterForEmission(
-					substituteUnansweredSearchInputs(module.caseListConfig.filter),
-				)
-			: undefined;
+	if (endpointCaseIds !== undefined) {
+		// Formplayer appends the frame's case IDs to the query's other
+		// values under case_id. HQ then matches that key as one set.
+		const saved = parameters.get("case_id");
+		parameters.set("case_id", {
+			key: "case_id",
+			field: "Case ID",
+			target: { kind: "record-id" },
+			...saved,
+			values: [...new Set([...(saved?.values ?? []), ...endpointCaseIds])],
+		});
+	}
+	const resultCondition = inlineSearchResultCondition(
+		module,
+		world && {
+			caseType: world.caseType,
+			authoredIds: authoredExcludedOwnerIds,
+		},
+	);
 	let readsHitScore = searchResultsReadScore(module.caseListConfig);
 	if (resultCondition)
 		walkPropertyRefs(resultCondition, (property) => {
 			if (!property.via && property.property === "commcare_search_score")
 				readsHitScore = true;
 		});
+	if (relatedIdProperties.length > 1) {
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: "Related record ID property",
+		});
+	}
+	const evaluated = evaluatedRequestOrder(orderValues);
+	if (!evaluated.order)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: "Result order",
+		});
 	return {
+		...(endpointCaseIds !== undefined && { endpointCaseIds }),
 		parameters: [...parameters.values()],
 		...(unsentPrompts.length > 0 && { unsentPrompts }),
-		...(order.length > 0 && {
-			order: order.map((entry) => ({
-				key: requestOrderKey(entry),
-				type: entry.comparison,
-				direction:
-					entry.direction === "ascending"
-						? ("asc" as const)
-						: ("desc" as const),
-				...(entry.missing && { missing: entry.missing }),
-			})),
-		}),
+		...(evaluated.order.length && { order: evaluated.order }),
 		additionalRequestTypes: [...additionalRequestTypes],
+		...(!search?.projectSearch &&
+			!search?.formsReadSearch &&
+			search?.resultRecordTypes === "primary-only" && {
+				offersPrimaryTypeOnly: true as const,
+			}),
 		// HQ unwraps exactly one value. Two values remain a truthy list,
 		// including two empty strings.
 		includeRelatedHierarchy:
 			hierarchyValues.length > 1 || Boolean(hierarchyValues[0]),
-		relatedRecordProperty,
+		relatedRecordProperty: relatedIdProperties[0],
 		...(world &&
 			searchDetailSupportingRecords(world.doc, [
 				world.caseType,

@@ -21,9 +21,11 @@ import {
 } from "../lib/case-store/postgres/connection";
 import { runMain } from "./lib/main";
 import { targetProdDb } from "./lib/prodDb";
+import { scanReceivedCaseIds } from "./lib/receivedCaseIdentityScan";
 
 interface ScanOptions {
 	prod?: boolean;
+	receivedDatetime?: boolean;
 }
 
 const program = new Command();
@@ -35,6 +37,10 @@ program
 	.option(
 		"--prod",
 		"scan production Cloud SQL through your read-only gcloud IAM identity",
+	)
+	.option(
+		"--received-datetime",
+		"count existing case IDs whose spelling CommCare HQ would normalize",
 	)
 	.addHelpText(
 		"after",
@@ -63,6 +69,10 @@ interface ColumnState {
 async function main(): Promise<void> {
 	const db = await getCaseStoreDatabase();
 	try {
+		if (opts.receivedDatetime === true) {
+			console.log(JSON.stringify(await scanReceivedCaseIds(db)));
+			return;
+		}
 		const schemaRow = await sql<{ cases_schema: string | null }>`
 			SELECT n.nspname AS cases_schema
 			  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

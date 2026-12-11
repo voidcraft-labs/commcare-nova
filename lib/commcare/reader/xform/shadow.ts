@@ -195,7 +195,9 @@ export const REQUIRED_CONDITION = defineClaims("xform", {
 /** A `vellum:` attribute of a bind that HQ's form builder writes and never reads: `vellum:required`,
  *  the shadow of a required condition its writer gives every bind attribute
  *  (`util.js::writeHashtags`), while its parser reads `required` alone
- *  (`parser.js::parseBindElement`); and `vellum:vellum__<name>`, the shadow it writes of a `vellum:`
+ *  (`parser.js::parseBindElement`); `vellum:jr__constraintMsg`, whose real JavaRosa
+ *  attribute is read by `lookForNamespaced`; and `vellum:vellum__<name>`, the shadow
+ *  it writes of a `vellum:`
  *  attribute it kept unread as a raw bind attribute, one more `vellum__` on every save. */
 const CARRIED_UNREAD = defineClaims("xform", {
 	"vellum-attributes-a-bind-carries-unread": drop(
@@ -205,7 +207,11 @@ const CARRIED_UNREAD = defineClaims("xform", {
 })["vellum-attributes-a-bind-carries-unread"];
 
 function carriedUnread(local: string): boolean {
-	return local === "required" || local.startsWith("vellum__");
+	return (
+		local === "required" ||
+		local === "jr__constraintMsg" ||
+		local.startsWith("vellum__")
+	);
 }
 
 // ── The comparison ───────────────────────────────────────────────────────
@@ -214,6 +220,7 @@ function carriedUnread(local: string): boolean {
 export type HashtagBindings = Map<string, FormSyntax>;
 
 type Expansion =
+	| { readonly kind: "editor-case"; readonly steps: readonly string[] }
 	| { readonly kind: "tree"; readonly tree: FormSyntax }
 	| { readonly kind: "null"; readonly hashtag: string }
 	| { readonly kind: "none" };
@@ -280,6 +287,8 @@ function expand(
 		return tree === undefined ? { kind: "none" } : { kind: "tree", tree };
 	}
 	if (mapped === null) return { kind: "null", hashtag: text };
+	if (node.namespace === "case" && node.segments.length === 1)
+		return { kind: "editor-case", steps: node.segments };
 	return { kind: "none" };
 }
 
@@ -394,6 +403,16 @@ export function shadowAgrees(
 			const expansion = expand(a, metadata.head, metadata.root);
 			if (expansion.kind === "none") return false;
 			if (expansion.kind === "tree") return same(expansion.tree, b);
+			if (expansion.kind === "editor-case") {
+				// Vellum form.js infers unmapped #case properties from the ordinary
+				// selected-case path. The current datasource also emits /casedb.
+				return ["cases", "casedb"].some((root) => {
+					const expected = parsed(
+						`instance('casedb')/${root}/case[@case_id = instance('commcaresession')/session/data/case_id]/${expansion.steps[0]}`,
+					);
+					return expected !== undefined && same(expected, b);
+				});
+			}
 			const bound =
 				metadata.bindings.get(expansion.hashtag) ??
 				pending.get(expansion.hashtag);

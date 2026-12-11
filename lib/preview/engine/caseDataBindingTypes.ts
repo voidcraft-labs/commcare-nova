@@ -23,12 +23,13 @@ import type {
 import type {
 	CalculatedValue,
 	CaseGroup,
-	CaseIndexRow,
 	CasePropertyFailure,
 	CaseRow,
 	CaseRowWithCalculated,
 	ConversionImpact,
 	CreatedChildCaseReceipt,
+	DetailFixtureRow,
+	DeviceCaseDatabase,
 	JsonObject,
 	JsonValue,
 	ParkedValueEntry,
@@ -36,6 +37,7 @@ import type {
 	SubmissionRejection,
 } from "@/lib/case-store";
 import type { CasePropertyDataType } from "@/lib/domain";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import type { PreviewDataRefusalReason } from "./dataRefusal";
 
@@ -104,6 +106,7 @@ export type LoadCasesResult =
 			/** Primary matches before the device filters or groups them. */
 			searchMatchCount?: number;
 			resultReceipt?: string;
+			resultDetailReceipt?: string;
 			/** The document a form response's `resultReceipt` was kept for
 			 *  (`searchResultReceipt.ts::searchDocumentDigest`). */
 			resultDocument?: string;
@@ -256,9 +259,10 @@ export type LoadPersonaOwnedCaseCountResult =
 /**
  * Result of `claimSearchedCasesAction`: the running worker claimed the cases
  * it chose from a search. `created` names the hosts this call claimed and
- * `alreadyClaimed` the hosts the worker already held a claim on, both in the
- * order the caller sent them. `case-gone` is a chosen case the app's case
- * data no longer holds; nothing was claimed.
+ * `alreadyClaimed` the hosts the worker already held a claim on. A sealed
+ * selection returns a count so the list need not travel back to the browser.
+ * `case-gone` means a chosen case is gone or has left the selection. The
+ * transaction leaves every claim unchanged.
  */
 export type ClaimSearchedCasesResult =
 	| {
@@ -266,6 +270,7 @@ export type ClaimSearchedCasesResult =
 			created: readonly string[];
 			alreadyClaimed: readonly string[];
 	  }
+	| { kind: "claimed-selection"; created: number }
 	| { kind: "case-gone"; message: string }
 	| { kind: "refused"; message: string }
 	| { kind: "unauthenticated" }
@@ -426,11 +431,30 @@ export type LoadFilterPreviewResult =
  * (`lib/commcare/caseTypeDepths.ts::caseTypeHopMap`). Empty for a
  * root case.
  */
+export interface DetailRecordPageRequest {
+	readonly tabId: string;
+	readonly offset: number;
+}
+
+export type DetailRecordPage = {
+	readonly offset: number;
+	readonly hasMore: boolean;
+} & (
+	| {
+			readonly kind: "cases";
+			readonly caseType: string;
+			readonly reading: "casedb" | "results";
+			readonly rows: readonly CaseRowWithCalculated[];
+	  }
+	| { readonly kind: "fixture"; readonly rows: readonly DetailFixtureRow[] }
+);
+
 export type LoadCaseDataResult =
 	| {
 			kind: "row";
 			row: CaseRowWithCalculated;
 			ancestors: ReadonlyArray<CaseRow>;
+			recordPage?: DetailRecordPage;
 	  }
 	| { kind: "missing" }
 	| PreviewUnavailableResult
@@ -489,8 +513,10 @@ export type PopulateSampleCasesResult =
 export interface SubmissionAnswerEntry {
 	readonly fieldUuid: string;
 	readonly value: string | readonly string[];
-	/** The runtime class the calculation actually held in this repeat row. */
 	readonly calculatedClass?: "number" | "string";
+	/** The calculated answer's runtime class. Text that looks like a date,
+	 * number or boolean still has the string class. */
+	readonly untypedAnswerClass?: ScalarHeld;
 	/** The question does not take part in the submission (it, or a group or
 	 *  repeat around it, is not relevant). Its value reads blank; a write that
 	 *  saves its answer as it is to a case the form updates saves nothing. */
@@ -516,10 +542,12 @@ export interface SubmissionOperationAnswers {
 	readonly repeats: ReadonlyArray<{
 		readonly repeat: string;
 		readonly iterations: ReadonlyArray<ReadonlyArray<SubmissionAnswerEntry>>;
-		/** Physical worker row positions before irrelevant rows are omitted. */
-		readonly instancePositions?: readonly number[];
 		/** For each nested row, the zero-based live row of its enclosing repeat. */
 		readonly parentIterations?: readonly number[];
+		/** Physical row within its parent when irrelevant earlier rows were omitted. */
+		readonly instancePositions?: readonly number[];
+		/** The instance tokens used to derive previewed fresh case IDs. */
+		readonly rowKeys?: readonly string[];
 	}>;
 }
 
@@ -592,9 +620,15 @@ export type LegacySingleCaseSubmissionMutation = SubmissionProtocol &
 		  })
 	);
 
+/** The signed opening supplies the ordered identities for a paged selection. */
+export type StoredSelectionSubmission = SubmissionProtocol & {
+	readonly selectionFromOpening: true;
+} & ({ readonly kind: "followup" } | { readonly kind: "close" });
+
 export type SubmissionWireMutation =
 	| SubmissionMutation
-	| LegacySingleCaseSubmissionMutation;
+	| LegacySingleCaseSubmissionMutation
+	| StoredSelectionSubmission;
 
 /**
  * Result of submitting a `SubmissionMutation` through the
@@ -607,6 +641,10 @@ export type SubmissionResult =
 	| {
 			kind: "registration";
 			receiptOutsideRun?: true;
+			deviceJournal?: {
+				readonly order: string;
+				readonly hasLocalCases?: true;
+			};
 			submissionLocation?: DeviceLocation | null;
 			caseId: string;
 			/** Flat compatibility alias for a pre-deploy FormScreen. */
@@ -615,17 +653,15 @@ export type SubmissionResult =
 			 * authored-child/parent mapping cannot be reconstructed safely. */
 			createdChildren?: ReadonlyArray<CreatedChildCaseReceipt>;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| {
 			kind: "followup";
 			receiptOutsideRun?: true;
+			deviceJournal?: {
+				readonly order: string;
+				readonly hasLocalCases?: true;
+			};
 			submissionLocation?: DeviceLocation | null;
 			caseIds: ReadonlyArray<string>;
 			/** Present only for a singleton result. A true batch has no scalar
@@ -636,17 +672,15 @@ export type SubmissionResult =
 			/** Absent only for a historical flat child-id receipt. */
 			createdChildren?: ReadonlyArray<CreatedChildCaseReceipt>;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| {
 			kind: "close";
 			receiptOutsideRun?: true;
+			deviceJournal?: {
+				readonly order: string;
+				readonly hasLocalCases?: true;
+			};
 			submissionLocation?: DeviceLocation | null;
 			caseIds: ReadonlyArray<string>;
 			/** Present only for a singleton result. A true batch has no scalar
@@ -657,26 +691,18 @@ export type SubmissionResult =
 			/** Absent only for a historical flat child-id receipt. */
 			createdChildren?: ReadonlyArray<CreatedChildCaseReceipt>;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| {
 			kind: "survey";
 			receiptOutsideRun?: true;
+			deviceJournal?: {
+				readonly order: string;
+				readonly hasLocalCases?: true;
+			};
 			submissionLocation?: DeviceLocation | null;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| PreviewUnavailableResult
 	| { kind: "unauthenticated" }

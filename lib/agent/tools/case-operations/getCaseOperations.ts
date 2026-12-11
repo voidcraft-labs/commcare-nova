@@ -11,8 +11,10 @@ import { resolveFormAddress } from "../shared/entityAddresses";
 import {
 	type CasePlacementRead,
 	formCasePlacementReads,
+	type OperationPath,
 	operationAddressSchema,
 	projectedCaseOperations,
+	readOnlyOperationPaths,
 } from "./shared";
 
 export type GetCaseOperationsInput = {
@@ -37,6 +39,11 @@ export type GetCaseOperationsResult =
 			 *  `placementKept` where a published app keeps it there. The
 			 *  authoring projection puts each on its change. */
 			readonly placements: Readonly<Record<Uuid, CasePlacementRead>>;
+			/** The parts of each change, by operation uuid, that
+			 *  `updateCaseOperation`'s input has no place for. The authoring
+			 *  projection moves them from the change into its `readOnly`, so
+			 *  the change itself is what an edit sends back. */
+			readonly readOnly: Readonly<Record<Uuid, readonly OperationPath[]>>;
 			/** Where HQ keeps this form's own close, when it has a block of its
 			 *  own. */
 			readonly ownClose?: CasePlacementRead;
@@ -47,7 +54,7 @@ export type GetCaseOperationsResult =
 
 export const getCaseOperationsTool = {
 	description:
-		"Read a form's case changes with its own case listed first. Each change includes where CommCare HQ keeps it. In a form brought in from HQ, a fixed text write in Save to Case may run before Case Management saves the own case.",
+		"Read a form's case changes with its own case listed first. Each change includes where CommCare HQ keeps it. A change's readOnly lists parts it keeps that updateCaseOperation leaves as they are. To edit a change, send it back without uuid, placement, placementKept and readOnly. In a form brought in from HQ, a fixed text write in Save to Case may run before Case Management saves the own case.",
 	inputSchema: operationAddressSchema,
 	async execute(
 		input: GetCaseOperationsInput,
@@ -71,6 +78,12 @@ export const getCaseOperationsTool = {
 				}),
 				operations: projectedCaseOperations(doc, content).map(
 					({ placement: _held, ...operation }) => operation as CaseOperation,
+				),
+				readOnly: Object.fromEntries(
+					projectedCaseOperations(doc, content).flatMap((operation) => {
+						const paths = readOnlyOperationPaths(operation);
+						return paths.length === 0 ? [] : [[operation.uuid, paths]];
+					}),
 				),
 				placements: placements.operations,
 				...(placements.ownClose !== undefined && {

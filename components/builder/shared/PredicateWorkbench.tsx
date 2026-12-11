@@ -406,6 +406,7 @@ export interface PredicateWorkbenchProps {
 	 *  as the root breadcrumb and the "back to" destination, so the
 	 *  workbench never names another surface's setting. */
 	readonly rootLabel?: string;
+	readonly rootFamily?: "predicate" | "expression";
 	/** See `PredicateEditContext.allowsNeverMatch`. Its own axis, not a
 	 *  reading of `caseDataScope`: the Search action's condition and a
 	 *  module's display condition are both `global` and disagree. */
@@ -435,6 +436,7 @@ export function PredicateWorkbench({
 	lookupTables,
 	operationScope,
 	rootLabel = DEFAULT_RULE_ROOT_LABEL,
+	rootFamily = "predicate",
 	allowsNeverMatch = true,
 	focusRequest,
 }: PredicateWorkbenchProps) {
@@ -456,9 +458,17 @@ export function PredicateWorkbench({
 			currentCaseType,
 			knownInputs,
 			rootLabel,
+			rootFamily,
 			expressionContext,
 		}),
-		[caseTypes, currentCaseType, knownInputs, rootLabel, expressionContext],
+		[
+			caseTypes,
+			currentCaseType,
+			knownInputs,
+			rootLabel,
+			rootFamily,
+			expressionContext,
+		],
 	);
 	// Canonical AST reductions can remove the node that was open. Relation edits
 	// can also make a nested destination temporarily unknowable. In both cases,
@@ -715,20 +725,33 @@ export function PredicateWorkbench({
 							Editing {activeBreadcrumb.toLocaleLowerCase()}
 						</h3>
 						{location.node.family === "expression" ? (
-							<ExpressionPicker
-								key={`expression:${serializePath(activePath)}`}
-								value={location.node.value}
-								onChange={(next) => onChange(focusedExpressionChange(next))}
-								admitReplacement={(next) =>
-									workbenchRuleAdmission(
-										focusedExpressionChange(next),
-										expressionContext,
-									)
-								}
-								path={activePath}
-								constraint={location.constraint}
-								presentation={location.presentation}
-							/>
+							<>
+								<ExpressionPicker
+									key={`expression:${serializePath(activePath)}`}
+									value={location.node.value}
+									onChange={(next) => onChange(focusedExpressionChange(next))}
+									admitReplacement={(next) =>
+										workbenchRuleAdmission(
+											focusedExpressionChange(next),
+											expressionContext,
+										)
+									}
+									path={activePath}
+									constraint={location.constraint}
+									presentation={location.presentation}
+								/>
+								{activePath.length === 0 && onRemoveRoot !== undefined && (
+									<div className="flex justify-end">
+										<Button
+											type="button"
+											variant="destructive"
+											onClick={onRemoveRoot}
+										>
+											{removeRootLabel}
+										</Button>
+									</div>
+								)}
+							</>
 						) : isStructuralPredicate(location.node.value) ? (
 							<>
 								<FocusedStructure

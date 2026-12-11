@@ -2,10 +2,15 @@ import "server-only";
 import { sql, type Transaction } from "kysely";
 import { dataAccessLost } from "@/lib/auth/dataGrant";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
+import { lookupHqFieldDeclarations } from "@/lib/commcare/lookup/declarations";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
+import {
+	currentLookupSourceDefinition,
+	lookupPhysicalDeclarations,
+} from "@/lib/lookup/source";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import type { DestinationOwnerAccess } from "./destinationRowOwners";
 
@@ -51,7 +56,9 @@ export async function readInstallLookupBinding(
 			WHERE deployment_id=${held.rows[0].id} AND kind='lookup-table' AND superseded_at IS NULL AND nova_resource_id=ANY(${tableIds}::text[]) FOR SHARE`.execute(
 					tx,
 				);
-				const resources = defs.definitions.map((table) => {
+				const resources = defs.definitions.map((definition) => {
+					const table = currentLookupSourceDefinition(definition);
+					const physical = lookupPhysicalDeclarations(table);
 					const map = mappings.rows.filter((m) => m.id === table.id);
 					const own =
 						table.hq?.managedBy === "commcare-hq" &&
@@ -66,10 +73,14 @@ export async function readInstallLookupBinding(
 						return dataAccessLost();
 					const remoteId = map[0]?.remote_id ?? own;
 					if (!remoteId) return dataAccessLost();
-					const fields = table.columns.map((c) => [
-						c.wireName,
-						(c.properties ?? []).map((p) => p.wireName),
-					]);
+					const fields =
+						physical.fields ??
+						table.columns.map((column) => ({
+							name: column.wireName,
+							properties: (column.properties ?? []).map(
+								(member) => member.wireName,
+							),
+						}));
 					return {
 						id: table.id,
 						tag: table.tag,
@@ -78,7 +89,9 @@ export async function readInstallLookupBinding(
 							table.workerAccess !== "assigned" &&
 							table.hq?.source?.distribution !== "assigned",
 						fields,
-						attributes: (table.attributes ?? []).map((a) => a.wireName),
+						attributes:
+							physical.rowAttributes ??
+							(table.attributes ?? []).map((a) => a.wireName),
 						token: map[0]?.push_token ?? null,
 					};
 				});
@@ -106,9 +119,10 @@ export async function readInstallLookupBinding(
 			matches.length !== 1 ||
 			table.id !== resource.remoteId ||
 			table.isGlobal !== resource.global ||
-			canonicalJsonDigest(
-				table.fields.map((f) => [f, table.fieldProperties[f] ?? []]),
-			) !== canonicalJsonDigest(resource.fields) ||
+			canonicalJsonDigest(lookupHqFieldDeclarations(table)) !==
+				canonicalJsonDigest(
+					resource.fields.map(({ name, properties }) => ({ name, properties })),
+				) ||
 			canonicalJsonDigest(table.itemAttributes) !==
 				canonicalJsonDigest(resource.attributes)
 		)

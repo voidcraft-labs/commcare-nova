@@ -8,6 +8,7 @@
  */
 
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { orderedFormUuids } from "@/lib/doc/fieldWalk";
 import { holdsUserRepeat } from "@/lib/doc/groupFieldLists";
 import {
 	extractLookupReferenceOccurrences,
@@ -49,14 +50,25 @@ import { connectActivityRole } from "@/lib/domain/fields/connectActivity";
 import { openingAssignmentsInRunOrder } from "@/lib/domain/formOpeningAssignments";
 import type { FormOpeningAssignment } from "@/lib/domain/forms";
 import { formWireName } from "@/lib/domain/formWireName";
-import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	calculatedSortWordingId,
+	generatedWordingId,
+} from "@/lib/domain/generatedWording";
 import {
 	editableLanguageEntries,
 	languageEntries,
 } from "@/lib/domain/localization";
-import { caseListColumnTextShows } from "@/lib/domain/modules";
+import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
+import {
+	caseListColumnTextShows,
+	searchHeadingWordingKeys,
+	searchInputRequestKey,
+} from "@/lib/domain/modules";
 import { PLATFORM_FEATURES } from "@/lib/domain/platforms";
-import type { PlatformFeatureUse } from "@/lib/domain/platformUses";
+import {
+	type PlatformFeatureUse,
+	searchHeadingKeysWithoutWording,
+} from "@/lib/domain/platformUses";
 import { isPortableName } from "@/lib/domain/portableName";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { type ProseTemplate, proseTemplateIsEmpty } from "@/lib/domain/prose";
@@ -65,6 +77,7 @@ import {
 	ownRecordValue,
 	recordFromEntries,
 } from "@/lib/domain/records";
+import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
 import {
 	designerScreenOrder,
 	submissionLayout,
@@ -77,22 +90,27 @@ import {
 	type TranslationUnit,
 	translationRoleRequiresNonblank,
 } from "@/lib/domain/translationUnits";
-import type { Finding, HqPlace } from "@/lib/publish/hqFindings";
-import { syntheticModuleUuid } from "../emissionPlan";
+import {
+	circumstanceFinding,
+	type Finding,
+	type HqPlace,
+} from "@/lib/publish/hqFindings";
+import { generatedAppStringPattern } from "../appStringKeys";
+import { emissionPlan, syntheticModuleUuid } from "../emissionPlan";
 import { expandAppShell } from "../expander";
 import {
 	effectiveWordingValue,
+	generatedSearchChecks,
 	presentedSearchWording,
 	wordingSourceUnit,
 } from "../generatedSearchWording";
 import { outputLocaleRole } from "../localeFile";
 import { appPlacements, placedBasic, planBasicSubcases } from "../placement";
 import { placementsToHold } from "../placementHolds";
-import { searchGroupLocaleId } from "../suite/case-search/searchGroups";
 import {
-	firstMenuCaseOnAndroid,
-	NO_FIRST_MENU_CASE_ON_ANDROID,
-} from "../validator/rules/firstMenuCaseOnAndroid";
+	groupedSearchWire,
+	searchGroupLocaleId,
+} from "../suite/case-search/searchGroups";
 import { fieldBindType, hiddenAnswerTypeOf } from "../xform/bindType";
 import { applicationReading, type HeldTranslationKey } from "./appShell";
 import { withCandidate } from "./candidate";
@@ -105,10 +123,23 @@ import {
 	columnsJoinedAsRead,
 	columnsOfAMenuThatListsNoCases,
 	columnsOffAScreenLast,
-	settleFlatCloseSelectionLimits,
+	DETAIL_CLAIMS,
+	lookupListsOffAndroid,
+	settleLargeSelectionLimits,
 	sortNamedHiddenColumnHeader,
 } from "./caseList/details";
 import { columnFieldWordsRead } from "./caseList/fieldWords";
+import {
+	accountCaseImageOverride,
+	recordOrdinaryCaseImagePaths,
+	sourceImageLocales,
+	withReadCaseImageFiles,
+} from "./caseList/imageOverrides";
+import {
+	lookupResultFormulasAsKeys,
+	lookupValueSpellingsNovaPrints,
+} from "./caseList/index";
+import { withoutGeneratedLookupSessionColumns } from "./caseList/lookupSessionColumn";
 import {
 	implicitOrderRuleIsAbsent,
 	orderPrioritiesAsRead,
@@ -116,15 +147,17 @@ import {
 } from "./caseList/order";
 import { withReadTexts } from "./caseList/readTexts";
 import { tileColumnsShownNowhereAsRead } from "./caseList/tile";
+import { advancedParentLinksAsRead } from "./caseManagement/advancedActions";
 import { catalogAsRead } from "./caseManagement/catalog";
 import { caseManagementOperationsAsRead } from "./caseManagement/operationOrder";
 import {
 	keyedCreatesRead,
+	selectedCaseRowLayoutsAsRead,
 	updateBesideBareOwnAsOwnArm,
 } from "./caseManagement/saveToCase";
 import { account, defineClaims, derived, refuse, take } from "./claims";
 import type { DraftForm, DraftModule, ReadContext } from "./context";
-import { readProjectSearchBindings } from "./context";
+import { draftFormAtSource, readProjectSearchBindings } from "./context";
 import { readerDefect } from "./defects";
 import {
 	classifyGeneratedTranslationKeys,
@@ -141,6 +174,7 @@ import {
 	unheldRefusal,
 	unheldText,
 } from "./heldText";
+import { entriesAsPrinted } from "./identityMap";
 import { readInstallationBindings } from "./installationBindings";
 import { isJsonObject, pointerToken, sameJson } from "./jsonCursor";
 import { resourcedDocument, sourceLanguageAsRead } from "./languages";
@@ -149,16 +183,17 @@ import {
 	defaultPostSubmitAbsent,
 	searchLinkGuardsAreCarriedValues,
 } from "./menus/afterSubmit";
-import { heldOnWebAppsAlone } from "./menus/heldPlatform";
 import {
 	accountNavigationMediaOverride,
-	shownBlockMedia,
+	sourceNavigationMediaReading,
+	withReadNavigationMediaFiles,
 } from "./menus/navMedia";
 import {
 	parentFollowUpsReturnToTheList,
 	registrationFormLast,
 } from "./menus/registration";
 import { appPlace, placeOrder } from "./place";
+import { readProjectionInputs } from "./projectionInputs";
 import { menuAndFormIdsAsRead, provisionalDocument } from "./provisional";
 import {
 	joinedGuardsSplitAsRead,
@@ -167,6 +202,8 @@ import {
 import {
 	blankSearchFieldLabelsAreTheirNames,
 	exactSearchModeIsAbsent,
+	nameCheckAdmitsBothQuotes,
+	PROMPT_CLAIMS,
 } from "./search/prompts";
 import {
 	derivedConditionsAreSimpleFields,
@@ -187,6 +224,7 @@ import { namesRead } from "./structure";
 import { ownWordingEntryFor, translationEntryFor } from "./translations";
 import type { ReadDraft, ReadFacts } from "./types";
 import {
+	bindDeclaredWorkerReads,
 	levelsAsRead,
 	namedWorkerReadsAreProperties,
 	worldPropertiesAsRead,
@@ -426,6 +464,32 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 				for (const field of automatic)
 					delete (draft.fields[field.uuid] as { answerType?: unknown })
 						.answerType;
+			});
+		},
+	},
+	{
+		/** A calculated column over the Search's answers alone on a menu whose forms read
+		 *  its Search: its ordinary calculation and its search-only result calculation print
+		 *  one wire there, and the reading holds the one an edit stores
+		 *  (`canonicalSearchAnswerColumn`): search-only where it can run, ordinary where a
+		 *  sort, a tile or a case list menu item keeps it from running. */
+		id: "search-answer-column-shape",
+		kind: "one-wire",
+		apply: (doc) => {
+			const held = Object.values(doc.modules).flatMap((module) =>
+				(module.caseListConfig?.columns ?? []).flatMap((column, index) => {
+					const canonical = canonicalSearchAnswerColumn(module, column);
+					return canonical === undefined
+						? []
+						: [{ module: module.uuid, index, canonical }];
+				}),
+			);
+			if (held.length === 0) return doc;
+			return withCandidate(doc, (draft) => {
+				for (const { module, index, canonical } of held) {
+					const config = draft.modules[module]?.caseListConfig;
+					if (config) config.columns[index] = structuredClone(canonical);
+				}
 			});
 		},
 	},
@@ -881,24 +945,26 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		apply: exactSearchModeIsAbsent,
 	},
 	{
-		/** One record's starting values in any order, and in the order CommCare HQ's form builder
-		 *  lists the questions they fill: the export writes that order
-		 *  (`formOpeningAssignments.ts::openingAssignmentsInRunOrder`), so the reader returns it. */
+		/** A form first published by Nova writes new assignments in question
+		 * order. The reader preserves that map in its saved order, including
+		 * when a later edit moves questions. */
 		id: "starting-values-in-question-order",
 		kind: "one-wire",
 		apply: (doc) => {
 			const moved: [Uuid, FormOpeningAssignment[]][] = [];
 			for (const formUuid of Object.keys(doc.forms) as Uuid[]) {
 				const held = doc.forms[formUuid]?.openingAssignments;
-				if (held === undefined || held.length < 2) continue;
+				if (!held?.length || doc.forms[formUuid].heldOpeningOrder) continue;
 				const ordered = openingAssignmentsInRunOrder(doc, formUuid, held);
-				if (ordered.some((one, index) => one !== held[index]))
-					moved.push([formUuid, ordered]);
+				moved.push([formUuid, ordered]);
 			}
 			if (moved.length === 0) return doc;
 			return withCandidate(doc, (draft) => {
-				for (const [formUuid, ordered] of moved)
-					draft.forms[formUuid].openingAssignments = structuredClone(ordered);
+				for (const [formUuid, ordered] of moved) {
+					const form = draft.forms[formUuid];
+					form.openingAssignments = structuredClone(ordered);
+					form.heldOpeningOrder = true;
+				}
 			});
 		},
 	},
@@ -1115,9 +1181,9 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		},
 	},
 	{
-		/** A list filter that simplifies to `match-all`, and none: `effectiveFilterForEmission` is
-		 *  every print's one reading of a filter, and it gives none for such a filter, so both print
-		 *  one source and the reader returns none. */
+		/** A compound list filter that simplifies to `match-all` prints as
+		 * absent. An explicitly authored `match-all` prints `true()` and
+		 * remains a saved rule in the HQ editor. */
 		id: "match-all-list-filter-is-absent",
 		kind: "one-wire",
 		apply: (doc) =>
@@ -1126,6 +1192,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 					const config = module.caseListConfig;
 					if (
 						config?.filter !== undefined &&
+						config.filter.kind !== "match-all" &&
 						effectiveFilterForEmission(config.filter) === undefined
 					)
 						delete config.filter;
@@ -1232,6 +1299,26 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		id: "flag-interval-thresholds-as-read",
 		kind: "one-wire",
 		apply: flagIntervalThresholdsAsRead,
+	},
+	{
+		/** An Android lookup's result key written as a formula whose print is a compact key (the
+		 *  case's id, or one text property of the row, either between fixed texts), and that
+		 *  compact key: Nova writes such a formula in the key's own print
+		 *  (`suite/case-list/deviceLookup.ts::deviceLookupResultWire`), so both print one
+		 *  `lookup_field_template`, and the reader returns the compact key
+		 *  (`caseList/index.ts::lookupResultFormulasAsKeys`). */
+		id: "lookup-result-formulas-are-their-keys",
+		kind: "one-wire",
+		apply: lookupResultFormulasAsKeys,
+	},
+	{
+		/** A calculated Android lookup value holding a saved spelling that is Nova's print byte for
+		 *  byte, or no spelling of it, and the same value with none: Nova writes its print in both,
+		 *  so both print one `lookup_extras` row, and the reader returns the value with none
+		 *  (`caseList/index.ts::lookupValueSpellingsNovaPrints`). */
+		id: "lookup-value-spellings-nova-prints",
+		kind: "one-wire",
+		apply: lookupValueSpellingsNovaPrints,
 	},
 	{
 		/** A list whose short detail's fields join other columns of the long detail than their own,
@@ -1356,7 +1443,14 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 							operation.action === "create" ||
 							(operation.action === "own" && form.type === "registration");
 						const held = operation as { owner?: { readonly kind: string } };
-						if (opens && held.owner?.kind === "acting-user") delete held.owner;
+						if (
+							opens &&
+							held.owner?.kind === "acting-user" &&
+							!operation.links?.some(
+								(link) => link.relationshipQuestion !== undefined,
+							)
+						)
+							delete held.owner;
 					}
 			}),
 	},
@@ -1414,6 +1508,24 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		},
 	},
 	{
+		/** A several-case form whose selected-case row holds no layout, and the form holding the
+		 *  layout the emitter prints for it: one export, and the reader keeps the layout of every
+		 *  row it reads, so it returns the form holding it
+		 *  (`caseManagement/saveToCase.ts::selectedCaseRowLayoutsAsRead`). */
+		id: "selected-case-row-layouts-are-held",
+		kind: "one-wire",
+		apply: selectedCaseRowLayoutsAsRead,
+	},
+	{
+		/** An advanced menu choosing its case under a parent menu's, holding no link, and the menu
+		 *  holding the link its forms' loads name, the one index the app's writers give the pair:
+		 *  one export, and the reader keeps the link an advanced menu's forms name, so it returns
+		 *  the menu holding it (`caseManagement/advancedActions.ts::advancedParentLinksAsRead`). */
+		id: "advanced-parent-links-are-held",
+		kind: "one-wire",
+		apply: advancedParentLinksAsRead,
+	},
+	{
 		/** A menu's or a form's purpose note, and none: purpose notes are outside the wire
 		 *  inventory, so the reader returns none. */
 		id: "purpose-notes-are-absent",
@@ -1454,7 +1566,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		apply: menuAndFormIdsAsRead,
 	},
 	{
-		/** A worker field the logic reads by name that no worker property names, and the read of a
+		/** A worker session field the logic reads by name that no worker property names, and the read of a
 		 *  worker property of that slug, labelled with it: both print one source, and the reader
 		 *  returns the second, minting the property as a re-read of the app does and reading each
 		 *  read by name of its slug as the property, as the gate holds a declared slug's read
@@ -1465,7 +1577,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 	},
 	{
 		/** A worker or location property as authored, and as a reading gives it: no export carries
-		 *  either, only the slug a read prints, so the reader returns each property the logic reads
+		 *  either, only the slug a read prints, so the reader returns the known properties the logic reads
 		 *  labelled with its slug, with no choices and no requirement, in the order of the slugs,
 		 *  and none that nothing reads (`worldEntities.ts::worldPropertiesAsRead`). It runs after
 		 *  `worker-fields-read-by-name-are-properties`. */
@@ -1561,7 +1673,8 @@ interface KeyTarget {
 
 function keyTarget(
 	ctx: ReadContext,
-	doc: BlueprintDoc,
+	projected: BlueprintDoc,
+	menuPositions: ReadonlyMap<Uuid, number>,
 	key: string,
 ): KeyTarget {
 	const owner = generatedKeyOwner(key);
@@ -1570,116 +1683,207 @@ function keyTarget(
 	const module = ctx.draft.modules.find((one) => one.index === owner.menu);
 	const folded = ctx.draft.foldedMenus.find((one) => one.menu === module);
 	const host = folded === undefined ? module?.uuid : folded.hostUuid;
-	const menu = host === undefined ? -1 : doc.moduleOrder.indexOf(host);
+	const menu = host === undefined ? undefined : menuPositions.get(host);
 	if (owner.kind === "menu")
 		return {
 			module,
 			form: undefined,
-			position: folded === undefined && menu >= 0 ? { menu } : undefined,
+			position:
+				folded === undefined && menu !== undefined ? { menu } : undefined,
 		};
-	const form = module?.forms.find((one) => one.index === owner.form);
+	const form = draftFormAtSource(ctx, owner.menu, owner.form);
+	if (folded !== undefined && form !== undefined) {
+		const hidden = menuPositions.get(syntheticModuleUuid(form.uuid));
+		return {
+			module,
+			form,
+			position: hidden === undefined ? undefined : { menu: hidden, form: 0 },
+		};
+	}
 	const at =
 		host === undefined || form === undefined
 			? -1
-			: (doc.formOrder[host] ?? []).indexOf(form.uuid);
+			: orderedFormUuids(projected, host).indexOf(form.uuid);
 	return {
 		module,
 		form,
-		position: menu >= 0 && at >= 0 ? { menu, form: at } : undefined,
+		position: menu !== undefined && at >= 0 ? { menu, form: at } : undefined,
 	};
 }
 
-/** A stored group's heading locale before HQ's editor respells it by row. */
-function sourceSearchGroupKey(
-	module: DraftModule | undefined,
-	key: string,
-	codes: readonly string[],
-):
-	| {
-			readonly canonical: boolean;
-			readonly destination?: string;
-			readonly owner?: string;
-			readonly unit?: TranslationUnitId;
-			readonly missingSpanishLabel?: true;
-	  }
-	| undefined {
-	if (!module) return;
-	const menu = `m${module.index}`;
-	const prefix = searchGroupLocaleId(menu, "");
-	if (!key.startsWith(prefix)) return;
+/** A saved Search heading's old and emitted app-string identities. The draft
+ * and the emitted headings follow the saved heading rows in order. Match the
+ * UUID of each heading so several old names can move at the same time. */
+type SourceWordingRoute = {
+	readonly key: string;
+	readonly destination: string;
+	readonly owner: string;
+	readonly unit: TranslationUnitId;
+	readonly register:
+		| "legacy-search-group-wording-rekeyed"
+		| "calculated-sort-wording-rekeyed";
+};
+
+function sourceSearchGroupKeys(
+	doc: BlueprintDoc,
+	module: DraftModule,
+	position: number,
+): SourceWordingRoute[] {
 	const config = module.json.peek("search_config");
-	if (!isJsonObject(config) || !Array.isArray(config.properties)) return;
-	const group = key.slice(prefix.length);
-	const rows = config.properties;
-	const index = rows.findIndex(
-		(row: unknown) =>
-			isJsonObject(row) &&
-			row.is_group === true &&
-			row.group_key === group &&
-			row.name === group,
+	const list = doc.modules[module.uuid]?.caseListConfig;
+	if (!list || !isJsonObject(config) || !Array.isArray(config.properties))
+		return [];
+	const emitted = groupedSearchWire(list.searchInputs, list.searchInputGroups);
+	const saved = config.properties.flatMap((row: unknown, index: number) =>
+		isJsonObject(row) && row.is_group === true ? [{ row, index }] : [],
 	);
-	if (index < 0) return;
-	const canonicalKey = `group_header_${index}`;
-	if (group === canonicalKey) return { canonical: true };
-	const legacy = { canonical: false };
-	if (
-		rows.some(
-			(row: unknown) =>
-				isJsonObject(row) &&
-				(row.name === canonicalKey || row.group_key === canonicalKey),
-		)
-	)
-		return legacy;
-	// A positional key within the row list may also name another normalized
-	// heading. An index beyond the list cannot collide with one on this route.
-	const positional = /^group_header_([0-9]+)$/.exec(group);
-	if (
-		!/^[A-Za-z][A-Za-z0-9_-]*$/.test(group) ||
-		(positional !== null && Number(positional[1]) < rows.length)
-	)
-		return legacy;
-	const member = rows[index + 1];
-	if (
-		!isJsonObject(member) ||
-		member.is_group === true ||
-		member.group_key !== group
-	)
-		return legacy;
-	const row = rows[index];
-	const labels =
-		isJsonObject(row) && isJsonObject(row.label) ? row.label : undefined;
-	const readable = (label: unknown) =>
-		typeof label === "string" &&
-		holdText(label) === label &&
-		hqDeviceText(label).trim() !== "";
-	const missingSpanishLabel =
-		codes.length === 2 &&
-		codes[0] === "en" &&
-		codes[1] === "es" &&
-		labels !== undefined &&
-		readable(labels.en) &&
-		!Object.hasOwn(labels, "es");
-	if (
-		!labels ||
-		(!missingSpanishLabel && !codes.every((code) => readable(labels[code])))
-	)
-		return legacy;
-	const groupPosition = rows
-		.slice(0, index)
-		.filter(
-			(row: unknown) => isJsonObject(row) && row.is_group === true,
-		).length;
-	const typed =
-		module.module.caseListConfig?.searchInputGroups?.[groupPosition];
-	return typed === undefined
-		? legacy
-		: {
-				...legacy,
-				destination: searchGroupLocaleId(menu, canonicalKey),
+	if (saved.length !== emitted.length) return [];
+	return saved.flatMap(({ row, index }, ordinal) => {
+		if (typeof row.name !== "string") return [];
+		const group = emitted[ordinal];
+		return [
+			{
+				key: searchGroupLocaleId(`m${module.index}`, row.name),
+				destination: searchGroupLocaleId(`m${position}`, group.labelKey),
 				owner: `${module.json.pointer}/search_config/properties/${index}/group_key`,
-				unit: generatedWordingId(typed.uuid, "searchGroupHeading"),
-				...(missingSpanishLabel && { missingSpanishLabel }),
-			};
+				unit: generatedWordingId(group.uuid, "searchGroupHeading"),
+				register: "legacy-search-group-wording-rekeyed",
+			},
+		];
+	});
+}
+
+/** Assign the native locale key to its actual derived check after all
+ * filters and prompt expressions are bound, so its language overrides use
+ * the same unit as the check. */
+function withSearchValidationCaptions(doc: BlueprintDoc): BlueprintDoc {
+	return withCandidate(doc, (draft) => {
+		for (const uuid of doc.moduleOrder) {
+			const list = draft.modules[uuid]?.caseListConfig;
+			if (!list?.searchInputGroups?.some((group) => group.savedGroupKey))
+				continue;
+			const checks = generatedSearchChecks(doc, uuid);
+			if (checks.size === 0) continue;
+			const producers = new Map<string, Uuid>(
+				list.searchInputs.flatMap((input) =>
+					input.kind !== "hidden" &&
+					input.validation?.message === undefined &&
+					checks.has(input.uuid)
+						? [
+								[
+									`${searchInputRequestKey(input)}.validation.0.text`,
+									input.uuid,
+								] as const,
+							]
+						: [],
+				),
+			);
+			for (const group of list.searchInputGroups) {
+				if (group.savedGroupKey === undefined) continue;
+				const input = producers.get(group.savedGroupKey);
+				if (input !== undefined) group.validationCaptionInput = input;
+			}
+		}
+	});
+}
+
+/** The platform declaration depends on whether Formplayer can resolve each
+ * saved heading key. Supply its app-level wording before judging platforms.
+ * The regular generated wording pass still accounts for the source slots. */
+function primeSearchHeadingWording(ctx: ReadContext, doc: BlueprintDoc): void {
+	const reading = applicationReading(ctx);
+	if (!reading?.generatedKeys.length) return;
+	const groups = new Map<string, TranslationUnitId>();
+	for (const module of ctx.draft.modules) {
+		const list = doc.modules[module.uuid]?.caseListConfig;
+		if (list === undefined) continue;
+		for (const key of searchHeadingWordingKeys(list).keys())
+			groups.set(
+				searchGroupLocaleId(`m${module.index}`, key),
+				generatedWordingId(module.uuid, "searchGroupLookupWording", key),
+			);
+	}
+	for (const held of reading.generatedKeys) {
+		const unit = groups.get(held.key);
+		const tag = reading.languages.tagOf.get(held.language);
+		if (
+			unit === undefined ||
+			tag === undefined ||
+			typeof held.value !== "string"
+		)
+			continue;
+		const value = holdText(held.value);
+		if (value === undefined || value === "") continue;
+		ctx.translations.set(unit, "text", new Map([[tag, value]]));
+		ctx.translations.own(unit, tag);
+	}
+}
+
+/** Claims each held Search heading whose saved key no field, heading or app string words
+ *  (`platformUses.ts::searchHeadingKeysWithoutWording`, the use the declaration judges) under
+ *  its own class, beside the heading's claim of its key. */
+function claimSearchHeadingsWithoutWording(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): void {
+	const missing = new Map<Uuid, ReadonlySet<string>>();
+	const claimed = new Set<string>();
+	for (const heading of ctx.searchHeadings) {
+		let keys = missing.get(heading.moduleUuid);
+		if (keys === undefined) {
+			keys = searchHeadingKeysWithoutWording(
+				doc,
+				heading.moduleUuid,
+				(module) => new Set(generatedSearchChecks(doc, module).keys()),
+			);
+			missing.set(heading.moduleUuid, keys);
+		}
+		if (!keys.has(heading.key) || claimed.has(heading.row.pointer)) continue;
+		claimed.add(heading.row.pointer);
+		ctx.accounting.claimEntryClass(
+			{ json: heading.row, key: "group_key" },
+			PROMPT_CLAIMS.headingKeyWithoutWording.entry,
+			"schema:CaseSearchProperty.group_key",
+			heading.place,
+			{ name: heading.key },
+		);
+	}
+}
+
+/** Claims each held Search check that lets a Name answer holding both quote marks reach HQ's
+ *  quoted Name query (`search/prompts.ts::nameCheckAdmitsBothQuotes`) under its own class,
+ *  beside the check's claim of its test, from the field the settle chose. */
+function claimNameChecksAdmittingBothQuotes(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): void {
+	for (const read of ctx.searchChecks) {
+		const input = doc.modules[
+			read.moduleUuid
+		]?.caseListConfig?.searchInputs.find(
+			(candidate) => candidate.uuid === read.inputUuid,
+		);
+		if (input === undefined || !nameCheckAdmitsBothQuotes(input)) continue;
+		ctx.accounting.claimEntryClass(
+			{ json: read.check, key: "test" },
+			PROMPT_CLAIMS.nameCheckAdmitsBothQuotes.entry,
+			"schema:Assertion.test",
+			read.place,
+			{ name: input.name },
+		);
+	}
+}
+
+/** Claims each held Search choice label that is a translation key under its own class, beside
+ *  the expression stage's claim of the label. */
+function claimSearchTranslationLabels(ctx: ReadContext): void {
+	for (const { itemset, place } of ctx.searchTranslationLabels)
+		ctx.accounting.claimEntryClass(
+			{ json: itemset, key: "label" },
+			PROMPT_CLAIMS.itemsetTranslationLabel.entry,
+			"schema:Itemset.label",
+			place,
+		);
 }
 
 /** Whether what a key names read: its menu and its form have drafts. A key naming a position
@@ -1759,44 +1963,15 @@ function mediaKeyReading(
 	langs: readonly string[],
 	one: HeldGeneratedKey,
 ): MediaKeyReading | undefined {
+	const navigation = sourceNavigationMediaReading(modules, langs, one);
+	if (navigation !== undefined) return navigation;
 	const owner = generatedKeyOwner(one.key);
-	if (owner.kind === "app") return undefined;
+	if (owner.kind !== "menu") return undefined;
 	const menu = Array.isArray(modules) ? modules[owner.menu] : undefined;
 	const block = (value: unknown) =>
 		isJsonObject(value)
 			? (value as Readonly<Record<string, unknown>>)
 			: NO_ENTRIES;
-	const shows = (
-		holder: Readonly<Record<string, unknown>>,
-		key: "media_image" | "media_audio",
-	): MediaKeyReading => {
-		const shown = shownBlockMedia((name) => holder[name], key, langs);
-		// A map holding a value that is no path is the media reader's to refuse; the override
-		// waits with it.
-		if (shown === undefined) return { kind: "read" };
-		if (Object.values(shown).every((path) => path === ""))
-			return { kind: "unread" };
-		return { kind: "shows", value: shown[one.language] ?? "" };
-	};
-	const mediaOf = (holder: unknown, prefix: string) => {
-		if (one.key === `${prefix}.icon`)
-			return shows(block(holder), "media_image");
-		if (one.key === `${prefix}.audio`)
-			return shows(block(holder), "media_audio");
-		return undefined;
-	};
-	if (owner.kind === "form") {
-		const forms = block(menu).forms;
-		return mediaOf(
-			Array.isArray(forms) ? forms[owner.form] : undefined,
-			`forms.m${owner.menu}f${owner.form}`,
-		);
-	}
-	const own =
-		mediaOf(menu, `modules.m${owner.menu}`) ??
-		mediaOf(block(menu).case_list, `case_lists.m${owner.menu}`) ??
-		mediaOf(block(menu).case_list_form, `case_list_form.m${owner.menu}`);
-	if (own !== undefined) return own;
 	const segments = one.key.split(".");
 	if (segments[0] !== `m${owner.menu}` || segments.at(-2) !== "alt_text")
 		return undefined;
@@ -1851,9 +2026,13 @@ function decideGeneratedKeys(
 	if (reading === undefined || reading.generatedKeys.length === 0) return false;
 	const findings = ctx.accounting.findings();
 	const left: { held: HeldTranslationKey; target: KeyTarget }[] = [];
+	const projected = emissionPlan(doc).doc;
+	const menuPositions = new Map(
+		workerModuleOrder(projected).map((uuid, index) => [uuid, index]),
+	);
 	for (const held of reading.generatedKeys) {
 		if (accountNavigationMediaOverride(ctx, doc, held)) continue;
-		const target = keyTarget(ctx, doc, held.key);
+		const target = keyTarget(ctx, projected, menuPositions, held.key);
 		const finding = coveringFinding(ctx, findings, held, target);
 		if (finding !== undefined) {
 			ctx.accounting.cover({ json: held.json, key: held.key }, finding);
@@ -1877,101 +2056,97 @@ function decideGeneratedKeys(
 			ctx.accounting.cover({ json: held.json, key: held.key }, first);
 		return false;
 	}
+	const imageLocales = sourceImageLocales(ctx, doc, table.imageLocales);
 	const units = snapshotTranslationUnits(doc);
 	const classified: HeldGeneratedKey[] = [];
 	const verdicts = new Map<string, GeneratedKeyVerdict>();
-	const moved = new Map<HeldTranslationKey, { key: string; owner: string }>();
-	const stored = new Map<string, HeldTranslationKey[]>();
-	for (const key of reading.generatedKeys) {
-		const uses = stored.get(key.key);
-		if (uses) uses.push(key);
-		else stored.set(key.key, [key]);
+	const moved = new Map<HeldTranslationKey, SourceWordingRoute>();
+	const sourceRoutes = new Map<string, SourceWordingRoute>();
+	for (const module of ctx.draft.modules) {
+		const position = menuPositions.get(module.uuid) ?? -1;
+		if (position >= 0)
+			for (const route of sourceSearchGroupKeys(doc, module, position))
+				if (table.wordingUnits?.[route.destination] === route.unit)
+					sourceRoutes.set(route.key, route);
 	}
-	const replacedDestinations = new Map<HeldTranslationKey, boolean>();
+	const destinationKeys = new Map(
+		Object.entries(table.wordingUnits ?? {}).map(([key, unit]) => [unit, key]),
+	);
+	for (const { uuid, menu, row, pointer } of ctx.facts.calculatedSortOwners ??
+		[])
+		for (const search of [false, true]) {
+			const unit = calculatedSortWordingId(uuid, search);
+			const destination = destinationKeys.get(unit);
+			if (destination === undefined) continue;
+			const target = search ? "search_short" : "case_short";
+			// HQ assigns the temporary column its original one-based sort
+			// order, then adds one when it makes the header locale.
+			const key = `m${menu}.${target}.case__${row + 2}.header`;
+			sourceRoutes.set(key, {
+				key,
+				destination,
+				owner: pointer,
+				unit,
+				register: "calculated-sort-wording-rekeyed",
+			});
+		}
+	const movedDestinations = new Map<string, SourceWordingRoute>();
+	const movedLocales = new Set<string>();
+	const accountedImages = new Set<HeldTranslationKey>();
 	for (const { held, target } of left) {
-		if (typeof held.value !== "string" || !readWhole(ctx, held.key, target))
+		if (typeof held.value !== "string")
+			throw new Error(
+				`The reader was given a value of the translation key ${held.key} that is no text. The app source parse admits only text there (\`lib/commcare/hq/appSource.ts::isStringBagByLanguage\`), so check the caller that built the reader's input.`,
+			);
+		if (!readWhole(ctx, held.key, target)) {
+			verdicts.set(`${held.language}\u0000${held.key}`, {
+				kind: "unworded",
+				pattern: generatedAppStringPattern(held.key) ?? "",
+			});
 			continue;
+		}
+		const imageLocale = imageLocales.get(held.key);
+		if (imageLocale !== undefined && held.value.includes("\u0000")) {
+			// A screen reads this image, and Postgres text holds no NUL, so Nova has no
+			// spelling of its address yet.
+			held.json.refuse(held.key, CLAIMS.generatedAnythingElse, {
+				name: held.key,
+			});
+			accountedImages.add(held);
+			continue;
+		}
+		if (accountCaseImageOverride(ctx, held, imageLocale)) {
+			accountedImages.add(held);
+			continue;
+		}
 		const id =
 			target.position === undefined
 				? held.key
 				: repositionGeneratedKey(held.key, target.position);
-		const own = table.wordingUnits?.[id];
-		const readsGroup =
-			own !== undefined &&
-			units.get(own)?.generated?.role === "searchGroupHeading";
-		const sourceGroup = sourceSearchGroupKey(
-			target.module,
-			held.key,
-			reading.languages.codes,
-		);
-		if (sourceGroup && !sourceGroup.canonical) {
-			const destination = sourceGroup.destination;
-			const copies =
-				destination === undefined ? [] : (stored.get(destination) ?? []);
-			const source = ctx.input.source.raw;
-			const build = source.build_langs;
-			// A dormant canonical locale does not supply the live legacy heading
-			// in either language. Drop both stored copies when moving the live
-			// English override. The ordinary labels still supply the same text in
-			// the Spanish locale and in each profile's default table.
-			const ordinaryCopies = copies.every(
-				(copy) =>
-					typeof copy.value === "string" &&
-					holdText(copy.value) === copy.value &&
-					hqDeviceText(copy.value).trim() !== "",
-			);
-			const bilingualFallback =
-				sourceGroup.missingSpanishLabel === true &&
-				held.language === "en" &&
-				source.translation_strategy === "select-known" &&
-				Array.isArray(build) &&
-				build.length === 2 &&
-				build[0] === "en" &&
-				build[1] === "es" &&
-				(stored.get(held.key)?.length ?? 0) === 1 &&
-				(copies.length === 1 || copies.length === 2) &&
-				copies.some((copy) => copy.language === "en") &&
-				copies.every(
-					(copy) => copy.language === "en" || copy.language === "es",
-				) &&
-				ordinaryCopies;
-			const dormant =
-				ordinaryCopies &&
-				(bilingualFallback ||
-					(reading.languages.codes.length === 1 &&
-						copies.length === 1 &&
-						copies[0].language === held.language));
-			if (
-				destination !== undefined &&
-				sourceGroup.owner !== undefined &&
-				sourceGroup.unit !== undefined &&
-				target.position?.menu === target.module?.index &&
-				(copies.length === 0 || dormant) &&
-				(sourceGroup.missingSpanishLabel !== true || bilingualFallback) &&
-				table.wordingUnits?.[destination] === sourceGroup.unit &&
-				holdText(held.value) === held.value &&
-				hqDeviceText(held.value).trim() !== ""
-			) {
-				classified.push({
-					language: held.language,
-					key: held.key,
-					id: destination,
-					value: held.value,
-				});
-				moved.set(held, { key: destination, owner: sourceGroup.owner });
-				if (dormant)
-					for (const copy of copies)
-						replacedDestinations.set(copy, copy.language !== held.language);
-			} else {
-				verdicts.set(
-					`${held.language}\u0000${held.key}`,
-					held.value === "" ? { kind: "inert" } : { kind: "not-yet" },
-				);
+		const route = sourceRoutes.get(held.key);
+		if (route !== undefined) {
+			classified.push({
+				language: held.language,
+				key: held.key,
+				id: route.destination,
+				value: held.value,
+			});
+			if (id !== route.destination && held.value !== "") {
+				moved.set(held, route);
+				movedDestinations.set(route.destination, route);
+				movedLocales.add(`${held.language}\u0000${route.destination}`);
 			}
 			continue;
 		}
-		// A key unused in the source cannot take over a normalized heading.
-		if (readsGroup && !sourceGroup) {
+		const own = table.wordingUnits?.[id];
+		const role =
+			own === undefined ? undefined : units.get(own)?.generated?.role;
+		if (
+			role === "searchGroupHeading" ||
+			role === "caseSortName" ||
+			role === "searchSortName"
+		) {
+			// A key unused in the saved rows cannot take over a different output.
 			verdicts.set(`${held.language}\u0000${held.key}`, { kind: "inert" });
 			continue;
 		}
@@ -1994,21 +2169,28 @@ function decideGeneratedKeys(
 	/* Each output's wordings, by language code, as held. */
 	const worded = new Map<TranslationUnitId, Map<string, string>>();
 	let hasWording = false;
-	for (const { held } of left) {
-		const removed = replacedDestinations.get(held);
-		if (removed !== undefined) {
+	for (const { held, target } of left) {
+		if (accountedImages.has(held)) continue;
+		const id =
+			target.position === undefined
+				? held.key
+				: repositionGeneratedKey(held.key, target.position);
+		const movedDestination = movedDestinations.get(id);
+		if (!sourceRoutes.has(held.key) && movedDestination) {
 			held.json.take(held.key, wordingClaim(held.key), () => held.value).value;
-			if (removed)
+			if (!movedLocales.has(`${held.language}\u0000${id}`))
 				ctx.facts.sameStateRewrites.push({
 					entry: CLAIMS.generatedWording.entry,
 					path: `${held.json.pointer}/${pointerToken(held.key)}`,
-					register: "legacy-search-group-wording-rekeyed",
+					register: movedDestination.register,
 				});
 			continue;
 		}
-		const verdict = verdicts.get(`${held.language}\u0000${held.key}`) ?? {
-			kind: "not-yet",
-		};
+		const verdict = verdicts.get(`${held.language}\u0000${held.key}`);
+		if (verdict === undefined)
+			throw new Error(
+				`The reader left the generated translation key ${held.key} without a verdict. Every key that reaches the classifier gets one; check \`decideGeneratedKeys\` for a path that skips it.`,
+			);
 		const tag = languages.tagOf.get(held.language);
 		const wordingUnit =
 			verdict.kind === "wording" ? units.get(verdict.unit) : undefined;
@@ -2059,14 +2241,16 @@ function decideGeneratedKeys(
 				const movedTo = moved.get(held);
 				if (movedTo !== undefined)
 					for (const path of [
-						movedTo.owner,
+						...(movedTo.register === "legacy-search-group-wording-rekeyed"
+							? [movedTo.owner]
+							: []),
 						`${held.json.pointer}/${pointerToken(held.key)}`,
-						`${held.json.pointer}/${pointerToken(movedTo.key)}`,
+						`${held.json.pointer}/${pointerToken(movedTo.destination)}`,
 					])
 						ctx.facts.sameStateRewrites.push({
 							entry: CLAIMS.generatedWording.entry,
 							path,
-							register: "legacy-search-group-wording-rekeyed",
+							register: movedTo.register,
 						});
 				const byCode = worded.get(verdict.unit) ?? new Map<string, string>();
 				byCode.set(held.language, wording);
@@ -2092,7 +2276,25 @@ function decideGeneratedKeys(
 			);
 			continue;
 		}
-		// A value whose rest after a carriage return defines another app string never reaches here:
+		if (verdict.kind === "unworded") {
+			// Nova's build writes no generated string without its wording
+			// (`generatedStringProducers.ts`), so this is the reader's to fix: the key stands
+			// under the defect's one finding.
+			const place = held.json.place;
+			const name = "schema:Application.translations";
+			ctx.accounting.defect(
+				place,
+				name,
+				readerDefect.generatedStringUnworded(place, verdict.pattern),
+			);
+			ctx.accounting.cover(
+				{ json: held.json, key: held.key },
+				circumstanceFinding("unrecognized", place, { name }),
+			);
+			continue;
+		}
+		// A file key whose override shows a different file than the app's own map. A value whose
+		// rest after a carriage return defines another app string never reaches here:
 		// `appShell.ts::readTranslations` refuses it at its key, whatever the key names.
 		held.json.refuse(held.key, CLAIMS.generatedAnythingElse, {
 			name: held.key,
@@ -2136,10 +2338,18 @@ function fillShownWordings(
 		ctx.translations.units().map((one) => [one.unit, one.byLanguage]),
 	);
 	const names = namesRead(ctx);
+
 	for (const [output, byCode] of worded) {
 		const base = units.get(output)?.generated?.base;
 		const baseUnit = base === undefined ? undefined : units.get(base);
 		if (base === undefined || baseUnit === undefined) continue;
+		if (
+			units.get(output)?.generated?.role === "caseSortName" ||
+			units.get(output)?.generated?.role === "searchSortName" ||
+			baseUnit.role === "search-input-group-label" ||
+			baseUnit.role === "search-input-group-hint"
+		)
+			continue;
 		if (typeof baseUnit.source !== "string") continue;
 		const baseSource = baseUnit.source;
 		/* What Nova prints of the base in a language. */
@@ -2264,13 +2474,18 @@ function judgeDeclaration(
 			}
 		}
 	}
+	// A list whose lookup Android cannot open, held for an app Nova holds on
+	// Web Apps alone (`caseList/details.ts::lookupSessionIsMissing`).
+	const offAndroid = lookupListsOffAndroid(ctx);
 	const choices = planDeclarationChoices(doc, {
 		webAppsOnInHq: ctx.facts.webAppsOnInHq,
-		...(androidNames.length > 0 && {
+		...((androidNames.length > 0 || offAndroid.length > 0) && {
 			unavailableDataPlatforms: new Set(["android"] as const),
 		}),
 	});
 	if (choices.kind === "choices") return choices;
+	for (const place of offAndroid)
+		ctx.accounting.finding(DETAIL_CLAIMS.lookupUnloadedSession, place);
 	for (const { name, place } of androidNames) {
 		ctx.accounting.circumstance("no-platform-runs-everything", place, {
 			name: `The data name “${name}”, which Android can't read`,
@@ -2293,29 +2508,6 @@ function judgeDeclaration(
 		);
 	}
 	return choices;
-}
-
-/**
- * The declarations of `choices` that run on Web Apps alone, for an app Nova
- * holds there whose first menu's chosen case keeps it off Android
- * (`firstMenuCaseOnAndroid.ts`): the proposal stays on its choice, or moves
- * to the first one left. Where no such choice runs the content, `choices` as
- * they are, under which `settleMenuFrames` refuses what Android cannot run.
- */
-function onWebAppsAlone(choices: DeclarationChoices): DeclarationChoices {
-	if (choices.kind === "none") return choices;
-	const left = choices.choices
-		.map((choice, index) => ({ choice, index }))
-		.filter(({ choice }) => choice.runsOnlyOn === "web-apps");
-	if (left.length === 0) return choices;
-	const stays = left.findIndex(({ index }) => index === choices.proposed);
-	return {
-		kind: "choices",
-		choices: left.map(({ choice }) => choice),
-		proposed: stays === -1 ? 0 : stays,
-		narrowedByHq: false,
-		keepsWebApps: false,
-	};
 }
 
 // ── Assembly ─────────────────────────────────────────────────────────────
@@ -2346,6 +2538,9 @@ function formFacts(ctx: ReadContext): ReadFacts["forms"] {
 						{
 							xmlns: form.xmlns,
 							generated: [...form.xform.generated],
+							...(form.retargetedCaseNames !== undefined && {
+								retargetedCaseNames: form.retargetedCaseNames,
+							}),
 							inertAppearances: [...form.xform.inertAppearances],
 							respelledAppearances: [...form.xform.respelledAppearances],
 							caseRegionPaths: [...form.xform.caseRegionPaths],
@@ -2511,24 +2706,19 @@ export function* assembleDocumentSteps(
 	// 2. The declaration, over the document as it stands, in every reading:
 	// for an app Nova holds on Web Apps alone, on Web Apps alone where the
 	// first menu's chosen case keeps it off Android.
-	const working = ctx.doc ?? provisionalDocument(ctx);
-	const onAndroid =
-		ctx.doc === undefined
-			? undefined
-			: heldOnWebAppsAlone(ctx)
-				? firstMenuCaseOnAndroid(working)
-				: NO_FIRST_MENU_CASE_ON_ANDROID;
-	const judged = judgeDeclaration(ctx, working);
-	const declaration = onAndroid?.refused ? onWebAppsAlone(judged) : judged;
-	if (onAndroid !== undefined)
-		settleMenuFrames(
-			ctx,
-			working,
-			declaration.kind === "choices" &&
-				declaration.choices.every((choice) => choice.runsOnlyOn === "web-apps"),
-			onAndroid,
-		);
-	settleFlatCloseSelectionLimits(
+	const assembled = withSearchValidationCaptions(
+		bindDeclaredWorkerReads(ctx.doc ?? provisionalDocument(ctx)),
+	);
+	recordOrdinaryCaseImagePaths(ctx, assembled);
+	const working = withReadNavigationMediaFiles(ctx, assembled);
+	primeSearchHeadingWording(ctx, working);
+	const texted = withReadTexts(working, ctx.translations);
+	claimSearchHeadingsWithoutWording(ctx, texted);
+	claimNameChecksAdmittingBothQuotes(ctx, texted);
+	claimSearchTranslationLabels(ctx);
+	const declaration = judgeDeclaration(ctx, texted);
+	if (ctx.doc !== undefined) settleMenuFrames(ctx, working);
+	settleLargeSelectionLimits(
 		ctx,
 		working,
 		declaration.kind === "choices" &&
@@ -2547,9 +2737,12 @@ export function* assembleDocumentSteps(
 
 	// 4. The generated translation keys, in every reading.
 	const worded = decideGeneratedKeys(ctx, whole ?? working, declaration);
-	if (worded && whole !== undefined) {
+	if (worded && whole !== undefined)
 		whole = withReadTexts(working, ctx.translations);
-		if (!parsesWhole(ctx, whole)) whole = undefined;
+	if (whole !== undefined) {
+		const projected = withReadCaseImageFiles(ctx, whole);
+		if (worded || projected !== whole)
+			whole = parsesWhole(ctx, projected) ? projected : undefined;
 	}
 	ctx.facts.forms.push(...formFacts(ctx));
 	yield;
@@ -2559,8 +2752,10 @@ export function* assembleDocumentSteps(
 	if (closed.findings.length > 0 || whole === undefined) return;
 	yield;
 
-	// 6. The draft.
-	const doc = whole;
+	// 6. The draft, without the hidden column Nova writes where a list's
+	// lookup sends a session read nothing else loads, wherever the emission
+	// of the document writes it again.
+	const { doc, dropped } = withoutGeneratedLookupSessionColumns(whole);
 	recordTitleRewrites(ctx, doc);
 	const facts: ReadFacts = {
 		...ctx.facts,
@@ -2571,7 +2766,9 @@ export function* assembleDocumentSteps(
 		forms: [...ctx.facts.forms],
 		sameStateRewrites: [...ctx.facts.sameStateRewrites],
 		formLinkOwners: ctx.facts.formLinkOwners,
-		detailColumnOwners: ctx.facts.detailColumnOwners,
+		detailColumnOwners: ctx.facts.detailColumnOwners.filter(
+			(owner) => !dropped.has(owner.uuid),
+		),
 		entryFactsRefused: [...ctx.facts.entryFactsRefused],
 		childCasesUnread: [...ctx.facts.childCasesUnread],
 		rewrites: [...ctx.facts.rewrites],
@@ -2616,7 +2813,11 @@ export function* assembleDocumentSteps(
 			...(ctx.draft.projectSearches.size && {
 				projectSearches: readProjectSearchBindings(ctx),
 			}),
-			entries: ctx.identities.entries(),
+			entries: entriesAsPrinted(
+				ctx.identities.entries(),
+				doc,
+				readProjectionInputs(ctx).lookupNaming,
+			),
 		},
 		declaration,
 		facts,

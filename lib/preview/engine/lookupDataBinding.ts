@@ -1,7 +1,10 @@
 "use server";
 
 import { z } from "zod";
-import { getSession } from "@/lib/auth-utils";
+import {
+	assertAndroidPreviewProject,
+	getPreviewSession,
+} from "@/lib/auth/androidPreviewSession";
 import {
 	AppAccessError,
 	resolveAuthorizedAppSnapshot,
@@ -11,7 +14,6 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { uuidSchema } from "@/lib/domain/uuid";
-import { DEVICE_FIXTURE_MAX_TABLES } from "@/lib/lookup/constants";
 import { LookupError } from "@/lib/lookup/errors";
 import type {
 	LookupFixtureRow,
@@ -33,9 +35,7 @@ export type LoadLookupFixtureDataResult =
 const argsSchema = z.object({
 	appId: z.string().min(1),
 	personaUuid: uuidSchema.optional(),
-	// The doc-derived referenced set — bounded far above any real doc;
-	// the byte ceiling below is the real resource bound.
-	tableIds: z.array(lookupTableIdSchema).max(DEVICE_FIXTURE_MAX_TABLES),
+	tableIds: z.array(lookupTableIdSchema),
 });
 
 export async function loadLookupFixtureDataAction(
@@ -44,7 +44,7 @@ export async function loadLookupFixtureDataAction(
 	personaUuid?: string,
 ): Promise<LoadLookupFixtureDataResult> {
 	try {
-		const session = await getSession();
+		const session = await getPreviewSession(appId);
 		if (!session) return { kind: "unauthenticated" };
 		const parsed = argsSchema.safeParse({ appId, tableIds, personaUuid });
 		if (!parsed.success) {
@@ -59,6 +59,7 @@ export async function loadLookupFixtureDataAction(
 			session.user.id,
 			"view",
 		);
+		assertAndroidPreviewProject(session, authorized.projectId);
 		const referenced = new Set(
 			extractLookupReferenceTargets(
 				hydratePersistedBlueprint(authorized.app.blueprint),

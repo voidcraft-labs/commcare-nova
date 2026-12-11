@@ -74,6 +74,7 @@ const LOCALE_FILE_TRANSLATION_ROLES: ReadonlySet<TranslationUnitRole> = new Set(
 		"case-list-lookup-result-heading",
 		"search-input-label",
 		"search-input-group-label",
+		"search-input-group-hint",
 		"search-input-hint",
 		"search-input-required-message",
 		"search-input-validation-message",
@@ -123,11 +124,15 @@ export function outputLocaleRole(unit: TranslationUnit): TranslationUnitRole {
 		case "registerButton":
 			return "case-list-registration-label";
 		case "searchGroupHeading":
+		case "searchGroupLookupWording":
 			return "search-input-group-label";
 		case "promptLabel":
 			return "search-input-label";
 		case "lookupResultHeading":
 			return "case-list-lookup-result-heading";
+		case "caseSortName":
+		case "searchSortName":
+			return "case-list-sort-label";
 		case "caseDetailTabTitle":
 		case "searchDetailTabTitle":
 			return "case-detail-tab-title";
@@ -355,6 +360,16 @@ export function readLocaleValueAsCore(
 	return readLocaleLineAsCore(`${key}=${first}`)?.value;
 }
 
+/** The first additional named string Core can read after the value's first line. */
+export function localeKeyAfterLineEnd(value: string): string | undefined {
+	if (!value.includes("\r")) return undefined;
+	for (const line of localeFileLines(hqLocaleFileValue(value)).slice(1)) {
+		const key = readLocaleLineAsCore(line)?.key;
+		if (key) return key;
+	}
+	return undefined;
+}
+
 /**
  * A locale file as CommCare Core reads it
  * (`LocalizationUtils.parseLocaleInput`): each line read by
@@ -377,7 +392,7 @@ export function readLocaleFileAsCore(
  * `key=…` that both CommCare HQ's build (`commcare_translations.py::dumps`,
  * which writes `key.strip()`, and `load`) and CommCare Core
  * (`parseAndAdd`) read defines `key` and no other string. It is not empty;
- * it holds no `=` (the line's key ends at the first), no `#` (a comment
+ * it holds no `=` (the line's key ends at the first), no unescaped `#` (a comment
  * starts there), and no line feed or carriage return (the line ends there);
  * and no character stands at either end that Java's `String.trim()` or
  * Python's `str.strip()` removes, so both read the key as written.
@@ -386,7 +401,12 @@ export function isLocaleFileKey(key: string): boolean {
 	if (key === "") return false;
 	for (let index = 0; index < key.length; index += 1) {
 		const unit = key[index];
-		if (unit === "=" || unit === "#" || unit === "\n" || unit === "\r")
+		if (
+			unit === "=" ||
+			(unit === "#" && key[index - 1] !== "\\") ||
+			unit === "\n" ||
+			unit === "\r"
+		)
 			return false;
 	}
 	const first = key.charCodeAt(0);
@@ -426,7 +446,10 @@ export function isLocaleFileValue(value: string): boolean {
  * project space's text where it reads it (`targetFacts.ts::targetFactsFromSource`)
  * and builds its own keys from indexes and identifiers, and throws.
  */
-export function localeFileText(table: ReadonlyMap<string, string>): string {
+export function localeFileText(
+	table: ReadonlyMap<string, string>,
+	retainedMediaAddressLocales?: ReadonlySet<string>,
+): string {
 	const lines: string[] = [];
 	/* The messages name neither the key nor the value: either can be text the
 	 * project space holds, and a thrown error reaches the logs. */
@@ -439,6 +462,16 @@ export function localeFileText(table: ReadonlyMap<string, string>): string {
 			);
 		}
 		if (!isLocaleFileValue(value)) {
+			if (retainedMediaAddressLocales?.has(key)) {
+				// HQ keeps the raw override. This archive carries only the one
+				// record Core loads if its address runs over a physical line.
+				const [first] = localeFileLines(hqLocaleFileValue(value));
+				if (localeKeyAfterLineEnd(value) === undefined) {
+					const line = `${key}=${first ?? ""}`;
+					if (readLocaleLineAsCore(line) !== undefined) lines.push(line);
+					continue;
+				}
+			}
 			throw new Error(
 				"Nova's compiler was about to write an app string a device reads as no one record: one holding a carriage return, which ends its line, or only control characters, which leave the line defining nothing. " +
 					"Nova's gate admits neither in an app string, and the project space's text is left out where it holds one, so look at what put this value in the app-string table.",

@@ -2,11 +2,20 @@ import type { BlueprintDoc } from "./blueprint";
 import type { IconRef } from "./builtinIcons";
 import type { Field } from "./fields";
 import type { EffectiveAppLocalization, LanguageTag } from "./localization";
-import { MEDIA_ROLES, type Media, mediaInLanguage } from "./multimedia";
+import {
+	MEDIA_ROLES,
+	type Media,
+	type MediaRole,
+	mediaInLanguage,
+} from "./multimedia";
 import {
 	type NavigationMedia,
+	navigationAudioAddress,
 	navigationFilesInLanguage,
+	navigationIconAddress,
 	navigationMediaOverride,
+	ordinaryNavigationAudioAddress,
+	ordinaryNavigationIconAddress,
 	storedNavigationFile,
 } from "./navigationMedia";
 import { ownRecordValue, recordFromEntries } from "./records";
@@ -33,7 +42,7 @@ function rebaseBundle(
 	if (!canonical) return;
 	const previous = media.mediaByLanguage;
 	const next: NonNullable<Media["mediaByLanguage"]> = recordFromEntries([]);
-	for (const role of MEDIA_ROLES) {
+	const copyRole = <Role extends MediaRole>(role: Role) => {
 		if (canonical[role]) media[role] = canonical[role];
 		for (const [tag, shown] of effective) {
 			const prior = ownRecordValue(previous, tag)?.[role];
@@ -49,7 +58,8 @@ function rebaseBundle(
 				next[tag][role] = inherited ? null : shown?.[role];
 			}
 		}
-	}
+	};
+	MEDIA_ROLES.forEach(copyRole);
 	if (Object.keys(next).length) media.mediaByLanguage = next;
 	else delete media.mediaByLanguage;
 	if (media.mediaByLanguage && actualNewDefault !== newDefault)
@@ -67,6 +77,8 @@ export function rebaseFormMediaLanguages(
 	newDefault: LanguageTag,
 ): void {
 	for (const field of Object.values(fields)) {
+		for (const media of Object.values(field.retainedMedia ?? {}))
+			if (media) rebaseBundle(media, source, retained, oldDefault, newDefault);
 		if ("label_media" in field && field.label_media)
 			rebaseBundle(field.label_media, source, retained, oldDefault, newDefault);
 		if ("help_media" in field && field.help_media)
@@ -120,16 +132,38 @@ export function rebaseNavigationMedia(
 				"audioLabel",
 				from(tag),
 			);
+			const iconAddressOverride = navigationIconAddress(carrier, from(tag));
+			const audioAddressOverride = navigationAudioAddress(carrier, from(tag));
+			const ordinaryIconAddress = ordinaryNavigationIconAddress(
+				carrier,
+				from(tag),
+			);
+			const ordinaryAudioAddress = ordinaryNavigationAudioAddress(
+				carrier,
+				from(tag),
+			);
 			if (
 				icon === shared.icon &&
 				audioLabel === shared.audioLabel &&
 				!iconOverride &&
-				!audioLabelOverride
+				!audioLabelOverride &&
+				iconAddressOverride === undefined &&
+				audioAddressOverride === undefined &&
+				ordinaryIconAddress === undefined &&
+				ordinaryAudioAddress === undefined
 			)
 				continue;
 			next[tag] = {
-				...(iconOverride && { iconOverride }),
+				...(iconOverride && {
+					iconOverride,
+					...(ownRecordValue(carrier.mediaByLanguage, from(tag))
+						?.iconPackagedByLogo && { iconPackagedByLogo: true as const }),
+				}),
+				...(iconAddressOverride !== undefined && { iconAddressOverride }),
 				...(audioLabelOverride && { audioLabelOverride }),
+				...(audioAddressOverride !== undefined && { audioAddressOverride }),
+				...(ordinaryIconAddress !== undefined && { ordinaryIconAddress }),
+				...(ordinaryAudioAddress !== undefined && { ordinaryAudioAddress }),
 				...(icon !== shared.icon && { icon: icon ?? null }),
 				...(audioLabel !== shared.audioLabel && {
 					audioLabel: audioLabel ?? null,
@@ -164,8 +198,7 @@ export function rebaseNavigationMedia(
 	for (const mod of Object.values(doc.modules)) {
 		rebase(mod);
 		rebase(mod.caseListMenuItem);
-		if (mod.caseListRegistrationForm?.kind === "always")
-			rebase(mod.caseListRegistrationForm);
+		if (mod.caseListRegistrationForm) rebase(mod.caseListRegistrationForm);
 	}
 	for (const form of Object.values(doc.forms)) rebase(form);
 }

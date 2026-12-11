@@ -98,6 +98,29 @@ REPLACEMENT = [
 ]
 
 
+def test_one_workbook_and_worker_fixture_can_hold_more_than_500_small_tables(hq, core_runner):
+    from xml.etree import ElementTree
+
+    from proof.editors.conftest import write_evidence
+    from proof.observe.casedata import served_fixtures
+
+    tags = [f"village_{index}" for index in range(501)]
+    single_workbook = workbook([
+        ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1"),
+         [("N", tag, "yes", "code") for tag in tags]),
+        *[(tag, ("UID", "Delete(Y/N)", "field: code"), [(None, "N", tag)]) for tag in tags],
+    ])
+    with hq_check(CONFIGURATION) as (state, _):
+        result = operations.upload_lookup_workbook(state, single_workbook, replace=False)
+        assert result.errors == []
+        restored = {
+            fixture.get("id"): fixture.findtext("./*/*/code")
+            for fixture in map(ElementTree.fromstring, served_fixtures(state))
+        }
+        assert restored == {f"item-list:{tag}": tag for tag in tags}
+        write_evidence("one-workbook-many-global-fixtures", {"tables": len(restored), "bytes": len(single_workbook)})
+
+
 def test_a_replacing_upload_recreates_the_table_and_leaves_no_owner(hq, core_runner):
     with hq_check(CONFIGURATION) as (state, _):
         from corehq.apps.fixtures.models import LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType
@@ -336,6 +359,28 @@ def test_indexed_workbook_reupload_keeps_flags_that_the_api_omits(hq, core_runne
         ]
         assert operations.upload_lookup_workbook(state, index_workbook, replace=True).errors == []
         assert _held(state) == held
+
+
+def test_hq_workbook_publishes_unicode_fields_and_their_literal_index_names(hq, core_runner):
+    from corehq.apps.fixtures.fixturegenerators import ItemListsProvider
+    from corehq.apps.fixtures.models import LookupTable
+
+    with hq_check(CONFIGURATION) as (state, _):
+        for indexed in (False, True):
+            sheet = workbook([
+                ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 1: is_indexed?", "field 2"),
+                 [("N", "district", "yes", "région", "yes" if indexed else "no", "code")]),
+                ("district", ("UID", "Delete(Y/N)", "field: région", "field: code"),
+                 [(None, "N", "Est", "e")]),
+            ])
+            assert operations.upload_lookup_workbook(state, sheet, replace=True).errors == []
+            table = LookupTable.objects.get(domain=state.domain, tag="district")
+            parts = list(ItemListsProvider()._get_global_items(table, state.domain))
+            fixture = next(part for part in parts if part.tag == "fixture")
+            assert fixture.findtext("./district_list/district/région") == "Est"
+            assert [v.text for part in parts if part.tag == "schema" for v in part.findall("./indices/index")] == (
+                ["région"] if indexed else []
+            )
 
 
 def test_assigned_fixture_joins_worker_group_and_primary_location_ancestors(hq, core_runner):

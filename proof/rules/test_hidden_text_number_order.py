@@ -120,3 +120,143 @@ def test_spelling_rule_keeps_other_operands_and_scope_changes_visible():
         assert compare(original, explicit)[0][1] == "/data/result/:bind/@calculate"
         root = etree.fromstring(original)
         assert etree.tostring(RULE.normalize(root)) == etree.tostring(etree.fromstring(original))
+
+
+def test_hq_vellum_and_core_keep_nested_ordering_after_a_same_app_nova_edit(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from corehq import privileges
+
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+
+    document = corpus_document("hq-expressions")
+    calculate = (
+        "concat(if(concat('1', /data/code) < '12', 'L', '-'), "
+        "if(concat('1', /data/code) <= '12', 'E', '-'), "
+        "if('12' > concat('1', /data/code), 'G', '-'), "
+        "if('12' >= concat('1', /data/code), 'B', '-'), "
+        "if(concat('prefix', /data/code) > 'm', 'T', '-'))"
+    )
+    samples = ("1", "2", "3", "a")
+    expected = ["LEGB-", "-E-B-", "-----", "-----"]
+
+    with authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
+
+        def identities():
+            return [
+                (menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                for menu in operations.held_app(unit, app_id).modules
+            ]
+
+        before = identities()
+        xmlns = before[0][1][0][1]
+        source_form = ops.builder_save(author, app_id, 0, 0, edit={
+            "path": "/data/language", "property": "calculateAttr",
+            "value": calculate, "way": "builder-model",
+        })
+
+        def assert_calculate(xml):
+            tree = etree.fromstring(xml)
+            assert tree.xpath("//*[local-name()='bind' and @nodeset='/data/language']/@calculate") == [calculate]
+
+        assert_calculate(source_form.stored_source.encode())
+        tables = AuthoredTables(document.root / "authored" / "tables.json")
+        restore, restored = hq_restore(unit, document_case_database(document), tables, "nested-text-number-order")
+        assert restore == {"served": True} and restored
+        restore64 = b64encode(restored).decode()
+
+        def worker(stage):
+            build = compare.build(unit, app_id, unit.record)
+            assert not build.errors, build.errors
+            assert_calculate(build.files["modules-0/forms-0.xml"])
+            observed = []
+            with admitted(core_runner, arrange(build.files, tmp_path / stage)) as installation:
+                assert installation["admitted"], installation["problems"]
+                for sample in samples:
+                    run = core_runner.evaluate(
+                        app=installation["app"], xmlns=xmlns, restoreBase64=restore64,
+                        session={"command": "m0-f0"}, answers=[{"path": "/data/code", "value": sample}],
+                        expressions=["/data/language", "/data/kind_name"],
+                    )
+                    assert all(answer["result"] == "ok" for answer in run["answers"]), run
+                    observed.append(run["values"][0]["value"])
+                lookup = core_runner.evaluate(
+                    app=installation["app"], xmlns=xmlns, restoreBase64=restore64,
+                    session={"command": "m0-f0"}, answers=[{"path": "/data/code", "value": "clinic"}],
+                    expressions=["/data/kind_name"],
+                )
+                assert lookup["values"][0]["value"] == "Clinic visit", lookup
+            assert observed == expected, (stage, observed)
+            return observed
+
+        original_values = worker("authored")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("ordering-read-user"):
+                credential = operations.seed_api_user(unit, READER, edit_locations=True)
+
+        def reading(stage):
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                captured = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(captured, project_data, media, registry.base(document.id), claims="full")
+            if stage == "source":
+                write_evidence("numeric-ordering-hq-source", source)
+            return {
+                "id": f"numeric-ordering-{stage}", "mode": "first-read", "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+            }
+
+        source = reading("source")
+        [read] = retain.run_bundle([source])
+        assert read["kind"] == "read", read.get("findings")
+        doc = read["held"][0]["found"]
+        [code] = [uuid for uuid, field in doc["fields"].items() if field["id"] == "code"]
+        nova_label = "Visit classification code"
+        [published] = retain.run_bundle([{
+            **source, "id": "numeric-ordering-nova-edit",
+            "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateField", "uuid": code, "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": nova_label}]}},
+            }]},
+        }])
+        assert published["kind"] == "read", published.get("findings")
+        with author.step("ordering-nova-upload"):
+            application = published["application"]
+            reply = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert reply.status == 200 and reply.response["success"], reply
+
+        reopened = ops.builder_save(author, app_id, 0, 0)
+        assert nova_label in reopened.stored_source
+        assert_calculate(reopened.stored_source.encode())
+        assert identities() == before
+        republished_values = worker("republished")
+        [republished] = retain.run_bundle([reading("republished")])
+        assert republished["kind"] == "read", republished.get("findings")
+        baseline = {
+            key: value for key, value in republished["held"][0]["found"].items()
+            if key not in {"fieldParent", "refIndex"}
+        }
+        later = "Visit classification reference"
+        saved = ops.builder_save(author, app_id, 0, 0, edit={
+            "path": "/data/code", "label": later, "way": "builder-model",
+        })
+        assert later in saved.stored_source
+        [reread] = retain.run_bundle([{
+            **reading("later-edit"), "expected": baseline, "reviewChanges": True,
+        }])
+        assert reread["kind"] == "read", reread.get("findings")
+        review = reread["review"]
+        assert review["kind"] == "changes", review
+        [field] = [field for field in review["target"]["fields"].values() if field["id"] == "code"]
+        assert field["label"]["parts"] == [{"kind": "text", "text": later}], field
+        write_evidence("numeric-ordering-journey", {
+            "identity": before, "source": original_values, "republished": republished_values,
+            "novaLabel": nova_label, "laterHQLabel": later,
+        })

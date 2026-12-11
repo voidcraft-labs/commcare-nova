@@ -59,7 +59,7 @@ export function emitNodesetFilter(
 		substituted !== undefined &&
 		rewriteWithheld(rewrites, "filter-identities-dropped")
 			? substituted
-			: effectiveFilterForEmission(substituted);
+			: effectiveFilterForEmission(substituted, "case-datum");
 	if (effective === undefined) return undefined;
 
 	// Every other predicate, including match-none, remains in the tree.
@@ -193,6 +193,18 @@ export function emitNormalizedExcludedOwnerIdsExpression(
 			...(rewrites === undefined ? {} : { rewrites }),
 		}),
 	);
+}
+
+/** HQ stores the list and owner tests in one XPath bracket. */
+export function joinCaseDatumWireFilters(
+	filter: WireExpr | undefined,
+	owners: WireExpr | undefined,
+) {
+	return filter === undefined
+		? owners
+		: owners === undefined
+			? filter
+			: w.and(filter, owners);
 }
 
 /** The owner predicate appended to a case-loading datum's case step. */

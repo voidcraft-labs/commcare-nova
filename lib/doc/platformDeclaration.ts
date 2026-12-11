@@ -245,6 +245,8 @@ export function planDeclarationChoices(
 	doc: BlueprintDoc,
 	options: {
 		readonly webAppsOnInHq: boolean;
+		/** The bound Project data and files must work for this exact candidate, before a redundant split is removed. */
+		readonly accepts?: (choice: DeclarationChoice) => boolean;
 		/** Platforms excluded by a Project data reference the document holds by identity. */
 		readonly unavailableDataPlatforms?: ReadonlySet<Platform>;
 	},
@@ -272,7 +274,7 @@ export function planDeclarationChoices(
 		splitting: boolean,
 	): DeclarationChoice & { readonly runs: boolean } => {
 		const over = splitting && split !== undefined ? split.doc : doc;
-		return {
+		const choice: DeclarationChoice = {
 			runsOnlyOn,
 			split: splitting,
 			mutations: [
@@ -280,10 +282,15 @@ export function planDeclarationChoices(
 				...(splitting && split !== undefined ? split.mutations : []),
 			],
 			splits: splitting && split !== undefined ? split.splits : [],
+		};
+		return {
+			...choice,
 			runs:
 				!declared(runsOnlyOn).some((platform) =>
 					options.unavailableDataPlatforms?.has(platform),
-				) && unavailableUses(over, declared(runsOnlyOn)).length === 0,
+				) &&
+				unavailableUses(over, declared(runsOnlyOn)).length === 0 &&
+				(options.accepts?.(choice) ?? true),
 		};
 	};
 	const both = candidate(undefined, false);

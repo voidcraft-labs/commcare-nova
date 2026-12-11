@@ -22,6 +22,7 @@ import type { Element } from "domhandler";
 import { el } from "@/lib/commcare/elementBuilders";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { type AssetManifest, requireAssetRef } from "./assetWirePath";
+import { placedMediaRef } from "./placedFiles";
 
 /**
  * The `profile.ccpr` property key CCHQ's `ANDROID_LOGO_PROPERTY_MAPPING`
@@ -39,11 +40,14 @@ export function buildLogoProfileProperty(
 	logo: MediaAssetId | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
+	sourcePath?: string,
 ): Element | undefined {
 	if (!logo || !manifest) return undefined;
 	return el("property", {
 		key: LOGO_PROFILE_KEY,
-		value: requireAssetRef(logo, manifest, where),
+		value:
+			placedMediaRef(logo, sourcePath, manifest) ??
+			requireAssetRef(logo, manifest, where),
 		force: "true",
 	});
 }

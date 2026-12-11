@@ -33,7 +33,16 @@ import {
 	translationUnitsById,
 	workerDistanceValueId,
 } from "@/lib/domain";
-import { eq, ifExpr, literal, prop, term } from "@/lib/domain/expression";
+import {
+	eq,
+	gt,
+	ifExpr,
+	literal,
+	now,
+	prop,
+	qualifiedLiteral,
+	term,
+} from "@/lib/domain/expression";
 import {
 	CASEDB_READING,
 	SEARCH_READING,
@@ -579,6 +588,93 @@ it("uses an independent numeric calculation first and a displayed name for ties"
 			},
 		});
 	expect(await previewOrder(store, doc, config)).toEqual(["c", "a", "b", "d"]);
+});
+
+// A sort whose condition orders now() against a moment, as a calculated sort
+// brought in from CommCare HQ holds it
+// (`reader/caseList/__tests__/momentComparison.retained.test.ts`). Nova's
+// publish prints the comparison of moments, which Core runs for each case as
+// it runs every sort key (`NodeEntityFactory.getEntity`); the walk
+// `proof/formplayer/test_case_list_moments.py` orders a list by it in Web
+// Apps. Today is after 2020, so every case sorts by its name, never by the
+// other branch.
+it("orders by a calculated sort whose condition compares now() with a moment", async () => {
+	const name = plainColumn(NAME, "case_name", "Name");
+	const byNameSince = (moment: string) =>
+		ifExpr(
+			gt(now(), term(qualifiedLiteral(moment, "datetime"))),
+			term(prop(CASE_TYPE, "case_name")),
+			term(prop(CASE_TYPE, "value")),
+		);
+	const configOf = (moment: string): CaseListConfig => ({
+		columns: [name],
+		listColumnOrder: [NAME],
+		detailColumnOrder: [NAME],
+		searchInputs: [],
+		calculatedSorts: [
+			{
+				uuid: ORDERED,
+				expression: byNameSince(moment),
+				direction: "asc",
+				priority: 0,
+				blanks: "last",
+				label: "Moment order",
+			},
+		],
+	});
+	const docOf = (config: CaseListConfig) =>
+		buildDoc({
+			appId: APP_ID,
+			appName: "Moments",
+			modules: [
+				{
+					name: "Moments",
+					caseType: CASE_TYPE,
+					caseListMenuItem: {},
+					caseListConfig: config,
+				},
+			],
+			caseTypes: [
+				{
+					name: CASE_TYPE,
+					properties: [
+						{ name: "case_name", label: proseText("Name") },
+						{ name: "value", label: proseText("Code") },
+					],
+				},
+			],
+		});
+	const store = makeStore();
+	const past = configOf("2020-01-01T00:00:00.000Z");
+	await store.applySchemaChange({
+		appId: APP_ID,
+		caseType: CASE_TYPE,
+		caseTypeSchemas: buildCaseTypeMap(docOf(past)),
+	});
+	// The names order a, b, c; the codes order them c, b, a.
+	for (const [case_id, case_name, value] of [
+		["a", "Ash", "3"],
+		["b", "Birch", "2"],
+		["c", "Cedar", "1"],
+	])
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id,
+				case_type: CASE_TYPE,
+				case_name,
+				status: "open",
+				properties: { value },
+			},
+		});
+	expect(await previewOrder(store, docOf(past), past)).toEqual(["a", "b", "c"]);
+	// A moment still to come makes the comparison false: the other branch.
+	const future = configOf("2999-01-01T00:00:00.000Z");
+	expect(await previewOrder(store, docOf(future), future)).toEqual([
+		"c",
+		"b",
+		"a",
+	]);
 });
 
 it("orders from the worker's current position and keeps the missing location sentinel", async () => {

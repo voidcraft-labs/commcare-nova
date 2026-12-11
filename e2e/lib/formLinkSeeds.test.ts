@@ -21,7 +21,10 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { mutationSchema } from "@/lib/doc/types";
 import { asUuid, type BlueprintDoc } from "@/lib/domain";
 import { eq, literal } from "@/lib/domain/expression/builders";
-import { buildDeepLinksBlueprint } from "./deepLinksSeed";
+import {
+	buildBatchDeepLinkBlueprint,
+	buildDeepLinksBlueprint,
+} from "./deepLinksSeed";
 import { buildFormLinksBlueprint, FORM_LINKS_SEED } from "./formLinksSeed";
 import {
 	buildPreviousTaskBlueprint,
@@ -32,6 +35,18 @@ const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 	["form links", buildFormLinksBlueprint("form-links-app")],
 	["previous task", buildPreviousTaskBlueprint("previous-task-app")],
 	["deep links", buildDeepLinksBlueprint("deep-links-app")],
+	[
+		"deep links with batch selection",
+		buildBatchDeepLinkBlueprint("batch-deep-links"),
+	],
+	[
+		"deep links with inline Search and batch selection",
+		buildBatchDeepLinkBlueprint("batch-inline-deep-links", "inline"),
+	],
+	[
+		"filtered inline Search deep link",
+		buildBatchDeepLinkBlueprint("batch-filtered-deep-links", "filtered"),
+	],
 ];
 
 function commit(doc: BlueprintDoc, plan: FormLinkCommitPlan): BlueprintDoc {

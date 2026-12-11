@@ -281,13 +281,15 @@ const ROWS: readonly ConditionRow[] = [
 		reason: "keyed-id",
 	},
 	{
-		condition: "its one link is a parent link to the own case",
+		condition: "its one link makes it a child of this form's case",
 		formType: "followup",
 		subject: OP("kid"),
 		placement: SUBCASE_0,
-		holds: withChild("followup"),
-		fails: withChild("followup", {
+		holds: withChild("followup", {
 			links: [{ ...ownCaseLink("followup"), identifier: "mother" }],
+		}),
+		fails: withChild("followup", {
+			links: [{ ...ownCaseLink("followup"), relationship: "extension" }],
 		}),
 		reason: "subcase-link",
 	},
@@ -1195,6 +1197,41 @@ describe("holds the document no longer expresses", () => {
 			},
 			held: false,
 		});
+	});
+
+	it("lists a held own close whose group no longer holds it, judging the hold the planner judges", () => {
+		// The planner judges the whole held own close, its `parent` group
+		// included; the gate's list must judge the same placement, or a batch
+		// that strands the hold commits with no move beside it.
+		const heldUnder = (
+			parent: string,
+		): NonNullable<Form["ownClosePlacement"]> => ({
+			kind: "save-to-case",
+			parent: U(parent),
+			path: ["nova_operations", "nova_condition_close", "nova_close"],
+		});
+		const kept = heldUnder("grp");
+		const inGroup = placementFixture("close", {
+			operations: () => [own()],
+			form: { ownClosePlacement: kept },
+		});
+		const inGroupPlan = planPlacements(inGroup.doc, inGroup.formUuid);
+		expect(inGroupPlan.inexpressible).toEqual([]);
+		expect(inGroupPlan.placements.get("own-close")).toEqual({
+			placement: kept,
+			held: true,
+		});
+
+		const held = heldUnder("name");
+		const stranded = placementFixture("close", {
+			operations: () => [own()],
+			form: { ownClosePlacement: held },
+		});
+		const plan = planPlacements(stranded.doc, stranded.formUuid);
+		expect(plan.placements.get("own-close")?.held).toBe(false);
+		expect(plan.inexpressible).toEqual([
+			{ subject: { kind: "own-close" }, held, reasons: [{ reason: "scope" }] },
+		]);
 	});
 
 	it("lists nothing for holds that still express their subjects", () => {

@@ -12,7 +12,6 @@ import {
 	useLocalizedValues,
 	useTranslationUnitEditor,
 } from "@/components/builder/localization/BuilderLocalizationProvider";
-import { ProjectMediaImage } from "@/components/builder/media/ProjectMediaResource";
 import {
 	choosePreviewMenuTile,
 	previewModuleAsksParentCase,
@@ -46,6 +45,7 @@ import {
 	reachableCaseTypes,
 } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { caseDatabaseToFormPreloads } from "@/lib/preview/engine/caseDataBindingClient";
 import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
 import {
@@ -83,6 +83,7 @@ import {
 import { parentCaseSelectorLocation } from "@/lib/preview/screenProjection";
 import {
 	claimableCaseIds,
+	INLINE_SEARCH_REFRESH_REQUIRED,
 	parentSelectClaimChoices,
 } from "@/lib/preview/searchClaims";
 import { useLocation, useNavigate } from "@/lib/routing/hooks";
@@ -93,7 +94,9 @@ import {
 	usePreviewEntryPointLaunch,
 	usePreviewMenuCaseSelections,
 	usePreviewParentCaseRequest,
+	usePreviewPlatformRules,
 	usePreviewTaskContinuation,
+	useSetPreviewAtDeviceHome,
 	useSetPreviewCaseTarget,
 	useSetPreviewParentCaseRequest,
 	useSetPreviewTaskContinuation,
@@ -101,7 +104,11 @@ import {
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import { showToast } from "@/lib/ui/toastStore";
 import { PreviewMenuChoice, PreviewMenuChoices } from "./MenuLayout";
-import { PreviewCaseListRow, PreviewFormRow } from "./MenuScreenRows";
+import {
+	PreviewCaseListRow,
+	PreviewFormRow,
+	PreviewNavigationIcon,
+} from "./MenuScreenRows";
 
 /** No entry's place, while the screen shows a refusal in place of its list. */
 const NO_ENTRY_VISIBILITY: ReadonlyMap<string, NavigationItemVisibility> =
@@ -127,11 +134,16 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 	const docApi = useBlueprintDocApi();
 	const isReady = useBuilderIsReady();
 	const mode = useEditMode();
+	const platformRules = usePreviewPlatformRules();
+	const setPreviewAtDeviceHome = useSetPreviewAtDeviceHome();
 	const setPreviewCaseTarget = useSetPreviewCaseTarget();
 	const setPreviewParentCaseRequest = useSetPreviewParentCaseRequest();
 	const previewParentCaseRequest = usePreviewParentCaseRequest();
 	const language = useBuilderLanguage();
-	const menuSource = usePreviewMenuSource(language.language);
+	const menuSource = usePreviewMenuSource(
+		language.language,
+		language.profileUuid,
+	);
 	const menuCaseSelections = usePreviewMenuCaseSelections();
 	const taskContinuation = usePreviewTaskContinuation();
 	const setTaskContinuation = useSetPreviewTaskContinuation();
@@ -174,8 +186,16 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 		[menuSource.doc, mode, moduleUuid],
 	);
 	const menuCaseContext = useMemo(
-		() => previewMenuCaseContext(menuSource, moduleUuid, menuCaseSelections),
-		[menuSource, moduleUuid, menuCaseSelections],
+		() =>
+			previewMenuCaseContext(
+				menuSource,
+				moduleUuid,
+				menuCaseSelections,
+				previewParentCaseRequest?.selectingModuleUuid === moduleUuid
+					? previewParentCaseRequest.returnModuleUuids.at(-1)
+					: undefined,
+			),
+		[menuSource, moduleUuid, menuCaseSelections, previewParentCaseRequest],
 	);
 	const selectedMenuCase = menuCaseContext.selectedCase;
 	/* Core asks for the menu's parent case before it lists the screen only
@@ -411,6 +431,11 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 		cases: NonNullable<typeof selectedMenuCase>["cases"],
 	) => {
 		const formModule = menuSource.modules[formModuleUuid];
+		const selected = previewMenuCaseContext(
+			menuSource,
+			formModuleUuid,
+			menuCaseSelections,
+		).selectedCase;
 		const choices =
 			formModule !== undefined && moduleFormsReadSearch(formModule)
 				? [
@@ -424,9 +449,15 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 				: [];
 		const claimIds = claimableCaseIds(choices);
 		if (claimIds.length > 0) {
+			if (platformRules.inlineSearchCaseNotHeld === "refresh-required") {
+				navigate.goHome();
+				setPreviewAtDeviceHome(true);
+				showToast("error", INLINE_SEARCH_REFRESH_REQUIRED);
+				return;
+			}
 			const outcome = await claimSearchedCases(claimIds, choices);
 			if (outcome.kind === "superseded") return;
-			if (outcome.kind !== "claimed") {
+			if (outcome.kind !== "claimed" && outcome.kind !== "claimed-selection") {
 				showToast(
 					"error",
 					"message" in outcome
@@ -442,6 +473,10 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 		 * and holds no form. */
 		setPreviewCaseTarget({
 			formUuid,
+			...(selected?.recordSelection && {
+				recordSelection: selected.recordSelection,
+				recordSelectionCount: selected.recordSelectionCount ?? cases.length,
+			}),
 			cases: cases.map(({ caseId, caseName }) => ({
 				caseId,
 				...(caseName !== undefined && { caseName }),
@@ -497,7 +532,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 		return (
 			<PreviewMenuChoice
 				key={key}
-				audioLabel={child.audioLabel}
+				{...menuSource.audioAt(menuSource.doc.modules[child.uuid])}
 				label={childName}
 			>
 				<motion.button
@@ -527,20 +562,21 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 					}
 					className="nova-focusable w-full flex items-center gap-3 p-3 rounded-lg bg-pv-surface border border-pv-input-border hover:border-pv-input-focus transition-all duration-200 cursor-pointer text-left group"
 				>
-					{child.icon ? (
-						<ProjectMediaImage
-							assetId={child.icon}
-							alt=""
-							className="size-7 rounded-lg object-cover shrink-0"
-						/>
-					) : (
-						<Icon
-							icon={tablerGridDots}
-							width="18"
-							height="18"
-							className="text-nova-text-muted group-hover:text-pv-accent-bright shrink-0"
-						/>
-					)}
+					<PreviewNavigationIcon
+						assetId={child.icon}
+						address={menuSource.iconAddressAt(
+							menuSource.doc.modules[child.uuid],
+						)}
+						className="size-7 rounded-lg object-cover shrink-0"
+						fallback={
+							<Icon
+								icon={tablerGridDots}
+								width="18"
+								height="18"
+								className="text-nova-text-muted group-hover:text-pv-accent-bright shrink-0"
+							/>
+						}
+					/>
 					<div className="text-sm font-medium text-nova-text">{childName}</div>
 					{badges?.get(key) && <Badge variant="muted">{badges.get(key)}</Badge>}
 				</motion.button>
@@ -615,10 +651,22 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 						if (entry.kind === "case-list") {
 							const caseListEntry = caseListEntryOf(entry.moduleUuid);
 							if (caseListEntry === undefined) return null;
+							const navigationAudio = menuSource.audioAt(
+								menuSource.doc.modules[entry.moduleUuid]?.caseListMenuItem,
+							);
 							return (
 								<PreviewCaseListRow
 									key={key}
-									entry={caseListEntry}
+									entry={{
+										...caseListEntry,
+										icon: menuSource.modules[entry.moduleUuid]?.caseListMenuItem
+											?.icon,
+										audioLabel: navigationAudio.audioLabel,
+									}}
+									audioAddress={navigationAudio.audioAddress}
+									iconAddress={menuSource.iconAddressAt(
+										menuSource.doc.modules[entry.moduleUuid]?.caseListMenuItem,
+									)}
 									index={fIdx}
 									label={
 										(localizedValues.get(
@@ -638,7 +686,12 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 							) as string | undefined) ?? form.name;
 
 						const handleClick = () => {
-							const formModule = menuSource.modules[formModuleUuid];
+							/* A menu listing another menu's forms takes its case
+							 * type from that menu. */
+							const formModule = menuWithInheritedCaseSettings(
+								menuSource.doc,
+								formModuleUuid,
+							);
 							const launch = formLaunch({
 								formType: form.type,
 								moduleHasCaseType: formModule?.caseType !== undefined,
@@ -744,6 +797,13 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 								badge={badges?.get(key)}
 								key={key}
 								form={form}
+								iconAddress={menuSource.iconAddressAt(
+									menuSource.doc.forms[form.uuid],
+								)}
+								audioAddress={
+									menuSource.audioAt(menuSource.doc.forms[form.uuid])
+										.audioAddress
+								}
 								index={fIdx}
 								label={localizedFormName}
 								onClick={handleClick}

@@ -63,6 +63,8 @@ type SortMenuColumn =
 
 /** One field of the short detail, a carrier included, in detail order. */
 interface SortField {
+	readonly id?: string;
+	readonly namedHeading?: boolean;
 	readonly column: SortMenuColumn;
 	readonly hidden: boolean;
 	readonly rule:
@@ -74,7 +76,7 @@ function detailFields(
 	plan: CaseListOrderPlan,
 	columns: readonly Column[],
 ): readonly SortField[] {
-	return [
+	const fields: SortField[] = [
 		...plan.fields.map((field) => ({
 			column: field.column,
 			hidden: field.hidden,
@@ -104,6 +106,28 @@ function detailFields(
 			},
 		})),
 	];
+	if (!plan.workerSortFields) return fields;
+	const byRank = new Map(
+		fields.flatMap((field) =>
+			field.rule === undefined ? [] : [[field.rule.order, field] as const],
+		),
+	);
+	return plan.workerSortFields.flatMap(({ id, column, rank, hasHeading }) => {
+		const byOrder = rank === undefined ? undefined : byRank.get(rank);
+		const own =
+			(id === column ? byOrder : undefined) ??
+			fields.find((field) => field.column.uuid === column);
+		return own === undefined
+			? []
+			: [
+					{
+						...own,
+						id,
+						namedHeading: hasHeading,
+						rule: byOrder?.rule,
+					},
+				];
+	});
 }
 
 /** The fields the list's own order sorts by, in its order. */
@@ -115,6 +139,8 @@ function listOrderFields(fields: readonly SortField[]): readonly SortField[] {
 
 /** One entry of the list's Sort by. */
 export interface CaseListSortOption {
+	/** The physical slot, when two fields can display the same column. */
+	readonly id?: string;
 	/** The column whose field or carrier the entry orders by. */
 	readonly column: SortMenuColumn;
 	/** The name a device shows: a shown field's header, a hidden field's
@@ -155,26 +181,34 @@ export function caseListSortOptions(args: {
 	const { plan, columns, rules, tiled, choice } = args;
 	const fields = detailFields(plan, columns);
 	const nameOf = (field: SortField) =>
-		field.hidden
-			? (field.rule?.label?.text ?? "")
-			: field.column.kind === "overdue-marker"
-				? ""
-				: field.column.header;
+		field.namedHeading === true &&
+		(field.id !== field.column.uuid || field.rule === undefined)
+			? field.column.header || "\u00a0"
+			: field.hidden
+				? (field.rule?.label?.text ?? "")
+				: field.column.kind === "overdue-marker"
+					? ""
+					: field.column.header;
 	const listed =
 		rules.lists === "named-fields"
 			? fields.filter(
 					(field) =>
-						(!field.hidden && field.column.kind !== "overdue-marker") ||
-						nameOf(field) !== "",
+						field.namedHeading ??
+						((!field.hidden && field.column.kind !== "overdue-marker") ||
+							nameOf(field) !== ""),
 				)
 			: listOrderFields(fields).filter((field) => tiled || !field.hidden);
 	const pick = choice.picks[0];
 	const ordered = listOrderFields(fields);
 	return listed.map((field): CaseListSortOption => {
-		const option = { column: field.column, name: nameOf(field) };
+		const option = {
+			...(field.id !== undefined && { id: field.id }),
+			column: field.column,
+			name: nameOf(field),
+		};
 		const direction = field.rule?.direction ?? "asc";
 		if (pick !== undefined) {
-			if (pick.column !== field.column.uuid) return option;
+			if (pick.column !== (field.id ?? field.column.uuid)) return option;
 			return {
 				...option,
 				arrow:
@@ -216,7 +250,7 @@ export function pickCaseListSort(
 		latest === undefined
 			? rules.firstPickOfOnlyRule === "reverses" &&
 				ordered.length === 1 &&
-				ordered[0]?.column.uuid === column
+				(ordered[0]?.id ?? ordered[0]?.column.uuid) === column
 			: latest.column === column && !latest.reversed;
 	const pick = { column, reversed };
 	return rules.ties === "earlier-order"

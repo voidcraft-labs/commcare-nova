@@ -32,15 +32,24 @@ import type {
 	CaseTileLayout,
 	CaseType,
 	Column,
+	ImageMapEntry,
 	ReferenceNamesDoc,
 	Uuid,
 	WireStringSource,
 } from "@/lib/domain";
+import type { CaseImageView } from "@/lib/domain/caseImageFiles";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import type { AssetManifest } from "../../multimedia/assetWirePath";
 import type { ColumnFieldWordOf } from "../../wireIdentity";
 import type { WireTermBindings } from "../../xpath/wire/fromExpression";
 import type { ResolvedSortDirective } from "./sortKeys";
+
+export interface CaseImageLocale {
+	readonly columnUuid: Uuid;
+	readonly rowUuid: Uuid;
+	readonly view: CaseImageView;
+	readonly entry: ImageMapEntry;
+}
 
 /**
  * The two-component result every emitter at this layer hands back.
@@ -158,6 +167,7 @@ export type DetailTarget = "case" | "search";
  *     `instance('casedb')` to `instance('results')`.
  */
 export interface CaseListEmitContext {
+	readonly searchResultModule?: import("@/lib/domain").Module;
 	/** A resolved, long-only Search calculation for the two Detail projections. */
 	readonly resultDetailText?: (
 		column: Extract<Column, { kind: "calculated" }>,
@@ -214,6 +224,7 @@ export interface CaseListEmitContext {
 	 * value) columns.
 	 */
 	readonly assets?: AssetManifest;
+	readonly imageMappingLocales?: Map<string, CaseImageLocale>;
 	/**
 	 * Lookup wire naming from the validated definitions snapshot. Present
 	 * only on the local-CCZ path; lookup carriers in calculated columns

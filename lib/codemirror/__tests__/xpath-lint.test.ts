@@ -88,7 +88,7 @@ describe("a question's slot", () => {
 		const ctx = context(FIELD_SLOT);
 		expect(ctx?.slot).toEqual(FIELD_SLOT);
 		expect(ctx?.scope.slot).toEqual(FIELD_SLOT);
-		expect(ctx?.reference.scope).toBe("form");
+		expect(ctx?.reference?.scope).toBe("form");
 		expect(xpathDiagnostics("#form/note = 'yes'", ctx)).toEqual([]);
 		expect(xpathDiagnostics("../note = 'yes'", ctx)).toEqual([]);
 	});
@@ -111,7 +111,7 @@ describe("a question's slot", () => {
 describe("an after-submit slot: its profile is the session scope", () => {
 	it("admits a readable case property", () => {
 		const ctx = context(LINK_SLOT);
-		expect(ctx?.reference.scope).toBe("session");
+		expect(ctx?.reference?.scope).toBe("session");
 		expect(xpathDiagnostics("#patient/age > 18", ctx)).toEqual([]);
 	});
 
@@ -137,8 +137,8 @@ describe("an after-submit slot: its profile is the session scope", () => {
 
 	it("withholds form paths and the #form/ namespace from completion", () => {
 		const ctx = context(LINK_SLOT);
-		expect(ctx?.reference.validPaths.size).toBe(0);
-		expect(ctx?.reference.formEntries).toEqual([]);
+		expect(ctx?.reference?.validPaths.size).toBe(0);
+		expect(ctx?.reference?.formEntries).toEqual([]);
 		expect(ctx?.reads.relative).toBeUndefined();
 		const state = EditorState.create({ doc: "#", extensions: [xpath()] });
 		const completions = hashtagSource(() => ctx?.reference)(

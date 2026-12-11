@@ -18,6 +18,7 @@ import { isContainer, isDeviceCaseOptionsSource } from "./fields";
 import { DEFAULT_FORM_SUBMIT_LABEL } from "./formSubmitLabel";
 import {
 	type GeneratedWording,
+	generatedWordingId,
 	generatedWordingUnits,
 } from "./generatedWording";
 import {
@@ -29,6 +30,7 @@ import {
 	effectiveAppLocalization,
 	type LanguageTag,
 	type LocalizedValue,
+	languageEntries,
 	makeTranslationUnitId,
 	type TranslationEntry,
 	type TranslationUnitId,
@@ -37,12 +39,14 @@ import {
 } from "./localization";
 import { collectAssetRefs } from "./mediaRefs";
 import {
+	type CalculatedSort,
 	caseListColumnTextShows,
 	columnSortLabelShows,
 	effectiveCaseSearchConfig,
 	isSelectSearchInput,
 	type Module,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
+	type SearchInputGroup,
 	searchScreenTitleText,
 } from "./modules";
 import {
@@ -60,6 +64,7 @@ export const translationUnitRoles = [
 	"form-name",
 	"menu-badge",
 	"form-submit-label",
+	"form-submission-confirmation",
 	"case-list-menu-item-label",
 	"case-list-registration-label",
 	"field-label",
@@ -88,6 +93,7 @@ export const translationUnitRoles = [
 	"case-list-lookup-result-heading",
 	"search-input-label",
 	"search-input-group-label",
+	"search-input-group-hint",
 	"search-input-hint",
 	"search-input-required-message",
 	"search-input-validation-message",
@@ -140,6 +146,10 @@ export function caseListWordingUnitId(
 
 export function searchInputGroupLabelUnitId(uuid: Uuid): TranslationUnitId {
 	return makeTranslationUnitId("search-input-group", uuid, "label");
+}
+
+export function searchInputGroupHintUnitId(uuid: Uuid): TranslationUnitId {
+	return makeTranslationUnitId("search-input-group", uuid, "hint");
 }
 
 export const translationUnitOwnerKinds = [
@@ -218,6 +228,8 @@ export interface TranslationUnit {
 	readonly valueKind: "text" | "prose";
 	readonly role: TranslationUnitRole;
 	readonly generated?: GeneratedWording;
+	/** The author can restore this wording by naming its calculation again. */
+	readonly dormant?: true;
 	readonly source: LocalizedValue;
 	readonly sourceFingerprint: string;
 	/** Whether the owning slot permits an empty/whitespace-only target value. */
@@ -245,11 +257,9 @@ const NONBLANK_TRANSLATION_ROLES: ReadonlySet<TranslationUnitRole> = new Set([
 	"case-list-sort-label",
 	"case-list-empty-text",
 	"case-list-select-text",
-	"case-list-lookup-result-heading",
 	"search-screen-title",
 	"search-screen-subtitle",
 	"search-input-label",
-	"search-input-group-label",
 	"search-input-required-message",
 	"search-input-validation-message",
 	"search-runtime-validation-message",
@@ -788,6 +798,26 @@ export function collectTranslationUnits(
 						context: { moduleName: module.name, formName: form.name },
 					}),
 				);
+			if (form.submissionConfirmation !== undefined)
+				out.push(
+					unit({
+						id: makeTranslationUnitId(
+							"form",
+							formUuid,
+							"submission-confirmation",
+						),
+						valueKind: "text",
+						role: "form-submission-confirmation",
+						source: form.submissionConfirmation.text ?? "",
+						owner: { kind: "form", moduleUuid, formUuid },
+						breadcrumb: [
+							...moduleBreadcrumb,
+							form.name,
+							"Submission confirmation",
+						],
+						context: { moduleName: module.name, formName: form.name },
+					}),
+				);
 			// The Register action's label on Results, when authored; the
 			// wire falls back to the form-name unit when it is not. The
 			// module owns it, beside the form its slot names.
@@ -851,20 +881,17 @@ export function collectTranslationUnits(
 			);
 		}
 		for (const rule of list?.calculatedSorts ?? []) {
-			if (rule.label)
+			const label = rule.label ?? rule.inactiveLabel;
+			if (label !== undefined)
 				out.push(
 					unit({
 						id: makeTranslationUnitId("case-sort", rule.uuid, "label"),
 						valueKind: "text",
 						role: "case-list-sort-label",
-						source: rule.label,
+						source: label,
+						...(rule.label === undefined && { dormant: true }),
 						owner: { kind: "module", moduleUuid },
-						breadcrumb: [
-							...moduleBreadcrumb,
-							"Cases",
-							"Default order",
-							rule.label,
-						],
+						breadcrumb: [...moduleBreadcrumb, "Cases", "Default order", label],
 						context: { moduleName: module.name },
 					}),
 				);
@@ -1055,6 +1082,22 @@ export function collectTranslationUnits(
 					context: { moduleName: module.name },
 				}),
 			);
+			if (group.hint !== undefined)
+				out.push(
+					unit({
+						id: searchInputGroupHintUnitId(group.uuid),
+						valueKind: "text",
+						role: "search-input-group-hint",
+						source: group.hint,
+						owner: {
+							kind: "search-input-group",
+							moduleUuid,
+							groupUuid: group.uuid,
+						},
+						breadcrumb: [...moduleBreadcrumb, "Search", group.label, "hint"],
+						context: { moduleName: module.name },
+					}),
+				);
 		}
 		for (const input of list?.searchInputs ?? []) {
 			hasSearchInputs = true;
@@ -1073,7 +1116,6 @@ export function collectTranslationUnits(
 					context: { moduleName: module.name },
 				}),
 			);
-			if (input.kind === "hidden") continue;
 			const inputOwner = {
 				kind: "search-input" as const,
 				moduleUuid,
@@ -1097,6 +1139,7 @@ export function collectTranslationUnits(
 					}),
 				);
 			}
+			if (input.kind === "hidden") continue;
 			// A requirement with no message at all, and a check with none of its
 			// own, which shows CommCare's sentence, have no text to translate.
 			if (input.required !== undefined && input.required.noMessage !== true) {
@@ -1575,6 +1618,24 @@ export function translationIsOutOfDate(
 	);
 }
 
+/** The scalar a calculated case column reads from the active locale. */
+export function detailLanguageValue(
+	doc: BlueprintDoc,
+	wireCode?: string,
+): string {
+	const app = effectiveAppLocalization(doc.localization);
+	const tag =
+		app.languageOrder.find((one) => app.wireCodes[one] === wireCode) ??
+		app.defaultLanguage;
+	const id = generatedWordingId("app", "detailLanguage");
+	const fallback = app.wireCodes[tag];
+	if (!languageEntries(app, tag)?.[id]?.value) return fallback;
+	const unit = snapshotTranslationUnits(doc).get(id);
+	const value =
+		unit && !unit.generated?.dormant && storedTranslationValue(doc, tag, unit);
+	return typeof value === "string" && value !== "" ? value : fallback;
+}
+
 /** The wording produced without an override of this particular output. */
 export function defaultWording(
 	doc: BlueprintDoc,
@@ -1586,9 +1647,28 @@ export function defaultWording(
 		language !== effectiveAppLocalization(doc.localization).sourceLanguage
 	)
 		return DEFAULT_FORM_SUBMIT_LABEL;
+	if (
+		unit.role === "form-submission-confirmation" &&
+		unit.owner.kind === "form" &&
+		language !== effectiveAppLocalization(doc.localization).sourceLanguage
+	)
+		return (
+			doc.forms[unit.owner.formUuid]?.submissionConfirmation
+				?.otherAccountLanguages?.[
+				effectiveAppLocalization(doc.localization).wireCodes[language]
+			] ?? ""
+		);
+	if (unit.generated?.role === "detailLanguage")
+		return effectiveAppLocalization(doc.localization).wireCodes[language];
 	const base =
 		unit.generated?.base &&
 		snapshotTranslationUnits(doc).get(unit.generated.base);
+	const group = base ? searchGroupBaseWording(doc, base, language) : undefined;
+	if (group !== undefined) return group;
+	const sort = base
+		? calculatedSortBaseWording(doc, base, language)
+		: undefined;
+	if (sort !== undefined) return sort;
 	const value = base
 		? storedTranslation(doc, language, base).effective
 		: unit.source;
@@ -1669,6 +1749,149 @@ export function storedTranslationValue(
 	return storedTranslation(doc, language, unitValue).effective;
 }
 
+/** A saved Sort by name can leave ordinary locale text absent, blank or
+ * present. An authored source or translation supersedes its saved spelling. */
+export function calculatedSortLabelTexts(
+	doc: BlueprintDoc,
+	sort: CalculatedSort,
+	unit: TranslationUnit,
+): Record<string, string> {
+	const localization = effectiveAppLocalization(doc.localization);
+	const saved = sort.savedLabelTexts;
+	const texts = new Map(Object.entries(saved?.texts ?? {}));
+	for (const language of localization.languageOrder) {
+		const code = localization.wireCodes[language];
+		if (code === undefined) continue;
+		const stored = storedTranslation(doc, language, unit);
+		const current = stored.effective;
+		if (typeof current !== "string") continue;
+		if (
+			saved === undefined ||
+			(sort.label ?? sort.inactiveLabel) !== saved.source ||
+			(stored.explicit !== undefined &&
+				(stored.status !== "out-of-date" || stored.explicit.workerFallback)) ||
+			(language !== localization.sourceLanguage && saved.texts[code]?.trim())
+		)
+			texts.set(code, current);
+	}
+	return Object.fromEntries(texts);
+}
+
+export function calculatedSortForLabel(
+	doc: BlueprintDoc,
+	unit: TranslationUnit,
+): CalculatedSort | undefined {
+	if (unit.role !== "case-list-sort-label" || unit.owner.kind !== "module")
+		return undefined;
+	return doc.modules[
+		unit.owner.moduleUuid
+	]?.caseListConfig?.calculatedSorts?.find(
+		(rule) =>
+			makeTranslationUnitId("case-sort", rule.uuid, "label") === unit.id,
+	);
+}
+
+/** Select the ordinary saved name for a locale before applying overrides. */
+export function calculatedSortBaseWording(
+	doc: BlueprintDoc,
+	unit: TranslationUnit,
+	language: LanguageTag,
+	buildOrder?: readonly LanguageTag[],
+): string | undefined {
+	const sort = calculatedSortForLabel(doc, unit);
+	if (!sort?.savedLabelTexts) return undefined;
+	const localization = effectiveAppLocalization(doc.localization);
+	const labels = calculatedSortLabelTexts(doc, sort, unit);
+	for (const candidate of [
+		language,
+		...(buildOrder ?? localization.languageOrder),
+	]) {
+		const code = localization.wireCodes[candidate];
+		if (code !== undefined && Object.hasOwn(labels, code)) return labels[code];
+	}
+	const first = Object.keys(labels).sort()[0];
+	return first === undefined ? "" : labels[first];
+}
+
+/** A sparse Search heading's base wording before the locale overlay. */
+export function searchGroupBaseWording(
+	doc: BlueprintDoc,
+	unit: TranslationUnit,
+	language: LanguageTag,
+	installationOrder?: readonly LanguageTag[],
+): string | undefined {
+	const owner = unit.owner;
+	if (owner.kind !== "search-input-group") return undefined;
+	const group = doc.modules[
+		owner.moduleUuid
+	]?.caseListConfig?.searchInputGroups?.find(
+		(candidate) => candidate.uuid === owner.groupUuid,
+	);
+	const hint = unit.role === "search-input-group-hint";
+	if (
+		group === undefined ||
+		(hint ? group.hintFallbacks : group.labelFallbacks) === undefined
+	)
+		return undefined;
+	const localization = effectiveAppLocalization(doc.localization);
+	return searchGroupLabelIn(
+		searchGroupLabels(doc, group, unit),
+		language,
+		installationOrder ?? localization.languageOrder,
+		localization.wireCodes,
+	);
+}
+
+/** The ordinary text written on a Search heading. Imported omissions are
+ * kept distinct from saved blank strings and from explicit translations. */
+export function searchGroupLabels(
+	doc: BlueprintDoc,
+	group: SearchInputGroup,
+	unit: TranslationUnit,
+): ReadonlyMap<LanguageTag, string> {
+	const localization = effectiveAppLocalization(doc.localization);
+	const labels = new Map<LanguageTag, string>();
+	const hint = unit.role === "search-input-group-hint";
+	for (const language of localization.languageOrder) {
+		const state = (hint ? group.hintFallbacks : group.labelFallbacks)?.[
+			language
+		];
+		const stored = storedTranslation(doc, language, unit);
+		if (
+			stored.explicit !== undefined &&
+			stored.status !== "out-of-date" &&
+			typeof stored.effective === "string"
+		) {
+			labels.set(language, stored.effective);
+		} else if (state === "blank") {
+			labels.set(language, "");
+		} else if (state === undefined) {
+			labels.set(language, hint ? (group.hint ?? "") : group.label);
+		}
+	}
+	return labels;
+}
+
+/** The requested language wins, followed by the installation order. If
+ * neither names a saved label, CommCare uses the first saved wire code. */
+export function searchGroupLabelIn(
+	labels: ReadonlyMap<LanguageTag, string>,
+	language: LanguageTag,
+	order: readonly LanguageTag[],
+	codes: Readonly<Partial<Record<LanguageTag, string>>>,
+): string {
+	for (const tag of [language, ...order]) {
+		const label = labels.get(tag);
+		if (label !== undefined) return label;
+	}
+	const first = [...labels.keys()].sort((left, right) => {
+		const a = codes[left] ?? left;
+		const b = codes[right] ?? right;
+		return a === b ? 0 : a < b ? -1 : 1;
+	})[0];
+	return (first === undefined ? undefined : labels.get(first)) ?? "";
+}
+
 /**
  * One unit in one language. A current translation of an itext role that is
  * blank beside text in another language is `missing`, with `filledFrom`
@@ -1711,7 +1934,7 @@ export function collectLocalizedTranslationUnits(
 	language: LanguageTag,
 ): readonly LocalizedTranslationUnit[] {
 	return collectTranslationUnits(doc)
-		.filter((unit) => !unit.generated?.dormant)
+		.filter((unit) => !unit.dormant && !unit.generated?.dormant)
 		.map((entry) => localizeTranslationUnit(doc, language, entry));
 }
 

@@ -13,7 +13,7 @@
  */
 "use client";
 
-import { type ReactNode, useEffect, useReducer, useState } from "react";
+import { type ReactNode, useEffect, useReducer, useRef, useState } from "react";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -39,6 +39,7 @@ import {
 } from "@/lib/deployment/managedDataActions";
 import type { LookupTableSnapshot } from "@/lib/lookup/types";
 import {
+	CONFIRM_HQ_WORKBOOK_DOWNLOAD,
 	KEEP_NOVA_TABLE,
 	KEEP_ONE_TABLE,
 	MANAGEMENT_NEEDS_ADMIN,
@@ -53,12 +54,14 @@ import { useCanDelete, useProjectCanEdit } from "@/lib/session/hooks";
 import type { ProjectDataWorkspace } from "./ProjectDataWorkspaceProvider";
 import {
 	appsStillListed,
+	draftAfterReview,
 	TAKE_HQ_TABLE_UNCHOSEN,
 	type TableSourceReview,
 	takeHqTablePending,
 	takeHqTableReducer,
 	takeHqTableWorking,
 } from "./tableSourceModel";
+import { useSelectedWorkbookUpload } from "./uploadSelectedLookupWorkbook";
 import { useHqTableSourcesView, useManifestEntry } from "./useProjectData";
 
 const TRANSPORT_FAILURE =
@@ -79,12 +82,7 @@ export function TableSourceActions({
 	const canDelete = useCanDelete();
 	const [dialog, setDialog] = useState<"use" | "separate" | null>(null);
 	const loaded = sources.state.kind === "data" ? sources.state.value : null;
-	const assigned =
-		table.workerAccess === "assigned" ||
-		hq?.source?.distribution === "assigned";
 	const offerUse = hq === undefined && (loaded?.sources.length ?? 0) > 0;
-	const offerSeparate = !assigned;
-	if (!offerUse && !offerSeparate) return null;
 
 	const landed = async () => {
 		setDialog(null);
@@ -111,23 +109,21 @@ export function TableSourceActions({
 						{USE_HQ_TABLE}
 					</Button>
 				)}
-				{offerSeparate && (
-					<Button
-						type="button"
-						variant="outline"
-						disabled={!canEdit}
-						onClick={() => setDialog("separate")}
-					>
-						{SEPARATE_TABLE}
-					</Button>
-				)}
+				<Button
+					type="button"
+					variant="outline"
+					disabled={!canEdit}
+					onClick={() => setDialog("separate")}
+				>
+					{SEPARATE_TABLE}
+				</Button>
 			</div>
 			{offerUse && !canDelete && (
 				<p className="text-[12px] leading-snug text-nova-text-muted">
 					{MANAGEMENT_NEEDS_ADMIN}
 				</p>
 			)}
-			{offerSeparate && !canEdit && (
+			{!canEdit && (
 				<p className="text-[12px] leading-snug text-nova-text-muted">
 					{REFRESH_NEEDS_EDITOR}
 				</p>
@@ -377,6 +373,9 @@ function SeparateTableDialog({
 						readonly deleted: boolean;
 					}[];
 					readonly suggested: { readonly name: string; readonly tag: string };
+					readonly sourceWorkbookRequired: boolean;
+					readonly sourceReviewToken?: string;
+					readonly sourceWorkbookHref?: string;
 				};
 		  }
 	>({ kind: "unread" });
@@ -384,20 +383,46 @@ function SeparateTableDialog({
 	const [tag, setTag] = useState("");
 	const [apps, setApps] = useState<readonly string[]>([]);
 	const [working, setWorking] = useState(false);
+	const uploadWorkbook = useSelectedWorkbookUpload(table.projectId, table.id);
+	const [workbook, setWorkbook] = useState<File | null>(null);
+	const [workbookConfirmed, setWorkbookConfirmed] = useState(false);
+	const [preserveGlobalAssignments, setPreserveGlobalAssignments] = useState<
+		true | undefined
+	>();
+	const canCopySavedAssignments =
+		table.hq?.managedBy === "commcare-hq" &&
+		table.hq.source?.distribution !== "assigned";
 	const [refusal, setRefusal] = useState<string | null>(null);
+	// The suggestion the name fields last took, to tell the person's own text
+	// from a suggestion when the review is read again.
+	const shownSuggestion = useRef<
+		{ readonly name: string; readonly tag: string } | undefined
+	>(undefined);
 
 	useEffect(() => {
 		let live = true;
-		reviewSeparateTableAction(table.projectId, table.id).then(
+		reviewSeparateTableAction(
+			table.projectId,
+			table.id,
+			preserveGlobalAssignments,
+		).then(
 			(answer) => {
 				if (!live) return;
 				if (!answer.ok) {
 					setRefusal(answer.message);
 					return;
 				}
+				const shown = shownSuggestion.current;
+				const suggested = answer.review.suggested;
+				shownSuggestion.current = suggested;
 				setState({ kind: "read", review: answer.review });
-				setName(answer.review.suggested.name);
-				setTag(answer.review.suggested.tag);
+				setName((current) =>
+					draftAfterReview(current, shown?.name, suggested.name),
+				);
+				setTag((current) =>
+					draftAfterReview(current, shown?.tag, suggested.tag),
+				);
+				setApps((current) => appsStillListed(current, answer.review.apps));
 			},
 			() => {
 				if (live) setRefusal(TRANSPORT_FAILURE);
@@ -406,7 +431,7 @@ function SeparateTableDialog({
 		return () => {
 			live = false;
 		};
-	}, [table.projectId, table.id]);
+	}, [table.projectId, table.id, preserveGlobalAssignments]);
 
 	const review = state.kind === "read" ? state.review : null;
 	const confirm = async () => {
@@ -414,11 +439,31 @@ function SeparateTableDialog({
 		setWorking(true);
 		setRefusal(null);
 		try {
+			let workbookUploadId: string | undefined;
+			if (workbook && review.sourceReviewToken) {
+				const uploaded = await uploadWorkbook(
+					{
+						purpose: "source",
+						review: review.sourceReviewToken,
+						reviewDigest: review.reviewDigest,
+					},
+					workbook,
+				);
+				if (!uploaded.ok) {
+					setRefusal(uploaded.message);
+					return;
+				}
+				workbookUploadId = uploaded.uploadId;
+			}
 			const answer = await separateTableAction(table.projectId, table.id, {
 				name,
 				tag,
 				appIds: apps,
 				reviewDigest: review.reviewDigest,
+				sourceReviewToken: review.sourceReviewToken,
+				sourceWorkbookConfirmed: workbookConfirmed ? true : undefined,
+				preserveGlobalAssignments,
+				workbookUploadId,
 			});
 			if (answer.ok) {
 				await onLanded();
@@ -429,8 +474,11 @@ function SeparateTableDialog({
 				const again = await reviewSeparateTableAction(
 					table.projectId,
 					table.id,
+					preserveGlobalAssignments,
 				);
 				if (again.ok) {
+					setWorkbook(null);
+					setWorkbookConfirmed(false);
 					setState({ kind: "read", review: again.review });
 					setApps((current) => appsStillListed(current, again.review.apps));
 				}
@@ -451,10 +499,32 @@ function SeparateTableDialog({
 			cancelLabel={KEEP_ONE_TABLE}
 			working={working}
 			refusal={refusal}
-			canConfirm={apps.length > 0 && name.trim() !== "" && tag.trim() !== ""}
+			canConfirm={
+				apps.length > 0 &&
+				name.trim() !== "" &&
+				tag.trim() !== "" &&
+				(!review?.sourceWorkbookRequired ||
+					(workbook !== null && workbookConfirmed))
+			}
 			onCancel={onCancel}
 			onConfirm={() => void confirm()}
 		>
+			{canCopySavedAssignments && (
+				<Label className="flex min-h-11 items-center gap-2 text-[13px] font-normal">
+					<Checkbox
+						checked={preserveGlobalAssignments === true}
+						disabled={working}
+						onCheckedChange={(checked) => {
+							setPreserveGlobalAssignments(checked === true ? true : undefined);
+							setState({ kind: "unread" });
+							setRefusal(null);
+							setWorkbook(null);
+							setWorkbookConfirmed(false);
+						}}
+					/>
+					Keep saved worker assignments
+				</Label>
+			)}
 			{review !== null && (
 				<>
 					<div className="space-y-1">
@@ -475,6 +545,44 @@ function SeparateTableDialog({
 							onChange={(event) => setTag(event.target.value)}
 						/>
 					</div>
+					{review.sourceWorkbookRequired && (
+						<div className="space-y-1">
+							{review.sourceWorkbookHref && (
+								<a
+									className="text-sm underline"
+									href={review.sourceWorkbookHref}
+									target="_blank"
+									rel="noreferrer"
+								>
+									Open lookup tables in CommCare HQ
+								</a>
+							)}
+							<Label htmlFor="separate-source-workbook">
+								Selected workbook from CommCare HQ
+							</Label>
+							<Input
+								key={review.sourceReviewToken ?? review.reviewDigest}
+								id="separate-source-workbook"
+								type="file"
+								accept=".xlsx"
+								disabled={working}
+								onChange={(event) => {
+									setWorkbook(event.target.files?.item(0) ?? null);
+									setWorkbookConfirmed(false);
+								}}
+							/>
+							<Label className="flex min-h-11 items-center gap-2 text-[13px] font-normal">
+								<Checkbox
+									checked={workbookConfirmed}
+									disabled={!workbook || working}
+									onCheckedChange={(checked) =>
+										setWorkbookConfirmed(checked === true)
+									}
+								/>
+								{CONFIRM_HQ_WORKBOOK_DOWNLOAD}
+							</Label>
+						</div>
+					)}
 					<fieldset className="space-y-2">
 						<legend className="text-[13px] font-medium text-nova-text">
 							Apps that read the new table

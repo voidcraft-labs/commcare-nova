@@ -98,7 +98,7 @@ export function mutationTargetsInvalid(
 				const registration =
 					current.modules[mutation.registrationOf]?.caseListRegistrationForm;
 				if (
-					registration?.kind !== "always" ||
+					!registration ||
 					registration.formUuid !== mutation.uuid ||
 					mutationTargetsInvalid(current, [
 						{ ...mutation, registrationOf: undefined },

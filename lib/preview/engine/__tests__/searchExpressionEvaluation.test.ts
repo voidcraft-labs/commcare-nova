@@ -38,6 +38,7 @@ import {
 	evaluatePreviewSearchPredicate as evaluatePredicate,
 	parseExcludedOwnerIds,
 	resolveSearchInputDefaults as resolveDefaults,
+	resolveSearchHiddenValues,
 	sessionInstancePathValue,
 } from "../searchExpressionEvaluation";
 import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
@@ -124,6 +125,53 @@ function evaluatePreviewSearchPredicate(
 		values,
 	);
 }
+it("resolves Search starting and hidden values from the restored group fixture", () => {
+	const start = count({ kind: "worker-groups", rootOnly: true, where: [] });
+	const hidden = count({ kind: "worker-groups", where: [] });
+	const inputs: SearchInputDef[] = [
+		simpleSearchInputDef(
+			testUuid("group-fixture-start"),
+			"fixture_present",
+			"Fixture",
+			"text",
+			"case_name",
+			{ default: start },
+		),
+		{
+			kind: "hidden",
+			uuid: testUuid("group-fixture-hidden"),
+			name: "group_count",
+			label: "Group count",
+			value: hidden,
+		},
+	];
+	const environment = searchEnvironment(inputs);
+	expect(caseDatabaseRequirements(environment.doc).required).toBe(true);
+	const worker = {
+		...environment,
+		caseDatabase: {
+			rows: [],
+			indices: [],
+			workerGroups: [
+				{ id: "north", name: "North", details: [] },
+				{ id: "west", name: "West", details: [] },
+			],
+		},
+	};
+	expect(resolveDefaults(inputs, SESSION, worker).get("fixture_present")).toBe(
+		"1",
+	);
+	expect(
+		resolveSearchHiddenValues(inputs, SESSION, worker).get("group_count"),
+	).toBe("2");
+	expect(
+		resolveSearchHiddenValues(inputs, SESSION, {
+			...worker,
+			caseDatabase: { ...worker.caseDatabase, workerGroups: [] },
+		}).get("group_count"),
+	).toBe("0");
+});
+
 it("evaluates a Search button against the device cases before the worker types", () => {
 	const type = eq(
 		{ kind: "case-row-type" },
@@ -176,6 +224,64 @@ it("evaluates a Search button against the device cases before the worker types",
 	expect(actionVisible([patient, otherType, row("second", "patient")])).toBe(
 		true,
 	);
+});
+
+it("sets visible and hidden Search defaults from the current worker's first restored case", () => {
+	const value = {
+		kind: "project",
+		of: { kind: "cases", source: "casedb", where: [], first: true },
+		value: { kind: "restored-property", name: "case_name" },
+	} as const satisfies Expression;
+	const prompts: SearchInputDef[] = [
+		simpleSearchInputDef(
+			testUuid("search-restored-default"),
+			"visible",
+			"Visible",
+			"text",
+			"case_name",
+			{ default: value },
+		),
+		{
+			kind: "hidden",
+			uuid: testUuid("search-restored-hidden"),
+			name: "hidden",
+			label: "Hidden",
+			value,
+		},
+	];
+	const environment = searchEnvironment(prompts);
+	const first = {
+		case_id: "case-01",
+		app_id: "search-defaults",
+		case_type: "patient",
+		status: "open",
+		owner_id: "worker-42",
+		case_name: "Amina",
+		external_id: null,
+		opened_on: null,
+		closed_on: null,
+		modified_on: null,
+		parent_case_id: null,
+		properties: {},
+	} as CaseRow;
+	const second = { ...first, case_id: "case-02", case_name: "Zuri" };
+	const restore = (rows: readonly CaseRow[]) => ({
+		...environment,
+		caseDatabase: { rows, indices: [] },
+	});
+	for (const [rows, expected] of [
+		[[first, second], "Amina"],
+		[[second, first], "Zuri"],
+		[[], ""],
+	] as const) {
+		const input = restore(rows);
+		expect(resolveDefaults(prompts, SESSION, input).get("visible")).toBe(
+			expected,
+		);
+		expect(
+			resolveSearchHiddenValues(prompts, SESSION, input).get("hidden"),
+		).toBe(expected);
+	}
 });
 
 function resolveSearchInputDefaults(
@@ -459,8 +565,8 @@ describe("preview case-search expression evaluation", () => {
 
 		expect(Object.fromEntries(defaults)).toEqual({
 			worker: "worker-42",
-			"visit_date:from": "2024-03-10",
-			"visit_date:to": "2024-03-11",
+			"=from:visit_date": "2024-03-10",
+			"=to:visit_date": "2024-03-11",
 		});
 	});
 
@@ -503,5 +609,9 @@ describe("preview case-search expression evaluation", () => {
 			parseExcludedOwnerIds(" \towner-a  owner-b\nowner-a id3,id4\t "),
 		).toEqual(["owner-a", "owner-b", "id3,id4"]);
 		expect(parseExcludedOwnerIds(" \t\n ")).toEqual([]);
+		expect(parseExcludedOwnerIds("\u00a0north\u00a0south east")).toEqual([
+			"\u00a0north\u00a0south",
+			"east",
+		]);
 	});
 });

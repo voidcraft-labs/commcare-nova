@@ -18,6 +18,7 @@ export {
 	resetSampleCasesAction,
 	restoreParkedValuesAction,
 	setParkedValuesDismissedAction,
+	updateEndpointCaseArgumentsAction,
 	useAuth,
 } from "./preview-cases-boundary";
 
@@ -40,6 +41,20 @@ export const submitFormAction: typeof Actions.submitFormAction = async (
 export const loadCaseDatabaseSnapshotAction: typeof Actions.loadCaseDatabaseSnapshotAction =
 	async () => {
 		throw new Error("Unexpected case snapshot request in paging evidence");
+	};
+
+export const openPreviewSelectionAction: typeof Actions.openPreviewSelectionAction =
+	async () => {
+		throw new Error(
+			"Unexpected persistent case selection in component evidence",
+		);
+	};
+
+export const updatePreviewSelectionAction: typeof Actions.updatePreviewSelectionAction =
+	async () => {
+		throw new Error(
+			"Unexpected persistent case selection in component evidence",
+		);
 	};
 
 export async function getAllLookupDefinitionsAction(): Promise<never> {

@@ -126,15 +126,15 @@ describe("which answers an operation may read", () => {
 });
 
 describe("which answers can key an authored create", () => {
-	it("takes scalar strings and hidden values, never a multi-select", () => {
-		// A multi-select answer is an array in Nova; an identity is one value.
+	it("uses the answer text of plain, hidden and several-choice questions", () => {
 		expect(uuids(identityKeyFieldDecls(ENTRIES, undefined))).toEqual([
 			ROOT_TEXT,
 			ROOT_HIDDEN,
+			ROOT_MULTI,
 		]);
 	});
 
-	it("offers shared root Text and Whole number keys alongside its own row's key", () => {
+	it("offers shared root scalar keys alongside its own row's key", () => {
 		const numericEntries: readonly FormFieldEntry[] = [
 			...ENTRIES,
 			{
@@ -156,16 +156,39 @@ describe("which answers can key an authored create", () => {
 		];
 		expect(identityKeyFieldDecls(numericEntries, WARDS)).toMatchObject([
 			{ uuid: ROOT_TEXT, shareKeyAcrossRows: true },
+			{ uuid: ROOT_HIDDEN, shareKeyAcrossRows: true },
+			{ uuid: ROOT_MULTI, shareKeyAcrossRows: true },
 			{ uuid: WARD_NAME },
 			{ uuid: ROOT_INT, shareKeyAcrossRows: true },
+			{ uuid: ROOT_DECIMAL, shareKeyAcrossRows: true },
 		]);
 		expect(uuids(identityKeyFieldDecls(numericEntries, BEDS))).toEqual([
 			ROOT_TEXT,
+			ROOT_HIDDEN,
+			ROOT_MULTI,
+			BED_COUNT,
 			ROOT_INT,
+			ROOT_DECIMAL,
 		]);
 		expect(uuids(identityKeyFieldDecls(numericEntries, undefined))).toEqual([
 			ROOT_TEXT,
 			ROOT_HIDDEN,
+			ROOT_MULTI,
+			ROOT_INT,
+			ROOT_DECIMAL,
+		]);
+	});
+
+	it("shares an enclosing row's key while continuing to offer its own row's answers", () => {
+		const nested = ENTRIES.map((entry) =>
+			entry.uuid === WARDS ? { ...entry, repeatAncestors: [BEDS] } : entry,
+		);
+		expect(identityKeyFieldDecls(nested, WARDS)).toMatchObject([
+			{ uuid: ROOT_TEXT, shareKeyAcrossRows: true },
+			{ uuid: ROOT_HIDDEN, shareKeyAcrossRows: true },
+			{ uuid: ROOT_MULTI, shareKeyAcrossRows: true },
+			{ uuid: BED_COUNT, shareKeyAcrossRows: true },
+			{ uuid: WARD_NAME },
 		]);
 	});
 });

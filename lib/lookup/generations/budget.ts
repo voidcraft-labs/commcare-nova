@@ -79,6 +79,9 @@ export async function availableBulkSlot(
 		AND state='staging' AND lease_until>clock_timestamp() AND expires_at>clock_timestamp())+
 		(SELECT count(*) FROM lookup_bulk_reservations r WHERE r.project_id=${projectId} AND r.state='working'
 			AND r.expires_at>clock_timestamp()
+			AND (r.kind<>'import' OR NOT EXISTS (SELECT 1 FROM lookup_generations g
+				WHERE g.project_id=r.project_id AND g.id=r.object_id AND g.actor_id=r.actor_id
+				AND g.state='staging' AND g.lease_until>clock_timestamp() AND g.expires_at>clock_timestamp()))
 			AND (r.kind<>'export' OR EXISTS (SELECT 1 FROM export_artifacts a
 				WHERE a.project_id=r.project_id AND a.id=r.object_id AND a.state='building'
 					AND a.lease_until>clock_timestamp()))))::integer AS count`.execute(

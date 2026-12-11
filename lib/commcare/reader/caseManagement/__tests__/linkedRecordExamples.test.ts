@@ -1,8 +1,14 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { planCasePropertyRenames } from "@/lib/doc/casePropertyRenames";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import {
+	buildReferenceIndex,
+	referencingSlotsOf,
+} from "@/lib/doc/referenceIndex";
+import { casePropertyTargetKey, proseText } from "@/lib/domain";
 import {
 	fieldCaseWriteViewKey,
 	formCaseWriteViews,
@@ -22,7 +28,7 @@ it.each(linkedExamples)(
 			expect.objectContaining({
 				property,
 				fromLinkedRecord: true,
-				via: [{ identifier }],
+				via: identifier.split("/").map((step) => ({ identifier: step })),
 			}),
 		);
 		const [field, views] =
@@ -79,7 +85,7 @@ it.each(linkedExamples)(
 			expect.objectContaining({
 				property: "revised_note",
 				fromLinkedRecord: true,
-				via: [{ identifier }],
+				via: identifier.split("/").map((step) => ({ identifier: step })),
 			}),
 		);
 
@@ -102,3 +108,71 @@ it.each(linkedExamples)(
 		});
 	},
 );
+
+it("keeps the saved property key when a literal parent link can reach beyond the app’s declared relationships", async () => {
+	const [id, menu, form, identifier, property] = linkedExamples[0];
+	const doc = structuredClone(await readLinkedExample(id, "linked-rename"));
+	const moduleUuid = doc.moduleOrder[menu];
+	const formUuid = doc.formOrder[moduleUuid][form];
+	const origin = doc.caseTypes?.find(
+		(type) => type.name === doc.modules[moduleUuid].caseType,
+	);
+	if (!doc.caseTypes || !origin) throw new Error("Missing original case type");
+	const types = ["district", "outreach"];
+	origin.relations = types.map((targetType) => ({
+		identifier,
+		targetType,
+		relationship: "child",
+	}));
+	for (const name of [...types, "other-record"])
+		doc.caseTypes.push({
+			name,
+			properties: [
+				{ name: property, label: proseText("Members"), data_type: "int" },
+			],
+		});
+	doc.refIndex = buildReferenceIndex(doc);
+	for (const type of [...types, "other-record"])
+		expect(
+			referencingSlotsOf(doc, casePropertyTargetKey(type, property)).get(
+				formUuid,
+			),
+		).toContain("case_operation_write_property");
+	const renames = types.map((caseType) => ({
+		caseType,
+		from: property,
+		to: "visiting",
+	}));
+	expect(
+		planCasePropertyRenames(doc, {
+			kind: "renameCaseProperties",
+			renames: [renames[0]],
+		}),
+	).toMatchObject({
+		ok: false,
+		issue: { reason: "shared-write-changes-meaning" },
+	});
+	for (const batch of [
+		renames,
+		[...renames, { caseType: "other-record", from: property, to: "visiting" }],
+	])
+		expect(
+			planCasePropertyRenames(doc, {
+				kind: "renameCaseProperties",
+				renames: batch,
+			}),
+		).toMatchObject({
+			ok: false,
+			issue: { reason: "shared-write-changes-meaning" },
+		});
+	const output = exportedBody(doc).modules as {
+		forms: { actions: { update_case: { update: Record<string, unknown> } } }[];
+	}[];
+	expect(
+		output[menu].forms[form].actions.update_case.update[
+			`${identifier}/${property}`
+		],
+	).toMatchObject({
+		question_path: "/data/members",
+	});
+});

@@ -31,11 +31,12 @@
 import {
 	type AdvancedPlacement,
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
-	type CaseOperationWrite,
 	type CasePlacement,
-	effectiveCaseTypes,
+	caseHasSubmittedAttribution,
 	type FormCaseSelection,
+	isCaseOperationIdentifier,
 	isStandardCaseListProperty,
 	opensWithWorkerValue,
 	operationSavesOnlyChanged,
@@ -58,7 +59,6 @@ import {
 } from "@/lib/domain/advancedEntryDatums";
 import {
 	appendedNameTaken,
-	bareRead,
 	basicCaseSlots,
 	type CaseSlotFacts,
 	type ConditionScope,
@@ -68,6 +68,7 @@ import {
 	type PlannedBasicSubcase,
 	type StatedCondition,
 	SUBJECT_CANNOT_HOLD,
+	saveToCasePlacementHasScope,
 	sharingCloses,
 	stateCondition,
 	subcaseReasons,
@@ -231,7 +232,7 @@ function saveToCaseReasons(
 		reasons.push({ reason: "only-if-changed" });
 	if (writes.some((write) => write.via !== undefined))
 		reasons.push({ reason: "via" });
-	if (placement.repeat !== operation?.forEach?.repeat)
+	if (!saveToCasePlacementHasScope(f, placement, operation?.forEach?.repeat))
 		reasons.push({ reason: "scope" });
 	if (
 		placement.path.length !==
@@ -451,10 +452,9 @@ function planCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
 		const keptHeld =
 			held === undefined
 				? undefined
-				: ownCloseReasons(f, { kind: "save-to-case", path: held.path })
-							.length === 0
+				: ownCloseReasons(f, held).length === 0
 					? {
-							placement: { kind: "save-to-case", path: held.path } as const,
+							placement: held,
 							held: true,
 						}
 					: undefined;
@@ -494,6 +494,8 @@ function ownCloseReasons(
  * Existing published places keep their original names and are checked against
  * the declaration. The operation's own ID still identifies it in every editor. */
 function receiverSafeOperationName(facts: CaseSlotFacts, id: string): string {
+	// Placement also runs against candidates still awaiting identifier validation.
+	if (!isCaseOperationIdentifier(id)) return "invalid_case_operation";
 	if (!submittedAction(id)) return id;
 	const taken = new Set(facts.operations.map((op) => op.id));
 	for (const op of facts.operations)
@@ -524,7 +526,13 @@ function authoredCasePlacement(
 		.map((segment) => segment.name);
 	const [first, ...rest] = names;
 	if (first === undefined) return undefined;
+	const held = f.operations.find((op) => op.uuid === operationUuid)?.placement;
+	// The layout owns where the block sits. Every other value describes how
+	// the saved block behaves, and survives moving it within the form.
+	const { repeat: _heldRepeat, ...metadata } =
+		held?.kind === "save-to-case" ? held : { repeat: undefined };
 	return {
+		...metadata,
 		kind: "save-to-case",
 		...(located.repeat !== undefined && { repeat: located.repeat }),
 		path: [first, ...rest],
@@ -636,11 +644,13 @@ function advancedRootNames(f: CaseSlotFacts): ReadonlySet<string> {
 	for (const op of f.operations)
 		if (
 			op.placement?.kind === "save-to-case" &&
-			op.placement.repeat === undefined
+			op.placement.repeat === undefined &&
+			op.placement.parent === undefined
 		)
 			names.add(op.placement.path[0]);
 	const ownClose = f.form.ownClosePlacement;
-	if (ownClose !== undefined) names.add(ownClose.path[0]);
+	if (ownClose !== undefined && ownClose.parent === undefined)
+		names.add(ownClose.path[0]);
 	return names;
 }
 
@@ -653,7 +663,11 @@ function advancedRowNames(f: CaseSlotFacts, repeat: Uuid): ReadonlySet<string> {
 		if (field !== undefined) names.add(field.id);
 	}
 	for (const op of f.operations)
-		if (op.placement?.kind === "save-to-case" && op.placement.repeat === repeat)
+		if (
+			op.placement?.kind === "save-to-case" &&
+			op.placement.repeat === repeat &&
+			op.placement.parent === undefined
+		)
 			names.add(op.placement.path[0]);
 	return names;
 }
@@ -926,10 +940,9 @@ function planAdvancedCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
 		const held = f.form.ownClosePlacement;
 		const ownPlanned = placements.get(own.uuid);
 		const keptHeld =
-			held !== undefined &&
-			ownCloseReasons(f, { kind: "save-to-case", path: held.path }).length === 0
+			held !== undefined && ownCloseReasons(f, held).length === 0
 				? {
-						placement: { kind: "save-to-case", path: held.path } as const,
+						placement: held,
 						held: true,
 					}
 				: undefined;
@@ -1028,8 +1041,11 @@ function corePlan(
 					(operation) =>
 						(operation.action === "create" &&
 							(operation.typeCalculation !== undefined ||
-								operation.typeChoice !== undefined)) ||
+								operation.typeChoice !== undefined ||
+								operation.typeExpression !== undefined)) ||
 						operation.closeAfter === true ||
+						operation.retype !== undefined ||
+						operation.retypeExpression !== undefined ||
 						operation.closeCondition !== undefined ||
 						operation.ownerCondition !== undefined ||
 						operation.ownerAfterCreate !== undefined,
@@ -1085,8 +1101,7 @@ function formInexpressibleHolds(
 		if (op.placement !== undefined)
 			check({ kind: "operation", operationUuid: op.uuid }, op.placement);
 	const ownClose = f.form.ownClosePlacement;
-	if (ownClose !== undefined)
-		check({ kind: "own-close" }, { kind: "save-to-case", path: ownClose.path });
+	if (ownClose !== undefined) check({ kind: "own-close" }, ownClose);
 	forms.set(formUuid, found);
 	return found;
 }
@@ -1127,226 +1142,160 @@ export function planPlacements(
 	return plan;
 }
 
-/** The authored fixed Text and the later Basic answer address the same
- * worker property, in the order HQ builds both blocks. */
-export function basicWorkerTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
+/** Find the Basic worker update and overlapping authored root writes.
+ * The editor presents each repeat’s operations with that repeat. The
+ * physical submission plan puts the Basic update after authored content. */
+export function basicWorkerWriteOrder(doc: BlueprintDoc, formUuid: Uuid) {
 	const facts = caseSlotFacts(doc, formUuid);
-	if (
-		facts.form.type !== "followup" ||
-		facts.severalCases ||
-		facts.form.shadowOf !== undefined ||
-		facts.operations.length !== 3 ||
-		facts.module?.caseType === "commcare-user" ||
-		Object.values(doc.forms).some((form) => form.shadowOf?.form === formUuid)
-	)
-		return undefined;
-	const operations = facts.operations.filter(isWorkerRecordUpdate);
-	if (operations.length !== 2) return undefined;
 	const plan = planPlacements(doc, formUuid);
-	const authored = operations.find(
-		(op) => plan.placements.get(op.uuid)?.placement.kind === "save-to-case",
-	);
-	const managed = operations.find((op) => {
+	if (plan.formKind !== "basic") return undefined;
+	const updates = facts.operations.filter(isWorkerRecordUpdate);
+	const managed = updates.find((op) => {
 		const placement = plan.placements.get(op.uuid)?.placement;
 		return placement?.kind === "basic" && placement.slot === "usercase";
 	});
-	if (
-		plan.formKind !== "basic" ||
-		authored === undefined ||
-		managed === undefined
-	)
-		return undefined;
-	const first = authored.writes?.[0];
-	const second = managed.writes?.[0];
-	if (
-		authored.placement?.kind !== "save-to-case" ||
-		managed.placement?.kind !== "basic" ||
-		managed.placement.slot !== "usercase" ||
-		authored.writes?.length !== 1 ||
-		managed.writes?.length !== 1 ||
-		authored.condition !== undefined ||
-		managed.condition !== undefined ||
-		authored.forEach !== undefined ||
-		managed.forEach !== undefined ||
-		first === undefined ||
-		second === undefined ||
-		first.property !== second.property ||
-		isStandardCaseListProperty(first.property) ||
-		first.via !== undefined ||
-		second.via !== undefined ||
-		first.condition !== undefined ||
-		second.condition !== undefined ||
-		first.onlyIfChanged ||
-		second.onlyIfChanged ||
-		first.value.kind !== "term" ||
-		first.value.term.kind !== "literal" ||
-		typeof first.value.term.value !== "string" ||
-		first.value.term.value === ""
-	)
-		return undefined;
-	const answer = bareRead(second.value);
-	const field = answer === undefined ? undefined : doc.fields[answer];
-	if (
-		answer === undefined ||
-		doc.fieldParent[answer] !== formUuid ||
-		field?.kind !== "text" ||
-		field.required !== undefined ||
-		field.relevant !== undefined
-	)
-		return undefined;
-	const firstPlacement = plan.placements.get(authored.uuid)?.placement;
-	if (
-		firstPlacement?.kind !== "save-to-case" ||
-		firstPlacement.path.length !== 2
-	)
-		return undefined;
-	return {
-		authored: authored.uuid,
-		managed: managed.uuid,
-		property: first.property,
-	};
+	if (managed === undefined) return undefined;
+	const properties = new Set(managed.writes?.map(({ property }) => property));
+	const authored = updates
+		.filter(
+			(op) =>
+				op.forEach === undefined &&
+				plan.placements.get(op.uuid)?.placement.kind === "save-to-case" &&
+				op.writes?.some(({ property }) => properties.has(property)),
+		)
+		.map(({ uuid }) => uuid);
+	return { managed: managed.uuid, authored };
+}
+
+export function isManagedSelectedCasePlacement(
+	placement: CasePlacement | undefined,
+) {
+	return (
+		placement?.kind === "advanced" ||
+		(placement?.kind === "basic" && placement.slot === "own")
+	);
 }
 
 /**
- * HQ appends a basic form's Case Management update after its authored blocks.
- * Keep this overlap only when both sides write one ordinary Text property of
- * the same selected case. The authored update can supply a fixed value or
- * read an answer. The later update reads an optional Text answer. Other
- * blocks may create fresh child cases but
- * cannot change the selected case's identity, type or lifecycle.
+ * HQ adds the selected case's managed block after the submitted form's source.
+ * A direct authored update of the same selected case can therefore write an
+ * ordinary property that the managed block writes later. Ordinary groups,
+ * repeats and additional facets do not advance an authored block past the
+ * appended block. The other validators still check those facets, links and
+ * any change of the selected record's type.
  */
-export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
+export function managedOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 	const facts = caseSlotFacts(doc, formUuid);
 	const own = facts.own;
 	const caseType = facts.module?.caseType;
 	if (
-		facts.form.type !== "followup" ||
+		!CASE_LOADING_FORM_TYPES.has(facts.form.type) ||
 		facts.form.shadowOf !== undefined ||
 		facts.severalCases ||
-		facts.operations.length < 2 ||
 		own === undefined ||
-		own.action !== "own" ||
-		own.name !== undefined ||
-		own.owner !== undefined ||
-		own.links?.length ||
-		caseType === undefined ||
-		own.writes?.length !== 1
+		caseType === undefined
 	)
 		return undefined;
-
-	const prop = own.writes[0].property;
-	const isPlainTextWrite = (
-		write: CaseOperationWrite | undefined,
-		optional: boolean,
-	) => {
-		if (
-			write === undefined ||
-			write.property !== prop ||
-			write.via !== undefined ||
-			write.condition !== undefined ||
-			write.onlyIfChanged
-		)
-			return false;
-		if (
-			!optional &&
-			write.value.kind === "term" &&
-			write.value.term.kind === "literal" &&
-			typeof write.value.term.value === "string" &&
-			write.value.term.value !== ""
-		)
-			return true;
-		const answer = bareRead(write.value);
-		const field = answer === undefined ? undefined : doc.fields[answer];
-		return (
-			answer !== undefined &&
-			doc.fieldParent[answer] === formUuid &&
-			field?.kind === "text" &&
-			field.relevant === undefined &&
-			(!optional || field.required === undefined)
-		);
-	};
-	if (
-		isStandardCaseListProperty(prop) ||
-		!isPlainTextWrite(own.writes[0], true) ||
-		!effectiveCaseTypes(doc)
-			.find((type) => type.name === caseType)
-			?.properties.some(
-				(property) =>
-					property.name === prop && (property.data_type ?? "text") === "text",
+	const properties = new Set<string>(
+		own.writes
+			?.filter(
+				({ property, via }) => !via && !isStandardCaseListProperty(property),
 			)
-	)
-		return undefined;
-
+			.map(({ property }) => property),
+	);
+	if (own.name !== undefined) properties.add("case_name");
+	if (own.owner !== undefined) properties.add("owner_id");
+	if (properties.size === 0) return undefined;
 	const plan = planPlacements(doc, formUuid);
-	if (
-		plan.formKind !== "basic" ||
-		plan.placements.get(own.uuid)?.placement.kind !== "basic"
-	)
+	if (!isManagedSelectedCasePlacement(plan.placements.get(own.uuid)?.placement))
 		return undefined;
 
-	const authored = facts.operations.filter(
-		(operation) =>
-			plan.placements.get(operation.uuid)?.placement.kind === "save-to-case",
-	);
-	const early = authored[0];
-	if (
-		authored.length !== 1 ||
-		early?.action !== "update" ||
-		early.target.kind !== "session" ||
-		early.caseType !== caseType ||
-		early.forEach !== undefined ||
-		early.condition !== undefined ||
-		early.rename !== undefined ||
-		early.owner !== undefined ||
-		early.retype !== undefined ||
-		early.closeAfter ||
-		early.links?.length ||
-		early.writes?.length !== 1 ||
-		!isPlainTextWrite(early.writes[0], false) ||
-		Object.values(doc.forms).some((form) => form.shadowOf?.form === formUuid)
-	)
-		return undefined;
-
-	if (
-		facts.positionedOperations.has(early.uuid) &&
-		!(facts.submittedChildren.get(formUuid) ?? []).some((uuid) => {
-			const field = doc.fields[uuid];
-			return (
-				field?.kind === "case_change" && field.operationUuid === early.uuid
-			);
-		})
-	)
-		return undefined;
-
-	const children = facts.operations.filter(
-		(operation) => operation !== own && operation !== early,
-	);
-	for (const child of children) {
-		const planned = plan.placements.get(child.uuid);
+	const authored = new Map<Uuid, ReadonlySet<string>>();
+	for (const operation of facts.operations) {
 		if (
-			child.action === "own" ||
-			child.forEach !== undefined ||
-			child.caseType === caseType ||
-			planned?.placement.kind !== "basic" ||
-			planned.placement.slot !== "subcase" ||
-			(child.action === "create" && child.target.kind !== "new") ||
-			(child.action === "create" &&
-				child.target.kind === "new" &&
-				(child.target.idFrom !== undefined ||
-					child.target.expr !== undefined)) ||
-			(child.action === "close" &&
-				(child.target.kind !== "op" ||
-					child.target.opUuid !== planned.sharesWith)) ||
-			child.action === "update"
+			plan.placements.get(operation.uuid)?.placement.kind !== "save-to-case" ||
+			(operation.action !== "update" && operation.action !== "close") ||
+			operation.target.kind !== "session" ||
+			operation.caseType !== caseType
 		)
-			return undefined;
+			continue;
+
+		const written = new Set(
+			operation.writes
+				?.filter(({ property, via }) => !via && properties.has(property))
+				.map(({ property }) => property),
+		);
+		if (operation.rename !== undefined && properties.has("case_name"))
+			written.add("case_name");
+		if (operation.owner !== undefined && properties.has("owner_id"))
+			written.add("owner_id");
+		if (written.size === 0) continue;
+		authored.set(operation.uuid, written);
 	}
-	return {
-		authored: early.uuid,
-		own: own.uuid,
-		property: prop,
-		appended: [...children.map(({ uuid }) => uuid), own.uuid],
-	};
+	return authored.size > 0
+		? { authored, own: own.uuid, formKind: plan.formKind }
+		: undefined;
+}
+
+/**
+ * The Save to Case changes of the case a follow-up or close form loads that
+ * set what the form's own change sets (a property, `external_id` among them,
+ * the case's name or its owner) or close the case, other than the authored
+ * writes `managedOwnPropertyOverlaps` names and a close beside an appended
+ * Case Management block: chiefly where the own change is a Save to Case
+ * block itself (a form of a menu that chooses several cases, whose Case
+ * Management HQ builds no block for, or an own change Case Management cannot
+ * state). Each maps to what it shares with the own change, `close` for a
+ * close. A device applies the blocks in the form's order and HQ's server
+ * keeps that order for one case's updates and moves only a close after them
+ * (`casexml/apps/case/xform.py::order_updates`), so both keep the later
+ * block's value; the commit gate holds every such pair.
+ */
+export function ownCaseChangesBesideOwn(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): ReadonlyMap<Uuid, readonly string[]> {
+	const facts = caseSlotFacts(doc, formUuid);
+	const own = facts.own;
+	const beside = new Map<Uuid, readonly string[]>();
+	if (!CASE_LOADING_FORM_TYPES.has(facts.form.type) || own === undefined)
+		return beside;
+	const ownFacets = new Set<string>(
+		own.writes
+			?.filter(({ via }) => via === undefined)
+			.map(({ property }) => property),
+	);
+	if (own.name !== undefined) ownFacets.add("case_name");
+	if (own.owner !== undefined) ownFacets.add("owner_id");
+	const plan = planPlacements(doc, formUuid);
+	const managed = isManagedSelectedCasePlacement(
+		plan.placements.get(own.uuid)?.placement,
+	);
+	const taken = managedOwnPropertyOverlaps(doc, formUuid)?.authored;
+	for (const operation of facts.operations) {
+		if (
+			operation.action === "own" ||
+			operation.target.kind !== "session" ||
+			plan.placements.get(operation.uuid)?.placement.kind !== "save-to-case"
+		)
+			continue;
+		const already = taken?.get(operation.uuid);
+		const shared = new Set<string>();
+		for (const { property, via } of operation.writes ?? [])
+			if (via === undefined && ownFacets.has(property)) shared.add(property);
+		if (operation.rename !== undefined && ownFacets.has("case_name"))
+			shared.add("case_name");
+		if (operation.owner !== undefined && ownFacets.has("owner_id"))
+			shared.add("owner_id");
+		for (const facet of already ?? []) shared.delete(facet);
+		if (
+			!managed &&
+			(operation.action === "close" || operation.closeAfter === true)
+		)
+			shared.add("close");
+		if (shared.size > 0) beside.set(operation.uuid, [...shared]);
+	}
+	return beside;
 }
 
 /**
@@ -1680,6 +1629,7 @@ function sharedCloseReasons(
 	close: CaseOperation,
 	placement: Extract<CasePlacement, { kind: "basic" }>,
 ): PlacementIneligibility[] {
+	if (caseHasSubmittedAttribution(close)) return [SUBJECT_CANNOT_HOLD];
 	const planned = corePlan(doc, formUuid, {
 		moduleKind: "basic",
 	}).placements.get(close.uuid);

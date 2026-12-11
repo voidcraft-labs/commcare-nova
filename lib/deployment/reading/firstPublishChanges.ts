@@ -19,6 +19,7 @@
 
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
+import { inactiveInlineSearchSettings } from "@/lib/commcare/hq/listFirstSearch";
 import { unreadableMediaIdentity } from "@/lib/commcare/hq/mediaMap";
 import { projectCaseListForHq } from "@/lib/commcare/hqJson/caseList";
 import { pythonStrip } from "@/lib/commcare/localeFile";
@@ -62,7 +63,7 @@ import { formCaseWriteViews } from "@/lib/domain/caseWriteViews";
 import { datetimeSplitFieldUuid } from "@/lib/domain/datetimeSplitIdentity";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { formLinkEntries, operationCaseType } from "@/lib/domain/forms";
-import { projectedModulePreorder } from "@/lib/domain/moduleHierarchy";
+import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import type { Platform } from "@/lib/domain/platforms";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
@@ -498,6 +499,7 @@ export const RESPELLED_FORM_PARTS = [
 /** A Search field's keys a reading takes as spelled another way (`search/prompts.ts`). */
 const SEARCH_FIELD_RESPELLED_KEYS: readonly string[] = [
 	"name",
+	"input_",
 	"group_key",
 	"label",
 	"hint",
@@ -550,6 +552,7 @@ function inactiveAutoLaunchRespelled(facts: FirstPublishFacts): boolean {
 				? (module as { search_config?: unknown }).search_config
 				: undefined;
 		if (typeof config !== "object" || config === null) return false;
+		if (inactiveInlineSearchSettings(config)) return false;
 		const search = config as {
 			readonly properties?: unknown;
 			readonly default_properties?: unknown;
@@ -644,15 +647,18 @@ function formsAdding(
 	);
 }
 
-/** The places of the stored values the reading records under `register` (`ReadFacts.sameStateRewrites`). */
+/** The places of the stored values the reading records under `register` (`ReadFacts.sameStateRewrites`),
+ *  each record's own and every other value its one cause changes (`alsoAt`). */
 function recordedPlaces(
 	facts: FirstPublishFacts,
 	register: FirstPublishChangeId,
 ): string[] {
 	return facts.facts.sameStateRewrites.flatMap((record) => {
 		if (record.register !== register) return [];
-		const place = placeOfStoredPointer(facts.positions, record.path);
-		return place === null ? [] : [place];
+		return [record.path, ...(record.alsoAt ?? [])].flatMap((path) => {
+			const place = placeOfStoredPointer(facts.positions, path);
+			return place === null ? [] : [place];
+		});
 	});
 }
 
@@ -697,7 +703,7 @@ function guardedSearchFieldPlaces(facts: FirstPublishFacts): string[] {
 		const m = Number(menu);
 		if (root === "modules" && menu !== "" && Number.isInteger(m)) menus.add(m);
 	}
-	const order = projectedModulePreorder(facts.doc);
+	const order = physicalMenuOrder(facts.doc);
 	const places: string[] = [];
 	for (const m of [...menus].sort((a, b) => a - b)) {
 		const uuid = order[m];
@@ -996,7 +1002,7 @@ function sortColumnPlaces(facts: FirstPublishFacts): string[] {
 	if (fieldsByMenu.size === 0) return [];
 	const naming = lookupWireNaming(readerLookupNamingDefinitions(facts.lookup));
 	const { columnFieldWord } = targetWireIdentity([], facts.columnFieldWords);
-	const order = projectedModulePreorder(facts.doc);
+	const order = physicalMenuOrder(facts.doc);
 	const places: string[] = [];
 	for (const [m, fields] of fieldsByMenu) {
 		const uuid = order[m];
@@ -1138,6 +1144,7 @@ function inactiveAutoLaunchMenus(facts: FirstPublishFacts): number[] {
 	(Array.isArray(modules) ? modules : []).forEach((module, m) => {
 		const search = at(module, "search_config");
 		if (typeof search !== "object" || search === null) return;
+		if (inactiveInlineSearchSettings(search)) return;
 		const holds = (rows: unknown) => Array.isArray(rows) && rows.length > 0;
 		if (
 			holds(at(search, "properties")) ||
@@ -1288,10 +1295,21 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 	"case-names-checked": {
 		touchesWorkers: true,
 		scope: "reading",
-		applies: generatedAdds("case-names-checked"),
+		applies: (facts) =>
+			generatedAdds("case-names-checked")(facts) ||
+			facts.generatedByForm.some(
+				({ form }) => form.retargetedCaseNames?.length,
+			),
 		at: {
 			kinds: ["form-node", "form-part", "form", "case"],
 			places: (facts) => [
+				...facts.generatedByForm.flatMap(({ form, position }) =>
+					position === null
+						? []
+						: (form.retargetedCaseNames ?? []).map((path) =>
+								nodePlace(position, path),
+							),
+				),
 				...generatedPlaces(
 					facts,
 					(purpose) => GENERATED_NODE_CHANGE[purpose] === "case-names-checked",
@@ -1597,6 +1615,7 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 			"/modules/*/case_details/*/no_items_text",
 			"/modules/*/case_details/*/select_text",
 			"/modules/*/case_details/short/lookup_field_header",
+			"/modules/*/case_details/short/lookup_field_template",
 			"/modules/*/search_config/search_button_label",
 			"/modules/*/case_details/*/columns/*/enum/*/alt_text",
 		],
@@ -1615,6 +1634,18 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 			"/translations/*/*",
 			"/modules/*/search_config/properties/*/group_key",
 		],
+	},
+	/** A nonblank generated sort name follows the surviving calculation to its new position. */
+	"calculated-sort-wording-rekeyed": {
+		touchesWorkers: false,
+		scope: "reading",
+		applies: sameStateRecorded("calculated-sort-wording-rekeyed"),
+		at: {
+			kinds: ["app"],
+			places: (facts) =>
+				recordedPlaces(facts, "calculated-sort-wording-rekeyed"),
+		},
+		paths: ["/translations/*/*"],
 	},
 	/** A search's filter kept as one with the case list's, recorded by `search/rows.ts`. */
 	"search-filter-joined-to-list": {
@@ -1933,14 +1964,8 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 		],
 	},
 
-	/**
-	 * A navigation media map Nova writes with other paths than HQ stores:
-	 * one read under a "use for all" switch, written as each language's file
-	 * with the switches off (`multimedia/navMenuMedia.ts::buildNavMediaDicts`).
-	 * A sparse map, a blank entry and a former language's file are held as
-	 * stored, so they predict no change. Recorded by
-	 * `menus/navMedia.ts::recordRespelling`.
-	 */
+	/** An older null navigation dictionary is written as an empty map.
+	 * Saved values and the language switch retain their own paths. */
 	"media-maps-respelled": {
 		touchesWorkers: false,
 		scope: "reading",
@@ -2227,7 +2252,7 @@ export function firstPublishFactsOf(input: {
 		// Keyed by content: a reading names each of HQ's media documents by a
 		// provisional id and a create by its published one, so two documents of
 		// one content are one asset only under an id their bytes give.
-		media: readingMediaPaths(input.mediaFiles),
+		media: readingMediaPaths(input.mediaFiles, input.doc),
 		mediaClaims: input.mediaClaims,
 		choice: input.choice,
 	};
@@ -2398,7 +2423,7 @@ function reviewPlaceOf(facts: FirstPublishFacts) {
 	const forms = new Map(
 		[...facts.formPositions].map(([uuid, position]) => [position, uuid]),
 	);
-	const menus = projectedModulePreorder(facts.doc);
+	const menus = physicalMenuOrder(facts.doc);
 	const links = new Map(
 		facts.facts.formLinkOwners.map(({ pointer, uuid }) => [pointer, uuid]),
 	);
@@ -2648,8 +2673,15 @@ function caseWriterSubjects(
 	const byPosition = new Map(
 		[...facts.formPositions].map(([id, position]) => [position, id]),
 	);
-	for (const { position, difference } of facts.generatedByForm) {
+	for (const {
+		position,
+		difference,
+		form: original,
+	} of facts.generatedByForm) {
 		if (position === null) continue;
+		const retargeted = new Set(
+			names ? original.retargetedCaseNames : undefined,
+		);
 		const trimmed = new Set(
 			names
 				? difference.added
@@ -2659,7 +2691,7 @@ function caseWriterSubjects(
 		);
 		const datetime = earlierDates.get(position);
 		const form = byPosition.get(position);
-		if ((!trimmed.size && !datetime) || !form) continue;
+		if ((!trimmed.size && !retargeted.size && !datetime) || !form) continue;
 		const locations = collectFieldLocations(facts.doc, form);
 		const operations = new Map(
 			(facts.doc.forms[form]?.caseOperations ?? []).map((op) => [op.uuid, op]),
@@ -2667,7 +2699,11 @@ function caseWriterSubjects(
 		const reads = readsTrimmedSibling(facts.doc, form);
 		for (const [uuid, views] of formCaseWriteViews(facts.doc, form)) {
 			const field = locations.get(uuid)?.path.toXPath();
-			if (!field || (!trimmed.has(field) && !datetime?.has(field))) continue;
+			if (
+				!field ||
+				(!trimmed.has(field) && !retargeted.has(field) && !datetime?.has(field))
+			)
+				continue;
 			const place = nodePlace(position, field);
 			for (const view of views) {
 				const op = operations.get(view.operationUuid);
@@ -2685,7 +2721,8 @@ function caseWriterSubjects(
 				]);
 				if (datetime?.has(field)) dates?.set(key, place);
 				if (
-					trimmed.has(field) &&
+					(trimmed.has(field) ||
+						(retargeted.has(field) && view.property === "case_name")) &&
 					!view.link &&
 					view.destination !== "worker-record" &&
 					isCaseScalarTextProperty(view.property) &&
@@ -2855,16 +2892,23 @@ export function publishChangeSubjects(
 		if (record.removedInputs?.length) {
 			for (const item of record.removedInputs)
 				subjects.set(canonicalJsonDigest([reviewPlace(place), ...item]), place);
-		} else if (!record.path.startsWith("/_attachments/")) {
-			let key = storedOperands.get(place);
+			continue;
+		}
+		if (record.path.startsWith("/_attachments/")) continue;
+		// One cause can change several stored values (`alsoAt`); each is an
+		// operand of the change, so a later edit in HQ to any of them lists it again.
+		for (const path of [record.path, ...(record.alsoAt ?? [])]) {
+			const at = placeOfStoredPointer(facts.positions, path);
+			if (!at) continue;
+			let key = storedOperands.get(at);
 			if (key === undefined) {
 				key = canonicalJsonDigest([
-					reviewPlace(place),
-					storedSubjectValue(facts, place) ?? null,
+					reviewPlace(at),
+					storedSubjectValue(facts, at) ?? null,
 				]);
-				storedOperands.set(place, key);
+				storedOperands.set(at, key);
 			}
-			subjects.set(key, place);
+			subjects.set(key, at);
 		}
 	}
 	for (const { position, form } of facts.generatedByForm) {

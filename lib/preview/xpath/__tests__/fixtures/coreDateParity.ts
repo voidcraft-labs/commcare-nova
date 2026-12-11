@@ -673,6 +673,28 @@ export const CORE_DATE_PARITY: CoreDateParityTable = {
 			nodes: [clock],
 			expect: same("at 10:30:00.000"),
 		},
+		{
+			id: "time-cast-utc",
+			xpath: "string(/data/t)",
+			nodes: [{ ...clock, value: "08:45:00Z" }],
+			expect: {
+				utc: "08:45:00.000",
+				"new-york": "03:45:00.000",
+				kolkata: "14:15:00.000",
+				kiritimati: "22:05:00.000",
+			},
+		},
+		{
+			id: "time-cast-offset",
+			xpath: "string(/data/t)",
+			nodes: [{ ...clock, value: "08:45:00.5+05:30" }],
+			expect: {
+				utc: "03:15:00.500",
+				"new-york": "22:15:00.500",
+				kolkata: "08:45:00.500",
+				kiritimati: "16:35:00.500",
+			},
+		},
 		// The date-and-time split's join: the text of a date and a time read as
 		// the device's local wall time (`DateUtils.parseDateTime`), `date()` of
 		// it a Date that keeps its clock (`FunctionUtils.toDate`), which a

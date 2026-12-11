@@ -101,6 +101,10 @@ import {
 	carrierCaseRelations,
 	caseTypesWithRelations,
 } from "@/lib/domain/appCaseRelations";
+import {
+	followsRestoredWritePath,
+	linkedWritePropertyScope,
+} from "@/lib/domain/caseWriteViews";
 import { columnPropertyBindings } from "@/lib/domain/columnRelation";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
@@ -887,6 +891,7 @@ function extractFormEdges(
 		if (type) sink.edge(casePropertyTargetKey(type, assignment.property), slot);
 	}
 	if (form.shadowOf) {
+		sink.markCtx();
 		sink.edge(entityTargetKey(form.shadowOf.form), "shared_form");
 		for (const choice of form.shadowOf.selections)
 			if (choice.kind === "replace")
@@ -895,6 +900,8 @@ function extractFormEdges(
 	for (const choice of entrySelectionSettings(form) ?? []) {
 		const slot = "form_selection_source";
 		sink.edge(caseTypeTargetKey(choice.caseType), slot);
+		if (choice.automaticDetailsMenu?.kind === "menu")
+			sink.edge(entityTargetKey(choice.automaticDetailsMenu.module), slot);
 		const src = choice.source;
 		if (src.kind === "choose") {
 			sink.edge(entityTargetKey(src.module), slot);
@@ -956,6 +963,18 @@ function extractFormEdges(
 					// The form's own case takes the module's case type, so a
 					// module retype re-keys its writes.
 					if (operation.action === "own") sink.markCtx();
+					if (followsRestoredWritePath(write)) {
+						const scope = linkedWritePropertyScope(
+							doc,
+							form.uuid,
+							operation,
+							write,
+							relationTypes(),
+						);
+						for (const type of scope.types)
+							sink.edge(casePropertyTargetKey(type, write.property), slot.slot);
+						continue;
+					}
 					const caseType = writeDestinationType(
 						operation,
 						write,
@@ -991,6 +1010,7 @@ function extractModuleEdges(
 	for (const slot of MODULE_REFERENCE_SLOTS) {
 		switch (slot.kind) {
 			case "expression":
+			case "case-tile-grouping":
 			case "options-source":
 				break;
 			case "entity-uuid":
@@ -1120,7 +1140,14 @@ function formNodeEdges(sink: EdgeSink, slot: string, node: FormNodeRef): void {
 			sink.edge(entityTargetKey(node.repeat), slot);
 			return;
 		case "form-root":
+		case "form-meta":
 			sink.edge(entityTargetKey(node.form), slot);
+			return;
+		case "form-case-effect":
+			sink.edge(entityTargetKey(node.operation), slot);
+			return;
+		case "form-child-path":
+			formNodeEdges(sink, slot, node.anchor);
 			return;
 		case "connect-learn":
 		case "connect-assessment":
@@ -1150,6 +1177,8 @@ function datumEdges(
 			return;
 		case "new-child-case":
 			sink.edge(caseTypeTargetKey(datum.caseType), slot);
+			if (datum.operation !== undefined)
+				sink.edge(entityTargetKey(datum.operation), slot);
 			break;
 		case "new-case":
 		case "worker-record":
@@ -1188,6 +1217,10 @@ function termEdges(
 			return;
 		case "repeat-row":
 			sink.edge(entityTargetKey(term.repeat), slot);
+			return;
+		case "search-field-nodes":
+			if (term.supplier !== undefined)
+				sink.edge(entityTargetKey(term.supplier), slot);
 			return;
 		case "input":
 			sink.edge(entityTargetKey(term.searchInputUuid), slot);
@@ -1259,6 +1292,8 @@ function termEdges(
 			if (term.caseType !== undefined)
 				sink.edge(caseTypeTargetKey(term.caseType), slot);
 			return;
+		case "selected-case-row-id":
+			return;
 		case "session-datum":
 			datumEdges(sink, slot, term.datum, ctx);
 			return;
@@ -1277,8 +1312,12 @@ function termEdges(
 				);
 			return;
 		case "session-context":
+		case "session-context-nodes":
 		case "table-column":
 		case "literal":
+		case "restored-links":
+		case "choice-row-node":
+		case "restored-property":
 		case "search-result-field":
 		case "case-row-type":
 			return;
@@ -1607,6 +1646,16 @@ function relationEvidence(
 	return JSON.stringify(carrierCaseRelations(doc, uuid.data, origin));
 }
 
+/** The menus that select their case under a parent menu's. The index such a
+ *  menu's edge names derives from the whole app (an advanced menu's from the
+ *  links the app's forms write, `appCaseRelations.ts::parentSelectionIndex`),
+ *  so any mutation can change it. */
+function parentSelectingMenus(doc: BlueprintDoc): string[] {
+	return doc.moduleOrder.filter(
+		(uuid) => ownRecordValue(doc.modules, uuid)?.parentCaseModuleUuid,
+	);
+}
+
 const NO_MAINTENANCE: ReferenceIndexMaintenance = { carriers: new Set() };
 
 /** `batch` is the batch `mut` is applied in; a caller that plans one mutation
@@ -1766,6 +1815,15 @@ export function planReferenceIndexMaintenance(
 			carriers.add(mut.uuid);
 			addRoutesOf(mut.uuid);
 			addParentMenuDependents(mut.uuid);
+			for (const form of Object.values(doc.forms))
+				if (
+					(entrySelectionSettings(form) ?? []).some(
+						({ automaticDetailsMenu }) =>
+							automaticDetailsMenu?.kind === "menu" &&
+							automaticDetailsMenu.module === mut.uuid,
+					)
+				)
+					carriers.add(form.uuid);
 			for (const formUuid of ownRecordValue(doc.formOrder, mut.uuid) ?? []) {
 				carriers.add(formUuid);
 				addRegistrationHosts(formUuid);
@@ -1972,6 +2030,10 @@ export function planReferenceIndexMaintenance(
 			break;
 		}
 	}
+	for (const carrier of [...carriers]) {
+		const shared = ownRecordValue(doc.forms, carrier)?.shadowOf;
+		if (shared) carriers.add(shared.form);
+	}
 	const dependents = ownRecordValue(index.in, RELATION_CATALOG_TARGET);
 	if (dependents === undefined) return { carriers };
 	switch (mut.kind) {
@@ -1989,7 +2051,10 @@ export function planReferenceIndexMaintenance(
 	return {
 		carriers,
 		previousRelationEvidence: new Map(
-			[...carriers].map((uuid) => [uuid, relationEvidence(doc, uuid, batch)]),
+			[...carriers, ...parentSelectingMenus(doc)].map((uuid) => [
+				uuid,
+				relationEvidence(doc, uuid, batch),
+			]),
 		),
 	};
 }
@@ -2027,6 +2092,10 @@ export function applyReferenceIndexMaintenance(
 		}
 	}
 	if (carriers.size === 0) return;
+	for (const carrier of [...carriers]) {
+		const shared = ownRecordValue(doc.forms, carrier)?.shadowOf;
+		if (shared) carriers.add(shared.form);
+	}
 	const placement = batch.placement(doc);
 	const contexts = new Map<string, CarrierContext>();
 	const relationTypes = relationTypesForPass(doc);

@@ -82,7 +82,7 @@ describe("the worker's reads, learned by a first run", () => {
 		expect(third.claims).toEqual(second.claims);
 	});
 
-	it("binds a read of the worker's own case to the property minted from the first run", () => {
+	it("keeps a worker case field independent until the worker profile declares it", () => {
 		const doc = buildDoc({
 			modules: [
 				{
@@ -119,9 +119,13 @@ describe("the worker's reads, learned by a first run", () => {
 			},
 		});
 		expect(first.worldReads.userFields).toEqual(["role"]);
+		const claims = claimsUnder(mintingResolver("app"));
+		expect(
+			worldEntitiesFromReads(first.worldReads, claims).userProperties,
+		).toEqual([]);
 		const minted = worldEntitiesFromReads(
-			first.worldReads,
-			claimsUnder(mintingResolver("app")),
+			{ ...first.worldReads, knownWorkerFields: ["role"] },
+			claims,
 		);
 		const [role] = minted.userProperties;
 		if (role === undefined) throw new Error("No worker property was minted.");

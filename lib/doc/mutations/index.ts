@@ -17,9 +17,10 @@ import { applyEntryPointMutation } from "./entryPoints";
  * mutation log.
  */
 
-import type { Draft } from "immer";
+import { type Draft, current as draftState, isDraft, original } from "immer";
 import {
 	applyCasePropertyRenamePlan,
+	applyReservedNameWrites,
 	CasePropertyRenamePlanError,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
@@ -36,7 +37,16 @@ import {
 	ReferenceIndexBatch,
 } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
-import { ownRecordValue } from "@/lib/domain";
+import { ownRecordValue, savedFieldSortId, type Uuid } from "@/lib/domain";
+import {
+	applyCaseWriteMarkFlips,
+	caseWriteMarkFlips,
+} from "@/lib/domain/caseWriteMark";
+import {
+	submissionLayout,
+	submitsWithoutQuestion,
+} from "@/lib/domain/submissionLayout";
+import { guardTypeExpressionHasCheck } from "@/lib/domain/workerRecordTarget";
 import { assertNever } from "@/lib/utils/assertNever";
 import { normalizeBlueprintOwnRecords } from "../ownRecords";
 import { applyAppMutation } from "./app";
@@ -105,6 +115,7 @@ function dispatchMutation(
 			);
 			if (!plan.ok) throw new CasePropertyRenamePlanError(plan.issue);
 			applyCasePropertyRenamePlan(draft, plan.plan);
+			applyReservedNameWrites(draft, mut);
 			return;
 		}
 		case "addModule":
@@ -147,9 +158,9 @@ function dispatchMutation(
 		case "setFormMedia": {
 			// As for a menu's write above.
 			const watch = watchFirstMenuCase(draft, above);
-			applyFormMutation(draft, mut);
+			const result = applyFormMutation(draft, mut);
 			reconcileFirstMenuCaseChange(draft, watch);
-			return;
+			return result;
 		}
 		case "addField":
 		case "removeField":
@@ -161,8 +172,7 @@ function dispatchMutation(
 		case "updateOption":
 		case "removeOption":
 		case "moveOption":
-			applyFieldMutation(draft, mut);
-			return;
+			return applyFieldMutation(draft, mut);
 		case "addUserProperty":
 		case "updateUserProperty":
 		case "removeUserProperty":
@@ -234,8 +244,8 @@ function applyOne(
 }
 
 /**
- * Apply a single mutation to an Immer draft and return any metadata the
- * reducer produces. Every mutation returns `undefined`.
+ * Apply a single mutation to an Immer draft and return its result:
+ * `undefined`, or the refusal of a mutation the stored shape cannot hold.
  *
  * The reference index is seeded (built from the full doc) on first contact and
  * maintained incrementally by the mutation's application. The batch entry
@@ -246,6 +256,127 @@ export function applyMutation(
 	mut: Mutation,
 ): MutationResult {
 	return applyMutations(draft, [mut])[0];
+}
+
+/**
+ * A saved type calculation stands in for one check of a Save to Case block
+ * (`guardTypeExpressionHasCheck`). An edit that takes the check away (the
+ * rename that needed a text check, the last link an expression names, the
+ * hold in Save to Case) drops the calculation with it, at the end of the
+ * batch so a check the same batch puts back keeps it. Only a form the batch
+ * edits or holds can change either side.
+ */
+function dropUncheckedGuardTypeExpressions(
+	draft: Draft<BlueprintDoc>,
+	muts: readonly Mutation[],
+): void {
+	const touched = new Set<Uuid>();
+	for (const mut of muts)
+		if (mut.kind === "updateForm") touched.add(mut.uuid);
+		else if (mut.kind === "holdPlacements")
+			for (const hold of mut.holds)
+				if ("formUuid" in hold) touched.add(hold.formUuid);
+	for (const formUuid of touched) {
+		const form = ownRecordValue(draft.forms, formUuid);
+		for (const operation of form?.caseOperations ?? []) {
+			const formulas = operation.guardTypeExpressions;
+			if (form === undefined || formulas === undefined) continue;
+			const kept = formulas.filter(({ guard }) =>
+				guardTypeExpressionHasCheck(form, operation, guard),
+			);
+			if (kept.length === formulas.length) continue;
+			if (operation.action !== "create" && operation.action !== "update")
+				continue;
+			if (kept.length === 0) delete operation.guardTypeExpressions;
+			else operation.guardTypeExpressions = kept;
+		}
+	}
+}
+
+/**
+ * A write keeps the reading's mark (`CaseOperationWrite.reservedName`) only
+ * while it needs it (`caseWriteMark.ts::caseWriteMarkFlips`, the rule the
+ * reader settles a reading by): an edit that lets the write be admitted
+ * unmarked (its value, or the question it saves, now gives a day) drops the
+ * mark in the same batch, whatever the edit names, so undo puts it back
+ * with the edit, and the document never holds a mark the reading of its own
+ * publish would not. The settle adds no mark. Judged on the batch's end
+ * state, so a batch that takes the need away and puts it back keeps the
+ * mark. The reducer holds no Project's data tables, so a write whose verdict
+ * rests on a column's type keeps the mark it has: the gate, which types the
+ * column, never finds a mark it needs gone.
+ */
+function dropUnneededCaseWriteMarks(
+	draft: Draft<BlueprintDoc>,
+	muts: readonly Mutation[],
+): void {
+	// Only a form that held a mark before the batch, or one the batch edits
+	// or an undone rename gives a mark back to (where a mark can arrive), can
+	// hold one after it, so a batch over an app with no mark reads nothing
+	// more.
+	const before = (isDraft(draft) ? original(draft) : draft) as BlueprintDoc;
+	const candidates = new Set<Uuid>();
+	for (const [formUuid, form] of Object.entries(before.forms))
+		if (
+			(form.caseOperations ?? []).some((operation) =>
+				(operation.writes ?? []).some((write) => write.reservedName === true),
+			)
+		)
+			candidates.add(formUuid as Uuid);
+	for (const mut of muts)
+		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined)
+			candidates.add(mut.uuid);
+		else if (mut.kind === "addForm") candidates.add(mut.form.uuid);
+		else if (mut.kind === "renameCaseProperties")
+			for (const entry of mut.reservedNameWrites ?? [])
+				candidates.add(entry.formUuid);
+	if (candidates.size === 0) return;
+	const doc = (isDraft(draft) ? draftState(draft) : draft) as BlueprintDoc;
+	for (const formUuid of candidates) {
+		if (ownRecordValue(doc.forms, formUuid) === undefined) continue;
+		const flips = caseWriteMarkFlips(doc, formUuid, () => false);
+		if (flips.length > 0)
+			applyCaseWriteMarkFlips(
+				ownRecordValue(draft.forms, formUuid)?.caseOperations,
+				flips,
+			);
+	}
+}
+
+function caseChangeGroupNeighbors(doc: BlueprintDoc, form: Uuid) {
+	const layout = submissionLayout(form, doc.fields, doc.fieldOrder);
+	const controls = new Map(
+		[...layout.children.keys()].map((parent) => [
+			parent,
+			(doc.fieldOrder[parent] ?? []).filter((uuid) => {
+				const field = doc.fields[uuid];
+				return field !== undefined && !submitsWithoutQuestion(field.kind);
+			}),
+		]),
+	);
+	return { submitted: layout.children, controls };
+}
+
+/** When an anchor leaves the group's parent, use the next surviving sibling
+ * from the prior order. Never move a group past an unrelated remaining field. */
+function rebaseCaseChangeGroupAnchor(
+	anchor: Uuid | "end" | undefined,
+	before: readonly Uuid[],
+	after: readonly Uuid[],
+	movedFields: ReadonlySet<Uuid>,
+) {
+	if (anchor === undefined || after.length === 0) return;
+	if (anchor === "end") return anchor;
+	const position = before.indexOf(anchor);
+	const next =
+		after.includes(anchor) && !movedFields.has(anchor)
+			? anchor
+			: position >= 0
+				? before
+						.slice(position + 1)
+						.find((field) => after.includes(field) && !movedFields.has(field))
+				: undefined;
+	return next ?? "end";
 }
 
 /**
@@ -291,10 +422,164 @@ export function applyMutations(
 	// The authoritative batch itself remains frozen and byte-stable for its
 	// accepted-row, event, stream, and tool-result consumers.
 	const reductionMutations = structuredClone(muts) as Mutation[];
+	const layoutChanges =
+		fieldTopologyChanged ||
+		muts.some(
+			(mutation) =>
+				mutation.kind === "updateField" &&
+				(Object.hasOwn(mutation.patch, "submissionPlacement") ||
+					draft.fields[mutation.uuid]?.kind !== mutation.targetKind),
+		);
+	const heldGroupNeighbors = new Map<
+		Uuid,
+		ReturnType<typeof caseChangeGroupNeighbors>
+	>();
+	if (layoutChanges)
+		for (const form of Object.values(draft.forms))
+			if (form.caseChangeGroups)
+				heldGroupNeighbors.set(
+					form.uuid,
+					caseChangeGroupNeighbors(draft, form.uuid),
+				);
 	const batch = new ReferenceIndexBatch();
 	const above = new MenusAbove();
 	for (const mut of reductionMutations) {
 		results.push(applyOne(draft, mut, batch, above));
+	}
+	dropUncheckedGuardTypeExpressions(draft, muts);
+	if (draft.appSettings.retainedMenuOrder !== undefined) {
+		const saved = draft.appSettings.retainedMenuOrder;
+		const folded = new Set(
+			Object.values(draft.modules).flatMap((module) => {
+				const slot = module.caseListRegistrationForm;
+				return slot?.kind === "after-empty-search" &&
+					draft.formOrder[module.uuid]?.includes(slot.formUuid)
+					? [slot.formUuid]
+					: [];
+			}),
+		);
+		const surviving = saved.filter(
+			(uuid) => Object.hasOwn(draft.modules, uuid) || folded.has(uuid),
+		);
+		if (
+			surviving.length === draft.moduleOrder.length &&
+			surviving.every((uuid, index) => draft.moduleOrder[index] === uuid)
+		)
+			delete draft.appSettings.retainedMenuOrder;
+		else if (surviving.length !== saved.length)
+			draft.appSettings.retainedMenuOrder = surviving;
+	}
+	if (layoutChanges) {
+		const movedFields = new Set(
+			muts.flatMap((mutation) =>
+				mutation.kind === "moveField" ? [mutation.uuid] : [],
+			),
+		);
+		for (const form of Object.values(draft.forms)) {
+			const held = form.caseChangeGroups;
+			if (!held) continue;
+			const previous = heldGroupNeighbors.get(form.uuid);
+			const current = caseChangeGroupNeighbors(draft, form.uuid);
+			const next = held.flatMap((position) => {
+				const {
+					parent,
+					defaultPosition,
+					beforeDataField: previousDataAnchor,
+					beforeControlField: previousControlAnchor,
+					...group
+				} = position;
+				const scope = parent ?? form.uuid;
+				if (!current.submitted.has(scope)) return [];
+				const onlyGroup =
+					held.filter((other) => other.parent === parent).length === 1;
+				const anchor = (
+					saved: Uuid | "end" | undefined,
+					before: readonly Uuid[],
+					after: readonly Uuid[],
+				) => {
+					const moved = rebaseCaseChangeGroupAnchor(
+						saved,
+						before,
+						after,
+						movedFields,
+					);
+					const natural = defaultPosition === "first" ? after[0] : "end";
+					return onlyGroup && moved === natural ? undefined : moved;
+				};
+				const beforeDataField = anchor(
+					previousDataAnchor,
+					previous?.submitted.get(scope) ?? [],
+					current.submitted.get(scope) ?? [],
+				);
+				const beforeControlField = anchor(
+					previousControlAnchor,
+					previous?.controls.get(scope) ?? [],
+					current.controls.get(scope) ?? [],
+				);
+				if (
+					onlyGroup &&
+					position.selectedRowGroups === undefined &&
+					beforeDataField === undefined &&
+					beforeControlField === undefined
+				)
+					return [];
+				if (
+					beforeDataField === position.beforeDataField &&
+					beforeControlField === position.beforeControlField
+				)
+					return [position];
+				return [
+					{
+						...group,
+						...(parent !== undefined && { parent }),
+						defaultPosition,
+						...(beforeDataField !== undefined && { beforeDataField }),
+						...(beforeControlField !== undefined && { beforeControlField }),
+					},
+				];
+			});
+			if (next.length === 0) delete form.caseChangeGroups;
+			else if (
+				next.length !== held.length ||
+				next.some((position, index) => position !== held[index])
+			)
+				form.caseChangeGroups = next;
+		}
+	}
+	// Keep the relative positions of surviving imported occurrences. The
+	// shared order plan fits new rules around them when publishing or previewing.
+	for (const mod of Object.values(draft.modules)) {
+		const config = mod.caseListConfig;
+		if (config?.tile?.alternatePropertyColumns) {
+			const present = new Set(config.columns.map(({ uuid }) => uuid));
+			const remaining = config.tile.alternatePropertyColumns.filter((uuid) =>
+				present.has(uuid),
+			);
+			if (!config.tile.namedSlots || remaining.length === 0)
+				delete config.tile.alternatePropertyColumns;
+			else if (remaining.length !== config.tile.alternatePropertyColumns.length)
+				config.tile.alternatePropertyColumns = remaining;
+		}
+		if (!config?.savedNamedTileSortRows) continue;
+		const rules = new Set([
+			...config.columns.flatMap((column) =>
+				column.sort
+					? [
+							column.uuid,
+							...(column.sort.savedFieldSort
+								? [savedFieldSortId(column.uuid)]
+								: []),
+						]
+					: [],
+			),
+			...(config.calculatedSorts ?? []).map((rule) => rule.uuid),
+		]);
+		const remaining = config.savedNamedTileSortRows.filter((uuid) =>
+			rules.has(uuid),
+		);
+		if (!config.tile?.namedSlots || remaining.length < 2)
+			delete config.savedNamedTileSortRows;
+		else config.savedNamedTileSortRows = remaining;
 	}
 	batch.finish(draft as unknown as BlueprintDoc);
 	// Translation overlays are dependent state of the final structural
@@ -311,6 +596,7 @@ export function applyMutations(
 	if (fieldTopologyChanged) {
 		rebuildFieldParent(draft as unknown as BlueprintDoc);
 	}
+	dropUnneededCaseWriteMarks(draft, muts);
 	devAssertReferenceIndexParity(draft as unknown as BlueprintDoc);
 	return results;
 }

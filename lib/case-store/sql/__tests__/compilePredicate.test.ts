@@ -26,15 +26,18 @@ import {
 	type PredicateCompileContext,
 } from "../compilePredicate";
 import type { Database } from "../database";
+import { subqueriesOf } from "../statementDb";
 
-const db = new Kysely<Database>({
-	dialect: {
-		createAdapter: () => new PostgresAdapter(),
-		createDriver: () => new DummyDriver(),
-		createIntrospector: (instance) => new PostgresIntrospector(instance),
-		createQueryCompiler: () => new PostgresQueryCompiler(),
-	},
-});
+const db = subqueriesOf(
+	new Kysely<Database>({
+		dialect: {
+			createAdapter: () => new PostgresAdapter(),
+			createDriver: () => new DummyDriver(),
+			createIntrospector: (instance) => new PostgresIntrospector(instance),
+			createQueryCompiler: () => new PostgresQueryCompiler(),
+		},
+	}),
+);
 
 const APP_ID = "app-uuid";
 const OWNER_ID = "owner-uuid";
@@ -87,18 +90,21 @@ function makeCtx(
 afterAll(async () => {
 	await db.destroy();
 });
-it.each([5, true])("rejects non-string select token %s", (value) => {
-	expect(() =>
-		compilePredicate(
-			multiSelectAny(
-				prop("patient", "tags"),
-				literal("urgent"),
-				literal(value),
+it.each([5, true])(
+	"rejects non-string select token %s in an on-device clause",
+	(value) => {
+		expect(() =>
+			compilePredicate(
+				multiSelectAny(
+					prop("patient", "tags"),
+					literal("urgent"),
+					literal(value),
+				),
+				makeCtx({ reading: "casedb" }),
 			),
-			makeCtx(),
-		),
-	).toThrow(/string-typed token literals/);
-});
+		).toThrow(/string-typed token literals/);
+	},
+);
 it.each(["not-a-date", "0000-01-01"])(
 	"rejects invalid literal fuzzy date %s",
 	(value) => {
@@ -148,15 +154,17 @@ it("binds each listed value as its own parameter, and negates the list two-value
 	const hostile = "x'); SELECT 1; --";
 	const list = valueList("a", hostile);
 	const equal = compiledWhere(eq(prop("patient", "nickname"), list));
-	expect(equal.sql).toContain(`"c"."properties"->>'nickname' in ($1, $2)`);
-	expect(equal.parameters).toEqual(["a", hostile]);
+	expect(equal.sql).toContain(`"c"."properties" ->> $1::text in ($2, $3)`);
+	expect(equal.parameters).toEqual(["nickname", "a", hostile]);
 	const differs = compiledWhere(neq(prop("patient", "nickname"), list));
-	expect(differs.sql).toMatch(/not coalesce\(.* in \(\$1, \$2\), false\)/);
+	expect(differs.sql).toMatch(/not coalesce\(.* in \(\$2, \$3\), false\)/);
 });
 
 it.each([
 	["dob", ["2026-02-30", "2026-2-1"]],
 	["nickname", ["05", "5.0"]],
+	["age", ["5.0", "05", " 5", "5e0", "5", "five"]],
+	["bmi", ["1.10", "2.50", "2.5", "1e-7"]],
 ] as const)(
 	"compares a list with %s's stored text exactly, never read as its type",
 	(property, items) => {
@@ -166,10 +174,10 @@ it.each([
 			eq(prop("patient", property), valueList(...items)),
 		);
 		expect(compiled.sql).toContain(
-			`"c"."properties"->>'${property}' in (${items.map((_, index) => `$${index + 1}`).join(", ")})`,
+			`"c"."properties" ->> $1::text in (${items.map((_, index) => `$${index + 2}`).join(", ")})`,
 		);
 		expect(compiled.sql).not.toContain("cast(");
-		expect(compiled.parameters).toEqual(items);
+		expect(compiled.parameters).toEqual([property, ...items]);
 	},
 );
 
@@ -178,31 +186,29 @@ it.each([
 	["bmi", ["1.10", "2.50", 2.5, "1e-7"], ["1.10", "2.50", "2.5", "1e-7"]],
 	["age", ["five", "5"], ["five", "5"]],
 ] as const)(
-	"uses the original keyword of each Search list item for %s",
+	"compares each term against %s's exact stored text",
 	(property, items, texts) => {
 		const compiled = compiledWhere(
 			eq(prop("patient", property), valueList(...items)),
 		);
 		expect(compiled.sql).toContain(
-			`"c"."properties"->>'${property}' in (${texts.map((_, index) => `$${index + 1}`).join(", ")})`,
+			`"c"."properties" ->> $1::text in (${texts.map((_, index) => `$${index + 2}`).join(", ")})`,
 		);
 		expect(compiled.sql).not.toContain("cast(");
-		expect(compiled.parameters).toEqual(texts);
+		expect(compiled.parameters).toEqual([property, ...texts]);
 	},
 );
 
-it("matches a blank item against a property absent or empty, on any type", () => {
-	// A device's blank answer is stored as the key's absence, and HQ's terms
-	// [''] finds the case holding it blank.
+it("matches a blank item against an explicitly empty numeric property", () => {
 	const compiled = compiledWhere(
 		eq(prop("patient", "age"), valueList("", null, "3")),
 	);
-	expect(compiled.sql).toContain(
-		`("c"."properties"->>'age' in ($1) or coalesce("c"."properties"->>'age', cast($2 as text)) = cast($3 as text))`,
-	);
-	expect(compiled.parameters).toEqual(["3", "", ""]);
+	expect(compiled.sql).toContain(`"c"."properties" ->> $1::text in ($2, $3)`);
+	expect(compiled.parameters).toEqual(["age", "", "3"]);
 	const blankOnly = compiledWhere(eq(prop("patient", "age"), valueList("")));
-	expect(blankOnly.sql).not.toContain(" in (");
+	expect(blankOnly.sql).toContain(`"c"."properties" ->> $1::text in ($2)`);
+	expect(blankOnly.parameters).toEqual(["age", ""]);
+	expect(blankOnly.sql).not.toContain("coalesce");
 });
 
 it("compares the case type and system text properties by their column's text", () => {

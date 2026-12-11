@@ -19,10 +19,17 @@
 import { Readable } from "node:stream";
 import type { NextRequest } from "next/server";
 import { ApiError, handleApiError } from "@/lib/apiError";
+import { getAndroidPreviewSession } from "@/lib/auth/androidPreviewSession";
 import { requireSession } from "@/lib/auth-utils";
-import { userInProject } from "@/lib/db/appAccess";
+import {
+	AppAccessError,
+	resolveAuthorizedAppSnapshot,
+	userInProject,
+} from "@/lib/db/appAccess";
 import { loadAssetById } from "@/lib/db/mediaAssets";
 import { deleteMediaAssetForActor } from "@/lib/db/mediaDeletion";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { collectRealAssetRefs } from "@/lib/domain/mediaRefs";
 import {
 	asMediaAssetId,
 	extractObjectKeyForAsset,
@@ -36,7 +43,12 @@ export async function GET(
 	{ params }: { params: Promise<{ assetId: string }> },
 ) {
 	try {
-		const session = await requireSession(req);
+		const session = await requireSession(req).catch((error: unknown) => {
+			if (error instanceof ApiError && error.status === 401) return null;
+			throw error;
+		});
+		const device = session ? null : await getAndroidPreviewSession();
+		if (!session && !device) throw new ApiError("Authentication required", 401);
 		const { assetId: rawAssetId } = await params;
 		const assetId = asMediaAssetId(rawAssetId);
 
@@ -46,7 +58,24 @@ export async function GET(
 		}
 		// A non-member reads as the same 404 a missing/unready asset does, so
 		// ids stay non-enumerable.
-		if (!(await userInProject(session.user.id, asset.project_id, "view"))) {
+		if (device) {
+			const held = await resolveAuthorizedAppSnapshot(
+				device.appId,
+				device.user.id,
+				"view",
+			);
+			if (
+				device.androidProjectId !== held.projectId ||
+				asset.project_id !== held.projectId ||
+				!collectRealAssetRefs(
+					hydratePersistedBlueprint(held.app.blueprint),
+				).includes(assetId)
+			)
+				throw new ApiError("Media asset not found.", 404);
+		} else if (
+			session &&
+			!(await userInProject(session.user.id, asset.project_id, "view"))
+		) {
 			throw new ApiError("Media asset not found.", 404);
 		}
 
@@ -112,7 +141,11 @@ export async function GET(
 		});
 	} catch (err) {
 		const response = handleApiError(
-			err instanceof Error ? err : new ApiError("Media read failed", 500),
+			err instanceof AppAccessError
+				? new ApiError("Media asset not found.", 404)
+				: err instanceof Error
+					? err
+					: new ApiError("Media read failed", 500),
 		);
 		/* A cached denial is just as unsafe as cached bytes: after an app/asset
 		 * move it could mask content the newly authorized Project may now read. */

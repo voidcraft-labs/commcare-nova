@@ -14,15 +14,20 @@ import { gzipSync } from "node:zlib";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { wirePathFor } from "@/lib/commcare/multimedia/assetWirePath";
-import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
+import { projectedBulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import {
 	formsWritingThroughUserIndex,
 	requiredPlanFeatures,
 } from "@/lib/commcare/planPrivileges";
 import type { ReadMenuAndFormIdentities } from "@/lib/commcare/reader";
 import type { WireIdentity } from "@/lib/commcare/wireIdentity";
-import { type BlueprintDoc, operationCaseType } from "@/lib/domain";
+import type { BlueprintDoc } from "@/lib/domain";
+import {
+	authoredCaseIdPrefix,
+	caseIdScopeWithOrigin,
+} from "@/lib/domain/caseOperationIdentity";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
+import type { KeyedCaseScope } from "@/lib/domain/placements";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { PreparedExportBoundary } from "@/lib/export/boundaryValidation";
 import {
@@ -156,34 +161,173 @@ export interface AdoptedKeyedCaseId {
 	/** The type the operation created when its prefix was derived. */
 	readonly caseType: string;
 	readonly prefix: string;
+	/** The logical case namespace this target prefix represented when observed. */
+	readonly localPrefix?: string;
 }
 
-/**
- * The prefixes a publish to the adopted deployment prints keyed creates
- * under (`ExpandOptions.keyedCaseIdPrefixes`): each row whose operation the
- * document still holds and still creates the row's case type. An operation
- * whose type changed, and every operation with no row, takes the prefix its
- * app, form, operation and type derive.
- */
+interface KeyedCreate {
+	readonly scope: KeyedCaseScope;
+	readonly localPrefix: string;
+	readonly derivedPrefix: string;
+	readonly hasOrigin: boolean;
+	readonly hasPlacement: boolean;
+}
+
+function* keyedCreates(doc: BlueprintDoc): Generator<KeyedCreate> {
+	for (const form of Object.values(doc.forms)) {
+		for (const operation of form.caseOperations ?? []) {
+			if (
+				operation.action !== "create" ||
+				operation.target.kind !== "new" ||
+				operation.target.idFrom === undefined
+			)
+				continue;
+			const scope = {
+				formUuid: form.uuid,
+				operationUuid: operation.uuid,
+				caseType: operation.caseType,
+			};
+			const held =
+				operation.placement?.kind === "save-to-case"
+					? operation.placement.keyedCaseOrigin
+					: undefined;
+			const origin = held?.caseType === scope.caseType ? held : undefined;
+			const derivedPrefix = authoredCaseIdPrefix(
+				caseIdScopeWithOrigin({ appId: doc.appId, ...scope }, origin),
+			);
+			yield {
+				scope,
+				derivedPrefix,
+				localPrefix: origin?.prefix ?? derivedPrefix,
+				hasOrigin: origin !== undefined,
+				hasPlacement: operation.placement?.kind === "save-to-case",
+			};
+		}
+	}
+}
+
+/** A Nova-authored writer's derivation is its label until it joins a retained key. */
+export function localKeyedCaseNamespaces(
+	doc: BlueprintDoc,
+): ReadonlySet<string> {
+	return new Set(
+		Array.from(keyedCreates(doc), ({ localPrefix }) => localPrefix),
+	);
+}
+
+/** Every active writer in one logical namespace uses the same physical key
+ * on the destination. An operation can change namespaces in another project
+ * space, so its UUID alone is not evidence that an old key still applies. */
 export function keyedCaseIdPrefixesFor(
 	doc: BlueprintDoc,
 	rows: readonly AdoptedKeyedCaseId[],
+	history: readonly HqCaseKeyWire[] = [],
 ): ReadonlyMap<Uuid, string> {
-	const byOperation = new Map(rows.map((row) => [row.operationUuid, row]));
 	const prefixes = new Map<Uuid, string>();
-	if (byOperation.size === 0) return prefixes;
-	for (const [formUuid, form] of Object.entries(doc.forms)) {
-		for (const operation of form.caseOperations ?? []) {
-			const row = byOperation.get(operation.uuid);
-			if (
-				row !== undefined &&
-				operationCaseType(doc, formUuid as Uuid, operation) === row.caseType
-			) {
-				prefixes.set(operation.uuid, row.prefix);
-			}
+	if (rows.length === 0 && history.length === 0) return prefixes;
+	const creates = [...keyedCreates(doc)];
+	const active = new Map(
+		creates.map((create) => [create.scope.operationUuid, create]),
+	);
+	const byNamespace = new Map<string, AdoptedKeyedCaseId>();
+	const isCurrent = (row: AdoptedKeyedCaseId, namespace: string) =>
+		active.get(row.operationUuid)?.localPrefix === namespace;
+	const witnessed = new Map(
+		history.map(({ wirePrefix, localPrefix }) => [wirePrefix, localPrefix]),
+	);
+	const wireOwners = new Map(witnessed);
+	const retired = new Map<string, string>();
+	for (const { wirePrefix, localPrefix } of history) {
+		if (wirePrefix === localPrefix || !retired.has(localPrefix))
+			retired.set(localPrefix, wirePrefix);
+	}
+	for (const row of rows) {
+		const previous = active.get(row.operationUuid);
+		const legacyUnchanged =
+			row.localPrefix === undefined &&
+			!witnessed.has(row.prefix) &&
+			previous?.hasOrigin === false &&
+			previous.scope.caseType === row.caseType;
+		const namespace =
+			row.localPrefix ??
+			witnessed.get(row.prefix) ??
+			(legacyUnchanged ? previous.localPrefix : row.prefix);
+		wireOwners.set(row.prefix, namespace);
+		const held = byNamespace.get(namespace);
+		if (
+			held === undefined ||
+			(isCurrent(row, namespace) && !isCurrent(held, namespace))
+		)
+			byNamespace.set(namespace, row);
+	}
+	const chosen = new Map<string, string>();
+	for (const { scope, localPrefix, derivedPrefix } of creates) {
+		let wire = chosen.get(localPrefix);
+		if (wire === undefined) {
+			const preferred =
+				byNamespace.get(localPrefix)?.prefix ??
+				(witnessed.get(derivedPrefix) === localPrefix
+					? derivedPrefix
+					: retired.get(localPrefix));
+			const available = (candidate: string) =>
+				!wireOwners.has(candidate) || wireOwners.get(candidate) === localPrefix;
+			wire =
+				preferred !== undefined && available(preferred)
+					? preferred
+					: derivedPrefix;
+			let salt = 0;
+			while (!available(wire))
+				wire = authoredCaseIdPrefix({
+					appId: doc.appId,
+					...scope,
+					retainedPrefix: JSON.stringify([
+						"HQ destination case key",
+						localPrefix,
+						derivedPrefix,
+						salt++,
+					]),
+				});
+			chosen.set(localPrefix, wire);
+			wireOwners.set(wire, localPrefix);
 		}
+		if (wire !== derivedPrefix) prefixes.set(scope.operationUuid, wire);
 	}
 	return prefixes;
+}
+
+export interface HqCaseKeyWire {
+	readonly wirePrefix: string;
+	readonly localPrefix: string;
+}
+
+export interface HqCaseKeyObservation extends HqCaseKeyWire {
+	readonly originalScope?: KeyedCaseScope;
+}
+
+/** The exact wire namespace the publisher writes, and its Preview identity. */
+export function keyedCaseObservationsForTarget(
+	doc: BlueprintDoc,
+	keyedCaseIds: readonly AdoptedKeyedCaseId[],
+	history?: readonly HqCaseKeyWire[],
+): ReadonlyMap<string, HqCaseKeyObservation> {
+	const overrides = keyedCaseIdPrefixesFor(doc, keyedCaseIds, history);
+	const observations = new Map<string, HqCaseKeyObservation>();
+	for (const {
+		scope,
+		derivedPrefix,
+		localPrefix,
+		hasOrigin,
+		hasPlacement,
+	} of keyedCreates(doc)) {
+		if (!hasPlacement) continue;
+		const wirePrefix = overrides.get(scope.operationUuid) ?? derivedPrefix;
+		observations.set(wirePrefix, {
+			wirePrefix,
+			localPrefix,
+			...(!hasOrigin && { originalScope: scope }),
+		});
+	}
+	return observations;
 }
 
 // ── Media paths ──────────────────────────────────────────────────────────
@@ -231,7 +375,9 @@ export type MediaPathRederivedReason =
 	/** It is in Nova's derived shape and is not this file's own derived path. */
 	| "names-another-file"
 	/** Only letter case tells it from a path of another file, and HQ's upload matches without case. */
-	| "differs-only-by-case";
+	| "differs-only-by-case"
+	/** The replacement keeps an independently installed name safe and unique. */
+	| "keeps-installations-distinct";
 
 const JR_FILE = "jr://file/";
 
@@ -455,11 +601,14 @@ interface AdoptedBaselineOwnershipInput {
  * for the prospective declaration and for recording its accepted birth. */
 export function adoptionFileRemovals(
 	source: HqAppSource,
-	prepared: Pick<PreparedExportBoundary, "doc" | "assets">,
+	prepared: Pick<
+		PreparedExportBoundary,
+		"doc" | "assets" | "lookupNaming" | "attachmentTarget"
+	>,
 ) {
 	return removedHqFiles(source.raw, {
 		published: publishedMediaFiles(
-			bulkUploadAssets(prepared.doc, prepared.assets),
+			projectedBulkUploadAssets(prepared.doc, prepared.assets, prepared),
 		),
 		recorded: null,
 	});
@@ -549,7 +698,11 @@ export function adoptedAppBaselineWrite(input: {
 			kind: "set",
 			files: nextHqMediaRecord({
 				published: publishedMediaFiles(
-					bulkUploadAssets(input.prepared.doc, input.prepared.assets),
+					projectedBulkUploadAssets(
+						input.prepared.doc,
+						input.prepared.assets,
+						input.prepared,
+					),
 				),
 				previous: null,
 				learned: input.mediaFiles,

@@ -81,7 +81,7 @@ class Published:
 
 
 @contextmanager
-def published(document, core_runner, configuration="minimum"):
+def published(document, core_runner, configuration="minimum", *, configure=None):
     """``document`` as Nova's first publish leaves it in HQ under ``configuration``, built."""
     from proof.hq import operations
     from proof.hq.check import hq_check
@@ -96,7 +96,10 @@ def published(document, core_runner, configuration="minimum"):
             " published."
         )
     export = document.exports[configuration]
-    with hq_check(export.configuration.hq()) as (unit, _):
+    hq_configuration = export.configuration.hq()
+    if configure is not None:
+        hq_configuration = configure(hq_configuration)
+    with hq_check(hq_configuration) as (unit, _):
         # One operation, its digest the document's: what HQ draws while it applies the publish (the app's id,
         # each media file's) is then this document's own and the same on every run.
         with unit.operation("formplayer:publish", document.id.encode()):
@@ -327,6 +330,32 @@ def generated_menu_icon(holder, scenario):
         assert (override in app.all_media_paths(lang="en")) == (form_carrier_language == "en")
         stored.clear()
         stored.update(app.to_json())
+
+    return change
+
+
+def translated_menu_icon_mount(holder, address, *, package_media_file):
+    """The App Strings editor can name an Android reference mount verbatim."""
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+
+    key = "modules.m0.icon"
+
+    def change(stored):
+        app = operations.held_app(holder.unit, holder.app_id)
+        if package_media_file:
+            ordinary = app.modules[0].media_image["en"]
+            translated = "jr://file/commcare/media/" + address.removeprefix("jr://media/")
+            app.multimedia_map[translated] = app.multimedia_map[ordinary]
+            app.modules[0].forms[0].media_image["en"] = translated
+            app.save()
+        author = Authoring(holder.unit, {}, holder.document.id, operation=holder.unit.operation)
+        _pages.save_ui_translations(author, holder.app_id, {"en": {key: address}})
+        saved = operations.held_app(holder.unit, holder.app_id)
+        assert saved.translations["en"][key] == address
+        stored.clear()
+        stored.update(saved.to_json())
 
     return change
 

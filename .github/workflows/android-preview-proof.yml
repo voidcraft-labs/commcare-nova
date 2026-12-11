@@ -1,0 +1,204 @@
+name: Android Preview proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      emulator:
+        description: Run the signed Preview journey through an installed Android companion
+        type: boolean
+        default: true
+      nativeNavigation:
+        description: Run the pinned CommCare Android navigation image proof
+        type: boolean
+        default: false
+
+      nativeCaseNames:
+        description: Run the pinned CommCare connection name proof on Android 23
+        type: boolean
+        default: false
+      nativeCasePropertyNames:
+        description: Run the pinned CommCare case property name proof on Android 23
+        type: boolean
+        default: false
+      nativeNewerCaseNames:
+        description: Run the pinned CommCare connection name proof on Android 29 and 35
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-preview-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-preview:
+    if: ${{ (!inputs.nativeNavigation && !inputs.nativeCaseNames && !inputs.nativeCasePropertyNames && !inputs.nativeNewerCaseNames) || inputs.emulator }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-36
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: 8.14.4
+      - name: Test the companion with native parcel and attachment fixtures
+        run: gradle --no-daemon --max-workers=2 -p android-preview :testDebugUnitTest :assembleDebug
+      - uses: actions/setup-node@v7
+        if: inputs.emulator
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install the pinned JavaScript runtime dependencies
+        if: inputs.emulator
+        run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+      - name: Build the Android companion and external proof handler
+        if: inputs.emulator
+        run: |
+          gradle --no-daemon --max-workers=2 -p android-preview \
+            -PnovaPreviewOrigin=http://127.0.0.1:3000 :assembleDebug :proof-handler:assembleDebug
+      - name: Enable the hosted emulator
+        if: inputs.emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Round trip synthetic replies through the real Android activity
+        if: inputs.emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash scripts/ci/prove-android-preview-device.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-preview-proof
+          path: |
+            android-preview/build/reports/tests/
+            e2e/playwright-report/
+            ${{ runner.temp }}/nova-android-preview/
+
+  native-navigation:
+    if: inputs.nativeNavigation || inputs.nativeCaseNames || inputs.nativeCasePropertyNames || inputs.nativeNewerCaseNames
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-37.0 platforms;android-36 build-tools;35.0.0
+      - id: runtime
+        uses: ./.github/actions/proof-android-runtime
+        with:
+          build: 'true'
+          checks: 'false'
+          label: device-navigation-and-case-names
+      - name: Compile the pinned app and its instrumentation test
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        run: |
+          set -euo pipefail
+          version="$(jq -r .gradle.version proof/android/toolchain.json)"
+          where="$RUNTIME/commcare-android/app/instrumentation-tests/src/org/commcare"
+          cp proof/android/NavigationImageDeviceTest.java proof/android/BasicCaseIndexDeviceTest.java proof/android/CasePropertyNameDeviceTest.java \
+            proof/android/NewerAndroidIndexNameDeviceTest.java "$where/"
+          export GRADLE_USER_HOME="$RUNTIME/gradle-home"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          TZ=UTC "$RUNTIME/gradle-dist/gradle-$version/bin/gradle" --no-daemon --no-configuration-cache --max-workers=2 \
+            -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+            --dependency-verification strict -I "$GITHUB_WORKSPACE/proof/android/reader.init.gradle" \
+            -p "$RUNTIME/commcare-android" :app:assembleCommcareDebug :app:assembleCommcareDebugAndroidTest
+      - name: Enable the hosted emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Inflate a real media bitmap on the application main thread
+        if: inputs.nativeNavigation
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash proof/android/navigation-image-device.sh
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.nativeNavigation
+        with:
+          name: native-navigation-image-receipt
+          path: ${{ runner.temp }}/nova-native-navigation
+      - name: Open case forms through the minimum supported Android parser
+        if: inputs.nativeCaseNames
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        with:
+          api-level: 23
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash proof/android/basic-index-device.sh
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.nativeCaseNames
+        with:
+          name: native-basic-link-parser-receipt
+          path: ${{ runner.temp }}/nova-native-connection-names
+      - name: Open case property forms through the minimum supported Android parser
+        if: inputs.nativeCasePropertyNames
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        with:
+          api-level: 23
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash proof/android/case-property-name-device.sh
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.nativeCasePropertyNames
+        with:
+          name: native-case-property-name-receipt
+          path: ${{ runner.temp }}/nova-native-case-property-names
+      - name: Open case forms through the Android 29 parser
+        if: inputs.nativeNewerCaseNames
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        with:
+          api-level: 29
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash proof/android/newer-index-name-device.sh
+      - name: Open case forms through the Android 35 parser
+        if: always() && inputs.nativeNewerCaseNames
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUNTIME: ${{ steps.runtime.outputs.runtime }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash proof/android/newer-index-name-device.sh
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.nativeNewerCaseNames
+        with:
+          name: native-newer-connection-name-receipt
+          path: ${{ runner.temp }}/nova-newer-connection-names

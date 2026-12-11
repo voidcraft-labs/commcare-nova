@@ -4,8 +4,12 @@ import {
 	type CaseListConfig,
 	type ColumnCommonSlots,
 	calculatedColumn,
+	caseListOrderPlan,
 	emptyCaseListConfig,
+	NAMED_TILE_SLOTS,
 	plainColumn,
+	type Uuid,
+	workerCalculatedListSorts,
 } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
 import { javaRosaPointDistance } from "@/lib/preview/xpath/javaRosaGeo";
@@ -103,8 +107,8 @@ describe("columnsReadHere", () => {
 		return {
 			...emptyCaseListConfig(),
 			columns,
-			listColumnOrder: order,
-			detailColumnOrder: order,
+			listColumnOrder: [...order],
+			detailColumnOrder: [...order],
 			...(tile === undefined ? {} : { tile }),
 		};
 	}
@@ -122,6 +126,129 @@ describe("columnsReadHere", () => {
 			parts: [{ kind: "here" }, term(literal(" (you)"))],
 		});
 		expect(columnsReadHere(config([nested]), "list")).toBe(true);
+	});
+
+	it("requests position only if the named tile keeps the location calculation", () => {
+		const columns = NAMED_TILE_SLOTS.map((_, index) =>
+			plainColumn(uuid(), "case_name", `Name ${index}`),
+		);
+		const named = config(columns, {
+			...TILE,
+			namedSlots: Object.fromEntries(
+				NAMED_TILE_SLOTS.map((slot, index) => [slot, columns[index].uuid]),
+			) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+		});
+		const offTile = calculatedColumn(
+			uuid(),
+			"Off-tile position",
+			{ kind: "here" },
+			{
+				visibleInDetail: false,
+			},
+		);
+		named.columns.push(offTile);
+		named.listColumnOrder.push(offTile.uuid);
+		named.detailColumnOrder.push(offTile.uuid);
+		expect(columnsReadHere(named, "list")).toBe(false);
+
+		const distant = uuid();
+		const fixed = uuid();
+		named.calculatedSorts = [
+			{
+				uuid: distant,
+				priority: 0,
+				direction: "asc",
+				expression: { kind: "here" },
+			},
+			{
+				uuid: fixed,
+				priority: 1,
+				direction: "asc",
+				expression: term(literal("fixed")),
+			},
+		];
+		named.savedNamedTileSortRows = [...Array<Uuid>(9).fill(distant), fixed];
+		const options = {
+			mediaOn: false,
+			calculatedType: () => undefined,
+			expressionText: () => "",
+		};
+		const native = caseListOrderPlan(named, [], options);
+		expect(native.calculations.map(({ order }) => order)).toEqual([9, 10]);
+		expect(
+			workerCalculatedListSorts(named, native).map(({ sort }) => sort.uuid),
+		).toEqual([fixed]);
+		expect(
+			columnsReadHere(named, "list", {
+				...native,
+				calculations: workerCalculatedListSorts(named, native),
+			}),
+		).toBe(false);
+		const plainWorkerPlan = caseListOrderPlan(
+			{ ...named, tile: undefined },
+			[],
+			options,
+		);
+		expect(columnsReadHere(named, "list", plainWorkerPlan)).toBe(true);
+		// Adding a constant tiebreaker at the end does not move the two
+		// existing calculations out of their original lexical rank boundary.
+		named.columns[0].sort = { direction: "asc", priority: 2 };
+		const withTiebreaker = caseListOrderPlan(named, [], options);
+		expect(withTiebreaker.calculations.map(({ order }) => order)).toEqual([
+			9, 10,
+		]);
+		expect(withTiebreaker.fields[0].rule?.order).toBe(11);
+		expect(
+			workerCalculatedListSorts(named, withTiebreaker).map(
+				({ sort }) => sort.uuid,
+			),
+		).toEqual([fixed]);
+	});
+
+	it("reintroduces a saved named tile Sort by choice when the author moves it ahead", () => {
+		const columns = NAMED_TILE_SLOTS.map((_, index) =>
+			plainColumn(uuid(), "case_name", `Name ${index}`),
+		);
+		const age = plainColumn(uuid(), "age", "Age", {
+			visibleInList: false,
+			visibleInDetail: false,
+			sort: { direction: "asc", priority: 0, label: "Age", menuPosition: 0 },
+		});
+		const zone = plainColumn(uuid(), "zone", "Zone", {
+			visibleInList: false,
+			visibleInDetail: false,
+			sort: { direction: "desc", priority: 1, label: "Zone", menuPosition: 1 },
+		});
+		const named = config([...columns, age, zone], {
+			...TILE,
+			namedSlots: Object.fromEntries(
+				NAMED_TILE_SLOTS.map((slot, index) => [slot, columns[index].uuid]),
+			) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+		});
+		named.savedNamedTileSortRows = [age.uuid, age.uuid, zone.uuid];
+		const options = {
+			mediaOn: false,
+			calculatedType: () => undefined,
+			expressionText: () => "",
+		};
+		const original = caseListOrderPlan(named, [], options);
+		expect(original.savedRows).toEqual([2, 2, 3]);
+		age.sort = { direction: "asc", priority: 0, label: "Age", menuPosition: 1 };
+		zone.sort = {
+			direction: "desc",
+			priority: 1,
+			label: "Zone",
+			menuPosition: 0,
+		};
+		const edited = caseListOrderPlan(named, [], options);
+		expect(edited.savedRows).toBeUndefined();
+		expect(edited.introductionOrders).toEqual([3]);
+		expect(
+			edited.carriers.map(({ rule }) => [rule.label?.text, rule.order]),
+		).toEqual([
+			["Zone", 3],
+			["Age", 2],
+		]);
 	});
 
 	it("follows what each screen shows", () => {

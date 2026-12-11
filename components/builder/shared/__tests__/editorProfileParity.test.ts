@@ -35,26 +35,32 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 	NEW_APP_SETTINGS,
+	SEARCH_CHOICE_EXPRESSION_SLOTS,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
 	actingUser,
 	activeRowScope,
+	admitsCallAt,
+	CALL_ROWS,
 	type Expression,
 	type ExpressionContext,
 	type ExpressionSlotRef,
 	eq,
 	expressionContextAtPath,
+	functionCallSeed,
 	type LookupTypeIndex,
 	literal,
 	matchAll,
 	matchesPattern,
+	offeredCalls,
 	prop,
 	sessionContext,
 	slotContext,
 	tableColumn,
 	tableLookup,
 	term,
+	unowned,
 } from "@/lib/domain/expression";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 import { proseText } from "@/lib/domain/prose";
@@ -65,6 +71,7 @@ import {
 } from "@/lib/domain/referenceSlots";
 import { editorAxesForSlot, editorAxesOf } from "../editorAxes";
 import { caseDataInScope } from "../editorSchemas";
+import { isAuthorableExpressionKind } from "../expressionEditorSchemas";
 import type { EditorLookupTableDecl } from "../lookupTablePresentation";
 
 const TABLE: LookupTableId = lookupTableIdSchema.parse(
@@ -97,6 +104,7 @@ const MIXED = testUuid("parity-mixed");
 const FOLLOWUP = testUuid("parity-followup");
 const REGISTER = testUuid("parity-register");
 const CASE_PICK = testUuid("parity-case-pick");
+const QUERY_PICK = testUuid("parity-query-pick");
 const TABLE_PICK = testUuid("parity-table-pick");
 const VISIT_NOTE = testUuid("parity-visit-note");
 const ANDROID_APP = testUuid("parity-android-app");
@@ -122,6 +130,8 @@ const PROJECT_SEARCH_PARAMETER = testUuid("parity-project-search-parameter");
 const UPDATE = testUuid("parity-update");
 const RUNTIME = testUuid("parity-runtime");
 const CREATE = testUuid("parity-create");
+const LOOKUP_EXTRA = testUuid("parity-lookup-extra");
+const CHOICE_INPUT = testUuid("parity-choice-input");
 
 function updateOperation(uuid: typeof UPDATE): CaseOperation {
 	return {
@@ -306,7 +316,38 @@ function fixture(): BlueprintDoc {
 							"visit_note",
 							{ options: LOOKUP_OPTIONS },
 						),
+						simpleSearchInputDef(
+							CHOICE_INPUT,
+							"service",
+							"Service",
+							"select",
+							"visit_note",
+							{
+								options: {
+									kind: "query",
+									tableId: TABLE,
+									rows: { kind: "table-rows", tableId: TABLE, where: [] },
+									rowLabel: term(tableColumn(TABLE, COLUMN)),
+									rowValue: term(tableColumn(TABLE, COLUMN)),
+									rowSort: term(tableColumn(TABLE, COLUMN)),
+								},
+							},
+						),
 					],
+					deviceLookup: {
+						action: "org.example.LOOKUP",
+						label: "Look up",
+						resultHeading: "Match",
+						resultFormula: term(literal("key")),
+						extras: [
+							{
+								name: "visit",
+								uuid: LOOKUP_EXTRA,
+								formula: term(literal("x")),
+							},
+						],
+						responses: ["result"],
+					},
 					searchFilters: [
 						{
 							uuid: SEARCH_FILTER,
@@ -336,6 +377,23 @@ function fixture(): BlueprintDoc {
 								id: "clinic",
 								kind: "single_select",
 								optionsSource: LOOKUP_OPTIONS,
+							}),
+							f({
+								uuid: QUERY_PICK,
+								id: "offered_service",
+								kind: "multi_select",
+								optionsSource: {
+									kind: "query",
+									rows: { kind: "cases", source: "casedb", where: [] },
+									rowLabel: {
+										kind: "term",
+										term: { kind: "prop", property: "case_name" },
+									},
+									rowValue: {
+										kind: "term",
+										term: { kind: "prop", property: "case_id" },
+									},
+								},
 							}),
 							f({ uuid: VISIT_NOTE, id: "note", kind: "text" }),
 							f({
@@ -418,7 +476,34 @@ function operationSlots(
 		{ entity: "form", uuid: form, slot: "case_operation_condition", member },
 		{ entity: "form", uuid: form, slot: "case_operation_name", member },
 		{ entity: "form", uuid: form, slot: "case_operation_rename", member },
+		{
+			entity: "form",
+			uuid: form,
+			slot: "case_operation_rename_condition",
+			member,
+		},
+		{
+			entity: "form",
+			uuid: form,
+			slot: "case_operation_retype_expression",
+			member,
+		},
+		{
+			entity: "form",
+			uuid: form,
+			slot: "case_operation_retype_condition",
+			member,
+		},
+
 		{ entity: "form", uuid: form, slot: "case_operation_owner", member },
+		{ entity: "form", uuid: form, slot: "case_operation_modified_at", member },
+		{ entity: "form", uuid: form, slot: "case_operation_modified_by", member },
+		{
+			entity: "form",
+			uuid: form,
+			slot: "case_operation_guard_type_expression",
+			member: { operationUuid, guard: "type" },
+		},
 		{
 			entity: "form",
 			uuid: form,
@@ -472,6 +557,12 @@ const SLOTS: readonly ExpressionSlotRef[] = [
 		entity: "form",
 		uuid: REGISTER,
 		slot: "case_operation_type_condition",
+		member: { operationUuid: CREATE },
+	},
+	{
+		entity: "form",
+		uuid: REGISTER,
+		slot: "case_operation_type_expression",
 		member: { operationUuid: CREATE },
 	},
 	{
@@ -646,12 +737,19 @@ describe("the editor's axes are the slot's profile", () => {
 					admits(context, probe(context, term(tableColumn(TABLE, COLUMN)))),
 				).toBe(true);
 
-			// The owner values: only a case change's owner.
-			if (!condition)
-				expect(admits(context, actingUser()), "an owner value").toBe(
+			// The owner values: only a case change's owner. The submitting
+			// worker: its owner and the worker it records.
+			if (!condition) {
+				expect(admits(context, actingUser()), "the submitting worker").toBe(
+					axes.actingUser,
+				);
+				expect(admits(context, unowned()), "an owner value").toBe(
 					axes.ownerValues,
 				);
-			else expect(axes.ownerValues).toBe(false);
+			} else {
+				expect(axes.ownerValues).toBe(false);
+				expect(axes.actingUser).toBe(false);
+			}
 
 			if (condition) {
 				// A pattern match: only where the device's Pattern engine runs it.
@@ -660,6 +758,29 @@ describe("the editor's axes are the slot's profile", () => {
 					"a pattern match",
 				).toBe(axes.patternMatching === true);
 			}
+		},
+	);
+
+	// A function: the card's menu offers a stored call exactly where the
+	// gate admits its seed, and the kind menu offers the function card
+	// exactly where it offers one.
+	it.each(SLOTS.map((ref) => [label(ref), ref] as const))(
+		"offers each function of %s exactly where the gate admits it",
+		(_name, ref) => {
+			const built = editorAxesForSlot(doc, ref, LOOKUP_TYPES, TABLES);
+			if (built === undefined) throw new Error("the fixture owns this slot");
+			const { context } = built;
+			const admits = admitsCallAt(context);
+			const offered = new Set(
+				offeredCalls(context, admits).map((offer) => offer.name),
+			);
+			for (const [name] of CALL_ROWS)
+				expect(offered.has(name), `${name}`).toBe(
+					admits(functionCallSeed(name)),
+				);
+			expect(
+				isAuthorableExpressionKind("call", { expressionContext: context }),
+			).toBe(offered.size > 0);
 		},
 	);
 
@@ -748,13 +869,71 @@ describe("the editor's axes are the slot's profile", () => {
 			slot,
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(editor?.reference.validPaths).toContain("/data/note");
+		expect(editor?.reference?.validPaths).toContain("/data/note");
 		expect(editor?.check("#form/note")).toEqual([]);
 		expect(editor?.check("#form/missing")).not.toEqual([]);
 		expect(
 			parseFormExpressionForSlot(doc, slot, "#form/note", "unavailable"),
 		).toMatchObject({ ok: true, expression: ANDROID_APP_VALUE });
 	});
+
+	// Form-logic slots a case list edits: a device lookup's returned key and
+	// extras are the card editor's over the slot's own context
+	// (`case-list-config/canvas/CaseListDeviceLookupSetting.tsx`), and a
+	// Search field's calculated choices are XPath fields over it
+	// (`case-list-config/inspector/SearchInputEditor.tsx`), one per part the
+	// domain names.
+	const caseListFormLogic: readonly ExpressionSlotRef[] = [
+		{ entity: "module", uuid: CASE_FIRST, slot: "device_lookup_result_key" },
+		{
+			entity: "module",
+			uuid: CASE_FIRST,
+			slot: "device_lookup_extra_value",
+			member: { extraUuid: LOOKUP_EXTRA },
+		},
+		...Object.values(SEARCH_CHOICE_EXPRESSION_SLOTS).map(
+			(slot): ExpressionSlotRef => ({
+				entity: "module",
+				uuid: CASE_FIRST,
+				slot,
+				member: { searchInputUuid: CHOICE_INPUT },
+			}),
+		),
+	];
+	it.each(caseListFormLogic.map((ref) => [label(ref), ref] as const))(
+		"edits %s in form logic over the slot's own context",
+		(_name, ref) => {
+			const built = editorAxesForSlot(doc, ref, LOOKUP_TYPES, TABLES);
+			expect(built?.context.ruleSet).toBe("form");
+			expect(built?.context).toEqual(slotContext(doc, ref, LOOKUP_TYPES));
+			expect(
+				buildExpressionEditorContext(doc, ref, LOOKUP_CONTEXT_UNAVAILABLE),
+			).toBeDefined();
+		},
+	);
+
+	const choicePaths = [
+		["choice_rows", "instance('casedb')/casedb/case"],
+		["choice_row_label", "case_name"],
+		["choice_row_value", "@case_id"],
+		["choice_row_sort", "case_name"],
+	] as const;
+	it.each(choicePaths)(
+		"binds %s in the choice editor and its validator",
+		(name, path) => {
+			const slot = { entity: "field", uuid: QUERY_PICK, slot: name } as const;
+			expect(slotContext(doc, slot, LOOKUP_TYPES)?.ruleSet).toBe("form");
+			const editor = buildExpressionEditorContext(
+				doc,
+				slot,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(editor?.check(path)).toEqual([]);
+			expect(
+				parseFormExpressionForSlot(doc, slot, path, "unavailable"),
+			).toMatchObject({ ok: true });
+		},
+	);
 
 	it("covers every record slot the reference tables declare", () => {
 		const declared = new Set<string>(
@@ -780,6 +959,8 @@ describe("the editor's axes are the slot's profile", () => {
 		// card's formula editor over the form-logic profile read at entry
 		// (`case-operations/OpeningCasesSection.tsx`).
 		const formLogic = new Set<string>([
+			...choicePaths.map(([slot]) => slot),
+			...caseListFormLogic.map(({ slot }) => slot),
 			"form_selection_source",
 			"form_entry_value",
 			"form_open_condition",

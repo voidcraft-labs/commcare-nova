@@ -186,7 +186,7 @@ def authored_project(document, publication, *, configure=None):
 
 
 @contextmanager
-def project(document, configuration="minimum", *, web_apps=True, case_list_map=None):
+def project(document, configuration="minimum", *, web_apps=True, case_list_map=None, configure=None):
     """``document`` as Nova's first publish leaves it in a project space that has Web Apps.
 
     With ``web_apps`` false the project space is the document's
@@ -214,6 +214,8 @@ def project(document, configuration="minimum", *, web_apps=True, case_list_map=N
         )
     export = document.exports[configuration]
     held = export.configuration.hq()
+    if configure is not None:
+        held = configure(held)
     if case_list_map is not None:
         flags = held.flags | {"CASE_LIST_MAP"} if case_list_map else held.flags - {"CASE_LIST_MAP"}
         held = replace(held, flags=flags)

@@ -64,6 +64,22 @@ export function choiceLayoutForPlatform(
 	return layout;
 }
 
+/** Web Apps' checkbox and radio entries send a label's first matching
+ * position. Other entry types send the selected row's position directly. */
+export function webChoiceWidgetUsesLabels(
+	field: SingleSelectField | MultiSelectField,
+): boolean {
+	const layout = choiceLayoutForPlatform(field, "web-apps");
+	if (layout?.kind === "headings") return false;
+	return (
+		field.kind === "multi_select" ||
+		(layout?.kind !== "dropdown" &&
+			layout?.kind !== "search" &&
+			layout?.kind !== "buttons" &&
+			layout?.kind !== "row-without-label")
+	);
+}
+
 /** The kind has the slot structurally. A sender and its receiver still
  * depend on which entry the selected platform actually constructs. */
 export function canOfferDisplaySetting(

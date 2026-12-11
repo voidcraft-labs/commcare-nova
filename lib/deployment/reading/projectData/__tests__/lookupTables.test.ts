@@ -20,6 +20,7 @@ import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourc
 import { mintingResolver } from "@/lib/commcare/reader/identity";
 import type { ReadOutcome } from "@/lib/commcare/reader/types";
 import type { BlueprintDoc } from "@/lib/domain";
+import { tableColumn } from "@/lib/domain/expression";
 import {
 	type LookupColumnId,
 	type LookupTableId,
@@ -60,6 +61,7 @@ import {
 	type LookupTableStanding,
 	lookupTableFindings,
 	lookupTableStanding,
+	managedLookupContentOf,
 	readerLookupCatalog,
 	readingLookupSnapshot,
 	resolveLookupBindings,
@@ -191,7 +193,7 @@ function withCell(
 	rows: readonly HqFixtureRow[],
 	index: number,
 	field: string,
-	value: string | undefined,
+	value: HqFixtureRow["fields"][string] | undefined,
 ) {
 	return rows.map((row, at) => {
 		if (at !== index) return row;
@@ -452,7 +454,7 @@ describe("lookupTableFindings", () => {
 		expect(fielded(["code", "locations"])).toEqual([]);
 	});
 
-	it("finds a field CommCare HQ's answer names twice, once, as something to change there", async () => {
+	it("keeps each duplicated native declaration in its exact order", async () => {
 		// The retained list with `plain`'s fields as the lookup table API
 		// saves a list it is sent (`resources/v0_1.py::obj_create`): `code`
 		// twice and `name` three times, read by the production reader.
@@ -466,12 +468,15 @@ describe("lookupTableFindings", () => {
 		const table = crafted.find((one) => one.tag === "plain");
 		if (table === undefined) throw new Error("the crafted list lost plain");
 		expect(table.fields).toEqual(["code", "name", "code", "name", "name"]);
-		const findings = lookupTableFindings(readOf(table, plainRows));
-		expect(names(findings)).toEqual([
-			["table-field-repeated", "plain (the field code)"],
-			["table-field-repeated", "plain (the field name)"],
+		const read = readOf(table, plainRows);
+		expect(lookupTableFindings(read)).toEqual([]);
+		expect(read.canonical.source?.fieldLayout).toEqual(
+			table.fields.map((name) => ({ name, properties: [] })),
+		);
+		expect(managedLookupContentOf(table, plainRows).fields).toEqual([
+			"code",
+			"name",
 		]);
-		expect(findings[0]).toMatchObject({ standing: "fix-in-hq", subject: null });
 	});
 
 	it("names each field holding a character XML cannot carry, beside the other findings", () => {
@@ -491,13 +496,15 @@ describe("lookupTableFindings", () => {
 		expect(findings[0]).toMatchObject({ standing: "fix-in-hq", subject: null });
 	});
 
-	it("finds a table with no field, which a field added in CommCare HQ settles, with or without rows", () => {
+	it("keeps the inventory of a fieldless table so formulas can count its rows", () => {
 		for (const rows of [[], plainRows]) {
 			const findings = lookupTableFindings(
-				plain({ table: { fields: [] }, rows }),
+				plain({
+					table: { fields: [] },
+					rows: rows.map((row) => ({ ...row, fields: {} })),
+				}),
 			);
-			expect(names(findings)).toEqual([["table-has-no-fields", "plain"]]);
-			expect(findings[0]).toMatchObject({ standing: "fix-in-hq" });
+			expect(findings).toEqual([]);
 		}
 	});
 });
@@ -550,6 +557,53 @@ describe("lookupTableStanding", () => {
 			}).kind,
 		).toBe("same-equal");
 	});
+
+	it.each(["field", "attribute"] as const)(
+		"reviews a sibling-mapped HQ table when only a dormant %s changed",
+		(kind) => {
+			const existing = equalPlain();
+			const dormant = (
+				value: string,
+			): NonNullable<LookupFixtureRow["dormant"]> =>
+				kind === "field"
+					? { fields: { older: [{ value, properties: {} }] }, attributes: {} }
+					: { fields: {}, attributes: { older: value } };
+			const project = {
+				...existing,
+				rows: existing.rows.map((row, index) =>
+					index === 0 ? { ...row, dormant: dormant("before") } : row,
+				),
+			};
+			const source = (value: string) => {
+				const data = dormant(value);
+				return plain({
+					rows: plainRows.map((row, index) =>
+						index === 0
+							? {
+									...row,
+									fields: { ...row.fields, ...data.fields },
+									itemAttributes: { ...row.itemAttributes, ...data.attributes },
+								}
+							: row,
+					),
+				});
+			};
+			const options = {
+				siblings: [
+					{
+						...sibling(existing.table, plainTable.id),
+						jsonDestination: true as const,
+					},
+				],
+			};
+			expect(standingOf(source("before"), project, options).kind).toBe(
+				"same-equal",
+			);
+			const review = choiceOf(standingOf(source("after"), project, options));
+			expect(review.differs).toEqual(["rows"]);
+			expect(review.options["use-commcare-hq"].offered).toBe(true);
+		},
+	);
 
 	it("never offers CommCare HQ's table over one another project space manages, whoever asks", () => {
 		const existing = equalPlain(origin("other-space", "commcare-hq"));
@@ -1340,6 +1394,36 @@ describe("readingLookupSnapshot", () => {
 		]);
 	});
 
+	it("keeps a restored value detail with the occurrence that holds it", () => {
+		const read = plain({
+			rows: withCell(plainRows, 0, "name", [
+				{ value: "Clinic", properties: { zone: " valley " } },
+			]),
+		});
+		const data = gather([read]);
+		const binding = bindingOf(data, "plain");
+		const snapshot = readingLookupSnapshot(data, PLAIN_READS);
+		expect(
+			snapshot.definitions[0].columns.find(
+				(column) => column.id === binding.columns.name,
+			)?.properties,
+		).toBeUndefined();
+		expect(snapshot.rowsByTable.get(binding.tableId)?.[0].occurrences).toEqual({
+			[binding.columns.name]: [
+				{
+					text: "Clinic",
+					properties: {},
+					restoredAttributes: { zone: " valley " },
+				},
+			],
+		});
+		expect(
+			snapshot.rowsByTable.get(binding.tableId)?.[1].occurrences,
+		).toMatchObject({
+			[binding.columns.name]: [{ properties: {} }],
+		});
+	});
+
 	it("holds a table bound as it stands with the Project's definition and rows", () => {
 		const existing = equalPlain();
 		const data = gather([plain()], {
@@ -1764,6 +1848,106 @@ describe("projectDataReview", () => {
 			review(repeatedData, PLAIN_READS, EMPTY_DOC).tables[0].choice?.options[
 				"use-project"
 			],
+		).toEqual({ offered: true, goneColumns: [], retypedColumns: [] });
+	});
+
+	it("withdraws use-project where the Project's table, managed in another project space, would leave a question's choices to an index no read showed", () => {
+		/* The second row of a table indexed on `province` is the one with a
+		 * blank code; unindexed it is `B`. CommCare HQ's table API never says
+		 * which, and the reading reads indexes only from its own project space,
+		 * so this table, managed from `district-office`, never comes in as it
+		 * stands: no reading raises the index finding (choiceFindings.test.ts). */
+		const district = (index: LookupColumn["index"]) =>
+			projectTable(
+				"plain",
+				[column("code"), column("name"), column("province")].map((each) => ({
+					...each,
+					...(index === undefined ? {} : { index }),
+				})),
+				[
+					{ code: "A", name: "Alpha", province: "a" },
+					{ code: "B", name: "Beta", province: "c" },
+					{ code: "", name: "Gamma", province: "b" },
+				],
+				origin("district-office", "commcare-hq"),
+			);
+		const secondRow = (binding: LookupTableBinding) =>
+			buildDoc({
+				appName: "Clinics",
+				modules: [
+					{
+						name: "Survey",
+						forms: [
+							{
+								name: "Visit",
+								type: "survey",
+								fields: [
+									f({
+										kind: "single_select",
+										id: "clinic",
+										label: proseText("Clinic"),
+										optionsSource: {
+											kind: "query",
+											rows: {
+												kind: "table-rows",
+												tableId: binding.tableId,
+												where: [
+													{ kind: "term", term: { kind: "literal", value: 2 } },
+												],
+											},
+											rowLabel: {
+												kind: "term",
+												term: tableColumn(
+													binding.tableId,
+													binding.columns.name,
+												),
+											},
+											rowValue: {
+												kind: "term",
+												term: tableColumn(
+													binding.tableId,
+													binding.columns.code,
+												),
+											},
+										},
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
+		const unread = gather([plain()], { tables: [district("unobserved")] });
+		const [table] = review(
+			unread,
+			PLAIN_READS,
+			secondRow(bindingOf(unread, "plain")),
+		).tables;
+		expect(table.standing).toBe("choice");
+		expect(table.choice?.options).toEqual({
+			"use-commcare-hq": {
+				offered: false,
+				why: "managed-elsewhere",
+				name: "district-office",
+			},
+			"use-project": {
+				offered: false,
+				why: "fails-a-project-space-rule",
+				name: null,
+			},
+		});
+		expect(resolveTableChoices([table], { plain: "use-project" })).toEqual({
+			ok: false,
+			missing: [],
+			notOffered: ["plain"],
+			unknown: [],
+		});
+
+		/* The same table whose indexes are known is offered as it stands. */
+		const known = gather([plain()], { tables: [district(undefined)] });
+		expect(
+			review(known, PLAIN_READS, secondRow(bindingOf(known, "plain"))).tables[0]
+				.choice?.options["use-project"],
 		).toEqual({ offered: true, goneColumns: [], retypedColumns: [] });
 	});
 

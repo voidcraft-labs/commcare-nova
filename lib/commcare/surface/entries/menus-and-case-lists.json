@@ -132,7 +132,7 @@
 		],
 		"valueClass": "advanced-module",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: derived, never chosen: a module is emitted as advanced where a create one of its forms makes is carried by an after-submit link into a form of the new case's type and a basic form would give that case no session value, or where its kind is held (`Module.heldKind`, which the publish that first sends it advanced records, so a module that no longer needs it stays advanced), and no kind blocker holds (`lib/domain/advancedModule.ts::advancedKindBlockers`: several cases chosen, forms reading the search, a parent selection linked under two index names); no `parent_select`",
+		"dispositionCell": "**HELD**: derived, never chosen: a module is emitted as advanced where a create one of its forms makes is carried by an after-submit link into a form of the new case's type and a basic form would give that case no session value, or where its kind is held (`Module.heldKind`, which the publish that first sends it advanced records, so a module that no longer needs it stays advanced), and no kind blocker holds (`lib/domain/advancedModule.ts::advancedKindBlockers`: several cases chosen, a Basic opening search that would be lost on promotion, a parent selection linked under two index names); no `parent_select`",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -151,47 +151,14 @@
 		"gates": []
 	},
 	{
-		"id": "menus-and-case-lists/advanced-module-nova-would-write-as-a-basic-one",
-		"area": "menus-and-case-lists",
-		"section": "Module types",
-		"item": "`AdvancedModule` whose forms read the search or whose implicit parent chain has no supported selection",
-		"surfaceKeys": [
-			"parser:MenuParser/command",
-			"parser:MenuParser/command@id",
-			"parser:MenuParser/display",
-			"parser:MenuParser/menu",
-			"parser:MenuParser/menu@id",
-			"parser:MenuParser/text",
-			"parser:SuiteParser/menu",
-			"parser:TextParser/locale",
-			"parser:TextParser/locale@id",
-			"parser:TextParser/text",
-			"schema:AdvancedModule"
-		],
-		"valueClass": "advanced-with-a-kind-blocker",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: an advanced module `lib/domain/advancedModule.ts::advancedKindBlockers` keeps Nova from writing advanced",
-		"subject": "advanced-menus",
-		"owner": "forms-and-case-management",
-		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
-		},
-		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
-		},
-		"gates": []
-	},
-	{
 		"id": "menus-and-case-lists/advanced-manual-load-with-an-exact-parent-link",
 		"area": "menus-and-case-lists",
 		"section": "Module types",
-		"item": "An Advanced menu's manual case loads all follow one exact link among several names",
+		"item": "An Advanced menu's manual case loads agree on the exact connection from the preceding choice",
 		"surfaceKeys": ["schema:AdvancedModule.case_type"],
 		"valueClass": "advanced-manual-load-with-a-pinned-parent-link",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the two-step root Advanced entry keeps the exact link every form uses between its two manual choices. Another form can create the same record type under a different link name.",
+		"dispositionCell": "**HELD**: the entry keeps the last manual load's exact connection to the preceding choice. Other apps can write cases with this connection, and forms in this app can write other connections between the same record types.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -200,7 +167,7 @@
 			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "The second Advanced load keeps its exact reference_id.",
+			"cell": "The Advanced load keeps its exact reference_id.",
 			"markers": []
 		},
 		"gates": []
@@ -209,21 +176,20 @@
 		"id": "menus-and-case-lists/advanced-inline-search-without-entry-query",
 		"area": "menus-and-case-lists",
 		"section": "Module types",
-		"item": "Opening a root Advanced form with inline Search that offers a prompt, including when Search starts automatically",
+		"item": "A root Advanced menu with inline Search configured, including excluded prompts and default Search",
 		"surfaceKeys": ["schema:AdvancedModule"],
 		"valueClass": "root-advanced-inline-search-does-not-start",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ saves the inline Search but its Advanced form entry cannot open it.",
-		"subject": "advanced-menus",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ saves the Search settings, then builds the opening entry as ordinary Advanced case selections. The entry omits the Search query even when Search starts automatically. A post-entry case sync cannot choose a record from Search results."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the Advanced menu and Search settings keep their saved values. The entry selects from the restore and checks the last chosen case for sync.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
 		"emission": {
-			"cell": "HQ emits Advanced case selections without the Search query.",
+			"cell": "An Advanced case selection and its case claim, with no opening Search query.",
 			"markers": []
 		},
 		"gates": []
@@ -302,11 +268,11 @@
 		"id": "menus-and-case-lists/shared-form-menus-with-incomplete-submenus",
 		"area": "menus-and-case-lists",
 		"section": "Module types",
-		"item": "A second menu has a different parent or does not have one corresponding submenu for each child of its source",
+		"item": "A second menu does not have one corresponding submenu for each child of its source",
 		"surfaceKeys": ["schema:ShadowModule.source_module_id"],
 		"valueClass": "uneditable-source-submenu-topology",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: HQ gives a second menu its source's parent and creates one corresponding submenu for each owning child. Repair the submenu set on the source menu in HQ before checking again.",
+		"dispositionCell": "**REFUSED**: HQ creates one corresponding submenu for each owning child. Repair the submenu set on the source menu in HQ before checking again.",
 		"platforms": {
 			"kind": "none",
 			"cell": "—"
@@ -320,7 +286,7 @@
 		"reasons": [
 			{
 				"kind": "not-hq-editable",
-				"named": "handle_shadow_child_modules builds one corresponding submenu per source child and sets the parent from the selected source"
+				"named": "handle_shadow_child_modules builds one corresponding submenu per owning source child"
 			}
 		]
 	},
@@ -715,20 +681,19 @@
 		"gates": []
 	},
 	{
-		"id": "menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent",
+		"id": "menus-and-case-lists/child-menu-reading-a-grouped-root-case-its-root-never-asks-for",
 		"area": "menus-and-case-lists",
 		"section": "Module types",
-		"item": "menu order that separates a child from its parent",
-		"surfaceKeys": ["schema:Application.modules"],
-		"valueClass": "child-menu-separated-from-its-parent",
+		"item": "a child menu under a menu whose case list groups its cases and whose first form opens a chosen case, where no menu on the way asks for that case",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "child-menu-reading-an-unchosen-grouped-root-case",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: retiring (LEGACY_CHILD_MODULES)",
+		"dispositionCell": "**REFUSED**: broken at runtime: HQ's build carries the root's first form's group datum `<case datum>_parent_ids` into every entry of the child menu (`entries.py::EntriesHelper.add_parent_datums`, `get_extra_case_id_datums`), which reads the root's chosen case or cases; where an entry of the root's screen asks first for anything else (a form that opens without a chosen case, or a menu showing its forms there whose entries need the group first), the root menu asks for no case (`CommCareSession.getDataNeededByAllEntries`), and Web Apps and Android stop as the worker chooses the child menu, or one of its forms where it shows them in the root's screen (`TileGroupingRuntimeTest`)",
 		"subject": "menu-structure",
 		"reasons": [
 			{
-				"kind": "retiring",
-				"gate": "toggle/LEGACY_CHILD_MODULES",
-				"named": "(LEGACY_CHILD_MODULES)"
+				"kind": "broken-at-runtime",
+				"named": "HQ's build carries the root's first form's group datum `<case datum>_parent_ids` into every entry of the child menu (`entries.py::EntriesHelper.add_parent_datums`, `get_extra_case_id_datums`), which reads the root's chosen case or cases; where an entry of the root's screen asks first for anything else (a form that opens without a chosen case, or a menu showing its forms there whose entries need the group first), the root menu asks for no case (`CommCareSession.getDataNeededByAllEntries`), and Web Apps and Android stop as the worker chooses the child menu, or one of its forms where it shows them in the root's screen (`TileGroupingRuntimeTest`)"
 			}
 		],
 		"platforms": {
@@ -737,6 +702,28 @@
 		},
 		"emission": {
 			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent",
+		"area": "menus-and-case-lists",
+		"section": "Module types",
+		"item": "menu order that separates a child from its parent",
+		"surfaceKeys": ["schema:Application.modules"],
+		"valueClass": "child-menu-separated-from-its-parent",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Nova keeps worker menu order independently of the Builder tree. Stock CommCare HQ can store this order when a builder changes a menu’s parent.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "CommCare HQ module sequence",
 			"markers": []
 		},
 		"gates": []
@@ -3128,6 +3115,31 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/null-entry-in-case-columns",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "a null entry in the columns of a case list or detail",
+		"surfaceKeys": ["schema:Detail.columns"],
+		"valueClass": "null-case-column-member",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: the Case List editor cannot read the entry's format, and HQ's build raises TypeError because the entry has no column definition.",
+		"subject": "case-list-columns",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "The Case List editor reads a null column's format"
+			},
+			{
+				"kind": "not-hq-buildable",
+				"named": "TypeError: argument of type 'NoneType' is not iterable"
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/short-columns-empty-on-a-module-that-needs-case-details",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -3246,7 +3258,7 @@
 		"surfaceKeys": ["schema:Detail.filter"],
 		"valueClass": "lifts-into-predicate",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `caseListConfig.filter`. An ordinary device list can require a minimum number of restored cases of its own type or compare that count with a whole-number multiple of itself.",
+		"dispositionCell": "**HELD**: `caseListConfig.filter`. An ordinary device list can calculate with counts of the worker’s restored records across case types, including types from outside the app’s catalog.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3434,6 +3446,26 @@
 		"gates": ["toggle/CASE_SEARCH_ADVANCED"]
 	},
 	{
+		"id": "menus-and-case-lists/detail-selection-switch-unset",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "Unset `Detail.multi_select` and `Detail.auto_select` switches",
+		"surfaceKeys": ["schema:Detail.multi_select", "schema:Detail.auto_select"],
+		"valueClass": "null-on-a-detail-screen",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: HQ saves null when its editor omits the switches. The build tests them for truth, so null leaves each switch off.",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/detail-auto-select-multi-select",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -3583,7 +3615,7 @@
 		"surfaceKeys": ["schema:Detail.max_select_value"],
 		"valueClass": "101-on-a-web-apps-flat-followup-without-writes",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `selection.maximum` from 101 through 2,147,483,647 for the Web Apps follow-up. Preview opens up to 500 selected records at a time. The form leaves the selected records unchanged. A plain Text answer can be optional or required. A question can appear when its visibility checks compare always-visible Text answers with fixed text. These checks can use `and` or `or`.",
+		"dispositionCell": "**HELD**: `selection.maximum` from 101 through 2,147,483,647 for the Web Apps follow-up. The form leaves the selected records unchanged. A plain Text answer can be optional or required. A question can appear when its visibility checks compare always-visible Text answers with fixed text. These checks can use `and` or `or`.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3612,10 +3644,9 @@
 			"schema:Detail.max_select_value"
 		],
 		"valueClass": "101-outside-web-apps-flat-close",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: `selection.maximum` of 101 outside the bounded Web Apps close",
-		"subject": "case-list-setup",
-		"owner": "case-list-and-detail",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps selection stores all 101 checked or automatically selected cases. The selected order reaches the form and its case changes.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -3643,10 +3674,9 @@
 			"schema:Detail.max_select_value"
 		],
 		"valueClass": "above-100",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: `selection.maximum` from 102 through 2,147,483,647 outside the bounded no-write follow-up",
-		"subject": "case-list-setup",
-		"owner": "case-list-and-detail",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps selection holds the configured maximum through 2,147,483,647, independent of page size. The form applies to the complete selected set.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -4125,11 +4155,11 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail screens",
-		"item": "A tile groups cases by the case type recorded on the named connection",
+		"item": "A tile groups cases by the connected case type or connection kind recorded on a named connection",
 		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
-		"valueClass": "grouping-by-connected-case-type",
+		"valueClass": "grouping-by-connection-attribute",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a group can combine different connected cases of the same type. The form entry receives the connected case type for the selected case.",
+		"dispositionCell": "**HELD**: a group can combine different connections that share the selected attribute. The form entry receives that attribute for the selected case.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4143,10 +4173,123 @@
 			}
 		},
 		"emission": {
-			"cell": "`case_tile_group.index_identifier = <connection>/@case_type`",
+			"cell": "`case_tile_group.index_identifier = <connection>/@case_type` or `<connection>/@relationship`",
 			"markers": []
 		},
 		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-reads-the-current-case",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A grouped tile tests information on the case that carries the connection",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-reads-the-current-case",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a connection test can read the current case’s fields. The case list and the form’s opening value use the same test.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": {
+			"cell": "The connection step with a condition on the current case’s fields",
+			"markers": []
+		},
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-by-filtered-connection",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile groups cases by a named connection that meets a condition on its ID, type, or kind",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-by-filtered-connection",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the tile and its form entry read the named connection only when it meets the condition. Cases without a match share the empty group.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": { "cell": "The case index path with its tests", "markers": [] },
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-by-wildcard-or-position",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile group considers all direct connections or selects a connection by position before or after filtering",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-by-wildcard-or-position",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the group reads the ordered connection selection, including conditions and calculated positions, and keeps the requested case ID, type or kind. A case with two selected connections stops the Web Apps list with CommCare's cardinality error.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": {
+			"cell": "The connection step with ordered predicates",
+			"markers": []
+		},
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-web-apps-connection-name",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A grouped tile reads a connection name accepted by Web Apps and rejected by Android",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-web-apps-connection-name",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a grouped tile keeps the original connection name on a Web Apps deployment.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (the worker cannot read this connection name)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "the worker cannot read this connection name"
+			}
+		},
+		"emission": {
+			"cell": "The native connection step, including its tests and attribute",
+			"markers": []
+		},
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-uses-last-position",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A case tile group selects a connection with last()",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-connection-uses-last",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ keeps and builds the selector. Core has no last() implementation, and Formplayer cannot open the grouped list.",
+		"subject": "case-tile-group-index",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Formplayer stops the list because Core cannot evaluate last()"
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
 	},
 	{
 		"id": "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen",
@@ -4191,6 +4334,27 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-parent-step-after-index",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile grouping path steps back up from the case index",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-path-has-a-parent-step-after-the-index",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ saves the selector and builds it under the case index. Core cannot go back to a parent after reading that index, so Formplayer cannot open the list.",
+		"subject": "case-tile-group-index",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core rejects a parent step after a child step in the generated tile grouping path. A predicate starts a separate expression."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-path-through-a-scalar-index",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -4205,6 +4369,48 @@
 			{
 				"kind": "broken-at-runtime",
 				"named": "The current Case List editor saves the path, but Core exposes each case index as a scalar link with no children. Formplayer cannot compute the key for the first row."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-by-missing-connection-attribute",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile group reads an attribute the connection does not supply",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "group-by-missing-connection-attribute",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Web Apps stops while opening the grouped list because the selected connection has no such attribute. CommCare connections supply the connected case type and relationship.",
+		"subject": "case-tiles",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The grouped list reads an invalid connection attribute."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-identifier-with-unbalanced-delimiters",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile connection selector whose brackets, parentheses or quotes do not close",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-connection-unbalanced-delimiters",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare cannot install this app because its tile group builds an invalid selector.",
+		"subject": "case-tiles",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core rejects the XPath function when reading the app suite."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
@@ -4250,20 +4456,37 @@
 		"item": "A custom grouped tile whose header covers every placed cell",
 		"surfaceKeys": ["schema:Detail.case_tile_group"],
 		"valueClass": "tile-group-header-covers-all-cells",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the heading shows the first case's tile once per group. Choosing it opens that case.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": { "cell": "`case_tile_group.header_rows`", "markers": [] },
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-header-rows-outside-core-integer",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A grouped tile's heading count outside the signed integer Core reads",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.header_rows"],
+		"valueClass": "tile-group-heading-outside-core-integer",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: no body fields remain for individual group members in Web Apps",
+		"dispositionCell": "**REFUSED**: the installed suite cannot parse the group heading count.",
 		"subject": "case-tiles",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Web Apps draws the first member's header and has no fields left to show for other members"
+				"named": "DetailGroupParser passes header-rows to Java Integer.parseInt. Values outside the signed 32-bit range cannot install."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
-		"emission": {
-			"cell": "The gate requires a row below the heading (CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE)",
-			"markers": []
-		},
+		"emission": { "cell": "—", "markers": [] },
 		"gates": []
 	},
 	{
@@ -4561,6 +4784,26 @@
 		"emission": {
 			"cell": "—",
 			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "menus-and-case-lists/legacy-detail-type-key",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "legacy `Detail.type` key",
+		"surfaceKeys": ["schema:Detail.<undeclared>"],
+		"valueClass": "legacy-detail-type",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: older app documents carry the former screen identifier. HQ builds each screen from its position in the detail pair.",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
 		},
 		"gates": []
 	},
@@ -4961,9 +5204,9 @@
 		"dispositionCell": "**HELD**: plain, visible, unsorted Short column reading one declared text property of the current primary result in the actual inline Search route.",
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE",
+			"cell": "RUNS / RUNS",
 			"webApps": { "reading": "runs" },
-			"android": { "reading": "unavailable" }
+			"android": { "reading": "runs" }
 		},
 		"emission": { "cell": "same native calculation", "markers": [] },
 		"gates": [],
@@ -6420,6 +6663,33 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/standalone-search-result-calculation",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Column formats",
+		"surfaceKeys": ["schema:DetailColumn.field"],
+		"gates": [],
+		"slotChanges": [],
+		"item": "Calculated columns read the case row and submitted Search answers",
+		"valueClass": "standalone-search-result-calculation",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a standard Web Apps Results or Details column uses typed expressions for its results and ordinary case values. An unguarded calculation is accepted only when its list has no local route.",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable"
+			}
+		},
+		"emission": {
+			"cell": "One case column with its own Results calculation and a lazy ordinary-case fallback where needed",
+			"markers": []
+		}
+	},
+	{
 		"id": "menus-and-case-lists/standalone-search-result-detail-text",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -6457,7 +6727,7 @@
 		"item": "Plain Details text differs between standalone Search results and ordinary cases",
 		"valueClass": "standalone-search-result-detail-fixed-text",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: both branches hold fixed text. A guard on a prompt absent from the Search contributes empty text.",
+		"dispositionCell": "**HELD**: both branches hold fixed text.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -6475,19 +6745,20 @@
 		"section": "Case list and case detail",
 		"subsection": "Column formats",
 		"surfaceKeys": ["schema:DetailColumn.field"],
-		"subject": "case-list-columns",
 		"gates": [],
-		"item": "Standalone Search Details reads an unsupported prompt",
+		"slotChanges": [],
+		"item": "Guarded standalone Search Details text names a request key with no prompt",
 		"valueClass": "standalone-search-result-detail-without-its-offered-prompt",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: the calculation needs a supported Search field and a plain Details field in a standalone Search that opens its prompts first.",
-		"owner": "case-list-and-detail",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the saved request key survives. It contributes empty text until a matching prompt supplies an answer.",
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "unavailable" }
 		},
 		"emission": {
-			"cell": "the reader holds the field before it can print an incomplete calculation",
+			"cell": "Web Apps Details branch with the original roster and request-key guards",
 			"markers": []
 		}
 	},
@@ -6499,24 +6770,25 @@
 		"item": "A placed Search Only text column below a Web Apps tile group heading",
 		"surfaceKeys": ["schema:DetailColumn.format"],
 		"valueClass": "invisible-text-in-a-web-apps-grouped-tile-body",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps displays the raw value from every row below the group heading even though its field has width hint 0.",
-		"subject": "case-tiles",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "`tile_grouped_item.html` renders grouped body text without checking the zero-width hint"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps shows the saved value with each case in the group body. Android shows it in the individual case tile.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "DIFFERENT (the saved value shows with each case below the heading) / RUNS",
+			"webApps": {
+				"reading": "different",
+				"note": "the saved value shows with each case below the heading"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "the gate refuses this Android-only field in a grouped body in an app that runs on Web Apps",
+			"cell": "retains the zero-width format and the placed tile cell",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body",
@@ -6526,24 +6798,25 @@
 		"item": "A placed address column below a Web Apps tile group heading",
 		"surfaceKeys": ["schema:DetailColumn.format"],
 		"valueClass": "address-in-a-web-apps-grouped-tile-body",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps displays the raw map location from every row below the group heading even though its field has width hint 0.",
-		"subject": "case-tiles",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "`tile_grouped_item.html` renders grouped body address data without checking the zero-width hint"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps shows the saved value with each case in the group body. Android shows it in the individual case tile.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "DIFFERENT (the saved value shows with each case below the heading) / RUNS",
+			"webApps": {
+				"reading": "different",
+				"note": "the saved value shows with each case below the heading"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "the gate refuses this Android-only field in a grouped body in an app that runs on Web Apps",
+			"cell": "retains the zero-width format and the placed tile cell",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "menus-and-case-lists/android-only-value-in-a-grouped-tile-body",
@@ -6552,24 +6825,24 @@
 		"subsection": "Column formats",
 		"item": "An Android-only field below a tile group heading",
 		"surfaceKeys": [],
-		"noSurfaceKey": "The field format, its placement below the heading, and the platform declaration together. The source refusals account for the invisible and address carriers separately.",
+		"noSurfaceKey": "The field format and its placement below the group heading together. The source entries account for the Search Only and address formats separately.",
 		"origin": "export-use",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: an Android-only declaration keeps the placed field. The shared gate refuses the placement on Web Apps.",
+		"dispositionCell": "**HELD**: Web Apps shows the saved value with each case in the group body. Android shows it in the individual case tile.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "UNAVAILABLE (the value is visible below the group heading) / RUNS",
+			"cell": "DIFFERENT (the saved value shows with each case below the heading) / RUNS",
 			"webApps": {
-				"reading": "unavailable",
-				"note": "the value is visible below the group heading"
+				"reading": "different",
+				"note": "the saved value shows with each case below the heading"
 			},
 			"android": {
 				"reading": "runs"
 			}
 		},
 		"emission": {
-			"cell": "the gate refuses this Android-only field in a grouped body in an app that runs on Web Apps",
+			"cell": "retains the zero-width format and the placed tile cell",
 			"markers": []
 		},
 		"gates": []
@@ -7046,7 +7319,7 @@
 		"slotChanges": [],
 		"valueClass": "clickable-icon-on-the-case-list-naming-a-form-endpoint",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: A case list image submits an offered form for the selected row. Its action names a deep link taking precisely one case and the form's automatic submission is carried by a leaf question label. A grouped header passes its related case. The action runs in Web Apps.",
+		"dispositionCell": "**HELD**: A case list image submits an offered form for the selected row. Its action names a deep link taking precisely one case and the form's automatic submission is carried by a leaf question label. A grouped header passes the connected case. A grouped body icon runs the heading action at the same cell position for the connected case. The action runs in Web Apps.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE (raw `jr://` path as text)",
@@ -7087,7 +7360,7 @@
 		],
 		"valueClass": "unusable-list-icon-endpoint",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: The icon needs one usable form endpoint for that case and runs in Web Apps. A grouped tile body would submit the first case of its group.",
+		"dispositionCell": "**REFUSED**: The icon needs a usable endpoint for that case. A grouped body icon also needs a heading action at its physical position.",
 		"subject": "case-list-columns",
 		"platforms": {
 			"kind": "none",
@@ -7101,7 +7374,7 @@
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "The endpoint is absent, its required inputs do not match the tapped case, or the grouped body sends a different case."
+				"named": "The endpoint is absent, its required inputs do not match the case, or the grouped body has no heading action at its physical position."
 			},
 			{
 				"kind": "not-hq-editable",
@@ -9564,7 +9837,7 @@
 		],
 		"valueClass": "enabled-on-a-plain-or-custom-case-list-outside-fixed-text-setting",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: enabled lookup with an unsupported argument or result column",
+		"dispositionCell": "**HELD-NEW**: an enabled lookup on a plain or `custom` case list whose settings fall outside the fixed text form Nova holds (`caseList/details.ts::textDeviceLookup`): an action or name that is not one non-blank text, such as no name or a name stored per language; an image, result display or automatic launch stored as another type; an argument that is not one text key with one text value, or a response with no text key; a result column whose saved expression is not text or whose heading Nova can't read in the app's languages; or an argument or result column outside Nova's lookup shape (`modules.ts::caseListDeviceLookupSchema`), such as a result key prefix with no result heading",
 		"subject": "case-list-callout",
 		"owner": "case-list-and-detail",
 		"platforms": {
@@ -9631,6 +9904,52 @@
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
 	},
 	{
+		"id": "menus-and-case-lists/lookup-extras-ordered-protocol-rows",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android lookup keeps repeated keys and evaluation controls in editor order",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "lookup-ordered-protocol-rows",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android uses the last row for each key. An empty argument key can carry a value. Android treats the reserved evaluation control as a mode setting and never sends it to the companion.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED (no button) / RUNS",
+			"webApps": { "reading": "ignored", "note": "no button" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The physical argument rows and controls in order",
+			"markers": []
+		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
+		"id": "menus-and-case-lists/lookup-extras-global-calculations",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android lookup sends calculations evaluated before choosing a case",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "lookup-typed-global-extra",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android evaluates a calculation in its list session. The legacy worker mode sends the saved text when XPath evaluation is off.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED (no button) / RUNS",
+			"webApps": { "reading": "ignored", "note": "no button" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The calculated argument in the ordered lookup extra rows",
+			"markers": []
+		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
 		"id": "menus-and-case-lists/lookup-extra-relative-without-case-context",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -9652,6 +9971,27 @@
 			"cell": "HQ forwards the XPath as stored; Android evaluates it when creating the case list's lookup action.",
 			"markers": []
 		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
+		"id": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android case list companion argument that needs the session instance",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "case-list-lookup-session-absent-from-built-opening-commands",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. Android cannot open the list when the companion argument reads the worker session and its opening commands don't load it.",
+		"subject": "case-list-callout",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ keeps the argument but does not use it to declare the session. Android stops opening the list if neither the entry nor its menu supplies the session."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
 	},
 	{
@@ -9991,11 +10331,38 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/lookup-case-row-result-expression",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "Lookup confidence using a formula for each record",
+		"surfaceKeys": [
+			"schema:Detail.lookup_display_results",
+			"schema:Detail.lookup_field_header",
+			"schema:Detail.lookup_field_template"
+		],
+		"valueClass": "lookup-calculated-result-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android evaluates the key on each offered case before matching the response. Every eligible case with that key receives the score. A cleared HQ mapping keeps its empty key through the next editor save.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED / RUNS",
+			"webApps": { "reading": "ignored" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`deviceLookup.resultFormula` writes the checked calculation in the results column.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/lookup-case-id-result-without-a-header-map",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Case list callout",
-		"item": "Lookup confidence keyed by a record ID or text property with an empty heading map",
+		"item": "Lookup results with an empty or absent heading map",
 		"surfaceKeys": ["schema:Detail.lookup_display_results"],
 		"valueClass": "case-id-result-column-on-a-plain-list-with-an-empty-heading-map",
 		"disposition": "REFUSED",
@@ -10004,7 +10371,7 @@
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Android needs a heading to install this case list. Adding a name for the lookup results column in CommCare HQ supplies it."
+				"named": "Android needs a heading entry to install this case list. Saving a lookup results column heading in CommCare HQ supplies it. The text can be blank."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
@@ -10013,6 +10380,30 @@
 			"markers": []
 		},
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
+		"id": "menus-and-case-lists/lookup-result-mapping-without-an-expression",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "Lookup results with a mapping that contains only XPath whitespace",
+		"surfaceKeys": ["schema:Detail.lookup_field_template"],
+		"valueClass": "lookup-result-mapping-whitespace-only",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ keeps the space, but Android cannot install the emitted result mapping because it contains no XPath expression.",
+		"subject": "case-list-callout",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Android cannot install this lookup result mapping. Clear the field or give it a case property or expression in CommCare HQ."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": {
+			"cell": "An XPath element with no expression.",
+			"markers": []
+		},
+		"gates": []
 	},
 	{
 		"id": "menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template",
@@ -10388,12 +10779,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {
@@ -10469,12 +10859,12 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE (Android shows a toast for an empty search response and never the case list, `QueryRequestActivity`)",
+			"cell": "RUNS / IGNORED (Android shows a toast for an empty search response and never the case list, `QueryRequestActivity`)",
 			"webApps": {
 				"reading": "runs"
 			},
 			"android": {
-				"reading": "unavailable",
+				"reading": "ignored",
 				"note": "Android shows a toast for an empty search response and never the case list, `QueryRequestActivity`"
 			}
 		},
@@ -10792,6 +11182,10 @@
 			"schema:AdvancedModule.case_list_form",
 			"schema:CaseListForm",
 			"schema:CaseListForm.form_id",
+			"schema:CaseListForm.label",
+			"schema:CaseListForm.relevancy_expression",
+			"schema:CaseListForm.use_default_audio_for_all",
+			"schema:CaseListForm.use_default_image_for_all",
 			"schema:Module.case_list_form",
 			"schema:ShadowModule.case_list_form"
 		],
@@ -10809,10 +11203,37 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/case-list-form-on-a-display-only-menu-supplying-another-locale",
+		"area": "menus-and-case-lists",
+		"section": "Case selection extras",
+		"item": "An inactive Register action whose saved media is read by another locale",
+		"surfaceKeys": [
+			"schema:AdvancedModule.case_list_form",
+			"schema:CaseListForm",
+			"schema:Module.case_list_form",
+			"schema:ShadowModule.case_list_form"
+		],
+		"valueClass": "suppressed-registration-packages-an-active-locales-media",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserve the file and form connection while the Register action stays suppressed",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Emit the saved file maps for the inactive Register block",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case",
 		"area": "menus-and-case-lists",
 		"section": "Case selection extras",
-		"item": "`case_list_form` on a child `put_in_root` module whose parent's case list registers the same form",
+		"item": "`case_list_form` on a hidden row-list button whose form can return through another button on the same displayed menu",
 		"surfaceKeys": [
 			"schema:AdvancedModule.case_list_form",
 			"schema:CaseListForm",
@@ -10820,22 +11241,18 @@
 			"schema:Module.case_list_form",
 			"schema:ShadowModule.case_list_form"
 		],
-		"valueClass": "on-a-display-only-child-whose-parent-registers-the-same-form",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: a display-only child menu's id is its parent's (`id_strings.menu_id`), so HQ builds a second pair of return frames guarded by the parent's menu id into the form's stack (`suite_xml/post_process/workflow.py::CaseListFormWorkflow`), which fire whenever the form is opened from the parent's list, repeating the flow (executed); HQ's editor withdraws the setting on a display-only menu (`views/modules.py::_case_list_form_not_allowed_reasons`)",
-		"subject": "display-only-forms",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "a display-only child menu's id is its parent's (`id_strings.menu_id`), so HQ builds a second pair of return frames guarded by the parent's menu id into the form's stack (`suite_xml/post_process/workflow.py::CaseListFormWorkflow`), which fire whenever the form is opened from the parent's list, repeating the flow (executed); HQ's editor withdraws the setting on a display-only menu (`views/modules.py::_case_list_form_not_allowed_reasons`)"
-			}
-		],
+		"valueClass": "hidden-button-sharing-an-active-registration-return",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a hidden row-list button can contribute a return frame when another active button opens the same form using the same displayed menu ID.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`case_list_form.form_id` and the ordered return frames",
 			"markers": []
 		},
 		"gates": []
@@ -10853,21 +11270,17 @@
 			"schema:ShadowModule.case_list_form"
 		],
 		"valueClass": "on-a-display-only-module-with-a-tile-case-list",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: not HQ-editable: the editor withdraws registration from the case list there (`views/modules.py::_case_list_form_not_allowed_reasons`, \"Registration from the case list is not available because…\"), though a form set before the menu mode changes stays stored, and HQ builds its action in the tile (`features/case_tiles.py::CaseTileHelper.build_case_tile_detail`; executed)",
-		"subject": "display-only-forms",
-		"reasons": [
-			{
-				"kind": "not-hq-editable",
-				"named": "the editor withdraws registration from the case list there (`views/modules.py::_case_list_form_not_allowed_reasons`, \"Registration from the case list is not available because…\"), though a form set before the menu mode changes stays stored, and HQ builds its action in the tile (`features/case_tiles.py::CaseTileHelper.build_case_tile_detail`; executed)"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a custom or Icon and Text tile keeps the saved registration action when its forms move to the menu above. The action and its return frames use the displayed menu's ID. Person Simple keeps its own hard-coded action and has a separate original template finding.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`case_list_form.form_id` and the tile's Register action",
 			"markers": []
 		},
 		"gates": []
@@ -10885,21 +11298,17 @@
 			"schema:ShadowModule.case_list_form"
 		],
 		"valueClass": "on-a-module-whose-forms-do-not-all-require-a-case",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: not HQ-editable: `_case_list_form_not_allowed_reasons`, as for `put_in_root`",
-		"subject": "case-list-registration",
-		"reasons": [
-			{
-				"kind": "not-hq-editable",
-				"named": "`_case_list_form_not_allowed_reasons`, as for `put_in_root`"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: HQ keeps the saved Register action when a menu gains a form that opens without a case. Any remaining worker route to its case list can still offer the action. Advanced case-list rules still apply.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`case_list_form.form_id` and the case list's Register action",
 			"markers": []
 		},
 		"gates": []
@@ -11094,7 +11503,7 @@
 		"id": "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case",
 		"area": "menus-and-case-lists",
 		"section": "Case selection extras",
-		"item": "the return would carry a case the form does not supply or a different kind of case in another command",
+		"item": "the return reads the first menu's case, of another type than the host's, from a registration whose session holds nothing for it",
 		"surfaceKeys": [
 			"schema:AdvancedModule.case_list_form",
 			"schema:CaseListForm",
@@ -11102,9 +11511,9 @@
 			"schema:Module.case_list_form",
 			"schema:ShadowModule.case_list_form"
 		],
-		"valueClass": "incompatible-first-menu-case",
+		"valueClass": "first-menu-case-the-registration-lacks",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the return would carry a case the form does not supply or a different kind of case in another command",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ's build writes the first menu's case into the return as a read of the registration's session (`workflow.py::CaseListFormWorkflow._add_stack_children_for_target`, `_find_best_match`), which holds no such value; once the form is sent, Web Apps answers with an error (`FormSubmissionHelper.doEndOfFormNav`) and Android's home stops at \"Error Occurred\"",
 		"subject": "case-list-registration",
 		"platforms": {
 			"kind": "none",
@@ -11117,10 +11526,45 @@
 		"gates": [],
 		"reasons": [
 			{
-				"kind": "unrepresentable-identity",
-				"named": "the return would carry a case the form does not supply or a different kind of case in another command"
+				"kind": "broken-at-runtime",
+				"named": "the return reads a session value the registration does not hold: Formplayer's end of form navigation fails and Android's home shows \"Error Occurred\" after the form is sent"
 			}
 		]
+	},
+	{
+		"id": "menus-and-case-lists/first-menu-registration-return-carrying-a-case-into-another-command",
+		"area": "menus-and-case-lists",
+		"section": "Case selection extras",
+		"item": "the return carries the first menu's case from a registration whose session holds a case under its ID or of its type",
+		"surfaceKeys": [
+			"schema:AdvancedModule.case_list_form",
+			"schema:CaseListForm",
+			"schema:CaseListForm.form_id",
+			"schema:Module.case_list_form",
+			"schema:ShadowModule.case_list_form"
+		],
+		"valueClass": "incompatible-first-menu-case",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: HQ's build carries the case the registration's session holds into the first menu ahead of the host (`workflow.py::CaseListFormWorkflow`); Web Apps rebuilds the first menu fresh (`MenuSessionFactory.rebuildSessionFromFrame`), and Android keeps the case for the next command that reads its ID (`CommCareSession.getNeededData`)",
+		"subject": "case-list-registration",
+		"owner": "menus",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / DIFFERENT",
+			"webApps": {
+				"reading": "runs",
+				"note": "the first menu asks for its case again"
+			},
+			"android": {
+				"reading": "different",
+				"note": "the next command that reads the case's ID opens on it"
+			}
+		},
+		"emission": {
+			"cell": "case list form and its return frame",
+			"markers": []
+		},
+		"gates": []
 	},
 	{
 		"id": "menus-and-case-lists/hq-computed-datums-case-id-new-type-n-usercase-id-datum-parent",

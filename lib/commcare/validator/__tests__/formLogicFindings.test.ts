@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { parseFixtureExpression } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	f,
+	parseFixtureExpression,
+} from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
+import { NEW_APP_SETTINGS } from "@/lib/domain";
 import {
 	formFixture,
 	ids,
@@ -57,6 +63,75 @@ const value = (text: string): Expression => ({
 	kind: "term",
 	term: { kind: "literal", value: text },
 });
+
+it("checks the shared companion slot when accepting a stored expression", () => {
+	const opening = testUuid("shared-computed-opening-value");
+	const answer = testUuid("shared-companion-count-answer");
+	const doc = buildDoc(
+		{
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						deviceLookup: {
+							action: "org.example.LOOKUP",
+							label: "Find a record",
+							extras: [{ name: "mode", value: "visit" }],
+							responses: ["key"],
+						},
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "hidden", id: "details", uuid: answer })],
+						},
+					],
+				},
+			],
+		},
+		(doc) => {
+			const [menu] = doc.moduleOrder;
+			const [form] = doc.formOrder[menu];
+			doc.forms[form].computedDatums = [
+				{
+					uuid: opening,
+					key: "fingerprintquery",
+					value: value("Clinic A"),
+				},
+			];
+		},
+	);
+	const slot = { entity: "field", uuid: answer, slot: "calculate" } as const;
+	const counts = { kind: "case-list-lookup-counts" } as const;
+	for (const exclusive of [
+		{ kind: "count", via: counts },
+		term({
+			kind: "session-datum",
+			datum: { kind: "entry-value", datum: opening },
+		}),
+	] satisfies Expression[]) {
+		expect(checkFormLogicSlot(doc, slot, exclusive)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					code: "SESSION_DATUM_NOT_SUPPLIED",
+					message: expect.stringContaining("case-list-lookup-values()"),
+				}),
+			]),
+		);
+	}
+	expect(
+		checkFormLogicSlot(doc, slot, {
+			kind: "count",
+			via: { ...counts, includesOpeningValue: true },
+		}),
+	).toEqual([]);
+});
+
 describe("time-of-day ordering at an authored slot", () => {
 	it.each(["gt", "gte", "lt", "lte"] as const)(
 		"refuses %s but retains equality",
@@ -307,30 +382,22 @@ describe("comparisons whose values don't line up, at every carrier", () => {
 		},
 	);
 
+	// Core compares as booleans when either side is one
+	// (`XPathEqExpr.testEquality`), so the bare `=` Nova prints is Core's.
 	it.each(CARRIERS)(
-		"refuses true() compared with an answer in a %s, beside the choice's value",
+		"holds true() compared with an answer in a %s, beside the choice's value",
 		(carrier) => {
-			const refused = atCarrier(
-				carrier,
-				{
-					kind: "eq",
-					left: caseRead("consent"),
-					right: trueValue,
-				},
-				withCaseProperties,
-			);
-			expect(refused).toEqual([
-				expect.objectContaining({
-					code: "XPATH_INCOMPATIBLE_VALUES",
-					details: expect.objectContaining({ reason: "boolean" }),
-				}),
-			]);
-			expect(refused[0].message).toContain(
-				"compares a true-or-false result with text",
-			);
-			expect(refused[0].message).toContain(
-				"anything that isn't blank or zero counts as true",
-			);
+			expect(
+				atCarrier(
+					carrier,
+					{
+						kind: "eq",
+						left: caseRead("consent"),
+						right: trueValue,
+					},
+					withCaseProperties,
+				),
+			).toEqual([]);
 			expect(
 				atCarrier(
 					carrier,
@@ -473,37 +540,14 @@ describe("the operand a comparison refusal names, typed as the checker typed it"
 		expect(findingsOf("'2026-01-01T10:00' > now()")).toEqual([]);
 	});
 
-	it.each([
-		{
-			source: "selected(#form/choice, 'yes') = 'yes'",
-			otherType: "text",
-			kind: "text",
-		},
-		{
-			source: "(#form/number > 3) = 'no'",
-			otherType: "text",
-			kind: "text",
-		},
-	])(
-		"names what $source sets against its true-or-false result",
-		({ source, otherType, kind }) => {
-			const refused = findingsOf(source);
-			expect(refused).toEqual([
-				expect.objectContaining({
-					code: "XPATH_INCOMPATIBLE_VALUES",
-					details: { reason: "boolean", otherType },
-				}),
-			]);
-			expect(refused[0]?.message).toBe(
-				`"text" compares a true-or-false result with ${kind} in its display condition. CommCare turns ${kind} into true or false before comparing, and anything that isn't blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own.`,
-			);
-		},
-	);
-
-	it("admits the true-or-false result on its own, and against a number", () => {
+	it("admits the true-or-false result on its own, against a number, and against text", () => {
 		expect(findingsOf("selected(#form/choice, 'yes')")).toEqual([]);
 		// A number is true when it isn't zero, so 1 and 0 mean true and false.
 		expect(findingsOf("(#form/number > 3) = 1")).toEqual([]);
+		// Core turns the text into true or false (`FunctionUtils.toBoolean`:
+		// true unless blank) and compares the two, as the bare `=` prints.
+		expect(findingsOf("selected(#form/choice, 'yes') = 'yes'")).toEqual([]);
+		expect(findingsOf("(#form/number > 3) = 'no'")).toEqual([]);
 	});
 });
 

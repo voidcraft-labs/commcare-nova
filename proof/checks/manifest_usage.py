@@ -238,7 +238,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -274,6 +274,7 @@ from proof.checks.manifest_value_classes import (
     scanned_instance_names,
     protected_constraint_form,
     unread_words_dropped,
+    stored_extension,
 )
 from proof.observe.intent import FORM_FILE
 from proof.observe.manifest import AUTHORED_UPLOAD, read_entry
@@ -800,6 +801,8 @@ def _slot_expression(cls, key, value, at, manifest, artifact, found, slot):
         return
     if _expression_slot(cls, key, slot):
         found.expression(artifact, at, value, grammar=True, at=slot)
+    elif _search_read_slot(cls, key, slot):
+        found.expression(artifact, at, value, at=slot, schemes_only=True, schemes=QUERY_BUILD_SCHEMES)
     if not _interpolated(cls, key, slot):
         return
     patterns = SHORTHANDS + ((FIXTURE_SHORTHAND,) if _fixture_named(cls, key, slot) else ())
@@ -816,9 +819,56 @@ def _expression_slot(cls, key, slot):
     required and validation conditions (``post_process/remote_requests.py``, each ``Assertion``'s ``test`` in a
     ``CaseSearchProperty``)."""
     if APP_EXPRESSION_KEYS.get(cls) == key:
+        if cls == "SortElement":
+            return not _replaced_sort_element(slot)
         return not (cls == "DetailColumn" and not slot.owner.get("useXpathExpression"))
     if (cls, key) in (("DetailTab", "nodeset_filter"), ("Assertion", "test")):
         return _interpolated(cls, key, slot)
+    return False
+
+
+# The app JSON slots HQ's build writes into the suite whose uses the check reads for one thing alone: the Search
+# answers they read (``search-input:<id>``), which CommCare reads there before a search has loaded them
+# (``manifest_value_classes.search_answers_read_before_a_search``, ``search_answers_read_in_a_menu_display``): the
+# search button's condition (``details.py::DetailContributor._get_relevant_expression``), the form context line
+# (``_get_persistent_case_context_detail``) and a menu's badge (``suite_xml/sections/menus.py``, a ``CustomIcon``
+# whose form is ``badge``). The observation parses each (``proof.observe.manifest``: ``APP_EXPRESSION_SLOTS``,
+# ``CASE_SCOPE_SLOTS``).
+SEARCH_READ_SLOTS = frozenset({
+    ("CaseSearch", "search_button_display_condition"),
+    ("Detail", "persistent_case_context_xml"),
+    ("CustomIcon", "xpath"),
+})
+
+
+def _search_read_slot(cls, key, slot):
+    """Whether a slot is one of ``SEARCH_READ_SLOTS``: a badge's only where its icon is the menu's badge."""
+    if (cls, key) not in SEARCH_READ_SLOTS:
+        return False
+    return cls != "CustomIcon" or slot.owner.get("form") == "badge"
+
+
+def _replaced_sort_element(slot):
+    """Whether a sort element is one HQ's build never writes: ``util.py::get_sort_and_sort_only_columns`` keys a
+    detail's elements by ``field``, or, in a map of its own, by ``sort_calculation`` where the field is blank, a later
+    element replacing an earlier one under the same key, and the suite and its app strings take the elements through
+    it."""
+    detail = slot.nearest("Detail")
+    elements = detail.get("sort_elements") if isinstance(detail, dict) else None
+    if not isinstance(elements, list):
+        return False
+
+    def key(element):
+        if not isinstance(element, dict):
+            return None
+        if element.get("field"):
+            return ("field", element["field"])
+        return ("calculation", element["sort_calculation"]) if element.get("sort_calculation") else None
+
+    for position, element in enumerate(elements):
+        if element is slot.owner:
+            own = key(element)
+            return own is not None and any(key(later) == own for later in elements[position + 1 :])
     return False
 
 
@@ -2416,20 +2466,16 @@ def standing(manifest: Manifest, use: Use):
     where it has a reader (``VALUE_CLASSES``), and is otherwise not judged: a
     use of the key is then held whichever class it is in.
 
-    A collection of HQ's objects holding a member that is no object
-    (``Use.holds_non_object``) is ``UNDECIDED``, resting on every entry naming
-    its key: HQ's wrap keeps such a member, and whether Nova's reader holds
-    the collection (a class it takes whole) or leaves it unclaimed (a stage
-    that reads its members, ``jsonCursor.ts::objectMembers``) is the reader's
-    stage's, which no class the check reads says.
+    When a collection holds a non-object member, a refusal explicitly
+    established by a value-class reader still applies. Otherwise the use
+    is ``UNDECIDED``: HQ's wrap keeps such a member, and an ordinary allowing
+    rule for the collection cannot tell whether Nova reads that member.
     """
     plan = _standing_plan(manifest, use.key, is_build(use.artifact))
     if plan is None:
         return UNNAMED, ()
-    if use.holds_non_object:
-        return UNDECIDED, plan.entries
     if plan.static is not None:
-        return plan.static
+        return (UNDECIDED, plan.entries) if use.holds_non_object else plan.static
     verdicts = {}
 
     def read(place):
@@ -2437,7 +2483,10 @@ def standing(manifest: Manifest, use: Use):
             verdicts[place] = plan.readers[place](use, manifest)
         return verdicts[place]
 
-    return _evaluate(plan, read)
+    result = _evaluate(plan, read)
+    if use.holds_non_object and result[0] not in (REFUSED, SOURCE):
+        return UNDECIDED, plan.entries
+    return result
 
 
 @cache
@@ -2786,7 +2835,15 @@ def export_uses(document, records, manifest: Manifest) -> Uses:
         )
         # An app JSON's forms are opened by the entries HQ's build of it writes: each state HQ built of this upload.
         built = built_suites(document, records, states, suites)
+        catalogs = []
+        for configuration, part in states:
+            state = (records.configurations[configuration].part(part) or {}).get("state") or {}
+            tables = ((state.get("identities") or {}).get("project") or {}).get("lookup_tables")
+            if isinstance(tables, dict):
+                catalogs.append({tag: frozenset(table["fields"]) for tag, table in tables.items()})
         for exported in found.documents[first:]:
+            if isinstance(exported, App):
+                exported.lookup_fields = tuple(catalogs)
             if isinstance(exported, Form):
                 exported.entry_suites = built
                 position = exported.artifact.rpartition("form:")[2]
@@ -2867,10 +2924,32 @@ def read_notes(document, records):
     return found
 
 
+
+def _frozen_control_manifest(document, manifest):
+    """Replay retired predicates on controls that recorded that taxonomy."""
+    if getattr(document, "kind", "corpus") != "control":
+        return manifest
+    snapshot = document.root / "manifest-entries.json"
+    if not snapshot.is_file():
+        return manifest
+    replacements = {}
+    old_readers = dict(manifest.readers)
+    for row in _read(snapshot):
+        entry = Entry(row["id"], row["disposition"], row["valueClass"], tuple(row["reasons"]))
+        for key in row["surfaceKeys"]:
+            replacements.setdefault(key, {})[entry.id] = entry
+        if entry.value_class == "extension":
+            old_readers[entry.id] = stored_extension
+    by_key = dict(manifest.entries)
+    for key, entries in replacements.items():
+        previous = (entry for entry in by_key.get(key, ()) if entry.id not in entries)
+        by_key[key] = tuple(sorted((*previous, *entries.values())))
+    return replace(manifest, entries=by_key, readers=old_readers)
+
 def manifest_differences(document, records, manifest: Manifest | None = None):
     """The manifest check on one document: its unclassified uses, its ungated flag reads, and every note HQ made
     in the operations the check holds and while its readers read the exports."""
-    manifest = manifest or load_manifest()
+    manifest = _frozen_control_manifest(document, manifest or load_manifest())
     found = export_uses(document, records, manifest)
     for exported in found.documents:
         if isinstance(exported, (App, Form, Runtime)):

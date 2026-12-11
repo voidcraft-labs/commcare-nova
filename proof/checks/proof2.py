@@ -179,6 +179,16 @@ def build_sites(files, source=None, *, profile=None):
 
     built, media = {}, {}
 
+    for menu_index, module in enumerate((source or {}).get("modules") or []):
+        properties = (module.get("search_config") or {}).get("properties") or []
+        for field_index, row in enumerate(properties):
+            name = row.get("name")
+            if name and not row.get("is_group"):
+                menu, index = str(menu_index), str(field_index)
+                built[("app.json", "search-property", menu, index)] = (
+                    "menu", menu, "search_config", "properties", index, "validations", name,
+                )
+
     def children(element, name):
         return [child for child in element if isinstance(child.tag, str) and qname(child.tag)[1] == name]
 
@@ -237,6 +247,22 @@ def build_sites(files, source=None, *, profile=None):
                             place = ("form", f"{menu}.{form}")
             built[(artifact, f"xform[{position}]")] = place
     return changes.Sites(builds=built, media=media)
+
+
+def published_search_query_sites(app):
+    """The query clauses sent by the final app, held by the menu that owns them."""
+    from proof.checks import changes
+
+    saved = {}
+    for index, module in enumerate((app or {}).get("modules") or []):
+        rows = (module.get("search_config") or {}).get("default_properties") or []
+        queries = tuple(
+            query for row in rows
+            if row.get("property") == "_xpath_query" and isinstance(query := row.get("defaultValue"), str)
+        )
+        if queries:
+            saved[str(index)] = queries
+    return changes.Sites(published_search_queries=saved)
 
 
 # A sort element's field CommCare HQ reads as the column it names (``const.py::CALCULATED_SORT_FIELD_RX``).
@@ -303,13 +329,24 @@ def document_sites(document, records):
     """``build_sites`` of each build proof 2 compares on one document, A's and B's aligned to A under each
     configuration, and ``header_sites`` of the two stored apps they are built from, as one
     (``changes.merged_sites``: an element two builds place apart is no place)."""
-    from proof.checks import changes, observations, search_group_wording, xform_parts
+    from proof.checks import calculated_sort_wording, changes, observations, search_group_wording, xform_parts
     from proof.checks.compare.build_files import artifact_for
 
     found = []
     for name in sorted(document.exports):
         observed = observations.republish_view(records, name)
         found.append(search_group_wording.source_sites(document, records, name))
+        calculated = calculated_sort_wording.source_sites(document, records, name)
+        found.append(calculated)
+        if observed.a is not None and observed.a.build is not None and observed.b_aligned is not None:
+            initial, aligned = observed.a.build, observed.b_aligned
+            found.append(calculated_sort_wording.build_sites(initial.files, aligned.files, calculated))
+            found.extend(
+                calculated_sort_wording.build_sites(
+                    files, aligned.profile_files.get(profile), calculated, profile=profile,
+                )
+                for profile, files in initial.profile_files.items()
+            )
         if observed.a is not None and observed.a.build is not None:
             found.append(build_sites(observed.a.build.files, observed.a.doc))
             if changes.has_search_order_suffix(document):
@@ -337,4 +374,5 @@ def document_sites(document, records):
             )
         if observed.b is not None:
             found.append(header_sites(observed.b.doc))
+            found.append(published_search_query_sites(observed.b.doc))
     return changes.merged_sites(*found)

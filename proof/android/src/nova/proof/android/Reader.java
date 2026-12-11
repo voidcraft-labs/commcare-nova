@@ -46,7 +46,7 @@ import java.nio.file.Files;
  * launcher sends it (Nav).</li>
  * </ul>
  */
-@Config(application = ProofApplication.class, sdk = 29)
+@Config(application = ProofApplication.class, sdk = 29, shadows = ScalarDatabaseReads.class)
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 @RunWith(AndroidJUnit4.class)
 public class Reader {

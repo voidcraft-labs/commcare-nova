@@ -15,6 +15,7 @@ import {
 	ENDPOINT_MODULE,
 	endpointWireFixture,
 } from "@/lib/commcare/__tests__/endpointWireFixture";
+import { promptLookupContext } from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
 	asMediaAssetId,
 	type CaseListOrderPlan,
@@ -36,6 +37,8 @@ import {
 	PLATFORM_FEATURE_FIXTURES,
 } from "@/lib/domain/__tests__/platformFeatureFixtures";
 import { literal, term } from "@/lib/domain/expression";
+import { effectiveAppLocalization } from "@/lib/domain/localization";
+import type { NavigationMedia } from "@/lib/domain/navigationMedia";
 import type { Platform } from "@/lib/domain/platforms";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import { appHomeLanding } from "../afterSubmitRouting";
@@ -63,6 +66,7 @@ import {
 	webAppsDevice,
 } from "../engine/__tests__/fixtures/previewDevices";
 import type { CaseRowWithCalculated } from "../engine/caseDataBindingTypes";
+import { workerCaseImageFile } from "../engine/caseImageFile";
 import {
 	caseListActionReturn,
 	selectionsAfterRegistrationReturn,
@@ -76,6 +80,7 @@ import {
 } from "../engine/formLinkEvaluation";
 import { firstMenuSelections } from "../engine/frameLanding";
 import { previewSessionValues } from "../engine/identity";
+import { previewNavigationMedia } from "../engine/navigationMedia";
 import { resolvePreviousTask } from "../engine/previousTask";
 import {
 	searchInputConstraintErrors,
@@ -90,6 +95,7 @@ import {
 	drawnSearchInputs,
 	openSearchRunState,
 	searchInputAnswerKeys,
+	webSearchOpeningState,
 } from "../engine/searchRunState";
 import { prepareEntryPointLaunch } from "../entryPointLaunch";
 import { labelPresentation } from "../labelPresentation";
@@ -1015,6 +1021,73 @@ export const PLATFORM_MODEL_CHECKS = {
 		);
 	},
 
+	/* A case image saved at an address. Android stops the screen as it binds
+	 * one at a `./` path, and as an ordinary row binds a web address, while a
+	 * tile loads that address in the background; Web Apps draws neither and
+	 * shows the row's text. */
+	"case-image-address-android": (platform) => {
+		const doc = buildDoc({ caseTypes: [], modules: [] });
+		const app = effectiveAppLocalization(doc.localization);
+		const code = app.wireCodes[app.sourceLanguage];
+		const file = workerCaseImageFile(
+			doc,
+			app.sourceLanguage,
+			undefined,
+			platform,
+		);
+		const shown = (address: string, presentation: "row" | "tile") => {
+			const column = imageMapColumn(LINK, "priority", "Priority", [
+				{ value: "urgent", filesByCode: { [code]: { address } } },
+			]);
+			return projectColumnDisplay(column, row({ priority: "urgent" }), {
+				...DISPLAY,
+				imageFile: (entry, owner) => file(entry, "caseRows", owner),
+				...(previewPlatformRules(platform).addressedMedia === "media-mount" && {
+					caseImagePresentation: presentation,
+				}),
+			});
+		};
+		const web = "https://images.example.test/urgent.png";
+		if (platform === "android") {
+			expect(shown("./urgent.png", "row")).toMatchObject({
+				kind: "unavailable-image",
+				reason: "relative",
+			});
+			expect(shown(web, "row")).toMatchObject({
+				kind: "unavailable-image",
+				reason: "network",
+			});
+			expect(shown(web, "tile")).toMatchObject({
+				kind: "image",
+				address: web,
+			});
+		} else {
+			expect(shown("./urgent.png", "row").kind).toBe("value");
+			expect(shown(web, "row").kind).toBe("value");
+		}
+	},
+
+	/* A menu icon at a `./` path. Android stops the menu as it binds the icon
+	 * (`MenuScreenRows` reads the address `iconAddressAt` returns); Web Apps
+	 * draws the menu's own fallback. */
+	"relative-navigation-icon-android": (platform) => {
+		const doc = buildDoc({ caseTypes: [], modules: [] });
+		const { sourceLanguage } = effectiveAppLocalization(doc.localization);
+		const carrier: NavigationMedia = {
+			mediaByLanguage: {
+				[sourceLanguage]: { ordinaryIconAddress: "./visit.png" },
+			},
+		};
+		expect(
+			previewNavigationMedia(
+				doc,
+				sourceLanguage,
+				undefined,
+				platform,
+			).iconAddressAt(carrier),
+		).toBe(platform === "android" ? "./visit.png" : undefined);
+	},
+
 	/* Android marks a case at its first location that holds one; Web Apps
 	 * reads the first location alone. */
 	"case-map-fallback-android": (platform) => {
@@ -1061,7 +1134,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			to: "2024-03-11",
 		});
 		expect(
-			webSearchRangeDraft([range], new Map([["dates:starting", "unfinished"]]))
+			webSearchRangeDraft([range], new Map([["=starting:dates", "unfinished"]]))
 				.unavailable?.inputUuid,
 		).toBe(range.uuid);
 	},
@@ -1089,6 +1162,24 @@ export const PLATFORM_MODEL_CHECKS = {
 				environment,
 			).size,
 		).toBe(1);
+	},
+
+	"search-original-context-android": () => {
+		const doc =
+			PLATFORM_FEATURE_FIXTURES["search-original-validation-context"].with();
+		const [moduleUuid] = doc.moduleOrder;
+		const inputs = doc.modules[moduleUuid].caseListConfig?.searchInputs;
+		if (!inputs?.length) throw new Error("Expected the saved Search check");
+		const { session } = searchFixture();
+		expect(
+			searchInputConstraintErrors(
+				ANDROID,
+				inputs,
+				new Map([[inputs[0].name, "Different from the required value"]]),
+				session,
+				{ doc, moduleUuid },
+			).size,
+		).toBe(0);
 	},
 
 	"search-headings-android": () => {
@@ -1123,6 +1214,71 @@ export const PLATFORM_MODEL_CHECKS = {
 	/* Android reads no `hidden`: it draws a hidden value, with or without a
 	 * starting value, and a field Web Apps does not draw, as ordinary fields;
 	 * Web Apps draws none of them (`SearchInputForm` reads the same rule). */
+	"search-single-address-android": () => {
+		const source = {
+			kind: "address",
+			type: "address",
+			uuid: testUuid("home"),
+			name: "home",
+			label: "Home",
+		} as const;
+		if (promptLookupContext.kind !== "available")
+			throw new Error("Missing Search choices");
+		const table = promptLookupContext.definitions[0];
+		const addressReceiver = {
+			kind: "address",
+			source: source.uuid,
+			parts: ["region"] as "region"[],
+		} as const;
+		const district = simpleSearchInputDef(
+			testUuid("district"),
+			"district",
+			"District",
+			"select",
+			"district",
+			{
+				options: {
+					kind: "lookup",
+					tableId: table.id,
+					valueColumnId: table.columns[0].id,
+					labelColumnId: table.columns[1].id,
+				},
+				addressReceiver,
+			},
+		);
+		const village = simpleSearchInputDef(
+			testUuid("village"),
+			"village",
+			"Village",
+			"text",
+			"village",
+			{ addressReceiver },
+		);
+		for (const members of [[district], [district, village]]) {
+			const inputs = [source, ...members];
+			expect(drawnSearchInputs(inputs, ANDROID)).toEqual(members);
+			expect(searchInputAnswerKeys(inputs)).toEqual(
+				new Set(members.map((field) => field.name)),
+			);
+			const entered = new Map(
+				members.map(
+					(field) =>
+						[field.name, field === district ? "east" : "Hill"] as const,
+				),
+			);
+			for (const message of [{ region: "West" }, null])
+				expect(
+					applySearchAddressMessage(
+						entered,
+						inputs,
+						source.uuid,
+						message,
+						undefined,
+						ANDROID,
+					).answers,
+				).toEqual(entered);
+		}
+	},
 	"search-address-picker-android": () => {
 		const source = {
 			kind: "address",
@@ -1153,6 +1309,79 @@ export const PLATFORM_MODEL_CHECKS = {
 		expect(searchInputAnswerKeys([source, receiver])).toEqual(
 			new Set(["city"]),
 		);
+	},
+	"search-address-event-list-android": () => {
+		const picker = (name: string) =>
+			({
+				kind: "address",
+				type: "address",
+				uuid: testUuid(name),
+				name,
+				label: name,
+			}) as const;
+		const home = picker("home");
+		const office = picker("office");
+		const receiver = simpleSearchInputDef(
+			testUuid("city"),
+			"city",
+			"City",
+			"text",
+			"city",
+			{
+				addressReceiver: {
+					kind: "address-events",
+					subscriptions: [
+						{
+							before: "",
+							event: {
+								kind: "picker",
+								source: home.uuid,
+								namespace: ".lookup",
+							},
+						},
+						{ before: " ", event: { kind: "picker", source: office.uuid } },
+					],
+					trailingSpace: "",
+					parts: ["city", "region"],
+				},
+			},
+		);
+		const inputs = [home, office, receiver];
+		const answers = new Map([["city", "Entered on device"]]);
+		expect(drawnSearchInputs(inputs, ANDROID)).toEqual([receiver]);
+		for (const source of [home.uuid, office.uuid]) {
+			const pick = { region: "Upper valley" };
+			expect(
+				applySearchAddressMessage(
+					answers,
+					inputs,
+					source,
+					pick,
+					undefined,
+					ANDROID,
+				).answers,
+			).toEqual(answers);
+			expect(
+				applySearchAddressMessage(
+					answers,
+					inputs,
+					source,
+					pick,
+					undefined,
+					WEB_APPS,
+				).answers.get("city"),
+			).toBe("Upper valley");
+			expect(
+				applySearchAddressMessage(
+					answers,
+					inputs,
+					source,
+					null,
+					undefined,
+					WEB_APPS,
+				).answers.has("city"),
+			).toBe(false);
+		}
 	},
 	"search-address-clear-android": (on: Platform) => {
 		const picker = {
@@ -1189,7 +1418,7 @@ export const PLATFORM_MODEL_CHECKS = {
 					message,
 					undefined,
 					rules,
-				),
+				).answers,
 			).toEqual(entered);
 			expect(
 				applySearchAddressMessage(
@@ -1199,7 +1428,7 @@ export const PLATFORM_MODEL_CHECKS = {
 					message,
 					undefined,
 					WEB_APPS,
-				).has("village"),
+				).answers.has("village"),
 			).toBe(false);
 		}
 	},
@@ -1238,6 +1467,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			"saved-address",
 			inputs,
 			{
+				searchAddressPicker: rules.searchAddressPicker,
 				context: { userid: "worker" },
 				user: {},
 				userPropertySlugs: {},
@@ -1245,7 +1475,16 @@ export const PLATFORM_MODEL_CHECKS = {
 			{ doc, moduleUuid: doc.moduleOrder[0] },
 		);
 		expect(searchInputAnswerKeys(inputs)).toEqual(new Set(["client_name"]));
-		expect(opened.defaults).toEqual(new Map([["client_name", "Amina"]]));
+		const visible = new Map([["client_name", "Amina"]]);
+		if (rules.searchAddressPicker) {
+			expect(opened.defaults.get("village")).toBe("Old address");
+			const web = webSearchOpeningState(inputs, opened);
+			expect(web.draft).toEqual(visible);
+			expect(web.resolveHidden(true).get("village")).toBe("Old address");
+			expect(web.resolveHidden(false, web.draft).has("village")).toBe(false);
+		} else {
+			expect(opened.defaults).toEqual(visible);
+		}
 		expect(drawnSearchInputs(inputs, rules)).toEqual(
 			on === "web-apps" ? inputs : [name],
 		);
@@ -1282,11 +1521,25 @@ export const PLATFORM_MODEL_CHECKS = {
 				},
 			},
 		);
-		const inputs = [picker, village, city];
+		const area = simpleSearchInputDef(
+			testUuid("dormant-address-area"),
+			"area",
+			"Area",
+			"text",
+			"area",
+			{
+				addressReceiver: {
+					kind: "dormant-subscription",
+					selector: "home_absent.area nobody-constructor",
+				},
+			},
+		);
+		const inputs = [picker, village, city, area];
 		const rules = previewPlatformRules(on);
 		const entered = new Map([
 			["village", "Hand-entered village"],
 			["city", "Hand-entered city"],
+			["area", "Hand-entered area"],
 		]);
 		const picked = applySearchAddressMessage(
 			entered,
@@ -1295,7 +1548,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			{ city: "Example Town" },
 			undefined,
 			rules,
-		);
+		).answers;
 		const cleared = applySearchAddressMessage(
 			picked,
 			inputs,
@@ -1303,16 +1556,20 @@ export const PLATFORM_MODEL_CHECKS = {
 			null,
 			undefined,
 			rules,
+		).answers;
+		expect(searchInputAnswerKeys(inputs)).toEqual(
+			new Set(["village", "city", "area"]),
 		);
-		expect(searchInputAnswerKeys(inputs)).toEqual(new Set(["village", "city"]));
 		expect(picked.get("village")).toBe("Hand-entered village");
 		expect(cleared.get("village")).toBe("Hand-entered village");
+		expect(picked.get("area")).toBe("Hand-entered area");
+		expect(cleared.get("area")).toBe("Hand-entered area");
 		if (on === "web-apps") {
 			expect(drawnSearchInputs(inputs, rules)).toEqual(inputs);
 			expect(picked.get("city")).toBe("Example Town");
 			expect(cleared.has("city")).toBe(false);
 		} else {
-			expect(drawnSearchInputs(inputs, rules)).toEqual([village, city]);
+			expect(drawnSearchInputs(inputs, rules)).toEqual([village, city, area]);
 			expect(picked).toEqual(entered);
 			expect(cleared).toEqual(entered);
 		}

@@ -40,8 +40,9 @@ through `::parseAuthoredFormExpression`, whose `authoring` scope adds short
 type (`selectedCaseType`). A record type is `#<type>/<property>` or
 `#record/<type>/<property>` (`lib/domain/hashtagSegments.ts`). An edit of an
 existing slot passes that slot's stored tree as `current`. An absolute path names a field of the form; the root alone,
-`/data`, names none, and the parser refuses it (`form-root`), since HQ's form
-builder shows it as an unknown question.
+`/data`, binds to the form's root node (`form-root`, absolute spelling), which
+the checker types as a container and the printer and emitter write back under
+the form's own root name.
 
 A stored choice value may contain both XPath delimiters. Its projection joins
 quoted pieces with `concat`. Comparisons with a static select, membership tests
@@ -120,11 +121,17 @@ ordinary table uses its tag and a table sharing a runtime name uses
 form's own instance declaration binds its local ID to the fixture source. A
 loading catalog cannot establish that a table is missing.
 
-`formPathBinding.ts` types a `results:inline` row with no `@case_type` as the
-supplying module's case type (`supplies.searchResults.module`), as the checker
-does, and refuses text without the related-case exclusion or naming
-`instance('results')` (the remote search's instance, gone by the time a form
-opens), each with its sentence. Wording reads, `jr:itext` of a question's text
+`formPathBinding.ts` binds a search results read without the related-case
+exclusion as a read that includes the related rows (`includeRelatedSearchRows`),
+and refuses text naming `instance('results')` in a form (the remote search's
+instance, gone by the time a form opens; `search-results-remote`) with its
+sentence. The checker types a results row that excludes the related rows and names no
+`@case_type` by the case type its Search supplies, and a row that includes
+them by a `@case_type` or `@case_id` test in its predicates
+(`typeChecker.ts::expressionRowScope`). In a
+Results column a results path with no predicate reads the displayed row
+(`currentSearchResultRow`) and `[true()]` spells the whole roster; the domain
+printer and the wire emitter both write that `[true()]`. Wording reads, `jr:itext` of a question's text
 or a written choice and `jr:choice-name` of a select's choice, bind to the
 form's translation units and print the id `lib/commcare/xform/itextIds.ts`
 gives the itext block.

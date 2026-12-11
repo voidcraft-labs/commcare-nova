@@ -1,27 +1,8 @@
 /**
- * A write of the worker's record to a key no worker property takes.
- *
- * Contract: the commit gate holds a write of the worker's record to a worker
- * property the document declares, and to none of the keys CommCare HQ's
- * user-case sync writes from the worker's profile
- * (`validator/rules/caseOperations.ts::validateWorkerRecordProperty`), and a
- * reading declares a worker property only for a slug Nova can hold
- * (`worldEntities.ts::holdsWorkerProperty`). So each reader of such a write,
- * `usercase_update` (basic), the load auto-selected by `usercase`
- * (advanced) and a Save to Case block of `commcare-user`, refuses every other
- * key where it reads it (`worldEntities.ts::holdsWorkerRecordWrite`): one
- * finding at the write under
- * `a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`, with the
- * key in `detail.name`, no defect, and no write; a key a worker property takes
- * reads into a document the gate admits.
- *
- * The plausible failure: HQ's `external_id`, `user_type`, a `commcare` or
- * `xml` name, a reserved word in another capitalization (`Status`), a name
- * past 127 characters, a profile key (`first_name`) or the block's own
- * `case_name` or `owner_id` row read as a plain write of the worker's record
- * with no finding, into a document the gate refuses
- * (`USERCASE_WRITE_UNDECLARED_PROPERTY`, `USERCASE_WRITE_MANAGED_PROPERTY`,
- * `CASE_OPERATION_TARGET_INVALID`), or a basic `name` dropped unread.
+ * Form writes to a worker case across Basic, Advanced, and Save to Case.
+ * These readers must preserve exact case keys and keep them separate from
+ * worker profile definitions. Managed and structural keys retain their
+ * respective findings or dedicated case facets.
  */
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
@@ -39,6 +20,7 @@ import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { entryDatumSupplies } from "@/lib/domain/entryDatumSupplies";
 import { eq, formField, idOf, literal, term } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
+import { usercaseCaseType } from "@/lib/domain/usercase";
 import {
 	advancedFixture,
 	OP,
@@ -54,6 +36,8 @@ import { readHqApp } from "./heldReading";
 
 const WORKER =
 	"forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes";
+const BESIDE =
+	"questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record";
 /** The worker property each export writes, renamed in the source to each key. */
 const WRITTEN = "zz_worker_note";
 const PROPERTY = testUuid("worker-keys-property") as Uuid;
@@ -223,55 +207,50 @@ const PATHS = [
 	["the load auto-selected by usercase", advancedApp],
 ] as const;
 
-/** Keys no worker property takes, each read on every path. */
-const REFUSED_EVERYWHERE = [
-	"external_id",
+const CASE_KEYS = [
+	"first_name",
+	"username",
+	"hq_user_id",
+	"team_note",
 	"user_type",
 	"commcare_role",
 	"xml_note",
 	"Status",
-	"first_name",
-	"username",
-	// HQ's user-case sync keeps it in step with the worker, and HQ's user data
-	// refuses it as a field (`USER_DATA_SYSTEM_FIELDS`).
-	"hq_user_id",
 	`w${"x".repeat(127)}`,
+	`w${"x".repeat(254)}`,
+	"external_id",
 ];
 
-describe("a write of the worker's record to a key no worker property takes", () => {
+describe("writing the worker's case", () => {
 	for (const [path, app] of PATHS) {
-		for (const key of REFUSED_EVERYWHERE)
-			it(`is one finding for \`${key.slice(0, 20)}\` in ${path}, and no write`, async () => {
+		for (const key of CASE_KEYS)
+			it(`keeps ${key.slice(0, 20)} (${key.length} characters) on the worker case in ${path}`, async () => {
 				const outcome = await readWith(app(), key);
 				expect(outcome.defects).toEqual([]);
-				if (outcome.kind !== "account")
-					throw new Error(`A write of ${key} was held.`);
-				expect(outcome.findings.map((one) => one.code)).toEqual([WORKER]);
-				expect(outcome.findings[0]?.detail).toMatchObject({ name: key });
-			});
-
-		it(`reads a worker property's name in ${path} into a document the gate admits`, async () => {
-			const outcome = await readWith(app(), "team_note");
-			expect(outcome.defects).toEqual([]);
-			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
-			if (outcome.kind !== "read") throw new Error("The write did not read.");
-			const read = outcome.draft.doc;
-			const worker = Object.values(read.forms)
-				.flatMap((form) => form.caseOperations ?? [])
-				.find(
-					(one) => one.action !== "own" && one.target.kind === "worker-record",
+				if (outcome.kind !== "read")
+					throw new Error(JSON.stringify(outcome.findings));
+				const read = outcome.draft.doc;
+				const worker = Object.values(read.forms)
+					.flatMap((form) => form.caseOperations ?? [])
+					.find(
+						(one) =>
+							one.action !== "own" && one.target.kind === "worker-record",
+					);
+				expect(worker?.writes?.map((one) => one.property)).toEqual([key]);
+				expect(
+					Object.values(read.userProperties ?? {}).map((one) => one.slug),
+				).not.toContain(key);
+				if (key !== "external_id")
+					expect(
+						usercaseCaseType(read).properties.map(({ name }) => name),
+					).toContain(key);
+				const verdict = mutationCommitVerdict(
+					read,
+					[],
+					LOOKUP_CONTEXT_UNAVAILABLE,
 				);
-			expect(worker?.writes?.map((one) => one.property)).toEqual(["team_note"]);
-			expect(
-				Object.values(read.userProperties ?? {}).map((one) => one.slug),
-			).toContain("team_note");
-			const verdict = mutationCommitVerdict(
-				read,
-				[],
-				LOOKUP_CONTEXT_UNAVAILABLE,
-			);
-			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
-		});
+				expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			});
 
 		it(`reads \`location_id\` in ${path} as a worker detail the record keeps as its location`, async () => {
 			// The location is a fixed text column whose write carries the text
@@ -302,45 +281,107 @@ describe("a write of the worker's record to a key no worker property takes", () 
 		});
 	}
 
-	// Two keys that differ only in capitalization: CommCare writes each, but
-	// CommCare HQ's user-data schema and the gate hold one worker property of
-	// the two (`USER_PROPERTY_SLUG_DUPLICATE`), so the reading declares the
-	// first in code-unit order and refuses the write of the other.
 	for (const [path, app] of PATHS)
-		it(`is one finding for the second of \`Region\` and \`region\` in ${path}`, async () => {
+		it(`keeps Region and region as separate case keys in ${path}`, async () => {
 			const outcome = await readWithTwo(app(), "region", "Region");
 			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account")
-				throw new Error("Both keys were held as worker properties.");
-			expect(
-				outcome.findings.map((one) => [one.code, one.detail.name]),
-			).toEqual([[WORKER, "region"]]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = outcome.draft.doc;
+			const names = usercaseCaseType(doc).properties.map(({ name }) => name);
+			expect(names).toEqual(expect.arrayContaining(["region", "Region"]));
+			const profileSlugs = Object.values(doc.userProperties ?? {}).map(
+				({ slug }) => slug,
+			);
+			expect(profileSlugs).not.toContain("region");
+			expect(profileSlugs).not.toContain("Region");
 		});
 
-	// The block's own rows and HQ's `name` and `owner_id`, each the worker's
-	// record's name or owner, which HQ's user-case sync writes over.
-	for (const [path, app, key] of [
-		["usercase_update", () => basicApp(false), "name"],
-		["usercase_update", () => basicApp(false), "owner_id"],
-		["a Save to Case block of commcare-user", () => basicApp(true), "owner_id"],
-		[
-			"a Save to Case block of commcare-user",
-			() => basicApp(true),
-			"case_name",
-		],
-		["a Save to Case block of commcare-user", () => basicApp(true), "name"],
-		["the load auto-selected by usercase", advancedApp, "name"],
-		["the load auto-selected by usercase", advancedApp, "owner_id"],
-	] as const)
-		it(`is one finding for \`${key}\` in ${path}`, async () => {
-			const outcome = await readWith(app(), key);
+	it.each([
+		["owner_id", "owner"],
+		["case_name", "rename"],
+	] as const)(
+		"reads a direct Save to Case %s as a worker-record facet",
+		async (key, facet) => {
+			const outcome = await readWith(basicApp(true), key);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
 			expect(outcome.defects).toEqual([]);
-			expect(
-				outcome.kind === "account"
-					? outcome.findings.map((one) => one.code)
-					: [],
-			).toEqual([WORKER]);
-		});
+			const change = Object.values(outcome.draft.doc.forms)
+				.flatMap((form) => form.caseOperations ?? [])
+				.find(
+					(op) => op.action === "update" && op.target.kind === "worker-record",
+				);
+			expect(change).toMatchObject({
+				action: "update",
+				caseType: "commcare-user",
+				[facet]: expect.any(Object),
+			});
+			expect(change?.writes ?? []).toEqual([]);
+		},
+	);
+
+	it.each([
+		["name", "rename"],
+		["owner_id", "owner"],
+	] as const)(
+		"reads the Basic User Properties %s facet",
+		async (key, facet) => {
+			const outcome = await readWith(basicApp(false), key);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(outcome.defects).toEqual([]);
+			const change = Object.values(outcome.draft.doc.forms)
+				.flatMap((form) => form.caseOperations ?? [])
+				.find(
+					(op) => op.action === "update" && op.target.kind === "worker-record",
+				);
+			expect(change).toMatchObject({
+				[facet]: expect.any(Object),
+				placement: { kind: "basic", slot: "usercase" },
+			});
+			expect(change?.writes ?? []).toEqual([]);
+		},
+	);
+
+	it("reads name and owner as Advanced worker case facets", async () => {
+		for (const [name, facet] of [
+			["name", "rename"],
+			["owner_id", "owner"],
+		] as const) {
+			const outcome = await readWith(advancedApp(), name);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const operations = Object.values(outcome.draft.doc.forms).flatMap(
+				(form) => form.caseOperations ?? [],
+			);
+			expect(operations).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						caseType: "commcare-user",
+						[facet]: expect.any(Object),
+					}),
+				]),
+			);
+		}
+	});
+
+	it("reports a Save to Case block whose name row is reserved", async () => {
+		const outcome = await readWith(basicApp(true), "name");
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
+		).toEqual([WORKER]);
+	});
+
+	it("refuses a Save to Case block that retypes the worker's record", async () => {
+		const outcome = await readWith(basicApp(true), "case_type");
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
+		).toEqual(["questions/a-savetocase-retype-of-the-worker-s-record"]);
+	});
 });
 
 describe("operation-level execution of a Save to Case worker update", () => {
@@ -472,7 +513,7 @@ describe("operation-level execution of a Save to Case worker update", () => {
 		);
 	});
 
-	it("refuses a repeated worker write whose producer adds an inherited operation guard", () => {
+	it("keeps a repeated worker write whose input comes from a conditional create in the same row", async () => {
 		const createUuid = testUuid("repeated-worker-source-create");
 		const condition = eq(term(formField(KID)), literal("keep"));
 		const mixed = (dependent: boolean, guarded: boolean) =>
@@ -507,30 +548,40 @@ describe("operation-level execution of a Save to Case worker update", () => {
 			);
 			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 		}
-		const held = mutationCommitVerdict(
-			mixed(true, true),
-			[],
-			LOOKUP_CONTEXT_UNAVAILABLE,
+		const doc = mixed(true, true);
+		const held = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!held.ok) throw Error(JSON.stringify(held.findings));
+		const read = await readWith(doc, WRITTEN);
+		if (read.kind !== "read") throw Error(JSON.stringify(read.findings));
+		expect(read.draft.doc.forms[FORM].caseOperations).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ uuid: createUuid, condition }),
+				expect.objectContaining({
+					id: "worker",
+					target: { kind: "worker-record" },
+					forEach: { repeat: KIDS },
+					writes: [{ property: WRITTEN, value: idOf(createUuid) }],
+				}),
+			]),
 		);
-		expect(
-			held.ok ? [] : held.findings.map((finding) => finding.details),
-		).toEqual([
-			expect.objectContaining({
-				reason: "worker-record-facet",
-				operationId: "worker",
-				facet: "forEach",
-			}),
-		]);
 	});
 
-	it("keeps an independently addressed worker alias out of a form with a repeated worker write", () => {
+	it("keeps a repeated worker write beside an alias from an automatic worker load", () => {
 		const selection = testUuid("repeated-worker-alias-selection");
 		const aliasUuid = testUuid("repeated-worker-alias-change");
+		const aliasPosition = testUuid("repeated-worker-alias-position");
 		const mixed = (repeated: boolean) =>
 			produce(
 				workerApp(repeated ? { forEach: { repeat: KIDS } } : {}),
 				(draft) => {
 					draft.forms[FORM].caseSelections = [
+						{
+							uuid: testUuid("repeated-worker-primary-selection"),
+							name: "Patient",
+							tag: "patient",
+							caseType: "patient",
+							source: { kind: "choose", module: draft.moduleOrder[0] },
+						},
 						{
 							uuid: selection,
 							name: "Worker",
@@ -539,11 +590,19 @@ describe("operation-level execution of a Save to Case worker update", () => {
 							source: { kind: "worker-record" },
 						},
 					];
+					draft.fields[aliasPosition] = {
+						kind: "case_change",
+						uuid: aliasPosition,
+						id: "worker_alias",
+						operationUuid: aliasUuid,
+					};
+					draft.fieldOrder[FORM].push(aliasPosition);
 					draft.forms[FORM].caseOperations?.push({
 						uuid: aliasUuid,
 						id: "worker_alias",
 						action: "update",
 						caseType: "commcare-user",
+						placement: { kind: "save-to-case", path: ["worker_alias"] },
 						target: {
 							kind: "expression",
 							expr: term({
@@ -555,49 +614,96 @@ describe("operation-level execution of a Save to Case worker update", () => {
 					});
 				},
 			);
-		const held = mutationCommitVerdict(
+		const repeated = mutationCommitVerdict(
 			mixed(true),
 			[],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(
-			held.ok ? [] : held.findings.map((finding) => finding.details),
-		).toContainEqual(
-			expect.objectContaining({
-				reason: "worker-record-twice",
-				operationUuid: aliasUuid,
-			}),
-		);
+		expect(repeated.ok ? [] : repeated.findings).toEqual([]);
 		const rootOnly = mutationCommitVerdict(
 			mixed(false),
 			[],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(
-			rootOnly.ok ? [] : rootOnly.findings.map((finding) => finding.details),
-		).not.toContainEqual(
-			expect.objectContaining({ reason: "worker-record-twice" }),
+		expect(rootOnly.ok ? [] : rootOnly.findings).toEqual([]);
+	});
+
+	it("keeps a repeated worker write beside the update of the worker an entry that shares the form loads", () => {
+		const { doc } = sharedWorkerRepeat(true);
+		for (const shared of [sharedWorkerRepeat(false).doc, doc]) {
+			const verdict = mutationCommitVerdict(
+				shared,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		}
+	});
+
+	it("reads the repeated worker block back under the held entry beside the shared entry's worker update", async () => {
+		const { doc, form, worker } = sharedWorkerRepeat(true, "app-1");
+		const outcome = readHqApp(
+			await inputFor(exportedBody(doc), {
+				resolver: matchingResolver(
+					doc.appId,
+					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+				),
+				held: heldAppOf(doc),
+			}),
+			{ claims: "full" },
+		);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.draft.doc.forms[form]?.caseOperations).toContainEqual(
+			expect.objectContaining({
+				uuid: worker,
+				target: { kind: "worker-record" },
+				forEach: expect.anything(),
+			}),
+		);
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({ entry: BESIDE, standing: "held" }),
+		);
+		const readsOnly = sharedWorkerRepeat(false, "app-1").doc;
+		const alone = readHqApp(
+			await inputFor(exportedBody(readsOnly), {
+				resolver: matchingResolver(
+					readsOnly.appId,
+					externalIdentityMap(readsOnly, DERIVED_WIRE_IDENTITY),
+				),
+				held: heldAppOf(readsOnly),
+			}),
+			{ claims: "full" },
+		);
+		if (alone.kind !== "read") throw new Error(JSON.stringify(alone.findings));
+		expect([...alone.claims.records()].map((one) => one.entry)).not.toContain(
+			BESIDE,
 		);
 	});
 
-	it("allows an input-only worker load at a shared entry and refuses a second worker write", () => {
+	it("still refuses the shared entry's change of the worker's name, owner or links", () => {
 		const { doc, shared, own } = sharedWorkerRepeat(true);
-		const readsOnly = mutationCommitVerdict(
-			sharedWorkerRepeat(false).doc,
+		const renamed = produce(doc, (draft) => {
+			const parent = draft.forms[draft.forms[shared].shadowOf?.form as Uuid];
+			const operation = parent.caseOperations?.find((op) => op.uuid === own);
+			if (operation?.action !== "own")
+				throw new Error("Expected the own change");
+			operation.name = term(literal("Renamed"));
+		});
+		const verdict = mutationCommitVerdict(
+			renamed,
 			[],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(readsOnly.ok ? [] : readsOnly.findings).toEqual([]);
-		const writesAlso = mutationCommitVerdict(
-			doc,
-			[],
-			LOOKUP_CONTEXT_UNAVAILABLE,
-		);
-		expect(writesAlso.ok ? [] : writesAlso.findings).toEqual([
+		expect(verdict.ok ? [] : verdict.findings).toEqual([
 			expect.objectContaining({
 				code: "CASE_OPERATION_TARGET_INVALID",
 				location: expect.objectContaining({ formUuid: shared, field: own }),
-				details: expect.objectContaining({ reason: "worker-record-twice" }),
+				details: expect.objectContaining({
+					reason: "worker-record-facet",
+					facet: "name",
+				}),
 			}),
 		]);
 	});
@@ -625,19 +731,14 @@ describe("operation-level execution of a Save to Case worker update", () => {
 	});
 });
 
-/**
- * A Save to Case update of the worker's record beside another update of it in
- * the same form: CommCare HQ's form builder keeps each block, and a device
- * and HQ's server apply both in the form's order. Nova keeps disjoint direct
- * writes and refuses overlapping writes (`CASE_OPERATION_TARGET_INVALID`,
- * reason `worker-record-twice`). Each source is Nova's print of two such updates (a write's own
- * condition keeps an update in a block): `usercase_update` beside a block,
- * two blocks, and an advanced form's load of the worker's record beside a
- * block.
- */
+/** Keep the separate authored and managed updates and their calculations.
+ * The native witnesses check module processing order and the resulting value. */
 describe("a Save to Case update of the worker's record beside another update of it", () => {
-	const TWICE =
-		"questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record";
+	function isWorkerUpdate(operation: CaseOperation) {
+		return (
+			operation.action === "update" && operation.target.kind === "worker-record"
+		);
+	}
 	function conditionalUpdate(name: string, value: Expression): CaseOperation {
 		return {
 			uuid: testUuid(`worker-keys-${name}`),
@@ -754,16 +855,22 @@ describe("a Save to Case update of the worker's record beside another update of 
 		if (!managed) throw new Error("Expected the Basic worker update.");
 		const reversed = moveCaseOperationMutation(doc, FORM, managed.uuid, 1);
 		if (!reversed.ok) throw new Error("Expected a proposed reordering.");
-		const rejected = mutationCommitVerdict(
+		const reversedApp = mutationCommitVerdict(
 			doc,
 			reversed.mutations,
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(rejected.ok ? [] : rejected.findings).toContainEqual(
-			expect.objectContaining({
-				details: expect.objectContaining({ reason: "worker-record-twice" }),
-			}),
-		);
+		expect(reversedApp.ok).toBe(true);
+		if (!reversedApp.ok)
+			throw Error("Expected the native placement to determine execution.");
+		const reopened = await readWith(reversedApp.nextDoc, WRITTEN);
+		expect(reopened.kind).toBe("read");
+		if (reopened.kind === "read")
+			expect(
+				reopened.draft.doc.forms[FORM].caseOperations
+					?.filter(isWorkerUpdate)
+					.map(({ placement }) => placement?.kind),
+			).toEqual(expectedOrder);
 	});
 
 	const cases: readonly (readonly [string, () => BlueprintDoc])[] = [
@@ -803,26 +910,52 @@ describe("a Save to Case update of the worker's record beside another update of 
 			},
 		],
 	];
-	for (const [name, app] of cases)
-		it(`is one finding at the form for ${name}`, async () => {
+	// Beside an Advanced action of the form itself on the worker's record, no
+	// walk shows the two updates yet: the gate keeps both, and the reading
+	// names the block not yet held.
+	it("names a block beside the form's own Advanced load of the worker's record not yet held", async () => {
+		const [, app] = cases[cases.length - 1] as (typeof cases)[number];
+		const doc = app();
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const outcome = await readWith(doc, WRITTEN);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind === "read")
+			throw Error("The reading held a pair no walk shows.");
+		expect(outcome.findings.map(({ code }) => code)).toEqual([
+			"questions/a-savetocase-update-of-commcare-user-beside-an-advanced-action-of-the-form-on-the-worker-s-record",
+		]);
+	});
+	for (const [name, app] of cases.slice(0, -1))
+		it(`keeps both updates of the same property for ${name}`, async () => {
 			const doc = app();
+			const formUuid = Object.values(doc.forms).find((form) =>
+				form.caseOperations?.some(({ id }) => id === "worker_b"),
+			)?.uuid;
+			if (!formUuid) throw Error("Expected the form with both updates.");
 			const verdict = mutationCommitVerdict(
 				doc,
 				[],
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			);
-			expect(
-				(verdict.ok ? [] : verdict.findings).map(
-					(one) => (one.details as { reason?: string } | undefined)?.reason,
-				),
-			).toContain("worker-record-twice");
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 			const outcome = await readWith(doc, WRITTEN);
 			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account")
-				throw new Error(
-					"Two updates of the worker's record the gate refuses were read.",
+			if (outcome.kind !== "read")
+				throw Error(JSON.stringify(outcome.findings));
+			const updates =
+				outcome.draft.doc.forms[formUuid].caseOperations?.filter(
+					isWorkerUpdate,
 				);
-			expect(outcome.findings.map((one) => one.code)).toEqual([TWICE]);
+			expect(updates).toHaveLength(2);
+			expect(
+				updates?.flatMap(({ writes }) =>
+					writes?.map(({ property }) => property),
+				),
+			).toEqual([WRITTEN, WRITTEN]);
+			expect(
+				updates?.find(({ id }) => id === "worker_b")?.writes?.[0]?.condition,
+			).toBeDefined();
 		});
 
 	it("keeps distinct worker-record selection identities and the writes on each", async () => {
@@ -890,14 +1023,11 @@ describe("a Save to Case update of the worker's record beside another update of 
 
 /**
  * A date-and-time question named straight by the worker's record's key: HQ's
- * build binds the leaf untyped, so a device keeps the day there, while Nova's
- * worker properties carry no type and Nova saves a date and time there as its
- * moment. The reading refuses it under the entry that keeps a day in no
- * shape Nova keeps, rather than reading a write Nova would export as the
- * moment.
+ * build binds the leaf untyped, so a device keeps the day there. The reader
+ * has to preserve that write alongside the date-and-time answer itself.
  */
 describe("a date and time saved straight to the worker's record", () => {
-	it("is refused in the load auto-selected by usercase", async () => {
+	it("reads the calendar day write in the load auto-selected by usercase", async () => {
 		const doc = advancedApp();
 		let retyped = 0;
 		const body = exportedBody(doc, {
@@ -922,15 +1052,37 @@ describe("a date and time saved straight to the worker's record", () => {
 			}),
 		);
 		expect(outcome.defects).toEqual([]);
-		expect(
-			outcome.kind === "account"
-				? outcome.findings.map((one) => [one.code, one.detail.name])
-				: [],
-		).toEqual([
-			[
-				"forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
-				WRITTEN,
-			],
+		if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+		const imported = outcome.draft.doc;
+		const name = Object.values(imported.fields).find(
+			(field) => field.id === "name",
+		);
+		if (name?.kind !== "datetime")
+			throw new Error("The clock answer did not read.");
+		const writes = Object.values(imported.forms)
+			.flatMap((form) => form.caseOperations ?? [])
+			.filter(
+				(op) => op.action === "update" && op.target.kind === "worker-record",
+			)
+			.flatMap((op) => op.writes ?? []);
+		expect(writes).toEqual([
+			expect.objectContaining({
+				property: WRITTEN,
+				value: { kind: "date-coerce", value: term(formField(name.uuid)) },
+			}),
 		]);
+		const declaration = outcome.draft.declaration;
+		const android =
+			declaration.kind === "choices"
+				? declaration.choices.find((choice) => choice.runsOnlyOn === "android")
+				: undefined;
+		if (android === undefined)
+			throw new Error("The reading did not offer Android.");
+		const verdict = mutationCommitVerdict(
+			imported,
+			android.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 	});
 });

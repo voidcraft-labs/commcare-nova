@@ -474,6 +474,7 @@ const FORM_PATCH_SKIP = new Set<string>([
 	"ownClosePlacement",
 	"heldSelectionTags",
 	"heldBasicOpening",
+	"caseChangeGroups",
 	// Starting values diff granularly (`diffOpeningAssignments`).
 	"openingAssignments",
 ]);
@@ -606,6 +607,10 @@ function appSettingsPatch(
 		patch.firstMenuLayout = next.firstMenuLayout ?? null;
 	if (prev.formMenuLayout !== next.formMenuLayout)
 		patch.formMenuLayout = next.formMenuLayout ?? null;
+	if (!deepEqual(prev.retainedMediaPlacements, next.retainedMediaPlacements))
+		patch.retainedMediaPlacements = next.retainedMediaPlacements ?? null;
+	if (prev.searchResultMode !== next.searchResultMode)
+		patch.searchResultMode = next.searchResultMode ?? null;
 	if (!deepEqual(prev.requiredAndroidApps, next.requiredAndroidApps)) {
 		patch.requiredAndroidApps = next.requiredAndroidApps ?? [];
 	}
@@ -1547,6 +1552,19 @@ function* diffGranularSteps(
 	structural.push(
 		...diffInstallationProfiles(profileBase.appSettings, next.appSettings),
 	);
+	if (
+		!deepEqual(
+			localizationBase.appSettings.retainedMenuOrder,
+			next.appSettings.retainedMenuOrder,
+		)
+	)
+		structural.push({
+			kind: "setAppSettings",
+			settings: {
+				retainedMenuOrder: next.appSettings.retainedMenuOrder ?? null,
+			},
+		});
+
 	// Held placements last: no other mutation writes a held slot, and
 	// localization writes none, so `localizationBase` holds what every
 	// mutation before this one leaves held.
@@ -1905,6 +1923,7 @@ function unheldForm(form: Form): Form {
 		ownClosePlacement: _held,
 		heldSelectionTags: _selectionTags,
 		heldBasicOpening: _basicOpening,
+		caseChangeGroups: _caseChangeGroups,
 		...rest
 	} = cloneEntity(form);
 	if (rest.caseOperations === undefined) return rest;
@@ -1979,6 +1998,13 @@ function placementTargetsOf(
 				target: "basic-opening",
 				formUuid,
 				placement: form.heldBasicOpening ?? null,
+			});
+			add({
+				target: "case-change-groups",
+				formUuid,
+				placement: form.caseChangeGroups
+					? { kind: "case-change-groups", positions: form.caseChangeGroups }
+					: null,
 			});
 			const walk = (parentUuid: Uuid): void => {
 				for (const fieldUuid of orderedFieldUuids(doc, parentUuid)) {
@@ -2777,6 +2803,7 @@ function diffCaseListConfig(
 			moduleUuid,
 			prevC.calculatedSorts ?? [],
 			nextConfig.calculatedSorts ?? [],
+			true,
 		),
 		...diffSearchInputs(
 			prevC.searchInputs,
@@ -2811,7 +2838,9 @@ function diffColumns(
 			);
 			continue;
 		}
-		out.push(...columnSnapshotMutations(moduleUuid, p, cloneEntity(col)));
+		out.push(
+			...columnSnapshotMutations(moduleUuid, p, cloneEntity(col), false),
+		);
 	}
 	for (const [surface, before, after] of [
 		["list", prev.listColumnOrder, next.listColumnOrder],
@@ -3031,7 +3060,11 @@ function diffEntrySupplies(
 						{
 							operation: "edit-choice",
 							uuid: row.uuid,
-							patch: { source: row.source, caseType: row.caseType },
+							patch: {
+								source: row.source,
+								caseType: row.caseType,
+								automaticDetailsMenu: row.automaticDetailsMenu ?? null,
+							},
 						},
 					);
 					continue;
@@ -3225,6 +3258,7 @@ function diffCaseListMeta(
 ): Mutation[] {
 	const patch: {
 		filter?: CaseListConfig["filter"] | null;
+		savedNamedTileSortRows?: Uuid[] | null;
 		additionalCaseTypes?: CaseListConfig["additionalCaseTypes"] | null;
 		listCondition?: CaseListConfig["filter"] | null;
 		searchInputGroups?: CaseListConfig["searchInputGroups"] | null;
@@ -3238,13 +3272,18 @@ function diffCaseListMeta(
 		selectButtonText?: string | null;
 		optimizations?: true | null;
 		deviceLookup?: CaseListConfig["deviceLookup"] | null;
+		lookupHeadingSources?: CaseListConfig["lookupHeadingSources"] | null;
 	} = {};
+	if (!deepEqual(prev.savedNamedTileSortRows, next.savedNamedTileSortRows))
+		patch.savedNamedTileSortRows = next.savedNamedTileSortRows?.slice() ?? null;
 	if (!deepEqual(prev.searchInputGroups, next.searchInputGroups))
 		patch.searchInputGroups = next.searchInputGroups
 			? cloneEntity(next.searchInputGroups)
 			: null;
 	if (!deepEqual(prev.deviceLookup, next.deviceLookup))
 		patch.deviceLookup = next.deviceLookup ?? null;
+	if (!deepEqual(prev.lookupHeadingSources, next.lookupHeadingSources))
+		patch.lookupHeadingSources = next.lookupHeadingSources ?? null;
 	if (prev.optimizations !== next.optimizations)
 		patch.optimizations = next.optimizations ?? null;
 	for (const key of ["emptyText", "selectButtonText"] as const)

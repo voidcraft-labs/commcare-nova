@@ -25,7 +25,10 @@ export const actionRoleIds = {
  * household follow-up with the selected household. */
 export function caseListActionRolesFixture(
 	advanced = false,
-	options: { saveParentNote?: boolean } = {},
+	options: {
+		saveParentNote?: boolean;
+		surveyBesideRegisterList?: boolean;
+	} = {},
 ) {
 	const id = actionRoleIds;
 	const list = (name: string) => {
@@ -82,7 +85,20 @@ export function caseListActionRolesFixture(
 				caseType: "person",
 				parentCaseModuleUuid: id.households,
 				caseListConfig: list("register"),
-				forms: [follow("Visit member")],
+				forms: [
+					follow("Visit member"),
+					...(options.surveyBesideRegisterList
+						? [
+								{
+									name: "Survey",
+									type: "survey" as const,
+									fields: [
+										f({ kind: "text", id: "note", label: proseText("Note") }),
+									],
+								},
+							]
+						: []),
+				],
 			},
 			{
 				uuid: id.parentList,

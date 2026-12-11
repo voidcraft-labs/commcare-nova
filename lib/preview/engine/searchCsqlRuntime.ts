@@ -27,6 +27,8 @@ import {
 	type CsqlRuntimeValues,
 	csqlRuntimeRow,
 	foldCsqlRuntime,
+	InvalidSearchCountError,
+	InvalidSearchJsonError,
 } from "@/lib/commcare/csql/fold";
 import {
 	isSilentRuntimeCsqlRejection,
@@ -36,22 +38,19 @@ import type { CsqlNode } from "@/lib/commcare/csql/tree";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
-import { emitSearchFilterValue } from "@/lib/commcare/suite/case-search/nativeFilters";
+import {
+	emitSearchFilterValue,
+	searchRequestKey,
+} from "@/lib/commcare/suite/case-search/nativeFilters";
 import { getAdvancedArmPredicates } from "@/lib/commcare/suite/case-search/searchPrompts";
 import {
 	composeXPathQueryClauses,
 	type XPathQueryClause,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
 import type { SearchInputInstanceId } from "@/lib/commcare/xpath/wire/fromExpression";
-import {
-	STANDALONE_SEARCH_INPUT_INSTANCE_ID,
-	UNAVAILABLE_RESTORED_ORDER_INSTANCE,
-} from "@/lib/commcare/xpath/wire/instances";
+import { STANDALONE_SEARCH_INPUT_INSTANCE_ID } from "@/lib/commcare/xpath/wire/instances";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
-import type {
-	RestoredPositionRead,
-	WireExpr,
-} from "@/lib/commcare/xpath/wire/tree";
+import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
 	type CaseListConfig,
@@ -65,8 +64,15 @@ import {
 import { expressionChildren } from "@/lib/domain/expression/children";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { csqlRuntimeRoots } from "@/lib/domain/expression/csqlPositions";
+import {
+	isValidWrittenHqGeopoint,
+	parseWrittenHqSearchRadius,
+} from "@/lib/domain/expression/geopoint";
 import type { Expression, Term } from "@/lib/domain/expression/types";
-import { expressionReferencesAnySearchInput } from "@/lib/domain/expression/walk";
+import {
+	expressionReferencesAnySearchInput,
+	walkExpressionNodes,
+} from "@/lib/domain/expression/walk";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { toBoolean, xpathToString } from "../xpath/coerce";
@@ -134,6 +140,8 @@ export interface SearchCsqlWorld {
 	readonly caseListConfig: CaseListConfig;
 	/** Every value the search carries, hidden inputs' included. */
 	readonly answers: SearchInputValues;
+	/** The endpoint's first case fixture sends only its own query keys. */
+	readonly queryFilterKeys?: ReadonlySet<Uuid>;
 	readonly session: PreviewSearchSessionValues;
 	/** The datums supplied before the module's case list step. */
 	readonly sessionData?: Readonly<Record<string, string>>;
@@ -340,6 +348,41 @@ export function resendingWhenSuperseded(
 	};
 }
 
+/** Evaluate just the saved case-selection keys the stack sends to the fixture endpoint. */
+export async function evaluateEndpointCaseFixtureFilters(
+	world: Omit<SearchCsqlWorld, "answers" | "queryFilterKeys">,
+) {
+	const keys = ["case_id", "case_type"] as const;
+	const filters = (world.caseListConfig.searchFilters ?? []).filter(
+		(filter) =>
+			"value" in filter && keys.some((key) => key === searchRequestKey(filter)),
+	);
+	const result =
+		filters.length > 0
+			? await evaluateSearchCsqlRuntime({
+					...world,
+					answers: new Map(),
+					queryFilterKeys: new Set(filters.map(({ uuid }) => uuid)),
+				})
+			: undefined;
+	if (result?.unevaluated) return;
+	const values = (key: (typeof keys)[number]) =>
+		filters.flatMap((filter) => {
+			const value =
+				searchRequestKey(filter) === key
+					? result?.filterValues?.[filter.uuid]
+					: undefined;
+			return value === undefined ? [] : [value];
+		});
+	const caseIds = values("case_id");
+	return {
+		caseIds: filters.some((filter) => searchRequestKey(filter) === "case_id")
+			? caseIds
+			: undefined,
+		caseTypes: values("case_type"),
+	};
+}
+
 /**
  * Evaluate a search's runtime pieces over the Search screen's world, in the
  * order Core evaluates the request. `undefined` when the search has no
@@ -368,12 +411,15 @@ export async function evaluateSearchCsqlRuntime(
 	onDevice?: SearchCsqlDeviceEvaluator,
 	signal?: AbortSignal,
 ): Promise<SearchCsqlRuntimeWire | undefined> {
-	const clauses = searchCsqlClauses(
-		world.doc,
-		world.moduleUuid,
-		world.caseListConfig,
-		world.lookup?.naming,
-	);
+	const clauses =
+		world.queryFilterKeys === undefined
+			? searchCsqlClauses(
+					world.doc,
+					world.moduleUuid,
+					world.caseListConfig,
+					world.lookup?.naming,
+				)
+			: undefined;
 	if (clauses === undefined && !world.caseListConfig.searchFilters?.length)
 		return undefined;
 	const bindings = {
@@ -391,52 +437,12 @@ export async function evaluateSearchCsqlRuntime(
 	};
 	const instances = searchCsqlInstances(world);
 	const context = evalContext(instances, world.session);
-	const unknownRestoredOrder = new Error(
-		"Preview cannot determine the restored case order.",
-	);
-	const getInstance = context.resolveXPathInstance;
-	const runtimeContext = {
-		...context,
-		resolveXPathInstance: (id: string) => {
-			if (id === UNAVAILABLE_RESTORED_ORDER_INSTANCE)
-				throw unknownRestoredOrder;
-			return getInstance?.(id);
-		},
-	};
-	const restoredPositionUnavailable = (read: RestoredPositionRead): boolean => {
-		if (world.caseDatabase === null) return true;
-		const rows = (
-			instances.get("casedb")?.root().children("casedb")[0]?.children("case") ??
-			[]
-		).filter(
-			(row) => row.attributes("case_type")[0]?.value() === read.caseType,
-		);
-		// The same projection determines the text of structural and custom
-		// properties. An absent position or equal text gives every order
-		// the same result.
-		return (
-			rows.length >= read.position &&
-			new Set(
-				rows.map((row) => {
-					const nodes =
-						read.property.axis === "attribute"
-							? row.attributes(read.property.name)
-							: row.children(read.property.name);
-					return xpathToString(nodes[0]?.value() ?? "");
-				}),
-			).size > 1
-		);
-	};
 	let dataRefusal: { readonly instanceId: string } | undefined;
 	const piece = async (wire: WireExpr): Promise<XPathValue | undefined> => {
-		const source = serializeWire(wire, {
-			target: "preview",
-			restoredPositionUnavailable,
-		}).text;
+		const source = serializeWire(wire, { target: "preview" }).text;
 		try {
-			return evaluate(source, runtimeContext);
+			return evaluate(source, context);
 		} catch (error) {
-			if (error === unknownRestoredOrder) return undefined;
 			/* Data the device lacks is Core's refusal of the request, never a
 			 * piece the worker could work out instead. */
 			const refused = previewDataRefusalOf(error);
@@ -458,7 +464,12 @@ export async function evaluateSearchCsqlRuntime(
 	let unevaluated = false;
 	const filterValues: Record<string, string> = {};
 	for (const filter of world.caseListConfig.searchFilters ?? []) {
-		if (!("value" in filter)) continue;
+		if (
+			!("value" in filter) ||
+			(world.queryFilterKeys !== undefined &&
+				!world.queryFilterKeys.has(filter.uuid))
+		)
+			continue;
 		const result = await piece(
 			emitSearchFilterValue(
 				filter.value,
@@ -713,6 +724,7 @@ export interface SearchCsqlQuery {
 	 * cases, chosen cases, places, a query's projection) because no value
 	 * arrived for it: the store can't compile one, so the read refuses. */
 	readonly unfoldedDeviceRead: boolean;
+	readonly nativeRefusal?: SearchRuntimeValidationKind | "json" | "child-count";
 }
 
 /** A search no row restricts: HQ is sent no `_xpath_query`, so it finds
@@ -747,17 +759,51 @@ export function foldSearchCsql(
 		lookupNaming,
 	);
 	if (clauses === undefined) return UNRESTRICTED_SEARCH_CSQL;
-	const rows = clauses.map((clause, row) => ({
-		readsAnswers: expressionReferencesAnySearchInput(clause.expression),
-		folded: foldCsqlRuntime(clause.expression, rowValues(wire, row), {
-			types: clause.context,
-		}),
-	}));
+	let rows: { readsAnswers: boolean; folded: Expression }[];
+	try {
+		rows = clauses.map((clause, row) => ({
+			readsAnswers: expressionReferencesAnySearchInput(clause.expression),
+			folded: foldCsqlRuntime(clause.expression, rowValues(wire, row), {
+				types: clause.context,
+			}),
+		}));
+	} catch (error) {
+		if (error instanceof InvalidSearchCountError)
+			return { ...UNRESTRICTED_SEARCH_CSQL, nativeRefusal: "child-count" };
+		if (!(error instanceof InvalidSearchJsonError)) throw error;
+		return { ...UNRESTRICTED_SEARCH_CSQL, nativeRefusal: "json" };
+	}
+	const query = conjunction(rows.map((row) => row.folded)) ?? {
+		kind: "match-all",
+	};
+	let nativeRefusal: SearchRuntimeValidationKind | undefined;
+	walkExpressionNodes(query, (node) => {
+		if (nativeRefusal || node.kind !== "within-distance") return;
+		const center = textLiteral(node.center);
+		if (
+			node.centerSpelling &&
+			center !== undefined &&
+			!isValidWrittenHqGeopoint(center)
+		)
+			nativeRefusal = "geopoint";
+		const radius =
+			typeof node.distance === "number"
+				? undefined
+				: textLiteral(node.distance);
+		if (
+			!nativeRefusal &&
+			node.radiusSpelling &&
+			radius !== undefined &&
+			parseWrittenHqSearchRadius(radius) === undefined
+		)
+			nativeRefusal = "positive-number";
+	});
 	return {
+		...(nativeRefusal && { nativeRefusal }),
 		unfoldedDeviceRead: rows.some((row) =>
 			csqlRuntimeRoots(row.folded).some((root) => readsDeviceData(root.node)),
 		),
-		query: conjunction(rows.map((row) => row.folded)) ?? { kind: "match-all" },
+		query,
 		authored: conjunction(
 			rows.filter((row) => !row.readsAnswers).map((row) => row.folded),
 		),
@@ -771,6 +817,14 @@ export function foldSearchCsql(
  * property is the one projection the store reads itself, from that case's
  * row with its id bound.
  */
+function textLiteral(value: Expression): string | undefined {
+	return value.kind === "term" &&
+		value.term.kind === "literal" &&
+		typeof value.term.value === "string"
+		? value.term.value
+		: undefined;
+}
+
 function readsDeviceData(node: Expression | Term): boolean {
 	if (node.kind === "project" && readChosenCaseProperty(node) !== undefined)
 		return false;

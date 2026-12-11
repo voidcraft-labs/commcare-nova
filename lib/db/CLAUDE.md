@@ -50,9 +50,11 @@ reading's row takes), and deleted when its deployment is ended
 row-locked. A Project move deletes an app's media-path rows and inserts them
 under the destination Project's asset ids
 (`hqAppClaims.ts::remapDeploymentMediaPathsInTransaction`).
-`app_deployment_keyed_case_ids` (the id prefix a create keyed by an answer
-writes on the project space an app was brought in from) is inserted and
-deleted with the identity rows. `app_deployment_confirmations` (what
+`app_deployment_keyed_case_ids` (a keyed create’s wire prefix on this target
+and, for new observations, its logical case namespace) is inserted and
+deleted with the identity rows. `app_hq_case_key_aliases` is an append-only
+history scoped by deployment and remote app. It keeps the wire binding
+available if a previously verified case key returns. `app_deployment_confirmations` (what
 a person confirmed about one project space for one app: a plan feature, the
 flat location fixture, a Connect forwarder, sync on form entry turned off,
 CommCare Supply turned off) is
@@ -118,7 +120,9 @@ The cutover drains live old writers, and restores code and database together.
 The mapping's `review_generation` identifies the target facts the last
 semantic take accepted. App and media admissions save that generation;
 an unchanged review retains it. A take of app content also records its
-`reviewed_nova_revision`. The claim trigger resets both when a claim changes.
+`reviewed_nova_revision`. The claim trigger clears the live review generation
+and HQ save counter for a release or reclaim. The mapping keeps the local
+revision for recovery, including after a publish replaces its baseline.
 An import's `accepted_remote_revision` is written when HQ returns the
 working-app save that accepted it. Its hold continues through read-back and
 recording. During the hold, an earlier or unordered review cannot accept a
@@ -222,17 +226,16 @@ which the schema keeps non-blank, so projections read it directly.
 root scalar. `NULL` is the canonical legacy English-only spelling; no migration
 rewrites old apps or materializes an explicit one-language shell.
 `apps.connect_roles` stores the app’s configured learning and delivery roles in
-canonical order. An empty array represents an app with neither role. Form
-activities and their positions are persisted in the ordinary field rows. The
-column is nullable while the released scalar `apps.connect_type` and the
-released per-form `connect` configuration still exist: a row whose
-`connect_roles` is NULL holds the released shape, fails the document's strict
-parse, and is converted only by the reviewed Connect conversion
-(`lib/db/releasedConnectShape.mjs`, scanned read-only by
-`scripts/scan-connect-activities.ts`). The persisted reader decodes a released
-root through the same converter only where a caller hands it one (a migration
-replaying over the rows it was written for). The fold snapshot projects the
-released scalar for such a row and the roles for a converted one.
+canonical order. An empty array represents an app with neither role, and the
+column is `NOT NULL` with that default. Form activities and their positions are
+persisted in the ordinary field rows. The released shape (one scalar
+`apps.connect_type` and a per-form `connect` configuration) exists only in
+history: `20261209000000_hq_round_trip_complete` dropped the scalar once every
+app was converted, and the fold snapshot projects the roles. The persisted
+reader decodes a released root through the released-shape converter
+(`lib/db/releasedConnectShape.mjs`) only where a caller hands it one (a
+migration replaying over the rows it was written for), and a reader of an
+immutable snapshot written in the released shape converts it the same way.
 `apps.app_settings` is a root column holding the document's `appSettings`
 object. The DDL leaves it nullable, and every row holds an object: genesis
 writes it, a `NULL` fails the strict parse, and
@@ -330,16 +333,18 @@ concurrent same-batch retry that races past the read is caught by the constraint
 and converges on the deduped result). A blueprint-shape migration converts every replayable app change; no runtime
 reader accepts an alternate stored dialect. Advancing the fold horizon is not a
 route a future migration can simply take: the admit routine
-`nova_admit_app_change_fold_baseline_insert` accepts exactly six identities:
+`nova_admit_app_change_fold_baseline_insert` accepts exactly seven identities:
 the frozen `fold-baseline:canonical-identity-foundation` marker and the
 sequence-one `genesis:<app_id>`, the paired
 `fold-baseline:unified-authoring` / `system:unified-authoring` operator cutover,
 the paired `fold-baseline:hq-round-trip-emission` /
 `system:hq-round-trip-emission` operator cutover, the paired
 `fold-baseline:hq-round-trip-expressions` / `system:hq-round-trip-expressions`
-operator cutover, and the paired `fold-baseline:hq-round-trip-case-writes` /
-`system:hq-round-trip-case-writes` operator cutover, each of the last three
-starting each app from the document its transform yields.
+operator cutover, the paired `fold-baseline:hq-round-trip-case-writes` /
+`system:hq-round-trip-case-writes` operator cutover, and the paired
+`fold-baseline:hq-round-trip-completion` / `system:hq-round-trip-completion`
+operator cutover, each of the last four starting each app from the document
+its transform yields.
 The `unified-authoring` cutover repairs incomplete historical SQL projections by
 starting from the unchanged canonical document, preserving old rows and refusing
 live holders.
@@ -362,6 +367,29 @@ app instead. The rule lives once, in
 orchestrator's finished branch, by
 `materializeGenesis.ts::readMaterializedGenesisReceipt`, and by the stream route,
 which answers `reload` without parsing a row behind the baseline.
+An operator scan that has to read history behind a baseline (the HQ case-key
+scan in `scripts/lib/keyedCaseOrigin*.ts`) reads it through
+`canonicalMutationFold.ts::foldReadableAppChangeHistory`: the same strict
+envelope, mutation and document parsers, one stored change at a time, stopping
+at the first baseline document or stored change this release refuses and
+answering where. A caller's baseline projection runs before the strict
+document parse and says a document is in a shape it cannot read by throwing
+`UnreadableBaselineShapeError`; any other error it throws (a document of
+another app) still stops the read. The fold itself is never a reader for an
+old stored shape: the caller treats the rest of that segment as evidence it
+lacks and reports the claim that needs it. The one-off case-key scan carries
+two readers of earlier shapes of its own, outside the fold:
+`keyedCaseOriginHistory.ts::projectKeyedCaseHistory`, its baseline
+projection, converts a document in the released Connect shape through the
+cutover's own conversion (`releasedConnectShape.mjs::convert`) before the
+strict parse, and `keyedCaseOriginRepair.ts::findHistoricScopes` reads only
+the identity fields of a keyed create (form, operation and case type) from
+each earlier fold baseline's `forms` through a loose schema, so a prefix or
+member it cannot find in readable history can still be found there; a
+baseline whose forms do not carry those fields is a gap, and a claim still
+unfound beside a gap is reported, never guessed. A publish that needs the document an installation still runs
+reads it through the deployment's certified comparison instead
+(`lib/deployment/previousInstallation.ts`).
 The operator must touch the locked root and all entity rows in the same
 transaction; snapshot, digest, Project and marker checks still apply. Runtime
 grants remain read-only. Adding another baseline identity needs new DDL.
@@ -377,7 +405,7 @@ A deployment's reference document
 review of changes made in CommCare HQ measures changes in Nova against) is a
 fold at the revision the deployment's baseline describes. An incompatible cutover
 can certify that deployment’s prior comparison in `app_deployment_fold_references`.
-The operator scopes the prior root, baseline snapshot, certificate and bounded change rows in SQL. Its selected source-release decoder receives their original JSON text and applies the old mutation grammar before conversion. The candidate validates only the converted documents and the new fold. The certificate holds the source review’s displayed rename list and its independently reconstructed live property moves. Both are required, and each live move names a distinct destination within its case type. The serving role can read that table. Its baseline’s digest and fold bind the
+The fold writer (`scripts/lib/deploymentFold.ts`) scopes the prior root, baseline snapshot, certificate and bounded change rows in SQL and validates the folded documents and the new fold. The certificate holds the source review’s displayed rename list and its independently reconstructed live property moves. Both are required, and each live move names a distinct destination within its case type. The serving role can read that table. Its baseline’s digest and fold bind the
 certificate to the published revision and active mapping. Release and reclaim each rotate the mapping token, so an HQ read that crossed either transition cannot update the source or side records. A released claim keeps its certificate for a later reclaim. Without a certificate, a fold horizon
 above that revision hides it: `usablePair` answers false and the review is
 unavailable until the deployment's next publish writes a revision at or after
@@ -613,7 +641,20 @@ Membership `INSERT`/`UPDATE`/`DELETE` take the matching exclusive transaction
 lock from a Better Auth `BEFORE STATEMENT` trigger; `TRUNCATE` raises SQLSTATE
 `55000` once its `BEFORE TRUNCATE` trigger fires, without ever waiting on the
 advisory gate (ordinary table locks still apply). Existing-app protocols lock
-the app first, while creation is the only shared-gate-first exception. A
+the app first, while creation is the only shared-gate-first exception among
+them. A session or credential grant's lock takes the shared gate before any
+grant row (`lib/auth/dataGrant.ts::lockCurrentProjectGrant`), because
+accepting an invitation holds the gate exclusively and then updates the
+accepting session. A transaction that checks an operation's grant and then
+reads its app (a publish's refresh of the places and tables CommCare HQ
+manages, a bring-in of changes before it reads lookup data) still locks the
+app row first, shared, through `lib/deployment/store.ts::appFirstGrant`; an
+installation grant locks it for update itself. Holding the shared gate while
+waiting for an app row is not harmless: PostgreSQL queues a new shared request
+behind an exclusive one already waiting, so a blueprint commit holding that
+row and asking for the gate would wait behind a membership change, which
+waits for the first transaction, until the deadlock check reorders the queue
+after `deadlock_timeout`. A
 bring-in's birth is creation too: before the gate it locks, through the claim,
 at most one other app's row, and no row of the app it creates. It takes Project
 state only after the gate and after its app row is inserted. This serializes

@@ -8,6 +8,7 @@ import {
 	CaseListWorkspaceProvider,
 	useCaseListInspector,
 } from "@/components/builder/case-list-config/CaseListWorkspaceProvider";
+import { EditGuardProvider } from "@/components/builder/contexts/EditGuardContext";
 import { Button } from "@/components/shadcn/button";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
@@ -343,6 +344,11 @@ if (scenario === "tile-off-list") {
 		}),
 	];
 }
+if (scenario === "case-position")
+	config.filter = and(
+		term(literal(2)),
+		eq(prop("patient", "region"), literal("North")),
+	);
 if (scenario.startsWith("filter"))
 	config.filter = eq(prop("patient", "region"), literal("North"));
 const source = buildDoc({
@@ -647,11 +653,13 @@ createRoot(root).render(
 			appId={appId}
 			canEdit={!viewer}
 		>
-			<CaseListWorkspaceProvider
-				controllerComponent={CaseListWorkspaceControllerBridge}
-			>
-				<Surface />
-			</CaseListWorkspaceProvider>
+			<EditGuardProvider>
+				<CaseListWorkspaceProvider
+					controllerComponent={CaseListWorkspaceControllerBridge}
+				>
+					<Surface />
+				</CaseListWorkspaceProvider>
+			</EditGuardProvider>
 		</BlueprintDocProvider>
 	</BuilderSessionProvider>,
 );

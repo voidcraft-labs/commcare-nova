@@ -10,6 +10,7 @@ import {
 } from "@/lib/doc/identifierVerdicts";
 import {
 	type BlueprintDoc,
+	CASE_CLAIM_CASE_TYPE,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_IDENTIFIER_REGEX,
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
@@ -65,27 +66,24 @@ const CASE_TYPE_FORMAT_MESSAGE =
 const RESERVED_CASE_TYPE_MESSAGE =
 	"That case type is platform-owned and cannot be changed by an authored operation.";
 
-const caseTypeInputSchema = z
+const caseTypeNameInputSchema = z
 	.string()
 	.regex(CASE_TYPE_PATTERN, CASE_TYPE_FORMAT_MESSAGE)
-	.max(MAX_CASE_TYPE_LENGTH)
-	.refine(
-		(value) => !RESERVED_CASE_OPERATION_TYPES.has(value),
-		RESERVED_CASE_TYPE_MESSAGE,
-	);
+	.max(MAX_CASE_TYPE_LENGTH);
+
+const caseTypeInputSchema = caseTypeNameInputSchema.refine(
+	(value) => !RESERVED_CASE_OPERATION_TYPES.has(value),
+	RESERVED_CASE_TYPE_MESSAGE,
+);
 
 /** An update's case type: any authored type, or `commcare-user`, the
  *  worker's own record, which only an update targeting `worker-record`
  *  saves to (the gate holds that pairing). */
-const updateCaseTypeInputSchema = z
-	.string()
-	.regex(CASE_TYPE_PATTERN, CASE_TYPE_FORMAT_MESSAGE)
-	.max(MAX_CASE_TYPE_LENGTH)
-	.refine(
-		(value) =>
-			value === USERCASE_CASE_TYPE || !RESERVED_CASE_OPERATION_TYPES.has(value),
-		RESERVED_CASE_TYPE_MESSAGE,
-	);
+const updateCaseTypeInputSchema = caseTypeNameInputSchema.refine(
+	(value) =>
+		value === USERCASE_CASE_TYPE || !RESERVED_CASE_OPERATION_TYPES.has(value),
+	RESERVED_CASE_TYPE_MESSAGE,
+);
 
 const operationIdInputSchema = z
 	.string()
@@ -104,8 +102,15 @@ const propertyInputSchema = z
 	.regex(CASE_OPERATION_PROPERTY_REGEX, CASE_OPERATION_PROPERTY_FORMAT_MESSAGE)
 	.superRefine((value, ctx) => {
 		// The name and owner of a case above are writes through `via`; whether
-		// this write walks one is its object's to say (`facetNeedsVia`).
-		const verdict = caseOperationWritePropertyVerdict(value, new Set(), true);
+		// this write walks one is its object's to say (`facetNeedsVia`). A name
+		// only a write brought in from CommCare HQ saves may be that write sent
+		// back as it is, which the commit gate tells from a new one.
+		const verdict = caseOperationWritePropertyVerdict(
+			value,
+			new Set(),
+			true,
+			true,
+		);
 		if (verdict.ok) return;
 		ctx.addIssue({ code: "custom", message: verdict.userMessage });
 	});
@@ -139,7 +144,7 @@ const newTargetInputSchema = z.strictObject({
 		.literal(true)
 		.optional()
 		.describe(
-			"Use a Text or Whole number answer outside the repeat when every row should intentionally share the same case.",
+			"Use a text-valued or whole-number answer outside the repeat when every row should share the same case.",
 		),
 	expr: valueSchema
 		.optional()
@@ -169,7 +174,7 @@ const expressionTargetInputSchema = z.strictObject({
 const workerRecordTargetInputSchema = z
 	.strictObject({ kind: z.literal("worker-record") })
 	.describe(
-		"The worker's own record, for one commcare-user update on a form. Use a root condition or run once for each entry in one ordinary repeating section. A repeat condition is checked per entry. The last matching entry's update takes effect. This target takes no links, owner, rename or retype.",
+		"The submitting worker's commcare-user record. A case name or owner change can run on its own condition while other saves still run. The worker's account and this record's ID stay the same. Use a root condition or run once for each entry in one ordinary repeating section. A repeat condition is checked per entry. The last matching entry's update takes effect. This target takes no links or retype.",
 	);
 
 const existingTargetInputSchema = z.discriminatedUnion("kind", [
@@ -252,7 +257,12 @@ function facetNeedsVia(
 	ctx: z.RefinementCtx,
 ): void {
 	if (!isReservedCaseOperationWrite(write)) return;
-	const verdict = caseOperationWritePropertyVerdict(write.property, new Set());
+	const verdict = caseOperationWritePropertyVerdict(
+		write.property,
+		new Set(),
+		false,
+		true,
+	);
 	if (verdict.ok) return;
 	ctx.addIssue({
 		code: "custom",
@@ -272,7 +282,7 @@ export const linkedRecordWriteInput = z
 	.literal(true)
 	.optional()
 	.describe(
-		"Verify the destination when the form submits. Use one unqualified parent or user connection from the selected case. The linked record supplies its type.",
+		"Verify the destination when the form submits. List the connections in order from the selected case, without type qualifiers. Basic forms use parent, host or user. Advanced loads can follow named connections. Each record supplies the next connection and the last record supplies its type.",
 	);
 
 const ownWriteInputSchema = z
@@ -289,9 +299,25 @@ const ownWriteInputSchema = z
 
 const linkInputSchema = z.strictObject({
 	identifier: linkIdInputSchema,
-	targetType: caseTypeInputSchema,
-	target: existingTargetInputSchema.nullable(),
+	targetType: updateCaseTypeInputSchema,
+	target: z
+		.discriminatedUnion("kind", [
+			operationTargetInputSchema,
+			sessionTargetInputSchema,
+			expressionTargetInputSchema,
+			z
+				.strictObject({ kind: z.literal("worker-record") })
+				.describe(
+					"Connect to the submitting worker’s CommCare record. Use commcare-user as the type for a new connection.",
+				),
+		])
+		.nullable(),
 	relationship: z.enum(["child", "extension"]),
+	relationshipQuestion: uuidSchema
+		.optional()
+		.describe(
+			"For an eligible Advanced create, a Text, Single choice, Multiple choice or Hidden value outside repeats can decide the link relationship. The value sent must be child or extension. Use child in the relationship field when a question decides it.",
+		),
 });
 
 /** Each write saves to its key, its property on the case its `via` walks
@@ -345,15 +371,88 @@ function uniqueMemberNames(
 	}
 }
 
+const retypeInputShape = {
+	retype: caseTypeInputSchema.optional(),
+	retypeExpression: valueSchema
+		.optional()
+		.describe(
+			"Calculate the case’s new type. Keep caseType as the initial type. Use retype or retypeExpression.",
+		),
+	retypeCondition: conditionSchema
+		.optional()
+		.describe(
+			"Change the type only when this condition holds. Other effects still run.",
+		),
+};
+
+function validateRetypeInput(
+	value: {
+		retype?: string;
+		retypeExpression?: unknown;
+		retypeCondition?: unknown;
+	},
+	ctx: z.RefinementCtx,
+): void {
+	if (value.retype !== undefined && value.retypeExpression !== undefined)
+		ctx.addIssue({
+			code: "custom",
+			path: ["retypeExpression"],
+			message: "Choose a named new case type or a calculation.",
+		});
+	if (
+		value.retypeCondition !== undefined &&
+		value.retype === undefined &&
+		value.retypeExpression === undefined
+	)
+		ctx.addIssue({
+			code: "custom",
+			path: ["retypeCondition"],
+			message: "Choose a new case type for this condition.",
+		});
+}
+
+const attributionInputShape = {
+	modifiedAt: valueSchema
+		.optional()
+		.describe(
+			"Date and time recorded by this case change. Omit to use the form’s completion time.",
+		),
+	modifiedBy: valueSchema
+		.optional()
+		.describe(
+			"Worker ID recorded by this case change. Omit to use the submitting worker.",
+		),
+};
+
 const createOperationInputSchema = z
 	.strictObject({
+		...attributionInputShape,
+		...retypeInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("create"),
 		closeAfter: z
 			.literal(true)
 			.optional()
 			.describe("Close the same case in this change."),
-		caseType: caseTypeInputSchema,
+		caseType: z
+			.union([
+				caseTypeNameInputSchema.refine(
+					(value) =>
+						value === CASE_CLAIM_CASE_TYPE ||
+						!RESERVED_CASE_OPERATION_TYPES.has(value),
+					RESERVED_CASE_TYPE_MESSAGE,
+				),
+				z.literal(""),
+			])
+			.optional()
+			.describe(
+				'Use "commcare-case-claim" to claim a case for the worker. Give the claim a host link with relationship "extension" to the case to claim.',
+			),
+		typeExpression: valueSchema
+			.optional()
+			.describe(
+				"A text expression that supplies the created case's type. Set either caseType or typeExpression.",
+			),
 		target: newTargetInputSchema,
 		condition: conditionSchema.optional(),
 		closeCondition: conditionSchema
@@ -366,6 +465,12 @@ const createOperationInputSchema = z
 			.optional()
 			.describe("Repeat field UUID; omit to run once per submission"),
 		name: valueSchema,
+		rename: valueSchema.optional(),
+		renameCondition: conditionSchema
+			.optional()
+			.describe(
+				"When the new name is saved after creation. Other changes still run.",
+			),
 		owner: valueSchema.optional(),
 		ownerCondition: conditionSchema
 			.optional()
@@ -375,23 +480,34 @@ const createOperationInputSchema = z
 		ownerAfterCreate: z
 			.strictObject({
 				value: valueSchema,
-				condition: conditionSchema,
+				condition: conditionSchema.optional(),
 			})
 			.optional()
 			.describe(
-				"An optional owner change when this condition holds, after a fresh case has been created with its initial owner.",
+				"Change the owner after a fresh case has been created with its initial owner. An optional condition controls the second assignment.",
 			),
 		ownerOnlyIfChanged: ownerOnlyIfChangedInputSchema,
 		writes: z.array(writeInputSchema).optional(),
 		links: z.array(linkInputSchema).optional(),
 	})
 	.superRefine((value, ctx) => {
+		validateRetypeInput(value, ctx);
+		if (Boolean(value.caseType) === (value.typeExpression !== undefined)) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["typeExpression"],
+				message:
+					"Use either a named case type or a formula that gives the case type.",
+			});
+		}
 		uniqueWriteKeys(value.writes, ctx);
 		uniqueMemberNames(value.links, "identifier", ctx);
 	});
 
 const updateOperationInputSchema = z
 	.strictObject({
+		...attributionInputShape,
+		...retypeInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("update"),
 		closeAfter: z
@@ -418,8 +534,10 @@ const updateOperationInputSchema = z
 			),
 		ownerOnlyIfChanged: ownerOnlyIfChangedInputSchema,
 		rename: valueSchema.optional(),
+		renameCondition: conditionSchema
+			.optional()
+			.describe("When the new name is saved. Other changes still run."),
 		renameOnlyIfChanged: renameOnlyIfChangedInputSchema,
-		retype: caseTypeInputSchema.optional(),
 		writes: z
 			.array(
 				z.union([
@@ -435,12 +553,14 @@ const updateOperationInputSchema = z
 		links: z.array(linkInputSchema).optional(),
 	})
 	.superRefine((value, ctx) => {
+		validateRetypeInput(value, ctx);
 		uniqueWriteKeys(value.writes, ctx);
 		uniqueMemberNames(value.links, "identifier", ctx);
 	});
 
 const closeOperationInputSchema = z
 	.strictObject({
+		...attributionInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("close"),
 		caseType: caseTypeInputSchema,
@@ -468,6 +588,7 @@ const closeOperationInputSchema = z
  */
 export const ownOperationInputSchema = z
 	.strictObject({
+		...attributionInputShape,
 		action: z.literal("own"),
 		name: valueSchema.optional(),
 		nameOnlyIfChanged: renameOnlyIfChangedInputSchema.describe(
@@ -513,6 +634,85 @@ export type CaseOperationUpdateInput = z.infer<
 	typeof caseOperationUpdateInputSchema
 >;
 
+/** A path into a case change, by key and list position. */
+export type OperationPath = readonly (string | number)[];
+
+/** The object schemas `schema` admits at its top: itself, each arm of a
+ *  union, or what an optional or a list holds. */
+function objectArms(schema: z.ZodType): readonly z.ZodObject[] {
+	if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
+		return objectArms(schema.unwrap() as z.ZodType);
+	if (schema instanceof z.ZodObject) return [schema];
+	if (schema instanceof z.ZodUnion)
+		return (schema.options as readonly z.ZodType[]).flatMap(objectArms);
+	return [];
+}
+
+function listElement(schema: z.ZodType): z.ZodType | undefined {
+	if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
+		return listElement(schema.unwrap() as z.ZodType);
+	return schema instanceof z.ZodArray
+		? (schema.element as z.ZodType)
+		: undefined;
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The paths in `value` that `schema` has no key for, down to the objects a
+ *  change holds directly (its writes, links, target and owner change). */
+function unacceptedPaths(
+	value: unknown,
+	schema: z.ZodType,
+	path: OperationPath,
+	depth: number,
+): OperationPath[] {
+	const element = listElement(schema);
+	if (Array.isArray(value))
+		return element === undefined
+			? []
+			: value.flatMap((item, index) =>
+					unacceptedPaths(item, element, [...path, index], depth),
+				);
+	const arms = objectArms(schema);
+	if (!isRecord(value) || arms.length === 0 || depth > 1) return [];
+	const held: OperationPath[] = [];
+	for (const [key, child] of Object.entries(value)) {
+		if (child === undefined) continue;
+		const arm = arms.find((candidate) => Object.hasOwn(candidate.shape, key));
+		if (arm === undefined) held.push([...path, key]);
+		else
+			held.push(
+				...unacceptedPaths(
+					child,
+					arm.shape[key] as z.ZodType,
+					[...path, key],
+					depth + 1,
+				),
+			);
+	}
+	return held;
+}
+
+/**
+ * The parts of `operation` that `updateCaseOperation`'s input has no place
+ * for: facts a change keeps (most from CommCare HQ) that an edit leaves as
+ * they are, since the planner starts from the stored change. A read names
+ * them apart from the change it can send back. The change's `uuid` is its
+ * address and its `placement` is read apart, so neither is listed.
+ */
+export function readOnlyOperationPaths(
+	operation: CaseOperation,
+): readonly OperationPath[] {
+	const arm = caseOperationUpdateInputSchema.options.find(
+		(candidate) => candidate.shape.action.value === operation.action,
+	);
+	if (arm === undefined) return [];
+	const { uuid: _address, placement: _placement, ...body } = operation;
+	return unacceptedPaths(body, arm, [], 0);
+}
+
 /** The refusal for adding, removing or moving this form's own case. */
 export const OWN_CASE_OPERATION_REFUSAL =
 	"This form's own case is always its first change, and it goes only with the form's type.";
@@ -527,6 +727,8 @@ export function resolveOwnCaseOperationInput(
 		uuid: existing.uuid,
 		id: existing.id,
 		action: "own",
+		...(input.modifiedAt !== undefined && { modifiedAt: input.modifiedAt }),
+		...(input.modifiedBy !== undefined && { modifiedBy: input.modifiedBy }),
 		...(input.name !== undefined && { name: input.name }),
 		...(input.nameOnlyIfChanged !== undefined && {
 			nameOnlyIfChanged: input.nameOnlyIfChanged,
@@ -557,8 +759,19 @@ export function resolveCaseOperationInput(
 	const common = {
 		uuid,
 		id: input.id,
-		caseType: input.caseType,
+		caseType: input.caseType ?? "",
+		...(input.modifiedAt !== undefined && { modifiedAt: input.modifiedAt }),
+		...(input.modifiedBy !== undefined && { modifiedBy: input.modifiedBy }),
 		...(input.condition !== undefined && { condition: input.condition }),
+		...(input.action !== "close" && {
+			...(input.retype !== undefined && { retype: input.retype }),
+			...(input.retypeExpression !== undefined && {
+				retypeExpression: input.retypeExpression,
+			}),
+			...(input.retypeCondition !== undefined && {
+				retypeCondition: input.retypeCondition,
+			}),
+		}),
 		...(input.closeCondition !== undefined && {
 			closeCondition: input.closeCondition,
 		}),
@@ -570,9 +783,16 @@ export function resolveCaseOperationInput(
 			return caseOperationSchema.parse({
 				...common,
 				action: "create",
+				...(input.typeExpression !== undefined && {
+					typeExpression: input.typeExpression,
+				}),
 				...(input.closeAfter === true && { closeAfter: true }),
 				target: input.target,
 				name: input.name,
+				...(input.rename !== undefined && { rename: input.rename }),
+				...(input.renameCondition !== undefined && {
+					renameCondition: input.renameCondition,
+				}),
 				...(input.owner !== undefined && { owner: input.owner }),
 				...(input.ownerCondition !== undefined && {
 					ownerCondition: input.ownerCondition,
@@ -599,10 +819,12 @@ export function resolveCaseOperationInput(
 					ownerOnlyIfChanged: input.ownerOnlyIfChanged,
 				}),
 				...(input.rename !== undefined && { rename: input.rename }),
+				...(input.renameCondition !== undefined && {
+					renameCondition: input.renameCondition,
+				}),
 				...(input.renameOnlyIfChanged !== undefined && {
 					renameOnlyIfChanged: input.renameOnlyIfChanged,
 				}),
-				...(input.retype !== undefined && { retype: input.retype }),
 				...(input.links !== undefined && { links: input.links }),
 			});
 		case "close":

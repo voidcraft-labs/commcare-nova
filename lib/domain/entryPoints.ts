@@ -5,6 +5,45 @@ import { listedMenuIsEmpty, menuFormUuidsOf } from "./listedForms";
 import { ownRecordValue } from "./records";
 import { uuidSchema } from "./uuid";
 
+/** A form can choose twice from one list. Older callers can address a list
+ * directly wherever the endpoint asks it for one selection. */
+export interface EntrySelectionIdentity {
+	readonly moduleUuid: string;
+	readonly selectionUuid?: string;
+}
+
+export function entrySelectionKey(selection: EntrySelectionIdentity): string {
+	return selection.selectionUuid === undefined
+		? selection.moduleUuid
+		: `choice:${selection.selectionUuid}`;
+}
+
+export function matchSuppliedEntrySelections<T extends EntrySelectionIdentity>(
+	required: readonly EntrySelectionIdentity[],
+	supplied: readonly T[],
+): readonly T[] | undefined {
+	if (required.length !== supplied.length) return undefined;
+	const given = new Map(supplied.map((row) => [entrySelectionKey(row), row]));
+	if (given.size !== supplied.length) return undefined;
+	const requestedByList = new Map<string, number>();
+	for (const { moduleUuid } of required)
+		requestedByList.set(moduleUuid, (requestedByList.get(moduleUuid) ?? 0) + 1);
+	const matched: T[] = [];
+	for (const requirement of required) {
+		const exact = given.get(entrySelectionKey(requirement));
+		const legacy =
+			requestedByList.get(requirement.moduleUuid) === 1
+				? given.get(requirement.moduleUuid)
+				: undefined;
+		const row =
+			exact ?? (legacy?.selectionUuid === undefined ? legacy : undefined);
+		if (row?.moduleUuid !== requirement.moduleUuid) return undefined;
+		matched.push(row);
+		given.delete(entrySelectionKey(row));
+	}
+	return matched;
+}
+
 export const suppliedCaseCreationSchema = z.strictObject({
 	operationUuid: uuidSchema,
 	caseId: z.string().min(1).max(255),

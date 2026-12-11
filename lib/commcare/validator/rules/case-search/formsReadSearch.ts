@@ -2,15 +2,9 @@
  * The refusals behind a menu whose forms read the search
  * (`caseSearchConfig.formsReadSearch`), which lowers to CommCare's inline
  * search: the search runs inside every case-loading entry, the browse list
- * goes away, and the results instance is named `results:inline`.
+ * goes away, and the default results instance is named `results:inline`.
+ * The entry that selects the case can belong to a form chosen from a mixed menu.
  *
- *   - `FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE`: the search runs as each
- *     case form opens only when the menu's first screen selects a case, so
- *     every menu form must work on an existing case, or the menu is a case
- *     list with no forms.
- *   - `FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION`: the inline shape has
- *     no Search button on a list, so a condition on that button has nowhere
- *     to land.
  *   - `FORMS_READ_SEARCH_UNIQUE_INSTANCE`: CommCare HQ names every module's
  *     results instance `results:inline` and refuses two of them on one
  *     session (`non-unique instance name with parent module` /
@@ -37,51 +31,13 @@ import {
 	effectiveCaseSearchConfig,
 	type Module,
 	moduleFormsReadSearch,
-	moduleIsBareCaseList,
-	moduleIsCaseFirst,
 	moduleParent,
 	searchOpensOnList,
 	type Uuid,
 } from "@/lib/domain";
+import { menuEntriesAreAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { parentSelectModuleUuid } from "../../../formLinkProjection";
 import { type ValidationError, validationError } from "../../errors";
-
-export function formsReadSearchRequiresCaseFirstModule(
-	mod: Module,
-	moduleUuid: Uuid,
-	doc: BlueprintDoc,
-): ValidationError[] {
-	if (!moduleFormsReadSearch(mod)) return [];
-	const hasCaseType = mod.caseType !== undefined && mod.caseType !== "";
-	if (moduleIsBareCaseList(doc, moduleUuid) && hasCaseType) return [];
-	if (moduleIsCaseFirst(doc, moduleUuid)) return [];
-	return [
-		validationError(
-			"FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE",
-			"module",
-			`Module "${mod.name}" has its forms read the search, which runs the search as each case form opens, so the menu's first screen has to choose a case, and it doesn't: the menu needs a case type and only forms that work on an existing case, or no forms at all. You can move its registration or survey forms to another menu, or turn off Forms read the search (formsReadSearch null), so the menu searches first and each form reads the case it opens.`,
-			{ moduleUuid, moduleName: mod.name },
-		),
-	];
-}
-
-export function formsReadSearchNoButtonDisplayCondition(
-	mod: Module,
-	moduleUuid: Uuid,
-	_doc: BlueprintDoc,
-): ValidationError[] {
-	const config = effectiveCaseSearchConfig(mod);
-	if (config?.formsReadSearch !== true) return [];
-	if (config.searchButtonDisplayCondition === undefined) return [];
-	return [
-		validationError(
-			"FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION",
-			"module",
-			`Module "${mod.name}" has its forms read the search, so it has no Search button for its button condition to show or hide. You can clear the condition, or turn off Forms read the search (formsReadSearch null) to bring the Search button back.`,
-			{ moduleUuid, moduleName: mod.name },
-		),
-	];
-}
 
 export function formsReadSearchUniqueInstance(
 	mod: Module,
@@ -127,7 +83,11 @@ export function formsReadSearchUniqueInstance(
 			),
 		);
 	}
-	const selectsFrom = parentSelectModuleUuid(doc, moduleUuid);
+	// A case selection in an Advanced form can use the parent list. HQ's
+	// parent_select is a setting only a Basic menu writes.
+	const selectsFrom = menuEntriesAreAdvanced(doc, moduleUuid)
+		? undefined
+		: parentSelectModuleUuid(doc, moduleUuid);
 	const selectsFromModule =
 		selectsFrom === undefined ? undefined : doc.modules[selectsFrom];
 	if (

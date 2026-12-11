@@ -1,3 +1,4 @@
+import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import { requiresLookupProjection } from "@/lib/lookup/source";
 
 /**
@@ -73,6 +74,7 @@ import {
 	type PreviewPlatformRules,
 	previewPlatformRules,
 } from "../platform";
+import type { ChoiceProjection } from "../xpath/choiceRows";
 import { PreviewXPathRuntimeError } from "../xpath/runtimeError";
 import type { XPathValue } from "../xpath/types";
 import type { XPathRuntime } from "../xpath/workerClient";
@@ -899,7 +901,11 @@ export class EngineController {
 		EngineValidationFence
 	>();
 
-	constructor(xpathRuntime?: XPathRuntime, searchXPathRuntime?: XPathRuntime) {
+	constructor(
+		xpathRuntime?: XPathRuntime,
+		searchXPathRuntime?: XPathRuntime,
+		private readonly readLocationFix?: () => DeviceLocation | undefined,
+	) {
 		this.xpathRuntime = xpathRuntime;
 		this.searchXPathRuntime = searchXPathRuntime;
 		this.store = createStore<RuntimeStoreState>(() => ({}));
@@ -950,7 +956,8 @@ export class EngineController {
 	}
 
 	private resumeOptions(formUuid: Uuid) {
-		const checkpoint = this.sessionFor(formUuid)?.resumedCheckpoint;
+		const session = this.sessionFor(formUuid);
+		const checkpoint = session?.resumedCheckpoint ?? session?.openingCheckpoint;
 		return checkpoint === undefined
 			? undefined
 			: { checkpoint, preserveAllValues: true };
@@ -988,15 +995,26 @@ export class EngineController {
 		session: EntrySessionData | undefined,
 	): Pick<
 		FormEngineRuntimeOptions,
-		"sessionData" | "selectedCases" | "searches" | "searchResults" | "device"
+		| "sessionData"
+		| "selectedCases"
+		| "locationFix"
+		| "searches"
+		| "searchResults"
+		| "device"
+		| "caseListLookupCounts"
 	> {
 		const doc = this.docStore?.getState();
-		const device =
-			doc === undefined ? {} : { device: this.previewDeviceOrDefault(doc) };
+		const device = {
+			...(doc === undefined
+				? {}
+				: { device: this.previewDeviceOrDefault(doc) }),
+			locationFix: this.readLocationFix?.(),
+		};
 		if (session === undefined) return device;
 		return {
 			...device,
 			sessionData: session.data,
+			caseListLookupCounts: session.caseListLookupCounts,
 			selectedCases: session.selectedCases,
 			...(session.searches === undefined ? {} : { searches: session.searches }),
 			...(session.searchResults === undefined
@@ -1381,7 +1399,10 @@ export class EngineController {
 		const evaluate = async (
 			source: string,
 			path: string,
-			resultMode: "scalar" | "nodeset-values-or-scalar" = "scalar",
+			resultMode:
+				| "scalar"
+				| "nodeset-values-or-scalar"
+				| ChoiceProjection = "scalar",
 			stateOverrides?: Parameters<FormEngineAsyncEvaluator>[3],
 		) => {
 			if (this.xpathRuntime === undefined) {
@@ -1413,6 +1434,7 @@ export class EngineController {
 			if (!result.ok) throw workerFailureError(result);
 			if (recordWorkerReadings)
 				engine.recordWorkerReading(path, source, result.observations);
+			if (result.choices !== undefined) return result.choices;
 			if (
 				resultMode === "nodeset-values-or-scalar" &&
 				result.nodesetValues !== undefined
@@ -2478,8 +2500,11 @@ export class EngineController {
 			caseDatabase,
 			{
 				stagedAsync: true,
+				entryKey,
 				trackWorkerHistory:
 					(restore === undefined ||
+						restore.checkpoint ===
+							this.sessionFor(formUuid)?.openingCheckpoint ||
 						restore.checkpoint.workerHistory !== undefined) &&
 					formNeedsWorkerHistory(state, formUuid),
 				restoredEntry: restore,
@@ -2775,6 +2800,7 @@ export class EngineController {
 			this.sessionFor(formUuid)?.openingLookup ?? this.lookupData,
 			caseDatabase,
 			{
+				entryKey,
 				restoredEntry,
 				...(searchAnswers === undefined ? {} : { searchAnswers }),
 				...this.entryRuntimeOptions(session),
@@ -2840,6 +2866,12 @@ export class EngineController {
 		this.activeEntrySession = undefined;
 		this.currentEntryKey = undefined;
 		if (!this.rebuilding) this.store.setState({}, true);
+	}
+
+	submissionLocationFix(entryKey: string): DeviceLocation | undefined {
+		return this.currentEntryKey === entryKey
+			? this.engine?.submissionLocationFix()
+			: undefined;
 	}
 
 	/** Clean up all subscriptions and reset state. */

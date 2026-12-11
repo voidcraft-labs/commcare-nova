@@ -4,12 +4,12 @@ import {
 	caseSelectionCanFlowBetweenModules,
 	conditionModulesOf,
 	type Form,
+	type IconRef,
 	type MediaAssetId,
 	type MenuScreen,
 	type MenuScreenEntry,
 	type MenuScreenSource,
 	type Module,
-	type ModuleIconRef,
 	type ModuleScreenLanding,
 	makeTranslationUnitId,
 	menuFormUuidsOf,
@@ -26,11 +26,16 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	basicMenuSelectionPath,
+	menuWithInheritedCaseSettings,
+} from "@/lib/domain/listedForms";
+import { workerMenuParent } from "@/lib/domain/menuScreens";
 import {
 	type ModuleHierarchySource,
 	moduleParent,
 	moduleSiblingUuids,
+	workerModuleOrder,
 } from "@/lib/domain/moduleHierarchy";
 import type { Platform } from "@/lib/domain/platforms";
 import { caseListEntryStillNeedsDatum } from "@/lib/preview/engine/caseListEntryListing";
@@ -41,6 +46,11 @@ import type {
 	PreviewFormChosenAfterCase,
 	PreviewMenuCaseSelection,
 } from "@/lib/session/types";
+import {
+	parentCaseConstraint,
+	previewCaseSelectionPath,
+} from "./caseSelectionNavigation";
+import type { ParentCaseSelection } from "./engine/caseDataBindingTypes";
 import {
 	formDisplayVisibility,
 	moduleDisplayVisibility,
@@ -53,8 +63,10 @@ import type { PreviewSearchSessionValues } from "./engine/identity";
 import type { PreviewScreen } from "./engine/types";
 import type { PreviewLookupStatus } from "./engine/useLookupPreviewData";
 import { previewPlatformRules } from "./platform";
+import { searchSelectionSource } from "./workerModule";
 
 export interface PreviewMenuSource extends ModuleHierarchySource {
+	readonly doc?: BlueprintDoc;
 	readonly caseTypes: readonly CaseType[];
 	readonly forms: Readonly<Record<string, Form>>;
 	readonly formOrder: Readonly<Record<string, readonly Uuid[]>>;
@@ -89,6 +101,58 @@ export function previewScreenEntries(
 	screen: MenuScreen,
 ): MenuScreenEntry[] {
 	return menuScreenEntries(doc, screen);
+}
+
+/** Core adds a Home tile at its first relevant physical contribution.
+ * A child displaying its forms in a parent's screen may contribute earlier
+ * than the parent's own entry. It gives that tile its media and badge. */
+export function previewHomeScreenEntries(
+	doc: MenuScreenSource,
+	entries: readonly MenuScreenEntry[],
+	visibility: ReadonlyMap<Uuid, NavigationItemVisibility>,
+): readonly MenuScreenEntry[] {
+	const aliases = new Map<Uuid, Uuid>();
+	for (const moduleUuid of workerModuleOrder(doc)) {
+		if (!moduleShowsFormsInMenuAbove(doc.modules[moduleUuid])) continue;
+		const parent = workerMenuParent(doc, moduleUuid);
+		if (parent === undefined || !moduleHasOwnScreen(doc, parent)) continue;
+		const contributor = menuWithInheritedCaseSettings(doc, moduleUuid);
+		if (
+			contributor === undefined ||
+			(menuFormUuidsOf(doc, moduleUuid).length === 0 &&
+				!moduleHasCaseListMenuItem(contributor))
+		)
+			continue;
+		aliases.set(moduleUuid, parent);
+	}
+	if (!aliases.size) return entries;
+
+	const byModule = Map.groupBy(entries, (entry) => entry.moduleUuid);
+	const introduced = new Set<Uuid>();
+	const projected: MenuScreenEntry[] = [];
+	for (const moduleUuid of workerModuleOrder(doc)) {
+		const destination = aliases.get(moduleUuid);
+		if (destination !== undefined && !introduced.has(destination)) {
+			if (
+				previewContributorVisibility(doc, visibility, moduleUuid) !== "hidden"
+			) {
+				introduced.add(destination);
+				projected.push({
+					kind: "menu",
+					moduleUuid: destination,
+					presentedBy: moduleUuid,
+				});
+			}
+		}
+		for (const entry of byModule.get(moduleUuid) ?? []) {
+			if (entry.kind === "menu") {
+				if (introduced.has(moduleUuid)) continue;
+				introduced.add(moduleUuid);
+			}
+			projected.push(entry);
+		}
+	}
+	return projected;
 }
 
 /** What the builder's authoring surfaces list for a screen in edit mode,
@@ -327,10 +391,9 @@ export function inheritedModuleVisibility(
 		doc.moduleOrder,
 		(uuid) => {
 			const ownVisibility = own.get(uuid) ?? "shown";
-			const parentUuid = moduleParent(doc, uuid);
+			const parentUuid = workerMenuParent(doc, uuid);
 			if (
 				parentUuid === undefined ||
-				parentUuid === null ||
 				moduleShowsFormsInMenuAbove(doc.modules[parentUuid])
 			)
 				return ownVisibility;
@@ -465,7 +528,7 @@ export function previewEntryBadge(args: {
 		entry.kind === "menu"
 			? {
 					entity: "module" as const,
-					uuid: entry.moduleUuid,
+					uuid: entry.presentedBy ?? entry.moduleUuid,
 					slot: "module_badge" as const,
 				}
 			: {
@@ -560,8 +623,17 @@ export function previewScreenEntryVisibility(args: {
 	return new Map(
 		args.entries.map((entry) => {
 			const key = menuScreenEntryKey(entry);
-			if (entry.kind === "menu")
-				return [key, tiles.get(entry.moduleUuid) ?? "shown"] as const;
+			if (entry.kind === "menu") {
+				const visibility =
+					entry.presentedBy === undefined
+						? (tiles.get(entry.moduleUuid) ?? "shown")
+						: previewContributorVisibility(
+								doc,
+								args.ownModuleVisibility,
+								entry.presentedBy,
+							);
+				return [key, visibility] as const;
+			}
 			const contributor = previewContributorVisibility(
 				doc,
 				args.ownModuleVisibility,
@@ -647,7 +719,11 @@ export function previewHiddenScreenEntries(args: {
 						summary: args.summary({
 							hiddenFromMenu: owner.hiddenFromMenu,
 							displayCondition: owner.displayCondition,
-							caseType: hidingModule?.caseType,
+							caseType:
+								hidingModuleUuid === undefined
+									? undefined
+									: menuWithInheritedCaseSettings(doc, hidingModuleUuid)
+											?.caseType,
 						}),
 					},
 				];
@@ -680,11 +756,28 @@ export function previewMenuCaseContext(
 	doc: PreviewMenuSource,
 	moduleUuid: Uuid,
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
+	selectingForModuleUuid?: Uuid,
 ): PreviewMenuCaseContext {
 	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (!mod) return emptyCaseContext();
+	const listing = selectingForModuleUuid ?? moduleUuid;
+	const from = doc.modules[listing]?.formsFromMenu;
+	const whole =
+		doc.doc ?? ("appSettings" in doc ? (doc as BlueprintDoc) : undefined);
+	const steps = from
+		? whole
+			? previewCaseSelectionPath(whole, listing)
+			: basicMenuSelectionPath(doc, listing)
+		: undefined;
+	const step = steps?.findIndex(({ detail }) => detail === moduleUuid) ?? -1;
+	const source = step >= 0 ? steps?.[step]?.source : undefined;
+	const type =
+		source === undefined
+			? mod.caseType
+			: menuWithInheritedCaseSettings(doc, source)?.caseType;
 
-	const direct = matchingSelection(selections[moduleUuid], mod.caseType);
+	const held = selections[moduleUuid];
+	const direct = matchingSelection(held, type);
 	const structuralParentUuid = moduleParent(doc, moduleUuid);
 	const structuralParentSelection =
 		structuralParentUuid === undefined || structuralParentUuid === null
@@ -695,7 +788,7 @@ export function previewMenuCaseContext(
 				);
 	const inherited =
 		structuralParentSelection !== undefined &&
-		structuralParentSelection.caseType === mod.caseType &&
+		structuralParentSelection.caseType === type &&
 		structuralParentUuid !== undefined &&
 		structuralParentUuid !== null &&
 		caseSelectionCanFlowBetweenModules(doc.modules[structuralParentUuid], mod)
@@ -708,18 +801,23 @@ export function previewMenuCaseContext(
 			? (structuralParentUuid ?? undefined)
 			: undefined;
 
-	if (!mod.caseType) {
+	if (!type) {
 		return {
 			...emptyCaseContext(),
 			selectedCase,
 			selectedByModuleUuid,
 		};
 	}
-	const caseParentModuleUuid = mod.parentCaseModuleUuid;
+	const parentStep = step > 0 ? steps?.[step - 1] : undefined;
+	const caseParentModuleUuid =
+		step < 0 ? mod.parentCaseModuleUuid : parentStep?.detail;
 	// The menu a selection names may list another menu's forms, and so hold
 	// its case type only through that source (`menuWithInheritedCaseSettings`).
 	const parentCaseType = caseParentModuleUuid
-		? menuWithInheritedCaseSettings(doc, caseParentModuleUuid)?.caseType
+		? menuWithInheritedCaseSettings(
+				doc,
+				parentStep?.source ?? caseParentModuleUuid,
+			)?.caseType
 		: undefined;
 	if (!parentCaseType) {
 		return {
@@ -790,6 +888,26 @@ export function previewMenuCaseContext(
 	};
 }
 
+/** The parent case a list on `moduleUuid` sends with its Search where it
+ * serves `route`'s entry (the menu itself where omitted), as that list
+ * sends it: the parent of the menu whose cases it chooses from
+ * (`workerModule.ts::searchSelectionSource`). Every reader that runs the
+ * Search again sends the same one. */
+export function searchListParentCase(
+	source: PreviewMenuSource & { readonly doc: BlueprintDoc },
+	moduleUuid: Uuid,
+	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
+	route?: Uuid,
+): ParentCaseSelection | undefined {
+	const requesting = route === moduleUuid ? undefined : route;
+	return parentCaseConstraint(
+		source.doc,
+		searchSelectionSource(source.doc, moduleUuid, requesting) ?? moduleUuid,
+		previewMenuCaseContext(source, moduleUuid, selections, requesting)
+			.parentCase,
+	);
+}
+
 export function moduleHasChildren(
 	doc: ModuleHierarchySource,
 	moduleUuid: Uuid,
@@ -810,6 +928,10 @@ export function dependentMenuSelectionUuids(
 			const module = doc.modules[candidate];
 			if (
 				module?.parentCaseModuleUuid === uuid ||
+				(module?.formsFromMenu !== undefined &&
+					basicMenuSelectionPath(doc, candidate)
+						.slice(0, -1)
+						.some(({ detail }) => detail === uuid)) ||
 				module?.parentModuleUuid === uuid
 			)
 				affected.add(candidate);
@@ -823,6 +945,8 @@ function matchingSelection(
 	selection: PreviewMenuCaseSelection | undefined,
 	caseType: Module["caseType"],
 ): PreviewMenuCaseSelection | undefined {
+	if (selection?.firstMenuSupplier && caseType)
+		return { ...selection, caseType };
 	return selection?.caseType === caseType ? selection : undefined;
 }
 
@@ -1067,6 +1191,9 @@ export function previewSearchAgainReturn(
  *  (`lib/routing/previewHeldMenu.ts`, `previewEntryRecords.ts`). */
 export interface PreviewHeldCaseListMenu {
 	readonly moduleUuid: Uuid;
+	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	/** Count in the server selection when only a list's first tile is held here. */
+	readonly recordSelectionCount?: number;
 	readonly cases: readonly PreviewCaseChoice[];
 }
 
@@ -1098,7 +1225,7 @@ export function previewCaseListHeldChoices(
 		held === undefined ||
 		list.continuation !== "form-menu" ||
 		held.moduleUuid !== list.moduleUuid ||
-		held.cases.length === 0
+		(held.cases.length === 0 && !held.recordSelectionCount)
 	)
 		return undefined;
 	return held.cases;
@@ -1294,7 +1421,7 @@ export interface PreviewCaseListMenuEntry {
 	readonly labelUnitId: TranslationUnitId;
 	/** The label's source text, shown when no translation applies. */
 	readonly label: string;
-	readonly icon: ModuleIconRef | undefined;
+	readonly icon: IconRef | undefined;
 	readonly audioLabel: MediaAssetId | undefined;
 }
 

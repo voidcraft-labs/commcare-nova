@@ -10,6 +10,7 @@ import {
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
 import { CASE_LOADING_FORM_TYPES } from "./forms";
+import { menuWithInheritedCaseSettings } from "./listedForms";
 import type { CaseListActionTarget } from "./modules";
 import { moduleUuidOfForm } from "./postSubmit";
 import type { Uuid } from "./uuid";
@@ -118,13 +119,13 @@ export function eligibleCaseListAction(
 	hostUuid: Uuid,
 	formUuid: Uuid,
 ): { target?: CaseListActionTarget; operationUuid?: Uuid } | undefined {
-	const host = doc.modules[hostUuid];
+	const host = menuWithInheritedCaseSettings(doc, hostUuid);
 	const form = doc.forms[formUuid];
 	const ownerUuid = moduleUuidOfForm(doc, formUuid);
 	if (!host?.caseType || !form || ownerUuid === undefined) return undefined;
 	const opens = registrations(doc, formUuid, host.caseType);
-	// HQ's case list editor offers registrations from the other menus.
-	if (ownerUuid !== hostUuid && opens.length === 1) {
+	// A registration moved into this menu can still be called by its saved action.
+	if (opens.length === 1) {
 		const [open] = opens;
 		return {
 			operationUuid: open.operationUuid,
@@ -139,7 +140,7 @@ export function eligibleCaseListAction(
 	const parent = host.parentCaseModuleUuid;
 	if (parent === undefined || menuEmittedAdvanced(doc, hostUuid))
 		return undefined;
-	const parentType = doc.modules[parent]?.caseType;
+	const parentType = menuWithInheritedCaseSettings(doc, parent)?.caseType;
 	if (
 		!parentType ||
 		parentType === host.caseType ||
@@ -149,6 +150,21 @@ export function eligibleCaseListAction(
 	)
 		return undefined;
 	return { target: { kind: "chosen-parent", moduleUuid: parent } };
+}
+
+/** HQ still checks the target of a suppressed Register action at build time. */
+export function dormantRegistrationTargetIsValid(
+	doc: BlueprintDoc,
+	hostUuid: Uuid,
+	formUuid: Uuid,
+): boolean {
+	const caseType = menuWithInheritedCaseSettings(doc, hostUuid)?.caseType;
+	return (
+		caseType !== undefined &&
+		(registrations(doc, formUuid, caseType).length === 1 ||
+			eligibleCaseListAction(doc, hostUuid, formUuid)?.target?.kind ===
+				"chosen-parent")
+	);
 }
 
 export function sameCaseListActionTarget(

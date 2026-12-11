@@ -1,4 +1,5 @@
 import { routeContainsForm } from "@/lib/domain/listedForms";
+import { retainedNavigationPackageProblem } from "@/lib/domain/mediaPlacement";
 /**
  * Form-level validation rules.
  *
@@ -56,6 +57,7 @@ import {
 } from "@/lib/domain/connectActivitySites";
 import { connectSubmissionConflicts } from "@/lib/domain/connectSubmission";
 import { slotContext } from "@/lib/domain/expression/context";
+import { RelationEvaluationScopeError } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import { datumRefKey } from "@/lib/domain/expression/types";
 import {
@@ -70,7 +72,7 @@ import {
 	menuMediaProblemDetails,
 	navigationMediaProblem,
 	navigationMediaProblemText,
-} from "@/lib/domain/navigationMedia";
+} from "@/lib/domain/navigationPackaging";
 import {
 	questionIdProblem,
 	questionIdProblemSentence,
@@ -558,8 +560,6 @@ function notOfferedSentence(
 			return `"${formName}" goes to the parent module ${when}, but "${parentName}" is off the menu: on Android it lists none of its own forms, and Web Apps opens the app's first screen instead.`;
 		case "menu-forms-in-menu-above":
 			return `"${formName}" goes to its module ${when}, but "${moduleName}" shows its forms in the menu above, so it has no screen of its own to land on.`;
-		case "previous-carries-other-case-type":
-			return `"${formName}" returns to the first menu with a chosen case on Android. Another menu could open it as a different record type. Choose First menu for a fresh case choice.`;
 		case "parent-forms-in-menu-above":
 			return `"${formName}" goes to the parent module ${when}, but "${parentName}" shows its forms in the menu above, so it has no screen of its own to land on.`;
 	}
@@ -985,11 +985,20 @@ function formLinkValidation(
 		}
 	}
 	if (hasDatumCollision) return errors;
-	const projected = projectAfterSubmit(
-		doc,
-		projectionContextFor(doc),
-		ctx.formUuid,
-	);
+	let projected: ReturnType<typeof projectAfterSubmit>;
+	try {
+		projected = projectAfterSubmit(
+			doc,
+			projectionContextFor(doc),
+			ctx.formUuid,
+		);
+	} catch (error) {
+		// A destination's case list reads a related case its walk cannot
+		// reach, so no session can be built to compare against; the rule of
+		// that list's expression names the walk.
+		if (!(error instanceof RelationEvaluationScopeError)) throw error;
+		return errors;
+	}
 	// A destination's selection of a new case this form creates and cannot
 	// hand on is `FORM_LINK_NEEDS_NEW_CASE_DATUM`'s, which names why; this
 	// rule names every other datum the link leaves unsatisfied.
@@ -1376,11 +1385,12 @@ export function runFormRules(
 	};
 
 	const errors: ValidationError[] = [];
-	const mediaProblem = navigationMediaProblem(
-		form,
-		effectiveAppLocalization(doc.localization),
-		doc,
-	);
+	const mediaProblem =
+		navigationMediaProblem(
+			form,
+			effectiveAppLocalization(doc.localization),
+			doc,
+		) ?? retainedNavigationPackageProblem(doc, form);
 	if (mediaProblem)
 		errors.push(
 			validationError(

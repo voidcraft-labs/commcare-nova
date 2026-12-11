@@ -22,6 +22,7 @@
 import { useId, useState } from "react";
 import { v4 } from "uuid";
 import { INSPECTOR_LABEL_CLS } from "@/components/builder/inspector/inspectorChrome";
+import { useFileLanguageLens } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { useStableListIdentity } from "@/components/builder/shared/useStableListIdentity";
@@ -35,8 +36,12 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { useListIconChoices } from "@/lib/doc/hooks/useListIconChoices";
+import { useAppLocalization } from "@/lib/doc/hooks/useLocalization";
 import {
 	type Column,
+	caseImageMapFile,
+	defaultCaseImageMapFile,
+	effectiveAppLocalization,
 	type ImageMapEntry,
 	imageMapEntry,
 	type MediaAssetId,
@@ -357,6 +362,32 @@ function MappingRow({
 	onMoveUp,
 	onMoveDown,
 }: MappingRowProps) {
+	const { language, sourceLanguage, isSource } = useFileLanguageLens();
+	const app = effectiveAppLocalization(useAppLocalization());
+	const code = app.wireCodes[language];
+	const sourceCode = app.wireCodes[sourceLanguage];
+	const codes = app.languageOrder.map((tag) => app.wireCodes[tag]);
+	const saved = caseImageMapFile(entry, code, codes);
+	const file =
+		saved === "blank" ? defaultCaseImageMapFile(entry, codes) : saved;
+	const image = typeof file === "string" ? file : undefined;
+	const editImage = (asset: MediaAssetId | null | undefined) => {
+		if (isSource && entry.filesByCode === undefined) {
+			onUpdate({ assetId: asset ?? undefined });
+			return;
+		}
+		const next: NonNullable<ImageMapEntry["filesByCode"]> = {
+			...(entry.filesByCode ??
+				(entry.assetId && { [sourceCode]: entry.assetId })),
+		};
+		if (asset === null || asset === undefined) {
+			if (isSource) next[code] = "blank";
+			else delete next[code];
+		} else {
+			next[code] = asset;
+		}
+		onUpdate({ filesByCode: next, assetId: undefined });
+	};
 	return (
 		<MappingRowShell
 			index={index}
@@ -387,12 +418,17 @@ function MappingRow({
 				<div>
 					<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>Image shown</div>
 					<SingleAssetSlot
-						value={entry.assetId}
-						onChange={(next) => {
-							onUpdate({ assetId: next ?? undefined });
-						}}
+						value={image}
+						onChange={editImage}
+						removalLabel={
+							isSource
+								? undefined
+								: entry.filesByCode?.[code] === undefined
+									? null
+									: "Use shared image"
+						}
 						kind="image"
-						slotKey={slotKey}
+						slotKey={`${slotKey}:${language}`}
 						ariaLabel={`Value ${index + 1} image`}
 					/>
 				</div>

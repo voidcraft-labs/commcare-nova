@@ -339,6 +339,8 @@ function MediaSlotAtAddress({
 
 interface SingleAssetSlotBase {
 	reading?: string;
+	emptyReading?: string;
+	clearEmptyLabel?: string;
 	removalLabel?: string | null;
 	kind: MediaKind;
 	/** Stable identity of this carrier slot: see `MediaSlotProps.slotKey`.
@@ -358,22 +360,30 @@ interface UploadedAssetSlotProps extends SingleAssetSlotBase {
 	iconLibrary?: undefined;
 }
 
+/** A case image can reopen a built-in file already selected in HQ.
+ * Replacement still chooses an uploaded image. */
+type RetainedIconSlotProps = Omit<UploadedAssetSlotProps, "kind" | "value"> & {
+	kind: "image";
+	value: IconRef | undefined;
+};
+
 interface ModuleIconSlotProps extends SingleAssetSlotBase {
 	kind: "image";
-	value: ModuleIconRef | undefined;
+	value: IconRef | undefined;
 	onChange: (next: ModuleIconRef | undefined) => void;
 	iconLibrary: "module";
 }
 
 interface FormIconSlotProps extends SingleAssetSlotBase {
 	kind: "image";
-	value: FormIconRef | undefined;
+	value: IconRef | undefined;
 	onChange: (next: FormIconRef | undefined) => void;
 	iconLibrary: "form";
 }
 
 export type SingleAssetSlotProps =
 	| UploadedAssetSlotProps
+	| RetainedIconSlotProps
 	| ModuleIconSlotProps
 	| FormIconSlotProps;
 
@@ -453,8 +463,10 @@ function SingleAssetAtAddress(props: SingleAssetSlotProps) {
 					}}
 				/>
 			)}
-			{value && props.reading && (
-				<span className="text-xs text-nova-text-muted">{props.reading}</span>
+			{(value ? props.reading : props.emptyReading) && (
+				<span className="text-xs text-nova-text-muted">
+					{value ? props.reading : props.emptyReading}
+				</span>
 			)}
 			{staged && (
 				<StagedUploadChip
@@ -462,6 +474,18 @@ function SingleAssetAtAddress(props: SingleAssetSlotProps) {
 					onCancel={() => session.getState().cancelStagedUpload(slotKey)}
 					onDismiss={() => session.getState().clearStagedUpload(slotKey)}
 				/>
+			)}
+			{canEdit && !value && props.clearEmptyLabel && (
+				<Button
+					type="button"
+					variant="ghost"
+					onClick={() => {
+						if (session.getState().canEdit)
+							commitSingleAssetValue(propsRef.current, undefined);
+					}}
+				>
+					{props.clearEmptyLabel}
+				</Button>
 			)}
 			{canEdit && !value && !staged && (
 				<AttachButton label="Attach" onClick={() => setPickerOpen(true)} />

@@ -447,12 +447,16 @@ class DetailSelfCheck(unittest.TestCase):
         and its rows left unread, or rows read in the wrong case's context. basic_tests.ccz's third menu shows a
         case's open children on one tab and only the first of them on another; on a device holding one case
         with two children, the first tab shows both and the second one."""
+        with AndroidReader() as reader:
+            self.check_detail_nodeset(reader)
+
+    def check_detail_nodeset(self, reader):
         from proof.android.client import runtime_directory
 
         runtime = runtime_directory()
         workdir = Path(json.loads((runtime / "runtime.json").read_text(encoding="utf-8"))["workdir"])
         archive = workdir / "instrumentation-tests" / "resources" / "basic_tests.ccz"
-        with tempfile.TemporaryDirectory(prefix="proof-android-detail-") as scratch, AndroidReader() as reader:
+        with tempfile.TemporaryDirectory(prefix="proof-android-detail-") as scratch:
             restore = Path(scratch) / "restore.xml"
             restore.write_text(NODE_RESTORE, encoding="utf-8")
             app = reader.request("app", archive=str(archive), restore=str(restore), commands=["m3-case-list"])

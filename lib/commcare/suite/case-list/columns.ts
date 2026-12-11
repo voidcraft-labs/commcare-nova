@@ -150,9 +150,13 @@ import {
 	type TranslationUnitId,
 	tileCellFor,
 } from "@/lib/domain";
+import { caseImageView } from "@/lib/domain/caseImageFiles";
 import type { CaseListOrderPlan } from "@/lib/domain/caseListOrder";
 import type { CaseMappingRow } from "@/lib/domain/caseMappingRows";
-import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
+import {
+	caseMappingRowUuid,
+	caseMappingTextUnit,
+} from "@/lib/domain/caseMappingRows";
 import {
 	columnWordingRole,
 	imageDescriptionWordingId,
@@ -176,7 +180,11 @@ import {
 	nativeMappingKeys,
 } from "./mappingCondition";
 import { columnStoredAsExpression } from "./orderPlanOptions";
-import { resultDetailTextWire } from "./resultDetailText";
+import {
+	resultCalculationChoice,
+	resultCalculationExpressionWire,
+	resultDetailTextWire,
+} from "./resultDetailText";
 import {
 	buildSortBlock,
 	calculatedPropertyText,
@@ -933,32 +941,56 @@ function imageMapDisplayXpath(
 	column: Extract<Column, { kind: "image-map" }>,
 	field: WireExpr,
 	ctx: CaseListEmitContext,
+	localeAt: (index: number) => WireExpr | undefined,
 ): WireExpr {
 	// Fold right so the first entry is the outermost `if`, matching the
 	// runtime's first-match-wins walk: the empty-string base is the final
 	// else (no value matched => no image).
 	const assets = ctx.assets;
-	return column.mapping.reduceRight<WireExpr>((elseArm, entry) => {
+	return column.mapping.reduceRight<WireExpr>((elseArm, entry, index) => {
 		if (entry.assetId !== undefined && assets === undefined) {
 			throw new Error(
 				"imageMapDisplayXpath: an image map with entries was written as images with no media manifest. `imageMapShowsImages` holds a map with entries to its image column only where the export carries one.",
 			);
 		}
-		const path = w.str(
-			entry.assetId === undefined
-				? hqLocaleFileValue("")
-				: requireAssetRef(
-						entry.assetId,
-						assets ?? new Map(),
-						"imageMapDisplayXpath",
-					),
-		);
+		const path =
+			localeAt(index) ??
+			w.str(
+				entry.assetId === undefined
+					? hqLocaleFileValue("")
+					: requireAssetRef(
+							entry.assetId,
+							assets ?? new Map(),
+							"imageMapDisplayXpath",
+						),
+			);
 		return w.call("if", [
 			suiteMappingCondition(column.uuid, entry, field, ctx),
 			path,
 			elseArm,
 		]);
 	}, w.str(""));
+}
+
+/** HQ's named tile joins fields by the display XPath before resolving
+ * enum variables to localized paths. Different images on the same mapping
+ * conditions therefore share one physical ordering slot. */
+export function namedTileImageOrderKey(
+	column: Extract<Column, { kind: "image-map" }>,
+	ctx: CaseListEmitContext,
+): string {
+	const field = columnPropertyPath(column, instanceRootFor(ctx));
+	const keys = suiteMappingKeys(column.uuid, column.mapping, ctx);
+	const symbolic = column.mapping.reduceRight<WireExpr>(
+		(rest, row, index) =>
+			w.call("if", [
+				suiteMappingCondition(column.uuid, row, field, ctx),
+				w.imageMappingVariable(keys[index]),
+				rest,
+			]),
+		w.str(""),
+	);
+	return serializeWire(symbolic, { target: "suite" }).text;
 }
 
 /**
@@ -1047,6 +1079,13 @@ export function imageDescriptions(
 			id: imageDescriptionWordingId(column.uuid, role, entry),
 			name,
 			localeId: `${idBase}.alt_text.${name}`,
+			imageLocaleId: `${idBase}.enum.${name}`,
+			imageLocale: {
+				columnUuid: column.uuid,
+				rowUuid: caseMappingRowUuid(column.uuid, entry),
+				view: caseImageView(ctx.target === "search", ctx.detailKind === "long"),
+				entry,
+			},
 		};
 	});
 }
@@ -1388,17 +1427,44 @@ function propertyDisplayProjection(
 				),
 			);
 		}
-		case "image-map":
-			// Written as images (`imageMapShowsImages`) → the per-value
-			// image-path chain, rendered via `<template form="image">`.
-			// Otherwise the raw property value as a plain column;
-			// `templateFormFor` reads the same predicate so the two never
-			// disagree.
-			return plain(
-				imageMapShowsImages(column, ctx.assets !== undefined)
-					? imageMapDisplayXpath(column, field, ctx)
-					: plainDisplayXpath(field),
+		case "image-map": {
+			if (!imageMapShowsImages(column, ctx.assets !== undefined))
+				return plain(plainDisplayXpath(field));
+			const keys = suiteMappingKeys(column.uuid, column.mapping, ctx);
+			const stem = detailColumnLocaleBase(
+				ctx.target,
+				ctx.detailKind,
+				ctx.moduleIndex,
+				columnFieldText(column),
+				position,
+				heldWord(column, ctx),
 			);
+			const variables: Element[] = [];
+			const strings: Record<string, string> = {};
+			const xpath = imageMapDisplayXpath(column, field, ctx, (index) => {
+				const entry = column.mapping[index];
+				const view = caseImageView(
+					ctx.target === "search",
+					ctx.detailKind === "long",
+				);
+				if (
+					entry.filesByCode === undefined &&
+					entry.imageOverrides?.[view] === undefined
+				)
+					return undefined;
+				const name = keyAsVariable(keys[index]);
+				const id = `${stem}.enum.${name}`;
+				variables.push(el("variable", { name }, [el("locale", { id })]));
+				strings[id] = "";
+				return w.imageMappingVariable(keys[index]);
+			});
+			return {
+				xpath,
+				variables: variables.reverse(),
+				strings,
+				translationUnits: {},
+			};
+		}
 		case "link":
 			return plain(linkColumnDisplayXpath(field, column.linkText));
 		case "interval": {
@@ -1785,12 +1851,51 @@ function buildCalculatedField(args: {
 	// builders in `lib/commcare/xpath/wire/fromExpression.ts`.
 	const resultDetailText = ctx.resultDetailText?.(column);
 	const inlineProperty = ownInlineResultProperty(column, ctx.caseType);
+	const resultCalculation = column.searchResultCalculation;
+	const menu = ctx.searchResultModule;
+	let resultCalculationWire: WireExpr | undefined;
+	// A search-only calculation prints on the results detail: the Search
+	// target's, or the case list itself of a menu whose forms read its Search,
+	// whose rows are the results (`caseSource`).
+	if (
+		menu &&
+		resultCalculation &&
+		(!resultCalculation.searchOnly ||
+			ctx.target === "search" ||
+			ctx.caseSource?.startsWith("results:") === true)
+	) {
+		const options = {
+			columnUuid: column.uuid,
+			menu,
+			expressions: ctx.expressions,
+			bindings: lookupTermContext(ctx),
+			target: "suite" as const,
+		};
+		const result = resultCalculationExpressionWire(
+			resultCalculation.expression,
+			{
+				...options,
+				branch: "search-result",
+				root: "results",
+			},
+		);
+		resultCalculationWire = resultCalculation.searchOnly
+			? result
+			: resultCalculationChoice(
+					result,
+					resultCalculationExpressionWire(column.expression, {
+						...options,
+						root: "casedb",
+					}),
+				);
+	}
 	const calcXpath =
 		inlineProperty !== undefined
 			? inlineResultPropertyWire(inlineProperty)
 			: resultDetailText
 				? resultDetailTextWire(resultDetailText)
-				: toWire(column.expression, {
+				: (resultCalculationWire ??
+					toWire(column.expression, {
 						target: "suite",
 						root: instanceRootFor(ctx),
 						types: ctx.expressions({
@@ -1798,7 +1903,7 @@ function buildCalculatedField(args: {
 							member: { columnUuid: column.uuid },
 						}),
 						bindings: lookupTermContext(ctx),
-					});
+					}));
 	if (column.texts !== undefined && !hidden) {
 		const source = translatedDistanceProperty(column);
 		const headerId = source

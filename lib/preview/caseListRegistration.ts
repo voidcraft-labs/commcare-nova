@@ -47,6 +47,7 @@ export {
 	caseListActionChoices,
 	caseListActionCreatedDatum,
 	caseListActionReturn,
+	caseListActionReturns,
 	type PreviewRegisterAction,
 	previewRegisterAction,
 	registeredCaseOnDevice,

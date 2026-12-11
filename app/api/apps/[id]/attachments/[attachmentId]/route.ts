@@ -1,4 +1,5 @@
 /**
+ * GET    /api/apps/[id]/attachments/[attachmentName]: serve a submitted file
  * POST   /api/apps/[id]/attachments/[attachmentId]: confirm the upload
  * PATCH  /api/apps/[id]/attachments/[attachmentId]: repeat-path compaction
  * DELETE /api/apps/[id]/attachments/[attachmentId]: clear / replace
@@ -21,24 +22,29 @@
  * reap, rather than a live answer pointing at nothing.
  */
 
+import { Readable } from "node:stream";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ApiError, handleApiError, readJsonBody } from "@/lib/apiError";
-import { requireSession } from "@/lib/auth-utils";
-import { resolveAppScope } from "@/lib/db/appAccess";
 import {
-	confirmFormAttachment,
+	assertAndroidPreviewProject,
+	requirePreviewApiSession,
+} from "@/lib/auth/androidPreviewSession";
+import { AppAccessError, resolveAppScope } from "@/lib/db/appAccess";
+import {
 	deleteUnsubmittedFormAttachment,
 	FormAttachmentWriteRejectedError,
-	loadFormAttachmentForEdit,
+	readSubmittedFormAttachment,
 	retargetStagedFormAttachment,
 } from "@/lib/db/formAttachments";
-import { MAX_CAPTURE_BYTES_ON_ANY_PLATFORM } from "@/lib/domain/captureFormats";
+import { readByteRange } from "@/lib/export/artifacts/range";
 import { log } from "@/lib/logger";
+import { confirmFormAttachmentUpload } from "@/lib/storage/formAttachmentUpload";
 import {
 	deleteAsset,
 	deleteAssetGeneration,
-	getStoredObjectMetadata,
+	getStoredObjectSize,
+	streamAsset,
 } from "@/lib/storage/media";
 
 const retargetBodySchema = z.strictObject({
@@ -48,76 +54,104 @@ const retargetBodySchema = z.strictObject({
 
 const RETARGET_METADATA_MAX_BYTES = 3 * 1024;
 
+const readableAttachmentName = /^[a-f0-9-]{36}\.[a-z0-9]{1,16}$/;
+
+export async function GET(
+	req: NextRequest,
+	{ params }: { params: Promise<{ id: string; attachmentId: string }> },
+): Promise<Response> {
+	const unavailable = () => new ApiError("Attachment not found", 404);
+	try {
+		const { id: appId, attachmentId: attachmentName } = await params;
+		const session = await requirePreviewApiSession(req, appId);
+		if (!readableAttachmentName.test(attachmentName)) throw unavailable();
+		const row = await readSubmittedFormAttachment({
+			appId,
+			actorUserId: session.user.id,
+			attachmentName,
+			androidProjectId: session.androidProjectId,
+		});
+		if (!row?.object_generation) throw unavailable();
+		const size = await getStoredObjectSize(
+			row.gcs_object_key,
+			row.object_generation,
+		);
+		if (size === null) throw unavailable();
+		const headers = new Headers({
+			"Cache-Control": "private, no-store",
+			"Content-Type": row.content_type,
+			"Content-Security-Policy": "sandbox",
+			"X-Content-Type-Options": "nosniff",
+			"Accept-Ranges": "bytes",
+		});
+		// A File question can hold HTML. Only known playback types render inline.
+		if (
+			!/^(?:image\/(?:jpeg|png|gif|webp)|audio\/[^;]+|video\/[^;]+)$/.test(
+				row.content_type,
+			)
+		)
+			headers.set(
+				"Content-Disposition",
+				`attachment; filename="${row.attachment_name}"`,
+			);
+		const requested = req.headers.get("Range");
+		const range =
+			requested === null ? undefined : readByteRange(requested, size);
+		if (range === null) {
+			headers.set("Content-Range", `bytes */${size}`);
+			return new Response(null, { status: 416, headers });
+		}
+		if (range !== undefined)
+			headers.set("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+		headers.set(
+			"Content-Length",
+			String(range === undefined ? size : range.end - range.start + 1),
+		);
+		req.signal.throwIfAborted();
+		const stream = streamAsset(
+			row.gcs_object_key,
+			row.object_generation,
+			range,
+		);
+		const abort = () => stream.destroy();
+		req.signal.addEventListener("abort", abort, { once: true });
+		stream.once("close", () => req.signal.removeEventListener("abort", abort));
+		if (req.signal.aborted) abort();
+		return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+			headers,
+			status: range === undefined ? 200 : 206,
+		});
+	} catch (err) {
+		const response = handleApiError(
+			err instanceof AppAccessError
+				? unavailable()
+				: err instanceof Error
+					? err
+					: new ApiError("Attachment request failed", 500),
+		);
+		response.headers.set("Cache-Control", "private, no-store");
+		return response;
+	}
+}
+
 export async function POST(
 	req: NextRequest,
 	{ params }: { params: Promise<{ id: string; attachmentId: string }> },
 ): Promise<NextResponse> {
 	try {
 		const { id: appId, attachmentId } = await params;
-		const session = await requireSession(req);
+		const session = await requirePreviewApiSession(req, appId);
 		const { projectId } = await resolveAppScope(appId, session.user.id, "edit");
+		assertAndroidPreviewProject(session, projectId);
 
-		// Read, then measure, then flip: in that order. The row's own key is
-		// the authority on where the bytes went, never a client-supplied
-		// path; and measuring first is what lets the flip record the REAL
-		// size in one write. Flipping first and correcting after would either
-		// hold the transaction open across a GCS round trip or leave a
-		// placeholder that the idempotent retry path declines to overwrite.
-		const existing = await loadFormAttachmentForEdit({
-			attachmentId,
-			actorUserId: session.user.id,
-			expectedAppId: appId,
-			expectedProjectId: projectId,
-		});
-		if (existing === null) throw new ApiError("Attachment not found", 404);
-
-		const stored = await getStoredObjectMetadata(existing.gcsObjectKey);
-		if (stored === null) {
-			throw new ApiError(
-				"The file didn't finish uploading. Attach it again.",
-				409,
-			);
-		}
-		if (
-			stored.size > MAX_CAPTURE_BYTES_ON_ANY_PLATFORM ||
-			stored.size !== existing.sizeBytes ||
-			stored.contentType !== existing.contentType
-		) {
-			// Unreachable through the signed URL's byte-range binding, which
-			// GCS enforces at the storage boundary. Kept as a fail-closed
-			// backstop rather than an assumption.
-			await deleteAssetGeneration(
-				existing.gcsObjectKey,
-				stored.generation,
-			).catch((err: unknown) => {
-				log.warn("[attachments] mismatched upload cleanup failed", { err });
-			});
-			throw new ApiError(
-				"The uploaded file does not match the file selected by the form. Attach it again.",
-				400,
-			);
-		}
-
-		const confirmed = await confirmFormAttachment({
-			attachmentId,
-			actorUserId: session.user.id,
-			expectedAppId: appId,
-			expectedProjectId: projectId,
-			sizeBytes: stored.size,
-			objectGeneration: stored.generation,
-			objectChecksum: stored.checksum,
-		});
-		if (confirmed.kind === "not_found") {
-			throw new ApiError("Attachment not found", 404);
-		}
-
-		return NextResponse.json({
-			ok: true,
-			attachmentId: confirmed.attachment.attachmentId,
-			attachmentName: confirmed.attachment.attachmentName,
-			originalFilename: confirmed.attachment.originalFilename,
-			sizeBytes: stored.size,
-		});
+		return NextResponse.json(
+			await confirmFormAttachmentUpload(
+				appId,
+				projectId,
+				session.user.id,
+				attachmentId,
+			),
+		);
 	} catch (err) {
 		if (err instanceof FormAttachmentWriteRejectedError) {
 			return handleApiError(new ApiError(err.message, 409));
@@ -136,8 +170,9 @@ export async function PATCH(
 ): Promise<NextResponse> {
 	try {
 		const { id: appId, attachmentId } = await params;
-		const session = await requireSession(req);
+		const session = await requirePreviewApiSession(req, appId);
 		const { projectId } = await resolveAppScope(appId, session.user.id, "edit");
+		assertAndroidPreviewProject(session, projectId);
 		const body = await readJsonBody(req, RETARGET_METADATA_MAX_BYTES);
 		if (body === null) throw new ApiError("Invalid JSON body", 400);
 		const parsed = retargetBodySchema.safeParse(body);
@@ -175,8 +210,9 @@ export async function DELETE(
 ): Promise<NextResponse> {
 	try {
 		const { id: appId, attachmentId } = await params;
-		const session = await requireSession(req);
+		const session = await requirePreviewApiSession(req, appId);
 		const { projectId } = await resolveAppScope(appId, session.user.id, "edit");
+		assertAndroidPreviewProject(session, projectId);
 		const deleted = await deleteUnsubmittedFormAttachment({
 			attachmentId,
 			actorUserId: session.user.id,

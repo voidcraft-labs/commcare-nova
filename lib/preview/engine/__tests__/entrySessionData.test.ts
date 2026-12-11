@@ -16,8 +16,12 @@ import {
 	withUserSequences,
 } from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store";
+import {
+	followupNestedDoc,
+	nestSecondModule,
+} from "@/lib/commcare/__tests__/nestedMenuWireFixture";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
-import { USERCASE_CASE_TYPE } from "@/lib/domain";
+import { datumRefKey, tileCell, USERCASE_CASE_TYPE } from "@/lib/domain";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
@@ -231,6 +235,56 @@ describe("entrySessionData", () => {
 		]);
 	});
 
+	it("a listed form reads the parent selected by its executing menu", () => {
+		const doc = households();
+		const owner = testUuid("mod-patients");
+		const listing = testUuid("mod-listed-patients");
+		const otherParent = testUuid("mod-reviewed-households");
+		const route = {
+			...doc,
+			moduleOrder: [...doc.moduleOrder, otherParent, listing],
+			modules: {
+				...doc.modules,
+				[otherParent]: {
+					...doc.modules[HOUSEHOLDS],
+					uuid: otherParent,
+					name: "Reviewed households",
+				},
+				[listing]: {
+					...doc.modules[owner],
+					uuid: listing,
+					name: "Listed patients",
+					caseType: undefined,
+					formsFromMenu: { menuUuid: owner },
+					parentCaseModuleUuid: otherParent,
+				},
+			},
+			formOrder: { ...doc.formOrder, [otherParent]: [], [listing]: [] },
+		};
+		const menuSelections = {
+			[HOUSEHOLDS]: {
+				caseType: "household",
+				cases: [{ caseId: "owner-parent" }],
+			},
+			[otherParent]: {
+				caseType: "household",
+				cases: [{ caseId: "route-parent" }],
+			},
+		};
+		const boundCases = [{ caseId: "patient" }];
+		expect(session(route, VISIT, { menuSelections, boundCases }).data).toEqual({
+			parent_id: "owner-parent",
+			case_id: "patient",
+		});
+		expect(
+			session(route, VISIT, {
+				menuSelections,
+				boundCases,
+				routeModuleUuid: listing,
+			}).data,
+		).toEqual({ parent_id: "route-parent", case_id: "patient" });
+	});
+
 	it("names a carried case from the device's row when the choice has no name", () => {
 		const doc = households();
 		const map = session(doc, UPDATE, {
@@ -253,6 +307,52 @@ describe("entrySessionData", () => {
 		expect(map.data.case_id_new_patient_1).toBe(patient);
 		expect(map.newCaseId).toBe(household);
 		expect(household).not.toBe(patient);
+	});
+
+	it("keeps the exact allocation reference when a same-type action is added or removed", () => {
+		const doc = households();
+		const form = doc.forms[REGISTER];
+		const original = form.caseOperations?.find(
+			(operation) => operation.action === "create",
+		);
+		if (!original) throw new Error("Missing child case allocation.");
+		const first = session(doc, REGISTER);
+		const key = datumRefKey({
+			kind: "new-child-case",
+			caseType: "patient",
+			operation: original.uuid,
+		});
+		expect(first.datumsByRef?.[key]).toBe(first.data.case_id_new_patient_1);
+		const sibling = {
+			...original,
+			uuid: testUuid("another-patient-action"),
+			id: "other_patient",
+		};
+		const two = {
+			...doc,
+			forms: {
+				...doc.forms,
+				[REGISTER]: {
+					...form,
+					caseOperations: [...(form.caseOperations ?? []), sibling],
+				},
+			},
+		};
+		const added = session(two, REGISTER);
+		const siblingKey = datumRefKey({
+			kind: "new-child-case",
+			caseType: "patient",
+			operation: sibling.uuid,
+		});
+		expect(added.datumsByRef?.[key]).toBe(added.data.case_id_new_patient_1);
+		expect(added.datumsByRef?.[siblingKey]).toBe(
+			added.data.case_id_new_patient_2,
+		);
+		expect(added.datumsByRef?.[key]).not.toBe(added.datumsByRef?.[siblingKey]);
+		expect(session(doc, REGISTER).datumsByRef?.[key]).toBe(
+			first.datumsByRef?.[key],
+		);
+		expect(session(doc, REGISTER).datumsByRef?.[siblingKey]).toBeUndefined();
 	});
 
 	it("substitutes the caller's ID for the selected creation alone on every evaluation of the entry", () => {
@@ -333,6 +433,7 @@ describe("entrySessionData", () => {
 		["parent", undefined, "h1"],
 		["my-parent", undefined, "h1"],
 		["my-parent", "case-type", "household"],
+		["my-parent", "relationship", "child"],
 	] as const)(
 		"evaluates a grouped tile's %s companion over the chosen case (%s)",
 		(identifier, key, expected) => {
@@ -378,6 +479,224 @@ describe("entrySessionData", () => {
 	it("values no datum of a form no module holds", () => {
 		const doc = households();
 		expect(session(doc, testUuid("missing-form")).values.size).toBe(0);
+	});
+
+	it.each([
+		[{ name: "case_name" }, "Ada"],
+		[{ connection: "peer" }, "h2"],
+		[{ connection: "peer", indexAttribute: "case_type" }, "household"],
+	] as const)(
+		"uses the case that supplied the connection for a grouped tile's form datum (%o)",
+		(leaf, value) => {
+			const doc = tileFixture("grouped-one", "parent");
+			const [module] = doc.moduleOrder;
+			const [form] = doc.formOrder[module];
+			const grouping = doc.modules[module].caseListConfig?.tile?.grouping;
+			if (!grouping) throw new Error("Expected a grouped tile.");
+			grouping.test = {
+				kind: "match-text",
+				operation: "=",
+				value: { kind: "case-leaf", leaf },
+				pattern: { kind: "text", value },
+			};
+			const snapshot: CaseDatabaseSnapshot = {
+				rows: [
+					{ ...row("v1", "visit"), case_name: "Ada" },
+					{ ...row("v2", "visit"), case_name: "Ben" },
+					{ ...row("h1", "household"), case_name: "Ada" },
+					{ ...row("h2", "household"), case_name: "Peer household" },
+				],
+				indices: [
+					...["v1", "v2"].map((case_id) => ({
+						case_id,
+						ancestor_id: "h1",
+						identifier: "parent",
+						relationship: "child" as const,
+						depth: 1,
+						target_case_type: "household",
+					})),
+					{
+						case_id: "v1",
+						ancestor_id: "h2",
+						identifier: "peer",
+						relationship: "child" as const,
+						depth: 1,
+						target_case_type: "household",
+					},
+				],
+			};
+			for (const [caseId, expected] of [
+				["v1", "h1"],
+				["v2", ""],
+			] as const) {
+				const state = session(doc, form, {
+					boundCases: [{ caseId }],
+					caseDatabase: snapshot,
+				}).data;
+				expect(
+					Object.entries(state).filter(([key]) => key.endsWith("_parent_ids")),
+				).toEqual([[expect.stringMatching(/_parent_ids$/), expected]]);
+			}
+		},
+	);
+
+	it("passes the group key from the first connection that survives the ordered filters", () => {
+		const doc = tileFixture("grouped-one", "parent");
+		const moduleUuid = doc.moduleOrder[0];
+		const grouping = doc.modules[moduleUuid].caseListConfig?.tile?.grouping;
+		if (!grouping) throw Error("Expected a grouped tile");
+		grouping.identifier = "*";
+		grouping.predicates = [
+			{
+				kind: "choose",
+				when: {
+					kind: "match-text",
+					operation: "=",
+					value: { kind: "connection", field: "relationship" },
+					pattern: {
+						kind: "concat",
+						parts: [
+							{ kind: "text", value: "ch" },
+							{ kind: "text", value: "ild" },
+						],
+					},
+				},
+				yes: { kind: "constant", matches: true },
+				no: { kind: "constant", matches: false },
+			},
+			{ kind: "position", position: 1 },
+		];
+		const formUuid = doc.formOrder[moduleUuid][0];
+		const snapshot: CaseDatabaseSnapshot = {
+			rows: [
+				row("v1", "visit"),
+				row("v2", "visit"),
+				row("household", "household"),
+			],
+			indices: [
+				{
+					case_id: "v1",
+					ancestor_id: "unmatched",
+					identifier: "a",
+					relationship: "extension",
+					depth: 1,
+					target_case_type: "household",
+				},
+				{
+					case_id: "v1",
+					ancestor_id: "household",
+					identifier: "b",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "household",
+				},
+				{
+					case_id: "v2",
+					ancestor_id: "unchosen",
+					identifier: "a",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "household",
+				},
+			] as CaseDatabaseSnapshot["indices"],
+		};
+		const entry = session(doc, formUuid, {
+			boundCases: [{ caseId: "v1" }],
+			caseDatabase: snapshot,
+		});
+		expect(entry.data.case_id_parent_ids).toBe("household");
+
+		// Core's named path can contribute a blank key when several cases are
+		// selected and one has no such connection. The worker receives both
+		// distinct values in case database order, separated by a space.
+		grouping.identifier = "b";
+		grouping.predicates = undefined;
+		const config = doc.modules[moduleUuid].caseListConfig;
+		if (!config) throw Error("Expected a case list");
+		config.selection = { kind: "multiple", maximum: 3 };
+		const several = session(doc, formUuid, {
+			boundCases: [{ caseId: "v2" }, { caseId: "v1" }],
+			caseDatabase: snapshot,
+		});
+		expect(several.data.selected_cases_parent_ids).toBe("household ");
+	});
+
+	it("matches Core's space-delimited group companion while keeping the actual case ID selected", () => {
+		const doc = tileFixture("grouped-one");
+		const [module] = doc.moduleOrder;
+		const [form] = doc.formOrder[module];
+		const config = doc.modules[module].caseListConfig;
+		if (!config) throw Error("Expected a case list");
+		config.selection = { kind: "multiple", maximum: 3 };
+		const parent = (caseId: string, ancestor: string) => ({
+			case_id: caseId,
+			ancestor_id: ancestor,
+			identifier: "parent",
+			relationship: "child",
+			depth: 1,
+			target_case_type: "household",
+		});
+		const opened = session(doc, form, {
+			boundCases: [{ caseId: "compound id" }],
+			caseDatabase: {
+				rows: [
+					row("id", "visit"),
+					row("compound id", "visit"),
+					row("other", "visit"),
+				],
+				indices: [
+					parent("id", "second-home"),
+					parent("compound id", "first-home"),
+					parent("other", "other-home"),
+				] as CaseDatabaseSnapshot["indices"],
+			},
+		});
+		expect(opened.selectedCases).toEqual({ selected_cases: ["compound id"] });
+		expect(opened.data.selected_cases_parent_ids).toBe(
+			"second-home first-home",
+		);
+	});
+
+	it("reads the inherited group companion from the aligned form selection", () => {
+		const doc = followupNestedDoc({ sameCaseType: true });
+		const { root, childForm } = nestSecondModule(doc);
+		const rootList = doc.modules[root].caseListConfig;
+		if (!rootList || !childForm)
+			throw Error("Expected a root list and a child form");
+		rootList.tile = { grouping: { identifier: "parent", headerRows: 1 } };
+		rootList.columns[0].tile = tileCell(0, 0, 12, 1);
+		const caseDatabase: CaseDatabaseSnapshot = {
+			rows: [row("fish01", "gold-fish"), row("fish-stale", "gold-fish")],
+			indices: [
+				{
+					case_id: "fish01",
+					ancestor_id: " h1 ",
+					identifier: "parent",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "gold-fish",
+				},
+				{
+					case_id: "fish-stale",
+					ancestor_id: "stale",
+					identifier: "parent",
+					relationship: "child",
+					depth: 1,
+					target_case_type: "gold-fish",
+				},
+			] as CaseDatabaseSnapshot["indices"],
+		};
+		const opened = session(doc, childForm, {
+			boundCases: [{ caseId: "fish01" }],
+			menuSelections: {
+				[root]: { caseType: "gold-fish", cases: [{ caseId: "fish-stale" }] },
+			},
+			caseDatabase,
+		});
+		expect(opened.data).toMatchObject({
+			case_id: "fish01",
+			case_id_parent_ids: "h1",
+		});
 	});
 });
 

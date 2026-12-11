@@ -22,6 +22,10 @@
  * once the subject's own literals are.
  */
 import type { ExpressionContext } from "@/lib/domain/expression/context";
+import {
+	csqlPositionAt,
+	csqlPositions,
+} from "@/lib/domain/expression/csqlPositions";
 import { mapExpressionChildren } from "@/lib/domain/expression/mapAst";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
 import {
@@ -35,8 +39,10 @@ import type {
 	Term,
 } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
+import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { readTypesGiven, valueBranches } from "./canonical";
+import { usesWrittenSystemDateBound } from "./folds";
 
 type Temporal = "date" | "datetime" | "time";
 const NONE: ReadonlySet<Temporal> = new Set();
@@ -158,6 +164,7 @@ function comparedRequires(
 export function typedWhereRequired(
 	expression: Expression,
 	context: ExpressionContext,
+	options: { searchRow?: boolean } = {},
 ): Expression {
 	if (context.ruleSet !== "record" || !holdsUntypedTemporalLiteral(expression))
 		return expression;
@@ -168,6 +175,17 @@ export function typedWhereRequired(
 			? new Set([expectation.type])
 			: NONE;
 	const root = expression;
+	const positions = options.searchRow ? csqlPositions(root) : undefined;
+	const readsSearchKeyword = (left: Expression, path: CheckPath) =>
+		positions !== undefined &&
+		csqlPositionAt(positions, path) !== "runtime" &&
+		left.kind === "term" &&
+		left.term.kind === "prop" &&
+		!SYSTEM_DATETIME_CASE_PROPERTIES.has(left.term.property);
+	const readsSystemDate = (left: Expression, path: CheckPath) =>
+		positions !== undefined &&
+		csqlPositionAt(positions, path) !== "runtime" &&
+		usesWrittenSystemDateBound(left);
 	/** What each branch node a visit returned has typed its branches by. */
 	const applied = new WeakMap<Expression, ReadonlySet<Temporal>>();
 	/** The nodes of each subtree a visit returned. */
@@ -301,6 +319,13 @@ export function typedWhereRequired(
 			);
 		if (COMPARISONS.has(read.kind) && "left" in read && "right" in read) {
 			const ordering = ORDERINGS.has(read.kind);
+			// A quoted keyword stays text. A closed date range recognized by
+			// the CSQL binder already has a typed bound and stays as it was read.
+			if (
+				(!ordering && readsSearchKeyword(read.left, path)) ||
+				readsSystemDate(read.left, path)
+			)
+				return read;
 			const left = typedBy(
 				read.left,
 				[...path, "left"],
@@ -317,6 +342,7 @@ export function typedWhereRequired(
 			return out;
 		}
 		if (read.kind === "between") {
+			if (readsSystemDate(read.left, path)) return read;
 			const bound = requiredBy(read.left, [...path, "left"], true);
 			// The subject is ordered against each bound, as a comparison's side is.
 			const subject = new Set<Temporal>();
@@ -338,6 +364,7 @@ export function typedWhereRequired(
 			);
 		}
 		if (read.kind === "in") {
+			if (readsSearchKeyword(read.left, path)) return read;
 			// Each value is compared with the subject, typed by now.
 			const given = requiredBy(read.left, [...path, "left"], false);
 			const values = read.values.map((value) => {

@@ -19,22 +19,16 @@ import {
 } from "@/lib/commcare/lookup/carrier";
 import {
 	buildLookupFixtures,
-	type CompiledLookupFixtureSet,
-	type LookupFixtureBudget,
-	lookupFixtureBudgetExcess,
 	type PreparedLookupWire,
 } from "@/lib/commcare/lookup/fixtures";
 import { lookupHqCellTextFindings } from "@/lib/commcare/lookup/hqCellText";
-import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import {
 	type LookupTableWireNaming,
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import {
-	lookupRuntimeStringTooLong,
-	lookupRuntimeValueFinding,
-} from "@/lib/commcare/lookup/runtimeStrings";
+import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
+import { lookupRuntimeRowFindings } from "@/lib/commcare/lookup/runtimeStrings";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import {
 	buildLookupWorkbook,
@@ -71,6 +65,15 @@ export interface ExportCarrierFindingsInput {
 	readonly manualLookupInstaller?: boolean;
 	/** One generation of the tables the document reads: definitions and rows. */
 	readonly fixtureData: LookupFixtureDataSnapshot;
+	readonly verifiedSources?: ReadonlyMap<
+		LookupTableId,
+		readonly ValidationError[]
+	>;
+	/** Verified choice sources for the complete target audience. */
+	readonly assignedChoiceFindings?: ReadonlyMap<
+		LookupTableId,
+		readonly ValidationError[]
+	>;
 	readonly restoreTableIds?: ReadonlySet<LookupTableId>;
 	readonly assignments?: ReadonlyMap<
 		LookupTableId,
@@ -90,6 +93,7 @@ export interface ExportCarrierFindingsInput {
 	 * them, since a workbook would replace the rows the ledger names.
 	 */
 	readonly jsonDestinationTableIds?: ReadonlySet<string>;
+	readonly retainedJsonTableIds?: ReadonlySet<string>;
 	/**
 	 * `hq-upload`'s tables the Project already has on `lookupTarget` through
 	 * a workbook, by table id, each with the tags it is there under: a live
@@ -267,14 +271,16 @@ export function exportCarrierFindings(
 						(candidate) => candidate.tableId === definition.id,
 					);
 					return table !== undefined &&
-						travelsAsJson(
-							definition,
-							table,
-							fixtureData.rowsByTable.get(definition.id) ?? [],
-							input.jsonDestinationTableIds?.has(definition.id) ?? false,
-							input.workbookLookupTags?.get(definition.id)?.has(table.tag) ??
-								false,
-						)
+						((mode === "hq-upload" &&
+							input.retainedJsonTableIds?.has(definition.id)) ||
+							travelsAsJson(
+								definition,
+								table,
+								fixtureData.rowsByTable.get(definition.id) ?? [],
+								input.jsonDestinationTableIds?.has(definition.id) ?? false,
+								input.workbookLookupTags?.get(definition.id)?.has(table.tag) ??
+									false,
+							))
 						? [table]
 						: [];
 				})
@@ -302,30 +308,29 @@ export function exportCarrierFindings(
 							? undefined
 							: lookupWireNaming(definitions),
 				);
-	const sentDefinitions = mode === "hq-json" ? referenced : mainDefinitions;
+	const workbookDefinitions = [
+		...mainDefinitions,
+		...managedOrigins.flatMap((group) => group.tables),
+	];
 	const carried = referenced.filter(
-		(table) =>
-			(mode !== "hq-upload" || !leftOutIds.has(table.id)) &&
-			!fixtureData.streamedTables?.has(table.id),
+		(table) => !fixtureData.streamedTables?.has(table.id),
 	);
-	const runtimeFindings = carried.flatMap((table) => {
-		const rows = fixtureData.rowsByTable.get(table.id) ?? [];
-		const columns = [...lookupLexicalSlots(table)];
-		return rows.some((row) =>
-			columns.some((column) =>
-				Array.from(column.values(row)).some(lookupRuntimeStringTooLong),
-			),
-		)
-			? [lookupRuntimeValueFinding(table)]
-			: [];
-	});
+	const runtimeFindings = carried.flatMap((table) =>
+		lookupRuntimeRowFindings(
+			table,
+			fixtureData.rowsByTable.get(table.id) ?? [],
+			mode !== "ccz",
+		),
+	);
 
 	const textFindings = [
 		...runtimeFindings,
 		...lookupXmlTextFindings(narrowSnapshot(fixtureData, referenced)),
 		...(mode === "ccz"
 			? []
-			: lookupHqCellTextFindings(narrowSnapshot(fixtureData, sentDefinitions))),
+			: lookupHqCellTextFindings(
+					narrowSnapshot(fixtureData, workbookDefinitions),
+				)),
 	];
 	const lookupWire =
 		naming === undefined || mode !== "ccz" || textFindings.length > 0
@@ -420,20 +425,26 @@ export function exportCarrierFindings(
 	});
 	const rowFindings = [
 		...alternatives,
-		...lookupExportFindings(doc, {
+		...[...(input.assignedChoiceFindings?.values() ?? [])].flat(),
+		...lookupExportFindings(doc, mode, {
+			verifiedSources:
+				mode === "hq-upload"
+					? new Map(
+							[...(input.verifiedSources ?? [])].filter(([id]) =>
+								leftOutIds.has(id),
+							),
+						)
+					: undefined,
 			fixtureData: narrowSnapshot(
 				fixtureData,
 				referenced.filter(
 					(t) =>
-						!fixtureData.streamedTables?.has(t.id) &&
-						!(
-							mode === "hq-upload" &&
-							assignedLookupStaysAtSource(t, input.lookupTarget)
-						),
+						(!fixtureData.streamedTables?.has(t.id) ||
+							t.workerAccess === "assigned") &&
+						!input.assignedChoiceFindings?.has(t.id),
 				),
 			),
 			textFindings,
-			...(lookupWire !== undefined && { fixtures: lookupWire.fixtures }),
 			hqNamings: workbookTables
 				.filter((tables) => tables !== undefined)
 				.map((naming) => ({
@@ -544,6 +555,7 @@ function leftOutOfMainWorkbook(
 
 /** HQ serves these rows to the worker at their source. A same-space publish
  * validates the source during preflight and sends no workbook for it. */
+/** The source stays the writer. This describes transport only. */
 export function assignedLookupStaysAtSource(
 	definition: LookupTableDefinition,
 	target: LookupTarget | undefined,
@@ -731,9 +743,11 @@ function organizationExportFindings(
 /** The row-bearing generation each mode's lookup verdicts are drawn from. */
 interface LookupRowVerdictInput {
 	readonly fixtureData: LookupFixtureDataSnapshot;
+	readonly verifiedSources?: ReadonlyMap<
+		LookupTableId,
+		readonly ValidationError[]
+	>;
 	readonly textFindings: readonly ValidationError[];
-	/** Built for `ccz` only: the bytes the archive would embed. */
-	readonly fixtures?: CompiledLookupFixtureSet;
 	/**
 	 * The current wire identities of each HQ workbook's tables, on the two
 	 * HQ modes only, and only of tables a workbook carries. Read for the
@@ -758,12 +772,21 @@ interface LookupRowVerdictInput {
  */
 function lookupExportFindings(
 	doc: BlueprintDoc,
+	mode: ExportMode,
 	lookupRows: LookupRowVerdictInput,
 ): ValidationError[] {
 	// Administrator-assignment workbooks carry every intended row. Their union
 	// cannot attest a worker's choices, including duplicates visible only to
 	// disjoint principals. Source/reference-only paths carry no private rows.
-	const snapshot = lookupRows.fixtureData;
+	const snapshot =
+		mode === "ccz"
+			? {
+					...lookupRows.fixtureData,
+					definitions: lookupRows.fixtureData.definitions.map(
+						embeddedFixtureDefinition,
+					),
+				}
+			: lookupRows.fixtureData;
 	const privateIds = new Set(
 		snapshot.definitions
 			.filter(
@@ -783,10 +806,12 @@ function lookupExportFindings(
 		: snapshot;
 	return [
 		...lookupRows.textFindings,
-		...lookupSelectSourceRowFindings(doc, workerSnapshot),
-		...(lookupRows.fixtures === undefined
-			? []
-			: lookupFixtureBudgetFindings(lookupRows.fixtures)),
+		...lookupSelectSourceRowFindings(
+			doc,
+			workerSnapshot,
+			lookupRows.verifiedSources,
+			mode !== "ccz",
+		),
 		...lookupRows.hqNamings.flatMap(lookupHqReservedTagFindings),
 		...lookupRows.workbooks.flatMap(lookupWorkbookBudgetFindings),
 	];
@@ -883,53 +908,6 @@ function lookupWorkbookBudgetFindings(
 					.map((table) => `${table.tag}:${table.rowCount}`)
 					.join(","),
 			},
-		),
-	];
-}
-
-const BUDGET_AXIS_LABELS = {
-	rows: "rows",
-	cells: "cells",
-	bytes: "bytes of fixture data",
-} as const;
-
-export function lookupFixtureBudgetFindings(
-	fixtures: LookupFixtureBudget,
-	incomplete = false,
-): ValidationError[] {
-	const excess = lookupFixtureBudgetExcess(fixtures);
-	if (excess === null) return [];
-	const axisSummaries = excess.map(
-		(axis) =>
-			`${incomplete ? "at least " : ""}${axis.actual.toLocaleString("en-US")} ${BUDGET_AXIS_LABELS[axis.axis]} (the limit is ${axis.allowed.toLocaleString("en-US")})`,
-	);
-	const largestTags = [
-		...new Set(
-			excess.flatMap((axis) => axis.largestTables.map((table) => table.tag)),
-		),
-	];
-	return [
-		validationError(
-			"LOOKUP_FIXTURE_EXPORT_TOO_LARGE",
-			"app",
-			`This app references more lookup data than a downloadable app can bundle: ${axisSummaries.join(
-				" and ",
-			)}. The largest tables are ${largestTags.join(
-				", ",
-			)}; shrink or split them, or remove some lookup references, then export again.`,
-			{},
-			Object.fromEntries(
-				excess.flatMap((axis) => [
-					[`${axis.axis}Actual`, String(axis.actual)],
-					[`${axis.axis}Allowed`, String(axis.allowed)],
-					[
-						`${axis.axis}LargestTables`,
-						axis.largestTables
-							.map((table) => `${table.tag}:${table.amount}`)
-							.join(","),
-					],
-				]),
-			),
 		),
 	];
 }

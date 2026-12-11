@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { matchNone } from "@/lib/domain/expression";
 import { SetvalueRefusal } from "../answerCast";
 import { buildEngineInput } from "../engineInput";
 import { evaluateForm, FormEvaluationInputError } from "../evaluateForm";
@@ -17,7 +18,10 @@ const options = [
 	{ value: "yes", label: "Yes" },
 	{ value: "no", label: "No" },
 ];
-function fixture(kind: "single_select" | "multi_select") {
+function fixture(
+	kind: "single_select" | "multi_select",
+	visibility: boolean | "from-gate" = false,
+) {
 	const doc = buildDoc({
 		caseTypes: [
 			{
@@ -40,6 +44,9 @@ function fixture(kind: "single_select" | "multi_select") {
 						name: "Visit",
 						type: "followup",
 						fields: [
+							...(visibility === "from-gate"
+								? [f({ id: "gate", kind: "text", label: "Show stage" })]
+								: []),
 							f({
 								uuid: QUESTION,
 								id: "stage",
@@ -47,6 +54,10 @@ function fixture(kind: "single_select" | "multi_select") {
 								label: "Stage",
 								options,
 								default_value: "#patient/stage",
+								...(visibility === true && { relevant: matchNone() }),
+								...(visibility === "from-gate" && {
+									relevant: "#form/gate = 'yes'",
+								}),
 							}),
 						],
 					},
@@ -136,7 +147,7 @@ it("finds the actual repeat row and forgets a removed row", () => {
 });
 
 it.each([webAppsDevice(), androidDevice()])(
-	"form evaluations expose the author check on $platform before accepting replacement answers",
+	"matches $platform when the worker tries to replace an unavailable saved choice",
 	async (device) => {
 		const { doc } = fixture("single_select");
 		const identity = previewAsMe({ id: "worker" }, doc);
@@ -169,10 +180,81 @@ it.each([webAppsDevice(), androidDevice()])(
 				},
 			},
 		);
-		await expect(pending).rejects.toBeInstanceOf(FormEvaluationInputError);
-		await expect(pending).rejects.toThrow(
-			'Nova Preview check: stage holds "retired"',
+		if (device.platform === "web-apps") {
+			await expect(pending).rejects.toBeInstanceOf(FormEvaluationInputError);
+			await expect(pending).rejects.toThrow(
+				'Nova Preview check: stage holds "retired"',
+			);
+		} else {
+			await expect(pending).resolves.toMatchObject({ valid: true });
+		}
+	},
+);
+
+it("reports an unavailable choice immediately when the last answer reveals it", async () => {
+	const { doc } = fixture("single_select", "from-gate");
+	const identity = previewAsMe({ id: "worker" }, doc);
+	if (!identity) throw new Error("Missing preview identity");
+	const request = { formUuid: FORM, caseIds: ["old-record"] };
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: evaluationScenarioCases(doc, identity.ownerId, {
+			records: [
+				{
+					id: "old-record",
+					caseType: "patient",
+					name: "Old record",
+					properties: { stage: "retired" },
+				},
+			],
+		}),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		captureEntry: true,
+	};
+	const opened = await evaluateForm(doc, { ...request, answers: [] }, context);
+	await expect(
+		evaluateForm(
+			doc,
+			{ ...request, answers: [{ path: "gate", value: "yes" }] },
+			{ ...context, entry: opened.entry },
+		),
+	).rejects.toThrow('Nova Preview check: stage holds "retired"');
+});
+
+it("skips the unavailable answer of an irrelevant question", () => {
+	const { input } = fixture("single_select", true);
+	const engine = new FormEngine(
+		input,
+		"patient",
+		new Map([["patient", new Map([["stage", "retired"]])]]),
+	);
+	expect(engine.getState("/data/stage").value).toBe("retired");
+	expect(engine.choiceAnswerDiagnostic()).toBeUndefined();
+});
+
+it.each([
+	{ kind: "single_select" as const, raw: "retired", saved: "" },
+	{ kind: "multi_select" as const, raw: "no retired yes", saved: "yes no" },
+	{ kind: "multi_select" as const, raw: "no yes", saved: "yes no" },
+	{ kind: "multi_select" as const, raw: "yes yes", saved: "yes" },
+])(
+	"Android saves the displayed $kind choices when leaving the question",
+	({ kind, raw, saved }) => {
+		const { input } = fixture(kind);
+		const engine = new FormEngine(
+			input,
+			"patient",
+			new Map([["patient", new Map([["stage", raw]])]]),
+			null,
+			null,
+			null,
+			{ device: androidDevice() },
 		);
+		expect(engine.getState("/data/stage").value).toBe(raw);
+		engine.enterScreen("/data/stage");
+		expect(engine.saveScreenAnswers()).toEqual(["/data/stage"]);
+		expect(engine.getState("/data/stage").value).toBe(saved);
 	},
 );
 

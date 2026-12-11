@@ -26,7 +26,8 @@ const eb = expressionBuilder<Database, keyof Database>();
  *   local date. Here: `timezone(z, E + trunc(n) * '24 hours' + '12 hours')::date`
  *   with `E = timezone(z, timestamp '1970-01-01 00:00:00')`, `z` the validated
  *   viewer zone, read as Java reads a zone before 1900 (`javaLocalTimestamp`).
- *   The `integer` cast refuses an out-of-range day as Core does.
+ *   The `integer` cast refuses an out-of-range day as Core does. A NaN `n`
+ *   is no day (`NULL`): `toDate` returns the NaN itself.
  * - `search`: HQ's `value_functions.py::value_to_date` adds calendar days to
  *   `datetime.date(1970, 1, 1)`, which no zone moves:
  *   `date '1970-01-01' + trunc(n)::integer`.
@@ -36,13 +37,27 @@ export function compileCoreDayNumber(
 	reading: CaseReading,
 	viewerTimeZone: string | undefined,
 ): AliasableExpression<unknown> {
-	const days = eb.cast(eb.fn("trunc", [eb.cast(number, "numeric")]), "integer");
 	if (reading === "search") {
+		const days = eb.cast(
+			eb.fn("trunc", [eb.cast(number, "numeric")]),
+			"integer",
+		);
 		return eb.cast(
 			eb(eb.cast(eb.val("1970-01-01"), "date"), "+", days),
 			"date",
 		);
 	}
+	// Core's `toDate` returns NaN itself, which is no day: a date read of it
+	// is `NULL` here, and `compileDeviceDateText` prints it as `NaN`.
+	const days = eb.cast(
+		eb.fn("trunc", [
+			eb.fn("nullif", [
+				eb.cast(number, "numeric"),
+				eb.cast(eb.val("NaN"), "numeric"),
+			]),
+		]),
+		"integer",
+	);
 	const zone = sqlViewerTimeZone(viewerTimeZone);
 	const localEpoch = eb.fn("timezone", [
 		eb.val(zone),

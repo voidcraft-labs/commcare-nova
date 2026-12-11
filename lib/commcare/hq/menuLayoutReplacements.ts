@@ -1,4 +1,5 @@
 import type { BlueprintDoc } from "@/lib/domain";
+import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
 import type { WireIdentity } from "../wireIdentity";
 import type { HqAppSource } from "./appSource";
 import { retainedMenuLayouts } from "./menuLayout";
@@ -58,7 +59,7 @@ export function replacedMenuLayouts(
 	);
 	if (held.menus.length === 0) return lines;
 	const byId = new Map(
-		doc.moduleOrder.map((uuid) => [
+		workerModuleOrder(doc).map((uuid) => [
 			identity.moduleUniqueId(uuid),
 			doc.modules[uuid],
 		]),

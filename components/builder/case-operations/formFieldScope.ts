@@ -14,12 +14,15 @@
 // the application is unit-testable without a document or a render.
 
 import type { EditorFormFieldDecl } from "@/components/builder/shared/formFieldPresentation";
-import type { FormFieldEntry } from "@/lib/doc/hooks/useFormFieldEntries";
+import type {
+	FormFieldEntry,
+	FormFieldEntryWithAncestors,
+} from "@/lib/doc/hooks/useFormFieldEntries";
 import {
 	type CaseOperation,
 	formFieldCanKeyCreate,
-	formFieldCanShareCreateKey,
 	formFieldCorrelatesWithCreate,
+	formFieldSharesCreateKey,
 	operationCanReadFormField,
 	type Uuid,
 } from "@/lib/domain";
@@ -28,6 +31,8 @@ import {
 	type Term,
 	walkExpressionTerms,
 } from "@/lib/domain/expression";
+import type { FormStructure } from "@/lib/domain/expression/formStructure";
+import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 
 function declOf(entry: FormFieldEntry): EditorFormFieldDecl {
 	return {
@@ -50,37 +55,45 @@ function carriesAnswer(entry: FormFieldEntry): boolean {
  * singular operation) may read, in canvas order.
  */
 export function operationFormFieldDecls(
-	entries: readonly FormFieldEntry[],
+	entries: readonly (FormFieldEntry &
+		Partial<Pick<FormFieldEntryWithAncestors, "repeatAncestors">>)[],
 	repeat: Uuid | undefined,
+	form?: FormStructure,
 ): readonly EditorFormFieldDecl[] {
+	const ancestors = entries.find(
+		(entry) => entry.uuid === repeat,
+	)?.repeatAncestors;
+	const context = repeat === undefined ? [] : [...(ancestors ?? []), repeat];
 	return entries
 		.filter(
 			(entry) =>
-				carriesAnswer(entry) && operationCanReadFormField(entry.repeat, repeat),
+				carriesAnswer(entry) &&
+				(operationCanReadFormField(entry.repeat, repeat, ancestors) ||
+					(form !== undefined &&
+						entry.repeatAncestors !== undefined &&
+						scalarRepeatPathFrom(form, entry.repeatAncestors, context))),
 		)
 		.map(declOf);
 }
 
 /**
- * The answers that can key an authored create: a scalar string the
- * author already collects. A root Text or Whole number key can explicitly share a case across rows.
- * A multi-select answer is an array in Nova and cannot be an identity.
+ * The answers that can key an authored create. An outer answer can
+ * explicitly share a case across rows.
+ * A question with several choices uses the saved choice codes as its key.
  */
 export function identityKeyFieldDecls(
-	entries: readonly FormFieldEntry[],
+	entries: readonly (FormFieldEntry &
+		Partial<Pick<FormFieldEntryWithAncestors, "repeatAncestors">>)[],
 	repeat: Uuid | undefined,
 ): readonly (EditorFormFieldDecl & { readonly shareKeyAcrossRows?: true })[] {
+	const ancestors = entries.find(
+		(entry) => entry.uuid === repeat,
+	)?.repeatAncestors;
 	return entries.flatMap((entry) => {
-		if (
-			formFieldCorrelatesWithCreate(entry.repeat, repeat) &&
-			formFieldCanKeyCreate(entry)
-		)
+		if (!formFieldCanKeyCreate(entry)) return [];
+		if (formFieldCorrelatesWithCreate(entry.repeat, repeat))
 			return [declOf(entry)];
-		if (
-			repeat !== undefined &&
-			entry.repeat === undefined &&
-			formFieldCanShareCreateKey(entry.kind)
-		)
+		if (formFieldSharesCreateKey(entry.repeat, repeat, ancestors))
 			return [{ ...declOf(entry), shareKeyAcrossRows: true as const }];
 		return [];
 	});
@@ -98,9 +111,10 @@ export function operationReadsOutsideRepeat(
 	entries: readonly FormFieldEntry[],
 	operation: CaseOperation,
 	nextRepeat: Uuid | undefined,
+	form?: FormStructure,
 ): boolean {
 	const admissible = new Set(
-		operationFormFieldDecls(entries, nextRepeat).map((decl) => decl.uuid),
+		operationFormFieldDecls(entries, nextRepeat, form).map((decl) => decl.uuid),
 	);
 	return referencedFieldUuids(operation).some((uuid) => !admissible.has(uuid));
 }
@@ -136,7 +150,17 @@ export function referencedFieldUuids(
 	expression(operation.condition);
 	expression(operation.name);
 	expression(operation.owner);
+	expression(operation.ownerCondition);
+	expression(operation.ownerAfterCreate?.value);
+	expression(operation.ownerAfterCreate?.condition);
+	if (operation.action === "create")
+		expression(operation.typeChoice?.condition);
+	expression(operation.typeExpression);
+	expression(operation.retypeExpression);
+	expression(operation.retypeCondition);
+	expression(operation.closeCondition);
 	expression(operation.rename);
+	expression(operation.renameCondition);
 	for (const write of operation.writes ?? []) {
 		expression(write.value);
 		expression(write.condition);

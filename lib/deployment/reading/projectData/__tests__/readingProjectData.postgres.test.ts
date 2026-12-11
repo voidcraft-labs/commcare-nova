@@ -18,6 +18,8 @@ import { describe, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
+import { readSelectedLookupDetails } from "@/lib/commcare/hq/lookupSource";
+import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
 	retainedSourceBody,
 	sourceFromBody,
@@ -47,6 +49,7 @@ import {
 } from "@/lib/lookup/managed";
 import {
 	createLookupTable,
+	getLookupFixtureData,
 	getLookupManifest,
 	getLookupTable,
 	replaceLookupRows,
@@ -59,6 +62,7 @@ import type {
 } from "@/lib/lookup/types";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { applyOrganizationCommitIntegrity } from "@/lib/organization/commitIntegrity";
+import { canonicalLookupTable } from "../../../hqResourceBaseline";
 import {
 	type ReaderProjectDataReads,
 	type ReadingProjectData,
@@ -74,7 +78,9 @@ import {
 } from "../lookupTableStore";
 import {
 	type LookupTableBinding,
+	lookupTableFindings,
 	managedLookupContentOf,
+	provisionalLookupBinding,
 } from "../lookupTables";
 import { writeBroughtInPlacesInTransaction } from "../placeStore";
 import {
@@ -1489,6 +1495,175 @@ describe("a birth that would write over what the Project holds now", () => {
 		expect(await rowCounts()).toEqual(before);
 		expect(await getLookupTable(SCOPE, managed.tableId)).toEqual(stamped);
 	});
+});
+
+async function readRetainedDetailedTable(fixture: string, wantedTag: string) {
+	const evidence = retained(
+		`worker-choice-journeys/${fixture}-hq-source.json`,
+	) as unknown as {
+		lookupTables: Retained;
+		fixtureDetails: Record<string, Retained>;
+	};
+	return withHttpPeer(async (peer) => {
+		serve(peer, LIST, evidence.lookupTables);
+		const found = await listHqLookupTables(CREDS, DOMAIN);
+		if ("success" in found) throw new Error("The native tables did not read.");
+		const table = found.find(({ tag }) => tag === wantedTag);
+		if (!table) throw new Error("The native village table is missing.");
+		const ids = Object.keys(evidence.fixtureDetails);
+		for (const id of ids)
+			serve(
+				peer,
+				`/a/${DOMAIN}/api/lookup_table_item/v1/${id}/`,
+				evidence.fixtureDetails[id],
+			);
+		const detailed = await readSelectedLookupDetails(
+			CREDS,
+			DOMAIN,
+			table,
+			ids,
+			1024 * 1024,
+		);
+		if ("success" in detailed)
+			throw new Error("The native row details did not read.");
+		return { table, rows: detailed.rows };
+	});
+}
+
+it("keeps an authenticated retained occurrence detail after table creation and refresh", async () => {
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	const { table, rows } = await readRetainedDetailedTable(
+		"detached-village-details",
+		"villages",
+	);
+	const binding = provisionalLookupBinding(table, FIRST);
+	const content = managedLookupContentOf(table, rows);
+	const origin = {
+		...ORIGIN,
+		remoteId: table.id,
+		canonical: { ...canonicalLookupTable(table, rows, true) },
+	};
+	await withAppTx(async (tx) =>
+		createManagedLookupTablesInTransaction(
+			tx,
+			await authorizeLookupWriteInTransaction(tx, SCOPE, "edit"),
+			[{ binding, name: table.tag, content, origin }],
+			AT,
+		),
+	);
+	const device = async () =>
+		(await getLookupFixtureData(SCOPE, [binding.tableId])).rowsByTable.get(
+			binding.tableId,
+		);
+	const occurrences = (held: Awaited<ReturnType<typeof device>>) =>
+		held?.map((row) => row.occurrences?.[binding.columns.name]?.[0]);
+	const initial = await device();
+	expect(occurrences(initial)).toEqual([
+		{ text: "Kalama", properties: {} },
+		{ text: "Mbeya", properties: {}, restoredAttributes: { zone: "valley" } },
+		{ text: "Rusumo", properties: {}, restoredAttributes: { zone: "shore" } },
+	]);
+	const receipt = await withAppTx(async (tx) =>
+		refreshManagedLookupTableInTransaction(
+			tx,
+			await authorizeLookupWriteInTransaction(tx, SCOPE, "edit"),
+			{
+				tableId: binding.tableId,
+				content,
+				origin,
+				mode: "refresh",
+				olderReadYields: false,
+				at: new Date(AT.getTime() + 1000),
+			},
+		),
+	);
+	expect(receipt.changed).toBe("nothing");
+	expect(await device()).toEqual(initial);
+
+	// A second app uses only an ordinary count of the table. Its source still
+	// reuses the Project's complete row observation and existing column IDs.
+	const evidence = retained(
+		"worker-choice-journeys/detached-village-details-hq-source.json",
+	) as unknown as {
+		lookupTables: Retained;
+		lookupDefinitions: Record<string, Retained>;
+		fixtureRows: Record<string, Retained>;
+		fixtureDetails: Record<string, Retained>;
+	};
+	const source = await namingSource([table.tag]);
+	const shared = await withHttpPeer(async (peer) => {
+		serve(peer, LIST, evidence.lookupTables);
+		for (let pass = 0; pass < 3; pass++)
+			serve(peer, rowsPath(table.id), evidence.fixtureRows[table.tag]);
+		for (let pass = 0; pass < 2; pass++) {
+			serve(
+				peer,
+				`/a/${DOMAIN}/api/lookup_table/v1/${table.id}/`,
+				evidence.lookupDefinitions[table.id],
+			);
+			for (const [id, detail] of Object.entries(evidence.fixtureDetails))
+				serve(peer, `/a/${DOMAIN}/api/lookup_table_item/v1/${id}/`, detail);
+		}
+		return readData(source, "when-source-reads", undefined, SECOND);
+	});
+	expect(bindingOf(shared, table.tag).tableId).toBe(binding.tableId);
+	expect(shared.gathered.tables[0]).toMatchObject({
+		read: {
+			kind: "read",
+			canonical: {
+				digest: origin.canonical.digest,
+				source: { requireRowDetails: true },
+			},
+		},
+	});
+	expect(shared.gathered.tables[0].refreshManaged).toBeUndefined();
+	expect(await device()).toEqual(initial);
+});
+
+it("brings in an HQ table made entirely of row details", async () => {
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	const { table, rows } = await readRetainedDetailedTable(
+		"row-details-only-village",
+		"unusual_villages",
+	);
+	const canonical = canonicalLookupTable(table, rows);
+	expect(lookupTableFindings({ kind: "read", table, rows, canonical })).toEqual(
+		[],
+	);
+	const binding = provisionalLookupBinding(table, FIRST);
+	await withAppTx(async (tx) =>
+		createManagedLookupTablesInTransaction(
+			tx,
+			await authorizeLookupWriteInTransaction(tx, SCOPE, "edit"),
+			[
+				{
+					binding,
+					name: table.tag,
+					content: managedLookupContentOf(table, rows),
+					origin: {
+						...ORIGIN,
+						remoteId: table.id,
+						canonical: { ...canonical },
+					},
+				},
+			],
+			AT,
+		),
+	);
+	const snapshot = await getLookupFixtureData(SCOPE, [binding.tableId]);
+	const members = binding.memberIds?.attributes;
+	if (!members?.id || !members.name)
+		throw new Error("The source row details were not bound.");
+	expect(snapshot.definitions[0].columns).toEqual([]);
+	expect(
+		snapshot.rowsByTable
+			.get(binding.tableId)
+			?.map(({ attributes }) => attributes),
+	).toEqual([
+		{ [members.id]: "v1", [members.name]: "Kalama" },
+		{ [members.id]: "v2", [members.name]: "Mbeya" },
+		{ [members.id]: "v3", [members.name]: "Rusumo" },
+	]);
 });
 
 describe("the columns CommCare HQ's content keeps, and the order the birth locks tables in", () => {

@@ -5,6 +5,7 @@ import {
 	lookupRowIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { ownRecordSchema } from "@/lib/domain/records";
 import {
 	formBuilderTagCollisionSentence,
 	formBuilderTagSuggestion,
@@ -275,6 +276,41 @@ export const lookupRowContentSchema = z.strictObject({
 		.record(lookupColumnIdSchema, z.array(lookupOccurrenceSchema))
 		.optional(),
 });
+const storedLookupOccurrenceSchema = lookupOccurrenceSchema.extend({
+	restoredAttributes: ownRecordSchema(z.string(), lookupTextSchema).optional(),
+});
+
+/** A whole-row replacement from the row editor hands back each value's
+ * restored details as it read them, so they stay with their value through a
+ * text change, a move or a removal. The replacement admits only details the
+ * stored row already holds. */
+export const lookupEchoedRowContentSchema = lookupRowContentSchema.extend({
+	occurrences: z
+		.record(lookupColumnIdSchema, z.array(storedLookupOccurrenceSchema))
+		.optional(),
+});
+
+/** Stored source data can contain details the ordinary row editor cannot write. */
+export const storedLookupRowContentSchema = lookupRowContentSchema.extend({
+	dormant: z
+		.strictObject({
+			attributes: ownRecordSchema(z.string(), lookupTextSchema),
+			fields: ownRecordSchema(
+				z.string(),
+				z.array(
+					z.strictObject({
+						value: lookupTextSchema,
+						properties: ownRecordSchema(z.string(), lookupTextSchema),
+					}),
+				),
+			),
+		})
+		.optional(),
+	occurrences: z
+		.record(lookupColumnIdSchema, z.array(storedLookupOccurrenceSchema))
+		.optional(),
+});
+
 const memberList = z
 	.array(lookupMemberDraftSchema)
 	.max(LOOKUP_MAX_COLUMNS)
@@ -461,7 +497,7 @@ export const updateLookupRowInputSchema = z.union([
 	z.strictObject({
 		...rowMutationShape,
 		values: lookupRowValuesSchema,
-		content: lookupRowContentSchema.optional(),
+		content: lookupEchoedRowContentSchema.optional(),
 	}),
 	z.strictObject({ ...rowMutationShape, changes: lookupRowChangesSchema }),
 ]);

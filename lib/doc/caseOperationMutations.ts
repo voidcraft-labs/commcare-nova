@@ -1,21 +1,31 @@
 import {
 	type BlueprintDoc,
-	type CaseFacetOnlyIfChanged,
 	type CaseOperation,
 	type CaseOperationLink,
 	type CaseOperationWrite,
+	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
 	caseWriteKeyOf,
 	type Form,
+	linkKeepsSavedTargetId,
+	type OwnerAfterCreate,
 	operationCaseType,
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
+import { caseOperationScalarSlots } from "./caseOperationArms";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseOperationDependencyUuids,
-	caseOperationTargetTypeOrderViolations,
 	caseOperationWireOrderViolations,
 } from "./caseOperationOrder";
+import {
+	CREATE_TYPE_SLOTS,
+	settleCaseOperationEdit,
+	settleCaseWriteEdit,
+	valueKeepsPresentAnswer,
+} from "./caseOperationSettle";
+import { formCasePlacementView } from "./casePlacements";
 import { caseWriteIdOf } from "./caseWriteKeys";
 import { mutationCommitVerdict } from "./commitVerdicts";
 import { deepEqual } from "./deepEqual";
@@ -24,7 +34,11 @@ import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
 } from "./lookupReferences";
-import { sequenceMovesTo, spliceAfter } from "./mutations/sequence";
+import {
+	sequenceMovesTo,
+	spliceAfter,
+	spliceEntryAfter,
+} from "./mutations/sequence";
 import { caseOperationCatalogMutations } from "./scaffolds";
 import type { Mutation } from "./types";
 import { offeredChoiceRefusal } from "./userFacingErrors";
@@ -45,14 +59,24 @@ type LinkPatch = Extract<
 	{ operation: "update-link" }
 >["patch"];
 
-const OPERATION_PATCH_KEYS = [
+/**
+ * The slots an author edits: the ones the builder and the tools can say.
+ * An edit rebases only these from the snapshot its author saw onto the case
+ * change as it stands, so a slot no editor can state (a guard's type
+ * calculation, a create's kept name text, a link's saved-ID flag, a write's
+ * native leaf) stays as it is held.
+ */
+const AUTHORED_OPERATION_SLOTS = [
 	"id",
 	"action",
 	"caseType",
+	"typeExpression",
 	"target",
 	"condition",
 	"closeCondition",
 	"closeAfter",
+	"modifiedAt",
+	"modifiedBy",
 	"forEach",
 	"name",
 	"nameOnlyIfChanged",
@@ -61,9 +85,23 @@ const OPERATION_PATCH_KEYS = [
 	"ownerAfterCreate",
 	"ownerOnlyIfChanged",
 	"rename",
+	"renameCondition",
 	"renameOnlyIfChanged",
 	"retype",
+	"retypeExpression",
+	"retypeCondition",
 ] as const satisfies readonly (keyof CaseOperation)[];
+const AUTHORED_WRITE_SLOTS = [
+	"value",
+	"condition",
+	"onlyIfChanged",
+] as const satisfies readonly (keyof CaseOperationWrite)[];
+const AUTHORED_LINK_SLOTS = [
+	"targetType",
+	"target",
+	"relationship",
+	"relationshipQuestion",
+] as const satisfies readonly (keyof CaseOperationLink)[];
 
 /** An operation as a payload carries it: without its held placement, which
  *  only `holdPlacements` writes. */
@@ -88,198 +126,57 @@ function operationMutation(
 	};
 }
 
-/** The patch of one facet flag (`CaseFacetOnlyIfChanged`): `true` sets it,
- *  `null` clears it. */
-function flagPatch<K extends CaseFacetOnlyIfChanged>(
-	key: K,
-	before: CaseOperation,
-	after: StoredCaseOperation,
-): Partial<Record<K, true | null>> {
-	const was = (before as { readonly [key: string]: unknown })[key] === true;
-	const is = (after as { readonly [key: string]: unknown })[key] === true;
-	if (was === is) return {};
-	return { [key]: is ? true : null } as Partial<Record<K, true | null>>;
-}
+/** The own arm's scalar slots: its case type, target, condition and repeat
+ *  are the form's and its id names its block, so only its name and owner,
+ *  whether each is saved only when changed, and its attribution are its own. */
+const OWN_SCALAR_SLOTS = [
+	"modifiedAt",
+	"modifiedBy",
+	"name",
+	"nameOnlyIfChanged",
+	"owner",
+	"ownerOnlyIfChanged",
+] as const;
 
+/**
+ * The scalar patch that turns `before` into `after`: every slot `after`'s
+ * arm declares whose value differs, cleared with `null` where `after` holds
+ * none. A slot only `before`'s arm declares is no part of the patch; the
+ * reducer drops it when the action changes (`caseOperationArmHolds`).
+ */
 function scalarOperationUpdate(
 	before: CaseOperation,
 	after: StoredCaseOperation,
 ): OperationUpdate {
-	switch (after.action) {
-		case "own": {
-			// The own arm's case type, target, condition and repeat are the
-			// form's; its id names its block and never changes. Only its name
-			// and owner, and whether each is saved only when changed, are its
-			// own slots.
-			const patch = {
-				...(!deepEqual(before.name, after.name)
-					? { name: clearable(after.name) }
-					: {}),
-				...flagPatch("nameOnlyIfChanged", before, after),
-				...(!deepEqual(before.owner, after.owner)
-					? { owner: clearable(after.owner) }
-					: {}),
-				...flagPatch("ownerOnlyIfChanged", before, after),
-			};
-			return {
-				operation: "update",
-				uuid: after.uuid,
-				targetAction: "own",
-				patch,
-			};
-		}
-		case "create": {
-			const patch = {
-				...(!deepEqual(before.id, after.id) ? { id: after.id } : {}),
-				...(!deepEqual(before.caseType, after.caseType)
-					? { caseType: after.caseType }
-					: {}),
-				...(!deepEqual(
-					before.action === "create" ? before.typeCalculation : undefined,
-					after.typeCalculation,
-				)
-					? { typeCalculation: clearable(after.typeCalculation) }
-					: {}),
-				...(!deepEqual(
-					before.action === "create" ? before.typeChoice : undefined,
-					after.typeChoice,
-				)
-					? { typeChoice: clearable(after.typeChoice) }
-					: {}),
-				...(!deepEqual(before.target, after.target)
-					? { target: structuredClone(after.target) }
-					: {}),
-				...(!deepEqual(before.condition, after.condition)
-					? { condition: clearable(after.condition) }
-					: {}),
-				...(!deepEqual(before.closeCondition, after.closeCondition)
-					? { closeCondition: clearable(after.closeCondition) }
-					: {}),
-				...(!deepEqual(before.forEach, after.forEach)
-					? { forEach: clearable(after.forEach) }
-					: {}),
-				...(!deepEqual(before.name, after.name)
-					? { name: structuredClone(after.name) }
-					: {}),
-				...(before.nameOnlyIfChanged !== undefined
-					? { nameOnlyIfChanged: null }
-					: {}),
-				...(!deepEqual(before.owner, after.owner)
-					? { owner: clearable(after.owner) }
-					: {}),
-				...(!deepEqual(before.ownerCondition, after.ownerCondition)
-					? { ownerCondition: clearable(after.ownerCondition) }
-					: {}),
-				...(!deepEqual(before.ownerAfterCreate, after.ownerAfterCreate)
-					? { ownerAfterCreate: clearable(after.ownerAfterCreate) }
-					: {}),
-				...flagPatch("ownerOnlyIfChanged", before, after),
-				...(!deepEqual(before.closeAfter, after.closeAfter)
-					? { closeAfter: after.closeAfter ?? null }
-					: {}),
-				...(before.rename !== undefined ? { rename: null } : {}),
-				...(before.renameOnlyIfChanged !== undefined
-					? { renameOnlyIfChanged: null }
-					: {}),
-				...(before.retype !== undefined ? { retype: null } : {}),
-			};
-			return {
-				operation: "update",
-				uuid: after.uuid,
-				targetAction: "create",
-				patch,
-			};
-		}
-		case "update": {
-			const patch = {
-				...(!deepEqual(before.id, after.id) ? { id: after.id } : {}),
-				...(!deepEqual(before.caseType, after.caseType)
-					? { caseType: after.caseType }
-					: {}),
-				...(!deepEqual(before.target, after.target)
-					? { target: structuredClone(after.target) }
-					: {}),
-				...(!deepEqual(before.condition, after.condition)
-					? { condition: clearable(after.condition) }
-					: {}),
-				...(!deepEqual(before.closeCondition, after.closeCondition)
-					? { closeCondition: clearable(after.closeCondition) }
-					: {}),
-				...(!deepEqual(before.forEach, after.forEach)
-					? { forEach: clearable(after.forEach) }
-					: {}),
-				...(before.name !== undefined ? { name: null } : {}),
-				...(before.nameOnlyIfChanged !== undefined
-					? { nameOnlyIfChanged: null }
-					: {}),
-				...(!deepEqual(before.owner, after.owner)
-					? { owner: clearable(after.owner) }
-					: {}),
-				...(!deepEqual(before.ownerCondition, after.ownerCondition)
-					? { ownerCondition: clearable(after.ownerCondition) }
-					: {}),
-				...flagPatch("ownerOnlyIfChanged", before, after),
-				...(!deepEqual(before.closeAfter, after.closeAfter)
-					? { closeAfter: after.closeAfter ?? null }
-					: {}),
-				...(!deepEqual(before.rename, after.rename)
-					? { rename: clearable(after.rename) }
-					: {}),
-				...flagPatch("renameOnlyIfChanged", before, after),
-				...(!deepEqual(before.retype, after.retype)
-					? { retype: clearable(after.retype) }
-					: {}),
-			};
-			return {
-				operation: "update",
-				uuid: after.uuid,
-				targetAction: "update",
-				patch,
-			};
-		}
-		case "close": {
-			const patch = {
-				...(!deepEqual(before.id, after.id) ? { id: after.id } : {}),
-				...(!deepEqual(before.caseType, after.caseType)
-					? { caseType: after.caseType }
-					: {}),
-				...(!deepEqual(before.target, after.target)
-					? { target: structuredClone(after.target) }
-					: {}),
-				...(!deepEqual(before.condition, after.condition)
-					? { condition: clearable(after.condition) }
-					: {}),
-				...(!deepEqual(before.closeCondition, after.closeCondition)
-					? { closeCondition: clearable(after.closeCondition) }
-					: {}),
-				...(!deepEqual(before.forEach, after.forEach)
-					? { forEach: clearable(after.forEach) }
-					: {}),
-				...(before.name !== undefined ? { name: null } : {}),
-				...(before.nameOnlyIfChanged !== undefined
-					? { nameOnlyIfChanged: null }
-					: {}),
-				...(before.owner !== undefined ? { owner: null } : {}),
-				...(before.ownerCondition !== undefined
-					? { ownerCondition: null }
-					: {}),
-				...(before.ownerOnlyIfChanged !== undefined
-					? { ownerOnlyIfChanged: null }
-					: {}),
-				...(before.rename !== undefined ? { rename: null } : {}),
-				...(before.renameOnlyIfChanged !== undefined
-					? { renameOnlyIfChanged: null }
-					: {}),
-				...(before.retype !== undefined ? { retype: null } : {}),
-			};
-			return {
-				operation: "update",
-				uuid: after.uuid,
-				targetAction: "close",
-				patch,
-			};
-		}
-	}
+	const slots =
+		after.action === "own"
+			? OWN_SCALAR_SLOTS
+			: caseOperationScalarSlots(after.action);
+	const was = before as unknown as Readonly<Record<string, unknown>>;
+	const is = after as unknown as Readonly<Record<string, unknown>>;
+	const patch: Record<string, unknown> = {};
+	for (const key of slots)
+		if (!deepEqual(was[key], is[key])) patch[key] = clearable(is[key]);
+	// A slot the patch would settle away on its own (a create's type formula
+	// under a new primary type) but `after` still holds is named too, so the
+	// patch reproduces `after` exactly.
+	const settled: Record<string, unknown> = {
+		...structuredClone(before),
+		action: after.action,
+	};
+	for (const [key, value] of Object.entries(patch))
+		if (value === null) delete settled[key];
+		else settled[key] = value;
+	settleCaseOperationEdit(before, settled, (key) => Object.hasOwn(patch, key));
+	for (const key of slots)
+		if (is[key] !== undefined && settled[key] === undefined)
+			patch[key] = structuredClone(is[key]);
+	return {
+		operation: "update",
+		uuid: after.uuid,
+		targetAction: after.action,
+		patch,
+	} as OperationUpdate;
 }
 
 /**
@@ -447,6 +344,28 @@ export function caseOperationChangesForUpdate(
 		if (prior.onlyIfChanged !== write.onlyIfChanged) {
 			writePatch.onlyIfChanged = write.onlyIfChanged ?? null;
 		}
+		if (prior.fromLinkedRecord !== write.fromLinkedRecord) {
+			writePatch.fromLinkedRecord = write.fromLinkedRecord ?? null;
+		}
+		if (prior.nativeScalar !== write.nativeScalar) {
+			writePatch.nativeScalar = write.nativeScalar ?? null;
+		}
+		if (prior.untypedAnswer !== write.untypedAnswer) {
+			writePatch.untypedAnswer = write.untypedAnswer ?? null;
+		}
+		if (prior.reservedName !== write.reservedName) {
+			writePatch.reservedName = write.reservedName ?? null;
+		}
+		// A new value that is no direct question read drops the requirement
+		// unless the patch names it (`settleCaseWriteEdit`).
+		if (
+			prior.requiresPresentAnswer !== write.requiresPresentAnswer ||
+			(writePatch.value !== undefined &&
+				write.requiresPresentAnswer &&
+				!valueKeepsPresentAnswer(write.value))
+		) {
+			writePatch.requiresPresentAnswer = write.requiresPresentAnswer ?? null;
+		}
 		if (Object.keys(writePatch).length > 0) {
 			mutations.push(
 				operationMutation(formUuid, {
@@ -541,6 +460,15 @@ export function caseOperationChangesForUpdate(
 			if (deepEqual(prior[key], link[key])) continue;
 			linkPatch[key] = structuredClone(link[key]) as never;
 		}
+		if (prior.relationshipQuestion !== link.relationshipQuestion)
+			linkPatch.relationshipQuestion = link.relationshipQuestion ?? null;
+		// The reducer decides the saved-ID flag across a target change
+		// (`linkKeepsSavedTargetId`); name it wherever the result differs.
+		if (
+			prior.keepTargetId !== link.keepTargetId ||
+			(linkPatch.target !== undefined && link.keepTargetId === true)
+		)
+			linkPatch.keepTargetId = link.keepTargetId ?? null;
 		if (Object.keys(linkPatch).length > 0) {
 			mutations.push(
 				operationMutation(formUuid, {
@@ -664,12 +592,21 @@ function rebaseCaseOperationEdit(
 
 	const rebased = structuredClone(current);
 	const target = rebased as unknown as Record<string, unknown>;
-	for (const key of OPERATION_PATCH_KEYS) {
-		if (deepEqual(base[key], desired[key])) continue;
-		const value = desired[key];
+	const was = base as unknown as Readonly<Record<string, unknown>>;
+	const wants = desired as unknown as Readonly<Record<string, unknown>>;
+	const statesSlot = (key: string) =>
+		(AUTHORED_OPERATION_SLOTS as readonly string[]).includes(key) &&
+		!deepEqual(was[key], wants[key]);
+	for (const key of AUTHORED_OPERATION_SLOTS) {
+		if (!statesSlot(key)) continue;
+		const value = wants[key];
 		if (value === undefined) delete target[key];
 		else target[key] = structuredClone(value);
 	}
+	// What the edit settles without stating it (a create's type formulas
+	// under a new primary type, a slot the edited action has no place for)
+	// goes as the reducer drops it.
+	settleCaseOperationEdit(current, target, statesSlot);
 
 	const baseWrites = new Map(
 		(base.writes ?? []).map((write) => [caseWriteIdOf(write), write]),
@@ -705,18 +642,27 @@ function rebaseCaseOperationEdit(
 		}
 		if (deepEqual(prior, write)) continue;
 		if (currentIndex < 0) return { ok: false };
-		const currentWrite = rebasedWrites[currentIndex];
-		if (!deepEqual(prior.value, write.value)) {
-			currentWrite.value = structuredClone(write.value);
+		const currentWrite = rebasedWrites[currentIndex] as unknown as Record<
+			string,
+			unknown
+		>;
+		const statesWriteSlot = (key: string) =>
+			(AUTHORED_WRITE_SLOTS as readonly string[]).includes(key) &&
+			!deepEqual(
+				(prior as unknown as Record<string, unknown>)[key],
+				(write as unknown as Record<string, unknown>)[key],
+			);
+		for (const key of AUTHORED_WRITE_SLOTS) {
+			if (!statesWriteSlot(key)) continue;
+			if (write[key] === undefined) delete currentWrite[key];
+			else currentWrite[key] = structuredClone(write[key]);
 		}
-		if (!deepEqual(prior.condition, write.condition)) {
-			if (write.condition === undefined) delete currentWrite.condition;
-			else currentWrite.condition = structuredClone(write.condition);
-		}
-		if (prior.onlyIfChanged !== write.onlyIfChanged) {
-			if (write.onlyIfChanged === undefined) delete currentWrite.onlyIfChanged;
-			else currentWrite.onlyIfChanged = write.onlyIfChanged;
-		}
+		// A new value that is no direct question read cannot keep saving only
+		// when its question has an answer, as the reducer drops it.
+		settleCaseWriteEdit(
+			currentWrite as unknown as CaseOperationWrite,
+			statesWriteSlot,
+		);
 	}
 	applyDesiredOrder(rebasedWrites, base.writes, desired.writes, caseWriteIdOf);
 	if (rebasedWrites.length === 0) delete rebased.writes;
@@ -756,10 +702,16 @@ function rebaseCaseOperationEdit(
 		if (deepEqual(prior, link)) continue;
 		if (currentIndex < 0) return { ok: false };
 		const currentLink = rebasedLinks[currentIndex];
-		for (const key of ["targetType", "target", "relationship"] as const) {
+		const was = currentLink.target;
+		for (const key of AUTHORED_LINK_SLOTS) {
 			if (deepEqual(prior[key], link[key])) continue;
-			currentLink[key] = structuredClone(link[key]) as never;
+			// An optional slot the edit clears leaves the link, as the reducer's
+			// `update-link` drops it on `null`.
+			if (link[key] === undefined) Reflect.deleteProperty(currentLink, key);
+			else currentLink[key] = structuredClone(link[key]) as never;
 		}
+		if (!linkKeepsSavedTargetId(was, currentLink.target))
+			delete currentLink.keepTargetId;
 	}
 	applyDesiredOrder(
 		rebasedLinks,
@@ -771,6 +723,42 @@ function rebaseCaseOperationEdit(
 	else rebased.links = rebasedLinks;
 
 	return { ok: true, operation: rebased };
+}
+
+/**
+ * The later owner `desired` saves, keeping what the author can't see of
+ * `current`'s: where CommCare HQ saved it (`nativeUpdate`), and the exact
+ * text of the case name's question (`keepOwnerTextAfterWrites`) only while
+ * the edit keeps the case name, the later owner's answer and a saved
+ * property. An edit that changes one of them asks for an ordinary later
+ * owner, which the commit gate admits where the kept text no longer can.
+ */
+function withLaterOwnerText(
+	current: {
+		readonly name?: unknown;
+		readonly ownerAfterCreate: OwnerAfterCreate;
+	},
+	desired: {
+		readonly name?: unknown;
+		readonly writes?: readonly unknown[];
+		readonly ownerAfterCreate: OwnerAfterCreate;
+	},
+): OwnerAfterCreate {
+	const kept = current.ownerAfterCreate;
+	const asked = desired.ownerAfterCreate;
+	const keepsText =
+		kept.keepOwnerTextAfterWrites === true &&
+		deepEqual(current.name, desired.name) &&
+		deepEqual(kept.value, asked.value) &&
+		(desired.writes?.length ?? 0) > 0;
+	const { keepOwnerTextAfterWrites: _asked, ...rest } = asked;
+	return {
+		...(kept.nativeUpdate !== undefined && {
+			nativeUpdate: kept.nativeUpdate,
+		}),
+		...rest,
+		...(keepsText && { keepOwnerTextAfterWrites: true as const }),
+	};
 }
 
 /**
@@ -796,7 +784,23 @@ export function planCaseOperationUpdate(
 		};
 	}
 	const intentBase = base ?? current;
-	const normalizedDesired: CaseOperation = { ...desired };
+	const normalizedDesired: CaseOperation =
+		current.action === "create" &&
+		desired.action === "create" &&
+		current.ownerAfterCreate !== undefined &&
+		desired.ownerAfterCreate !== undefined
+			? {
+					...desired,
+					ownerAfterCreate: withLaterOwnerText(
+						{ name: current.name, ownerAfterCreate: current.ownerAfterCreate },
+						{
+							name: desired.name,
+							writes: desired.writes,
+							ownerAfterCreate: desired.ownerAfterCreate,
+						},
+					),
+				}
+			: desired;
 	if (deepEqual(intentBase, normalizedDesired)) {
 		return { ok: true, mutations: [] };
 	}
@@ -989,11 +993,20 @@ export function addCaseOperationAfterMutations(
 	const parsed = caseOperationSchema.safeParse(operation);
 	if (!parsed.success) return [];
 	const value = withoutPlacement(parsed.data);
+	const targetTypes =
+		value.target?.kind === "op" || value.target?.kind === "session"
+			? analyzeCaseOperationTargetOrder(
+					doc,
+					formUuid,
+					spliceEntryAfter(orderedCaseOperations(form), value, after),
+				).directTargetTypes.get(value.uuid)
+			: undefined;
 	return [
 		...caseOperationCatalogMutations(
 			doc,
 			value,
 			operationCaseType(doc, formUuid, value),
+			targetTypes,
 		),
 		{
 			kind: "updateForm",
@@ -1013,36 +1026,38 @@ export function updateCaseOperationMutations(
 	formUuid: Uuid,
 	operation: CaseOperation,
 ): Mutation[] {
-	const existing = doc.forms[formUuid]?.caseOperations?.find(
+	const form = doc.forms[formUuid];
+	const existing = form?.caseOperations?.find(
 		(candidate) => candidate.uuid === operation.uuid,
 	);
-	if (existing === undefined) return [];
+	if (form === undefined || existing === undefined) return [];
+	// A create's type formulas are no slot every caller states: one left out
+	// under the same primary type stays as held, and one stated as held
+	// under a new primary type goes, as the reducer settles it.
 	const value = { ...operation };
-	if (
-		value.action === "create" &&
-		existing.action === "create" &&
-		existing.typeChoice !== undefined
-	) {
-		if (value.caseType === existing.caseType)
-			value.typeChoice ??= existing.typeChoice;
-		else if (deepEqual(value.typeChoice, existing.typeChoice))
-			delete value.typeChoice;
-	}
-	if (
-		value.action === "create" &&
-		existing.action === "create" &&
-		existing.typeCalculation !== undefined
-	) {
-		if (value.caseType === existing.caseType)
-			value.typeCalculation ??= existing.typeCalculation;
-		else if (deepEqual(value.typeCalculation, existing.typeCalculation))
-			delete value.typeCalculation;
-	}
+	if (value.action === "create" && existing.action === "create")
+		for (const key of CREATE_TYPE_SLOTS) {
+			if (existing[key] === undefined) continue;
+			if (value.caseType === existing.caseType)
+				(value as unknown as Record<string, unknown>)[key] ??= existing[key];
+			else if (deepEqual(value[key], existing[key])) delete value[key];
+		}
+	const targetTypes =
+		value.target?.kind === "op" || value.target?.kind === "session"
+			? analyzeCaseOperationTargetOrder(
+					doc,
+					formUuid,
+					orderedCaseOperations(form).map((candidate) =>
+						candidate.uuid === value.uuid ? value : candidate,
+					),
+				).directTargetTypes.get(value.uuid)
+			: undefined;
 	return [
 		...caseOperationCatalogMutations(
 			doc,
 			value,
 			operationCaseType(doc, formUuid, value),
+			targetTypes,
 		),
 		...caseOperationChangesForUpdate(formUuid, existing, value),
 	];
@@ -1188,7 +1203,11 @@ export function moveCaseOperationMutation(
 	// no sibling has to move to make room.
 	const landed = [...without];
 	landed.splice(targetIndex, 0, ordered[currentIndex]);
-	const prospective: Form = { ...form, caseOperations: landed };
+	const prospective: Form = {
+		...form,
+		caseOperations: landed,
+		caseChangeGroups: caseChangeGroupsAfterOperationMove(form, landed),
+	};
 	const broken = dependencyOrderViolations(prospective);
 	if (broken.length > 0) {
 		return {
@@ -1212,9 +1231,11 @@ export function moveCaseOperationMutation(
 			dependentUuids: typeDependents,
 		};
 	}
-	const wireOrderBroken = caseOperationWireOrderViolations(doc, formUuid, [
-		...orderedCaseOperations(prospective),
-	]);
+	const wireOrderBroken = caseOperationWireOrderViolations(
+		{ ...doc, forms: { ...doc.forms, [formUuid]: prospective } },
+		formUuid,
+		[...orderedCaseOperations(prospective)],
+	);
 	if (wireOrderBroken.length > 0) {
 		return {
 			ok: false,
@@ -1275,6 +1296,26 @@ const BEFORE_TARGET_TYPE_KEYS = new WeakMap<
 	WeakMap<Form, ReadonlySet<string>>
 >();
 
+/** A prospective mutation and the emitted form must classify native indexes
+ * using the same placements, including those the planner derives for a change. */
+function targetTypeViolations(doc: BlueprintDoc, formUuid: Uuid, form: Form) {
+	const candidate =
+		doc.forms[formUuid] === form
+			? doc
+			: { ...doc, forms: { ...doc.forms, [formUuid]: form } };
+	const placements = new Map(
+		formCasePlacementView(candidate, formUuid).operations.map(
+			({ operationUuid, entry }) => [operationUuid, entry],
+		),
+	);
+	return analyzeCaseOperationTargetOrder(
+		candidate,
+		formUuid,
+		orderedCaseOperations(form),
+		placements,
+	).violations;
+}
+
 function beforeTargetTypeViolationKeys(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -1288,11 +1329,7 @@ function beforeTargetTypeViolationKeys(
 	const cached = perForm.get(before);
 	if (cached !== undefined) return cached;
 	const keys = new Set(
-		caseOperationTargetTypeOrderViolations(
-			doc,
-			formUuid,
-			orderedCaseOperations(before),
-		).map(targetTypeViolationKey),
+		targetTypeViolations(doc, formUuid, before).map(targetTypeViolationKey),
 	);
 	perForm.set(before, keys);
 	return keys;
@@ -1307,11 +1344,7 @@ function introducedTargetTypeViolationUuids(
 	const beforeKeys = beforeTargetTypeViolationKeys(doc, formUuid, before);
 	return [
 		...new Set(
-			caseOperationTargetTypeOrderViolations(
-				doc,
-				formUuid,
-				orderedCaseOperations(after),
-			)
+			targetTypeViolations(doc, formUuid, after)
 				.filter(
 					(violation) => !beforeKeys.has(targetTypeViolationKey(violation)),
 				)

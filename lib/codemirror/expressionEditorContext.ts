@@ -18,7 +18,11 @@ import {
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
 import { lookupInstanceIdForScope } from "@/lib/commcare/lookup/naming";
-import { CASE_LIST_SEARCH_TEXT_DATA_NAME } from "@/lib/commcare/sessionContext";
+import {
+	CASE_LIST_SEARCH_TEXT_DATA_NAME,
+	companionOpeningCanHaveResults,
+	hasCompanionOpeningValue,
+} from "@/lib/commcare/sessionContext";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import type { FormParseScope } from "@/lib/commcare/xpath/formParseScope";
@@ -49,6 +53,10 @@ import {
 	slotContext,
 } from "@/lib/domain/expression/context";
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
+import {
+	admitsCallAt,
+	offeredXPathFunctions,
+} from "@/lib/domain/expression/functionOffers";
 import { spanFor } from "@/lib/domain/expression/spans";
 import {
 	type CheckError,
@@ -92,6 +100,9 @@ export interface NamedRead {
  * what the parser binds and the checker admits at this slot, so a
  * completion is never offered and then refused. */
 export interface ExpressionReads {
+	/** The XPath function names this slot holds, read from the admission
+	 *  cells (`functionOffers.ts::offeredXPathFunctions`). */
+	readonly functions: ReadonlySet<string>;
 	/** The Project's data tables, each by the instance this slot reads. */
 	readonly tables: ReadonlyArray<{
 		readonly tag: string;
@@ -167,7 +178,7 @@ export interface RelativeStep extends NamedRead {
 export interface ExpressionEditorContext {
 	readonly slot: SlotContextRef;
 	readonly scope: FormParseScope;
-	readonly reference: FormReferenceContext;
+	readonly reference?: FormReferenceContext;
 	readonly reads: ExpressionReads;
 	readonly check: (text: string) => readonly ExpressionFinding[];
 }
@@ -213,13 +224,16 @@ export function buildExpressionEditorContext(
 		lookupTypeIndex(lookupContext),
 		options.form === undefined ? {} : { form: options.form },
 	);
-	const form = context?.form;
-	if (context === undefined || form === undefined) return undefined;
-	const references = buildFormReferenceContext(doc, form.formUuid);
-	if (references === undefined) return undefined;
+	if (context === undefined) return undefined;
+	const form = context.form;
+	const references =
+		form === undefined
+			? undefined
+			: buildFormReferenceContext(doc, form.formUuid);
+	if (form !== undefined && references === undefined) return undefined;
 	const lookup = lookupExpressionDefinitions(lookupContext);
 	const scope = formParseScopeForSlot(doc, slot, lookup, options);
-	const reference: FormReferenceContext = {
+	const reference: FormReferenceContext | undefined = references && {
 		...references,
 		...(context.profile.formAnswers
 			? {}
@@ -386,6 +400,11 @@ function slotReads(
 			.filter((row) => row.scalar)
 			.map((row) => datumRefKey(row.ref)),
 	);
+	const hasOpeningValue =
+		form !== undefined && hasCompanionOpeningValue(doc, form.formUuid);
+	const sharesLookupSlot =
+		hasOpeningValue &&
+		companionOpeningCanHaveResults(doc, form.moduleUuid, form.formUuid);
 	const openingSupplies = [
 		...(form &&
 		(doc.forms[form.formUuid].caseSelections !== undefined ||
@@ -404,6 +423,21 @@ function slotReads(
 						formula: "case-list-lookup-count()",
 						label: "Companion lookup count",
 					},
+				]
+			: []),
+		...(context.profile.caseListLookupCounts &&
+		(!hasOpeningValue ||
+			(sharesLookupSlot && context.slot.slot !== "form_entry_value"))
+			? [
+					sharesLookupSlot
+						? {
+								formula: "count(case-list-lookup-values())",
+								label: "Number of opening values and companion results",
+							}
+						: {
+								formula: "count(case-list-lookup-counts())",
+								label: "Number of companion lookup results",
+							},
 				]
 			: []),
 	];
@@ -465,6 +499,11 @@ function slotReads(
 		slotField === undefined ? undefined : choicesOf(slotField);
 	const nameSlot = scope.slot.slot;
 	return {
+		functions: offeredXPathFunctions(
+			context,
+			admitsCallAt(context),
+			admitsCallAt(context),
+		),
 		tables:
 			lookup === "unavailable"
 				? []

@@ -9,6 +9,22 @@ export const JAVA_TRIMMED_CHARACTERS = Array.from({ length: 32 }, (_, index) =>
 	String.fromCharCode(index + 1),
 ).join("");
 
+function trimmedCoreNumberText(value: AliasableExpression<unknown>) {
+	return sql<string>`btrim((${value})::text, ${JAVA_TRIMMED_CHARACTERS})`;
+}
+
+/** Core's numeric reading of text in a device case row. The trimmed text is
+ * read once (`bindOnce`), and a date's day only where the text spells a date. */
+export function coreNumber(
+	value: AliasableExpression<unknown>,
+	viewerTimeZone: string | undefined,
+): RawBuilder<unknown> {
+	const zone = sqlViewerTimeZone(viewerTimeZone);
+	return bindOnce("core_number_text", trimmedCoreNumberText(value), (text) =>
+		coreNumberOfText(text, zone),
+	);
+}
+
 /** Numeric key returned by Core's EntitySorter. Two SQL terms preserve Java's
  * ordering of negative and positive zero. PostgreSQL orders NaN after Infinity,
  * as Double.compare does, and checks casts before evaluating malformed input.
@@ -20,9 +36,9 @@ export function coreSortNumber(
 	viewerTimeZone: string | undefined,
 ): readonly [RawBuilder<unknown>, RawBuilder<unknown>] {
 	const zone = sqlViewerTimeZone(viewerTimeZone);
-	const trimmed = sql<string>`btrim((${value})::text, ${JAVA_TRIMMED_CHARACTERS})`;
+	const trimmed = trimmedCoreNumberText(value);
 	const numericKey = (text: AliasableExpression<unknown>) => {
-		const parsed = coreNumber(text, zone);
+		const parsed = coreNumberOfText(text, zone);
 		return comparison === "integer" ? sql`trunc(${parsed})` : parsed;
 	};
 	return [
@@ -37,7 +53,7 @@ export function coreSortNumber(
 }
 
 /** Core's number for trimmed `text`, a date read as days since 1970. */
-function coreNumber(
+function coreNumberOfText(
 	text: AliasableExpression<unknown>,
 	zone: string,
 ): RawBuilder<unknown> {

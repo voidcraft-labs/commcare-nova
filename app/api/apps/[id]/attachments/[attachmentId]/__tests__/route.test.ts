@@ -1,7 +1,8 @@
+import { Readable } from "node:stream";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FormAttachmentWriteRejectedError } from "@/lib/db/formAttachments";
-import { DELETE, PATCH, POST } from "../route";
+import { DELETE, GET, PATCH, POST } from "../route";
 
 const mocks = vi.hoisted(() => ({
 	requireSession: vi.fn(),
@@ -11,6 +12,9 @@ const mocks = vi.hoisted(() => ({
 	remove: vi.fn(),
 	retarget: vi.fn(),
 	getStoredObjectMetadata: vi.fn(),
+	getStoredObjectSize: vi.fn(),
+	readSubmitted: vi.fn(),
+	streamAsset: vi.fn(),
 	deleteAsset: vi.fn(),
 	deleteAssetGeneration: vi.fn(),
 }));
@@ -19,7 +23,8 @@ vi.mock("@/lib/auth-utils", () => ({
 	requireSession: mocks.requireSession,
 }));
 
-vi.mock("@/lib/db/appAccess", () => ({
+vi.mock("@/lib/db/appAccess", async (original) => ({
+	...(await original<typeof import("@/lib/db/appAccess")>()),
 	resolveAppScope: mocks.resolveAppScope,
 }));
 
@@ -29,12 +34,15 @@ vi.mock("@/lib/db/formAttachments", async (original) => ({
 	deleteUnsubmittedFormAttachment: mocks.remove,
 	loadFormAttachmentForEdit: mocks.load,
 	retargetStagedFormAttachment: mocks.retarget,
+	readSubmittedFormAttachment: mocks.readSubmitted,
 }));
 
 vi.mock("@/lib/storage/media", () => ({
 	deleteAsset: mocks.deleteAsset,
 	deleteAssetGeneration: mocks.deleteAssetGeneration,
 	getStoredObjectMetadata: mocks.getStoredObjectMetadata,
+	getStoredObjectSize: mocks.getStoredObjectSize,
+	streamAsset: mocks.streamAsset,
 }));
 
 function request(
@@ -72,6 +80,57 @@ describe("/api/apps/[id]/attachments/[attachmentId] URL-app binding", () => {
 		});
 		mocks.deleteAsset.mockResolvedValue(undefined);
 		mocks.deleteAssetGeneration.mockResolvedValue(undefined);
+	});
+
+	it("streams a submitted HTML file only as a private, pinned download, including ranges", async () => {
+		const name = "55555555-5555-4555-8555-555555555555.html";
+		const key = `projects/project-1/captures/${name}`;
+		mocks.readSubmitted.mockResolvedValue({
+			gcs_object_key: key,
+			object_generation: "57",
+			attachment_name: name,
+			content_type: "text/html",
+		});
+		mocks.getStoredObjectSize.mockResolvedValue(4);
+		mocks.streamAsset.mockReturnValue(Readable.from([Buffer.from("ab")]));
+		const res = await GET(
+			new NextRequest(`http://localhost/api/apps/app-b/attachments/${name}`, {
+				headers: { Range: "bytes=0-1" },
+			}),
+			{ params: Promise.resolve({ id: "app-b", attachmentId: name }) },
+		);
+		expect(res.status).toBe(206);
+		expect(res.headers.get("Content-Disposition")).toBe(
+			`attachment; filename="${name}"`,
+		);
+		expect(res.headers.get("Content-Range")).toBe("bytes 0-1/4");
+		expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+		expect(mocks.readSubmitted).toHaveBeenCalledWith({
+			appId: "app-b",
+			actorUserId: "user-1",
+			attachmentName: name,
+		});
+		expect(mocks.getStoredObjectSize).toHaveBeenCalledWith(key, "57");
+		expect(mocks.streamAsset).toHaveBeenCalledWith(key, "57", {
+			start: 0,
+			end: 1,
+		});
+		await expect(res.text()).resolves.toBe("ab");
+	});
+
+	it("returns a private 404 before looking up storage for an unavailable attachment", async () => {
+		const name = "55555555-5555-4555-8555-555555555555.png";
+		mocks.readSubmitted.mockResolvedValue(undefined);
+		const res = await GET(
+			new NextRequest(`http://localhost/api/apps/app-b/attachments/${name}`),
+			{
+				params: Promise.resolve({ id: "app-b", attachmentId: name }),
+			},
+		);
+		expect(res.status).toBe(404);
+		expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+		expect(mocks.getStoredObjectSize).not.toHaveBeenCalled();
+		await res.json();
 	});
 
 	it("revalidates one positional repeat-path move through the exact row", async () => {

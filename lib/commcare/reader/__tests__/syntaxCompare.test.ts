@@ -92,9 +92,12 @@ describe("the closed table of spellings Core reads alike", () => {
 		expect(sameXPathText("cond(a, 'x')", "if(a, 'x')", RECORD)).toBe(false);
 		// The print side never holds `cond`, so it is compared as written.
 		expect(sameXPathText(nested, cond, RECORD)).toBe(false);
+		const caseWrite = { ...RECORD, preserveCond: true } as const;
+		expect(sameXPathText(cond, cond, caseWrite)).toBe(true);
+		expect(sameXPathText(cond, nested, caseWrite)).toBe(false);
 	});
 
-	it("reads is-selected as selected in every slot, on the source side alone", () => {
+	it("reads is-selected as selected in every slot, on either side", () => {
 		// Core builds one function for either name
 		// (`ASTNodeFunctionCall.java`, `XPathSelectedFunc`).
 		for (const options of [FORM, RECORD])
@@ -105,10 +108,14 @@ describe("the closed table of spellings Core reads alike", () => {
 					options,
 				),
 			).toBe(true);
-		// Nova's print never holds `is-selected`, so it is compared as written.
-		expect(
-			sameXPathText("selected(a, 'x')", "is-selected(a, 'x')", RECORD),
-		).toBe(false);
+		// Nova's print can hold either name, so the alias is read on the print
+		// side too (e6d37d8f).
+		for (const options of [FORM, RECORD])
+			expect(
+				sameXPathText("selected(a, 'x')", "is-selected(a, 'x')", options),
+			).toBe(true);
+		// Another arity is another call.
+		expect(sameXPathText("is-selected(a)", "selected(a)", RECORD)).toBe(false);
 	});
 
 	it("holds a case row's name step apart from case_name", () => {

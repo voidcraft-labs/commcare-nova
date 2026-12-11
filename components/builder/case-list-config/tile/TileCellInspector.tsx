@@ -112,7 +112,11 @@ export function TileCellInspector({
 		moduleUuid === undefined
 			? undefined
 			: { kind: "column", moduleUuid, columnUuid: column.uuid },
-		["tile-alignment", "tile-border-and-shading"],
+		[
+			"tile-alignment",
+			"tile-border-and-shading",
+			"raw-grouped-tile-body-field",
+		],
 	);
 
 	if (tileOn && onTile && cell === undefined) {
@@ -244,14 +248,13 @@ export function TileCellInspector({
 
 						{!details && (
 							<ToggleRow
-								label="Show this tile value only on Android"
+								label="Search Only format"
 								checked={cell.androidOnly === true}
-								disabledReason={
+								description={
 									webApps &&
-									cell.androidOnly !== true &&
 									tileCellIsGroupBody(cell, config.tile?.grouping?.headerRows)
-										? "Web Apps shows this value below the group heading. You can move the field into the heading first."
-										: undefined
+										? "Web Apps shows the saved value with each case in this part of the tile."
+										: "Android shows the saved value in the tile. Web Apps uses it for search."
 								}
 								onChange={(value) => {
 									const { androidOnly: old, ...rest } = cell;

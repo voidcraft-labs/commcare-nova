@@ -68,8 +68,10 @@ import {
 	admitPlacesWrite,
 	admitWorkbookWrite,
 	type DeploymentScope,
+	dispatchLookupJsonWrite,
 	endDeployment,
 	finishDeploymentContentWrite,
+	LOOKUP_JSON_HOLD_MS,
 	markResourceBaselinesUnread,
 	type RecordAnswer,
 	type RecordRemoteResourceInput,
@@ -780,7 +782,11 @@ const LATER = new Date("2026-11-02T10:00:00.000Z");
 const writer = { projectId: PROJECT, actorId: OWNER };
 
 /** A table brought in from the target, then managed in Nova. */
-async function managedInNova(): Promise<LookupTableId> {
+/** A copy of an HQ table that Nova manages. `fromWorkbook` is a transfer
+ * confirmed with the table's workbook, the only one that may then switch to
+ * assigned rows, because a worker restore can't show the row assignments
+ * CommCare HQ keeps for a table every worker receives. */
+async function managedInNova(fromWorkbook = false): Promise<LookupTableId> {
 	const tableId = lookupTableIdSchema.parse(v7());
 	await withAppTx(async (tx) =>
 		createManagedLookupTablesInTransaction(
@@ -809,7 +815,15 @@ async function managedInNova(): Promise<LookupTableId> {
 	await h
 		.db()
 		.updateTable("lookup_tables")
-		.set({ hq_taken_over_at: AT, hq_taken_over_by: OWNER })
+		.set({
+			hq_taken_over_at: AT,
+			hq_taken_over_by: OWNER,
+			...(fromWorkbook && {
+				hq_canonical: sql`hq_canonical || jsonb_build_object('source',
+					jsonb_build_object('inventory', 'complete', 'distribution', 'global',
+						'indexEvidence', 'workbook'))`,
+			}),
+		})
 		.where("id", "=", tableId)
 		.execute();
 	return tableId;
@@ -1005,6 +1019,94 @@ it("requires the live installation grant for a JSON lookup write to a protected 
 	);
 });
 
+it("starts a JSON lookup write's holds again as it leaves, and settles one whose hold ended unsent", async () => {
+	const birth = await born();
+	const tableId = (await localTable("facilities")).id;
+	const key = { projectId: PROJECT, ...TARGET, tableId };
+	const admitted = await admitLookupJsonWrite(birth.scope, TARGET, {
+		...(await planned(birth, tableId)),
+		tableId,
+		expectedRevision: null,
+		entry: {
+			kind: "create-table",
+			tag: "facilities",
+			definitionDigest: createHash("sha256").update("facilities").digest("hex"),
+		},
+	});
+	if (admitted.kind !== "admitted")
+		throw new Error("Expected an admitted lookup write.");
+	const { operationId, writeIds } = admitted;
+	expect(writeIds.length).toBeGreaterThan(0);
+	const state = async () => ({
+		operation: await h
+			.db()
+			.selectFrom("lookup_json_operations")
+			.select(["state", "admitted_at"])
+			.where("id", "=", operationId)
+			.executeTakeFirstOrThrow(),
+		writes: await h
+			.db()
+			.selectFrom("hq_remote_writes")
+			.select(["held_until", "settled_at"])
+			.where("id", "in", writeIds)
+			.execute(),
+	});
+	/* Five minutes of native reads after the admission: both holds would
+	 * end a minute after the request leaves. */
+	await h
+		.db()
+		.updateTable("lookup_json_operations")
+		.set({ admitted_at: sql`now() - interval '5 minutes'` })
+		.where("id", "=", operationId)
+		.execute();
+	await h
+		.db()
+		.updateTable("hq_remote_writes")
+		.set({ held_until: sql`now() + interval '1 minute'` })
+		.where("id", "in", writeIds)
+		.execute();
+	const before = await state();
+	expect(await dispatchLookupJsonWrite(key, operationId, writeIds)).toBe(
+		"sending",
+	);
+	const left = Date.now();
+	const sent = await state();
+	expect(sent.operation.state).toBe("admitted");
+	expect(sent.operation.admitted_at.getTime()).toBeGreaterThan(
+		before.operation.admitted_at.getTime() + 4 * 60_000,
+	);
+	for (const write of sent.writes) {
+		expect(write.settled_at).toBeNull();
+		/* A whole hold from the moment it left, not the minute that was left. */
+		expect(write.held_until.getTime()).toBeGreaterThanOrEqual(
+			left + LOOKUP_JSON_HOLD_MS - 60_000,
+		);
+	}
+	expect(await openWrites()).toBe(writeIds.length);
+
+	/* The publisher stalls past the hold before the request leaves: nothing
+	 * goes, and the request and its remote writes are settled as not sent. */
+	await h
+		.db()
+		.updateTable("lookup_json_operations")
+		.set({
+			admitted_at: sql`now() - make_interval(secs => ${LOOKUP_JSON_HOLD_MS / 1000 + 60})`,
+		})
+		.where("id", "=", operationId)
+		.execute();
+	expect(await dispatchLookupJsonWrite(key, operationId, writeIds)).toBe(
+		"expired",
+	);
+	const expired = await state();
+	expect(expired.operation.state).toBe("not-applied");
+	for (const write of expired.writes) expect(write.settled_at).not.toBeNull();
+	expect(await openWrites()).toBe(0);
+	/* Another publisher's settlement first: the next dispatch sends nothing. */
+	expect(await dispatchLookupJsonWrite(key, operationId, writeIds)).toBe(
+		"settled",
+	);
+});
+
 describe("a workbook and the hand-back of a table it carries", () => {
 	it("refuses a hand-back while an admitted workbook carrying the table is open, leaving the table as it was", async () => {
 		const birth = await born();
@@ -1088,7 +1190,7 @@ describe("outbound lookup authority", () => {
 	});
 	it("requires the same destination group even when a group reconnection leaves both table revisions unchanged", async () => {
 		const birth = await born(),
-			tableId = await managedInNova(),
+			tableId = await managedInNova(true),
 			groupId = v7();
 		await restrictTable(tableId);
 		await sql`INSERT INTO worker_groups(project_id,id,name) VALUES (${PROJECT},${groupId},'Team')`.execute(
@@ -1097,6 +1199,9 @@ describe("outbound lookup authority", () => {
 		await sql`INSERT INTO worker_group_targets(project_id,group_id,server,domain,remote_id,confirmed_name) VALUES (${PROJECT},${groupId},${TARGET.server},${TARGET.domain},'original-group','Team')`.execute(
 			h.db(),
 		);
+		await sql`INSERT INTO lookup_rows(project_id,table_id,order_key,"values",created_by,updated_by)
+			SELECT ${PROJECT},${tableId},'A' || n || 'z','{}'::jsonb,${OWNER},${OWNER}
+			FROM generate_series(1, 513) AS n`.execute(h.db());
 		await sql`INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,principal_id)
     SELECT project_id,table_id,id,'group',${groupId} FROM lookup_rows WHERE project_id=${PROJECT} AND table_id=${tableId}`.execute(
 			h.db(),
@@ -1108,6 +1213,21 @@ describe("outbound lookup authority", () => {
 				observedOnly: true,
 			}),
 		).toEqual({ kind: "admitted", writeIds: [] });
+		const removed = await sql<{
+			row_id: string;
+		}>`DELETE FROM lookup_row_assignments
+			WHERE (project_id,table_id,row_id) = (
+				SELECT project_id,table_id,row_id FROM lookup_row_assignments
+				WHERE project_id=${PROJECT} AND table_id=${tableId}
+				ORDER BY row_id DESC LIMIT 1
+			) RETURNING row_id`.execute(h.db());
+		expect(await admitWorkbookWrite(birth.scope, TARGET, captured)).toEqual({
+			kind: "changed",
+		});
+		await sql`INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,principal_id)
+			VALUES (${PROJECT},${tableId},${removed.rows[0].row_id},'group',${groupId})`.execute(
+			h.db(),
+		);
 		await sql`UPDATE worker_group_targets SET remote_id='replacement-group' WHERE project_id=${PROJECT} AND group_id=${groupId}`.execute(
 			h.db(),
 		);

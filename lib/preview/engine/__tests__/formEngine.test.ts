@@ -14,6 +14,7 @@ import {
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { namedParentSearchDoc } from "@/lib/commcare/__tests__/searchEmissionFixture";
+import { newCaseIdDatumId } from "@/lib/commcare/session";
 import { formExpressionEmission } from "@/lib/commcare/xform/formExpressions";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type {
@@ -30,7 +31,8 @@ import {
 	translationUnitsById,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
-import { eq, literal } from "@/lib/domain/expression/builders";
+import { selectedCaseEffectId } from "@/lib/domain/entryCaseIdentity";
+import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
 import { formWireName } from "@/lib/domain/formWireName";
 import { proseText } from "@/lib/domain/prose";
 import { instantDatetimeValue } from "@/lib/domain/temporalValues";
@@ -211,6 +213,935 @@ function fixedWorldEvaluator(engine: FormEngine, worldKey: string) {
 }
 
 describe("FormEngine", () => {
+	it.each([
+		["count", 1],
+		["model-iteration", 0],
+	] as const)(
+		"uses the %s IDs carrier as the query context",
+		async (placement, rows) => {
+			const input = dTree(
+				[
+					{
+						id: "assets",
+						kind: "repeat",
+						repeat_mode: "query_bound",
+						placement,
+						data_source: {
+							ids_query: "if(count(/data/assets/*[1]) = 1, 'pump', '')",
+						},
+						children: [{ id: "note", kind: "text" }],
+					},
+				],
+				"survey",
+			);
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{ stagedAsync: true },
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(
+				engine,
+				`device-query-carrier-${placement}`,
+			);
+			await engine.initializeAsync(evaluateAsync);
+			expect(engine.getRepeatCount("/data/assets")).toBe(rows);
+		},
+	);
+
+	it("recalculates when a question used inside a contextual wildcard predicate changes", () => {
+		const input = dTree(
+			[
+				{
+					id: "payload",
+					kind: "group",
+					children: [
+						{ id: "input", kind: "text" },
+						{ id: "option", kind: "text", default_value: "'Retained note'" },
+						{
+							id: "observed",
+							kind: "hidden",
+							calculate: "string(../../*[input = 'yes']/option)",
+						},
+					],
+				},
+			],
+			"survey",
+		);
+		const engine = new FormEngine(
+			input,
+			undefined,
+			undefined,
+			undefined,
+			null,
+			undefined,
+			{ device: androidDevice() },
+		);
+		expect(engine.getState("/data/payload/observed").value).toBe("");
+		engine.setValue("/data/payload/input", "yes");
+		expect(engine.getState("/data/payload/observed").value).toBe(
+			"Retained note",
+		);
+		engine.setValue("/data/payload/input", "no");
+		expect(engine.getState("/data/payload/observed").value).toBe("");
+	});
+
+	it.each([
+		["model-iteration", "2", ""],
+		["count", "4", "pump tap"],
+	] as const)(
+		"reads the %s query repeat's actual children",
+		async (placement, children, first) => {
+			const input = dTree(
+				[
+					{ id: "inspect", kind: "text" },
+					{
+						id: "assets",
+						kind: "repeat",
+						repeat_mode: "query_bound",
+						placement,
+						data_source: { ids_query: "'pump tap'" },
+						children: [
+							{ id: "note", kind: "text", default_value: "'Visit note'" },
+						],
+					},
+					{
+						id: "nodes",
+						kind: "hidden",
+						calculate: "if(/data/inspect = 'yes', count(/data/assets/*), 0)",
+					},
+					{
+						id: "first",
+						kind: "hidden",
+						calculate:
+							"if(/data/inspect = 'yes', string(/data/assets/*[1]), '')",
+					},
+					{
+						id: "same_note",
+						kind: "hidden",
+						calculate:
+							"if(/data/inspect = 'yes', string(/data/assets/*[count(note) > 0][2]/note), '')",
+					},
+				],
+				"survey",
+			);
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{ stagedAsync: true },
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(
+				engine,
+				`device-form-wildcard-${placement}`,
+			);
+			await engine.initializeAsync(evaluateAsync);
+			expect(engine.getRepeatCount("/data/assets")).toBe(2);
+			await engine.setValueAsync("/data/inspect", "yes", evaluateAsync);
+			expect(engine.getState("/data/nodes").value).toBe(children);
+			expect(engine.getState("/data/first").value).toBe(first);
+			expect(engine.getState("/data/same_note").value).toBe("Visit note");
+		},
+	);
+
+	it.each([false, true])(
+		"reads wildcard positions from the device's instance tree (worker: %s)",
+		async (stagedAsync) => {
+			const input = dTree(
+				[
+					{
+						id: "payload",
+						kind: "group",
+						children: [
+							{ id: "first", kind: "text", relevant: "false()" },
+							{ id: "second", kind: "text", default_value: "'second value'" },
+						],
+					},
+					{
+						id: "children",
+						kind: "hidden",
+						calculate: "count(/data/payload/*)",
+					},
+					{
+						id: "first",
+						kind: "hidden",
+						calculate: "string(/data/payload/*[1])",
+					},
+					{
+						id: "second",
+						kind: "hidden",
+						calculate: "string(/data/payload/*[2])",
+					},
+					{ id: "scope", kind: "hidden", calculate: "count(/data/*)" },
+				],
+				"survey",
+			);
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{ stagedAsync },
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(
+				engine,
+				"device-form-wildcard",
+			);
+			if (stagedAsync) await engine.initializeAsync(evaluateAsync);
+			expect(engine.getState("/data/children").value).toBe("1");
+			expect(engine.getState("/data/first").value).toBe("");
+			expect(engine.getState("/data/second").value).toBe("second value");
+			expect(engine.getState("/data/scope").value).toBe("1");
+		},
+	);
+
+	it("keeps a generated photo link in the physical instance only while its question is relevant", async () => {
+		const input = dTree(
+			[
+				{ id: "show", kind: "text", default_value: "'yes'" },
+				{
+					id: "payload",
+					kind: "group",
+					children: [
+						{
+							id: "photo",
+							kind: "image",
+							relevant: "/data/show = 'yes'",
+							caseWrite: { caseType: "patient", property: "photo" },
+						},
+					],
+				},
+				{ id: "physical", kind: "hidden", calculate: "count(/data/payload/*)" },
+			],
+			"followup",
+			[
+				{
+					name: "patient",
+					properties: [{ name: "photo", label: proseText("Photo") }],
+				},
+			],
+			"patient",
+		);
+		const engine = new FormEngine(
+			input,
+			"patient",
+			caseDataFor("patient", [["case_name", "A patient"]]),
+			undefined,
+			null,
+			undefined,
+			{ stagedAsync: true, sessionData: { case_id: "patient-1" } },
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "capture-companion");
+		await engine.initializeAsync(evaluateAsync);
+		const readLink = () =>
+			evaluateAsync("string(/data/payload/*[2])", "/data/physical");
+		expect(await readLink()).toBe("");
+		await engine.setValueAsync(
+			"/data/payload/photo",
+			"site.jpg",
+			evaluateAsync,
+		);
+		expect(await readLink()).toMatch(
+			/\/api\/apps\/[^/]+\/attachments\/site\.jpg$/,
+		);
+		await engine.setValueAsync("/data/show", "no", evaluateAsync);
+		expect(await readLink()).toBe("");
+		await engine.setValueAsync("/data/show", "yes", evaluateAsync);
+		expect(await readLink()).toMatch(/\/attachments\/site\.jpg$/);
+		await engine.setValueAsync("/data/payload/photo", "", evaluateAsync);
+		expect(await readLink()).toBe("");
+	});
+
+	it("reads the managed registration transaction's entry ID and current case name from the device instance", async () => {
+		const input = dTree(
+			[
+				{
+					id: "register",
+					kind: "single_select",
+					optionsSource: inlineOptions("registration-effect", [
+						["yes", "Yes"],
+						["no", "No"],
+					]),
+					default_value: "'yes'",
+				},
+				{
+					id: "patient_name",
+					kind: "text",
+					caseWrite: { caseType: "patient", property: "case_name" },
+				},
+				{
+					id: "physical",
+					kind: "hidden",
+					default_value: "string(/data/case/@case_id)",
+				},
+				{
+					id: "current_id",
+					kind: "hidden",
+					calculate: "string(../case/@case_id)",
+				},
+				{
+					id: "current_name",
+					kind: "hidden",
+					calculate: "string(/data/case/create/case_name)",
+				},
+			],
+			"registration",
+			[{ name: "patient", properties: [] }],
+			"patient",
+			{
+				form: {
+					openCondition: eq(
+						term(formField(testUuid("form.register"))),
+						term({
+							kind: "choice",
+							field: testUuid("form.register"),
+							options: [testUuid("registration-effect.yes")],
+						}),
+					),
+				},
+			},
+		);
+		const caseId = "current-entry-patient";
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			null,
+			undefined,
+			{
+				stagedAsync: true,
+				sessionData: { [newCaseIdDatumId("patient")]: caseId },
+			},
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "generated-case");
+		await engine.initializeAsync(evaluateAsync);
+		const own = input.form.caseOperations?.find(
+			({ action }) => action === "own",
+		);
+		if (own === undefined)
+			throw new Error("Missing the registration's case operation.");
+		expect(engine.initialCreateIds()?.[own.uuid]).toBe(caseId);
+		const read = (path: string) =>
+			evaluateAsync(`string(${path})`, "/data/physical");
+		expect(await read("/data/case/@case_id")).toBe(caseId);
+		expect(engine.getState("/data/physical").value).toBe("");
+		expect(engine.getState("/data/current_id").value).toBe(caseId);
+		expect(await read("/data/case/create/case_type")).toBe("patient");
+		expect(await read("/data/case/create/case_name")).toBe("");
+		expect(engine.getState("/data/current_name").value).toBe("");
+		await engine.setValueAsync(
+			"/data/patient_name",
+			"  Patient name  ",
+			evaluateAsync,
+		);
+		expect(await read("/data/case/create/case_name")).toBe("Patient name");
+		expect(engine.getState("/data/current_name").value).toBe("Patient name");
+		expect(await read("/data/case/@case_id")).toBe(caseId);
+		await engine.setValueAsync("/data/register", "no", evaluateAsync);
+		expect(await read("/data/case/@case_id")).toBe("");
+		expect(await read("/data/case/create/case_name")).toBe("");
+		expect(engine.getState("/data/current_id").value).toBe("");
+		expect(engine.getState("/data/current_name").value).toBe("");
+		await engine.setValueAsync("/data/register", "yes", evaluateAsync);
+		expect(await read("/data/case/@case_id")).toBe(caseId);
+		expect(await read("/data/case/create/case_name")).toBe("Patient name");
+	});
+
+	it("evaluates both trees when two linked case transactions share an index prefix", async () => {
+		const input = dTree(
+			[
+				{ id: "note", kind: "text" },
+				{
+					id: "house",
+					kind: "hidden",
+					calculate: "string(/data/parents/parent/case/@case_id)",
+				},
+				{
+					id: "village",
+					kind: "hidden",
+					calculate: "string(/data/parents/parent/host/case/@case_id)",
+				},
+				{
+					id: "copied",
+					kind: "hidden",
+					calculate: "string(/data/parents/parent/host/case/update/outcome)",
+				},
+				{
+					id: "paths",
+					kind: "hidden",
+					calculate: "count(/data/parents/parent)",
+				},
+			],
+			"followup",
+			[
+				{ name: "patient", parent_type: "household", properties: [] },
+				{
+					name: "household",
+					properties: [{ name: "note", label: proseText("Note") }],
+				},
+				{
+					name: "village",
+					properties: [{ name: "outcome", label: proseText("Outcome") }],
+				},
+			],
+			"patient",
+			{
+				form: {
+					caseOperations: [
+						{
+							uuid: testUuid("write-two-parent-paths"),
+							id: "patient",
+							action: "own",
+							writes: [
+								{
+									property: "note",
+									value: term(formField(testUuid("form.note"))),
+									via: [{ identifier: "parent" }],
+								},
+								{
+									property: "outcome",
+									value: term(formField(testUuid("form.note"))),
+									via: [
+										{ identifier: "parent" },
+										{ identifier: "host", throughCaseType: "village" },
+									],
+								},
+							],
+						},
+					],
+				},
+			},
+		);
+		const records = [
+			{ case_id: "patient-1", case_type: "patient", parent_case_id: "house-1" },
+			{ case_id: "house-1", case_type: "household", parent_case_id: null },
+			{ case_id: "village-1", case_type: "village", parent_case_id: null },
+		] as const;
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			null,
+			{
+				rows: records.map((record) => ({
+					...record,
+					app_id: "test-app",
+					case_name: record.case_id,
+					status: "open",
+					owner_id: null,
+					external_id: null,
+					opened_on: null,
+					closed_on: null,
+					modified_on: null,
+					properties: {},
+				})),
+				indices: [
+					{
+						case_id: "patient-1",
+						ancestor_id: "house-1",
+						identifier: "parent",
+						relationship: "child",
+						depth: 1,
+						target_case_type: "household",
+					},
+					{
+						case_id: "house-1",
+						ancestor_id: "village-1",
+						identifier: "host",
+						relationship: "extension",
+						depth: 1,
+						target_case_type: "village",
+					},
+				],
+			},
+			{ stagedAsync: true, sessionData: { case_id: "patient-1" } },
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(
+			engine,
+			"two-linked-case-paths",
+		);
+		await engine.initializeAsync(evaluateAsync);
+		expect(engine.getState("/data/house").value).toBe("house-1");
+		expect(engine.getState("/data/village").value).toBe("village-1");
+		expect(engine.getState("/data/paths").value).toBe("2");
+		await engine.setValueAsync(
+			"/data/note",
+			"Updated through both paths",
+			evaluateAsync,
+		);
+		expect(engine.getState("/data/copied").value).toBe(
+			"Updated through both paths",
+		);
+	});
+
+	it("preserves the clock on a generated case attribute while its update group is relevant", async () => {
+		const input = dTree(
+			[
+				{ id: "enable", kind: "int", default_value: "1" },
+				{
+					id: "case_clock",
+					kind: "hidden",
+					calculate:
+						"format-date(/data/record_changes/when_enabled/stamp/case/@date_modified, '%H:%M')",
+				},
+				{
+					id: "expected_clock",
+					kind: "hidden",
+					calculate: "format-date(now(), '%H:%M')",
+				},
+			],
+			"followup",
+			[
+				{
+					name: "patient",
+					properties: [{ name: "stamp", label: proseText("Stamp") }],
+				},
+			],
+			"patient",
+			{
+				form: {
+					caseOperations: [
+						{
+							uuid: testUuid("stamp-case"),
+							id: "stamp",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							modifiedAt: { kind: "now" },
+							condition: eq(
+								term(formField(testUuid("form.enable"))),
+								term({ kind: "literal", value: 1 }),
+							),
+							writes: [
+								{
+									property: "stamp",
+									value: term({ kind: "literal", value: "seen" }),
+								},
+							],
+							placement: {
+								kind: "save-to-case",
+								path: ["record_changes", "when_enabled", "stamp"],
+							},
+						},
+					],
+				},
+			},
+		);
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			null,
+			undefined,
+			{
+				stagedAsync: true,
+				sessionData: { case_id: "patient-1" },
+			},
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "case-clock");
+		await engine.initializeAsync(evaluateAsync);
+		const clock = engine.getState("/data/expected_clock").value;
+		expect(clock).toMatch(/^\d{2}:\d{2}$/);
+		expect(clock).not.toBe("00:00");
+		const modifiedAt =
+			"/data/record_changes/when_enabled/stamp/case/@date_modified";
+		const expectedTime = await evaluateAsync("now()", "/data/expected_clock");
+		expect(await evaluateAsync(modifiedAt, "/data/case_clock")).toEqual(
+			expectedTime,
+		);
+		// Core rounds a nodeset passed to format-date, even when its value is
+		// a datetime. The field loses access to that date when the group hides.
+		expect(engine.getState("/data/case_clock").value).toBe("00:00");
+		await engine.setValueAsync("/data/enable", "0", evaluateAsync);
+		expect(await evaluateAsync(modifiedAt, "/data/case_clock")).toBe("");
+		expect(engine.getState("/data/case_clock").value).toBe("");
+		await engine.setValueAsync("/data/enable", "1", evaluateAsync);
+		expect(await evaluateAsync(modifiedAt, "/data/case_clock")).toEqual(
+			expectedTime,
+		);
+		expect(engine.getState("/data/case_clock").value).toBe("00:00");
+	});
+
+	it.each([false, true])(
+		"creates selected-case rows in control order (selected first: %s)",
+		async (selectedFirst) => {
+			const observer = testUuid("selected-case-count-observer");
+			const operation = testUuid("open-for-each-selected");
+			const entryKey = testUuid("selected-case-entry");
+			const caseIds = term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation,
+					facet: { role: "case-id" },
+				},
+				spelling: "absolute",
+			});
+			const joined = {
+				kind: "call",
+				fn: "join",
+				args: [term({ kind: "literal", value: " " }), caseIds],
+			};
+
+			const input = dTree(
+				[
+					{ id: "opening", kind: "hidden", default_value: joined },
+					{ id: "seen", kind: "hidden", calculate: joined },
+					{
+						id: "observer",
+						uuid: observer,
+						kind: "repeat",
+						repeat_mode: "count_bound",
+						repeat_count: "1",
+						children: [
+							{
+								id: "open_records",
+								kind: "hidden",
+								default_value: { kind: "count", via: caseIds },
+							},
+							{ id: "note", kind: "text" },
+						],
+					},
+				],
+				"followup",
+				[
+					{ name: "patient", properties: [] },
+					{ name: "visit", parent_type: "patient", properties: [] },
+				],
+				"patient",
+				{
+					module: {
+						caseListConfig: {
+							...caseListConfig([]),
+							selection: { kind: "multiple", maximum: 3 },
+						},
+					},
+					form: {
+						caseChangeGroups: [
+							{
+								group: "nova_selected_cases",
+								defaultPosition: "first",
+								beforeControlField: selectedFirst ? observer : "end",
+							},
+						],
+						caseOperations: [
+							{
+								uuid: operation,
+								id: "visit",
+								action: "create",
+								caseType: "visit",
+								target: { kind: "new" },
+								name: term({ kind: "literal", value: "Visit" }),
+								links: [
+									{
+										identifier: "parent",
+										target: { kind: "session" },
+										targetType: "patient",
+										relationship: "child",
+									},
+								],
+								placement: {
+									kind: "save-to-case",
+									path: ["nova_selected_cases", "nova_operations", "visit"],
+									runsPerSelectedCase: true,
+								},
+							},
+						],
+					},
+				},
+			);
+			const [scope] =
+				formExpressionRuntime(
+					input.doc,
+					input.formUuid,
+					undefined,
+					{},
+				).deviceProgram()?.selectedScopes ?? [];
+			if (scope === undefined)
+				throw new Error("The form should have selected-case rows");
+			const cases = ["patient-2", "patient-1"];
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{
+					stagedAsync: true,
+					entryKey,
+					selectedCases: { [scope.instance]: cases },
+				},
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(
+				engine,
+				"selected-case-entry",
+			);
+			await engine.initializeAsync(evaluateAsync);
+			expect(engine.getState("/data/opening").value).toBe("");
+			expect(engine.getState("/data/observer[0]/open_records").value).toBe(
+				selectedFirst ? "2" : "0",
+			);
+			expect(engine.getState("/data/seen").value.split(" ")).toEqual(
+				cases.map((id, index) =>
+					selectedCaseEffectId(input.doc.appId, entryKey, operation, id, index),
+				),
+			);
+		},
+	);
+
+	it("keeps each repeat's generated case ID through removing an earlier row", async () => {
+		const operation = testUuid("open-each-member");
+		const input = dTree(
+			[
+				{
+					id: "members",
+					kind: "repeat",
+					children: [
+						{ id: "name", kind: "text" },
+						{
+							id: "seen_id",
+							kind: "hidden",
+							calculate: "string(../nova_operations/member/case/@case_id)",
+						},
+					],
+				},
+			],
+			"followup",
+			[
+				{ name: "household", properties: [] },
+				{ name: "member", parent_type: "household", properties: [] },
+			],
+			"household",
+			{
+				form: {
+					caseOperations: [
+						{
+							uuid: operation,
+							id: "member",
+							action: "create",
+							caseType: "member",
+							target: { kind: "new" },
+							name: term(formField(testUuid("form.members.name"))),
+							forEach: { repeat: testUuid("form.members") },
+							links: [
+								{
+									identifier: "parent",
+									target: { kind: "session" },
+									targetType: "household",
+									relationship: "child",
+								},
+							],
+						},
+					],
+				},
+			},
+		);
+		const entryKey = testUuid("repeat-case-entry");
+		const engine = new FormEngine(
+			input,
+			"household",
+			undefined,
+			undefined,
+			null,
+			undefined,
+			{
+				stagedAsync: true,
+				entryKey,
+				sessionData: { case_id: "house" },
+			},
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "repeat-case-entry");
+		await engine.initializeAsync(evaluateAsync);
+		await engine.addRepeatAsync("/data/members", evaluateAsync);
+		await engine.addRepeatAsync("/data/members", evaluateAsync);
+		const first = engine.getState("/data/members[0]/seen_id").value;
+		const second = engine.getState("/data/members[1]/seen_id").value;
+		expect(first).toMatch(/^[0-9a-f-]{36}$/);
+		expect(second).toMatch(/^[0-9a-f-]{36}$/);
+		expect(second).not.toBe(first);
+		const before = engine.computeOperationAnswers()?.repeats[0];
+		expect(before?.rowKeys).toHaveLength(2);
+		await engine.removeRepeatAsync("/data/members", 0, evaluateAsync);
+		expect(engine.getState("/data/members[0]/seen_id").value).toBe(second);
+		await engine.addRepeatAsync("/data/members", evaluateAsync);
+		const later = engine.getState("/data/members[1]/seen_id").value;
+		expect(later).toMatch(/^[0-9a-f-]{36}$/);
+		expect([first, second]).not.toContain(later);
+		expect(engine.computeOperationAnswers()?.repeats[0]?.rowKeys?.[0]).toBe(
+			before?.rowKeys?.[1],
+		);
+	});
+
+	it.each([false, true])(
+		"evaluates generated metadata through the form entry lifecycle (worker: %s)",
+		async (stagedAsync) => {
+			const input = dTree(
+				[
+					{
+						id: "copy_id",
+						kind: "hidden",
+						calculate: "/visit/meta/instanceID",
+					},
+					{ id: "worker_name", kind: "hidden", calculate: "../meta/username" },
+					{ id: "form_root", kind: "hidden", calculate: "count(/visit)" },
+					{
+						id: "metadata_count",
+						kind: "hidden",
+						calculate: "count(/visit/meta/*)",
+					},
+					{
+						id: "first_value",
+						kind: "hidden",
+						calculate: "string(/visit/meta/*[1])",
+					},
+					{
+						id: "device",
+						kind: "hidden",
+						calculate: "string(/visit/meta/deviceID)",
+					},
+					{
+						id: "opened",
+						kind: "hidden",
+						calculate: "format-date(/visit/meta/timeStart, '%Y-%m-%d')",
+					},
+					{
+						id: "closed",
+						kind: "hidden",
+						calculate: "string(/visit/meta/timeEnd)",
+					},
+				],
+				"survey",
+				[],
+				undefined,
+				{ form: { dataRootName: "visit" } },
+			);
+			const identity = previewAsMe({ id: "metadata-worker", name: "Amara" });
+			if (!identity) throw new Error("Expected a Preview worker.");
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				identity,
+				null,
+				undefined,
+				{ stagedAsync },
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(engine, "form-metadata");
+			if (stagedAsync) await engine.initializeAsync(evaluateAsync);
+			const read = (field: string) => engine.getState(`/visit/${field}`).value;
+			const instanceId = read("copy_id");
+			expect(instanceId).toMatch(/^[a-f0-9-]{36}$/);
+			expect(read("worker_name")).toBe(identity.session.context.username);
+			expect(read("metadata_count")).toBe("8");
+			expect(read("form_root")).toBe("1");
+			expect(read("first_value")).toBe(read("device"));
+			expect(read("first_value")).not.toBe("");
+			expect(read("opened")).toBe("2026-05-06");
+			expect(read("closed")).toBe("");
+			vi.setSystemTime(new Date("2026-05-07T12:00:00Z"));
+			expect(
+				stagedAsync
+					? await engine.validateAllAsync(evaluateAsync)
+					: engine.validateAll(),
+			).toBe(true);
+			expect(read("copy_id")).toBe(instanceId);
+			expect(read("closed")).toContain("2026-05-07");
+
+			const checkpoint = engine.entryCheckpoint();
+			const reopened = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				identity,
+				null,
+				undefined,
+				{
+					restoredEntry: { checkpoint, preserveAllValues: true },
+				},
+			);
+			expect(reopened.getState("/visit/copy_id").value).toBe(instanceId);
+			expect(reopened.getState("/visit/opened").value).toBe("2026-05-06");
+			expect(new FormEngine(input).getState("/visit/copy_id").value).not.toBe(
+				instanceId,
+			);
+		},
+	);
+
+	it.each(["android", "webapps"] as const)(
+		"uses the held form sensor fix on %s",
+		(platform) => {
+			const input = dTree(
+				[
+					{
+						id: "captured_location",
+						kind: "hidden",
+						calculate: "string(/visit/meta/location)",
+					},
+					{
+						id: "meta_count",
+						kind: "hidden",
+						calculate: "count(/visit/meta/*)",
+					},
+				],
+				"survey",
+				[],
+				undefined,
+				{ form: { dataRootName: "visit", captureLocation: true } },
+			);
+			const device = platform === "android" ? androidDevice() : webAppsDevice();
+			const locationFix = {
+				latitude: 12.5,
+				longitude: -73.25,
+				altitude: 940,
+				accuracy: 3,
+			};
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{ device, locationFix },
+			);
+			const expected = platform === "android" ? "12.5 -73.25 940.0 3.0" : "";
+			expect(engine.getState("/visit/captured_location").value).toBe(expected);
+			expect(engine.getState("/visit/meta_count").value).toBe("9");
+			const resumed = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{
+					device,
+					locationFix: { ...locationFix, latitude: 13 },
+					restoredEntry: {
+						checkpoint: engine.entryCheckpoint(),
+						preserveAllValues: true,
+					},
+				},
+			);
+			expect(resumed.getState("/visit/captured_location").value).toBe(expected);
+			expect(resumed.submissionLocationFix()).toEqual(
+				platform === "android" ? locationFix : undefined,
+			);
+		},
+	);
+
 	it("opens a hidden value with neither a calculate nor a default blank", () => {
 		const engine = new FormEngine(
 			dTree(
@@ -1589,11 +2520,14 @@ describe("FormEngine", () => {
 			},
 		);
 
-		it("preloads a time as the case store holds it and a date and time at its instant", () => {
-			// The instance mirrors storage rather than the device's own
-			// instance spelling, so that a field's preloaded value and the
-			// same property read through `#patient/<prop>` cannot disagree.
-			// Rendering that value for a person is the question widget's job.
+		const locallyCastTime = new Intl.DateTimeFormat("en-GB", {
+			hour: "2-digit",
+			minute: "2-digit",
+			second: "2-digit",
+			fractionalSecondDigits: 3,
+			hourCycle: "h23",
+		}).format(new Date("1970-01-01T07:30:00.000Z"));
+		it("casts a preloaded time and datetime into the worker’s zone", () => {
 			const input = dTree(
 				[
 					{
@@ -1624,7 +2558,7 @@ describe("FormEngine", () => {
 			]);
 			const engine = new FormEngine(input, "patient", caseData);
 
-			expect(engine.getState("/data/wake_time").value).toBe("07:30:00.000Z");
+			expect(engine.getState("/data/wake_time").value).toBe(locallyCastTime);
 			// A date and time is held as Core's cast holds it: the instant,
 			// written in the viewer's zone.
 			expect(engine.getState("/data/last_seen").value).toBe(
@@ -1635,7 +2569,7 @@ describe("FormEngine", () => {
 			);
 		});
 
-		it("reads a preloaded field and its typed case reference identically", () => {
+		it("reads the original case spelling and casts a Time question from that value", () => {
 			// The defect this pins: a field's preload and the expression
 			// resolver are two separate readers of one property bag. If only
 			// one of them adapts the stored spelling, a `default_value` of
@@ -1670,15 +2604,60 @@ describe("FormEngine", () => {
 			);
 
 			expect(engine.getState("/data/echoed").value).toBe("07:30:00.000Z");
-			expect(engine.getState("/data/wake_time").value).toBe("07:30:00.000Z");
+			expect(engine.getState("/data/wake_time").value).toBe(locallyCastTime);
 		});
 
-		it("hands a preloaded time back to the case operations as the case holds it", () => {
-			// A follow-up that submits without touching the question saves the
-			// value it opened with. Any adaptation of the stored spelling on the
-			// way in that the case store does not undo on the way out shows up
-			// here as a value that drifts each time the form is submitted.
-			const stored = "07:30:00.000Z";
+		it("keeps the fractional digits of a migrated clock during a direct preload", () => {
+			const clock = "07:30:01.001Z";
+			const engine = new FormEngine(
+				dTree(
+					[
+						{
+							id: "wake_time",
+							kind: "time",
+							caseWrite: { caseType: "patient", property: "wake_time" },
+						},
+					],
+					"followup",
+					[patientFixtureType],
+					"patient",
+				),
+				"patient",
+				caseDataFor("patient", [
+					["case_id", "clock-case"],
+					["wake_time", clock.slice(0, -1)],
+				]),
+				null,
+				null,
+				{
+					rows: [
+						{
+							case_id: "clock-case",
+							app_id: "test",
+							case_type: "patient",
+							case_name: "Clock",
+							owner_id: null,
+							status: "open",
+							opened_on: null,
+							modified_on: null,
+							closed_on: null,
+							external_id: null,
+							parent_case_id: null,
+							properties: { wake_time: clock },
+							legacy_time_tags: { wake_time: clock },
+						},
+					],
+					indices: [],
+				},
+				{ sessionData: { case_id: "clock-case" } },
+			);
+			expect(engine.getState("/data/wake_time").value).toBe("07:30:01.001");
+		});
+
+		it.each([
+			["07:30:00.000Z", locallyCastTime],
+			["07:30:00.000", "07:30:00.000"],
+		])("submits the clock the worker sees for %s", (stored, expected) => {
 			const reader = new FormEngine(
 				dTree(
 					[
@@ -1704,12 +2683,12 @@ describe("FormEngine", () => {
 				]),
 			);
 
-			expect(reader.getState("/data/wake_time").value).toBe(stored);
+			expect(reader.getState("/data/wake_time").value).toBe(expected);
 			const resubmitted = reader.computeSubmissionMutation({
 				caseIds: ["case-1"],
 				entryKey: ENTRY_KEY,
 			});
-			expect(submittedAnswer(resubmitted, "wake_time")).toBe(stored);
+			expect(submittedAnswer(resubmitted, "wake_time")).toBe(expected);
 		});
 	});
 
@@ -3561,6 +4540,57 @@ describe("FormEngine", () => {
 				} finally {
 					runtime.dispose();
 				}
+			},
+		);
+
+		it.each([
+			{ stagedAsync: false, read: "../nova_count_visits" },
+			{ stagedAsync: true, read: "/data/nova_count_visits" },
+		])(
+			"holds the calculated count separately from existing rows ($read)",
+			async ({ stagedAsync, read }) => {
+				const input = dTree([
+					{ id: "wanted", kind: "int", default_value: "1" },
+					{
+						id: "visits",
+						kind: "repeat",
+						repeat_mode: "count_bound",
+						repeat_count: "#form/wanted",
+						children: [{ id: "note", kind: "text" }],
+					},
+					{
+						id: "held_count",
+						kind: "hidden",
+						calculate: read,
+					},
+				]);
+				const engine = new FormEngine(
+					input,
+					undefined,
+					undefined,
+					undefined,
+					null,
+					undefined,
+					{ stagedAsync },
+				);
+				const { evaluateAsync } = fixedWorldEvaluator(
+					engine,
+					"generated-repeat-count",
+				);
+				if (stagedAsync) await engine.initializeAsync(evaluateAsync);
+				const setWanted = async (value: string) => {
+					if (stagedAsync)
+						await engine.setValueAsync("/data/wanted", value, evaluateAsync);
+					else engine.setValue("/data/wanted", value);
+				};
+				expect(engine.getState("/data/held_count").value).toBe("1");
+				expect(engine.getRepeatCount("/data/visits")).toBe(1);
+				await setWanted("3");
+				expect(engine.getState("/data/held_count").value).toBe("3");
+				expect(engine.getRepeatCount("/data/visits")).toBe(3);
+				await setWanted("-2");
+				expect(engine.getState("/data/held_count").value).toBe("-2");
+				expect(engine.getRepeatCount("/data/visits")).toBe(3);
 			},
 		);
 

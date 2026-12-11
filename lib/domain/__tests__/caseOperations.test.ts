@@ -425,14 +425,8 @@ describe("case retype planning", () => {
 		});
 
 		const blocked = planCaseRetype(doc, "lead", "client");
-		expect(blocked.conversions).toEqual([
-			{
-				property: "shared",
-				fromType: "text",
-				toType: "int",
-				canPark: true,
-			},
-		]);
+		expect(blocked.retained).toEqual(["shared"]);
+		expect(blocked.conversions).toEqual([]);
 		expect(blocked.parked).toEqual(["legacy"]);
 		expect(blocked.parked).not.toContain("case_name");
 		expect(blocked.reviewRequired).toBe(true);

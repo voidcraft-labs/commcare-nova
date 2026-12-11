@@ -21,6 +21,7 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
+import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -30,8 +31,10 @@ import type { Uuid } from "./uuid";
  * - `several-cases`: the menu lets a worker choose several cases. HQ's
  *   advanced entry asks for one (`AdvancedModule.is_multi_select` is false).
  * - `forms-read-search`: the menu's forms read the search
- *   (`caseSearchConfig.formsReadSearch`). HQ's advanced entry adds no query datum
- *   (`entries.py::configure_entry_advanced_form`).
+ *   (`caseSearchConfig.formsReadSearch`). An existing Advanced menu can retain
+ *   this setting. Its form opens on the restored list and its case sync follows
+ *   selection. An ordinary menu with an opening query cannot be promoted
+ *   without changing that navigation.
  * - `case-list-menu-item-narrowed`: the menu has its case list as a menu
  *   item, and that list is narrowed by a filter (`filter`), by hidden
  *   owners (`hidden-owners`), or by a case chosen before it
@@ -44,7 +47,6 @@ import type { Uuid } from "./uuid";
  */
 export type AdvancedKindBlocker =
 	| { readonly kind: "several-cases" }
-	| { readonly kind: "several-record-types" }
 	| { readonly kind: "forms-read-search" }
 	| { readonly kind: "individual-grid" }
 	| {
@@ -109,7 +111,7 @@ function childLinkIdentifiersOf(
 			}
 		}
 	}
-	childLinkIdentifiers.set(doc, byPair);
+	if (isDeeplySettled(doc)) childLinkIdentifiers.set(doc, byPair);
 	return byPair;
 }
 
@@ -134,8 +136,8 @@ export function advancedChainIndex(
 	return { kind: "several", identifiers: [...identifiers] };
 }
 
-/** An imported Advanced entry can select one exact index even when other
- * writes use another index between the same record types. */
+/** An imported Advanced entry follows the index its manual load names on
+ * restored cases. The app's current writes do not determine that name. */
 export function advancedMenuChainIndex(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
@@ -270,7 +272,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		),
 		creates,
 	};
-	linkFacts.set(doc, facts);
+	if (isDeeplySettled(doc)) linkFacts.set(doc, facts);
 	return facts;
 }
 
@@ -463,15 +465,9 @@ export function advancedKindBlockers(
 	const blockers: AdvancedKindBlocker[] = [];
 	if (caseSelectionCardinality(module) === "multiple")
 		blockers.push({ kind: "several-cases" });
-	// Advanced manual loads and the advanced case-list item bind only their
-	// own case type, including a load supplied by an earlier menu.
-	if (
-		parentSelectionChain(doc, moduleUuid).some(
-			(uuid) => doc.modules[uuid]?.caseListConfig?.additionalCaseTypes?.length,
-		)
-	)
-		blockers.push({ kind: "several-record-types" });
-	if (moduleFormsReadSearch(module))
+	// Additional Search result types belong to the remote request. Advanced
+	// form datums independently choose each load's declared case type.
+	if (module.heldKind !== "advanced" && moduleFormsReadSearch(module))
 		blockers.push({ kind: "forms-read-search" });
 	if (module.menuLayout === "grid") blockers.push({ kind: "individual-grid" });
 	const formEntryList =

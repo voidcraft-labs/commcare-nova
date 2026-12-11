@@ -46,6 +46,7 @@ import {
 	collapseUnauthoredCaseSearchConfig,
 	pickAdvancedCluster,
 	pickDisplayCluster,
+	pickSearchDestinationSettings,
 	setCaseSearchAdvancedBodySchema,
 	snapshotCaseSearchConfig,
 	storedSearchWorkflow,
@@ -118,13 +119,25 @@ export const setCaseSearchAdvancedTool = {
 						: undefined
 					: (input.requestOrder ?? undefined);
 			const workflow = storedSearchWorkflow(input.searchWorkflow);
-			const formsReadSearch = input.formsReadSearch === true;
+			const previous = pickAdvancedCluster(existing);
+			const savedInline =
+				input.formsReadSearch === "keep"
+					? previous.formsReadSearch === true ||
+						previous.inactiveFormsReadSearch === true
+					: input.formsReadSearch === true;
+			const formsReadSearch = savedInline && !searchOpensOnList(workflow);
 			const searchOnClear =
 				input.searchOnClear === undefined
-					? isOrdinaryCaseSearchConfig(existing) &&
-						existing.searchOnClear === true
-					: input.searchOnClear === true;
-			const previous = pickAdvancedCluster(existing);
+					? isOrdinaryCaseSearchConfig(existing)
+						? existing.searchOnClear
+						: undefined
+					: (input.searchOnClear ?? undefined);
+			const { resultRecordTypes: previousResultRecordTypes, ...destination } =
+				pickSearchDestinationSettings(existing);
+			const resultRecordTypes =
+				input.resultRecordTypes === undefined
+					? previousResultRecordTypes
+					: input.resultRecordTypes;
 			const relatedRecords =
 				input.relatedRecords === undefined
 					? previous.relatedRecords
@@ -155,6 +168,7 @@ export const setCaseSearchAdvancedTool = {
 				(workflow !== undefined ||
 					formsReadSearch ||
 					searchOnClear ||
+					resultRecordTypes ||
 					requestOrder !== undefined ||
 					relatedRecords ||
 					relatedRecordIdProperty)
@@ -173,15 +187,14 @@ export const setCaseSearchAdvancedTool = {
 					: {
 							...pickDisplayCluster(existing),
 							...(requestOrder !== undefined && { requestOrder }),
-							...(existing &&
-								"projectSearch" in existing &&
-								existing.projectSearch && {
-									projectSearch: existing.projectSearch,
-								}),
+							...destination,
+							...(resultRecordTypes && { resultRecordTypes }),
 							...(excludedOwnerIds !== undefined && { excludedOwnerIds }),
 							...(workflow !== undefined && { workflow }),
 							...(formsReadSearch && { formsReadSearch: true as const }),
-							...(searchOnClear && { searchOnClear: true as const }),
+							...(savedInline &&
+								!formsReadSearch && { inactiveFormsReadSearch: true as const }),
+							...(searchOnClear !== undefined && { searchOnClear }),
 							...(relatedRecords && { relatedRecords }),
 							...(relatedRecordIdProperty && { relatedRecordIdProperty }),
 						};
@@ -231,7 +244,10 @@ export const setCaseSearchAdvancedTool = {
 			// Every slot the call stated with a value; `searchWorkflow` is
 			// always stated.
 			const advancedSlotsSet = ADVANCED_SLOT_NAMES.filter(
-				(slot) => input[slot] !== null && input[slot] !== undefined,
+				(slot) =>
+					input[slot] !== null &&
+					input[slot] !== undefined &&
+					input[slot] !== "keep",
 			);
 
 			return {

@@ -5,8 +5,10 @@ import {
 	type Module,
 	makeTranslationUnitId,
 	NAMED_TILE_SLOTS,
+	savedFieldSortId,
+	snapshotTranslationUnits,
+	type TranslationUnitId,
 	translationUnitIdSchema,
-	translationUnitsById,
 	type Uuid,
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
@@ -49,6 +51,8 @@ export function initialSharedChild(
 		for (const column of config.columns) {
 			const old = column.uuid;
 			column.uuid = mint("column", old);
+			if (column.sort?.savedFieldSort)
+				remap.set(savedFieldSortId(old), savedFieldSortId(column.uuid));
 			binding("column", old, column.uuid);
 			if (column.kind === "calculated") {
 				for (const item of column.texts ?? []) {
@@ -80,6 +84,7 @@ export function initialSharedChild(
 			const old = rule.uuid;
 			rule.uuid = mint("case-sort", old);
 			binding("case-sort", old, rule.uuid);
+			binding("generated", old, rule.uuid);
 		}
 		for (const tab of config.detailTabs ?? []) {
 			const old = tab.uuid;
@@ -91,6 +96,8 @@ export function initialSharedChild(
 		for (const filter of config.searchFilters ?? [])
 			filter.uuid = mint("search-filter", filter.uuid);
 		config.listColumnOrder = config.listColumnOrder.map(mapped);
+		if (config.savedNamedTileSortRows)
+			config.savedNamedTileSortRows = config.savedNamedTileSortRows.map(mapped);
 		config.detailColumnOrder = config.detailColumnOrder.map(mapped);
 		if (config.detailTile)
 			config.detailTile.cells = Object.fromEntries(
@@ -100,6 +107,9 @@ export function initialSharedChild(
 				]),
 			);
 		const slots = config.tile?.namedSlots;
+		if (config.tile?.alternatePropertyColumns)
+			config.tile.alternatePropertyColumns =
+				config.tile.alternatePropertyColumns.map(mapped);
 		if (slots)
 			for (const slot of NAMED_TILE_SLOTS) slots[slot] = mapped(slots[slot]);
 		route.caseListConfig = config;
@@ -150,8 +160,8 @@ export function initialSharedChild(
 		},
 	);
 	const mutations: Mutation[] = [];
-	const localizations = doc.localization?.translations;
-	if (!localizations || !Object.keys(localizations).length) return mutations;
+	const localization = doc.localization;
+	if (localization === undefined) return mutations;
 	// A legacy rule can derive its row identity from its predicate. Compute
 	// its translated wording address after the copied predicate is rewritten.
 	for (const [index, column] of (
@@ -170,17 +180,61 @@ export function initialSharedChild(
 				caseMappingTextUnit(copied.uuid, copied.mapping[position], role),
 			);
 	}
-	const copied = {
+	const copied: BlueprintDoc = {
 		...doc,
 		modules: { ...doc.modules, [route.uuid]: route },
 		moduleOrder: [...doc.moduleOrder, route.uuid],
 		formOrder: { ...doc.formOrder, [route.uuid]: [] },
 	};
-	const units = translationUnitsById(copied);
-	for (const language of doc.localization?.languageOrder ?? []) {
-		for (const [unit, entry] of Object.entries(
-			doc.localization?.translations?.[language] ?? {},
-		)) {
+	const original = localization.sourceLanguage;
+	// The copy's unit inventory, read again only when a source wording copied
+	// since it was read can change the unit asked for: its own wording, its
+	// base's, or a generated check that reads other units (the same rule the
+	// commit's translation admission uses). Reading it again per copied
+	// wording would walk the whole app once per unit.
+	const copiedSourceWording: Record<
+		string,
+		NonNullable<typeof localization.generatedSourceWording>[string]
+	> = {};
+	const copiedSinceRead = new Set<string>();
+	let snapshot = copied;
+	let units = snapshotTranslationUnits(snapshot);
+	const currentUnit = (unitId: TranslationUnitId) => {
+		if (copiedSinceRead.size > 0) {
+			const held = units.get(unitId);
+			const base = held?.generated?.base;
+			if (
+				held === undefined ||
+				copiedSinceRead.has(unitId) ||
+				(base !== undefined && copiedSinceRead.has(base)) ||
+				held.generated?.role === "promptValidation"
+			) {
+				snapshot = {
+					...copied,
+					localization: {
+						...localization,
+						generatedSourceWording: {
+							...(localization.generatedSourceWording ?? {}),
+							...copiedSourceWording,
+						},
+					},
+				};
+				units = snapshotTranslationUnits(snapshot);
+				copiedSinceRead.clear();
+			}
+		}
+		const raw = units.get(unitId);
+		return raw && wordingSourceUnit(snapshot, raw);
+	};
+	for (const language of [
+		original,
+		...localization.languageOrder.filter((tag) => tag !== original),
+	]) {
+		const translations =
+			language === localization.sourceLanguage
+				? localization.generatedSourceWording
+				: localization.translations[language];
+		for (const [unit, entry] of Object.entries(translations ?? {})) {
 			for (const [before, after] of prefixes) {
 				if (!unit.startsWith(before)) continue;
 				// A route cannot have an independent case-list menu item.
@@ -197,9 +251,9 @@ export function initialSharedChild(
 				const unitId = translationUnitIdSchema.parse(
 					after + unit.slice(before.length),
 				);
-				const raw = units.get(unitId);
-				if (!raw) continue;
-				const { sourceFingerprint } = wordingSourceUnit(copied, raw);
+				const current = currentUnit(unitId);
+				if (!current) continue;
+				const { sourceFingerprint } = current;
 				// Keep a former draft and its worker fallback as stored. The
 				// copy can restore that history only on its inspected source
 				// and before any translation of the new unit has been saved.
@@ -218,6 +272,10 @@ export function initialSharedChild(
 						restoreAgainst: { sourceFingerprint, previous: null },
 					}),
 				});
+				if (language === original) {
+					copiedSourceWording[unitId] = entry;
+					copiedSinceRead.add(unitId);
+				}
 				break;
 			}
 		}

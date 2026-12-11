@@ -1,4 +1,13 @@
 import { ApiError } from "@/lib/apiError";
+import { dataAccessLost } from "@/lib/auth/dataGrant";
+import { needsFixtureIndexWitness } from "@/lib/commcare/lookup/fixtureIndexName";
+import { withAppTx } from "@/lib/db/pg";
+import { getHqCredentials } from "@/lib/db/settings";
+import {
+	hasUnobservedFixtureShape,
+	readGlobalSourceChoices,
+	readInlineFixtureIndex,
+} from "@/lib/deployment/lookupFixtureIndex";
 import { requiresLookupProjection } from "@/lib/lookup/source";
 /**
  * The Nova export boundary shared by every artifact and HQ-upload surface.
@@ -24,6 +33,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
+import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import type { LookupWorkbook } from "@/lib/commcare/lookup/workbook";
 import {
 	type ValidationError,
@@ -50,7 +60,9 @@ import {
 import { getLookupFixtureData } from "@/lib/lookup/service";
 import type {
 	LookupFixtureDataSnapshot,
+	LookupFixtureRow,
 	LookupScope,
+	LookupTableDefinition,
 	LookupTableId,
 } from "@/lib/lookup/types";
 import {
@@ -63,12 +75,12 @@ import {
 	type ExportMode,
 	exportCarrierFindings,
 	type LookupTarget,
-	lookupFixtureBudgetFindings,
 	type ManagedLookupTable,
 	type ManagedLookupWorkbook,
 } from "./boundaryFindings";
 import {
 	type AssignmentWitness,
+	authorizeAssignmentExport,
 	installLookupWitness,
 	readAssignmentCarriers,
 } from "./privateAssignments";
@@ -86,6 +98,7 @@ export type AvailableLookupValidationContext = Extract<
 	{ readonly kind: "available" }
 >;
 
+import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import {
 	planLargeWorkbooks,
 	type StreamLookupWorkbook,
@@ -95,9 +108,7 @@ import {
 	describeLookupCarrierAlternative,
 } from "@/lib/commcare/lookup/carrier";
 import {
-	PAGED_LOOKUP_JSON_BYTES,
-	PAGED_LOOKUP_JSON_ROWS,
-	type PagedLookupJsonRow,
+	type PagedLookupJsonRows,
 	stagePagedLookupJson,
 } from "@/lib/commcare/lookup/pagedJsonRows";
 import { lookupRuntimeValueFinding } from "@/lib/commcare/lookup/runtimeStrings";
@@ -105,6 +116,10 @@ import {
 	measureStreamedLookupFixtures,
 	plannedLookupFixtureBudget,
 } from "@/lib/commcare/lookup/streamSuite";
+import {
+	assignedChoiceSources,
+	verifyAssignedChoices,
+} from "@/lib/deployment/assignedChoices";
 import { prepareArchiveTables } from "@/lib/deployment/prepareArchiveTables";
 import type {
 	ArchiveLookupAccess,
@@ -121,6 +136,11 @@ export interface PrepareExportBoundaryInput {
 		ArchiveLookupAccess,
 		"appId" | "grant" | "recheck"
 	>;
+	readonly assignedChoiceTarget?: {
+		readonly creds: CommCareCredentials;
+		readonly domain: string;
+		readonly appId?: string;
+	};
 	readonly assignmentAccess?: DestinationOwnerAccess;
 	readonly beforeLookupRead?: () => Promise<void>;
 	/** Authorized Project identity and role from the app access gate. */
@@ -158,6 +178,7 @@ export interface PrepareExportBoundaryInput {
 	 * resources (`boundaryFindings.ts::ExportCarrierFindingsInput`).
 	 */
 	readonly jsonDestinationTableIds?: ReadonlySet<string>;
+	readonly retainedJsonTableIds?: ReadonlySet<string>;
 	/**
 	 * `hq-upload`'s tables the Project already has on `lookupTarget` through
 	 * a workbook, with the tags they are there under, which stay in the
@@ -180,6 +201,8 @@ export interface PreparedExportBoundary {
 	readonly streamedTables?: readonly StreamingLookupTable[];
 	readonly streamedWorkbooks?: readonly StreamLookupWorkbook[];
 	readonly mode: ExportMode;
+	readonly assignedChoiceDelivery?: ReadonlyMap<LookupTableId, string>;
+	readonly assignedChoiceNativeLimits?: readonly ValidationError[];
 	readonly assignmentWitness?: AssignmentWitness;
 	readonly doc: BlueprintDoc;
 	readonly compiledAtSeq: number;
@@ -198,7 +221,7 @@ export interface PreparedExportBoundary {
 	 */
 	readonly lookupNaming?: LookupWireNaming;
 	/**
-	 * The above plus budget-checked fixture blocks. Present exactly on
+	 * The above plus validated fixture blocks. Present exactly on
 	 * `ccz` — the one mode that embeds its lookup data as suite fixtures —
 	 * and absent when the doc references no table.
 	 */
@@ -236,13 +259,7 @@ export interface PreparedExportBoundary {
 	 * where none does.
 	 */
 	readonly jsonLookupTables?: readonly LookupTableWireNaming[];
-	readonly pagedJsonRows?: ReadonlyMap<
-		LookupTableId,
-		{
-			readonly rows: readonly PagedLookupJsonRow[];
-			readonly bytes: number;
-		}
-	>;
+	readonly pagedJsonRows?: ReadonlyMap<LookupTableId, PagedLookupJsonRows>;
 }
 
 export type PrepareExportBoundaryResult =
@@ -263,6 +280,23 @@ export interface ExportBoundaryReads {
 		tableIds: readonly LookupTableId[],
 		mode: ExportMode,
 	) => Promise<LookupFixtureDataSnapshot>;
+	/** Resolve a global table's storage schema when its choices depend on it.
+	 * A snapshot-only caller without this evidence keeps the original finding. */
+	readonly lookupFixtureIndex?: (
+		scope: LookupScope,
+		table: LookupTableDefinition,
+		rows: readonly LookupFixtureRow[],
+	) => Promise<LookupTableDefinition>;
+	/** Current rows delivered by an original HQ target whose global source inventory is unavailable. */
+	readonly globalSourceChoices?: (
+		scope: LookupScope,
+		table: LookupTableDefinition,
+		doc: BlueprintDoc,
+		projectionFixtures: LookupFixtureDataSnapshot,
+	) => Promise<{
+		definition: LookupTableDefinition;
+		findings: readonly ValidationError[];
+	}>;
 	/** The Project's rows for the requested uploaded media ids. */
 	readonly mediaRows: (
 		ids: readonly MediaAssetId[],
@@ -281,6 +315,21 @@ export interface ExportBoundaryReads {
 }
 
 const PRODUCTION_READS: ExportBoundaryReads = {
+	globalSourceChoices: async (scope, table, doc, projectionFixtures) => {
+		const verified = await readGlobalSourceChoices(
+			scope.actorId,
+			table,
+			doc,
+			projectionFixtures,
+		);
+		await withAppTx(verified.check);
+		return { definition: verified.definition, findings: verified.findings };
+	},
+	lookupFixtureIndex: async (scope, table, rows) => {
+		const verified = await readInlineFixtureIndex(scope.actorId, table, rows);
+		await withAppTx(verified.check);
+		return verified.definition;
+	},
 	lookupFixtureData: (scope, tableIds, mode) =>
 		getLookupFixtureData(
 			scope,
@@ -456,13 +505,73 @@ async function prepareWithRegistry(
 		);
 		restoreWitness = { target, tables: [], restore };
 	}
+	const assignmentAccess = input.assignmentAccess;
 	const assignment =
-		input.assignmentAccess &&
-		(input.assignmentAccess.purpose !== "publish" ||
+		assignmentAccess &&
+		(assignmentAccess.purpose !== "publish" ||
 			genericData.definitions.some((t) => t.workerAccess === "assigned"))
-			? await readAssignmentCarriers(input.assignmentAccess, genericData)
+			? await readAssignmentCarriers(
+					assignmentAccess,
+					genericData,
+					input.retainedJsonTableIds,
+				)
 			: undefined;
-	const fixtureData = assignment?.snapshot ?? genericData;
+	let fixtureData = assignment?.snapshot ?? genericData;
+	const lookupTarget = input.lookupTarget;
+	const verifiedSources = new Map<LookupTableId, readonly ValidationError[]>();
+	if (input.mode === "hq-upload" && lookupTarget && reads.globalSourceChoices) {
+		const definitions = [...fixtureData.definitions];
+		const rowsByTable = fixtureData.rowsByTable;
+		for (const [i, table] of definitions.entries()) {
+			if (
+				!lookupTargets.tableIds.includes(table.id) ||
+				table.hq?.managedBy !== "commcare-hq" ||
+				table.hq.server !== lookupTarget.server ||
+				table.hq.domain !== lookupTarget.domain ||
+				table.hq.source?.distribution !== "global" ||
+				table.hq.source.inventory !== "unavailable" ||
+				rowsByTable.has(table.id)
+			)
+				continue;
+			const observed = await reads.globalSourceChoices(
+				scope,
+				table,
+				input.doc,
+				{ ...fixtureData, definitions },
+			);
+			definitions[i] = observed.definition;
+			verifiedSources.set(table.id, observed.findings);
+		}
+		fixtureData = { ...fixtureData, definitions, rowsByTable };
+	}
+	if (input.mode === "hq-upload" && lookupTarget && reads.lookupFixtureIndex) {
+		const candidates = fixtureData.definitions.filter(
+			(table) =>
+				hasUnobservedFixtureShape(table) &&
+				table.hq?.server === lookupTarget.server &&
+				table.hq.domain === lookupTarget.domain,
+		);
+		if (candidates.length) {
+			const dependent = new Set(
+				lookupSelectSourceRowFindings(input.doc, {
+					...fixtureData,
+					definitions: candidates,
+				})
+					.filter((error) => error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED")
+					.map((error) => error.details?.tableId),
+			);
+			const definitions = [...fixtureData.definitions];
+			for (const [i, table] of definitions.entries()) {
+				const rows = fixtureData.rowsByTable.get(table.id);
+				if (
+					rows &&
+					(dependent.has(table.id) || needsFixtureIndexWitness(table))
+				)
+					definitions[i] = await reads.lookupFixtureIndex(scope, table, rows);
+			}
+			fixtureData = { ...fixtureData, definitions };
+		}
+	}
 	const lookupSnapshot: LookupFixtureDataSnapshot = fixtureData;
 	if (lookupSnapshot.projectId !== input.access.projectId) {
 		throw new Error(
@@ -473,12 +582,17 @@ async function prepareWithRegistry(
 	/* The mode's carrier and its row and mode verdicts, over this one
 	 * snapshot. The selection findings are read only once the document's own
 	 * verdict has passed. */
+	let assignedChoices:
+		| Awaited<ReturnType<typeof verifyAssignedChoices>>
+		| undefined;
 	const buildCarrier = () =>
 		exportCarrierFindings({
 			doc: input.doc,
 			mode: input.mode,
 			manualLookupInstaller: input.manualLookupInstaller,
 			fixtureData,
+			verifiedSources,
+			assignedChoiceFindings: assignedChoices?.findings,
 			assignments: assignment?.owners,
 			restoreTableIds: new Set(restoreIds),
 			...(input.lookupTarget !== undefined && {
@@ -486,6 +600,7 @@ async function prepareWithRegistry(
 			}),
 			...(input.jsonDestinationTableIds !== undefined && {
 				jsonDestinationTableIds: input.jsonDestinationTableIds,
+				retainedJsonTableIds: input.retainedJsonTableIds,
 			}),
 			...(input.workbookLookupTags !== undefined && {
 				workbookLookupTags: input.workbookLookupTags,
@@ -496,20 +611,22 @@ async function prepareWithRegistry(
 			? buildCarrier()
 			: undefined;
 	const compiledFixtures = ccZCarrier?.lookupWire?.fixtures;
-	const ccZBudget =
-		compiledFixtures && lookupSnapshot.streamedTables
-			? plannedLookupFixtureBudget(
-					compiledFixtures,
-					lookupSnapshot.streamedTables,
-				)
-			: undefined;
-	if (ccZBudget) {
-		const findings = lookupFixtureBudgetFindings(ccZBudget);
-		if (findings.length) return { ok: false, violations: findings };
-	}
 	const actor = lookupSnapshot.streamedTables?.size
 		? input.archiveActor?.()
 		: undefined;
+	const configuredChoiceTarget = input.assignedChoiceTarget
+		? {
+				server: input.assignedChoiceTarget.creds.server,
+				domain: input.assignedChoiceTarget.domain,
+			}
+		: assignmentAccess?.target;
+	const audienceChoiceTables =
+		configuredChoiceTarget &&
+		assignedChoiceSources(
+			input.doc,
+			lookupSnapshot.definitions,
+			configuredChoiceTarget,
+		);
 	const streamed = await prepareArchiveTables(
 		input.doc,
 		lookupSnapshot,
@@ -520,7 +637,18 @@ async function prepareWithRegistry(
 			documentRevision: input.compiledAtSeq,
 			projectRevision: lookupSnapshot.projectRevision,
 		},
-		input.mode === "hq-upload",
+		input.mode,
+		assignmentAccess && assignment?.owners.size
+			? (tx) =>
+					authorizeAssignmentExport(
+						tx,
+						assignmentAccess.scope,
+						assignmentAccess.grant,
+						assignmentAccess.target,
+						assignmentAccess.purpose,
+					)
+			: undefined,
+		audienceChoiceTables,
 	);
 	if (streamed.issues.length) return { ok: false, violations: streamed.issues };
 	const continuedJson = [...streamed.tables.values()].filter(
@@ -535,17 +663,10 @@ async function prepareWithRegistry(
 					[...streamed.tables.values()].filter(
 						(table) => !continuedJson.includes(table),
 					),
+					assignment?.owners,
 				);
-	const pagedJsonRows = new Map<
-		LookupTableId,
-		{
-			rows: readonly PagedLookupJsonRow[];
-			bytes: number;
-		}
-	>();
+	const pagedJsonRows = new Map<LookupTableId, PagedLookupJsonRows>();
 	const pagedJsonTables: LookupTableWireNaming[] = [];
-	let remainingRows = PAGED_LOOKUP_JSON_ROWS;
-	let remainingBytes = PAGED_LOOKUP_JSON_BYTES;
 	const blocked: ValidationError[] = [];
 	for (const { table, carrier, runtimeValueTooLong } of [
 		...workbookPlan.alternatives,
@@ -573,16 +694,16 @@ async function prepareWithRegistry(
 			blocked.push(lookupRuntimeValueFinding(definition));
 			continue;
 		}
-		if (jsonAllowed && carrier.kind === "json" && !inWorkbook) {
-			const staged = await stagePagedLookupJson(table, tableNaming, {
-				rows: remainingRows,
-				bytes: remainingBytes,
-			});
+		if (
+			jsonAllowed &&
+			!inWorkbook &&
+			(carrier.kind === "json" ||
+				(direct && input.retainedJsonTableIds?.has(definition.id)))
+		) {
+			const staged = await stagePagedLookupJson(table, tableNaming);
 			if (!("issue" in staged)) {
 				pagedJsonTables.push(tableNaming);
 				pagedJsonRows.set(definition.id, staged);
-				remainingRows -= staged.rows.length;
-				remainingBytes -= staged.bytes;
 				continue;
 			}
 			if (staged.problem === "runtime-value-length") {
@@ -617,6 +738,62 @@ async function prepareWithRegistry(
 	}
 	if (blocked.length) return { ok: false, violations: blocked };
 
+	let choiceTarget = input.assignedChoiceTarget;
+	let recheckChoices = input.beforeLookupRead;
+	const hasAssignedChoices = (target: LookupTarget) =>
+		!!assignment?.destinations.size ||
+		lookupSnapshot.definitions.some(
+			({ hq }) =>
+				hq?.managedBy === "commcare-hq" &&
+				hq.server === target.server &&
+				hq.domain === target.domain &&
+				hq.source?.distribution === "assigned",
+		);
+	if (
+		!choiceTarget &&
+		assignmentAccess &&
+		hasAssignedChoices(assignmentAccess.target)
+	) {
+		const { scope, grant, target, purpose } = assignmentAccess;
+		const connection = await getHqCredentials(scope.actorUserId, target.domain);
+		if (!connection.ok || connection.creds.server !== target.server)
+			return dataAccessLost();
+		choiceTarget = { creds: connection.creds, domain: target.domain };
+		recheckChoices = async () => {
+			await input.beforeLookupRead?.();
+			await withAppTx((tx) =>
+				authorizeAssignmentExport(
+					tx,
+					scope,
+					grant,
+					target,
+					purpose,
+					connection.connectionDigest,
+				),
+			);
+		};
+	}
+	if (
+		choiceTarget &&
+		hasAssignedChoices({
+			server: choiceTarget.creds.server,
+			domain: choiceTarget.domain,
+		})
+	) {
+		await recheckChoices?.();
+		const { creds, domain, appId } = choiceTarget;
+		assignedChoices = await verifyAssignedChoices({
+			doc: input.doc,
+			snapshot: lookupSnapshot,
+			creds,
+			domain,
+			targetAppId: appId,
+			owned: assignment?.destinations ?? new Map(),
+			workbooks: streamed.tables,
+		});
+		await recheckChoices?.();
+	}
+
 	const carrier = ccZCarrier ?? buildCarrier();
 	const {
 		naming,
@@ -645,20 +822,20 @@ async function prepareWithRegistry(
 		return { ok: false, violations: carrier.selectionFindings };
 	}
 
-	if (ccZBudget) {
-		const { budget, incomplete, runtimeValueTable } =
-			await measureStreamedLookupFixtures(
-				ccZBudget,
-				[...streamed.tables.values()],
-				true,
-			);
+	if (compiledFixtures && lookupSnapshot.streamedTables) {
+		const { runtimeValueTable } = await measureStreamedLookupFixtures(
+			plannedLookupFixtureBudget(
+				compiledFixtures,
+				lookupSnapshot.streamedTables,
+			),
+			[...streamed.tables.values()],
+			true,
+		);
 		if (runtimeValueTable)
 			return {
 				ok: false,
 				violations: [lookupRuntimeValueFinding(runtimeValueTable)],
 			};
-		const findings = lookupFixtureBudgetFindings(budget, incomplete);
-		if (findings.length) return { ok: false, violations: findings };
 	}
 
 	/* Bytes are resolved only after the complete boundary succeeds. All three
@@ -675,6 +852,14 @@ async function prepareWithRegistry(
 		ok: true,
 		prepared: {
 			mode: input.mode,
+			...(assignedChoices?.delivery.size && {
+				assignedChoiceDelivery: assignedChoices.delivery,
+			}),
+			...(assignedChoices?.nativeLimits.size && {
+				assignedChoiceNativeLimits: [
+					...assignedChoices.nativeLimits.values(),
+				].flat(),
+			}),
 			...((assignment || restoreWitness) && {
 				assignmentWitness: assignment?.witness ?? restoreWitness,
 			}),
@@ -710,6 +895,43 @@ export function prepareExportBoundary(
 	input: PrepareExportBoundaryInput,
 ): Promise<PrepareExportBoundaryResult> {
 	return prepareWithRegistry(input, PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS);
+}
+
+/** Before adopting a later HQ edit, its newly referenced tables are still
+ * pending the app commit. Read every other dependency from the Project; the
+ * commit rechecks each pending table's identity and revisions under lock. */
+export function prepareHqChangeBoundary(
+	input: PrepareExportBoundaryInput,
+	pending: LookupFixtureDataSnapshot,
+): Promise<PrepareExportBoundaryResult> {
+	if (
+		pending.projectId !== input.access.projectId ||
+		input.mode !== "hq-upload"
+	)
+		throw new Error(
+			"The pending tables must belong to the Project bringing in the HQ edit.",
+		);
+	const byId = new Map(pending.definitions.map((table) => [table.id, table]));
+	return prepareWithRegistry(input, PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS, {
+		...PRODUCTION_READS,
+		async lookupFixtureData(scope, ids, mode) {
+			const live = await PRODUCTION_READS.lookupFixtureData(
+				scope,
+				ids.filter((id) => !byId.has(id)),
+				mode,
+			);
+			const definitions = [...live.definitions];
+			const rowsByTable = new Map(live.rowsByTable);
+			for (const id of ids) {
+				const definition = byId.get(id);
+				if (!definition) continue;
+				definitions.push(definition);
+				const rows = pending.rowsByTable.get(id);
+				if (rows) rowsByTable.set(id, rows);
+			}
+			return { ...live, definitions, rowsByTable };
+		},
+	});
 }
 
 /**

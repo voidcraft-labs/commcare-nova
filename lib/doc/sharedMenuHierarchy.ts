@@ -32,7 +32,10 @@ export function withListedMenuHierarchy(
 	const menus = new Map(
 		Object.values(doc.modules).map((menu) => [menu.uuid, menu]),
 	);
+	// HQ reconciles the menus listing the old and new parents when an owning
+	// child moves. A shortcut listing the moved menu itself keeps its route.
 	const changed = new Set<Uuid>();
+	const sourceChanged = new Set<Uuid>();
 	const removing = new Set<Uuid>();
 	const explicit = new Set<Uuid>();
 	for (const mutation of authored) {
@@ -52,7 +55,6 @@ export function withListedMenuHierarchy(
 				explicit.add(menu.uuid);
 				menus.delete(menu.uuid);
 				if (!menu.formsFromMenu) {
-					changed.add(menu.uuid);
 					if (menu.parentModuleUuid) changed.add(menu.parentModuleUuid);
 				}
 				break;
@@ -67,7 +69,6 @@ export function withListedMenuHierarchy(
 					break;
 				explicit.add(menu.uuid);
 				if (!menu.formsFromMenu) {
-					changed.add(menu.uuid);
 					if (menu.parentModuleUuid) changed.add(menu.parentModuleUuid);
 					if (mutation.parentModuleUuid) changed.add(mutation.parentModuleUuid);
 				}
@@ -83,7 +84,8 @@ export function withListedMenuHierarchy(
 				const source = mutation.patch.formsFromMenu;
 				menus.set(menu.uuid, { ...menu, formsFromMenu: source ?? undefined });
 				explicit.add(menu.uuid);
-				if (source) changed.add(source.menuUuid);
+				if (source?.menuUuid !== menu.formsFromMenu?.menuUuid)
+					sourceChanged.add(menu.uuid);
 				break;
 			}
 		}
@@ -132,7 +134,12 @@ export function withListedMenuHierarchy(
 	for (const route of menus.values()) {
 		const owner =
 			route.formsFromMenu && menus.get(route.formsFromMenu.menuUuid);
-		if (!owner || owner.formsFromMenu || !changed.has(owner.uuid)) continue;
+		if (
+			!owner ||
+			owner.formsFromMenu ||
+			!(changed.has(owner.uuid) || sourceChanged.has(route.uuid))
+		)
+			continue;
 		const held = new Set(
 			[...menus.values()]
 				.filter((menu) => menu.parentModuleUuid === route.uuid)
@@ -204,12 +211,27 @@ export function changeListedMenuSource(
 			message: "This submenu follows the source chosen in its parent menu.",
 		};
 	if (previousUuid === nextUuid) return { ok: true, mutations: [] };
-	const links = route.formsFromMenu.entryPoints ?? [];
-	if (links.length)
-		return {
-			ok: false,
-			message: `Remove the form links ${links.map((row) => row.entryPoint.id).join(", ")} from “${route.name}” before choosing a different source.`,
-		};
+	const routes = [
+		route,
+		...Object.values(doc.modules).filter(
+			(menu) => menu.parentModuleUuid === routeUuid,
+		),
+	];
+	for (const menu of routes) {
+		const formLinks = menu.formsFromMenu?.entryPoints ?? [];
+		const linkIds = [
+			...(menu.uuid !== routeUuid && menu.entryPoint
+				? [menu.entryPoint.id]
+				: []),
+			...formLinks.map((row) => row.entryPoint.id),
+		];
+		if (linkIds.length > 0)
+			return {
+				ok: false,
+				message: `Remove the links ${linkIds.join(", ")} from “${menu.name}” before choosing a different source.`,
+			};
+	}
+
 	const mutations: Mutation[] = [];
 	if (route.parentModuleUuid !== source.parentModuleUuid)
 		mutations.push({

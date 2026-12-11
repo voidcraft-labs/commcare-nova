@@ -101,14 +101,7 @@ export function readSharedFormMenus(
 		const listed = (children.get(route.uniqueId) ?? []).filter(
 			(child) => child.docType === "ShadowModule",
 		);
-		const ownParent = json.peek("root_module_id") || null;
-		const parent =
-			typeof ownParent === "string" ? byId.get(ownParent) : undefined;
-		const ownerParent = owner.json.peek("root_module_id") || null;
 		if (
-			(parent?.docType !== "ShadowModule" &&
-				(ownParent === null || parent) &&
-				ownParent !== ownerParent) ||
 			expected.some(
 				(child) =>
 					listed.filter(

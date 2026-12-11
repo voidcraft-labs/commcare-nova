@@ -277,6 +277,10 @@ def app_reads(authoring, app_id, credential):
             lambda: operations.project_spaces_read(state, credential, feature_flag=toggles.FOLLOWUP_FORMS_AS_CASE_LIST_FORM.slug),
         ),
         (
+            "projectSpaces:advancedCaseSearch",
+            lambda: operations.project_spaces_read(state, credential, feature_flag=toggles.CASE_SEARCH_ADVANCED.slug),
+        ),
+        (
             "projectSpaces:flagged",
             lambda: operations.project_spaces_read(
                 state, credential, feature_flag=toggles.SAVE_ONLY_EDITED_FORM_FIELDS.slug
@@ -288,7 +292,34 @@ def app_reads(authoring, app_id, credential):
     with authoring.step("reads", b"source-factories"):
         for path, answer in operations.source_factory_answers(state, app_id, credential, found["source"]):
             found[f"factory:{path}"] = answer
+        # The lane's own check of a grouped menu with a child menu reads HQ's built suite
+        # (``manifest_value_classes.child_menu_reading_an_unchosen_grouped_root_case``), which Nova's reader never
+        # asks for, so ``keep_answers`` keeps it nowhere.
+        path = f"/a/{state.domain}/apps/download/{app_id}/suite.xml"
+        if f"factory:{path}" not in found and grouped_menu_with_a_child(found["source"]):
+            found[f"factory:{path}"] = operations.client_request(state, "GET", path, credential=credential)
     return found
+
+
+def grouped_menu_with_a_child(source) -> bool:
+    """Whether an app source answer holds a module whose case list groups its tiles
+    (``models/modules.py::ModuleBase.has_grouped_tiles``: a tile template and an ``index_identifier``) and a module
+    whose ``root_module_id`` names it, which HQ's build gives the root's first form's datums
+    (``entries.py::EntriesHelper.add_parent_datums``)."""
+    if source.status != 200:
+        return False
+    supplied = json.loads(source.body)
+    if supplied.get("use_custom_suite"):
+        return False
+    modules = [module for module in supplied.get("modules") or [] if isinstance(module, dict)]
+    grouped = set()
+    for module in modules:
+        short = (module.get("case_details") or {}).get("short") or {}
+        group = short.get("case_tile_group") or {}
+        if short.get("case_tile_template") and isinstance(group, dict) and group.get("index_identifier"):
+            grouped.add(module.get("unique_id"))
+    grouped.discard(None)
+    return any(module.get("root_module_id") in grouped for module in modules)
 
 
 def project_data_reads(authoring, app_id, credential):
@@ -300,17 +331,20 @@ def project_data_reads(authoring, app_id, credential):
     state = authoring.state
     found = {}
     with authoring.step("reads", b"lookupTables"):
-        found["lookupTables"] = operations.lookup_tables_read(state, credential)
-    tables = _body(found["lookupTables"]).get("objects", []) if found["lookupTables"].status == 200 else []
+        found["lookupTables"], pages, tables = operations.lookup_pages(state, credential)
+        found.update(pages)
     for table in tables:
         with authoring.step("reads", f"fixtureRows:{table['tag']}".encode()):
-            listed = operations.fixture_rows_read(state, table["id"], credential)
+            listed, pages, rows = operations.lookup_pages(state, credential, table["id"])
+            found.update(pages)
             found[f"fixtureRows:{table['tag']}"] = listed
-        rows = _body(listed).get("objects", []) if listed.status == 200 else []
         for name, resource, remote_id in operations.lookup_detail_targets(table, rows):
             key = f"{name}:{remote_id}"
             with authoring.step("reads", key.encode()):
                 found[key] = operations.lookup_detail_read(state, resource, remote_id, credential)
+    if any(table.get("is_global") for table in tables):
+        with authoring.step("reads", b"workerRestore"):
+            found["workerRestore"] = operations.global_lookup_restore(state, credential)
     with authoring.step("reads", b"locationTypes"):
         found["locationTypes"] = operations.location_types_read(state, credential)
     with authoring.step("reads", b"locations"):
@@ -318,6 +352,58 @@ def project_data_reads(authoring, app_id, credential):
     with authoring.step("reads", b"locationsV1"):
         found["locationsV1"] = operations.location_external_ids_read(state, credential)
     return found, media_reads(authoring, app_id, credential)
+
+
+def assigned_choice_reads(authoring, app_id, table_list):
+    """Retain exactly what the publisher reads to validate worker choices."""
+    from urllib.parse import urlencode
+
+    from corehq.apps.users.util import normalize_username
+
+    from proof.hq import operations
+
+    if table_list.status != 200:
+        return None
+    assigned = [table for table in _body(table_list)["objects"] if not table["is_global"]]
+    if not assigned:
+        return None
+    state = authoring.state
+    username = "matrix-lookup-publisher@example.org"
+    with authoring.step("assigned-choice-publisher"):
+        credential = operations.seed_api_user(
+            state, username, edit_data=True, mobile_access=True,
+            edit_commcare_users=True, view_commcare_users=True, edit_web_users=True,
+        )
+    root = f"/a/{state.domain}"
+    answers = {}
+
+    def get(path, status=200):
+        with authoring.step("assigned-choice-reads", path.encode()):
+            answer = operations.api_request(state, "GET", path, credential=credential)
+        assert answer.status == status, (path, answer.retained())
+        answers[path] = answer.retained()
+        return answer
+
+    # The test project is small. The live directory lets Nova reach the
+    # real worker directly even when the mobile Search index has not caught up.
+    page = _body(get(f"{root}/api/web-user/v1/?limit=100"))
+    assert page["meta"]["next"] is None
+    directory = _body(get(f"{root}/api/domain_usernames/v1/?limit=1000"))
+    assert directory["meta"]["next"] is None
+    found_worker = False
+    for row in directory["objects"]:
+        if "@" in row["user_name"]:
+            break
+        found_worker = True
+        rejected = _body(get(f"{root}/api/user/v1/{row['user_id']}/", status=400))
+        assert "empty attribute 'email'" in rejected["error"]
+        worker_name = normalize_username(row["user_name"], state.domain)
+        query = urlencode({"as": worker_name, "overwrite_cache": "true"})
+        get(f"{root}/phone/restore/?{query}")
+    assert found_worker
+    for table in assigned:
+        get(f"{root}/api/lookup_table/v1/{table['id']}/")
+    return {"appId": app_id, "domain": state.domain, "username": username, "answers": answers}
 
 
 def media_reads(authoring, app_id, credential):
@@ -363,9 +449,12 @@ def reading_input(app_id_answers, project_answers, media, base, *, claims) -> di
             "all": app_id_answers["projectSpaces:all"].retained(),
             "flagged": app_id_answers["projectSpaces:flagged"].retained(),
             "caseListActions": app_id_answers["projectSpaces:caseListActions"].retained(),
+            **({"advancedCaseSearch": app_id_answers["projectSpaces:advancedCaseSearch"].retained()}
+               if "projectSpaces:advancedCaseSearch" in app_id_answers else {}),
         },
         "projectData": {
             "lookupTables": project_answers["lookupTables"].retained(),
+            **({"workerRestore": project_answers["workerRestore"]} if "workerRestore" in project_answers else {}),
             "lookupDefinitions": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("lookupDefinition:")},
             "fixtureDetails": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("fixtureDetail:")},
             "fixtureRows": {
@@ -387,6 +476,10 @@ def reading_input(app_id_answers, project_answers, media, base, *, claims) -> di
         "identity": "mint",
         "claims": claims,
     }
+    pages = {key: answer.retained() for key, answer in project_answers.items()
+             if key.startswith(("lookup-page-", "fixture-page-"))}
+    if pages:
+        found["projectData"]["lookupPages"] = pages
     if base.declaration is not None:
         found["declaration"] = base.declaration.as_json()
     if base.owner_rule_choices:
@@ -481,6 +574,16 @@ def not_read_message(base_id, answer, kept) -> str:
     )
 
 
+# Each project-data answer ``keep_answers`` retains under its own name, as ``(answer, file name)``.
+PROJECT_ANSWER_FILES = (
+    ("lookupTables", "lookup-tables"),
+    ("workerRestore", "worker-restore"),
+    ("locationTypes", "location-types"),
+    ("locations", "locations"),
+    ("locationsV1", "locations-v1"),
+)
+
+
 def keep_answers(retained, answers, project_answers, media, asked=None):
     """HQ's answers kept under ``retained``: the source, application and version always, and each other answer
     where ``asked`` names it (every one where ``asked`` is None)."""
@@ -504,18 +607,17 @@ def keep_answers(retained, answers, project_answers, media, asked=None):
         retained.keep("project-spaces-flag", answers["projectSpaces:flagged"])
     if wanted("projectSpaces:caseListActions"):
         retained.keep("project-spaces-case-list-actions", answers["projectSpaces:caseListActions"])
-    for name, file_name in (
-        ("lookupTables", "lookup-tables"),
-        ("locationTypes", "location-types"),
-        ("locations", "locations"),
-        ("locationsV1", "locations-v1"),
-    ):
+    if wanted("projectSpaces:advancedCaseSearch"):
+        retained.keep("project-spaces-advanced-case-search", answers["projectSpaces:advancedCaseSearch"])
+    for name, file_name in PROJECT_ANSWER_FILES:
         if name in project_answers and (wanted(name) or (name == "locationsV1" and wanted("locations"))):
             retained.keep(file_name, project_answers[name])
     for name, read in sorted(project_answers.items()):
         for kind, prefix in (("lookupDefinition:", "lookup-definition-"), ("fixtureDetail:", "fixture-detail-")):
             if name.startswith(kind) and wanted(name):
                 retained.keep(prefix + name[len(kind):], read)
+        if name.startswith(("lookup-page-", "fixture-page-")) and wanted(name):
+            retained.keep(name, read)
         if name.startswith("fixtureRows:") and wanted(name):
             retained.keep(lane_input.fixture_rows_stem(name.split(":", 1)[1]), read)
     read_rows = [row for row, _ in media if wanted(f"media:{row['path']}")]
@@ -569,6 +671,9 @@ def retain(authoring, base, app_id, credential, core_runner) -> Retained:
             )
         answers = app_reads(authoring, app_id, credential)
         project_answers, media = project_data_reads(authoring, app_id, credential)
+        choices = assigned_choice_reads(authoring, app_id, project_answers["lookupTables"])
+        if choices is not None:
+            retained.keep("assigned-choice-reads", choices)
 
         (answer,) = run_bundle(
             [
@@ -616,13 +721,17 @@ class VariantOutcome:
     """What one variant's making and reading gave: the exception HQ raised making its change (its class name), or
     else whether HQ's source read serves each set-json value, HQ's own answers, and the bundle's answer."""
 
-    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=()):
+    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=(), address_options=None,
+                 lookup_fields=(), base_lookup_fields=()):
         self.variant = variant
         self.raised = raised
         self.unserved = tuple(unserved)
         self.answers = answers
         self.answer = answer
         self.base_source = base_source
+        self.address_options = address_options or {}
+        self.lookup_fields = lookup_fields
+        self.base_lookup_fields = base_lookup_fields
         # The row's holds as the bundle was asked them, keyed by app or the entity's external key.
         self.holds = tuple(holds)
 
@@ -702,7 +811,7 @@ def served_ids(base_source, source):
 def hold_key(key, base_source, application=None) -> str:
     """A ``holds`` fragment's key as the bundle reads it, the external key's text (``identity.ts::externalKeyText``,
     ``JSON.stringify`` of ``[kind, ...parts]``): text as written, or a list whose menu references
-    (``{"$menu": m}``) are the id HQ keeps for the base's menu at that position, whose ``xmlns`` references
+    (``{"$menu": m}``) are the id HQ keeps for the base's menu at that position (or the served menu appended by this change), whose ``xmlns`` references
     (``{"$xmlns": [m, f]}``) the ``xmlns`` of the base's form there, so the key names the same entity however often
     the base is authored again, and whose form references (``{"$form": [m, f]}``) the real id the variant's own
     application resource (``application``) serves for the form at that position. A shared entry holds no
@@ -715,6 +824,8 @@ def hold_key(key, base_source, application=None) -> str:
     base = ids_at(base_source)
 
     def resolve(kind, position):
+        if kind == "menu" and position[0] >= len(base_source["modules"]) and application is not None:
+            return ids_at(application)(kind, position)
         if kind != "form":
             return base(kind, position)
         if application is None:
@@ -815,8 +926,17 @@ def read_variant(authoring, base, app_id, credential, variant, kept) -> VariantO
     if held:
         request["holds"] = held
     (answer,) = run_bundle([request])
+    from proof.checks.lookup_parity import address_receiver_options, observed_lookup_field_names
+    lookup_fields = base_lookup_fields = ()
+    relevant = {variant.entry, variant.finding_entry, *(part["entry"] for part in variant.composed())}
+    if "case-search/choice-nodes-from-a-missing-lookup-column" in relevant:
+        lookup_fields = observed_lookup_field_names(request["input"]["projectData"])
+        base_data = reading_input(kept.answers, kept.project_answers, (), base, claims="full")["projectData"]
+        base_lookup_fields = observed_lookup_field_names(base_data)
     return VariantOutcome(
-        variant, unserved=unserved, answers=answers, answer=answer, base_source=base_source, holds=held
+        variant, unserved=unserved, answers=answers, answer=answer, base_source=base_source, holds=held,
+        address_options=address_receiver_options(source, request["input"].get("projectData")),
+        lookup_fields=lookup_fields, base_lookup_fields=base_lookup_fields,
     )
 
 

@@ -3,11 +3,13 @@
  * browser worker cannot share those main-realm modules, so pulling the barrel
  * here duplicates hundreds of kilobytes that evaluation never reaches. */
 import { parser } from "@/lib/commcare/xpath/parser";
+import type { LookupChoice } from "../engine/types";
 import {
 	ASYNC_XPATH_FUNCTIONS,
 	evaluateAsync,
 	evaluateRuntimeAsync,
 } from "./asyncEvaluator";
+import { projectChoices } from "./choiceRows";
 import { xpathToString } from "./coerce";
 import { initializationContextNode } from "./initializationContext";
 import { javaRosaSleep } from "./javaRosaSleep";
@@ -15,6 +17,7 @@ import {
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
 	type XPathInstance,
+	XPathInvalidCaseOpenedDateError,
 	XPathInvalidPathError,
 	type XPathNode,
 	XPathNodesetCardinalityError,
@@ -28,9 +31,9 @@ import {
 import {
 	XPATH_WORKER_BUILD_ID,
 	XPATH_WORKER_PROTOCOL_VERSION,
-	type XPathEmptyInstanceRefusal,
 	type XPathRuntimeErrorCode,
 	type XPathRuntimeFailureReason,
+	type XPathWorkerDataRefusal,
 	type XPathWorkerEvaluateRequest,
 	type XPathWorkerInstanceSnapshot,
 	type XPathWorkerNodeAddress,
@@ -86,8 +89,23 @@ interface XPathWorkerNodesetValues {
 	readonly values: readonly string[];
 }
 
+interface WorkerChoices {
+	readonly kind: "choice-rows";
+	readonly choices: readonly LookupChoice[];
+}
+type WorkerValue = XPathValue | XPathWorkerNodesetValues | WorkerChoices;
+
+function isWorkerChoices(value: WorkerValue): value is WorkerChoices {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"kind" in value &&
+		value.kind === "choice-rows"
+	);
+}
+
 function isWorkerNodesetValues(
-	value: XPathValue | XPathWorkerNodesetValues,
+	value: WorkerValue,
 ): value is XPathWorkerNodesetValues {
 	return (
 		"kind" in Object(value) &&
@@ -98,10 +116,7 @@ function isWorkerNodesetValues(
 export type XPathWorkerEvaluator = (
 	request: XPathWorkerEvaluateRequest,
 	tools: XPathWorkerEvaluationTools,
-) =>
-	| XPathValue
-	| XPathWorkerNodesetValues
-	| Promise<XPathValue | XPathWorkerNodesetValues>;
+) => WorkerValue | Promise<WorkerValue>;
 
 export interface XPathWorkerDispatcher {
 	handleMessage(message: XPathWorkerRequest): void;
@@ -140,6 +155,13 @@ class WorkerXPathInstance implements XPathInstance {
 }
 
 class WorkerXPathNode implements XPathNode {
+	readonly invalidCaseOpenedDate?: true;
+	readonly fixtureSourceIndex?: number;
+	readonly fixtureIndexOnlyQuery?: boolean;
+	readonly indexedFixtureFields?: readonly string[];
+	readonly plainFixtureElement?: true;
+	readonly fixedFixtureTemplate?: true;
+	readonly strictAttributeTemplate?: true;
 	readonly instanceId: string | null;
 	readonly path: string;
 	readonly name: string;
@@ -162,8 +184,15 @@ class WorkerXPathNode implements XPathNode {
 	) {
 		this.instanceId = instance.id;
 		this.path = snapshot.path;
+		this.invalidCaseOpenedDate = snapshot.invalidCaseOpenedDate;
 		this.name = snapshot.name;
 		this.kind = snapshot.kind;
+		this.plainFixtureElement = snapshot.plainFixtureElement;
+		this.fixedFixtureTemplate = snapshot.fixedFixtureTemplate;
+		this.strictAttributeTemplate = snapshot.strictAttributeTemplate;
+		this.fixtureSourceIndex = snapshot.fixtureSourceIndex;
+		this.fixtureIndexOnlyQuery = snapshot.fixtureIndexOnlyQuery;
+		this.indexedFixtureFields = snapshot.indexedFixtureFields;
 		this.multiplicity = snapshot.multiplicity;
 		this.scalar = deserializeXPathWorkerValue(snapshot.value);
 		this.relevant = snapshot.relevant;
@@ -231,7 +260,9 @@ class WorkerXPathNode implements XPathNode {
 		return {
 			name,
 			path,
+			invalidCaseOpenedDate: this.invalidCaseOpenedDate,
 			kind: this.kind,
+			strictAttributeTemplate: this.strictAttributeTemplate,
 			multiplicity: 0,
 			value: serializeXPathWorkerValue(this.scalar),
 			relevant: this.relevant,
@@ -288,6 +319,10 @@ class WorkerXPathNode implements XPathNode {
 	}
 
 	hasChildTemplate(name?: string): boolean {
+		if (this.fixedFixtureTemplate)
+			return name === undefined || name === "*"
+				? this.childTemplateNamesSet.size > 0
+				: this.childTemplateNamesSet.has(name);
 		return (
 			(name === undefined || name === "*"
 				? this.childTemplateNamesSet.size > 0
@@ -304,6 +339,10 @@ class WorkerXPathNode implements XPathNode {
 	}
 
 	hasAttributeTemplate(name?: string): boolean {
+		if (this.fixedFixtureTemplate)
+			return name === undefined || name === "*"
+				? this.attributeTemplateNamesSet.size > 0
+				: this.attributeTemplateNamesSet.has(name);
 		return (
 			(name === undefined || name === "*"
 				? this.attributeTemplateNamesSet.size > 0
@@ -332,7 +371,7 @@ function safeError(
 	request: XPathWorkerEvaluateRequest,
 	code: XPathRuntimeErrorCode,
 	reason?: XPathRuntimeFailureReason,
-	refusal?: XPathEmptyInstanceRefusal,
+	refusal?: XPathWorkerDataRefusal,
 ): XPathWorkerResponse {
 	return {
 		protocolVersion: XPATH_WORKER_PROTOCOL_VERSION,
@@ -357,16 +396,21 @@ function safeError(
 
 class XPathWorkerEvaluationFailure extends Error {
 	readonly reason: XPathRuntimeFailureReason;
-	readonly refusal: XPathEmptyInstanceRefusal | undefined;
+	readonly refusal: XPathWorkerDataRefusal | undefined;
 
 	constructor(reason: XPathRuntimeFailureReason, cause: unknown) {
 		super("The XPath worker evaluation failed.", { cause });
 		this.name = "XPathWorkerEvaluationFailure";
 		this.reason = reason;
 		this.refusal =
-			cause instanceof XPathInvalidPathError && cause.missedIn !== null
-				? { instanceId: cause.missedIn }
-				: undefined;
+			cause instanceof XPathInvalidCaseOpenedDateError
+				? { kind: "invalid-case-opened-date" }
+				: cause instanceof XPathInvalidPathError && cause.missedIn !== null
+					? {
+							instanceId: cause.missedIn,
+							...(cause.missingInstance && { missingInstance: true }),
+						}
+					: undefined;
 	}
 }
 
@@ -401,11 +445,23 @@ function classifyWorkerFailure(
  * expressions. The async companion delegates wholly synchronous subtrees to
  * the existing evaluator.
  */
+function workerSecondaryInstances(
+	snapshots: readonly XPathWorkerInstanceSnapshot[] = [],
+): Map<string | null, WorkerXPathInstance> {
+	const instances = new Map<string | null, WorkerXPathInstance>();
+	for (const snapshot of snapshots) {
+		const instance = new WorkerXPathInstance(snapshot);
+		instances.set(snapshot.id, instance);
+		for (const alias of snapshot.aliases ?? []) instances.set(alias, instance);
+	}
+	return instances;
+}
+
 export async function evaluateXPathWorkerRequest(
 	request: XPathWorkerEvaluateRequest,
 	tools: XPathWorkerEvaluationTools,
 	worldCache?: XPathWorkerEvaluationWorldCache,
-): Promise<XPathValue | XPathWorkerNodesetValues> {
+): Promise<WorkerValue> {
 	let phase: XPathRuntimeFailureReason["phase"] = "world";
 	try {
 		const requestedWorldKey = request.instances.worldKey;
@@ -417,12 +473,7 @@ export async function evaluateXPathWorkerRequest(
 					main: request.instances.main
 						? new WorkerXPathInstance(request.instances.main)
 						: undefined,
-					secondary: new Map(
-						(request.instances.secondary ?? []).map((snapshot) => {
-							const instance = new WorkerXPathInstance(snapshot);
-							return [snapshot.id, instance] as const;
-						}),
-					),
+					secondary: workerSecondaryInstances(request.instances.secondary),
 				};
 				if (worldCache !== undefined) worldCache.world = world;
 			} else if (world?.key !== requestedWorldKey) {
@@ -438,12 +489,7 @@ export async function evaluateXPathWorkerRequest(
 				: world?.main;
 		const secondary =
 			requestedWorldKey === undefined
-				? new Map(
-						(request.instances.secondary ?? []).map((snapshot) => {
-							const instance = new WorkerXPathInstance(snapshot);
-							return [snapshot.id, instance] as const;
-						}),
-					)
+				? workerSecondaryInstances(request.instances.secondary)
 				: (world?.secondary ?? new Map());
 		const pathValues = new Map(
 			(request.instances.pathValues ?? []).map(({ path, value }) => [
@@ -512,6 +558,21 @@ export async function evaluateXPathWorkerRequest(
 				resolveNode(request.instances.originalContextNode),
 		};
 		phase = "evaluation";
+		if (typeof request.resultMode === "object") {
+			const nodes = await evaluateRuntimeAsync(request.source, context, tools);
+			const reads = projectChoices(nodes, context, request.resultMode);
+			let step = reads.next();
+			while (!step.done) {
+				tools.signal.throwIfAborted();
+				const value = await evaluateRuntimeAsync(
+					step.value.source,
+					step.value.context,
+					tools,
+				);
+				step = reads.next(xpathToString(value));
+			}
+			return { kind: "choice-rows", choices: step.value };
+		}
 		if (request.resultMode === "nodeset-values-or-scalar") {
 			const value = await evaluateRuntimeAsync(request.source, context, tools);
 			return isXPathNodeSet(value)
@@ -671,9 +732,11 @@ export function createXPathWorkerDispatcher(args: {
 						revision: request.revision,
 						profile: request.profile,
 						ok: true,
-						value: isWorkerNodesetValues(value)
-							? ""
-							: serializeXPathWorkerValue(value),
+						...(isWorkerChoices(value) ? { choices: value.choices } : {}),
+						value:
+							isWorkerChoices(value) || isWorkerNodesetValues(value)
+								? ""
+								: serializeXPathWorkerValue(value),
 						...(isWorkerNodesetValues(value)
 							? { nodesetValues: value.values }
 							: {}),

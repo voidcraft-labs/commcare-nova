@@ -1,5 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 import { coreNameTokens, storedNameTokens } from "./coreNameTokens";
+import { readHqSearchSyntax } from "./hqSearchSyntax";
 import { parser } from "./parser";
 
 interface Bounds {
@@ -12,7 +13,10 @@ export type FormSyntax = Bounds &
 		| { readonly kind: "number"; readonly value: number }
 		| {
 				readonly kind: "name";
+				/** The name test as written: `*` for any name, `ns:*` for a
+				 *  namespace wildcard. */
 				readonly name: string;
+				/** True for `*` and for `ns:*`; `anyNameTest` tells them apart. */
 				readonly wildcard: boolean;
 		  }
 		| {
@@ -52,6 +56,14 @@ export type FormSyntax = Bounds &
 		  }
 	);
 
+/** A `*` step that matches any child name. Core's
+ * XPathPathExpr.getReference addresses only this wildcard; a namespace
+ * wildcard such as `ns:*` is an XPathUnsupportedException there, so it is
+ * never read as "every child". */
+export function anyNameTest(node: FormSyntax): boolean {
+	return node.kind === "name" && node.wildcard && node.name === "*";
+}
+
 /** Core takes precisely one XPathStringLiteral as an instance path root
  * (XPathPathExpr.getReference): parentheses around the literal do not supply
  * another argument. Return the literal itself to retain its source span. */
@@ -67,6 +79,214 @@ export function literalInstanceId(
 	let argument = node.args[0];
 	while (argument.kind === "group") argument = argument.value;
 	return argument.kind === "string" ? argument : undefined;
+}
+
+function literalNumber(node: FormSyntax): number | undefined {
+	if (node.kind === "number") return node.value;
+	if (node.kind === "group") return literalNumber(node.value);
+	if (node.kind === "negative") {
+		const value = literalNumber(node.value);
+		return value === undefined ? undefined : -value;
+	}
+	return undefined;
+}
+
+/** Decide literal conditions that JavaRosa evaluates the same way for every worker. */
+export function staticBoolean(node: FormSyntax): boolean | undefined {
+	if (node.kind === "group") return staticBoolean(node.value);
+	if (node.kind === "string") return node.value.length > 0;
+	const number = literalNumber(node);
+	if (number !== undefined) return Math.abs(number) > 1e-12;
+	if (node.kind === "call") {
+		if (node.args.length === 0 && node.name === "true") return true;
+		if (node.args.length === 0 && node.name === "false") return false;
+		if (node.args.length === 1 && node.name === "not") {
+			const value = staticBoolean(node.args[0]);
+			return value === undefined ? undefined : !value;
+		}
+	}
+	if (node.kind !== "binary") return undefined;
+	if (node.op === "and" || node.op === "or") {
+		const left = staticBoolean(node.left);
+		if (left === undefined || left === (node.op === "or")) return left;
+		return staticBoolean(node.right);
+	}
+	const left = literalNumber(node.left);
+	const right = literalNumber(node.right);
+	if (left === undefined || right === undefined) return undefined;
+	switch (node.op) {
+		case "=":
+			return Math.abs(left - right) < 1e-12;
+		case "!=":
+			return !(Math.abs(left - right) < 1e-12);
+		case "<":
+			return left < right;
+		case "<=":
+			return left <= right;
+		case ">":
+			return left > right;
+		case ">=":
+			return left >= right;
+		default:
+			return undefined;
+	}
+}
+
+/** Every instance a companion expression has to read, before worker values
+ * can choose a branch or a collection can supply a row for a predicate. */
+export function alwaysReadLookupInstances(
+	node: FormSyntax,
+): ReadonlySet<string> {
+	const found = new Set<string>();
+	const visitBranches = (
+		args: readonly FormSyntax[],
+		index: number,
+		into: Set<string>,
+	): void => {
+		const condition = args[index];
+		if (index === args.length - 1) {
+			visit(condition, into);
+			return;
+		}
+		visit(condition, into);
+		const known = staticBoolean(condition);
+		if (known === true) visit(args[index + 1], into);
+		else if (known === false) visitBranches(args, index + 2, into);
+		else {
+			const chosen = new Set<string>();
+			const other = new Set<string>();
+			visit(args[index + 1], chosen);
+			visitBranches(args, index + 2, other);
+			for (const id of chosen) if (other.has(id)) into.add(id);
+		}
+	};
+	const visit = (part: FormSyntax, into: Set<string>): void => {
+		const id = literalInstanceId(part);
+		if (id !== undefined) {
+			into.add(id.value);
+			return;
+		}
+		switch (part.kind) {
+			case "group":
+			case "axis":
+			case "negative":
+				visit(part.value, into);
+				break;
+			case "child":
+				if (part.left) visit(part.left, into);
+				break;
+			case "filter":
+				visit(part.base, into);
+				break;
+			case "binary": {
+				visit(part.left, into);
+				const known = staticBoolean(part.left);
+				if (
+					part.op === "and"
+						? known === true
+						: part.op === "or"
+							? known === false
+							: true
+				)
+					visit(part.right, into);
+				break;
+			}
+			case "call": {
+				if (
+					(part.name === "if" && part.args.length === 3) ||
+					(part.name === "cond" &&
+						part.args.length >= 3 &&
+						part.args.length % 2 === 1)
+				)
+					visitBranches(part.args, 0, into);
+				else for (const argument of part.args) visit(argument, into);
+				break;
+			}
+		}
+	};
+	visit(node, found);
+	return found;
+}
+
+/** Every instance an expression can read when Core evaluates it: each one it
+ * names, in a predicate or a branch alike, except in a branch no worker can
+ * reach. Core evaluates `if` and `cond` lazily (`XPathIfFunc::evalBody`,
+ * `XPathCondFunc::evalBody`) and `and` / `or` short-circuit
+ * (`XPathBoolExpr::evalRaw`), and an instance path fails only when it is
+ * evaluated (`XPathPathExpr::eval`), so a read behind a literal condition
+ * that never chooses it is never made. */
+export function evaluableInstances(node: FormSyntax): ReadonlySet<string> {
+	const found = new Set<string>();
+	const visitBranches = (args: readonly FormSyntax[], index: number): void => {
+		const condition = args[index];
+		visit(condition);
+		if (index === args.length - 1) return;
+		const known = staticBoolean(condition);
+		if (known !== false) visit(args[index + 1]);
+		if (known !== true) visitBranches(args, index + 2);
+	};
+	const visit = (part: FormSyntax): void => {
+		const id = literalInstanceId(part);
+		if (id !== undefined) {
+			found.add(id.value);
+			return;
+		}
+		switch (part.kind) {
+			case "group":
+			case "axis":
+			case "negative":
+				visit(part.value);
+				break;
+			case "child":
+				if (part.left) visit(part.left);
+				visit(part.step);
+				break;
+			case "filter":
+				visit(part.base);
+				visit(part.where);
+				break;
+			case "binary": {
+				visit(part.left);
+				const known = staticBoolean(part.left);
+				if (
+					!(
+						(part.op === "and" && known === false) ||
+						(part.op === "or" && known === true)
+					)
+				)
+					visit(part.right);
+				break;
+			}
+			case "call": {
+				if (
+					(part.name === "if" && part.args.length === 3) ||
+					(part.name === "cond" &&
+						part.args.length >= 3 &&
+						part.args.length % 2 === 1)
+				)
+					visitBranches(part.args, 0);
+				else for (const argument of part.args) visit(argument);
+				break;
+			}
+		}
+	};
+	visit(node);
+	return found;
+}
+
+/** The root instance of a path, including paths which select descendants
+ * of a filtered row. The expression binder decides what each step reads. */
+export function rootInstance(node: FormSyntax): string | undefined {
+	switch (node.kind) {
+		case "group":
+			return rootInstance(node.value);
+		case "filter":
+			return rootInstance(node.base);
+		case "child":
+			return node.left && rootInstance(node.left);
+		default:
+			return literalInstanceId(node)?.value;
+	}
 }
 
 /** HQ's scanner requires the call's opening parenthesis immediately after
@@ -132,10 +352,12 @@ const storedNameParser = parser.configure({
 
 export function readFormSyntax(
 	source: string,
-	names: "runtime" | "stored-xml" = "runtime",
+	names: "runtime" | "stored-xml" | "hq-search" = "runtime",
 ): FormSyntaxResult {
+	if (names === "hq-search") return readHqSearchSyntax(source);
 	if (source.trim().length === 0) return { ok: true, node: undefined };
-	const tree = (names === "runtime" ? parser : storedNameParser).parse(source);
+	const dialect = names === "runtime" ? parser : storedNameParser;
+	const tree = dialect.parse(source);
 	const issues: FormSyntaxIssue[] = [];
 	tree.iterate({
 		enter(node) {
@@ -149,6 +371,7 @@ export function readFormSyntax(
 	});
 	if (issues.length > 0) return { ok: false, issues };
 	const text = (node: SyntaxNode) => source.slice(node.from, node.to);
+
 	function sequence(nodes: readonly SyntaxNode[]): FormSyntax {
 		const first = nodes[0];
 		const last = nodes.at(-1);

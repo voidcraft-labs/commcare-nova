@@ -19,17 +19,24 @@ import {
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
 import { projectSearchOf } from "@/lib/domain/modules";
+import { searchRuntimeGlobalValidationMessage } from "@/lib/domain/searchRuntimeValidationMessages";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { caseListStep } from "../caseListPhase";
-import { parentCaseConstraint } from "../caseSelectionNavigation";
+import {
+	parentCaseConstraint,
+	previewCaseSelectionPath,
+} from "../caseSelectionNavigation";
 import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import {
+	menuWithWorkerSelection,
 	projectWorkerModule,
 	type WorkerListPurpose,
 	workerListFor,
+	workerListReadConfig,
 } from "../workerModule";
 import type { readCases } from "./caseDataBindingHelpers";
+import { localDeviceCasePatch } from "./caseDatabasePatch";
 import { previewCaseStoreOrder } from "./caseListOrder";
 import { completedSearchRequest } from "./completedSearchRequest";
 import { PreviewDataRefusal } from "./dataRefusal";
@@ -68,12 +75,14 @@ export interface ServerSearchWorld {
 	readonly caseTypeSchemas: ReadonlyMap<string, CaseType> | undefined;
 	readonly timeZone: string;
 	readonly restoreScope: RestoreScope;
+	readonly earlierSearchAnswers?: FormEvaluationContext["earlierSearchAnswers"];
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 }
 
 /** What the worker did on the records screen. */
 export interface ServerSearchRequest {
 	readonly completeForForm?: boolean;
+	readonly selectingForModuleUuid?: Uuid;
 	readonly advancedListItem?: boolean;
 	readonly formEntry?: {
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
@@ -81,6 +90,9 @@ export interface ServerSearchRequest {
 		readonly under?: { caseId: string; caseType: string; identifier: string };
 	};
 	readonly moduleUuid: Uuid;
+	/** The case IDs the link's frame supplied. A rebuilt query narrows to
+	 * these before applying the normal Search request and its result limit. */
+	readonly endpointCaseIds?: readonly string[];
 	/** A previous completed search, including its system-generated values. */
 	readonly submitted?: readonly { name: string; value: string }[];
 	readonly entry?: SearchEvaluationInput["entry"];
@@ -139,12 +151,24 @@ export async function serverRecordsRead(
 		world.language,
 		request.moduleUuid,
 	);
+	const source =
+		request.selectingForModuleUuid &&
+		previewCaseSelectionPath(world.doc, request.selectingForModuleUuid).find(
+			({ detail }) => detail === request.moduleUuid,
+		)?.source;
+	const selected =
+		source && source !== request.moduleUuid
+			? world.doc.modules[source]
+			: undefined;
 	const listPurpose: WorkerListPurpose | undefined = request.formEntry
 		? "form-selection"
 		: request.advancedListItem
 			? "advanced-list-item"
 			: undefined;
-	const mod = workerListFor(menu, listPurpose);
+	const mod = workerListFor(
+		menuWithWorkerSelection(menu, selected),
+		listPurpose,
+	);
 	if (!mod?.caseType) throw refuse("no-record-list");
 	const caseType = mod.caseType;
 	const search = await evaluateSearch(
@@ -165,6 +189,7 @@ export async function serverRecordsRead(
 			device: world.device,
 			cases: world.deviceCases,
 			lookup: world.lookup,
+			earlierSearchAnswers: world.earlierSearchAnswers,
 		},
 	);
 	const rules = previewPlatformRules(world.device.platform);
@@ -188,6 +213,7 @@ export async function serverRecordsRead(
 		world.doc,
 		request.moduleUuid,
 		world.selections,
+		request.selectingForModuleUuid,
 	);
 	if (!listPurpose && caseContext.requiredParentCase)
 		throw refuse("parent-required");
@@ -249,7 +275,9 @@ export async function serverRecordsRead(
 	const refusal =
 		wire?.unevaluated === true || searchCsql?.unfoldedDeviceRead === true
 			? SEARCH_CSQL_UNEVALUATED_MESSAGE
-			: undefined;
+			: searchCsql?.nativeRefusal
+				? searchRuntimeGlobalValidationMessage(searchCsql.nativeRefusal).message
+				: undefined;
 	const readsResults =
 		resultVisible &&
 		Object.keys(search.errors).length === 0 &&
@@ -275,19 +303,30 @@ export async function serverRecordsRead(
 					caseType,
 					reading: searchedReading(searched),
 					tileGrouping: rules.tileGrouping,
+					searchResultStorage:
+						rules.indexesCaseSearch &&
+						world.doc.appSettings.searchResultMode === undefined
+							? "indexed"
+							: "xml",
 					caseIds: registeredCaseId
 						? request.listsNoRow === true
 							? []
 							: [registeredCaseId]
 						: undefined,
 					caseTypeSchemas: world.caseTypeSchemas,
-					caseListConfig: mod.caseListConfig,
+					caseListConfig: workerListReadConfig(
+						mod.caseListConfig,
+						listPurpose,
+						searched,
+					),
 					...(mod.caseListConfig !== undefined && {
 						order: previewCaseStoreOrder(
 							{ ...mod, caseType },
 							world.doc,
 							mod.caseListConfig,
 							world.language,
+							undefined,
+							searched && !search.formsReadSearch ? "search" : "case",
 						),
 					}),
 					parentCase: request.formEntry
@@ -302,7 +341,7 @@ export async function serverRecordsRead(
 							? undefined
 							: parentCaseConstraint(
 									world.doc,
-									request.moduleUuid,
+									source ?? request.moduleUuid,
 									caseContext.parentCase,
 								),
 					inputValues: registeredCaseId ? undefined : search.inputValues,
@@ -314,6 +353,8 @@ export async function serverRecordsRead(
 							mod.caseListConfig?.searchInputs,
 							search.expressionValues,
 							world.timeZone,
+							null,
+							world.doc,
 						),
 						chosenCaseIds:
 							request.formEntry?.chosenCaseIds ?? step.chosenCaseIds,
@@ -333,22 +374,31 @@ export async function serverRecordsRead(
 								searchPopulation: {
 									heldBy: world.restoreScope,
 									...(registeredCaseId === undefined && {
-										request: completedSearchRequest(
-											mod,
-											search.inputValues,
-											wire?.filterValues,
-											world.device.searchConfiguration,
-											{
-												doc: world.doc,
-												caseType,
-												moduleUuid: request.moduleUuid,
-											},
-											search.defaultSearch,
-										),
+										request: {
+											...completedSearchRequest(
+												mod,
+												search.inputValues,
+												wire?.filterValues,
+												world.device.searchConfiguration,
+												{
+													doc: world.doc,
+													caseType,
+													moduleUuid: request.moduleUuid,
+												},
+												search.defaultSearch,
+												request.endpointCaseIds,
+												inheritedOwnerRule
+													? search.authoredExcludedOwnerIds
+													: undefined,
+											),
+										},
 									}),
 								},
 							}
-						: { restoreScope: world.restoreScope }),
+						: {
+								restoreScope: world.restoreScope,
+								deviceCasePatch: localDeviceCasePatch(world.deviceCases),
+							}),
 				};
 	return { search, searched, read, refusal };
 }

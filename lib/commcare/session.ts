@@ -62,6 +62,7 @@ import type { LookupWireNaming } from "./lookup/naming";
 import {
 	emitExcludedOwnerNodesetFilter,
 	emitNodesetFilter,
+	joinCaseDatumWireFilters,
 } from "./suite/case-list/nodesetFilter";
 import { tileGroupIndexSteps } from "./suite/case-list/tileGroup";
 import { projectSearchResults } from "./suite/case-search/projectSearch";
@@ -195,6 +196,8 @@ export interface SessionDatum {
 	renderFormLinkFunction?: (
 		sessionRef: (datumId: string) => WireExpr,
 	) => WireExpr;
+	/** The exact selection the grouped companion reads after entry alignment. */
+	readonly tileGroupSelection?: SessionDatum;
 	/** Structural regeneration hook used when HQ-style root-menu alignment
 	 * renames a datum. Never rendered. */
 	renderNodeset?: (parentSelection?: SessionDatum) => WireExpr;
@@ -224,6 +227,7 @@ export interface SessionQueryMetadata {
 	 *  query as a selecting step in frames (`WorkflowQueryMeta.requires_selection`). */
 	readonly hasPrompts: boolean;
 	readonly defaultSearch: boolean;
+	readonly hasCaseIdFilter: boolean;
 }
 
 export interface SessionQueryProjection extends SessionQueryMetadata {
@@ -235,6 +239,7 @@ export interface SessionQuery extends SessionQueryMetadata {
 	readonly element: Element;
 	/** Instances the query body reads, declared on the surrounding entry. */
 	readonly instances: readonly InstanceDecl[];
+	readonly caseFixtureData: readonly StackQueryData[];
 }
 
 export function sessionDatumRequiresSelection(datum: SessionDatum): boolean {
@@ -413,12 +418,7 @@ export function caseLoadingNodeset(
 	// HQ's build appends the list's one stored filter, which holds the list rule
 	// and the owner exclusion joined by `and` (`hqJson/caseList.ts`), as one
 	// predicate (`EntriesHelper.get_filter_xpath`).
-	const joined =
-		filter === undefined
-			? owners
-			: owners === undefined
-				? filter
-				: w.and(filter, owners);
+	const joined = joinCaseDatumWireFilters(filter, owners);
 	return w.instance(caseDbInstance(), [
 		w.step("casedb"),
 		w.step("case", [
@@ -437,6 +437,7 @@ export function inlineSearchNodeset(
 	datumId?: (ref: DatumRef) => string | undefined,
 	instance: `results:${string}` = "results:inline",
 	additionalCaseTypes: readonly string[] = [],
+	excludedOwnerIds?: Expression,
 ): WireExpr {
 	const filter = emitNodesetFilter(
 		caseListFilter,
@@ -444,12 +445,20 @@ export function inlineSearchNodeset(
 		lookupNaming,
 		datumId,
 	);
+	const joined = joinCaseDatumWireFilters(
+		filter,
+		emitExcludedOwnerNodesetFilter(
+			excludedOwnerIds,
+			expressions({ slot: "excluded_owner_ids" }),
+			lookupNaming,
+		),
+	);
 	return w.instance(resultsInstance(instance), [
 		w.step("results"),
 		w.step("case", [
 			menuCaseTypePredicate(caseType, additionalCaseTypes),
 			w.eq(w.context([w.attr("status")]), w.str("open")),
-			...(filter === undefined ? [] : [filter]),
+			...(joined === undefined ? [] : [joined]),
 			EXCLUDE_RELATED_CASES_FILTER,
 		]),
 	]);
@@ -540,9 +549,15 @@ export function searchResultsReadScore(
 			if (column.kind !== "calculated")
 				return column.via === undefined && column.field === score;
 			let found = false;
-			walkPropertyRefs(column.expression, (ref) => {
-				if (ref.via === undefined && ref.property === score) found = true;
-			});
+			for (const expression of [
+				column.expression,
+				column.searchResultCalculation?.expression,
+			]) {
+				if (expression === undefined) continue;
+				walkPropertyRefs(expression, (ref) => {
+					if (ref.via === undefined && ref.property === score) found = true;
+				});
+			}
 			return found;
 		}) ?? false
 	);
@@ -636,6 +651,7 @@ export function deriveCaseSelectionDatum(args: {
 						datumId,
 						inline,
 						args.additionalCaseTypes,
+						args.excludedOwnerIds,
 					)
 				: caseLoadingNodeset(
 						args.caseType,
@@ -644,6 +660,7 @@ export function deriveCaseSelectionDatum(args: {
 						args.expressions,
 						args.lookupNaming,
 						datumId,
+						args.additionalCaseTypes,
 					);
 	/* The nodeset depends on nothing but the ids its chosen cases resolve to,
 	 * so a render whose every resolved id is unchanged (each
@@ -1111,6 +1128,7 @@ export function deriveSessionDatums(args: SessionDatumsInput): SessionDatum[] {
 			function: renderFunction(sessionRef),
 			renderFunction,
 			renderFormLinkFunction: renderFunction,
+			tileGroupSelection: caseSelectDatum,
 		});
 	}
 

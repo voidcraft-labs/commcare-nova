@@ -10,15 +10,16 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	CONNECT_ROLE_LABELS,
+	captureLinkSavedBy,
 	caseListColumnTextShows,
-	caseWriteValueField,
 	effectiveCaseSearchConfig,
 	type Field,
 	type Module,
 	operationCaseType,
 	operationSavesOnlyChanged,
 	proseSurfaceReads,
-	searchInputDefault,
+	searchPromptHasInactiveStartingValue,
+	searchPromptStartingExpression,
 	targetConditionUses,
 	tileCellFor,
 	type Uuid,
@@ -27,7 +28,13 @@ import { caseContextLine } from "@/lib/domain/caseFormContext";
 import { relationDestinationCaseType } from "@/lib/domain/expression/rewrite";
 import type { Expression, Term } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
-import { searchInputRequestKey } from "@/lib/domain/modules";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	firstAdditionalRecordTypeLostOnEditorSave,
+	projectSearchOf,
+	searchInputRequestKey,
+	standaloneSearchResultTypeScope,
+} from "@/lib/domain/modules";
 import {
 	type ProjectSpaceAdvisoryUse,
 	type ProjectSpaceCapabilityUse,
@@ -176,7 +183,8 @@ export interface HqProjectSpaceCompatibilityProbePlan {
  * omits `<prompt default>` (`feature_support.py::enable_default_value_expression`),
  * and its Case List page offers none of the other shapes
  * (`templates/app_manager/partials/modules/bootstrap5/case_search_properties.html`,
- * `case_search_property.html`), so nobody could make or change them there.
+ * `case_search_property.html`). The same editor keeps an existing request
+ * order with the setting off, and the build still sends that order.
  * A search's own filter (`_xpath_query`), the zero-input `match-all()`
  * included, adds nothing: HQ's Case List page offers and keeps a default
  * filter for every project space.
@@ -186,28 +194,43 @@ export function advancedCaseSearchReasons(module: Module): string[] {
 	if (config === undefined) return [];
 	const inputs = module.caseListConfig?.searchInputs ?? [];
 	const reasons: string[] = [];
-	if (config.searchOnClear)
+	if (config.searchOnClear === true)
 		reasons.push(
 			"Clearing Search requests fresh results on a desktop Web Apps screen.",
 		);
-	if (config.requestOrder !== undefined)
-		reasons.push("Search chooses which matches to send in a set order.");
 	if (effectiveCaseSearchConfig(module)?.relatedRecordIdProperty) {
 		reasons.push(
 			"A search includes the record named by a property of each match.",
 		);
 	}
-	if (inputs.some((input) => searchInputDefault(input) !== undefined)) {
+	if (
+		inputs.some(
+			(input) =>
+				input.kind !== "address" &&
+				input.kind !== "hidden" &&
+				searchPromptStartingExpression(input) !== undefined,
+		)
+	) {
 		reasons.push("A Search field starts with a suggested value.");
 	}
 	if (
 		inputs.some(
-			(input) => input.kind === "address" && input.savedDefault !== undefined,
+			(input) =>
+				input.kind === "address" &&
+				searchPromptStartingExpression(input) !== undefined,
 		)
 	) {
-		reasons.push("An address field keeps a value saved in CommCare HQ.");
+		reasons.push(
+			"An address field has a starting value for Search calculations.",
+		);
 	}
-	if (inputs.some((input) => input.kind === "hidden")) {
+	if (
+		inputs.some(
+			(input) =>
+				input.kind === "hidden" &&
+				searchPromptStartingExpression(input) !== undefined,
+		)
+	) {
 		reasons.push(
 			"A Search screen carries a hidden value worked out when it opens.",
 		);
@@ -224,7 +247,12 @@ export function advancedCaseSearchReasons(module: Module): string[] {
 	if (inputs.some(searchInputIsSingleDate)) {
 		reasons.push("A Search field takes one date.");
 	}
-	if (inputs.some(searchInputSuppressesAutoMatch)) {
+	if (
+		inputs.some(
+			(input) =>
+				input.kind !== "hidden" && searchInputSuppressesAutoMatch(input),
+		)
+	) {
 		reasons.push("A Search field is matched by a rule Nova writes.");
 	}
 	return reasons;
@@ -247,12 +275,19 @@ function relatedCaseSearchReasons(doc: BlueprintDoc, module: Module): string[] {
 	}
 	const expressions = moduleExpressionContexts(doc, module.uuid);
 	const reasons: string[] = [];
+	const service = projectSearchOf(
+		menuWithInheritedCaseSettings(doc, module.uuid) ?? module,
+	);
 	const nativeTargets = [
 		...(list.searchFilters ?? []).flatMap((row) =>
 			"target" in row ? [row.target] : [],
 		),
 		...list.searchInputs.flatMap((input) => {
-			if (input.kind !== "simple" || searchInputSuppressesAutoMatch(input))
+			if (
+				service !== undefined ||
+				searchInputSuppressesAutoMatch(input) ||
+				("type" in input && input.type === "date-range" && !input.allowBlank)
+			)
 				return [];
 			const target = readSearchFilterTarget(searchInputRequestKey(input));
 			return target ? [target] : [];
@@ -309,19 +344,19 @@ function moduleHasCaseTiles(module: Module): boolean {
 	);
 }
 
-/** Where a link write lands: a case type and its property. */
+/** Where a link write lands. Null means the worker's restored link determines the type. */
 export interface LinkWriteDestination {
-	readonly caseType: string;
+	readonly caseType: string | null;
 	readonly property: string;
 }
 
 /**
  * Every link write's landing `(caseType, property)`, in document order and
  * each once. A link write is a case operation's write whose value is the
- * `capture-link` of a capture question; it lands on the operation's case
+ * `capture-link` of a capture question, directly or through a Hidden Value. It lands on the operation's case
  * type (the module's, for the own arm) or on the ancestor its `via` reaches.
- * A `via` the catalog does not resolve lands nowhere the validator admits
- * (`CASE_WRITE_VIA_INVALID`), so it names no destination.
+ * A write that follows the worker's saved link without assuming its type
+ * can deliver the URL to any retained case with that connection.
  */
 export function linkWriteDestinations(
 	doc: BlueprintDoc,
@@ -336,14 +371,16 @@ export function linkWriteDestinations(
 				const operationType =
 					operation.retype ?? operationCaseType(doc, formUuid, operation);
 				for (const write of operation.writes ?? []) {
-					if (caseWriteValueField(write.value)?.link !== true) continue;
-					const caseType = relationDestinationCaseType(
-						write.via === undefined
-							? undefined
-							: { kind: "ancestor", via: write.via },
-						operationType,
-						caseTypes,
-					);
+					if (captureLinkSavedBy(doc, write.value) === undefined) continue;
+					const caseType = write.fromLinkedRecord
+						? null
+						: relationDestinationCaseType(
+								write.via === undefined
+									? undefined
+									: { kind: "ancestor", via: write.via },
+								operationType,
+								caseTypes,
+							);
 					if (caseType === undefined) continue;
 					const key = JSON.stringify([caseType, write.property]);
 					if (seen.has(key)) continue;
@@ -381,6 +418,8 @@ export function linkWriteIsShown(
 ): boolean {
 	const { caseType, property } = destination;
 	const caseTypes = doc.caseTypes ?? [];
+	const matchesType = (actual: string | undefined) =>
+		caseType === null || actual === caseType;
 	const readsDestination = (expression: Expression | undefined): boolean => {
 		if (expression === undefined) return false;
 		let reads = false;
@@ -388,10 +427,11 @@ export function linkWriteIsShown(
 			if (
 				(term.kind === "prop" &&
 					term.property === property &&
-					relationDestinationCaseType(term.via, term.caseType, caseTypes) ===
-						caseType) ||
+					matchesType(
+						relationDestinationCaseType(term.via, term.caseType, caseTypes),
+					)) ||
 				(term.kind === "form-case" &&
-					term.caseType === caseType &&
+					matchesType(term.caseType) &&
 					term.property === property)
 			) {
 				reads = true;
@@ -406,7 +446,7 @@ export function linkWriteIsShown(
 			if (column.kind === "calculated") {
 				return readsDestination(column.expression);
 			}
-			return module.caseType === caseType && column.field === property;
+			return matchesType(module.caseType) && column.field === property;
 		}),
 	);
 	if (columnShows) return true;
@@ -428,7 +468,7 @@ export function linkWriteIsShown(
 		walkExpressionTerms(expression, (term: Term) => {
 			if (
 				(term.kind === "form-case" &&
-					term.caseType === caseType &&
+					matchesType(term.caseType) &&
 					term.property === property) ||
 				(term.kind === "field" && fieldLogicReads(term.uuid))
 			)
@@ -441,7 +481,7 @@ export function linkWriteIsShown(
 			read.template.parts.some(
 				(part) =>
 					(part.kind === "case-ref" &&
-						part.caseType === caseType &&
+						matchesType(part.caseType) &&
 						part.property === property) ||
 					(part.kind === "field-ref" && fieldLogicReads(part.uuid)) ||
 					(part.kind === "value" && valueReads(part.expression)),
@@ -498,7 +538,13 @@ export function projectSpaceCompatibilityProbePlan(
 ): HqProjectSpaceCompatibilityProbePlan {
 	const reasonsByCapability = new Map<string, Set<string>>();
 	let advancedSearchRequired = false;
+	let advancedSearchMustStayOff = false;
+	let mixedTypesNeedAdvancedSearch = false;
+	let mixedTypesNeedOriginalSettings = false;
 	let hasSearchAction = false;
+	const menuTypes = new Set(
+		Object.values(doc.modules).map((menu) => menu.caseType),
+	);
 	const addReason = (id: string, reason: string): void => {
 		const reasons = reasonsByCapability.get(id) ?? new Set<string>();
 		reasons.add(reason);
@@ -532,17 +578,61 @@ export function projectSpaceCompatibilityProbePlan(
 				`“${module.name}” names its search results so forms can distinguish them from other searches.`,
 			);
 		}
-		if (
-			module.caseListConfig?.additionalCaseTypes?.length &&
-			moduleCaseTypeForActions(doc, module.uuid)
-		) {
+		const effectiveMenu = menuWithInheritedCaseSettings(doc, module.uuid);
+		const additionalTypes = effectiveMenu?.caseListConfig?.additionalCaseTypes;
+		const listsCases = moduleCaseTypeForActions(doc, module.uuid) !== "";
+		const config = effectiveCaseSearchConfig(module);
+		if (additionalTypes?.length && listsCases) {
 			addReason(
 				"mixed-record-case-lists",
 				"A case list offers more than one record type.",
 			);
+			if (
+				!module.formsFromMenu &&
+				firstAdditionalRecordTypeLostOnEditorSave(
+					additionalTypes,
+					menuTypes,
+				) !== undefined
+			) {
+				mixedTypesNeedOriginalSettings = true;
+				addReason(
+					"mixed-record-case-lists",
+					`“${module.name}” keeps record types that its CommCare HQ Settings page would otherwise drop on save.`,
+				);
+			}
+			const resultTypes =
+				effectiveMenu && standaloneSearchResultTypeScope(effectiveMenu);
+			if (resultTypes === "primary") {
+				mixedTypesNeedOriginalSettings = true;
+				addReason(
+					"mixed-record-case-lists",
+					`“${module.name}” lists several record types and offers only its main type in Search results.`,
+				);
+			} else if (resultTypes === "all") {
+				mixedTypesNeedAdvancedSearch = true;
+			}
 		}
-		if (effectiveCaseSearchConfig(module) === undefined) continue;
+		if (config === undefined) continue;
 		hasSearchAction = true;
+		if (
+			listsCases &&
+			module.caseListConfig?.searchInputs.some(
+				searchPromptHasInactiveStartingValue,
+			)
+		) {
+			advancedSearchMustStayOff = true;
+			addReason(
+				"case-search",
+				`“${module.name}” keeps saved Search starting values inactive.`,
+			);
+		}
+		if (listsCases && config.searchOnClear === "inactive") {
+			advancedSearchMustStayOff = true;
+			addReason(
+				"case-search",
+				`“${module.name}” keeps the current behavior when workers clear Search.`,
+			);
+		}
 		addReason(
 			"case-search",
 			"The app searches for cases that may not already be available.",
@@ -550,8 +640,7 @@ export function projectSpaceCompatibilityProbePlan(
 		/* What HQ's editors offer only under a flag lands only where the
 		 * module's search does: a module that has cases
 		 * (`moduleCaseTypeForActions`, the gate `expandDoc` reads). */
-		const searchLands = moduleCaseTypeForActions(doc, module.uuid) !== "";
-		const config = effectiveCaseSearchConfig(module);
+		const searchLands = listsCases;
 		if (searchLands && config?.projectSearch) {
 			const name =
 				doc.appSettings.projectSearches?.[config.projectSearch.searchUuid]
@@ -716,13 +805,26 @@ export function projectSpaceCompatibilityProbePlan(
 					? [HQ_PRIVATE_FEATURE_FLAGS["advanced-case-search"]]
 					: []),
 			],
-			featureFlagsOff: [],
+			featureFlagsOff: advancedSearchMustStayOff
+				? [HQ_PRIVATE_FEATURE_FLAGS["advanced-case-search"]]
+				: [],
 			runtimeProbes: hasSearchAction ? ["case-search"] : [],
+		});
+	}
+	const mixedLists = reasonsByCapability.get("mixed-record-case-lists");
+	if (mixedLists) {
+		const flag = HQ_PRIVATE_FEATURE_FLAGS["advanced-case-search"];
+		capabilities.push({
+			capability: projectSpaceCapabilityUse("mixed-record-case-lists", [
+				...mixedLists,
+			]),
+			featureFlags: mixedTypesNeedAdvancedSearch ? [flag] : [],
+			featureFlagsOff: mixedTypesNeedOriginalSettings ? [flag] : [],
+			runtimeProbes: [],
 		});
 	}
 
 	for (const [capability, flags] of [
-		["mixed-record-case-lists", ["advanced-case-search"]],
 		["multi-select-case-lists", ["advanced-case-search"]],
 		["project-search", ["project-search"]],
 		["related-case-search", ["related-case-lookups"]],
@@ -815,18 +917,21 @@ export function projectSpaceCompatibilityProbePlan(
 		});
 	}
 
-	const advisories: HqProjectSpaceAdvisoryProbePlan[] = searchReasons
-		? [
-				{
-					advisory: projectSpaceAdvisoryUse("large-search-performance", [
-						...searchReasons,
-					]),
-					featureFlags: [HQ_PRIVATE_FEATURE_FLAGS["large-search-performance"]],
-					featureFlagsOff: [],
-					runtimeProbes: [],
-				},
-			]
-		: [];
+	const advisories: HqProjectSpaceAdvisoryProbePlan[] =
+		searchReasons && doc.appSettings.searchResultMode !== "unindexed"
+			? [
+					{
+						advisory: projectSpaceAdvisoryUse("large-search-performance", [
+							...searchReasons,
+						]),
+						featureFlags: [
+							HQ_PRIVATE_FEATURE_FLAGS["large-search-performance"],
+						],
+						featureFlagsOff: [],
+						runtimeProbes: [],
+					},
+				]
+			: [];
 
 	return { capabilities, advisories };
 }

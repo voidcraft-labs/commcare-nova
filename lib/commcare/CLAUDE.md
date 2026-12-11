@@ -8,6 +8,12 @@ The `./index.ts` barrel must stay client-safe: the Node-only module (`./compiler
 
 ## Key design decisions
 
+Form ordering of text or choices keeps the comparison operator over its
+original operands. Core's `XPathCmpExpr` converts them by its numeric rules.
+The operator also exposes its direct operand to range hints. Preview uses
+the same numeric conversion. Case list and Search rules stay under their
+own typing and runtime contracts.
+
 ### Multilingual emission is one derived projection
 
 `localization.ts` is the emission facade over the domain translation inventory.
@@ -240,7 +246,8 @@ Nova does with each, in two layers:
   change or the refusal's reason, the Web Apps and Android behavior, the gates
   it needs, and its emission. A HELD-NEW or REFUSED entry names its `subject`,
   the noun a person reads (`lib/publish/hqFindings.ts::SUBJECTS`), and a
-  HELD-NEW entry its `owner`, the step 7 group that will hold it. An entry's
+  HELD-NEW entry its `owner`, the group of work that will hold it
+  (`hqFindings.ts::STEP_7_GROUPS`). An entry's
   standing for a reading (`held`, `kept`, `inert`, `not-yet`, `never`,
   `fix-in-hq`) is derived by `surface/standing.ts::standingOf`, never written,
   and so is the cause of a `fix-in-hq` entry (`fixCauseOf`), which chooses the
@@ -290,6 +297,20 @@ reads `surface.json`'s items itself, for what CommCare's own code reads:
 `reader/xform/parse.ts` the element names Core's form parser dispatches on,
 `reader/xform/appearances.ts` every appearance a runtime reads, and
 `reader/xform/shadow.ts` each `vellum:` shadow's surface key.
+
+A standing changes only on evidence. A new REFUSED, TARGET-OWNED or INERT
+entry rests on a reader's positive observation of its reason beside an
+accepted neighboring class; a missing editor, a hard implementation or a
+passing default fixture settles none of them. An entry leaves HELD-NEW only
+with an HQ-authored base that exhibits it, the reader and the proof lane's
+parity classifier agreeing on its value class, and a native walk to its end
+on each platform it claims. A split gives each resulting class its source
+predicate, surface keys, platform readings, evidence and its own id, and the
+pull request that makes it changes the gate's dependents, the reader's claims,
+the parity classifier and the matrix's base, variant or exemption with it. An
+`unrecognized` or `read-back-differs` reading of a source the manifest holds
+is Nova's defect (`lib/publish/hqFindings.ts`), never a standing.
+`docs/plans/hq-round-trip/README.md` lists what is not held yet.
 
 A TARGET-OWNED entry is content Nova leaves at CommCare HQ's value under the
 kept test: a publish never changes it, nothing the document holds does
@@ -672,6 +693,19 @@ publish probe accepts either project-space lookup toggle and reports missing
 only when both are confirmed off. The reader holds the corresponding literal
 XPath shape. A browser Preview without a verified result channel leaves the
 list unfiltered by the companion and points the worker to the Android app.
+HQ's build declares no instance for a lookup argument, so where an argument
+reads the session and nothing else on a route into the list loads it, both
+emitters write one generated, hidden, last stored column whose template is
+blank text read from the session
+(`suite/case-list/lookupSessionColumn.ts`, through the list document
+`withLookupSessionColumns` gives `projectCaseListForHq` and the short detail
+builders). It is decided by Nova's own build without it (the build options'
+`lookupSessionLists` given the empty set, `compileParts.ts` and
+`expander.ts`, as `lookupSessionColumn.ts::unloadedLookupLists` asks it), stored nowhere in the document, absent from
+the order plan Preview and the validator read, and dropped by the reader
+where the emission writes it again (`reader/caseList/lookupSessionColumn.ts`).
+A list with a tile layout holds no such column; the gate refuses it for an
+app that runs on Android.
 
 `planPrivileges.ts::requiredPlanPrivileges` derives, from the document, what
 the publish pushes, and the attachment target the emitter is handed (a capture
@@ -742,8 +776,9 @@ changed flag fails CI on that pull request. It is the retirement/GA or
 probe-compatibility review signal.
 
 Nova derives one profile property from app behavior, the custom property
-`cc-index-case-search-results`; it is not an authored setting and never
-enters `BlueprintDoc`. Seventeen ordinary profile properties are stated by
+`cc-index-case-search-results`; it is not an authored setting, and the
+document holds only the Search result mode an app brought in from HQ keeps
+(`appSettings.searchResultMode`). Seventeen ordinary profile properties are stated by
 `appProfileSettings.ts::appProfileProperties`: `cc-show-saved` and
 `cc-show-incomplete` are app content (`appSettings`), and the other fifteen
 are CommCare HQ's to keep: Nova states its own value, the one a device reads
@@ -756,6 +791,24 @@ the derived property as intent. Direct publishing includes it when the selected
 project space supports the performance advisory. An inconclusive advisory
 preserves the target's current owned value on update; confirmed missing support
 removes it, as does removing Search from the app.
+
+A reading gives an app with Search the mode the key says
+(`reader/searchResultMode.ts`): `yes` holds no `appSettings.searchResultMode`,
+`yes` in a project space that does not apply it holds `indexing-unavailable`,
+and any other value or none holds `unindexed`. HQ's build writes custom
+properties only under `CUSTOM_PROPERTIES`
+(`models/applications.py::Application.create_profile`), so a publish to a
+project space without it leaves the key unwritten whatever the document asks,
+and that absence says nothing about the app. A re-read is told so
+(`ReaderInput.knownUnwrittenSearchIndexing`, built by
+`knownUnwrittenSearchIndexingOf` from the deployment baseline's
+`ownership.profileCustomProperties` and the source HQ held after that publish):
+where Nova's publish left the key unwritten and HQ still holds none, the
+reading keeps the published document's mode, so the next "bring changes in"
+shows no change and the document's mode stands for Preview and the next
+publish. A key Nova wrote and HQ has since removed or changed, or a key HQ
+holds that Nova did not write, reads as above and comes in as a change. A first
+bring-in is told nothing and reads the key as HQ holds it.
 
 HQ's import replaces every top-level key an update's body carries and keeps
 every key it leaves out (`models/applications.py::_merge_source_into_app`), so
@@ -911,15 +964,10 @@ read stops the form (`lib/domain/casePropertyTypes.ts::CASTING_PROPERTY_TYPES`:
 dates, times, numbers, locations), or several choices, which a case keeps as a
 list; the whole value where it is text or a single choice, which take whatever
 text one branch gives, as a case operation's write is judged. A date and time whose clock
-may be gone cannot write a date-and-time property, and Hidden Values that alone
-type a property must agree (`int` with `decimal` on `decimal`, `text` with
-`single_select` on `text`) where one of them names a type a question casts.
-Writers that agree on no one type, one Hidden Value's results among them, are
-saved as text where each is text, a choice, a number, a date or a location and no question
-opens on the property's value through an answer class that casts it
-(`ruleSets.ts::joinsAsText`); where one does, the finding names it
-(`details.castBy`), as `FIELD_KIND_WRITERS_DISAGREE` does for visible
-writers. The reader raises the manifest's mixed-writer row wherever the gate
+may be gone cannot write a date-and-time property. Hidden writer types use
+the same storage inference as visible writers. Where their types can share
+submitted text, each keeps its lexical value. A receiving question casts
+the selected record's starting value when the form opens.  The reader raises the manifest's mixed-writer row wherever the gate
 refuses such a writer (`reader/caseManagement/catalog.ts::settleWriterTypes`). Each disagreeing writer is
 `HIDDEN_VALUE_WRITER_TYPE_MISMATCH` at the field. A blank `''` fits every
 property, and a starting value that reads the case's own value of the
@@ -1013,7 +1061,7 @@ Two attribute names are not what you'd guess, both verified against `Vellum/src/
 
 Once a save in HQ's form builder has written its own `#case/x` shadow and `x` later leaves HQ's schema, the builder warns about HQ's bytes, as it does for any form made in HQ; a Nova publish replaces the source. `case_references_data.load` walks typed form-case and worker-record terms, resolves current custom worker-property names, and emits HQ's `#case/` and `#user/` metadata strings, and `hashtags.ts::hqLoadReference` takes the typed read, never reference text. Session actor values and hashtag-looking literals contribute no case load. HQ's app summary reads these strings (`app_schemas/app_case_metadata.py::_add_load_references`) and the form builder does not: it posts its own map on save (`Vellum/src/core.js`, `case_references`) and never reads the stored one. That map is a SEPARATE vocabulary with looser rules (`hashtags.ts::hqLoadReference`): it's string-parsed HQ metadata, not editor-expanded XPath, so per-type refs land there at every depth — generation form through `grandparent`, parent-chain past it (`app_case_metadata.py::_parse_case_type` recognizes only `#case/`/`#user/` prefixes and normalizes `grandparent/` to `parent/parent/`), and every index named where the walk follows one other than `parent` (`#case/home/<prop>`, which `AppCaseMetadata.get_property_list` resolves by the relationship names the app's forms write) — except a registration form's `#case/case_id`, which reads the session datum the entry mints the new case's id into, not a case load (`formActions.ts::buildCaseReferencesLoad`).
 
-**Case references, `save`.** `case_references_data.save` is the other half, and it is not hand-assembled at any emission site: `xform/caseSaveReferences.ts::caseSaveReferences` derives it from the constructed `<h:html>` tree before serialization (`xform/builder.ts::buildXFormSource` returns it beside the XML, and `expander.ts` hands it to `hqShells.ts::formShell`), so every Save to Case block the emitter constructs, guards and `nova_operations` blocks included, is listed. The rules are the form builder's own computation (`Vellum/src/logic.js::LogicManager.caseReferences`, `src/saveToCase.js::parseBindElement` and `getCaseSaveData`): one `CaseSaveReference` per `vellum:role="SaveToCase"` element keyed by its absolute data path, its properties the bound `create/` and `update/` leaves in bind order, then `case_type`, `case_name` and `owner_id` for a block that creates; attachments and `index/` leaves are never listed. That makes the stored map a fixed point of the builder's save, and it is what HQ reads as the properties those blocks write (`models/forms.py::FormBase.get_save_to_case_updates`, its case-property inventory and the data dictionary). HQ's build refuses a creating reference without `case_type` or `case_name` (`helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references`). `validator/hqJsonOracle.ts::checkCaseReferences` holds Nova's own output to this in tests; the proof lane's two editor saves and its manifest comparison (`save_differing_from_vellum`) hold it to the builder. The local `.ccz` carries no such map.
+**Case references, `save`.** `case_references_data.save` is the other half, and it is not hand-assembled at any emission site: `xform/caseSaveReferences.ts::caseSaveReferences` derives it from the constructed `<h:html>` tree before serialization (`xform/builder.ts::buildXFormSource` returns it beside the XML, and `expander.ts` hands it to `hqShells.ts::formShell`), so every Save to Case block the emitter constructs, guards and `nova_operations` blocks included, is listed. The rules are the form builder's own computation (`Vellum/src/logic.js::LogicManager.caseReferences`, `src/saveToCase.js::parseBindElement` and `getCaseSaveData`): one `CaseSaveReference` per `vellum:role="SaveToCase"` element keyed by its absolute data path, its properties the bound `create/` and `update/` leaves in bind order, then `case_type`, `case_name` and `owner_id` for a block that creates; attachments and `index/` leaves are never listed. A quoted case type first saved in the editor’s expression mode leaves the saved reference type empty while the worker creates the named type. On reopening, the editor can recognize the literal and put the name in its case property inventory. Nova derives the metadata for the state the form source holds. HQ reads that metadata as the properties those blocks write (`models/forms.py::FormBase.get_save_to_case_updates`, its case-property inventory and the data dictionary). HQ's build refuses a creating reference without `case_type` or `case_name` (`helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references`). `validator/hqJsonOracle.ts::checkCaseReferences` holds Nova's own output to this in tests; the proof lane's two editor saves and its manifest comparison (`save_differing_from_vellum`) hold it to the builder. The local `.ccz` carries no such map.
 
 ### Bare hashtags in prose
 
@@ -1178,15 +1226,19 @@ selects several cases, `previous` in a menu whose forms read the search, `parent
 with no parent, `module` in a menu that shows its forms above, `parentMenu`
 under one). A static destination through the shared first menu requires a compatible
 selection in the submitting entry. Android keeps that datum when the worker
-steps back, so another reachable command must consume it with the same type
-and multiplicity. Web Apps rebuilds the chosen command path and starts Home fresh. The SA only
+steps back, and the next command that reads its ID takes it whatever type it
+lists (held on both platforms). Web Apps rebuilds the chosen command path and
+starts Home fresh, so a destination that asks for that ID as another number of
+cases is refused there; only a list that chooses several cases sets a number,
+and no Android runs one. The SA only
 sets `post_submit` when overriding the default.
 
 ### Ordinary nested menus
 
 Nova authors one tier: a root module and ordinary child modules. The domain
-stores the parent UUID; `projectedModulePreorder` is the only wire order. HQ
-JSON lowers a child to `root_module_id=<root unique_id>`, with `put_in_root`
+stores each parent UUID and the Builder tree uses `projectedModulePreorder`.
+The wire uses the saved HQ sequence when available, including any hidden Register
+menu between authored menus. HQ JSON lowers a child to `root_module_id=<root unique_id>`, with `put_in_root`
 true exactly where the module shows its forms in the menu above
 (`Module.formsInMenuAbove`). The local suite writes each `<menu>` from
 `formLinkProjection.ts::menuIdOf`: its id, its `root`, its parent's name and
@@ -1248,6 +1300,33 @@ value"). The projection reports that walk
 form (`NESTED_MENU_NEW_CASE_TAKES_ROOT_CASE`), so the local suite never
 writes the shape either. An advanced form's open-action datums follow the
 alignment and are never matched.
+
+The alignment also carries every datum of the root's first form that the
+worker does not choose. Where the root's list groups its tiles and its first
+form opens a chosen case, one of those is the group companion
+`<case datum>_parent_ids`, which reads the root's chosen case. A child entry
+that never chooses that case itself (another case type, a survey) reads it
+only where a menu on the way already asked for it, and Core asks a menu's
+case before listing only while every entry of the menu needs that one datum
+first (`CommCareSession.getDataNeededByAllEntries`). A registration or survey
+on the root's screen, or a child's forms shown there whose entries need the
+companion first, keeps its forms first, and computing the companion then
+throws "… /session/data/case_id which is not a valid question or value" (for a
+list choosing several cases, that the selection's instance has not been
+loaded) as the worker chooses the child, or its form on the root's screen
+(Formplayer's `MenuSession.computeDatum`, Android's
+`SessionNavigator.handleCompute`;
+`proof/native/core/TileGroupingRuntimeTest.java` over the scenarios of
+`__tests__/groupedRootChildFixture.ts`).
+`validator/rules/groupedRootCase.ts::groupedRootCaseNeverChosen` walks Core's
+collection over the projected entries and refuses the child
+(`NESTED_MENU_GROUPED_ROOT_CASE_NOT_CHOSEN`), and the reader refuses the same
+shape on a bring-in. HQ's build writes the same entry for a published app,
+so no wire spelling repairs it short of reordering the author's forms. The
+walk's guard reads only entry metadata (topology and case types) over every
+contributor of every screen on the way, so a reading whose own-case
+operations are still settling is walked, and a menu the projection cannot
+read is left to its own finding.
 
 Two native HQ limitations are target refusals in
 `hqNestedSelection.ts`, called only by the export boundary for HQ JSON/upload.
@@ -1366,8 +1445,10 @@ engine can reach it too); `session.ts::deriveFormLinkStack` and
   command. A link, deep link, static module return or list action installs
   the selection for the destination that consumes that ID. On Android, Back
   to Home also carries the datum to each command requesting it. On Web Apps,
-  Home starts fresh. A conflicting kind or count of records refuses at the
-  authoring slot. A single-form module's whole datum list is that prefix, so its
+  Home starts fresh. The same scalar ID can carry an actual row into a command
+  whose menu declares another type. Preview retains the supplying menu, verifies
+  its worker-visible selection and signs the identity and actual type at form
+  opening. A new Web Apps selection uses the destination list. A single-form module's whole datum list is that prefix, so its
   selection datum is hoisted AHEAD of the form command. For a child target HQ
   prepends the root module frame and its common user selections; a module target
   carries that root path plus the child command, while a form target carries the
@@ -1466,10 +1547,10 @@ engine can reach it too); `session.ts::deriveFormLinkStack` and
 Three modes via `repeat_mode` discriminator, each emits different wire shape:
 
 - **`user_controlled`** — bare `<repeat nodeset="...">`. Runtime adds/removes instances.
-- **`count_bound`** — A count is a whole number in Nova's types (`REPEAT_COUNT_TYPE`, from the checker). `jr:count` names an integer question, an integer single select or a Hidden Value calculated as a whole number directly; any other count, and every relative or current spelling, takes a sibling `nova_count_<repeatId>` with an `xsd:int` calculate. `xform/repeatCountNames.ts` reserves every count-bound repeat's potential name from structural declarations alone, in sibling order, so name binding never depends on parsing another expression. `domain/repeatCount.ts::planRepeatCountCarriers` lazily chooses physical carriers from the complete typed form: a direct question still gets a carrier when another expression references that count-result identity. Collision suffixes preserve authored siblings, and the generated-node plan shares the exact name reservation. Case and lookup reads always go through that own-form value. Core requires a location path and rereads it during entry: increasing the count creates rows, but decreasing it removes none. Retained rows, answers, and case operations are submitted. Blank counts create no rows; calculated numeric counts use Core's integer narrowing. A count that is not a whole number is refused; `int(...)` keeps its whole part. Nested calculated helpers live in the repeat's parent scope, so each parent row has its own count. No count setvalues or count snapshots remain. Admission rejects counts that depend on the rows they create, including through calculations or other repeats: Core accepts that feedback but can keep adding rows indefinitely during entry.
+- **`count_bound`** — A count is a whole number in Nova's types (`REPEAT_COUNT_TYPE`, from the checker). `jr:count` names an integer question, an integer single select or a Hidden Value calculated as a whole number directly; any other count, and every relative or current spelling, takes a sibling `nova_count_<repeatId>` with an `xsd:int` calculate. `xform/repeatCountNames.ts` reserves every count-bound repeat's potential name from structural declarations alone, in sibling order, so name binding never depends on parsing another expression. `domain/repeatCount.ts::planRepeatCountCarriers` lazily chooses physical carriers from the complete typed form: a direct question still gets a carrier when another expression references that count-result identity or when the imported form's count already used a calculated carrier. The latter also preserves what a wildcard can see. Collision suffixes preserve authored siblings, and the generated-node plan shares the exact name reservation. Case and lookup reads always go through that own-form value. Core requires a location path and rereads it during entry: increasing the count creates rows, but decreasing it removes none. Retained rows, answers, and case operations are submitted. Blank counts create no rows; calculated numeric counts use Core's integer narrowing. A count that is not a whole number is refused; `int(...)` keeps its whole part. Nested calculated helpers live in the repeat's parent scope, so each parent row has its own count. No count setvalues or count snapshots remain. Admission rejects counts that depend on the rows they create, including through calculations or other repeats: Core accepts that feedback but can keep adding rows indefinitely during entry.
 - **`query_bound`** — A query repeat has a placement, held once a publish carries it (`placement`, `publish-placement`): model iteration, Vellum's shape exactly (`@ids` and `@count` set at `xforms-ready`, `@index` and `@id` at `jr-insert`, an absolute `@current_index`, the condition on the row), whose rows are the records found when the form opens, only where the repeat is in no repeat, has no condition of its own (model iteration gives a new row `int(@current_index)`, which counts only the relevant rows, so a row made while an earlier one is hidden would take an earlier row's record), its query reads no answer and no group around it shows on a condition that can change during entry; otherwise the count placement: the wrapper `r` holds `nova_query_ids_r` and `nova_query_count_r` and the `item` rows, each row holds `nova_query_id_r` and `nova_query_index_r`, and a row past the end of the result is not relevant. The row's index is its 0-based place, set at `jr-insert` from `position(..)`, and its id is calculated from that stored index and also set at `jr-insert`, so an authored default reading it finds it (`xform/countPlacementRow.ts`); no calculate reads `position(..)`, which Core cannot evaluate once its row is not relevant. The position node is written only when read. Text spells both placements as model iteration does (`formNodeProjection`'s `authoring` surface).
 
-Every repeat, the selected-cases repeat and a keyed create's one-row repeat included, sits in a `<group>` with no `ref`, the wrapper HQ's form builder writes; a `ref` there is an attribute the builder never reads and never writes. A count-placement query repeat's group sits in one more, `<group ref="…/r">` on its wrapper, with no label, appearance or bind, which the builder reads as a plain Group holding the Repeat `item` and no runtime draws. A several-case form's selected-cases repeat takes the same count placement inside an authored repeat (`caseOps.ts::emitSelectedCountPlacement`: `nova_query_ids_nova_selected_cases` and `nova_query_count_nova_selected_cases` in the wrapper, each row's id and index `nova_query_id_nova_selected_cases` and `nova_query_index_nova_selected_cases`, the row guard `position() < ../nova_query_count_…`) and model iteration only at the form root, since a nested model iteration's absolute `@current_index` counts every outer row's rows.
+Nova writes a `<group>` with no `ref` around each repeat, including the selected-cases repeat and a keyed create's one-row repeat. Vellum also saves wrappers whose `ref` names the repeat's own data node. When Core collapses that one-child wrapper, the repeat owns the node and the wrapper supplies the label and relative path base. A count-placement query repeat's group sits in one more, `<group ref="…/r">` on its wrapper, with no label, appearance or bind, which the builder reads as a plain Group holding the Repeat `item` and no runtime draws. A several-case form's selected-cases repeat takes the same count placement inside an authored repeat (`caseOps.ts::emitSelectedCountPlacement`: `nova_query_ids_nova_selected_cases` and `nova_query_count_nova_selected_cases` in the wrapper, each row's id and index `nova_query_id_nova_selected_cases` and `nova_query_index_nova_selected_cases`, the row guard `position() < ../nova_query_count_…`) and model iteration only at the form root, since a nested model iteration's absolute `@current_index` counts every outer row's rows.
 
 Canonical field references carry identities rather than the synthetic `/item` segment. The shared form-node projection derives actual `FormPath` locations and supplies both executable XPath and Vellum editor shadows. This applies to binds, defaults, repeat queries/counts and prose outputs. Native `ContainerRuntimeTest` executes the admitted local and HQ-regenerated corpus, including distinct nested-query identities, nested counts, later-authored defaults, live growth, retained rows after decreases, and native count conversions.
 
@@ -1573,7 +1654,7 @@ records of its type. Its forms' manual lists retain their configured filter.
 `xform/caseBlocks.ts::addCaseBlocks` emits the local case scaffolding for HQ's basic `FormActions`. Sharing an action input does not itself establish parity: HQ accepts fields its basic builder does not consume. HQ's basic case builder ignores `OpenSubCaseAction.relationship`, so a basic child case is always `child`. An extension case is a case operation: a Save to Case block whose case id is `uuid()` (or the id an answer keys it by), or an advanced open action where an after-submit link carries the new case, which makes its module advanced; in a form of a menu already advanced, an extension create that an open action can express takes one whether or not a link carries it (`placement.ts::planPlacements`). A `nova_subcases` group is written only where a published Save to Case placement names it. The native proof in `proof/native/` executes HQ's import, case builder, datum allocator, and navigation matcher; the six export regressions check mixed relationships, repeat scopes, required names, guarded property writes, and exact ID joins. Every `<case>` element carries the cx2 namespace (`http://commcarehq.org/case/transaction/v2`) — without it CommCare's submission processor treats the element as inert data, not a case transaction. The three `<case>` attributes (`case_id` / `date_modified` / `user_id`) wire to:
 - **case-create**: `case_id` setvalues at `xforms-ready` from the per-entry session datum `case_id_new_<casetype>_0` (a `function="uuid()"` datum `session.ts::deriveSessionDatums` emits). `date_modified` / `user_id` calculate off the meta block at `/data/meta/timeEnd` / `/data/meta/userID` (the compiler injects the meta block on the same `.ccz` path, after the case block, so both resolve). Core's `CaseXmlParser` trims a submitted case name or external id. HQ's SQL case processor checks its length and keeps the submitted text (`form_processor/backends/sql/update_strategy.py::_validate_length`). Nova trims the value before it reaches either consumer. Each question a basic action reads as a case name or an external id has one sibling Hidden Value, `nova_trimmed_<question>` (its calculate the `replace()` trim, its `relevant` `count(<question>) > 0`), and the action names that node (`placement.ts::readsTrimmedSibling`; a several-case form's shared update reads it too, and a Save to Case block of the form's own case, which trims its own value, takes none while its question keeps the check below): HQ's build binds the leaf to the path the action names, so the trim lives where both export paths read it and the local archive binds the leaf to that path with no trim of its own. `required="true()"` is stamped on the node a create's name action names, as HQ's build stamps it, where it is inert; what keeps a name required of the worker is `required="true()"` on the question's own bind, which replaces an authored required condition there as HQ's build always did. A visible source question's constraint gains the guard, conjoined with the authored validation: for a case name, not blank after the trim and at most 255 characters; for an external id, the length alone. A Hidden Value source takes neither. The guarded set is `lib/domain/caseScalarTextGuard.ts::caseScalarTextGuards`, which Preview reads too.
 - **case-update**: `case_id` calculates from the projected own-case session datum (`case_id` for a flat form, potentially `case_id_<type>` for a child). Same meta-block bindings for the two timestamp attributes. Every per-property update bind also carries `relevant="count(<qPath>) > 0"`, `<qPath>` being the path the action names — the JavaRosa semantic when a field's `relevant` evaluates false is that the data node is absent, and an unguarded update would overwrite the existing case property with empty. The guard mirrors CCHQ's `XFormCaseBlock.add_case_updates`. Removing it silently destroys preserved case data on every conditionally-hidden field. The own arm of a form that updates its case, and the worker-record update, carry the same guard on a Save to Case row whose value is a question's answer as it is (`xform/caseOps.ts`), so such a write means the same in either place. `update_case.condition` is `always` on every registration, follow-up and close form, as HQ's Case Management save writes it, so a follow-up that writes nothing still carries its case block in a single-select menu and marks its case as updated; a form of a multi-select menu has no primary block under either value. The local archive writes `<update>` exactly when the update map holds an entry, and writes an update's properties in name order by code unit, as `XFormCaseBlock.add_case_updates` does. An external id is one of those rows: `open_case.external_id` is `null` and the write is `update_case.update.external_id`.
-- **case-preload**: Nova writes no `case_preload`; a preload is the question's default, `default_value` holding the read of the case's property, and it runs at the question's place (`lib/domain/casePreload.ts::fieldPreload`).
+- **case-preload**. An adopted Basic assignment stays in `case_preload`. The builder appends these reads after the source form's defaults, using their saved map order. An equivalent older field default can keep its original Nova representation when the source and opening assignments remain equivalent.
 - **subcases**: per-subcase session datum `case_id_new_<subcasetype>_<idx>` (index mirrors CCHQ's `Form.session_var_for_action` — starts at 1 when the form also opens a primary case). Repeat-context subcases use literal `uuid()` calculate instead (no session datum is emitted for them, matching CCHQ's `delay_case_id` branch). An advanced form's datums are `case_id_<tag>` per load and `case_id_new_<type>_<i>` per open action outside a repeat (`session.ts`). Owner-id binds to `/data/meta/userID` on every active subcase. The basic module Nova uploads runs `autoset_owner_id_for_subcase` (`'owner_id' not in case_properties`, which is always true for Nova's subcases), so CCHQ's regenerated child form carries the same userID owner bind. (An advanced open action's owner follows `autoset_owner_id_for_advanced_action` instead, under "Advanced modules" below.) Each subcase's name action names the question's `nova_trimmed_` node, and its name question carries `required` and the guard as the primary case's does. A subcase's **close-on-submit** renders `<close>` + a `relevant` bind from its `close_condition`, which a close operation of that create takes when the close shares the subcase's place (`placement.ts::PlannedPlacement.sharesWith`); otherwise it is `never`.
 
 - **capture URL node**: a write whose value is `capture-link(#form/<question>)` and that takes a basic slot emits a SIBLING node (`xform/captureUrlNode.ts`) holding `if(<capture> = '', '', concat('<origin>/a/<domain>/api/form_attachment/v1/', /data/meta/instanceID, '/', <capture>))`. The action's update names THAT node, never the capture; a Save to Case row has no sibling and calculates the same address over the capture where the row reads it. This indirection is not stylistic: `xform.py::CaseBlock.add_case_updates` routes an update into an `<attachment>` block whenever its question path is an `<upload ref>` in the body (`::is_attachment`), consulting no toggle, and a stock domain then drops the block silently (`update_strategy.py::_apply_attachments_action` returns immediately without `MM_CASE_PROPERTIES`). The origin + project space arrive as an already-resolved `AttachmentUrlTarget` from the caller (`lib/deployment/attachmentTarget.ts`), because `lib/commcare` imports nothing of the deployment layer; with none, the node, the bind, and the case update are all withheld rather than written against a guess, and the caller says so through `lib/publish/exportAdvisories.ts`.
@@ -1641,15 +1722,15 @@ checks the stored text on both local CCZ and HQ-regenerated forms
 (`CaseOperationRuntimeTest`, and `StoredInstantRuntimeTest` in every device
 zone).
 
-Typed `Form.caseOperations` take the placement `planPlacements` gives them, emitted by `casePlacementPlan.ts`: a basic slot or an advanced action is HQ's form actions, and `xform/caseOps.ts` writes every Save to Case placement into the authored XForm source, so HQ upload and local `.ccz` compilation consume the same cx2 blocks; it is not another `FormActions` post-process. The question-name gate refuses names used by HQ’s form designer or by a receiver on a platform the app runs on (`lib/domain/questionId.ts`, `lib/domain/submittedAnswerName.ts`). Each generated node is named `nova_`, then its purpose and its owner's id, by `lib/commcare/xform/generatedNodes.ts::planGeneratedNodes`, which suffixes on a collision with an authored sibling; the containers are groups (`nova_operations`, `nova_condition_<operation>`), and guards are update-only Save to Case blocks. Each Save to Case block is a Vellum-recognizable `SaveToCase` wrapper carrying `vellum:case_type`. A create brought in with a concatenation of literal strings uses its fixed case type for the catalog and execution. Its retained calculation is written as a calculation with blank type metadata, so HQ's save references describe the same app. A leaf of a case block carries no `type` and no `constraint`. Singular operations live in the form root container, which is prepended before authored fields. Repeated operations are appended into the referenced repeat's exact iteration template after its authored children. Because CommCare Core executes case blocks in XML document order and a repeated effect cannot leave that template, the only representable cross-scope sequence is root followed by repeat scopes in post-order field traversal; `lib/doc/caseOperationOrder.ts` is the shared validator/planner proof of that constraint. On local compilation, the blocks of HQ's basic `FormActions` are spliced where HQ's build writes them ("Repeat-context subcase splice" below), and an advanced form's by `xform/advancedCaseBlocks.ts` ("Advanced modules" below): the form's own `case` (an advanced form's root `case_<tag>` blocks) after the authored field tree, so it executes after every Save to Case block. Where a form's own close cannot share the own arm's place, it takes a block of its own and `close_case.condition` is `never`: `nova_close` inside the group `nova_condition_close`, whose `relevant` is the close condition, or in a several-case form a close-only block of each selected case, `nova_close_selected_cases`, in that row's `nova_operations` group: inside the row's `nova_condition_close` group, whose `relevant` is the close condition, where the form closes under one (Save to Case shape `selected-cases/selected-case/operations/condition/block`), and directly in the operations group where it closes every selected case (`selected-cases/selected-case/operations/block`). No bind is written on a close-only block's `case/close`. A row whose condition group is not relevant submits no block (Core leaves a non-relevant node and its children out of the submission, `XFormSerializingVisitor::serializeNode` over `TreeElement::setRelevant`'s inheritance), so CommCare HQ sees no case block for a case the condition leaves open and records no transaction for it (`casexml/apps/case/xform.py::_extract_case_blocks`); a bind on `case/close` would leave the block, with no action in it, and HQ would move the case's `modified_on` and record a transaction for it (`backends/sql/update_strategy.py::SqlCaseUpdateStrategy.update_from_case_update`, over `_apply_case_update` and `add_transaction_for_form`). A held place whose length is not the shape's is an inexpressible hold (`HELD_PLACEMENT_INEXPRESSIBLE`, reason `block-shape`), and the plan places the block at its shape. The rolling type proof includes the basic blocks as final consumers: a write of the own arm and every basic child's parent index require the session case to retain the module type. A write-free close block needs only the case id and remains type-agnostic. The proof keeps every transition rather than only the latest nominal type, so a conditional restore cannot hide the branch where the case still has the prior transitioned type.
+Typed `Form.caseOperations` take the placement `planPlacements` gives them, emitted by `casePlacementPlan.ts`: a basic slot or an advanced action is HQ's form actions, and `xform/caseOps.ts` writes every Save to Case placement into the authored XForm source, so HQ upload and local `.ccz` compilation consume the same cx2 blocks; it is not another `FormActions` post-process. The question-name gate refuses names used by HQ’s form designer or by a receiver on a platform the app runs on (`lib/domain/questionId.ts`, `lib/domain/submittedAnswerName.ts`). Each generated node is named `nova_`, then its purpose and its owner's id, by `lib/commcare/xform/generatedNodes.ts::planGeneratedNodes`, which suffixes on a collision with an authored sibling; the containers are groups (`nova_operations`, `nova_condition_<operation>`), and guards are update-only Save to Case blocks. Each Save to Case block is a Vellum-recognizable `SaveToCase` wrapper carrying `vellum:case_type`. A create brought in with a concatenation of literal strings uses its fixed case type for the catalog and execution. Its retained calculation is written as a calculation with blank type metadata, so HQ's save references describe the same app. A leaf of a case block carries no `type` and no `constraint`. Singular operations live in the form root container, which is prepended before authored fields. Repeated operations are appended into the referenced repeat's exact iteration template after its authored children. Because CommCare Core executes case blocks in XML document order and a repeated effect cannot leave that template, the only representable cross-scope sequence is root followed by repeat scopes in post-order field traversal; `lib/doc/caseOperationOrder.ts` is the shared validator/planner proof of that constraint. A several-case form's root selected-cases group is appended after all authored content instead, so the operations that run per selected case at the root run after every repeat's blocks; `caseOperationOrder.ts::caseEffectLayout` derives that layout for such a form, and Preview, the case store and the gate follow it. On local compilation, the blocks of HQ's basic `FormActions` are spliced where HQ's build writes them ("Repeat-context subcase splice" below), and an advanced form's by `xform/advancedCaseBlocks.ts` ("Advanced modules" below): the form's own `case` (an advanced form's root `case_<tag>` blocks) after the authored field tree, so it executes after every Save to Case block. Where a form's own close cannot share the own arm's place, it takes a block of its own and `close_case.condition` is `never`: `nova_close` inside the group `nova_condition_close`, whose `relevant` is the close condition, or in a several-case form a close-only block of each selected case, `nova_close_selected_cases`, in that row's `nova_operations` group: inside the row's `nova_condition_close` group, whose `relevant` is the close condition, where the form closes under one (Save to Case shape `selected-cases/selected-case/operations/condition/block`), and directly in the operations group where it closes every selected case (`selected-cases/selected-case/operations/block`). No bind is written on a close-only block's `case/close`. A row whose condition group is not relevant submits no block (Core leaves a non-relevant node and its children out of the submission, `XFormSerializingVisitor::serializeNode` over `TreeElement::setRelevant`'s inheritance), so CommCare HQ sees no case block for a case the condition leaves open and records no transaction for it (`casexml/apps/case/xform.py::_extract_case_blocks`); a bind on `case/close` would leave the block, with no action in it, and HQ would move the case's `modified_on` and record a transaction for it (`backends/sql/update_strategy.py::SqlCaseUpdateStrategy.update_from_case_update`, over `_apply_case_update` and `add_transaction_for_form`). A held place whose length is not the shape's is an inexpressible hold (`HELD_PLACEMENT_INEXPRESSIBLE`, reason `block-shape`), and the plan places the block at its shape. The rolling type proof includes the basic blocks as final consumers: a write of the own arm and every basic child's parent index require the session case to retain the module type. A write-free close block needs only the case id and remains type-agnostic. The proof keeps every transition rather than only the latest nominal type, so a conditional restore cannot hide the branch where the case still has the prior transitioned type.
 
-`placement.ts::planPlacements(doc, formUuid)` gives every operation and a form's own close its placement: a hold first, then the simplest placement that can express it, by the closed eligibility conditions of `placement.ts`. Which of the own arm and the creates take a basic slot is the domain's one answer, `lib/domain/basicCaseSlots.ts::basicCaseSlots`, because the entry's session values read it too: HQ gives a registration's new case its `case_id_new_<type>_0` datum only where `open_case` is active, and a child its datum only as a basic subcase outside a repeat (`suite_xml/sections/entries.py::EntriesHelper.get_new_case_id_datums_meta`), so `entryDatumSupplies` and `planFormCaseWire`'s datums cannot disagree. HQ's build appends a basic slot's element by name beside whatever the parent holds (`subcase_<i>`, `commcare_usercase`; `xform.py::XForm._create_casexml`, `_add_usercase`), where a question of that name would share its bind and its path with the case block, so an unheld slot whose element an authored name takes is not eligible (`basicCaseSlots.ts::appendedNameTaken`, reason `appended-name-taken`) and its change takes Save to Case; a held slot keeps its name, and `HELD_BLOCK_PATH_TAKEN` refuses the question, offering the next free id. A registration whose own arm takes Save to Case opens no case and requires none in HQ's terms, so its `update_case` is `never` like a survey's (HQ's build raises `CaseError` for an active update there, `xform.py::XForm._create_casexml`, which the HQ JSON oracle's `HQJSON_UPDATE_WITHOUT_CASE` holds), and neither HQ's build nor the local archive writes its form-level `case` block. It therefore supplies no `new-case` datum: the checker refuses a read of that case or the cases above it (`SESSION_DATUM_NOT_SUPPLIED`, reason `own-case-save-to-case`), its own close block and its operations read its block's id, and it cannot be a menu's case list registration form (`CASE_LIST_REGISTRATION_NOT_REGISTRATION`, since HQ's build admits a case-list form only with `open_case` active, `FormBase.is_registration_form`). HQ counts `open_case` and every root subcase of the list's type and admits exactly one (`Form.get_registration_actions`), so a form that also creates a same-type child at its root is refused too (reason `several-registrations`), for both arms. `casePlacementPlan.ts::planFormCaseWire` turns those placements into everything the wire needs (the basic or advanced form actions, the Save to Case blocks, their generated nodes, the entry's datums, the local blocks), so the action list, the datum list and the block paths cannot disagree. The own case's change is independent of every other operation's: no other operation writes, retypes or closes what the own arm writes (`validator/rules/caseOperations.ts`, `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case` and `CASE_OPERATION_CLOSES_OWN_CASE`), so the own arm means the same wherever its block runs.
+`placement.ts::planPlacements(doc, formUuid)` gives every operation and a form's own close its placement: a hold first, then the simplest placement that can express it, by the closed eligibility conditions of `placement.ts`. Which of the own arm and the creates take a basic slot is the domain's one answer, `lib/domain/basicCaseSlots.ts::basicCaseSlots`, because the entry's session values read it too: HQ gives a registration's new case its `case_id_new_<type>_0` datum only where `open_case` is active, and a child its datum only as a basic subcase outside a repeat (`suite_xml/sections/entries.py::EntriesHelper.get_new_case_id_datums_meta`), so `entryDatumSupplies` and `planFormCaseWire`'s datums cannot disagree. HQ's build appends a basic slot's element by name beside whatever the parent holds (`subcase_<i>`, `commcare_usercase`; `xform.py::XForm._create_casexml`, `_add_usercase`), where a question of that name would share its bind and its path with the case block, so an unheld slot whose element an authored name takes is not eligible (`basicCaseSlots.ts::appendedNameTaken`, reason `appended-name-taken`) and its change takes Save to Case; a held slot keeps its name, and `HELD_BLOCK_PATH_TAKEN` refuses the question, offering the next free id. A registration whose own arm takes Save to Case opens no case and requires none in HQ's terms, so its `update_case` is `never` like a survey's (HQ's build raises `CaseError` for an active update there, `xform.py::XForm._create_casexml`, which the HQ JSON oracle's `HQJSON_UPDATE_WITHOUT_CASE` holds), and neither HQ's build nor the local archive writes its form-level `case` block. It therefore supplies no `new-case` datum: the checker refuses a read of that case or the cases above it (`SESSION_DATUM_NOT_SUPPLIED`, reason `own-case-save-to-case`), its own close block and its operations read its block's id, and it cannot be a menu's case list registration form (`CASE_LIST_REGISTRATION_NOT_REGISTRATION`, since HQ's build admits a case-list form only with `open_case` active, `FormBase.is_registration_form`). HQ counts `open_case` and every root subcase of the list's type and admits exactly one (`Form.get_registration_actions`), so a form that also creates a same-type child at its root is refused too (reason `several-registrations`), for both arms. `casePlacementPlan.ts::planFormCaseWire` turns those placements into everything the wire needs (the basic or advanced form actions, the Save to Case blocks, their generated nodes, the entry's datums, the local blocks), so the action list, the datum list and the block paths cannot disagree. On a form that loads its case, another change of that case may write what the own arm writes, or close it, wherever the own arm's block runs (Case Management's appended block, or a Save to Case block of its own on a several-case form or where Case Management cannot state the own arm): a device and HQ's server apply one case's updates in submitted order and a close after them (`casexml/apps/case/xform.py::order_updates`), so both keep the later block's value, which `lib/doc/casePlacements.ts::caseChangeOrderNotes` names to the builder. A placement that moves the own arm's block moves which value stands, and the note says so. On a registration, a change that reaches the own case before the form creates it is refused (`validator/rules/caseOperations.ts::ownCaseIndependenceFindings`: `before-managed-create`, `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case`, `CASE_OPERATION_CLOSES_OWN_CASE`). A retype of the own case where the own arm writes is the rolling type proof's.
 
 `xform/generatedNodes.ts::planGeneratedNodes(doc, formUuid)` names every node Nova adds to a form's source, by purpose and owner identity and never by path, and makes each form's plan once per document object (documents are replaced, never changed in place), so the XForm builder, `formActions.ts` and Preview share it. A base name is `nova_`, the purpose and the owner's id, or the container's fixed name; each parent element is one namespace, and the `nova_operations` groups of one authored scope (the form root, or one repeat), that is the scope's own group and the group in its selected-cases item, share one namespace with everything nested in them, so adding or removing a condition, or changing the menu's case selection, never renames a node; `nova_subcases` is its own namespace and holds no authored name; a base an authored sibling, a Connect block id or an earlier allocation holds takes `_<n>` for the smallest free `n` from 1. An owner's id is written as it stands, hyphens included. Nova refuses no authored name for being one of its own, because each is a name CommCare HQ's form builder takes for a question; the cost is that a generated node's HQ export column moves to the suffixed path when an author adds such a question. Two rules of the builder's parser shape the body. A parent's controls name its data children in the same relative order, and data-only children may sit anywhere between them: one control out of order makes the builder rebuild the parent with every data-only child last, which moves case blocks, and Core applies case blocks in document order. Each control sits inside its data parent's control. So the root `nova_operations` control is the first child of `<h:body>`, a repeat's follows its authored controls, each `nova_condition_` and `nova_keyed_` control sits inside its `nova_operations` control, no Save to Case block and no Hidden Value has a control, and setvalues are written in data-tree order. The groups carry no label, no appearance and no bind, and HQ's Web Apps client, Android and Core lay out no box and no screen for any of them (Vellum `parser.js::parseControlTree`, `parseControlElement`).
 
 The Save to Case facts the emitter follows, each kept by two saves in the form builder (Vellum `saveToCase.js`): The plugin loads only under the `save_to_case` plan privilege, which publish asks the person to confirm. No block carries a bind on its own node. `relevant` on `<block>/case` is used only on a block that creates. An update-only block has at least one property row. No row carries `type` or `constraint`, and only `@date_modified` is typed. Children of `<case>` are written `create`, `update`, `close`, `index`, with the case namespace as the default namespace and no prefix. A create outside a repeat carries its id as an `xforms-ready` setvalue and one inside a repeat as a bind. Every `<index>` child carries `case_type` and `relationship`. So an update's or close's condition is its `nova_condition_` group's `relevant`, a guard's one row is `update/case_type`, and every app with a block is gated on that privilege (`surface/entries/questions.json`, gate `privilege/save_to_case`).
 
-Inside `<case>`, child order is canonical and pinned against current Vellum/Core sources and fixtures: `<create>` (with `case_type`, `case_name`, `owner_id`), `<update>`, `<close>`, then `<index>`. Registration `external_id` is deliberately in `<update>`, never `<create>`, per CCHQ's exact `open_case_external_id.xml` fixture; child create and existing-case writes use the same scalar update leaf. Every non-create block carries a materially present update. When it has no authored update child, Nova emits an idempotent `case_type` assignment to the already-declared type: Core therefore takes the clean update-before-index missing-case path, and HQ classifies pure close/index blocks with an actual update sort key. An empty `<update/>` is sufficient for Core but NOT for this HQ ordering proof — HQ's parser treats it as absent when another action exists. Generated singular create ids alone use Vellum's `xforms-ready` setvalue. An `idFrom` answer is NOT emitted raw: the shared versioned contract derives `nova-case-v1:<UUIDv5(app,form,operation,type)>:<exact-key>`. The fixed namespace and JSON tuple serialization are pinned by TypeScript/XPath vectors; operation display-id renames and reorders do not affect it. A live calculate bind carries a keyed id, so the submitted id reflects the final answer. The form builder writes a create's id as a bind only inside a repeat, so a root create keyed by an answer sits in a one-row repeat no worker sees, `nova_keyed_<operation id>`, counted by `nova_count_nova_keyed_<operation id>` (`calculate="1"`), inside `nova_operations`; its guards stand outside the repeat. The source field is a scalar text, single-select or hidden-string answer. Explicitly sharing a key across repeat rows takes a Text or Whole number answer outside all repeats. Whole numbers use Core’s signed decimal spelling. Multi-select is an array in Nova and a space-token string on device, so it has no safe implicit key serialization. The calculation accepts 1–205 UTF-16 code units, performs no trim/case-fold/Unicode normalization, and returns blank outside that range so Core/HQ reject the whole transaction rather than exceed HQ's 255-character case-id column or merge every blank row. Repeated duplicate keys intentionally address the same case, as does a retry of the same app/form/operation/type/key; the app/form/operation/type namespace separates every other ordinary collision, including type edits and two operations sharing one field. The order gate rejects a later non-create that can target that merged case when both definitions share a repeated execution ancestor: Core executes `C1,U1,C2,U2`, while HQ groups the concrete id and create-sorts `C1,C2,U1,U2`. A provably distinct target and independent root sibling repeats remain legal. Those deterministic identities are type-stable: a known authored-create retype is rejected statically, and every data-dependent retype gets a retype guard that rejects a `nova-case-v1:` target. A guard is an update-only Save to Case block after its operation's block, `nova_guard_<operation id>_type`, `_retype` or `_text`, at most one of each kind. It writes `update/case_type` to the type the case then holds, and its `@case_id` is `if(OK, ID, '')`: a blank id refuses the whole submission on Core and on HQ. Because HQ sorts one case's create blocks before non-create blocks, the order gate refuses a deterministic-key create after a change that can affect the same existing case when their effects differ by order. A pure root close and a plain, same-type repeat create can share the case. The close changes status and the create changes the name and owner while preserving that status. Targets otherwise come from earlier-create identity, the loaded session case, or a typed expression. One block reads another's id and leaves through `current()`, at the form root as in a repeat row (`xform/formPath.ts::originalContextWirePath`), never by an absolute path: the form builder reads an absolute path into a case block as an unknown question. It does not follow a `current()` path, so a person who renames an operation's block in the form builder leaves these reads naming the old block; a Nova publish replaces the form. An `id-of` nested anywhere in a runtime target/link expression is rejected: only the first-class `op` target can address a fresh create without incorrectly filtering it through the pre-submission casedb. Owner expressions use explicit Nova vocabulary: `acting-user` emits `/data/meta/userID`, `unowned` emits the fixed `-` sentinel, and a create with no owner expression defaults to the acting user. An authored operation's fixed-text scalar calculates pass through JavaRosa `replace(..., '^[\x00-\x20]+|[\x00-\x20]+$', '')`, matching Java `String.trim()` while preserving internal text; a basic action's name and external id, and a source-lowered block's, read the question's `nova_trimmed_` node instead. No leaf of a case block carries a `constraint`: a runtime evaluates one only for a question being answered. An authored operation's values are capped by its `nova_guard_<operation id>_text` block, a calculate, at 255 Java/JS UTF-16 code units; names and explicit owners must also remain nonblank, while `external_id` may be the real empty string. Failure rolls the whole submission back. This pins the shared `caseScalarText.ts` contract for wire, Preview, and storage. Every operation-carried case type uses Core's identifier grammar and 255-character cap; every link identifier is XML-safe and at most the HQ index column's 255 characters.
+Inside `<case>`, child order is canonical and pinned against current Vellum/Core sources and fixtures: `<create>` (with `case_type`, `case_name`, `owner_id`), `<update>`, `<close>`, then `<index>`. Registration `external_id` is deliberately in `<update>`, never `<create>`, per CCHQ's exact `open_case_external_id.xml` fixture; child create and existing-case writes use the same scalar update leaf. Every non-create block carries a materially present update. When it has no authored update child, Nova emits an idempotent `case_type` assignment to the already-declared type: Core therefore takes the clean update-before-index missing-case path, and HQ classifies pure close/index blocks with an actual update sort key. An empty `<update/>` is sufficient for Core but NOT for this HQ ordering proof — HQ's parser treats it as absent when another action exists. Generated singular create ids alone use Vellum's `xforms-ready` setvalue. An `idFrom` answer is NOT emitted raw: the shared versioned contract derives `nova-case-v1:<UUIDv5(app,form,operation,type)>:<exact-key>`. The fixed namespace and JSON tuple serialization are pinned by TypeScript/XPath vectors; operation display-id renames and reorders do not affect it. A live calculate bind carries a keyed id, so the submitted id reflects the final answer. The form builder writes a create's id as a bind only inside a repeat, so a root create keyed by an answer sits in a one-row repeat no worker sees, `nova_keyed_<operation id>`, counted by `nova_count_nova_keyed_<operation id>` (`calculate="1"`), inside `nova_operations`; its guards stand outside the repeat. The source field is a scalar text, single-select or hidden-string answer. Explicitly sharing a key across repeat rows takes a Text or Whole number answer outside all repeats. Whole numbers use Core’s signed decimal spelling. Multi-select is an array in Nova and a space-token string on device, so it has no safe implicit key serialization. The calculation accepts 1–205 UTF-16 code units, performs no trim/case-fold/Unicode normalization, and returns blank outside that range so Core/HQ reject the whole transaction rather than exceed HQ's 255-character case-id column or merge every blank row. Repeated duplicate keys intentionally address the same case, as does a retry of the same app/form/operation/type/key; the app/form/operation/type namespace separates every other ordinary collision, including type edits and two operations sharing one field. The order gate rejects a later non-create that can target that merged case when both definitions share a repeated execution ancestor: Core executes `C1,U1,C2,U2`, while HQ groups the concrete id and create-sorts `C1,C2,U1,U2`. A provably distinct target and independent root sibling repeats remain legal. Those deterministic identities are type-stable: a known authored-create retype is rejected statically, and every data-dependent retype gets a retype guard that rejects a `nova-case-v1:` target. A guard is an update-only Save to Case block after its operation's block, `nova_guard_<operation id>_type`, `_retype` or `_text`, at most one of each kind. By default it writes `update/case_type` to the type the case then holds. The reader retains an independent calculation on a saved guard as a typed expression bound at that guard’s leaf. Its `@case_id` is `if(OK, ID, '')`: a blank id refuses the whole submission on Core and on HQ. Because HQ sorts one case's create blocks before non-create blocks, the order gate refuses a deterministic-key create after a change that can affect the same existing case when their effects differ by order. A root close of a restored case and a plain keyed repeat create can share the case. A repeat row may also close the case its keyed create addresses, including across rows sharing that key. The close changes status and the create can replace the type, name and owner while preserving that status. Direct properties written only by the close survive the replacement. Targets otherwise come from earlier-create identity, the loaded session case, or a typed expression. One block reads another's id and leaves through `current()`, at the form root as in a repeat row (`xform/formPath.ts::originalContextWirePath`), never by an absolute path: the form builder reads an absolute path into a case block as an unknown question. It does not follow a `current()` path, so a person who renames an operation's block in the form builder leaves these reads naming the old block; a Nova publish replaces the form. An `id-of` nested anywhere in a runtime target/link expression is rejected: only the first-class `op` target can address a fresh create without incorrectly filtering it through the pre-submission casedb. Owner expressions use explicit Nova vocabulary: `acting-user` emits `/data/meta/userID`, `unowned` emits the fixed `-` sentinel, and a create with no owner expression defaults to the acting user. An authored operation's fixed-text scalar calculates pass through JavaRosa `replace(..., '^[\x00-\x20]+|[\x00-\x20]+$', '')`, matching Java `String.trim()` while preserving internal text; a basic action's name and external id, and a source-lowered block's, read the question's `nova_trimmed_` node instead. No leaf of a case block carries a `constraint`: a runtime evaluates one only for a question being answered. An authored operation's values are capped by its `nova_guard_<operation id>_text` block, a calculate, at 255 Java/JS UTF-16 code units; names and explicit owners must also remain nonblank, while `external_id` may be the real empty string. Failure rolls the whole submission back. This pins the shared `caseScalarText.ts` contract for wire, Preview, and storage. Every operation-carried case type uses Core's identifier grammar and 255-character cap; every link identifier is XML-safe and at most the HQ index column's 255 characters.
 
 Location owners add two exact leaves to that vocabulary. `fixed-location` lowers its app-scoped place UUID as a literal. `owner-location-at-level` lowers to `instance('locations')/locations/location[@type = '<destination-level-code>'][@<nearest-case-owning-ancestor-code>_id = <owner-case-expression>]/@id` and reads both `locations` and `casedb`; it is never guarded for empty rows (`xpath/wire/CLAUDE.md`, "Reads of rows that may be empty"), so a worker assigned nowhere is refused at the read. Either leaf must occupy the complete owner expression; the validator refuses name, rename, and nested carriers and proves the destination level owns cases before this boundary can print it. The export boundary rejects `fixed-location` for `.ccz`, HQ JSON, and HQ upload because its Nova UUID is not translated to the target domain's location identity. Reverse hops carry level codes and the case's runtime owner identity, so they export. Every app carries `location_fixture_restore: project_default`, and for an app that reads places publish asks the person to confirm that the project space sends its flat location list; HQ produces the per-worker fixture from its own location rows. Target level codes, privileges and unambiguous destinations remain deployment preconditions owned by `lib/deployment`.
 
@@ -1775,7 +1856,7 @@ Nova never offers a menu's kind as a choice. A menu reaches CommCare HQ as an `A
 - **Tags.** `advancedTags.ts::allocateAdvancedTags` (the domain's `lib/domain/advancedTags.ts`, re-exported here, because each load's tag names the datum its entry asks for, which `lib/domain/advancedEntryDatums.ts::advancedLoadTags` derives for the screen logic and `__tests__/entryDatumAgreement.ts` holds to this planner's tags) names every action: a load `load_<case type><n>`, the worker's load `autoload_commcare_user<n>`, an open action `open_<case type>_<n>`, the spelling HQ's case configuration page writes (`static/app_manager/js/forms/advanced/case_config_ui.js::addFormAction`) with the action's own case type where the page uses the menu's. `n` starts at the action's position and steps past any tag taken and any tag whose `case_<tag>` element a root name holds, or, for an open action in a repeat, a name the repeat's rows hold, where HQ's build nests the block beside them (`xform.py::get_action_path`). An imported tag keeps its exact spelling, including hyphens in existing session value names and submitted case paths. A held tag is taken first. A question named like its `case_<tag>` is `HELD_BLOCK_PATH_TAKEN`.
 - **What an action can express.** `advancedPlacement.ts` holds the closed clauses that keep a change off a load or an open action, in order; a change for which one holds takes Save to Case, which is always eligible. A value is a bare question read, a condition one question compared with one value, a load takes the changes of one case the form loads, and an open action's link names a load or an earlier open action. The advanced reader, mutation gate and package use the same connection name, including hyphens. The index element keeps that name and the case ID supplied by the named action.
 - **Owners.** HQ sets an open action's owner from `meta/userID` unless `owner_id` is among its properties, its indices are all `extension`, or one is `question` (`xform.py::autoset_owner_id_for_advanced_action`); otherwise it writes `-`. Where that differs from the owner the operation states, the source holds a Hidden Value `nova_owner_<operation id>` (the worker, `instance('commcaresession')/session/context/userid`, or `'-'`) and the action names it as `owner_id` (`xform/generatedNodes.ts::advancedOwnerNodeValue`).
-- **Preloads.** Every `LoadUpdateAction.preload` is `{}`: a preload is the question's default, at the question's place, as in a basic form. HQ's build would append a load's preload after every setvalue the form holds, after a later default that reads the question.
+- **Preloads.** Each `LoadUpdateAction.preload` keeps the assignments owned by that load. HQ appends their ready setvalues after the source form's defaults. Preview follows the recorded load and map order.
 - **Source and local injection.** The source an advanced form uploads holds what a basic form's holds (questions, Nova's generated nodes, Save to Case blocks), and HQ's build writes the advanced case blocks into the form it serves. The local archive has no such build, so `xform/advancedCaseBlocks.ts::addAdvancedCaseBlocks` writes the same blocks in the same order before the meta block, as `xform.py::XForm._create_casexml_advanced` does: each load that writes or closes as `case_<tag>` at the data root, then each open action at `case_<tag>/`, or in its repeat as `get_action_path` places it.
 - **Datums, on both paths.** The local suite (`session.ts::deriveSessionDatums`, through `deriveAdvancedLoadDatums`) and HQ's entry as links read it (`formLinkProjection.ts::entrySessionDatums`) write `case_id_<tag>` per load, a chained load's nodeset narrowed by `[index/<identifier>=<the previous load's datum>]` (`get_parent_filter_by_ref_id`), the worker's load as a function datum with its `case_autoload.usercase.case_missing` assertion, then `case_id_new_<type>_<i>` with `function="uuid()"` per open action outside a repeat, then HQ's child-module alignment (`add_parent_datums`). An advanced entry writes no query datum and no grouped tile's companion. `entryDatumIds` maps the rows to the same `DatumRef`s a basic entry's do, so no stored expression changes when a menu's kind does; only the printed ids move.
 - **Case list menu item.** An advanced menu's item, beside its forms or alone, is HQ's one datum `case_id_case_<type>` over every open case of the type, with the menu's details and no filter, parent or alignment (`session.ts::deriveAdvancedCaseListDatum`, `EntriesHelper.entry_for_module`), and `case_list.show` with the item's label and media as on a basic menu. It is the datum of a load tagged `case_<type>`: beside forms whose first load holds another tag such a menu lists forms first in Core (`getDataNeededByAllEntries` finds no one first datum), and beside forms kept under that tag it asks for the case first, which `lib/domain/menuScreens.ts::screenCaseFirstBlocker` reads from each entry's first datum (`case-list-entry-apart`, and `form-chooses-apart` for two forms whose first loads hold different tags). The `case-list-menu-item-narrowed` blocker admits the item on a menu advanced only by a carried create where the basic list holds the same cases, so that item means one thing on both kinds. A menu whose kind is held, or that a form's own opening choices or computed values, automatic selection or the worker's record makes advanced, keeps HQ's item over every open case of the type, and where that turns a published ordinary menu advanced its move says the item now lists every open case (`lib/doc/moduleKindMoves.ts::moduleKindMove`, `expandsCaseList`). `moduleKind.ts::advancedModulesWithCaseListMenuItem` lists each advanced menu holding one, which `planPrivileges.ts::commtrackReasons` names, because HQ's build adds a `product_id` datum to its entry under CommCare Supply.
@@ -1846,7 +1927,7 @@ Every search's `search_config` holds `title_label` and `description` under every
 
 A read surface reports placement on the screen where the worker sees it. `tileEmissionParity.test.ts` compares wire paths, and `caseListReadProjection.test.ts` exercises the authoring read.
 
-A Results rectangle stays in the document when its layout is turned off. Placed fields in a custom layout are visible on both platforms unless the source marks them Android-only. HQ’s case-search detail copies the relevant layouts. A custom Details layout is rendered in Web Apps, and Android renders those same fields in ordinary rows.
+A Results rectangle stays in the document when its layout is turned off. Custom tiles keep placed Search Only and Address fields at zero width. Android displays the saved value. Web Apps displays it in a grouped body and hides it in headings and ungrouped tiles. HQ’s case-search detail copies the relevant layouts. A custom Details layout is rendered in Web Apps, and Android renders those same fields in ordinary rows.
 
 In a custom tile list, an ordinary unplaced column hidden from Results is no field of the short detail: a stored hidden column would be given a cell by HQ's Case List save and a `<style>` by the build after it. Its order rule rides as a sort-only property carrier, a sort row on the property with no stored column, unless a placed column's join text is that property, which then takes the rule. HQ appends the carrier as a width 0 field with its `<sort>` and no `<style>` (`util.py::create_temp_sort_column`); `owner_id` and `status` ride under their bare names. A hidden calculated column, or a hidden column over `case_id`, with an order rule has no spelling HQ's editors keep and is refused (`CASE_TILE_HIDDEN_CALCULATED_SORT`). The carrier draws nothing on any runtime: Android lays out the placed cells alone, and the Web Apps client keeps the carrier's cell out of the layout. Width 0 is CCHQ's own reserved hidden-field spelling: `commcare-core .../suite/model/Style.java::Style(DetailField)` comments "'0' is reserved for hidden (Search) fields", both cloudcare tile templates branch on `styles[index].widthHint === 0` into a `d-none` wrapper, `views.js::buildCellLayout` writes no rule for a null tile entry, and `formplayer-common/grid.scss::.box` adds no box size. So a tile keeps the hide-but-sort affordance a row layout has. A tile list's search matches a hidden column only through that carrier.
 
@@ -1888,7 +1969,11 @@ without checking the width hint. The import reader refuses the stored
 is placed in that body. The shared platform gate admits the Android-only
 placement and excludes it from Web Apps heading choices.
 
-The three refusals live in `validator/rules/case-list/caseTileGrouping.ts`, all walking only the cells `tileCellFor` admits. `lib/domain/modules.ts::tileGroupHeaderRowChoices` is their constructive twin — the depths that cut a tile cleanly — and the builder offers exactly that list, with a test pinning the two against each other in both directions. The fourth state the unit worried about is unrepresentable: `grouping` lives INSIDE `caseTileLayoutSchema`, so a `<group>` on a detail with no tile cannot be constructed.
+A heading may cover every tile cell or contain none. A cell belongs to the
+heading if it starts there, regardless of its height. A negative number keeps
+group ordering and paging in Formplayer while Web Apps draws individual
+selectable tiles. The Builder uses `tileGroupHeaderRowChoices` to suggest a
+starting value. The stored range follows Core's `Integer.parseInt`.
 
 ### Multi-select case-list emission
 
@@ -1996,6 +2081,18 @@ The `<remote-request>` block's `<session>` carries ONE `<data key="_xpath_query"
 
 CSQL text is a `CsqlNode` tree (`csql/tree.ts`) printed by `csql/print.ts::printCsql`, the only place CSQL text is assembled; each node's position (query, anchor, server value, raw argument, runtime; `csql/positions.ts`, whose core `lib/domain/expression/csqlPositions.ts` the checker reads too) decides its emission, and the wrapper is a wire tree printed by `serializeWire`. A runtime segment is on-device XPath and takes the on-device lowering; no lowering enters CSQL text, because HQ compares instants itself. Each runtime segment carries its raw read and a segment key, the checker path of its subtree in `csql/emitter.ts::prepareCsqlClause`'s clause. Each `_xpath_query` source is typed in its own slot (`xpathQuery.ts::composeXPathQueryClauses`), and a case chosen in an earlier menu prints under the id the module's case list step holds (`formLinkProjection.ts::caseListStepDatumId`; HQ JSON's `case_details.short.filter` takes the id before root alignment).
 
+A runtime segment can query the worker’s restored cases, lookup tables, and
+places. The reader discovers their project factories before it binds a
+Search-only dependency. Collection predicates use device rules, including
+relative properties and positions. A case-type predicate followed by an ID
+or another equality still queries that case collection. The worker-record
+shortcut requires the worker case type and its `hq_user_id` compared with
+the session’s worker ID. The same-app Web Apps proof in
+`proof/webapps/test_search_device_query_values.py` and the signed Postgres
+place test in `searchResultReceipt.postgres.test.ts` submit to the matched
+case after a Nova edit.
+
+
 Each clause's on-device wrapper is the shortest correct shape: a constant-only clause is a bare XPath string literal (HQ's own static emission shape); an input-gated clause is the doc-canonical `if(count(<input>), <query>, 'match-all()')` presence cascade with its value guards inside the presence branch; a clause whose only runtime interpolation is one free-text string uses the flat quote cascade (double-quoted CSQL delimiters, flip to single on an embedded `"`, fail closed on both — CSQL has no escape syntax per `eulxml/xpath/lexrules.py::t_LITERAL`, and the fail-closed arm sends `match-none()`, the one value in HQ's query language that finds nothing, because Android never enforces prompt validation, making the on-device guard the injection defense there; on Android the worker then reads "Query response had no results" with the answer still editable). The admitted `csqlQuoteFixture` is executed by Core's actual query manager and its complete payloads pass through native HQ compilation, including negation, OR, computed values and raw-query refusal independent of prompt errors. A `date`-widget input's value is picker-formatted on every runtime that binds it (Android doesn't support `input="date"` prompts at all), so it interpolates quote-free between fixed double-quote delimiters with no guard and no prompt validation.
 
 An imported Search value can read one declared Text property from a fixed
@@ -2021,19 +2118,40 @@ records of the menu’s type, filtered to open or closed cases. The writer keeps
 the separate lookup table selected in HQ's editor. The runtime evaluates the
 casedb nodeset and sorts, displays, and sends the selected case name.
 
+A Search choice's label, code and order run in the instances their entry
+declares, plus the Search's own answers
+(`RemoteQuerySessionManager.java::populateItemSetChoices`). HQ declares an
+entry's instances from the expressions it scans, and those three are not among
+them (`instances.py::_get_all_xpaths_for_entry`), so the emitter declares
+nothing on their account. `validator/rules/queriedChoiceSource.ts` refuses
+every instance they can read that the compiled entry does not declare from
+elsewhere (`hq/searchChoiceDeclarations.ts`), a table, worker groups, places,
+the worker's session or the device's cases alike: a remote request always
+reads the session and the device's cases (its claim and its return to the
+chosen case), and a form entry of a several-case search reads no session.
+"Can read" is `xpath/formSyntax.ts::evaluableInstances`: every instance
+named, in a predicate or a branch, except in a branch a literal condition
+never takes, since Core evaluates `if`, `cond`, `and` and `or` lazily and an
+instance path fails only when it is evaluated (`XPathPathExpr::eval`). The
+suite oracle reads a prompt's choice label, code and order the same way
+(`suiteOracle.ts::promptChoiceReads`), so the gate and the export agree.
+The Search's own answers (`search-input` and `search-input:<storage>`) need
+no declaration there, and the suite oracle's instance check admits them in
+those three places alone (`suiteOracle.ts::promptChoiceAnswers`).
+
 A Search requirement can count restored cases of one type where a Text
 property equals the ID stored in a named index of the same case. The worker's
 case database supplies the index node without opening the linked record.
 
-A visible scalar date prompt can use project space matching with one or two ordinary parent links. The typed links and property determine the native key, independently of the field's name in Nova. Web Apps sends one `YYYY-MM-DD` value and HQ compares the related case’s stored property as exact text. The existing single-date platform gate covers Android, which omits the widget. Preview applies the project's matching settings and preserves the related-record availability checks of ordinary parent Search prompts.
+A scalar date or text prompt can use project space matching through a chain of named case links. The key, starting value, grouping and blank setting have independent meanings. The typed links and property determine the native key, independently of the field's name in Nova. Web Apps sends one `YYYY-MM-DD` value and HQ compares the related case’s stored property as exact text. The existing single-date platform gate covers Android, which omits the widget. Preview applies the project's matching settings and preserves the related-record availability checks of ordinary parent Search prompts.
 
-**Saved address receivers.** An active receiver names a picker by identity and the address parts it reads. A brought-in visible text input can also retain one unmatched pipe-separated topic such as `home||city` when the stored screen has no publisher of that name. Both carriers write the entire topic as stored. Web Apps subscribes to the whole string when there is no hyphen, so a pick from `home` cannot reach it. Android ignores Search receiving. A bare topic that does match the picker still requires repair. Receivers such as `home-city-extra` can receive in Web Apps because the worker uses the first two hyphen segments to choose the topic and address part, then uses the complete spelling to find the field. They require a separate decision before Nova can preserve their active behavior.
+**Saved address receivers.** An active receiver names a picker by identity and the address parts it reads. A brought-in visible text input can also retain an unmatched name such as `elsewhere` or `home||city||region` when the stored screen has no publisher of that name. Both carriers write the entire topic as stored. Web Apps subscribes to the whole string when there is no hyphen, so a pick from `home` cannot reach it. Android ignores Search receiving. A bare topic that does match the picker still requires repair. Receivers such as `home-city-extra` can receive in Web Apps because the worker uses the first two hyphen segments to choose the topic and address part, then uses the complete spelling to find the field. Nova preserves a shared selector and keeps suffixes that distinguish recipients. A unique plain text selector still has its established first-publish spelling change when that change leaves its recipient unchanged.
 
 The reader keeps a blank-message lowercase ASCII check on its own Search field where the emitted single validation differs only by the generated direct-input quote guard. An answer passing that rule cannot trigger the guard. The reading records the exact validation path under `search-value-guards` for first publish, which writes both checks with Core's default message. Checks of another answer, checks that could admit both quote kinds, and the blank-message guard alone stay held under their existing finding.
 
 Validator rules anchoring the wire contract:
 - `searchInputViaModeCompatibility` — rejects `range` on a non-self via and `range` with `name !== property` on self-walk. A choice input admits `exact` only.
-- `searchInputScreenPredicateTypeCheck` — types `required.when` and `validation.rule` under the search-screen context (`patternMatching: true`, bare input refs admitted, and `required.when` may count restored cases of one declared type. Other case data is refused with `CASE_LIST_SEARCH_INPUT_REQUIRED_CONDITION_CASE_DATA_UNAVAILABLE` / `…_VALIDATION_RULE_…`); the hidden `value` under the global context with input refs refused (`…_HIDDEN_VALUE_…`); and a choice input's `options.filter` under the table-row scope (`…_OPTIONS_FILTER_SCOPE` / `…_TYPE_ERROR` / `…_NOT_ON_DEVICE`).
+- `searchInputScreenPredicateTypeCheck` — types `required.when` and `validation.rule` under the search-screen context (where `vocabulary/cells.ts::patternCell` holds a pattern match, bare input refs admitted, and `required.when` may count restored cases of one declared type. Other case data is refused with `CASE_LIST_SEARCH_INPUT_REQUIRED_CONDITION_CASE_DATA_UNAVAILABLE` / `…_VALIDATION_RULE_…`); the hidden `value` under the global context with input refs refused (`…_HIDDEN_VALUE_…`); and a choice input's `options.filter` under the table-row scope (`…_OPTIONS_FILTER_SCOPE` / `…_TYPE_ERROR` / `…_NOT_ON_DEVICE`).
 - `matchModeOnDeviceCompatibility` — rejects `fuzzy` / `phonetic` / `fuzzy-date` in slots that lower to JavaRosa-on-device XPath (`caseListConfig.filter`, `caseSearchConfig.searchButtonDisplayCondition`). JavaRosa has only `starts-with` of the four match functions; the other three are CSQL-server-only. The mode table itself lives once, under `lib/commcare/csql/`, which this rule, the display-condition rule and `toWire` all read. **The on-device emitter refuses the three and never lowers them**, so every carrier that dry-runs it inherits the rule, including carriers such as case operations that reach the emitter through their own portability check. Precisely what happens at runtime is worth stating, since "crash" is only half true: an unregistered name still PARSES (`ASTNodeFunctionCall::buildFuncExpr` falls through to `XPathCustomRuntimeFunc`, whose `validateArgCount` is a no-op), so the app installs clean and throws `XPathUnhandledException` at EVALUATION. In form logic that surfaces as an error; in a case list `AsyncEntity::evaluateField` catches it and substitutes the literal string `<invalid xpath: …>` into the cell, so the failure is silent corruption rather than a crash.
 - `validator/onDeviceCompatibility.ts` owns the structured, type-aware date-arithmetic capability decision shared by module slots, navigation display conditions, form case operations, lookup-backed select filters, and the builder's complete-candidate admission seam in `lib/doc/commitVerdicts.ts`. A property reference stores identity rather than its resolved type, so emitter dry-runs are only defensive totality checks and never the semantic source for deciding whether a `date-add` base is a date or datetime; lookup-row filters additionally install their table scope before resolving a column's type. `dateAddOnDeviceCompatibility` maps that shared decision into module-slot findings. JavaRosa-on-device date arithmetic stays on the portable fixed-duration lowering: a date-typed base plus seconds, minutes, hours, days, or weeks. Core registers no `date-add` / `datetime-add`, but it does provide numeric epoch-day arithmetic and `floor()`, so the emitter scales the quantity to days and emits `date(floor(base + scaledQuantity))`; this preserves positive, negative, fractional, and pre-epoch date results. Datetime bases (time-of-day would be lost) and calendar-relative months/years are rejected across every on-device expression slot. Advanced predicates are mixed-dialect: direct native CSQL `date-add` / `datetime-add` calls retain the full server surface, while date arithmetic beneath a non-native value root is checked because that subtree is interpolated through JavaRosa. Builder menus use the same dialect-state walk, so an unavailable choice is withheld before mutation rather than first surfacing at commit or export.
 - `onDeviceExpressionCompatibility` — blocks persisted scalar-expression shapes Core cannot evaluate safely: `prop(via: subcase|any-relation)` in a standalone scalar value slot (the walk can return several cases while Core scalar-unpack requires one), and a child/any count nested beneath a multi-case child/any scope that Core cannot name. Self/ancestor reads remain valid; `count(self)` reduces to 1/0, root child counts are valid, and a child count beneath a pure singleton ancestor chain uses that ancestor's absolute case-id anchor. Predicate-rooted relation reads are owned by the relation-scope normalizer instead. Table lookups are on-device expressions: their table-scoped row predicate lowers against the declared lookup fixture and their result is then interpolated into CSQL where needed. The rule validates saved calculated/default definitions even while latent so a later visibility or input change cannot activate a runtime-failing expression.
@@ -2097,9 +2215,56 @@ content once its identities resolve. The export boundary owns the verdict a
 rows-free snapshot cannot prove. EVERY mode reads every referenced table's
 complete rows, because every mode carries the data: `ccz` embeds it as
 suite fixtures, and the two HQ modes build the fixapi workbook. The
-row-dependent select-source findings are common to all three — a choice list
-whose saved values are blank or duplicated is equally broken however the table
-reached the device — and are `environment`-class, since rows change outside the
+row-dependent select-source findings are common to all three. A code must
+identify one of the rows the worker can choose together. District-filtered
+villages may share a code across districts. Where which rows a worker reaches
+together depends on earlier answers, `lookup/choiceReachability.ts` lists
+those answers' values (a single choice's inline choices, blank, and a fixed
+default: `listedChoiceValues`) and evaluates every row under each
+combination. A filter that is one conjunction is split into groups of
+clauses that read no common answer (`independentAnswerGroups`), each group
+evaluated over its own answers, so a cascade costs the sum of its answers'
+choices, not their product; a clause that fails on a row sends that row
+through the whole filter, which stops where the device stops. One pass does
+at most `CHOICE_ANSWER_CHECK_LIMIT` units of work (each evaluation, and each
+combination a row is reached under), each evaluation also charged to the
+running work meter. Past the limit, `ChoiceAnswerLimitReached` stops the pass
+and the filter's rows are checked as a superset (a clean table is clean under
+every answer); a finding there reads `LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED`
+with `reason: answer-combinations`. A choice label, value or sort that reads
+an answer Nova cannot list (a repeat, a received or computed answer, a text
+compared with more than string literals), or more combinations of them than
+the limit, is left unread: the check says nothing of that part and still
+checks the parts and the rows that do not read it. An equality with an answer
+that may not reach every row value (a constraint, a received answer, choices
+Nova does not list) reports a shared value unverified, never as a definite
+duplicate. A display condition (a question's own and its groups') hides a
+question, and Core reads a question that does not show as blank
+(`XPathPathExpr.getRefValue`), while a choice question that does not show
+offers nothing (`choiceReachability.ts::choiceDisplayGates`). Each condition
+is judged once, by its owner, however many of these questions it hides. One
+that reads none of the answers the filter or the projections read is taken
+to hold where every question it hides shows: what it depends on is followed
+through each answer it reads, to that answer's own display conditions and
+the formulas that give it a value
+(`choiceReachability.ts::displayDependencies`). Where that reaches the choice
+question or an answer the filter reads (a cascade, through a display
+condition or a calculation), the filter is unverified. Otherwise these
+conditions are gathered into sets that depend on something in common, and
+each set must lie within the display conditions of one question: a group the
+choice question and its answers share, or groups nested in each other, hides
+them together, so while the choice question shows they show too and any
+answers can be given, and where it hides answers alone each reads blank, as a
+worker can also leave them. A set spread over questions that do not share it
+(one switch that shows one of two answers, never both) can hide one answer
+while another shows, and the filter is unverified. One that
+reads nothing but literals is evaluated once. One that reads only
+listed answers among them is evaluated under each combination of their values,
+and a combination it hides holds the hidden answer blank, or reaches no row
+where it hides the choice question, in the filter's partitions, its enumerated
+combinations and the projections' passes alike. One that reads an answer Nova
+cannot list, or anything but answers and literals beside one of them, leaves a
+filter unverified and a projection's part unread. These findings are `environment`-class, since rows change outside the
 document and must never gate a commit. Over a table CommCare HQ manages, each
 ends with the managed remedy (`selectSourceRows.ts::selectSourceManagedRemedy`:
 change its rows there and refresh Nova's copy, or choose another table or
@@ -2217,9 +2382,13 @@ Every search button reads `lib/domain/modules.ts::CASE_SEARCH_BUTTON_LABEL` ("Se
 `caseSearchConfig.formsReadSearch: true` (`lib/domain/modules.ts::moduleFormsReadSearch`)
 lowers to HQ's inline search, `inline_search && auto_launch`
 (`app_manager/util.py::module_uses_inline_search`), with `default_search` where
-the workflow is skip to results, on both wire paths. Forms reading the search
-is unavailable on Android (`forms-read-search`), so only an app that runs in
-Web Apps only holds it. A search first or skip to results whose forms read
+the workflow is skip to results, on both wire paths. Android can open the
+form when the phone already holds the selected result. Choosing a record
+outside its restore ends the Android session with “Session Refresh Required.”
+The result rows and the Search answers are separate instances. Android can
+supply the result rows while leaving the Search answers unloaded. A formula
+that reaches an unloaded instance stops on the device, even when it only asks
+for its count. A search first or skip to results whose forms read
 their own case is the remote-request shape with `auto_launch` on.
 The inline shape is a different suite, not a flag on the remote-request one, and
 `compiler.ts` branches on `suite/case-search/inlineSearch.ts::moduleUsesInlineSearch`
@@ -2300,13 +2469,15 @@ at every site:
   (`SUITE_STACK_QUERY_INVALID`) and scopes the session-query rules to
   non-stack queries.
 
-The three refusals mirror HQ's build validator (`helpers/validators.py`)
-because every Nova-uploaded module carries a `search_config` shell, which is
-what its `non-unique instance name` checks key on: `FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE`
-(inline needs a case datum on every entry), `FORMS_READ_SEARCH_NO_BUTTON_DISPLAY_CONDITION`
-(there is no action for `relevant` to gate), and
-`FORMS_READ_SEARCH_UNIQUE_INSTANCE` (navigation and selection parents using inline search need distinct effective
-results names from their child, even when the child has no Search action).
+In a menu with both registration and follow-up forms, a worker chooses the form
+first. The follow-up entry runs the query before the case datum and the ordinary
+registration entry opens without that query. Preview determines which searches
+are available from the chosen entry. HQ keeps the case-list Search action's
+condition when the forms read Search. The inline request and Search again
+run independently of it, and it applies if the menu restores the case-list
+Search action. `FORMS_READ_SEARCH_UNIQUE_INSTANCE` checks that navigation and
+selection parents using inline search have distinct effective
+results names from their child, even when the child has no Search action.
 An ordinary Search action keeps its own remote-request instance. An inline
 query stores into `results:<menu searchResultsName or inline>`. Its input
 instance is `search-input:<result id>`. Forms bind prompts by UUID, with an
@@ -2549,9 +2720,12 @@ unknown id, and 400 for an app deleted in HQ, whose source read still answers
 200 with a `doc_type` ending `-Deleted` (`app_manager/util.py::app_doc_types`)).
 An update never writes `multimedia_map`, `build_profiles`, `custom_base_url` or
 `practice_mobile_worker_id`, and Nova sends no `multimedia_map` in any mode.
-Every media file lives at its content-hash path under `commcare/`
-(`multimedia/assetWirePath.ts::wirePathFor`), except a path a target holds,
-which keeps its directory; the media suite writes each file's own
+New media files start at a content-hash path under `commcare/`
+(`multimedia/assetWirePath.ts::wirePathFor`). A target can retain a saved
+path. When two saved paths to one Project asset participate in different
+installations, the document records each path at the carrier's identity.
+The exporter resolves both paths to the same authorized bytes. The media
+suite writes each file's own
 (`multimedia/mediaSuiteXml.ts`: `path="../../<dir>"` and the location
 `./<dir>/<name>`, HQ's `media_resources` rule, which CommCare Android installs
 at `<dir>/<name>` where `jr://file/<dir>/<name>` reads it), and the `.ccz` and
@@ -2732,7 +2906,7 @@ witnessed by `proof/android/test_navigation.py`), which Preview plays as the
 phone's home screen (`lib/session/store.ts::previewEntryPointVisit`).
 `EntryPointProjection.homeFrame` is that carry (the endpoint frame itself
 with inline search, which claims nothing), and it gives each menu reading that
-case under the same id, type and count its `firstMenuConsumers` for
+case under the same id and count its `firstMenuConsumers` for
 Preview's Android launch. The first-menu rules and the reader read
 `firstMenuFrame` instead, the workflow frame, which leads with a selection
 only where the destination opens with the first menu's shared case.
@@ -2765,17 +2939,24 @@ the list. `listIconAction.ts` is the one place that decides it. A destination
 is a form's entry point on a form that requires a chosen case
 (`Form.requires_case`), is reached from the menu or ignores display conditions,
 and takes exactly one argument, a single case of the type the tap passes. The
-tap passes the row's case, a grouped tile's header passes the group's index
-target, and a grouped tile's body is refused, since Web Apps keeps only each
-group's first case and passes it for every body icon (`menus/views.js::iconClick`,
-`CaseTileGroupedListView.initialize`). Android shows the image's path and runs
+tap passes the row's case. A grouped tile's header passes the group key,
+which names the connected case. A body icon uses the heading action at its
+physical position and passes the same group key. The pinned Web Apps handler
+tests for `.group-rows`, but the body template uses `.group-row`
+(`menus/views.js::CaseTileGroupedView.getFieldIndexFromEvent`). With no
+paired heading action, the handler fails before sending a request. Nova
+keeps each saved endpoint and follows the heading's action in Preview.
+Android shows the image's path and runs
 nothing, so an app that runs on Android holds none. HQ's Case List editor offers
 only forms whose XForm makes `Pragma-Submit-Automatically` a question's label
 (`views/modules.py::_form_endpoint_options`, `Form.is_auto_submitting_form`);
 `xform/behaviorTexts.ts` checks that exact text role, and
 `CASE_LIST_ICON_ACTION_INVALID` rechecks it when another menu's form changes.
 Preview submits a tapped action through the same authorized form opening and
-submission used by the form itself, then returns to the current Results. The HQ JSON writes the short detail's column as
+submission used by the form itself, then returns to the current Results. If the
+destination Search excludes the tapped case, Web Apps refreshes the originating
+list and removes that row for the visit. Preview does the same. The HQ JSON
+writes the short detail's column as
 `clickable-icon` with the destination's current `endpoint_action_id`; the suite
 writes `template form="clickable-icon"` and `<endpoint_action endpoint_id=…
 background="true"/>` after the template (`xml_models.py::Field.ORDER`), and in a
@@ -2814,6 +2995,12 @@ a worker property before its Case Management update saves an optional Text
 answer to that same property. Native submission and Preview apply the
 authored block first. The later answer replaces its value, including when
 the worker leaves the answer blank.
+
+The selected case can also receive a name or owner from both Save to Case
+and the appended Case Management block. Both blocks keep their original
+placement. Direct managed update binds use the presence of their question
+to decide whether to write. A visible empty owner still sends an owner
+leaf and HQ takes the case update's worker as the persisted owner.
 
 A plain root Save to Case Text update that follows an unconditional retype
 of a newly generated case keeps its older Vellum type label. Preview uses
@@ -2891,6 +3078,16 @@ predicate (`EvaluationContext.expandReferenceAccumulator`,
 the comparison in the ordinary typed choice filter and publishes it as
 `position() = n`.
 
+## Choices from the form instance
+
+A named main-instance itemset source marks its data node as a repeat in Core
+(`XFormParser.getRepeatableRefs`). HQ's build rejects a visible question or
+group inside that implicit repeat unless the body has the corresponding repeat.
+A hidden calculated node can supply a choice, and a worker-entered roster can
+supply a choice per repeat row. An external instance or a wildcard step does
+not mark a main-instance node as a repeat. The reader uses bound body paths
+and the validator uses projected form paths to check this at the question.
+
 ## Case-backed question choices
 
 `caseOptions.ts::caseOptionsNodeset` lowers the typed cases source to a standard
@@ -2958,7 +3155,7 @@ For a source-backed menu, the emitted command identifies the route menu and the 
 
 ### First-menu Previous frames
 
-The reader binds `previous_screen` to the form’s explicit Previous choice wherever the form’s menu offers it. The frame projector uses the actual ordered entries to distinguish a commandless Home frame from a form command that still needs a selection. For Android, the projected Home frame includes each other form and browse command that reads the same selected datum and record type. A shared datum that an unrelated command uses for a different record type raises a placed finding.
+The reader binds `previous_screen` to the form’s explicit Previous choice wherever the form’s menu offers it. The frame projector uses the actual ordered entries to distinguish a commandless Home frame from a form command that still needs a selection. For Android, the projected Home frame includes each other form and browse command that reads the same selected datum ID with the same count, whatever record type it lists. A destination that reads the shared datum as another number of cases raises a placed finding; only a list that chooses several cases sets a number, so that is met on Web Apps alone.
 
 HQ’s `function_datum_endpoints` stores computed datum names on each source form independently of `session_endpoint_id`. `availableEntryCaseCreations` joins the actual frame’s function datums to the case operations whose XForms use them. An exposed creation becomes one scalar argument and a bound stack datum on that form’s endpoint. It contributes no claim request. Source order and repeated choices survive an HQ read and publish. HQ tests membership as it walks the frame, so a repeated choice still yields one argument. The reader places a finding when a purported supply has no unique case creation on its frame.
 
@@ -2981,6 +3178,17 @@ source's persistent detail, and an inline detail replaces case confirmation.
 The one-line fallback emits a dedicated centered detail. An unrelated menu's
 tile always renders the case already selected for this entry.
 
+A named short tile joins two different values. The sort element first joins
+by the raw short-column field or its position. The last occurrence of a key
+sets its rank, and position keys override joined properties in the order HQ
+first encountered those keys. The named tile then compares the displayed
+XPath, assigns a single sort to the first matching slot, and appends the
+unplaced fields that carry sort nodes. HQ compares populated ranks as text
+at this second step. Image-map display identity uses the conditions and
+the symbolic enum variables from HQ. The resolved image paths can differ.
+The plan retains both the physical slot and the field whose sort it carries.
+A worker choice without a sort node uses the slot's displayed value. Preview
+uses the same plan for database order, Sort by labels, and quick-filter ties.
 
 A menu with `put_in_root` keeps its ordinary remote search and the independently gated form-entry claim. Both short detail actions are withheld as in HQ’s `details.py`. Effective inline search on the same menu is a build refusal. The search’s `search_on_clear` flag round-trips only without HQ’s short-list auto-select. Publishing requires advanced case search for this flag.
 
@@ -2998,4 +3206,19 @@ An Android app question emits one head action whose ID is its question ID. Ordin
 
 ### Generated navigation media
 
-A generated icon or spoken-label override keeps its resolved Project asset beside the carrier's ordinary language map. The current menu or form position supplies the generated locale key. HQ only packages an asset when its ordinary media surfaces discover it in the build languages, so Nova admits an override when an ordinary menu or form carries that file in the same language. An override cannot activate a media locale when the selected installation uses no ordinary file for it. Local archives and Preview apply the locale override after selecting the ordinary language files. A generated ordinary menu icon can mask the ordinary file when its local path has no mapping. HQ also drops an image that remains in the saved multimedia map after the last ordinary reference was removed. Android and Web Apps cannot recover the icon in either case. An ordinary carrier in another language can make a mapped icon usable in a full release. A named single-language Android installation can keep the override address and omit the image when only a basic form tile in an excluded language carries that path. The reader asks for an HQ repair in that exact case, as it does for unmapped and unused mapped menu icons. A named Android installation can likewise keep a translated menu recording address while excluding every language whose basic form tile supplies the file. The reader reports that omitted recording whether the installation names one language or several. Other package shapes stay held.
+A generated icon or spoken-label override sits beside the ordinary language
+map. The current menu or form position supplies the generated locale key.
+HQ first prunes the full build's media at the saved file paths, then selects
+the named installation's languages. Ordinary menu, form and case-list
+references supply the files. A generated locale can select a path that only
+another language installs, or one with no local file. Preview and local
+archives preserve that selection and the resulting file availability.
+
+Two paths to one Project asset can have different installation availability.
+`retainedMediaPlacements` keys these paths by the owning slot, language, and
+ordinary or generated use. A new attachment uses the ordinary asset path.
+`withPlacedMediaFiles` assigns a safe physical archive entry per retained
+path, with the same authorized byte source. For these assets, the HQ upload
+inventory follows the emitted ordinary carriers and sends only paths HQ can
+attach. Review groups equal bytes before comparing the draft with Create,
+while the deployment baseline records receipt and recovery by physical path.

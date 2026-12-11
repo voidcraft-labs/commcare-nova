@@ -60,11 +60,13 @@ import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
 import { staleSourceTranslation } from "@/lib/doc/sourceLanguage";
 import type { Mutation } from "@/lib/doc/types";
-import type {
-	BlueprintDoc,
-	CaseProperty,
-	PersistableDoc,
-	Uuid,
+import {
+	type BlueprintDoc,
+	type CaseProperty,
+	effectiveCaseSearchConfig,
+	type PersistableDoc,
+	searchOpensOnList,
+	type Uuid,
 } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
@@ -83,6 +85,7 @@ import {
 	recordFromEntries,
 } from "@/lib/domain/records";
 import {
+	calculatedSortForLabel,
 	hasGeneratedWording,
 	snapshotTranslationUnits,
 	storedTranslationValue,
@@ -109,6 +112,7 @@ import {
 	publishChangeSubjects,
 } from "../reading/firstPublishChanges";
 import { placeSteps } from "../reading/firstPublishPlaces";
+import { readingDeclarations } from "../reading/projectData/declarations";
 import {
 	KEYS_WITH_NO_EXTERNAL_KEY,
 	readBackDifferences,
@@ -548,15 +552,18 @@ function narrowed(
 					const original = snapshotTranslationUnits(D).get(mutation.unitId);
 					if (original && hasGeneratedWording(original)) break;
 				}
-				// A generated output CommCare HQ's app no longer writes because the place that shows
-				// it is gone there (a menu item turned off): its wording stays Nova's, dormant, as it
-				// would had the change been made in Nova.
-				if (
-					after === null &&
-					held &&
-					snapshotTranslationUnits(T).get(mutation.unitId)?.generated?.dormant
-				)
-					break;
+				// Disabling a worker label keeps its wording on the surviving owner.
+				if (after === null && held) {
+					const incoming = snapshotTranslationUnits(T).get(mutation.unitId);
+					const saved = snapshotTranslationUnits(D).get(mutation.unitId);
+					const sort = saved && calculatedSortForLabel(T, saved);
+					if (
+						incoming?.generated?.dormant ||
+						incoming?.dormant ||
+						(sort !== undefined && sort.label === undefined)
+					)
+						break;
+				}
 				// A generated output's wording CommCare HQ changed over a base it left alone, where
 				// Nova words that base otherwise (a fold an earlier reader made of the form's name):
 				// the words are current against the base Nova holds, which workers read them beside.
@@ -1268,6 +1275,8 @@ interface DocumentsInput {
 	readonly base: BlueprintDoc;
 	readonly theirs: BlueprintDoc;
 	readonly renamesSince: readonly CasePropertyRename[];
+	/** The only change is newly understood wording on still-active routes. */
+	readonly recoverWordingOnHead?: true;
 }
 
 /** The pieces of a plan: each `yield` is a place it may stop. */
@@ -1414,8 +1423,9 @@ function* plannedFromDocuments(
 	const nowK = now === ref ? refK : yield* canonK(now, givesWay, withheld);
 	yield;
 	const unpublished =
-		(nowK !== refK && documentDifferences(refK, nowK).length > 0) ||
-		slugRenamed(ref, now);
+		!input.recoverWordingOnHead &&
+		((nowK !== refK && documentDifferences(refK, nowK).length > 0) ||
+			slugRenamed(ref, now));
 	const appliedTo = unpublished ? "published" : "head";
 	let D = unpublished ? ref : now;
 	// Recovery is performed on the current draft. The older published
@@ -1663,10 +1673,12 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 	const baseDraft = readings.base.draft;
 	const refSplit =
 		holdsSplit(ref, baseDraft) || holdsSplit(ref, nowReading.draft);
+	const historical = readingDeclarations(
+		baseDraft,
+		ref.appSettings.runsOnlyOn ? [ref.appSettings.runsOnlyOn] : undefined,
+	);
 	const baseChoice = declarationOf(
-		baseDraft.declaration.kind === "choices"
-			? baseDraft.declaration.choices
-			: [],
+		historical.kind === "choices" ? historical.choices : [],
 		ref,
 		refSplit,
 	);
@@ -1675,8 +1687,8 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 			...one,
 			split: one.splitDatetime,
 		})),
-		ref,
-		refSplit,
+		input.now,
+		holdsSplit(input.now, baseDraft) || holdsSplit(input.now, nowReading.draft),
 	);
 	if (baseChoice === undefined || nowChoice === undefined)
 		return { kind: "held", reason: "runs-elsewhere" };
@@ -1768,14 +1780,98 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 			)
 			.map(({ uuid }) => uuid),
 	);
-	let claimedBase = B;
+	// A historical source sorted its starting-value maps. For those forms
+	// the deployed Nova revision is the baseline for what Nova held, while
+	// the current HQ read supplies the order to review and adopt.
+	// A baseline from the earlier reader can have an inline flag on a
+	// list-first menu that the reference document never held. Bring it
+	// through the same diff and conflict checks as a new HQ setting.
+	const unheldSearches = B.moduleOrder.filter((uuid) => {
+		const menu = ref.modules[uuid];
+		const previous = menu && effectiveCaseSearchConfig(menu);
+		return (
+			effectiveCaseSearchConfig(B.modules[uuid])?.inactiveFormsReadSearch ===
+				true &&
+			searchOpensOnList(previous?.workflow) &&
+			previous?.inactiveFormsReadSearch !== true
+		);
+	});
+	const unheldInactiveSearches = B.moduleOrder.filter(
+		(uuid) =>
+			B.modules[uuid].heldInactiveSearchInline &&
+			ref.modules[uuid] &&
+			!ref.modules[uuid].heldInactiveSearchInline,
+	);
+	// The earlier reader considered these active Web Apps command
+	// overrides inert. Treat any newly understood wording as a change from
+	// what the deployed Nova revision held, retaining our usual conflict checks.
+	const baseLanguages = effectiveAppLocalization(B.localization);
+	const priorLanguages = effectiveAppLocalization(ref.localization);
+	const listedSubmitUnits = [...snapshotTranslationUnits(B).values()]
+		.filter(
+			(unit) =>
+				unit.owner.kind === "module" && unit.generated?.role === "submitButton",
+		)
+		.map((unit) => unit.id);
+	const unheldListedWording = baseLanguages.languageOrder.flatMap((tag) =>
+		listedSubmitUnits.flatMap((id) => {
+			const priorTag = priorLanguages.languageOrder.find(
+				(prior) =>
+					priorLanguages.wireCodes[prior] === baseLanguages.wireCodes[tag],
+			);
+			return ownRecordValue(languageEntries(baseLanguages, tag), id) &&
+				(!priorTag ||
+					!ownRecordValue(languageEntries(priorLanguages, priorTag), id))
+				? [{ tag, id }]
+				: [];
+		}),
+	);
+	let claimedBase =
+		readings.unrecordedPreloadForms?.length ||
+		unheldSearches.length ||
+		unheldInactiveSearches.length ||
+		unheldListedWording.length
+			? UNFROZEN.produce(B, (draft) => {
+					const loc = draft.localization;
+					for (const { tag, id } of unheldListedWording) {
+						const entries =
+							tag === loc?.sourceLanguage
+								? loc.generatedSourceWording
+								: loc?.translations[tag];
+						if (entries) delete entries[id];
+					}
+
+					for (const uuid of readings.unrecordedPreloadForms ?? []) {
+						const form = draft.forms[uuid];
+						const previous = ref.forms[uuid];
+						if (!form || !previous) continue;
+						delete form.openingAssignments;
+						delete form.heldOpeningOrder;
+						delete form.heldBasicOpening;
+						Object.assign(form, {
+							...(previous.openingAssignments && {
+								openingAssignments: previous.openingAssignments,
+							}),
+							...(previous.heldOpeningOrder && { heldOpeningOrder: true }),
+							...(previous.heldBasicOpening && { heldBasicOpening: true }),
+						});
+					}
+					for (const uuid of unheldInactiveSearches)
+						delete draft.modules[uuid].heldInactiveSearchInline;
+					for (const uuid of unheldSearches) {
+						const search = draft.modules[uuid]?.caseSearchConfig;
+						if (search && "inactiveFormsReadSearch" in search)
+							delete search.inactiveFormsReadSearch;
+					}
+				})
+			: B;
 	if (omitted.size) {
-		const { installationProfiles, ...settings } = B.appSettings;
+		const { installationProfiles, ...settings } = claimedBase.appSettings;
 		const retained = Object.entries(installationProfiles ?? {}).filter(
 			([, profile]) => !omitted.has(profile.uuid),
 		);
 		claimedBase = {
-			...B,
+			...claimedBase,
 			appSettings: {
 				...settings,
 				...(retained.length && {
@@ -1784,10 +1880,42 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 			},
 		};
 	}
+	// The HQ edit cannot change Nova's platform selection. Compare both HQ
+	// readings on the current setting and keep it when other Nova edits give way.
+	const platform = input.now.appSettings.runsOnlyOn;
+	const onCurrentPlatform = (doc: BlueprintDoc) =>
+		doc.appSettings.runsOnlyOn === platform
+			? doc
+			: under(doc, [
+					{
+						kind: "setAppSettings",
+						settings: { runsOnlyOn: platform ?? null },
+					},
+				]);
+	const nowUnits = unheldListedWording.length
+		? snapshotTranslationUnits(input.now)
+		: undefined;
+	const headLanguages = effectiveAppLocalization(input.now.localization);
+	const recoverWordingOnHead =
+		unheldListedWording.length > 0 &&
+		!omitted.size &&
+		!unheldSearches.length &&
+		!unheldInactiveSearches.length &&
+		!readings.unrecordedPreloadForms?.length &&
+		readBackDifferences(onCurrentPlatform(B), { doc: T, choices: null })
+			.length === 0 &&
+		unheldListedWording.every(
+			({ id, tag }) =>
+				nowUnits?.get(id)?.generated?.dormant !== true &&
+				nowUnits?.has(id) === true &&
+				headLanguages.wireCodes[tag] === baseLanguages.wireCodes[tag] &&
+				!ownRecordValue(languageEntries(headLanguages, tag), id),
+		);
 	const plan = yield* planFromDocumentsSteps({
-		ref,
+		...(recoverWordingOnHead && { recoverWordingOnHead: true }),
+		ref: onCurrentPlatform(ref),
 		now: input.now,
-		base: claimedBase,
+		base: onCurrentPlatform(claimedBase),
 		theirs: T,
 		renamesSince: reference.renamesSince,
 	});

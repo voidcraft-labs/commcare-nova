@@ -18,6 +18,7 @@ import {
 	webFormActivityWindow,
 } from "@/lib/domain/webFormActivity";
 import { previewPlatformRules } from "../platform";
+import { needsAuthoredCaseReadyIds } from "./deviceInstanceTemplate";
 import type { EntrySessionData } from "./entrySessionData";
 import { evaluateAuthorizedFormOpening } from "./evaluateForm";
 import type { FormOpeningAudience } from "./formOpeningSnapshot";
@@ -48,6 +49,7 @@ export async function evaluateFormOpeningActions(input: {
 	| {
 			readonly activity?: WebFormActivityEntry;
 			readonly caseCreateIds?: Readonly<Record<string, string>>;
+			readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 	  }
 	| undefined
 > {
@@ -70,9 +72,14 @@ export async function evaluateFormOpeningActions(input: {
 			operation.target.kind === "new" &&
 			operation.target.expr !== undefined,
 	);
-	if (!includeActivity && !exactRoot) return undefined;
+	if (
+		!includeActivity &&
+		!exactRoot &&
+		!needsAuthoredCaseReadyIds(doc, content)
+	)
+		return undefined;
 	const search = input.searches?.find(({ menu }) => menu === audience.module);
-	const { activity, caseCreateIds } = await evaluateAuthorizedFormOpening(
+	const { activity, ...opening } = await evaluateAuthorizedFormOpening(
 		doc,
 		{
 			formUuid: audience.form,
@@ -85,12 +92,13 @@ export async function evaluateFormOpeningActions(input: {
 			device: audience.device,
 			cases: input.cases,
 			lookup: input.lookup,
-			searches: input.searches,
 			searchResults: search?.results ?? reached.searchResults,
+			searches: input.searches ?? reached.searches,
 			searchAnswers: search?.answers.map(([name, value]) => ({ name, value })),
 		},
 		{
 			entryKey: audience.entry,
+			routeModuleUuid: audience.module,
 			parentChoices: input.parentChoices,
 			startingSearchAnswers: input.startingSearchAnswers,
 			viewerTimeZone: input.viewerTimeZone,
@@ -102,7 +110,7 @@ export async function evaluateFormOpeningActions(input: {
 			includeActivity,
 		},
 	);
-	if (!activity) return { caseCreateIds };
+	if (!activity) return opening;
 	const windowSeconds = webFormActivityWindow(activity.window);
 	if (windowSeconds <= 0) throw new InvalidWebActivityWindowError();
 	const digest = createHmac("sha256", input.secret)
@@ -117,7 +125,7 @@ export async function evaluateFormOpeningActions(input: {
 		)
 		.digest("hex");
 	return {
-		caseCreateIds,
+		...opening,
 		activity: {
 			digest,
 			workerName: (identity.session.context.username ?? identity.ownerId).split(

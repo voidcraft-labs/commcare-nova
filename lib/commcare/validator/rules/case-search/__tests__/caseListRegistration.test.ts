@@ -455,6 +455,7 @@ describe("INVALID_SEARCH_REF", () => {
 describe("case list registration return cardinality", () => {
 	it("requires explicit firstMenu for a multiple-selection host", () => {
 		const doc = docWith({ forms: [visitForm(), registerForm({})] });
+		doc.appSettings.runsOnlyOn = "web-apps";
 		doc.modules[MODULE].caseListConfig = {
 			...searchList(),
 			selection: { kind: "multiple", maximum: 5 },
@@ -906,7 +907,7 @@ describe("caseListRegistrationApp: the always arm", () => {
 		]);
 	});
 
-	it("refuses a host with a form that opens without a case", () => {
+	it("admits a case list whose menu also has a form that opens without a case", () => {
 		const doc = alwaysDoc({
 			clinic: {
 				forms: [
@@ -920,14 +921,7 @@ describe("caseListRegistrationApp: the always arm", () => {
 				],
 			},
 		});
-		expect(registrationFindings(doc)).toEqual([
-			{
-				code: "CASE_LIST_REGISTRATION_HOST_NOT_CASE_FIRST",
-				moduleUuid: CLINIC,
-				reason: "form-opens-without-a-case",
-				message: `"Clinic" offers "Register patient" on its case list, but "Clinic survey" in "Clinic" opens without a case, and CommCare HQ offers registration from a case list only where every form of the menu opens a case. You can move "Clinic survey" to another menu, or stop offering "Register patient" on the list.`,
-			},
-		]);
+		expect(registrationFindings(doc)).toEqual([]);
 	});
 
 	it("refuses a host that shows its forms in the menu above", () => {
@@ -946,7 +940,7 @@ describe("caseListRegistrationApp: the always arm", () => {
 				code: "CASE_LIST_REGISTRATION_HOST_SHOWS_FORMS_ABOVE",
 				moduleUuid: CLINIC,
 				reason: "host",
-				message: `"Clinic" shows its forms in the menu above, and CommCare offers no Register on the case list of such a menu, so "Register patient" would never be offered. You can give "Clinic" its own screen again (forms_in_menu_above null), or stop offering "Register patient" there.`,
+				message: `"Clinic" shows its forms in the menu above, and CommCare hides Register on its row list, so "Register patient" would never be offered. You can show cases as tiles, give "Clinic" its own screen again (forms_in_menu_above null), or stop offering "Register patient" there.`,
 			},
 		]);
 	});
@@ -1271,6 +1265,7 @@ describe("caseListRegistrationApp: the after-empty-search arm", () => {
 				],
 			},
 		);
+		doc.appSettings.runsOnlyOn = "web-apps";
 		doc.modules[MODULE].caseListConfig = {
 			...searchList(),
 			selection: { kind: "multiple", maximum: 5 },

@@ -788,19 +788,44 @@ def test_search_value_guards_keep_legacy_source_extensions_and_certify_new_autho
     field = "instance('search-input:results')/input/field[@name = 'client_name']"
     guard = f"""not(count({field}) and contains({field}, "'") and contains({field}, '"'))"""
     another_guard = f"""not(contains(concat({field}, '"'), "'") and contains(concat({field}, '"'), '"'))"""
-    authored = f"regex({field}, '^[a-z]+$')"
+    authored = f"regex({field}, '^.+$')"
     source_path = "/modules/*/search_config/properties/*/validations/*/test"
     path = "/modules/0/search_config/properties/0/validations/0/test"
     partial = Difference("source", "search-source", "app.json", source_path, path, "changed", guard, f"({guard}) and ({another_guard})")
     certified = replace(partial, before=authored, after=f"({authored}) and ({guard})")
-    changed_rule = replace(certified, after=certified.after.replace("^[a-z]+$", "^.+$"))
+    changed_rule = replace(certified, after=certified.after.replace("^.+$", "^[a-z]+$"))
     document = SimpleNamespace(
         id="search-source", hq_authored=True,
         first_publish_places={"search-value-guards": ("/menu/0/search_config/properties/0/validations",)},
     )
-    allowed, ids = changes.declared(document, "source", [partial, certified, changed_rule])
+    from proof.checks import proof2
+
+    sites = proof2.build_sites({}, {"modules": [{"search_config": {
+        "properties": [{"name": "client_name"}, {"name": "other_name"}],
+    }}]})
+    another_prompt_guard = replace(certified, after=f"({authored}) and ({guard.replace('client_name', 'other_name')})")
+    allowed, ids = changes.declared(document, "source",
+                                   [partial, certified, changed_rule, another_prompt_guard], sites=sites)
     assert allowed == [partial, certified]
     assert ids == {"search-value-guards"}
+
+    # The compiled query independently witnesses a guard on a computed
+    # value. A second condition or a neighbouring field still needs its
+    # own witness in the same published query.
+    extra_condition = f"""contains(concat({field}, '"'), "'") and contains(concat({field}, '"'), '"')"""
+    query = f"if(({extra_condition}), 'match-none()', 'match-all()')"
+    query_sites = changes.merged_sites(sites, proof2.published_search_query_sites({
+        "modules": [{"search_config": {"default_properties": [
+            {"property": "_xpath_query", "defaultValue": query},
+        ]}}],
+    }))
+    computed = replace(certified, after=f"({authored}) and ({another_guard})")
+    unproven = replace(computed, after=f"({computed.after}) and (not(contains({field}, '!')))")
+    moved = replace(computed, path=source_path, at=path.replace("properties/0", "properties/1"))
+    assert changes.declared(document, "source", [computed, unproven, moved], sites=query_sites) == (
+        [computed], {"search-value-guards"},
+    )
+
 
 
 def test_the_first_publish_register_loads_and_refuses_what_the_judge_cannot_hold():

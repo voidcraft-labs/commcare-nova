@@ -3,9 +3,17 @@ import {
 	androidRequirementsPrivilegeLost,
 	changesUnownedAndroidApps,
 } from "@/lib/commcare/androidAppDependencies";
+import { verifiedGlobalChoiceFindings } from "../globalChoiceFixture";
+import {
+	readChoiceFixtures,
+	readingFixtureDigest,
+	readingLookupDeclarations,
+} from "../reading/projectData/choiceFixtures";
 import "server-only";
 
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import { sourceUsesCaseListActionSetting } from "@/lib/commcare/hq/caseListActionSetting";
+import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { installationDefinitionsChanged } from "../installationProfileReview";
 
 /**
@@ -46,12 +54,18 @@ import {
 	hqReadCircumstance,
 } from "@/lib/commcare/hq/failure";
 import {
+	LISTED_SUBMIT_WORDING_LOSS,
+	unheldListedSubmitWording,
+} from "@/lib/commcare/hq/listedSubmitWording";
+import {
+	LIST_FIRST_SEARCH_LOSS,
+	unheldListFirstSearchPositions,
+} from "@/lib/commcare/hq/listFirstSearch";
+import {
 	locationComparisonSource,
 	sourceCapturesLocation,
 } from "@/lib/commcare/locationCapture";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
-import { wirePathFor } from "@/lib/commcare/multimedia/assetWirePath";
-import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import type { ReadDraft } from "@/lib/commcare/reader";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
@@ -66,6 +80,7 @@ import {
 } from "@/lib/db/mediaAssets";
 import { getAppDb } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
+import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import type {
 	DeclarationChoice,
 	DeclarationChoices,
@@ -85,11 +100,11 @@ import {
 	recordFromEntries,
 } from "@/lib/domain/records";
 import { log } from "@/lib/logger";
+import type { LookupTableDefinition } from "@/lib/lookup/types";
 import {
 	builtinAssetRows,
 	partitionAssetRefs,
 } from "@/lib/media/builtinIconAssets";
-import { resolveMediaManifest } from "@/lib/media/manifest";
 import { readOrganizationAuthoringSnapshot } from "@/lib/organization/service";
 import { documentChangeLines } from "@/lib/publish/documentChangeCopy";
 import type { DriftReference } from "@/lib/publish/driftReference";
@@ -134,9 +149,12 @@ import {
 	removedHqFileLine,
 	removedHqFileReplaced,
 	removedHqFiles,
+	sourceRequestsSearchIndexing,
 	unapprovedHqFiles,
 } from "../hqSourceBaseline";
 import { legacyMenuLayoutLines } from "../legacyMenuLayouts";
+import { projectedTargetMedia } from "../projectedMedia";
+import { projectLookupNaming } from "../projectLookupNaming";
 import {
 	type AcceptedDeclaration,
 	acceptReadingSteps,
@@ -161,9 +179,9 @@ import {
 import {
 	adoptedMediaFiles,
 	type HqMediaVerdict,
-	narrowDeclarationsByMedia,
 	type ReadingMediaPlan,
 	readingMediaFindings,
+	readingMediaResolutionMightChange,
 	readingMediaRows,
 } from "../reading/projectData/media";
 import {
@@ -213,6 +231,10 @@ import {
 	hqChangesReviewDigest,
 	reviewAssetNames,
 } from "./digest";
+import {
+	type RetainedKeyNamespaces,
+	readRetainedKeyNamespaces,
+} from "./keyedCaseHistory";
 import { type HqChangePlan, planHqChangesSteps } from "./plan";
 import {
 	type HqChangeReadings,
@@ -263,7 +285,20 @@ export function reviewMatchingSource(
 		return then.size !== now.size || [...then].some((id) => !now.has(id));
 	};
 	if (
+		unheldListedSubmitWording(
+			{
+				doc: reference.doc,
+				identity: exportIdentityOf(reference.doc, targetIdentity).identity,
+			},
+			basis.source,
+		).length > 0 ||
 		baseline.firstPublishReview === "required" ||
+		unheldListFirstSearchPositions(
+			reference.doc,
+			exportIdentityOf(reference.doc, targetIdentity).identity,
+			basis.source,
+		).length > 0 ||
+		sourceUsesAdvancedCaseSearchSetting(basis.source.raw) ||
 		fileReviewMoved(removed, baseline) ||
 		(basis.source.multimediaMap?.length &&
 			basis.head.seq !== baseline.novaRevision &&
@@ -338,38 +373,43 @@ export type PairedBaseline = Exclude<
 
 /** Resolve an incoming file at the same held or content path its accepted
  * export uses, even before the reading has put its bytes in the Project. */
-async function prospectiveFileLosses(
-	basis: HqChangesBasis,
-	doc: BlueprintDoc,
-	identity: TargetIdentity,
-	incoming: readonly AdoptedMediaFile[],
-	assetNames?: ReadonlyMap<MediaAssetId, MediaAssetId>,
-) {
+async function prospectiveFileLosses(input: {
+	readonly basis: HqChangesBasis;
+	readonly doc: BlueprintDoc;
+	readonly identity: TargetIdentity;
+	readonly incoming?: readonly AdoptedMediaFile[];
+	readonly assetNames?: ReadonlyMap<MediaAssetId, MediaAssetId>;
+	readonly lookupDefinitions?: readonly LookupTableDefinition[];
+	readonly projectMedia?: FetchedHqChanges["projectMedia"];
+}) {
+	const {
+		basis,
+		doc,
+		identity,
+		incoming,
+		assetNames,
+		lookupDefinitions,
+		projectMedia,
+	} = input;
 	if (basis.source.multimediaMap?.length === 0) return [];
-	const visible = bulkUploadAssetIds(doc);
 	const paths = exportIdentityOf(doc, identity).heldMediaPaths;
-	const files = new Map<string, AdoptedMediaFile>(
-		incoming.map((file) => [file.assetId, file]),
-	);
-	const published: { wirePath: string }[] = [];
-	let manifest: Awaited<ReturnType<typeof resolveMediaManifest>> | undefined;
-	for (const assetId of visible) {
-		const asset = files.get(assetId) ?? basis.ownRows.get(assetId);
-		let path = isBuiltinIconRef(assetId)
-			? undefined
-			: paths.get(assetNames?.get(assetId) ?? assetId);
-		if (!path && asset) path = wirePathFor(asset.contentHash, asset.extension);
-		if (!path) {
-			manifest ??= await resolveMediaManifest(doc, basis.scope.projectId, {
-				withBytes: false,
-				heldPaths: paths,
-			});
-			path = manifest.get(assetId)?.wirePath;
-		}
-		if (path) published.push({ wirePath: path });
+	const heldPaths = new Map(paths);
+	for (const [assetId, reviewId] of assetNames ?? []) {
+		const path = paths.get(reviewId);
+		if (path !== undefined) heldPaths.set(assetId, path);
 	}
+	const manifest = await projectedTargetMedia({
+		doc,
+		scope: basis.scope,
+		target: basis.target,
+		heldPaths,
+		incoming,
+		lookupDefinitions,
+		...(projectMedia && { loadAssets: projectMedia.byIds }),
+	});
+	if (manifest === null) return null;
 	return removedHqFiles(basis.normalized.normalized, {
-		published,
+		published: publishedMediaFiles(manifest),
 		recorded: basis.baseline.mediaFiles,
 	});
 }
@@ -436,6 +476,11 @@ export interface HqChangesBasis {
 
 /** Everything the synchronous check reads. */
 export interface FetchedHqChanges extends HqChangesBasis {
+	/** Project definitions for lookups a local edit introduced since the HQ baseline. */
+	readonly projectLookupDefinitions?: (
+		doc: BlueprintDoc,
+	) => Promise<readonly LookupTableDefinition[]>;
+	readonly retiredKeys?: RetainedKeyNamespaces;
 	/** The authorized Project library that supplies this reading's actual and prospective assets. */
 	readonly projectMedia: {
 		byIds(ids: readonly MediaAssetId[]): Promise<readonly MediaAssetRecord[]>;
@@ -450,6 +495,7 @@ export interface FetchedHqChanges extends HqChangesBasis {
 	readonly androidPrivilegeLost?: true;
 	readonly saveOnlyEditedApplied?: boolean;
 	readonly caseListActionsApplied?: boolean;
+	readonly advancedCaseSearchApplied?: boolean;
 	/** The Project's data, bound with no answer of the person's. */
 	readonly data: ReadingProjectData;
 }
@@ -469,8 +515,8 @@ export interface CheckedHqChanges {
 	/** The reading now's draft. */
 	readonly draft: ReadDraft;
 	readonly readsNow: ReaderProjectDataReads;
-	/** The tags the reading now reads and the base does not. */
-	readonly newTags: readonly string[];
+	/** The new table references and changed HQ-managed tables the reviewed edit will take. */
+	readonly pendingTags: readonly string[];
 	readonly media: {
 		readonly base: ReadingMediaPlan;
 		readonly now: ReadingMediaPlan;
@@ -551,6 +597,14 @@ function identityRowsDefect(fetched: HqChangesBasis): CheckResult {
 	};
 }
 
+function mediaProjectionDefect(fetched: HqChangesBasis): CheckResult {
+	return {
+		kind: "answer",
+		review: unavailable("nova-defect", fetched.since),
+		defect: { check: "media-projection", signature: "missing-project-asset" },
+	};
+}
+
 /** One computation's answer, and what a bring-in acts on. */
 export interface HqChangesComputation {
 	readonly review: HqChangesReview;
@@ -564,6 +618,7 @@ export interface HqChangesComputation {
 }
 
 export interface HqChangesComputeOptions {
+	readonly scratch?: DisposableStack;
 	/** Minted by a review; the one a bring-in was sent, so a newly read table's ids derive alike. */
 	readonly readingId: string;
 	/** Null in a review. In a bring-in: where the bytes of each held file CommCare HQ added
@@ -1049,7 +1104,15 @@ export async function computeHqChanges(
 	if (!roleAllowsApp(scope.role, "edit")) throw deploymentNotFound();
 	const pieces = options.pieces ?? new Pieces(options.cancel);
 	try {
-		return await computeWith(scope, target, options, operation, pieces);
+		using owned = new DisposableStack();
+		return await computeWith(
+			scope,
+			target,
+			options,
+			operation,
+			pieces,
+			options.scratch ?? owned,
+		);
 	} catch (error) {
 		/* A review whose caller cancelled it stops at its next step, and answers as a read of
 		 * CommCare HQ the same signal cut off answers. An app that went to recently deleted
@@ -1085,6 +1148,7 @@ async function computeWith(
 	options: HqChangesComputeOptions,
 	operation: HqChangesOperation,
 	pieces: Pieces,
+	scratch: DisposableStack,
 ): Promise<HqChangesComputation> {
 	const { onEvent, cancel } = options;
 	let sourceBytes: number | null = null;
@@ -1221,6 +1285,7 @@ async function computeWith(
 		sourceCapturesLocation(source.raw) !==
 			(head.doc.appSettings.captureLocation === true);
 	const languageNames = live.ownership === "adopted" ? "target" : "nova";
+	const readFlag = createHqSourceFlagReader(creds, target.domain, { cancel });
 
 	/* 5. The reference document, whose files the publish sends. */
 	const referenceInput = {
@@ -1240,6 +1305,21 @@ async function computeWith(
 	});
 	if (reference === null)
 		return answer({ kind: "stop", finding: atApp("changed-while-reading") });
+	let searchIndexingChanged = false;
+	if (
+		live.ownership === "adopted" &&
+		sourceRequestsSearchIndexing(source.raw)
+	) {
+		const flag = await readFlag("large-search-performance");
+		if (flag.kind === "not-a-member")
+			return answer({ kind: "stop", finding: atApp("not-a-member") });
+		if (flag.kind === "failed") return answer(failedRead(flag.failure));
+		const mode = (reference.kind === "ok" ? reference.doc : head.doc)
+			.appSettings.searchResultMode;
+		searchIndexingChanged =
+			mode !== "unindexed" &&
+			(mode !== "indexing-unavailable") !== (flag.kind === "applied");
+	}
 	const targetIdentity = await readTargetIdentity(scope, target);
 	const layoutReplacements = legacyMenuLayoutLines({
 		doc: head.doc,
@@ -1274,10 +1354,24 @@ async function computeWith(
 			}),
 		);
 		if (
+			unheldListedSubmitWording(
+				{
+					doc: head.doc,
+					identity: exportIdentityOf(head.doc, targetIdentity).identity,
+				},
+				source,
+			).length === 0 &&
 			!profilesNeedReview &&
+			!searchIndexingChanged &&
 			!unownedAndroidSelection &&
 			!legacyLocationDiffers &&
+			!sourceUsesAdvancedCaseSearchSetting(source.raw) &&
 			baseline.firstPublishReview !== "required" &&
+			unheldListFirstSearchPositions(
+				head.doc,
+				exportIdentityOf(head.doc, targetIdentity).identity,
+				source,
+			).length === 0 &&
 			!fileReviewMoved(
 				removedHqFiles(normalized.normalized, {
 					published: [],
@@ -1302,13 +1396,16 @@ async function computeWith(
 	 * size (a byte source no byte is read through here), so a file of the app's
 	 * past its kind's cap is settled by its streamed digest, never refused at
 	 * the cap as another file. */
-	const manifest = await resolveMediaManifest(reference.doc, scope.projectId, {
-		withBytes: false,
+	const manifest = await projectedTargetMedia({
+		doc: reference.doc,
+		scope,
+		target,
 		streamBytes: true,
 		heldPaths: exportIdentityOf(reference.doc, targetIdentity).heldMediaPaths,
 	});
+	if (manifest === null) return answer(unavailable("nova-defect", since));
 	const standings = hqMediaStandings({
-		published: publishedMediaFiles(bulkUploadAssets(reference.doc, manifest)),
+		published: publishedMediaFiles(manifest),
 		record: baseline.mediaFiles,
 		now: source.multimediaMap ?? [],
 	});
@@ -1374,29 +1471,45 @@ async function computeWith(
 		parts.length +
 		Number(legacyLocationDiffers) +
 		Number(unownedAndroidSelection);
-	const hiddenFiles =
+	if (
 		fileDisclosureTruncated(
 			source.multimediaMap?.length ?? 0,
 			trailingLines,
 			layoutReplacements.length,
-		) &&
-		fileDisclosureTruncated(
-			unapprovedHqFiles(
-				await prospectiveFileLosses(basis, head.doc, targetIdentity, []),
-				baseline.approvedFileRemovals,
-			).length,
-			trailingLines,
-			layoutReplacements.length,
-		);
-	mayOfferDiscard = !hiddenFiles;
+		)
+	) {
+		const losses = await prospectiveFileLosses({
+			basis,
+			doc: head.doc,
+			identity: targetIdentity,
+		});
+		mayOfferDiscard =
+			losses !== null &&
+			!fileDisclosureTruncated(
+				unapprovedHqFiles(losses, baseline.approvedFileRemovals).length,
+				trailingLines,
+				layoutReplacements.length,
+			);
+	} else {
+		mayOfferDiscard = true;
+	}
+	let matchingReview: ReturnType<typeof reviewMatchingSource> = null;
 	if (
 		!unownedAndroidSelection &&
 		!legacyLocationDiffers &&
 		!profilesNeedReview &&
+		!searchIndexingChanged &&
 		parts.length === 0
 	) {
-		const same = reviewMatchingSource(basis);
-		if (same) return answer(same, same.readingId === null ? null : basis);
+		matchingReview = reviewMatchingSource(basis);
+		if (
+			matchingReview &&
+			!extractLookupReferenceTargets(reference.doc).tableIds.length
+		)
+			return answer(
+				matchingReview,
+				matchingReview.readingId === null ? null : basis,
+			);
 	}
 
 	/* 8. The flag a write saved only if changed needs, where either source holds one. */
@@ -1425,7 +1538,14 @@ async function computeWith(
 		logUnavailable(scope, operation, "base-too-large");
 		return answer(unavailable("base-too-large", since));
 	}
-	const readFlag = createHqSourceFlagReader(creds, target.domain, { cancel });
+	let advancedCaseSearchApplied: boolean | undefined;
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
+		const flag = await readFlag("advanced-case-search");
+		if (flag.kind === "not-a-member")
+			return answer({ kind: "stop", finding: atApp("not-a-member") });
+		if (flag.kind === "failed") return answer(failedRead(flag.failure));
+		advancedCaseSearchApplied = flag.kind === "applied";
+	}
 	let caseListActionsApplied: boolean | undefined;
 	if (
 		sourceUsesCaseListActionSetting(source.raw) ||
@@ -1475,6 +1595,7 @@ async function computeWith(
 				origin: { server: target.server, domain: target.domain },
 			}),
 			places,
+			readFlag,
 			...(cancel !== undefined && { cancel }),
 		});
 	const projectData = await readData("when-source-reads");
@@ -1482,8 +1603,30 @@ async function computeWith(
 		return answer(unavailable("comparison-too-intricate", since));
 	if (projectData.kind === "failed")
 		return answer(failedRead(projectData.failure));
+	if (
+		matchingReview &&
+		!projectData.data.gathered.tables.some((table) => table.refreshManaged)
+	)
+		return answer(
+			matchingReview,
+			matchingReview.readingId === null ? null : basis,
+		);
+	// Parse-time key identities can be entity-escaped in the source XML.
+	// Read the verified namespace history without testing its raw spelling.
+	const retiredKeys = await withDeploymentReadSnapshot(
+		scope,
+		"edit",
+		({ db }) =>
+			readRetainedKeyNamespaces(db, scope.appId, head.seq, {
+				deploymentId: basis.deployment.id,
+				remoteAppId: live.remoteId,
+			}),
+	);
 	let fetched: FetchedHqChanges = {
 		...basis,
+		projectLookupDefinitions: async (doc) =>
+			(await projectLookupNaming(scope, doc))?.definitions ?? [],
+		retiredKeys,
 		projectMedia: {
 			byIds: (ids) => loadAssetsByIds(ids, scope.projectId),
 			byContent: (hashes) =>
@@ -1493,6 +1636,9 @@ async function computeWith(
 		...(androidPrivilegeLost && { androidPrivilegeLost: true }),
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 		data: projectData.data,
 	};
 
@@ -1533,7 +1679,7 @@ async function computeWith(
 	}
 	const baseFirst = first.readings.base;
 	const nowFirst = first.readings.now;
-	const data = fetched.data;
+	let data = fetched.data;
 	if (nowFirst.kind === "account")
 		return answer(
 			accountReview([
@@ -1541,6 +1687,17 @@ async function computeWith(
 				...projectDataFindingsNow(fetched, data, nowFirst),
 			]),
 		);
+	const choices = await judgeLookupChoicesNow(
+		creds,
+		fetched,
+		nowFirst,
+		scratch,
+		cancel,
+	);
+	if (choices.kind === "answer") return answer(choices.review);
+	const { lookupChoices } = choices;
+	data = choices.data;
+	fetched = { ...fetched, data };
 	const runsOn = declaredBy(reference.doc.appSettings.runsOnlyOn);
 	const planned = await pieces.at("the media plan").run(() => ({
 		base: planChangeReadingMedia(
@@ -1555,9 +1712,14 @@ async function computeWith(
 			scope.appId,
 			nowFirst.draft,
 			ownPathsNow(published),
-			runsOn,
+			declaredBy(fetched.head.doc.appSettings.runsOnlyOn),
 		),
-		projectFindings: projectDataFindingsNow(fetched, data, nowFirst),
+		projectFindings: projectDataFindingsNow(
+			fetched,
+			data,
+			nowFirst,
+			lookupChoices.findings,
+		),
 	}));
 	const beforeFiles = [
 		...planned.projectFindings,
@@ -1601,7 +1763,7 @@ async function computeWith(
 		},
 		data,
 		pieces,
-		resolvesAsUnjudged(judged) ? first.readings : undefined,
+		readingMediaResolutionMightChange(judged) ? undefined : first.readings,
 	);
 	if (result.kind === "answer") {
 		if (result.review.kind === "unavailable")
@@ -1626,13 +1788,80 @@ export function projectDataFindingsNow(
 	fetched: HqChangesBasis,
 	data: ReadingProjectData,
 	now: HqChangeReadings["now"],
+	choiceFindings?: readonly Finding[],
 ): readonly Finding[] {
 	return readingProjectDataFindingsFor(
 		data,
 		projectDataReadsOf(data, now),
 		now.kind === "account" ? null : now.draft.doc,
 		resolverOf(fetched, data),
+		choiceFindings,
 	);
+}
+
+/**
+ * The lookup choices of the reading now. The review offers the platforms the
+ * app runs on now, so `readChoiceFixtures` reads the lookup indexes those
+ * platforms' declaration candidates need and records the platforms on the
+ * data it answers, and `readingLookupDeclarations` judges those candidates
+ * alone. A review answers instead where a read fails, an index is unusable,
+ * or the worker's data is out of reach. `checkHqChanges` judges the data this
+ * answers, and the capture's review over its peer
+ * (`proof/corpus/publish.ts::reviewOverPeer`) runs this step too.
+ */
+export async function judgeLookupChoicesNow(
+	creds: CommCareCredentials,
+	fetched: FetchedHqChanges,
+	now: Extract<HqChangeReadings["now"], { readonly kind: "read" }>,
+	scratch: DisposableStack,
+	cancel?: AbortSignal,
+): Promise<
+	| { readonly kind: "answer"; readonly review: HqChangesReview }
+	| {
+			readonly kind: "judged";
+			readonly data: ReadingProjectData;
+			readonly lookupChoices: Awaited<
+				ReturnType<typeof readingLookupDeclarations>
+			>;
+	  }
+> {
+	const platforms = declaredBy(fetched.head.doc.appSettings.runsOnlyOn);
+	const reads = projectDataReadsOf(fetched.data, now);
+	const observed = await readChoiceFixtures(
+		creds,
+		fetched.data,
+		reads,
+		now.draft,
+		scratch,
+		cancel,
+		platforms,
+	);
+	if ("success" in observed) {
+		const index = observed.invalidFixtureIndex;
+		return {
+			kind: "answer",
+			review: index
+				? accountReview([
+						circumstanceFinding(
+							"table-index-unusable",
+							{ kind: "lookup-table", tag: index.table },
+							{ name: index.field },
+						),
+					])
+				: failedRead(classifyHqFailure(observed, "lookup-rows")),
+		};
+	}
+	const lookupChoices = await readingLookupDeclarations(
+		observed.data,
+		reads,
+		now.draft,
+	);
+	if (lookupChoices.needsMobileAccess(platforms, fetched.head.doc.appSettings))
+		return {
+			kind: "answer",
+			review: { kind: "stop", finding: atApp("cannot-read-worker-data") },
+		};
+	return { kind: "judged", data: observed.data, lookupChoices };
 }
 
 /** The resolver over the reference's identities under the deployment's ids. */
@@ -1645,22 +1874,6 @@ function resolverOf(fetched: HqChangesBasis, data: ReadingProjectData) {
 				.identity,
 			lookupWireNaming(readerLookupContext(data).definitions),
 		),
-	);
-}
-
-/**
- * Whether files judged `judged` leave the media index answering as it does
- * with no file judged: none judged missing and none published, the two
- * things `readingMediaIndex` reads of a plan.
- */
-function resolvesAsUnjudged(
-	judged: Pick<ReadingMediaPlan, "verdicts" | "published">,
-): boolean {
-	return (
-		Object.keys(judged.published).length === 0 &&
-		Object.values(judged.verdicts).every(
-			(verdict) => verdict.kind !== "missing",
-		)
 	);
 }
 
@@ -1680,6 +1893,8 @@ function readingsWith(
 			domain: fetched.target.domain,
 		},
 		baselineSource: fetched.comparisonSource ?? fetched.baseline.source,
+		baselineCustomProperties:
+			fetched.baseline.ownership.profileCustomProperties,
 		now: { source: fetched.source, modules: fetched.modules },
 		data,
 		...(fetched.saveOnlyEditedApplied !== undefined && {
@@ -1688,8 +1903,15 @@ function readingsWith(
 		...(fetched.caseListActionsApplied !== undefined && {
 			caseListActionsApplied: fetched.caseListActionsApplied,
 		}),
+		...(fetched.advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied: fetched.advancedCaseSearchApplied,
+		}),
 		reference: fetched.reference,
+		headDoc: fetched.head.doc,
 		targetIdentity: fetched.targetIdentity,
+		...(fetched.retiredKeys !== undefined && {
+			retiredKeys: fetched.retiredKeys,
+		}),
 		media: { published: fetched.published, base, now },
 		heldExpansions: pieces.expansions,
 	});
@@ -1756,7 +1978,7 @@ export async function checkHqChanges(
 ): Promise<CheckResult> {
 	const { scope, reference } = fetched;
 	const appId = scope.appId;
-	const ref = reference.doc;
+	const head = fetched.head.doc;
 	const { plans: media, ownContent } = await comparisonMedia(
 		fetched,
 		incomingMedia,
@@ -1769,6 +1991,14 @@ export async function checkHqChanges(
 			: await pieces
 					.at("the readings")
 					.steps(readingsWith(fetched, pieces, media.base, media.now, data));
+	const lookupChoices =
+		made.kind === "readings" && made.readings.now.kind === "read"
+			? await readingLookupDeclarations(
+					data,
+					projectDataReadsOf(data, made.readings.now),
+					made.readings.now.draft,
+				)
+			: undefined;
 	const stage = await pieces.at("the stage").run(() => {
 		if (made.kind === "no-base")
 			return {
@@ -1792,26 +2022,30 @@ export async function checkHqChanges(
 				]),
 			};
 		const draft = now.draft;
+		if (!lookupChoices)
+			throw new Error("Missing lookup assessment for the changed app.");
+		const allowed = lookupChoices.declarations();
 		const hqPlan = planChangeReadingMedia(
 			fetched.source,
 			appId,
 			draft,
 			ownPathsNow(fetched.published),
-			declaredBy(ref.appSettings.runsOnlyOn),
+			declaredBy(head.appSettings.runsOnlyOn),
 		).media;
 		const projectFindings = readingProjectDataFindingsFor(
 			data,
 			readsNow,
 			draft.doc,
 			resolverOf(fetched, data),
+			lookupChoices.findings,
 		);
 		const files = readingMediaFindings({
 			media: hqPlan,
 			plan: media.now,
 			runsOn:
-				draft.declaration.kind === "choices"
-					? offeredBy(draft.declaration.choices)
-					: declaredBy(ref.appSettings.runsOnlyOn),
+				allowed.kind === "choices"
+					? offeredBy(allowed.choices)
+					: declaredBy(head.appSettings.runsOnlyOn),
 		});
 		const findings = [...projectFindings, ...files.findings];
 		if (findings.length > 0)
@@ -1824,6 +2058,7 @@ export async function checkHqChanges(
 			readsNow,
 			hqPlan,
 			projectFindings,
+			lookupChoices,
 			files,
 		};
 	});
@@ -1832,17 +2067,34 @@ export async function checkHqChanges(
 		stage;
 
 	/* The app's own declaration among the choices the files leave. */
-	const narrowed: DeclarationChoices = narrowDeclarationsByMedia(
-		draft.declaration,
+	const narrowed: DeclarationChoices = stage.lookupChoices.declarations(
 		files.playsOn,
 	);
 	const offered = narrowed.kind === "choices" ? narrowed.choices : [];
 	const runs = {
-		app: declaredBy(ref.appSettings.runsOnlyOn),
+		app: declaredBy(head.appSettings.runsOnlyOn),
 		hq: offeredBy(offered),
 	};
-	const split = holdsSplit(ref, readings.base.draft) || holdsSplit(ref, draft);
-	const own = appDeclaration(offered, ref, split);
+	if (
+		stage.lookupChoices.needsMobileAccess(
+			files.playsOn.filter((platform) => runs.app.includes(platform)),
+			head.appSettings,
+		)
+	)
+		return {
+			kind: "answer",
+			review: { kind: "stop", finding: atApp("cannot-read-worker-data") },
+		};
+	const onHead = stage.lookupChoices.declarations(
+		files.playsOn.filter((platform) => runs.app.includes(platform)),
+	);
+	const split =
+		holdsSplit(head, readings.base.draft) || holdsSplit(head, draft);
+	const own = appDeclaration(
+		onHead.kind === "choices" ? onHead.choices : [],
+		head,
+		split,
+	);
 	if (narrowed.kind !== "choices" || own === undefined)
 		return {
 			kind: "answer",
@@ -1880,6 +2132,12 @@ export async function checkHqChanges(
 				...files.findings,
 			]),
 			lookup: readingLookupSnapshot(data, readsNow),
+			verifiedSources: (doc) =>
+				verifiedGlobalChoiceFindings(
+					data.sourceWorkerFixtures,
+					doc,
+					readingLookupSnapshot(data, readsNow).definitions,
+				),
 			mediaClaims: judgedPlan.claims,
 			media: {
 				files: filesOfReading(
@@ -2008,28 +2266,46 @@ export async function checkHqChanges(
 	// the same register entry can describe a different path or a different file.
 	const legacy = fetched.baseline.firstPublishReview === "required";
 	const priorNext = fetched.baseline.unverifiedNextChanges;
-	const unused = await prospectiveFileLosses(
-		fetched,
-		targetDoc,
-		receipt.next,
-		targetFiles,
-		assetNames,
+	const targetHasPlacements =
+		!!targetDoc.appSettings.retainedMediaPlacements?.length;
+	const localDefinitions = targetHasPlacements
+		? await fetched.projectLookupDefinitions?.(targetDoc)
+		: undefined;
+	const projectedDefinitions = new Map(
+		localDefinitions?.map((table) => [table.id, table]),
 	);
+	for (const table of readingLookupSnapshot(data, readsNow).definitions)
+		projectedDefinitions.set(table.id, table);
+	const unused = await prospectiveFileLosses({
+		basis: fetched,
+		doc: targetDoc,
+		identity: receipt.next,
+		incoming: targetFiles,
+		assetNames,
+		lookupDefinitions: [...projectedDefinitions.values()],
+		projectMedia: fetched.projectMedia,
+	});
+	if (unused === null) return mediaProjectionDefect(fetched);
 	const approved = fetched.baseline.approvedFileRemovals;
 	const changedFiles = unapprovedHqFiles(unused, legacy ? [] : approved);
-	const discardedFiles =
-		targetDoc === fetched.head.doc &&
-		sameTargetIdentity(receipt.next, receipt.read)
-			? unapprovedHqFiles(unused, approved)
-			: unapprovedHqFiles(
-					await prospectiveFileLosses(
-						fetched,
-						fetched.head.doc,
-						recorded.read,
-						[],
-					),
-					approved,
-				);
+	let discarded = unused;
+	if (targetDoc !== head || !sameTargetIdentity(receipt.next, receipt.read)) {
+		const definitions = head.appSettings.retainedMediaPlacements?.length
+			? targetDoc === head
+				? localDefinitions
+				: await fetched.projectLookupDefinitions?.(head)
+			: [];
+		const losses = await prospectiveFileLosses({
+			basis: fetched,
+			doc: head,
+			identity: recorded.read,
+			lookupDefinitions: definitions ?? [...projectedDefinitions.values()],
+			projectMedia: fetched.projectMedia,
+		});
+		if (losses === null) return mediaProjectionDefect(fetched);
+		discarded = losses;
+	}
+	const discardedFiles = unapprovedHqFiles(discarded, approved);
 	// A new register consequence, just like a different input to an existing
 	// consequence, needs a decision even when both sources read to the same doc.
 	const changedPublishSubjects = plan.publishChanges.some(
@@ -2042,19 +2318,24 @@ export async function checkHqChanges(
 		const baseTags = new Set(
 			Object.keys(projectDataReadsOf(data, readings.base).lookupFields),
 		);
-		const newTags = Object.keys(readsNow.lookupFields)
-			.filter((tag) => !baseTags.has(tag))
+		const refreshTags = new Set(
+			data.gathered.tables
+				.filter((t) => t.refreshManaged)
+				.map((t) => t.read.table.tag),
+		);
+		const pendingTags = Object.keys(readsNow.lookupFields)
+			.filter((tag) => !baseTags.has(tag) || refreshTags.has(tag))
 			.sort(compareText);
-		const newTagSet = new Set(newTags);
+		const pendingTagSet = new Set(pendingTags);
 		const tables =
-			newTags.length === 0
+			pendingTags.length === 0
 				? []
 				: projectDataReview(
 						data,
 						readsNow,
 						draft.doc,
 						resolverOf(fetched, data),
-					).tables.filter((table) => newTagSet.has(table.tag));
+					).tables.filter((table) => pendingTagSet.has(table.tag));
 		/* The owner rules of what the app takes that the places now cannot satisfy: each asks
 		 * the person, as a bring-in's review does. */
 		const ownerRules =
@@ -2068,6 +2349,7 @@ export async function checkHqChanges(
 				: [];
 		const reviewDigest = hqChangesReviewDigest({
 			identity: receipt,
+			choiceFixtures: readingFixtureDigest(data),
 			approvedRemovals: approved,
 			removedFiles: unused.map((file) => file.digest),
 			...(requiresReview && {
@@ -2119,7 +2401,7 @@ export async function checkHqChanges(
 			tables,
 			ownerRules,
 		});
-		return { newTags, tables, ownerRules, reviewDigest };
+		return { pendingTags, tables, ownerRules, reviewDigest };
 	});
 	const checked: CheckedHqChanges = {
 		removedFiles: unused.map((file) => file.digest),
@@ -2132,12 +2414,40 @@ export async function checkHqChanges(
 		readings,
 		draft,
 		readsNow,
-		newTags: built.newTags,
+		pendingTags: built.pendingTags,
 		media,
 		data,
 		targetIdentity: recorded,
 	};
+	const listFirstSearchRemoval = unheldListFirstSearchPositions(
+		fetched.head.doc,
+		exportIdentityOf(fetched.head.doc, fetched.targetIdentity).identity,
+		fetched.source,
+		{
+			doc: fetched.reference.doc,
+			identity: exportIdentityOf(fetched.reference.doc, fetched.targetIdentity)
+				.identity,
+		},
+	);
+	const listedSubmitWordingLoss = unheldListedSubmitWording(
+		{
+			doc: fetched.head.doc,
+			identity: exportIdentityOf(fetched.head.doc, fetched.targetIdentity)
+				.identity,
+		},
+		fetched.source,
+		{
+			doc: fetched.reference.doc,
+			identity: exportIdentityOf(fetched.reference.doc, fetched.targetIdentity)
+				.identity,
+		},
+	);
+	const newlyReadSettingsLines = [
+		...(listFirstSearchRemoval.length ? [LIST_FIRST_SEARCH_LOSS] : []),
+		...(listedSubmitWordingLoss.length ? [LISTED_SUBMIT_WORDING_LOSS] : []),
+	];
 	const reviewLines = [
+		...newlyReadSettingsLines,
 		...fetched.layoutReplacements,
 		...(legacy
 			? [
@@ -2190,6 +2500,7 @@ export async function checkHqChanges(
 	if (
 		!requiresReview &&
 		!reviewsSearch &&
+		built.tables.length === 0 &&
 		!installations?.length &&
 		(plan.kind === "nothing" ||
 			(plan.batch.length === 0 && plan.renamedInNova.length === 0))
@@ -2201,7 +2512,11 @@ export async function checkHqChanges(
 				reason: plan.kind === "nothing" ? "reads-the-same" : "already-here",
 				since: fetched.since,
 				hqChanges: whereHqKeeps,
-				publishChanges: [...fetched.layoutReplacements, ...publishChanges],
+				publishChanges: [
+					...newlyReadSettingsLines,
+					...fetched.layoutReplacements,
+					...publishChanges,
+				],
 				readingId: fetched.readingId,
 				reviewDigest: built.reviewDigest,
 			},
@@ -2220,6 +2535,7 @@ export async function checkHqChanges(
 			...((cannotDiscard || installations?.length) && { requiresReview: true }),
 			...(changedFiles.length > 0 && {
 				fileReviewLines:
+					newlyReadSettingsLines.length +
 					fetched.layoutReplacements.length +
 					changedFiles.length +
 					Number(legacy),
@@ -2259,6 +2575,8 @@ export async function checkHqChanges(
 				discardedFiles,
 				cannotDiscard ? "unavailable" : "complete",
 				fetched.layoutReplacements,
+				listFirstSearchRemoval,
+				listedSubmitWordingLoss,
 			),
 			renamedInNova: plan.kind === "changes" ? plan.renamedInNova : [],
 			tables: built.tables,

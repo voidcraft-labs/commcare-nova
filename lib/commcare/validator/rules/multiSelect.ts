@@ -22,13 +22,13 @@ import {
 	formLinkSelectionIsCompatible,
 	isOrdinaryCaseSearchConfig,
 	type Module,
+	menuOffersRecordType,
+	menuRecordTypes,
 	moduleIsBareCaseList,
 	readSlotValues,
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
-import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
-import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { activeRowScope, slotContext } from "@/lib/domain/expression/context";
 import { expressionContextAtPath } from "@/lib/domain/expression/typeChecker";
 import {
@@ -37,7 +37,10 @@ import {
 	type SlotContextRef,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	menuFormUuidsOf,
+	menuWithInheritedCaseSettings,
+} from "@/lib/domain/listedForms";
 import {
 	expressionSlotValues,
 	translatedFieldProse,
@@ -92,49 +95,21 @@ export function multiSelectTopology(
 		);
 	}
 	if (!isMultiple(module)) return errors;
-	if (
-		caseSelectionMaximum(module) > STANDARD_CASE_SELECTION_MAXIMUM &&
-		!authoredBoundedFlatSelection(
-			doc,
-			moduleUuid,
-			doc.formOrder[moduleUuid]?.[0],
-		)
-	) {
-		errors.push(
-			validationError(
-				"MULTI_SELECT_LARGE_BATCH_REQUIRES_FLAT_CLOSE",
-				"module",
-				"For a batch above 100, use one Web Apps list with one form. That form can close up to 101 records or collect text answers without changing any records.",
-				{ moduleUuid, moduleName: module.name },
-			),
-		);
-	}
 
-	if (module.caseListConfig?.tile?.persistOnForms === true) {
-		errors.push(
-			validationError(
-				"MULTI_SELECT_PERSISTENT_TILE",
-				"module",
-				`Module "${module.name}" lets people choose several cases, but its case tile is also set to stay above forms. That form header can show only one selected case. Turn off "Keep tile visible on forms" before enabling multiple selection.`,
-				{ moduleUuid, moduleName: module.name },
-			),
-		);
-	}
-
-	const ownConsumer = (doc.formOrder[moduleUuid] ?? []).some((formUuid) =>
+	const ownConsumer = menuFormUuidsOf(doc, moduleUuid).some((formUuid) =>
 		isBatchConsumer(doc.forms[formUuid]),
 	);
 	const compatibleChildConsumer =
 		moduleIsBareCaseList(doc, moduleUuid) &&
 		doc.moduleOrder.some((childUuid) => {
-			const child = doc.modules[childUuid];
+			const child = menuWithInheritedCaseSettings(doc, childUuid);
 			if (
 				child?.parentModuleUuid !== moduleUuid ||
 				!caseSelectionCanFlowBetweenModules(module, child)
 			) {
 				return false;
 			}
-			return (doc.formOrder[childUuid] ?? []).some((formUuid) =>
+			return menuFormUuidsOf(doc, childUuid).some((formUuid) =>
 				isBatchConsumer(doc.forms[formUuid]),
 			);
 		});
@@ -250,7 +225,15 @@ export function multiSelectFormSemantics(
 		// it opens no selected-case scope the operations after it must follow.
 		if (operation.action === "own") continue;
 		const perSelectedCase = caseOperationRunsPerSelectedCase(operation);
-		if (enteredSelectedCaseScope && !perSelectedCase) {
+		const placement = operation.placement;
+		const keepsPhysicalGroup =
+			placement?.kind === "save-to-case" &&
+			form.caseChangeGroups?.some(
+				(group) =>
+					group.group === placement.path[0] &&
+					group.parent === (placement.parent ?? operation.forEach?.repeat),
+			);
+		if (enteredSelectedCaseScope && !perSelectedCase && !keepsPhysicalGroup) {
 			errors.push(
 				validationError(
 					"MULTI_SELECT_OPERATION_ORDER",
@@ -262,23 +245,6 @@ export function multiSelectFormSemantics(
 			);
 		}
 		enteredSelectedCaseScope ||= perSelectedCase;
-
-		if (
-			operation.action === "create" &&
-			operation.target.kind === "new" &&
-			(operation.target.idFrom !== undefined ||
-				operation.target.expr !== undefined)
-		) {
-			errors.push(
-				validationError(
-					"MULTI_SELECT_AUTHORED_KEY_CREATE",
-					"form",
-					`Create operation "${operation.id}" chooses its case ID from the form. A form that runs over several selected cases may reuse that ID across cases. Use a generated case id instead.`,
-					loc,
-					{ operationUuid: operation.uuid, operationId: operation.id },
-				),
-			);
-		}
 
 		// A link to the loaded case names the current selected case wherever
 		// its operation runs once per selected case (a create so linked is
@@ -423,7 +389,7 @@ export function formLinkSelectionCardinality(
 	for (const { role, link } of entries) {
 		const target = resolveFormLinkTarget(doc, ctx.formUuid, link.target);
 		if (target?.type !== "form") continue;
-		const targetModule = doc.modules[target.moduleUuid];
+		const targetModule = menuWithInheritedCaseSettings(doc, target.moduleUuid);
 		const targetForm = doc.forms[target.formUuid];
 		if (targetModule === undefined || !isBatchConsumer(targetForm)) continue;
 		const targetCardinality = caseSelectionCardinality(targetModule);
@@ -438,18 +404,24 @@ export function formLinkSelectionCardinality(
 		if (compatible) {
 			const expectedCaseType = targetModule.caseType;
 			const incompatibleFinalCaseTypes = [...finalSessionCaseTypes].filter(
-				(caseType) => caseType !== expectedCaseType,
+				(caseType) => !menuOffersRecordType(targetModule, caseType),
 			);
 			if (
 				sourceCardinality === "multiple" &&
 				expectedCaseType !== undefined &&
 				incompatibleFinalCaseTypes.length > 0
 			) {
+				const allowed = menuRecordTypes(
+					expectedCaseType,
+					targetModule.caseListConfig,
+				)
+					.map((caseType) => `"${caseType}"`)
+					.join(" or ");
 				errors.push(
 					validationError(
 						"FORM_LINK_SELECTION_CASE_TYPE_CHANGED",
 						"form",
-						`"${form.name}" can change selected cases to ${incompatibleFinalCaseTypes.map((caseType) => `"${caseType}"`).join(" or ")} before linking to "${targetForm.name}", which opens only "${expectedCaseType}" cases. Link to the destination module so the next cases can be chosen there, or keep every selected case as "${expectedCaseType}".`,
+						`"${form.name}" can change selected cases to ${incompatibleFinalCaseTypes.map((caseType) => `"${caseType}"`).join(" or ")} before linking to "${targetForm.name}", which opens ${allowed} cases. Link to the destination menu to choose cases there, or keep every selected case within the destination’s types.`,
 						loc,
 						{
 							linkUuid: link.uuid,

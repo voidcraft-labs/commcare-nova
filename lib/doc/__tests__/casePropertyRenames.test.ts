@@ -32,6 +32,7 @@ import {
 	emptyCaseListConfig,
 	fieldCaseWriteViews,
 	plainColumn,
+	tileCell,
 } from "@/lib/domain";
 import {
 	concat,
@@ -205,6 +206,41 @@ function expectRoundTrip(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 }
 
 describe("explicit app-wide case-property rename", () => {
+	it("keeps a grouped tile's case property attached when the property is renamed", () => {
+		const start = fixture();
+		const config = start.modules[MODULE]?.caseListConfig;
+		if (!config) throw new Error("Expected case-list settings.");
+		config.columns[0].tile = tileCell(0, 0, 6, 1);
+		config.tile = {
+			grouping: {
+				identifier: "parent",
+				headerRows: 1,
+				test: {
+					kind: "match-text",
+					operation: "=",
+					value: { kind: "case-leaf", leaf: { name: "a" } },
+					pattern: { kind: "text", value: "review" },
+				},
+			},
+		};
+		const renamed = apply(
+			start,
+			admittedRename({ caseType: "patient", from: "a", to: "fresh" }),
+		);
+		expect(
+			renamed.modules[MODULE].caseListConfig?.tile?.grouping?.test,
+		).toMatchObject({
+			value: { kind: "case-leaf", leaf: { name: "fresh" } },
+		});
+		expect(
+			referencingSlotsOf(
+				renamed,
+				casePropertyTargetKey("patient", "fresh"),
+			).get(MODULE),
+		).toContain("case_tile_group_field");
+		expect(renamed.refIndex).toEqual(buildReferenceIndex(renamed));
+	});
+
 	it("renames the typed property that matches an Android companion's case-list results", () => {
 		const start = fixture();
 		const config = start.modules[MODULE]?.caseListConfig;

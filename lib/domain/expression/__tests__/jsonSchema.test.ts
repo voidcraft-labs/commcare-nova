@@ -2,8 +2,6 @@
 // admission of JSON-representable values, not Postgres constraints or full HQ
 // geopoint compatibility. Nonfinite JavaScript numbers belong to the store
 // boundary tests because they change to null during JSON serialization.
-import Ajv2020 from "ajv/dist/2020";
-import addFormats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 import {
 	type CasePropertyDataType,
@@ -11,12 +9,12 @@ import {
 	caseTypeSchema,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { createCasePropertyValidator } from "../casePropertyValidator";
 import { caseTypeToJsonSchema } from "../jsonSchema";
 
 function validator(caseType: CaseType) {
 	const admitted = caseTypeSchema.parse(caseType);
-	const ajv = new Ajv2020({ strict: false });
-	addFormats(ajv);
+	const ajv = createCasePropertyValidator();
 	return ajv.compile(caseTypeToJsonSchema(admitted));
 }
 
@@ -32,7 +30,11 @@ const shapes: Array<{
 		valid: [-2147483648, 0, 2147483647],
 		invalid: [-2147483649, 2147483648, 1.5, "1"],
 	},
-	{ kind: "decimal", valid: [-1.5, 0, 3], invalid: ["3.2", null, []] },
+	{
+		kind: "decimal",
+		valid: [-1.5, 0, 3, "", "21", "-3.2", "1.0E100"],
+		invalid: ["007", "1e150000", "1e500", "1.0E-500", "NaN", null, []],
+	},
 	{
 		kind: "date",
 		valid: ["2024-02-29"],
@@ -156,6 +158,7 @@ describe("case property JSON schema admission", () => {
 		// First examples appear in couchforms/tests/test_geopoint.py. This corpus
 		// does not assert full Decimal syntax or geographical range validation.
 		for (const location of [
+			"", // a worker can clear the previously recorded point
 			"42.3739063 -71.1109113 0.0 886.0",
 			"-7.130 -41.563 7.53E-4 8.0",
 			"-7.130 -41.563 -2.2709742188453674E-4 8.0",
@@ -170,7 +173,6 @@ describe("case property JSON schema admission", () => {
 			"14 -17 0 0 0",
 			"14,-17,0,0",
 			"14\t-17 0 0",
-			"",
 			"+1 -17 0 0",
 			".5 -17 0 0",
 			"5. -17 0 0",

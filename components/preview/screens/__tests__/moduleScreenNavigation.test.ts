@@ -171,10 +171,13 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import type { Uuid } from "@/lib/domain";
 import { previewParentCaseBeforeMenu } from "@/lib/preview/engine/parentCaseSelection";
+import { searchSelectionSource } from "@/lib/preview/workerModule";
 import type { Location } from "@/lib/routing/types";
 import type { PreviewCaseTarget } from "@/lib/session/types";
 import {
 	choosePreviewMenuTile,
+	previewEarlierListAgain,
+	previewListsChosenAfter,
 	previewModuleAsksParentCase,
 	previewParentCaseRequestAfterChoice,
 	previewParentCaseRequestFor,
@@ -643,5 +646,169 @@ describe("a menu that needs a parent case", () => {
 			}).cancelLocation;
 		expect(request(true)).toEqual({ kind: "module", moduleUuid: FORMS_FIRST });
 		expect(request(false)).toEqual({ kind: "home" });
+	});
+});
+
+describe("previewEarlierListAgain", () => {
+	/* Members' parent list is Households; Listed visits lists Members' forms
+	 * and chooses its parent on Villages' screen. HQ's suite builds that
+	 * datum over the source's parent type with the listing menu's parent
+	 * selection detail and filter (`entries.py::EntriesHelper.
+	 * get_datum_meta_module`), so the household was chosen on Villages'
+	 * screen, over households. */
+	const VILLAGES = testUuid("earlier-list-villages");
+	const HOUSEHOLDS = testUuid("earlier-list-households");
+	const MEMBERS = testUuid("earlier-list-members");
+	const LISTED = testUuid("earlier-list-listed-visits");
+	const VISIT = testUuid("earlier-list-visit");
+	const REGISTER = testUuid("earlier-list-register");
+	function listingDoc() {
+		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+		const doc = buildDoc({
+			appId: "earlier-list",
+			caseTypes: [
+				{ name: "village", properties: [] },
+				{ name: "household", properties: [] },
+				{ name: "member", parent_type: "household", properties: [] },
+			],
+			modules: [
+				{
+					uuid: VILLAGES,
+					name: "Villages",
+					caseType: "village",
+					caseListConfig: list(),
+					forms: [
+						{
+							name: "Visit village",
+							type: "followup",
+							fields: [f({ kind: "text", id: "note" })],
+						},
+					],
+				},
+				{
+					uuid: HOUSEHOLDS,
+					name: "Households",
+					caseType: "household",
+					caseListConfig: list(),
+					forms: [
+						{
+							name: "Visit household",
+							type: "followup",
+							fields: [f({ kind: "text", id: "note" })],
+						},
+					],
+				},
+				{
+					uuid: MEMBERS,
+					name: "Members",
+					caseType: "member",
+					parentCaseModuleUuid: HOUSEHOLDS,
+					caseListConfig: list(),
+					forms: [
+						{
+							uuid: VISIT,
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "text", id: "notes" })],
+						},
+						{
+							uuid: REGISTER,
+							name: "Survey",
+							type: "survey",
+							fields: [f({ kind: "text", id: "seen" })],
+						},
+					],
+				},
+			],
+		});
+		return {
+			...doc,
+			modules: {
+				...doc.modules,
+				[LISTED]: {
+					uuid: LISTED,
+					id: "listed_visits",
+					name: "Listed visits",
+					formsFromMenu: { menuUuid: MEMBERS },
+					parentCaseModuleUuid: VILLAGES,
+					caseListConfig: list(),
+				},
+			},
+			moduleOrder: [...doc.moduleOrder, LISTED],
+			formOrder: { ...doc.formOrder, [LISTED]: [] },
+		};
+	}
+
+	it("names the lists after an earlier list on the way to a form", () => {
+		const doc = listingDoc();
+		expect(previewListsChosenAfter(doc, LISTED, VILLAGES)).toEqual([LISTED]);
+		expect(previewListsChosenAfter(doc, MEMBERS, HOUSEHOLDS)).toEqual([
+			MEMBERS,
+		]);
+		// The listing menu chose its parent on Villages' screen, never on
+		// Households' own, and its own list is no earlier list.
+		expect(previewListsChosenAfter(doc, LISTED, HOUSEHOLDS)).toBeUndefined();
+		expect(previewListsChosenAfter(doc, LISTED, LISTED)).toBeUndefined();
+	});
+
+	it("asks again for the household the worker chose on Villages' screen, then the member, then the form", () => {
+		const doc = listingDoc();
+		const form = { moduleUuid: LISTED, formUuid: VISIT };
+		const again = previewEarlierListAgain({
+			target: { formUuid: VISIT, cases: [] },
+			form,
+			list: VILLAGES,
+			laterLists: [LISTED],
+			opensOnChosenCase: true,
+		});
+		expect(again.location).toEqual({ kind: "cases", moduleUuid: VILLAGES });
+		expect(again.request).toEqual({
+			selectingModuleUuid: VILLAGES,
+			returnModuleUuids: [LISTED],
+			resumeLocation: { kind: "cases", moduleUuid: LISTED },
+			cancelLocation: { kind: "module", moduleUuid: LISTED },
+		});
+		expect(again.target).toEqual({ formUuid: VISIT });
+		/* The list on Villages' screen reads its cases for the menu the
+		 * request returns to (`CaseListScreen`'s requesting menu): Members'
+		 * parent, households, not Villages' own villages. */
+		const requesting = again.request.returnModuleUuids.at(-1);
+		expect(searchSelectionSource(doc, VILLAGES, requesting)).toBe(HOUSEHOLDS);
+		// Choosing the household ends the request at the member list.
+		expect(previewParentCaseRequestAfterChoice(again.request)).toBeUndefined();
+		/* That choice keeps the form for the member list it resumes, which
+		 * lists Members' forms and owns none (`CaseListScreen`'s choice
+		 * handler), so choosing the member opens the visit. */
+		expect(doc.formOrder[LISTED]).toEqual([]);
+		expect(
+			previewTargetKeptForParentCase(
+				{ ...doc, caseTypes: doc.caseTypes ?? [] },
+				again.target,
+				again.request,
+			),
+		).toEqual({ formUuid: VISIT });
+		// Back from the list cancels to the listing menu.
+		expect(previewParentCaseStepBack(again.request)).toEqual({
+			kind: "cancel",
+			location: { kind: "module", moduleUuid: LISTED },
+		});
+	});
+
+	it("resumes a form that opens on no chosen case once its parent is chosen again", () => {
+		const form = { moduleUuid: MEMBERS, formUuid: REGISTER };
+		const again = previewEarlierListAgain({
+			target: { formUuid: REGISTER },
+			form,
+			list: HOUSEHOLDS,
+			laterLists: [MEMBERS],
+			opensOnChosenCase: false,
+		});
+		expect(again.target).toBeUndefined();
+		expect(again.request).toEqual({
+			selectingModuleUuid: HOUSEHOLDS,
+			returnModuleUuids: [MEMBERS],
+			resumeLocation: { kind: "form", ...form },
+			cancelLocation: { kind: "module", moduleUuid: MEMBERS },
+		});
 	});
 });

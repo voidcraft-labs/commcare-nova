@@ -32,12 +32,17 @@ import {
 	type CaseType,
 	type Column,
 	caseClaimCaseType,
+	effectiveWorkerCaseType,
 	isStandardCaseListProperty,
 	materializableCaseTypes,
 	type PersistableDoc,
 	USERCASE_CASE_TYPE,
-	usercaseCaseType,
+	type Uuid,
 } from "@/lib/domain";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
 import type { SearchInputDecl } from "@/lib/domain/expression/context";
 import type {
 	CaseFilterReading,
@@ -72,9 +77,13 @@ import type {
  * `DomainExpression` the SQL emitter compiles into a projection.
  */
 type CalculatedDisplayColumn = Extract<Column, { kind: "calculated" }>;
-export type CalculatedColumn =
+export type CalculatedColumn = (
 	| CalculatedDisplayColumn
-	| Pick<CalculatedDisplayColumn, "uuid" | "expression">;
+	| Pick<CalculatedDisplayColumn, "uuid" | "expression">
+) & {
+	/** The worker’s submitted values, available only to this Results column. */
+	readonly resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
+};
 
 /** One value a case list reads off another case (`QueryArgs.related`). */
 export interface RelatedRead {
@@ -100,7 +109,8 @@ export interface RelatedRead {
 export type PrivateCaseColumn =
 	| "project_id"
 	| "index_history_complete"
-	| "cleared_index_identifiers";
+	| "cleared_index_identifiers"
+	| "worker_profile_origin_id";
 /** One completed search and the records the worker chose from it. Its query
  * is composed on the server from the authorized document and worker. */
 export interface SearchClaimSelection {
@@ -110,6 +120,32 @@ export interface SearchClaimSelection {
 	readonly caseIds: readonly string[];
 }
 
+/** The order and membership of a larger Search selection come from its
+ * sealed worker selection. The claim rechecks the search in its transaction. */
+export interface SealedSearchClaimSelection {
+	readonly prerequisite?: true;
+	readonly audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience;
+	readonly id: Uuid;
+	readonly revision: Uuid;
+	readonly maximum: number;
+	readonly query: QueryArgs;
+}
+
+export interface ClaimCasesArgs {
+	readonly appId: string;
+	readonly caseIds: readonly string[];
+	/** Supplied by every search consumer. A separately authorized entry point has its own admission. */
+	readonly fromSearches?: readonly SearchClaimSelection[];
+	readonly sealedSearches?: readonly SealedSearchClaimSelection[];
+	readonly entryPointRestoreScope?: RestoreScope;
+	readonly endpointArguments?: readonly {
+		readonly audience: import("./postgres/previewCaseSelections").EndpointArgumentAudience;
+		readonly id: Uuid;
+		readonly revision: Uuid;
+	}[];
+	readonly expectedAppMutationSeq?: number;
+}
+
 /**
  * One case row as a reader receives it. `location_id` is optional because a
  * durable submission receipt's `caseDatabasePatch` written before the column
@@ -117,12 +153,37 @@ export interface SearchClaimSelection {
  */
 export type CaseRow = Omit<
 	Selectable<CasesTable>,
-	PrivateCaseColumn | "location_id" | "modified_by"
+	| PrivateCaseColumn
+	| "location_id"
+	| "modified_by"
+	| "closed_by"
+	| "opened_by"
+	| "legacy_time_tags"
+	| "saved_case_properties"
 > & {
 	readonly location_id?: string | null;
 	readonly modified_by?: string | null;
+	readonly closed_by?: string | null;
+	readonly opened_by?: string | null;
+	/** Absent from receipts written before saved properties could share these names. */
+	readonly saved_case_properties?: Readonly<Record<string, string>>;
+	/** The migration's exact old clock spellings, optional in saved receipts. */
+	readonly legacy_time_tags?: Readonly<Record<string, string>>;
 	/** Properties holding numeric JSON that the device renders as Java decimals. */
 	readonly decimalProperties?: readonly string[];
+	/** The device created this row and has yet to receive HQ's calendar-date restore. */
+	readonly deviceLocalOpenedOn?: true;
+	/** An update saved in HQ whose date Core couldn't read before the device syncs. */
+	readonly deviceInvalidOpenedOn?: true;
+	/** The last modification still uses the device transaction date. */
+	readonly deviceLocalModifiedOn?: true;
+	/** The device still holds a scalar leaf that HQ's fresh restore omits when empty. */
+	readonly deviceEmptyExternalId?: true;
+	readonly deviceEmptyLocationId?: true;
+	/** The authorized HQ row for a local ID whose submitted spelling changed on receipt. */
+	readonly deviceReceivedCaseId?: string;
+	/** This row's worker-visible values or connections still differ from HQ's restore. */
+	readonly deviceDiffersFromRestore?: true;
 };
 
 /** One direct case-index edge whose source and ancestor both belong to the
@@ -132,11 +193,18 @@ export type CaseIndexRow = Selectable<CaseIndicesTable>;
 
 export interface SearchResultInstance extends DeviceCaseDatabase {
 	readonly primaryIds: readonly string[];
+	readonly selectableIds?: readonly string[];
+	readonly indexedSupportingIds?: readonly string[];
 }
 
 export interface DeviceCaseDatabase {
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
+	/** Receipt rows carried from the opening without a device case action.
+	 * A later opening can retain them only while the worker can see them. */
+	readonly unchangedCaseIds?: readonly string[] | "all";
+	/** New HQ IDs the device has not seen. A subsequent sync loads them from HQ. */
+	readonly unsyncedReceivedCaseIds?: readonly string[];
 	/** Exact retained stored-schema types for every projected case type. Optional
 	 * only because durable submission receipts written before this slot exist. */
 	readonly propertyTypes?: Readonly<
@@ -159,7 +227,15 @@ export interface DeviceCaseDatabase {
  */
 export type CaseInsert = Omit<
 	Insertable<CasesTable>,
-	"app_id" | PrivateCaseColumn | "owner_id" | "modified_by" | "properties"
+	| "app_id"
+	| PrivateCaseColumn
+	| "owner_id"
+	| "modified_by"
+	| "closed_by"
+	| "opened_by"
+	| "properties"
+	| "legacy_time_tags"
+	| "saved_case_properties"
 > & {
 	properties: JsonObject | string;
 };
@@ -258,6 +334,7 @@ export type SortKey = { readonly showOwner?: "name" } & (
 	  }
 	| {
 			readonly kind: "distance";
+			readonly mode?: "display";
 			readonly valueId: string;
 			readonly expression: DomainExpression;
 			readonly comparator: "text" | "integer" | "decimal";
@@ -272,7 +349,7 @@ export type SortKey = { readonly showOwner?: "name" } & (
 			readonly relation?: {
 				readonly via: readonly [RelationStep, ...RelationStep[]];
 			};
-			readonly display: "always" | "flag";
+			readonly display: "always" | "flag" | "count";
 			readonly thresholdDays: number;
 			readonly divisorDays: number;
 			readonly text: string;
@@ -285,6 +362,7 @@ export type SortKey = { readonly showOwner?: "name" } & (
 			 *  matches where it is one of the value's space-separated tokens
 			 *  (commcare-core `XPathSelectedFunc`), compared as text. */
 			readonly kind: "case-mapping";
+			readonly allLabels?: true;
 			readonly expression: DomainExpression;
 			readonly rows: readonly ({
 				readonly result: string;
@@ -318,7 +396,19 @@ export type { CaseFilterReading, CaseQueryReading };
  * none of them is standing at a device, and they read it under the `search`
  * reading, the stored truth. Only the running preview passes one.
  */
+export interface ReadOnlyWorkerProfile {
+	readonly caseId: string;
+	readonly workerId: string;
+	readonly caseName: string;
+	readonly locationId?: string;
+	readonly properties: Readonly<Record<string, string>>;
+}
+
 export interface RestoreScope {
+	/** A worker with no saved profile yet, projected for a read-only Preview. */
+	readonly readOnlyWorkerProfile?: ReadOnlyWorkerProfile;
+	/** This restore omits cases materialized for worker profiles. */
+	readonly withoutWorkerProfileRecords?: true;
 	/** The ordered group fixture supplied by this worker’s authorized restore. */
 	readonly groups?: readonly { readonly id: string; readonly name: string }[];
 	/**
@@ -397,8 +487,74 @@ export interface SelectedParentCases {
  * projections, but consumers should keep the count proportional to
  * the case list's authored shape.
  */
+export type AndroidCalloutRecordKey =
+	| {
+			readonly kind: "record-id";
+			readonly prefix?: string;
+			readonly suffix?: string;
+	  }
+	| { readonly kind: "expression"; readonly expression: DomainExpression };
+
+/** The server-verified result instance retained by the worker’s open Details. */
+export interface DetailSearchSnapshot extends DeviceCaseDatabase {
+	readonly restoreScope: RestoreScope;
+}
+
+/** The record population on a Details tab is read beneath one selected case. */
+export interface DetailCaseRowsQuery {
+	readonly selected: QueryArgs;
+	readonly resultSnapshot?: DetailSearchSnapshot;
+	readonly caseId: string;
+	readonly source:
+		| Extract<
+				import("@/lib/domain/detailTabSchema").DetailTabRowSource,
+				{ kind: "children" }
+		  >
+		| Extract<DomainExpression, { kind: "cases" }>;
+	readonly caseType: string;
+	readonly calculated: QueryArgs["calculated"];
+	readonly related: QueryArgs["related"];
+	/** Android keeps a record row when at least one physical field has a value. */
+	readonly visibleWhenAny?: readonly RelatedRead[];
+	readonly sort: readonly SortKey[];
+	readonly offset: number;
+	readonly limit: number;
+}
+
+export interface DetailFixtureRowsQuery {
+	readonly selected: QueryArgs;
+	readonly resultSnapshot?: DetailSearchSnapshot;
+	readonly caseId: string;
+	readonly source:
+		| Extract<DomainExpression, { kind: "table-rows" }>
+		| {
+				readonly kind: "places";
+				readonly expression: Extract<DomainExpression, { kind: "locations" }>;
+				readonly rows: readonly import("@/lib/organization/footprint").LocationFixtureRow[];
+				readonly levels: Readonly<
+					Record<string, import("@/lib/domain").OrganizationLevel>
+				>;
+				readonly properties: readonly string[];
+		  };
+	readonly calculated: NonNullable<QueryArgs["calculated"]>;
+	/** Android keeps a record row when at least one physical field has a value. */
+	readonly visibleWhenAny?: readonly RelatedRead[];
+	readonly sort: readonly SortKey[];
+	readonly offset: number;
+	readonly limit: number;
+}
+
+export interface DetailFixtureRow {
+	readonly id: string;
+	readonly calculated: Readonly<Record<string, CalculatedValue>>;
+}
+
 export interface QueryArgs {
 	appId: string;
+	/** A single open Details identity from a server-verified Search response. */
+	detailResultSnapshot?: DetailSearchSnapshot;
+	/** The server-verified submission journal of the current device run. */
+	deviceCasePatch?: DeviceCaseDatabase;
 	caseType: string;
 	/** Other record types this menu's datum allows the worker to select. */
 	additionalCaseTypes?: readonly string[];
@@ -441,6 +597,10 @@ export interface QueryArgs {
 	/** Declared Search input types for calculated columns and sort expressions. */
 	knownInputs?: readonly SearchInputDecl[];
 	predicate?: DomainExpression;
+	/** The authored XPath bracket on the case datum before display filtering. */
+	datumNodeTest?: DomainExpression;
+	/** This read is a device's list of selectable, open cases. */
+	openCaseDatum?: true;
 	sort?: SortKey[];
 	/** A session datum's case instance order before a list's display sort. */
 	datumOrder?: true;
@@ -566,7 +726,11 @@ export interface GroupedQueryArgs
 	 */
 	readonly indexIdentifier: string;
 	/** The type recorded on the connection is the group key when selected. */
-	readonly indexGroupKey?: "case-type";
+	readonly indexGroupKey?: "case-type" | "relationship";
+	readonly indexTest?: CaseTileConnectionTest;
+	readonly indexPredicates?: readonly CaseTileConnectionPredicate[];
+	/** HQ's unindexed Search XML omits the child connection's relationship attribute. */
+	readonly unindexedSearchResults?: true;
 	/** Groups to skip. */
 	readonly groupOffset: number;
 	/** Groups to return. Every returned group is whole. */
@@ -593,6 +757,9 @@ export type CountArgs =
 			appId: string;
 			caseType: string;
 			additionalCaseTypes?: readonly string[];
+			deviceCasePatch?: DeviceCaseDatabase;
+			datumNodeTest?: DomainExpression;
+			openCaseDatum?: true;
 			/** Same contract as `QueryArgs.reading`'s filter half. */
 			reading: CaseFilterReading;
 			ownerId?: never;
@@ -655,6 +822,8 @@ export type CountArgs =
 			 * agree with the row list its caller pairs it with. */
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
+			missingIndexTest?: never;
+			missingIndexPredicates?: never;
 			/**
 			 * Same restore contract as `QueryArgs.restoreScope`, and for the same
 			 * reason as `includeHeld`: a count that saw a different population
@@ -688,6 +857,8 @@ export type CountArgs =
 			predicate?: never;
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
+			missingIndexTest?: never;
+			missingIndexPredicates?: never;
 	  }
 	| {
 			/**
@@ -712,6 +883,8 @@ export type CountArgs =
 			appId: string;
 			caseType: string;
 			missingIndexIdentifier: string;
+			missingIndexTest?: CaseTileConnectionTest;
+			missingIndexPredicates?: readonly CaseTileConnectionPredicate[];
 			ownerId?: never;
 			parentCases?: never;
 			automationCriteria?: never;
@@ -800,6 +973,8 @@ export type CalculatedValue = JsonValue | Date;
  *      byte-length check that throws a `compilerBugMessage`
  *      naming the over-cap alias.
  */
+export const ANDROID_CALLOUT_STRENGTH = "android-callout-strength";
+
 export type CaseRowWithCalculated = CaseRow & {
 	readonly calculated: Readonly<Record<string, CalculatedValue>>;
 	/** Whether the searching worker's restore holds this row; present only
@@ -926,9 +1101,8 @@ export interface MigrationReport {
  * shift the numbers; the post-conversion report remains the truth.
  */
 export interface ConversionImpact {
-	/** Rows holding a non-blank value under the property — the values
-	 * the migration would touch (blank values drop silently, exactly
-	 * as the migration drops them). */
+	/** Rows with a saved value under the property, including an explicit
+	 * empty value or selection. Missing keys and JSON null do not count. */
 	totalWithValue: number;
 	/** Values the cast cannot carry — each would park and HOLD its
 	 * case out of the app until review. */
@@ -1183,6 +1357,12 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly restoreScope: RestoreScope;
 		readonly caseIds: readonly string[];
 	}): Promise<boolean>;
+	/** Which of the supplied IDs still belong to this worker's unparked restore. */
+	readHeldDeviceCaseIds(args: {
+		readonly appId: string;
+		readonly restoreScope: RestoreScope;
+		readonly caseIds: readonly string[];
+	}): Promise<ReadonlySet<string>>;
 	/** Read the complete bound worker restore without partitioning through the
 	 * active Blueprint catalog. The restore closure and tenant predicates live
 	 * in SQL. A worker's search claims are case rows the closure reaches as it
@@ -1201,16 +1381,58 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly caseIds: readonly string[];
 	}): Promise<DeviceCaseDatabase>;
 
+	/** Physical rows and direct links used to detect a concurrent re-link,
+	 * including a row whose edge was absent at opening. */
+	readPhysicalCaseLinks(args: {
+		readonly appId: string;
+		readonly caseIds: readonly string[];
+	}): Promise<
+		readonly {
+			readonly case_id: string;
+			readonly ancestor_id: string | null;
+			readonly identifier: string | null;
+			readonly relationship: CaseIndexRow["relationship"] | null;
+			readonly target_case_type: string | null;
+		}[]
+	>;
+
 	/** A completed search's primary rows, in server order, with the direct
 	 * indices those rows held in the same authorized database snapshot.
 	 * `grouping` is refused with `args.datumOrder`, as `GroupedQueryArgs`
 	 * leaves a datum's order out. */
 	querySearchResults(
 		args: QueryArgs,
-		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
-		capture?: true | "offered-primary-ids",
+		grouping?: Pick<
+			GroupedQueryArgs,
+			| "indexIdentifier"
+			| "indexGroupKey"
+			| "indexTest"
+			| "indexPredicates"
+			| "unindexedSearchResults"
+		>,
+		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;
+	/** The native case-fixture query reads the supplied identities and their
+	 * live hierarchy, independent of the worker's ordinary restore. */
+	readEndpointCaseFixture(args: {
+		readonly appId: string;
+		readonly caseTypes: readonly string[];
+		readonly caseIds: readonly string[];
+		/** The outer datum tests the delivered fixture. Expressions can also
+		 * read the worker’s ordinary casedb, with its separate restore scope. */
+		readonly workerRestoreScope?: RestoreScope;
+		readonly scalarDatum?: Pick<
+			QueryArgs,
+			| "caseType"
+			| "additionalCaseTypes"
+			| "caseTypeSchemas"
+			| "lookupTableSchemas"
+			| "bindings"
+			| "parentCases"
+			| "predicate"
+		>;
+	}): Promise<SearchResultInstance>;
 
 	/** The patch a committed submission of this actor's form entry left on the
 	 * device (`SubmissionEnvelopeResult.caseDatabasePatch`), read from its
@@ -1222,6 +1444,15 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly entryKey: string;
 		readonly openingCarryScope: string;
 	}): Promise<DeviceCaseDatabase | undefined>;
+
+	/** Committed device patches from the first through the last acknowledged entry. */
+	readSubmittedCaseDatabaseJournal(args: {
+		readonly appId: string;
+		readonly first?: string;
+		readonly forLocalProjection?: true;
+		readonly last: string;
+		readonly openingCarryScope: string;
+	}): Promise<readonly DeviceCaseDatabase[]>;
 
 	/**
 	 * DomainExpression-driven SELECT with optional inline calculated-column
@@ -1246,6 +1477,26 @@ export interface CaseStore extends SchemaCaseStore {
 	 */
 	query(args: QueryArgs): Promise<CaseRowWithCalculated[]>;
 
+	/** Only records available from this authorized case opening can supply a tab. */
+	readDetailCaseRows(
+		args: DetailCaseRowsQuery,
+	): Promise<readonly CaseRowWithCalculated[]>;
+	readDetailFixtureRows(
+		args: DetailFixtureRowsQuery,
+	): Promise<readonly DetailFixtureRow[]>;
+
+	/** An Android companion's ranked matches over the same authorized list
+	 * population, before its page. Multiple eligible rows can share a key. */
+	queryAndroidCalloutMatches?(
+		args: QueryArgs,
+		key: AndroidCalloutRecordKey | undefined,
+		values: ReadonlyMap<string, string>,
+	): Promise<{
+		readonly rows: readonly CaseRowWithCalculated[];
+		readonly totalCount: number;
+		readonly offset: number;
+	}>;
+
 	/** The selected records a flat close opens on. No full device restore. */
 	readFlatCloseSelection(args: {
 		readonly appId: string;
@@ -1253,10 +1504,22 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly caseType: string;
 		readonly restoreScope: RestoreScope;
 		readonly automaticMaximum?: number;
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 	}): Promise<DeviceCaseDatabase | undefined>;
 
 	/** An automatic device selection returns its complete set in datum order,
 	 * or only its exact population count when that set exceeds the maximum. */
+	createPreviewSelection?(
+		query: QueryArgs,
+		audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience,
+		maximum: number,
+		selectAll: boolean,
+		snapshotOf?: import("./postgres/previewCaseSelections").PreviewSelectionDraft,
+	): Promise<
+		| import("./postgres/previewCaseSelections").PreviewSelectionStatus
+		| undefined
+	>;
+
 	queryAutomaticSelection(
 		args: QueryArgs,
 		maximum: number,
@@ -1357,6 +1620,27 @@ export interface CaseStore extends SchemaCaseStore {
 	 * `CaseNotFoundError` when the bound Project cannot see the row.
 	 */
 	update(args: CaseUpdateArgs): Promise<void>;
+	/** The case HQ would synchronize for the bound worker's profile. */
+	closeWorkerProfile?(appId: string): Promise<void>;
+	/** The restored worker-case values and whether this profile has a case history. */
+	readWorkerRecord?(appId: string): Promise<{
+		readonly case: CaseRow | undefined;
+		readonly hasHistory: boolean;
+	}>;
+	/** Materialize a case or apply a real profile save in one authorized transaction. */
+	syncWorkerProfile?(args: {
+		readonly appId: string;
+		readonly initialCaseId: string;
+		readonly caseName: string;
+		readonly locationId?: string;
+		readonly properties: Record<string, string>;
+		readonly ensureOnly?: boolean;
+	}): Promise<{
+		readonly created: boolean;
+		readonly changed: number;
+		readonly case: CaseRow | undefined;
+		readonly hasHistory: boolean;
+	}>;
 
 	/**
 	 * Close a case row. Atomically stamps `closed_on = now()` and the
@@ -1376,6 +1660,7 @@ export interface CaseStore extends SchemaCaseStore {
 	 * every matching child / both directions.
 	 */
 	traverse(args: {
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 		appId: string;
 		caseId: string;
 		via: RelationPath;
@@ -1393,16 +1678,11 @@ export interface CaseStore extends SchemaCaseStore {
 	 * with its index through the submission envelope's row and index writer.
 	 *
 	 * `caseIds` is 1 to 1,000 distinct ids of 1 to 255 characters, else
-	 * `ClaimCasesInputError`. `created` and `alreadyClaimed` are host ids, in
-	 * case id order.
+	 * `ClaimCasesInputError`. A sealed Search selection can also supply the
+	 * set; only its unheld cases are claimed. `created` and `alreadyClaimed`
+	 * are host ids, in case id order.
 	 */
-	claimCases(args: {
-		readonly appId: string;
-		readonly caseIds: readonly string[];
-		/** Supplied by every search consumer. A separately authorized entry point has its own admission. */
-		readonly fromSearches?: readonly SearchClaimSelection[];
-		readonly expectedAppMutationSeq?: number;
-	}): Promise<{
+	claimCases(args: ClaimCasesArgs): Promise<{
 		readonly created: readonly string[];
 		readonly alreadyClaimed: readonly string[];
 	}>;
@@ -1569,7 +1849,7 @@ export function buildCaseTypeMap(
 	// the set of callers that must resolve a `commcare-user` property's type to
 	// read or write a row. `lib/domain/usercase.ts` is why it looks the way it
 	// does.
-	map.set(USERCASE_CASE_TYPE, usercaseCaseType(blueprint));
+	map.set(USERCASE_CASE_TYPE, effectiveWorkerCaseType(blueprint));
 	// A search's claim joins at the same boundary for the same reason: Preview
 	// writes claim rows (`CaseStore.claimCases`), and no author declares the
 	// type (`lib/domain/caseClaim.ts`).

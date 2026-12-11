@@ -12,16 +12,30 @@ import type { MenuScreenSource } from "@/lib/domain";
 import { useBlueprintDocShallow } from "./useBlueprintDoc";
 
 export function useMenuScreenSource(): MenuScreenSource {
-	const { modules, moduleOrder, forms, formOrder, caseTypes } =
-		useBlueprintDocShallow((doc) => ({
-			modules: doc.modules,
-			moduleOrder: doc.moduleOrder,
-			forms: doc.forms,
-			formOrder: doc.formOrder,
-			caseTypes: doc.caseTypes,
-		}));
+	const {
+		modules,
+		moduleOrder,
+		forms,
+		formOrder,
+		caseTypes,
+		retainedMenuOrder,
+	} = useBlueprintDocShallow((doc) => ({
+		modules: doc.modules,
+		moduleOrder: doc.moduleOrder,
+		forms: doc.forms,
+		formOrder: doc.formOrder,
+		caseTypes: doc.caseTypes,
+		retainedMenuOrder: doc.appSettings.retainedMenuOrder,
+	}));
 	return useMemo(
-		() => ({ modules, moduleOrder, forms, formOrder, caseTypes }),
-		[modules, moduleOrder, forms, formOrder, caseTypes],
+		() => ({
+			modules,
+			moduleOrder,
+			forms,
+			formOrder,
+			caseTypes,
+			appSettings: { retainedMenuOrder },
+		}),
+		[modules, moduleOrder, forms, formOrder, caseTypes, retainedMenuOrder],
 	);
 }

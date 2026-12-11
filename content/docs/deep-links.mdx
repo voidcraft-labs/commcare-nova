@@ -17,14 +17,20 @@ break links you have already shared. Removing a destination removes its entry
 point too; undo restores both.
 
 Nova shows the cases each entry point needs, including parent cases and the
-order and maximum for several-case selections. A module link opens that
+order of selections. If a form asks for two choices from one list, Nova shows
+a separate input for each choice. You can use two case IDs or supply the same
+case where both choices allow it. A Web Apps link that supplies several cases opens them
+in the order given, including repeated IDs. The case list’s maximum applies
+when workers check cases on the list. A module link opens that
 module's menu. For a module that exists to select cases for another module,
 this does not promise an immediate case list.
 
 A menu that shows its forms in the menu above takes no deep link of its own;
 link to one of its forms.
 
-Some destinations cannot be opened directly. A case list that starts with
+Some destinations cannot be opened directly. CommCare HQ can build a link
+that takes one parent case and one child case. It cannot build a link that
+takes one parent case into a menu that selects several children. A case list that starts with
 Search still needs its Search workflow, and a registration form shown only
 when Search has no matches cannot be a link destination. Nova explains the
 restriction when you choose a destination.
@@ -58,22 +64,32 @@ Hiding the form in the second menu pauses its link. Showing it there again resto
 ## Try it in Preview
 
 Choose a Preview worker and the required cases, then open the entry point.
-Preview uses real Nova case data available to that worker. It checks the
-selected cases, parent relationships, and display conditions before opening
-anything. When a case is unavailable, Nova asks you to choose again.
+Preview uses real Nova case data. On Web Apps a link to an ordinary case
+form can claim a case for the worker before checking whether to open the
+form. The claim stays if a display condition keeps the form hidden. When
+the case falls outside the saved case list, the worker opens that list and
+can choose from the cases it offers. On Android a link can open a form with
+blank saved values for a case the phone doesn't hold. If the completed form
+tries to update or close that case, Android keeps the form from reaching HQ.
+Preview choices stay in Nova. A shared HQ link
+needs case IDs from the HQ project space.
 
-When Preview runs as Web Apps, opening an entry point claims the cases it names,
-as Web Apps does. When it runs as Android it claims nothing, and you can choose
-a case the worker's phone doesn't have to see the form open without its saved
-values. Preview's case choices test your app in Nova; they do not fill the case
-IDs for a shared HQ link.
+When a linked form reads Search, Web Apps runs that menu's Search with the
+link's case IDs and the authored Search settings. If the link's case list
+leaves a supplied case out, Web Apps continues from Search or its default
+Results. If the case clears that step and the subsequent Search leaves it
+out, Web Apps and Preview show empty Results with the unavailable case
+identified. To try the link in an app with no HQ destination, choose
+**Local Preview** in **Preview search and map settings**.
 
 ## Share a CommCare HQ link
 
 After publishing the app and making and releasing a version on CommCare HQ,
 open **App setup → Publishing**. Under the project space, choose the deep link
 and supply any required **case IDs from that CommCare HQ project space**. For
-several cases, use one ID per line in selection order.
+several cases, use one ID per line in selection order. A case ID for a public
+link must have no spaces because the HQ redirect turns spaces into plus signs.
+A link that takes several cases also uses commas to separate the IDs.
 
 Any committed app edits, including label changes, need to be published before
 Nova can create a new checked link. This keeps the case selections and destination

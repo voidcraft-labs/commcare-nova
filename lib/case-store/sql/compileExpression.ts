@@ -31,6 +31,7 @@ import type {
 	AliasedExpression,
 	BinaryOperator,
 	Expression,
+	RawBuilder,
 	SqlBool,
 } from "kysely";
 import { expressionBuilder, sql } from "kysely";
@@ -43,7 +44,12 @@ import {
 	type CommCareDateFormatToken,
 	parseCommCareDatePattern,
 } from "@/lib/domain/commCareDatePattern";
-import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
+import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
+import { expressionChildren } from "@/lib/domain/expression/children";
+import {
+	readChosenCaseProperty,
+	restoredPropertyById,
+} from "@/lib/domain/expression/chosenCase";
 import { fixedDatePattern } from "@/lib/domain/expression/datePattern";
 import {
 	compilerBugMessage,
@@ -53,9 +59,21 @@ import {
 } from "@/lib/domain/expression/errors";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
+	caseSequencePropertyRows,
 	countsOwnRestoredType,
+	isRestoredCaseCountSource,
+	isWorkerRestoredCaseQuery,
 	restoredColumnCountMatch,
+	searchResultCollectionArgument,
+	searchResultPropertyRows,
+	singleSearchResultProperty,
 } from "@/lib/domain/expression/ruleSets";
+import {
+	searchAcceptsEpochDays,
+	searchIndexedNumericValue,
+	searchIndexedTemporalValue,
+	searchServerDoubleText,
+} from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	asTemporalType,
 	readingCaseMetadataType,
@@ -63,6 +81,9 @@ import {
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
 import {
+	expressionRowScope,
+	hasCaseCopyOutput,
+	heldTypeOf,
 	scalarDataType,
 	typeOf,
 	visitAssignmentOutputs,
@@ -74,26 +95,54 @@ import type {
 	RelationPath,
 	SwitchCase,
 } from "@/lib/domain/expression/types";
-import { isConditionArm, isRelationPath } from "@/lib/domain/expression/types";
+import {
+	DATE_ADD_INTERVALS,
+	formNodeReadKey,
+	formPositionField,
+	isConditionArm,
+	isRelationPath,
+	restoredCasePosition,
+	submissionCaseLeafOperand,
+	submittedAnswerOperand,
+} from "@/lib/domain/expression/types";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
+import {
+	CASE_BOOLEAN_CALLS,
+	CASE_DATUM_NUMERIC_CALLS,
+	CASE_MATH_FUNCTIONS,
+	CASE_SELECTION_CALLS,
+	CASE_UTF16_REWRITE_CALLS,
+} from "@/lib/domain/expressionFunctions";
 import { CaseSearchUnavailableError } from "../searchRequest";
-import { bindOnce, sharedOperandRead, sharingScope } from "./bindOnce";
-import { compileTableLookup } from "./compileLookup";
+import {
+	bindOnce,
+	readOnce,
+	sharedOperandRead,
+	sharingScope,
+} from "./bindOnce";
+import { compileLookupRowCount, compileTableLookup } from "./compileLookup";
 import {
 	compileRelationPath,
 	relationPathContextFrom,
 	restoredTypeRows,
 } from "./compileRelationPath";
 import {
+	boundComparandValue,
 	compileBoundRef,
 	compileBoundValue,
+	compileCaseInstanceLeaf,
 	compileChosenCaseProperty,
+	compileRestoredCaseLeaf,
 	compileStoredText,
 	compileTerm,
+	operandRow,
 	recordQueryContextFor,
+	storedTextDataType,
 	type TermCompileContext,
 } from "./compileTerm";
 import { compileCoreDayNumber, compileEpochDayInstant } from "./coreDayNumber";
-import { coreSortNumber } from "./coreSortNumber";
+import { coreNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	NAIVE_TEMPORAL_TEXT_PATTERN,
@@ -104,6 +153,8 @@ import {
 	javaOffsetMinutes,
 	javaWallInstant,
 } from "./javaZone";
+import { SLEEP_NEGATIVE } from "./sleepWait";
+import { UUID_TOO_LONG } from "./uuidLength";
 import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
@@ -129,10 +180,22 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
+	/** A calculated column: a device number keeps Core's NaN as a value
+	 * (`deviceNumber`). Every device reading computes on binary64. */
+	deviceCaseCalculation?: true;
+	/** The current row in the case datum, before its display sort. */
+	caseDatumPosition?: Expression<number>;
+	/** Existing case identities in the signed device's restore order. */
+	caseDatumSourceOrder?: RawBuilder<{ id: string; ordinal: number }>;
+	/** The Search field whose comparison evaluates a server value. */
+	searchValueField?: string;
 	/** The enclosing branches in which a numeric operand may execute. */
 	numericBranchCondition?: Expression<SqlBool>;
 	/** Lexical depth keeps nested private SQL projections from shadowing guards. */
 	numericBranchDepth?: number;
+	/** A case block's Date Modified attribute binds xsd:dateTime. Core keeps
+	 * the clock when wrapping an evaluated Date in this binding. */
+	submissionDateTimeBinding?: true;
 }
 
 // ---------------------------------------------------------------
@@ -165,12 +228,8 @@ export function compileExpression(
 ): AliasableExpression<unknown> {
 	const sharing = sharingScope(ctx.sharedOperands, expr);
 	if (sharing !== undefined)
-		return sharedOperandRead(
-			sharing,
-			expr,
-			[ctx.anchorAlias, ctx.relationPathDepth ?? 0, ctx.lookupRowScope],
-			(enclosing) =>
-				compileExpression(expr, { ...ctx, sharedOperands: enclosing }),
+		return sharedOperandRead(sharing, expr, operandRow(ctx), (enclosing) =>
+			compileExpression(expr, { ...ctx, sharedOperands: enclosing }),
 		);
 	if (isConditionArm(expr)) {
 		if (ctx.compilePredicate === undefined)
@@ -191,13 +250,14 @@ export function compileExpression(
 	}
 	if (
 		ctx.reading !== "search" &&
-		(expr.kind === "if" ||
-			expr.kind === "switch" ||
-			expr.kind === "coalesce") &&
-		isNumericOperand(expr, ctx) &&
-		hasNumericCaseCopyOutput(expr, ctx)
+		!canReturnNumericCaseText(expr, ctx) &&
+		choosesBetweenHeldClasses(expr, ctx)
 	)
-		return compileNumericCaseCopy(expr, ctx);
+		return caseScalarText(expr, ctx);
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileExpression);
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCond(expr.args, ctx);
 	switch (expr.kind) {
 		case "term":
 			return compileTerm(expr.term, ctx);
@@ -215,7 +275,9 @@ export function compileExpression(
 			}
 			return compileToday(ctx);
 		case "now":
-			return compileNow();
+			return expr.clock === "form-start"
+				? eb.cast(eb.val(ctx.bindings.formStartedAt ?? null), "timestamptz")
+				: compileNow();
 		case "id-of":
 			return compileBoundRef(
 				expr.opUuid,
@@ -226,30 +288,65 @@ export function compileExpression(
 			return compileBoundValue(ctx.bindings.actingUserId, "the acting user id");
 		case "unowned":
 			return compileTerm({ kind: "literal", value: "-" }, ctx);
-		case "date-add":
-			return compileDateAdd(expr.date, expr.interval, expr.quantity, ctx);
-		case "date-coerce":
-			if (usesCaseDateText(expr.value, ctx))
-				return compileCaseCopyDate(expr.value, ctx);
-			if (isNumericOperand(expr.value, ctx))
+		case "date-add": {
+			const date = decodedSearchOperand(
+				expr.date,
+				ctx,
+				(expr.searchResult ?? resolveDateAddBaseType(expr.date, ctx)) ===
+					"datetime"
+					? "datetime"
+					: "date",
+			);
+			const quantity = decodedSearchOperand(expr.quantity, ctx, "quantity");
+			return compileDateAdd({ ...expr, date, quantity }, ctx);
+		}
+		case "date-coerce": {
+			const value = decodedSearchOperand(expr.value, ctx, "date");
+			if (usesCaseDateText(value, ctx)) return compileCaseCopyDate(value, ctx);
+			if (isNumericOperand(value, ctx)) {
+				checkSearchEpochDays(value, "date", ctx);
 				return compileCoreDayNumber(
-					compileExpression(expr.value, ctx),
+					compileExpression(value, ctx),
 					ctx.reading,
 					ctx.bindings.viewerTimeZone,
 				);
+			}
+			if (
+				ctx.reading === "search" &&
+				readingTemporalType(value, ctx) === "datetime"
+			)
+				throw new CaseSearchUnavailableError({
+					kind: "query-value-invalid",
+					field: ctx.searchValueField ?? "Search condition",
+				});
 			if (
 				ctx.reading !== "search" &&
-				readingTemporalType(expr.value, ctx) === "datetime"
+				readingTemporalType(value, ctx) === "datetime"
 			)
-				return compileDeviceDay(expr.value, ctx);
-			return compileCast(expr.value, "date", ctx);
-		case "datetime-coerce":
-			if (isNumericOperand(expr.value, ctx))
-				return compileEpochDayInstant(compileExpression(expr.value, ctx));
-			return compileDatetimeCoerce(expr.value, ctx);
+				return compileDeviceDay(value, ctx);
+			return (
+				searchTemporalInput(value, "date", ctx) ??
+				compileCast(value, "date", ctx)
+			);
+		}
+		case "datetime-coerce": {
+			const value = decodedSearchOperand(expr.value, ctx, "datetime");
+			if (isNumericOperand(value, ctx)) {
+				checkSearchEpochDays(value, "datetime", ctx);
+				return compileEpochDayInstant(compileExpression(value, ctx));
+			}
+			return compileDatetimeCoerce(value, ctx);
+		}
 		case "double":
-			return compileCast(expr.value, "numeric", ctx);
+			if (ctx.reading !== "search")
+				return deviceNumber(caseNodeTestNumber(expr.value, ctx), ctx);
+			return compileSearchDouble(decodedSearchOperand(expr.value, ctx), ctx);
 		case "negate":
+			if (ctx.reading !== "search")
+				return deviceNumber(
+					sql`(-${caseNodeTestNumber(expr.value, ctx)})`,
+					ctx,
+				);
 			return eb(
 				eb.cast(eb.lit(0), "numeric"),
 				"-",
@@ -264,12 +361,28 @@ export function compileExpression(
 		case "concat":
 			return compileConcat(expr.parts, ctx);
 		case "coalesce":
+			if (canReturnNumericCaseText(expr, ctx))
+				return numericCaseValue(expr, ctx);
 			return compileCoalesce(expr.values, ctx);
 		case "if":
 			return compileIf(expr.cond, expr.then, expr.else, ctx);
 		case "switch":
 			return compileSwitch(expr.on, expr.cases, expr.fallback, ctx);
 		case "count": {
+			if (expr.via.kind === "table-rows")
+				return compileLookupRowCount(expr.via, ctx);
+			const caseLeaf = submissionCaseLeafOperand(expr);
+			if (caseLeaf !== undefined) {
+				const count = ctx.bindings.formNodes?.get(
+					formNodeReadKey(caseLeaf),
+				)?.length;
+				return compileBoundValue(count, "the generated case node count");
+			}
+			const answer = submittedAnswerOperand(expr);
+			if (answer !== undefined) {
+				const value = eb.cast(compileTerm(answer, ctx), "text");
+				return eb.case().when(value, "is", null).then(0).else(1).end();
+			}
 			const match = restoredColumnCountMatch(expr, ctx.currentCaseType);
 			if (
 				ctx.currentCaseType !== undefined &&
@@ -277,9 +390,53 @@ export function compileExpression(
 				(match !== undefined ||
 					countsOwnRestoredType(expr, ctx.currentCaseType))
 			)
-				return restoredTypeRows(ctx, ctx.currentCaseType, match).select(
-					eb.fn.countAll<number>().as("n"),
-				);
+				return restoredTypeRows(
+					ctx,
+					ctx.currentCaseType,
+					undefined,
+					match,
+				).select(eb.fn.countAll<number>().as("n"));
+			if (ctx.reading === "results" && !isRelationPath(expr.via)) {
+				const result = searchResultPropertyRows(expr.via);
+				if (result)
+					return compileOrderedCasePropertyRows(result, ctx).query.select(
+						eb.fn.countAll<number>().as("n"),
+					);
+			}
+			if (
+				expr.via.kind === "cases" &&
+				expr.via.source === "search-results" &&
+				ctx.reading === "results"
+			)
+				return compileRestoredCaseCount(expr.via, ctx);
+			if (
+				ctx.caseDatumPosition !== undefined &&
+				!isRelationPath(expr.via) &&
+				isWorkerRestoredCaseQuery(expr.via)
+			) {
+				const local =
+					ctx.restrictWorkerToRestore === undefined
+						? ctx
+						: {
+								...ctx,
+								reading: "casedb" as const,
+								restrictToRestoreScope: ctx.restrictWorkerToRestore,
+							};
+				return compileRestoredCaseCount(expr.via, local, true);
+			}
+			if (!isRelationPath(expr.via) && isRestoredCaseCountSource(expr.via)) {
+				if (ctx.reading === "casedb")
+					return compileRestoredCaseCount(expr.via, ctx);
+				if (
+					ctx.reading === "results" &&
+					ctx.restrictWorkerToRestore !== undefined
+				)
+					return compileRestoredCaseCount(expr.via, {
+						...ctx,
+						reading: "casedb",
+						restrictToRestoreScope: ctx.restrictWorkerToRestore,
+					});
+			}
 			if (!isRelationPath(expr.via))
 				throw new Error(
 					compilerBugMessage({
@@ -296,6 +453,23 @@ export function compileExpression(
 		case "table-lookup":
 			return compileTableLookup(expr, ctx);
 		case "project": {
+			const result = singleSearchResultProperty(expr);
+			if (result && ctx.reading === "results") {
+				const { query, rowContext } = compileRestoredCaseCollection(
+					result.rows,
+					ctx,
+				);
+				return query.select(
+					compileTerm(result.value, rowContext).as("result_value"),
+				);
+			}
+			const read = restoredPropertyById(expr);
+			if (read)
+				return compileRestoredCaseLeaf(
+					read.leaf,
+					compileExpression(read.value, ctx),
+					ctx,
+				);
 			const chosen = readChosenCaseProperty(expr);
 			if (chosen !== undefined) return compileChosenCaseProperty(chosen, ctx);
 			throw new Error(
@@ -303,11 +477,17 @@ export function compileExpression(
 					where: "compileExpression",
 					invariant: "a `project` read reached a server record query",
 					detail:
-						"The one `project` a Postgres slot admits is a property of the case chosen in an earlier menu; any other appears only inside a CSQL runtime segment, which the fold evaluates in the browser first.",
+						"A compiled record projection needs either a chosen case or a unique restored case ID.",
 				}),
 			);
 		}
+		case "filtered-nodes":
+			throw new Error(
+				"A form choice path reached the server record query compiler.",
+			);
 		case "value-list":
+			if (ctx.reading === "search" && expr.nativeJson === "scalar")
+				return compileExpression(decodedSearchOperand(expr, ctx), ctx);
 			throw new Error(
 				compilerBugMessage({
 					where: "compileExpression",
@@ -317,7 +497,8 @@ export function compileExpression(
 						"The checker admits a list of values only as the other side of `=` or `!=`, which `compilePredicate.ts::compileValueListEquality` compiles as exact text equality with the stored value.",
 				}),
 			);
-		case "call":
+		case "detail-language":
+			return sql<string>`${ctx.bindings.detailLanguage ?? ""}`;
 		case "case-text":
 		case "itext":
 		case "choice-name":
@@ -328,6 +509,171 @@ export function compileExpression(
 		case "selected-cases":
 		case "case-list-search-text":
 		case "case-list-lookup-count":
+		case "case-list-lookup-counts":
+		case "call": {
+			if (
+				expr.kind === "call" &&
+				expr.fn === "json-property" &&
+				ctx.reading !== "search"
+			)
+				return utf16Text(compileCaseJsonProperty(expr.args, ctx));
+			if (
+				expr.kind === "call" &&
+				expr.fn === "id-compress" &&
+				ctx.reading !== "search"
+			)
+				return utf16Text(compileCaseCompressedId(expr.args, ctx));
+			if (
+				expr.kind === "call" &&
+				expr.fn === "checksum" &&
+				ctx.reading !== "search"
+			) {
+				const [algorithm, input] = expr.args.map((operand) =>
+					compileCaseUtf16Value(operand, ctx),
+				);
+				return sql<string>`public.nova_device_verhoeff(${algorithm}, ${input})`;
+			}
+			if (
+				expr.kind === "call" &&
+				ctx.reading !== "search" &&
+				CASE_BOOLEAN_CALLS.has(expr.fn)
+			)
+				return compileCaseBooleanCall(expr.fn, expr.args, ctx);
+			if (
+				expr.kind === "call" &&
+				expr.fn === "index-of" &&
+				ctx.reading !== "search"
+			)
+				return caseScalarTextValue(compileCaseIndexOf(expr.args, ctx));
+			if (
+				expr.kind === "call" &&
+				expr.fn === "join" &&
+				ctx.reading !== "search"
+			)
+				return utf16Text(compileCaseJoin(expr.args, ctx));
+			if (expr.kind === "call" && ctx.reading === "results") {
+				const argument = searchResultCollectionArgument(expr);
+				if (argument) {
+					const { query, value, order } = compileOrderedCasePropertyRows(
+						argument.projection,
+						ctx,
+					);
+					const number = coreNumber(
+						sql`coalesce(${value}::text, '')`,
+						ctx.bindings.viewerTimeZone,
+					);
+					const aggregate =
+						expr.fn === "sum"
+							? sql<number>`coalesce(sum(${number} order by ${order}), 0::float8)`
+							: expr.fn === "min"
+								? sql<number>`case when count(*) = 0 or bool_or(${number} = 'NaN'::float8)
+								then 'NaN'::float8 else least(min(${number}), '1.7976931348623157e308'::float8) end`
+								: sql<number>`coalesce(max(${number}), 'NaN'::float8)`;
+					return query.select(aggregate.as("n"));
+				}
+			}
+			if (expr.kind === "call" && expr.fn === "random")
+				return compileCaseRowDraw(ctx);
+			if (expr.kind === "call" && expr.fn === "uuid") {
+				const [length] = expr.args;
+				if (length === undefined) return compileCaseRowUuid(ctx);
+				return randomBase36(
+					sql`greatest(0, ${javaIntOperand(length, ctx)})`,
+					ctx,
+				);
+			}
+			if (expr.kind === "call" && ctx.reading !== "search") {
+				switch (expr.fn) {
+					case "number":
+					case "int":
+					case "abs":
+					case "ceiling":
+					case "floor":
+					case "round":
+						return compileCaseNumericFunction(expr.fn, expr.args[0], ctx);
+				}
+				if ((CASE_MATH_FUNCTIONS as readonly string[]).includes(expr.fn)) {
+					const days =
+						expr.fn === "min" || expr.fn === "max" ? "whole" : "fractional";
+					const operands = expr.args.map((arg) =>
+						caseNodeTestNumber(arg, ctx, days),
+					);
+					return sql<number>`public.nova_case_math(${expr.fn}, ARRAY[${sql.join(operands)}]::float8[])`;
+				}
+			}
+			if (expr.kind === "call" && expr.fn === "substr")
+				return utf16Text(compileCaseSubstring(expr.args, ctx));
+			if (
+				expr.kind === "call" &&
+				ctx.reading !== "search" &&
+				CASE_UTF16_REWRITE_CALLS.has(expr.fn)
+			)
+				return utf16Text(compileCaseUtf16Rewrite(expr.fn, expr.args, ctx));
+			if (
+				expr.kind === "call" &&
+				ctx.reading !== "search" &&
+				CASE_SELECTION_CALLS.has(expr.fn)
+			) {
+				const first = compileCaseTextArgument(expr.fn, expr.args[0], ctx);
+				if (expr.fn === "count-selected")
+					return sql<number>`cardinality(public.nova_device_selection(${first}))`;
+				const trimmed = sql`public.nova_device_utf16_java_trim(${compileCaseTextArgument(expr.fn, expr.args[1], ctx)})`;
+				return sql<boolean>`public.nova_device_utf16_index(${JAVA_SPACE} || ${first} || ${JAVA_SPACE}, ${JAVA_SPACE} || ${trimmed} || ${JAVA_SPACE}) >= 0`;
+			}
+			if (expr.kind === "call" && expr.fn === "string-length") {
+				if (carriesCaseUtf16(expr.args[0]))
+					return sql<number>`coalesce(octet_length(${compileCaseUtf16(expr.args[0], ctx)}) / 2, 0)`;
+				const value =
+					ctx.caseDatumPosition === undefined
+						? compileReadingText(expr.args[0], ctx)
+						: caseNodeTestText(expr.args[0], ctx);
+				return sql<number>`coalesce(octet_length(public.nova_device_utf16((${value})::text)) / 2, 0)`;
+			}
+			if (expr.kind === "call" && expr.fn === "string") {
+				const caseLeaf = submissionCaseLeafOperand(expr);
+				if (caseLeaf?.node.facet.role === "modified-at")
+					return eb.fn.coalesce(
+						eb.cast(
+							compileDeviceDay({ kind: "term", term: caseLeaf }, ctx),
+							"text",
+						),
+						eb.val(""),
+					);
+				const answer = caseLeaf ?? submittedAnswerOperand(expr);
+				if (answer !== undefined)
+					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
+				const value = expr.args[0];
+				const spelling = isNumericOperand(value, ctx)
+					? caseScalarText(value, ctx)
+					: compileDeviceTextExpression(value, ctx);
+				return sql<string>`coalesce((${spelling})::text, '')`;
+			}
+			if (
+				expr.kind === "call" &&
+				expr.fn === "position" &&
+				expr.args.length === 0 &&
+				ctx.caseDatumPosition !== undefined
+			)
+				return eb.cast<number>(ctx.caseDatumPosition, "float8");
+			if (
+				expr.kind === "call" &&
+				expr.fn === "distinct-values" &&
+				ctx.reading !== "search"
+			) {
+				// A sequence read as one value: a device shows a column as
+				// `string(...)` of it (`Text.java::ensureCacheIsParsed`), and
+				// `FunctionUtils.java::toString` fails on a sequence, whatever it
+				// holds. A consumer of the sequence (`join`, `index-of`) reads it
+				// through `compileCaseSequence` and never reaches here.
+				const sequence = compileCaseSequence(expr, ctx);
+				return sql<string>`public.nova_device_text_argument(to_jsonb((${sequence})::text[]), 'string')`;
+			}
+			const repeat = formPositionField(expr)?.uuid;
+			const position =
+				repeat === undefined
+					? undefined
+					: ctx.bindings.formRepeatPositions?.get(repeat);
+			if (position !== undefined) return eb.val(position);
 			throw new Error(
 				compilerBugMessage({
 					where: "compileExpression",
@@ -336,6 +682,7 @@ export function compileExpression(
 						"The profiles with a Postgres target keep this read out; in a CSQL slot it appears only inside a runtime segment, which the fold evaluates in the browser first.",
 				}),
 			);
+		}
 		default: {
 			const _exhaustive: never = expr;
 			throw new Error(
@@ -369,271 +716,361 @@ export function compileExpression(
 	}
 }
 
-/** HQ's `json_format_datetime` as a Postgres pattern: UTC, six fraction
- *  digits, `Z` (`lib/domain/temporalValues.ts::hqInstantText`). */
-const HQ_DATETIME_PATTERN = 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"';
-
-/**
- * A value as the text its reading holds. Every value reads as
- * `compileExpression` gives it but a standard property the `results` reading
- * holds as an instant (`last_modified`): HQ's results instance carries it as
- * `json_format_datetime` text, so its text is that, built at UTC, never the
- * stored `timestamptz` cast, whose spelling the session's zone decides.
- */
-export function compileReadingText(
-	expr: DomainExpression,
-	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
-	if (hasNumericCaseCopyOutput(expr, ctx))
-		return compileReadingCaseText(expr, ctx);
-	const compiled = compileExpression(expr, ctx);
-	if (
-		ctx.reading !== "results" ||
-		expr.kind !== "term" ||
-		expr.term.kind !== "prop" ||
-		readingCaseMetadataType(expr.term.property, ctx.reading) !== "datetime"
-	)
-		return compiled;
-	return eb.fn<string>("to_char", [
-		eb.fn<Date>("timezone", [eb.val("UTC"), compiled]),
-		eb.val(HQ_DATETIME_PATTERN),
-	]);
-}
-
-/** A calculated column displays the result's actual restored case text.
- * Other results keep the projection the column renderer already consumes. */
-export function compileRecordColumnValue(
-	expr: DomainExpression,
-	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
-	return hasNumericCaseCopyOutput(expr, ctx)
-		? compileReadingCaseText(expr, ctx)
-		: compileExpression(expr, ctx);
-}
-
-/**
- * A `DomainExpression` as the text a device reads for it, for a case list's
- * order. Every value reads as `compileReadingText` gives it, but two:
- *
- * - A multi select: Nova stores its tokens as a JSON array, and a device
- *   reads them joined by one space, so the order compares that text, blank
- *   when no token is selected. A stored value that is not an array reads as
- *   its own text.
- * - A custom date-and-time property: a device holds CommCare HQ's text of
- *   its instant (a phone writes that text, and HQ rewrites every other to
- *   it), so the order compares that text, printed at UTC with
- *   `HQ_DATETIME_PATTERN` (`compileTerm.ts::compileStoredInstant` reads
- *   either spelling a row holds as its instant), and the stored text where it
- *   names no instant. A text comparison of that is the order of the moments
- *   whatever the session's zone.
- */
-export function compileDeviceTextExpression(
-	expr: DomainExpression,
-	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
-	const compiled = compileReadingText(expr, ctx);
-	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
-	if (
-		data === "datetime" &&
-		expr.kind === "term" &&
-		expr.term.kind === "prop" &&
-		!RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(expr.term.property)
-	)
-		return eb.fn<string>("coalesce", [
-			eb.fn<string>("to_char", [
-				eb.fn<Date>("timezone", [eb.val("UTC"), compiled]),
-				eb.val(HQ_DATETIME_PATTERN),
-			]),
-			compileStoredText(expr.term, ctx),
-		]);
-	if (data !== "multi_select") return compiled;
-	return sql<unknown>`(case jsonb_typeof(${compiled})
-		when 'array' then (
-			select string_agg(tokens.token, ' ' order by tokens.position)
-			from jsonb_array_elements_text(${compiled}) with ordinality as tokens(token, position)
-		)
-		else ${compiled} #>> '{}'
-	end)`;
-}
-
-/**
- * A case operation's value saved to a text property, with a number read
- * back as a double. A device computes a number as a Java `double` and
- * submits the text `Recalculate.wrapData` holds for it (`IntegerData` for a
- * whole number in `int`'s range, `LongData` past it, else `DecimalData`'s
- * `Double.toString`), so the executor prints the double it reads with
- * `numberLiteral.ts::numericAnswerText`; a `numeric` would come back as
- * Postgres's own text of it (`3.0` where a device submits `3`). Every other
- * value is the expression's own.
- */
-export function compileSubmittedTextValue(
-	expr: DomainExpression,
-	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
-	if (expr.kind === "term" && expr.term.kind === "field") {
-		const text = ctx.bindings.formFields?.get(expr.term.uuid);
-		if (typeof text === "string") return eb.cast(eb.val(text), "text");
-	}
-	if (hasNumericCaseCopyOutput(expr, ctx))
-		return compileCaseCopyBranch(expr, ctx);
-	const compiled = compileExpression(expr, ctx);
-	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
-	return data === "int" || data === "decimal"
-		? eb.cast(compiled, "float8")
-		: compiled;
-}
-
-/** Retain a restored leaf's text when the chosen result copies a case value.
- * Numeric inputs and new calculations keep their ordinary value class. */
-export function compileSubmittedDecimalValue(
-	expression: DomainExpression,
-	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
-	return hasCaseCopyOutput(expression, (output) => isCaseCopyLeaf(output, ctx))
-		? compileCaseCopyBranch(expression, ctx)
-		: compileExpression(expression, ctx);
-}
-
-type CompileBranch = (
-	value: DomainExpression,
-	ctx: ExpressionCompileContext,
-) => AliasableExpression<unknown>;
-
-function isCaseCopyLeaf(
-	value: DomainExpression,
-	ctx: ExpressionCompileContext,
-): boolean {
-	return (
-		(value.kind === "term" && value.term.kind === "prop") ||
-		readChosenCaseProperty(value) !== undefined ||
-		isBoundCaseText(value, ctx)
-	);
-}
-
-/** A calculated answer can have a numeric declaration and still hold the
- * original case text. The submitted value is already that lexical answer. */
-function isBoundCaseText(
-	value: DomainExpression,
-	ctx: ExpressionCompileContext,
-): value is Extract<DomainExpression, { kind: "term" }> {
-	return (
-		value.kind === "term" &&
-		value.term.kind === "field" &&
-		ctx.formFieldHeld?.get(value.term.uuid) === "string" &&
-		isNumericOperand(value, ctx)
-	);
-}
-
-function hasCaseCopyOutput(
-	expression: DomainExpression,
-	accepts: (output: DomainExpression) => boolean,
-): boolean {
-	let found = false;
-	visitAssignmentOutputs(expression, [], (output) => {
-		if (accepts(output)) found = true;
-	});
-	return found;
-}
-
-function hasNumericCaseCopyOutput(
-	expression: DomainExpression,
-	ctx: ExpressionCompileContext,
-): boolean {
-	return hasCaseCopyOutput(
-		expression,
-		(output) => isCaseCopyLeaf(output, ctx) && isNumericOperand(output, ctx),
-	);
-}
-
-function storedCaseCopyLeaf(
-	value: DomainExpression,
-	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> | undefined {
-	if (value.kind === "term" && value.term.kind === "prop")
-		return compileStoredText(value.term, ctx);
-	if (isBoundCaseText(value, ctx)) return compileTerm(value.term, ctx);
-	const chosen = readChosenCaseProperty(value);
-	return chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
-}
-
-function compileReadingCaseText(
-	value: DomainExpression,
-	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
-	const selected = comparisonCaseValue(value, ctx);
-	const row = sql.ref("device_value.selected");
-	const number = sql.ref("device_number.value");
-	return sql`(select case when jsonb_typeof(${row}) <> 'array' or ${row} is null
-		then ${row} #>> '{}'
-		when ${number} is null or ${number} = 'NaN'::float8 then 'NaN'
-		when abs(${number}) < 1e-12 then '0'
-		when ${number} between -2147483648 and 2147483647
-			and abs(${number} - trunc(${number})) < 1e-12 then trunc(${number})::int::text
-		else public.nova_device_decimal_text(${number}) end
-		from (select ${selected} as selected offset 0) as device_value
-		cross join lateral (
-			select case when jsonb_typeof(${row}) = 'array' then (${row}->>0)::float8 end as value offset 0
-		) as device_number)`;
-}
-
-function compileCaseValueBranches(
-	value: DomainExpression,
-	ctx: ExpressionCompileContext,
-	branch: CompileBranch,
-): AliasableExpression<unknown> | undefined {
-	switch (value.kind) {
-		case "if":
-			return compileIf(value.cond, value.then, value.else, ctx, branch);
-		case "switch":
-			return compileSwitch(value.on, value.cases, value.fallback, ctx, branch);
+/** The values a selection (`coalesce`, `if`, `switch`, `cond`) can return. */
+function selectedValues(expr: DomainExpression): readonly DomainExpression[] {
+	switch (expr.kind) {
 		case "coalesce":
-			return compileCoalesce(value.values, ctx, branch);
+			return expr.values;
+		case "if":
+			return [expr.then, expr.else];
+		case "switch":
+			return [...expr.cases.map((branch) => branch.then), expr.fallback];
+		case "call":
+			return expr.fn === "cond"
+				? selectedValues(conditionalBranches(expr.args))
+				: [];
 		default:
-			return undefined;
+			return [];
 	}
 }
 
-function compileCaseCopyBranch(
-	value: DomainExpression,
+/**
+ * A selection whose values Core holds as a number in one and as text or a
+ * yes or no in another: `coalesce(0 div 0, 'b')`, which form logic, a case
+ * change's text write and a list's row test admit. Core returns the chosen
+ * value as it is (`XpathCoalesceFunc.java::evalBody`, `XPathIfFunc`), so the
+ * row's value is text in one row and a number in the next; Postgres can give
+ * a column one type only, and would cast `'b'` to a number. The selection
+ * compiles through the held-class carrier (`compileCaseScalar`) and reads as
+ * Core's `FunctionUtils.java::toString` of the value it chose. A date stays
+ * with the temporal branch rules (`temporalBranchPromotions`).
+ */
+function choosesBetweenHeldClasses(
+	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
-	const selection = compileCaseValueBranches(value, ctx, compileCaseCopyBranch);
-	if (selection !== undefined) return selection;
-	const leaf = storedCaseCopyLeaf(value, ctx);
-	if (leaf !== undefined)
-		return sql`jsonb_build_object('caseLeaf', (${leaf})::text)`;
-	if (isNumericOperand(value, ctx)) {
+): boolean {
+	const values = selectedValues(expr);
+	if (values.length === 0) return false;
+	const classes = new Set<string>();
+	const query = recordQueryContextFor(ctx);
+	for (const value of values) {
 		if (
 			value.kind === "term" &&
-			value.term.kind === "field" &&
-			ctx.bindings.formFields?.get(value.term.uuid) === ""
+			value.term.kind === "literal" &&
+			value.term.value === null
 		)
-			return sql`null::jsonb`;
-		return sql`to_jsonb((${compileCast(value, "numeric", ctx)})::float8)`;
+			continue;
+		const held = heldTypeOf(value, query);
+		const scalar =
+			held === undefined || held === "sequence"
+				? undefined
+				: typeof held === "object"
+					? held.nodes
+					: held;
+		if (scalar === undefined || scalar === "date") return false;
+		classes.add(scalar);
 	}
-	return sql`to_jsonb((${compileExpression(value, ctx)})::text)`;
+	return classes.has("number") && classes.size > 1;
 }
 
-/** XPath selects a nonblank restored leaf before reading it as a number.
- * A present value that is not numeric must not select a later fallback. */
-function compileNumericCaseCopy(
+/** Core holds a case leaf as text even when authors use the property
+ * numerically. A selection can return that leaf or a calculated number.
+ * Carry both native scalar kinds through the selection until a consumer
+ * asks for text, arithmetic, or equality. */
+export function canReturnNumericCaseText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	if (expr.kind === "call" && expr.fn === "index-of") return true;
+	if (expr.kind === "call" && expr.fn === "cond")
+		return canReturnNumericCaseText(conditionalBranches(expr.args), ctx);
+	if (expr.kind === "call" && expr.fn === "sleep" && expr.args[1] !== undefined)
+		return canReturnNumericCaseText(expr.args[1], ctx);
+	switch (expr.kind) {
+		case "term": {
+			if (expr.term.kind === "field")
+				return (
+					ctx.formFieldHeld?.get(expr.term.uuid) === "string" &&
+					isNumericOperand(expr, ctx)
+				);
+			if (expr.term.kind !== "prop") return false;
+			const type = storedTextDataType(expr.term, ctx);
+			return type === "decimal" || type === "int";
+		}
+		case "project":
+			return (
+				readChosenCaseProperty(expr) !== undefined &&
+				isNumericOperand(expr, ctx)
+			);
+		case "if":
+			return (
+				canReturnNumericCaseText(expr.then, ctx) ||
+				canReturnNumericCaseText(expr.else, ctx)
+			);
+		case "switch":
+			return (
+				expr.cases.some((c) => canReturnNumericCaseText(c.then, ctx)) ||
+				canReturnNumericCaseText(expr.fallback, ctx)
+			);
+		case "coalesce":
+			return expr.values.some((v) => canReturnNumericCaseText(v, ctx));
+		default:
+			return false;
+	}
+}
+
+export function compileCaseScalar(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const value = sql.ref("case_number.value");
-	return sql`(select nullif(${caseScalarNumber(value, ctx)}, 'NaN'::float8)
-		from (select ${comparisonCaseValue(expr, ctx)} as value offset 0) as case_number)`;
+	// A predicate that compares one operand in several arms (`in`'s items,
+	// `between`'s bounds) reads it here, not through `compileExpression`:
+	// share it the same way.
+	const sharing = sharingScope(ctx.sharedOperands, expr);
+	if (sharing !== undefined)
+		return sharedOperandRead(sharing, expr, operandRow(ctx), (enclosing) =>
+			compileCaseScalar(expr, { ...ctx, sharedOperands: enclosing }),
+		);
+	if (expr.kind === "call" && expr.fn === "index-of")
+		return compileCaseIndexOf(expr.args, ctx);
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCond(expr.args, ctx, compileCaseScalar);
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileCaseScalar);
+	if (expr.kind === "if")
+		return compileIf(expr.cond, expr.then, expr.else, ctx, compileCaseScalar);
+	if (expr.kind === "switch")
+		return compileSwitch(
+			expr.on,
+			expr.cases,
+			expr.fallback,
+			ctx,
+			compileCaseScalar,
+		);
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, compileCaseScalar);
+	if (expr.kind === "term" && expr.term.kind === "prop")
+		return sql`to_jsonb((${compileStoredText(expr.term, ctx)})::text)`;
+	if (expr.kind === "project") {
+		const chosen = readChosenCaseProperty(expr);
+		if (chosen)
+			return sql`to_jsonb((${compileChosenCaseProperty(chosen, ctx, "stored-text")})::text)`;
+	}
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.formFieldHeld?.get(expr.term.uuid) === "string"
+	)
+		return sql`to_jsonb((${compileTerm(expr.term, ctx)})::text)`;
+	if (isNumericOperand(expr, ctx)) {
+		if (
+			expr.kind === "term" &&
+			expr.term.kind === "field" &&
+			ctx.bindings.formFields?.get(expr.term.uuid) === ""
+		)
+			return sql`null::jsonb`;
+		// The tag survives a missing numeric result (Core's NaN). An absent
+		// case leaf is instead a blank string. JSONB represents both with
+		// SQL NULL if the type distinction is discarded here.
+		return sql`jsonb_build_array((${compileCast(expr, "numeric", ctx)})::float8)`;
+	}
+	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
 }
 
-/** A restored numeric-property leaf can still be text. date() parses the
- * selected text as a date, and reads only an actual number as epoch days. */
+/** Core's XPath brackets use the result's held class, even when separate
+ * branches return different classes. Keep that class until membership is
+ * evaluated. The number wrapper also keeps NaN separate from a blank node. */
+function compileCaseNodeTestValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+	dateNumber?: "whole" | "fractional",
+): AliasableExpression<unknown> {
+	const branch: BranchCompiler = (value, inner) =>
+		compileCaseNodeTestValue(value, inner, dateNumber);
+	if (expr.kind === "eq" || expr.kind === "neq") {
+		const left = compileCaseNodeTestValue(expr.left, ctx);
+		const right = compileCaseNodeTestValue(expr.right, ctx);
+		const equals = caseNodeTestEquality(left, right, ctx);
+		return expr.kind === "eq"
+			? sql`to_jsonb(${equals})`
+			: sql`to_jsonb(not (${equals}))`;
+	}
+	if (expr.kind === "and" || expr.kind === "or") {
+		const all = expr.kind === "and";
+		const truth = expr.clauses.reduceRight<Expression<SqlBool>>(
+			(next, clause) => {
+				const condition = compileCaseNodeTestTruth(clause, ctx);
+				// JavaRosa does not evaluate a later clause after the result is known.
+				return all
+					? sql<SqlBool>`case when ${condition} then ${next} else false end`
+					: sql<SqlBool>`case when ${condition} then true else ${next} end`;
+			},
+			sql<SqlBool>`${all}::boolean`,
+		);
+		return sql`to_jsonb(${truth})`;
+	}
+	if (expr.kind === "not")
+		return sql`to_jsonb(not (${compileCaseNodeTestTruth(expr.clause, ctx)}))`;
+	if (expr.kind === "call" && expr.fn === "boolean" && expr.args.length === 1)
+		return sql`to_jsonb(${compileCaseNodeTestTruth(expr.args[0], ctx)})`;
+	if (expr.kind === "if")
+		return compileIf(
+			expr.cond,
+			expr.then,
+			expr.else,
+			ctx,
+			branch,
+			compileCaseNodeTestTruth,
+		);
+	if (expr.kind === "switch")
+		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, branch, true);
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCaseNodeTestValue(
+			conditionalBranches(expr.args),
+			ctx,
+			dateNumber,
+		);
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, (value, inner) =>
+			compileCaseNodeTestValue(value, inner, dateNumber),
+		);
+	if (expr.kind === "call" && expr.fn === "index-of")
+		return compileCaseIndexOf(expr.args, ctx);
+	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	if (scalar === "boolean")
+		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
+	if (scalar === "date" && dateNumber)
+		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, dateNumber)})`;
+	// A number read as a device number. A bound answer reaches the cast as
+	// text, gated by the branch that reads it (`numericBranchOperand`): a
+	// parameter the cast typed `float8` would fail to bind a blank answer even
+	// where no branch reads it, and a constant cast in an untaken branch would
+	// fail as Postgres plans the read.
+	if (scalar === "number")
+		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
+	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
+}
+
+function compileCaseNodeTestTruth(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): RawBuilder<SqlBool> {
+	return sql<SqlBool>`(select ${caseDatumScalarTruth(sql.ref("tested_value.value"))}
+		from (select ${compileCaseNodeTestValue(expr, ctx)} as value offset 0) as tested_value)`;
+}
+
+function caseDatumScalarTruth(value: AliasableExpression<unknown>) {
+	return sql<SqlBool>`(case jsonb_typeof(${value})
+		when 'boolean' then (${value} #>> '{}')::boolean
+		when 'array' then abs(coalesce(nullif((${value}->>0)::float8, 'NaN'::float8), 0)) > 1e-12
+		else coalesce(${value} #>> '{}', '') <> '' end)`;
+}
+
+function caseNodeTestEquality(
+	left: AliasableExpression<unknown>,
+	right: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const a = sql.ref("native_operands.a");
+	const b = sql.ref("native_operands.b");
+	return sql<SqlBool>`(select case when jsonb_typeof(${a}) = 'boolean' or jsonb_typeof(${b}) = 'boolean'
+		then ${caseDatumScalarTruth(a)} = ${caseDatumScalarTruth(b)}
+		else ${caseScalarEquality(a, b, ctx)} end
+		from (select (${left}) as a, (${right}) as b offset 0) as native_operands)`;
+}
+
+function caseNodeTestNumber(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+	dateNumber?: "whole" | "fractional",
+): RawBuilder<number> {
+	const value = sql.ref("numeric_test_value.value");
+	return sql<number>`(select case when jsonb_typeof(${value}) = 'boolean'
+		then ((${value} #>> '{}')::boolean)::int::float8 else ${caseScalarNumber(value, ctx)} end
+		from (select ${compileCaseNodeTestValue(expr, ctx, dateNumber)} as value offset 0) as numeric_test_value)`;
+}
+
+function compileCaseNumericFunction(
+	fn: "number" | "int" | "abs" | "ceiling" | "floor" | "round",
+	operand: DomainExpression,
+	ctx: ExpressionCompileContext,
+): RawBuilder<number> {
+	const wholeDays = fn === "number" || fn === "int";
+	const number = caseNodeTestNumber(
+		operand,
+		ctx,
+		wholeDays ? "whole" : "fractional",
+	);
+	switch (fn) {
+		case "number":
+			return number;
+		case "int":
+			return sql<number>`trunc(${number})`;
+		case "abs":
+			return sql<number>`abs(${number})`;
+		case "ceiling":
+			return sql<number>`ceil(${number})`;
+		case "floor":
+			return sql<number>`floor(${number})`;
+		case "round":
+			return sql<number>`floor(public.nova_device_float_math('+', ${number}, 0.5::float8))`;
+	}
+}
+
+function compileNumberDate(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+	dateNumber: "whole" | "fractional",
+) {
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const instant = compilePinnedInstant(compileExpression(expr, ctx), zone);
+	const local = javaLocalTimestamp(zone, instant);
+	const epoch = sql`timestamp '1970-01-01'`;
+	if (dateNumber === "fractional")
+		return sql`(extract(epoch from (${local} - ${epoch})) / 86400)::float8`;
+	const midnight = javaWallInstant(zone, sql`date_trunc('day', ${local})`);
+	const origin = javaWallInstant(zone, epoch);
+	return sql`floor(extract(epoch from (${midnight} - ${origin})) / 86400 + 0.5)::float8`;
+}
+
+export function compileCaseDatumNodeTest(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext & { caseDatumPosition: Expression<number> },
+): RawBuilder<SqlBool> {
+	// Double.intValue() truncates toward zero, saturates the signed integer
+	// bounds and maps NaN to zero. A SQL cast alone rounds fractions.
+	return sql<SqlBool>`(select case jsonb_typeof(value)
+		when 'boolean' then (value #>> '{}')::boolean
+		when 'array' then ${ctx.caseDatumPosition} = trunc(greatest(-2147483648::float8,
+			least(2147483647::float8, coalesce(nullif((value->>0)::float8, 'NaN'::float8), 0))))
+		else false end
+		from (select ${compileCaseNodeTestValue(expr, ctx)} as value offset 0) as datum_test)`;
+}
+
+/** A computed number retains its numeric type, even when its value is NaN.
+ * Raw case leaves enter numeric comparison through Core's text conversion. */
+function caseScalarNumber(
+	value: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const parsed = coreNumber(
+		sql`(${value} #>> '{}')`,
+		ctx.bindings.viewerTimeZone,
+	);
+	return sql<number>`(case when jsonb_typeof(${value}) = 'array'
+		then coalesce((${value}->>0)::float8, 'NaN'::float8) else ${parsed} end)`;
+}
+
 function usesCaseDateText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): boolean {
 	return (
 		ctx.reading !== "search" &&
-		(hasNumericCaseCopyOutput(expr, ctx) ||
+		(canReturnNumericCaseText(expr, ctx) ||
 			scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data) === "text")
 	);
 }
@@ -659,7 +1096,7 @@ function compileCaseCopyDate(
 		: sql`(${javaLocalTimestamp(zone, javaWallInstant(zone, copiedClock))})::date`;
 	return sql`(select case when jsonb_typeof(${value}) = 'array' then ${dayValue}
 		else ${dateValue} end
-		from (select ${comparisonCaseValue(expr, ctx)} as value offset 0) as case_date)`;
+		from (select ${compileCaseScalar(expr, ctx)} as value offset 0) as case_date)`;
 }
 
 /** Core shifts the clock of offset-bearing text into the device zone, then
@@ -678,81 +1115,960 @@ function compileCaseCopiedClock(
 		from public.nova_device_date_parts(${text}) as date_parts)`;
 }
 
-function comparisonCaseValue(
+export function caseScalarEquality(
+	left: AliasableExpression<unknown>,
+	right: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const lhs = sql.ref("compared_case_values.lhs");
+	const rhs = sql.ref("compared_case_values.rhs");
+	return sql<SqlBool>`(select case when jsonb_typeof(lhs) = 'array' or jsonb_typeof(rhs) = 'array'
+		then ${deviceNumbersEqual(caseScalarNumber(lhs, ctx), caseScalarNumber(rhs, ctx))}
+		else coalesce(lhs #>> '{}', '') = coalesce(rhs #>> '{}', '') end
+		from (select (${left}) as lhs, (${right}) as rhs offset 0) as compared_case_values)`;
+}
+
+/**
+ * Core's equality of two numbers, `Math.abs(fa - fb) < 1.0e-12`
+ * (`XPathEqExpr.java::testEquality`), on binary64: `3 * 0.07 = 0.21` holds
+ * though the two doubles differ. Two numbers of opposite signs, one of them
+ * at least 1 from zero, differ by at least 1, which the sign test answers
+ * before Postgres could overflow the subtraction (Java's gives an infinity).
+ * NaN or an infinity minus itself is never below the tolerance, as in Java;
+ * a missing number (SQL `NULL`) answers `NULL`, false as Core's NaN is.
+ */
+export function deviceNumbersEqual(
+	left: Expression<unknown>,
+	right: Expression<unknown>,
+): RawBuilder<SqlBool> {
+	return sql<SqlBool>`(select case when sign(x) <> sign(y) and greatest(abs(x), abs(y)) >= 1 then false
+			else abs(x - y) < 1e-12 end
+		from (select (${left})::float8 as x, (${right})::float8 as y offset 0) as compared_numbers)`;
+}
+
+export function orderedCaseNumber(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (ctx.caseDatumPosition !== undefined)
+		return sql<number>`nullif(${caseNodeTestNumber(expr, ctx)}, 'NaN'::float8)`;
+	return sql<number>`(select nullif(${caseScalarNumber(sql.ref("case_value.v"), ctx)}, 'NaN'::float8)
+		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as case_value)`;
+}
+
+export function numericCaseValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql<number>`(${orderedCaseNumber(expr, ctx)})::text::numeric`;
+}
+
+function javaIntOperand(expr: DomainExpression, ctx: ExpressionCompileContext) {
+	return sql`trunc(greatest(-2147483648, least(2147483647,
+		coalesce(${numericCaseValue(expr, ctx)}, 0))))::bigint`;
+}
+
+function caseNodeTestJavaInt32(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql`trunc(greatest(-2147483648, least(2147483647,
+		coalesce(nullif(${caseNodeTestNumber(expr, ctx, "whole")}, 'NaN'::float8), 0))))::int`;
+}
+
+function compileCaseJsonProperty(
+	[input, property]: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	return sql`public.nova_device_json_property(${compileCaseUtf16Value(input, ctx)}, ${compileCaseUtf16Value(property, ctx)})`;
+}
+
+function compileCaseCompressedId(
+	[input, growth, lead, body, width]: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	return sql`public.nova_device_id_compress(${caseNodeTestJavaInt32(input, ctx)},
+		${compileCaseUtf16Value(growth, ctx)}, ${compileCaseUtf16Value(lead, ctx)},
+		${compileCaseUtf16Value(body, ctx)}, ${caseNodeTestJavaInt32(width, ctx)})`;
+}
+
+/**
+ * `random()` where a case list reads it, in the two slots the admission table
+ * holds it in a record rule (`cells.ts`): a device list's filter, which tests
+ * each case with it (`caseRowDraw`), and the calculated sort of a menu without
+ * Search, which orders by each case's value of it (`caseRowValueDraw`, a key
+ * `postgres/sortKeys.ts::sortedBy` computes once per row). Core draws a fresh
+ * value in [0, 1) each time it evaluates the call (`XPathRandomFunc.evalBody`),
+ * as Postgres's `random()` does. A subquery that reads nothing of the row is
+ * an InitPlan Postgres runs once for the whole read, which would draw once for
+ * every case, so the draw reads the listed row's ID and runs again for each
+ * row, bound (`readOnce`) or not.
+ */
+function compileCaseRowDraw(ctx: ExpressionCompileContext) {
+	return sql<number>`(random() + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)}))`;
+}
+
+/**
+ * `sleep(ms, value)` where a case list reads it, in the same two slots as
+ * `random()` (`cells.ts`). Core evaluates both arguments, waits
+ * `FunctionUtils.toInt(ms).intValue()` milliseconds, and returns `value` as
+ * it evaluated (`XPathSleepFunc.evalBody`): a blank, non-numeric or NaN wait
+ * is 0, a fraction is truncated toward zero, a wait past the signed 32-bit
+ * range saturates, and a negative one throws (`Thread.sleep`'s
+ * IllegalArgumentException), which fails the list where the device reads that
+ * case. The case store returns `value` compiled as its consumer compiles it,
+ * and never waits: Preview's lists run in the database every Project shares,
+ * where a pause per row would hold a serving connection for rows times the
+ * wait. Only the negative wait is checked, before `value`, and its failure
+ * reads the listed row's ID so Postgres raises it only for a row it reaches
+ * (as `randomBase36` does), never while it plans a read of no cases. Core
+ * evaluates `value` before it checks the wait, so where both fail the device
+ * shows `value`'s failure and the store this one; either way the list fails.
+ */
+function compileSleep(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+	compileValue: (
+		value: DomainExpression,
+		ctx: ExpressionCompileContext,
+	) => AliasableExpression<unknown>,
+): AliasableExpression<unknown> {
+	const [wait, value] = args;
+	if (wait === undefined || value === undefined || args.length !== 2)
+		throw new Error(
+			compilerBugMessage({
+				where: "compileSleep",
+				invariant:
+					"a `sleep` call reached the case store without two arguments",
+				detail:
+					"Core's parser refuses any other count (`XPathSleepFunc`'s arity check), and so does the commit gate.",
+			}),
+		);
+	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	const accepted = sql<boolean>`((case when ${caseNodeTestJavaInt32(wait, ctx)} < 0
+		then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int else 0 end) = 0)`;
+	return sql`(case when ${accepted} then (${compileValue(value, ctx)}) end)`;
+}
+
+/**
+ * `uuid()` in the same two slots: Core draws a new version 4 identifier in
+ * lower-case hexadecimal each time it evaluates the call
+ * (`PropertyUtils.genUUID`), as `gen_random_uuid()` does. The draw reads the
+ * listed row's ID for the reason `compileCaseRowDraw` gives: a slice of it
+ * reads it once, and that binding would otherwise draw once for the read.
+ */
+function compileCaseRowUuid(ctx: ExpressionCompileContext) {
+	return sql<string>`(gen_random_uuid()::text || substr(${sql.ref(`${ctx.anchorAlias}.case_id`)}, 1, 0))`;
+}
+
+/**
+ * `uuid(n)`: Core draws `n` base-36 characters each time it evaluates the
+ * call (`PropertyUtils.genGUID`), so a filter tests each case with an
+ * identifier of its own. The series reads the anchor row's ID so Postgres
+ * runs the subquery again for each row rather than once for the whole read,
+ * as it would an InitPlan that reads nothing of the row. A length over
+ * `PREVIEW_UUID_LENGTH_LIMIT` stops the read before the series starts
+ * (`isUuidLengthOverLimitError`): the work grows with `n` for every case,
+ * in the database every Project shares.
+ */
+function randomBase36(
+	length: Expression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	return sql<string>`(select coalesce(string_agg(
+		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
+		from (select ${length} + 0 * length(${row}) as n offset 0) as uuid_length
+		cross join lateral generate_series(1::bigint, case when uuid_length.n > ${sql.lit(PREVIEW_UUID_LENGTH_LIMIT)}
+			then (${UUID_TOO_LONG}::text || left(${row}, 0))::bigint else uuid_length.n end))`;
+}
+
+function carriesCaseUtf16(expr: DomainExpression): boolean {
+	return (
+		(expr.kind === "call" &&
+			(expr.fn === "substr" ||
+				expr.fn === "join" ||
+				expr.fn === "id-compress" ||
+				expr.fn === "json-property" ||
+				CASE_UTF16_REWRITE_CALLS.has(expr.fn))) ||
+		expressionChildren(expr).some(
+			(child) => child.kind === "expression" && carriesCaseUtf16(child.value),
+		)
+	);
+}
+
+function utf16Text(value: AliasableExpression<unknown>) {
+	return sql<string>`public.nova_device_utf16_text(${value})`;
+}
+
+function concatCaseUtf16(
+	parts: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	if (parts.length === 0) return sql`''::bytea`;
+	return sql`(${sql.join(
+		parts.map(
+			(part) => sql`coalesce(${compileCaseUtf16(part, ctx)}, ''::bytea)`,
+		),
+		sql` || `,
+	)})`;
+}
+
+function compileCaseUtf16(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	// A predicate that compares one operand in several arms (`in`'s items)
-	// reads it here, not through `compileExpression`: share it the same way.
-	const sharing = sharingScope(ctx.sharedOperands, expr);
-	if (sharing !== undefined)
-		return sharedOperandRead(
-			sharing,
-			expr,
-			[ctx.anchorAlias, ctx.relationPathDepth ?? 0, ctx.lookupRowScope],
-			(enclosing) =>
-				comparisonCaseValue(expr, { ...ctx, sharedOperands: enclosing }),
+	if (expr.kind === "concat") return concatCaseUtf16(expr.parts, ctx);
+	if (expr.kind === "call" && expr.fn === "substr")
+		return compileCaseSubstring(expr.args, ctx);
+	if (expr.kind === "call" && expr.fn === "join")
+		return compileCaseJoin(expr.args, ctx);
+	if (expr.kind === "call" && expr.fn === "id-compress")
+		return compileCaseCompressedId(expr.args, ctx);
+	if (expr.kind === "call" && expr.fn === "json-property")
+		return compileCaseJsonProperty(expr.args, ctx);
+	if (expr.kind === "call" && CASE_UTF16_REWRITE_CALLS.has(expr.fn))
+		return compileCaseUtf16Rewrite(expr.fn, expr.args, ctx);
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCond(expr.args, ctx, compileCaseUtf16);
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileCaseUtf16);
+	if (
+		expr.kind === "call" &&
+		expr.fn === "string" &&
+		carriesCaseUtf16(expr.args[0])
+	)
+		return compileCaseUtf16(expr.args[0], ctx);
+	if (expr.kind === "if")
+		return compileIf(expr.cond, expr.then, expr.else, ctx, compileCaseUtf16);
+	if (expr.kind === "switch")
+		return compileSwitch(
+			expr.on,
+			expr.cases,
+			expr.fallback,
+			ctx,
+			compileCaseUtf16,
 		);
-	const selected = compileCaseValueBranches(expr, ctx, comparisonCaseValue);
-	if (selected !== undefined) return selected;
-	const leaf = storedCaseCopyLeaf(expr, ctx);
-	if (leaf !== undefined) return sql`to_jsonb((${leaf})::text)`;
-	if (!isNumericOperand(expr, ctx))
-		return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, compileCaseUtf16);
+	const value =
+		ctx.caseDatumPosition === undefined
+			? caseScalarText(expr, ctx)
+			: caseNodeTestText(expr, ctx);
+	return sql`public.nova_device_utf16(${value})`;
+}
+
+/** Compile the sequence a consumer actually sees. A direct case path
+ * contributes one element per present node, in restore or results order.
+ * A scalar string splits on ASCII spaces only when the function calls
+ * Core's getSequence, never in join's variadic scalar arguments. */
+function compileCaseSequence(
+	source: DomainExpression,
+	ctx: ExpressionCompileContext,
+	stringsOnly = false,
+): AliasableExpression<unknown> | undefined {
+	if (source.kind === "call" && source.fn === "distinct-values") {
+		const sequence =
+			compileCaseSequence(source.args[0], ctx) ??
+			sql`public.nova_device_selection(${compileCaseTextArgument("distinct-values", source.args[0], ctx)})`;
+		return sql`array(
+			select token from unnest(${sequence}) with ordinality as tokens(token, position)
+			group by token order by min(position)
+		)`;
+	}
+	const projection = caseSequencePropertyRows(source);
+	if (!projection) return undefined;
+	const local = projection.rows.source === "casedb";
+	const scope =
+		local && ctx.restrictWorkerToRestore
+			? {
+					...ctx,
+					reading: "casedb" as const,
+					restrictToRestoreScope: ctx.restrictWorkerToRestore,
+				}
+			: ctx;
+	const { query, value, order, rowAlias } = compileOrderedCasePropertyRows(
+		projection,
+		scope,
+	);
+	const leaf = projection.value;
+	const name = leaf.kind === "restored-property" ? leaf.name : leaf.property;
+	const tokens =
+		stringsOnly &&
+		local &&
+		!(leaf.kind === "restored-property" && leaf.attribute) &&
+		(name === "date_opened" || name === "last_modified")
+			? sql`null::bytea`
+			: sql`public.nova_device_utf16(coalesce(${value}::text, ''))`;
+	return sql`array(${query
+		.select(tokens.as("token"))
+		.orderBy(order)
+		.orderBy(sql.ref(`${rowAlias}.opened_on`))
+		.orderBy(sql.ref(`${rowAlias}.case_id`))})`;
+}
+
+/** Zero-based Double or empty string, as opposed to a number with a
+ * sentinel value. Its consumer can distinguish those held classes. */
+function compileCaseIndexOf(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	const [source, item] = args;
+	const sequence =
+		compileCaseSequence(source, ctx, true) ??
+		sql`public.nova_device_selection(${compileCaseTextArgument("index-of", source, ctx)})`;
+	const key = compileCaseUtf16Value(item, ctx);
+	return sql`coalesce((
+		select jsonb_build_array((position - 1)::float8)
+		from unnest(${sequence}) with ordinality as tokens(token, position)
+		where token = ${key} order by position limit 1
+	), to_jsonb(''::text))`;
+}
+
+function compileCaseBooleanCall(
+	fn: string,
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+): RawBuilder<SqlBool> {
+	const [first, second] = args;
+	if (fn === "boolean") return compileCaseNodeTestTruth(first, ctx);
+	if (fn === "checklist" || fn === "weighted-checklist")
+		return compileCaseChecklist(fn, args, ctx);
+	const text = sql`coalesce(${compileCaseUtf16Value(first, ctx)}, ''::bytea)`;
+	if (fn === "boolean-from-string")
+		return sql<SqlBool>`(select translate(public.nova_device_utf16_text(source), 'TRUE', 'true') in ('true', '1')
+			from (select coalesce(${text}, ''::bytea) as source offset 0) as boolean_text)`;
+	const other = sql`coalesce(${compileCaseUtf16Value(second, ctx)}, ''::bytea)`;
+	if (fn === "contains")
+		return sql<SqlBool>`public.nova_device_utf16_index(${text}, ${other}) >= 0`;
+	return sql<SqlBool>`(select case when octet_length(source) < octet_length(suffix) then false
+			else substring(source from octet_length(source) - octet_length(suffix) + 1) = suffix end
+		from (select ${text} as source, ${other} as suffix offset 0) as checked)`;
+}
+
+function compileCaseChecklist(
+	fn: "checklist" | "weighted-checklist",
+	[min, max, ...factors]: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+): RawBuilder<SqlBool> {
+	const number = (expr: DomainExpression) =>
+		caseNodeTestNumber(expr, ctx, "whole");
+	const truth = (expr: DomainExpression) => compileCaseNodeTestTruth(expr, ctx);
+	const oneFlag = (factor: DomainExpression) => {
+		const column = compileCaseChecklistColumn(factor, ctx, "flag");
+		return column === undefined
+			? truth(factor)
+			: sql`coalesce((select item from unnest(${column}) as scalar(item)), false)`;
+	};
+	const oneWeight = (factor: DomainExpression) => {
+		const column = compileCaseChecklistColumn(factor, ctx, "weight");
+		return column === undefined
+			? number(factor)
+			: sql`coalesce((select item from unnest(${column}) as scalar(item)), 'NaN'::float8)`;
+	};
+	if (fn === "checklist") {
+		const whole = (expr: DomainExpression) => caseNodeTestJavaInt32(expr, ctx);
+		const flags =
+			(factors.length === 1 &&
+				compileCaseChecklistColumn(factors[0], ctx, "flag")) ||
+			sql`array[${sql.join(factors.map(oneFlag))}]::boolean[]`;
+		return sql<SqlBool>`(select (minimum < 0 or total >= minimum) and (maximum < 0 or total <= maximum)
+			from (select ${whole(min)} as minimum, ${whole(max)} as maximum offset 0) as limits
+			cross join lateral (select count(*) as total from unnest(${flags}) as factors(enabled) where enabled) as checked)`;
+	}
+	const projected =
+		factors.length === 2 && factors.every(caseSequencePropertyRows);
+	const flags = projected
+		? compileCaseChecklistColumn(factors[0], ctx, "flag")
+		: sql`array[${sql.join(factors.filter((_, index) => index % 2 === 0).map(oneFlag))}]::boolean[]`;
+	const weights = projected
+		? compileCaseChecklistColumn(factors[1], ctx, "weight")
+		: sql`array[${sql.join(factors.filter((_, index) => index % 2 === 1).map(oneWeight))}]::float8[]`;
+	return sql<SqlBool>`public.nova_device_weighted_checklist(${number(min)}, ${number(max)}, ${flags}, ${weights}, ${factors.length > 0})`;
+}
+
+function compileCaseChecklistColumn(
+	source: DomainExpression,
+	ctx: ExpressionCompileContext,
+	kind: "flag" | "weight",
+) {
+	const projection = caseSequencePropertyRows(source);
+	if (!projection) return undefined;
+	const scope =
+		projection.rows.source === "casedb"
+			? {
+					...ctx,
+					reading: "casedb" as const,
+					restrictToRestoreScope:
+						ctx.restrictWorkerToRestore ?? ctx.restrictToRestoreScope,
+				}
+			: ctx;
+	const { query, value, rowAlias, rowContext, order } =
+		compileOrderedCasePropertyRows(projection, scope);
+	const leaf = projection.value;
+	const property = leaf.kind === "prop" ? leaf.property : leaf.name;
+	const date =
+		projection.rows.source === "casedb" &&
+		!(leaf.kind === "restored-property" && leaf.attribute) &&
+		(property === "date_opened" || property === "last_modified");
+	const contribution =
+		kind === "flag"
+			? sql`coalesce(${value}::text, '') <> ''`
+			: date
+				? compileNumberDate(
+						{
+							kind: "term",
+							term: { kind: "restored-property", name: property },
+						},
+						rowContext,
+						"whole",
+					)
+				: coreNumber(value, rowContext.bindings.viewerTimeZone);
+	return sql`array(${query
+		.select(contribution.as("contribution"))
+		.orderBy(order)
+		.orderBy(sql.ref(`${rowAlias}.opened_on`))
+		.orderBy(sql.ref(`${rowAlias}.case_id`))})`;
+}
+
+function compileCaseJoin(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	const [separator, ...members] = args;
+	const sequence =
+		members.length === 1 ? compileCaseSequence(members[0], ctx) : undefined;
+	const values =
+		sequence ??
+		sql`ARRAY[${sql.join(members.map((value) => compileCaseUtf16Value(value, ctx)))}]::bytea[]`;
+	return sql`(select coalesce(string_agg(token, ${compileCaseUtf16Value(separator, ctx)} order by position), ''::bytea)
+		from unnest(${values}) with ordinality as tokens(token, position))`;
+}
+
+/** Keep the units produced by a rewrite until the whole expression is
+ * presented as text. A later rewrite can match a surrogate on either side
+ * of a boundary created by substr(), or recombine it with its other half. */
+function compileCaseUtf16Rewrite(
+	operation: string,
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	const [first, second, third] = args;
+	const input =
+		operation === "selected-at"
+			? compileCaseTextArgument(operation, first, ctx)
+			: compileCaseUtf16Value(first, ctx);
+	const selection = sql`public.nova_device_selection(${input})`;
+	if (operation === "selected-at")
+		return sql`public.nova_device_select_at(${selection}, ${javaIntOperand(second, ctx)})`;
+	if (operation === "sort" || operation === "sort-by") {
+		const order = operation === "sort" ? second : third;
+		const direction =
+			order === undefined ? sql`true` : compileCaseNodeTestTruth(order, ctx);
+		if (operation === "sort")
+			return sql`(select public.nova_device_sort_selection(selected, selected, ${direction})
+				from (select ${selection} as selected offset 0) as core_selection)`;
+		const keys = sql`public.nova_device_selection(${compileCaseUtf16Value(second, ctx)})`;
+		return sql`public.nova_device_sort_selection(${selection}, ${keys}, ${direction})`;
+	}
+	if (operation === "join-chunked") {
+		const sequence =
+			args.length === 3 && caseSequencePropertyRows(third)
+				? compileCaseSequence(third, ctx)
+				: undefined;
+		const joined = sequence
+			? sql`(select coalesce(string_agg(token, ''::bytea order by position), ''::bytea)
+				from unnest(${sequence}) with ordinality as tokens(token, position))`
+			: sql.join(
+					args.slice(2).map((arg) => compileCaseUtf16Value(arg, ctx)),
+					sql` || `,
+				);
+		return sql`public.nova_device_join_chunked(${joined}, ${input}, ${javaIntOperand(second, ctx)})`;
+	}
+	return sql`public.nova_device_utf16_rewrite(
+		${operation}, ${input}, ${compileCaseUtf16Value(second, ctx)}, ${third ? compileCaseUtf16Value(third, ctx) : sql`''::bytea`}
+	)`;
+}
+
+const JAVA_SPACE = sql`decode('0020', 'hex')`;
+
+function compileCaseUtf16Value(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql`coalesce(${compileCaseUtf16(expr, ctx)}, ''::bytea)`;
+}
+
+/**
+ * An argument Core reads as text and nothing else (`functions.ts`,
+ * `textArguments`). A node holds text, and text is itself; any other value
+ * reads through its held class, and fails the row where it is a number, a
+ * yes or no or a date, as Core fails it
+ * (`XPathCountSelectedFunc.java::evalBody`,
+ * `XPathSelectedFunc.java::multiSelected`, `FunctionUtils.java::getSequence`).
+ * That holds whether the class is known before the row (`count-selected(5)`)
+ * or only the row decides it (`index-of`, which finds a number or gives
+ * `''`): the checker admits both, as CommCare does.
+ */
+function compileCaseTextArgument(
+	fn: string,
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
+	if (held === "string" || typeof held === "object")
+		return compileCaseUtf16Value(expr, ctx);
+	// A date carries as a number here, so it fails as Core's `Date` does.
+	const text = sql`public.nova_device_text_argument(${compileCaseNodeTestValue(expr, ctx, "whole")}, ${fn}::text)`;
+	return sql`coalesce(public.nova_device_utf16(${text}), ''::bytea)`;
+}
+
+/** Core's offsets are zero-based UTF-16 boundaries. A GUID's unobserved
+ * characters can be skipped because every character is sampled independently. */
+function compileCaseSubstring(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	const [source, from, to] = args;
+	const guidLength =
+		source.kind === "call" && source.fn === "uuid" ? source.args[0] : undefined;
+	const input =
+		guidLength === undefined ? compileCaseUtf16(source, ctx) : sql`null::bytea`;
+	const length =
+		guidLength === undefined
+			? sql`coalesce(octet_length(input_bytes) / 2, 0)::bigint`
+			: sql`greatest(0, ${javaIntOperand(guidLength, ctx)})`;
+	const end = to === undefined ? sql`units` : javaIntOperand(to, ctx);
+	const selected =
+		guidLength === undefined
+			? sql`substring(input_bytes from (2 * lower_bound + 1)::int for (2 * (upper_bound - lower_bound))::int)`
+			: sql`public.nova_device_utf16(${randomBase36(sql`upper_bound - lower_bound`, ctx)})`;
+	// The Java call also throws for an adjusted end that remains negative.
+	return sql`(select case
+		when units = 0 or upper_bound > units then ''::bytea
+		when upper_bound < 0 then substring(''::bytea for upper_bound::int)
+		when upper_bound = lower_bound then ''::bytea
+		else ${selected} end
+		from (select ${input} as input_bytes offset 0) input
+		cross join lateral (select ${length} as units offset 0) size
+		cross join lateral (select ${javaIntOperand(from, ctx)} as start_pos, ${end} as end_pos offset 0) offsets
+		cross join lateral (select case when end_pos < 0 then units + end_pos else end_pos end as upper_bound) adjusted
+		cross join lateral (select least(upper_bound, greatest(0, case
+			when start_pos < 0 then units + start_pos else start_pos end)) as lower_bound) bounds)`;
+}
+
+function caseNodeTestText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return caseScalarTextValue(compileCaseNodeTestValue(expr, ctx));
+}
+
+function caseScalarText(expr: DomainExpression, ctx: ExpressionCompileContext) {
+	return caseScalarTextValue(compileCaseScalar(expr, ctx));
+}
+
+function caseScalarTextValue(value: AliasableExpression<unknown>) {
+	return sql<string>`(select case when jsonb_typeof(v) = 'array' then
+		case when n is null then 'NaN' when abs(n) < 1e-12 then '0'
+		when n between -2147483648 and 2147483647 and abs(n - trunc(n)) < 1e-12 then trunc(n)::int::text
+		else public.nova_device_decimal_text(n) end
+		else v #>> '{}' end
+		from (select (${value}) as v offset 0) as scalar_value
+		cross join lateral (select case when jsonb_typeof(v) = 'array' then (v->>0)::float8 end as n offset 0) as number_value)`;
+}
+
+/** HQ's `json_format_datetime` as a Postgres pattern: UTC, six fraction
+ *  digits, `Z` (`lib/domain/temporalValues.ts::hqInstantText`). */
+const HQ_DATETIME_PATTERN = 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"';
+
+/**
+ * A value as the text its reading holds. Every value reads as
+ * `compileExpression` gives it but a standard property the `results` reading
+ * holds as an instant (`last_modified`): HQ's results instance carries it as
+ * `json_format_datetime` text, so its text is that, built at UTC, never the
+ * stored `timestamptz` cast, whose spelling the session's zone decides.
+ */
+export function compileReadingText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileReadingText);
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "form-node" &&
+		expr.term.node.kind === "form-case-effect" &&
+		expr.term.node.facet.role === "modified-at"
+	)
+		return compileDeviceDay(expr, ctx);
+	const projected =
+		ctx.reading === "results" && singleSearchResultProperty(expr);
+	if (projected) {
+		const { query, value } = compileOrderedCasePropertyRows(projected, ctx);
+		return query.select(value.as("result_value"));
+	}
+	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
+	const dayNumber = deviceDayNumberText(expr, ctx);
+	if (dayNumber !== undefined) return dayNumber;
+	if (ctx.reading !== "search" && isNumericOperand(expr, ctx))
+		return caseScalarText(expr, ctx);
+	if (
+		ctx.reading !== "search" &&
+		expr.kind === "call" &&
+		CASE_DATUM_NUMERIC_CALLS.has(expr.fn)
+	)
+		return caseScalarText(expr, ctx);
+	const compiled = compileExpression(expr, ctx);
+	if (
+		ctx.reading !== "results" ||
+		expr.kind !== "term" ||
+		expr.term.kind !== "prop" ||
+		readingCaseMetadataType(expr.term.property, ctx.reading) !== "datetime"
+	)
+		return compiled;
+	return eb.fn<string>("to_char", [
+		eb.fn<Date>("timezone", [eb.val("UTC"), compiled]),
+		eb.val(HQ_DATETIME_PATTERN),
+	]);
+}
+
+/** A calculated column displays the result's actual restored case text.
+ * Other results keep the projection the column renderer already consumes. */
+export function compileRecordColumnValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const dayNumber = deviceDayNumberText(expr, ctx);
+	if (dayNumber !== undefined) return dayNumber;
+	return canReturnNumericCaseText(expr, ctx)
+		? caseScalarText(expr, ctx)
+		: compileExpression(expr, ctx);
+}
+
+/**
+ * `date(n)` of a number, read whole on a device, as the text Core's
+ * `string()` gives it: the day as `FunctionUtils.java::toString` prints a
+ * `Date` (`DateUtils.formatDate(d, FORMAT_ISO8601)`, `yyyy-MM-dd`), and
+ * `NaN` where `n` is NaN, because `FunctionUtils.java::toDate` returns the
+ * NaN itself. A `date` column can hold no NaN, so the value is text in every
+ * row; Preview shows the day as it shows any calculated date
+ * (`columnDisplay.ts::projectCalculatedValue`).
+ */
+function deviceDayNumberText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (
+		ctx.reading === "search" ||
+		expr.kind !== "date-coerce" ||
+		usesCaseDateText(expr.value, ctx) ||
+		!isNumericOperand(expr.value, ctx)
+	)
+		return undefined;
+	const number = sql.ref("day_number.n");
+	const day = compileCoreDayNumber(
+		number,
+		ctx.reading,
+		ctx.bindings.viewerTimeZone,
+	);
+	return sql<string>`(select case when n::numeric = 'NaN'::numeric then 'NaN'
+		else to_char(${day}, 'YYYY-MM-DD') end
+		from (select (${compileExpression(expr.value, ctx)}) as n offset 0) as day_number)`;
+}
+
+/**
+ * A `DomainExpression` as the text a device reads for it, for a case list's
+ * order. Every value reads as `compileReadingText` gives it, but two:
+ *
+ * - A multi select: Nova stores its tokens as a JSON array, and a device
+ *   reads them joined by one space, so the order compares that text, blank
+ *   when no token is selected. A stored value that is not an array reads as
+ *   its own text.
+ * - A custom date-and-time property: a device holds CommCare HQ's text of
+ *   its instant (a phone writes that text, and HQ rewrites every other to
+ *   it), so the order compares that text, printed at UTC with
+ *   `HQ_DATETIME_PATTERN` (`compileTerm.ts::compileStoredInstant` reads
+ *   either spelling a row holds as its instant), and the stored text where it
+ *   names no instant. A text comparison of that is the order of the moments
+ *   whatever the session's zone.
+ */
+export function compileDeviceTextExpression(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	// `sleep` returns its value's node unchanged, so the device reads that
+	// value's own text: the projection below applies to the value inside.
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileDeviceTextExpression);
+	const compiled = compileReadingText(expr, ctx);
+	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	if (
+		data === "datetime" &&
+		expr.kind === "term" &&
+		expr.term.kind === "prop" &&
+		!RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(expr.term.property)
+	)
+		return eb.fn<string>("coalesce", [
+			eb.fn<string>("to_char", [
+				eb.fn<Date>("timezone", [eb.val("UTC"), compiled]),
+				eb.val(HQ_DATETIME_PATTERN),
+			]),
+			compileStoredText(expr.term, ctx),
+		]);
+	if (data !== "multi_select") return compiled;
+	return sql<unknown>`(case jsonb_typeof(${compiled})
+		when 'array' then (
+			select string_agg(tokens.token, ' ' order by tokens.position)
+			from jsonb_array_elements_text(${compiled}) with ordinality as tokens(token, position)
+		)
+		else ${compiled} #>> '{}'
+	end)`;
+}
+
+/** Keep the source of a final case leaf when saving to a typed property.
+ * A selection carries the chosen branch's provenance. Arithmetic, casts and
+ * worker answers supply new values and undergo normal destination validation. */
+function compileCaseCopyWrite(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCond(expr.args, ctx, compileCaseCopyWrite);
+	if (expr.kind === "if")
+		return compileIf(
+			expr.cond,
+			expr.then,
+			expr.else,
+			ctx,
+			compileCaseCopyWrite,
+		);
+	if (expr.kind === "switch")
+		return compileSwitch(
+			expr.on,
+			expr.cases,
+			expr.fallback,
+			ctx,
+			compileCaseCopyWrite,
+		);
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, compileCaseCopyWrite);
 	if (
 		expr.kind === "term" &&
 		expr.term.kind === "field" &&
-		ctx.bindings.formFields?.get(expr.term.uuid) === ""
-	)
-		return sql`null::jsonb`;
-	return sql`jsonb_build_array((${compileCast(expr, "numeric", ctx)})::float8)`;
+		!expr.term.filters &&
+		!expr.term.role
+	) {
+		const id = expr.term.uuid;
+		const supplied = ctx.bindings.formFields?.get(id);
+		const actual = ctx.bindings.calculatedFieldClasses?.get(id);
+		if (actual === "string" && typeof supplied === "string")
+			return sql`jsonb_build_object('caseLeaf', ${supplied}::text)`;
+		if (actual === "number" && typeof supplied === "string")
+			return sql`to_jsonb(${supplied}::float8)`;
+		const definitions = ctx.formFieldCalculations;
+		const calculation = definitions?.get(id);
+		if (
+			calculation &&
+			definitions &&
+			hasCaseCopyOutput(calculation, (uuid) => definitions.get(uuid))
+		) {
+			if (supplied === "" || supplied == null) return sql`null::jsonb`;
+			// An irrelevant or subsequently changed answer may differ from a
+			// calculation. Only the exact leaf selected in this signed entry
+			// authorizes a verbatim copy. A fresh value still gets validated.
+			const selection = compileCaseCopyWrite(calculation, ctx);
+			const suppliedText = Array.isArray(supplied)
+				? supplied.join(" ")
+				: String(supplied);
+			const suppliedJson = JSON.stringify(supplied);
+			return sql`(select case when v->>'caseLeaf' = ${suppliedText}::text then v
+                            else ${suppliedJson}::jsonb end
+                        from (select ${selection} as v offset 0) as calculated_answer)`;
+		}
+	}
+	const restored = restoredPropertyById(expr);
+	const chosen = readChosenCaseProperty(expr);
+	const leaf = restored
+		? compileRestoredCaseLeaf(
+				restored.leaf,
+				compileExpression(restored.value, ctx),
+				ctx,
+			)
+		: expr.kind === "term" && expr.term.kind === "prop"
+			? compileStoredText(expr.term, ctx)
+			: chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
+	if (leaf) return sql`jsonb_build_object('caseLeaf', (${leaf})::text)`;
+	// A bound field can be an untyped SQL parameter; give it its result
+	// type before wrapping it in JSON. Empty numeric questions save blank.
+	if (isNumericOperand(expr, ctx)) {
+		if (
+			expr.kind === "term" &&
+			expr.term.kind === "field" &&
+			ctx.bindings.formFields?.get(expr.term.uuid) === ""
+		)
+			return sql`null::jsonb`;
+		return sql`to_jsonb((${compileCast(expr, "numeric", ctx)})::float8)`;
+	}
+	return compileSubmittedBranch(expr, ctx);
 }
 
-function caseScalarNumber(
-	value: AliasableExpression<unknown>,
+/**
+ * A direct property read keeps its source text through a type change. A
+ * computed number saved to a text property is read back as a double.
+ * A device submits the text `Recalculate.wrapData` holds for it (`IntegerData` for a
+ * whole number in `int`'s range, `LongData` past it, else `DecimalData`'s
+ * `Double.toString`), so the executor prints the double it reads with
+ * `numberLiteral.ts::numericAnswerText`; a `numeric` would come back as
+ * Postgres's own text of it (`3.0` where a device submits `3`). Every other
+ * value is the expression's own.
+ */
+export function compileSubmissionValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+	savedAsText: boolean,
+	keepsCaseLeaf = false,
+): AliasableExpression<unknown> {
+	if (keepsCaseLeaf) {
+		let mayCopyVerifiedAnswer = false;
+		if (ctx.bindings.calculatedFieldClasses !== undefined)
+			visitAssignmentOutputs(expr, [], (output) => {
+				if (
+					output.kind === "term" &&
+					output.term.kind === "field" &&
+					ctx.bindings.calculatedFieldClasses?.get(output.term.uuid) ===
+						"string"
+				)
+					mayCopyVerifiedAnswer = true;
+			});
+		if (
+			mayCopyVerifiedAnswer ||
+			hasCaseCopyOutput(expr, (uuid) => ctx.formFieldCalculations?.get(uuid))
+		)
+			return compileCaseCopyWrite(expr, ctx);
+	}
+	// A calculated answer already carries the lexical form written by Core's
+	// Recalculate.wrapData for its actual branch, including dates and strings
+	// on nodes whose other branch produces a number.
+	if (
+		savedAsText &&
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.formFieldCalculations?.has(expr.term.uuid)
+	) {
+		const submitted = ctx.bindings.formFields?.get(expr.term.uuid);
+		if (typeof submitted === "string")
+			return eb.cast(eb.val(submitted), "text");
+	}
+	if (
+		expr.kind === "if" ||
+		expr.kind === "coalesce" ||
+		expr.kind === "switch" ||
+		(expr.kind === "call" && expr.fn === "cond")
+	)
+		return compileSubmittedBranch(expr, ctx);
+	if (savedAsText && canReturnNumericCaseText(expr, ctx))
+		return submittedCaseScalar(expr, ctx);
+	// A question's answer the form holds as text submits the text it holds,
+	// whatever the type of the property it saves to: only an answer the form
+	// holds as a number reads as one.
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.formFieldHeld?.get(expr.term.uuid) === "string" &&
+		!ctx.formFieldCalculations?.has(expr.term.uuid)
+	) {
+		const submitted = ctx.bindings.formFields?.get(expr.term.uuid);
+		if (typeof submitted === "string" && submitted !== "")
+			return eb.cast(eb.val(submitted), "text");
+	}
+	const type = submittedOutputType(expr, ctx);
+	if (type === "int" || type === "decimal")
+		return eb.cast(compileBranchValue(expr, ctx, false), "float8");
+	const compiled = compileExpression(expr, ctx);
+	if (
+		type === "datetime" &&
+		!ctx.submissionDateTimeBinding &&
+		!(expr.kind === "term" && expr.term.kind === "field") &&
+		submittedDateIsTyped(expr, ctx)
+	)
+		return compileDeviceDay(expr, ctx);
+	return compiled;
+}
+
+function submittedCaseScalar(
+	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ) {
-	const [parsed] = coreSortNumber(
-		sql<string>`(${value} #>> '{}')`,
-		"decimal",
-		ctx.bindings.viewerTimeZone,
-	);
-	return sql`case when jsonb_typeof(${value}) = 'array'
-		then (${value}->>0)::float8 else ${parsed} end`;
+	return sql`(select case when jsonb_typeof(v) = 'array' then v->0 else v end
+		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as saved_case_value)`;
 }
 
-/** Core compares the values of the branches that actually ran. A restored
- * case value is text. An authored number makes the other operand numeric. */
-export function compileDeviceCaseCopyEquality(
-	left: DomainExpression,
-	right: DomainExpression,
+function submittedOutputType(
+	value: DomainExpression,
 	ctx: ExpressionCompileContext,
-): AliasableExpression<SqlBool> | undefined {
-	if (
-		ctx.reading === "search" ||
-		(!hasNumericCaseCopyOutput(left, ctx) &&
-			!hasNumericCaseCopyOutput(right, ctx))
-	)
-		return undefined;
-	for (const expr of [left, right]) {
-		const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
-		if (
-			type !== "int" &&
-			type !== "decimal" &&
-			type !== "text" &&
-			type !== "single_select" &&
-			type !== "multi_select"
-		)
-			return undefined;
-	}
-	const lhs = sql.ref("device_case_values.lhs");
-	const rhs = sql.ref("device_case_values.rhs");
+) {
+	return scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+}
 
-	return sql<SqlBool>`(select case when jsonb_typeof(${lhs}) = 'array' or jsonb_typeof(${rhs}) = 'array'
-		then coalesce(abs((${caseScalarNumber(lhs, ctx)}) - (${caseScalarNumber(rhs, ctx)})) < 1e-12, false)
-		else coalesce(${lhs} #>> '{}', '') = coalesce(${rhs} #>> '{}', '') end
-		from (select ${comparisonCaseValue(left, ctx)} as lhs,
-			${comparisonCaseValue(right, ctx)} as rhs offset 0) as device_case_values)`;
+function submittedDateIsTyped(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	const held = heldTypeOf(value, recordQueryContextFor(ctx));
+	return held === "date" || (typeof held === "object" && held.nodes === "date");
+}
+
+/** A branch's runtime type controls its lexical output. Project compatible
+ * JSON scalars in SQL so a number, a day, and text can share one CASE. */
+function compileSubmittedBranch(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	switch (expr.kind) {
+		case "if":
+			return compileIf(
+				expr.cond,
+				expr.then,
+				expr.else,
+				ctx,
+				compileSubmittedBranch,
+			);
+		case "coalesce":
+			return compileCoalesce(expr.values, ctx, compileSubmittedBranch);
+		case "switch":
+			return compileSwitch(
+				expr.on,
+				expr.cases,
+				expr.fallback,
+				ctx,
+				compileSubmittedBranch,
+			);
+		case "call":
+			if (expr.fn === "cond")
+				return compileCond(expr.args, ctx, compileSubmittedBranch);
+			break;
+	}
+	const type = submittedOutputType(expr, ctx);
+	if (canReturnNumericCaseText(expr, ctx))
+		return submittedCaseScalar(expr, ctx);
+	const compiled = compileBranchValue(expr, ctx, false);
+	if (type === "datetime" && submittedDateIsTyped(expr, ctx))
+		return ctx.submissionDateTimeBinding
+			? sql`to_jsonb(to_char(timezone('UTC', ${eb.cast(compiled, "timestamptz")}), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
+			: sql`to_jsonb(${eb.cast(compileDeviceDay(expr, ctx), "text")})`;
+	// PostgreSQL's JSON encoder spells numeric NaN as a string. Core skips
+	// numeric NaN but keeps the literal text "NaN".
+	const value =
+		type === "int" || type === "decimal"
+			? eb.fn("nullif", [
+					eb.cast(compiled, "float8"),
+					eb.cast(eb.val("NaN"), "float8"),
+				])
+			: type === "multi_select"
+				? compiled
+				: eb.cast(compiled, "text");
+	return eb.fn("to_jsonb", [value]);
 }
 
 /** Module-scoped expression builder. */
@@ -799,21 +2115,92 @@ function compileDeviceDay(
 	);
 }
 
+/** Once the Search request is folded, every decoded scalar stands for
+ * its server value. Keep the wrapper in the document and emitted CSQL. */
+function decodedSearchOperand(
+	expression: DomainExpression,
+	ctx: ExpressionCompileContext,
+	as?: "date" | "datetime" | "quantity",
+): DomainExpression {
+	if (ctx.reading !== "search" || expression.kind !== "value-list")
+		return expression;
+	const invalid = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const item = expression.items[0];
+	if (
+		expression.nativeJson !== "scalar" ||
+		item?.kind !== "term" ||
+		item.term.kind !== "literal" ||
+		item.term.searchJsonData
+	)
+		throw invalid();
+	const literal = item.term;
+	if (literal.searchJsonNumber && typeof literal.value === "string") {
+		if (as === "date" && !/^-?[0-9]+$/.test(literal.value)) throw invalid();
+		const value = literal.value === "-0" ? 0 : Number(literal.value);
+		if (!Number.isFinite(value)) throw invalid();
+		return { kind: "term", term: { kind: "literal", value } };
+	}
+	if (as && typeof literal.value === "boolean")
+		return {
+			kind: "term",
+			term: { kind: "literal", value: Number(literal.value) },
+		};
+	if (as && literal.value === null) throw invalid();
+	return item;
+}
+
+/** HQ's double() unwraps any nested server function, accepts date strings
+ * as days since epoch, and returns a double even when the value is whole. */
+function compileSearchDouble(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const concrete = boundSearchValue(value, ctx);
+	if (concrete !== undefined) {
+		const numericToken =
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			value.term.serverNumber === true;
+		const number =
+			numericToken && typeof concrete === "string"
+				? concrete.includes(".")
+					? Number(concrete)
+					: Number(BigInt(concrete))
+				: typeof concrete === "string"
+					? searchServerDoubleText(concrete)
+					: typeof concrete === "number" || typeof concrete === "boolean"
+						? Number(concrete)
+						: undefined;
+		if (number === undefined || !Number.isFinite(number))
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: ctx.searchValueField ?? "Search condition",
+			});
+		return sql<number>`(${Object.is(number, -0) ? "-0" : String(number)})::float8`;
+	}
+	const inner = compileExpression(value, ctx);
+	const type = scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+	if (type === "date")
+		return sql<number>`((${inner})::date - date '1970-01-01')::float8`;
+	if (type === "datetime")
+		return sql<number>`((extract(epoch from (${inner})::timestamptz))::float8 / 86400)::float8`;
+	// A nested double already carries IEEE sign and precision, including -0.
+	if (value.kind === "double") return inner;
+	return sql<number>`(${inner})::text::float8`;
+}
+
 /** Postgres cast wrapper for `date-coerce` / `double`. */
 function compileCast(
 	value: DomainExpression,
 	cast: "date" | "timestamptz" | "numeric",
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	if (cast === "numeric" && isBoundCaseText(value, ctx)) {
-		const inner = compileTerm(value.term, ctx);
-		const [number] = coreSortNumber(
-			numericBranchOperand(inner, ctx),
-			"decimal",
-			ctx.bindings.viewerTimeZone,
-		);
-		return sql`nullif(${number}, 'NaN'::float8)::text::numeric`;
-	}
+	if (cast === "numeric" && canReturnNumericCaseText(value, ctx))
+		return numericCaseValue(value, ctx);
 	const inner = compileExpression(value, ctx);
 	return eb.cast(
 		cast === "numeric"
@@ -935,7 +2322,74 @@ function compileDatetimeCoerce(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	return compilePinnedInstant(compileExpression(value, ctx), "UTC");
+	return (
+		searchTemporalInput(value, "datetime", ctx) ??
+		compilePinnedInstant(compileExpression(value, ctx), "UTC")
+	);
+}
+
+function boundSearchValue(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (value.kind !== "term") return undefined;
+	return value.term.kind === "literal"
+		? value.term.value
+		: boundComparandValue(value.term, ctx)?.value;
+}
+
+function checkSearchEpochDays(
+	value: DomainExpression,
+	type: TemporalType,
+	ctx: ExpressionCompileContext,
+) {
+	if (ctx.reading !== "search") return;
+	const bound = boundSearchValue(value, ctx);
+	// HQ's double() returns a Python float even for a whole value. date()
+	// accepts integers, while datetime() also accepts floating-point days.
+	if (
+		(type !== "date" || value.kind !== "double") &&
+		(bound === undefined || searchAcceptsEpochDays(Number(bound), type))
+	)
+		return;
+	throw new CaseSearchUnavailableError({
+		kind: "query-value-invalid",
+		field: ctx.searchValueField ?? "Search condition",
+	});
+}
+
+/** Let HQ's query-time grammar decide before SQL casts a text argument.
+ * Keep the UTC instant with all six fractional digits through the bind. */
+function searchTemporalInput(
+	value: DomainExpression,
+	expected: TemporalType,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (ctx.reading !== "search") return undefined;
+	const text = boundSearchValue(value, ctx);
+	if (typeof text !== "string") return undefined;
+	const parsed = searchIndexedTemporalValue(text, false, expected);
+	if (parsed?.kind === "date")
+		return expected === "date"
+			? sql<Date>`${parsed.value}::date`
+			: sql<Date>`${`${parsed.value}T00:00:00Z`}::timestamptz`;
+	if (expected === "datetime" && parsed?.kind === "datetime") {
+		const epoch = new Date(parsed.epochSecond * 1000).toISOString();
+		if (!searchAcceptsEpochDays(parsed.epochSecond / 86_400, "datetime"))
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: ctx.searchValueField ?? "Search condition",
+			});
+		const instant = epoch.replace(
+			".000Z",
+			`.${String(parsed.microsecond).padStart(6, "0")}Z`,
+		);
+		return sql<Date>`${instant}::timestamptz`;
+	}
+	throw new CaseSearchUnavailableError({
+		kind: "query-value-invalid",
+		field: ctx.searchValueField ?? "Search condition",
+	});
 }
 
 /**
@@ -951,22 +2405,104 @@ function compileArith(
 	right: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	// Explicit numeric casts prevent Postgres selecting text's pg_trgm `%`
-	// operator for bound answers. Numeric operands avoid imposing an int4 or
-	// int8 range on admitted integral literals and intermediate expressions.
+	// A device computes on binary64 (`XPathArithExpr.java::evalRaw`), so
+	// every device reading does: `3 * 0.07` is 0.21000000000000002 there,
+	// above 0.21, in a list's filter and sort as in its columns.
+	if (ctx.reading !== "search") {
+		if (
+			op === "quotient" &&
+			(drawsPerCaseRowCheck(left) || drawsPerCaseRowCheck(right))
+		)
+			return deviceNumber(printedQuotient(left, right, ctx), ctx);
+		const operation = op === "quotient" ? "div" : op;
+		const result = sql`public.nova_device_float_math(${operation}, ${caseNodeTestNumber(left, ctx)}, ${caseNodeTestNumber(right, ctx)})`;
+		return deviceNumber(
+			op === "quotient" ? sql`trunc(${result})` : result,
+			ctx,
+		);
+	}
+	// A search's arithmetic is HQ's. Explicit numeric casts prevent Postgres
+	// selecting text's pg_trgm `%` operator for bound answers. Numeric
+	// operands avoid imposing an int4 or int8 range on admitted integral
+	// literals and intermediate expressions.
 	const leftExpr = compileCast(left, "numeric", ctx);
 	const rightExpr = compileCast(right, "numeric", ctx);
-	// A restored candidate witnesses its own type count. The planner can
-	// still reach the expression before filtering out unrestored candidates.
-	const divisor =
-		op === "div" &&
-		ctx.reading === "casedb" &&
-		countsOwnRestoredType(right, ctx.currentCaseType)
-			? eb.fn("nullif", [rightExpr, eb.lit(0)])
-			: rightExpr;
 	const opToken = ARITH_OP_TO_SQL[op];
-	const result = eb.parens(eb(leftExpr, opToken, divisor));
-	return op === "quotient" ? eb.fn("trunc", [result]) : result;
+	if (op === "div" || op === "mod" || op === "quotient") {
+		// PostgreSQL raises on a zero divisor in every reading. Core divides
+		// binary64 values (`XPathArithExpr.java::evalRaw`): a nonzero divided
+		// by zero is an infinity, and zero divided by zero or a remainder by
+		// zero is NaN. `quotient` prints as `left div right` where the divisor
+		// is zero (`fromExpression.ts`), so it answers the same there. Null
+		// carries unordered NaN in SQL.
+		const quotient = (
+			dividend: AliasableExpression<unknown>,
+			divisor: AliasableExpression<unknown>,
+		) =>
+			sql`nullif(${eb(dividend, opToken, eb.fn("nullif", [divisor, eb.lit(0)]))}, 'NaN'::numeric)`;
+		if (op === "mod") return quotient(leftExpr, rightExpr);
+		// Every path reads the divisor, then the dividend: each is read once
+		// (`readOnce`), the divisor first as the inline form evaluates it.
+		const divided = readOnce("divisor", rightExpr, (divisor) =>
+			readOnce(
+				"dividend",
+				leftExpr,
+				(dividend) => sql`case when ${divisor} = 0 then
+			case when ${dividend} > 0 then 'Infinity'::numeric
+				when ${dividend} < 0 then '-Infinity'::numeric end
+			else ${quotient(dividend, divisor)} end`,
+			),
+		);
+		return op === "quotient" ? sql`trunc(${divided})` : divided;
+	}
+	return eb.parens(eb(leftExpr, opToken, rightExpr));
+}
+
+/**
+ * `quotient` as a device evaluates its print, where an operand draws
+ * (`caseRowDraws.ts`: `random()`, `uuid()`). The wire prints it
+ * `if(r = 0, l div r, (l - (l mod r)) div r)` (`fromExpression.ts`), and
+ * Core evaluates the test and then one branch (`XPathIfFunc.evalBody`), each
+ * printed operand afresh (`XPathRandomFunc`, `XPathUuidFunc`: never cached),
+ * so the divisor is drawn twice where it is zero and three times otherwise,
+ * the dividend once and twice. Each occurrence here compiles its own draw,
+ * and `case` evaluates only the branch its test chooses. Without a draw the
+ * two forms are one number: the checker admits `quotient` only over whole
+ * numbers, which binary64 holds exactly.
+ */
+function printedQuotient(
+	left: DomainExpression,
+	right: DomainExpression,
+	ctx: ExpressionCompileContext,
+): RawBuilder<number> {
+	const l = () => caseNodeTestNumber(left, ctx);
+	const r = () => caseNodeTestNumber(right, ctx);
+	const math = (
+		op: "-" | "div" | "mod",
+		lhs: Expression<unknown>,
+		rhs: Expression<unknown>,
+	) => sql<number>`public.nova_device_float_math(${op}, ${lhs}, ${rhs})`;
+	return sql<number>`(case when ${r()} = 0 then ${math("div", l(), r())}
+		else ${math("div", math("-", l(), math("mod", l(), r())), r())} end)`;
+}
+
+/**
+ * A device's number as the reading consumes it. A calculated column and a
+ * case datum's node test keep Core's NaN as a value, which they print
+ * (`caseScalarTextValue`) or test (`caseDatumScalarTruth`). Every other
+ * consumer of a device number (a list's filter and order, a case change's
+ * value) reads a missing number as SQL `NULL`: a comparison with it is false
+ * as Core's comparison with NaN is, where Postgres orders NaN above every
+ * number, and `coalesce` passes over it as Core's does
+ * (`XpathCoalesceFunc.java::isNull`).
+ */
+function deviceNumber(
+	value: Expression<unknown>,
+	ctx: ExpressionCompileContext,
+): RawBuilder<number> {
+	return ctx.caseDatumPosition !== undefined || ctx.deviceCaseCalculation
+		? sql<number>`${value}`
+		: sql<number>`nullif(${value}, 'NaN'::float8)`;
 }
 
 /**
@@ -995,20 +2531,114 @@ const DATE_ADD_INTERVAL_SLOT_INDEX: Readonly<Record<DateAddInterval, number>> =
  * parity, especially when a sub-day or fractional interval crosses midnight.
  */
 function compileDateAdd(
-	date: DomainExpression,
-	interval: DateAddInterval,
-	quantity: DomainExpression,
+	expression: Extract<DomainExpression, { kind: "date-add" }>,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const baseType = resolveDateAddBaseType(date, ctx);
-	const dateExpr = blankTemporalOperand(compileExpression(date, ctx));
-	const quantityExpr = compileExpression(quantity, ctx);
-	const intervalExpr = makeIntervalForUnit(interval, quantityExpr);
+	const { date, interval, quantity, searchResult } = expression;
+	const writtenInterval =
+		typeof interval === "string"
+			? interval
+			: boundSearchValue(decodedSearchOperand(interval, ctx), ctx);
+	const effectiveInterval = DATE_ADD_INTERVALS.find(
+		(unit) => unit === writtenInterval,
+	);
+	if (effectiveInterval === undefined)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const baseType = searchResult ?? resolveDateAddBaseType(date, ctx);
+	const dateExpr =
+		ctx.reading === "search"
+			? compileExpression(
+					{
+						kind: baseType === "date" ? "date-coerce" : "datetime-coerce",
+						value: date,
+					},
+					ctx,
+				)
+			: blankTemporalOperand(compileExpression(date, ctx));
+	const knownQuantity =
+		ctx.reading === "search" ? boundSearchValue(quantity, ctx) : undefined;
+	const numeric =
+		typeof knownQuantity === "string"
+			? searchIndexedNumericValue(knownQuantity)
+			: typeof knownQuantity === "number" || typeof knownQuantity === "boolean"
+				? Number(knownQuantity)
+				: undefined;
+	if (
+		(typeof knownQuantity === "string" && numeric === undefined) ||
+		(numeric !== undefined &&
+			(effectiveInterval === "months" || effectiveInterval === "years") &&
+			!Number.isInteger(numeric)) ||
+		(ctx.reading === "search" &&
+			numeric !== undefined &&
+			!searchDateShiftInCalendar(
+				boundSearchValue(date, ctx),
+				effectiveInterval,
+				numeric,
+				baseType,
+			))
+	)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const quantityExpr =
+		numeric === undefined ? compileExpression(quantity, ctx) : eb.val(numeric);
+	const intervalExpr = makeIntervalForUnit(effectiveInterval, quantityExpr);
 	if (baseType === "date") {
 		const shiftedDate = eb(eb.cast(dateExpr, "date"), "+", intervalExpr);
 		return eb.cast(shiftedDate, "date");
 	}
-	return eb(eb.cast(dateExpr, "timestamptz"), "+", intervalExpr);
+	const instant = eb.cast(dateExpr, "timestamptz");
+	if (ctx.reading === "search") {
+		const utc = eb.fn("timezone", [eb.val("UTC"), instant]);
+		return eb.fn("timezone", [eb.val("UTC"), eb(utc, "+", intervalExpr)]);
+	}
+	return eb(instant, "+", intervalExpr);
+}
+
+/** Validate known HQ date shifts before sending their operands to Postgres. */
+function searchDateShiftInCalendar(
+	base: ReturnType<typeof boundSearchValue>,
+	unit: DateAddInterval,
+	quantity: number,
+	type: TemporalType,
+) {
+	const parsed =
+		typeof base === "string"
+			? searchIndexedTemporalValue(base, false, type)
+			: undefined;
+	const epoch =
+		parsed?.kind === "date"
+			? Date.parse(`${parsed.value}T00:00:00Z`) / 86_400_000
+			: parsed?.kind === "datetime"
+				? (parsed.epochSecond + parsed.microsecond / 1_000_000) / 86_400
+				: typeof base === "number" || typeof base === "boolean"
+					? Number(base)
+					: undefined;
+	if (epoch === undefined) return true;
+	if (unit === "years" || unit === "months") {
+		const date = new Date(epoch * 86_400_000);
+		const months =
+			date.getUTCFullYear() * 12 +
+			date.getUTCMonth() +
+			(unit === "years" ? quantity * 12 : quantity);
+		return months >= 12 && months < 120_000;
+	}
+	const perDay = {
+		weeks: 1 / 7,
+		days: 1,
+		hours: 24,
+		minutes: 1440,
+		seconds: 86_400,
+	}[unit];
+	const shifted = epoch + quantity / perDay;
+	return searchAcceptsEpochDays(
+		type === "date" ? Math.floor(shifted) : shifted,
+		type,
+	);
 }
 
 /**
@@ -1131,6 +2761,8 @@ function compileConcat(
 	parts: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (parts.some(carriesCaseUtf16))
+		return utf16Text(concatCaseUtf16(parts, ctx));
 	const partExprs = parts.map((p) =>
 		eb.cast(compileReadingText(p, ctx), "text"),
 	);
@@ -1150,7 +2782,7 @@ export function compileTemporalValues(
 ): AliasableExpression<unknown>[] {
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
-		compileTemporalBranch(value, ctx, promotions[index]),
+		compileBranchValue(value, ctx, promotions[index]),
 	);
 }
 
@@ -1171,9 +2803,12 @@ function compileTemporalBranch(
 	ctx: ExpressionCompileContext,
 	promoteDate: boolean,
 ): AliasableExpression<unknown> {
-	const compiled = isBoundCaseText(value, ctx)
-		? compileCast(value, "numeric", ctx)
-		: compileExpression(value, ctx);
+	const compiled =
+		value.kind === "term" &&
+		value.term.kind === "field" &&
+		canReturnNumericCaseText(value, ctx)
+			? compileCast(value, "numeric", ctx)
+			: compileExpression(value, ctx);
 	return promoteDate
 		? compilePinnedInstant(
 				compiled,
@@ -1207,20 +2842,101 @@ function isNumericOperand(
  * Storage projects SQL NULL to an omitted create value or a removed update
  * value. Keep arithmetic coercion separate: an executing calculation on that
  * unanswered question must retain its normal numeric error. */
+/** Core tests each condition in order and returns the selected argument unchanged. */
+function conditionalBranches(
+	args: readonly DomainExpression[],
+): DomainExpression {
+	let result = args[args.length - 1];
+	for (let i = args.length - 3; i >= 0; i -= 2) {
+		result = {
+			kind: "if",
+			cond: args[i],
+			// biome-ignore lint/suspicious/noThenProperty: Canonical expression arm.
+			then: args[i + 1],
+			else: result,
+		};
+	}
+	return result;
+}
+
+type BranchCompiler = (
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	promoteDate: boolean,
+) => AliasableExpression<unknown>;
+
+/** JavaRosa cond() checks each condition until one holds and evaluates only
+ * the chosen value. Keep that order and pass the remaining arms into the
+ * guarded fallback just as for nested if(). */
+function compileCond(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+	branch: BranchCompiler = compileBranchValue,
+): AliasableExpression<unknown> {
+	const [condition, value] = args;
+	const rest = args.slice(2);
+	const fallback: DomainExpression =
+		rest.length === 1 ? rest[0] : { kind: "call", fn: "cond", args: rest };
+	return compileIf(condition, value, fallback, ctx, branch, compileCondTest);
+}
+
+/** Core's cond() accepts a scalar as a test. Keep the held class of a
+ * literal or answer (the predicate compiler already handles those) and
+ * apply FunctionUtils.toBoolean to computed scalars. */
+function compileCondTest(
+	condition: DomainExpression,
+	ctx: ExpressionCompileContext,
+	predicate: NonNullable<ExpressionCompileContext["compilePredicate"]>,
+): Expression<unknown> {
+	if (condition.kind === "term" || isConditionArm(condition))
+		return predicate(condition, ctx);
+	const held = heldTypeOf(condition, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	if (scalar === "boolean") return predicate(condition, ctx);
+	if (scalar === "number") {
+		const value = eb.cast(compileExpression(condition, ctx), "float8");
+		return eb.and([
+			eb(value, "<>", eb.cast(eb.val("NaN"), "float8")),
+			eb(eb.fn("abs", [value]), ">", eb.cast(eb.val(1e-12), "float8")),
+		]);
+	}
+	if (scalar === "date")
+		return eb(compileExpression(condition, ctx), "is not", null);
+	return eb(
+		eb.cast(compileDeviceTextExpression(condition, ctx), "text"),
+		"<>",
+		eb.val(""),
+	);
+}
+
 function compileBranchValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
-	contexts?: readonly ExpressionCompileContext[],
-	branch?: CompileBranch,
+	contexts: readonly ExpressionCompileContext[],
+	branch: BranchCompiler = compileResultBranchValue,
 ): AliasableExpression<unknown>[] {
-	if (branch)
-		return values.map((value, index) =>
-			branch(value, contexts?.[index] ?? ctx),
-		);
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
-		compileBranchValue(value, contexts?.[index] ?? ctx, promotions[index]),
+		branch(value, contexts?.[index] ?? ctx, promotions[index]),
 	);
+}
+
+function compileResultBranchValue(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	promoteDate: boolean,
+): AliasableExpression<unknown> {
+	if (
+		value.kind === "term" &&
+		value.term.kind === "prop" &&
+		isNumericOperand(value, ctx)
+	) {
+		// A result branch uses the arithmetic result type. PostgreSQL's direct
+		// double-to-numeric cast rounds at 15 digits. The double's text keeps
+		// the digits needed to round-trip it into a later comparison.
+		return eb.cast(eb.cast(compileExpression(value, ctx), "text"), "numeric");
+	}
+	return compileBranchValue(value, ctx, promoteDate);
 }
 
 function compileBranchValue(
@@ -1231,6 +2947,8 @@ function compileBranchValue(
 	if (value.kind === "term" && value.term.kind === "field") {
 		const type = ctx.formFieldTypes?.get(value.term.uuid);
 		if (type === "int" || type === "decimal") {
+			// An answer arrives as text. Without its own type, Postgres reads
+			// a decimal answer against an integer literal as an integer.
 			if (ctx.bindings.formFields?.get(value.term.uuid) === "")
 				return eb.cast(eb.val(null), "numeric");
 			return compileCast(value, "numeric", ctx);
@@ -1244,9 +2962,13 @@ function compileBranchValue(
 function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
-	branch?: CompileBranch,
+	branch: BranchCompiler = compileResultBranchValue,
+	heldValue = branch === compileCaseScalar,
 ): AliasableExpression<unknown> {
-	const promotions = temporalBranchPromotions(values, ctx);
+	const promotions =
+		branch === compileResultBranchValue
+			? temporalBranchPromotions(values, ctx)
+			: [];
 	const valueExprs: AliasableExpression<unknown>[] = [];
 	let valueContext = ctx;
 	let query: DynamicBranchQuery | undefined;
@@ -1256,9 +2978,7 @@ function compileCoalesce(
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = branch
-			? branch(v, valueContext)
-			: compileBranchValue(v, valueContext, promotions[index]);
+		let compiled = branch(v, valueContext, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
 		if (index === values.length - 1) {
@@ -1279,15 +2999,24 @@ function compileCoalesce(
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
-		const blank =
-			branch === comparisonCaseValue
-				? sql<SqlBool>`coalesce(${value} #>> '{}', '') = '' or
-					(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN')`
-				: branch === compileCaseCopyBranch
-					? sql<SqlBool>`case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end`
-					: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
+		const blank = heldValue
+			? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
+				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
+			: branch === compileCaseCopyWrite
+				? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
+				: branch === compileSubmittedBranch
+					? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
+					: branch === compileCaseUtf16
+						? sql<SqlBool>`(${value} is null or octet_length(${value}) = 0)`
+						: eb.or([
+								eb(value, "is", null),
+								eb(eb.cast(value, "text"), "=", ""),
+							]);
 		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
-		valueContext = withNumericBranchCondition(valueContext, blank);
+		valueContext = withNumericBranchCondition(
+			valueContext,
+			eb.or([eb(value, "is", null), blank]),
+		);
 	}
 	return query
 		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))
@@ -1304,7 +3033,8 @@ function compileIf(
 	thenBranch: DomainExpression,
 	elseBranch: DomainExpression,
 	ctx: ExpressionCompileContext,
-	branch?: CompileBranch,
+	branch: BranchCompiler = compileBranchValue,
+	test?: typeof compileCondTest,
 ): AliasableExpression<unknown> {
 	const compilePredicate = ctx.compilePredicate;
 	if (compilePredicate === undefined) {
@@ -1317,11 +3047,10 @@ function compileIf(
 		);
 	}
 	const alias = branchAlias(ctx, "if");
-	const projection = projectBranchValue(
-		compilePredicate(cond, ctx),
-		alias,
-		ctx,
-	);
+	const predicate = test
+		? test(cond, ctx, compilePredicate)
+		: compilePredicate(cond, ctx);
+	const projection = projectBranchValue(predicate, alias, ctx);
 	const condExpr = branchValueRef(alias);
 	const selected = eb.fn.coalesce(
 		condExpr as Expression<boolean>,
@@ -1351,51 +3080,111 @@ function compileIf(
 	) as unknown as AliasableExpression<unknown>;
 }
 
-/** Compile `switch` through a simple-CASE dispatch and one selected branch. */
-function compileSwitch(
+/**
+ * Compile `switch` through a simple-CASE dispatch and one selected branch.
+ *
+ * The wire prints the subject in each case's test, a chain of
+ * `if(on = w1, t1, if(on = w2, t2, f))` (`fromExpression.ts::switchTests`),
+ * and Core evaluates the tests in order until one holds
+ * (`XPathIfFunc.evalBody`). A subject that reads the same on every
+ * evaluation is compiled once. One that draws (`caseRowDraws.ts`:
+ * `random()`, `uuid()`) is drawn again by each test a device reaches, so
+ * each test compiles a draw of its own, and `case` tests them in order.
+ */
+function switchDispatch(
 	on: DomainExpression,
 	cases: ReadonlyArray<SwitchCase>,
-	fallback: DomainExpression,
 	ctx: ExpressionCompileContext,
-	branch?: CompileBranch,
-): AliasableExpression<unknown> {
-	const nullSelector =
-		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
-	const comparisonValues = compileTemporalValues(
-		[
-			on,
-			...cases.map((entry) => ({ kind: "term" as const, term: entry.when })),
-		],
-		ctx,
-	);
-	// Bound numeric questions have unknown SQL types until a consumer supplies
-	// one. Simple CASE resolves its discriminator before inspecting WHEN values.
-	if (on.kind === "term" && on.term.kind === "field") {
-		const type = ctx.formFieldTypes?.get(on.term.uuid);
-		if (type === "int" || type === "decimal")
-			comparisonValues[0] = compileCast(on, "numeric", ctx);
+) {
+	const drawn = drawsPerCaseRowCheck(on);
+	if (ctx.caseDatumPosition !== undefined) {
+		if (drawn) {
+			const clauses = cases.map(
+				({ when }, index) => sql`
+			when (select ${caseNodeTestEquality(sql.ref("drawn_native_switch.value"), compileCaseNodeTestValue({ kind: "term", term: when }, ctx), ctx)}
+				from (select ${compileCaseNodeTestValue(on, ctx)} as value offset 0) as drawn_native_switch)
+			then ${eb.lit(index)}`,
+			);
+			return sql`(case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end)`;
+		}
+		const selector = sql.ref("held_native_switch.value");
+		const clauses = cases.map(
+			({ when }, index) => sql`
+			when ${caseNodeTestEquality(selector, compileCaseNodeTestValue({ kind: "term", term: when }, ctx), ctx)}
+			then ${eb.lit(index)}`,
+		);
+		return sql`(select case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end
+			from (select ${compileCaseNodeTestValue(on, ctx)} as value offset 0) as held_native_switch)`;
 	}
-	const alias = branchAlias(ctx, "switch");
+	if (
+		ctx.reading !== "search" &&
+		canReturnNumericCaseText(on, ctx) &&
+		cases.length > 0
+	) {
+		if (drawn) {
+			const clauses = cases.map((entry, index) => {
+				const match = compileCaseScalar(
+					{ kind: "term", term: entry.when },
+					ctx,
+				);
+				return sql`when (select ${caseScalarEquality(sql.ref("drawn_selector.v"), match, ctx)}
+					from (select (${compileCaseScalar(on, ctx)}) as v offset 0) as drawn_selector)
+				then ${eb.lit(index)}`;
+			});
+			return sql`(case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end)`;
+		}
+		const clauses = cases.map((entry, index) => {
+			const match = compileCaseScalar({ kind: "term", term: entry.when }, ctx);
+			return sql`when ${caseScalarEquality(sql.ref("selector.v"), match, ctx)} then ${eb.lit(index)}`;
+		});
+		return sql`(select case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end
+			from (select (${compileCaseScalar(on, ctx)}) as v offset 0) as selector)`;
+	}
+	const compared: DomainExpression[] = [
+		on,
+		...cases.map((entry) => ({ kind: "term" as const, term: entry.when })),
+	];
+	if (drawn && cases.length > 0) {
+		// Each test compiles its own draw of the subject, typed as the whole
+		// list types it.
+		const promotions = temporalBranchPromotions(compared, ctx);
+		const clauses = compared.slice(1).map((value, index) => {
+			const subject = compileBranchValue(on, ctx, promotions[0]);
+			const match = compileBranchValue(value, ctx, promotions[index + 1]);
+			return sql`when ${eb(subject, "=", match)} then ${eb.lit(index)}`;
+		});
+		return sql`(case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end)`;
+	}
+	const comparisonValues = compileTemporalValues(compared, ctx);
 	let dispatch = eb.case(comparisonValues[0]);
 	for (let index = 0; index < cases.length; index++) {
 		dispatch = dispatch
 			.when(comparisonValues[index + 1])
 			.then(eb.lit(index)) as unknown as typeof dispatch;
 	}
+	return (
+		dispatch as unknown as {
+			else: (e: AliasableExpression<unknown>) => {
+				end: () => AliasableExpression<unknown>;
+			};
+		}
+	)
+		.else(eb.lit(cases.length))
+		.end();
+}
+
+function compileSwitch(
+	on: DomainExpression,
+	cases: ReadonlyArray<SwitchCase>,
+	fallback: DomainExpression,
+	ctx: ExpressionCompileContext,
+	branch: BranchCompiler = compileBranchValue,
+): AliasableExpression<unknown> {
+	const nullSelector =
+		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
+	const alias = branchAlias(ctx, "switch");
 	const projection = projectBranchValue(
-		// A literal null cannot match. Keep the result CASE below so its
-		// unreachable branches still supply the fallback's ordinary SQL type.
-		nullSelector
-			? eb.lit(cases.length)
-			: (
-					dispatch as unknown as {
-						else: (e: AliasableExpression<unknown>) => {
-							end: () => AliasableExpression<unknown>;
-						};
-					}
-				)
-					.else(eb.lit(cases.length))
-					.end(),
+		nullSelector ? eb.lit(cases.length) : switchDispatch(on, cases, ctx),
 		alias,
 		ctx,
 	);
@@ -1518,15 +3307,153 @@ function compileCount(
 		...ctx,
 		anchorAlias: compiledPath.leafAlias,
 		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
-		...(relation.destinationCaseType === undefined
-			? {}
-			: { currentCaseType: relation.destinationCaseType }),
+		currentCaseType: relation.destinationCaseType,
 	});
 	return baseQuery
 		.where(whereExpr)
 		.select(
 			eb.fn.countAll().as("n"),
 		) as unknown as AliasableExpression<unknown>;
+}
+
+function compileOrderedCasePropertyRows(
+	projection: NonNullable<ReturnType<typeof caseSequencePropertyRows>>,
+	ctx: ExpressionCompileContext,
+) {
+	const { query, rowAlias, rowContext } = compileRestoredCaseCollection(
+		projection.rows,
+		ctx,
+		true,
+	);
+	const term = projection.value;
+	const property =
+		term.kind === "restored-property" ? term.name : term.property;
+	const untyped =
+		term.kind === "restored-property" ||
+		rowContext.currentCaseType === undefined;
+	const physical: { name: string; attribute?: true } =
+		term.kind === "restored-property" ? term : { name: property };
+	const value = untyped
+		? compileCaseInstanceLeaf(physical, rowContext)
+		: compileDeviceTextExpression({ kind: "term", term }, rowContext);
+	const present =
+		untyped || RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(property)
+			? sql<SqlBool>`${value} is not null`
+			: sql<SqlBool>`${sql.ref(`${rowAlias}.properties`)} -> ${property} is not null`;
+	const id = sql.ref(`${rowAlias}.case_id`);
+	const order =
+		projection.rows.source === "search-results"
+			? sql`array_position(${ctx.searchResultIds ?? []}::text[], ${id})`
+			: ctx.caseDatumSourceOrder !== undefined
+				? sql`(select ordinal from ${ctx.caseDatumSourceOrder} as held_order where held_order.id = ${id})`
+				: sql`null::bigint`;
+	return { query: query.where(present), value, order, rowAlias, rowContext };
+}
+
+function compileRestoredCaseCount(
+	source: Extract<DomainExpression, { kind: "cases" }>,
+	ctx: ExpressionCompileContext,
+	positionedLocal = false,
+): AliasableExpression<unknown> {
+	return compileRestoredCaseCollection(
+		source,
+		ctx,
+		positionedLocal,
+	).query.select(eb.fn.countAll<number>().as("n"));
+}
+
+/** Give each collection predicate its record row, keeping the selected
+ * case's alias distinct even when collections are nested. */
+export function compileRestoredCaseCollection(
+	source: Extract<DomainExpression, { kind: "cases" }>,
+	ctx: ExpressionCompileContext,
+	positionedLocal = false,
+) {
+	const row = expressionRowScope(source, recordQueryContextFor(ctx));
+	const depth = (ctx.relationPathDepth ?? 0) + 1;
+	const rowAlias = `restored_type_case_${depth}`;
+	let query = restoredTypeRows(ctx, undefined, rowAlias);
+	if (source.currentSearchResultRow)
+		query = query.where(
+			sql<boolean>`${sql.ref(`${rowAlias}.case_id`)} = ${sql.ref(`${ctx.listedCaseAlias ?? ctx.anchorAlias}.case_id`)}`,
+		);
+	if (source.source === "search-results" && !source.includeRelatedSearchRows) {
+		query = query.where(
+			sql<boolean>`coalesce(${sql.ref(`${rowAlias}.properties`)} ->> 'commcare_is_related_case', '') = ''`,
+		);
+		if (ctx.searchResultSupportingIds?.length)
+			query = query.where(
+				sql<boolean>`not (${sql.ref(`${rowAlias}.case_id`)} = any(${ctx.searchResultSupportingIds}::text[]))`,
+			);
+	}
+	const rowContext: ExpressionCompileContext = {
+		...ctx,
+		caseDatumPosition: undefined,
+		anchorAlias: rowAlias,
+		listedCaseAlias: ctx.listedCaseAlias ?? ctx.anchorAlias,
+		relationPathDepth: depth,
+		currentCaseType: row?.kind === "case" ? row.caseType : undefined,
+	};
+	const id = sql.ref<string>(`${rowAlias}.case_id`);
+	const nativeBrackets = ctx.caseDatumPosition !== undefined;
+	function ordered(selection: typeof query) {
+		if (source.source === "search-results")
+			return selection.orderBy(
+				sql`array_position(${ctx.searchResultIds ?? []}::text[], ${id})`,
+			);
+		if (ctx.caseDatumSourceOrder !== undefined)
+			return selection.orderBy(
+				sql`(select ordinal from ${ctx.caseDatumSourceOrder} as held_order where held_order.id = ${id})`,
+			);
+		return selection;
+	}
+	for (const [index, filter] of source.where.entries()) {
+		if (nativeBrackets && needsCaseDatumNodeTest(filter)) {
+			const alias = `restored_case_position_${depth}_${index}`;
+			const order =
+				source.source === "search-results"
+					? sql`array_position(${ctx.searchResultIds ?? []}::text[], ${id}),`
+					: ctx.caseDatumSourceOrder === undefined
+						? sql``
+						: sql`(select ordinal from ${ctx.caseDatumSourceOrder} as held_order where held_order.id = ${id}),`;
+			const ranked = query.select([
+				id.as("ranked_id"),
+				sql<number>`row_number() over (order by ${order} ${sql.ref(`${rowAlias}.opened_on`)}, ${id})`.as(
+					"position",
+				),
+			]);
+			const position = sql.ref<number>(`${alias}.position`);
+			query =
+				query.where(sql<boolean>`exists (select 1 from (${ranked}) as ${sql.ref(alias)}
+				where ${sql.ref(`${alias}.ranked_id`)} = ${id} and ${compileCaseDatumNodeTest(filter, { ...rowContext, caseDatumPosition: position })})`);
+			continue;
+		}
+		if (ctx.compilePredicate === undefined)
+			throw new Error(
+				missingPredicateThunkMessage({
+					where: "compileRestoredCaseCollection",
+					arm: "cases",
+					slot: "a predicate on the restored collection",
+				}),
+			);
+		query = query.where(
+			ctx.compilePredicate(filter, rowContext) as Expression<SqlBool>,
+		);
+	}
+	const position = restoredCasePosition(source);
+	if (
+		(source.source === "search-results" || positionedLocal) &&
+		position !== undefined
+	) {
+		const positioned = ordered(query)
+			.select(id.as("positioned_id"))
+			.orderBy(sql.ref(`${rowAlias}.opened_on`), "asc")
+			.orderBy(id, "asc")
+			.offset(position - 1)
+			.limit(1);
+		query = query.where(sql<boolean>`${id} = (${positioned})`);
+	}
+	return { query, rowAlias, rowContext };
 }
 
 /**
@@ -1558,16 +3485,47 @@ function compileDateFormattingInstant(
 	date: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const selected = compileCaseValueBranches(
-		date,
-		ctx,
-		compileDateFormattingInstant,
-	);
-	if (selected !== undefined) return selected;
+	if (date.kind === "if")
+		return compileIf(
+			date.cond,
+			date.then,
+			date.else,
+			ctx,
+			compileDateFormattingInstant,
+		);
+	if (date.kind === "switch")
+		return compileSwitch(
+			date.on,
+			date.cases,
+			date.fallback,
+			ctx,
+			compileDateFormattingInstant,
+		);
+	if (date.kind === "coalesce")
+		return compileCoalesce(date.values, ctx, compileDateFormattingInstant);
+	if (date.kind === "call" && date.fn === "cond")
+		return compileCond(date.args, ctx, compileDateFormattingInstant);
+	if (date.kind === "call" && date.fn === "sleep")
+		return compileSleep(date.args, ctx, compileDateFormattingInstant);
 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
-	return date.kind === "date-coerce" && usesCaseDateText(date.value, ctx)
-		? javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true))
-		: compilePinnedInstant(compileExpression(date, ctx), zone);
+	if (date.kind === "date-coerce" && usesCaseDateText(date.value, ctx))
+		return javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true));
+	// A text or a number reaches Core's `format-date` as itself, which
+	// `FunctionUtils.java::toDate` reads: text through
+	// `DateUtils.java::parseDateTime` (its own calendar day, an offset's clock
+	// moved into the device's zone, milliseconds truncated from the binary64
+	// seconds) and then `getDate` at that wall clock (a repeated hour at its
+	// later reading), a number as that many days after 1970, and NaN as no
+	// date, which formats as `''` (`XPathFormatDateFunc.java::dateStr`). A
+	// system date and a typed date property keep their stored instant.
+	const held = heldTypeOf(date, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	if (
+		ctx.reading !== "search" &&
+		(usesCaseDateText(date, ctx) || scalar === "number")
+	)
+		return javaWallInstant(zone, compileCaseCopyDate(date, ctx, true));
+	return compilePinnedInstant(compileExpression(date, ctx), zone);
 }
 
 function compileFormatDate(

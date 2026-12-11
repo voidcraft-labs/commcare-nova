@@ -25,6 +25,16 @@ SESSION = "instance('commcaresession')/session"
 _ACTIVE_CLIENTS = {"$menu": 1}
 
 
+def additional_search_type_that_the_settings_editor_would_drop(authoring, app_id):
+    from proof.matrix.bases.search import one_question_source, registration_source
+
+    _pages.new_case_module(authoring, app_id, name="Facilities", case_type="facility")
+    ops.upload_form_source(authoring, app_id, 5, 0, registration_source, "facility-registration")
+    _pages.save_case_actions(authoring, app_id, 5, 0, name_path="/data/client_name")
+    ops.upload_form_source(authoring, app_id, 5, 1, one_question_source("note", "Note"), "facility-followup")
+    ops.set_json(authoring, app_id, "/modules/0/search_config/additional_case_types", ["facility", "household"])
+
+
 def default_filter_resets_earlier_sort(authoring, app_id):
     """The blank comparison resets earlier order and sorts by three indexed representations."""
     for term in ("-visit:date", "+priority::ignored", "-visit:date"):
@@ -491,6 +501,25 @@ def related_record_id_sent_twice(authoring, app_id):
     )
 
 
+def related_record_id_in_two_filters(authoring, app_id):
+    """Name the related record property in two default filters, whose two values HQ's request refuses."""
+    _set_each(
+        authoring,
+        app_id,
+        *(
+            (
+                "/modules/1/search_config/default_properties/-",
+                {
+                    "property": "x_commcare_custom_related_case_property",
+                    "doc_type": "DefaultCaseSearchProperty",
+                    "defaultValue": value,
+                },
+            )
+            for value in ("'care_record'", "''")
+        ),
+    )
+
+
 # Search fields ------------------------------------------------------------------------------------------------------
 
 
@@ -785,14 +814,56 @@ def address_picker_and_two_receivers(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select")
 
 
+def address_picker_with_two_topics(authoring, app_id):
+    address_picker_and_two_receivers(authoring, app_id)
+    prompts = _modules(authoring, app_id)[0]["search_config"]["properties"]
+    address = next(row for row in prompts if row["name"] == "home")
+    prompts.insert(1, {**address, "name": "office", "label": {"en": "Office address"}})
+    village = next(row for row in prompts if row["name"] == "village")
+    village["receiver_expression"] = "home.area office-region"
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties", prompts)
+
+
+def address_picker_with_dormant_subscription(authoring, app_id):
+    address_picker_with_two_topics(authoring, app_id)
+    prompts = _modules(authoring, app_id)[0]["search_config"]["properties"]
+    village = next(row for row in prompts if row["name"] == "village")
+    village["receiver_expression"] = "absent.department nobody-constructor"
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties", prompts)
+
+
+def address_picker_and_shared_choice(authoring, app_id):
+    address_picker_and_two_receivers(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home-region")
+
+
 def address_picker_and_single_choice(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select1")
+
+
+@changes_lookup_data
+def address_picker_positional_choice_values(authoring, app_id):
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow
+
+    address_picker_and_single_choice(authoring, app_id)
+    with authoring.step("variant:positional-address-keys", b"districts"):
+        table = LookupTable.objects.get(domain=authoring.state.domain, tag="districts")
+        rows = list(LookupTableRow.objects.filter(domain=authoring.state.domain, table=table).order_by("sort_key", "id"))
+        assert len(rows) == 2
+        for i, row in enumerate(rows):
+            row.fields["id"] = [Field(value=str(i), properties={})]
+            row.save()
 
 
 def address_picker_and_receiver_without_component(authoring, app_id):
     """The Village field subscribes to the existing picker but names no address part."""
     _address_picker_for_lookup(authoring, app_id, "select")
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home")
+
+
+def address_picker_with_browser_control_subscription(authoring, app_id):
+    _address_picker_for_lookup(authoring, app_id, "select")
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home textchange-region")
 
 
 def address_picker_and_unmatched_receiver_topic(authoring, app_id):
@@ -845,6 +916,17 @@ def search_text_prompt_with_prefix_in_web_apps_results_list(authoring, app_id):
                  "concat('Answer: ', instance('search-input:results')/input/field[@name = 'village'])")
 
 
+def search_wrapped_date_prompt_in_web_apps_results_list(authoring, app_id):
+    """Show the date Search submitted, including its explicit text conversion."""
+    _set_each(
+        authoring,
+        app_id,
+        ("/cloudcare_enabled", True),
+        ("/modules/0/case_details/short/columns/1/field",
+         "string(instance('search-input:results')/input/field[@name = 'dob'])"),
+    )
+
+
 def search_text_prompt_in_web_apps_results_list(authoring, app_id):
     """The ordinary standalone Results list displays its submitted text answer."""
     _set_each(
@@ -861,3 +943,27 @@ def search_wrapped_text_prompt_in_web_apps_results_list(authoring, app_id):
     search_text_prompt_in_web_apps_results_list(authoring, app_id)
     ops.set_json(authoring, app_id, "/modules/0/case_details/short/columns/1/field",
                  "string(instance('search-input:results')/input/field[@name = 'village'])")
+
+
+def leave_out_code_guarded_twice_in_the_other_order(authoring, app_id):
+    """Referrals' excluded field ``omit_code`` given the filter row Nova writes for a whole number of months between
+    quote marks, so Nova's search guards its answer twice (both kinds of quote mark, a whole number), and a check with
+    no message that holds those two guards in the other order."""
+    answer = _answer("omit_code")
+    quoted = f"if(contains({answer}, '\"'), concat(\"'\", {answer}, \"'\"), concat('\"', {answer}, '\"'))"
+    row = (
+        f"if(count({answer}), if(contains({answer}, \"'\") and contains({answer}, '\"') or not(number({answer}) ="
+        f" floor(number({answer}))), 'match-none()', concat(\"date_opened = date-add('2026-01-31', 'months',"
+        f" (double(\", {quoted}, ')', '', '))')), 'match-all()')"
+    )
+    quotes = f"not(count({answer}) and contains({answer}, \"'\") and contains({answer}, '\"'))"
+    whole = f"not(count({answer}) and not(number({answer}) = floor(number({answer}))))"
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/3/search_config/default_properties/6/defaultValue", row),
+        (
+            "/modules/3/search_config/properties/3/validations",
+            [{"test": f"{whole} and {quotes}", "text": {}, "doc_type": "Assertion"}],
+        ),
+    )

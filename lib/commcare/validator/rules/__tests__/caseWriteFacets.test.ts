@@ -16,7 +16,10 @@ import {
 	own,
 	placementFixture,
 	read,
+	U,
 } from "@/lib/commcare/__tests__/placementFixture";
+import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
@@ -26,7 +29,7 @@ import {
 	placementIneligibilitySentence,
 	proseText,
 } from "@/lib/domain";
-import { concat, literal, term } from "@/lib/domain/expression/builders";
+import { concat, eq, literal, term } from "@/lib/domain/expression/builders";
 import { expandDoc } from "../../../expander";
 import type { ValidationError, ValidationErrorCode } from "../../errors";
 import { runValidation } from "../../runner";
@@ -174,7 +177,7 @@ describe("CASE_WRITE_VIA_INVALID", () => {
 			const [finding] = findings(doc, "CASE_WRITE_VIA_INVALID");
 			expect(finding?.details?.reason).toBe("target");
 			expect(finding?.message).toBe(
-				"A change can save through a parent or host from this form's own case or its first manually chosen case. You can add a change for the connected case directly.",
+				"A change can save through a link from the form’s own case, an independently chosen case, or a case the form opens automatically. You can add a change for the connected case directly.",
 			);
 		}
 	});
@@ -386,21 +389,18 @@ describe("the worker's record as a target", () => {
 		);
 	});
 
-	it("refuses a second update of the worker's record", () => {
+	it("allows several direct updates of the worker’s record", () => {
 		const { doc } = fixture("followup", {
-			operations: () => [own(), workerUpdate("me"), workerUpdate("me_again")],
+			operations: () => [
+				own(),
+				workerUpdate("me", { condition: read("flag") }),
+				workerUpdate("me_again"),
+			],
 		});
-		const [finding] = findings(doc, "CASE_OPERATION_TARGET_INVALID");
-		expect(finding?.details).toMatchObject({
-			reason: "worker-record-twice",
-			operationUuid: OP("me_again"),
-		});
-		expect(finding?.message).toBe(
-			"This form already saves to the worker's record in “me”. You can add these saves there.",
-		);
+		expect(findings(doc, "CASE_OPERATION_TARGET_INVALID")).toEqual([]);
 	});
 
-	it("refuses changing the worker owner while allowing a root condition", () => {
+	it("accepts a guarded owner update on the submitting worker's record", () => {
 		const { doc } = fixture("followup", {
 			operations: () => [
 				own(),
@@ -410,21 +410,11 @@ describe("the worker's record as a target", () => {
 				}),
 			],
 		});
-		expect(
-			findings(doc, "CASE_OPERATION_TARGET_INVALID").map(
-				(finding) => finding.message,
-			),
-		).toEqual([
-			"The worker's record can only be updated, so “me” can't change its owner.",
-		]);
-		expect(
-			findings(doc, "CASE_OPERATION_TARGET_INVALID").map(userFacingError),
-		).toEqual([
-			"The worker's record can only be updated, so \"me\" can't change its owner.",
-		]);
+		expect(findings(doc, "CASE_OPERATION_TARGET_INVALID")).toEqual([]);
+		expect(findings(doc, "CASE_OPERATION_OWNER_CONDITION_INVALID")).toEqual([]);
 	});
 
-	it("refuses a save to a worker detail the app doesn't declare", () => {
+	it("accepts a worker case property separate from the profile declarations", () => {
 		const { doc } = fixture("followup", {
 			operations: () => [
 				own(),
@@ -433,11 +423,7 @@ describe("the worker's record as a target", () => {
 				}),
 			],
 		});
-		const [finding] = findings(doc, "USERCASE_WRITE_UNDECLARED_PROPERTY");
-		expect(finding?.details).toMatchObject({
-			property: "nickname",
-			operationUuid: OP("me"),
-		});
+		expect(findings(doc, "CASE_OPERATION_TARGET_INVALID")).toEqual([]);
 		expect(findings(doc, "CASE_OPERATION_RESERVED_CASE_TYPE")).toEqual([]);
 		expect(findings(doc, "CASE_OPERATION_UNKNOWN_PROPERTY")).toEqual([]);
 	});
@@ -450,5 +436,148 @@ describe("the worker's record as a target", () => {
 			],
 		});
 		expect(findings(doc, "CASE_OPERATION_RESERVED_CASE_TYPE")).not.toEqual([]);
+	});
+});
+
+// Each refusal of a later owner tells the author its own cause and what to
+// change, never a sentence two causes share.
+describe("a later owner on a new case", () => {
+	const create = (extra: Parameters<typeof childCreate>[2]) =>
+		childCreate("kid", "survey", {
+			owner: term(literal("team-01")),
+			writes: [{ property: "age", value: read("age") }],
+			...extra,
+		});
+
+	it("names the form a later owner needs", () => {
+		const { doc } = fixture("survey", {
+			operations: () => [
+				create({
+					links: [],
+					repeat: "kids",
+					ownerAfterCreate: { value: read("kid_name") },
+				}),
+			],
+		});
+		const refusals = findings(doc, "CASE_OPERATION_OWNER_CONDITION_INVALID");
+		expect(refusals.map((finding) => finding.details?.reason)).toEqual([
+			"standalone-fresh-create",
+		]);
+		expect(refusals.map((finding) => finding.details?.cause)).toEqual([
+			"repeat",
+		]);
+		expect(userFacingError(refusals[0])).toBe(
+			"Changing the owner after creation works only on a case the form makes once, outside a repeat. You can remove the owner change, or make the case outside the repeat.",
+		);
+	});
+
+	it.each([
+		[
+			"an ID from a question",
+			{ target: { kind: "new", idFrom: U("name") } },
+			"case-id",
+			"Changing the owner after creation works only on a case whose ID CommCare makes. You can remove the owner change, or the question or calculation that gives the case ID.",
+		],
+		[
+			"an owner condition",
+			{ ownerCondition: eq(read("status"), literal("yes")) },
+			"owner-setting",
+			"Changing the owner after creation works only beside an initial owner the change always saves. You can remove the owner change, or the initial owner's condition and its only-when-changed setting.",
+		],
+	])("names %s as the cause", (_, extra, cause, sentence) => {
+		const { doc } = fixture("survey", {
+			operations: () => [
+				create({
+					links: [],
+					ownerAfterCreate: { value: read("tags") },
+					...extra,
+				} as Parameters<typeof childCreate>[2]),
+			],
+		});
+		const refusals = findings(
+			doc,
+			"CASE_OPERATION_OWNER_CONDITION_INVALID",
+		).filter((finding) => finding.details?.reason !== "missing-owner");
+		expect(refusals.map((finding) => finding.details?.cause)).toEqual([cause]);
+		expect(userFacingError(refusals[0])).toBe(sentence);
+	});
+
+	it("names Save to Case for a later owner saved there in CommCare HQ", () => {
+		const { doc } = fixture("survey", {
+			operations: () => [
+				create({
+					links: [],
+					ownerAfterCreate: {
+						value: read("tags"),
+						nativeUpdate: { position: 1 },
+					},
+				}),
+			],
+		});
+		const refusals = findings(doc, "CASE_OPERATION_OWNER_CONDITION_INVALID");
+		expect(refusals.map((finding) => finding.details?.reason)).toEqual([
+			"save-to-case",
+		]);
+		expect(userFacingError(refusals[0])).toBe(
+			"This owner change after creation came from CommCare HQ's Save to Case, so it works only while this change stays a Save to Case change. You can remove the owner change.",
+		);
+	});
+
+	it("names the question an unchanged later owner needs", () => {
+		const { doc } = fixture("survey", {
+			operations: () => [
+				create({
+					links: [],
+					ownerAfterCreate: {
+						value: read("tags"),
+						keepOwnerTextAfterWrites: true,
+					},
+				}),
+			],
+		});
+		const refusals = findings(doc, "CASE_OPERATION_OWNER_CONDITION_INVALID");
+		expect(refusals.map((finding) => finding.details?.reason)).toEqual([
+			"keep-owner-text",
+		]);
+		expect(userFacingError(refusals[0])).toBe(
+			"This owner change after creation keeps the exact text of the question the case name reads. That works while the question is a Text question outside any group and the change saves at least one property. You can choose another question for the owner change or for the case name.",
+		);
+	});
+
+	// The sentence's next step works: an edit that points the later owner at
+	// another question asks for an ordinary later owner, which the gate admits,
+	// while an edit that keeps the shared question keeps the exact text.
+	it.each([
+		["points the later owner at another question", "status", false],
+		["keeps the shared question", "name", true],
+	])("an edit that %s", (_, question, keeps) => {
+		const shared = create({
+			links: [],
+			ownerAfterCreate: { value: read("name"), keepOwnerTextAfterWrites: true },
+		});
+		const { doc, formUuid } = fixture("survey", {
+			operations: () => [shared],
+		});
+		expect(findings(doc, "CASE_OPERATION_OWNER_CONDITION_INVALID")).toEqual([]);
+		const current = doc.forms[formUuid]?.caseOperations?.[0];
+		if (current?.action !== "create" || current.ownerAfterCreate === undefined)
+			throw new Error("The fixture holds the shared later owner.");
+		const plan = planCaseOperationUpdate(doc, formUuid, {
+			...current,
+			owner: term(literal("team-02")),
+			ownerAfterCreate: { ...current.ownerAfterCreate, value: read(question) },
+		});
+		if (!plan.ok) throw new Error(plan.reason);
+		const verdict = mutationCommitVerdict(
+			doc,
+			plan.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const saved = verdict.nextDoc.forms[formUuid]?.caseOperations?.[0];
+		expect(
+			saved?.action === "create" &&
+				saved.ownerAfterCreate?.keepOwnerTextAfterWrites === true,
+		).toBe(keeps);
 	});
 });

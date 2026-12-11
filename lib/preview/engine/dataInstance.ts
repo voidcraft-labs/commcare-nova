@@ -2,12 +2,20 @@ import {
 	fieldBindType,
 	fieldKindBindType,
 } from "@/lib/commcare/xform/bindType";
+import { PREVIEW_CAPTURE_NAME_ATTRIBUTE } from "@/lib/commcare/xform/captureUrlNode";
 import {
 	activityWireContent,
 	CONNECT_BLOCK_SHAPES,
 } from "@/lib/commcare/xform/connectActivity";
 import type { XFormDataRootRuntimeAttributes } from "@/lib/commcare/xform/dataRootAttributes";
-import type { Field } from "@/lib/domain";
+import { formMetaNames } from "@/lib/commcare/xform/metaNames";
+import type { Field, Uuid } from "@/lib/domain";
+import { isCaptureFieldKind } from "@/lib/domain";
+import {
+	FORM_METADATA_ROLES,
+	type FormMetadataRole,
+	isFormMetadataClock,
+} from "@/lib/domain/expression/formMetadata";
 import { wireTimeOfDay } from "@/lib/domain/temporalValues";
 import type {
 	XPathInstance,
@@ -104,18 +112,27 @@ function restoreCalculatedScalar(
 		: value;
 }
 
-interface XPathTemplateNode {
+export interface XPathTemplateNode {
 	readonly name: string;
 	/** The path segment the engine keys the node's values by, where it
 	 * differs from its element name: a query repeat's wrapper is named apart
 	 * from its rows and keyed by the repeat's own path. */
 	readonly pathName?: string;
+	/** A generated duplicate sibling has its own fixed storage segment. */
+	readonly fixedStorageOccurrence?: true;
+	/** A physical query repeat row occupies the wrapper's slot in Nova's answer store. */
+	readonly storageAtParent?: true;
+	/** Count-placement query identities are elements backed by the same
+	 * captured row and wrapper state as model iteration's attributes. */
+	readonly parentAttribute?: "ids" | "count" | "current_index" | "id" | "index";
 	/** A query repeat's wrapper, whose `@current_index` counts the relevant
 	 * rows beside it. */
 	readonly queryWrapper?: true;
 	/** The data type Core gives the node, which decides how it reads. */
 	readonly answerType: CoreAnswerType;
 	readonly initialText?: string;
+	/** The generated question companion's bind follows this sibling. */
+	readonly relevantSibling?: string;
 	readonly repeat: boolean;
 	readonly children: readonly XPathTemplateNode[];
 	readonly attributes?: Readonly<Record<string, string>>;
@@ -137,6 +154,7 @@ interface XPathTemplateNode {
 export interface DataInstanceSnapshot {
 	readonly values: readonly (readonly [string, string])[];
 	readonly counts: readonly (readonly [string, number])[];
+	readonly generatedRelevance?: readonly (readonly [string, boolean])[];
 	readonly calculatedScalars: readonly (readonly [
 		string,
 		CalculatedScalarSnapshot,
@@ -150,6 +168,7 @@ export interface DataInstanceSnapshot {
 export class DataInstance {
 	private data = new Map<string, string>();
 	private counts = new Map<string, number>();
+	private generatedRelevance = new Map<string, boolean>();
 	/** Hidden calculations retain Core's number, boolean or Date answer type
 	 * even though the UI and submission answer store use text. */
 	private calculatedScalars = new Map<string, CalculatedScalar>();
@@ -160,12 +179,18 @@ export class DataInstance {
 		string,
 		Readonly<Record<string, string>>
 	>();
+	private metadataTemplate?: XPathTemplateNode;
 	private xpathTemplate: readonly XPathTemplateNode[] = [];
 	private activityShapes = new Map<
 		string,
 		(typeof CONNECT_BLOCK_SHAPES)[keyof typeof CONNECT_BLOCK_SHAPES]
 	>();
 	private boundActivityLeaves = new Set<string>();
+	private countCarrierPaths = new Set<string>();
+
+	hasCountCarrier(path: string): boolean {
+		return this.countCarrierPaths.has(stripIndices(path));
+	}
 
 	/** Every generated element inherits its activity's relevance at this particular repeat row. */
 	addActivityRelevance(relevance: Map<string, boolean>): void {
@@ -216,6 +241,9 @@ export class DataInstance {
 			),
 			counts: [...this.counts],
 			attributes: [...this.elementAttributes],
+			...(this.generatedRelevance.size > 0 && {
+				generatedRelevance: [...this.generatedRelevance],
+			}),
 		});
 	}
 
@@ -228,6 +256,7 @@ export class DataInstance {
 			]),
 		);
 		this.counts = new Map(snapshot.counts);
+		this.generatedRelevance = new Map(snapshot.generatedRelevance);
 		this.elementAttributes = new Map(structuredClone(snapshot.attributes));
 	}
 
@@ -246,8 +275,15 @@ export class DataInstance {
 	refreshTemplate(
 		tree: readonly FieldTreeNode[],
 		bindTypeOf: FieldBindTypeOf = kindBindType,
+		countCarriers: ReadonlyMap<Uuid, string> = new Map(),
 	): void {
-		this.xpathTemplate = xpathTemplateFromFields(tree, bindTypeOf);
+		this.xpathTemplate = xpathTemplateFromFields(
+			tree,
+			bindTypeOf,
+			countCarriers,
+		);
+		const previousCounts = this.countCarrierPaths;
+		this.countCarrierPaths = new Set();
 		const priorActivityLeaves = this.boundActivityLeaves;
 		this.activityShapes.clear();
 		this.boundActivityLeaves = new Set();
@@ -255,6 +291,9 @@ export class DataInstance {
 		const walk = (nodes: readonly FieldTreeNode[], prefix: string): void => {
 			for (const node of nodes) {
 				const path = `${prefix}/${node.field.id}`;
+				const carrier = countCarriers.get(node.field.uuid);
+				if (carrier !== undefined)
+					this.countCarrierPaths.add(`${prefix}/${carrier}`);
 				if (node.field.kind === "connect_activity") {
 					const content = activityWireContent(node.field.activity);
 					const shape = CONNECT_BLOCK_SHAPES[content.block];
@@ -272,12 +311,13 @@ export class DataInstance {
 			}
 		};
 		walk(tree, this.rootPath);
-		if (priorActivityLeaves.size > 0) {
+		if (priorActivityLeaves.size > 0 || previousCounts.size > 0) {
 			for (const path of this.data.keys()) {
 				const leaf = stripIndices(path);
 				if (
-					priorActivityLeaves.has(leaf) &&
-					!this.boundActivityLeaves.has(leaf)
+					(priorActivityLeaves.has(leaf) &&
+						!this.boundActivityLeaves.has(leaf)) ||
+					(previousCounts.has(leaf) && !this.countCarrierPaths.has(leaf))
 				)
 					this.delete(path);
 			}
@@ -304,9 +344,10 @@ export class DataInstance {
 		tree: FieldTreeNode[],
 		prefix = this.rootPath,
 		bindTypeOf: FieldBindTypeOf = kindBindType,
+		countCarriers?: ReadonlyMap<Uuid, string>,
 	): void {
 		if (prefix === this.rootPath) {
-			this.refreshTemplate(tree, bindTypeOf);
+			this.refreshTemplate(tree, bindTypeOf, countCarriers);
 		}
 		for (const node of tree) {
 			const f = node.field;
@@ -327,15 +368,48 @@ export class DataInstance {
 		}
 	}
 
+	/** Add the same generated metadata subtree that HQ appends to the form. */
+	setFormMetadata(
+		withLocation: boolean,
+		values: Readonly<Partial<Record<FormMetadataRole, string>>>,
+	): void {
+		this.metadataTemplate = withLocation
+			? META_WITH_LOCATION_TEMPLATE
+			: META_TEMPLATE;
+		for (const [role, value] of Object.entries(values))
+			this.set(this.formMetadataPath(role as FormMetadataRole), value);
+		if (!withLocation) this.delete(this.formMetadataPath("location"));
+	}
+
+	formMetadataPath(role: FormMetadataRole): string {
+		return `${this.rootPath}/meta/${formMetaNames[role]}`;
+	}
+
 	/** Structural view consumed by the nodeset-aware XPath evaluator. */
 	asXPathInstance(
 		isRelevant: (path: string) => boolean = () => true,
 	): XPathInstance {
 		return new FormXPathInstance(
 			this,
-			this.xpathTemplate,
+			this.metadataTemplate === undefined
+				? this.xpathTemplate
+				: [...this.xpathTemplate, this.metadataTemplate],
 			isRelevant,
 			this.rootAttributes,
+			false,
+		);
+	}
+
+	asDeviceXPathInstance(
+		template: readonly XPathTemplateNode[],
+		isRelevant: (path: string) => boolean,
+	): XPathInstance & { contextAt(path: string): XPathNode | undefined } {
+		return new FormXPathInstance(
+			this,
+			template,
+			isRelevant,
+			this.rootAttributes,
+			true,
 		);
 	}
 
@@ -367,6 +441,15 @@ export class DataInstance {
 		this.calculatedScalars.delete(path);
 		this.counts.delete(path);
 		this.elementAttributes.delete(path);
+		this.generatedRelevance.delete(path);
+	}
+
+	setGeneratedRelevance(path: string, relevant: boolean): void {
+		this.generatedRelevance.set(path, relevant);
+	}
+
+	isGeneratedRelevant(path: string): boolean {
+		return this.generatedRelevance.get(path) !== false;
 	}
 
 	/** Replace the runtime attributes for one concrete element occurrence. */
@@ -438,6 +521,9 @@ export class DataInstance {
 			}
 		}
 
+		for (const key of this.generatedRelevance.keys())
+			if (key.startsWith(prefix)) this.generatedRelevance.delete(key);
+
 		// Renumber higher indices
 		for (let i = index + 1; i < count; i++) {
 			const oldPrefix = `${repeatPath}[${i}]/`;
@@ -467,6 +553,14 @@ export class DataInstance {
 				const attributes = this.elementAttributes.get(key) ?? {};
 				this.elementAttributes.delete(key);
 				this.elementAttributes.set(newPrefix.slice(0, -1) + suffix, attributes);
+			}
+			for (const [key, relevant] of this.generatedRelevance) {
+				if (!key.startsWith(oldPrefix)) continue;
+				this.generatedRelevance.delete(key);
+				this.generatedRelevance.set(
+					newPrefix + key.slice(oldPrefix.length),
+					relevant,
+				);
 			}
 		}
 
@@ -503,6 +597,9 @@ export class DataInstance {
 					this.elementAttributes.delete(key);
 				}
 			}
+			for (const key of this.generatedRelevance.keys())
+				if (key.startsWith(`${repeatPath}[`))
+					this.generatedRelevance.delete(key);
 			this.counts.set(repeatPath, 0);
 			return;
 		}
@@ -540,17 +637,28 @@ export class DataInstance {
 			scalar: this.calculatedScalars.get(from),
 			count: this.counts.get(from),
 			attributes: this.elementAttributes.get(from),
+			relevance: this.generatedRelevance.get(from),
 		}));
 		for (const { from } of snapshots) {
 			this.data.delete(from);
 			this.calculatedScalars.delete(from);
 			this.counts.delete(from);
 			this.elementAttributes.delete(from);
+			this.generatedRelevance.delete(from);
 		}
-		for (const { to, hasData, value, scalar, count, attributes } of snapshots) {
+		for (const {
+			to,
+			hasData,
+			value,
+			scalar,
+			count,
+			attributes,
+			relevance,
+		} of snapshots) {
 			if (to === null) continue;
 			if (hasData) this.set(to, value, scalar);
 			if (count !== undefined) this.counts.set(to, count);
+			if (relevance !== undefined) this.generatedRelevance.set(to, relevance);
 			if (attributes !== undefined) {
 				this.elementAttributes.set(to, attributes);
 			}
@@ -667,6 +775,7 @@ function activityChildren(
 function xpathTemplateFromFields(
 	tree: readonly FieldTreeNode[],
 	bindTypeOf: FieldBindTypeOf,
+	countCarriers: ReadonlyMap<Uuid, string>,
 ): readonly XPathTemplateNode[] {
 	return tree.flatMap((node): XPathTemplateNode[] => {
 		const query =
@@ -678,10 +787,25 @@ function xpathTemplateFromFields(
 			children:
 				node.field.kind === "connect_activity"
 					? activityChildren(node.field)
-					: xpathTemplateFromFields(node.children ?? [], bindTypeOf),
+					: xpathTemplateFromFields(
+							node.children ?? [],
+							bindTypeOf,
+							countCarriers,
+						),
 			...(query ? { attributes: { id: "", index: "" } } : {}),
+			...(isCaptureFieldKind(node.field.kind) && {
+				attributes: { [PREVIEW_CAPTURE_NAME_ATTRIBUTE]: "" },
+			}),
 		};
-		if (!query) return [own];
+		if (!query) {
+			const carrier = countCarriers.get(node.field.uuid);
+			return carrier === undefined
+				? [own]
+				: [
+						own,
+						{ name: carrier, answerType: "int", repeat: false, children: [] },
+					];
+		}
 		return [
 			{
 				name: previewQueryWrapperName(node.field.id),
@@ -697,6 +821,24 @@ function xpathTemplateFromFields(
 	});
 }
 
+function formMetadataTemplate(withLocation: boolean): XPathTemplateNode {
+	return {
+		name: "meta",
+		answerType: "untyped",
+		repeat: false,
+		children: FORM_METADATA_ROLES.filter(
+			(role) => withLocation || role !== "location",
+		).map((role) => ({
+			name: formMetaNames[role],
+			answerType: isFormMetadataClock(role) ? "datetime" : "untyped",
+			repeat: false,
+			children: [],
+		})),
+	};
+}
+const META_TEMPLATE = formMetadataTemplate(false);
+const META_WITH_LOCATION_TEMPLATE = formMetadataTemplate(true);
+
 class FormXPathInstance implements XPathInstance {
 	readonly id = null;
 	private readonly rootNode: FormXPathNode;
@@ -706,6 +848,7 @@ class FormXPathInstance implements XPathInstance {
 		template: readonly XPathTemplateNode[],
 		readonly relevance: (path: string) => boolean,
 		rootAttributes: Readonly<Record<string, string>>,
+		readonly physicalPaths = false,
 	) {
 		this.rootNode = new FormXPathNode({
 			instance: this,
@@ -727,6 +870,10 @@ class FormXPathInstance implements XPathInstance {
 	root(): XPathNode {
 		return this.rootNode;
 	}
+
+	contextAt(path: string): XPathNode | undefined {
+		return this.rootNode.atStoragePath(path);
+	}
 }
 
 class FormXPathNode implements XPathNode {
@@ -734,10 +881,12 @@ class FormXPathNode implements XPathNode {
 	readonly kind = "element" as const;
 	readonly name: string;
 	readonly path: string;
+	readonly storagePath: string;
 	readonly multiplicity: number;
 	private readonly instance: FormXPathInstance;
 	private readonly template?: XPathTemplateNode;
 	private readonly childTemplates: readonly XPathTemplateNode[];
+	private readonly duplicateChildNames: ReadonlySet<string>;
 	private readonly attributeSpecs: Readonly<Record<string, string>>;
 	private readonly parentNode?: FormXPathNode;
 
@@ -745,6 +894,7 @@ class FormXPathNode implements XPathNode {
 		instance: FormXPathInstance;
 		name: string;
 		path: string;
+		storagePath?: string;
 		multiplicity: number;
 		template?: XPathTemplateNode;
 		children?: readonly XPathTemplateNode[];
@@ -754,9 +904,13 @@ class FormXPathNode implements XPathNode {
 		this.instance = args.instance;
 		this.name = args.name;
 		this.path = args.path;
+		this.storagePath = args.storagePath ?? args.path;
 		this.multiplicity = args.multiplicity;
 		this.template = args.template;
 		this.childTemplates = args.children ?? args.template?.children ?? [];
+		this.duplicateChildNames = args.instance.physicalPaths
+			? duplicateTemplateNames(this.childTemplates)
+			: EMPTY_DUPLICATE_CHILD_NAMES;
 		this.attributeSpecs = args.attributes ?? args.template?.attributes ?? {};
 		this.parentNode = args.parent;
 	}
@@ -764,10 +918,15 @@ class FormXPathNode implements XPathNode {
 	value(): XPathValue {
 		if (this.template === undefined || this.childTemplates.length > 0)
 			return "";
+		const attribute = this.template.parentAttribute;
 		const raw =
-			this.instance.data.get(this.path) ?? this.template.initialText ?? "";
+			(attribute === undefined
+				? this.instance.data.get(this.storagePath)
+				: this.parentNode?.attributeValue(attribute)) ??
+			this.template.initialText ??
+			"";
 		return (
-			this.instance.data.calculatedScalar(this.path) ??
+			this.instance.data.calculatedScalar(this.storagePath) ??
 			answerXPathValue(this.template.answerType, raw)
 		);
 	}
@@ -777,64 +936,115 @@ class FormXPathNode implements XPathNode {
 	}
 
 	children(name?: string): readonly XPathNode[] {
-		const result: XPathNode[] = [];
+		return this.childNodes(name, false);
+	}
+
+	private childNodes(
+		name: string | undefined,
+		schemaOnly: boolean,
+	): FormXPathNode[] {
+		const result: FormXPathNode[] = [];
+		const positions =
+			this.duplicateChildNames.size > 0 ? new Map<string, number>() : undefined;
 		for (const template of this.childTemplates) {
 			if (name !== undefined && name !== "*" && template.name !== name)
 				continue;
-			const unindexedPath =
-				this.path === "/"
-					? `/${template.pathName ?? template.name}`
-					: `${this.path}/${template.pathName ?? template.name}`;
-			const count = template.repeat
-				? this.instance.data.getRepeatCount(unindexedPath)
-				: 1;
+			const valuePath = template.storageAtParent
+				? this.storagePath
+				: joinInstancePath(
+						this.storagePath,
+						template.pathName ?? template.name,
+					);
+			const count =
+				template.repeat && !schemaOnly
+					? this.instance.data.getRepeatCount(valuePath)
+					: 1;
 			for (let index = 0; index < count; index += 1) {
-				result.push(this.childNode(template, unindexedPath, index));
+				const duplicated = this.duplicateChildNames.has(template.name);
+				const position = duplicated
+					? (positions?.get(template.name) ?? 0)
+					: index;
+				result.push(
+					this.childNode(template, valuePath, {
+						physical: template.repeat || duplicated ? position : undefined,
+						storage: template.repeat
+							? index
+							: duplicated && !template.fixedStorageOccurrence
+								? position
+								: undefined,
+					}),
+				);
+				if (duplicated) positions?.set(template.name, position + 1);
 			}
 		}
 		return result;
 	}
 
 	templateChildren(name?: string): readonly XPathNode[] {
-		return this.childTemplates
-			.filter(
-				(template) =>
-					name === undefined || name === "*" || template.name === name,
-			)
-			.map((template) => {
-				const unindexedPath =
-					this.path === "/"
-						? `/${template.pathName ?? template.name}`
-						: `${this.path}/${template.pathName ?? template.name}`;
-				return this.childNode(template, unindexedPath, 0);
-			});
+		return this.childNodes(name, true);
 	}
 
 	attributes(name?: string): readonly XPathNode[] {
-		return Object.entries({
-			...this.attributeSpecs,
-			...this.instance.data.elementAttributesAt(this.path),
-			...(this.template?.queryWrapper
-				? {
-						current_index: String(
-							this.instance.data.relevantRowCount(this.path, (path) =>
-								this.instance.relevance(path),
-							),
+		const names = this.instance.physicalPaths
+			? Object.keys(this.attributeSpecs)
+			: [
+					...new Set([
+						...Object.keys(this.attributeSpecs),
+						...Object.keys(
+							this.instance.data.elementAttributesAt(this.storagePath),
 						),
-					}
-				: {}),
-		})
-			.filter(([attributeName]) =>
+						...(this.template?.queryWrapper ? ["current_index"] : []),
+					]),
+				];
+		return names
+			.filter((attributeName) =>
 				name === undefined || name === "*" ? true : attributeName === name,
 			)
 			.map(
-				([attributeName, value]) =>
+				(attributeName) =>
 					new FormXPathAttributeNode({
 						parent: this,
 						name: attributeName,
-						value,
+						value:
+							this.instance.data.calculatedScalar(
+								`${this.storagePath}/@${attributeName}`,
+							) ??
+							this.attributeValue(attributeName) ??
+							"",
 					}),
 			);
+	}
+
+	private attributeValue(name: string): string | undefined {
+		if (name === "current_index" && this.template?.queryWrapper)
+			return String(
+				this.instance.data.relevantRowCount(
+					this.storagePath,
+					this.instance.relevance,
+				),
+			);
+		return (
+			this.instance.data.get(`${this.storagePath}/@${name}`) ??
+			this.instance.data.elementAttributesAt(this.storagePath)[name] ??
+			this.attributeSpecs[name]
+		);
+	}
+
+	atStoragePath(path: string): XPathNode | undefined {
+		if (this.storagePath === path) return this;
+		if (path.startsWith(`${this.storagePath}/@`))
+			return this.attributes(path.slice(this.storagePath.length + 2))[0];
+		if (
+			this.storagePath !== "/" &&
+			!path.startsWith(`${this.storagePath}/`) &&
+			!path.startsWith(`${this.storagePath}[`)
+		)
+			return undefined;
+		for (const child of this.childNodes(undefined, false)) {
+			const found = child.atStoragePath(path);
+			if (found !== undefined) return found;
+		}
+		return undefined;
 	}
 
 	templateAttributes(name?: string): readonly XPathNode[] {
@@ -856,23 +1066,68 @@ class FormXPathNode implements XPathNode {
 	}
 
 	isRelevant(): boolean {
-		return this.path === "/" || this.instance.relevance(this.path);
+		const sibling = this.template?.relevantSibling;
+		const path =
+			sibling === undefined || this.parentNode === undefined
+				? this.storagePath
+				: joinInstancePath(this.parentNode.storagePath, sibling);
+		if (this.path === "/") return true;
+		return (
+			this.instance.relevance(path) &&
+			this.instance.data.isGeneratedRelevant(this.storagePath) &&
+			(!this.instance.physicalPaths || this.parentNode?.isRelevant() !== false)
+		);
 	}
 
 	private childNode(
 		template: XPathTemplateNode,
-		unindexedPath: string,
-		index: number,
+		valuePath: string,
+		index: { readonly physical?: number; readonly storage?: number },
 	): FormXPathNode {
+		const path = this.instance.physicalPaths
+			? joinInstancePath(this.path, template.name)
+			: valuePath;
 		return new FormXPathNode({
 			instance: this.instance,
 			name: template.name,
-			path: template.repeat ? `${unindexedPath}[${index}]` : unindexedPath,
-			multiplicity: template.repeat ? index : 0,
+			path: index.physical === undefined ? path : `${path}[${index.physical}]`,
+			storagePath:
+				index.storage === undefined
+					? valuePath
+					: `${valuePath}[${index.storage}]`,
+			multiplicity: index.physical ?? 0,
 			template,
 			parent: this,
 		});
 	}
+}
+
+const EMPTY_DUPLICATE_CHILD_NAMES: ReadonlySet<string> = new Set();
+
+const duplicateNamesByTemplate = new WeakMap<
+	readonly XPathTemplateNode[],
+	ReadonlySet<string>
+>();
+
+/** JavaRosa numbers siblings with the same local name even when no repeat
+ * control owns them. HQ can append these alongside authored case blocks. */
+function duplicateTemplateNames(
+	nodes: readonly XPathTemplateNode[],
+): ReadonlySet<string> {
+	const known = duplicateNamesByTemplate.get(nodes);
+	if (known !== undefined) return known;
+	const seen = new Set<string>();
+	const duplicates = new Set<string>();
+	for (const { name } of nodes) {
+		if (seen.has(name)) duplicates.add(name);
+		seen.add(name);
+	}
+	duplicateNamesByTemplate.set(nodes, duplicates);
+	return duplicates;
+}
+
+function joinInstancePath(parent: string, name: string): string {
+	return parent === "/" ? `/${name}` : `${parent}/${name}`;
 }
 
 class FormXPathAttributeNode implements XPathNode {
@@ -882,12 +1137,12 @@ class FormXPathAttributeNode implements XPathNode {
 	readonly name: string;
 	readonly path: string;
 	private readonly parentNode: FormXPathNode;
-	private readonly scalar: string;
+	private readonly scalar: XPathValue;
 
 	constructor(args: {
 		readonly parent: FormXPathNode;
 		readonly name: string;
-		readonly value: string;
+		readonly value: XPathValue;
 	}) {
 		this.parentNode = args.parent;
 		this.name = args.name;

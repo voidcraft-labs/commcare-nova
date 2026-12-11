@@ -14,7 +14,6 @@ import {
 	isReadableTemporalValue,
 	paddedTimeOfDay,
 	storageDatetimeValue,
-	storageTimeValue,
 	storedWallClock,
 } from "@/lib/domain/temporalValues";
 import { viewerTimeZone } from "@/lib/preview/engine/caseDataBindingClient";
@@ -188,7 +187,7 @@ export function DateField({
 					}
 					onValueChange={onChange}
 					onBlur={(text) => {
-						onChange(storageTimeValue(parseClockTime(text) ?? text));
+						onChange(paddedTimeOfDay(parseClockTime(text) ?? text));
 						onBlur();
 					}}
 					aria-labelledby={labelledBy}

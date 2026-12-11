@@ -1,10 +1,11 @@
 import type { SyntaxNode, Tree } from "@lezer/common";
+import { orderedFixtureRows } from "@/lib/commcare/lookup/fixtureIteration";
 import {
 	JAVAROSA_PATH_INITIALIZERS,
 	pathInitializerStringArgument,
 } from "@/lib/commcare/xpath/functionCapabilities";
 import { parser } from "@/lib/commcare/xpath/parser";
-import { toBoolean, toNumber } from "./coerce";
+import { compareEqual, toBoolean, toNumber, xpathToString } from "./coerce";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
 import {
 	applyXPathBinaryOperation,
@@ -15,8 +16,12 @@ import {
 	isXPathCoreNull,
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
+	XPathFixtureIndexTypeError,
+	XPathInvalidCaseOpenedDateError,
+	XPathInvalidPathError,
 	type XPathNode,
 	XPathNodeSet,
+	XPathNodesetCardinalityError,
 	type XPathPathValidity,
 	type XPathRuntimeValue,
 } from "./runtimeValues";
@@ -389,6 +394,11 @@ function evalInvoke(
 		}
 		const instance = ctx.resolveXPathInstance(instanceId);
 		if (!instance) {
+			if (
+				instanceId === "search-input" ||
+				instanceId.startsWith("search-input:")
+			)
+				throw new XPathInvalidPathError(instanceId, true);
 			throw new Error(
 				`Unsupported XPath instance in Preview: instance('${instanceId}')`,
 			);
@@ -459,7 +469,13 @@ function evalInvoke(
 				throw new Error("Unable to evaluate position() on an empty reference.");
 			return first.multiplicity;
 		}
-		return ctx.position ?? ctx.contextNode?.multiplicity ?? 0;
+		if (ctx.position !== undefined) return ctx.position;
+		// Core reads the context reference's last step
+		// (`XPathPositionFunc.java::position`); a context with no node has
+		// none, and Core fails there.
+		if (ctx.contextNode === undefined)
+			throw new Error("position() has no row or node to count here.");
+		return ctx.contextNode.multiplicity;
 	}
 
 	const args = argNodes.map((arg) => evalNode(arg, source, ctx));
@@ -528,68 +544,78 @@ function evalStructuralPath(
 	if (!isXPathNodeSet(base)) {
 		throw new Error("XPath path root did not evaluate to a nodeset.");
 	}
-	const selected = step ? applyStructuralStep(base, step, source) : base;
-	return contextualizeAbsolutePathSelection(node, step, source, ctx, selected);
+	return step ? applyContextualPathStep(base, node, step, source, ctx) : base;
 }
 
-/**
- * JavaRosa contextualizes an unbound same-instance absolute reference against
- * the evaluating node. As the recursive path walk reaches a repeat shared by
- * the expression and its context, bind that step to the context's concrete
- * multiplicity. A predicate or explicit position on THIS step already binds
- * that level, so Core does not overwrite it and neither do we; an earlier
- * predicate must not suppress contextualization of a deeper unbound repeat.
- *
- * Exported for the async companion, which owns the same path walk whenever a
- * descendant invocation yields in the browser worker.
- */
-export function contextualizeAbsolutePathSelection(
-	node: SyntaxNode,
-	step: SyntaxNode | undefined,
+function pathRoot(node: SyntaxNode): SyntaxNode | undefined {
+	let root: SyntaxNode | undefined = node;
+	while (root !== undefined) {
+		if (
+			!T.Children.has(root.type) &&
+			root.type !== T.Filtered &&
+			root.firstChild?.type !== T.OpenParen
+		)
+			return root;
+		if (root.firstChild?.type === T.Slash) return root;
+		root = directExpressionChildren(root)[0];
+	}
+	return undefined;
+}
+
+/** Core fills in a wildcard from the evaluating reference while their named
+ * prefixes still match. The same prefix binds named steps to a repeat row.
+ * A predicate leaves its own multiplicity open, but cannot prevent a later
+ * unfiltered step from taking the evaluating row's position. */
+export function applyContextualPathStep(
+	base: XPathNodeSet,
+	path: SyntaxNode,
+	step: SyntaxNode,
 	source: string,
 	context: EvalContext,
-	selection: XPathNodeSet,
 ): XPathNodeSet {
-	const expression = source.slice(node.from, node.to).trimStart();
+	const syntax = source.slice(step.from, step.to);
+	const childName =
+		step.type === T.NameTest
+			? syntax
+			: step.type === T.AxisSpecified &&
+					syntax.split("::", 1)[0].trim() === "child"
+				? source.slice(step.getChild(T.NameTest.id)?.from ?? step.to, step.to)
+				: undefined;
+	if (childName === undefined) return applyStructuralStep(base, step, source);
+	const rootName = pathRoot(path)?.getChild(T.FunctionName.id);
+	const contextualNode =
+		rootName && source.slice(rootName.from, rootName.to) === "current"
+			? (context.originalContextNode ?? context.contextNode)
+			: context.contextNode;
+	const parent = base.candidates[0] ?? base.schemaNodes[0];
 	if (
-		!expression.startsWith("/") ||
-		node.parent?.type === T.Filtered ||
-		(step?.type !== T.NameTest &&
-			!(
-				step?.type === T.AxisSpecified &&
-				source.slice(step.from, step.to).split("::", 1)[0].trim() === "child"
-			))
-	) {
-		return selection;
-	}
-	const contextNode = context.contextNode;
+		!parent ||
+		!contextualNode ||
+		contextualNode.instanceId !== parent.instanceId
+	)
+		return selectChildren(base, childName);
+	const prefix = indexedPathSegments(parent.path);
+	const coordinates = indexedPathSegments(contextualNode.path);
+	const child = coordinates[prefix.length];
 	if (
-		contextNode === undefined ||
-		contextNode.instanceId !== null ||
-		selection.candidates.length === 0
-	) {
-		return selection;
-	}
+		!child ||
+		!prefix.every((segment, index) => segment.name === coordinates[index]?.name)
+	)
+		return selectChildren(base, childName);
+	const localName = child.name.startsWith("@")
+		? child.name.slice(1)
+		: child.name;
+	const selectedName = childName === "*" ? localName : childName;
+	const selected = selectChildren(base, selectedName);
+	return path.parent?.type === T.Filtered || selectedName !== child.name
+		? selected
+		: selectMultiplicity(selected, child.multiplicity ?? 0);
+}
 
-	const contextSegments = indexedPathSegments(contextNode.path);
-	const first = selection.candidates[0];
-	if (first === undefined) return selection;
-	const selectedSegments = indexedPathSegments(first.path);
-	if (
-		selectedSegments.length === 0 ||
-		selectedSegments.length > contextSegments.length ||
-		!selectedSegments.every(
-			(segment, index) => segment.name === contextSegments[index]?.name,
-		)
-	) {
-		return selection;
-	}
-
-	// Ancestor steps have already applied their own filters. An unbound
-	// child takes only this depth's multiplicity, even when a filtered
-	// ancestor kept rows other than the one the worker is currently in.
-	const multiplicity =
-		contextSegments[selectedSegments.length - 1].multiplicity ?? 0;
+function selectMultiplicity(
+	selection: XPathNodeSet,
+	multiplicity: number,
+): XPathNodeSet {
 	const bound = selection.candidates.filter(
 		(candidate) => candidate.multiplicity === multiplicity,
 	);
@@ -676,6 +702,10 @@ function selectParents(base: XPathNodeSet): XPathNodeSet {
 }
 
 function selectChildren(base: XPathNodeSet, name: string): XPathNodeSet {
+	// Core materializes a case's children together. Checking the schema or a
+	// case's id through an indexed predicate does not read the opening date.
+	if (base.candidates.some((node) => node.invalidCaseOpenedDate))
+		throw new XPathInvalidCaseOpenedDateError();
 	const nodes = base.candidates.flatMap((node) => [...node.children(name)]);
 	const schemaNodes = base.schemaNodes.flatMap((node) => [
 		...(node.templateChildren?.(name) ?? node.children(name)),
@@ -695,8 +725,13 @@ function selectAttributes(base: XPathNodeSet, name: string): XPathNodeSet {
 	const schemaNodes = base.schemaNodes.flatMap((node) => [
 		...(node.templateAttributes?.(name) ?? node.attributes(name)),
 	]);
-	const templateExists = base.schemaNodes.some((node) =>
-		node.hasAttributeTemplate(name),
+	// DataInstance.hasTemplatePathRec accepts a terminal attribute on a
+	// known element even when getAttribute returns null. CaseDataInstance
+	// instead checks its static case schema and requires a known attribute.
+	const templateExists = base.schemaNodes.some(
+		(node) =>
+			node.kind === "element" &&
+			(!node.strictAttributeTemplate || node.hasAttributeTemplate(name)),
 	);
 	return new XPathNodeSet(
 		nodes,
@@ -742,6 +777,165 @@ function hasStructuralContext(ctx: EvalContext): boolean {
 	);
 }
 
+/** TreeUtilities.tryBatchChildFetch compares a leading attribute predicate on a
+ * plain fixture before evaluating the remaining predicates for each row.
+ * InferType is applied only to the stored attribute, never to the right side. */
+export function inferredAttributeMatches(
+	raw: string,
+	other: string,
+	context: EvalContext,
+) {
+	const number = raw === "" || /[^0-9.-]/.test(raw) ? Number.NaN : Number(raw);
+	return compareEqual(
+		Number.isNaN(number) ? raw : number,
+		other,
+		dayNumberEpochOf(context),
+	);
+}
+
+/** Core evaluates an index operand once in the outer context. Remaining
+ * predicates run for each row. The async evaluator supplies its own operand
+ * so a yielding function has the same result on either evaluation path. */
+export function planFixtureComparison(
+	base: XPathNodeSet,
+	eligible: boolean,
+	predicate: SyntaxNode,
+	source: string,
+	context: EvalContext,
+) {
+	if (
+		!eligible ||
+		!base.size ||
+		(predicate.type !== T.EqualsExpr && predicate.type !== T.NotEqualsExpr)
+	)
+		return;
+	const [left, right] = directExpressionChildren(predicate);
+	if (!right) return;
+	const equal = predicate.type === T.EqualsExpr;
+	const result = (rows: XPathNode[]) =>
+		new XPathNodeSet(rows, base.validity, base.schemaNodes, true);
+	if (left?.type === T.NameTest) {
+		const field = source.slice(left.from, left.to);
+		const fixture = base.candidates[0]?.parent();
+		if (!fixture?.indexedFixtureFields?.includes(field)) return;
+		const inequalityField =
+			!equal &&
+			(base.fixtureInequalityField === undefined ||
+				base.fixtureInequalityField === field)
+				? field
+				: null;
+		const key = (row: XPathNode) =>
+			xpathToString(row.children(field)[0]?.value() ?? "");
+		return {
+			right,
+			fallbackOnInvalidPath: false,
+			select(value: XPathRuntimeValue) {
+				const other = unpackXPathRuntimeValue(value);
+				if (typeof other !== "string") throw new XPathFixtureIndexTypeError();
+				const matches = base.candidates.filter(
+					(row) => (key(row) === other) === equal,
+				);
+				// JDBC selects all columns, and Android selects IDs. SQLite
+				// can satisfy Android’s single-field inequality from that
+				// index alone. Equal-key ties follow insertion order.
+				matches.sort(
+					(a, b) =>
+						(a.fixtureSourceIndex ?? a.multiplicity) -
+						(b.fixtureSourceIndex ?? b.multiplicity),
+				);
+				const ordered =
+					fixture.fixtureIndexOnlyQuery && inequalityField
+						? orderedFixtureRows(matches, key)
+						: matches;
+				return new XPathNodeSet(
+					ordered,
+					base.validity,
+					base.schemaNodes,
+					true,
+					inequalityField,
+				);
+			},
+		};
+	}
+	if (!base.candidates[0]?.plainFixtureElement) return;
+	const name = left?.type === T.AttrSpecified && left.getChild(T.NameTest.id);
+	if (
+		!name ||
+		(right.type !== T.StringLiteral &&
+			right.type !== T.NameTest &&
+			!T.Children.has(right.type))
+	)
+		return;
+	const attr = source.slice(name.from, name.to);
+	const parents = new Set(
+		base.candidates.map((candidate) => candidate.parent()),
+	);
+	const rowName = base.candidates[0].name;
+	for (const parent of parents)
+		if (!parent?.children(rowName)[0]?.attributes(attr).length) return;
+	return {
+		right,
+		fallbackOnInvalidPath: true,
+		select(value: XPathRuntimeValue) {
+			const other = xpathToString(value);
+			return result(
+				base.candidates.filter((candidate) => {
+					const raw = candidate.attributes(attr)[0]?.value() ?? "";
+					return (
+						inferredAttributeMatches(xpathToString(raw), other, context) ===
+						equal
+					);
+				}),
+			);
+		},
+	};
+}
+export function fixtureComparisonFallback(error: unknown) {
+	return (
+		error instanceof XPathNodesetCardinalityError ||
+		error instanceof XPathInvalidPathError
+	);
+}
+export function batchFixtureComparison(
+	base: XPathNodeSet,
+	eligible: boolean,
+	predicate: SyntaxNode,
+	source: string,
+	context: EvalContext,
+) {
+	const plan = planFixtureComparison(
+		base,
+		eligible,
+		predicate,
+		source,
+		context,
+	);
+	if (!plan) return;
+	try {
+		return plan.select(evalNode(plan.right, source, context));
+	} catch (error) {
+		if (!plan.fallbackOnInvalidPath || !fixtureComparisonFallback(error))
+			throw error;
+	}
+}
+
+/** Core starts expansion at the actual instance root's reference.
+ * Predicates at that depth are retained in the path but never run
+ * (EvaluationContext.expandReference). More filters on the same root
+ * still belong to that depth. */
+export function isInstanceRootFilter(
+	base: SyntaxNode,
+	source: string,
+): boolean {
+	let path: SyntaxNode | undefined = base;
+	while (path?.type === T.Filtered) path = directExpressionChildren(path)[0];
+	if (path === undefined || !T.Children.has(path.type)) return false;
+	if (path.firstChild?.type === T.Slash) return true;
+	const [head] = directExpressionChildren(path);
+	const fn = head?.type === T.Invoke ? head.getChild(T.FunctionName.id) : null;
+	return fn != null && source.slice(fn.from, fn.to) === "instance";
+}
+
 function evalStructuralFilter(
 	node: SyntaxNode,
 	source: string,
@@ -757,10 +951,17 @@ function evalStructuralFilter(
 			"Unsupported standalone XPath filter expression in JavaRosa.",
 		);
 	}
+	if (isInstanceRootFilter(baseNode, source)) return base;
+	const batch = batchFixtureComparison(
+		base,
+		baseNode.type.name !== "Filtered" || base.batchedFixturePredicate,
+		predicate,
+		source,
+		ctx,
+	);
+	if (batch) return batch;
 	const selected: XPathNode[] = [];
-	for (let index = 0; index < base.candidates.length; index += 1) {
-		const candidate = base.candidates[index];
-		if (!candidate) continue;
+	for (const [candidate, index] of xpathPredicateCandidates(base)) {
 		const value = evalNode(
 			predicate,
 			source,
@@ -769,6 +970,20 @@ function evalStructuralFilter(
 		if (xpathPredicateMatches(value, index)) selected.push(candidate);
 	}
 	return new XPathNodeSet(selected, base.validity, base.schemaNodes);
+}
+
+/** Core expands a filtered child step separately for each parent. Each
+ * predicate gets its own counters over the preceding predicate's survivors. */
+export function* xpathPredicateCandidates(
+	base: XPathNodeSet,
+): IterableIterator<readonly [XPathNode, number]> {
+	const positions = new Map<string | undefined, number>();
+	for (const candidate of base.candidates) {
+		const parent = candidate.parent()?.path;
+		const index = positions.get(parent) ?? 0;
+		positions.set(parent, index + 1);
+		yield [candidate, index];
+	}
 }
 
 export function directExpressionChildren(node: SyntaxNode): SyntaxNode[] {

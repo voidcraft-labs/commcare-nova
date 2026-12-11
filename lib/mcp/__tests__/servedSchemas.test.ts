@@ -463,6 +463,19 @@ it("tells a client what the two stops over data CommCare HQ manages ask of it, r
 	);
 });
 
+it("tells a client what each lookup stop with a continuation asks of it, and sends the continuation back for either", () => {
+	expect(served("upload_app_to_hq").description).toContain(
+		"upload again, and Nova leaves that table as it is. `hq_lookup_publish_checkpoint` means Nova stopped partway through publishing the app's lookup tables, before the app's content, and kept what it already sent: relay the `message` and upload again with the `lookup_continuation` it returned, so Nova goes on from the tables it already published and checked. `hq_lookup_coordination_needed` means updating a lookup table there needs a time when workers aren't syncing and nobody is editing the table, so Nova stopped before changing it or sending the app's content, and kept what it already sent: relay the `message`, which names the table. Once everyone is ready, the user starts that update window on the table's Project data page in Nova; then upload again with the `lookup_continuation` it returned.",
+	);
+	const properties = (served("upload_app_to_hq").inputSchema as Json)
+		.properties;
+	if (!object(properties) || !object(properties.lookup_continuation))
+		throw new Error("upload_app_to_hq serves no lookup_continuation");
+	expect(properties.lookup_continuation.description).toBe(
+		"The `lookup_continuation` the latest `hq_lookup_publish_checkpoint` or `hq_lookup_coordination_needed` refusal returned for this app and project space. Send it with the next upload there, so Nova goes on from the lookup tables it already published and checked.",
+	);
+});
+
 it("serves the CommCare Supply confirmation on upload and withdrawal, and names it in the compatibility check", () => {
 	const upload = (served("upload_app_to_hq").inputSchema as Json).properties;
 	if (!object(upload) || !object(upload.confirm_commtrack_off))
@@ -668,11 +681,18 @@ it("serves the four other bring-in tools as closed objects", () => {
 	});
 	expect(inputShape("set_lookup_table_management")).toEqual({
 		properties: [
+			"cancel_hand_back_generation",
+			"cancel_hand_back_workbook_upload",
+			"confirmed_current_workbook",
 			"current_workbook_base64",
+			"current_workbook_upload_id",
 			"managed_by",
+			"open_hand_back_workbook_review",
 			"project_id",
+			"restart_workbook_review",
 			"review_digest",
 			"source_domain",
+			"source_review_token",
 			"source_server",
 			"table_id",
 		],
@@ -683,10 +703,15 @@ it("serves the four other bring-in tools as closed objects", () => {
 		properties: [
 			"app_ids",
 			"name",
+			"preserve_global_assignments",
 			"project_id",
 			"review_digest",
+			"source_review_token",
+			"source_workbook_confirmed",
 			"table_id",
 			"tag",
+			"workbook_base64",
+			"workbook_upload_id",
 		],
 		required: ["project_id", "table_id"],
 		additionalProperties: false,

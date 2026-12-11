@@ -26,7 +26,9 @@ import { availableLookupContext } from "@/lib/__tests__/lookupFixtures";
 import {
 	type BlueprintDoc,
 	type Field,
+	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
 	type Form,
+	heldOnlyCaseWriteNameSentence,
 	type Module,
 	NEW_APP_SETTINGS,
 	type Uuid,
@@ -499,6 +501,15 @@ describe("case-operation names HQ's form builder can't keep", () => {
 		},
 	);
 
+	it.each(["instance", "bind", "parsererror", "close", "create"])(
+		"passes a candidate connection named %s to the placement-aware validator",
+		(name) => {
+			expect(
+				caseOperationLinkIdentifierVerdict(name, new Set(), "free-here", true),
+			).toEqual({ ok: true });
+		},
+	);
+
 	it("offers a free name among the form's operations or the change's links", () => {
 		expect(
 			caseOperationIdVerdict("instance", new Set(["q_instance"])),
@@ -516,6 +527,38 @@ describe("case-operation names HQ's form builder can't keep", () => {
 			ok: true,
 		});
 	});
+
+	// A name CommCare keeps for a case's own information is saved only on a
+	// write brought in from CommCare HQ, whose mark no editor adds: an author
+	// adding one is refused with the gate's own sentence, and the case change
+	// tools, which may be sending a held write back as it is, leave the name
+	// to the gate. Every change refuses its own facets.
+	it.each(
+		[...FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES].filter(
+			(name) => !["case_type", "case_name", "owner_id"].includes(name),
+		),
+	)(
+		"refuses an authored write to %s and leaves one sent back to the gate",
+		(name) => {
+			expect(caseOperationWritePropertyVerdict(name, new Set())).toEqual({
+				ok: false,
+				code: "reserved",
+				userMessage: heldOnlyCaseWriteNameSentence(name),
+			});
+			expect(
+				caseOperationWritePropertyVerdict(name, new Set(), false, true),
+			).toEqual({ ok: true });
+		},
+	);
+
+	it.each(["case_type", "case_name", "owner_id"])(
+		"refuses a write to its own facet %s, sent back or not",
+		(name) => {
+			expect(
+				caseOperationWritePropertyVerdict(name, new Set(), false, true),
+			).toMatchObject({ ok: false, code: "reserved" });
+		},
+	);
 
 	it("refuses a written property close, which closes the case in the form builder", () => {
 		expect(caseOperationWritePropertyVerdict("close", new Set())).toEqual({
@@ -563,12 +606,20 @@ describe("case-operation identifier vocabulary", () => {
 	});
 
 	it("rejects standard properties owned by dedicated operation facets", () => {
-		for (const property of ["case_name", "owner_id", "date_opened", "status"]) {
+		for (const property of ["case_name", "owner_id", "status"]) {
 			expect(
 				caseOperationWritePropertyVerdict(property, new Set()).ok,
 				`operation writer accepted ${property}`,
 			).toBe(false);
 		}
+	});
+
+	it("accepts the recorded opening day, which a case change can correct", () => {
+		// `standardCaseProperties.ts::isWritableStandardCaseOperationProperty`:
+		// a case change saves `date_opened`, which the device reads as a day.
+		expect(caseOperationWritePropertyVerdict("date_opened", new Set())).toEqual(
+			{ ok: true },
+		);
 	});
 
 	it("rejects hyphens, dots, and boundary whitespace with one honest message", () => {
@@ -617,7 +668,35 @@ describe("case-operation identifier vocabulary", () => {
 		}
 	});
 
-	it.each(["name", "external-id", "date-opened"])(
+	it("refuses an authored write of `name` and keeps a saved `name` leaf removable", () => {
+		// A saved form can write `name` beside the case's display name, and a
+		// device keeps it as a property of its own (03a16f7e). The commit gate
+		// admits that write only in a saved Save to Case change
+		// (`caseOperations.ts::validateWrites`), so an authored change names
+		// the display name `case_name`, while the catalog still reads and
+		// removes a saved `name` leaf.
+		expect(caseOperationWritePropertyVerdict("name", new Set())).toMatchObject({
+			ok: false,
+			code: "invalid_case_property_name",
+		});
+		// CommCare HQ saves a `name` update as the case's name
+		// (`update_strategy.py::_apply_update_action`), which the change's own
+		// name sets, so the refusal points there rather than at `case_name`,
+		// which the writer refuses as the change's own facet.
+		const verdict = caseOperationWritePropertyVerdict("name", new Set());
+		expect(!verdict.ok && verdict.userMessage).toBe(
+			`CommCare HQ saves "name" as the case's name, which this change sets itself, so Nova saves it only where an app brought in from CommCare HQ already does. You can set the case's name on this change, or choose another name for a property of your own.`,
+		);
+		expect(
+			mutationSchema.safeParse({
+				kind: "removeCaseProperty",
+				caseType: "patient",
+				property: "name",
+			}).success,
+		).toBe(true);
+	});
+
+	it.each(["external-id", "date-opened"])(
 		"rejects the retired standard property spelling %s at both writer and mutation-reference admission",
 		(property) => {
 			expect(caseOperationWritePropertyVerdict(property, new Set()).ok).toBe(
@@ -635,14 +714,28 @@ describe("case-operation identifier vocabulary", () => {
 });
 
 describe("identifier length and duplicate boundaries", () => {
-	it("admits 255 characters and refuses 256 for case types, properties and links", () => {
+	it("keeps the name limits for case types and links separate from case properties", () => {
 		for (const verdict of [
 			caseTypeNameVerdict,
-			caseOperationWritePropertyVerdict,
 			caseOperationLinkIdentifierVerdict,
 		]) {
 			expect(verdict("a".repeat(255), new Set()).ok).toBe(true);
 			expect(verdict("a".repeat(256), new Set()).ok).toBe(false);
+		}
+		expect(
+			caseOperationWritePropertyVerdict("a".repeat(256), new Set()).ok,
+		).toBe(true);
+		expect(
+			caseOperationWritePropertyVerdict("a".repeat(1024), new Set()).ok,
+		).toBe(true);
+		for (const name of ["a".repeat(50_000), `a${"é".repeat(24_999)}a`]) {
+			expect(caseOperationWritePropertyVerdict(name, new Set()).ok).toBe(true);
+			expect(
+				caseOperationWritePropertyVerdict(`${name}a`, new Set()),
+			).toMatchObject({
+				ok: false,
+				code: "too_long",
+			});
 		}
 	});
 	it("refuses duplicate operation, property and link names with each owner", () => {

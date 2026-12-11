@@ -13,7 +13,9 @@ import {
 	canonicalJsonText,
 	canonicalTextDigest,
 } from "@/lib/utils/canonicalJson";
+import { previewPlatformRules } from "../platform";
 import type {
+	AndroidEntryPointOpening,
 	FormOpeningAudience,
 	FormOpeningProjection,
 	ReceiptRunTransition,
@@ -21,7 +23,7 @@ import type {
 } from "./formOpeningSnapshot";
 import { previewAndroidInstallId } from "./previewDevice";
 
-const purpose = "nova:worker-form-opening:v1\u0000";
+const openingVersion = 2;
 const reopen =
 	"This form's opening records could not be verified. Reopen the form to load them again.";
 const compress = promisify(gzip);
@@ -43,10 +45,19 @@ export function openingCarryScope(
 		| "persona"
 		| "device"
 		| "run"
-	>,
+	> & { readonly journalGeneration?: string },
 ): string {
-	const { app, project, actor, session, worker, persona, device, run } =
-		audience;
+	const {
+		app,
+		project,
+		actor,
+		session,
+		worker,
+		persona,
+		device,
+		run,
+		journalGeneration,
+	} = audience;
 	return canonicalJsonDigest({
 		app,
 		project,
@@ -55,8 +66,12 @@ export function openingCarryScope(
 		worker,
 		persona,
 		run,
+		...(journalGeneration !== undefined && { journalGeneration }),
 		platform: device.platform,
 		androidDeviceId: previewAndroidInstallId(device),
+		...(device.searchConfiguration?.withoutWorkerProfileRecords && {
+			withoutWorkerProfileRecords: true,
+		}),
 	});
 }
 
@@ -78,6 +93,62 @@ const transitionSchema = z.strictObject({
 	entry: z.uuid().optional(),
 	signature: z.string().regex(/^[0-9a-f]{64}$/),
 });
+
+type AndroidEntryPointAudience = Omit<
+	FormOpeningAudience,
+	"entry" | "blueprintDigest"
+>;
+
+type AndroidEntryPointChoices = readonly {
+	readonly selection: string;
+	readonly caseId: string;
+}[];
+
+export function signAndroidEntryPointOpening(
+	secret: string,
+	audience: AndroidEntryPointAudience,
+	grant: Omit<AndroidEntryPointOpening, "signature">,
+	choices: AndroidEntryPointChoices,
+): AndroidEntryPointOpening {
+	if (!secret)
+		throw new Error("An Android entry point needs the service secret.");
+	const signature = createHmac("sha256", secret)
+		.update("nova:android-entry-point-opening:v1\u0000")
+		.update(
+			canonicalJsonText({
+				scope: openingCarryScope(audience),
+				module: audience.module,
+				form: audience.form,
+				revision: audience.revision,
+				...grant,
+				choices,
+			}),
+		)
+		.digest("hex");
+	return { ...grant, signature };
+}
+
+export function verifiesAndroidEntryPointOpening(
+	secret: string,
+	audience: AndroidEntryPointAudience,
+	proof: AndroidEntryPointOpening,
+	choices: AndroidEntryPointChoices,
+): boolean {
+	if (
+		previewPlatformRules(audience.device.platform).entryPointCaseNotHeld !==
+			"opens-blank" ||
+		!secret
+	)
+		return false;
+	const { signature, ...grant } = proof;
+	return timingSafeEqual(
+		Buffer.from(signature, "hex"),
+		Buffer.from(
+			signAndroidEntryPointOpening(secret, audience, grant, choices).signature,
+			"hex",
+		),
+	);
+}
 
 /** The requested journal for comparison with an already accepted receipt.
  * This does not authorize a transition or change the immutable receipt. */
@@ -132,7 +203,10 @@ export function verifyReceiptRunTransition(
 	throw new CaptureSubmissionRejectedError(reopen);
 }
 
-type OpeningData = Pick<FormOpeningProjection, "cases" | "lookup">;
+type OpeningData = Pick<
+	FormOpeningProjection,
+	"cases" | "lookup" | "endpointSearches"
+>;
 type DataLocation<T> =
 	| { kind: "inline"; data: T }
 	| { kind: "compressed"; bytes: string }
@@ -152,7 +226,7 @@ function signature(
 			"Signing a form opening requires the configured service secret.",
 		);
 	return createHmac("sha256", secret)
-		.update(purpose)
+		.update(`nova:worker-form-opening:v${openingVersion}\u0000`)
 		.update(canonicalJsonText(audience))
 		.update("\u0000")
 		.update(canonicalTextDigest(content))
@@ -198,10 +272,14 @@ export async function signFormOpening(
 	projection: FormOpeningProjection,
 	prior?: SignedFormOpening,
 ): Promise<SignedFormOpening> {
-	const { cases, lookup, ...entry } = projection;
+	const { cases, lookup, endpointSearches, ...entry } = projection;
 	const data = prior
 		? authenticatedManifest(secret, audience, prior).data
-		: await locate(audience, { cases, lookup });
+		: await locate(audience, {
+				cases,
+				lookup,
+				...(endpointSearches && { endpointSearches }),
+			});
 	// A computed scalar can itself contain a long table or record value.
 	// Bound both portions of every outgoing token independently.
 	const content = canonicalJsonText({
@@ -209,7 +287,7 @@ export async function signFormOpening(
 		data,
 	} satisfies Manifest);
 	return {
-		version: 1,
+		version: openingVersion,
 		content,
 		signature: signature(secret, audience, content).toString("hex"),
 	};
@@ -221,7 +299,7 @@ function authenticatedManifest(
 	value: SignedFormOpening,
 ): Manifest {
 	if (
-		value.version !== 1 ||
+		value.version !== openingVersion ||
 		typeof value.content !== "string" ||
 		typeof value.signature !== "string" ||
 		!/^[0-9a-f]{64}$/.test(value.signature) ||
@@ -244,6 +322,18 @@ export async function verifyFormOpening(
 		...(await readLocation(audience, manifest.entry)),
 		...(await readLocation(audience, manifest.data)),
 	};
+}
+
+/** A companion reads the signed earlier choices without reopening the full restore. */
+export async function verifyFormOpeningEntry(
+	secret: string,
+	audience: FormOpeningAudience,
+	value: SignedFormOpening,
+) {
+	return readLocation(
+		audience,
+		authenticatedManifest(secret, audience, value).entry,
+	);
 }
 
 async function readLocation<T>(

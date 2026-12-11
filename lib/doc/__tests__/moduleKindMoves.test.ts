@@ -88,15 +88,13 @@ describe("planModuleKindMoves, for a held kind a blocker meets", () => {
 			],
 		},
 		{
-			blocker: "forms-read-search",
+			blocker: "individual-grid",
 			module: VISITS,
 			edit: () => [
-				{ kind: "setAppSettings", settings: { runsOnlyOn: "web-apps" } },
 				{
 					kind: "updateModule",
 					uuid: VISITS,
-					patch: {},
-					caseSearchConfigPatch: { formsReadSearch: true },
+					patch: { menuLayout: "grid" },
 				} as Mutation,
 			],
 		},
@@ -167,6 +165,31 @@ describe("planModuleKindMoves, for a held kind a blocker meets", () => {
 				"advanced",
 			);
 		});
+
+	it("keeps a held advanced kind when its forms come to read the search, since an advanced menu keeps that setting", () => {
+		// `advancedModule.ts::advancedKindBlockers` (9ce2d13d): a held advanced
+		// menu's forms open on the restored list and its case sync follows
+		// the selection, so the setting is no blocker there.
+		const doc = publishedAdvanced(kindFixture(), VISITS);
+		const edit: Mutation[] = [
+			{
+				kind: "updateModule",
+				uuid: VISITS,
+				patch: {},
+				caseSearchConfigPatch: { formsReadSearch: true },
+			} as Mutation,
+		];
+		expect(refusalCodes(doc, edit)).toEqual([]);
+		expect(
+			planModuleKindMoves(doc, verdictCandidate(doc, edit, { stranded: false }))
+				.moves,
+		).toEqual([]);
+		const result = verdict(doc, edit);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.nextDoc.modules[VISITS].heldKind).toBe("advanced");
+		expect(emittedModuleKind(result.nextDoc, VISITS)).toBe("advanced");
+	});
 
 	it("keeps a held advanced kind when its list gains a filter, since HQ lists every open case at an advanced menu's case list item", () => {
 		const doc = publishedAdvanced(kindFixture(), DIRECTORY);
@@ -434,12 +457,10 @@ describe("the undo of a menu's move", () => {
 		const base = publishedAdvanced(kindFixture(), VISITS);
 		const recorded = recordedOf(base);
 		const edit: Mutation[] = [
-			{ kind: "setAppSettings", settings: { runsOnlyOn: "web-apps" } },
 			{
 				kind: "updateModule",
 				uuid: VISITS,
-				patch: {},
-				caseSearchConfigPatch: { formsReadSearch: true },
+				patch: { menuLayout: "grid" },
 			} as Mutation,
 		];
 		const forward = withIdentityMoves(base, edit);
@@ -448,14 +469,13 @@ describe("the undo of a menu's move", () => {
 		expect(
 			placementChangeRefusal(base, moved.nextDoc, "autosave", recorded),
 		).toBeNull();
-		// The inverse turns Forms read the search off again and puts back every hold
+		// The inverse puts the menu back in a list and puts back every hold
 		// the publish recorded.
 		const inverse = admitMutationBatch([
 			{
 				kind: "updateModule",
 				uuid: VISITS,
-				patch: {},
-				caseSearchConfigPatch: { formsReadSearch: null },
+				patch: { menuLayout: null },
 			} as Mutation,
 			holds(...([...recorded.values()] as PlacementHoldEntry[])),
 		]);

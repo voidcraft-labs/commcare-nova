@@ -96,11 +96,19 @@ expr {
 // vocabulary (field ids and case properties are ASCII by the identifier
 // rules), and a wider token here made this matcher claim a longer ref
 // than the regex layers could find.
-@external tokens hashtagGuard from "./hashtagGuard" { noGapIdent, noGapSlash }
+@external tokens hashtagGuard from "./hashtagGuard" { noGapIdent, noGapSlash, hashtagRootEnd }
 @external tokens coreOperatorTokens from "./coreOperatorTokens" { AndOp, OrOp, DivOp, ModOp }
 @external tokens coreNameTokens from "./coreNameTokens" { localName, qualifiedName, qualifiedWildcard, VariableReference }
 
-HashtagRef { "#" noGapIdent HashtagType { hashtagName } (!hashtag noGapSlash "/" noGapIdent HashtagSegment { hashtagName })+ }
+HashtagRef {
+  "#" noGapIdent (
+    HashtagType { @specialize<hashtagName, "form"> } (hashtagSegment+ | hashtagRootEnd)
+    | HashtagType { hashtagName } hashtagSegment+
+  )
+}
+hashtagSegment {
+  !hashtag noGapSlash "/" noGapIdent HashtagSegment { hashtagName | @specialize<hashtagName, "form"> }
+}
 
 NameTest {
   name

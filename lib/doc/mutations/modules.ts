@@ -1,4 +1,4 @@
-import type { Draft } from "immer";
+import { current, type Draft, isDraft } from "immer";
 import {
 	spliceAfter,
 	spliceEntryAfter,
@@ -15,21 +15,26 @@ import {
 	type FirstMenuCaseRead,
 	firstMenuCaseRead,
 	isOwnerOnlyCaseSearchConfig,
+	type Module,
+	normalizeSharedSearchHeadingKeys,
 	type OtherwiseDestination,
 	otherwiseDestinationsOffered,
 	type PostSubmitDestination,
 	postSubmitDestinationsOffered,
-	postSubmitNotOfferedReason,
 	type Uuid,
 	withCanonicalSearchInputOptions,
 } from "@/lib/domain";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { replaceMediaLanguageEntry } from "@/lib/domain/multimedia";
-import { editNavigationInLanguage } from "@/lib/domain/navigationMedia";
+import {
+	editNavigationDefaultFiles,
+	editNavigationInLanguage,
+} from "@/lib/domain/navigationMedia";
 import {
 	replaceCaseConditions,
 	searchContentWithoutInputs,
 } from "@/lib/domain/searchConditions";
+import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
 import { cascadeDeleteForm, dropCaseListRegistrationsNaming } from "./helpers";
 
 type ModuleParent = Uuid | null;
@@ -146,6 +151,41 @@ function placedModuleOrder(
 	return placed;
 }
 
+/** Apply a placement to an imported worker order without moving other routes. */
+function updateRetainedMenuOrder(
+	draft: Draft<BlueprintDoc>,
+	moved: readonly Uuid[],
+): void {
+	const held = draft.appSettings.retainedMenuOrder;
+	if (held === undefined) return;
+	const placed = new Set(moved);
+	const next = held.filter(
+		(uuid) =>
+			(Object.hasOwn(draft.modules, uuid) ||
+				Object.hasOwn(draft.forms, uuid)) &&
+			!placed.has(uuid),
+	);
+	const menu = moved[0];
+	if (menu !== undefined) {
+		const parent = moduleParentOf(draft, menu) ?? null;
+		const siblings = moduleSiblings(draft, parent);
+		const position = siblings.indexOf(menu);
+		const successor = siblings[position + 1];
+		const predecessor = siblings[position - 1];
+		const anchor = predecessor ?? parent;
+		const insertion =
+			successor === undefined
+				? anchor === null
+					? next.length
+					: next.indexOf(anchor) + 1
+				: next.indexOf(successor);
+		next.splice(insertion, 0, ...moved);
+	}
+	if (next.every((uuid, index) => draft.moduleOrder[index] === uuid))
+		delete draft.appSettings.retainedMenuOrder;
+	else draft.appSettings.retainedMenuOrder = next;
+}
+
 /**
  * Module mutations operate on the `modules`, `moduleOrder`, and `formOrder`
  * maps, plus the per-module `caseListConfig` collections (`columns`,
@@ -171,33 +211,87 @@ function placedModuleOrder(
  * names which surface it reorders. The other is untouched, which is what lets
  * one author reorder Results while another reorders Details.
  */
+type ModuleMutation = Extract<
+	Mutation,
+	{
+		kind:
+			| "addModule"
+			| "removeModule"
+			| "moveModule"
+			| "renameModule"
+			| "updateModule"
+			| "setModuleMedia"
+			| "addCalculatedSort"
+			| "updateCalculatedSort"
+			| "removeCalculatedSort"
+			| "addColumn"
+			| "updateColumn"
+			| "removeColumn"
+			| "moveColumn"
+			| "addSearchInput"
+			| "updateSearchInput"
+			| "removeSearchInput"
+			| "moveSearchInput"
+			| "setCaseListMeta"
+			| "setCaseListMenuItem";
+	}
+>;
+
 export function applyModuleMutation(
 	draft: Draft<BlueprintDoc>,
-	mut: Extract<
-		Mutation,
-		{
-			kind:
-				| "addModule"
-				| "removeModule"
-				| "moveModule"
-				| "renameModule"
-				| "updateModule"
-				| "setModuleMedia"
-				| "addCalculatedSort"
-				| "updateCalculatedSort"
-				| "removeCalculatedSort"
-				| "addColumn"
-				| "updateColumn"
-				| "removeColumn"
-				| "moveColumn"
-				| "addSearchInput"
-				| "updateSearchInput"
-				| "removeSearchInput"
-				| "moveSearchInput"
-				| "setCaseListMeta"
-				| "setCaseListMenuItem";
-		}
-	>,
+	mut: ModuleMutation,
+): void {
+	reduceModuleMutation(draft, mut);
+	const written = writtenListModule(mut);
+	if (written !== undefined) holdSearchAnswerColumns(draft, written);
+}
+
+/** The menu whose list or Search a write can change a column's stored shape on. */
+function writtenListModule(mut: ModuleMutation): Uuid | undefined {
+	switch (mut.kind) {
+		case "addModule":
+			return mut.module.uuid;
+		case "updateModule":
+		case "setCaseListMeta":
+		case "setCaseListMenuItem":
+			return mut.uuid;
+		case "addColumn":
+		case "updateColumn":
+		case "addSearchInput":
+		case "updateSearchInput":
+		case "removeSearchInput":
+			return mut.moduleUuid;
+		default:
+			return undefined;
+	}
+}
+
+/**
+ * On a menu whose forms read its Search, a calculated column over the
+ * Search's answers alone holds the one shape the menu gives it
+ * (`canonicalSearchAnswerColumn`), whichever editor wrote it: the
+ * search-only result calculation where that can run, the ordinary
+ * calculation where a sort, a tile or a case list menu item keeps it from
+ * running. Every module write that can change either side settles it here,
+ * so a batch settles to what the same writes reach one commit at a time.
+ */
+function holdSearchAnswerColumns(draft: Draft<BlueprintDoc>, uuid: Uuid): void {
+	const module = draft.modules[uuid] as Module | undefined;
+	const config = module?.caseListConfig;
+	if (module === undefined || config === undefined) return;
+	const settled = isDraft(module) ? current(module) : module;
+	config.columns.forEach((column, index) => {
+		const held = canonicalSearchAnswerColumn(
+			settled,
+			isDraft(column) ? current(column) : column,
+		);
+		if (held !== undefined) config.columns[index] = structuredClone(held);
+	});
+}
+
+function reduceModuleMutation(
+	draft: Draft<BlueprintDoc>,
+	mut: ModuleMutation,
 ): void {
 	switch (mut.kind) {
 		case "addModule": {
@@ -215,6 +309,7 @@ export function applyModuleMutation(
 			draft.modules[uuid] = module;
 			draft.formOrder[uuid] = [];
 			draft.moduleOrder = nextOrder;
+			updateRetainedMenuOrder(draft, [uuid]);
 			return;
 		}
 		case "removeModule": {
@@ -231,10 +326,24 @@ export function applyModuleMutation(
 				cascadeDeleteForm(draft, formUuid);
 			}
 			dropCaseListRegistrationsNaming(draft, new Set(removedForms));
+			// An automatic load keeps a details menu only in HQ's configuration.
+			// Removing that menu also removes its dormant use on those loads.
+			for (const form of Object.values(draft.forms)) {
+				for (const choice of form.shadowOf?.selections ??
+					form.caseSelections ??
+					[]) {
+					if (
+						choice.automaticDetailsMenu?.kind === "menu" &&
+						choice.automaticDetailsMenu.module === uuid
+					)
+						delete choice.automaticDetailsMenu;
+				}
+			}
 			delete draft.formOrder[uuid];
 			delete draft.modules[uuid];
 			const orderIndex = draft.moduleOrder.indexOf(uuid);
 			if (orderIndex !== -1) draft.moduleOrder.splice(orderIndex, 1);
+			updateRetainedMenuOrder(draft, []);
 			return;
 		}
 		case "moveModule": {
@@ -264,12 +373,18 @@ export function applyModuleMutation(
 				moving,
 			);
 			if (nextOrder === undefined) return;
+			if (
+				destinationParent === currentParent &&
+				nextOrder.every((id, index) => id === draft.moduleOrder[index])
+			)
+				return;
 			const module = draft.modules[mut.uuid];
 			// The module's parent is a fact its forms' destinations read.
 			const before = postSubmitBefore(draft, draft.formOrder[mut.uuid] ?? []);
 			if (destinationParent === null) delete module.parentModuleUuid;
 			else module.parentModuleUuid = destinationParent;
 			draft.moduleOrder = nextOrder;
+			updateRetainedMenuOrder(draft, moving);
 			reconcilePostSubmitWithMenuShape(draft, before);
 			return;
 		}
@@ -341,7 +456,13 @@ export function applyModuleMutation(
 					continue;
 				}
 				if (key === "caseSearchConfig" && mut.caseSearchConfigPatch) {
-					const entries = Object.entries(mut.caseSearchConfigPatch);
+					const searchPatch = mut.caseSearchConfigPatch;
+					if (
+						Object.hasOwn(searchPatch, "formsReadSearch") ||
+						Object.hasOwn(searchPatch, "inactiveFormsReadSearch")
+					)
+						delete mod.heldInactiveSearchInline;
+					const entries = Object.entries(searchPatch);
 					const clearOnly = entries.every(
 						([, next]) => next === null || next === undefined,
 					);
@@ -475,6 +596,8 @@ export function applyModuleMutation(
 			const mod = draft.modules[mut.uuid];
 			const carrier = mut.caseListItem ? mod?.caseListMenuItem : mod;
 			if (!carrier) return;
+			if (mut.useDefaultFile !== undefined)
+				editNavigationDefaultFiles(carrier, mut.useDefaultFile);
 			if (mut.languageEntry !== undefined && mut.language) {
 				replaceMediaLanguageEntry(carrier, mut.language, mut.languageEntry);
 				return;
@@ -488,9 +611,10 @@ export function applyModuleMutation(
 				);
 			else {
 				if (mut.icon === null) delete carrier.icon;
-				else carrier.icon = mut.icon;
+				else if (mut.icon !== undefined) carrier.icon = mut.icon;
 				if (mut.audioLabel === null) delete carrier.audioLabel;
-				else carrier.audioLabel = mut.audioLabel;
+				else if (mut.audioLabel !== undefined)
+					carrier.audioLabel = mut.audioLabel;
 			}
 			return;
 		}
@@ -512,16 +636,31 @@ export function applyModuleMutation(
 				(rule) => rule.uuid === mut.uuid,
 			);
 			if (!sort) return;
-			const { comparator, blanks, label, ...values } = structuredClone(
-				mut.patch,
-			);
+			const {
+				comparator,
+				blanks,
+				label,
+				inactiveLabel,
+				savedLabelTexts,
+				...values
+			} = structuredClone(mut.patch);
 			Object.assign(sort, values);
 			if (comparator === null) delete sort.comparator;
 			else if (comparator !== undefined) sort.comparator = comparator;
 			if (blanks === null) delete sort.blanks;
 			else if (blanks !== undefined) sort.blanks = blanks;
-			if (label === null) delete sort.label;
-			else if (label !== undefined) sort.label = label;
+			if (label === null) {
+				if (sort.label !== undefined) sort.inactiveLabel = sort.label;
+				delete sort.label;
+			} else if (label !== undefined) {
+				delete sort.inactiveLabel;
+				sort.label = label;
+			}
+			if (inactiveLabel === null) delete sort.inactiveLabel;
+			else if (inactiveLabel !== undefined) sort.inactiveLabel = inactiveLabel;
+			if (savedLabelTexts === null) delete sort.savedLabelTexts;
+			else if (savedLabelTexts !== undefined)
+				sort.savedLabelTexts = savedLabelTexts;
 			if (mut.after !== undefined) {
 				const config = draft.modules[mut.moduleUuid]?.caseListConfig;
 				if (config?.calculatedSorts)
@@ -688,7 +827,13 @@ export function applyModuleMutation(
 			const idx = config.searchInputs.findIndex((s) => s.uuid === mut.uuid);
 			if (idx !== -1) {
 				config.searchInputs.splice(idx, 1);
-				if (!config.searchInputs.length) delete config.searchInputGroups;
+				for (const group of config.searchInputGroups ?? []) {
+					if (group.sharedLabelWith === mut.uuid) delete group.sharedLabelWith;
+					if (group.validationCaptionInput === mut.uuid)
+						delete group.validationCaptionInput;
+					if (group.afterInput === mut.uuid)
+						group.afterInput = config.searchInputs[idx - 1]?.uuid ?? null;
+				}
 			}
 			return;
 		}
@@ -730,17 +875,24 @@ export function applyModuleMutation(
 				listCondition,
 				searchCondition,
 				searchGroupAssignments,
+				searchInputGroups,
 				searchFilterEdit,
 				...rest
 			} = mut.patch;
+			if (searchInputGroups === null) delete config.searchInputGroups;
+			else if (searchInputGroups !== undefined)
+				config.searchInputGroups =
+					normalizeSharedSearchHeadingKeys(searchInputGroups);
 			if (searchGroupAssignments !== undefined) {
 				const assignments = new Map(
 					searchGroupAssignments.map(({ input, group }) => [input, group]),
 				);
 				for (const input of config.searchInputs) {
 					const group = assignments.get(input.uuid);
+					if (group === undefined) continue;
+					delete input.savedGroupKey;
 					if (group === null) delete input.group;
-					else if (group !== undefined) input.group = group;
+					else input.group = group;
 				}
 			}
 			if (searchFilterEdit !== undefined) {
@@ -1006,17 +1158,6 @@ export function reconcilePostSubmitWithMenuShape(
 		const form = draft.forms[formUuid];
 		if (!form) continue;
 		const otherwise = form.otherwise;
-		// A new physical collision could open another record type on Android.
-		// Keep the author's selection for the gate to place the finding. An
-		// explicitly chosen replacement in this same batch can clear it.
-		if (
-			(form.postSubmit === "previous" ||
-				(otherwise?.kind === "destination" &&
-					otherwise.destination === "previous")) &&
-			postSubmitNotOfferedReason(draft, formUuid, "previous", firstMenuCase) ===
-				"previous-carries-other-case-type"
-		)
-			continue;
 		if (otherwise?.kind === "destination") {
 			const offered = otherwiseDestinationsOffered(
 				draft,

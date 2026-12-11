@@ -16,11 +16,13 @@ import {
 	plainColumn,
 	type Uuid,
 } from "@/lib/domain";
+import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	type CaseListConfig,
 	caseTileGroupingIdentifierSchema,
 	caseTileGroupingSchema,
+	caseTileHeaderRowsSchema,
 	TILE_FONT_SIZES,
 	TILE_GRID_COLUMNS,
 	TILE_HORIZONTAL_ALIGNS,
@@ -29,11 +31,11 @@ import {
 	tileCellBottomEdge,
 	tileCellIsGroupBody,
 	tileCellsOverlap,
+	tileGroupingNeedsWebApps,
 	tileRowLimit,
 } from "@/lib/domain/modules";
 import { recordFromEntries } from "@/lib/domain/records";
 import { readNamedTileSlot } from "../../suite/case-list/namedTile";
-import { parseTileGroupSourceIdentifier } from "../../suite/case-list/tileGroup";
 import { TILE_VERTICAL_ALIGN_WIRE } from "../../suite/case-list/tileStyle";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import { withCandidate } from "../candidate";
@@ -45,6 +47,14 @@ import { isJsonObject, type JsonCursor } from "../jsonCursor";
 import { storedColumnKind } from "./columnIdentity";
 import { type JoinedDetails, persistHeldByExternalPullDown } from "./details";
 import { claimRestUnderFinding } from "./refusedWhole";
+
+import {
+	hasUnbalancedTileGroupingPath,
+	parseTileGroupSourceIdentifier,
+	tileGroupMissingAttribute,
+	tileGroupPathBacktracks,
+	tileGroupUsesLastPosition,
+} from "./tileGroupingSyntax";
 
 const A = "menus-and-case-lists/";
 
@@ -109,17 +119,37 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 		`${A}detail-case-tile-group-index-identifier-header-rows`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
-	groupCaseType: take(
+	groupIndexAttribute: take(
 		`${A}case-tile-group-by-connected-case-type`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupCaseLeaf: take(
+		`${A}case-tile-group-reads-the-current-case`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupTest: take(
+		`${A}case-tile-group-by-filtered-connection`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupWildcardOrPosition: take(
+		`${A}case-tile-group-by-wildcard-or-position`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupWebAppsConnection: take(
+		`${A}case-tile-group-web-apps-connection-name`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupRows: take(
 		`${A}detail-case-tile-group-index-identifier-header-rows`,
 		"schema:CaseTileGroupConfig.header_rows",
 	),
-	groupWithoutBody: refuse(
+	groupWithoutBody: take(
 		`${A}case-tile-group-header-covers-all-cells`,
 		"schema:Detail.case_tile_group",
+	),
+	invalidGroupRows: refuse(
+		`${A}case-tile-group-header-rows-outside-core-integer`,
+		"schema:CaseTileGroupConfig.header_rows",
 	),
 	groupIdentifierStartsWithHyphen: refuse(
 		`${A}case-tile-group-identifier-starts-with-a-hyphen`,
@@ -129,8 +159,24 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 		`${A}case-tile-group-identifier-with-interior-space`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
+	groupIdentifierBacktracks: refuse(
+		`${A}case-tile-group-parent-step-after-index`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
 	groupIdentifierTraversesScalar: refuse(
 		`${A}case-tile-group-path-through-a-scalar-index`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupIdentifierUsesLast: refuse(
+		`${A}case-tile-group-uses-last-position`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupMissingAttribute: refuse(
+		`${A}case-tile-group-by-missing-connection-attribute`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupIdentifierUnbalanced: refuse(
+		`${A}case-tile-group-identifier-with-unbalanced-delimiters`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupIdentifierOutside: refuse(
@@ -659,48 +705,70 @@ export function readTile(
 			if (fit === "fits" || fit === "below-the-twelfth-row")
 				occupiedRows = Math.max(occupiedRows, tileCellBottomEdge(box));
 		}
-		if (
+		const wholeHeader =
 			groupKey !== undefined &&
 			!named &&
 			occupiedRows > 0 &&
 			typeof headerRows === "number" &&
 			Number.isSafeInteger(headerRows) &&
-			headerRows >= occupiedRows
-		) {
-			// The header is relative to the tile's cells, and its default is
-			// omitted from use accounting. Refuse the active group as a whole.
-			short.refuse("case_tile_group", T.groupWithoutBody, {
-				reason: "Leave at least one tile row below the group heading.",
+			headerRows >= occupiedRows;
+		const cursor = short.object(
+			"case_tile_group",
+			"CaseTileGroupConfig",
+			wholeHeader ? T.groupWithoutBody : T.group,
+		);
+		if (groupKey === undefined) {
+			const claim = tileGroupUsesLastPosition(identifier)
+				? T.groupIdentifierUsesLast
+				: tileGroupMissingAttribute(identifier) !== undefined
+					? T.groupMissingAttribute
+					: tileGroupPathBacktracks(identifier)
+						? T.groupIdentifierBacktracks
+						: hasUnbalancedTileGroupingPath(identifier)
+							? T.groupIdentifierUnbalanced
+							: named
+								? T.groupIdentifierOutside
+								: customGroupIndexRefusal(identifier);
+			cursor.refuse("index_identifier", claim, { name: identifier });
+			claimRestUnderFinding(
+				ctx,
+				cursor,
+				{ code: claim.entry, place: cursor.place },
+				(key) => key === "header_rows",
+			);
+			ok = false;
+		} else if (!caseTileHeaderRowsSchema.safeParse(headerRows).success) {
+			cursor.refuse("header_rows", T.invalidGroupRows, {
+				name: String(headerRows),
 			});
+			claimRestUnderFinding(
+				ctx,
+				cursor,
+				{ code: T.invalidGroupRows.entry, place: cursor.place },
+				(key) => key === "index_identifier",
+			);
 			ok = false;
 		} else {
-			const cursor = short.object(
-				"case_tile_group",
-				"CaseTileGroupConfig",
-				T.group,
-			);
-			if (groupKey === undefined) {
-				const claim = named
-					? T.groupIdentifierOutside
-					: customGroupIndexRefusal(identifier);
-				cursor.refuse("index_identifier", claim, { name: identifier });
-				claimRestUnderFinding(
-					ctx,
-					cursor,
-					{ code: claim.entry, place: cursor.place },
-					(key) => key === "header_rows",
-				);
-				ok = false;
-			} else {
-				config.grouping = {
-					...cursor.take(
-						"index_identifier",
-						groupKey.key === "case-type" ? T.groupCaseType : T.groupIdentifier,
-						() => groupKey,
-					).value,
-					headerRows: cursor.take("header_rows", T.groupRows, Number).value,
-				};
-			}
+			config.grouping = {
+				...cursor.take(
+					"index_identifier",
+					tileGroupingNeedsWebApps(groupKey)
+						? T.groupWebAppsConnection
+						: tileGroupingCaseLeaves(groupKey).length
+							? T.groupCaseLeaf
+							: groupKey.identifier === "*" || groupKey.predicates !== undefined
+								? T.groupWildcardOrPosition
+								: groupKey.test !== undefined
+									? T.groupTest
+									: groupKey.key === undefined
+										? T.groupIdentifier
+										: T.groupIndexAttribute,
+					() => groupKey,
+				).value,
+				headerRows: cursor.take("header_rows", T.groupRows, () =>
+					Number(headerRows),
+				).value,
+			};
 		}
 	}
 
@@ -719,7 +787,13 @@ function customGroupIndexRefusal(identifier: string) {
 		caseTileGroupingIdentifierSchema.safeParse(identifier.slice(1)).success
 	)
 		return T.groupIdentifierStartsWithHyphen;
-	if (/^[A-Za-z_][A-Za-z0-9_.-]* [A-Za-z_][A-Za-z0-9_.-]*$/.test(identifier))
+	const words = identifier.split(" ");
+	if (
+		words.length === 2 &&
+		words.every(
+			(word) => caseTileGroupingIdentifierSchema.safeParse(word).success,
+		)
+	)
 		return T.groupIdentifierHasInteriorSpace;
 	const [index, child, ...rest] = identifier.split("/");
 	if (

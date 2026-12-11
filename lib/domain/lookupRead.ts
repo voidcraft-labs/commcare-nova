@@ -6,6 +6,28 @@ import {
 	lookupMemberIdSchema,
 } from "./lookupIds";
 
+import { XML_NCNAME_PATTERN } from "./xmlName";
+
+/** Authored details preserve their own identity. A source detail without a
+ * declaration has only its exact name, scoped to its owning column. */
+const lookupPropertyRefSchema = z.union([
+	lookupMemberIdSchema,
+	z.strictObject({ sourceName: z.string().regex(XML_NCNAME_PATTERN) }),
+]);
+export type LookupPropertyRef = z.infer<typeof lookupPropertyRefSchema>;
+
+function sameLookupProperty(
+	left: LookupPropertyRef | undefined,
+	right: LookupPropertyRef | undefined,
+) {
+	return (
+		left === right ||
+		(typeof left === "object" &&
+			typeof right === "object" &&
+			left.sourceName === right.sourceName)
+	);
+}
+
 /** A whole, UUID-bound path from one row. An unqualified column keeps its
  * original scalar identity. Occurrence numbers are one-based and applied
  * in fixture order. A position may select among all occurrences or among
@@ -17,7 +39,10 @@ export const lookupReadSchema = z.union([
 		.strictObject({
 			columnId: lookupColumnIdSchema,
 			where: z
-				.strictObject({ propertyId: lookupMemberIdSchema, equals: z.string() })
+				.strictObject({
+					propertyId: lookupPropertyRefSchema,
+					equals: z.string(),
+				})
 				.optional(),
 			occurrence: z
 				.number()
@@ -25,7 +50,7 @@ export const lookupReadSchema = z.union([
 				.min(1)
 				.max(Number.MAX_SAFE_INTEGER)
 				.optional(),
-			propertyId: lookupMemberIdSchema.optional(),
+			propertyId: lookupPropertyRefSchema.optional(),
 			positionBeforeFilter: z.literal(true).optional(),
 		})
 		.refine(
@@ -58,7 +83,7 @@ export function readMemberIds(read: LookupRead): readonly LookupMemberId[] {
 	return [
 		...new Set(
 			[read.where?.propertyId, read.propertyId].filter(
-				(id): id is LookupMemberId => id !== undefined,
+				(id): id is LookupMemberId => typeof id === "string",
 			),
 		),
 	];
@@ -68,7 +93,10 @@ export function readMemberIds(read: LookupRead): readonly LookupMemberId[] {
  * field value can qualify that field or be read by an expression. */
 /** Why a question's choices can't read `read`: a value detail's own value,
  * or a detail filter holding an opening square bracket. */
-export type QuestionChoiceReadProblem = "value-detail" | "bracket-filter";
+export type QuestionChoiceReadProblem =
+	| "value-detail"
+	| "bracket-filter"
+	| "column-reference";
 
 export function questionChoiceReadProblem(
 	read: LookupRead,
@@ -82,6 +110,8 @@ export function questionChoiceReadProblem(
 export function questionChoiceReadSentence(
 	problem: QuestionChoiceReadProblem,
 ): string {
+	if (problem === "column-reference")
+		return "The form editor needs a column or a row detail from this table for its choices.";
 	return problem === "value-detail"
 		? "You can use a row detail or a column value for a question’s choices. A value detail can narrow the values in that column."
 		: "The form editor cannot keep a choice filter containing an opening square bracket. You can choose a different detail value or a position.";
@@ -107,8 +137,8 @@ export function sameLookupRead(left: LookupRead, right: LookupRead): boolean {
 		left.columnId === right.columnId &&
 		left.occurrence === right.occurrence &&
 		left.positionBeforeFilter === right.positionBeforeFilter &&
-		left.propertyId === right.propertyId &&
-		left.where?.propertyId === right.where?.propertyId &&
+		sameLookupProperty(left.propertyId, right.propertyId) &&
+		sameLookupProperty(left.where?.propertyId, right.where?.propertyId) &&
 		left.where?.equals === right.where?.equals
 	);
 }
@@ -139,13 +169,19 @@ export function lookupReadTypes<T>(
 export function lookupReadType<T>(
 	types: ReadonlyMap<string, T> | undefined,
 	read: LookupRead,
-): T | undefined {
+): T | "text" | undefined {
 	if (!types) return undefined;
 	if (typeof read === "string") return types.get(read);
 	if ("attributeId" in read) return types.get(read.attributeId);
-	if (read.where && !types.has(`${read.columnId}/${read.where.propertyId}`))
+	const column = types.get(read.columnId);
+	if (column === undefined) return undefined;
+	const propertyKey = (id: LookupMemberId) => `${read.columnId}/${id}`;
+	if (
+		read.where &&
+		typeof read.where.propertyId === "string" &&
+		!types.has(propertyKey(read.where.propertyId))
+	)
 		return undefined;
-	return types.get(
-		read.propertyId ? `${read.columnId}/${read.propertyId}` : read.columnId,
-	);
+	if (typeof read.propertyId === "object") return "text";
+	return read.propertyId ? types.get(propertyKey(read.propertyId)) : column;
 }

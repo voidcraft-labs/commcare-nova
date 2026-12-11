@@ -10,6 +10,7 @@ import { expect, test } from "../../lib/fixtures";
 import type {} from "../../lib/preview-navigation-client";
 import type {} from "../../lib/preview-platforms-client";
 import type {} from "../../lib/preview-search-client";
+import { verifyAndroidMenuIcons } from "../../lib/previewMenuIconJourney";
 import {
 	NAVIGATION_APP_ID,
 	NAVIGATION_CASES,
@@ -81,6 +82,7 @@ test.beforeAll(async () => {
 			"@/lib/preview/engine/caseDataBinding": navigation,
 			"@/lib/preview/engine/formOpeningAction": navigation,
 			"@/lib/preview/engine/lookupDataBinding": navigation,
+			"@/lib/preview/engine/androidCalloutInstanceAction": navigation,
 			"@/lib/preview/entryPointLaunchAction": navigation,
 			"@/lib/auth/hooks/useAuth": navigation,
 			"@/lib/lookup/actions": navigation,
@@ -404,9 +406,36 @@ async function checkWebAppsDatetimePicker(page: Page) {
 		.toBe("2025-11-01T23:26:48.000-07:00");
 }
 
+async function chooseRepeatedLabel(
+	page: Page,
+	scenario:
+		| "duplicate-choice-labels-web-apps"
+		| "duplicate-choice-labels-android",
+	selected: 0 | 1,
+) {
+	await openScenario(page, scenario);
+	const options = page.getByRole("radio", { name: "Riverside", exact: true });
+	await expect(options).toHaveCount(2);
+	await page
+		.locator("label")
+		.filter({ has: options })
+		.nth(1)
+		.click({ timeout: 10_000 });
+	await expect
+		.poll(() => answer(page, PLATFORM_IDS.choice))
+		.toBe(selected === 0 ? "east-clinic-a" : "east-clinic-b");
+	await expect(options.nth(selected)).toBeChecked();
+	await expect(options.nth(1 - selected)).not.toBeChecked();
+}
+
 const PREVIEW_PLATFORM_CHECKS: Readonly<
 	Record<PreviewPlatformScenarioId, (page: Page) => Promise<void>>
 > = {
+	"duplicate-choice-labels-web-apps": (page) =>
+		chooseRepeatedLabel(page, "duplicate-choice-labels-web-apps", 0),
+	"duplicate-choice-labels-android": (page) =>
+		chooseRepeatedLabel(page, "duplicate-choice-labels-android", 1),
+	"android-menu-icons": verifyAndroidMenuIcons,
 	"datetime-picker-android": checkAndroidDatetimePicker,
 	"datetime-picker-web-apps": checkWebAppsDatetimePicker,
 	async "face-photo-android"(page) {

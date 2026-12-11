@@ -8,13 +8,17 @@ import {
 	menuScreenOf,
 	menuTileScreenOf,
 } from "@/lib/domain";
-import { routeContainsForm } from "@/lib/domain/listedForms";
+import {
+	menuWithInheritedCaseSettings,
+	routeContainsForm,
+} from "@/lib/domain/listedForms";
 import { menuOffersRecordType } from "@/lib/domain/modules";
 import type {
 	PreviewCaseChoice,
 	PreviewEntryChoice,
 } from "@/lib/session/types";
 import { caseRowToFormPreload } from "./engine/caseDataBindingClient";
+import { carriedFirstMenuSelection } from "./engine/frameLanding";
 import type { CaseDatabaseSnapshot } from "./engine/xpathInstances";
 /**
  * The form screen's after-submit routing decision, as a pure function.
@@ -58,6 +62,7 @@ import {
 	previewModuleScreenIsBareCaseList,
 	previewScreenPath,
 } from "@/lib/preview/menuProjection";
+import type { recordRegisteredCase } from "@/lib/session/previewSearchState";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import {
 	type AfterSubmitPathCases,
@@ -296,8 +301,19 @@ export interface PreviewTargetCaseCollection {
  *  an automatic link carries beside it (`automaticLinkedCaseCollection`),
  *  both fixed when the frame is pushed, as Core fixes a frame's datums
  *  (`StackFrameStep.defineStep`). */
+export interface PreviewRegistrationReturnFrame {
+	readonly kind: "registration";
+	readonly screen: MenuScreen;
+	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
+	readonly firstMenuCases?: import("./engine/frameLanding").FrameLanding["firstMenuCases"];
+	readonly searches: readonly (readonly [
+		Uuid,
+		ReturnType<typeof recordRegisteredCase>,
+	])[];
+}
+
 export interface PreviewAfterSubmitFrame {
-	readonly route: AfterSubmitRoute;
+	readonly route: AfterSubmitRoute | PreviewRegistrationReturnFrame;
 	readonly collection?: PreviewTargetCaseCollection;
 }
 
@@ -668,7 +684,10 @@ export function previewMenuSelectionsAfterTargetCases(
 						],
 		};
 		for (const recipient of selected.destinationConsumers ?? [])
-			next[recipient] = next[selected.moduleUuid];
+			next[recipient] = carriedFirstMenuSelection(
+				next[selected.moduleUuid],
+				selected.moduleUuid,
+			);
 	}
 	for (const collection of collections) {
 		const staleModuleUuids = dependentMenuSelectionUuids(
@@ -716,13 +735,18 @@ export function previewTargetHasSelectedCase(args: {
  * exists. A historical receipt with no patch contributes none. */
 export function carriedCasesFromPatch(args: {
 	readonly caseDatabasePatch:
-		| { readonly rows: readonly CaseDatabaseSnapshot["rows"][number][] }
+		| {
+				readonly rows: readonly CaseDatabaseSnapshot["rows"][number][];
+				readonly unchangedCaseIds?: readonly string[] | "all";
+		  }
 		| undefined;
 	readonly primaryCaseIds: readonly string[];
 }): CarriedSubmission["childCases"] {
 	const primary = new Set(args.primaryCaseIds);
+	if (args.caseDatabasePatch?.unchangedCaseIds === "all") return [];
+	const unchanged = new Set(args.caseDatabasePatch?.unchangedCaseIds);
 	return (args.caseDatabasePatch?.rows ?? []).flatMap((row) =>
-		primary.has(row.case_id)
+		primary.has(row.case_id) || unchanged.has(row.case_id)
 			? []
 			: [
 					{
@@ -746,6 +770,7 @@ export function automaticLinkedCaseCollection(args: {
 	readonly sourceFormType: FormType | undefined;
 	readonly submittedCases: readonly PreviewCaseChoice[] | undefined;
 	readonly resultCaseIds: readonly string[];
+	readonly fromEndpointArguments?: boolean;
 	readonly caseDatabase: CaseDatabaseSnapshot;
 	/** The submitted form, which `this-form` names. */
 	readonly sourceFormUuid: Uuid;
@@ -773,8 +798,14 @@ export function automaticLinkedCaseCollection(args: {
 	) {
 		return undefined;
 	}
-	const sourceModule = args.doc.modules[args.sourceModuleUuid];
-	const targetModule = args.doc.modules[target.moduleUuid];
+	const sourceModule = menuWithInheritedCaseSettings(
+		args.doc,
+		args.sourceModuleUuid,
+	);
+	const targetModule = menuWithInheritedCaseSettings(
+		args.doc,
+		target.moduleUuid,
+	);
 	if (
 		sourceModule?.caseListConfig?.selection?.kind !== "multiple" ||
 		targetModule?.caseListConfig?.selection?.kind !== "multiple" ||
@@ -792,7 +823,8 @@ export function automaticLinkedCaseCollection(args: {
 	}
 	if (
 		args.resultCaseIds.length === 0 ||
-		args.resultCaseIds.length > targetModule.caseListConfig.selection.maximum
+		(!args.fromEndpointArguments &&
+			args.resultCaseIds.length > targetModule.caseListConfig.selection.maximum)
 	) {
 		throw new Error(
 			"A compatible several-case link received a selection outside its target limit.",
@@ -810,7 +842,7 @@ export function automaticLinkedCaseCollection(args: {
 		const row = rowById.get(caseId);
 		if (
 			row === undefined ||
-			!menuOffersRecordType(sourceModule, row.case_type)
+			!menuOffersRecordType(targetModule, row.case_type)
 		) {
 			throw new Error(
 				"A selected case was missing from the carried post-submit device snapshot.",

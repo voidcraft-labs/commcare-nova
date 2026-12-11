@@ -24,14 +24,14 @@ import { type ChildNode, type Element, isTag } from "domhandler";
 import { textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
-import { caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { emissionPlan, syntheticModuleUuid } from "@/lib/commcare/emissionPlan";
 import { expandDoc } from "@/lib/commcare/expander";
 import { runtimeUrls } from "@/lib/commcare/runtimeTarget";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc } from "@/lib/domain";
+import { type BlueprintDoc, workerModuleOrder } from "@/lib/domain";
 import {
 	admitNoMatchesDoc,
 	FOLLOWUP_FORM,
@@ -111,6 +111,92 @@ describe("case list registration form", () => {
 		expect(plan.doc.formOrder[hidden]).toEqual([REGISTER_FORM]);
 		expect(plan.doc.modules[hidden]?.caseType).toBe("patient");
 		expect(plan.doc.modules[hidden]?.caseListConfig).toBeUndefined();
+	});
+
+	it("keeps the hidden Register destination after a retained HQ menu sequence", () => {
+		const host = noMatchesDoc();
+		const neighboring = buildDoc({
+			modules: [
+				{
+					name: "Team",
+					forms: [
+						{
+							name: "Introduction",
+							type: "survey",
+							fields: [f({ kind: "text", id: "note" })],
+						},
+					],
+				},
+				{
+					name: "Schedule",
+					forms: [
+						{
+							name: "Schedule",
+							type: "survey",
+							fields: [f({ kind: "text", id: "day" })],
+						},
+					],
+				},
+			],
+		});
+		const [team, schedule] = neighboring.moduleOrder;
+		const doc = {
+			...host,
+			modules: {
+				...host.modules,
+				...neighboring.modules,
+				[schedule]: {
+					...neighboring.modules[schedule],
+					parentModuleUuid: team,
+				},
+			},
+			forms: { ...host.forms, ...neighboring.forms },
+			fields: { ...host.fields, ...neighboring.fields },
+			fieldParent: { ...host.fieldParent, ...neighboring.fieldParent },
+			formOrder: { ...host.formOrder, ...neighboring.formOrder },
+			fieldOrder: { ...host.fieldOrder, ...neighboring.fieldOrder },
+			moduleOrder: [HOST_MODULE, team, schedule],
+			appSettings: {
+				...host.appSettings,
+				retainedMenuOrder: [HOST_MODULE, schedule, team],
+			},
+		};
+		const plan = emissionPlan(doc);
+		expect(workerModuleOrder(plan.doc)).toEqual([
+			HOST_MODULE,
+			schedule,
+			team,
+			syntheticModuleUuid(REGISTER_FORM),
+		]);
+		const imported = {
+			...doc,
+			appSettings: {
+				...doc.appSettings,
+				retainedMenuOrder: [HOST_MODULE, REGISTER_FORM, schedule, team],
+			},
+		};
+		expect(workerModuleOrder(emissionPlan(imported).doc)).toEqual([
+			HOST_MODULE,
+			syntheticModuleUuid(REGISTER_FORM),
+			schedule,
+			team,
+		]);
+		for (const [candidate, registrationMenu] of [
+			[doc, 3],
+			[imported, 1],
+		] as const) {
+			const { suite, xform } = compileSuite(candidate);
+			const detail = childrenNamed(suite, "detail").find(
+				(row) => row.attribs.id === "m0_case_short",
+			);
+			if (!detail) throw new Error("Expected the host's short list.");
+			expect(
+				JSON.stringify(detail.children.filter(isTag).map(shapeOf)),
+			).toContain(`'m${registrationMenu}-f0'`);
+			expect(xform(`modules-${registrationMenu}/forms-0.xml`)).toContain(
+				"case_name",
+			);
+		}
 	});
 
 	it("mounts the Register action on the host's case list (case-list-form-suite.xml + test_case_list_form.py relevant)", () => {

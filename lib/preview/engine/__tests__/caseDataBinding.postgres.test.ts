@@ -16,7 +16,9 @@ import {
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
+import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { Database } from "@/lib/case-store/sql/database";
+import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	advancedSearchInputDef,
@@ -31,9 +33,12 @@ import {
 	startsWithMode,
 	tileCell,
 } from "@/lib/domain";
+import { availableDetailTabs } from "@/lib/domain/detailTabs";
 import {
 	and,
+	arith,
 	concat,
+	count,
 	dateLiteral,
 	eq,
 	gt,
@@ -42,11 +47,14 @@ import {
 	matchAll,
 	matchNone,
 	not,
+	now,
 	or,
 	prop,
+	qualifiedLiteral,
 	selfPath,
 	sessionContext,
 	sessionUser,
+	tableColumn,
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
@@ -79,6 +87,7 @@ import type { SubmissionMutation } from "../caseDataBindingTypes";
 import { previewCaseStoreOrder } from "../caseListOrder";
 import { previewAsMe } from "../identity";
 import type { SearchInputValues } from "../runtimeBindings";
+import { searchDraftKey } from "../searchDraftKeys";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -477,6 +486,63 @@ describe("a submission made while previewing as a persona", () => {
 });
 
 describe("readCases", () => {
+	it("counts an out-of-catalog case type within the worker's restore", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, blueprint, "patient");
+		const chosen = ["patient-a", "patient-b"];
+		for (const id of chosen)
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: id,
+					case_type: "patient",
+					case_name: id,
+					status: "open",
+					properties: {},
+				},
+			});
+		const addVisit = (id: string, worker: string) =>
+			sql`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+				VALUES (${APP_ID},${PROJECT_A},${id},'visit',${id},'open',${worker},now(),'{}')`.execute(
+				dbHandle.db,
+			);
+		const countOf = (caseType: string) =>
+			count({
+				kind: "cases",
+				source: "casedb",
+				where: [eq({ kind: "case-row-type" }, { kind: "case-type", caseType })],
+			});
+		const offered = async (threshold: number) => {
+			const result = await readCases(store, {
+				appId: APP_ID,
+				caseType: "patient",
+				tileGrouping: "grouped",
+				reading: CASEDB_READING,
+				restoreScope: { ownerIds: [OWNER_A] },
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					filter: gt(
+						countOf("patient"),
+						arith("div", term(literal(threshold)), countOf("visit")),
+					),
+				},
+			});
+			if (result.kind === "rows")
+				return result.rows.map((row) => row.case_id).sort();
+			expect(result.kind).toBe("empty");
+			return [];
+		};
+		await addVisit("outside-restore", OWNER_B);
+		expect(await offered(2)).toEqual([]);
+		expect(await offered(0)).toEqual([]);
+		expect(await offered(-2)).toEqual(chosen);
+		await addVisit("restored-one", OWNER_A);
+		expect(await offered(2)).toEqual([]);
+		await addVisit("restored-two", OWNER_A);
+		expect(await offered(2)).toEqual(chosen);
+	});
+
 	it("returns the empty arm when no rows exist", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
@@ -1176,13 +1242,14 @@ describe("readCases — grouped tile", () => {
 			});
 			parents.push(caseId);
 		}
+		const visits = new Map<string, string>();
 		for (const [name, parent] of [
 			["Ada", parents[0]],
 			["Ben", parents[1]],
 			["Cal", parents[0]],
 			["Dot", parents[1]],
 		] as const) {
-			await store.insert({
+			const { caseId } = await store.insert({
 				appId: APP_ID,
 				row: {
 					case_type: "visit",
@@ -1192,6 +1259,7 @@ describe("readCases — grouped tile", () => {
 					properties: { notes: name },
 				},
 			});
+			visits.set(name, caseId);
 		}
 		await store.insert({
 			appId: APP_ID,
@@ -1202,7 +1270,12 @@ describe("readCases — grouped tile", () => {
 				properties: { notes: "Eve" },
 			},
 		});
-		return { blueprint, north: parents[0], south: parents[1] };
+		return {
+			blueprint,
+			north: parents[0],
+			south: parents[1],
+			ada: visits.get("Ada"),
+		};
 	}
 
 	const groupedConfig = (headerRows = 1, key?: "case-type") =>
@@ -1215,6 +1288,267 @@ describe("readCases — grouped tile", () => {
 			],
 			tile: { grouping: { identifier: "parent", headerRows, key } },
 		});
+
+	it.each(["case property", "sibling text", "sibling attribute"] as const)(
+		"groups only connections whose case matches the saved tile conditions (%s)",
+		async (mode) => {
+			const store = makeStore(PROJECT_A, OWNER_A);
+			const { blueprint, north, south, ada } = await seedVisits(store);
+			const caseListConfig = groupedConfig();
+			const grouping = caseListConfig.tile?.grouping;
+			if (!grouping || !ada)
+				throw new Error("Expected a grouped tile and an Ada visit.");
+			if (mode !== "case property")
+				await store.update({
+					appId: APP_ID,
+					caseId: ada,
+					parentIdentifier: "peer",
+					parentRelationship: "child",
+					patch: { parent_case_id: south },
+				});
+			const leaf =
+				mode === "case property"
+					? { name: "case_name" }
+					: {
+							connection: "peer",
+							...(mode === "sibling attribute" && {
+								indexAttribute: "case_type",
+							}),
+						};
+			grouping.predicates = [
+				{
+					kind: "match-text",
+					operation: "starts-with",
+					value: { kind: "case-leaf", leaf },
+					pattern: {
+						kind: "text",
+						value:
+							mode === "case property"
+								? "A"
+								: mode === "sibling text"
+									? south
+									: "patient",
+					},
+				},
+				{
+					kind: "compare-position",
+					operation: "=",
+					left: { operation: "count-case-leaf", leaf: { name: "notes" } },
+					right: 1,
+				},
+				{
+					kind: "match-text",
+					operation: "=",
+					value: { kind: "case-leaf", leaf: { name: "not_recorded" } },
+					pattern: { kind: "text", value: "" },
+				},
+			];
+			const result = await readCases(store, {
+				tileGrouping: "grouped",
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: buildCaseTypeMap(blueprint),
+				caseListConfig,
+				page: { offset: 0, limit: 2 },
+			});
+			if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+			expect(
+				result.grouped?.groups.map(({ key, rows }) => [
+					key,
+					rows.map((row) => row.case_name),
+				]),
+			).toEqual([
+				[north, ["Ada"]],
+				["", ["Ben", "Cal", "Dot", "Eve"]],
+			]);
+		},
+	);
+
+	it.each([
+		[true, undefined],
+		[true, "relationship"],
+		[true, "case_type"],
+		[true, "never_written"],
+		[false, undefined],
+		[false, "case_type"],
+	] as const)(
+		"counts the restored connections that supply a tile key condition (original %s, attribute %s)",
+		async (original, indexAttribute) => {
+			const store = makeStore(PROJECT_A, OWNER_A);
+			const { blueprint, north, south, ada } = await seedVisits(store);
+			const caseListConfig = groupedConfig();
+			const grouping = caseListConfig.tile?.grouping;
+			if (!grouping || !ada)
+				throw new Error("Expected a grouped tile and an Ada visit.");
+			await store.update({
+				appId: APP_ID,
+				caseId: ada,
+				parentIdentifier: "peer",
+				parentRelationship: "extension",
+				patch: { parent_case_id: south },
+			});
+			grouping.predicates = [
+				{
+					kind: "compare-position",
+					operation: "=",
+					left: {
+						operation: "count-case-leaf",
+						leaf: {
+							connection: "*",
+							indexAttribute,
+							...(original && { fromCase: true }),
+						},
+					},
+					right: original ? 2 : 1,
+				},
+			];
+			const result = await readCases(store, {
+				tileGrouping: "grouped",
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: buildCaseTypeMap(blueprint),
+				caseListConfig,
+				page: { offset: 0, limit: 10 },
+			});
+			if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+			expect(
+				result.grouped?.groups.map(({ key, rows }) => [
+					key,
+					rows.map((row) => row.case_name),
+				]),
+			).toEqual(
+				indexAttribute === "never_written"
+					? [["", ["Ada", "Ben", "Cal", "Dot", "Eve"]]]
+					: original
+						? [
+								[north, ["Ada"]],
+								["", ["Ben", "Cal", "Dot", "Eve"]],
+							]
+						: [
+								[north, ["Ada", "Cal"]],
+								[south, ["Ben", "Dot"]],
+								["", ["Eve"]],
+							],
+			);
+		},
+	);
+
+	it.each(["unguarded", "and", "or"] as const)(
+		"uses the case's scalar connection only when the tile condition reaches it (%s)",
+		async (guard) => {
+			const store = makeStore(PROJECT_A, OWNER_A);
+			const { blueprint, north, south, ada } = await seedVisits(store);
+			const caseListConfig = groupedConfig();
+			const grouping = caseListConfig.tile?.grouping;
+			if (!grouping || !ada) throw Error("Expected Ada and a grouped list.");
+			await store.update({
+				appId: APP_ID,
+				caseId: ada,
+				parentIdentifier: "peer",
+				parentRelationship: "extension",
+				patch: { parent_case_id: south },
+			});
+			const leaf = { connection: "*", fromCase: true } as const;
+			const readsHost = {
+				kind: "match-text",
+				operation: "=",
+				value: { kind: "case-leaf", leaf },
+				pattern: { kind: "text", value: north },
+			} as const;
+			const cardinality = {
+				kind: "compare-position" as const,
+				operation: "=" as const,
+				left: { operation: "count-case-leaf" as const, leaf },
+				right: guard === "or" ? 2 : 1,
+			};
+			grouping.predicates = [
+				guard === "unguarded"
+					? readsHost
+					: {
+							kind: guard === "and" ? "all" : "any",
+							tests: [cardinality, readsHost],
+						},
+			];
+			const reading = readCases(store, {
+				tileGrouping: "grouped",
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: buildCaseTypeMap(blueprint),
+				caseListConfig,
+				page: { offset: 0, limit: 10 },
+			});
+			if (guard === "unguarded") {
+				await expect(reading).rejects.toThrow(
+					/more than one connection matching its tile grouping/,
+				);
+				return;
+			}
+			const result = await reading;
+			if (result.kind !== "rows") throw Error(JSON.stringify(result));
+			expect(
+				result.grouped?.groups
+					.find(({ key }) => key === north)
+					?.rows.map((row) => row.case_name),
+			).toEqual(guard === "or" ? ["Ada", "Cal"] : ["Cal"]);
+		},
+	);
+
+	it.each([false, true])(
+		"evaluates tile connection filters before reading the selected field (extension first: %s)",
+		async (extensionFirst) => {
+			const store = makeStore(PROJECT_A, OWNER_A);
+			const { blueprint, north, south, ada } = await seedVisits(store);
+			const caseListConfig = groupedConfig();
+			const grouping = caseListConfig.tile?.grouping;
+			if (!grouping || !ada) throw Error("Expected Ada and a grouped list.");
+			await store.update({
+				appId: APP_ID,
+				caseId: ada,
+				parentIdentifier: "peer",
+				parentRelationship: "extension",
+				patch: { parent_case_id: south },
+			});
+			const first = { kind: "position", position: 1 } as const;
+			const extension = {
+				kind: "is",
+				field: "relationship",
+				value: "extension",
+			} as const;
+			grouping.predicates = [
+				{
+					kind: "match-text",
+					operation: "=",
+					value: {
+						kind: "case-leaf",
+						leaf: {
+							connection: "*",
+							fromCase: true,
+							filters: extensionFirst ? [extension, first] : [first, extension],
+						},
+					},
+					pattern: { kind: "text", value: south },
+				},
+			];
+			const result = await readCases(store, {
+				tileGrouping: "grouped",
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: buildCaseTypeMap(blueprint),
+				caseListConfig,
+				page: { offset: 0, limit: 10 },
+			});
+			if (result.kind !== "rows") throw Error(JSON.stringify(result));
+			expect(
+				result.grouped?.groups
+					.find(({ key }) => key === north)
+					?.rows.map((row) => row.case_name),
+			).toEqual(extensionFirst ? ["Ada"] : undefined);
+		},
+	);
 
 	it("groups completed search results by connected type and retains the offered cases", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
@@ -1236,8 +1570,7 @@ describe("readCases — grouped tile", () => {
 				},
 			},
 			{
-				kind: "detail",
-				keep: async (caseIds) => {
+				keepDetail: async (caseIds) => {
 					offered = caseIds;
 					return "search-receipt";
 				},
@@ -2013,8 +2346,8 @@ describe("readCases — running-app search-input composition", () => {
 		}
 
 		const inputValues = new Map([
-			["window:from", "2025-06-01"],
-			["window:to", "2025-06-30"],
+			[searchDraftKey("window", "from"), "2025-06-01"],
+			[searchDraftKey("window", "to"), "2025-06-30"],
 		]);
 		const query = async (
 			property: "dob" | "last_seen",
@@ -2050,14 +2383,19 @@ describe("readCases — running-app search-input composition", () => {
 		}
 		const single = await query(
 			"dob",
-			new Map([["window:starting", "2025-06-30"]]),
+			new Map([[searchDraftKey("window", "starting"), "2025-06-30"]]),
 		);
 		expect(single.kind).toBe("rows");
 		if (single.kind === "rows")
 			expect(single.rows.map((row) => row.case_id)).toEqual([finalDayId]);
 		const three = await query(
 			"dob",
-			new Map([["window:starting", "2025-05-31__2025-06-30__2025-07-01"]]),
+			new Map([
+				[
+					searchDraftKey("window", "starting"),
+					"2025-05-31__2025-06-30__2025-07-01",
+				],
+			]),
 		);
 		expect(three.kind).toBe("empty");
 	});
@@ -2640,11 +2978,18 @@ describe("readCaseData", () => {
 		let calls = 0;
 		const flaky: CaseStore = {
 			query: (a) => store.query(a),
+			readDetailCaseRows: (a) => store.readDetailCaseRows(a),
+			readDetailFixtureRows: (a) => store.readDetailFixtureRows(a),
 			holdsDeviceCases: (a) => store.holdsDeviceCases(a),
+			readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 			readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 			readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
+			readPhysicalCaseLinks: (a) => store.readPhysicalCaseLinks(a),
 			readSearchResultInstance: (a) => store.readSearchResultInstance(a),
+			readEndpointCaseFixture: (a) => store.readEndpointCaseFixture(a),
 			querySearchResults: (...args) => store.querySearchResults(...args),
+			readSubmittedCaseDatabaseJournal: (a) =>
+				store.readSubmittedCaseDatabaseJournal(a),
 			readSubmittedCaseDatabasePatch: (a) =>
 				store.readSubmittedCaseDatabasePatch(a),
 			queryGrouped: (a) => store.queryGrouped(a),
@@ -3596,6 +3941,55 @@ describe("mapSubmitFormError through Postgres", () => {
 });
 
 describe("readFilterPreview", () => {
+	it("uses the native Boolean bracket when a saved owner rule accompanies a position", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, blueprint, "patient");
+		for (const [index, caseId] of [ALICE_CASE_ID, BOB_CASE_ID].entries()) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: caseId,
+					status: "open",
+					opened_on: new Date(Date.UTC(2026, 0, index + 1)),
+					properties: {},
+				},
+			});
+		}
+		const args = {
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(blueprint),
+			caseListConfig: makeCaseListConfig({
+				columns: [],
+				filter: term(literal(2)),
+			}),
+		};
+		const positional = await readFilterPreview(store, args);
+		expect(positional).toMatchObject({
+			kind: "rows",
+			rows: [{ case_id: BOB_CASE_ID }],
+			totalCount: 1,
+		});
+		for (const excludedOwnerIds of [[], ["unrelated-owner"]]) {
+			const combined = await readFilterPreview(store, {
+				...args,
+				listOwnerClause: true,
+				excludedOwnerIds,
+			});
+			expect(combined).toMatchObject({ kind: "rows", totalCount: 2 });
+		}
+		const excluded = await readFilterPreview(store, {
+			...args,
+			listOwnerClause: true,
+			excludedOwnerIds: [OWNER_A],
+		});
+		expect(excluded).toEqual({ kind: "rows", rows: [], totalCount: 0 });
+	});
+
 	it("returns the rows arm with empty rows + totalCount: 0 when no cases exist", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
@@ -3936,9 +4330,437 @@ describe("readFilterPreview", () => {
 });
 
 describe("a Details tab that lists records", () => {
-	// A field made for a table tab reads a table row, which no case-store
-	// query has in scope; Preview reads no tab's records, so the list and
-	// the case's Details read without it instead of failing.
+	it("pages and calculates the selected case's open children through its exact parent index", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const otherWorker = makeStore(PROJECT_A, OWNER_A, OWNER_B);
+		const memberType: CaseType = {
+			name: "member",
+			parent_type: "patient",
+			properties: [
+				{ name: "rank", label: proseText("Rank") },
+				{ name: "show", label: proseText("Show") },
+			],
+		};
+		const doc = buildBlueprint([PATIENT_CASE_TYPE, memberType]);
+		await seedSchema(store, doc, "patient");
+		await seedSchema(store, doc, "member");
+		for (const [id, owner] of [
+			["selected-household", store],
+			["other-household", otherWorker],
+		] as const) {
+			await owner.insert({
+				appId: APP_ID,
+				row: {
+					case_id: id,
+					case_type: "patient",
+					case_name: id,
+					status: "open",
+					properties: {},
+				},
+			});
+		}
+		for (const child of [
+			{ id: "later", parent: "selected-household", rank: "zulu" },
+			{ id: "earlier", parent: "selected-household", rank: "alpha" },
+			{ id: "blank", parent: "selected-household", rank: "" },
+			{ id: "filtered", parent: "selected-household", rank: "a", show: "no" },
+			{
+				id: "closed",
+				parent: "selected-household",
+				rank: "b",
+				status: "closed",
+			},
+			{
+				id: "other-link",
+				parent: "selected-household",
+				rank: "c",
+				index: "visited_at",
+			},
+			{
+				id: "other-parent",
+				parent: "other-household",
+				rank: "d",
+				owner: otherWorker,
+			},
+		]) {
+			await (child.owner ?? store).insert({
+				appId: APP_ID,
+				parentIdentifier: child.index,
+				row: {
+					case_id: child.id,
+					case_type: "member",
+					case_name: child.id,
+					status: child.status ?? "open",
+					parent_case_id: child.parent,
+					properties: { rank: child.rank, show: child.show ?? "yes" },
+				},
+			});
+		}
+		const calculation = testUuid("detail-case-row-rank");
+		const read = (caseId: string, offset = 0, omitBlank = true) =>
+			store.readDetailCaseRows({
+				selected: {
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+					restoreScope: { ownerIds: [OWNER_A] },
+				},
+				caseId,
+				caseType: "member",
+				source: {
+					kind: "children",
+					caseType: "member",
+					condition: eq(prop("member", "show"), literal("yes")),
+				},
+				calculated: [
+					{ uuid: calculation, expression: term(prop("member", "rank")) },
+				],
+				related: [],
+				...(omitBlank && {
+					visibleWhenAny: [
+						{ uuid: calculation, expression: term(prop("member", "rank")) },
+					],
+				}),
+				sort: [
+					{
+						kind: "expression",
+						expression: term(prop("member", "rank")),
+						comparator: "text",
+						direction: "asc",
+						blanks: "last",
+					},
+				],
+				offset,
+				limit: 1,
+			});
+		expect(await read("selected-household")).toMatchObject([
+			{ case_id: "earlier", calculated: { [calculation]: "alpha" } },
+		]);
+		expect(await read("selected-household", 1)).toMatchObject([
+			{ case_id: "later", calculated: { [calculation]: "zulu" } },
+		]);
+		expect(await read("selected-household", 2)).toEqual([]);
+		expect(await read("selected-household", 2, false)).toMatchObject([
+			{ case_id: "blank", calculated: { [calculation]: "" } },
+		]);
+		expect(await read("other-household")).toEqual([]);
+	});
+
+	it("filters the worker’s lookup rows against the selected case and keeps their restore order", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const { doc, table, rows } = lookupAppFixture(true);
+		const [, label, province] = table.columns;
+		await seedSchema(store, doc, "patient");
+		for (const [caseId, region, owner] of [
+			["first-case", "p1", store],
+			["second-case", "p2", store],
+			["other-worker-case", "p1", makeStore(PROJECT_A, OWNER_A, OWNER_B)],
+		] as const) {
+			await owner.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: caseId,
+					status: "open",
+					properties: { region },
+				},
+			});
+		}
+		const title = testUuid("fixture-detail-title");
+		const read = (
+			caseId: string,
+			workerRows = rows,
+			offset = 0,
+			projectId = PROJECT_A,
+		) =>
+			store.readDetailFixtureRows({
+				selected: {
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+					restoreScope: { ownerIds: [OWNER_A] },
+					lookupTableSchemas: workerLookupSchemas(projectId, {
+						definitions: [table],
+						rowsByTable: new Map([[table.id, workerRows]]),
+					}),
+				},
+				caseId,
+				source: {
+					kind: "table-rows",
+					tableId: table.id,
+					where: [
+						eq(tableColumn(table.id, province.id), prop("patient", "region")),
+					],
+				},
+				calculated: [
+					{ uuid: title, expression: term(tableColumn(table.id, label.id)) },
+				],
+				sort: [],
+				offset,
+				limit: 1,
+			});
+		expect(await read("first-case")).toMatchObject([
+			{ calculated: { [title]: "Eastland" } },
+		]);
+		expect(await read("first-case", rows, 1)).toMatchObject([
+			{ calculated: { [title]: "Northland" } },
+		]);
+		expect(await read("second-case", [rows[0], rows[2]])).toEqual([]);
+		expect(await read("second-case")).toMatchObject([
+			{ calculated: { [title]: "Southland" } },
+		]);
+		expect(await read("other-worker-case")).toEqual([]);
+		await expect(read("first-case", rows, 0, PROJECT_B)).rejects.toThrow(
+			"lookup data belongs to another Project",
+		);
+	});
+
+	it("uses the sealed Results records and indices while a tab over casedb uses the restore", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const otherWorker = makeStore(PROJECT_A, OWNER_A, OWNER_B);
+		const doc = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, doc, "patient");
+		const ids = await Promise.all(
+			(
+				[
+					["remote-selected", "Original search value", otherWorker],
+					["remote-neighbor", "Second search value", otherWorker],
+					["local-only", "Local restore value", store],
+				] as const
+			).map(([id, name, owner]) =>
+				owner.insert({
+					appId: APP_ID,
+					row: {
+						case_id: id,
+						case_type: "patient",
+						case_name: name,
+						status: "open",
+						properties: {},
+					},
+				}),
+			),
+		);
+		const [selected, neighbor, local] = ids.map(({ caseId }) => caseId);
+		const patch = await store.readCaseDatabasePatch({
+			appId: APP_ID,
+			caseIds: [selected, neighbor],
+		});
+		await sql`update cases set case_name = 'Updated since that search' where case_id in ('remote-selected', 'remote-neighbor')`.execute(
+			dbHandle.db,
+		);
+		const snapshot = {
+			restoreScope: { ownerIds: [OWNER_A] },
+			...patch,
+			rows: [selected, neighbor].map((id) => {
+				const row = patch.rows.find(({ case_id }) => case_id === id);
+				if (!row) throw new Error(`The Search fixture is missing ${id}.`);
+				return row;
+			}),
+		};
+		const base = {
+			selected: {
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			},
+			resultSnapshot: snapshot,
+			caseId: selected,
+			caseType: "patient",
+			offset: 0,
+			limit: 40,
+			calculated: [],
+			related: [],
+			sort: [],
+		};
+		const localCount = testUuid("sealed-detail-restore-count");
+		const countWorkerCases = count({
+			kind: "cases",
+			source: "casedb",
+			where: [eq({ kind: "case-row-type" }, literal("patient"))],
+		});
+		const opened = await store.query({
+			...base.selected,
+			detailResultSnapshot: snapshot,
+			caseIds: [selected],
+			calculated: [{ uuid: localCount, expression: countWorkerCases }],
+		});
+		expect(opened).toMatchObject([
+			{
+				case_id: selected,
+				case_name: "Original search value",
+				heldOnDevice: false,
+				calculated: { [localCount]: "1" },
+			},
+		]);
+		const search = await store.readDetailCaseRows({
+			...base,
+			calculated: [{ uuid: localCount, expression: countWorkerCases }],
+			source: {
+				kind: "cases",
+				source: "search-results",
+				where: [eq({ kind: "case-row-type" }, literal("patient"))],
+			},
+		});
+		expect(search.map(({ case_name }) => case_name)).toEqual([
+			"Original search value",
+			"Second search value",
+		]);
+		expect(search.map(({ calculated }) => calculated[localCount])).toEqual([
+			"1",
+			"1",
+		]);
+		const device = await store.readCaseDatabasePatch({
+			appId: APP_ID,
+			caseIds: [local],
+		});
+		const restored = await store.readDetailCaseRows({
+			...base,
+			selected: {
+				...base.selected,
+				bindings: { viewerTimeZone: "America/Los_Angeles" },
+				deviceCasePatch: {
+					...device,
+					rows: device.rows.map((row) => ({
+						...row,
+						case_name: "Local before syncing",
+						opened_on: new Date("2026-01-02T01:00:00Z"),
+						deviceLocalOpenedOn: true,
+					})),
+				},
+			},
+			source: {
+				kind: "cases",
+				source: "casedb",
+				where: [
+					eq({ kind: "case-row-type" }, literal("patient")),
+					eq(prop("patient", "date_opened"), dateLiteral("2026-01-01")),
+				],
+			},
+		});
+		expect(restored).toMatchObject([
+			{ case_id: local, case_name: "Local before syncing" },
+		]);
+		expect(
+			await store.readDetailCaseRows({
+				...base,
+				caseId: local,
+				source: { kind: "cases", source: "search-results", where: [] },
+			}),
+		).toEqual([]);
+	});
+
+	it("renders only the places carried by the worker with stored coordinates and lineage", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const doc = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, doc, "patient");
+		const { caseId } = await store.insert({
+			appId: APP_ID,
+			row: {
+				case_type: "patient",
+				case_name: "North",
+				status: "open",
+				properties: {},
+			},
+		});
+		const region = testUuid("details-place-region");
+		const clinic = testUuid("details-place-clinic");
+		const label = testUuid("details-place-title");
+		const coordinates = testUuid("details-place-coordinates");
+		const ancestor = testUuid("details-place-ancestor");
+		const identifier = { kind: "location-field", field: "name" } as const;
+		const read = (rootOnly = false) =>
+			store.readDetailFixtureRows({
+				selected: {
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+					restoreScope: { ownerIds: [OWNER_A] },
+				},
+				caseId,
+				source: {
+					kind: "places",
+					expression: {
+						kind: "locations",
+						...(rootOnly && { rootOnly: true }),
+						where: [],
+					},
+					levels: {
+						[region]: {
+							uuid: region,
+							name: "Region",
+							code: "region",
+							caseFlow: { workers: "none", ownsCases: false },
+							addressBook: { reach: "own-branch" },
+						},
+						[clinic]: {
+							uuid: clinic,
+							name: "Clinic",
+							code: "clinic",
+							parentLevelUuid: region,
+							caseFlow: { workers: "none", ownsCases: false },
+							addressBook: { reach: "own-branch" },
+						},
+					},
+					rows: [
+						{
+							id: "n",
+							levelUuid: region,
+							name: "North",
+							siteCode: "z-north",
+							externalId: null,
+							latitude: null,
+							longitude: null,
+							values: {},
+							lineage: {},
+						},
+						{
+							id: "clinic-a",
+							levelUuid: clinic,
+							name: "Clinic A",
+							siteCode: "clinic-a",
+							externalId: null,
+							latitude: "-10.25",
+							longitude: null,
+							values: {},
+							lineage: { [region]: "n" },
+						},
+					],
+					properties: [],
+				},
+				calculated: [
+					{ uuid: label, expression: term(identifier) },
+					{
+						uuid: coordinates,
+						expression: term({ kind: "location-field", field: "latitude" }),
+					},
+					{
+						uuid: ancestor,
+						expression: term({
+							kind: "location-field",
+							field: { level: region },
+						}),
+					},
+				],
+				sort: [],
+				offset: 0,
+				limit: 5,
+			});
+		expect((await read()).map(({ calculated }) => calculated)).toEqual([
+			{ [label]: "Clinic A", [coordinates]: "-10.2500000000", [ancestor]: "n" },
+			{ [label]: "North", [coordinates]: "", [ancestor]: "n" },
+		]);
+		expect((await read(true)).map(({ calculated }) => calculated)).toEqual([
+			{ [label]: null, [coordinates]: null, [ancestor]: null },
+		]);
+	});
+
+	// A field made for a table tab gets its row context on the separate
+	// records read. Opening the enclosing case or list must not evaluate it.
 	it("reads the list and the case without the fields of its rows", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
@@ -4010,5 +4832,78 @@ describe("a Details tab that lists records", () => {
 		expect(detail.kind).toBe("row");
 		if (detail.kind !== "row") return;
 		expect(detail.row.calculated[rowField]).toBeUndefined();
+	});
+});
+
+// A tab whose display condition orders now() against a moment, as a tab
+// brought in from CommCare HQ holds it
+// (`reader/caseList/__tests__/momentComparison.retained.test.ts`). Nova's
+// publish prints the comparison of moments, which Core runs for the chosen
+// case to decide which tabs Details shows (`Detail.getDisplayableChildDetails`
+// through `EntityScreen.getLongDetailList`); the walk
+// `proof/formplayer/test_case_list_moments.py` opens Details in Web Apps.
+describe("a Details tab shown while now() is after a moment", () => {
+	it("shows the tab whose moment has passed and hides the one still to come", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, blueprint, "patient");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: ALICE_CASE_ID,
+				case_type: "patient",
+				case_name: "Alice",
+				status: "open",
+				properties: { age: 30 },
+			},
+		});
+		const nowPassed = (moment: string) =>
+			gt(now(), term(qualifiedLiteral(moment, "datetime")));
+		const passed = testUuid("50000000-0000-0000-0000-0000000000d1");
+		const coming = testUuid("50000000-0000-0000-0000-0000000000d2");
+		const always = testUuid("50000000-0000-0000-0000-0000000000d3");
+		// Each tab starts at a column of its own, as tabs partition Details.
+		const ageSince = testUuid("50000000-0000-0000-0000-0000000000d4");
+		const ageFrom = testUuid("50000000-0000-0000-0000-0000000000d5");
+		const config = resolveCaseListConfig({
+			columns: [
+				plainColumn(NAME_COLUMN_UUID, "case_name", "Name"),
+				plainColumn(ageSince, "age", "Age"),
+				plainColumn(ageFrom, "age", "Age later"),
+			],
+			searchInputs: [],
+			detailTabs: [
+				{ uuid: always, title: "Case", startColumnUuid: NAME_COLUMN_UUID },
+				{
+					uuid: passed,
+					title: "Since 2020",
+					startColumnUuid: ageSince,
+					displayCondition: nowPassed("2020-01-01T00:00:00.000Z"),
+				},
+				{
+					uuid: coming,
+					title: "From 2999",
+					startColumnUuid: ageFrom,
+					displayCondition: nowPassed("2999-01-01T00:00:00.000Z"),
+				},
+			],
+		});
+		const detail = await readCaseData(store, {
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+			caseId: ALICE_CASE_ID,
+			ancestorDepth: 5,
+			caseListConfig: config,
+		});
+		expect(detail.kind).toBe("row");
+		if (detail.kind !== "row") return;
+		expect(detail.row.calculated[passed]).toBe(true);
+		expect(detail.row.calculated[coming]).toBe(false);
+		expect(
+			availableDetailTabs(config, config.columns, detail.row.calculated)?.map(
+				({ tab }) => tab.uuid,
+			),
+		).toEqual([always, passed]);
 	});
 });

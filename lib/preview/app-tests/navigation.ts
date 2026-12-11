@@ -31,6 +31,7 @@ import { previewExpressionContext } from "@/lib/preview/engine/expressionContext
 import type { PreviewEntryChoice } from "@/lib/session/types";
 import { EMPTY_AFTER_SUBMIT_STACK } from "../afterSubmitStack";
 import { caseListMenuItemSelection } from "../caseListMenuItemRoute";
+import { previewCaseSelectionPath } from "../caseSelectionNavigation";
 import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
 import type { CaseRowWithCalculated } from "../engine/caseDataBindingTypes";
 import {
@@ -55,15 +56,18 @@ import { previousTaskFormSelectors } from "../engine/previousTask";
 import {
 	combineNavigationVisibility,
 	dependentMenuSelectionUuids,
+	menuScreenEntryKey,
 	moduleHasChildren,
 	previewCaseListMenuEntry,
 	previewContributorVisibility,
 	previewEntryBadge,
+	previewHomeScreenEntries,
 	previewMenuCaseContext,
 	previewModuleOwnVisibility,
 	previewModuleVisibility,
 	previewRequestedForm,
 	previewScreenEntries,
+	previewScreenEntryVisibility,
 } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { previewCaseChoiceOf } from "../searchClaims";
@@ -200,32 +204,34 @@ export function appTestMenus(
 	state: Pick<AppTestSessionState, "deviceCases" | "platform">,
 ) {
 	const { doc } = context;
-	const visibility = previewModuleVisibility(
+	const args = appTestVisibilityArgs(context, state);
+	const ownModuleVisibility = previewModuleOwnVisibility(doc, args);
+	const screenEntries = previewScreenEntries(doc, appTestMenuScreen(parent));
+	const entries = (
+		parent === null
+			? previewHomeScreenEntries(doc, screenEntries, ownModuleVisibility)
+			: screenEntries
+	).filter((entry) => entry.kind === "menu");
+	const visibility = previewScreenEntryVisibility({
+		...args,
 		doc,
-		appTestVisibilityArgs(context, state),
-	);
-	return previewScreenEntries(doc, appTestMenuScreen(parent)).flatMap(
-		(entry) =>
-			entry.kind === "menu"
-				? [
-						{
-							uuid: entry.moduleUuid,
-							...appTestBadge(
-								context,
-								state,
-								entry,
-								visibility.get(entry.moduleUuid) ?? "hidden",
-							),
-							name: workerWording(
-								doc,
-								context.language,
-								generatedWordingId(entry.moduleUuid, "menuTitle"),
-							),
-							visibility: visibility.get(entry.moduleUuid) ?? "hidden",
-						},
-					]
-				: [],
-	);
+		entries,
+		ownModuleVisibility,
+		selectedCaseOf: () => undefined,
+	});
+	return entries.map((entry) => {
+		const shown = visibility.get(menuScreenEntryKey(entry)) ?? "hidden";
+		return {
+			uuid: entry.moduleUuid,
+			...appTestBadge(context, state, entry, shown),
+			name: workerWording(
+				doc,
+				context.language,
+				generatedWordingId(entry.moduleUuid, "menuTitle"),
+			),
+			visibility: shown,
+		};
+	});
 }
 
 /** The forms a home (`null`) or menu screen lists, each with the menu that
@@ -413,7 +419,7 @@ function appTestParentSelectors(
 				"This worker cannot open the required menu.",
 			);
 		if (current !== moduleUuid) selectors.unshift(current);
-		current = previewMenuCaseContext(doc, current, state.selections)
+		current = previewMenuCaseContext(doc, current, state.selections, moduleUuid)
 			.requiredParentCase?.moduleUuid;
 	}
 	return selectors;
@@ -575,6 +581,7 @@ export function appTestFormOpening(
 	const snapshot = scoped ?? state.deviceCases;
 	const entry = entrySessionData(context.doc, formUuid, {
 		appId: undefined,
+		routeModuleUuid: moduleUuid,
 		entryKey: "",
 		boundCases: [],
 		menuSelections: state.selections,
@@ -729,7 +736,16 @@ export function selectAppTestRecords(
 		};
 	}
 	/* A route listing another menu's forms takes its case type and selection from its source. */
-	const mod = menuWithInheritedCaseSettings(context.doc, screen.moduleUuid);
+	const route = appTestParentRequestOf(screen)?.requestingModuleUuid;
+	const step =
+		route &&
+		previewCaseSelectionPath(context.doc, route).find(
+			({ detail }) => detail === screen.moduleUuid,
+		);
+	const mod = menuWithInheritedCaseSettings(
+		context.doc,
+		step ? step.source : screen.moduleUuid,
+	);
 	if (
 		!mod?.caseType ||
 		rows.length === 0 ||
@@ -880,7 +896,7 @@ export function isCaseListMenuItemList(
 	)
 		return false;
 	if (screen.openedFrom === "case-list-menu-item") return true;
-	const mod = context.doc.modules[screen.moduleUuid];
+	const mod = menuWithInheritedCaseSettings(context.doc, screen.moduleUuid);
 	return (
 		mod?.caseType !== undefined &&
 		moduleIsBareCaseList(context.doc, screen.moduleUuid) &&

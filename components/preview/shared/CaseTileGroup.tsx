@@ -29,7 +29,10 @@
 
 "use client";
 
-import type { CaseProperty } from "@/lib/domain";
+import {
+	type CaseProperty,
+	groupedTileHeaderForBodyColumn,
+} from "@/lib/domain";
 import type { GroupedTileProjection } from "@/lib/preview/caseTileGrouping";
 import type { TileResultsColumn } from "@/lib/preview/caseTileRendering";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
@@ -56,6 +59,31 @@ export function CaseTileGroup({
 	readonly groupCaseId?: string;
 	readonly className?: string;
 }) {
+	const action = displayContext.listIconAction;
+	const headerAction = action && { ...action, groupCaseId: groupCaseId ?? "" };
+	const bodyAction = headerAction && {
+		...headerAction,
+		// Web Apps tests for .group-rows, while the body template uses
+		// .group-row. The event reads the header action at the body's physical
+		// position and sends the group key, including for a later member.
+		targetColumn: (
+			column: Parameters<
+				NonNullable<ColumnDisplayContext["listIconAction"]>["run"]
+			>[0],
+		) => {
+			const header = groupedTileHeaderForBodyColumn(
+				projection.header.cells.map(({ columnUuid }) => columnUuid),
+				projection.body.cells.map(({ columnUuid }) => columnUuid),
+				column.uuid,
+			);
+			const target = columns.find(
+				(placed) => placed.column.uuid === header,
+			)?.column;
+			return target?.kind === "image-map" && target.entryPointUuid
+				? target
+				: undefined;
+		},
+	};
 	return (
 		/* The group is one box covering the whole row, so it carries
 		 * `CaseTile`'s pass-through rule at ITS root for the same reason the
@@ -77,17 +105,7 @@ export function CaseTileGroup({
 						columns={columns}
 						row={rows[0]}
 						caseProperties={caseProperties}
-						displayContext={
-							displayContext.listIconAction && groupCaseId
-								? {
-										...displayContext,
-										listIconAction: {
-											...displayContext.listIconAction,
-											groupCaseId,
-										},
-									}
-								: displayContext
-						}
+						displayContext={{ ...displayContext, listIconAction: headerAction }}
 						surface="results"
 					/>
 				</div>
@@ -97,22 +115,25 @@ export function CaseTileGroup({
 			 *  alongside the header it also drew
 			 *  (`views.js::CaseTileGroupedView.getIndexedRowDataList` walks the
 			 *  whole `groupModelsList`). */}
-			<div
-				data-case-tile-group-rows=""
-				className={`flex flex-col gap-1 ${projection.header.cells.length > 0 ? "mt-1" : ""}`}
-			>
-				{rows.map((row) => (
-					<CaseTile
-						key={row.case_id}
-						projection={projection.body}
-						columns={columns}
-						row={row}
-						caseProperties={caseProperties}
-						displayContext={{ ...displayContext, listIconAction: undefined }}
-						surface="results"
-					/>
-				))}
-			</div>
+			{projection.body.cells.length > 0 && (
+				<div
+					data-case-tile-group-rows=""
+					className={`flex flex-col gap-1 ${projection.header.cells.length > 0 ? "mt-1" : ""}`}
+				>
+					{rows.map((row) => (
+						<CaseTile
+							key={row.case_id}
+							projection={projection.body}
+							groupedBody
+							columns={columns}
+							row={row}
+							caseProperties={caseProperties}
+							displayContext={{ ...displayContext, listIconAction: bodyAction }}
+							surface="results"
+						/>
+					))}
+				</div>
+			)}
 		</div>
 	);
 }

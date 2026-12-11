@@ -54,12 +54,12 @@ export function caseOperationRuntimeTargetConstraint(): SlotConstraint {
  * same check. An empty create list is what makes `id-of` unauthorable.
  *
  * The owner sentinels (`acting-user`, `unowned`) are NOT governed here.
- * They key on the separate `ownerValues` axis, which is set in exactly
- * two places and both are the owner slot: the canvas's "Who owns the
- * case" section and `caseOperations.ts`'s `operation.owner` facet. A
- * runtime target mounts without it, so both sentinels are withheld by
- * the editor and refused by the gate, which is the agreement that keeps
- * the offered set and the accepted set identical.
+ * They key on the slot's profile (`profiles.ts`): `ownerValues` holds
+ * both on a case change's owner, and `actingUser` holds the submitting
+ * worker there and on the worker a change records. A runtime target
+ * holds neither, so both sentinels are withheld by the editor and
+ * refused by the gate, which is the agreement that keeps the offered set
+ * and the accepted set identical.
  */
 export const RUNTIME_TARGET_OPERATION_SCOPE: OperationValueScope = {
 	creates: [],

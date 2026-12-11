@@ -141,7 +141,12 @@ export interface PublicTablePolicy {
 }
 
 const RUNTIME_READ_WRITE_TABLES = [
+	"android_preview_callouts",
+	"android_preview_callout_uploads",
+	"preview_case_selections",
+	"preview_case_selection_items",
 	"preview_form_activity",
+	"preview_restore_order",
 	"preview_web_restores",
 	"app_test_sessions",
 	"case_indices",
@@ -168,6 +173,14 @@ const RUNTIME_READ_WRITE_TABLES = [
 	"lookup_project_state",
 	"lookup_storage_budgets",
 	"lookup_bulk_reservations",
+	/* A staged workbook, its owner names and an owner-directory snapshot
+	 * are row-locked while a person reviews them, updated as the review
+	 * advances, and deleted by the Project's expiry cleanup. An assigned
+	 * table's publish review is locked and updated as it is confirmed. */
+	"lookup_workbook_uploads",
+	"lookup_workbook_owner_names",
+	"lookup_workbook_owner_directory_snapshots",
+	"assigned_lookup_publish_reviews",
 	"export_target_versions",
 	"export_artifacts",
 	"export_artifact_parts",
@@ -217,6 +230,7 @@ const RUNTIME_READ_WRITE_TABLES = [
  * may row-lock or update a request, step, stage, change-set handle, or
  * receipt row — retention is a future, separately-owned service path. */
 const RUNTIME_APPEND_ONLY_TABLES = [
+	"app_hq_case_key_aliases",
 	"preview_search_setting_receipts",
 	"form_opening_data",
 	"thread_source_contents",
@@ -299,8 +313,11 @@ const RUNTIME_INSERT_UPDATE_TABLES = [
  * inserts in the same transaction, which no other transaction sees until it
  * commits. So none of them is ever row-locked. A worker group's members and a
  * lookup row's assignments are likewise inserted and deleted, never changed
- * or locked. */
+ * or locked, as are a staged workbook's byte parts, its owner observations
+ * and an owner-directory snapshot's names: written while a workbook is
+ * read, deleted by the Project's expiry cleanup under the budget lock. */
 const RUNTIME_INSERT_DELETE_TABLES = [
+	"preview_endpoint_case_occurrences",
 	"media_asset_refs",
 	"app_location_references",
 	"thread_media_refs",
@@ -314,6 +331,9 @@ const RUNTIME_INSERT_DELETE_TABLES = [
 	"app_deployment_search_bindings",
 	"app_deployment_installation_profiles",
 	"app_deployment_installation_reviews",
+	"lookup_workbook_upload_parts",
+	"lookup_workbook_owner_observations",
+	"lookup_workbook_owner_directory_names",
 ] as const;
 
 /** Only a migration writes these, as the migration role: fold baselines,
@@ -321,6 +341,7 @@ const RUNTIME_INSERT_DELETE_TABLES = [
  * cannot forge one. An API key's grant epoch is written only by its
  * `SECURITY DEFINER` trigger, so serving code reads it and cannot reset it. */
 const RUNTIME_READ_ONLY_TABLES = [
+	"app_recovered_case_keys",
 	"app_deployment_fold_references",
 	"authoring_workspace_folds",
 	"authoring_step_folds",
@@ -715,8 +736,25 @@ const APP_TEST_RUNTIME_ROUTINES = [
 	{ name: "nova_drop_app_test_namespace", identityArguments: "test_id uuid" },
 ] as const;
 
+const CASE_NUMBER_ROUTINES = [
+	{
+		name: "nova_case_number_text",
+		identityArguments: "value double precision",
+	},
+] as const;
+
 const EXPIRED_FORM_OPENINGS = {
 	name: "nova_reclaim_expired_form_openings",
+	identityArguments: "",
+} as const;
+
+const EXPIRED_ANDROID_CALLOUTS = {
+	name: "nova_reclaim_expired_android_callouts",
+	identityArguments: "",
+} as const;
+
+const EXPIRED_CASE_SELECTIONS = {
+	name: "nova_reclaim_expired_case_selections",
 	identityArguments: "",
 } as const;
 
@@ -725,9 +763,124 @@ const DEVICE_DECIMAL_TEXT = {
 	identityArguments: "value double precision",
 } as const;
 
+const DEVICE_FLOAT_MATH = {
+	name: "nova_device_float_math",
+	identityArguments: "op text, lhs double precision, rhs double precision",
+} as const;
+
+const CASE_MATH_ROUTINE = {
+	name: "nova_case_math",
+	identityArguments: "op text, args double precision[]",
+} as const;
+
+const DEVICE_UTF16_ROUTINES = [
+	{ name: "nova_device_utf16", identityArguments: "value text" },
+	{ name: "nova_device_utf16_text", identityArguments: "value bytea" },
+	{ name: "nova_device_selection", identityArguments: "value bytea" },
+	{
+		name: "nova_device_select_at",
+		identityArguments: "value bytea[], item_index bigint",
+	},
+	{
+		name: "nova_device_sort_selection",
+		identityArguments:
+			"values_to_sort bytea[], sort_keys bytea[], ascending_order boolean",
+	},
+	{
+		name: "nova_device_join_chunked",
+		identityArguments: "value bytea, separator bytea, chunk_size bigint",
+	},
+	{ name: "nova_device_utf16_java_trim", identityArguments: "value bytea" },
+	{
+		name: "nova_device_utf16_index",
+		identityArguments: "value bytea, needle bytea",
+	},
+	{
+		name: "nova_device_utf16_rewrite",
+		identityArguments:
+			"operation text, value bytea, match_text bytea, replacement bytea",
+	},
+] as const;
+
+const HQ_SEARCH_ROUTINES = [
+	{ name: "nova_hq_standard_words", identityArguments: "value text" },
+	{ name: "nova_hq_phonetic_word", identityArguments: "word text" },
+	{ name: "nova_hq_python_lower", identityArguments: "value text" },
+	{ name: "nova_hq_java_lower", identityArguments: "value text" },
+	{ name: "nova_hq_index_words", identityArguments: "value text" },
+	{ name: "nova_hq_geo_point", identityArguments: "value text" },
+	{
+		name: "nova_hq_lucene_cosine",
+		identityArguments: "angle double precision",
+	},
+	{ name: "nova_hq_lucene_asin", identityArguments: "ratio double precision" },
+	{
+		name: "nova_hq_lucene_positive_bits",
+		identityArguments: "value double precision",
+	},
+	{ name: "nova_hq_lucene_positive_double", identityArguments: "bits bigint" },
+	{
+		name: "nova_hq_lucene_distance_limit",
+		identityArguments: "meters double precision",
+	},
+	{
+		name: "nova_hq_lucene_distance_matches",
+		identityArguments:
+			"place double precision[], origin double precision[], meters double precision, limit_key bigint",
+	},
+	{
+		name: "nova_hq_python_double",
+		identityArguments: "value double precision",
+	},
+] as const;
+
 const DEVICE_DATE_ROUTINES = [
 	{ name: "nova_device_date_parts", identityArguments: "value text" },
 	{ name: "nova_device_date_text", identityArguments: "value text" },
+] as const;
+
+/** Device functions the case-list compiler calls (weighted checklist,
+ * Verhoeff, compressed IDs, JSON properties, an argument read as text), with
+ * the helpers they call as the invoking runtime role. */
+const DEVICE_CASE_FUNCTION_ROUTINES = [
+	{
+		name: "nova_device_weighted_checklist",
+		identityArguments:
+			"minimum double precision, maximum double precision, flags boolean[], weights double precision[], has_factors boolean",
+	},
+	{
+		name: "nova_device_verhoeff",
+		identityArguments: "algorithm bytea, value bytea",
+	},
+	{ name: "nova_device_wrapped_long", identityArguments: "value numeric" },
+	{
+		name: "nova_device_id_compress",
+		identityArguments:
+			"input integer, growth bytea, lead bytea, body bytea, body_count integer",
+	},
+	{
+		name: "nova_device_json_unit",
+		identityArguments: "input bytea, at_index integer",
+	},
+	{ name: "nova_device_json_number", identityArguments: "input text" },
+	{
+		name: "nova_device_json_scalar",
+		identityArguments:
+			"input bytea, start_at integer, OUT next_at integer, OUT token_kind text, OUT value bytea",
+	},
+	{
+		name: "nova_device_json_read",
+		identityArguments:
+			"input bytea, start_at integer, target bytea, OUT next_at integer, OUT token_kind text, OUT value bytea",
+	},
+	{
+		name: "nova_device_json_property",
+		identityArguments: "input bytea, property bytea",
+	},
+	{
+		name: "nova_device_text_argument",
+		identityArguments: "value jsonb, function_name text",
+	},
 ] as const;
 
 const EXPECTED_PUBLIC_ROUTINES = [
@@ -741,12 +894,23 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	{ name: "nova_invalidate_export_target", identityArguments: "" },
 	{ name: "nova_invalidate_search_targets", identityArguments: "" },
 	{ name: "nova_clear_moved_preview_activity", identityArguments: "" },
+	{ name: "nova_clear_moved_preview_restore_order", identityArguments: "" },
 	{ name: "nova_rotate_api_key_grant", identityArguments: "" },
 	EXPIRED_FORM_OPENINGS,
+	EXPIRED_CASE_SELECTIONS,
+	EXPIRED_ANDROID_CALLOUTS,
 	DEVICE_DECIMAL_TEXT,
 	...DEVICE_DATE_ROUTINES,
+	DEVICE_FLOAT_MATH,
+	...DEVICE_UTF16_ROUTINES,
+	CASE_MATH_ROUTINE,
+	...DEVICE_CASE_FUNCTION_ROUTINES,
+	...HQ_SEARCH_ROUTINES,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
+	// The trigger that holds lookup row rewrites to their open window.
+	{ name: "require_lookup_rewrite_window", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
+	...CASE_NUMBER_ROUTINES,
 	{ name: "nova_dispose_deleted_app_test", identityArguments: "" },
 	{ name: "rotate_deployment_push_token", identityArguments: "" },
 	{ name: "nova_fill_deployment_resource_target", identityArguments: "" },
@@ -798,9 +962,17 @@ const EXPECTED_PUBLIC_ROUTINES = [
 
 const RUNTIME_ROUTINES = [
 	EXPIRED_FORM_OPENINGS,
+	EXPIRED_CASE_SELECTIONS,
+	EXPIRED_ANDROID_CALLOUTS,
 	DEVICE_DECIMAL_TEXT,
 	...DEVICE_DATE_ROUTINES,
+	DEVICE_FLOAT_MATH,
+	...DEVICE_UTF16_ROUTINES,
+	CASE_MATH_ROUTINE,
+	...DEVICE_CASE_FUNCTION_ROUTINES,
+	...HQ_SEARCH_ROUTINES,
 	...APP_TEST_RUNTIME_ROUTINES,
+	...CASE_NUMBER_ROUTINES,
 	{
 		name: "nova_insert_app_change_genesis_fold_baseline",
 		identityArguments: "text",
@@ -1733,7 +1905,9 @@ async function convergePrivilegesInTransaction(
 		`.execute(tx);
 	}
 	await sql`
-		GRANT EXECUTE ON FUNCTION public.nova_reclaim_expired_form_openings() TO ${sql.id(config.cleanupRole)}
+		GRANT EXECUTE ON FUNCTION public.nova_reclaim_expired_form_openings(),
+			public.nova_reclaim_expired_case_selections(),
+			public.nova_reclaim_expired_android_callouts() TO ${sql.id(config.cleanupRole)}
 	`.execute(tx);
 	await sql`
 		GRANT SELECT, UPDATE, DELETE ON TABLE public.form_attachments

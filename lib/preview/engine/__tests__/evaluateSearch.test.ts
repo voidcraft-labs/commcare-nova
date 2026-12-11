@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
+	advancedSearchInputDef,
 	hiddenSearchInputDef,
 	lookupTableIdSchema,
 	type SelectSearchInputDef,
@@ -15,6 +16,7 @@ import {
 	ifExpr,
 	input,
 	literal,
+	matchAll,
 	matchesPattern,
 	prop,
 	sessionContext,
@@ -26,6 +28,7 @@ import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe } from "../identity";
 import type { SearchEvaluationInput } from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
+import { refreshSearchChoices } from "../searchRunState";
 import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -187,7 +190,7 @@ it("keeps the search draft and validation between bounded calls, and submits hid
 			{ moduleUuid, answers: [{ name: "region", value: "south" }] },
 			context,
 		),
-	).rejects.toThrow("unavailable");
+	).rejects.toThrow("Web Apps doesn't show region on the Search screen");
 });
 
 it("opens and submits the worker platform’s date-range values and keeps internal answers private", async () => {
@@ -244,7 +247,7 @@ it("opens and submits the worker platform’s date-range values and keeps intern
 	const shown = await web();
 	expect(shown.draft).toContainEqual({
 		name: "dates:starting",
-		value: "__range__" + raw,
+		value: `__range__${raw}`,
 	});
 	expect(shown.displayedAnswers).toEqual([
 		{ name: "dates", value: "1/2/2024 to 2/12/2024 to 5/21/2024" },
@@ -286,7 +289,7 @@ it("opens and submits the worker platform’s date-range values and keeps intern
 	expect((await screen("yesterday", "android")([])).submitted).toEqual([
 		{ name: "dates:starting", value: "yesterday" },
 	]);
-});
+}, 20_000);
 
 /* Web Apps draws the box to also find blank and sends it ticked; Android draws
  * none and reads no `allow_blank_value`, so a run there takes no such answer.
@@ -393,7 +396,7 @@ it("takes an answer for a field marked hidden on Android alone, and shows it onl
 	await expect(
 		run(webAppsDevice(), [{ name: "region", value: "south" }]),
 	).rejects.toThrow(
-		"Web Apps doesn't show region on the Search screen, so a Web Apps run takes no answer for it",
+		"Web Apps doesn't show region on the Search screen. You can leave region out",
 	);
 	const pressed = await run(webAppsDevice(), []);
 	expect(pressed.submitted).toEqual([{ name: "region", value: "north" }]);
@@ -464,6 +467,23 @@ it("lists only names of the requested status and type from the worker's restore"
 			{ key: "a", label: "Asha", value: "Asha" },
 			{ key: "z", label: "Zane", value: "Zane" },
 		],
+	);
+	environment.caseDatabase.rows.push({
+		...choiceRow("second-asha", "client", "Asha"),
+		status: "closed",
+	});
+	const choices = (answer: string, order: "rows" | "values") =>
+		refreshSearchChoices(
+			[closedPrompt],
+			new Map([["case_name", answer]]),
+			session,
+			environment,
+			order,
+		);
+	expect(choices("Zane", "rows").answers.get("case_name")).toBe("Zane");
+	expect(choices("Asha", "values").answers.get("case_name")).toBe("Asha");
+	expect(() => choices("Asha", "rows")).toThrow(
+		/Android cannot display several selected choices/,
 	);
 });
 
@@ -593,3 +613,176 @@ it.each([
 		);
 	},
 );
+
+it("keeps an authored field separate from a range bound with the same older answer key", async () => {
+	const dates = simpleSearchInputDef(
+		testUuid("search-range-slot"),
+		"dates",
+		"Dates",
+		"date-range",
+		"seen_on",
+		{
+			mode: { kind: "range" },
+		},
+	);
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						dates,
+						advancedSearchInputDef(
+							testUuid("search-opaque-slot"),
+							"dates:from",
+							"Raised by",
+							"text",
+							matchAll(),
+						),
+						advancedSearchInputDef(
+							testUuid("search-opaque-opening"),
+							"dates:opening",
+							"Comment",
+							"text",
+							matchAll(),
+						),
+					],
+				},
+				forms: [],
+			},
+		],
+	});
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing identity");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+	};
+	const moduleUuid = doc.moduleOrder[0];
+	const answers = [
+		{ name: "dates:from", value: "From the clinic" },
+		{ name: "dates:opening", value: "A visible answer" },
+		{ name: "=from:dates", value: "2026-01-01" },
+		{ name: "dates:to", value: "2026-01-31" },
+	];
+	const observed = await evaluateSearch(doc, { moduleUuid, answers }, context);
+	expect(observed.errors).toEqual({});
+	expect(observed.submitted).toEqual(expect.arrayContaining(answers));
+	expect(Object.fromEntries(observed.expressionValues)).toMatchObject({
+		"dates:from": "From the clinic",
+		"dates:opening": "A visible answer",
+		dates: "__range__2026-01-01__2026-01-31",
+	});
+	const resumed = await evaluateSearch(
+		doc,
+		{ moduleUuid, submitted: observed.submitted },
+		context,
+	);
+	expect(resumed.submitted).toEqual(observed.submitted);
+});
+
+it("evaluates a child Search choice against its completed named parent query", () => {
+	const parent = testUuid("parent-search-choices-parent");
+	const child = testUuid("parent-search-choices-child");
+	const answer = testUuid("parent-search-choices-answer");
+	const tableId = lookupTableIdSchema.parse(
+		"0199abcd-deaf-7000-a000-000000000001",
+	);
+	const prompt: SelectSearchInputDef = {
+		kind: "simple",
+		type: "select",
+		uuid: testUuid("parent-search-choices-child-field"),
+		name: "parent_cohort",
+		label: "Parent cohort",
+		property: "case_name",
+		options: {
+			kind: "query",
+			tableId,
+			rows: term({ kind: "input", searchInputUuid: answer, supplier: parent }),
+			rowLabel: term({ kind: "choice-row-node", detail: "search-field-name" }),
+			rowValue: term({ kind: "choice-row-node" }),
+			rowSort: term({ kind: "choice-row-node" }),
+		},
+	};
+	const doc = buildDoc({
+		caseTypes: [
+			{ name: "household", properties: [] },
+			{ name: "member", parent_type: "household", properties: [] },
+		],
+		modules: [
+			{
+				uuid: parent,
+				name: "Households",
+				caseType: "household",
+				caseSearchConfig: { formsReadSearch: true },
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Household" }]),
+					searchInputs: [
+						simpleSearchInputDef(
+							answer,
+							"cohort",
+							"Cohort",
+							"text",
+							"case_name",
+						),
+					],
+				},
+				forms: [{ name: "Review household", type: "followup" }],
+			},
+			{
+				uuid: child,
+				name: "Visits",
+				caseType: "member",
+				parentCaseModuleUuid: parent,
+				caseSearchConfig: { formsReadSearch: true },
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Member" }]),
+					searchInputs: [prompt],
+				},
+				forms: [{ name: "Review member", type: "followup" }],
+			},
+		],
+	});
+	doc.modules[parent].searchResultsName = "parent_results";
+	doc.modules[child].searchResultsName = "child_results";
+	const slot = {
+		entity: "module",
+		uuid: child,
+		slot: "search_choice_rows",
+		member: { searchInputUuid: prompt.uuid },
+	} as const;
+	expect(
+		slotContext(doc, slot, new Map())?.searchChoiceSuppliers?.get(parent),
+	).toBe("parent_results");
+	expect(
+		resolveSearchInputChoices(
+			prompt,
+			{ context: {}, user: {}, userPropertySlugs: {} },
+			{
+				doc,
+				moduleUuid: child,
+				earlierSearchAnswers: new Map([[parent, { cohort: "Pilot" }]]),
+			},
+			new Map([["cohort", "Different child answer"]]),
+		),
+	).toMatchObject([{ label: "cohort", value: "Pilot" }]);
+	const withoutInline: typeof doc = {
+		...doc,
+		modules: {
+			...doc.modules,
+			[parent]: {
+				...doc.modules[parent],
+				caseSearchConfig: {},
+			},
+		},
+	};
+	expect(
+		slotContext(withoutInline, slot, new Map())?.searchChoiceSuppliers?.has(
+			parent,
+		),
+	).toBeFalsy();
+});

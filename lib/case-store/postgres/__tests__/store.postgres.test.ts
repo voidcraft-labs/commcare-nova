@@ -118,7 +118,7 @@ async function readCaseExpressionIndexes(
 	pool: import("pg").Pool,
 ): Promise<{ name: string; def: string }[]> {
 	const result = await pool.query<{ name: string; def: string }>(
-		"SELECT c.relname AS name,pg_get_indexdef(c.oid) AS def FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE i.indrelid='cases'::regclass AND i.indexprs IS NOT NULL ORDER BY c.relname",
+		"SELECT c.relname AS name,pg_get_indexdef(c.oid) AS def FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE i.indrelid='cases'::regclass AND i.indexprs IS NOT NULL AND c.relname <> 'cases_project_app_restored_type_idx' ORDER BY c.relname",
 	);
 	return result.rows;
 }
@@ -586,6 +586,16 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			caseType: "patient",
 			caseTypeSchemas: buildSchemaMap(initial),
 		});
+		const existingId = testUuid("integer-before-decimal");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: existingId,
+				case_type: "patient",
+				case_name: "Existing integer",
+				properties: { weight: 21 },
+			},
+		});
 		const before = await readCaseExpressionIndexes(dbHandle.pool);
 		expect(before).toEqual([]);
 
@@ -623,8 +633,301 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			appId: APP_ID,
 			caseType: "patient",
 		});
-		expect(rows).toHaveLength(1);
-		expect(rows[0]?.properties.weight).toBe(17.01);
+		expect(rows).toHaveLength(2);
+		expect(
+			rows.find((row) => row.case_id === existingId)?.properties.weight,
+		).toBe("21");
+		expect(rows.find((row) => row.case_id === caseId)?.properties.weight).toBe(
+			17.01,
+		);
+	});
+
+	it.each([
+		["int", "text", ""],
+		["single_select", "multi_select", []],
+		["multi_select", "int", ""],
+	] as const)(
+		"preserves an explicit empty leaf from %s to %s",
+		async (from, to, expected) => {
+			const store = makeStore(OWNER_A);
+			const type = (data_type: typeof from | typeof to): CaseType => ({
+				name: "patient",
+				properties: [{ name: "answer", label: proseText("Answer"), data_type }],
+			});
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(type(from)),
+			});
+			const present = testUuid("present-empty");
+			const absent = testUuid("absent-empty");
+			for (const [case_id, properties] of [
+				[present, { answer: from === "multi_select" ? [] : "" }],
+				[absent, {}],
+			] satisfies [string, Record<string, string | string[]>][]) {
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id,
+						case_type: "patient",
+						case_name: case_id,
+						properties: { ...properties },
+					},
+				});
+			}
+			const report = await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(type(to)),
+			});
+			expect(report.parkedIds).toEqual([]);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			expect(rows.find((row) => row.case_id === present)?.properties).toEqual({
+				answer: expected,
+			});
+			expect(rows.find((row) => row.case_id === absent)?.properties).toEqual(
+				{},
+			);
+		},
+	);
+
+	it("retains an archived clock's meaning separately from a UTC value with the same text", async () => {
+		const store = makeStore(OWNER_A);
+		const type = (data_type: "time" | "int"): CaseType => ({
+			name: "patient",
+			properties: [{ name: "answer", label: proseText("Answer"), data_type }],
+		});
+		const sync = (dataType: "time" | "int") =>
+			store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(type(dataType)),
+			});
+		await sync("time");
+		const answer = "10:00:00.000Z";
+		const { caseId } = await store.insert({
+			appId: APP_ID,
+			row: {
+				case_type: "patient",
+				case_name: "Clock",
+				properties: { answer },
+			},
+		});
+		await dbHandle.pool.query(
+			"update cases set legacy_time_tags = properties where app_id = $1 and case_id = $2",
+			[APP_ID, caseId],
+		);
+		const { parkedIds } = await sync("int");
+		expect(parkedIds).toHaveLength(1);
+		await store.setParkedValuesDismissed({
+			appId: APP_ID,
+			ids: parkedIds,
+			dismissed: true,
+		});
+		await sync("time");
+		const writeExplicitUtc = () =>
+			store.update({
+				appId: APP_ID,
+				caseId,
+				patch: { properties: { answer } },
+			});
+		await writeExplicitUtc();
+		await store.setParkedValuesDismissed({
+			appId: APP_ID,
+			ids: parkedIds,
+			dismissed: false,
+		});
+		expect(
+			await store.restoreParkedValues({ appId: APP_ID, ids: parkedIds }),
+		).toEqual({ restored: 1, kept: 0, displaced: 1 });
+		const read = () =>
+			store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+		expect((await read())[0]).toMatchObject({
+			properties: { answer },
+			legacy_time_tags: { answer },
+		});
+		const archived = await dbHandle.pool.query(
+			"select original_value, legacy_time_tag from parked_case_values where app_id = $1 and case_id = $2",
+			[APP_ID, caseId],
+		);
+		expect(archived.rows).toEqual([
+			{ original_value: answer, legacy_time_tag: false },
+		]);
+		await writeExplicitUtc();
+		expect((await read())[0].legacy_time_tags).toBeUndefined();
+	});
+
+	it.each(["derived", "explicit"] as const)(
+		"converts a historical wall clock to its shown choice with a %s case schema change",
+		async (mode) => {
+			const store = makeStore(OWNER_A);
+			const schema = (data_type: "time" | "multi_select") =>
+				buildSchemaMap({
+					name: "patient",
+					properties: [
+						{ name: "answer", label: proseText("Answer"), data_type },
+					],
+				});
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: schema("time"),
+			});
+			const answer = "10:00:00.000Z";
+			const insertClock = (name: string) =>
+				store.insert({
+					appId: APP_ID,
+					row: {
+						case_type: "patient",
+						case_name: name,
+						properties: { answer },
+					},
+				});
+			const { caseId: legacy } = await insertClock("Historical");
+			const { caseId: explicit } = await insertClock("Explicit");
+			await dbHandle.pool.query(
+				"update cases set legacy_time_tags = properties where app_id = $1 and case_id = $2",
+				[APP_ID, legacy],
+			);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: schema("multi_select"),
+				...(mode === "explicit" && {
+					property: "answer",
+					change: {
+						kind: "retype" as const,
+						fromType: "time" as const,
+						toType: "multi_select" as const,
+					},
+				}),
+			});
+			const { rows } = await dbHandle.pool.query(
+				"select case_id, properties, legacy_time_tags from cases where app_id = $1 and case_id = any($2)",
+				[APP_ID, [legacy, explicit]],
+			);
+			expect(rows).toEqual(
+				expect.arrayContaining([
+					{
+						case_id: legacy,
+						properties: { answer: ["10:00:00.000"] },
+						legacy_time_tags: {},
+					},
+					{
+						case_id: explicit,
+						properties: { answer: [answer] },
+						legacy_time_tags: {},
+					},
+				]),
+			);
+		},
+	);
+
+	it.each(["derived", "explicit"] as const)(
+		"recovers ordered choice codes from a former mixed text property on a %s schema change",
+		async (mode) => {
+			const store = makeStore(OWNER_A);
+			const schema = (data_type: "text" | "multi_select") =>
+				buildSchemaMap({
+					name: "patient",
+					properties: [
+						{ name: "answer", label: proseText("Answer"), data_type },
+					],
+				});
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: schema("text"),
+			});
+			const input = "  evening  morning  evening  ";
+			const { caseId } = await store.insert({
+				appId: APP_ID,
+				row: {
+					case_type: "patient",
+					case_name: "Returned choices",
+					properties: { answer: input },
+				},
+			});
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: schema("multi_select"),
+				...(mode === "explicit" && {
+					property: "answer",
+					change: {
+						kind: "retype" as const,
+						fromType: "text" as const,
+						toType: "multi_select" as const,
+					},
+				}),
+			});
+			const { rows } = await dbHandle.pool.query(
+				"select properties from cases where app_id = $1 and case_id = $2",
+				[APP_ID, caseId],
+			);
+			expect(rows).toEqual([
+				{ properties: { answer: ["evening", "morning", "evening"] } },
+			]);
+		},
+	);
+
+	it("keeps unsafe decimal text parked when a reviewer tries to put it back", async () => {
+		const store = makeStore(OWNER_A);
+		const type = (data_type: "text" | "decimal"): CaseType => ({
+			name: "patient",
+			properties: [{ name: "answer", label: proseText("Answer"), data_type }],
+		});
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildSchemaMap(type("text")),
+		});
+		for (const answer of ["1e150000", "1e500"]) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: testUuid(answer),
+					case_type: "patient",
+					case_name: answer,
+					properties: { answer },
+				},
+			});
+		}
+		const { parkedIds } = await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildSchemaMap(type("decimal")),
+		});
+		expect(parkedIds).toHaveLength(2);
+		expect(
+			await store.listParkedValues({ appId: APP_ID, caseType: "patient" }),
+		).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					originalValue: "1e150000",
+					standing: "blocked",
+				}),
+				expect.objectContaining({
+					originalValue: "1e500",
+					standing: "blocked",
+				}),
+			]),
+		);
+		expect(
+			await store.restoreParkedValues({ appId: APP_ID, ids: parkedIds }),
+		).toEqual({
+			restored: 0,
+			kept: 2,
+			displaced: 0,
+		});
 	});
 
 	it("retyping parks incompatible values and commits the new schema", async () => {
@@ -842,7 +1145,9 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			" 7 ",
 		]);
 
-		// A selection list holds that text as its one choice.
+		// A selection list holds the choices the device reads in that text,
+		// which it trims before splitting at spaces
+		// (`caseScalarText.ts::caseChoiceValueTokens`).
 		await install("decimal");
 		const lifted = await install("multi_select");
 		expect(lifted.parkedIds).toEqual([]);
@@ -853,7 +1158,7 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			.orderBy("case_name")
 			.execute();
 		expect(listed.map(({ properties }) => properties.weight)).toEqual(
-			["43.0", "1.0E7", "1.0E21", "7.25", "7", "007", " 7 "].map((text) => [
+			["43.0", "1.0E7", "1.0E21", "7.25", "7", "007", "7"].map((text) => [
 				text,
 			]),
 		);
@@ -1194,27 +1499,34 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 
 	it.each(
 		(["automatic", "manual"] as const).flatMap((recovery) =>
-			["7.25", "7.0", "007", "blue"].map((spelling) => ({
-				recovery,
-				spelling,
-			})),
+			(
+				[
+					["decimal", "7.25"],
+					["decimal", "7.0"],
+					["decimal", "007"],
+					["decimal", "blue"],
+					["int", "007"],
+					["int", "blue"],
+					["time", "retained clock text"],
+				] as const
+			).map(([type, spelling]) => ({ recovery, type, spelling })),
 		),
 	)(
-		"restores a parked submitted decimal leaf ($recovery, $spelling)",
-		async ({ recovery, spelling }) => {
+		"restores a parked case leaf ($recovery, $type, $spelling)",
+		async ({ recovery, type, spelling }) => {
 			const store = makeStore(OWNER_A);
-			const schema = (data_type: "decimal" | "date"): CaseType => ({
+			const schema = (data_type: typeof type | "date"): CaseType => ({
 				name: "patient",
 				properties: [{ name: "weight", label: proseText("Weight"), data_type }],
 			});
 			const caseId = "30000000-0000-0000-0000-000000000009";
-			const install = (dataType: "decimal" | "date") =>
+			const install = (dataType: typeof type | "date") =>
 				store.applySchemaChange({
 					appId: APP_ID,
 					caseType: "patient",
 					caseTypeSchemas: buildSchemaMap(schema(dataType)),
 				});
-			await install("decimal");
+			await install(type);
 			await store.insert({
 				appId: APP_ID,
 				row: {
@@ -1238,7 +1550,7 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 					.set({ dismissed_at: new Date() })
 					.where("id", "in", [...parked.parkedIds])
 					.execute();
-			const changed = await install("decimal");
+			const changed = await install(type);
 			expect(changed.restored).toBe(recovery === "automatic" ? 1 : 0);
 			if (recovery === "manual")
 				await expect(

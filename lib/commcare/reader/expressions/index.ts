@@ -24,10 +24,16 @@ import type {
 	LookupDefinitionIndex,
 } from "@/lib/domain/expression/context";
 import { slotContext } from "@/lib/domain/expression/context";
+import {
+	comparisonOperands,
+	comparisonPlan,
+	instantLeaves,
+} from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	type CheckError,
 	checkExpression,
+	coreNumericOrdering,
 } from "@/lib/domain/expression/typeChecker";
 import {
 	CASE_TYPE_PATTERN,
@@ -41,11 +47,16 @@ import {
 	XML_ELEMENT_NAME_PATTERN,
 } from "@/lib/domain/expression/types";
 import {
+	substituteUnansweredSearchInputs,
 	walkExpression,
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
-import { moduleFormsReadSearch, projectSearchOf } from "@/lib/domain/modules";
+import {
+	effectiveCaseSearchConfig,
+	moduleFormsReadSearch,
+	projectSearchOf,
+} from "@/lib/domain/modules";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { ProseTemplate } from "@/lib/domain/prose";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
@@ -72,13 +83,14 @@ import {
 	lookupFixtureSrc,
 	lookupXformInstanceId,
 } from "../../lookup/naming";
+import { CASE_LIST_LOOKUP_COUNT_DATA_NAME } from "../../sessionContext";
 import { inventoryIndex } from "../../surface/inventory";
 import {
 	formDisplayCondition,
 	moduleDisplayCondition,
 } from "../../validator/rules/displayConditions";
 import { rethrowWorkStop } from "../../workMeter";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { instanceSourcesAfterScan } from "../../xpath/instanceSources";
 import { noteProperty } from "../caseManagement/catalog";
 import { type HandOffKind, sameJson } from "../jsonCursor";
@@ -118,10 +130,11 @@ import { levelControl, type PrintLevel } from "./printLevel";
 import {
 	type BoundSlot,
 	bindSlot,
+	fingerprintQueryAlwaysAbsent,
+	guardedFingerprintWithoutSupply,
 	instanceSourcesOf,
 	judgeSlot,
 	lookupTypes,
-	missingFingerprintFallback,
 	printSlot,
 	type SlotJudgment,
 	type SlotRefusal,
@@ -169,7 +182,9 @@ export interface ExpressionReadEnv {
 	/** Per advanced form: the ids its computed datums give
 	 *  (`arbitrary_datums`), which a session read may name. */
 	readonly computedDatums: ReadonlyMap<Uuid, ReadonlySet<string>>;
-	readonly directFormWithoutSessionSupplier?: Uuid;
+	/** Per ordinary form whose list chooses several cases: the session values
+	 *  HQ's entry gives its Case Management subcases. */
+	readonly severalCaseSubcaseDatums?: ReadonlyMap<Uuid, ReadonlySet<string>>;
 	/** `ReaderInput.held.caseTypes`: the type the document Nova holds declares for each
 	 *  property step 1 declares (`noteProperty`). */
 	readonly knownCaseTypes?: ReaderKnownCaseTypes;
@@ -328,6 +343,12 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
 		return false;
 	const item = element as Holder;
 	const member = ref.member as Holder;
+	if (
+		ref.slot === "form_selection_source" &&
+		item.kind === "replace" &&
+		item.selection === ref.member.supplyUuid
+	)
+		return true;
 	for (const key of [
 		"supplyUuid",
 		"linkUuid",
@@ -340,6 +361,7 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
 		"searchInputUuid",
 		"filterUuid",
 		"optionUuid",
+		"extraUuid",
 	])
 		if (member[key] !== undefined && item.uuid === member[key]) return true;
 	if (
@@ -348,6 +370,7 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
 		item.name !== null
 	)
 		return datumRefKey(item.name as never) === datumRefKey(ref.member.datum);
+	if ("guard" in ref.member && item.guard === ref.member.guard) return true;
 	if ("identifier" in ref.member)
 		return item.identifier === ref.member.identifier;
 	if ("property" in ref.member)
@@ -374,6 +397,14 @@ function slotHolder(
 	if (owner === undefined) return undefined;
 	for (const entry of REGISTRY) {
 		if (entry.entity !== ref.entity || entry.slot !== ref.slot) continue;
+		if (
+			ref.entity === "module" &&
+			ref.slot === "case_list_column_expression" &&
+			(ref.member.branch === "search-result") !==
+				(entry.path ===
+					"caseListConfig.columns[].searchResultCalculation.expression")
+		)
+			continue;
 		const segments = entry.path.split(".");
 		let holder: unknown = owner;
 		for (const segment of segments.slice(0, -1)) {
@@ -457,6 +488,39 @@ function sitesOf(
 	});
 }
 
+/** Whether `registration` is a Hidden Value's own value in `doc`: its
+ *  calculation or its default, which type the Hidden Value
+ *  (`inference.ts::hiddenSite`). */
+function hiddenValueSlot(
+	doc: BlueprintDoc,
+	registration: PendingExpression | undefined,
+): boolean {
+	const ref = registration?.ref;
+	return (
+		ref !== undefined &&
+		ref.entity === "field" &&
+		(ref.slot === "calculate" || ref.slot === "default_value") &&
+		doc.fields[ref.uuid]?.kind === "hidden"
+	);
+}
+
+/** Whether `tree` names any of `uuids` anywhere in it. */
+function namesAny(
+	tree: Expression | undefined,
+	uuids: ReadonlySet<string>,
+): boolean {
+	if (uuids.size === 0) return false;
+	const visit = (value: unknown): boolean =>
+		typeof value === "string"
+			? uuids.has(value)
+			: Array.isArray(value)
+				? value.some(visit)
+				: typeof value === "object" && value !== null
+					? Object.values(value).some(visit)
+					: false;
+	return visit(tree);
+}
+
 /** A fresh document with each given tree written at its site. */
 function written(
 	doc: BlueprintDoc,
@@ -505,6 +569,13 @@ function registrationName(
 	const ref = registration.ref;
 	if (ref.entity === "module") {
 		const config = doc.modules[ref.uuid]?.caseListConfig;
+		if (ref.slot === "device_lookup_result_key") return "Lookup result key";
+		if (ref.slot === "device_lookup_extra_value") {
+			const extra = config?.deviceLookup?.extras.find(
+				(item) => "uuid" in item && item.uuid === ref.member.extraUuid,
+			);
+			return extra?.name || "Lookup value";
+		}
 		if (ref.slot === "case_list_sort_expression") {
 			const sort = config?.calculatedSorts?.find(
 				(rule) => rule.uuid === ref.member.sortUuid,
@@ -617,14 +688,20 @@ function declarationsOf(
 	const form = slotForm(doc, pending.ref);
 	return {
 		instanceSources: instanceSourcesOf(doc, pending, env) ?? new Map(),
-		directEntryWithoutSupplier:
-			form !== undefined && form === env.directFormWithoutSessionSupplier,
+		fingerprintQueryAlwaysAbsent:
+			form !== undefined &&
+			pending.text.includes(CASE_LIST_LOOKUP_COUNT_DATA_NAME) &&
+			fingerprintQueryAlwaysAbsent(doc, form, env),
 		computedDatums:
 			(form === undefined ? undefined : env.computedDatums.get(form)) ??
 			new Set(),
 		operationIdPaths:
 			(form === undefined ? undefined : env.operationIdPaths.get(form)) ??
 			new Map(),
+		...(form !== undefined &&
+			env.severalCaseSubcaseDatums?.get(form) !== undefined && {
+				severalCaseSubcaseDatums: env.severalCaseSubcaseDatums.get(form),
+			}),
 	};
 }
 
@@ -644,6 +721,13 @@ function refusalOf(
 		};
 	if (cause.kind === "no-case-datum")
 		return { kind: "unrecognized", reason: "no-case-datum" };
+	if (cause.kind === "missing-companion-calculation")
+		return {
+			kind: "entry",
+			entryId:
+				EXPRESSION_CLAIMS["bare-fingerprint-query-without-a-supplier"].entry,
+			reason: "parse:unknown-datum",
+		};
 	const issue =
 		cause.kind === "interpolation"
 			? { code: cause.code }
@@ -687,15 +771,31 @@ function refusalOf(
 				? slotDefault(doc, pending.ref, () => M3)
 				: answer.entryId,
 		reason: answer.reason,
+		...(answer.name !== undefined && { name: answer.name }),
 	};
 }
 
-/** An instance's refusal owns its read when the slot only names the same
- *  cause under its generic finding. */
+/** The refusals of a Search answer read in a slot CommCare reads before a
+ *  search has loaded the answers: the read is what stops the slot on both
+ *  workers, so it owns the slot's refusal for the unknown instance even where
+ *  the slot's own entry refuses too. */
+const SLOT_OWNING_SEARCH_READS: ReadonlySet<string> = new Set([
+	EXPRESSION_CLAIMS["search-input-results-read-before-a-search-loads-it"].entry,
+	EXPRESSION_CLAIMS[
+		"search-input-results-read-in-a-menu-s-display-condition-or-badge"
+	].entry,
+]);
+
+/** An instance's finding owns its read when the slot only names the same
+ *  cause under its generic finding: a refusal of the instance, and for a
+ *  Search answer read, the read's own entry wherever it reports the read. */
 function withRefusingInstanceUse(
 	resolution: Extract<Resolution, { kind: "entry" }>,
 	uses: readonly { readonly key: string; readonly entryId: string }[],
 	candidate: Expression | undefined,
+	/** The slot fails to level only for its Search answer read
+	 *  (`unansweredOnly`). */
+	readOwnsLeveling: boolean,
 ): Extract<Resolution, { kind: "entry" }> {
 	if (
 		resolution.entryId ===
@@ -721,10 +821,44 @@ function withRefusingInstanceUse(
 		if (use !== undefined)
 			return { ...resolution, entryId: use.entryId, key: use.key };
 	}
+	// A slot both workers stop at for its Search answer read (a walked
+	// refusal) that fails to level only because of that read: Nova's print
+	// substitutes the read's unanswered reading in a slot read before any
+	// search (`caseList.ts::projectCaseListFilter`), and the same slot with
+	// that reading in the source levels (`unansweredOnly`), so the read owns
+	// that finding too, whatever rewrites the print reached. A slot that
+	// still fails without the read keeps its own finding beside the read's.
+	if (readOwnsLeveling) {
+		const walked = uses.find(
+			(one) =>
+				one.key === "instance-scheme:search-input" &&
+				SLOT_OWNING_SEARCH_READS.has(one.entryId),
+		);
+		return walked === undefined
+			? resolution
+			: { ...resolution, entryId: walked.entryId, key: walked.key };
+	}
 	if (resolution.reason !== "parse:unknown-search-input") return resolution;
 	const index = inventoryIndex();
 	const refusing = (entryId: string) =>
 		index.entry(entryId)?.disposition === "REFUSED";
+	// The entry that classifies a Search answer read (`instance-scheme:search-input`)
+	// names the cause the slot's own finding only repeats as an unknown instance,
+	// so where that entry reports the read, refused or not yet held, it owns the
+	// slot's finding, even where the slot's own entry refuses too: a person
+	// reads one sentence per cause. A walked refusal comes first, then any
+	// refusal, then a read Nova does not hold yet.
+	const searchReads = uses.filter(
+		(one) => one.key === "instance-scheme:search-input",
+	);
+	const owning =
+		searchReads.find((one) => SLOT_OWNING_SEARCH_READS.has(one.entryId)) ??
+		searchReads.find((one) => refusing(one.entryId)) ??
+		searchReads.find(
+			(one) => index.entry(one.entryId)?.disposition === "HELD-NEW",
+		);
+	if (owning !== undefined)
+		return { ...resolution, entryId: owning.entryId, key: owning.key };
 	if (refusing(resolution.entryId)) return resolution;
 	const use = uses.find(
 		(one) => one.key.startsWith("instance-scheme:") && refusing(one.entryId),
@@ -790,16 +924,70 @@ function checkRefusal(
 	};
 }
 
-/** The checker's refusals that are refusals here: a leaf a declared platform
- *  lacks is a use the declaration planner counts at assembly. */
-function refusals(errors: readonly CheckError[]): readonly CheckError[] {
-	return errors.filter(
+/** The checker's refusals of `tree` that are refusals here: a leaf a declared
+ *  platform lacks is a use the declaration planner counts at assembly. A
+ *  searching menu's list filter is checked here as the search's condition
+ *  too, which the search stage settles after this one
+ *  (`search/rows.ts::classifySearchRows`). HQ's build never sends a detail
+ *  filter to the server (`remote_requests.py::_build_datum_nodeset`), and that
+ *  stage keeps a filter CommCare HQ's search cannot read as its condition
+ *  apart from the search's own (`typesAsListFilter`), so the commit gate
+ *  checks the result: a `name` step the device reads as the saved leaf, and
+ *  any filter the device's own reading holds whole (a `random()` drawn per
+ *  case, which HQ registers no function for), is left to it. */
+function refusals(
+	doc: BlueprintDoc,
+	tree: Expression,
+	context: ExpressionContext,
+): readonly CheckError[] {
+	const isListFilter = context.slot.slot === "case_list_filter";
+	const errors = checkExpression(tree, context).errors.filter(
 		(error) =>
-			!(
-				error.code === "arm-unavailable" &&
-				error.reason === "platform-unavailable"
-			),
+			!platformLeaf(error) &&
+			!(error.reason === "saved-name-in-search" && isListFilter),
 	);
+	if (errors.length === 0) return errors;
+	const device = deviceListFilterContext(doc, context);
+	if (
+		device !== undefined &&
+		checkExpression(tree, device).errors.every(platformLeaf)
+	)
+		return [];
+	return errors;
+}
+
+function platformLeaf(error: CheckError): boolean {
+	return (
+		error.code === "arm-unavailable" && error.reason === "platform-unavailable"
+	);
+}
+
+/** A searching menu's list filter's context without CommCare HQ's case
+ *  search among its readers; undefined for any other context. A project
+ *  search's menu is left as it is: no stage after this one settles its
+ *  search's condition apart from the list's. */
+function deviceListFilterContext(
+	doc: BlueprintDoc,
+	context: ExpressionContext,
+): ExpressionContext | undefined {
+	const slot = context.slot;
+	if (slot.slot !== "case_list_filter" || !context.profile.targets.has("CS"))
+		return undefined;
+	const menu = "uuid" in slot ? doc.modules[slot.uuid] : undefined;
+	if (
+		menu === undefined ||
+		effectiveCaseSearchConfig(menu)?.projectSearch !== undefined
+	)
+		return undefined;
+	return {
+		...context,
+		profile: {
+			...context.profile,
+			targets: new Set(
+				[...context.profile.targets].filter((target) => target !== "CS"),
+			),
+		},
+	};
 }
 
 // ── The stage ────────────────────────────────────────────────────────
@@ -864,6 +1052,7 @@ export function* readExpressionsSteps(
 	doc: BlueprintDoc,
 	pending: readonly PendingExpression[],
 	env: ExpressionReadEnv,
+	scanOnly: readonly PendingExpression[] = [],
 ): Generator<void, ExpressionReading, void> {
 	const types = lookupTypes(env);
 	const contextOf = slotContexts(types);
@@ -877,7 +1066,10 @@ export function* readExpressionsSteps(
 
 	// 1. Scan, and declare the case properties binding will find.
 	const scanned = scanReads(
-		pending.filter((registration) => registration.usesOnly !== true),
+		[
+			...pending.filter((registration) => registration.usesOnly !== true),
+			...scanOnly,
+		],
 		doc,
 		env,
 	);
@@ -996,24 +1188,33 @@ export function* readExpressionsSteps(
 	const refusedTrees = new WeakSet<Expression>();
 	const treesOf = (): Map<number, Expression> =>
 		new Map([...boundTrees()].filter(([, tree]) => !refusedTrees.has(tree)));
-	/** The document holding every tree the checker admits over it: each
+	/** `over` holding every tree of `of` the checker admits over it: each
 	 *  tree is checked over the document written so far, and a refused one
-	 *  is left out, until none more is. */
-	const writtenAdmitted = (): BlueprintDoc => {
+	 *  is left out of it and recorded in `left`, until none more is. Only a
+	 *  check over the document holding every tree records in `refusedTrees`:
+	 *  a document holding some of them (the Hidden Values' staging) records
+	 *  in a set of its own, so a refusal over it never leaves a tree out of
+	 *  the full document. */
+	const writtenAdmitted = (
+		over: BlueprintDoc = base,
+		of: () => Map<number, Expression> = treesOf,
+		left: WeakSet<Expression> = refusedTrees,
+	): BlueprintDoc => {
 		for (;;) {
-			const trees = treesOf();
-			const doc = written(base, pending, sites, trees);
+			const trees = new Map(
+				[...of()].filter(
+					([, tree]) => !refusedTrees.has(tree) && !left.has(tree),
+				),
+			);
+			const doc = written(over, pending, sites, trees);
 			let more = false;
 			for (const [index, tree] of trees) {
 				const context = contextOf(
 					doc,
 					(pending[index] as PendingExpression).ref,
 				);
-				if (
-					context !== undefined &&
-					refusals(checkExpression(tree, context).errors).length > 0
-				) {
-					refusedTrees.add(tree);
+				if (context !== undefined && refusals(doc, tree, context).length > 0) {
+					left.add(tree);
 					more = true;
 				}
 			}
@@ -1027,6 +1228,10 @@ export function* readExpressionsSteps(
 	let rewrites: ExpressionReading["rewrites"][number][] = [];
 	let leveled = new Map<number, Expression>();
 	let levels = new Map<number, PrintLevel>();
+	/* The slots that fail to level only because they read a Search answer
+	 * Nova's print substitutes (`unansweredOnly`): the read owns the slot's
+	 * finding (`withRefusingInstanceUse`). */
+	let readOwned = new Set<number>();
 	for (;;) {
 		const start =
 			settled.size === 0
@@ -1042,11 +1247,16 @@ export function* readExpressionsSteps(
 		withdrawn.forEach((taken, index) => {
 			if (!settled.has(index)) taken.clear();
 		});
-		// A Details tab's records are the rows its fields read, so each field's
-		// scope comes from the tab's bound collection: the collections bind
-		// first, and every other slot binds over the document holding them.
-		const supplies = (index: number) =>
-			(pending[index] as PendingExpression).ref.slot === "case_detail_tab_rows";
+		// Bind the collections first. Each detail column and each choice's
+		// display, saved value and sort key resolve in their actual row.
+		const supplies = (index: number) => {
+			const slot = pending[index].ref.slot;
+			return (
+				slot === "case_detail_tab_rows" ||
+				slot === "choice_rows" ||
+				slot === "search_choice_rows"
+			);
+		};
 		let bound = 0;
 		for (const index of bindable.filter(supplies)) {
 			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
@@ -1061,11 +1271,87 @@ export function* readExpressionsSteps(
 		);
 		const scoped =
 			supplied.size === 0 ? start : written(start, pending, sites, supplied);
-		for (const index of bindable) {
-			if (supplies(index)) continue;
+		// Then each Hidden Value's own value: a slot that reads a Hidden Value
+		// is typed by the tree its value holds (a date and time Core holds as
+		// a Date orders by its day), so the rest bind over a document that
+		// holds those trees, as they are judged and checked. A Hidden Value
+		// that reads another is bound again until the trees it reads settle.
+		const hiddenValues = bindable.filter(
+			(index) => !supplies(index) && hiddenValueSlot(scoped, pending[index]),
+		);
+		// A Hidden Value held at the second level is written as its settled
+		// tree, as `boundTrees` writes it everywhere else.
+		const hiddenTrees = () =>
+			new Map(
+				hiddenValues.flatMap((index) => {
+					const tree = settled.get(index) ?? bindings.get(index)?.candidate;
+					return tree === undefined ? [] : [[index, tree] as const];
+				}),
+			);
+		const staged = new WeakSet<Expression>();
+		let typed = scoped;
+		let rebinding = hiddenValues;
+		let before = new Map<number, Expression>();
+		for (
+			let pass = 0;
+			rebinding.length > 0 && pass < EXPRESSION_ROUND_LIMIT;
+			pass++
+		) {
+			for (const index of rebinding) {
+				if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
+				bound += 1;
+				bindAt(typed, index);
+			}
+			typed = writtenAdmitted(scoped, hiddenTrees, staged);
+			const changed = new Set(
+				hiddenValues.flatMap((index) =>
+					sameJson(bindings.get(index)?.candidate, before.get(index))
+						? []
+						: [(pending[index] as PendingExpression).ref.uuid],
+				),
+			);
+			before = hiddenTrees();
+			rebinding = hiddenValues.filter((index) =>
+				namesAny(bindings.get(index)?.candidate, changed),
+			);
+		}
+		// A collection that reads a Hidden Value binds again over the
+		// document holding the Hidden Values' trees (a choice query ordering
+		// a split date and time against a date orders by its day), and the
+		// rest bind over the document holding the collection's new tree.
+		const hiddenUuids = new Set(
+			hiddenValues.map(
+				(index) => (pending[index] as PendingExpression).ref.uuid,
+			),
+		);
+		const reading = bindable.filter(
+			(index) =>
+				supplies(index) &&
+				namesAny(bindings.get(index)?.candidate, hiddenUuids),
+		);
+		for (const index of reading) {
 			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
 			bound += 1;
-			bindAt(scoped, index);
+			bindAt(typed, index);
+		}
+		if (reading.length > 0)
+			typed = written(
+				typed,
+				pending,
+				sites,
+				new Map(
+					reading.flatMap((index) => {
+						const tree = bindings.get(index)?.candidate;
+						return tree === undefined ? [] : [[index, tree] as const];
+					}),
+				),
+			);
+		const boundFirst = new Set(hiddenValues);
+		for (const index of bindable) {
+			if (supplies(index) || boundFirst.has(index)) continue;
+			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
+			bound += 1;
+			bindAt(typed, index);
 		}
 		yield;
 		current = writtenAdmitted();
@@ -1105,6 +1391,7 @@ export function* readExpressionsSteps(
 		rewrites = [];
 		leveled = new Map<number, Expression>();
 		levels = new Map<number, PrintLevel>();
+		readOwned = new Set<number>();
 		let leveling = 0;
 		for (const [index, judgment] of judgments) {
 			if (leveling > 0 && leveling % SLOTS_PER_STEP === 0) yield;
@@ -1115,6 +1402,27 @@ export function* readExpressionsSteps(
 			if (judgment.kind === "refused") continue;
 			if (judgment.equal) {
 				outcomes.set(index, { kind: "held", tree: judgment.candidate });
+				continue;
+			}
+			// A number ordered against a moment Core holds as a Date is Core's
+			// day count (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`), and
+			// Nova's comparison of moments reads the number as microseconds: no
+			// level holds what the source means, and a tree held at any level
+			// would print another meaning, so the slot is not held yet, under
+			// its own entry, whatever else its print reaches.
+			const slotContextNow = contextOf(current, registration.ref);
+			if (
+				slotContextNow !== undefined &&
+				ordersNumberAgainstMoment(bound.candidate, slotContextNow)
+			) {
+				outcomes.set(index, {
+					kind: "refused",
+					resolution: {
+						kind: "entry",
+						entryId: slotDefault(current, registration.ref, () => M3),
+						reason: "moment-against-number",
+					},
+				});
 				continue;
 			}
 			const reached = new Set<EmissionRewriteId>();
@@ -1181,6 +1489,8 @@ export function* readExpressionsSteps(
 			if (reached.size > 0) {
 				// The print reaches rewrites and no choice of where to apply them the search finds
 				// prints the source: a spelling Nova does not hold yet, under the slot's own entry.
+				if (unansweredOnly(current, registration, env, bound))
+					readOwned.add(index);
 				outcomes.set(index, {
 					kind: "refused",
 					resolution: {
@@ -1254,7 +1564,7 @@ export function* readExpressionsSteps(
 			});
 			continue;
 		}
-		const errors = refusals(checkExpression(candidate, context).errors);
+		const errors = refusals(checked, candidate, context);
 		const first = errors[0];
 		if (first !== undefined) {
 			outcomes.set(index, {
@@ -1492,6 +1802,7 @@ export function* readExpressionsSteps(
 				outcome.resolution,
 				uses,
 				candidate,
+				readOwned.has(index),
 			);
 			// The slot's own claim is under the registration's key, which the
 			// frame finds it by; where the entry is registered under the key of
@@ -1878,10 +2189,7 @@ function withRequiredTypes(
 				const context = slotContext(next, registration.ref, types);
 				const bound = bindSlot(next, registration, env, new Set());
 				if (context === undefined || bound.kind !== "bound") return false;
-				if (
-					refusals(checkExpression(bound.bound.candidate, context).errors)
-						.length > 0
-				)
+				if (refusals(next, bound.bound.candidate, context).length > 0)
 					return false;
 				const judgment = judgeSlot(next, registration, env, bound.bound);
 				return judgment.kind === "bound" && judgment.equal;
@@ -2084,7 +2392,7 @@ function surfaceUseFactsOf(
 	return {
 		guardedLookupCountWithoutSupplier:
 			!!source &&
-			missingFingerprintFallback(doc, registration, env, source) !== undefined,
+			guardedFingerprintWithoutSupply(doc, registration, env, source),
 		unsupplied: m1 && unsupplied.size === 0 ? "all" : unsupplied,
 		bareLookupCountWithoutSupplier:
 			outcome.kind === "refused" &&
@@ -2094,6 +2402,9 @@ function surfaceUseFactsOf(
 		computedDatums:
 			(form === undefined ? undefined : env.computedDatums.get(form)) ??
 			new Set(),
+		ownSearch:
+			mod !== undefined && effectiveCaseSearchConfig(mod) !== undefined,
+		wireKey: registration.key,
 		menu:
 			mod !== undefined && moduleFormsReadSearch(mod)
 				? "inline"
@@ -2233,6 +2544,156 @@ function siteLevel(
 		now = best;
 	}
 	return undefined;
+}
+
+/** Whether a slot that fails to level does so only for its Search answer
+ *  reads: with each read in the source replaced by the empty text Nova's
+ *  print substitutes for an unanswered input
+ *  (`walk.ts::substituteUnansweredSearchInputs`), the slot is equal at some
+ *  level. False where the source reads no Search answer. */
+function unansweredOnly(
+	doc: BlueprintDoc,
+	pending: PendingExpression,
+	env: ExpressionReadEnv,
+	bound: BoundSlot,
+): boolean {
+	if (!readsSearchAnswer(bound.source)) return false;
+	const unanswered: BoundSlot = {
+		...bound,
+		candidate: substituteUnansweredSearchInputs(bound.candidate),
+		source: withSearchAnswersUnanswered(bound.source),
+		...(bound.comparisonSource !== undefined && {
+			comparisonSource: withSearchAnswersUnanswered(bound.comparisonSource),
+		}),
+	};
+	const judged = judgeSlot(doc, pending, env, unanswered);
+	if (judged.kind === "bound" && judged.equal) return true;
+	const withheld = judgeSlot(doc, pending, env, unanswered, {
+		withhold: WITHHOLD_ALL,
+		reached: () => {},
+	});
+	return (
+		(withheld.kind === "bound" && withheld.equal) ||
+		siteLevel(doc, pending, env, unanswered) !== undefined
+	);
+}
+
+/** Whether `node` is a read rooted at a Search answer instance
+ *  (`instance('search-input:…')`, then its steps and predicates). */
+function searchAnswerRead(node: FormSyntax): boolean {
+	switch (node.kind) {
+		case "call":
+			return (
+				literalInstanceId(node)?.value.startsWith("search-input:") ?? false
+			);
+		case "child":
+			return node.left !== undefined && searchAnswerRead(node.left);
+		case "filter":
+			return searchAnswerRead(node.base);
+		default:
+			return false;
+	}
+}
+
+function readsSearchAnswer(node: FormSyntax): boolean {
+	if (searchAnswerRead(node)) return true;
+	switch (node.kind) {
+		case "group":
+		case "negative":
+		case "axis":
+			return readsSearchAnswer(node.value);
+		case "child":
+			return (
+				(node.left !== undefined && readsSearchAnswer(node.left)) ||
+				readsSearchAnswer(node.step)
+			);
+		case "filter":
+			return readsSearchAnswer(node.base) || readsSearchAnswer(node.where);
+		case "binary":
+			return readsSearchAnswer(node.left) || readsSearchAnswer(node.right);
+		case "call":
+			return node.args.some(readsSearchAnswer);
+		default:
+			return false;
+	}
+}
+
+/** `node` with each whole Search answer read replaced by the empty text. */
+function withSearchAnswersUnanswered(node: FormSyntax): FormSyntax {
+	if (searchAnswerRead(node))
+		return { kind: "string", value: "", from: node.from, to: node.to };
+	switch (node.kind) {
+		case "group":
+		case "negative":
+		case "axis":
+			return { ...node, value: withSearchAnswersUnanswered(node.value) };
+		case "child":
+			return {
+				...node,
+				...(node.left !== undefined && {
+					left: withSearchAnswersUnanswered(node.left),
+				}),
+				step: withSearchAnswersUnanswered(node.step),
+			};
+		case "filter":
+			return {
+				...node,
+				base: withSearchAnswersUnanswered(node.base),
+				where: withSearchAnswersUnanswered(node.where),
+			};
+		case "binary":
+			return {
+				...node,
+				left: withSearchAnswersUnanswered(node.left),
+				right: withSearchAnswersUnanswered(node.right),
+			};
+		case "call":
+			return { ...node, args: node.args.map(withSearchAnswersUnanswered) };
+		default:
+			return node;
+	}
+}
+
+/** Whether `tree` orders a number literal against a moment where a device
+ *  compares the two as moments (`instantOperand.ts::comparisonPlan`,
+ *  `lowered`). Core orders the number against the moment's day count, as
+ *  `now() > 20000` asks whether today is after day 20000; Nova's comparison
+ *  of moments reads the same number as microseconds since 1970. A form's
+ *  ordering of a moment against a number is read as Core's own numeric
+ *  ordering (`typeChecker.ts::coreNumericOrdering`), which prints bare and runs
+ *  as Core runs it, so it is not one; the record rule set has no such
+ *  ordering, and there every slot is placed under its own entry. */
+function ordersNumberAgainstMoment(
+	tree: Expression,
+	context: ExpressionContext,
+): boolean {
+	let found = false;
+	walkExpressionNodes(tree, (node) => {
+		if (
+			found ||
+			(node.kind !== "gt" &&
+				node.kind !== "gte" &&
+				node.kind !== "lt" &&
+				node.kind !== "lte") ||
+			// Core's own numeric ordering prints as the bare operator and runs
+			// as `XPathCmpExpr` runs it: the day count is what it orders.
+			coreNumericOrdering(node, context)
+		)
+			return;
+		const operands = comparisonOperands(node, context);
+		if (comparisonPlan(node.kind, operands.left, operands.right) !== "lowered")
+			return;
+		found = [operands.left, operands.right].some((side) =>
+			instantLeaves(side).some(
+				(leaf) =>
+					leaf.class === "not-instant" &&
+					leaf.value.kind === "term" &&
+					leaf.value.term.kind === "literal" &&
+					typeof leaf.value.term.value === "number",
+			),
+		);
+	});
+	return found;
 }
 
 /** The tree a slot's unwithheld print `P` reads back as: the tree acceptance's

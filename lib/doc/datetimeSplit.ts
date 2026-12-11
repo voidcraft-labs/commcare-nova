@@ -53,6 +53,7 @@ import type { Expression, Term } from "@/lib/domain/expression/types";
 import type { DateField } from "@/lib/domain/fields/date";
 import type { TimeField } from "@/lib/domain/fields/time";
 import { suffixUntilFree } from "@/lib/domain/idSlug";
+import { formCasePlacementView } from "./casePlacements";
 import { planKindConversion } from "./kindConversionCascade";
 import { applyMutations } from "./mutations";
 import { findContainingForm, findFieldParent } from "./mutations/helpers";
@@ -316,7 +317,14 @@ export function planDatetimeSplit(
 	const own = where.form.caseOperations?.find(({ action }) => action === "own");
 	const facts =
 		own === undefined ? undefined : caseSlotFacts(doc, where.formUuid);
-	if (own && facts) {
+	const ownPlacement = formCasePlacementView(doc, where.formUuid).own
+		?.placement;
+	if (
+		own &&
+		facts &&
+		ownPlacement?.kind === "basic" &&
+		ownPlacement.slot === "own"
+	) {
 		const nameSource = basicOwnNameCalendarDay(facts, own);
 		if (nameSource !== undefined && bareRead(nameSource) === fieldUuid)
 			return refusal("saves-day-as-case-name");
@@ -524,6 +532,11 @@ export function planDatetimeSplit(
 			uuid: fieldUuid,
 			targetKind: "hidden",
 			patch: {
+				// A calendar-day projection keeps the clock on its source even
+				// when the destination gives Hidden Values a different bind.
+				...(writes.some((write) => write.calendarDay) && {
+					answerType: "datetime" as const,
+				}),
 				calculate: clockKeepingJoin(fieldRead(dateUuid), fieldRead(timeUuid)),
 				...(original.default_value !== undefined && { default_value: null }),
 			},

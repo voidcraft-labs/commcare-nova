@@ -252,6 +252,10 @@ domain errors and evaluation order. Native Core `FunctionUtils`, `XPathRoundFunc
 without an explicit disposition. Retain both a new admitted example and each surviving refusal as separate
 coverage classes before retiring the broad HELD-NEW rows.
 
+**Case-list node tests.** The stock Case List editor saves a single XPath expression whose result is applied to each row. HQ inserts that expression as a distinct bracket after case type and open status. Core's `EvaluationContext.expandReferenceAccumulator` advances a separate one-based position for each remaining bracket, unpacks the result and dispatches on its runtime class. A Boolean controls membership. A Double narrows to a Java integer and selects that position. A string selects no row. A lazy calculation can return different classes for different cases. The ordinary case-list condition currently compiles together with other constraints as a SQL Boolean, so treating a number as truthiness or moving the expression after filtering or display sorting would change behavior.
+
+Keep this test attached to the nodeset it operates on. Establish the actual order and scope from the released app, including the effect of Core's indexed predicate handling on parent lists and the difference between a device list and a Search results instance. Predict the same row identities before applying sorting, grouping, paging, counts or selection. Use native controls for zero, negative and fractional results, a numeric-looking string, a Boolean, `position()`, lazy mixed results, and nested lists. Confirm the writer and HQ editor retain the original bracket and its typed dependencies. CSQL uses its own condition and does not have a device row position.
+
 **Search context.** HQ's `models/modules.py::search_detail` deep-copies the module's details and changes the
 instance name. `get_details` builds the additional pair only for ordinary, non-inline Search without custom list
 XML. Independent result-only detail definitions cannot survive the HQ editor. Instead give a calculated column

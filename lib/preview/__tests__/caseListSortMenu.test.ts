@@ -2,30 +2,40 @@
 // marks it shows, what a pick does to the choice and what lets a pick go, over
 // the order plan the production list reads.
 
+import { readFileSync } from "node:fs";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { columnSortMutations } from "@/lib/doc/caseListColumnMutations";
+import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
+import { applyMutations } from "@/lib/doc/mutations";
 import {
 	type CaseListConfig,
 	type Column,
+	calculatedColumn,
 	caseListOrderPlan,
 	caseListSingleFieldOrder,
 	columnSort,
 	dateColumn,
+	NAMED_TILE_SLOTS,
 	plainColumn,
 	tileCell,
 } from "@/lib/domain";
+import { prop, term } from "@/lib/domain/expression";
 import {
 	makeTranslationUnitId,
 	type TranslationUnitId,
 } from "@/lib/domain/localization";
 import { translationUnitsById } from "@/lib/domain/translationUnits";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import {
 	caseListSortAfterFilterText,
 	caseListSortOptions,
 	LIST_ORDER,
 	pickCaseListSort,
 } from "../caseListSortMenu";
+import { previewWorkerCaseListOrderPlan } from "../engine/caseListOrder";
 import { previewPlatformRules } from "../platform";
 import { projectWorkerModule } from "../workerModule";
 
@@ -230,6 +240,132 @@ describe("what a pick does", () => {
 	});
 });
 
+it("uses the first physical named slot for a sort that shares a displayed value", () => {
+	const columns = NAMED_TILE_SLOTS.map((slot): Column => {
+		switch (slot) {
+			case "topLeftText":
+				return plainColumn(NAME, "external_id", "Assigned ID", {
+					sort: columnSort("asc", 0),
+				});
+			case "topRightText":
+				return calculatedColumn(
+					SCORE,
+					"Computed ID",
+					term(prop("patient", "external_id")),
+					{ sort: columnSort("desc", 1) },
+				);
+			default:
+				return plainColumn(testUuid(slot), "case_name", slot);
+		}
+	});
+	const list = config(columns);
+	list.tile = {
+		namedSlots: Object.fromEntries(
+			NAMED_TILE_SLOTS.map((slot, i) => [slot, columns[i].uuid]),
+		) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+	};
+	list.savedNamedTileSortRows = [...Array<typeof NAME>(9).fill(NAME), SCORE];
+	const doc = buildDoc({
+		appName: "Clinic",
+		modules: [
+			{
+				uuid: MODULE,
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: list,
+				forms: [],
+			},
+		],
+	});
+	const worker = previewWorkerCaseListOrderPlan(doc.modules[MODULE], doc, list);
+	const options = caseListSortOptions({
+		plan: worker,
+		columns,
+		rules: ANDROID,
+		tiled: true,
+		choice: LIST_ORDER,
+	});
+	const first = options.find((option) => option.name === "Assigned ID");
+	const second = options.find((option) => option.name === "Computed ID");
+	if (!first?.id || !second?.id)
+		throw new Error("Expected both named slots in Sort by.");
+	expect(first?.arrow).toBe("down");
+	expect(second?.arrow).toBeUndefined();
+	expect(caseListSingleFieldOrder(worker, first.id, false)).toMatchObject({
+		key: { kind: "property", property: "external_id" },
+		direction: "desc",
+	});
+	expect(caseListSingleFieldOrder(worker, second.id, false)).toMatchObject({
+		key: { kind: "calculated", column: SCORE },
+		direction: "asc",
+	});
+	expect(
+		pickCaseListSort(LIST_ORDER, first.id, worker, columns, ANDROID).picks,
+	).toEqual([{ column: first.id, reversed: true }]);
+});
+
+it("chooses positional precedence from the order authored after import", () => {
+	const columns = NAMED_TILE_SLOTS.map((slot): Column => {
+		if (slot === "topLeftText" || slot === "topRightText") {
+			const first = slot === "topLeftText";
+			return calculatedColumn(
+				first ? NAME : SCORE,
+				slot,
+				term(prop("patient", "external_id")),
+				{
+					sort: columnSort(first ? "asc" : "desc", first ? 0 : 1),
+				},
+			);
+		}
+		return plainColumn(testUuid(slot), "case_name", slot);
+	});
+	const list = config(columns);
+	list.tile = {
+		namedSlots: Object.fromEntries(
+			NAMED_TILE_SLOTS.map((slot, i) => [slot, columns[i].uuid]),
+		) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+	};
+	list.savedNamedTileSortRows = [...Array<typeof NAME>(9).fill(NAME), SCORE];
+	const doc = buildDoc({
+		appName: "Clinic",
+		modules: [
+			{
+				uuid: MODULE,
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: list,
+				forms: [],
+			},
+		],
+	});
+	const sorted = (config: CaseListConfig) =>
+		previewWorkerCaseListOrderPlan(doc.modules[MODULE], doc, config);
+	const original = sorted(list);
+	expect(original.savedRows).toEqual([...Array<number>(9).fill(9), 10]);
+	expect(
+		original.fields.find(({ column }) => column.uuid === NAME)?.rule,
+	).toMatchObject({
+		order: 10,
+		direction: "desc",
+		element: { position: 3 },
+	});
+	const reversed = produce(list, (draft) => {
+		for (const column of draft.columns) {
+			if (column.sort)
+				column.sort.priority = column.sort.priority === 0 ? 1 : 0;
+		}
+	});
+	const edited = sorted(reversed);
+	expect(edited.savedRows).toBeUndefined();
+	expect(
+		edited.fields.find(({ column }) => column.uuid === NAME)?.rule,
+	).toMatchObject({
+		order: 2,
+		direction: "asc",
+		element: { position: 1 },
+	});
+});
+
 describe("how the list orders by one field alone", () => {
 	const list = starterLike();
 
@@ -337,4 +473,86 @@ describe("the name in Sort by in the language Preview shows", () => {
 			"Se siente mal",
 		]);
 	});
+});
+
+it.each([
+	"distinct-source-keys",
+	"same-source-key",
+	"two-keys-on-one-column",
+] as const)(
+	"imports the editor-saved named tile with colliding sorts over %s",
+	async (keys) => {
+		const input = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/named-tile-colliding-sort-${keys}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const reading = await readForLane({ ...input, claims: "counts" });
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const doc = reading.doc;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const list = menu.caseListConfig;
+		if (!list) throw new Error("The named tile needs a list.");
+		const order = previewWorkerCaseListOrderPlan(menu, doc, list);
+		expect(
+			order.fields.flatMap(({ rule }) =>
+				rule ? [[rule.order, rule.direction]] : [],
+			),
+		).toEqual([[10, "desc"]]);
+	},
+);
+
+it("keeps a saved field sort through an author edit and accepts its later removal in HQ", async () => {
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/named-tile-colliding-sort-two-keys-on-one-column.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...input, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const doc = reading.doc;
+	const menuUuid = doc.moduleOrder[0];
+	const list = doc.modules[menuUuid].caseListConfig;
+	const column = list?.columns.find(({ sort }) => sort?.savedFieldSort);
+	if (!column?.sort?.savedFieldSort || !list?.savedNamedTileSortRows)
+		throw new Error("The original HQ app has two saved keys on one column.");
+	const changed = produce(doc, (draft) => {
+		applyMutations(
+			draft,
+			columnSortMutations(
+				column,
+				{
+					...column,
+					sort: columnSort("asc", column.sort?.priority ?? 0),
+				},
+				menuUuid,
+			),
+		);
+	});
+	const changedList = changed.modules[menuUuid].caseListConfig;
+	expect(changedList?.savedNamedTileSortRows).toEqual(
+		list.savedNamedTileSortRows,
+	);
+	expect(
+		changedList?.columns.find(({ uuid }) => uuid === column.uuid)?.sort,
+	).toMatchObject({
+		direction: "asc",
+		savedFieldSort: column.sort.savedFieldSort,
+	});
+	const later = produce(changed, (draft) => {
+		const one = draft.modules[menuUuid].caseListConfig;
+		const sort = one?.columns.find(({ uuid }) => uuid === column.uuid)?.sort;
+		if (!sort || !one) throw new Error("The case list lost its sort.");
+		delete sort.savedFieldSort;
+		sort.priority = 0;
+		delete one.savedNamedTileSortRows;
+	});
+	const replayed = produce(changed, (draft) => {
+		applyMutations(draft, diffDocsToMutations(changed, later));
+	});
+	expect(replayed.modules[menuUuid].caseListConfig).toEqual(
+		later.modules[menuUuid].caseListConfig,
+	);
 });

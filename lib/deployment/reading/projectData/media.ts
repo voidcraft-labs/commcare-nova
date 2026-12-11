@@ -22,7 +22,6 @@ import type {
 } from "@/lib/commcare/reader";
 import { type SourceTable, tableOf } from "@/lib/commcare/sourceKeys";
 import type { exportReadinessFindings } from "@/lib/doc/commitVerdicts";
-import type { DeclarationChoices } from "@/lib/doc/platformDeclaration";
 import {
 	ACCEPTED_FORMATS,
 	ASSET_SIZE_CAPS_BYTES,
@@ -922,6 +921,49 @@ export interface ReadingMediaPlan {
 	readonly published: Readonly<Record<string, MediaAssetId>>;
 }
 
+export function readingMediaResolutionMightChange(
+	plan: Pick<ReadingMediaPlan, "verdicts" | "published">,
+): boolean {
+	if (Object.keys(plan.published).length) return true;
+	const held = new Set<string>();
+	for (const verdict of Object.values(plan.verdicts)) {
+		if (verdict.kind === "missing") return true;
+		if (verdict.kind !== "held") continue;
+		if (held.has(verdict.file.contentHash)) return true;
+		held.add(verdict.file.contentHash);
+	}
+	return false;
+}
+
+/** Publication shares an asset for equal bytes. Use that same grouping after
+ * judging bytes, while the Review can still name the uncommitted asset. */
+function readingMediaAssetIds(plan: ReadingMediaPlan) {
+	const ids = new Map<string, MediaAssetId>();
+	const byContent = new Map<string, (typeof plan.files)[number][]>();
+	for (const file of plan.files) {
+		const verdict = verdictOf(plan.verdicts, file.key);
+		if (verdict?.kind === "held") {
+			const group = byContent.get(verdict.file.contentHash) ?? [];
+			group.push(file);
+			byContent.set(verdict.file.contentHash, group);
+		}
+		ids.set(
+			file.key,
+			ownRecordValue(plan.published, file.key) ?? file.provisionalId,
+		);
+	}
+	for (const group of byContent.values()) {
+		if (group.length < 2) continue;
+		const preferred =
+			group
+				.map((file) => ownRecordValue(plan.published, file.key))
+				.find((id) => id !== undefined) ??
+			group.map((file) => file.provisionalId).sort()[0];
+		for (const file of group) ids.set(file.key, preferred);
+	}
+	return ids;
+}
+
 /**
  * The reader's media index over the source's map: a path with no entry is
  * `no-entry`; an entry naming no file Nova can ask for, an entry of a type no
@@ -939,9 +981,7 @@ export function readingMediaIndex(input: {
 	const byPath = new Map(
 		(input.source.multimediaMap ?? []).map((item) => [item.path, item]),
 	);
-	const proposed = new Map(
-		plan?.files.map((file) => [file.key, file.provisionalId]),
-	);
+	const proposed = plan === null ? undefined : readingMediaAssetIds(plan);
 
 	return {
 		resolve(path: string): ReaderMediaResolution {
@@ -963,7 +1003,7 @@ export function readingMediaIndex(input: {
 				kind: "asset",
 				assetId:
 					published ??
-					proposed.get(key) ??
+					proposed?.get(key) ??
 					provisionalReadingMediaId(appId, item.mediaType, item.multimediaId),
 				mediaKind: KIND_OF_MEDIA_TYPE[item.mediaType],
 			};
@@ -1047,22 +1087,16 @@ export function readingMediaFindings(input: {
 
 /** The asset id the document names a plan file by: its published asset, else its provisional
  *  id. */
-function documentAssetId(
-	plan: ReadingMediaPlan,
-	file: ReadingMediaPlan["files"][number],
-): MediaAssetId {
-	return ownRecordValue(plan.published, file.key) ?? file.provisionalId;
-}
-
 /** One adopted file per path of each held file, with CommCare HQ's path as the source spells
  *  it. */
 export function adoptedMediaFiles(
 	plan: ReadingMediaPlan,
 ): readonly AdoptedMediaFile[] {
+	const ids = readingMediaAssetIds(plan);
 	return plan.files.flatMap((file) => {
 		const verdict = verdictOf(plan.verdicts, file.key);
 		if (verdict?.kind !== "held") return [];
-		const assetId = documentAssetId(plan, file);
+		const assetId = ids.get(file.key) ?? file.provisionalId;
 		return file.paths.map((hqPath) => ({
 			hqPath,
 			assetId,
@@ -1070,38 +1104,6 @@ export function adoptedMediaFiles(
 			extension: verdict.file.extension,
 		}));
 	});
-}
-
-/**
- * The declarations the review offers, narrowed to where every held file plays:
- * a choice that declares a platform outside `playsOn` leaves, and the proposal
- * stays on its choice, or moves to the first choice left. Where none is left
- * the answer is `none`, which only a reading with `media-not-played-where-app-runs`
- * reaches.
- */
-export function narrowDeclarationsByMedia(
-	choices: DeclarationChoices,
-	playsOn: readonly Platform[],
-): DeclarationChoices {
-	if (choices.kind === "none") return choices;
-	const declares = (runsOnlyOn: Platform | undefined): readonly Platform[] =>
-		runsOnlyOn === undefined ? ["web-apps", "android"] : [runsOnlyOn];
-	const left = choices.choices
-		.map((choice, index) => ({ choice, index }))
-		.filter(({ choice }) =>
-			declares(choice.runsOnlyOn).every((platform) =>
-				playsOn.includes(platform),
-			),
-		);
-	if (left.length === 0) return { kind: "none", blocking: [] };
-	const stays = left.findIndex(({ index }) => index === choices.proposed);
-	return {
-		kind: "choices",
-		choices: left.map(({ choice }) => choice),
-		proposed: stays === -1 ? 0 : stays,
-		narrowedByHq: choices.narrowedByHq,
-		keepsWebApps: choices.keepsWebApps,
-	};
 }
 
 /**
@@ -1114,11 +1116,12 @@ export function narrowDeclarationsByMedia(
 export function readingMediaRows(
 	plan: ReadingMediaPlan,
 ): ReadonlyMap<string, MediaRow> {
+	const ids = readingMediaAssetIds(plan);
 	const rows = new Map<string, MediaRow>();
 	for (const file of plan.files) {
 		const verdict = verdictOf(plan.verdicts, file.key);
 		if (verdict?.kind !== "held") continue;
-		const id = documentAssetId(plan, file);
+		const id = ids.get(file.key) ?? file.provisionalId;
 		const judged = verdict.file;
 		rows.set(id, {
 			id,

@@ -125,7 +125,7 @@ Every production export (`.ccz` compile, the HQ JSON package, HQ upload, and the
 
 ## Built-in library icons — one shared copy, no asset row
 
-A module/form/case-list menu tile can carry a curated **built-in icon** instead of an upload. Uploaded rows use a strict UUID-branded `MediaAssetId`; a built-in uses the separate, catalog-closed `BuiltinIconRef` (`nova-icon:<slug>`, helpers and schemas in `lib/domain/builtinIcons.ts`). Only the three menu-icon carriers union those identity families, and the module/case-list and form catalogs remain separately closed. App logos, audio labels, field/option media, image-map cells, chat attachments, API routes, storage metadata, and reverse indexes accept uploaded UUIDs only. An unknown or merely prefixed string is invalid, not a stale built-in identity. Every app points at one shared copy of the built-in bytes, shipped at `public/nova-icons/<slug>.png` (crunched 512² PNGs, regenerated from the 1024² masters by `scripts/build-builtin-icons.ts`): no per-user asset, database row, or GCS object.
+A module, form or case-list menu tile can use a curated built-in icon. Nova's menu pickers give each surface its own catalog. CommCare HQ can reuse a published icon in another menu, an image map, an Android lookup button, or a form label, help text or choice. Those image slots retain the existing reference. Uploaded files use a strict UUID-branded `MediaAssetId`. Built-in images use the catalog-closed `BuiltinIconRef` in `lib/domain/builtinIcons.ts`. App logos, audio labels, audio and video in forms, library uploads, API file routes, storage metadata, and the uploaded-file reverse index require uploaded UUIDs. Each built-in points at the PNG bundled under `public/nova-icons/<slug>.png`. A built-in needs no per-user asset row or GCS object.
 
 Built-in awareness is **quarantined to `lib/media/builtinIconAssets.ts`** (the partition + synthesis) plus three other seams; the validator, the wire emitters, and the export budget stay built-in-agnostic and consume synthesized rows:
 
@@ -188,7 +188,7 @@ Document extraction permissions follow the side effect: preview/status `GET` nee
 
 ### Files chosen for a language
 
-`walkAuthoredAssetRefs` includes a question's label and help, a static choice, a menu, a form, a case list item and its Register action. Each reference identifies its carrier and, for an override, its language. A former language code can still supply a menu file in an existing installation. Keep that file in the same Project-scoped manifest, deletion and move checks. Two references to one asset share its bytes and budget. The author and worker projections resolve the files each role actually shows before displaying them.
+`walkAuthoredAssetRefs` includes a question's label and help, a static choice, a menu, a form, a case list item and its Register action, and a menu's saved Register files whether or not they are emitted today (a file the menu does not show now is marked `keptNotShown` and named as such; removing the block's form removes the block). Each reference identifies its carrier and, for an override, its language. A former language code can still supply a menu file in an existing installation. Keep that file in the same Project-scoped manifest, deletion and move checks. Two references to one asset share its bytes and budget. The author and worker projections resolve the files each role actually shows before displaying them.
 
 ### Delivery of media already in the Project
 

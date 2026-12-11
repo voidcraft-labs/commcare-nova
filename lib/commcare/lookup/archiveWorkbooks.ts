@@ -1,6 +1,7 @@
 import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import {
 	type LookupTableWireNaming,
+	lookupCarrierDeclarations,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
 import {
@@ -12,6 +13,8 @@ import {
 	MAX_HQ_FIXTURE_WORKBOOK_ROWS,
 } from "@/lib/commcare/lookup/workbook";
 import {
+	fitsLookupWorkbookCell,
+	LOOKUP_WORKBOOK_CELL_CHARACTERS,
 	type LookupWorkbookShape,
 	lookupWorkbookDataHeader,
 	lookupWorkbookDataRow,
@@ -20,13 +23,17 @@ import {
 	observeLookupWorkbookRow,
 } from "@/lib/commcare/lookup/workbookRows";
 import { xmlTextIssue } from "@/lib/commcare/xmlText";
+import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import type {
 	ArchiveRow,
 	StreamingLookupTable,
 } from "@/lib/lookup/archiveRows";
-import { slotFromStoragePath } from "@/lib/lookup/fixtureValues";
-import type { LookupValueSlot } from "@/lib/lookup/largeValues/input";
-import { lookupRowContentSchema } from "@/lib/lookup/schema";
+import {
+	setFixtureSlotText,
+	slotFromStoragePath,
+} from "@/lib/lookup/fixtureValues";
+import type { LookupStorageValueSlot } from "@/lib/lookup/largeValues/input";
+import { storedLookupRowContentSchema } from "@/lib/lookup/schema";
 import {
 	alternativeLookupCarrier,
 	type LookupCarrierAlternative,
@@ -35,13 +42,14 @@ import { hqWouldTrimLookupText } from "./hqCellText";
 import { streamingLookupRowsDigest } from "./rowsDigest";
 import {
 	LOOKUP_RUNTIME_STRING_LIMIT_LINE,
-	lookupRuntimeStringTooLong,
+	lookupRuntimeSlotTooLong,
 } from "./runtimeStrings";
 import {
 	type ExpectedLookupData,
 	expectedLookupData,
 	intendedHqRow,
 } from "./workbookReceipt";
+import type { LookupWorkbookOwners } from "./workbookRows";
 
 interface Planned {
 	table: StreamingLookupTable;
@@ -68,31 +76,23 @@ function workbookRow(input: ArchiveRow) {
 	const result = {
 		id: row.id,
 		values: { ...row.values },
-		...lookupRowContentSchema.parse({
+		...storedLookupRowContentSchema.parse({
 			attributes: row.attributes,
+			dormant: row.dormant,
 			occurrences: row.occurrences,
 		}),
 	};
-	const slots = new Map<string, LookupValueSlot>();
+	const slots = new Map<string, LookupStorageValueSlot>();
 	let issue: string | undefined;
 	for (const [key, meta] of input.external) {
-		if (meta.bytes > 3 * 32767) {
+		if (meta.bytes > 4 * LOOKUP_WORKBOOK_CELL_CHARACTERS) {
 			issue = "A value exceeds the workbook cell limit.";
 			break;
 		}
 		const slot = slotFromStoragePath(JSON.parse(key));
 		const marker = meta.bytes === 0 ? "" : "\0xlsx:" + slots.size;
 		if (marker) slots.set(marker, slot);
-		if (slot.kind === "cell") result.values[slot.columnId] = marker;
-		else if (slot.kind === "attribute" && result.attributes)
-			result.attributes[slot.attributeId] = marker;
-		else if (slot.kind === "property" || slot.kind === "occurrence") {
-			const item = result.occurrences?.[slot.columnId]?.[slot.index];
-			if (!item)
-				throw new Error("A workbook occurrence lost its stored source.");
-			if (slot.kind === "property") item.properties[slot.propertyId] = marker;
-			else item.text = marker;
-		} else throw new Error("A workbook row detail lost its stored source.");
+		setFixtureSlotText(result, slot, marker);
 	}
 	const resolve = async (value: string) => {
 		const slot = slots.get(value);
@@ -103,7 +103,7 @@ function workbookRow(input: ArchiveRow) {
 		let text = "";
 		for await (const chunk of stream) {
 			text += decoder.decode(chunk, { stream: true });
-			if (text.length > 3 * 32767)
+			if (text.length > 4 * LOOKUP_WORKBOOK_CELL_CHARACTERS)
 				throw new Error(
 					"A workbook value exceeded the length its stored source declared.",
 				);
@@ -121,22 +121,34 @@ async function* workbookCells(
 }
 
 function declarationWidth(table: LookupTableWireNaming) {
+	const { fields, rowAttributes } = lookupCarrierDeclarations(table);
+	const indexed = new Set(
+		table.columns
+			.filter(({ index }) => index === "indexed")
+			.map(({ wireName }) => wireName),
+	);
 	return (
 		3 +
-		(table.attributes?.length ?? 0) +
-		table.columns.reduce(
-			(n, col) =>
-				n +
-				1 +
-				(col.index === "indexed" ? 1 : 0) +
-				(col.properties?.length ?? 0),
+		rowAttributes.length +
+		fields.reduce(
+			(count, field) =>
+				count + 1 + Number(indexed.has(field.name)) + field.properties.length,
 			0,
 		)
 	);
 }
 export async function planLargeWorkbooks(
 	tables: readonly StreamingLookupTable[],
+	assignments?: ReadonlyMap<
+		LookupTableId,
+		ReadonlyMap<LookupRowId, LookupWorkbookOwners>
+	>,
 ) {
+	const unassigned = { users: [], groups: [], locations: [] };
+	const ownersOf = (id: LookupTableId, row: LookupRowId) => {
+		const owners = assignments?.get(id);
+		return owners ? (owners.get(row) ?? unassigned) : undefined;
+	};
 	const files: StreamLookupWorkbook[] = [];
 	const alternatives: {
 		table: StreamingLookupTable;
@@ -174,7 +186,12 @@ export async function planLargeWorkbooks(
 						if (issue)
 							throw new Error("The workbook changed during preparation.");
 						yield workbookCells(
-							lookupWorkbookDataRow(naming, shape, row),
+							lookupWorkbookDataRow(
+								naming,
+								shape,
+								row,
+								ownersOf(naming.tableId, row.id),
+							),
 							resolve,
 						);
 					}
@@ -228,7 +245,9 @@ export async function planLargeWorkbooks(
 						throw new Error(
 							"A table value contains a character that cannot be installed on a worker’s phone.",
 						);
-					if (lookupRuntimeStringTooLong(literal)) {
+					if (
+						lookupRuntimeSlotTooLong(literal, column.attribute === true, true)
+					) {
 						runtimeValueTooLong = true;
 						break scanRows;
 					}
@@ -248,11 +267,13 @@ export async function planLargeWorkbooks(
 							throw new Error(
 								"A table value contains a character that cannot be installed on a worker’s phone.",
 							);
-						if (lookupRuntimeStringTooLong(value)) {
+						if (
+							lookupRuntimeSlotTooLong(value, column.attribute === true, true)
+						) {
 							runtimeValueTooLong = true;
 							break scanRows;
 						}
-						if (value.length > 32767)
+						if (!fitsLookupWorkbookCell(value))
 							shape.issue = "A value exceeds the workbook cell limit.";
 						else if (hqWouldTrimLookupText(value))
 							shape.issue = "CommCare HQ would trim a value.";
@@ -260,7 +281,12 @@ export async function planLargeWorkbooks(
 					}
 					if (shape.issue) break;
 				}
-			observeLookupWorkbookRow(shape, naming, row);
+			observeLookupWorkbookRow(
+				shape,
+				naming,
+				row,
+				ownersOf(naming.tableId, row.id),
+			);
 			if (shape.issue) break;
 			const intended = intendedHqRow(naming, row);
 			if (resolve) await expectedRows.resolvedRow(intended, resolve);

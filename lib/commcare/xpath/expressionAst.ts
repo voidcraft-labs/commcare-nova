@@ -1,10 +1,17 @@
 import { namedEntrySupplies } from "@/lib/domain/advancedEntryDatums";
 import { expressionChildren } from "@/lib/domain/expression/children";
 import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
-import type { ExpressionContext } from "@/lib/domain/expression/context";
+import {
+	type ExpressionContext,
+	withProjectedNode,
+} from "@/lib/domain/expression/context";
 import { printFormExpression } from "@/lib/domain/expression/print";
 import { type ExpressionSpans, spanKey } from "@/lib/domain/expression/spans";
 import { xpathLiteralParts } from "@/lib/domain/expression/stringLiteral";
+import {
+	readingHoldsCoreOrdering,
+	typeOf,
+} from "@/lib/domain/expression/typeChecker";
 import {
 	CALL_FUNCTIONS,
 	type CallFunction,
@@ -12,12 +19,19 @@ import {
 	type Expression,
 	type Term,
 } from "@/lib/domain/expression/types";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import {
 	FUNCTION_REGISTRY,
 	functionArityIssue,
 } from "@/lib/domain/expressionFunctions";
 import { readCaseReference } from "@/lib/domain/hashtagSegments";
 import { organizationLevelsOf } from "@/lib/domain/organization";
+import {
+	CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+	companionOpeningCanHaveResults,
+	hasCompanionOpeningValue,
+	SHARED_COMPANION_VALUES_MESSAGE,
+} from "../sessionContext";
 import { caseTextWireKey } from "../suite/case-list/calculationText";
 import { itextIdFor, itextUnitForId } from "../xform/itextIds";
 import { formNodeProjection } from "./formNodeProjection";
@@ -126,6 +140,11 @@ export function bindFormSyntax(
 		};
 	const positions = new WeakMap<object, Bounds>();
 	const hints = new Map<object, Expression | Term>();
+	// The text of each ordering the slot holds as Core's own from a reading
+	// (`heldCoreOrdering`), the one fact the text cannot restate: an edit
+	// that keeps that ordering's text keeps its ordering, wherever the edit
+	// moves it.
+	const heldOrderings = new Set<string>();
 	const printed =
 		scope.current === undefined
 			? undefined
@@ -156,6 +175,14 @@ export function bindFormSyntax(
 					if (child.kind !== "relation") collect(child.value, child.path);
 			};
 			collect(scope.current, []);
+			walkExpressionNodes(scope.current, (node, path) => {
+				if (!("heldCoreOrdering" in node) || !node.heldCoreOrdering) return;
+				const span = printed.spans.get(spanKey(path));
+				if (span === undefined) return;
+				const text = readFormSyntax(printed.text.slice(span.from, span.to));
+				if (text.ok && text.node !== undefined)
+					heldOrderings.add(formSyntaxKey(text.node));
+			});
 			matchFormSyntax(before.node, rootNode, (oldNode, newNode) => {
 				if (formSyntaxKey(oldNode) !== formSyntaxKey(newNode)) return;
 				const hint = byBounds.get(`${oldNode.from}:${oldNode.to}`);
@@ -284,13 +311,14 @@ export function bindFormSyntax(
 			if (node.namespace === "user")
 				return term(formUserProperty(scope, property, "worker-record"), node);
 			if (node.namespace === "search") {
-				const matches =
-					ctx.form?.searchInputs.filter(
-						(input) =>
-							input.name === property &&
-							input.supplierId ===
-								(node.segments.length === 2 ? node.segments[0] : undefined),
-					) ?? [];
+				const matches = (
+					ctx.form?.searchInputs ?? ctx.profile.searchInputs
+				).filter(
+					(input) =>
+						input.name === property &&
+						input.supplierId ===
+							(node.segments.length === 2 ? node.segments[0] : undefined),
+				);
 				if (matches.length !== 1)
 					refuse(
 						"unknown-search-input",
@@ -329,8 +357,115 @@ export function bindFormSyntax(
 		node: Extract<FormSyntax, { kind: "call" }>,
 		ctx: ExpressionContext,
 	): Expression {
+		if (!scope.reading && node.name === "detail-language") {
+			const arity = functionArityIssue(node.name, node.args.length, {
+				minArgs: 0,
+				maxArgs: 0,
+			});
+			if (arity !== undefined) refuse("arity", node, arity);
+			return remember({ kind: "detail-language" }, node);
+		}
+		if (!scope.reading && node.name === "search") {
+			const identity = node.args[0];
+			const input =
+				node.args.length === 1 && identity?.kind === "string"
+					? (ctx.form?.searchInputs ?? ctx.profile.searchInputs).find(
+							({ uuid }) => uuid === identity.value,
+						)
+					: undefined;
+			if (input === undefined)
+				refuse(
+					"unknown-search-input",
+					node,
+					"Choose a Search field available to this form.",
+				);
+			return term(
+				{
+					kind: "input",
+					searchInputUuid: input.uuid,
+					...(input.supplier !== undefined && { supplier: input.supplier }),
+				},
+				node,
+			);
+		}
+		if (
+			!scope.reading &&
+			(node.name === "form-start-time" || node.name === "form-completion-time")
+		) {
+			if (node.args.length !== 0)
+				refuse("arity", node, "The form time takes no arguments.");
+			return remember(
+				{
+					kind: "now",
+					clock:
+						node.name === "form-start-time" ? "form-start" : "form-completion",
+				},
+				node,
+			);
+		}
+		if (
+			!scope.reading &&
+			(node.name === "case-list-lookup-counts" ||
+				node.name === "case-list-lookup-values")
+		) {
+			const includesOpeningValue = node.name === "case-list-lookup-values";
+			const form = ctx.form;
+			const hasOpeningValue =
+				form !== undefined &&
+				hasCompanionOpeningValue(scope.doc, form.formUuid);
+			const sharesOpeningSlot =
+				hasOpeningValue &&
+				companionOpeningCanHaveResults(
+					scope.doc,
+					form.moduleUuid,
+					form.formUuid,
+				);
+			if (hasOpeningValue && !sharesOpeningSlot && !includesOpeningValue)
+				refuse(
+					"unknown-datum",
+					node,
+					"This form's opening value holds this entry. You can choose the opening value by name.",
+				);
+			if (includesOpeningValue !== sharesOpeningSlot)
+				refuse(
+					"unknown-datum",
+					node,
+					sharesOpeningSlot
+						? SHARED_COMPANION_VALUES_MESSAGE
+						: "This entry needs an opening value that shares its slot with the companion results.",
+				);
+			const first = node.args[0];
+			const position = first?.kind === "number" ? first.value : undefined;
+			if (
+				node.args.length > 1 ||
+				(first !== undefined &&
+					(position === undefined ||
+						!Number.isInteger(position) ||
+						position < 1 ||
+						position > 2_147_483_647))
+			)
+				refuse(
+					"syntax",
+					node,
+					"Use a whole-number lookup position from 1 to 2,147,483,647.",
+				);
+			return remember(
+				{
+					kind: "case-list-lookup-counts",
+					...(includesOpeningValue && { includesOpeningValue: true }),
+					...(position !== undefined && { position }),
+				},
+				node,
+			);
+		}
 		if (!scope.reading && node.name === "case-list-lookup-count") {
 			const module = ctx.caseListLookupCountSource;
+			if (
+				module !== undefined &&
+				ctx.form &&
+				hasCompanionOpeningValue(scope.doc, ctx.form.formUuid)
+			)
+				refuse("unknown-datum", node, SHARED_COMPANION_VALUES_MESSAGE);
 			if (node.args.length !== 0 || module === undefined)
 				refuse(
 					"unknown-datum",
@@ -367,7 +502,22 @@ export function bindFormSyntax(
 						? "Several supplies have this name. You can use the stable ID of the one you mean."
 						: "This form has no opening record or value with that name. You can choose one of the form’s opening supplies.",
 				);
-			return term({ kind: "session-datum", datum: matches[0].ref }, node);
+			const ref = matches[0].ref;
+			if (
+				ref.kind === "entry-value" &&
+				scope.doc.forms[ctx.form.formUuid]?.computedDatums?.some(
+					(datum) =>
+						datum.uuid === ref.datum &&
+						datum.key === CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+				) &&
+				companionOpeningCanHaveResults(
+					scope.doc,
+					ctx.form.moduleUuid,
+					ctx.form.formUuid,
+				)
+			)
+				refuse("unknown-datum", node, SHARED_COMPANION_VALUES_MESSAGE);
+			return term({ kind: "session-datum", datum: ref }, node);
 		}
 		const special =
 			node.name === "jr:itext"
@@ -389,7 +539,10 @@ export function bindFormSyntax(
 				node,
 				`CommCare has no function called ${node.name}(), so this expression can't run on a device. You can use one of the functions CommCare runs.`,
 			);
-		const spec = special ?? FUNCTION_REGISTRY.get(node.name);
+		const spec =
+			node.name === "device-date"
+				? FUNCTION_REGISTRY.get("date")
+				: (special ?? FUNCTION_REGISTRY.get(node.name));
 		if (spec === undefined)
 			refuse(
 				"unknown-function",
@@ -415,7 +568,15 @@ export function bindFormSyntax(
 					node.args[0],
 					"capture-link reads one question that captures a file, such as capture-link(#form/photo).",
 				);
-			return term({ kind: "capture-link", field: question.uuid }, node);
+			return term(
+				{
+					kind: "capture-link",
+					field: question.uuid,
+					...(ctx.slot.entity === "field" &&
+						question.spelling !== undefined && { spelling: question.spelling }),
+				},
+				node,
+			);
 		}
 		if (node.name === "jr:itext") {
 			const prior = hints.get(node);
@@ -487,7 +648,17 @@ export function bindFormSyntax(
 			case "now":
 				return remember({ kind: "now" }, node);
 			case "date":
-				return remember({ kind: "date-coerce", value: args[0] }, node);
+			case "device-date":
+				return remember(
+					{
+						kind: "date-coerce",
+						value: args[0],
+						...(node.name === "device-date" && {
+							deviceReading: true as const,
+						}),
+					},
+					node,
+				);
 			case "double":
 				return remember({ kind: "double", value: args[0] }, node);
 			case "not":
@@ -571,8 +742,16 @@ export function bindFormSyntax(
 					node,
 				);
 			}
-			case "selected":
-			case "is-selected": {
+			case "is-selected":
+				return remember(
+					{
+						kind: "call",
+						fn: "is-selected",
+						args: [args[0], choiceFor(args[1], args[0], ctx)],
+					},
+					node,
+				);
+			case "selected": {
 				const selected = choiceFor(args[1], args[0], ctx);
 				return remember(
 					{
@@ -645,6 +824,8 @@ export function bindFormSyntax(
 				);
 				if (piece)
 					return remember({ kind: "case-text", textUuid: piece.uuid }, node);
+				if (scope.reading && node.name === "lang" && ctx.profile.detailLanguage)
+					return remember({ kind: "detail-language" }, node);
 				return refuse(
 					"variable",
 					node,
@@ -693,24 +874,58 @@ export function bindFormSyntax(
 						node,
 						"This expression needs a supported comparison or arithmetic operator.",
 					);
+				const left = choiceFor(rawLeft, rawRight, ctx);
+				const right = choiceFor(rawRight, rawLeft, ctx);
+				const comparison = { kind, left, right };
+				if (ctx.ruleSet !== "form" || kind === "eq" || kind === "neq")
+					return remember(comparison, node);
+				// Whether the ordering is Core's own is worked out from its
+				// operands' types wherever it is read
+				// (`typeChecker.ts::coreNumericOrdering`). A reading of CommCare
+				// HQ's source keeps Core's ordering wherever Core orders numbers,
+				// and stores only what an author's same text would not bind.
+				const held =
+					(scope.reading !== undefined ||
+						heldOrderings.has(formSyntaxKey(node))) &&
+					readingHoldsCoreOrdering(
+						{ kind, left, right },
+						typeOf(left, ctx),
+						typeOf(right, ctx),
+					);
 				return remember(
 					{
-						kind,
-						left: choiceFor(rawLeft, rawRight, ctx),
-						right: choiceFor(rawRight, rawLeft, ctx),
+						...comparison,
+						...(held && { heldCoreOrdering: true as const }),
 					},
 					node,
 				);
 			}
 			case "call":
 				return call(node, ctx);
+			case "filter": {
+				let root: FormSyntax = node.base;
+				while (root.kind === "filter" || root.kind === "group")
+					root = root.kind === "filter" ? root.base : root.value;
+				if (
+					root.kind === "call" &&
+					(root.name === "case-list-lookup-counts" ||
+						root.name === "case-list-lookup-values" ||
+						root.name === "opening-value")
+				) {
+					const of = bind(node.base, ctx);
+					const where = bind(node.where, withProjectedNode(ctx, of));
+					if (root.name === "opening-value" && of.kind === "filtered-nodes")
+						return remember({ ...of, where: [...of.where, where] }, node);
+					return remember({ kind: "filtered-nodes", of, where: [where] }, node);
+				}
+				return bindFormPath(binder, node, ctx);
+			}
 			case "name":
 			case "self":
 			case "parent":
 			case "root":
 			case "axis":
 			case "child":
-			case "filter":
 				return bindFormPath(binder, node, ctx);
 		}
 	}
@@ -723,6 +938,7 @@ export function bindFormSyntax(
 				? undefined
 				: formNodeProjection(scope.doc, context.form, {
 						surface: "authoring",
+						tolerateInvalidCaseLayout: true,
 					})),
 		bind,
 		term,
@@ -731,7 +947,12 @@ export function bindFormSyntax(
 		worker: (slug, source) => formUserProperty(scope, slug, source),
 	};
 	try {
-		let expression = bind(rootNode, context);
+		let expression = bind(
+			rootNode,
+			binder.projection === undefined
+				? context
+				: { ...context, formNodeGraph: binder.projection.graph },
+		);
 		if (scope.slot.entity === "field" && scope.slot.slot === "default_value")
 			expression = choiceFor(
 				expression,

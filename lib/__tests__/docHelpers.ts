@@ -634,11 +634,10 @@ const CATALOG_KINDS: ReadonlySet<Mutation["kind"]> = new Set([
 
 /**
  * Whether a generated save's question keeps the starting value
- * `planExplicitPreloads` gives it. The generators build documents the gate
- * admits, so they skip the one starting value the gate refuses, a
- * whole-number question's on a decimal property
- * (`WHOLE_NUMBER_STARTS_ON_DECIMAL`); the cutover writes that one too, and
- * the gate then blocks the app. A choice question on a property that can
+ * `planExplicitPreloads` gives it. Like the builder's planner, the generators
+ * avoid automatically opening a whole-number question on a decimal property.
+ * A saved or explicitly entered starting expression uses the receiving
+ * question's cast at runtime. A choice question on a property that can
  * hold other values keeps its starting value, since only the "Saves to"
  * planner refuses that, on the property's type, and the gate leaves it to a
  * value-level check (issue #856). Throws where the saved question isn't in

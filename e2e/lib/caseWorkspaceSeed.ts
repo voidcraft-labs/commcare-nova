@@ -496,6 +496,7 @@ export function buildCaseWorkspaceBlueprint(appId: string): BlueprintDoc {
 								visibleInList: true,
 								visibleInDetail: true,
 								tile: tileCell(3, 1, 3, 1, {
+									androidOnly: true,
 									horizontalAlign: "right",
 									fontSize: "small",
 								}),
@@ -685,27 +686,11 @@ export function caseWorkspaceCaseRows(): readonly CaseInsert[] {
 	}));
 }
 
-/**
- * The stored spelling a time case property actually carries
- * (`lib/domain/temporalValues.ts`): the `Z` storage tag on a naive wall
- * clock.
- *
- * Two details are load-bearing rather than arbitrary.
- *
- * Core keeps a time's written clock whatever the device's zone, so the test
- * that reads it pins its browser to `Asia/Kolkata` (+05:30, no daylight
- * saving): `08:45Z` still reads `08:45` there, Web Apps' 24-hour clock for a
- * time question that asks for no 12-hour one (`form_entry/entries.js::
- * TimeEntry`, `HH:mm` unless `TIME_12_HOUR`). A field that converted the time
- * would show another clock.
- *
- * The time deliberately carries NO milliseconds. That is the shape the
- * writer produced before the padding rule landed, so real rows hold it: it
- * is valid RFC 3339, the schema takes it, and a surface that confused "not
- * canonical" with "not valid" would refuse a submission over an answer
- * nobody typed. Keeping it here means that confusion cannot come back
- * unnoticed.
- */
+/** A time stored before the Time cutover, when Nova tagged a local clock
+ * with `Z` (no milliseconds). The seed records it as that legacy tag, so a
+ * restored read takes it as the wall clock it was written as
+ * (`lib/case-store/restoredCaseValue.ts::restoredLegacyWallClock`): a worker
+ * in Asia/Kolkata still sees 08:45, never the instant moved by the offset. */
 const SEEDED_NEXT_DOSE = "08:45:00Z";
 
 /** What that stored value reads as once a person can see it. */

@@ -17,6 +17,7 @@ import { caseSlotFacts } from "@/lib/domain/basicCaseSlots";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import {
 	firstModuleListingForm,
+	firstModulesListingForms,
 	firstOrderedModuleListingForm,
 	firstSortedModuleListingForm,
 	modulesListingForm,
@@ -95,10 +96,16 @@ function expectMembershipAgrees(
 	expected: Record<string, readonly string[]>,
 	expectedOrder: readonly string[],
 ): void {
+	const firstOfEach = outcome(() => firstModulesListingForms(formOrder));
 	for (const form of [...FORM_KEYS, testUuid("lookup-absent")]) {
 		expect(outcome(() => firstModuleListingForm(formOrder, form))).toEqual(
 			outcome(() => scan.first(expected, form)),
 		);
+		expect(
+			"value" in firstOfEach
+				? outcome(() => firstOfEach.value(form))
+				: firstOfEach,
+		).toEqual(outcome(() => scan.first(expected, form)));
 		expect(outcome(() => [...modulesListingForm(formOrder, form)])).toEqual(
 			outcome(() => scan.all(expected, form)),
 		);

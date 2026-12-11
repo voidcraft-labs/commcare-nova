@@ -6,6 +6,7 @@ import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { Button } from "@/components/shadcn/button";
 import type { Expression } from "@/lib/domain/expression";
 import { DISTANCE_UNIT_LABELS } from "./distanceDraft";
+import { FUNCTION_COPY } from "./functionCallCopy";
 import type { EditorPath } from "./path";
 import {
 	type EditorSearchInputDecl,
@@ -139,7 +140,7 @@ export function expressionFocusTitle(value: Expression): string {
 				return value.args.length === 0
 					? "Source row position"
 					: "Question position";
-			return "Saved expression";
+			return FUNCTION_COPY[value.fn].label;
 		case "negate":
 			return "Negative value";
 		case "here":
@@ -200,9 +201,9 @@ export function expressionFocusDescription(value: Expression): string {
 		case "table-lookup":
 			return "Uses a value from a Project data table";
 		case "call":
-			return value.fn === "position" && value.args.length === 0
-				? "The candidate’s place in the source before sorting"
-				: "This saved expression is preserved";
+			return value.fn === "position" && value.args.length > 0
+				? "A question’s place in its repeat"
+				: FUNCTION_COPY[value.fn].description;
 		case "negate":
 			return "Reverses the sign of a number";
 		case "here":
@@ -210,6 +211,7 @@ export function expressionFocusDescription(value: Expression): string {
 		case "case-text":
 			return "Uses the field’s wording in the worker’s language";
 		case "case-list-lookup-count":
+			return "How many distinct results the companion app returned";
 		case "case-list-search-text":
 			return "What the worker typed into the case list's search box";
 		case "value-list":

@@ -16,6 +16,9 @@ export interface SearchConfigurationSelection {
  * question about what is outside a worker's restore have no result cap. */
 export interface CaseSearchRequest {
 	readonly maximum: 500 | 1500 | null;
+	/** Capture selectable IDs as well as results on an endpoint replay.
+	 * The supplied IDs are included in `parameters` under case_id. */
+	readonly endpointCaseIds?: readonly string[];
 	readonly parameters?: readonly CaseSearchParameter[];
 	/** The fields whose prompts a default search leaves out of the request:
 	 *  Core skips every prompt answer on the menu's default search
@@ -29,6 +32,8 @@ export interface CaseSearchRequest {
 	readonly relatedPaths?: readonly (readonly string[])[];
 	/** Additional types searched by the server, including request-only records. */
 	readonly additionalRequestTypes?: readonly string[];
+	/** The selection datum exposes only the primary type after the server cutoff. */
+	readonly offersPrimaryTypeOnly?: true;
 	readonly relatedRecordProperty?: string;
 	readonly relatedChildTypes?: readonly string[];
 	readonly includeRelatedHierarchy?: boolean;
@@ -58,7 +63,13 @@ export interface CaseSearchParameter {
 	readonly field: string;
 	readonly target: Exclude<
 		SearchFilterTarget,
-		{ kind: "include-related-records" }
+		{
+			kind:
+				| "include-related-records"
+				| "result-order"
+				| "requested-type"
+				| "related-id-property";
+		}
 	>;
 	readonly key: string;
 	readonly readsAnswers?: boolean;
@@ -74,8 +85,8 @@ export type NativeSearchUnavailableReason =
 				| "indexed-value-unavailable"
 				| "search-range-unavailable"
 				| "query-value-invalid"
+				| "fuzzy-date-invalid"
 				| "parent-value-unavailable"
-				| "parent-fuzzy-unavailable"
 				| "parent-lookup-limit";
 			readonly field: string;
 	  }
@@ -83,6 +94,7 @@ export type NativeSearchUnavailableReason =
 			readonly kind:
 				| "result-limit-unavailable"
 				| "search-settings-changed"
+				| "search-condition-unavailable"
 				| "project-zone-unavailable";
 	  };
 
@@ -98,13 +110,15 @@ export type CaseSearchCriterion =
 			readonly key: string;
 			readonly start: string;
 			readonly end: string;
-			readonly blankTarget?: SearchFilterTarget;
+			readonly blankMatch?: CaseSearchCriterion;
 	  }
 	| { readonly kind: "missing-property"; readonly key: string }
 	| {
 			readonly kind: "native";
 			readonly parameter: CaseSearchParameter;
 			readonly fuzzy: boolean;
+			/** A submitted blank beside answers is a separate exact ancestor comparison. */
+			readonly alsoMissingAncestor?: true;
 			readonly projectSpace?: string;
 	  }
 	| {
@@ -117,6 +131,8 @@ export type CaseSearchCriterion =
 			readonly identifier: string;
 			/** Earlier links on the path to the case carrying this index. */
 			readonly ancestors?: readonly string[];
+			/** HQ can compare an ancestor ID directly on the stored terminal link. */
+			readonly matchStoredId?: true;
 			/** A single blank is the retained clear. A blank in a multi-value
 			 * request takes the native ordinary-property-missing branch. */
 			readonly values: readonly string[];
@@ -140,7 +156,7 @@ export type SearchUnavailableReason =
 			readonly identifier: string;
 	  }
 	| {
-			readonly kind: "fuzzy-expansion-unavailable" | "fuzzy-text-unavailable";
+			readonly kind: "fuzzy-expansion-unavailable";
 			readonly field: string;
 	  }
 	| {
@@ -165,16 +181,18 @@ export function searchUnavailableMessage(
 			return `Confirm how the project space matches “${reason.field}” in Preview search settings.`;
 		case "project-space-unavailable":
 			return "Choose the project space for this search in Preview search settings.";
+		case "search-condition-unavailable":
+			return "Preview can’t determine which records CommCare would find with this combination of Search conditions.";
 		case "indexed-value-unavailable":
 			return `This search needs the indexed value of “${reason.field}” from the project space.`;
 		case "search-range-unavailable":
 			return `This search needs the indexed date range for “${reason.field}”.`;
 		case "parent-value-unavailable":
 			return `Preview needs the records on the parent path to match “${reason.field}”.`;
-		case "parent-fuzzy-unavailable":
-			return `Only CommCare HQ can match similar words for the parent property “${reason.field}” in this search.`;
 		case "parent-lookup-limit":
 			return `“${reason.field}” matches too many related records. Try a more specific search.`;
+		case "fuzzy-date-invalid":
+			return `“${reason.field}” needs a valid date in YYYY-MM-DD format.`;
 		case "query-value-invalid":
 			return `The project space cannot search with this combination of values for “${reason.field}”.`;
 		case "project-zone-unavailable":
@@ -186,9 +204,7 @@ export function searchUnavailableMessage(
 		case "link-history-unavailable":
 			return "This search needs earlier record-link history that Nova doesn’t have.";
 		case "fuzzy-expansion-unavailable":
-			return `Over 100 saved words are close to what was typed for “${reason.field}”, and CommCare checks only 100 of them, so Preview can’t tell which records it would find. A longer or more exact search lets you preview it.`;
-		case "fuzzy-text-unavailable":
-			return `Preview can’t compare some letters in this search for “${reason.field}” the way CommCare does, so it can’t tell which records CommCare would find. Typing the search in lowercase often lets you preview it.`;
+			return `For “${reason.field}”, CommCare checks up to 100 similar words from its case index. Preview can’t confirm which of those words it would check. Try an exact word or run the search in CommCare HQ.`;
 		case "cutoff-order-unavailable":
 			return "Matching records share the last available result. A narrower search or a search order that separates those records lets you preview it.";
 		case "hit-score-unavailable":

@@ -11,6 +11,7 @@ import tablerAlertCircle from "@iconify-icons/tabler/alert-circle";
 import tablerFilter from "@iconify-icons/tabler/filter";
 import tablerLoader2 from "@iconify-icons/tabler/loader-2";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useConsultEditGuard } from "@/components/builder/contexts/EditGuardContext";
 import { editorAxesOf } from "@/components/builder/shared/editorAxes";
 import {
 	AddConditionMenu,
@@ -18,6 +19,7 @@ import {
 } from "@/components/builder/shared/PredicateWorkbench";
 import type { EditorPath } from "@/components/builder/shared/path";
 import type { EditorSearchInputDecl } from "@/components/builder/shared/searchInputPresentation";
+import { XPathField } from "@/components/builder/XPathField";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -32,6 +34,11 @@ import { Button } from "@/components/shadcn/button";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useExpressionSlotContext } from "@/lib/doc/hooks/useExpressionSlotContext";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
+import {
+	useExpressionEditorContext,
+	useExpressionProjection,
+	useParseFormExpression,
+} from "@/lib/doc/hooks/useXPathSlots";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type {
 	CaseListConfig,
@@ -45,7 +52,14 @@ import { isOrdinaryCaseSearchConfig } from "@/lib/domain";
 import {
 	type Expression,
 	effectiveFilterForEmission,
+	literal,
+	term,
 } from "@/lib/domain/expression";
+import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
+import {
+	drawsPerCaseRowCheck,
+	pausesPerCaseRow,
+} from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { requestedRecordTypes } from "@/lib/domain/modules";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { loadFilterPreviewAction } from "@/lib/preview/engine/caseDataBinding";
@@ -109,6 +123,69 @@ export interface CaseAvailabilityComposerProps {
 	readonly onReturnToSearchField?: () => void;
 }
 
+function CaseListFormula({
+	moduleUuid,
+	value,
+	onChange,
+}: {
+	readonly moduleUuid: Uuid;
+	readonly value: Expression;
+	readonly onChange: (value: Expression) => CommitOutcome;
+}) {
+	const slot = useMemo(
+		() =>
+			({
+				entity: "module",
+				uuid: moduleUuid,
+				slot: "case_list_filter",
+			}) as const,
+		[moduleUuid],
+	);
+	const projection = useExpressionProjection(value, slot);
+	const parse = useParseFormExpression(slot);
+	const context = useExpressionEditorContext(slot);
+	return (
+		<fieldset aria-label="Case list formula" className="min-w-0">
+			<XPathField
+				value={projection.text}
+				getEditorContext={context}
+				placeholder="Case list formula"
+				onSave={(text) => onChange(parse(text))}
+				autoEdit
+			/>
+		</fieldset>
+	);
+}
+
+/** What a list whose filter draws a new value on each check does on each
+ *  platform (`caseRowDraws.ts`), which Preview plays
+ *  (`platform.ts::PreviewPlatformRules.chosenCaseFilter`). */
+function DrawingFilterNote() {
+	return (
+		<p className="mt-2 text-[13px] leading-relaxed text-nova-text-muted">
+			This filter uses random() or uuid(), which draw a new value on every
+			check, so each time the list loads it can show different records. When a
+			record is chosen, Web Apps checks it again and may answer “Could not
+			select case”, while Android opens the record the list showed. Preview
+			follows the platform you choose. To keep the list steady, you can filter
+			on a property instead.
+		</p>
+	);
+}
+
+/** What a list whose filter calls `sleep()` does on each platform
+ *  (`caseRowDraws.ts`): a phone waits for each case it checks, and Preview,
+ *  whose lists run in the case store, gives the value at once. */
+function PreviewDoesNotPauseFilterNote() {
+	return (
+		<p className="mt-2 text-[13px] leading-relaxed text-nova-text-muted">
+			This filter uses sleep(), so a phone waits before it checks each record,
+			and the list takes longer to open. Preview doesn't pause here: it shows
+			the same records without waiting.
+		</p>
+	);
+}
+
 export function CaseAvailabilityComposer({
 	config,
 	filterBroken,
@@ -151,7 +228,23 @@ export function CaseAvailabilityComposer({
 		uuid: moduleUuid,
 		slot: surface === "search" ? "case_search_filter" : "case_list_filter",
 	});
+	const canUsePosition =
+		surface !== "search" && expressionContext !== undefined;
+	const listValue =
+		surface !== "search" &&
+		condition !== undefined &&
+		!caseDatumTestAlwaysBoolean(condition);
+	const drawsAgain =
+		surface !== "search" &&
+		condition !== undefined &&
+		drawsPerCaseRowCheck(condition);
+	const pauses =
+		surface !== "search" &&
+		condition !== undefined &&
+		pausesPerCaseRow(condition);
 	const [pendingShutdown, setPendingShutdown] = useState(false);
+	const [showListFormula, setShowListFormula] = useState(false);
+	const consultEditGuard = useConsultEditGuard();
 	const deferFocus = useDeferredFocus();
 	const addConditionRegionRef = useRef<HTMLDivElement>(null);
 	const focusAddConditionAfterClearRef = useRef(false);
@@ -286,28 +379,58 @@ export function CaseAvailabilityComposer({
 								Some conditions need attention
 							</div>
 						)}
-						<PredicateWorkbench
-							expressionContext={expressionContext}
-							value={condition}
-							onChange={proposeFilter}
-							onRemoveRoot={() => proposeFilter(undefined)}
-							removeRootLabel={
-								surface === "search"
-									? "Search all cases"
-									: hasAssignedCaseRule
-										? "Remove these conditions"
-										: "Show all cases"
-							}
-							caseTypes={caseTypes}
-							currentCaseType={currentCaseType}
-							knownInputs={inputDecls}
-							userProperties={userProperties}
-							focusRequest={
-								dependencyReview?.kind === "cases-available"
-									? dependencyReview
-									: undefined
-							}
-						/>
+						{canUsePosition && (
+							<Button
+								type="button"
+								variant="ghost"
+								onClick={() => {
+									if (!showListFormula || consultEditGuard())
+										setShowListFormula((shown) => !shown);
+								}}
+							>
+								{showListFormula ? "Use visual editor" : "Edit formula"}
+							</Button>
+						)}
+						{canUsePosition && showListFormula ? (
+							<CaseListFormula
+								moduleUuid={moduleUuid}
+								value={condition}
+								onChange={(next) => onFilterChange(next, surface)}
+							/>
+						) : (
+							<PredicateWorkbench
+								expressionContext={expressionContext}
+								value={condition}
+								rootFamily={listValue ? "expression" : "predicate"}
+								rootLabel={listValue ? "Case list formula" : undefined}
+								onChange={proposeFilter}
+								onRemoveRoot={() => proposeFilter(undefined)}
+								removeRootLabel={
+									surface === "search"
+										? "Search all cases"
+										: hasAssignedCaseRule
+											? "Remove these conditions"
+											: "Show all cases"
+								}
+								caseTypes={caseTypes}
+								currentCaseType={currentCaseType}
+								knownInputs={inputDecls}
+								userProperties={userProperties}
+								focusRequest={
+									dependencyReview?.kind === "cases-available"
+										? dependencyReview
+										: undefined
+								}
+							/>
+						)}
+						{listValue && (
+							<p className="mt-2 text-[13px] text-nova-text-muted">
+								A number chooses a case by its position before sorting. The
+								first position is 1.
+							</p>
+						)}
+						{drawsAgain && <DrawingFilterNote />}
+						{pauses && <PreviewDoesNotPauseFilterNote />}
 					</div>
 				) : (
 					<div className="p-3 @sm:p-4">
@@ -331,6 +454,8 @@ export function CaseAvailabilityComposer({
 							currentCaseType={currentCaseType}
 							knownInputs={inputDecls}
 						/>
+						{drawsAgain && <DrawingFilterNote />}
+						{pauses && <PreviewDoesNotPauseFilterNote />}
 					</div>
 				)}
 
@@ -344,6 +469,16 @@ export function CaseAvailabilityComposer({
 							onAdd={(next) => proposeFilter(next)}
 							className="w-full"
 						/>
+						{canUsePosition && (
+							<Button
+								type="button"
+								variant="ghost"
+								className="mt-2 w-full"
+								onClick={() => proposeFilter(term(literal(1)))}
+							>
+								Choose by list position
+							</Button>
+						)}
 					</div>
 				)}
 
@@ -462,7 +597,10 @@ function ReadOnlyCondition({
 	return (
 		<div className="rounded-xl border border-white/[0.07] bg-nova-deep/30 px-4 py-3">
 			<p className="text-[14px] leading-relaxed text-nova-text-secondary first-letter:uppercase">
-				{summary ?? "All cases"}
+				{summary ??
+					(caseDatumTestAlwaysBoolean(value)
+						? "All cases"
+						: "Case list formula")}
 			</p>
 		</div>
 	);
