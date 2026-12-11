@@ -30,6 +30,7 @@ import { Input } from "@/components/shadcn/input";
 import { Label } from "@/components/shadcn/label";
 import { Spinner } from "@/components/shadcn/spinner";
 
+import type { SelectedLookupWorkbook } from "@/lib/deployment/managedDataActions";
 import type { LookupReferencingAppSummary } from "@/lib/lookup/types";
 import {
 	appsThatReadIt,
@@ -47,7 +48,7 @@ import {
 } from "@/lib/publish/managedData";
 
 /** Resolves `null` once the change landed, or the sentence of the refusal that stopped it. */
-type Confirm = (file?: FormData) => Promise<string | null>;
+type Confirm = (workbook?: SelectedLookupWorkbook) => Promise<string | null>;
 type StageWorkbook = (
 	token: string,
 	file: File,
@@ -89,7 +90,7 @@ function ManagedTableConfirmation({
 	openWorkbookReview?: OpenWorkbookReview;
 	workbookRequired?: boolean;
 	workbookHelp?: string;
-	stageWorkbook?: StageWorkbook;
+	stageWorkbook: StageWorkbook;
 	/** A refusal of the confirmation this one replaced, shown beside the
 	 *  review read again after it. */
 	initialRefusal?: string | null;
@@ -234,15 +235,15 @@ function ManagedTableConfirmation({
 							setWorking(true);
 							setRefusal(null);
 							try {
-								const file = workbookReady ? new FormData() : undefined;
-								if (file && reviewToken) {
-									if (resumedUpload) file.set("uploadId", resumedUpload);
-									else if (workbook && stageWorkbook) {
+								let selected: SelectedLookupWorkbook | undefined;
+								if (workbookReady && reviewToken) {
+									let uploadId = resumedUpload;
+									if (uploadId === null && workbook) {
 										if (
 											staged?.token === reviewToken &&
 											staged.file === workbook
 										) {
-											file.set("uploadId", staged.uploadId);
+											uploadId = staged.uploadId;
 										} else {
 											const uploaded = await stageWorkbook(
 												reviewToken,
@@ -257,13 +258,17 @@ function ManagedTableConfirmation({
 												file: workbook,
 												uploadId: uploaded.uploadId,
 											});
-											file.set("uploadId", uploaded.uploadId);
+											uploadId = uploaded.uploadId;
 										}
-									} else if (workbook) file.set("workbook", workbook);
-									file.set("sourceReviewToken", reviewToken);
-									file.set("confirmedCurrentWorkbook", "true");
+									}
+									if (uploadId !== null)
+										selected = {
+											uploadId,
+											sourceReviewToken: reviewToken,
+											confirmedCurrentWorkbook: true,
+										};
 								}
-								setRefusal(await onConfirm(file));
+								setRefusal(await onConfirm(selected));
 							} catch {
 								setRefusal(TRANSPORT_FAILURE);
 							} finally {
@@ -296,7 +301,7 @@ export function ManageInNovaDialog({
 	open: boolean;
 	openWorkbookReview?: OpenWorkbookReview;
 	workbookRequired?: boolean;
-	stageWorkbook?: StageWorkbook;
+	stageWorkbook: StageWorkbook;
 	tableName: string;
 	domain: string;
 	apps: readonly LookupReferencingAppSummary[];
@@ -350,7 +355,7 @@ export function LetHqManageDialog({
 	typedColumns: readonly string[];
 	apps: readonly LookupReferencingAppSummary[];
 	openWorkbookReview?: OpenWorkbookReview;
-	stageWorkbook?: StageWorkbook;
+	stageWorkbook: StageWorkbook;
 	initialRefusal?: string | null;
 	onCancel: () => void;
 	onConfirm: Confirm;

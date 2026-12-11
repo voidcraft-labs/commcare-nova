@@ -11,6 +11,7 @@ import { calculatedSortMutations } from "@/lib/doc/calculatedSortMutations";
 import { withWorkflowAfterInputChange } from "@/lib/doc/caseSearchConfigPatchMutations";
 import { planSearchInputGroups } from "@/lib/doc/searchInputGroupMutations";
 import { planSearchTakeawayDependents } from "@/lib/doc/searchReadDependents";
+import { offerSearchNameMutations } from "@/lib/doc/searchResultsNaming";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	asUuid,
@@ -366,10 +367,18 @@ function searchWorkflowMutations(
 			!formsReadSearch && { inactiveFormsReadSearch: true as const }),
 	};
 	return {
-		mutations: updateModuleMutations(mod, {
-			caseSearchConfig:
-				collapseUnauthoredCaseSearchConfig(existing, candidate) ?? null,
-		}),
+		mutations: [
+			// Turning it on, or back on from a kept setting, gives the menu a
+			// fresh search results name where a related menu already holds
+			// its name, as every editor does (`formsReadSearchOnMutations`).
+			...(formsReadSearch && existing?.formsReadSearch !== true
+				? offerSearchNameMutations(doc, moduleUuid, { turnsInline: true })
+				: []),
+			...updateModuleMutations(mod, {
+				caseSearchConfig:
+					collapseUnauthoredCaseSearchConfig(existing, candidate) ?? null,
+			}),
+		],
 	};
 }
 

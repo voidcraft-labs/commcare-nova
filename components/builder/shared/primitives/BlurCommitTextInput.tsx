@@ -34,6 +34,8 @@ interface BlurCommitTextInputProps {
 	readonly onCommit: (next: string) => void;
 	readonly placeholder?: string;
 	readonly ariaLabel: string;
+	/** The id a visible label names the input by. */
+	readonly id?: string;
 	/**
 	 * Render the input with `font-mono` for code-shaped values. The
 	 * monospace class is the only visual difference between the
@@ -56,6 +58,7 @@ export function BlurCommitTextInput({
 	onCommit,
 	placeholder,
 	ariaLabel,
+	id,
 	monospace = false,
 }: BlurCommitTextInputProps) {
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -98,6 +101,7 @@ export function BlurCommitTextInput({
 	return (
 		<Input
 			ref={inputRef}
+			id={id}
 			type="text"
 			value={draft}
 			onChange={(e) => setDraft(e.target.value)}

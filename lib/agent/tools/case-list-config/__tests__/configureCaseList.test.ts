@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { availableLookupContext } from "@/lib/__tests__/lookupFixtures";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { NEW_APP_SETTINGS, simpleSearchInputDef } from "@/lib/domain";
 import { arith, eq, literal, prop, term } from "@/lib/domain/expression";
 import {
 	configureCaseListInputSchema,
@@ -436,6 +440,84 @@ describe("configureCaseList", () => {
 				searchScreenTitle: { kind: "untitled" },
 			}).success,
 		).toBe(false);
+	});
+
+	it("gives a menu whose forms come to read the search a results name its submenu doesn't hold", async () => {
+		const MENU = testUuid("configure-case-list-inline-menu");
+		const SUBMENU = testUuid("configure-case-list-inline-submenu");
+		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+		config.searchInputs = [
+			simpleSearchInputDef(
+				testUuid("configure-case-list-inline-input"),
+				"name",
+				"Name",
+				"text",
+				"case_name",
+			),
+		];
+		const built = buildDoc({
+			appName: "Inline search names",
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			caseTypes: [
+				{ name: "patient", properties: [{ name: "case_name", label: "Name" }] },
+			],
+			modules: [
+				{
+					uuid: MENU,
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: config,
+					caseSearchConfig: {},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "text", id: "note", label: "Note" })],
+						},
+					],
+				},
+				{
+					uuid: SUBMENU,
+					name: "Follow-ups",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							name: "Check",
+							type: "followup",
+							fields: [f({ kind: "text", id: "check", label: "Check" })],
+						},
+					],
+				},
+			],
+		});
+		const nested = mutationCommitVerdict(
+			built,
+			[
+				{
+					kind: "moveModule",
+					uuid: SUBMENU,
+					parentModuleUuid: MENU,
+					after: null,
+				},
+			],
+			availableLookupContext([]),
+		);
+		if (!nested.ok) throw new Error("The submenu fixture was refused.");
+		const h = makeCaseListFixture(nested.nextDoc);
+		const enabled = await h.runTool(configureCaseListTool, {
+			moduleUuid: MENU,
+			formsReadSearch: true,
+		});
+		expect(enabled.result).not.toHaveProperty("error");
+		const menu = h.currentDoc().modules[MENU];
+		expect(menu?.caseSearchConfig).toMatchObject({ formsReadSearch: true });
+		expect(menu?.searchResultsName).toBeDefined();
+		expect(menu?.searchResultsName).not.toBe(
+			h.currentDoc().modules[SUBMENU]?.searchResultsName ?? "inline",
+		);
 	});
 
 	it("sets and clears Forms read the search as the only requested resource", async () => {

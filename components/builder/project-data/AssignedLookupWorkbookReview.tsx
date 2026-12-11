@@ -135,15 +135,12 @@ export function AssignedLookupWorkbookReview({
 						stagedId = uploaded.uploadId;
 						setUploadId(stagedId);
 					}
-					const upload = new FormData();
-					upload.set("uploadId", stagedId);
-					upload.set("confirmedCurrentWorkbook", "true");
 					const { server, domain } = review.target;
 					const answer = await inspectAssignedWorkbookReviewAction(
 						projectId,
 						tableId,
 						{ server, domain, reviewId: review.reviewId },
-						upload,
+						{ uploadId: stagedId, confirmedCurrentWorkbook: true },
 					);
 					if (answer.ok) {
 						setReview({ ...review, stage: "confirm", observation: answer });

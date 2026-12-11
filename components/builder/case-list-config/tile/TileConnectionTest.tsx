@@ -335,12 +335,10 @@ function TextOperand({
 				</SelectContent>
 			</Select>
 			{value.kind === "text" && (
-				<Input
-					aria-label={`${label} text`}
+				<BlurCommitTextInput
+					ariaLabel={`${label} text`}
 					value={value.value}
-					onChange={(event) =>
-						onChange({ kind: "text", value: event.currentTarget.value })
-					}
+					onCommit={(text) => onChange({ kind: "text", value: text })}
 				/>
 			)}
 			{value.kind === "case-leaf" && (
@@ -785,12 +783,11 @@ function ConnectionCondition({
 			</Select>
 			<Field>
 				<FieldLabel htmlFor={caption}>Compare with</FieldLabel>
-				<Input
+				<BlurCommitTextInput
 					id={caption}
+					ariaLabel="Compare with"
 					value={value.value}
-					onChange={(event) =>
-						onChange({ ...value, value: event.target.value })
-					}
+					onCommit={(text) => onChange({ ...value, value: text })}
 				/>
 			</Field>
 			<ConnectionConditionActions

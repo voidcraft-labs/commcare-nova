@@ -16,9 +16,7 @@ import { HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED } from "@/lib/publish/managedData";
 import { inspectManagedLookupWorker } from "./managedData";
 import { inspectSourceInventory } from "./managedInventory";
 import {
-	attestSourceWorkbook,
 	inspectInlineSourceRow,
-	sourceWorkbookBytes,
 	workerInspection,
 } from "./managedLookupObservation";
 import {
@@ -143,49 +141,37 @@ export async function beginSourceLookupWorkbookCheckAction(
 	}));
 }
 
+const sourceWorkbookCheckSchema = z.strictObject({
+	uploadId: z.uuid(),
+	sourceReviewToken: z.string().min(1).max(2048),
+	confirmedCurrentWorkbook: z.boolean(),
+	refreshInventory: z.boolean().optional(),
+});
+
+/** Record the check of the workbook a person chose under a source review:
+ *  plain JSON naming the upload its parts went to through the raw
+ *  workbook-upload route, never a `File`, which would send the call as the
+ *  multipart body the edge WAF reads as header injection. */
 export async function attestSourceWorkbookAction(
 	projectId: string,
 	tableId: string,
-	form: FormData,
+	input: z.input<typeof sourceWorkbookCheckSchema>,
 ) {
 	return authorized(projectId, tableId, async (access) => {
-		const uploadId = z.uuid().safeParse(form.get("uploadId"));
-		if (uploadId.success) {
-			if (form.get("confirmedCurrentWorkbook") !== "true")
-				throw new LookupError(
-					"invalid_input",
-					HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
-				);
-			const token = z
-				.string()
-				.min(1)
-				.max(2048)
-				.safeParse(form.get("sourceReviewToken"));
-			if (!token.success)
-				throw new LookupError("invalid_input", unavailable.message);
-			return {
-				receipt: await recordSourceLookupWorkbookCheck(
-					access,
-					uploadId.data,
-					token.data,
-					form.get("refreshInventory") === "true",
-				),
-			};
-		}
-		const file = form.get("workbook");
-		if (
-			!(file instanceof File) ||
-			file.size > sourceWorkbookBytes ||
-			!file.size
-		)
+		const check = sourceWorkbookCheckSchema.safeParse(input);
+		if (!check.success)
+			throw new LookupError("invalid_input", unavailable.message);
+		if (!check.data.confirmedCurrentWorkbook)
 			throw new LookupError(
 				"invalid_input",
-				"You can choose a selected-table workbook up to 768 KiB.",
+				HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
 			);
 		return {
-			receipt: await attestSourceWorkbook(
+			receipt: await recordSourceLookupWorkbookCheck(
 				access,
-				Buffer.from(await file.arrayBuffer()),
+				check.data.uploadId,
+				check.data.sourceReviewToken,
+				check.data.refreshInventory === true,
 			),
 		};
 	});

@@ -12,11 +12,7 @@ import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import type { LookupScope } from "@/lib/lookup/types";
-import { lookupWorkbookPartBytes } from "@/lib/lookup/workbookUpload/limits";
-import {
-	appendLookupWorkbookUpload,
-	beginLookupWorkbookUpload,
-} from "@/lib/lookup/workbookUpload/store";
+import { beginLookupWorkbookUpload } from "@/lib/lookup/workbookUpload/store";
 import { OrganizationError } from "@/lib/organization/errors";
 import type { OrganizationScope } from "@/lib/organization/types";
 import {
@@ -25,13 +21,11 @@ import {
 } from "@/lib/publish/managedData";
 import {
 	assignedWorkbookReviewTargets,
-	assignedWorkbookUploadAccess,
 	assignmentReviewTargetSchema,
 	beginAssignedWorkbookReview,
 	confirmAssignedWorkbookReview,
 	inspectAssignedWorkbookReview,
 } from "./assignedLookupPublishReview";
-import { scopedSourceWorkbookUpload } from "./assignedSourceTransfer";
 import { LookupWorkbookCheckPausedError } from "./largeLookupWorkbookObservation";
 import {
 	type LookupRewriteTarget,
@@ -43,6 +37,11 @@ import {
 	type LookupCreateSelection,
 	recoverLookupCreate,
 } from "./lookupJsonRecovery";
+import {
+	LOOKUP_WORKBOOK_UPLOAD_UNAVAILABLE,
+	lookupWorkbookUploadAccess,
+	lookupWorkbookUploadReviewSchema,
+} from "./lookupWorkbookUploadAccess";
 import {
 	beginLookupHandBackWorkbookReview,
 	beginLookupTakeoverWorkbookReview,
@@ -58,13 +57,7 @@ import {
 	refreshManagedPlaces,
 	reviewUseHqTable,
 	takeHqTableForLookupTable,
-	takeoverWorkbookUploadAccess,
 } from "./managedData";
-import { sourceWorkbookBytes } from "./managedLookupObservation";
-import {
-	handBackWorkbookUploadAccess,
-	sourceWorkbookInspectionAccess,
-} from "./reviewSourceLookupWorkbook";
 import {
 	reviewSeparateTable,
 	type SeparateTableOutcome,
@@ -80,7 +73,11 @@ import { DeploymentSessionEndedError } from "./sessionManagementGrant";
  * Every action takes plain JSON (a Project id and a table id, or an app id,
  * and for a change of who manages a table the review digest the table's view
  * answered), authenticates, and resolves the Project freshly from the id it
- * was given,
+ * was given. A selected workbook arrives as the id of an upload whose parts
+ * went to the raw workbook-upload route (`lookupWorkbookUploadAccess.ts`),
+ * never as a `File`, which would make React send the call as multipart,
+ * the envelope the edge WAF reads as header injection. Each action resolves
+ * the Project freshly,
  * never the person's active Project, so a stale tab acts on the Project it
  * shows. The scope is built here from what that resolution read; the
  * services decide the capability each action needs, and read the member's
@@ -206,6 +203,34 @@ const REVIEW_NOT_READ: ManagedTableOutcome = {
 	message: MANAGEMENT_REVIEW_MOVED,
 };
 
+const workbookUploadIdSchema = z.uuid();
+const sourceReviewTokenSchema = z.string().min(1).max(2048);
+
+/** A workbook a person chose during a review: the upload that holds it, the
+ *  review it was chosen under, and whether they confirmed they downloaded it
+ *  during that review. */
+const selectedLookupWorkbookSchema = z.strictObject({
+	uploadId: workbookUploadIdSchema,
+	sourceReviewToken: sourceReviewTokenSchema,
+	confirmedCurrentWorkbook: z.boolean(),
+});
+export type SelectedLookupWorkbook = z.infer<
+	typeof selectedLookupWorkbookSchema
+>;
+
+/** The workbook a change of who manages a table carries, or null where what
+ *  was sent names no upload under a review. */
+function selectedLookupWorkbook(input: unknown) {
+	const parsed = selectedLookupWorkbookSchema.safeParse(input);
+	return parsed.success
+		? {
+				uploadId: parsed.data.uploadId,
+				reviewToken: parsed.data.sourceReviewToken,
+				downloadedDuringReview: parsed.data.confirmedCurrentWorkbook,
+			}
+		: null;
+}
+
 export async function beginLookupTakeoverWorkbookReviewAction(
 	projectId: string,
 	tableId: string,
@@ -233,37 +258,18 @@ export async function manageLookupTableInNovaAction(
 	projectId: string,
 	tableId: string,
 	reviewDigest: string,
-	form?: FormData,
+	selected?: SelectedLookupWorkbook,
 ): Promise<ManagedTableOutcome> {
 	const digest = parsedReviewDigest(reviewDigest);
 	if (digest === null) return REVIEW_NOT_READ;
+	const workbook =
+		selected === undefined ? undefined : selectedLookupWorkbook(selected);
+	if (workbook === null) return REVIEW_NOT_READ;
 	return tableAction(
 		"manage in Nova",
 		projectId,
 		tableId,
 		async (scope, id, sessionId) => {
-			let workbook: Parameters<typeof manageLookupTableInNova>[4];
-			if (form) {
-				const selected = await submittedLookupWorkbook(form);
-				const token = form.get("sourceReviewToken");
-				if (!selected)
-					return {
-						...workbookUploadUnavailable,
-						reason: "unsupported",
-					} as const;
-				if (typeof token !== "string" || token.length > 2048)
-					return {
-						ok: false,
-						reason: "review-moved",
-						message: MANAGEMENT_REVIEW_MOVED,
-					} as const;
-				workbook = {
-					...(Buffer.isBuffer(selected) ? { bytes: selected } : selected),
-					reviewToken: token,
-					downloadedDuringReview:
-						form.get("confirmedCurrentWorkbook") === "true",
-				};
-			}
 			return manageLookupTableInNova(
 				scope,
 				id,
@@ -301,32 +307,18 @@ export async function letHqManageLookupTableAction(
 	projectId: string,
 	tableId: string,
 	reviewDigest: string,
-	form?: FormData,
+	selected?: SelectedLookupWorkbook,
 ): Promise<ManagedTableOutcome> {
 	const digest = parsedReviewDigest(reviewDigest);
 	if (digest === null) return REVIEW_NOT_READ;
+	const workbook =
+		selected === undefined ? undefined : selectedLookupWorkbook(selected);
+	if (workbook === null) return REVIEW_NOT_READ;
 	return tableAction(
 		"hand back",
 		projectId,
 		tableId,
 		async (scope, id, sessionId) => {
-			let workbook: Parameters<typeof letHqManageLookupTable>[4];
-			if (form) {
-				const selected = await submittedLookupWorkbook(form);
-				const reviewToken = form.get("sourceReviewToken");
-				if (
-					!selected ||
-					typeof reviewToken !== "string" ||
-					reviewToken.length > 2048
-				)
-					return REVIEW_NOT_READ;
-				workbook = {
-					...(Buffer.isBuffer(selected) ? { bytes: selected } : selected),
-					reviewToken,
-					downloadedDuringReview:
-						form.get("confirmedCurrentWorkbook") === "true",
-				};
-			}
 			return letHqManageLookupTable(
 				scope,
 				id,
@@ -568,78 +560,29 @@ export async function beginAssignedWorkbookReviewAction(
 	}
 }
 
-const workbookUploadReview = z.discriminatedUnion("purpose", [
-	z.strictObject({ purpose: z.literal("publish"), review: z.uuid() }),
-	z.strictObject({
-		purpose: z.literal("inspect"),
-		review: z.string().min(1).max(2048),
-	}),
-	z.strictObject({
-		purpose: z.enum(["source", "takeover", "hand-back"]),
-		review: z.string().min(1).max(2048),
-		reviewDigest: reviewDigestSchema,
-	}),
-]);
-export type LookupWorkbookUploadReview = z.infer<typeof workbookUploadReview>;
+export type { LookupWorkbookUploadReview } from "./lookupWorkbookUploadAccess";
 
-function workbookUploadAccess(
-	resolved: NonNullable<Awaited<ReturnType<typeof lookupScopeFor>>>,
-	selection: LookupWorkbookUploadReview,
-) {
-	const { scope, tableId, sessionId } = resolved;
-	if (selection.purpose === "publish")
-		return assignedWorkbookUploadAccess(
-			scope,
-			tableId,
-			sessionId,
-			selection.review,
-		);
-	const grant = { kind: "session", sessionId } as const;
-	if (selection.purpose === "inspect")
-		return sourceWorkbookInspectionAccess(
-			{ scope, tableId, grant },
-			selection.review,
-		);
-	if (selection.purpose === "hand-back")
-		return handBackWorkbookUploadAccess(
-			{ scope, tableId, grant },
-			selection.review,
-		);
-	if (selection.purpose === "takeover")
-		return takeoverWorkbookUploadAccess(
-			scope,
-			tableId,
-			grant,
-			selection.reviewDigest,
-			selection.review,
-		);
-	return scopedSourceWorkbookUpload(
-		{ scope, tableId, grant },
-		"read",
-		selection.review,
-		selection.reviewDigest,
-	);
-}
 const workbookUploadUnavailable = {
 	ok: false as const,
-	message:
-		"This workbook is no longer available for this review. You can reopen the review and choose the file again.",
+	message: LOOKUP_WORKBOOK_UPLOAD_UNAVAILABLE,
 };
 
+/** Begin the upload of a workbook chosen under `review`. Its parts go up as
+ *  raw bytes to the workbook-upload route. */
 export async function beginLookupWorkbookUploadAction(
 	projectId: string,
 	tableId: string,
 	review: unknown,
 	size: number,
 ) {
-	const selection = workbookUploadReview.safeParse(review);
+	const selection = lookupWorkbookUploadReviewSchema.safeParse(review);
 	const scope = selection.success && (await lookupScopeFor(projectId, tableId));
 	if (!scope || !selection.success) return workbookUploadUnavailable;
 	try {
 		return {
 			ok: true as const,
 			...(await beginLookupWorkbookUpload(
-				workbookUploadAccess(scope, selection.data),
+				lookupWorkbookUploadAccess(scope, selection.data),
 				size,
 			)),
 		};
@@ -650,61 +593,26 @@ export async function beginLookupWorkbookUploadAction(
 	}
 }
 
-export async function appendLookupWorkbookUploadAction(
-	projectId: string,
-	tableId: string,
-	review: unknown,
-	uploadId: string,
-	offset: number,
-	data: FormData,
-) {
-	const part = data.get("part");
-	if (
-		!(part instanceof File) ||
-		part.size < 1 ||
-		part.size > lookupWorkbookPartBytes
-	)
-		return workbookUploadUnavailable;
-	const selection = workbookUploadReview.safeParse(review);
-	const scope = selection.success && (await lookupScopeFor(projectId, tableId));
-	if (!scope || !selection.success || !z.uuid().safeParse(uploadId).success)
-		return workbookUploadUnavailable;
-	try {
-		return {
-			ok: true as const,
-			...(await appendLookupWorkbookUpload(
-				workbookUploadAccess(scope, selection.data),
-				uploadId,
-				offset,
-				Buffer.from(await part.arrayBuffer()),
-			)),
-		};
-	} catch {
-		return workbookUploadUnavailable;
-	}
-}
-
-async function submittedLookupWorkbook(form: FormData) {
-	const file = form.get("workbook");
-	const uploaded = z.uuid().safeParse(form.get("uploadId"));
-	if (uploaded.success)
-		return file === null ? { uploadId: uploaded.data } : null;
-	if (!(file instanceof File) || !file.size || file.size > sourceWorkbookBytes)
-		return null;
-	return Buffer.from(await file.arrayBuffer());
-}
+const assignedWorkbookUploadSchema = z.strictObject({
+	uploadId: workbookUploadIdSchema,
+	confirmedCurrentWorkbook: z.boolean(),
+});
 
 export async function inspectAssignedWorkbookReviewAction(
 	projectId: string,
 	tableId: string,
 	selection: unknown,
-	data: FormData,
+	upload: {
+		readonly uploadId: string;
+		readonly confirmedCurrentWorkbook: boolean;
+	},
 ) {
-	if (data.get("confirmedCurrentWorkbook") !== "true")
+	const chosen = assignedWorkbookUploadSchema.safeParse(upload);
+	if (chosen.success && !chosen.data.confirmedCurrentWorkbook)
 		return { ok: false as const, message: HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED };
+	if (!chosen.success) return workbookUploadUnavailable;
 	const parsed = assignmentReviewSelectionSchema.safeParse(selection);
-	const workbook = await submittedLookupWorkbook(data);
-	if (!workbook) return workbookUploadUnavailable;
+	const workbook = { uploadId: chosen.data.uploadId };
 	const scope = parsed.success && (await lookupScopeFor(projectId, tableId));
 	if (!scope || !parsed.success) return assignmentReviewUnavailable;
 	try {
@@ -822,6 +730,7 @@ const separateInputSchema = z.strictObject({
 	sourceReviewToken: z.string().max(2048).optional(),
 	sourceWorkbookConfirmed: z.literal(true).optional(),
 	preserveGlobalAssignments: z.literal(true).optional(),
+	workbookUploadId: workbookUploadIdSchema.optional(),
 });
 
 export async function separateTableAction(
@@ -835,8 +744,9 @@ export async function separateTableAction(
 		readonly sourceReviewToken?: string;
 		readonly sourceWorkbookConfirmed?: true;
 		readonly preserveGlobalAssignments?: true;
+		/** The upload holding the workbook chosen under `sourceReviewToken`. */
+		readonly workbookUploadId?: string;
 	},
-	form?: FormData,
 ): Promise<SeparateTableOutcome> {
 	const parsed = separateInputSchema.safeParse(input);
 	if (!parsed.success)
@@ -848,15 +758,15 @@ export async function separateTableAction(
 	const resolved = await lookupScopeFor(projectId, tableId);
 	if (resolved === null) return SEPARATE_NOT_FOUND;
 	try {
-		const workbook = form ? await submittedLookupWorkbook(form) : undefined;
-		if (workbook === null)
-			return { ...workbookUploadUnavailable, reason: "invalid-input" };
+		const { workbookUploadId, ...input } = parsed.data;
 		return await separateLookupTable(
 			resolved.scope,
 			resolved.tableId,
-			parsed.data,
+			input,
 			{ kind: "session", sessionId: resolved.sessionId },
-			workbook,
+			workbookUploadId === undefined
+				? undefined
+				: { uploadId: workbookUploadId },
 		);
 	} catch (error) {
 		log.error("[deployment/managed-data] separate table failed", error, {

@@ -425,7 +425,7 @@ function SeparateTableDialog({
 		setWorking(true);
 		setRefusal(null);
 		try {
-			let data: FormData | undefined;
+			let workbookUploadId: string | undefined;
 			if (workbook && review.sourceReviewToken) {
 				const uploaded = await uploadWorkbook(
 					{
@@ -439,23 +439,18 @@ function SeparateTableDialog({
 					setRefusal(uploaded.message);
 					return;
 				}
-				data = new FormData();
-				data.set("uploadId", uploaded.uploadId);
+				workbookUploadId = uploaded.uploadId;
 			}
-			const answer = await separateTableAction(
-				table.projectId,
-				table.id,
-				{
-					name,
-					tag,
-					appIds: apps,
-					reviewDigest: review.reviewDigest,
-					sourceReviewToken: review.sourceReviewToken,
-					sourceWorkbookConfirmed: workbookConfirmed ? true : undefined,
-					preserveGlobalAssignments,
-				},
-				data,
-			);
+			const answer = await separateTableAction(table.projectId, table.id, {
+				name,
+				tag,
+				appIds: apps,
+				reviewDigest: review.reviewDigest,
+				sourceReviewToken: review.sourceReviewToken,
+				sourceWorkbookConfirmed: workbookConfirmed ? true : undefined,
+				preserveGlobalAssignments,
+				workbookUploadId,
+			});
 			if (answer.ok) {
 				await onLanded();
 				return;

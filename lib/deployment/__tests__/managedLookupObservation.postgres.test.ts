@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { sql } from "kysely";
+import { NextRequest } from "next/server";
 import { v7 } from "uuid";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
@@ -8,6 +9,7 @@ import {
 	readMultipartRequest,
 	withHttpPeer,
 } from "@/__tests__/helpers/httpPeer";
+import { POST as appendWorkbookPart } from "@/app/api/projects/[projectId]/lookup/tables/[tableId]/workbook-uploads/[uploadId]/route";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { lockProjectDataGrant } from "@/lib/auth/dataGrant";
 import { decrypt } from "@/lib/commcare/encryption";
@@ -42,7 +44,10 @@ import {
 	getLookupTable,
 	updateLookupRow,
 } from "@/lib/lookup/service";
-import { lookupWorkbookPartBytes } from "@/lib/lookup/workbookUpload/limits";
+import {
+	lookupWorkbookPartBytes,
+	lookupWorkbookReviewHeader,
+} from "@/lib/lookup/workbookUpload/limits";
 import {
 	appendLookupWorkbookUpload,
 	beginLookupWorkbookUpload,
@@ -91,6 +96,7 @@ import {
 	manageLookupTableInNova,
 	takeoverWorkbookUploadAccess,
 } from "../managedData";
+import { beginLookupWorkbookUploadAction } from "../managedDataActions";
 import { inspectSourceInventory } from "../managedInventory";
 import { attestSourceWorkbook } from "../managedLookupObservation";
 import {
@@ -127,6 +133,16 @@ import {
 import { reloadHeadFor } from "./publishFixtures";
 
 vi.mock("@/lib/commcare/encryption", () => ({ decrypt: vi.fn() }));
+/** The one session both the begin action and the part route read. */
+const signedIn = vi.hoisted(() => ({
+	user: { id: "source-editor" },
+	session: { id: "source-session" },
+}));
+vi.mock("@/lib/auth-utils", async (original) => ({
+	...(await original<typeof import("@/lib/auth-utils")>()),
+	getSession: async () => signedIn,
+	requireSession: async () => signedIn,
+}));
 const h = setupAppStateTestDb("managed_lookup_observations_", {
 	authSchema: "migrated",
 });
@@ -199,6 +215,51 @@ const workbook = (
 	);
 	return XLSX.write(book, { bookType: "xlsx", type: "buffer" }) as Buffer;
 };
+/** Upload a chosen workbook as the builder does: the begin Server Action,
+ * then each part as raw bytes to the workbook-upload route, both reading
+ * `signedIn`'s session. */
+async function uploadAsBuilder(
+	projectId: string,
+	tableId: string,
+	review: unknown,
+	bytes: Buffer,
+) {
+	const begun = await beginLookupWorkbookUploadAction(
+		projectId,
+		tableId,
+		review,
+		bytes.length,
+	);
+	if (!begun.ok) throw new Error(begun.message);
+	for (let offset = 0; offset < bytes.length; offset += begun.partBytes) {
+		const response = await appendWorkbookPart(
+			new NextRequest(
+				`http://localhost/api/projects/${encodeURIComponent(projectId)}/lookup/tables/${tableId}/workbook-uploads/${begun.id}?offset=${offset}`,
+				{
+					method: "POST",
+					headers: {
+						"content-type": "application/octet-stream",
+						[lookupWorkbookReviewHeader]: encodeURIComponent(
+							JSON.stringify(review),
+						),
+					},
+					body: new Uint8Array(
+						bytes.subarray(offset, offset + begun.partBytes),
+					),
+				},
+			),
+			{
+				params: Promise.resolve({ projectId, tableId, uploadId: begun.id }),
+			},
+		);
+		expect(response.status).toBe(200);
+		await expect(response.json()).resolves.toEqual({
+			ok: true,
+			nextByte: Math.min(bytes.length, offset + begun.partBytes),
+		});
+	}
+	return { id: begun.id };
+}
 afterEach(() => vi.unstubAllEnvs());
 beforeEach(async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "native-lookup-source-test-secret");
@@ -1735,11 +1796,20 @@ it.each([
 			const uploadAccess = handBackDigest
 				? handBackWorkbookUploadAccess(access, token)
 				: sourceWorkbookInspectionAccess(access, token);
-			const upload = await beginLookupWorkbookUpload(
-				uploadAccess,
-				selected.length,
+			// The builder's own path: what the action and the route store
+			// must be what the check below reads under the review's access.
+			const upload = await uploadAsBuilder(
+				actor.projectId,
+				tableId,
+				handBackDigest
+					? {
+							purpose: "hand-back",
+							review: token,
+							reviewDigest: handBackDigest,
+						}
+					: { purpose: "inspect", review: token },
+				selected,
 			);
-			await appendLookupWorkbookUpload(uploadAccess, upload.id, 0, selected);
 			if (handBackDigest) {
 				const uploaded = { uploadId: upload.id, reviewToken: token };
 				const blocked = await letHqManageLookupTable(

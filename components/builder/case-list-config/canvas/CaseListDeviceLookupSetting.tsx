@@ -26,6 +26,10 @@ import {
 } from "@/lib/domain";
 import { type Expression, literal, prop, term } from "@/lib/domain/expression";
 import { asUuid } from "@/lib/domain/uuid";
+import {
+	holdEvaluationControls,
+	placeEvaluationControls,
+} from "./deviceLookupEvaluationControls";
 
 const FORMULA_RESULT_KEY = "=formula";
 
@@ -60,6 +64,34 @@ const wholeNumber = (value: string) => ({
 });
 
 function edit(value?: CaseListDeviceLookup) {
+	const extras = value?.extras.map((extra) => {
+		if ("shadowedText" in extra)
+			return { ...row(extra.name), shadowedText: extra.shadowedText };
+		if ("legacyText" in extra)
+			return {
+				...row(extra.name),
+				legacyText: extra.legacyText,
+				legacyLiteral: extra.legacyLiteral,
+			};
+		const initial =
+			"formula" in extra
+				? { ...row(extra.name), id: extra.uuid, formula: extra.formula }
+				: "value" in extra
+					? row(extra.name, extra.value)
+					: extra.expression.kind === "term"
+						? row(extra.name, "", extra.expression.term.field)
+						: row(
+								extra.name,
+								"",
+								undefined,
+								[
+									String(extra.expression.left.term.value),
+									String(extra.expression.right.term.value),
+								],
+								"compactSum" in extra ? extra.compactSum : undefined,
+							);
+		return { ...initial, savedSpelling: extra.savedSpelling };
+	}) ?? [row()];
 	return {
 		id: v4(),
 		action: value?.action ?? "",
@@ -72,35 +104,13 @@ function edit(value?: CaseListDeviceLookup) {
 		resultKeySuffix: value?.resultKeyAffixes?.suffix ?? "",
 		automatic: value?.automatic,
 		evaluateExtras: value?.evaluateExtras,
-		evaluationControls: value?.evaluationControls,
-		extras: value?.extras.map((extra) => {
-			if ("shadowedText" in extra)
-				return { ...row(extra.name), shadowedText: extra.shadowedText };
-			if ("legacyText" in extra)
-				return {
-					...row(extra.name),
-					legacyText: extra.legacyText,
-					legacyLiteral: extra.legacyLiteral,
-				};
-			const initial =
-				"formula" in extra
-					? { ...row(extra.name), id: extra.uuid, formula: extra.formula }
-					: "value" in extra
-						? row(extra.name, extra.value)
-						: extra.expression.kind === "term"
-							? row(extra.name, "", extra.expression.term.field)
-							: row(
-									extra.name,
-									"",
-									undefined,
-									[
-										String(extra.expression.left.term.value),
-										String(extra.expression.right.term.value),
-									],
-									"compactSum" in extra ? extra.compactSum : undefined,
-								);
-			return { ...initial, savedSpelling: extra.savedSpelling };
-		}) ?? [row()],
+		evaluationControls:
+			value?.evaluationControls &&
+			holdEvaluationControls(
+				value.evaluationControls,
+				extras.map((extra) => extra.id),
+			),
+		extras,
 		responses: value?.responses.map((name) => row(name)) ?? [row()],
 	};
 }
@@ -236,11 +246,9 @@ export function CaseListDeviceLookupSetting({
 							}),
 							...(draft.evaluationControls
 								? {
-										evaluationControls: draft.evaluationControls.map(
-											(control) => ({
-												...control,
-												before: Math.min(control.before, draft.extras.length),
-											}),
+										evaluationControls: placeEvaluationControls(
+											draft.evaluationControls,
+											draft.extras.map((extra) => extra.id),
 										),
 									}
 								: draft.evaluateExtras && { evaluateExtras: true }),
