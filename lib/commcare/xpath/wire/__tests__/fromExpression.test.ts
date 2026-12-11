@@ -504,9 +504,15 @@ describe("a comparison no device can answer between moments never reaches the wi
 				gt(ifExpr(eq(literal(1), literal(1)), today(), now()), fx.field("dt")),
 			),
 		).toThrow(/date-datetime/);
-		expect(() =>
-			fx.lowerForm(lt(fx.field("dt"), literal("2026-01-02"))),
-		).toThrow(/date-datetime/);
+	});
+	it("prints a date and time answer ordered against a date literal as Core's ordering by day", () => {
+		// The literal's date shape types it as a date, and Core holds the
+		// answer as a Date, so the operands' types make this Core's own
+		// numeric ordering (`typeChecker.ts::coreNumericOrdering`), the same
+		// tree an author's `#form/dt < '2026-01-02'` binds: the bare operator.
+		expect(fx.lowerForm(lt(fx.field("dt"), literal("2026-01-02")))).toEqual(
+			w.lt(fx.lowerForm(fx.field("dt")), w.str("2026-01-02")),
+		);
 	});
 	it("keeps every comparison without a moment as written", () => {
 		const name = term(prop("visit", "note"));

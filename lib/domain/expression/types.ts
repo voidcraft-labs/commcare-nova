@@ -973,8 +973,11 @@ export type ConditionArm =
 			kind: ComparisonKind;
 			left: Expression;
 			right: Expression;
-			/** Keep Core’s direct numeric conversion at an ordering operator. */
-			deviceNumeric?: true;
+			/** A form ordering a reading of CommCare HQ's source keeps as Core's
+			 * own numeric ordering where an author's same text binds Nova's
+			 * typed comparison (`typeChecker.ts::coreNumericOrdering`, which
+			 * works out every other case from the operands' types). */
+			heldCoreOrdering?: true;
 			/** A direct HQ equality compares the resolved stored spelling. */
 			searchMatch?: "keyword";
 			searchCountSpelling?: SearchCountSpelling;
@@ -1333,7 +1336,7 @@ const conditionSchemas = [
 			kind: z.enum(COMPARISON_KINDS),
 			left: E,
 			right: E,
-			deviceNumeric: z.literal(true).optional(),
+			heldCoreOrdering: z.literal(true).optional(),
 			searchMatch: z.literal("keyword").optional(),
 			searchCountRuntime: z.enum(["number", "quoted"]).optional(),
 			searchCountSpelling: z
@@ -1344,8 +1347,8 @@ const conditionSchemas = [
 				.optional(),
 		})
 		.refine(
-			({ kind, deviceNumeric }) =>
-				!deviceNumeric || (kind !== "eq" && kind !== "neq"),
+			({ kind, heldCoreOrdering }) =>
+				!heldCoreOrdering || (kind !== "eq" && kind !== "neq"),
 		)
 		.refine(
 			({ left, right, searchCountSpelling }) =>

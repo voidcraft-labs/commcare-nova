@@ -35,6 +35,7 @@ import {
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import {
+	coreNumericOrdering,
 	expressionRowScope,
 	scalarDataType,
 	typeOf,
@@ -1744,7 +1745,11 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "lte":
 		case "gt":
 		case "gte": {
-			if (expr.deviceNumeric && expr.kind !== "eq" && expr.kind !== "neq") {
+			if (
+				expr.kind !== "eq" &&
+				expr.kind !== "neq" &&
+				coreNumericOrdering(expr, ctx.types)
+			) {
 				const operator = { lt: "<", lte: "<=", gt: ">", gte: ">=" } as const;
 				return w.cmp(operator[expr.kind], val(expr.left), val(expr.right));
 			}

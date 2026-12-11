@@ -95,6 +95,7 @@ import {
 	caseListSearchTextOffered,
 	caseListSearchTextReachable,
 	checkExpression,
+	coreNumericOrdering,
 	dayOnlyRefusalCopy,
 	inferRecordQuery,
 	scalarDataType,
@@ -3183,19 +3184,66 @@ describe("form comparisons", () => {
 		const slot = fieldSlot(RULES.probe);
 		const parsed = parseFixtureExpression(doc, slot, source);
 		expect(slotOutcome(doc, slot, parsed).errors).toEqual([]);
-		expect("deviceNumeric" in parsed && parsed.deviceNumeric === true).toBe(
-			numeric,
-		);
+		const ctx = slotContext(doc, slot, new Map());
+		if (ctx === undefined) throw new Error("The rules fixture has the slot.");
+		expect(coreNumericOrdering(parsed, ctx)).toBe(numeric);
+		// An author's text stores no ordering of its own: the operands' types
+		// say which ordering it is wherever it is read.
+		expect(JSON.stringify(parsed)).not.toContain("heldCoreOrdering");
 	});
-	it("refuses Core's own ordering where Core has no number to order by", () => {
+	it("keeps Nova's comparison of moments for two dates and times, whatever a reading held", () => {
+		// `heldCoreOrdering` counts only while Core's ordering applies to the
+		// operands' types: two dates and times are Nova's comparison of
+		// moments, so a stale mark is no refusal and no bare print.
 		const doc = rulesDoc();
 		const slot = fieldSlot(RULES.probe);
 		const parsed = parseFixtureExpression(doc, slot, "#form/dt < now()");
 		if (parsed.kind !== "lt") throw new Error("The ordering did not parse.");
-		expect("deviceNumeric" in parsed).toBe(false);
+		const held: Expression = { ...parsed, heldCoreOrdering: true };
+		const ctx = slotContext(doc, slot, new Map());
+		if (ctx === undefined) throw new Error("The rules fixture has the slot.");
+		expect(coreNumericOrdering(held, ctx)).toBe(false);
+		expect(slotOutcome(doc, slot, held).errors).toEqual([]);
+	});
+	it("holds a reading's ordering of a number literal against a date and time as Core's", () => {
+		// An author's `#form/dt < 5` is Nova's typed ordering and refused (a
+		// number names no moment); a reading keeps Core's ordering by day,
+		// the one fact the operands' types cannot give.
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const parsed = parseFixtureExpression(doc, slot, "#form/dt < 5");
+		if (parsed.kind !== "lt") throw new Error("The ordering did not parse.");
+		const held: Expression = { ...parsed, heldCoreOrdering: true };
+		const ctx = slotContext(doc, slot, new Map());
+		if (ctx === undefined) throw new Error("The rules fixture has the slot.");
+		expect(coreNumericOrdering(parsed, ctx)).toBe(false);
+		expect(coreNumericOrdering(held, ctx)).toBe(true);
+		expect(slotOutcome(doc, slot, held).errors).toEqual([]);
+	});
+	it("refuses a held Core ordering in a record slot, which has no form runtime", () => {
+		// A reading stores `heldCoreOrdering` only on a form ordering; in a
+		// case list filter it would mean nothing, so the tree is refused
+		// rather than carried as a silent mark.
+		const filter: ExpressionSlotRef = {
+			entity: "module",
+			uuid: RULES.module,
+			slot: "case_list_filter",
+		};
+		const ordering: Expression = {
+			kind: "gt",
+			left: term(literal(7)),
+			right: term(literal(5)),
+		};
+		const doc = rulesDoc();
+		expect(codes(slotOutcome(doc, filter, ordering).errors)).not.toContain(
+			"arm-unavailable:held-core-ordering",
+		);
 		expect(
-			codes(slotOutcome(doc, slot, { ...parsed, deviceNumeric: true }).errors),
-		).toEqual(["incompatible-values:device-numeric-ordering"]);
+			codes(
+				slotOutcome(doc, filter, { ...ordering, heldCoreOrdering: true })
+					.errors,
+			),
+		).toContain("arm-unavailable:held-core-ordering");
 	});
 	it.each([
 		"#form/t = #form/t",

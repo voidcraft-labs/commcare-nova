@@ -160,18 +160,23 @@ operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
 and time Core holds as a Date (an answer, `now()`; compared by ISO day) and a
 yes or no against any value (the other side turned into one by
 `FunctionUtils.toBoolean`) are held. An ordering is Core's own numeric
-ordering (`deviceNumeric`, printed as the bare operator, `XPathCmpExpr.evalRaw`
-through `FunctionUtils.toNumeric`) where
-`typeChecker.ts::usesDeviceNumericOrdering` holds it: a text or choice
-against anything but a clock or a date and time, and a date and time Core
-holds as a Date against a value of another known kind but a clock, which
-Core orders by its day number. A date and time held as text (a case
-property, a table column, a literal) reads as NaN there and as its whole
-text in an equality, so it keeps the typed refusal. The reader and the dialect bind that flag from the
-operands' types. The form rule set then refuses only, one finding per
-comparison: a time ordered before or after (`time-ordering`, NaN in Core); a
-`deviceNumeric` ordering the predicate does not hold; and, for Nova's typed
-ordering, which compares moments, a date against a date and time and a date
+ordering (printed as the bare operator, `XPathCmpExpr.evalRaw` through
+`FunctionUtils.toNumeric`) where `typeChecker.ts::coreNumericOrdering` says
+so: a text or choice against anything but a clock or a date and time, and a
+date and time Core holds as a Date against a value of another known kind
+but a clock, which Core orders by its day number. A date and time held as
+text (a case property, a table column, a literal), and a literal an author's
+typed ordering reads as no number or no moment, keep the typed refusal for
+an author. Whether an ordering is Core's is worked out from its operands'
+types wherever it is checked, printed or read, never stored, so retyping an
+operand changes it in the same batch on every editor. The one stored fact is
+`heldCoreOrdering`: a reading of CommCare HQ's source keeps Core's ordering
+of the shapes an author's text binds typed, and only there; it counts only
+while Core's ordering still applies to the operands' types, and a record
+slot refuses it (`held-core-ordering`). The form rule
+set then refuses only, one finding per comparison: a time ordered before or
+after (`time-ordering`, NaN in Core); and, for Nova's typed ordering, which
+compares moments, a date against a date and time and a date
 and time against a known value that is none (`incompatible-values`, reasons
 `date-datetime` and `datetime-ordering`), a provably non-numeric literal, and
 the instant comparisons a device lowers. A string literal opposite a typed

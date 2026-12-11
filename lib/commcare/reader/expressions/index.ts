@@ -33,6 +33,7 @@ import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelat
 import {
 	type CheckError,
 	checkExpression,
+	coreNumericOrdering,
 } from "@/lib/domain/expression/typeChecker";
 import {
 	CASE_TYPE_PATTERN,
@@ -2659,7 +2660,7 @@ function withSearchAnswersUnanswered(node: FormSyntax): FormSyntax {
  *  `now() > 20000` asks whether today is after day 20000; Nova's comparison
  *  of moments reads the same number as microseconds since 1970. A form's
  *  ordering of a moment against a number is read as Core's own numeric
- *  ordering (`expressionAst.ts`, `deviceNumeric`), which prints bare and runs
+ *  ordering (`typeChecker.ts::coreNumericOrdering`), which prints bare and runs
  *  as Core runs it, so it is not one; the record rule set has no such
  *  ordering, and there every slot is placed under its own entry. */
 function ordersNumberAgainstMoment(
@@ -2676,7 +2677,7 @@ function ordersNumberAgainstMoment(
 				node.kind !== "lte") ||
 			// Core's own numeric ordering prints as the bare operator and runs
 			// as `XPathCmpExpr` runs it: the day count is what it orders.
-			node.deviceNumeric
+			coreNumericOrdering(node, context)
 		)
 			return;
 		const operands = comparisonOperands(node, context);

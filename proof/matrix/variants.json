@@ -28171,9 +28171,14 @@
 		"change": { "op": "named", "name": "text_ordered_comparison" },
 		"holds": [
 			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["code"]],
+				"pointer": "/kind",
+				"value": "text"
+			},
+			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/deviceNumeric",
-				"value": true
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
@@ -28199,9 +28204,9 @@
 				"value": "gt"
 			},
 			{
-				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/deviceNumeric",
-				"value": true
+				"key": ["field", { "$xmlns": [0, 0] }, ["started_at"]],
+				"pointer": "/kind",
+				"value": "datetime"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
@@ -28256,9 +28261,14 @@
 		},
 		"holds": [
 			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["code"]],
+				"pointer": "/kind",
+				"value": "text"
+			},
+			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/deviceNumeric",
-				"value": true
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
@@ -28287,9 +28297,14 @@
 		},
 		"holds": [
 			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["code"]],
+				"pointer": "/kind",
+				"value": "text"
+			},
+			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/deviceNumeric",
-				"value": true
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
@@ -28305,9 +28320,14 @@
 		"change": { "op": "named", "name": "three_parts_assembled_for_ordering" },
 		"holds": [
 			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["code"]],
+				"pointer": "/kind",
+				"value": "text"
+			},
+			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/deviceNumeric",
-				"value": true
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
@@ -28331,9 +28351,14 @@
 		},
 		"holds": [
 			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["code"]],
+				"pointer": "/kind",
+				"value": "text"
+			},
+			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/deviceNumeric",
-				"value": true
+				"pointer": "/calculate/cond/kind",
+				"value": "lt"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
@@ -28375,9 +28400,9 @@
 		},
 		"holds": [
 			{
-				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate/cond/deviceNumeric",
-				"value": true
+				"key": ["field", { "$xmlns": [0, 0] }, ["code"]],
+				"pointer": "/kind",
+				"value": "text"
 			},
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],

@@ -15,6 +15,8 @@ import { formExpressionEmission } from "@/lib/commcare/xform/formExpressions";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { BlueprintDoc } from "@/lib/domain";
 import { type Expression, literal, term } from "@/lib/domain/expression";
+import { slotContext } from "@/lib/domain/expression/context";
+import { coreNumericOrdering } from "@/lib/domain/expression/typeChecker";
 import { buildEngineInput } from "@/lib/preview/engine/engineInput";
 import { FormEngine } from "@/lib/preview/engine/formEngine";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -141,9 +143,19 @@ describe("a form comparison Core answers by its own coercion", () => {
 		const doc = await read(body(sourceDoc()));
 		const read1 = calculations(doc);
 		for (const [index, vector] of VECTORS.vectors.entries()) {
-			const cond = condition(read1[index]);
+			const result = Object.values(doc.fields).find(
+				({ id }) => id === `result_${index}`,
+			);
+			if (result?.kind !== "hidden" || result.calculate === undefined)
+				throw Error(`result_${index} holds no calculate.`);
+			const ctx = slotContext(
+				doc,
+				{ entity: "field", uuid: result.uuid, slot: "calculate" },
+				new Map(),
+			);
+			if (ctx === undefined) throw Error(`result_${index} has no slot.`);
 			expect(
-				"deviceNumeric" in cond && cond.deviceNumeric === true,
+				coreNumericOrdering(condition(result.calculate), ctx),
 				vector.source,
 			).toBe(vector.numericOrdering);
 		}

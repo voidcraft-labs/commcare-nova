@@ -5,10 +5,10 @@
  * HQ's own question summary saying the question has one.
  *
  * Contract: a form slot holds `now()` against a number as Core's own numeric
- * ordering (`deviceNumeric`): Core orders a `Date` against a number by its day
- * count (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`,
- * `DateUtils.daysSinceEpoch`), and the form rule set reads the comparison that
- * way (`typeChecker.ts::usesDeviceNumericOrdering`), so the record slots'
+ * ordering: Core orders a `Date` against a number by its day count
+ * (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`,
+ * `DateUtils.daysSinceEpoch`), and the reading keeps that ordering
+ * (`heldCoreOrdering`, `typeChecker.ts::coreNumericOrdering`), so the record slots'
  * placement of the same ordering (`moment-against-number`, under each slot's
  * entry) never reaches it. A moment against a moment is held as Nova's
  * comparison of moments, and the reading names the first publish's
@@ -108,7 +108,7 @@ describe("now() ordered in a question's display condition", () => {
 		"holds %s as Core's own numeric ordering",
 		async (condition, tree) => {
 			const { reading, relevant } = await readWithCondition(condition);
-			expect(relevant).toEqual({ ...tree, deviceNumeric: true });
+			expect(relevant).toEqual({ ...tree, heldCoreOrdering: true });
 			expect(
 				reading.firstPublishPlaces.find(
 					(one) => one.id === "instant-comparison",
@@ -129,7 +129,7 @@ describe("now() ordered in a question's display condition", () => {
 		expect(relevant).toMatchObject({
 			kind: "and",
 			clauses: [
-				{ kind: "gt", left: NOW, right: number(20000), deviceNumeric: true },
+				{ kind: "gt", left: NOW, right: number(20000), heldCoreOrdering: true },
 				{ kind: "gt" },
 			],
 		});
@@ -151,7 +151,7 @@ describe("now() ordered in a question's display condition", () => {
 				term: { kind: "literal", value: "2020-01-01T00:00:00.000Z" },
 			},
 		});
-		expect(relevant).not.toHaveProperty("deviceNumeric");
+		expect(relevant).not.toHaveProperty("heldCoreOrdering");
 		expect(
 			reading.firstPublishPlaces.find((one) => one.id === "instant-comparison")
 				?.places,

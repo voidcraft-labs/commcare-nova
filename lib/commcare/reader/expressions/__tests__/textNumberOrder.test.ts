@@ -1,7 +1,11 @@
 import { expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { serializeXmlValue } from "@/lib/commcare/serializeXml";
+import type { BlueprintDoc } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
+import { slotContext } from "@/lib/domain/expression/context";
+import { coreNumericOrdering } from "@/lib/domain/expression/typeChecker";
+import type { Expression } from "@/lib/domain/expression/types";
 import { evaluateAsync } from "@/lib/preview/xpath/asyncEvaluator";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -21,6 +25,11 @@ function calculationFixture() {
 								kind: "text",
 								id: "code",
 								label: { parts: [{ kind: "text", text: "Code" }] },
+							}),
+							f({
+								kind: "text",
+								id: "code_again",
+								label: { parts: [{ kind: "text", text: "Code again" }] },
 							}),
 							f({
 								kind: "hidden",
@@ -44,6 +53,21 @@ function calculationBody(calculate: string) {
 				() => `calculate="${serializeXmlValue(calculate, true)}"`,
 			),
 	});
+}
+
+/** Whether the `if` condition the hidden value `result` calculates is Core's
+ *  own numeric ordering there (`typeChecker.ts::coreNumericOrdering`). */
+function coreOrdering(doc: BlueprintDoc): boolean {
+	const result = Object.values(doc.fields).find(({ id }) => id === "result");
+	if (result?.kind !== "hidden" || result.calculate?.kind !== "if")
+		throw Error("Expected the hidden value's if()");
+	const ctx = slotContext(
+		doc,
+		{ entity: "field", uuid: result.uuid, slot: "calculate" },
+		new Map(),
+	);
+	if (ctx === undefined) throw Error("Expected the hidden value's slot");
+	return coreNumericOrdering(result.calculate.cond as Expression, ctx);
 }
 
 function context(value: string) {
@@ -74,11 +98,14 @@ it.each([
 			throw Error("Expected the typed code and hidden value");
 		const comparison = {
 			kind: "lt",
-			deviceNumeric: true,
 			left: { kind: "term", term: { kind: "field", uuid: code.uuid } },
 			right: term(literal(literalText)),
 		};
 		expect(result.calculate).toMatchObject({ kind: "if", cond: comparison });
+		// A text answer's ordering is Core's by its types; the reading stores
+		// nothing of its own for it.
+		expect(coreOrdering(answer.draft.doc)).toBe(true);
+		expect(JSON.stringify(result.calculate)).not.toContain("heldCoreOrdering");
 		const republished = exportedBody(answer.draft.doc);
 		const attachments = republished._attachments as Record<string, string>;
 		expect(Object.values(attachments)[0]).toContain(
@@ -101,6 +128,7 @@ it.each([
 				},
 			},
 		});
+		expect(coreOrdering(reread.draft.doc)).toBe(true);
 		for (const [index, value] of [
 			"",
 			" 2 ",
@@ -126,10 +154,10 @@ it("keeps all three concatenated parts without changing Core's operator", async 
 	const hidden = Object.values(result.draft.doc.fields).find(
 		({ id }) => id === "result",
 	);
+	expect(coreOrdering(result.draft.doc)).toBe(true);
 	expect(hidden).toMatchObject({
 		calculate: {
 			cond: {
-				deviceNumeric: true,
 				left: {
 					kind: "concat",
 					parts: [
@@ -141,6 +169,46 @@ it("keeps all three concatenated parts without changing Core's operator", async 
 			},
 		},
 	});
+});
+
+// The assembled orderings `proof/matrix/variants.json` reads from CommCare
+// HQ's own form builder (`hq-expressions/*-assembled-*`,
+// `*-literal-prefix-*`): the reading keeps Core's ordering, which its tree
+// states through its operands' types alone, and Nova prints it back bare.
+it.each([
+	"concat(/data/code, 'x') < 'm'",
+	"concat(/data/code, /data/code_again) < 'm'",
+	"concat(/data/code, '-', /data/code_again) < 'm'",
+	"concat('prefix', /data/code) < 'm'",
+	"concat('prefix', /data/code) > 'm'",
+])("keeps Core's ordering of %s and prints it bare", async (comparison) => {
+	const implicit = `if(${comparison}, 'early', 'late')`;
+	const result = readHqApp(await inputFor(calculationBody(implicit)), {
+		claims: "full",
+	});
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const hidden = Object.values(result.draft.doc.fields).find(
+		({ id }) => id === "result",
+	);
+	expect(hidden).toMatchObject({
+		calculate: {
+			kind: "if",
+			cond: {
+				kind: comparison.includes(">") ? "gt" : "lt",
+				left: { kind: "concat" },
+				right: term(literal("m")),
+			},
+		},
+	});
+	expect(coreOrdering(result.draft.doc)).toBe(true);
+	expect(JSON.stringify(hidden)).not.toContain("heldCoreOrdering");
+	const attachments = exportedBody(result.draft.doc)._attachments as Record<
+		string,
+		string
+	>;
+	expect(Object.values(attachments)[0]).toContain(
+		serializeXmlValue(implicit, true),
+	);
 });
 
 it.each([
