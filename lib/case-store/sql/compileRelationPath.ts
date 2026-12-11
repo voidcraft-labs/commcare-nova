@@ -366,7 +366,7 @@ function keyedHops(
 }
 
 function anchorKey(ctx: RelationPathCompileContext) {
-	return sql.ref(`${ctx.anchorAlias}.case_id`);
+	return sql.ref<string>(`${ctx.anchorAlias}.case_id`);
 }
 
 /** The edges a hop reads. The first hop reads from the anchor, a column of
@@ -383,7 +383,8 @@ function edgeSource<A extends string>(
 	const keys = keyedHops(ctx);
 	if (keys === undefined || keyed === undefined)
 		return caseIndicesTable(ctx, alias);
-	const key = keyed.key === "anchor" ? anchorKey(ctx) : sql.ref(keyed.key);
+	const key =
+		keyed.key === "anchor" ? anchorKey(ctx) : sql.ref<string>(keyed.key);
 	const edges =
 		keyed.direction === "from" ? keys.edgesFrom(key) : keys.edgesTo(key);
 	return (keyed.lateral ? sql`LATERAL ${edges}` : edges).as(

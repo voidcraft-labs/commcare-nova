@@ -113,6 +113,15 @@ export interface RestoreScopeQuery {
 	 */
 	readonly restrict: <QB>(qb: QB, casesAlias: string) => QB;
 	/**
+	 * `restrict` for a `cases` row source read once per row of another read:
+	 * a relation walk, a chosen case, a worker's record. There Postgres would
+	 * turn the membership into a join with the closure and scan the closure
+	 * once per outer row, so it is kept a test Postgres hashes once for the
+	 * whole statement. The outer scan keeps `restrict`, whose join lets a small
+	 * closure drive the read of a large tenant by index.
+	 */
+	readonly restrictEachRow: <QB>(qb: QB, casesAlias: string) => QB;
+	/**
 	 * Whether one `cases` row is in the closure, as a value of the statement
 	 * `creator` builds rather than a filter on it. A search reads past the
 	 * restore and asks this of each row it returns.
@@ -538,6 +547,12 @@ function buildLiveCaseScope(
 					where: (column: string, op: "in", value: unknown) => QB;
 				}
 			).where(`${casesAlias}.case_id`, "in", membership),
+		// `is true` keeps the membership a test of the row: Postgres turns
+		// only a bare `in` of a filter into a join.
+		restrictEachRow: <QB>(qb: QB, casesAlias: string): QB =>
+			(qb as { where: (condition: RawBuilder<boolean>) => QB }).where(
+				sql<boolean>`(${sql.ref(`${casesAlias}.case_id`)} in (${membership})) is true`,
+			),
 		holds: (casesAlias: string) =>
 			sql<boolean>`${sql.ref(`${casesAlias}.case_id`)} in (${membership})`,
 	};

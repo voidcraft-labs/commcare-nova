@@ -1105,7 +1105,7 @@ export class PostgresCaseStore implements CaseStore {
 			?.groups;
 		const exprCtx: ExpressionCompileContext = {
 			...expressionContextFor({ ...ctx, reading: args.reading.columns }),
-			...(heldBy && { restrictWorkerToRestore: heldBy.restrict }),
+			...(heldBy && { restrictWorkerToRestore: heldBy.restrictEachRow }),
 			...(detail?.sealedResults && {
 				sealedSearchResults: detail.sealedResults,
 			}),
@@ -1287,7 +1287,7 @@ export class PostgresCaseStore implements CaseStore {
 						...expressionContextFor(ctx),
 						caseDatumPosition: datumPosition,
 						caseDatumSourceOrder: this.caseDatumOrderOf(args.appId),
-						...(heldBy && { restrictWorkerToRestore: heldBy.restrict }),
+						...(heldBy && { restrictWorkerToRestore: heldBy.restrictEachRow }),
 						...(resultIds && { searchResultIds: resultIds }),
 						...(searchResultSupportingIds && { searchResultSupportingIds }),
 					}),
@@ -8064,7 +8064,7 @@ export class PostgresCaseStore implements CaseStore {
 				: { lookupTableSchemas: args.lookupTableSchemas }),
 			...(args.restore === undefined
 				? {}
-				: { restrictToRestoreScope: args.restore.restrict }),
+				: { restrictToRestoreScope: args.restore.restrictEachRow }),
 			bindings: args.bindings,
 		};
 	}
