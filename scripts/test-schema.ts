@@ -26,7 +26,8 @@ import {
  *     `createLocation`,
  *     `updateLocation`, `addFields`, `addAutomations`, `updateAutomation`,
  *     `addCaseOperations`, `updateCaseOperation`, `getCaseOperations`,
- *     `removeCaseOperation`, `moveCaseOperation`, `updateCaseProperty`,
+ *     `removeCaseOperation`, `moveCaseOperation`, `getCaseProperty`,
+ *     `removeCaseProperties`, `updateCaseProperty`,
  *     `setFieldOptionsSource`,
  *     `configureCaseList`, `configureCaseSelection`, `addCaseListColumns`, `updateCaseListColumn`,
  *     `removeCaseListColumn`, `reorderCaseListColumns`,
@@ -83,7 +84,11 @@ import { updateCaseOperationTool } from "../lib/agent/tools/case-operations/upda
 import { configureProjectSearchTool } from "../lib/agent/tools/case-search-config/configureProjectSearch";
 import { setCaseSearchAdvancedTool } from "../lib/agent/tools/case-search-config/setCaseSearchAdvanced";
 import { setCaseSearchDisplayTool } from "../lib/agent/tools/case-search-config/setCaseSearchDisplay";
-import { updateCasePropertyTool } from "../lib/agent/tools/caseProperties";
+import {
+	getCasePropertyTool,
+	removeCasePropertiesTool,
+	updateCasePropertyTool,
+} from "../lib/agent/tools/caseProperties";
 import { configureConnectTool } from "../lib/agent/tools/configureConnect";
 import { createFormTool } from "../lib/agent/tools/createForm";
 import { createModuleTool } from "../lib/agent/tools/createModule";
@@ -278,6 +283,19 @@ const SCHEMA_TESTS: readonly SchemaTest[] = [
 		schema: setCaseTypeParentTool.inputSchema,
 		prompt:
 			"Use setCaseTypeParent to add the supervisor link from visit to worker.",
+	},
+	{
+		name: "getCaseProperty",
+		description: getCasePropertyTool.description,
+		schema: getCasePropertyTool.inputSchema,
+		prompt: "Use getCaseProperty to read the patient record property age.",
+	},
+	{
+		name: "removeCaseProperties",
+		description: removeCasePropertiesTool.description,
+		schema: removeCasePropertiesTool.inputSchema,
+		prompt:
+			"Use removeCaseProperties to remove the unused patient record properties old_score and legacy_id together.",
 	},
 	{
 		name: "updateCaseProperty",
