@@ -20,6 +20,7 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { proseText, simpleSearchInputDef } from "@/lib/domain";
 import {
 	eq,
+	ifExpr,
 	input,
 	literal,
 	sessionUser,
@@ -36,10 +37,16 @@ const [code, label] = table.columns;
 
 /** A Search menu whose choice field takes its choices from the regions
  * table, with a label filtered by the worker's region group or by the
- * Search's first answer. */
+ * Search's first answer: on every row (`session`), in a branch the Search's
+ * first answer chooses (`session-branch`), or in a branch the literal
+ * condition `true()` never chooses (`session-unreached`). */
 function sessionLabelDoc(
 	scenario: "remote" | "multiple" | "remote-multiple",
-	reads: "session" | "answer" = "session",
+	reads:
+		| "session"
+		| "session-branch"
+		| "session-unreached"
+		| "answer" = "session",
 ) {
 	const base = searchEmissionFixture(scenario);
 	declareWorkerProperties(base, ["region_group"]);
@@ -54,9 +61,21 @@ function sessionLabelDoc(
 		kind: "filtered-nodes",
 		of: term(tableColumn(table.id, label.id)),
 		where: [
-			reads === "session"
-				? eq(sessionUser("region_group"), literal("A"))
-				: eq(input(config.searchInputs[0].uuid), literal("A")),
+			reads === "answer"
+				? eq(input(config.searchInputs[0].uuid), literal("A"))
+				: reads === "session-branch"
+					? ifExpr(
+							eq(input(config.searchInputs[0].uuid), literal("A")),
+							eq(sessionUser("region_group"), literal("A")),
+							term(literal(true)),
+						)
+					: reads === "session-unreached"
+						? ifExpr(
+								term(literal(true)),
+								term(literal(true)),
+								eq(sessionUser("region_group"), literal("A")),
+							)
+						: eq(sessionUser("region_group"), literal("A")),
 		],
 	};
 	config.searchInputs = [
@@ -135,6 +154,46 @@ it("refuses a Search choice label that reads the session where nothing else in t
 			"Search’s choice label, code or order reads the worker’s session. CommCare needs another part of the same Search entry to load those data, such as a starting value or its choice rows.",
 		],
 	]);
+});
+
+// Core evaluates an `if` lazily (`XPathIfFunc::evalBody`), and an instance
+// path fails only when it is evaluated (`XPathPathExpr::eval`): a branch the
+// Search's answer can choose reads the session the entry never loads, so the
+// gate refuses it as it refuses a read on every row.
+it("refuses a Search choice label that reads the session in a branch an answer can choose", () => {
+	const doc = sessionLabelDoc("multiple", "session-branch");
+	expect(
+		runValidation(doc, promptLookupContext).map((finding) => [
+			finding.code,
+			finding.message,
+		]),
+	).toEqual([
+		[
+			"CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_SCOPE",
+			"Search’s choice label, code or order reads the worker’s session. CommCare needs another part of the same Search entry to load those data, such as a starting value or its choice rows.",
+		],
+	]);
+});
+
+// A branch the literal condition `true()` never chooses is never evaluated,
+// so CommCare runs the label with the session undeclared, as HQ's build
+// writes it. The gate admits it and the export, held to the suite oracle,
+// carries the read with no declaration.
+it("exports a Search choice label whose session read sits in a branch no worker reaches", () => {
+	const doc = sessionLabelDoc("multiple", "session-unreached");
+	expect(runValidation(doc, promptLookupContext)).toEqual([]);
+	const owner = promptOwner(compiledSuite(doc));
+	if (!owner) throw new Error("The suite has no Search prompt");
+	const label = xmlChildren(owner, "session")
+		.flatMap((session) => xmlChildren(session, "query"))
+		.flatMap((query) => xmlChildren(query, "prompt"))
+		.find((prompt) => prompt.attributes.key === "region")
+		?.children.find((child) => child.name === "itemset")
+		?.children.find((child) => child.name === "label");
+	expect(label?.attributes.ref).toContain("instance('commcaresession')");
+	expect(
+		xmlChildren(owner, "instance").map((instance) => instance.attributes.id),
+	).not.toContain("commcaresession");
 });
 
 // The Search's own answers are in that context without a declaration, and HQ

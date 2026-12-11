@@ -3,6 +3,7 @@ import {
 	defineConfig,
 	configDefaults as vitestConfigDefaults,
 } from "vitest/config";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 // `import.meta.dirname`, not `__dirname`: vite accepts three config
 // loaders (bundle / runner / native) and only the bundle loader shims CJS
@@ -19,9 +20,26 @@ export const PROOF_DATA = [
 	"proof/hq-reads/**",
 ];
 
+/** Vitest's order, with every property-based (`*.fuzz.test.*`) file first.
+ * Without a results cache, as on CI, Vitest starts larger files first, and a
+ * fuzz file is short while its runs take minutes: started last, it ran alone
+ * at the end of its shard for minutes (the read-back fuzz file ran for 200 s
+ * at the end of shard 9 of 10, and a slower runner took it past the job's
+ * deadline). Started first, it runs beside the rest. Shard membership is
+ * Vitest's own. */
+class FuzzFilesFirst extends BaseSequencer {
+	override async sort(files: TestSpecification[]) {
+		const sorted = await super.sort(files);
+		const fuzz = (spec: TestSpecification) =>
+			/\.fuzz\.test\.tsx?$/.test(spec.moduleId);
+		return [...sorted.filter(fuzz), ...sorted.filter((spec) => !fuzz(spec))];
+	}
+}
+
 export default defineConfig({
 	test: {
 		globals: true,
+		sequence: { sequencer: FuzzFilesFirst },
 		// Intercept `@/lib/logger` once for the whole suite — see
 		// `vitest.setup.ts` for the rationale and the escape hatch for
 		// tests that want to assert on log calls.

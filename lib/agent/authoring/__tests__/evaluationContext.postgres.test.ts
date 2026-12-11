@@ -52,6 +52,11 @@ function mcpRequest<Context extends object>(
 	return { ...ctx, dataGrant: { kind: "session", sessionId: SESSION_ID } };
 }
 
+// Four whole evaluations, each opening the shared form through both of its
+// filtered case lists over real Postgres rows: 5.0 to 5.1 s where it
+// finished on a CI shard runner. Slower runners reached Vitest's 5 s default
+// before the work ended, so that is no ceiling. 15 s is about three times
+// the longest finish measured.
 it("checks shared opening choices against the worker's filtered lists in real and scenario data", async () => {
 	const source = independentChoicesBlueprint("opening-choices");
 	const parent = Object.values(source.forms).find(
@@ -147,7 +152,7 @@ it("checks shared opening choices against the worker's filtered lists in real an
 	});
 	expect(rows).toHaveLength(2);
 	expect(rows.map((row) => row.properties)).toEqual([{}, {}]);
-});
+}, 15_000);
 
 it("uses the authorized worker's records and makes no case or blueprint writes", async () => {
 	const source = await createEvaluationApp(

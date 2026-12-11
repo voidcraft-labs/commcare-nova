@@ -122,6 +122,11 @@ describe("function offers", () => {
 		expect(mismatches).toEqual([]);
 	});
 
+	// Every recorded call probe at every site, each asking the gate about
+	// every function the place could offer: 2.4 to 2.8 s where it finished on
+	// a CI shard runner. A slower runner reached Vitest's 5 s default before
+	// the work ended, so that is no ceiling. 15 s is about five times the
+	// longest finish measured.
 	it("offers, at the place each recorded probe's call stands, every call the gate admits there", () => {
 		const probes = admissionProbes();
 		const mismatches: string[] = [];
@@ -143,7 +148,7 @@ describe("function offers", () => {
 			}
 		}
 		expect(mismatches).toEqual([]);
-	});
+	}, 15_000);
 
 	it("completes in form logic exactly the names the place holds", () => {
 		for (const [key, context] of sites) {

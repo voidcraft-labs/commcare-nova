@@ -2123,11 +2123,17 @@ declares, plus the Search's own answers
 entry's instances from the expressions it scans, and those three are not among
 them (`instances.py::_get_all_xpaths_for_entry`), so the emitter declares
 nothing on their account. `validator/rules/queriedChoiceSource.ts` refuses
-every instance they name that the compiled entry does not declare from
+every instance they can read that the compiled entry does not declare from
 elsewhere (`hq/searchChoiceDeclarations.ts`), a table, worker groups, places,
 the worker's session or the device's cases alike: a remote request always
 reads the session and the device's cases (its claim and its return to the
 chosen case), and a form entry of a several-case search reads no session.
+"Can read" is `xpath/formSyntax.ts::evaluableInstances`: every instance
+named, in a predicate or a branch, except in a branch a literal condition
+never takes, since Core evaluates `if`, `cond`, `and` and `or` lazily and an
+instance path fails only when it is evaluated (`XPathPathExpr::eval`). The
+suite oracle reads a prompt's choice label, code and order the same way
+(`suiteOracle.ts::promptChoiceReads`), so the gate and the export agree.
 The Search's own answers (`search-input` and `search-input:<storage>`) need
 no declaration there, and the suite oracle's instance check admits them in
 those three places alone (`suiteOracle.ts::promptChoiceAnswers`).

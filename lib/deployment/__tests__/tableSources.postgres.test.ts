@@ -988,6 +988,11 @@ describe("Create a separate table", () => {
 		separateRichTable,
 	);
 
+	// Appends a 72 KB value in five parts, seeds 5,000 more rows and copies
+	// the whole table into a new one: 2.0 to 4.9 s where it finished on a CI
+	// shard runner. A slower runner reached Vitest's 5 s default before the
+	// work ended, so that is no ceiling. 15 s is about three times the longest
+	// finish measured.
 	it("copies paged rows and their external values without loading an inline table", async () => {
 		await members();
 		const source = await makeNovaTable(facilities);
@@ -1084,7 +1089,7 @@ describe("Create a separate table", () => {
 			h.db(),
 		);
 		expect(last.rows[0].value).toBe("5000");
-	});
+	}, 15_000);
 
 	it("copies a definition wider than one authoring change under a vacant, valid tag", async () => {
 		await members();

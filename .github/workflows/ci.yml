@@ -325,7 +325,13 @@ jobs:
     name: Test shard ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
     # The deadline covers npm and Docker setup, Vitest, and the timing upload.
-    timeout-minutes: 15
+    # It only stops a run that never ends: a test past its own limit fails its
+    # job within minutes. Runner speed varies: the slowest shard's Vitest took
+    # 642 s on a runner 1.27 times slower than the fastest seen, and runners
+    # 1.67 times slower have run, where it takes about 845 s plus a minute of
+    # setup. A 15 minute deadline cancelled such shards before Vitest printed
+    # its summary. 25 minutes leaves room above that.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       # The shard list below is the one statement of the shard count: the job

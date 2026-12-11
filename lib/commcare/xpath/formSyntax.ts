@@ -208,6 +208,72 @@ export function alwaysReadLookupInstances(
 	return found;
 }
 
+/** Every instance an expression can read when Core evaluates it: each one it
+ * names, in a predicate or a branch alike, except in a branch no worker can
+ * reach. Core evaluates `if` and `cond` lazily (`XPathIfFunc::evalBody`,
+ * `XPathCondFunc::evalBody`) and `and` / `or` short-circuit
+ * (`XPathBoolExpr::evalRaw`), and an instance path fails only when it is
+ * evaluated (`XPathPathExpr::eval`), so a read behind a literal condition
+ * that never chooses it is never made. */
+export function evaluableInstances(node: FormSyntax): ReadonlySet<string> {
+	const found = new Set<string>();
+	const visitBranches = (args: readonly FormSyntax[], index: number): void => {
+		const condition = args[index];
+		visit(condition);
+		if (index === args.length - 1) return;
+		const known = staticBoolean(condition);
+		if (known !== false) visit(args[index + 1]);
+		if (known !== true) visitBranches(args, index + 2);
+	};
+	const visit = (part: FormSyntax): void => {
+		const id = literalInstanceId(part);
+		if (id !== undefined) {
+			found.add(id.value);
+			return;
+		}
+		switch (part.kind) {
+			case "group":
+			case "axis":
+			case "negative":
+				visit(part.value);
+				break;
+			case "child":
+				if (part.left) visit(part.left);
+				visit(part.step);
+				break;
+			case "filter":
+				visit(part.base);
+				visit(part.where);
+				break;
+			case "binary": {
+				visit(part.left);
+				const known = staticBoolean(part.left);
+				if (
+					!(
+						(part.op === "and" && known === false) ||
+						(part.op === "or" && known === true)
+					)
+				)
+					visit(part.right);
+				break;
+			}
+			case "call": {
+				if (
+					(part.name === "if" && part.args.length === 3) ||
+					(part.name === "cond" &&
+						part.args.length >= 3 &&
+						part.args.length % 2 === 1)
+				)
+					visitBranches(part.args, 0);
+				else for (const argument of part.args) visit(argument);
+				break;
+			}
+		}
+	};
+	visit(node);
+	return found;
+}
+
 /** The root instance of a path, including paths which select descendants
  * of a filtered row. The expression binder decides what each step reads. */
 export function rootInstance(node: FormSyntax): string | undefined {
