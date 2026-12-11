@@ -13,7 +13,7 @@
  */
 "use client";
 
-import { type ReactNode, useEffect, useReducer, useState } from "react";
+import { type ReactNode, useEffect, useReducer, useRef, useState } from "react";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -54,6 +54,7 @@ import { useCanDelete, useProjectCanEdit } from "@/lib/session/hooks";
 import type { ProjectDataWorkspace } from "./ProjectDataWorkspaceProvider";
 import {
 	appsStillListed,
+	draftAfterReview,
 	TAKE_HQ_TABLE_UNCHOSEN,
 	type TableSourceReview,
 	takeHqTablePending,
@@ -392,6 +393,11 @@ function SeparateTableDialog({
 		table.hq?.managedBy === "commcare-hq" &&
 		table.hq.source?.distribution !== "assigned";
 	const [refusal, setRefusal] = useState<string | null>(null);
+	// The suggestion the name fields last took, to tell the person's own text
+	// from a suggestion when the review is read again.
+	const shownSuggestion = useRef<
+		{ readonly name: string; readonly tag: string } | undefined
+	>(undefined);
 
 	useEffect(() => {
 		let live = true;
@@ -406,9 +412,17 @@ function SeparateTableDialog({
 					setRefusal(answer.message);
 					return;
 				}
+				const shown = shownSuggestion.current;
+				const suggested = answer.review.suggested;
+				shownSuggestion.current = suggested;
 				setState({ kind: "read", review: answer.review });
-				setName(answer.review.suggested.name);
-				setTag(answer.review.suggested.tag);
+				setName((current) =>
+					draftAfterReview(current, shown?.name, suggested.name),
+				);
+				setTag((current) =>
+					draftAfterReview(current, shown?.tag, suggested.tag),
+				);
+				setApps((current) => appsStillListed(current, answer.review.apps));
 			},
 			() => {
 				if (live) setRefusal(TRANSPORT_FAILURE);
