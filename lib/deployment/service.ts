@@ -1389,17 +1389,13 @@ export async function publishAppToHq(
 						revision,
 						{ doc, seq },
 					);
-					if (prior.kind === "moved")
+					if (prior.kind !== "ok")
 						return failed(
-							"The previous installation belonged to another Project. Keep the old languages in the app until you have updated its profiles.",
-						);
-					if (prior.kind === "changed")
-						return failed(
-							"The app’s previous publish changed while Nova was reading its languages. Publish again to prepare this change.",
-						);
-					if (prior.kind === "unavailable")
-						return failed(
-							"Nova needs the app’s previous published languages to prepare this change. Keep the old languages in Nova, publish the new ones, and then update the installation profiles.",
+							prior.kind === "moved"
+								? "The previous installation belonged to another Project. Keep the old languages in the app until you have updated its profiles."
+								: prior.kind === "changed"
+									? "The app’s previous publish changed while Nova was reading its languages. Publish again to prepare this change."
+									: "Nova needs the app’s previous published languages to prepare this change. Keep the old languages in Nova, publish the new ones, and then update the installation profiles.",
 						);
 					const intermediate = intermediateInstallationDoc(
 						doc,

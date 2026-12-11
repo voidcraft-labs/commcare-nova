@@ -106,14 +106,28 @@ async function inspect<Evidence>(
 	};
 	const writesDoc = mutations.length > 0;
 	if (!writesDoc && pendingEvidence === undefined)
-		return { entry, target, writesDoc, pendingEvidence, changed: false };
+		return {
+			need: undefined,
+			entry,
+			target,
+			writesDoc,
+			pendingEvidence,
+			changed: false,
+		};
 	if (writesDoc) policy.checkMutations(mutations);
 	await loadCanonicalBlueprintAtSequence(tx, {
 		appId,
 		seq: entry.baseSeq,
 		expectedDigest: entry.baseDigest,
 	});
-	return { entry, target, writesDoc, pendingEvidence, changed: true };
+	return {
+		need: undefined,
+		entry,
+		target,
+		writesDoc,
+		pendingEvidence,
+		changed: true,
+	};
 }
 
 export function hqAdoptionRepair<Evidence>(policy: RepairPolicy<Evidence>) {
@@ -135,7 +149,7 @@ export function hqAdoptionRepair<Evidence>(policy: RepairPolicy<Evidence>) {
 				const needs: RepairNeed[] = [];
 				for (const id of new Set(await policy.appIds(tx, appId))) {
 					const result = await inspect(tx, id, policy);
-					if ("need" in result) needs.push(result.need);
+					if (result.need !== undefined) needs.push(result.need);
 					else if (result.changed) changes.push(result.entry);
 				}
 				return { changes, needs };
@@ -224,7 +238,7 @@ export function hqAdoptionRepair<Evidence>(policy: RepairPolicy<Evidence>) {
 			await policy.lockEvidence(tx);
 			const checked = await inspect(tx, entry.appId, policy);
 			if (
-				"need" in checked ||
+				checked.need !== undefined ||
 				canonicalJsonDigest(checked.entry) !== canonicalJsonDigest(entry)
 			)
 				throw new Error("The app or its HQ evidence changed after the scan.");
