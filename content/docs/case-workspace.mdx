@@ -155,8 +155,9 @@ CommCare loads the worker's details for a list only when the list itself reads
 them, so when a value reads the worker's details and nothing else on the list
 does, Nova adds a hidden field that loads them. Workers never see it, and it
 doesn't change what a search matches. A list with a tile layout can't hold that
-field, so on Android it can send the worker's details only when a tile cell
-shows them too. Nova points this out before it saves the lookup. Web Apps
+field, so on Android it can send the worker's details only when something else
+on the list or its forms loads them, such as a tile cell that shows them. If
+nothing does, Nova points this out before it saves the lookup. Web Apps
 opens the list without the lookup either way. Android sends calculated results as text. Devices using the legacy reporting-domain
 setting send the calculation as written, such as `1 + 2`. Choose **Evaluate the
 values before sending them** to send the result on those devices too.

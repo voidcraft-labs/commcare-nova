@@ -548,9 +548,12 @@ export function CaseListDeviceLookupSetting({
 
 /** Nova loads the worker's details for a list's lookup with a hidden column
  *  (`lib/commcare/suite/case-list/lookupSessionColumn.ts`), which a list with
- *  a tile layout cannot hold. */
+ *  a tile layout cannot hold. Whether something else loads them depends on
+ *  every route into the list, which the commit gate decides
+ *  (`validator/rules/case-list/caseListDeviceLookupSession.ts`) and says
+ *  when it refuses, so the note states the condition, not a verdict. */
 const TILED_WORKER_NOTE =
-	"On Android, a list with a tile layout can send the worker's details only when a tile cell shows them too.";
+	"On Android, a list with a tile layout can send the worker's details only when something else on the list or its forms loads them, such as a tile cell that shows them. If nothing does, Nova tells you when you save.";
 
 function LookupRows({
 	kind,
