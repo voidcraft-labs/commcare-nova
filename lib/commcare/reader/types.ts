@@ -187,6 +187,10 @@ export interface ReaderHeldApp {
 	 *  that language whatever the app names it, since the code is the language's identity on
 	 *  CommCare HQ; any other code is read by `languageIdentityForHqCode`. */
 	readonly languageCodes: ReaderKnownLanguageCodes;
+	/** Where the held document runs (`appSettings.runsOnlyOn`): a list whose lookup Android
+	 *  cannot open is held for an app Nova holds on Web Apps alone, which ignores the lookup
+	 *  (`caseList/details.ts::lookupSessionIsMissing`). */
+	readonly runsOnlyOn: BlueprintDoc["appSettings"]["runsOnlyOn"];
 }
 
 /** The Search result mode of the document Nova last published to an app, where that publish

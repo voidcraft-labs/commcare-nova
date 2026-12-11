@@ -631,15 +631,28 @@ function caseListLookupScopeIds(module: DraftModule): readonly string[] {
 	return caseListLookupScopes(module.index);
 }
 
+/** The lists of a reading that Android cannot open, held because Nova holds
+ *  the app on Web Apps alone, which ignores the lookup: the reading proposes
+ *  no declaration that runs on Android (`assemble.ts::judgeDeclaration`). */
+const listsOffAndroid = new WeakMap<ReadContext, HqPlace[]>();
+
+export function lookupListsOffAndroid(ctx: ReadContext): readonly HqPlace[] {
+	return listsOffAndroid.get(ctx) ?? [];
+}
+
 /** HQ does not scan a callout argument to add its instances to the suite.
  * Observe the routes into this list and use the declaration another feature
  * made there, where it exists. An unobserved route is not a native refusal
  * (`hq/lookupArgumentSession.ts`, which the commit gate asks of Nova's own
- * build). */
+ * build). Android cannot open a list whose routes leave the session out; an
+ * app Nova holds on Web Apps alone, which ignores the lookup, keeps it, as
+ * the commit gate admits it there (`validator/rules/case-list/
+ * caseListDeviceLookupSession.ts`). */
 function lookupSessionIsMissing(
 	ctx: ReadContext,
 	module: DraftModule,
 	extras: unknown,
+	place: HqPlace,
 ): boolean {
 	if (!lookupArgumentsReadSession(extras, ctx.input.target.domain))
 		return false;
@@ -647,7 +660,13 @@ function lookupSessionIsMissing(
 		caseListLookupScopeIds(module),
 		"commcaresession",
 	);
-	return lookupSessionUnloaded(ctx.input.suiteDetails, module.index);
+	if (!lookupSessionUnloaded(ctx.input.suiteDetails, module.index))
+		return false;
+	if (ctx.input.held?.runsOnlyOn !== "web-apps") return true;
+	const held = listsOffAndroid.get(ctx) ?? [];
+	held.push(place);
+	listsOffAndroid.set(ctx, held);
+	return false;
 }
 
 const workerExtraText = CASE_LIST_LOOKUP_WORKER_FIELDS.map((field) => ({
@@ -1917,7 +1936,12 @@ function readDetailKeys(
 			screen === "short" &&
 			wording !== undefined &&
 			detail.peek("case_tile_template") !== "icon_text_grid" &&
-			lookupSessionIsMissing(ctx, module, detail.peek("lookup_extras"));
+			lookupSessionIsMissing(
+				ctx,
+				module,
+				detail.peek("lookup_extras"),
+				detail.place,
+			);
 		const parsedLookup =
 			screen === "short" && wording && !missingLookupSession
 				? textDeviceLookup(ctx, module, detail)
