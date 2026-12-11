@@ -670,7 +670,13 @@
 		"hq-plain/update-never-alone"
 	],
 	"hq-project-database-search": [],
-	"hq-project-languages": [],
+	"hq-project-languages": [
+		"hq-project-languages/active-detail-variables",
+		"hq-project-languages/custom-detail-xml",
+		"hq-project-languages/legacy-detail-variables",
+		"hq-project-languages/obsolete-print-template",
+		"hq-project-languages/unknown-detail-setting"
+	],
 	"hq-project-search": [],
 	"hq-question-display": [],
 	"hq-questions": [

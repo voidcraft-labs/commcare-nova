@@ -39668,6 +39668,80 @@
 		}
 	},
 	{
+		"id": "hq-project-languages/active-detail-variables",
+		"base": "hq-project-languages",
+		"entry": "menus-and-case-lists/detail-custom-variables-dict-non-empty",
+		"standing": "never",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Visit"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/custom_variables_dict",
+			"value": {
+				"today": "today()"
+			}
+		}
+	},
+	{
+		"id": "hq-project-languages/custom-detail-xml",
+		"base": "hq-project-languages",
+		"entry": "menus-and-case-lists/detail-custom-xml-non-empty",
+		"standing": "never",
+		"place": {
+			"kind": "case-detail",
+			"menu": 0,
+			"name": "Visit"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/long/custom_xml",
+			"value": "<grid/>"
+		}
+	},
+	{
+		"id": "hq-project-languages/legacy-detail-variables",
+		"base": "hq-project-languages",
+		"entry": "menus-and-case-lists/legacy-detail-custom-variables-key",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/custom_variables",
+			"value": null
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-project-languages/obsolete-print-template",
+		"base": "hq-project-languages",
+		"entry": "menus-and-case-lists/detail-print-template",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/long/print_template",
+			"value": {
+				"path": "old.html"
+			}
+		},
+		"holds": []
+	},
+	{
+		"id": "hq-project-languages/unknown-detail-setting",
+		"base": "hq-project-languages",
+		"entry": "menus-and-case-lists/any-other-undeclared-key",
+		"standing": "never",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Visit"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/other_setting",
+			"value": null
+		}
+	},
+	{
 		"id": "hq-question-display/fix-grid-columns",
 		"base": "hq-question-display",
 		"entry": "questions/select1-quick-compact-n",
