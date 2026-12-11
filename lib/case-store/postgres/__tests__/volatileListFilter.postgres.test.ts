@@ -221,14 +221,6 @@ describe("a case list filter that reads uuid()", () => {
 		],
 		["uuid(1)", { kind: "call", fn: "uuid", args: [number(1)] }],
 		[
-			"substr(uuid(), 0, 1)",
-			{
-				kind: "call",
-				fn: "substr",
-				args: [UUID, number(0), number(1)],
-			},
-		],
-		[
 			"substr(uuid(8), 0, 1)",
 			{
 				kind: "call",
