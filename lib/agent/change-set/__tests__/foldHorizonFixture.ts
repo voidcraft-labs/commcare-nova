@@ -183,3 +183,82 @@ async function insertHorizon(
 		WHERE app.id = ${appId}
 	`.execute(tx);
 }
+
+/**
+ * One stored batch an earlier release admitted and this release's admission
+ * refuses, written at the app's next sequence the way that release left it:
+ * the admission trigger is off for this one insert, and the head moves with
+ * it. Returns the batch's sequence.
+ */
+export async function writeEarlierReleaseBatch(
+	db: Kysely<AppDatabase>,
+	appId: string,
+	mutations: readonly unknown[],
+	actorId: string,
+): Promise<number> {
+	return db.transaction().execute(async (tx) => {
+		const app = await tx
+			.selectFrom("apps")
+			.select("mutation_seq")
+			.where("id", "=", appId)
+			.forUpdate()
+			.executeTakeFirstOrThrow();
+		const seq = Number(app.mutation_seq) + 1;
+		await sql`ALTER TABLE app_changes DISABLE TRIGGER app_changes_admit_insert`.execute(
+			tx,
+		);
+		await tx
+			.insertInto("app_changes")
+			.values({
+				app_id: appId,
+				seq,
+				batch_id: `earlier-release-${appId}-${seq}`,
+				run_id: null,
+				actor_id: actorId,
+				kind: "autosave",
+				mutations: JSON.stringify(mutations),
+				from_project_id: null,
+				to_project_id: null,
+			})
+			.execute();
+		await sql`ALTER TABLE app_changes ENABLE TRIGGER app_changes_admit_insert`.execute(
+			tx,
+		);
+		await tx
+			.updateTable("apps")
+			.set({ mutation_seq: seq })
+			.where("id", "=", appId)
+			.execute();
+		return seq;
+	});
+}
+
+/**
+ * A fold horizon at the app's next sequence over its saved document, as a
+ * cutover's fleet transaction writes one. Returns the horizon's sequence.
+ */
+export async function writeHorizonOverSavedApp(
+	db: Kysely<AppDatabase>,
+	appId: string,
+): Promise<number> {
+	return db.transaction().execute(async (tx) => {
+		const app = await tx
+			.selectFrom("apps")
+			.select("mutation_seq")
+			.where("id", "=", appId)
+			.forUpdate()
+			.executeTakeFirstOrThrow();
+		const saved = await loadAppInTransaction(tx, appId);
+		if (saved === null)
+			throw new Error(`The app ${appId} has no saved document.`);
+		const seq = Number(app.mutation_seq) + 1;
+		await writeHorizonInTransaction(
+			tx,
+			appId,
+			saved.blueprint,
+			seq,
+			"hq-round-trip-expressions",
+		);
+		return seq;
+	});
+}

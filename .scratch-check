@@ -1,1 +1,2 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
+scripts/lib/__tests__/keyedCaseOriginUnreadableHistory.postgres.test.ts
