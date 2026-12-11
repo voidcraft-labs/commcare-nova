@@ -39,7 +39,7 @@ from proof.hq.determinism import operation
 from proof.hq.state import hq_state
 
 PINS = json.loads((Path(proof.__file__).parent / "pins.json").read_text())
-# The research's Vellum pin (docs/plans/hq-round-trip/README.md). Vellum is
+# The research's Vellum pin (docs/research/2026-09-26-hq-round-trip/README.md). Vellum is
 # not pinned on its own: the harness runs the build HQ vendors at its pin.
 RESEARCH_VELLUM = "01215f251c5716d98cc49ed10b3dc63f0d50f36e"
 

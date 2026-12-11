@@ -246,7 +246,8 @@ Nova does with each, in two layers:
   change or the refusal's reason, the Web Apps and Android behavior, the gates
   it needs, and its emission. A HELD-NEW or REFUSED entry names its `subject`,
   the noun a person reads (`lib/publish/hqFindings.ts::SUBJECTS`), and a
-  HELD-NEW entry its `owner`, the step 7 group that will hold it. An entry's
+  HELD-NEW entry its `owner`, the group of work that will hold it
+  (`hqFindings.ts::STEP_7_GROUPS`). An entry's
   standing for a reading (`held`, `kept`, `inert`, `not-yet`, `never`,
   `fix-in-hq`) is derived by `surface/standing.ts::standingOf`, never written,
   and so is the cause of a `fix-in-hq` entry (`fixCauseOf`), which chooses the
@@ -296,6 +297,20 @@ reads `surface.json`'s items itself, for what CommCare's own code reads:
 `reader/xform/parse.ts` the element names Core's form parser dispatches on,
 `reader/xform/appearances.ts` every appearance a runtime reads, and
 `reader/xform/shadow.ts` each `vellum:` shadow's surface key.
+
+A standing changes only on evidence. A new REFUSED, TARGET-OWNED or INERT
+entry rests on a reader's positive observation of its reason beside an
+accepted neighboring class; a missing editor, a hard implementation or a
+passing default fixture settles none of them. An entry leaves HELD-NEW only
+with an HQ-authored base that exhibits it, the reader and the proof lane's
+parity classifier agreeing on its value class, and a native walk to its end
+on each platform it claims. A split gives each resulting class its source
+predicate, surface keys, platform readings, evidence and its own id, and the
+pull request that makes it changes the gate's dependents, the reader's claims,
+the parity classifier and the matrix's base, variant or exemption with it. An
+`unrecognized` or `read-back-differs` reading of a source the manifest holds
+is Nova's defect (`lib/publish/hqFindings.ts`), never a standing.
+`docs/plans/hq-round-trip/README.md` lists what is not held yet.
 
 A TARGET-OWNED entry is content Nova leaves at CommCare HQ's value under the
 kept test: a publish never changes it, nothing the document holds does

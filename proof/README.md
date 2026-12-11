@@ -7164,7 +7164,7 @@ commit what was run and compared.
 ## Step 1's decisions
 
 The harness is step 1 of the HQ round trip
-(`docs/plans/hq-round-trip/README.md`). Its decisions endure as the lane's
+(`docs/research/2026-09-26-hq-round-trip/`). Its decisions endure as the lane's
 contract, and code cites them by number ("decision 12", "plan decision 19");
 each is stated here as it is built.
 

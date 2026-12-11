@@ -281,3 +281,7 @@ rose, grouped by where each thing lives in the app, with three plain labels
 explained once. A review asks nothing by tick: where the app runs is chosen for
 the person and theirs to change, and only a real choice between two outcomes is
 left open. Nothing is created until the review's one button.
+
+The feature's verb is "bring in" wherever a person reads it, and never
+"import": "import" already names the files Nova sends to CommCare HQ and a CSV
+that replaces a table's rows.

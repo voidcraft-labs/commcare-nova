@@ -472,8 +472,19 @@ These decisions are closed unless the project owner explicitly reopens them.
   `case_id`, cannot carry an order rule in a tile list at all
   (`CASE_TILE_HIDDEN_CALCULATED_SORT`): its rule would need a stored column,
   which HQ's Case List save gives a cell.
-- **Long-detail tiles are out of scope.** Tiles apply to the short and
-  search details; the case-detail view emits a plain field list.
+- **A Details tile lays out in Web Apps alone.** `caseListConfig.detailTile`
+  places the Details fields in a tile Web Apps draws; Android ignores it and
+  shows the Details as ordinary rows
+  (`menus-and-case-lists/long-detail-custom-tile-case-detail-laid-out-as-a-tile`).
+- **The HQ round trip ends at the app.** A change made in both CommCare HQ and
+  Nova is never merged field by field: the review lists both and the person
+  keeps one whole version (`content/docs/publishing.mdx`). A lookup table or an
+  organization CommCare HQ manages stays managed there: Nova refreshes its copy
+  and never writes it, and taking a table over is its own reviewed action on
+  the table's page (`lib/lookup/CLAUDE.md`, `lib/organization/CLAUDE.md`). Nova
+  restores no earlier whole app; the app-change log and undo are its history. A
+  publish to another project space makes a new HQ app there, so a Nova app
+  never takes over an HQ app it was not brought in from.
 - **The offline demo sandbox is out of scope.** A `.ccz` can embed a complete
   `<user-restore>`, but Web Apps never boots it — Formplayer installs the
   resource and has no practice-login path, so restores are always live HTTP
