@@ -171,6 +171,22 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   because it estimates that cheaper (`lib/case-store/sql/compileRestoreScope.ts`;
   the measurements are in `lib/case-store/CLAUDE.md`, "The restore closure
   walks round by round").
+- **Undoing a rename of a held reserved name.** A case change's write that a
+  reading holds under a reserved name carries the reading's mark
+  (`lib/domain/caseWriteMark.ts`). Renaming that property drops the mark
+  (`lib/doc/mutations/referenceRewrites.ts`), and the rename's inverse cannot
+  put it back, so the gate refuses the undo with its sentence. Left: carry the
+  writes whose mark comes back on the inverse rename.
+- **A held opening day that reads a table's day column.** The reducer judges
+  a mark without the Project's table types, so it keeps the mark where only a
+  column's type decides it, and the reading of that publish holds the write
+  unmarked (`lib/domain/CLAUDE.md` names the exception). Left: drop the mark
+  on the commit path, which holds the table snapshot.
+- **Nova's quote check on a Search field Nova does not guard.** Web Apps runs
+  it and Android ignores it; a reading places it as "not yet"
+  (`lib/commcare/reader/search/index.ts::readToldCheck`). Left: hold it with a
+  mark that makes the publish print the guard and its sentence on that field,
+  with a Web Apps walk.
 
 ## Rules the Step 7 plans follow
 
