@@ -373,12 +373,26 @@ function guardedRecordType(nodes: readonly Node[]): string | undefined {
 	}
 	return undefined;
 }
+/** `node` is not a condition at all, as opposed to a condition with a
+ *  mistake inside it. Only this refusal lets a node test read the node as a
+ *  value instead, so a mistake inside a condition (a misspelled property in
+ *  a comparison) reaches the author as itself. */
+class NotAConditionError extends AuthoringInputError {
+	constructor(
+		message: string,
+		readonly node: Node,
+	) {
+		super(message);
+	}
+}
+
 function compiler(bindings: QueryBindings, caseNodeTest = false) {
 	function nodeTest(node: Node): ObjectValue {
 		try {
 			return predicate(node);
 		} catch (error) {
-			if (!(error instanceof AuthoringInputError)) throw error;
+			if (!(error instanceof NotAConditionError) || error.node !== node)
+				throw error;
 			return value(node);
 		}
 	}
@@ -1360,8 +1374,9 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		)
 			return { kind: "term", term: term(node) };
 		if (node.kind !== "call")
-			throw new AuthoringInputError(
+			throw new NotAConditionError(
 				"This slot needs a condition, such as #case/age >= 18.",
+				node,
 			);
 		const { name, args } = node;
 		if (name === "search-count-compare") {
@@ -1598,9 +1613,16 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		}
 		const stored = tableCall(name, args, true);
 		if (stored !== undefined) return stored;
-		arity(name, args);
-		throw new AuthoringInputError(
+		try {
+			arity(name, args);
+		} catch (error) {
+			if (error instanceof AuthoringInputError)
+				throw new NotAConditionError(error.message, node);
+			throw error;
+		}
+		throw new NotAConditionError(
 			`${name}() does not produce a condition. This slot needs a condition, such as #case/age >= 18.`,
+			node,
 		);
 	}
 	return { predicate, value, term, nodeTest };
