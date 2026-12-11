@@ -16,7 +16,16 @@
 import type { Kysely } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
-import { gt, isIn, literal, lt, term } from "@/lib/domain/expression/builders";
+import {
+	arith,
+	eq,
+	gt,
+	isIn,
+	literal,
+	lt,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
 import type { Expression } from "@/lib/domain/expression/types";
 import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
@@ -25,6 +34,7 @@ import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
 import type { Database } from "../../sql/database";
+import { SLEEP_NEGATIVE } from "../../sql/sleepWait";
 import { isUuidLengthOverLimitError } from "../../sql/uuidLength";
 import { buildCaseTypeMap } from "../../store";
 import { PostgresCaseStore } from "../store";
@@ -364,4 +374,131 @@ describe("a case list filter that reads a long uuid(n)", () => {
 		);
 		expect(isUuidLengthOverLimitError(huge)).toBe(true);
 	});
+});
+
+// `sleep(ms, value)` in a list's filter and calculated sort. Core evaluates
+// both arguments, waits `FunctionUtils.toInt(ms).intValue()` milliseconds and
+// returns `value` (`XPathSleepFunc.evalBody`), once for each case a filter
+// tests and once for each case's sort value; `Thread.sleep` throws for a
+// negative wait. The store gives `value` without waiting, since its lists run
+// in the database every Project shares (`compileExpression.ts::compileSleep`).
+// Plausible failures: a wait in the database (`pg_sleep`), which a read of 40
+// cases at ten seconds each would show; a value other than `value`; a wait
+// read as Postgres reads it rather than as Core's `toInt` (a blank, text or NaN
+// wait is 0, a fraction toward zero, -0.5 is no negative wait); a negative
+// wait that passes, or one that fails a read of no cases.
+describe("a case list that calls sleep()", () => {
+	const code = term(prop(HOUSEHOLD.name, "code"));
+	const sleep = (wait: Expression, value: Expression): Expression => ({
+		kind: "call",
+		fn: "sleep",
+		args: [wait, value],
+	});
+	const three = eq(code, term(literal("3")));
+	/** Ten seconds a case: a device waits 400 seconds to list these 40. */
+	const LONG = number(10_000);
+	/** A read that waited even once took ten seconds; one that never waits
+	 *  takes well under one. */
+	const NO_WAIT_MS = 5_000;
+
+	async function timed<T>(read: () => Promise<T>): Promise<T> {
+		const started = performance.now();
+		const value = await read();
+		expect(performance.now() - started).toBeLessThan(NO_WAIT_MS);
+		return value;
+	}
+
+	it("filters by the value without waiting, in the page and the count", async () => {
+		const store = await seededStore();
+		const kept = await listed(store, three);
+		expect(kept).toHaveLength(1);
+		expect(await timed(() => listed(store, sleep(LONG, three)))).toEqual(kept);
+		expect(
+			await timed(() =>
+				listed(store, eq(sleep(LONG, code), term(literal("3")))),
+			),
+		).toEqual(kept);
+		expect(
+			await timed(() =>
+				store.count({ ...base, predicate: sleep(LONG, three) }),
+			),
+		).toBe(1);
+	}, 60_000);
+
+	it("orders by the value without waiting", async () => {
+		const store = await seededStore();
+		const ordered = async (expression: Expression) =>
+			(
+				await store.query({
+					...base,
+					sort: [
+						{
+							kind: "expression",
+							expression,
+							comparator: "text",
+							direction: "desc",
+							blanks: "first",
+						},
+					],
+					limit: CASES + 10,
+				})
+			).map((row) => row.case_id);
+		const byCode = await ordered(code);
+		expect(byCode).toHaveLength(CASES);
+		expect(await timed(() => ordered(sleep(LONG, code)))).toEqual(byCode);
+	}, 60_000);
+
+	it.each([
+		["0", number(0)],
+		["a blank wait", term(literal(""))],
+		["a wait that is no number", term(literal("soon"))],
+		["NaN", arith("div", number(0), number(0))],
+		["a fraction", number(2.5)],
+		["text with spaces", term(literal(" 7 "))],
+		["a fraction above -1", number(-0.5)],
+		["a wait read from the case", code],
+		["a wait past the 32-bit range", number(1e12)],
+	] satisfies [string, Expression][])(
+		"gives the value for %s",
+		async (_shape, wait) => {
+			const store = await seededStore();
+			expect(await timed(() => listed(store, sleep(wait, three)))).toEqual(
+				await listed(store, three),
+			);
+		},
+		60_000,
+	);
+
+	it.each([
+		["-1", number(-1)],
+		["-2.5", number(-2.5)],
+		["a wait read from the case", arith("sub", code, number(20))],
+	] satisfies [string, Expression][])(
+		"fails a read that reaches a case with a negative wait of %s, and only then",
+		async (_shape, wait) => {
+			const emptyStore = new PostgresCaseStore({
+				projectId: PROJECT,
+				actorUserId: "actor",
+				ownerId: "actor",
+				db: database.db as unknown as Kysely<Database>,
+				sampleGenerator: new HeuristicCaseGenerator(),
+			});
+			await emptyStore.applySchemaChange({
+				appId: APP,
+				caseType: HOUSEHOLD.name,
+				caseTypeSchemas: SCHEMAS,
+			});
+			expect(await listed(emptyStore, sleep(wait, three))).toEqual([]);
+			const store = await seededStore();
+			const failure = await listed(store, sleep(wait, three)).then(
+				() => undefined,
+				(error: unknown) => error,
+			);
+			expect(failure).toMatchObject({
+				code: "22P02",
+				message: expect.stringContaining(SLEEP_NEGATIVE),
+			});
+		},
+		60_000,
+	);
 });

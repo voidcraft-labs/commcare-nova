@@ -24,8 +24,12 @@
 // `uuid()` in a device filter and in the calculated sort of a menu without
 // Search, and each draw reads the listed row's ID
 // (`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
-// `randomBase36`), so a binding of one runs again for each row; no case list
-// slot compiles `sleep`.
+// `randomBase36`), so a binding of one runs again for each row. The same two
+// slots compile `sleep(ms, value)` to `value` with no wait
+// (`compileExpression.ts::compileSleep`): its value is the same for every
+// evaluation, so a binding that runs once gives every row that value, and
+// only its check of a negative wait, which fails, reads the listed row's ID,
+// so it fails for a row Postgres reaches and never for a read of no cases.
 
 import {
 	type AliasableExpression,

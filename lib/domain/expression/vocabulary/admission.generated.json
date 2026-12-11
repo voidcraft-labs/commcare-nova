@@ -1818,7 +1818,6 @@
 					"call:round",
 					"call:selected-at",
 					"call:sin",
-					"call:sleep",
 					"call:sort",
 					"call:sort-by",
 					"call:sqrt",
@@ -1840,6 +1839,7 @@
 				],
 				"held": [
 					"call:random",
+					"call:sleep",
 					"call:uuid",
 					"shape:answer-condition"
 				]
@@ -2208,6 +2208,7 @@
 					"call:random",
 					"call:round",
 					"call:sin",
+					"call:sleep",
 					"call:sqrt",
 					"call:string-length",
 					"call:tan",
@@ -2232,7 +2233,6 @@
 					"call:normalize-space",
 					"call:replace",
 					"call:selected-at",
-					"call:sleep",
 					"call:sort",
 					"call:sort-by",
 					"call:string",

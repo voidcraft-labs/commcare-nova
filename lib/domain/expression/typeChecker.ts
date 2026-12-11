@@ -1775,13 +1775,21 @@ function admission(
 			)
 				return undefined;
 			const listSite = slotSite(ctx.slot.slot);
+			// A wait the cell leaves out of a list: a filter or an order that
+			// CommCare HQ's case search reads, which registers no `sleep`
+			// (`csql-fn:*`), or a filter's part the device does not test per
+			// case.
 			if (
 				(listSite === "detail-node-test" || listSite === "detail-order") &&
 				functionRow(expression.fn)?.effect === "delay"
 			)
 				return refusal(
 					"arm-unavailable",
-					`${expression.fn}() pauses CommCare each time it reads a case. Nova doesn't hold that pause in a case list's ${listSite === "detail-order" ? "order" : "filter"}. You can remove it from this formula.`,
+					profile.targets.has("CS")
+						? listSite === "detail-order"
+							? `${expression.fn}() waits before it gives each case's value. Nova holds that in a list's order only on a menu without Search. You can remove it from this formula.`
+							: `This menu's Search sends the list filter to CommCare HQ's case search, which has no ${expression.fn}(). You can remove it from this formula.`
+						: `${expression.fn}() waits before it gives its value. Nova holds that in a case list only where it reads each listed case. You can remove it from this formula.`,
 					expression.kind,
 				);
 			if (
@@ -4143,6 +4151,12 @@ function inferNode(
 					position,
 				);
 			}
+			// `XPathSleepFunc.evalBody` returns its second argument as it
+			// evaluated, so in a record rule, where a case list's filter and
+			// sort hold it and the case store compiles it, the call is that
+			// argument's value: a filter's test, a sort's typed value.
+			if (expression.fn === "sleep" && ctx.ruleSet === "record")
+				return argumentNodes[1];
 			const argumentTypes = argumentNodes.map((type, index) =>
 				integerCodedSelect(expression.args[index], ctx)
 					? "int"

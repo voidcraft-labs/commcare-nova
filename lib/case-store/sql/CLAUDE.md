@@ -370,6 +370,15 @@ calculated sort of a menu without Search (`cells.ts`, `caseRowDraw` and
 computes once per row), and each reads the listed row's ID
 (`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
 `randomBase36`), so it draws for each row wherever it stands, bound or not.
+The same two slots compile `sleep(ms, value)` (`compileExpression.ts::compileSleep`):
+Core waits `ms` milliseconds per case and returns `value`, and the store
+returns `value`, compiled as its consumer compiles it, without waiting, since
+a pause per row would hold a connection of the database every Project shares
+(never `pg_sleep`). The wait is read as Core's `FunctionUtils.toInt(...).intValue()`
+(blank, text and NaN are 0, fractions truncate, the 32-bit range saturates),
+and a negative one fails the read with a failing cast that reads the listed
+row's ID (`sleepWait.ts::SLEEP_NEGATIVE`), as `Thread.sleep` throws on the
+device: a list with no cases still reads empty.
 `uuid(n)` past `lib/domain/expression/vocabulary/uuidLength.ts::PREVIEW_UUID_LENGTH_LIMIT`
 characters stops the read with a failing cast `uuidLength.ts::isUuidLengthOverLimitError`
 recognizes, which Preview shows as its own sentence: the series runs for every

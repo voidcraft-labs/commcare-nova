@@ -56,7 +56,10 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
-import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import {
+	drawsPerCaseRowCheck,
+	pausesPerCaseRow,
+} from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { requestedRecordTypes } from "@/lib/domain/modules";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { loadFilterPreviewAction } from "@/lib/preview/engine/caseDataBinding";
@@ -170,6 +173,19 @@ function DrawingFilterNote() {
 	);
 }
 
+/** What a list whose filter calls `sleep()` does on each platform
+ *  (`caseRowDraws.ts`): a phone waits for each case it checks, and Preview,
+ *  whose lists run in the case store, gives the value at once. */
+function PreviewDoesNotPauseFilterNote() {
+	return (
+		<p className="mt-2 text-[13px] leading-relaxed text-nova-text-muted">
+			This filter uses sleep(), so a phone waits before it checks each record,
+			and the list takes longer to open. Preview doesn't pause here: it shows
+			the same records without waiting.
+		</p>
+	);
+}
+
 export function CaseAvailabilityComposer({
 	config,
 	filterBroken,
@@ -222,6 +238,10 @@ export function CaseAvailabilityComposer({
 		surface !== "search" &&
 		condition !== undefined &&
 		drawsPerCaseRowCheck(condition);
+	const pauses =
+		surface !== "search" &&
+		condition !== undefined &&
+		pausesPerCaseRow(condition);
 	const [pendingShutdown, setPendingShutdown] = useState(false);
 	const [showListFormula, setShowListFormula] = useState(false);
 	const consultEditGuard = useConsultEditGuard();
@@ -410,6 +430,7 @@ export function CaseAvailabilityComposer({
 							</p>
 						)}
 						{drawsAgain && <DrawingFilterNote />}
+						{pauses && <PreviewDoesNotPauseFilterNote />}
 					</div>
 				) : (
 					<div className="p-3 @sm:p-4">
@@ -434,6 +455,7 @@ export function CaseAvailabilityComposer({
 							knownInputs={inputDecls}
 						/>
 						{drawsAgain && <DrawingFilterNote />}
+						{pauses && <PreviewDoesNotPauseFilterNote />}
 					</div>
 				)}
 

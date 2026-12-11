@@ -146,6 +146,11 @@ record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
 that need it; row nodes and sequences have no scalar projection. Case-query row
 typing follows an explicit record-type predicate or identity-bearing case-id
 comparison. A custom property's qualifier never invents the query's row type.
+In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
+evaluated (`XPathSleepFunc.evalBody`); the list filter and the calculated sort
+of a menu without Search hold it (`vocabulary/caseRowDraws.ts`), and the case
+store compiles it to that value with no wait. Form logic keeps its untyped
+reading, which Preview's form worker evaluates and waits in.
 
 A `RecordQueryContext` is the separate SQL/query inference boundary. It has only
 catalog, binding, and lexical row facts, with no authored slot, native instance

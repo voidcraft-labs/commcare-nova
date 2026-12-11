@@ -219,6 +219,11 @@ chooses a case, Web Apps checks it against the condition again and may answer
 Preview follows the platform you choose. To keep the list steady, you can
 filter on a case property instead.
 
+A **Device list** condition that uses `sleep()` keeps the cases its value
+chooses, and a phone waits before it checks each case, so the list takes longer
+to open. A wait below zero stops the list with an error, as CommCare does.
+Preview doesn't pause here: it shows the same cases without waiting.
+
 ## Arrange information in the canvas
 
 Under **Other record types**, choose any other kind of record with a menu in this app. A worker can open those records from the same list, whether they browse their device or search. A follow-up form saves changes to the record they chose and keeps its type. An app brought in from CommCare HQ can still offer a record type after someone changes or removes its separate menu. Nova keeps these choices when HQ keeps them on the list's Settings save. If the save would drop a type, Nova names the affected list and record type.
@@ -1473,6 +1478,11 @@ time. Web Apps loads the list again for every page, so a case can move to
 another page, while Android keeps one order until the list opens again.
 Preview loads the list again for every page. A menu with Search can't order its
 list this way. To keep the order steady, you can order by a property instead.
+
+A calculation that uses `sleep()` orders the cases by the value it gives, and
+a phone waits before it works out each case's value, so the list takes longer
+to open. Preview doesn't pause here: it orders the cases by the same values
+without waiting. A menu with Search can't order its list this way.
 
 In an app that runs only on Android, a location can order cases by distance
 from the worker: open the rule of an item that holds a location and choose

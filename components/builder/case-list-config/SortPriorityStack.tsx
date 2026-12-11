@@ -78,7 +78,10 @@ import {
 	typeOf,
 } from "@/lib/domain/expression";
 import { prop, term } from "@/lib/domain/expression/builders";
-import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import {
+	drawsPerCaseRowCheck,
+	pausesPerCaseRow,
+} from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	platformPickerLine,
 	platformRefusal,
@@ -784,6 +787,9 @@ export function CaseOrderingComposer({
 															{drawsPerCaseRowCheck(column.expression) && (
 																<DrawingOrderNote />
 															)}
+															{pausesPerCaseRow(column.expression) && (
+																<PreviewDoesNotPauseNote />
+															)}
 														</div>
 													)}
 												{previewPortal}
@@ -853,6 +859,9 @@ export function CaseOrderingComposer({
 										{drawsPerCaseRowCheck(draftCalculation.expression) && (
 											<DrawingOrderNote />
 										)}
+										{pausesPerCaseRow(draftCalculation.expression) && (
+											<PreviewDoesNotPauseNote />
+										)}
 										<div className="flex gap-2">
 											<Button
 												type="button"
@@ -919,6 +928,19 @@ function DrawingOrderNote() {
 			another page, while Android keeps one order until the list opens again.
 			Preview loads the list again for every page. To keep the order steady, you
 			can order by a property instead.
+		</p>
+	);
+}
+
+/** What a list ordered by a value `sleep()` waits for does on each platform
+ *  (`caseRowDraws.ts`): a phone waits for each case as the list loads, and
+ *  Preview, whose lists run in the case store, gives the value at once. */
+function PreviewDoesNotPauseNote() {
+	return (
+		<p className="mt-2 text-[13px] leading-relaxed text-nova-text-muted">
+			This order uses sleep(), so a phone waits before it works out each case's
+			value, and the list takes longer to open. Preview doesn't pause here: it
+			orders the cases by the same values without waiting.
 		</p>
 	);
 }

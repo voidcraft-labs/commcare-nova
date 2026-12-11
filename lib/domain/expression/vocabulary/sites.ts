@@ -126,14 +126,18 @@ export interface SiteFacts {
 	 *  `XPathUuidFunc`, which nothing caches), and the case store draws once
 	 *  per listed row (`compileExpression.ts::compileCaseRowDraw`,
 	 *  `compileCaseRowUuid` and `randomBase36`, each of which reads the listed
-	 *  row). */
+	 *  row). `sleep()` stands where they do: the device waits once per case
+	 *  it tests (`XPathSleepFunc.evalBody`) and the case store returns its
+	 *  second argument without waiting (`compileExpression.ts::compileSleep`). */
 	readonly caseRowDraw: boolean;
 	/** `random()` and `uuid()` as the value of each device case row: the
 	 *  device draws once per entity as the list loads and sorts by what it
 	 *  drew (`NodeEntityFactory.getEntity`, `EntitySorter`), Formplayer again
 	 *  on each request (`EntityScreenHelper.initEntities`) and Android again
 	 *  on each load; the case store draws once per listed row on each read
-	 *  (`sortKeys.ts::sortedBy` computes each key once per row). */
+	 *  (`sortKeys.ts::sortedBy` computes each key once per row). `sleep()`
+	 *  stands here too: the device waits once per entity as the list loads,
+	 *  and the case store returns the value without waiting. */
 	readonly caseRowValueDraw: boolean;
 }
 
