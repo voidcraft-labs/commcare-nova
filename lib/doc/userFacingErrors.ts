@@ -1434,7 +1434,7 @@ const USER_MESSAGE_BY_CODE: Record<
 			case "confidence-formula":
 				return "The Android lookup needs a calculation that can supply a key for each case. You can open Edit lookup to check which values it uses.";
 			case "session-unloaded":
-				return "Android can't open this list, because a value the lookup sends reads the worker's details and nothing else on the list loads them. You can send a fixed value instead, or add a column that reads the worker's details.";
+				return "Android can't open this list with a tile layout, because a value the lookup sends reads the worker's details and nothing else on the list loads them. You can send a value that doesn't read the worker, show the worker's details in a tile cell, or run this app on Web Apps only.";
 			default:
 				return "The Android lookup settings need attention. You can open Edit lookup to review them.";
 		}

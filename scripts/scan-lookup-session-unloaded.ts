@@ -4,19 +4,22 @@
  * `session-unloaded`, `lib/commcare/validator/rules/case-list/
  * caseListDeviceLookupSession.ts`).
  *
- * The shape: a case list whose Android lookup sends a value that reads the
- * worker's details (a worker field, or a calculation reading the session),
- * on a list no route into which loads the session. CommCare HQ's build
- * declares no session for a lookup value, so Android stops opening the list
+ * The shape: in an app that runs on Android, a case list with a tile layout
+ * whose Android lookup sends a value that reads the worker's details (a
+ * worker field, or a calculation reading the session), on a list no route
+ * into which loads the session. CommCare HQ's build declares no session for
+ * a lookup value, so Android stops opening the list
  * (`proof/android/test_case_list_lookup.py::
- * test_lookup_worker_argument_uses_the_opening_command_instances`), and a
- * bring-in of the published app refuses it. The gate admitted it before the
- * rule, so saved apps may hold it.
+ * test_lookup_worker_argument_uses_the_opening_command_instances`). Nova
+ * writes a hidden column that loads the session on every other such list
+ * (`lib/commcare/suite/case-list/lookupSessionColumn.ts`); a tile list holds
+ * no field it does not place. The gate admitted the shape before the rule,
+ * so saved apps may hold it.
  *
  * For each app, in one read-only transaction: the persisted blueprint,
- * hydrated, through the same verdict the gate rule acts on, for each menu. An
- * app on whose menu Nova's build stops is counted unreadable, never clean. Lookup
- * tables are named by their identities, as with no definitions loaded. Prints
+ * hydrated, through the same verdict the gate rule acts on. An app Nova's
+ * build stops on is counted unreadable, never clean. Lookup tables are named
+ * by their identities, as the verdict names them. Prints
  * one JSON line per finding (app, menu), then a summary. Exit 0 when nothing
  * is found, 1 when some app holds the shape, 2 when an app could not be
  * read. Writes nothing to the database.
@@ -24,10 +27,11 @@
 import "./lib/loadEnv";
 import { Command } from "commander";
 import { closeCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
-import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
-import { caseListLookupSessionVerdict } from "@/lib/commcare/validator/rules/case-list/caseListDeviceLookupSession";
+import { lookupSessionBuild } from "@/lib/commcare/lookupSessionBuild";
+import { unloadedLookupLists } from "@/lib/commcare/suite/case-list/lookupSessionColumn";
 import { getAppDb } from "@/lib/db/pg";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { declaresAndroid } from "@/lib/domain/platforms";
 import { loadPersistedBlueprintReadOnly } from "./lib/loadPersistedBlueprint";
 import { runMain } from "./lib/main";
 import { targetProdDb } from "./lib/prodDb";
@@ -51,12 +55,11 @@ runMain(async () => {
 		const apps = await query.execute();
 		if (options.app && apps.length === 0)
 			throw new Error(`No app has the id ${options.app}.`);
-		const naming = lookupWireNaming([]);
 		let affected = 0;
 		const unreadable: string[] = [];
 		for (const { id } of apps) {
 			try {
-				const verdicts = await db
+				const findings = await db
 					.transaction()
 					.setIsolationLevel("repeatable read")
 					.setAccessMode("read only")
@@ -64,28 +67,19 @@ runMain(async () => {
 						const blueprint = await loadPersistedBlueprintReadOnly(tx, id);
 						if (!blueprint) return [];
 						const doc = hydratePersistedBlueprint(structuredClone(blueprint));
-						return doc.moduleOrder.map((moduleUuid) => ({
+						if (!declaresAndroid(doc)) return [];
+						const verdict = unloadedLookupLists(doc, true, lookupSessionBuild);
+						// A document Nova's build stops on cannot be judged: the
+						// app is unreadable for this scan, never counted clean.
+						if (verdict.kind === "unbuildable")
+							throw new Error(
+								`Nova's build stopped on the app: ${verdict.error.message}`,
+							);
+						return [...verdict.unloaded].map((moduleUuid) => ({
 							moduleUuid,
 							menuName: doc.modules[moduleUuid]?.name,
-							verdict: caseListLookupSessionVerdict(
-								doc,
-								moduleUuid,
-								() => naming,
-							),
 						}));
 					});
-				// A menu Nova's build stops on cannot be judged: the app is
-				// unreadable for this scan, never counted clean.
-				const stopped = verdicts.find(
-					(one) => one.verdict.kind === "unbuildable",
-				);
-				if (stopped?.verdict.kind === "unbuildable")
-					throw new Error(
-						`Nova's build stopped on menu ${stopped.moduleUuid}: ${stopped.verdict.error.message}`,
-					);
-				const findings = verdicts.filter(
-					(one) => one.verdict.kind === "unloaded",
-				);
 				if (findings.length === 0) continue;
 				affected += 1;
 				for (const finding of findings)

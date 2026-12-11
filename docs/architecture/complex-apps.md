@@ -2933,16 +2933,42 @@ when every language has a blank heading.
 
 An evaluated companion argument can read the worker session when the Android
 list's opening command or menu loads it. HQ keeps the argument without adding
-the session instance for it. A calculated Results column that reads the
-worker's username is one way the command can acquire the instance. The reader
-uses the working application's built suite to diagnose lists whose evaluated
-argument necessarily reads the session and whose opening routes all lack it.
-The commit gate asks the same question of the suite Nova's own build gives
-(`validator/rules/case-list/caseListDeviceLookupSession.ts`, through the shared
-`hq/lookupArgumentSession.ts`), so Nova refuses to save the list a bring-in
-would refuse.
-The pinned Android proof keeps both builds and checks the actual companion
-argument after a same-app publish and an HQ editor save.
+the session instance for it (`post_process/instances.py::
+InstancesHelper._get_all_xpaths_for_entry` scans a detail's fields, never its
+lookup). A field's template is scanned, so a calculated column that reads the
+session makes HQ declare it on every entry that asks for the list
+(`tests/data/suite/suite-case-detail-instances.xml`). Where a list's lookup
+sends a session read and nothing else on a route into the list loads it,
+Nova writes one more stored column, generated and stored nowhere in the
+document (`suite/case-list/lookupSessionColumn.ts`): hidden on both screens
+(`detail_screen.py::Invisible`), last, blank text read from the session,
+`substr(instance('commcaresession')/session/context/userid, 0, 0)`. Blank,
+because a worker's search text is matched against every field and a blank
+one is skipped (commcare-core `util/EntitySortUtil.sortEntities`); last, so
+no authored column's position, header id or positional sort element moves.
+The HQ JSON and the local suite both carry it, so Nova's archive, HQ's build,
+the Search results list HQ copies from the short detail and Preview's
+callout scope all load the session. The reader drops the column where the
+emission of what it read writes it again (`reader/caseList/
+lookupSessionColumn.ts`), so a publish reads back as the document it was, and
+a column of that shape HQ holds where Nova would write none stays a column.
+A list with a tile layout gets no column, so the commit gate refuses that list
+for an app that runs on Android
+(`validator/rules/case-list/caseListDeviceLookupSession.ts`, through the
+shared `hq/lookupArgumentSession.ts`, asked of the suite Nova's build ships).
+A named tile holds no lookup at all: HQ
+replaces the list's detail with the tile's template, which carries no callout
+(`suite_xml/features/case_tiles.py::CaseTileHelper.build_case_tile_detail`),
+and Nova's schema refuses the pair. On a custom tile, a column with no cell is
+one HQ's Case List page does not keep: a save gives it a cell over the top left
+of the tile (`menus-and-case-lists/custom-tile-column-with-grid-null-unplaced`).
+Web Apps ignores the lookup, so a Web Apps only app keeps it, and a re-read of
+an app Nova holds on Web Apps alone holds such a list and offers Web Apps only
+(`reader/caseList/details.ts::lookupSessionIsMissing`). The reader refuses
+any other list whose built routes all lack the session
+(`menus-and-case-lists/lookup-extra-reads-unloaded-session`). The pinned
+Android proof keeps both HQ builds and Nova's generated column, and checks
+the actual companion argument after a same-app publish and an HQ editor save.
 
 A child lookup can read earlier identification results in its arguments and
 in the expression that matches returned keys. Android supplies counts in

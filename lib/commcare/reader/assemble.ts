@@ -123,6 +123,8 @@ import {
 	columnsJoinedAsRead,
 	columnsOfAMenuThatListsNoCases,
 	columnsOffAScreenLast,
+	DETAIL_CLAIMS,
+	lookupListsOffAndroid,
 	settleLargeSelectionLimits,
 	sortNamedHiddenColumnHeader,
 } from "./caseList/details";
@@ -137,6 +139,7 @@ import {
 	lookupResultFormulasAsKeys,
 	lookupValueSpellingsNovaPrints,
 } from "./caseList/index";
+import { withoutGeneratedLookupSessionColumns } from "./caseList/lookupSessionColumn";
 import {
 	implicitOrderRuleIsAbsent,
 	orderPrioritiesAsRead,
@@ -2471,13 +2474,18 @@ function judgeDeclaration(
 			}
 		}
 	}
+	// A list whose lookup Android cannot open, held for an app Nova holds on
+	// Web Apps alone (`caseList/details.ts::lookupSessionIsMissing`).
+	const offAndroid = lookupListsOffAndroid(ctx);
 	const choices = planDeclarationChoices(doc, {
 		webAppsOnInHq: ctx.facts.webAppsOnInHq,
-		...(androidNames.length > 0 && {
+		...((androidNames.length > 0 || offAndroid.length > 0) && {
 			unavailableDataPlatforms: new Set(["android"] as const),
 		}),
 	});
 	if (choices.kind === "choices") return choices;
+	for (const place of offAndroid)
+		ctx.accounting.finding(DETAIL_CLAIMS.lookupUnloadedSession, place);
 	for (const { name, place } of androidNames) {
 		ctx.accounting.circumstance("no-platform-runs-everything", place, {
 			name: `The data name “${name}”, which Android can't read`,
@@ -2744,8 +2752,10 @@ export function* assembleDocumentSteps(
 	if (closed.findings.length > 0 || whole === undefined) return;
 	yield;
 
-	// 6. The draft.
-	const doc = whole;
+	// 6. The draft, without the hidden column Nova writes where a list's
+	// lookup sends a session read nothing else loads, wherever the emission
+	// of the document writes it again.
+	const { doc, dropped } = withoutGeneratedLookupSessionColumns(whole);
 	recordTitleRewrites(ctx, doc);
 	const facts: ReadFacts = {
 		...ctx.facts,
@@ -2756,7 +2766,9 @@ export function* assembleDocumentSteps(
 		forms: [...ctx.facts.forms],
 		sameStateRewrites: [...ctx.facts.sameStateRewrites],
 		formLinkOwners: ctx.facts.formLinkOwners,
-		detailColumnOwners: ctx.facts.detailColumnOwners,
+		detailColumnOwners: ctx.facts.detailColumnOwners.filter(
+			(owner) => !dropped.has(owner.uuid),
+		),
 		entryFactsRefused: [...ctx.facts.entryFactsRefused],
 		childCasesUnread: [...ctx.facts.childCasesUnread],
 		rewrites: [...ctx.facts.rewrites],

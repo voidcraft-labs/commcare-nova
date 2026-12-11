@@ -1,15 +1,18 @@
 /**
  * An Android case list lookup value that reads the worker's session, on a
- * list no route into which loads the session.
+ * list no other part of which loads the session.
  *
  * Contract: HQ's build declares no session for a lookup value, so Android
  * stops opening such a list (`proof/android/test_case_list_lookup.py::
- * test_lookup_worker_argument_uses_the_opening_command_instances`); the
- * commit gate refuses the list where Nova's own archive build finds the
- * session undeclared, and admits it where another feature of the list loads
- * the session, exactly where the reader asked of the suite Nova's build gives
- * admits it too. The plausible failure: an author
- * builds a list in Nova that Nova's own bring-in of it then refuses.
+ * test_lookup_worker_argument_uses_the_opening_command_instances`). Nova's
+ * emission writes a hidden column that loads it
+ * (`suite/case-list/lookupSessionColumn.ts`) wherever a list has no tile
+ * layout, so the list opens and the gate admits it; on a list with a tile
+ * layout the gate refuses it for an app that runs on Android, exactly where
+ * the reader asked of the suite Nova's build gives refuses it too. The
+ * plausible failures: an author's lookup refused where Nova can make it
+ * work, a list Nova ships that Android cannot open, or an authored column
+ * moved by the generated one.
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -20,6 +23,7 @@ import {
 	type CaseListDeviceLookup,
 	type Column,
 	calculatedColumn,
+	NEW_APP_SETTINGS,
 	plainColumn,
 } from "@/lib/domain";
 import { term, today } from "@/lib/domain/expression";
@@ -33,7 +37,14 @@ import {
 	lookupSessionUnloaded,
 } from "../../../../hq/lookupArgumentSession";
 import { readSuiteDetailSources } from "../../../../hq/suiteDetailSources";
+import { lookupSessionBuild } from "../../../../lookupSessionBuild";
+import {
+	type LookupSessionBuild,
+	provideLookupSessionBuild,
+	unloadedLookupLists,
+} from "../../../../suite/case-list/lookupSessionColumn";
 import { runValidation } from "../../../runner";
+import { validateCaseListDeviceLookupSession } from "../caseListDeviceLookupSession";
 
 const MENU = testUuid("lookup-session-menu");
 
@@ -48,8 +59,12 @@ function app(
 	columns: Column[] = [
 		plainColumn(testUuid("lookup-session-name"), "case_name", "Name"),
 	],
+	shape: { tile?: true; webAppsOnly?: true } = {},
 ): BlueprintDoc {
 	return buildDoc({
+		...(shape.webAppsOnly && {
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" as const },
+		}),
 		modules: [
 			{
 				uuid: "lookup-session-menu",
@@ -60,6 +75,7 @@ function app(
 					columns,
 					listColumnOrder: columns.map((column) => column.uuid),
 					detailColumnOrder: columns.map((column) => column.uuid),
+					...(shape.tile && { tile: {} }),
 					deviceLookup: {
 						action: "org.nova.proof.CASE_LOOKUP",
 						label: "Find a patient",
@@ -138,19 +154,49 @@ function readerRefuses(doc: BlueprintDoc): boolean {
 	return lookupSessionUnloaded(sources, index);
 }
 
+/** The short detail's stored columns HQ receives, as `field` texts with
+ *  their format. */
+function storedColumns(doc: BlueprintDoc): unknown[] {
+	const index = workerModuleOrder(emissionPlan(doc).doc).indexOf(MENU);
+	const app = expandDoc(doc, {
+		runtimeTarget: {
+			server: "production",
+			appId: doc.appId,
+			domain: "nova-proof",
+		},
+	});
+	return (
+		app.modules[index] as unknown as {
+			case_details: { short: { columns: Record<string, unknown>[] } };
+		}
+	).case_details.short.columns.map((column) => ({
+		field: column.field,
+		format: column.format,
+		useXpathExpression: column.useXpathExpression,
+		header: column.header,
+	}));
+}
+
+const GENERATED = {
+	field: "substr(instance('commcaresession')/session/context/userid, 0, 0)",
+	format: "invisible",
+	useXpathExpression: true,
+	header: { en: "" },
+};
+
 describe("an Android lookup value that reads the worker's session", () => {
-	// The archive build's own suite check stops on the same list, before the
-	// reader could be asked of it: the detail reads an instance an entry
-	// that opens it does not declare.
-	it("refuses the list where nothing else on it loads the session, as the archive build does", () => {
+	// Nova's own suite check stops on the list without the column: the
+	// detail reads an instance an entry that opens it does not declare.
+	it("writes a hidden column that loads the session where nothing else on the list does, so the list opens", () => {
 		const doc = app([{ name: "worker", expression: workerName }]);
-		expect(refusals(doc)).toEqual([MENU]);
-		expect(() => readerRefuses(doc)).toThrow(
-			/references instance\('commcaresession'\)/,
-		);
+		expect(refusals(doc)).toEqual([]);
+		expect(readerRefuses(doc)).toBe(false);
+		const columns = storedColumns(doc);
+		expect(columns.at(-1)).toEqual(GENERATED);
+		expect(columns).toHaveLength(2);
 	});
 
-	it("admits the list where a Results column reads the session, as the reader does", () => {
+	it("writes no column where a Results column reads the session, as the reader admits it", () => {
 		const doc = app(
 			[{ name: "worker", expression: workerName }],
 			[
@@ -164,6 +210,27 @@ describe("an Android lookup value that reads the worker's session", () => {
 		);
 		expect(refusals(doc)).toEqual([]);
 		expect(readerRefuses(doc)).toBe(false);
+		expect(storedColumns(doc)).toHaveLength(2);
+		expect(storedColumns(doc)).not.toContainEqual(GENERATED);
+	});
+
+	it("refuses a list with a tile layout on an app that runs on Android, as the archive build stops on it", () => {
+		const doc = app([{ name: "worker", expression: workerName }], undefined, {
+			tile: true,
+		});
+		expect(refusals(doc)).toEqual([MENU]);
+		expect(storedColumns(doc)).not.toContainEqual(GENERATED);
+		expect(() => readerRefuses(doc)).toThrow(
+			/references instance\('commcaresession'\)/,
+		);
+	});
+
+	it("admits a list with a tile layout on an app that runs on Web Apps only, which ignores the lookup", () => {
+		const doc = app([{ name: "worker", expression: workerName }], undefined, {
+			tile: true,
+			webAppsOnly: true,
+		});
+		expect(refusals(doc)).toEqual([]);
 	});
 
 	it.each([
@@ -176,5 +243,54 @@ describe("an Android lookup value that reads the worker's session", () => {
 		const doc = app([extra as CaseListDeviceLookup["extras"][number]]);
 		expect(refusals(doc)).toEqual([]);
 		expect(readerRefuses(doc)).toBe(false);
+		expect(storedColumns(doc)).toHaveLength(1);
+	});
+
+	// The gate asks for every menu of every candidate the commit gate and a
+	// reading's acceptance validate, and a document under a declaration
+	// choice is open, so nothing is remembered between asks: the cost of one
+	// ask is what every validation pays.
+	describe("what the gate's verdict costs", () => {
+		/** Every build Nova makes to decide the column, nested ones included. */
+		function counted<T>(ask: () => T): { result: T; builds: number } {
+			let builds = 0;
+			const counting: LookupSessionBuild = (doc, options) => {
+				builds += 1;
+				return lookupSessionBuild(doc, options);
+			};
+			provideLookupSessionBuild(counting);
+			try {
+				return { result: ask(), builds };
+			} finally {
+				provideLookupSessionBuild(lookupSessionBuild);
+			}
+		}
+
+		it("asks no build again where every unloaded list gets the column", () => {
+			const doc = app([{ name: "worker", expression: workerName }]);
+			expect(Object.isFrozen(doc)).toBe(false);
+			const { result, builds } = counted(() => unloadedLookupLists(doc, true));
+			expect(result).toEqual({ kind: "built", unloaded: new Set() });
+			// The build without the columns, once for the one profile.
+			expect(builds).toBe(1);
+		});
+
+		it("asks the build with the columns only where a list stays without one", () => {
+			const doc = app([{ name: "worker", expression: workerName }], undefined, {
+				tile: true,
+			});
+			const { result, builds } = counted(() => unloadedLookupLists(doc, true));
+			expect(result).toEqual({ kind: "built", unloaded: new Set([MENU]) });
+			expect(builds).toBe(2);
+		});
+
+		it("asks nothing for a menu whose own lookup cannot send a session read", () => {
+			const doc = app([{ name: "mode", value: "scan" }]);
+			expect(
+				validateCaseListDeviceLookupSession(doc, MENU, () => {
+					throw new Error("The document's verdict was asked.");
+				}),
+			).toEqual([]);
+		});
 	});
 });

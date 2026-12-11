@@ -678,6 +678,18 @@ publish probe accepts either project-space lookup toggle and reports missing
 only when both are confirmed off. The reader holds the corresponding literal
 XPath shape. A browser Preview without a verified result channel leaves the
 list unfiltered by the companion and points the worker to the Android app.
+HQ's build declares no instance for a lookup argument, so where an argument
+reads the session and nothing else on a route into the list loads it, both
+emitters write one generated, hidden, last stored column whose template is
+blank text read from the session
+(`suite/case-list/lookupSessionColumn.ts`, through the list document
+`withLookupSessionColumns` gives `projectCaseListForHq` and the short detail
+builders). It is decided by Nova's own build without it
+(`withoutLookupSessionColumns`), stored nowhere in the document, absent from
+the order plan Preview and the validator read, and dropped by the reader
+where the emission writes it again (`reader/caseList/lookupSessionColumn.ts`).
+A list with a tile layout holds no such column; the gate refuses it for an
+app that runs on Android.
 
 `planPrivileges.ts::requiredPlanPrivileges` derives, from the document, what
 the publish pushes, and the attachment target the emitter is handed (a capture

@@ -31,10 +31,25 @@ export function caseListDeviceLookupWording() {
 	return caseListDeviceLookup("wording");
 }
 
+/** The list's own route asks for no session (a registration is the menu's
+ *  first form), so the worker values the lookup sends are loaded only by the
+ *  hidden column Nova writes (`lib/commcare/suite/case-list/
+ *  lookupSessionColumn.ts`), on Nova's archive and HQ's build alike. */
+export function caseListDeviceLookupSessionColumn() {
+	return caseListDeviceLookup("session-column");
+}
+
 export function caseListDeviceLookup(
-	mode: "count" | "property" | "sum" | "wording" | "ordinary" = "ordinary",
+	mode:
+		| "count"
+		| "property"
+		| "sum"
+		| "wording"
+		| "session-column"
+		| "ordinary" = "ordinary",
 ) {
 	const count = mode === "count";
+	const registration = mode === "session-column";
 	const property = mode === "property";
 	const sum = {
 		kind: "arith",
@@ -50,6 +65,7 @@ export function caseListDeviceLookup(
 	const uuid = (name: string) => targetedUuid(id, name);
 	const module = uuid("list");
 	const visit = uuid("visit");
+	const register = uuid("register");
 	const icon = mediaManifest().get(mediaIds.icon);
 	if (!icon?.bytes) throw new Error("Missing case lookup icon.");
 	const media = uploadedMedia(new Map([[mediaIds.icon, icon]]));
@@ -125,6 +141,27 @@ export function caseListDeviceLookup(
 							},
 						},
 						forms: [
+							...(registration
+								? [
+										{
+											uuid: register,
+											name: "Register",
+											type: "registration" as const,
+											fields: [
+												f({
+													uuid: uuid("visit_name"),
+													kind: "text",
+													id: "visit_name",
+													label: proseText("Visit name"),
+													caseWrite: {
+														caseType: "visit",
+														property: "case_name",
+													},
+												}),
+											],
+										},
+									]
+								: []),
 							{
 								uuid: visit,
 								name: "Visit",
@@ -188,7 +225,7 @@ export function caseListDeviceLookup(
 		expected: {
 			intent: [
 				answerHeld("note", visit, "/data/note", "Inspected", "local", {
-					command: "m0-f0",
+					command: registration ? "m0-f1" : "m0-f0",
 					caseId: "lookup-cedar",
 				}),
 			],

@@ -1,8 +1,15 @@
-# One line of `vitest run` arguments per selection. Removed before the PR heads.
-lib/commcare/surface/__tests__ lib/commcare/reader lib/commcare/hqJson lib/commcare/suite proof/reader/__tests__ proof/corpus/__tests__
-lib/commcare/validator lib/doc lib/domain lib/publish
-lib/preview
-lib/deployment/reading lib/deployment/hqChanges lib/deployment/__tests__/publishSequence.postgres.test.ts
-lib/mcp
-lib/case-store/sql
-lib/case-store/postgres
+# One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
+lib/commcare/reader/__tests__
+lib/commcare/reader/caseManagement
+lib/commcare/reader/xform lib/commcare/reader/menus
+lib/commcare/reader/expressions
+lib/commcare/reader/caseList lib/commcare/reader/search
+lib/commcare/suite
+lib/commcare/hqJson lib/commcare/validator
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+lib/commcare/__tests__ --shard=1/2
+lib/commcare/__tests__ --shard=2/2
+lib/deployment/reading lib/deployment/hqChanges
+proof/corpus/__tests__ proof/reader/__tests__ proof/targeted/__tests__
+lib/doc --shard=1/2
+lib/doc --shard=2/2
