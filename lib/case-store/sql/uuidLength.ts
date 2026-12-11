@@ -1,5 +1,5 @@
 /** The text a failing cast carries when `uuid(n)` asks for more than
- *  `caseRowDraws.ts::PREVIEW_UUID_LENGTH_LIMIT` characters (`compileExpression.ts::randomBase36`).
+ *  `uuidLength.ts::PREVIEW_UUID_LENGTH_LIMIT` (lib/domain) characters (`compileExpression.ts::randomBase36`).
  *  It holds nothing of the row, so no case value reaches the error text. */
 export const UUID_TOO_LONG = "nova_uuid_length_over_limit";
 

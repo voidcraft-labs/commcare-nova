@@ -19,7 +19,7 @@ import type { CaseType } from "@/lib/domain";
 import { gt, literal, lt, term } from "@/lib/domain/expression/builders";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
 import type { Expression } from "@/lib/domain/expression/types";
-import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";

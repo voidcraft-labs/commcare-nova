@@ -23,7 +23,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
-import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import type { FormSelectionSource } from "@/lib/domain/formEntryCases";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
@@ -52,7 +52,7 @@ type HiddenCalculationRefusal = {
 export type PreviewDataRefusalReason =
 	| { readonly kind: "invalid-case-location" }
 	/** A `uuid(n)` longer than Preview makes
-	 * (`caseRowDraws.ts::PREVIEW_UUID_LENGTH_LIMIT`). */
+	 * (`vocabulary/uuidLength.ts::PREVIEW_UUID_LENGTH_LIMIT`). */
 	| { readonly kind: "uuid-length-over-limit" }
 	| { readonly kind: "invalid-case-opened-date" }
 	| {

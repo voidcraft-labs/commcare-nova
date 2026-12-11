@@ -105,7 +105,7 @@ import {
 	submissionCaseLeafOperand,
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
-import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import {
 	CASE_BOOLEAN_CALLS,
 	CASE_DATUM_NUMERIC_CALLS,

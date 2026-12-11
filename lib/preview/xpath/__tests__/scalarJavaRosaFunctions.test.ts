@@ -199,10 +199,10 @@ describe("scalar JavaRosa function ports", () => {
 		expect(call("uuid", 24)).toMatch(/^[0-9A-Z]{24}$/);
 	});
 
-	it("makes a uuid(n) of the longest length Preview makes and stops past it", () => {
-		expect(call("uuid", 10_000)).toMatch(/^[0-9A-Z]{10000}$/);
-		expect(() => call("uuid", 10_001)).toThrow(
-			/uuid\(\) asked for 10001 characters/,
-		);
+	// The case store bounds `uuid(n)` because it runs in the database every
+	// Project shares. The form engine runs in the author's browser and makes
+	// any length a phone makes: a bound here would refuse a form CommCare runs.
+	it("makes a uuid(n) past the case store's bound, as a phone does", () => {
+		expect(call("uuid", 20_000)).toMatch(/^[0-9A-Z]{20000}$/);
 	});
 });

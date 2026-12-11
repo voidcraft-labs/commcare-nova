@@ -17,17 +17,6 @@ export const CASE_ROW_DRAW_FUNCTIONS: ReadonlySet<string> = new Set([
 	"uuid",
 ]);
 
-/**
- * The longest identifier Preview makes for `uuid(n)`. Core builds the
- * identifier by string concatenation, one character per step
- * (`PropertyUtils.java::genGUID`), so its cost grows with the square of
- * `n`: ten thousand characters take a phone well under a second, a million
- * take it hours. Preview reads a case list's `uuid(n)` in the shared
- * database, once per case, and stops past this length with its own sentence
- * rather than build an identifier no device finishes.
- */
-export const PREVIEW_UUID_LENGTH_LIMIT = 10_000;
-
 /** Whether `expression` calls a function a device draws again on every
  *  check of every case. */
 export function drawsPerCaseRowCheck(expression: Expression): boolean {

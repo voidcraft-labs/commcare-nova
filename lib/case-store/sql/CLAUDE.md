@@ -329,8 +329,9 @@ PostgreSQL can fold invalid constant arithmetic during planning even when a
 row-backed condition never chooses it. Carry every enclosing condition, preserve
 the first matching switch case and the first nonblank coalesce value, and treat a
 null condition as the else/fallback branch. Executing arithmetic on invalid
-numeric text still fails in a `search` reading, as does division by zero; this
-is not a general null-on-error rule.
+numeric text still fails in a `search` reading; division by zero fails in no
+reading (`div`, `mod` and `quotient` below). This is not a general null-on-error
+rule.
 
 A helper that reads its operand more than once binds it first (`bindOnce.ts`):
 the operand is projected once in a private one-row subquery with `OFFSET 0`, and
@@ -366,10 +367,12 @@ query, so a function that draws a fresh value or waits (`random`, `uuid`,
 compiles, `random()`, `uuid()` and `uuid(n)` in a device list's filter, each
 read the listed row's ID (`compileExpression.ts::compileCaseRowDraw`,
 `compileCaseRowUuid`, `randomBase36`), so each draws for each row wherever it
-stands. `uuid(n)` past `caseRowDraws.ts::PREVIEW_UUID_LENGTH_LIMIT` characters
-stops the read with a failing cast `uuidLength.ts::isUuidLengthOverLimitError`
-recognizes, which Preview shows as its own sentence; Core builds the identifier
-one character at a time, so its cost grows with the square of `n`. The converse
+stands. `uuid(n)` past `lib/domain/expression/vocabulary/uuidLength.ts::PREVIEW_UUID_LENGTH_LIMIT`
+characters stops the read with a failing cast `uuidLength.ts::isUuidLengthOverLimitError`
+recognizes, which Preview shows as its own sentence: the series runs for every
+case the read reaches, in the database every Project shares. The bound is the
+store's alone; Preview's form engine runs in the author's browser and makes any
+length, as Core does. The converse
 holds too: a subquery that reads no row is evaluated once per query, and
 moving it inside a binding the row's test reads makes it run for every row.
 

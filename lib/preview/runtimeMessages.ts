@@ -1,4 +1,4 @@
-import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import type { LanguageTag } from "@/lib/domain/localization";
 import type {
 	RefusingAnswerType,
@@ -333,7 +333,7 @@ const english = {
 		"A saved case location has coordinates a phone can’t read. A project editor can correct the location in the case data or choose another way to order the list.",
 	uuidLengthTitle: "Preview stops at this identifier",
 	uuidLengthBody:
-		"{subject} uuid() with a length over {limit} characters. A phone builds an identifier that long one character at a time and can take minutes or more, so Preview makes identifiers up to {limit} characters. You can choose a shorter length in the calculation.",
+		"{subject} uuid() with a length over {limit} characters. Preview builds these identifiers on Nova’s servers, once for every case, so it makes them up to {limit} characters. A phone makes the longer one. You can choose a shorter length in the calculation.",
 	dataRefusalCaseOpenedDate:
 		"CommCare couldn’t read a case’s Date opened. You can check that the form saves a calendar date, then sync to read the case again.",
 	dataRefusalEntryRecord:
@@ -760,7 +760,7 @@ const spanish: Record<RuntimeMessage, string> = {
 		"Una ubicación guardada tiene coordenadas que el teléfono no puede leer. Una persona con permiso para editar el proyecto puede corregir la ubicación en los datos del caso o elegir otro orden para la lista.",
 	uuidLengthTitle: "La vista previa se detiene en este identificador",
 	uuidLengthBody:
-		"{subject} uuid() con una longitud de más de {limit} caracteres. Un teléfono arma un identificador así de largo carácter por carácter y puede tardar minutos o más, así que la vista previa crea identificadores de hasta {limit} caracteres. Puede elegir una longitud menor en el cálculo.",
+		"{subject} uuid() con una longitud de más de {limit} caracteres. La vista previa crea estos identificadores en los servidores de Nova, uno por cada caso, así que los crea de hasta {limit} caracteres. Un teléfono crea el más largo. Puede elegir una longitud menor en el cálculo.",
 	dataRefusalCaseOpenedDate:
 		"CommCare no pudo leer la fecha de apertura de un caso. Puede comprobar que el formulario guarde una fecha de calendario y luego sincronizar para volver a leer el caso.",
 	dataRefusalEntryRecord:
