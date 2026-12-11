@@ -89,6 +89,7 @@ import {
 	readNavMedia,
 	registrationSuppliesOtherMedia,
 	shownBlockMedia,
+	tileMountsRegister,
 } from "./navMedia";
 
 const M = "menus-and-case-lists";
@@ -709,16 +710,6 @@ function savedRegisterMenu(
 	return current;
 }
 
-function rawTileMountsRegister(module: JsonObject): boolean {
-	const details = isJsonObject(module.case_details)
-		? module.case_details
-		: NO_ENTRIES;
-	const short = isJsonObject(details.short) ? details.short : NO_ENTRIES;
-	return ["custom", "icon_text_grid"].includes(
-		textOf(short.case_tile_template),
-	);
-}
-
 /** A hidden row button still contributes a return frame when another
  * reachable button can supply the same menu ID. */
 function sharesRegisterReturn(
@@ -732,7 +723,7 @@ function sharesRegisterReturn(
 		rawModules(ctx).some(
 			(host) =>
 				host !== module &&
-				(host.put_in_root !== true || rawTileMountsRegister(host)) &&
+				(host.put_in_root !== true || tileMountsRegister(host)) &&
 				isJsonObject(host.case_list_form) &&
 				host.case_list_form.form_id === formId &&
 				savedRegisterMenu(ctx, host) === screen,
@@ -823,7 +814,7 @@ export function readCaseListRegistration(
 			) ||
 			(form.post_form_workflow === "form" &&
 				(objectMembers(form.form_links) ?? []).length > 0);
-		const mountsTileAction = rawTileMountsRegister(json);
+		const mountsTileAction = tileMountsRegister(json);
 		if (json.put_in_root === true && !mountsTileAction) {
 			const sharesReturn =
 				source.kind !== "parent" &&

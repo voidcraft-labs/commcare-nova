@@ -32,7 +32,7 @@ import {
 	planBasicSubcases,
 	planPlacements,
 } from "../../placement";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { generatedBaseName } from "../../xform/generatedNodes";
 import { withCandidate } from "../candidate";
 import { defineClaims, refuse, take } from "../claims";
@@ -481,12 +481,21 @@ export function positionedChangesBesideCaseManagement(
 	formUuid: Uuid,
 	differences: readonly CaseEffectOrderDifference[],
 ): ReadonlySet<Uuid> {
-	const positioned = new Set(
-		Object.values(doc.fields).flatMap((field) =>
-			field.kind === "case_change" ? [field.operationUuid] : [],
-		),
-	);
 	const operations = doc.forms[formUuid]?.caseOperations ?? [];
+	if (operations.length === 0) return new Set();
+	// The form's own Save to Case questions: a question places only a change
+	// of its own form, so the walk is the form's, never the whole app's.
+	const positioned = new Set<Uuid>();
+	const parents: Uuid[] = [formUuid];
+	for (let parent = parents.pop(); parent; parent = parents.pop()) {
+		const children = doc.fieldOrder[parent] ?? [];
+		chargeWork("visit", children.length);
+		for (const uuid of children) {
+			const field = doc.fields[uuid];
+			if (field?.kind === "case_change") positioned.add(field.operationUuid);
+			if (doc.fieldOrder[uuid] !== undefined) parents.push(uuid);
+		}
+	}
 	if (!operations.some((one) => positioned.has(one.uuid))) return new Set();
 	let placements: ReturnType<typeof planPlacements>["placements"];
 	try {

@@ -888,6 +888,95 @@ describe("a case write's siblings, proposed for the case management stage", () =
 		});
 	});
 
+	it.each([
+		"count(instance('casedb')/casedb/case[@case_id = /data/show]/index/*) > 0",
+		"count(instance('casedb')/casedb/case[*]) > 0",
+		"count(/*/show) > 0",
+	])(
+		"keeps the generated link beside %s, a wildcard that selects none of the form's leaves",
+		async (relevant) => {
+			// Nova prints each of these: a linked case read (`index/*`), a
+			// row with any child, and a field read with a root wildcard.
+			const doc = caseCaptureFixture("multiple");
+			const source = bindEdited(
+				sourceHolding(doc, "nova_url_thepicture"),
+				"/data/show",
+				"relevant",
+				relevant,
+			);
+			for (const name of ["nova_url_thepicture", "nova_url_scan"])
+				expect(await roleAt(source, name)).toMatchObject({
+					kind: "generated-candidate",
+					purpose: "url",
+				});
+		},
+	);
+
+	it.each([
+		["the form's meta block", "count(/data/meta/*) > 0"],
+		["the data root", "count(/data/*) > 0"],
+		["a group the form does not hold", "count(/data/elsewhere/*) > 0"],
+		["the data root, read from the bound node", "count(../*) > 0"],
+		["the data root itself", "count(/*) > 0"],
+	])(
+		"keeps the generated link beside a wildcard over %s, whose children hold no link",
+		async (_where, relevant) => {
+			// Nova prints a read of a group's children as `/data/group/*`
+			// (`formPathBinding.ts`, a `children` step): it selects that
+			// group's children only, never a link under another group.
+			const doc = caseCaptureFixture("multiple");
+			const source = bindEdited(
+				sourceHolding(doc, "nova_url_thepicture"),
+				"/data/show",
+				"relevant",
+				relevant,
+			);
+			for (const name of ["nova_url_thepicture", "nova_url_scan"])
+				expect(await roleAt(source, name)).toMatchObject({
+					kind: "generated-candidate",
+					purpose: "url",
+				});
+		},
+	);
+
+	it.each([
+		["by its path", "count(/data/details/*) > 0"],
+		["from the bound node", "count(../details/*) > 0"],
+		["past a predicate on the group", "count(/data/details[1]/*) > 0"],
+		[
+			"through a path the reading does not resolve",
+			"count(current()/../details/*) > 0",
+		],
+		["under a descendant step", "count(/data//*) > 0"],
+	])(
+		"keeps the link a person's Hidden Value where a wildcard over its own group can select it, %s",
+		async (_how, relevant) => {
+			const doc = caseCaptureFixture("multiple");
+			const observed = bindEdited(
+				sourceHolding(doc, "nova_url_thepicture"),
+				"/data/show",
+				"relevant",
+				relevant,
+			);
+			expect(await roleAt(observed, "nova_url_thepicture")).toMatchObject({
+				kind: "field",
+			});
+		},
+	);
+
+	it("keeps the link a person's Hidden Value where a wildcard in the form's own instance can select it", async () => {
+		const doc = caseCaptureFixture("multiple");
+		const observed = bindEdited(
+			sourceHolding(doc, "nova_url_thepicture"),
+			"/data/show",
+			"relevant",
+			"count(/data/details/*) > 0",
+		);
+		expect(await roleAt(observed, "nova_url_thepicture")).toMatchObject({
+			kind: "field",
+		});
+	});
+
 	it("proposes an advanced open action's owner node, and settles a candidate left open as a field", async () => {
 		const doc = extensionCaseFixture("registration");
 		const source = sourceHolding(doc, "nova_owner_episode");
