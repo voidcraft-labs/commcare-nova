@@ -554,7 +554,8 @@ describe("Create a separate table", () => {
 		const review = await reviewSeparateTable(EDITOR_LOOKUP, copy.tableId);
 		if (!review.ok) throw new Error(review.message);
 		/* An app-bound lookup writer: the app row first, then Project state
-		 * (lib/lookup/CLAUDE.md § Valid writes). */
+		 * (lib/lookup/CLAUDE.md § Valid writes). The table's copy has already
+		 * written the Project's lookup state row. */
 		let holding!: () => void;
 		const held = new Promise<void>((resolve) => {
 			holding = resolve;
@@ -570,12 +571,14 @@ describe("Create a separate table", () => {
 				await sql`SELECT id FROM apps WHERE id=${APP} FOR UPDATE`.execute(tx);
 				holding();
 				await released;
-				await sql`INSERT INTO lookup_project_state (project_id) VALUES (${PROJECT}) ON CONFLICT (project_id) DO NOTHING`.execute(
-					tx,
-				);
-				await sql`SELECT revision FROM lookup_project_state WHERE project_id=${PROJECT} FOR UPDATE`.execute(
-					tx,
-				);
+				/* NOWAIT: a separation holding Project state while it waits for
+				 * this app would make this a deadlock, which Postgres breaks only
+				 * after a second and a retry hides; here it fails at once. */
+				const state =
+					await sql`SELECT revision FROM lookup_project_state WHERE project_id=${PROJECT} FOR UPDATE NOWAIT`.execute(
+						tx,
+					);
+				expect(state.rows).toHaveLength(1);
 			});
 		let separating: ReturnType<typeof separateLookupTable> | undefined;
 		try {
