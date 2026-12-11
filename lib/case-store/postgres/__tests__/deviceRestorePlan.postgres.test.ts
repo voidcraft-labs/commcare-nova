@@ -74,6 +74,7 @@ interface PlanNode {
 	"Actual Loops"?: number;
 	"Rows Removed by Filter"?: number;
 	"CTE Name"?: string;
+	"Function Name"?: string;
 	Alias?: string;
 	Plans?: PlanNode[];
 }
@@ -87,6 +88,22 @@ function rowsRead(node: PlanNode): number {
 		own +
 		(node.Plans ?? []).reduce((total, child) => total + rowsRead(child), 0)
 	);
+}
+
+/** For each scan of the device patch's JSON that Postgres ran more than
+ * once, the rows one run of it read. A keyed read of the overlay
+ * (`deviceCaseRead.ts::DeviceCaseKeys`) scans only the rows under its key; a
+ * read of the overlay's views scans the whole patch at each run. */
+function repeatedPatchScans(node: PlanNode, out: number[] = []): number[] {
+	if (
+		node["Function Name"] === "jsonb_populate_recordset" &&
+		(node["Actual Loops"] ?? 1) > 1
+	)
+		out.push(
+			(node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0),
+		);
+	for (const child of node.Plans ?? []) repeatedPatchScans(child, out);
+	return out;
 }
 
 /** The plan's nodes, indented, with how often each ran and what each read in
@@ -422,13 +439,18 @@ it("reads the device's hold of a Search result's Details over the overlay with e
 		]);
 		const [{ Plan: plan, "Execution Time": time }] =
 			explained.rows[0]["QUERY PLAN"];
+		const description = [`execution ${time} ms`, ...planLines(plan)].join("\n");
 		// Each closure hop reads the case it names and that case's edges by
-		// key. Read through the overlay's views instead, each hop reads the
-		// whole patch, about a thousand reads of 300 rows.
-		expect(
-			rowsRead(plan),
-			[`execution ${time} ms`, ...planLines(plan)].join("\n"),
-		).toBeLessThan(40 * (OWNED + OTHERS + PATCHED));
+		// key: each run of a scan of the patch reads the few rows under one
+		// key. Read through the overlay's views instead, each run reads the
+		// whole patch, its 300 cases or their edges.
+		const scans = repeatedPatchScans(plan);
+		expect(scans.length, description).toBeGreaterThan(0);
+		for (const rows of scans)
+			expect(rows, description).toBeLessThan(PATCHED / 10);
+		expect(rowsRead(plan), description).toBeLessThan(
+			40 * (OWNED + OTHERS + PATCHED),
+		);
 	}
 });
 

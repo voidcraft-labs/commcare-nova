@@ -1,5 +1,2 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
-lib/case-store/sql
-lib/case-store/postgres
-lib/case-store/__tests__ lib/case-store/migrations lib/commcare/locations
-lib/preview/engine
+lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts
