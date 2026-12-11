@@ -2724,7 +2724,7 @@ test.describe("authenticated builder", () => {
 		});
 	});
 
-	test("an ordered tile filter keeps focus while its pattern is edited", {
+	test("an ordered tile filter saves its pattern on Enter and keeps focus", {
 		tag: "@seed:workspace",
 	}, async ({ scenario, page }) => {
 		const seed = seedFor(scenario, "workspace");
@@ -2744,7 +2744,21 @@ test.describe("authenticated builder", () => {
 			exact: true,
 		});
 		await expect(pattern).toHaveValue("child");
+		// Typing is a draft: the text is saved on Enter or on leaving the field,
+		// so no save may carry a pattern that was only ever half typed.
+		const saves: string[] = [];
+		page.on("request", (request) => {
+			if (
+				request.method() === "PUT" &&
+				new URL(request.url()).pathname ===
+					`/api/apps/${seed.caseWorkspace.appId}`
+			) {
+				saves.push(request.postData() ?? "");
+			}
+		});
 		await pattern.fill("");
+		await pattern.pressSequentially("hil");
+		await expect(pattern).toHaveValue("hil");
 		const saved = page.waitForResponse(
 			(response) =>
 				new URL(response.url()).pathname ===
@@ -2752,11 +2766,13 @@ test.describe("authenticated builder", () => {
 				response.request().method() === "PUT" &&
 				(response.request().postData() ?? "").includes('"value":"hil"'),
 		);
-		const [response] = await Promise.all([
-			saved,
-			pattern.pressSequentially("hil"),
-		]);
+		const [response] = await Promise.all([saved, pattern.press("Enter")]);
 		expect(response.ok()).toBe(true);
+		expect(
+			saves.filter(
+				(body) => body.includes('"value":"h"') || body.includes('"value":"hi"'),
+			),
+		).toEqual([]);
 		await expect(pattern).toHaveValue("hil");
 		await expect(pattern).toBeFocused();
 		await openBuilder(page, route);

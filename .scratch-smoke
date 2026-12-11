@@ -2,3 +2,4 @@
 e2e/tests/app/managed-project-data.spec.ts e2e/tests/browser/builder-data.spec.ts
 e2e/tests/app/listing-menu-search.spec.ts
 e2e/tests/app/form-search-again.spec.ts
+e2e/tests/app/authed.spec.ts -g "ordered tile filter"
