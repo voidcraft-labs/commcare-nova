@@ -741,13 +741,22 @@ function evaluableOverAnswers(expression: Expression): boolean {
  * under some of their values. `answers` maps each to its listed values, or to
  * nothing where Nova cannot list them.
  *
- * A condition that reads other answers or data but none of `answers` is
- * independent of the filter: some entry shows the question, and there any
- * answer can be given, so it hides no combination. One that reads nothing
- * but literals is evaluated once (always false, it hides the question always). A condition that reads only listed answers of the filter is
- * evaluated under each combination of their values. One that reads an answer
- * Nova cannot list, or anything but answers and literals beside them, leaves
- * the filter `unverified`.
+ * A condition that reads none of `answers` hides no combination where what it
+ * depends on is the worker's to choose apart from the filter: some entry
+ * shows the question, and there any answer can be given. What it depends on
+ * is followed through each other answer it reads, to that answer's own
+ * display conditions and the formulas that give it a value
+ * (`displayDependencies`), since a hidden answer reads blank and a calculated
+ * one reads its formula. Where that reaches an answer the filter reads (a
+ * cascade: the district shows when a second question is yes, which shows only
+ * for villages), or where two of these conditions share something they
+ * depend on (one switch shows one region or the other, never both), the
+ * combinations it hides are not evaluated here, and the filter is
+ * `unverified`. One that reads nothing but literals is evaluated once (always
+ * false, it hides the question always). A condition that reads only listed
+ * answers of the filter is evaluated under each combination of their values.
+ * One that reads an answer Nova cannot list, or anything but answers and
+ * literals beside them, leaves the filter `unverified`.
  */
 function choiceDisplayGates(
 	doc: BlueprintDoc,
@@ -759,10 +768,7 @@ function choiceDisplayGates(
 	const structure = formStructure(doc, form);
 	const facts = formExpressionFacts(doc, form)?.fields;
 	if (!structure || !facts) return [];
-	let entry: ChoiceFormEntry | undefined;
-	const gates: ChoiceDisplayGate[] = [];
-	for (const target of [undefined, ...answers.keys()]) {
-		const question = target ?? carrier.owner.fieldUuid;
+	const chainOf = (question: Uuid) => {
 		const chain: { owner: Uuid; condition: Expression }[] = [];
 		for (
 			let at: Uuid | undefined = question;
@@ -775,6 +781,20 @@ function choiceDisplayGates(
 				field && "relevant" in field ? field.relevant : undefined;
 			if (condition) chain.push({ owner: at, condition });
 		}
+		return chain;
+	};
+	const filterAnswers = new Set<Uuid>([
+		carrier.owner.fieldUuid,
+		...answers.keys(),
+	]);
+	/* What each condition that reads none of `answers` depends on, to find
+	 * two that share it. */
+	const apart: ReadonlySet<string>[] = [];
+	let entry: ChoiceFormEntry | undefined;
+	const gates: ChoiceDisplayGate[] = [];
+	for (const target of [undefined, ...answers.keys()]) {
+		const question = target ?? carrier.owner.fieldUuid;
+		const chain = chainOf(question);
 		if (!chain.length) continue;
 		const reads = new Set<Uuid>();
 		let evaluable = true;
@@ -785,7 +805,23 @@ function choiceDisplayGates(
 			});
 		}
 		const filterReads = [...reads].filter((uuid) => answers.has(uuid));
-		if (!filterReads.length && (reads.size || !evaluable)) continue;
+		if (!filterReads.length && (reads.size || !evaluable)) {
+			const dependencies = displayDependencies(
+				doc,
+				chain.map(({ condition }) => condition),
+				filterAnswers,
+				chainOf,
+			);
+			if (
+				dependencies === "filter" ||
+				apart.some((other) =>
+					[...dependencies].some((source) => other.has(source)),
+				)
+			)
+				return "unverified";
+			apart.push(dependencies);
+			continue;
+		}
 		const values = filterReads.map((uuid) => answers.get(uuid));
 		if (
 			!evaluable ||
@@ -830,6 +866,50 @@ function choiceDisplayGates(
 			});
 	}
 	return gates;
+}
+
+/**
+ * What display conditions that read none of the filter's answers depend on:
+ * each answer they read, followed through that answer's own display
+ * conditions (its groups' included) and the formulas that give it a value (a
+ * calculation, a default), and each other term they read, by its identity.
+ * Anything but answers and literals adds one shared source, so two such
+ * conditions are taken to share it. `"filter"` where that reaches one of
+ * `filterAnswers` (the choice question and the answers the filter reads).
+ */
+function displayDependencies(
+	doc: BlueprintDoc,
+	conditions: readonly Expression[],
+	filterAnswers: ReadonlySet<Uuid>,
+	chainOf: (question: Uuid) => readonly { condition: Expression }[],
+): ReadonlySet<string> | "filter" {
+	const sources = new Set<string>();
+	const pending: Uuid[] = [];
+	let reachesFilter = false;
+	const read = (expression: Expression) => {
+		if (!evaluableOverAnswers(expression)) sources.add("data");
+		walkExpressionTerms(expression, (term) => {
+			if (term.kind === "literal" || term.kind === "choice") return;
+			if (term.kind !== "field") {
+				sources.add(JSON.stringify(term));
+				return;
+			}
+			if (filterAnswers.has(term.uuid)) reachesFilter = true;
+			else if (!sources.has(term.uuid)) {
+				sources.add(term.uuid);
+				pending.push(term.uuid);
+			}
+		});
+	};
+	for (const condition of conditions) read(condition);
+	for (let uuid = pending.pop(); uuid !== undefined; uuid = pending.pop()) {
+		for (const { condition } of chainOf(uuid)) read(condition);
+		const field = doc.fields[uuid];
+		if (field && "calculate" in field && field.calculate) read(field.calculate);
+		if (field && "default_value" in field && field.default_value)
+			read(field.default_value);
+	}
+	return reachesFilter ? "filter" : sources;
 }
 
 /** Whether `owner`'s display condition holds under the answers the form entry holds now. */

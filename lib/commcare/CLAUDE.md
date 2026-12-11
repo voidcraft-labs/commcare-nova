@@ -2242,9 +2242,16 @@ duplicate. A display condition (a question's own and its groups') hides a
 question, and Core reads a question that does not show as blank
 (`XPathPathExpr.getRefValue`), while a choice question that does not show
 offers nothing (`choiceReachability.ts::choiceDisplayGates`). A condition
-that reads other answers but none of those the filter or the projections read
-restricts nothing a worker can enter while the question shows; one that reads
-nothing but literals is evaluated once. One that reads only
+that reads none of the answers the filter or the projections read restricts
+nothing a worker can enter while the question shows only where what it
+depends on is the worker's to choose apart from them: what it depends on is
+followed through each answer it reads, to that answer's own display
+conditions and the formulas that give it a value
+(`choiceReachability.ts::displayDependencies`). Where that reaches an answer
+the filter reads (a cascade, through a display condition or a calculation),
+or where two such conditions share something they depend on (one switch that
+shows one of two answers, never both), the filter is unverified. One that
+reads nothing but literals is evaluated once. One that reads only
 listed answers among them is evaluated under each combination of their values,
 and a combination it hides holds the hidden answer blank, or reaches no row
 where it hides the choice question, in the filter's partitions, its enumerated

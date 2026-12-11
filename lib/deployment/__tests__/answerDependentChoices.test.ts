@@ -730,3 +730,226 @@ describe("an answer a display condition hides", () => {
 		});
 	});
 });
+
+/* A display condition can depend on the filter's answers without reading
+ * them: through another question whose own display condition reads them (a
+ * cascade), or through a switch that shows one of two answers the filter
+ * reads and never both. Each hides combinations no worker reaches, so the
+ * check names no definite duplicate there and reports what it finds
+ * unverified. A condition over a question of its own, which the worker
+ * answers apart from the filter, still hides nothing. */
+describe("a display condition that reads an answer the filter does not read", () => {
+	const options = (values: readonly string[], question = "") =>
+		values.map((value) => ({
+			uuid: testUuid(`apart-option-${question}-${value}`),
+			label: proseText(value),
+			value,
+		}));
+
+	/** `kind = #form/scope and parent = #form/district`, the district shown
+	 *  when `gate` is yes. `gate` shows only for villages in a cascade, is
+	 *  calculated yes only for villages, and stands apart otherwise. */
+	function cascade(
+		shape: "cascade" | "calculated" | "apart",
+		kind: "village" | "district",
+	) {
+		const table = wireTable("places", [
+			{ name: "code", type: "text" },
+			{ name: "name", type: "text" },
+			{ name: "kind", type: "text" },
+			{ name: "parent", type: "text" },
+		]);
+		const [code, name, kindColumn, parent] = table.columns;
+		const scope = testUuid("apart-scope");
+		const gate = testUuid("apart-gate");
+		const district = testUuid("apart-district");
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Places",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({
+									kind: "single_select",
+									id: "scope",
+									uuid: scope,
+									optionsSource: {
+										kind: "inline",
+										options: options(["village", "district"]),
+									},
+								}),
+								shape === "calculated"
+									? f({
+											kind: "hidden",
+											id: "has_district",
+											uuid: gate,
+											calculate: ifExpr(
+												eq(formField(scope), literal("village")),
+												term(literal("yes")),
+												term(literal("no")),
+											),
+										})
+									: f({
+											kind: "single_select",
+											id: "has_district",
+											uuid: gate,
+											...(shape === "cascade" && {
+												relevant: eq(formField(scope), literal("village")),
+											}),
+											optionsSource: {
+												kind: "inline",
+												options: options(["yes", "no"]),
+											},
+										}),
+								f({
+									kind: "text",
+									id: "district",
+									uuid: district,
+									relevant: eq(formField(gate), literal("yes")),
+								}),
+								f({
+									kind: "single_select",
+									id: "place",
+									optionsSource: {
+										kind: "lookup",
+										tableId: table.id,
+										valueColumnId: code.id,
+										labelColumnId: name.id,
+										filter: and(
+											eq(
+												tableColumn(table.id, kindColumn.id),
+												formField(scope),
+											),
+											eq(tableColumn(table.id, parent.id), formField(district)),
+										),
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const rows = [
+			wireRow(table, "a", { code: "X", name: "First", kind, parent: "P" }),
+			wireRow(table, "b", { code: "X", name: "Second", kind, parent: "P" }),
+			wireRow(table, "c", {
+				code: "Y",
+				name: "Third",
+				kind: "village",
+				parent: "Q",
+			}),
+		];
+		return { doc, table, rows };
+	}
+
+	/** `region = #form/region_a or region = #form/region_b`, each region shown
+	 *  for one country, so never both. */
+	function sharedSwitch(regions: readonly [string, string]) {
+		const table = wireTable("sites", [
+			{ name: "code", type: "text" },
+			{ name: "name", type: "text" },
+			{ name: "region", type: "text" },
+		]);
+		const [code, name, region] = table.columns;
+		const country = testUuid("switch-country");
+		const regionA = testUuid("switch-region-a");
+		const regionB = testUuid("switch-region-b");
+		const regionQuestion = (id: string, uuid: string, shownFor: string) =>
+			f({
+				kind: "single_select",
+				id,
+				uuid,
+				relevant: eq(formField(country), literal(shownFor)),
+				optionsSource: {
+					kind: "inline",
+					options: options(["r1", "r2"], id),
+				},
+			});
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Sites",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({
+									kind: "single_select",
+									id: "country",
+									uuid: country,
+									optionsSource: {
+										kind: "inline",
+										options: options(["A", "B"]),
+									},
+								}),
+								regionQuestion("region_a", regionA, "A"),
+								regionQuestion("region_b", regionB, "B"),
+								f({
+									kind: "single_select",
+									id: "site",
+									optionsSource: {
+										kind: "lookup",
+										tableId: table.id,
+										valueColumnId: code.id,
+										labelColumnId: name.id,
+										filter: or(
+											eq(tableColumn(table.id, region.id), formField(regionA)),
+											eq(tableColumn(table.id, region.id), formField(regionB)),
+										),
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const rows = [
+			wireRow(table, "a", { code: "S", name: "First", region: regions[0] }),
+			wireRow(table, "b", { code: "S", name: "Second", region: regions[1] }),
+		];
+		return { doc, table, rows };
+	}
+
+	const unverified = {
+		ordinary: [["LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED", undefined]],
+		streamed: ["filter-unverified"],
+	};
+
+	it.each(["cascade", "calculated"] as const)(
+		"names no definite duplicate a %s hides",
+		async (shape) => {
+			const { doc, table, rows } = cascade(shape, "district");
+			expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
+		},
+	);
+
+	it("still reports the duplicate the cascade shows, unverified", async () => {
+		const { doc, table, rows } = cascade("cascade", "village");
+		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
+	});
+
+	it("names the duplicate where the condition reads a question of its own", async () => {
+		const { doc, table, rows } = cascade("apart", "district");
+		const { ordinary, streamed } = await verdicts(doc, table, rows);
+		expect(ordinary).toEqual([
+			["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", undefined],
+		]);
+		expect(streamed).toEqual(["duplicate"]);
+	});
+
+	it("names no definite duplicate a shared switch hides", async () => {
+		const { doc, table, rows } = sharedSwitch(["r1", "r2"]);
+		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
+	});
+
+	it("still reports the duplicate one region shows, unverified", async () => {
+		const { doc, table, rows } = sharedSwitch(["r1", "r1"]);
+		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
+	});
+});
