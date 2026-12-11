@@ -16,8 +16,6 @@ import type { Uuid } from "./uuid";
  */
 export const AUTHORED_CASE_ID_VERSION = "nova-case-v1";
 
-export const KEYED_CASE_ORIGIN_REPAIR_ACTOR = "system:hq-keyed-case-origins";
-export const KEYED_CASE_ORIGIN_REPAIR_BATCH = "hq-keyed-case-origins:";
 export const AUTHORED_CASE_ID_NAMESPACE_UUID =
 	"5f94d90d-9e8c-45b5-888e-8370cbbec356";
 
