@@ -1,7 +1,8 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
 lib/commcare/reader/__tests__ lib/commcare/reader/xform lib/commcare/reader/menus
 lib/commcare/reader/expressions lib/commcare/reader/search lib/commcare/reader/caseList lib/commcare/reader/caseManagement
-lib/domain/expression lib/commcare/xpath lib/commcare/csql lib/codemirror lib/agent/authoring components/builder/shared/__tests__/functionReferenceDoc.test.ts
+lib/domain/expression lib/commcare/xpath lib/commcare/csql lib/codemirror components/builder/shared/__tests__/functionReferenceDoc.test.ts
+lib/agent/authoring
 lib/doc lib/commcare/validator
 lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts lib/case-store/sql/__tests__/compilePredicate.harness.postgres.test.ts
 lib/case-store/sql/__tests__/compilePredicate.relationReads.harness.postgres.test.ts
