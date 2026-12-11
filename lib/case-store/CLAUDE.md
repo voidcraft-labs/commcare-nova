@@ -715,7 +715,9 @@ statement shares. A Search reads the plain tables, never the overlay (a device
 patch with a Search population is refused); the one read that holds both is
 a Search result's Details (`store.ts::withDetailPopulation`), whose sealed
 results are declared over the restore's overlay handle, so the searching
-worker's hold (`searchPopulationHeldBy`) reads the device's cases by key too.
+worker's hold (`searchPopulationHeldBy`) reads the device's cases by key too;
+`deviceRestorePlan.postgres.test.ts` holds each repeated scan of the patch in
+that read to the rows under one key.
 
 **The restore closure walks round by round, reading each round's edges by
 key.** `sql/compileRestoreScope.ts` walks the graph as HQ's own `livequery`

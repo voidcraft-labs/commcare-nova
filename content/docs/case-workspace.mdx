@@ -219,8 +219,12 @@ A **Device list** condition that uses `random()` or `uuid()` draws a new value
 on every check, so each time the list loads it can show different cases. When a worker
 chooses a case, Web Apps checks it against the condition again and may answer
 **Could not select case**, while Android opens the case the list showed.
-Preview follows the platform you choose. To keep the list steady, you can
-filter on a case property instead.
+Preview follows the platform you choose. CommCare reads some parts of a
+condition more than once, such as the center of a distance test or the
+selection a choice test checks, and draws again at each read. Preview draws as
+often, so a list whose distance test reads a center it can't use stops as a
+phone stops it. To keep the list steady, you can filter on a case property
+instead.
 
 A **Device list** condition that uses `sleep()` keeps the cases its value
 chooses, and a phone waits before it checks each case, so the list takes longer

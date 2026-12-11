@@ -22,7 +22,7 @@
  * A draw is drawn once for each time Core evaluates a printed call of it, and
  * the wire prints some operands more than once (`fromExpression.ts`), so a
  * draw there is drawn as often as the device reaches its prints. These are
- * every such arm:
+ * every such arm, each with what the case store does there:
  *
  * - `in`'s left side, once in each value's equality, and `between`'s, once
  *   in each bound's comparison. The case store compiles a draw in each arm
@@ -40,15 +40,24 @@
  *   `metersBound`, in order. The case store tests a draw of its own in each
  *   (`compilePredicate.ts::drawnUnitFactor`).
  * - A `within-distance` center, eight times: the shape and range checks of
- *   `geopoint.ts::validGeopointCenter` and both comparisons of `distance()`.
- *   The case store reads it once.
+ *   `geopoint.ts::validGeopointCenter` and both comparisons of `distance()`,
+ *   in one conjunction. The case store tests a draw of its own at each print
+ *   a device reaches, in order, and fails the list where a print fails on a
+ *   device (`compilePredicate.ts::drawnCenterWithin`).
+ * - A calculated selection of `multi-select-contains`, once in each value's
+ *   `selected(P, v)`. The case store tests a draw of its own for each value
+ *   (`compilePredicate.ts::compileMultiSelectContains`).
  * - The text of a moment Core parses (`instant.ts`: `instantMicros`,
  *   `deviceInstantText`, `blankGuard`, `coercedTextInstant`), printed once
- *   for each field the parse reads. The case store reads it once.
+ *   for each field the parse reads. The case store reads it once, so it does
+ *   not yet draw as a device does here.
  * - The values ahead of a node-set a `coalesce` hands to `sum`
  *   (`emptyRows.ts::guardNodeSetConsumer`), printed in the guard and in the
- *   call. The case store reads them once.
+ *   call. No slot the case store evaluates holds `sum` where it holds a
+ *   draw (`__tests__/caseRowDraws.test.ts`), so the store never meets one.
  *
+ * Some prints a draw meets once: a `within-distance` radius, `number(<d>)`,
+ * which the case store binds once (`compilePredicate.ts::compileDistanceMeters`).
  * `is-blank` spelled `present-and-not-empty` prints its value in `count()`
  * and in `string()`, but Core's `count` refuses a value that is no node-set,
  * so a draw there fails before its second print. A related count's `where`
