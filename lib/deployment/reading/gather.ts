@@ -1567,6 +1567,7 @@ async function gatherFromHqWith(
 	}
 
 	const draft = first.draft;
+	/* A first bring-in offers every platform the app's content runs on. */
 	const choiceFixtures = await readChoiceFixtures(
 		creds,
 		data,
@@ -1574,6 +1575,7 @@ async function gatherFromHqWith(
 		draft,
 		scratch,
 		cancel,
+		PLATFORMS,
 	);
 	if ("success" in choiceFixtures) {
 		const index = choiceFixtures.invalidFixtureIndex;

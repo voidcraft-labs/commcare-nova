@@ -1687,6 +1687,8 @@ async function computeWith(
 			]),
 		);
 	const reads = projectDataReadsOf(data, nowFirst);
+	/* The review offers the platforms the app runs on now, so it reads and
+	 * judges the lookup choices of those platforms alone. */
 	const observed = await readChoiceFixtures(
 		creds,
 		data,
@@ -1694,7 +1696,7 @@ async function computeWith(
 		nowFirst.draft,
 		scratch,
 		cancel,
-		fetched.head.doc.appSettings.runsOnlyOn,
+		declaredBy(fetched.head.doc.appSettings.runsOnlyOn),
 	);
 	if ("success" in observed) {
 		const index = observed.invalidFixtureIndex;

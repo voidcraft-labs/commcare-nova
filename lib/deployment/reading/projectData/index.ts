@@ -40,6 +40,7 @@ import {
 import { type BlueprintDoc, orderedLocationProperties } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
+import type { Platform } from "@/lib/domain/platforms";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { hqManagedTagRefusal } from "@/lib/lookup/constants";
 import {
@@ -128,6 +129,10 @@ export interface ReadingProjectData {
 	 * Held for this reading; the Project inventory keeps its own provenance. */
 	readonly sourceWorkerFixtures?: ReadonlyMap<string, GlobalChoiceFixture>;
 	readonly sourceIndices?: ReadonlyMap<string, ReadonlySet<string>>;
+	/** The platforms whose declaration candidates `choiceFixtures.ts::readChoiceFixtures`
+	 * read lookup indexes for: the only candidates `readingLookupDeclarations`
+	 * judges and offers. Absent until that read has run. */
+	readonly choicePlatforms?: readonly Platform[];
 	readonly suiteDetails?: import("@/lib/commcare/reader/types").ReaderInput["suiteDetails"];
 	readonly sourceProjectFactories?: import("@/lib/commcare/reader/types").ReaderInput["sourceProjectFactories"];
 	readonly sourceSearchIndexingAvailable?: boolean;
@@ -856,7 +861,8 @@ function unrepresentableCellFindings(
  * (`table-choice-filter-unverified`), and choices that depend on an index
  * CommCare HQ refused to show (`cannot-read-worker-data`). Choices that depend
  * on an index no read showed are no fact of the app: the reading reads the
- * index of every table this project space manages that a choice needs
+ * index of every table this project space manages that a choice needs on
+ * each platform it judges, and judges no other platform
  * (`choiceFixtures.ts::readChoiceFixtures`), a table Nova manages holds its
  * indexes, and the review withdraws `use-project` wherever the Project's
  * table as it stands would raise one (`review.ts::projectDataReview`), so one
@@ -951,7 +957,7 @@ function tableChoicesUnusable(
 		}
 		if (error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED")
 			throw new Error(
-				"A question's choices depend on a lookup index the reading never read. The reading reads the index of every table its project space manages that a choice needs, a table Nova manages holds its indexes, and the review withdraws the Project's table where it would raise this. Look at projectData/choiceFixtures.ts::readChoiceFixtures and projectData/review.ts::projectDataReview.",
+				"A question's choices depend on a lookup index the reading never read. The reading reads the index of every table its project space manages that a choice needs on each platform it judges, a table Nova manages holds its indexes, and the review withdraws the Project's table where it would raise this. Look at projectData/choiceFixtures.ts::readChoiceFixtures and projectData/review.ts::projectDataReview.",
 			);
 		const reported = [...lookupLexicalSlots(table)].find(
 			(slot) =>
