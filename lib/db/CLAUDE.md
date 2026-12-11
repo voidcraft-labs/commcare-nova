@@ -367,6 +367,16 @@ app instead. The rule lives once, in
 orchestrator's finished branch, by
 `materializeGenesis.ts::readMaterializedGenesisReceipt`, and by the stream route,
 which answers `reload` without parsing a row behind the baseline.
+An operator scan that has to read history behind a baseline (the HQ case-key
+scan in `scripts/lib/keyedCaseOrigin*.ts`) reads it through
+`canonicalMutationFold.ts::foldReadableAppChangeHistory`: the same strict
+envelope, mutation and document parsers, one stored change at a time, stopping
+at the first baseline document or stored change this release refuses and
+answering where. It is never a reader for an old stored shape: the caller
+treats the rest of that segment as evidence it lacks and reports the claim
+that needs it. A publish that needs the document an installation still runs
+reads it through the deployment's certified comparison instead
+(`lib/deployment/previousInstallation.ts`).
 The operator must touch the locked root and all entity rows in the same
 transaction; snapshot, digest, Project and marker checks still apply. Runtime
 grants remain read-only. Adding another baseline identity needs new DDL.
