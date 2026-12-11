@@ -2,6 +2,6 @@
 components/builder/shared components/builder/case-list-config components/builder/project-data
 lib/agent/authoring
 lib/agent/tools lib/mcp lib/doc
-app/api/projects lib/deployment/__tests__/managedLookupObservation.postgres.test.ts
+app/api/projects lib/deployment/__tests__/managedLookupObservation.postgres.test.ts lib/deployment/__tests__/managedDataActionFailures.test.ts
 lib/commcare/reader
 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
