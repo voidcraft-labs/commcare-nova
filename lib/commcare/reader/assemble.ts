@@ -133,6 +133,7 @@ import {
 	sourceImageLocales,
 	withReadCaseImageFiles,
 } from "./caseList/imageOverrides";
+import { lookupResultFormulasAsKeys } from "./caseList/index";
 import {
 	implicitOrderRuleIsAbsent,
 	orderPrioritiesAsRead,
@@ -1292,6 +1293,15 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		id: "flag-interval-thresholds-as-read",
 		kind: "one-wire",
 		apply: flagIntervalThresholdsAsRead,
+	},
+	{
+		/** An Android lookup's result key written as a formula whose print is a compact key (the
+		 *  case's id, or one text property of the row, either between fixed texts), and that
+		 *  compact key: both print one `lookup_field_template`, and the reader returns the compact
+		 *  key (`caseList/index.ts::lookupResultFormulasAsKeys`). */
+		id: "lookup-result-formulas-are-their-keys",
+		kind: "one-wire",
+		apply: lookupResultFormulasAsKeys,
 	},
 	{
 		/** A list whose short detail's fields join other columns of the long detail than their own,

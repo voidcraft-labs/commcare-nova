@@ -46,11 +46,14 @@ import {
 	type CaseListRewrites,
 	projectCaseListForHq,
 } from "../../hqJson/caseList";
-import { HqXPath, hqXPathText } from "../../hqJson/xpath";
+import { HqXPath, hqXPath, hqXPathText } from "../../hqJson/xpath";
 import { hqOfferedChildCaseTypes } from "../../hqOfferedChildTypes";
 import { listIconActionIssue } from "../../listIconAction";
 import type { LookupWireNaming } from "../../lookup/naming";
-import { deviceLookupExtraFormulaWire } from "../../suite/case-list/deviceLookup";
+import {
+	deviceLookupExtraFormulaWire,
+	deviceLookupResultFormulaWire,
+} from "../../suite/case-list/deviceLookup";
 import {
 	inlineResultPropertyColumnSupported,
 	inlineResultPropertyPlacementsSupported,
@@ -99,6 +102,8 @@ import {
 	DETAIL_CLAIMS,
 	displayNames,
 	dormantFormContextSource,
+	type LookupResultKey,
+	lookupResultKey,
 	readCaseDetails,
 	readColumnVia,
 	sameState,
@@ -1339,7 +1344,10 @@ function refuseTabChildTypesNoFormAdds(
  * is that text (`deviceLookup.ts::deviceLookupArgumentRows`); where the publish prints the value
  * otherwise (a rewrite the reading withheld and recorded, such as a comparison of moments,
  * `instant-comparison`), CommCare HQ holds Nova's print afterwards, and a reading of it saves
- * that print. The reading keeps the print, so it is the document its own re-read gives.
+ * that print. The reading keeps the print, so it is the document its own re-read gives. A
+ * spelling that is Nova's print byte for byte says nothing the value does not, so the reading
+ * holds none there, as for a fixed or a worker value (`details.ts::textDeviceLookup`), and a
+ * value Nova wrote with no saved spelling reads back with none.
  */
 function lookupValueSpellingsAsPrinted(
 	doc: BlueprintDoc,
@@ -1355,7 +1363,9 @@ function lookupValueSpellingsAsPrinted(
 		return doc;
 	const expressions = moduleExpressionContexts(doc, moduleUuid, naming);
 	const datumId = caseListStepDatumId(doc, moduleUuid, "chainId");
-	const printed = new Map<Uuid, string>();
+	/** Each spelling to hold in place of the saved one; undefined where Nova's print is the
+	 *  saved text itself. */
+	const printed = new Map<Uuid, string | undefined>();
 	for (const extra of lookup.extras) {
 		if (!("formula" in extra) || extra.savedSpelling === undefined) continue;
 		const text = serializeWire(
@@ -1369,15 +1379,62 @@ function lookupValueSpellingsAsPrinted(
 			),
 			{ target: "hq-json", interpolation: "none" },
 		).text;
-		if (!sameXPathText(extra.savedSpelling, text))
+		if (extra.savedSpelling === text) printed.set(extra.uuid, undefined);
+		else if (!sameXPathText(extra.savedSpelling, text))
 			printed.set(extra.uuid, text);
 	}
 	if (printed.size === 0) return doc;
 	return withCandidate(doc, (draft) => {
 		for (const extra of draft.modules[moduleUuid]?.caseListConfig?.deviceLookup
 			?.extras ?? []) {
-			const text = "formula" in extra ? printed.get(extra.uuid) : undefined;
-			if (text !== undefined && "formula" in extra) extra.savedSpelling = text;
+			if (!("formula" in extra) || !printed.has(extra.uuid)) continue;
+			const text = printed.get(extra.uuid);
+			if (text === undefined) delete extra.savedSpelling;
+			else extra.savedSpelling = text;
+		}
+	});
+}
+
+/**
+ * The reader's canonical choice between a lookup's result key written as a formula whose print
+ * is a compact key (the case's id, or one text property of the row, either between fixed texts)
+ * and that compact key: both print the same `lookup_field_template`, and the reader returns the
+ * compact key (`details.ts::lookupResultKey`). `doc` with each such formula made its key; `doc`
+ * itself where no list holds one.
+ */
+export function lookupResultFormulasAsKeys(doc: BlueprintDoc): BlueprintDoc {
+	const keys = new Map<Uuid, LookupResultKey>();
+	for (const moduleUuid of doc.moduleOrder) {
+		const lookup = doc.modules[moduleUuid]?.caseListConfig?.deviceLookup;
+		if (
+			lookup?.resultFormula === undefined ||
+			lookup.resultHeading === undefined
+		)
+			continue;
+		const printed = hqXPathText(
+			hqXPath(
+				deviceLookupResultFormulaWire(
+					lookup.resultFormula,
+					moduleExpressionContexts(doc, moduleUuid, undefined),
+					"hq-json",
+					undefined,
+					caseListStepDatumId(doc, moduleUuid, "chainId"),
+				),
+			),
+		);
+		const key = lookupResultKey(printed);
+		if (key !== undefined) keys.set(moduleUuid, key);
+	}
+	if (keys.size === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const [moduleUuid, key] of keys) {
+			const lookup = draft.modules[moduleUuid]?.caseListConfig?.deviceLookup;
+			if (lookup === undefined) continue;
+			delete lookup.resultFormula;
+			if (key.resultProperty !== undefined)
+				lookup.resultProperty = key.resultProperty;
+			if (key.resultKeyAffixes !== undefined)
+				lookup.resultKeyAffixes = key.resultKeyAffixes;
 		}
 	});
 }

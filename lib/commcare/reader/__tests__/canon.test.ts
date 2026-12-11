@@ -1503,6 +1503,29 @@ const PAIRS: readonly Pair[] = [
 			]),
 	},
 	{
+		id: "lookup-result-formulas-are-their-keys",
+		name: "an Android lookup keyed by a formula of one text property of the row",
+		other: () =>
+			patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name"),
+					plainColumn(uuid(2), "notes", "Notes"),
+				],
+				{
+					list: {
+						deviceLookup: {
+							action: "org.nova.proof.CASE_LOOKUP",
+							label: "Find a patient",
+							responses: ["first"],
+							resultHeading: "Confidence",
+							resultFormula: term(prop("patient", "notes")),
+							extras: [{ name: "mode", value: "scan" }],
+						},
+					},
+				},
+			),
+	},
+	{
 		id: "flag-interval-thresholds-as-read",
 		name: "a column flagged past a year, 365.25 days, which are twelve months",
 		other: () =>

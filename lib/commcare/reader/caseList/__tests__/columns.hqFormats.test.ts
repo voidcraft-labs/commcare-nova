@@ -10,6 +10,7 @@ import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { detailLanguageValue, NEW_APP_SETTINGS } from "@/lib/domain";
 import { builtinIconRef } from "@/lib/domain/builtinIcons";
+import { concat, literal, prop, term, today } from "@/lib/domain/expression";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import {
 	lookupColumnIdSchema,
@@ -30,7 +31,7 @@ import { serializeXml } from "../../../serializeXml";
 import { buildShortDetail } from "../../../suite/case-list/shortDetail";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
-import { assembleDocument } from "../../assemble";
+import { assembleDocument, READER_CANONICAL_CHOICES } from "../../assemble";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readProjectionInputs } from "../../projectionInputs";
@@ -1280,6 +1281,114 @@ describe("a detail's persistence switches", () => {
 });
 
 describe("a detail's callout and tabs", () => {
+	// Nova's own lookup values read back as Nova wrote them: a saved spelling
+	// is held only where HQ's text differs from Nova's print of the value.
+	it("reads a calculated lookup value Nova wrote back with no saved spelling", async () => {
+		const extras = [
+			{ name: "mode", uuid: uuid(3), formula: today() },
+			{
+				name: "visit",
+				uuid: uuid(4),
+				formula: concat(today(), term(literal("-v"))),
+			},
+		];
+		const doc = patients([plainColumn(uuid(1), "case_name", "Name")], {
+			list: {
+				deviceLookup: {
+					action: "org.nova.proof.CASE_LOOKUP",
+					label: "Find a visit",
+					responses: ["first"],
+					evaluateExtras: true,
+					extras,
+				},
+			},
+		});
+		const reading = await readLists(doc);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).deviceLookup?.extras).toEqual(
+			extras.map(({ name, formula }) => ({
+				name,
+				uuid: expect.any(String),
+				formula,
+			})),
+		);
+	});
+
+	// A result key Nova writes as a formula of one property of the row prints
+	// the bytes the compact key prints, and reads back as that key.
+	it.each([
+		["a property of the row", () => term(prop("patient", "notes"))],
+		[
+			"a property of the row between fixed texts",
+			() =>
+				concat(
+					term(literal("Key: ")),
+					term(prop("patient", "notes")),
+					term(literal("-v1")),
+				),
+		],
+	])(
+		"reads a lookup result formula of %s back as its compact key",
+		async (_name, formula) => {
+			const doc = patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name"),
+					plainColumn(uuid(2), "notes", "Notes"),
+				],
+				{
+					list: {
+						deviceLookup: {
+							action: "org.nova.proof.CASE_LOOKUP",
+							label: "Find a visit",
+							responses: ["first"],
+							resultHeading: "Confidence",
+							resultFormula: formula(),
+							extras: [{ name: "mode", value: "scan" }],
+						},
+					},
+				},
+			);
+			const reading = await readLists(doc);
+			expect(closedCodes(reading)).toEqual([]);
+			const read = listOf(reading).deviceLookup;
+			// The reader returns the compact key that prints the same bytes
+			// (`lookup-result-formulas-are-their-keys`).
+			const canonical = READER_CANONICAL_CHOICES.reduce(
+				(current, choice) => choice.apply(current),
+				doc,
+			);
+			const want =
+				canonical.modules[canonical.moduleOrder[0] as string]?.caseListConfig
+					?.deviceLookup;
+			expect(want?.resultFormula).toBeUndefined();
+			expect({
+				resultFormula: read?.resultFormula,
+				resultProperty: read?.resultProperty,
+				resultKeyAffixes: read?.resultKeyAffixes,
+			}).toEqual({
+				resultFormula: want?.resultFormula,
+				resultProperty: want?.resultProperty,
+				resultKeyAffixes: want?.resultKeyAffixes,
+			});
+		},
+	);
+
+	it("keeps a calculated lookup value's saved spelling where it differs from Nova's print", async () => {
+		const reading = await readDetails((short) => {
+			Object.assign(short, {
+				lookup_enabled: true,
+				lookup_action: "org.nova.proof.CASE_LOOKUP",
+				lookup_name: "Find a visit",
+				lookup_extras: [{ key: "mode", value: "today( )" }],
+				lookup_responses: [{ key: "first" }],
+			});
+		}, false);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).deviceLookup?.extras).toEqual([
+			expect.objectContaining({ name: "mode", savedSpelling: "today( )" }),
+		]);
+	});
+
 	it("brings in fixed text lookup extras and keeps fallback response order", async () => {
 		const savedSpelling = `concat("Worker", "'s ", '"visit"')`;
 		const reading = await readDetails((short) => {
@@ -1673,8 +1782,12 @@ describe("a detail's callout and tabs", () => {
 				name: "mode",
 				uuid: expect.any(String),
 				formula: { kind: value.startsWith("(") ? "term" : "arith" },
-				savedSpelling: value,
 			});
+			// A saved spelling is held where it is not Nova's print of the
+			// value byte for byte.
+			expect(extra && "savedSpelling" in extra && extra.savedSpelling).toBe(
+				value === "2147483647 + 1" ? false : value,
+			);
 		} else {
 			const [left, right] = value.split("+").map(Number);
 			expect(extra).toEqual({
