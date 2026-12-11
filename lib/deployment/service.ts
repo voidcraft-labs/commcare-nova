@@ -6149,7 +6149,15 @@ async function compareWithHq(
 			target: existing.deployment,
 			heldPaths: exportIdentityOf(head.blueprint, identity).heldMediaPaths,
 		});
-		if (manifest === null) return { kind: "changed-in-hq" };
+		/* Every file a saved document references is a ready file of its
+		 * Project (the commit's media admission,
+		 * `canonicalCommitKernel.ts::replaceExactMediaReferencesForApp`), so a
+		 * file the manifest lacks is Nova's own fault. It is no change made in
+		 * CommCare HQ, and is never answered as one. */
+		if (manifest === null)
+			throw new Error(
+				"A file this app's saved document references did not resolve in its Project, so Nova could not compare the app's files with CommCare HQ's. Look at lib/deployment/projectedMedia.ts::projectedTargetMedia and the media admission in lib/db/canonicalCommitKernel.ts.",
+			);
 		const published = publishedMediaFiles(manifest);
 		const removed = removedHqFiles(normalized.normalized, {
 			published,
