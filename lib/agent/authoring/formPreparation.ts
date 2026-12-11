@@ -40,6 +40,7 @@ import {
 	formLinkSelectionName,
 	isSearchChoiceSlot,
 	type ModuleExpressionSlotRef,
+	type RelationPath,
 } from "@/lib/domain/expression/types";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 import { TEXT_KEYPADS } from "@/lib/domain/fields/text";
@@ -55,6 +56,7 @@ import {
 import { catalogFieldDefaults } from "../contentProcessing";
 import type { ToolInvocationContext } from "../workspace/types";
 import { AuthoringInputError } from "./errors";
+import { parseQueryRelationship } from "./queryExpressions";
 import type { AuthoringPath } from "./schema";
 import { printAuthoringText } from "./text";
 
@@ -308,6 +310,20 @@ function withPendingCaseListRegistration(
 	};
 }
 
+/** A Search field's `via` as the declaration holds it. The input is still
+ *  authored text here (`ancestor('parent')`), read before the input's values
+ *  are decoded, so it is read with the same relationship parser. Text that
+ *  does not read is left out: decoding the input refuses it in its own words. */
+function pendingRelationship(via: unknown): RelationPath | undefined {
+	if (typeof via !== "string") return via as RelationPath | undefined;
+	try {
+		return parseQueryRelationship(via);
+	} catch (error) {
+		if (error instanceof AuthoringInputError) return undefined;
+		throw error;
+	}
+}
+
 /** Make only the declarations a Search formula needs. The shared input
  * schema and commit gate still validate the complete edited fields. */
 function pendingSearchChoiceSlots(
@@ -379,7 +395,7 @@ function pendingSearchChoiceSlots(
 			...(raw.kind === "simple" && {
 				property: raw.property,
 				matching: raw.matching,
-				via: raw.via,
+				via: pendingRelationship(raw.via),
 				mode: raw.mode,
 			}),
 			...(raw.kind === "advanced" && { predicate: { kind: "match-all" } }),
