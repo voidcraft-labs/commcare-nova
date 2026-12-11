@@ -21,8 +21,22 @@ import { describe, expect, it } from "vitest";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc, CalculatedSort } from "@/lib/domain";
-import { eq, literal, prop, term } from "@/lib/domain/expression/builders";
+import {
+	type BlueprintDoc,
+	type CalculatedSort,
+	type PlatformFeatureId,
+	platformFeatureUses,
+} from "@/lib/domain";
+import {
+	and,
+	eq,
+	gt,
+	literal,
+	lt,
+	now,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { holdFixture, U } from "./placementHoldFixture";
 
@@ -99,6 +113,7 @@ describe("sleep() in a case list on a menu without Search", () => {
 		["a test of each case", sleep(term(literal(250)), ADULT)],
 		["a wait read from the case", sleep(AGE, ADULT)],
 		["a blank wait", sleep(term(literal("")), ADULT)],
+		["a wait that is no number", sleep(term(literal("soon")), ADULT)],
 		[
 			"a negative wait, which fails as the device does",
 			sleep(term(literal(-1)), ADULT),
@@ -117,6 +132,8 @@ describe("sleep() in a case list on a menu without Search", () => {
 	it.each([
 		["a case's value", sleep(term(literal(250)), AGE)],
 		["a wait read from the case", sleep(AGE, AGE)],
+		// Core reads it as a wait of 0 (`FunctionUtils.toInt`).
+		["a wait that is no number", sleep(term(literal("soon")), AGE)],
 	] satisfies [string, Expression][])(
 		"holds %s as the order",
 		(_shape, expression) => {
@@ -154,5 +171,44 @@ describe("sleep() in a case list on a menu with Search", () => {
 				"sleep() waits before it gives each case's value. Nova holds that in a list's order only on a menu without Search. You can remove it from this formula.",
 			),
 		]);
+	});
+});
+
+// What Nova lists as differing by platform (`platformUses.ts`). The notes of
+// `sleep()` and of `random()` and `uuid()` describe form logic, which Web
+// Apps works out again each time the worker answers a question; a list's
+// filter and order run once for each case as the list loads on both
+// platforms, so those notes would be false there. The plausible failure: the
+// notes listed for a menu whose only `sleep()` is in its list. The `now()`
+// control shows the same filter and order are walked.
+describe("what differs by platform for sleep() in a case list", () => {
+	const from = base(false);
+	const RANDOM: Expression = { kind: "call", fn: "random", args: [] };
+	const uses = (doc: BlueprintDoc, feature: PlatformFeatureId) =>
+		platformFeatureUses(doc, { features: new Set([feature]) }).map(
+			(use) => use.site,
+		);
+	const control = (expression: Expression) => gt(expression, term(literal(0)));
+
+	it("names no form logic note for the filter", () => {
+		const doc = withFilter(
+			from,
+			and(
+				sleep(term(literal(250)), ADULT),
+				control(now()),
+				lt(RANDOM, term(literal(0.5))),
+			),
+		);
+		expect(uses(doc, "now")).toHaveLength(1);
+		expect(uses(doc, "pause")).toEqual([]);
+		expect(uses(doc, "random-and-unique-id")).toEqual([]);
+	});
+
+	it("names no form logic note for the order", () => {
+		expect(uses(withSort(from, control(now())), "now")).toHaveLength(1);
+		expect(
+			uses(withSort(from, sleep(term(literal(250)), AGE)), "pause"),
+		).toEqual([]);
+		expect(uses(withSort(from, RANDOM), "random-and-unique-id")).toEqual([]);
 	});
 });
