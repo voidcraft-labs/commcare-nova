@@ -367,29 +367,9 @@ app instead. The rule lives once, in
 orchestrator's finished branch, by
 `materializeGenesis.ts::readMaterializedGenesisReceipt`, and by the stream route,
 which answers `reload` without parsing a row behind the baseline.
-An operator scan that has to read history behind a baseline (the HQ case-key
-scan in `scripts/lib/keyedCaseOrigin*.ts`) reads it through
-`canonicalMutationFold.ts::foldReadableAppChangeHistory`: the same strict
-envelope, mutation and document parsers, one stored change at a time, stopping
-at the first baseline document or stored change this release refuses and
-answering where. A caller's baseline projection runs before the strict
-document parse and says a document is in a shape it cannot read by throwing
-`UnreadableBaselineShapeError`; any other error it throws (a document of
-another app) still stops the read. The fold itself is never a reader for an
-old stored shape: the caller treats the rest of that segment as evidence it
-lacks and reports the claim that needs it. The one-off case-key scan carries
-two readers of earlier shapes of its own, outside the fold:
-`keyedCaseOriginHistory.ts::projectKeyedCaseHistory`, its baseline
-projection, converts a document in the released Connect shape through the
-cutover's own conversion (`releasedConnectShape.mjs::convert`) before the
-strict parse, and `keyedCaseOriginRepair.ts::findHistoricScopes` reads only
-the identity fields of a keyed create (form, operation and case type) from
-each earlier fold baseline's `forms` through a loose schema, so a prefix or
-member it cannot find in readable history can still be found there; a
-baseline whose forms do not carry those fields is a gap, and a claim still
-unfound beside a gap is reported, never guessed. A publish that needs the document an installation still runs
-reads it through the deployment's certified comparison instead
-(`lib/deployment/previousInstallation.ts`).
+A publish that needs the document an installation still runs, where that
+document stands behind the baseline, reads it through the deployment's
+certified comparison (`lib/deployment/previousInstallation.ts`).
 The operator must touch the locked root and all entity rows in the same
 transaction; snapshot, digest, Project and marker checks still apply. Runtime
 grants remain read-only. Adding another baseline identity needs new DDL.

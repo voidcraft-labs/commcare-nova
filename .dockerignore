@@ -61,10 +61,6 @@ scripts/lib/*
 !scripts/lib/main.ts
 !scripts/lib/schemaDrift.ts
 !scripts/lib/schemaDriftMigration.ts
-!scripts/lib/keyedCaseOriginScan.ts
-!scripts/migrations/
-scripts/migrations/*
-!scripts/migrations/step7-keyed-cases.ts
 
 # BuildKit's named cache context is supplied separately from the source tree.
 .nova-build-cache

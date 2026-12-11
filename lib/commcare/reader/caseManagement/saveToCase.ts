@@ -808,7 +808,7 @@ function literalOf(text: string | undefined): string | undefined {
  * case type grammar, is the type the builder then refuses
  * (`saveToCase.js::case_type.validationFunc`), whatever the saved label.
  */
-export function createTypeLabel(
+function createTypeLabel(
 	saved: string | undefined,
 	calculate: string | undefined,
 ): string | undefined {
@@ -819,7 +819,7 @@ export function createTypeLabel(
 	return node.value === "" ? saved : node.value;
 }
 
-export function readFixedCaseType(
+function readFixedCaseType(
 	text: string | undefined,
 ): CaseTypeCalculation | undefined {
 	const node = parse(text);
@@ -2024,7 +2024,7 @@ function hasCalculatedCreateTypeGuard(
 	);
 }
 
-export function bindReadsCalculatedCaseType(
+function bindReadsCalculatedCaseType(
 	calculate: string | undefined,
 	from: readonly string[],
 	to: readonly string[],
@@ -3711,10 +3711,7 @@ function serializeForm(expr: WireExpr): string {
  *  id is one of `ids`: its base name (`generatedBaseName`), or that base with
  *  the suffix the allocator takes past a sibling of that name. Test 4 then
  *  holds the guard to the one the emitter writes for its operation. */
-export function isGeneratedCaseGuardName(
-	name: string,
-	operationId: string,
-): boolean {
+function isGeneratedCaseGuardName(name: string, operationId: string): boolean {
 	return GUARD_KINDS.some((kind) =>
 		isAllocatedName(name, generatedBaseName("guard", operationId, kind)),
 	);

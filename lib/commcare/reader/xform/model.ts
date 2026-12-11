@@ -358,7 +358,7 @@ export function readNodePath(
  *  hold: a plugin of the form builder names the nodes of its block with them
  *  (`/data/balance[@type='b']/entry/@quantity`). Undefined where the steps, read past their
  *  predicates, reach no node the tree refused. */
-export function refusalBesidePredicates(
+function refusalBesidePredicates(
 	text: string,
 	tree: DataTree,
 ): NodeRefusal | undefined {

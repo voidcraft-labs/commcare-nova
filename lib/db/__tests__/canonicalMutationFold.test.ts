@@ -5,11 +5,7 @@ import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import { MutationWireCanonicalityError } from "@/lib/doc/mutationAdmission";
 import { proseText } from "@/lib/domain/prose";
 import type { LookupRevision } from "@/lib/lookup/types";
-import {
-	foldReadableAppChangeHistory,
-	replayCanonicalAppChangeSuffix,
-	UnreadableBaselineShapeError,
-} from "../canonicalMutationFold";
+import { replayCanonicalAppChangeSuffix } from "../canonicalMutationFold";
 
 const SOURCE_PROJECT = "project-source";
 const DESTINATION_PROJECT = "project-destination";
@@ -289,116 +285,5 @@ describe("replayCanonicalAppChangeSuffix", () => {
 				suffix: [row(final, [{ kind: "setAppName", name: "Cannot advance" }])],
 			}),
 		).toThrow(/cannot advance/);
-	});
-});
-
-describe("foldReadableAppChangeHistory", () => {
-	const readable = (name: string) => [{ kind: "setAppName", name }];
-	/** A large stored batch an earlier release wrote: its 24th mutation is
-	 * a retired kind today's admission refuses. */
-	const earlierRelease = Array.from({ length: 40 }, (_, index) =>
-		index === 23
-			? { kind: "setConnectType", connectType: "learn" }
-			: { kind: "setAppName", name: "Earlier" },
-	);
-	const history = (
-		suffix: ReturnType<typeof row>[],
-		overrides: Partial<Parameters<typeof foldReadableAppChangeHistory>[0]> = {},
-	) => ({
-		baselineSnapshotText: JSON.stringify(BASELINE),
-		baselineSeq: "4",
-		baselineProjectId: SOURCE_PROJECT,
-		targetSeq: String(4 + suffix.length),
-		suffix,
-		...overrides,
-	});
-
-	it("observes every readable state and stops at the first stored edit it refuses", () => {
-		const names: string[] = [];
-		const outcome = foldReadableAppChangeHistory(
-			history([
-				row("5", readable("Read first")),
-				row("6", earlierRelease),
-				row("7", readable("Never read")),
-			]),
-			{ observe: (doc) => names.push(doc.appName) },
-		);
-		expect(outcome).toEqual({
-			kind: "unreadable",
-			at: {
-				seq: 6,
-				part: "change",
-				mutationIndex: 23,
-				mutationKind: "setConnectType",
-			},
-		});
-		expect(names).toEqual(["Original", "Read first"]);
-	});
-
-	it("names no kind that is not a plain word", () => {
-		const outcome = foldReadableAppChangeHistory(
-			history([row("5", [{ kind: "set app/name <b>", name: "x" }])]),
-		);
-		expect(outcome).toEqual({
-			kind: "unreadable",
-			at: { seq: 5, part: "change", mutationIndex: 0 },
-		});
-	});
-
-	it("stops at a fold baseline document this release refuses", () => {
-		const outcome = foldReadableAppChangeHistory(
-			history([row("5", readable("Never read"))], {
-				baselineSnapshotText: JSON.stringify({
-					...BASELINE,
-					connectType: "learn",
-				}),
-			}),
-		);
-		expect(outcome).toEqual({
-			kind: "unreadable",
-			at: { seq: 4, part: "snapshot", mutationIndex: null },
-		});
-	});
-
-	it("treats a baseline document its projection cannot read as unreadable, and stops on any other projection error", () => {
-		const unreadable = foldReadableAppChangeHistory(
-			history([row("5", readable("Never read"))]),
-			{
-				projectBaseline: () => {
-					throw new UnreadableBaselineShapeError("an older shape");
-				},
-			},
-		);
-		expect(unreadable).toEqual({
-			kind: "unreadable",
-			at: { seq: 4, part: "snapshot", mutationIndex: null },
-		});
-		expect(() =>
-			foldReadableAppChangeHistory(history([row("5", readable("x"))]), {
-				projectBaseline: () => {
-					throw new Error("a different app");
-				},
-			}),
-		).toThrow("a different app");
-	});
-
-	it("reads a readable segment to its target like the bounded fold", () => {
-		const outcome = foldReadableAppChangeHistory(
-			history([row("5", readable("Renamed"))]),
-		);
-		expect(outcome).toMatchObject({
-			kind: "read",
-			result: { headSeq: "5", projectId: SOURCE_PROJECT },
-		});
-		if (outcome.kind === "read")
-			expect(outcome.result.snapshot.appName).toBe("Renamed");
-	});
-
-	it("still throws on a gap in the sequence, which is no matter of dialect", () => {
-		expect(() =>
-			foldReadableAppChangeHistory(
-				history([row("6", readable("Out of order"))], { targetSeq: "6" }),
-			),
-		).toThrow("not contiguous");
 	});
 });
