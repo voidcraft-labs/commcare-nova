@@ -533,9 +533,7 @@ describe("filling a hidden field from an address picker", () => {
 		expect(next.addressReceiver).toEqual(receiver);
 		// The gate asks this of the row only while it searches for blank.
 		if (next.kind !== "simple") throw new Error("The row stays simple.");
-		expect(
-			searchForBlankRefusal({ ...next, allowBlank: true }, [picker, next]),
-		).toBeDefined();
+		expect(searchForBlankRefusal(next, [picker, next])).toBeDefined();
 	});
 
 	it.each([
