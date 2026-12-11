@@ -5763,7 +5763,17 @@ describe("named installations on a destination", () => {
 			expect((await publish(doc)).landed).toBe(true);
 			// A cutover's fold baseline lands after the publication, and no
 			// certified comparison carries the publication across it.
-			await writeHorizonOverSavedApp(h.db(), APP);
+			const horizon = await writeHorizonOverSavedApp(h.db(), APP);
+			const published = await readAppBaseline(SCOPE, TARGET);
+			expect(
+				published && published.origin !== "unread"
+					? {
+							origin: published.origin,
+							behind: (published.novaRevision ?? horizon) < horizon,
+							certified: published.foldBinding !== undefined,
+						}
+					: published,
+			).toEqual({ origin: "push", behind: true, certified: false });
 			const desired = await commitGuardedBatchProposal({
 				appId: APP,
 				expectedProjectId: PROJECT,
@@ -5791,19 +5801,21 @@ describe("named installations on a destination", () => {
 			const author = await managedPublisher(
 				hydratePersistedBlueprint(desired.committedDoc),
 			);
-			const sends = requests(peer).filter((p) => p.startsWith("POST ")).length;
+			const before = requests(peer).length;
 			request(peer, SOURCE)
 				.reply(200, raw("source-after-create-then-update"))
 				.persist();
 			const outcome = await author.publish(undefined, desired.seq);
 			// The person gets the sentence and the way forward, not the
-			// invariant error a fold through earlier history would throw.
-			expect(refusal(outcome).failure.message).toContain(
-				"Nova needs the app’s previous published languages to prepare this change.",
-			);
-			expect(
-				requests(peer).filter((p) => p.startsWith("POST ")).length - sends,
-			).toBe(0);
+			// invariant error a fold through earlier history would throw, and
+			// HQ is sent nothing.
+			const later = requests(peer).slice(before);
+			expect({ message: refusal(outcome).failure.message, later }).toEqual({
+				message: expect.stringContaining(
+					"Nova needs the app’s previous published languages to prepare this change.",
+				),
+				later: later.filter((line) => !line.startsWith("POST ")),
+			});
 		});
 	});
 	it("creates a profile on the shell, verifies its assigned key, and only records the final app after the complete map is read back", async () => {
