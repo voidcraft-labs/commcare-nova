@@ -1264,7 +1264,13 @@ describe("engine → builder → executor acceptance", () => {
 						path: ["nova_operations", "record_date"],
 					},
 					writes: [
-						{ property: "date_opened", value: term(formField(note)) },
+						// A text question saved to the opening day is held only as the
+						// reading of CommCare HQ's Save to Case block marks it.
+						{
+							property: "date_opened",
+							reservedName: true,
+							value: term(formField(note)),
+						},
 						{ property: "op_status", value: term(literal("Reviewed")) },
 					],
 				},
