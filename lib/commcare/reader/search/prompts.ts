@@ -521,8 +521,9 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}allow-blank-value-on-a-hidden-prompt`,
 		"schema:CaseSearchProperty.allow_blank_value",
 	),
-	/** `allow_blank_value` on a shown prompt named `owner_id` without `exclude`: HQ refuses the
-	 *  blank sent beside an owner (`readPrompt`). */
+	/** `allow_blank_value` on a prompt named `owner_id` without `exclude` that sends its blank: a
+	 *  shown one, or a hidden one with choices an address picker's box ticks. HQ refuses the blank
+	 *  sent beside an owner (`readPrompt`). */
 	allowBlankOwner: refuse(
 		`${S}allow-blank-value-on-a-prompt-named-owner-id`,
 		"schema:CaseSearchProperty.allow_blank_value",
@@ -1495,6 +1496,17 @@ export function readSearchPrompts(
 				: [];
 		}),
 	);
+	// The pickers whose own box a worker can tick in Web Apps: a shown one that offers it.
+	const blankPickers = new Set(
+		prompts.filter(canReadAddressPrompt).flatMap((prompt) => {
+			const name = prompt.peek("name");
+			return typeof name === "string" &&
+				prompt.peek("allow_blank_value") === true &&
+				prompt.peek("hidden") !== true
+				? [name]
+				: [];
+		}),
+	);
 	const receiverDuplicates = addressReceiverDuplicates(prompts, sourceNames);
 	const canonicalReceivers = canonicalAddressReceivers(prompts, sourceNames);
 	const occupiedNames = new Set(
@@ -1551,6 +1563,7 @@ export function readSearchPrompts(
 			canonicalReceivers.get(prompt),
 			occupiedNames,
 			savedNames,
+			blankPickers,
 		);
 		if (reading !== undefined)
 			out.push(
@@ -1802,6 +1815,7 @@ function readPrompt(
 	canonicalReceiver: string | undefined,
 	occupiedNames: Set<string>,
 	savedNames: ReadonlyMap<string, string>,
+	blankPickers: ReadonlySet<string>,
 ): PromptReading | undefined {
 	const stored = prompt.peek("name");
 	const name = typeof stored === "string" ? stored : "";
@@ -2140,11 +2154,27 @@ function readPrompt(
 	let hiddenRefused = false;
 	let addressRefused: Finding | undefined;
 	const allowsBlank = prompt.used("allow_blank_value");
-	// A shown `owner_id` prompt without `exclude` reaches HQ as the owner filter, which refuses any
+	// An `owner_id` prompt without `exclude` reaches HQ as the owner filter, which refuses any
 	// second value (`case_search/models.py::SearchCriteria._validate_multiple_terms`), so a ticked
 	// box beside an answer stops the search ("Multiple values are only supported for simple text
-	// and range searches"), while the box alone searches every owner.
-	if (allowsBlank && !address && !hidden && !exclude && name === "owner_id")
+	// and range searches"), while the box alone searches every owner. A shown prompt has its own
+	// box. A hidden one sends its blank only where an address picker's box ticks it and it draws
+	// again, which only a prompt with choices does (`hiddenSearchFieldSendsBlank`): Web Apps ticks
+	// every prompt whose receive topic is the picker's name (`query.js::toggleBlankSearch`).
+	const ownItemset = prompt.peek("itemset");
+	const blankReachesHidden =
+		isJsonObject(ownItemset) &&
+		typeof ownItemset.nodeset === "string" &&
+		ownItemset.nodeset !== "" &&
+		typeof sourceReceiver === "string" &&
+		blankPickers.has(sourceReceiver.split("-", 1)[0] ?? "");
+	if (
+		allowsBlank &&
+		!address &&
+		(!hidden || blankReachesHidden) &&
+		!exclude &&
+		name === "owner_id"
+	)
 		refuseWith("allow_blank_value", P.allowBlankOwner);
 	if (hidden && checked) {
 		hiddenRefused = true;

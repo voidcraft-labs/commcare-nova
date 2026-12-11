@@ -272,7 +272,11 @@ describe("search for blank admission", () => {
 				},
 			],
 		];
-		it.each(receivers)(
+		// A part a picker clears fills a text field alone (the domain holds no
+		// choice field that receives one).
+		it.each(
+			receivers.filter(([, receiver]) => receiver.kind !== "address-clear"),
+		)(
 			"refuses a choice owner that cannot carry the blank when it receives %s",
 			(_, receiver) => {
 				expect(agree(owner(receiver, "select"))).toBeDefined();

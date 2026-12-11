@@ -539,8 +539,10 @@ describe("filling a hidden field from an address picker", () => {
 	});
 
 	it.each([
-		["a hidden text owner, whose box never shows the tick", () =>
-			hiddenRow("owner_id", "project-space")],
+		[
+			"a hidden text owner, whose box never shows the tick",
+			() => hiddenRow("owner_id", "project-space"),
+		],
 		["a hidden field that can search for blank", () => hiddenRow("village")],
 	] as const)("keeps Also find blank on %s", (_, make) => {
 		const row = make();

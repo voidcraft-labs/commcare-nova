@@ -660,7 +660,11 @@ If an address picker has a blank checkbox, ticking it leaves receiving answers
 as they are. If the worker cleared the picker first, ticking the box can restore
 the last address label without filling the receiving fields again. A receiving
 choice field can show its blank box as checked when another answer refreshes it.
-Preview follows the same sequence.
+A hidden receiving field searches for blank only if it's a choice field, because
+only its choices refresh. A hidden text field always sends its answer alone.
+Because CommCare HQ stops a search that sends a blank beside a case owner, a
+hidden owner choice field that a picker's box can tick can't use **Also find
+blank**. Preview follows the same sequence.
 A text field brought in from CommCare HQ may clear when a worker picks or clears its linked address. Nova keeps this behavior when the saved selector refers to a part the address does not supply. On Android, workers enter the linked fields themselves.
 An address field can have a starting calculation, including one brought in from CommCare HQ. In Web Apps, Search calculations can read that value as the screen opens. The picker opens blank. When the worker searches from the screen, Web Apps sends the receiving fields’ answers and leaves the address out. Android skips the address field and its starting calculation.
 When you remove an address field, Nova shows the fields that fill from it.

@@ -1871,6 +1871,13 @@ def _prompt(name, **fields):
     return {"doc_type": "CaseSearchProperty", "name": name, **fields}
 
 
+# A Search prompt's choice list, which Formplayer sends the client as ``itemsetChoices`` (``QueryResponseBean``).
+OWNER_CHOICES = {
+    "doc_type": "Itemset", "instance_id": "item-list:owners",
+    "nodeset": "instance('item-list:owners')/owners_list/owners", "label": "name", "value": "id", "sort": "name",
+}
+
+
 def _default(prop, value=None):
     entry = {"doc_type": "DefaultCaseSearchProperty", "property": prop}
     return entry if value is None else {**entry, "defaultValue": value}
@@ -5132,6 +5139,37 @@ def _search_and_menus():
             accepted(
                 "app",
                 search(_search_module(properties=[_prompt("dob", allow_blank_value=True)])),
+                "schema:CaseSearchProperty.allow_blank_value",
+                f"{prompts}/allow_blank_value",
+            ),
+            # A hidden owner an address picker's box ticks sends the blank once it draws again, which a prompt
+            # with choices does after each answer (``query.js::notifyFieldChange``), and a text prompt never does.
+            refused(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("owner_id", hidden=True, allow_blank_value=True, receiver_expression="home-region",
+                            input_="select1", itemset=OWNER_CHOICES),
+                    _prompt("home", appearance="address", exclude=True, allow_blank_value=True),
+                ])),
+                "schema:CaseSearchProperty.allow_blank_value",
+                f"{prompts}/allow_blank_value",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("owner_id", hidden=True, allow_blank_value=True, receiver_expression="home-region"),
+                    _prompt("home", appearance="address", exclude=True, allow_blank_value=True),
+                ])),
+                "schema:CaseSearchProperty.allow_blank_value",
+                f"{prompts}/allow_blank_value",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("owner_id", hidden=True, allow_blank_value=True, receiver_expression="home-region",
+                            input_="select1", itemset=OWNER_CHOICES),
+                    _prompt("home", appearance="address", exclude=True),
+                ])),
                 "schema:CaseSearchProperty.allow_blank_value",
                 f"{prompts}/allow_blank_value",
             ),

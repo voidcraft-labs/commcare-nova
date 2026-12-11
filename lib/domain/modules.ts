@@ -3544,12 +3544,9 @@ export function projectSpaceMatchingFits(
  * (`SearchCriteria._validate_multiple_terms`), so a blank sent with an owner
  * stops the search.
  *
- * A field Web Apps does not draw has no box of its own: it searches for blank
- * only when an address picker's box ticks it, which Web Apps does for every
- * field whose receive topic is the picker's name
- * (`query.js::toggleBlankSearch`), so the rule applies to a hidden field only
- * where `searchAddressMatchesBlankPicker` finds such a picker in `inputs`,
- * the menu's whole Search field list.
+ * A field Web Apps does not draw sends a blank only where
+ * `hiddenSearchFieldSendsBlank` says so, so the rule applies to a hidden
+ * field only there.
  *
  * Returns the reason a shape is refused, or `undefined` when it can. Shared
  * by the commit gate and the builder so the builder never offers a choice the
@@ -3569,14 +3566,7 @@ export function searchForBlankRefusal(
 	>,
 	inputs: readonly SearchInputDef[],
 ): string | undefined {
-	// A hidden checkbox cannot add a term unless an address picker toggles it.
-	const receiver = input.addressReceiver;
-	if (
-		input.hidden &&
-		!searchAddressReceiverSources(receiver).some((source) =>
-			searchAddressMatchesBlankPicker(receiver, inputs, source),
-		)
-	)
+	if (input.hidden && !hiddenSearchFieldSendsBlank(input, inputs))
 		return undefined;
 	if (input.matching === "project-space" && parentPathSearchKey(input))
 		return undefined;
@@ -3596,6 +3586,40 @@ export function searchForBlankRefusal(
 	if (mode !== "exact" && mode !== "range")
 		return "Searching for blank works with exact matching or a date range.";
 	return undefined;
+}
+
+/**
+ * Whether Web Apps can send a blank for a Search field it does not draw.
+ *
+ * The field has no box a worker can reach, and Web Apps sends what each
+ * field's own box shows (`query.js::getEncodedValue` reads the checkbox, not
+ * the model). An address picker's own box, where the worker can see it, sets
+ * the blank on the model of every field whose receive topic is the picker's
+ * name (`query.js::toggleBlankSearch`), and the field's box shows it only once
+ * the field draws again. A field with choices draws again after each answer
+ * Formplayer checks (`notifyFieldChange` redraws every field whose answer
+ * carries `itemsetChoices`, which Formplayer sends for each prompt with an
+ * itemset: `QueryResponseBean`). Any other field draws again only when its
+ * error changes, and a hidden field has no requirement or check to fail
+ * (`hiddenSearchFieldRefusal`), so its box stays clear and Web Apps never
+ * sends its blank. Android shows no box anywhere.
+ */
+export function hiddenSearchFieldSendsBlank(
+	input: Pick<SimpleSearchInputDef, "type" | "addressReceiver">,
+	inputs: readonly SearchInputDef[],
+): boolean {
+	if (!isSelectSearchInputType(input.type)) return false;
+	return inputs.some(
+		(picker) =>
+			picker.kind === "address" &&
+			picker.allowBlank === true &&
+			picker.hidden !== true &&
+			searchAddressMatchesBlankPicker(
+				input.addressReceiver,
+				inputs,
+				picker.uuid,
+			),
+	);
 }
 
 /**

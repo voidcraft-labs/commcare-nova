@@ -731,8 +731,9 @@ export function recoverAnchoredProperty(
  * field now leaves the bare prompt for, or a property under another name,
  * turns it off in the same edit, so the Builder never offers a replacement the
  * gate refuses. `inputs` is the menu's Search field list, which says whether
- * an address picker ticks a hidden field's box. `removed` says the search for blank was turned off, which the
- * confirmation names.
+ * an address picker's box ticks a hidden field's (`hiddenSearchFieldSendsBlank`).
+ * `removed` says the search for blank was turned off, which the confirmation
+ * names.
  */
 export function withSearchForBlankItCanCarry(
 	row: SimpleSearchInputDef,
@@ -752,10 +753,11 @@ export function withSearchForBlankItCanCarry(
 
 /**
  * `row` filled by `receiver`, the address parts a picker of the menu writes
- * into it, or by none. On a hidden field the picker's box ticks the field's
- * own search for blank, so where the field's search can't carry a blank
- * (`searchForBlankRefusal`), Also find blank turns off in the same edit and
- * `searchForBlankRemoved` says so for the confirmation.
+ * into it, or by none. On a hidden choice field the picker's own box ticks the
+ * field's search for blank (`hiddenSearchFieldSendsBlank`), so where the
+ * field's search can't carry a blank (`searchForBlankRefusal`), Also find
+ * blank turns off in the same edit and `searchForBlankRemoved` says so for the
+ * confirmation.
  */
 export function withAddressReceiver(
 	row: VisibleSearchInputDef,

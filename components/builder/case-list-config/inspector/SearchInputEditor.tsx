@@ -1521,8 +1521,9 @@ function VisibleSearchInputEditor({
 								onChange(next);
 								return;
 							}
-							// A picker ticks a hidden field's search for blank, which
-							// this field's search can't carry: name the change first.
+							// A picker's box ticks a hidden choice field's search for
+							// blank (`hiddenSearchFieldSendsBlank`), which this field's
+							// search can't carry: name the change first.
 							const reason =
 								value.kind === "simple"
 									? searchForBlankRefusal(
@@ -1537,7 +1538,7 @@ function VisibleSearchInputEditor({
 								focus: "address",
 								title: "Fill this field from the address?",
 								description: [
-									"Also find blank will be turned off, because the address picker ticks it on this hidden field.",
+									"Also find blank will be turned off. In Web Apps, the address picker's own Also find blank box ticks it on this hidden choice field once its choices refresh.",
 									...(reason === undefined ? [] : [reason]),
 									"You can undo this change.",
 								].join(" "),
@@ -2721,7 +2722,8 @@ function visibleSlotsOf(value: VisibleSearchInputDef): {
 }
 
 /** `value` with `patch` applied. `inputs` is the menu's Search field list,
- *  which says whether an address picker ticks a hidden field's box. */
+ *  which says whether an address picker's box ticks a hidden field's
+ *  (`hiddenSearchFieldSendsBlank`). */
 function rebuildRow(
 	value: SimpleSearchInputDef,
 	patch: RowPatch,

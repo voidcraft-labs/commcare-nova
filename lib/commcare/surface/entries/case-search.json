@@ -4156,7 +4156,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`allow_blank_value` on a shown prompt named `owner_id` without `exclude`",
+		"item": "`allow_blank_value` on a prompt named `owner_id` without `exclude` that sends its blank: a shown prompt, or a `hidden` prompt with choices that a shown address picker's blank box ticks",
 		"surfaceKeys": ["schema:CaseSearchProperty.allow_blank_value"],
 		"valueClass": "on-a-prompt-named-owner-id",
 		"disposition": "REFUSED",
