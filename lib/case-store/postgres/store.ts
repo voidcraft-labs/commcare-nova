@@ -2798,7 +2798,6 @@ export class PostgresCaseStore implements CaseStore {
 					rows: withSnapshotDecimals(rows, propertyTypes),
 					indices,
 					propertyTypes,
-					...(rows.length > 0 && { legacyTimeTagsKnown: true }),
 				};
 			}, true);
 		return this.rereadOnRestoreOrderChange(read);
@@ -2815,7 +2814,6 @@ export class PostgresCaseStore implements CaseStore {
 				rows: [],
 				indices: [],
 				propertyTypes: {},
-				legacyTimeTagsKnown: true,
 			};
 		return this.dataTransaction(
 			(trx) =>
@@ -3092,7 +3090,6 @@ export class PostgresCaseStore implements CaseStore {
 				rows: [],
 				indices: [],
 				propertyTypes: {},
-				legacyTimeTagsKnown: true,
 			};
 		const caseRead = args.caseRead ?? trx;
 		const caseRows = caseRead
@@ -3166,7 +3163,6 @@ export class PostgresCaseStore implements CaseStore {
 			rows: withSnapshotDecimals(rows, propertyTypes),
 			indices,
 			propertyTypes,
-			legacyTimeTagsKnown: true,
 		};
 	}
 
@@ -4465,7 +4461,6 @@ export class PostgresCaseStore implements CaseStore {
 				caseDatabasePatch: {
 					...patch,
 					rows: markUnrestoredCaseRows(patch, restored),
-					...(patch.rows.length > 0 && { legacyTimeTagsKnown: true }),
 				},
 			};
 			if (args.webActivity !== undefined)

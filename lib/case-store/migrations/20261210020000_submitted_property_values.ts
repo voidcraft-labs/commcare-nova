@@ -27,6 +27,15 @@ const conversions = previous.map((before) => ({
 	},
 }));
 
+// Both spellings of a Time declaration: the one this migration replaces and
+// the one it writes, so a count after the cutover reads the same properties.
+const timeDeclarations = conversions
+	.filter(({ before }) => before.format === "time")
+	.flatMap(({ before, after }) => [before, after]);
+// The spellings the live case rule below tags: a clock with `Z` or an offset.
+const taggedClock =
+	/^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$/i;
+
 interface CaseTables {
 	readonly declarations: string;
 	readonly records: string;
@@ -137,7 +146,198 @@ export async function up<DB>(db: Kysely<DB>) {
 			from tags where c.app_id = tags.app_id and c.case_id = tags.case_id
 		`.execute(db);
 	}
+	await retainedSnapshotClocks(db, "tag");
 	await convert(db, false);
+}
+
+/** The Time properties of each case type an app declares in `table`. */
+async function declaredClocks<DB>(
+	db: Kysely<DB>,
+	table: string,
+	appId: string,
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+	const found = await sql<{ case_type: string; name: string }>`
+		select s.case_type, p.name
+		from ${sql.table(table)} s
+		cross join lateral jsonb_each(s.schema->'properties') as p(name, declaration)
+		where s.app_id = ${appId} and jsonb_typeof(s.schema->'properties') = 'object'
+			and p.declaration in (
+				select value from jsonb_array_elements(${JSON.stringify(timeDeclarations)}::jsonb)
+			)
+	`.execute(db);
+	const declared = new Map<string, Set<string>>();
+	for (const { case_type, name } of found.rows)
+		declared.set(case_type, (declared.get(case_type) ?? new Set()).add(name));
+	return declared;
+}
+
+type SnapshotClocks = "tag" | "count-untagged" | "count-tagged" | "untag";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Walk every device case snapshot `value` holds (an object with `rows` and
+ * `indices`), whatever screen, history entry or pending frame holds it, and
+ * settle the clocks of its rows exactly where the live case rule above
+ * does: a `Z` or offset clock under a property the snapshot's own stored
+ * types (`propertyTypes`), else the store's declarations, read as Time.
+ * `tag` records each untagged one in the row's `legacy_time_tags`, as a live
+ * case row holds it, and `untag` removes every row's tags, which the
+ * previous reader does not know; each answers how many it changed. The
+ * counts say how many such clocks are untagged, or tagged with their text.
+ */
+function settleSnapshotClocks(
+	value: unknown,
+	declared: ReadonlyMap<string, ReadonlySet<string>>,
+	mode: SnapshotClocks,
+): { readonly value: unknown; readonly clocks: number } {
+	let clocks = 0;
+	const walk = (node: unknown): unknown => {
+		if (Array.isArray(node)) return node.map(walk);
+		if (!isRecord(node)) return node;
+		const snapshot = Array.isArray(node.rows) && Array.isArray(node.indices);
+		const walked: Record<string, unknown> = Object.fromEntries(
+			Object.entries(node).map(([key, child]) => [
+				key,
+				snapshot && key === "rows" ? child : walk(child),
+			]),
+		);
+		if (!snapshot || !Array.isArray(node.rows)) return walked;
+		const types = isRecord(node.propertyTypes) ? node.propertyTypes : {};
+		walked.rows = node.rows.map((row: unknown) => {
+			if (!isRecord(row) || !isRecord(row.properties)) return row;
+			const caseType = typeof row.case_type === "string" ? row.case_type : "";
+			const stored = isRecord(types[caseType]) ? types[caseType] : undefined;
+			const tags = isRecord(row.legacy_time_tags) ? row.legacy_time_tags : {};
+			if (mode === "untag") {
+				if (row.legacy_time_tags === undefined) return row;
+				clocks += Object.keys(tags).length;
+				const { legacy_time_tags: _tags, ...untagged } = row;
+				return untagged;
+			}
+			const added: Record<string, string> = {};
+			for (const [key, text] of Object.entries(row.properties)) {
+				const type =
+					stored?.[key] ??
+					(declared.get(caseType)?.has(key) ? "time" : undefined);
+				if (
+					type !== "time" ||
+					typeof text !== "string" ||
+					!taggedClock.test(text)
+				)
+					continue;
+				if (tags[key] === undefined) {
+					if (mode === "count-untagged") clocks += 1;
+					if (mode === "tag") added[key] = text;
+				} else if (mode === "count-tagged" && tags[key] === text) clocks += 1;
+			}
+			if (mode === "tag") clocks += Object.keys(added).length;
+			return Object.keys(added).length === 0
+				? row
+				: { ...row, legacy_time_tags: { ...tags, ...added } };
+		});
+		return walked;
+	};
+	return { value: walk(value), clocks };
+}
+
+/**
+ * The device snapshots Nova keeps beyond the live store: each submission
+ * receipt's case patch (`form_submission_intents.result`, read again when the
+ * same entry is submitted again) and each live App Test's worker sessions
+ * (`app_test_sessions.state`), read against the declarations of the store
+ * their cases come from: the live store, or the App Test's own namespace.
+ * Every one held at the cutover was written before it, so each clock in it
+ * is settled here as the live rows' are, and no reader tells an earlier
+ * snapshot from a later one. `tag` and `untag` write each changed snapshot
+ * back.
+ */
+async function retainedSnapshotClocks<DB>(
+	db: Kysely<DB>,
+	mode: SnapshotClocks,
+): Promise<number> {
+	const write = mode === "tag" || mode === "untag";
+	let clocks = 0;
+	const declarations = new Map<
+		string,
+		ReadonlyMap<string, ReadonlySet<string>>
+	>();
+	const declaredIn = async (table: string, appId: string) => {
+		const key = JSON.stringify([table, appId]);
+		const known = declarations.get(key);
+		if (known) return known;
+		const found = await declaredClocks(db, table, appId);
+		declarations.set(key, found);
+		return found;
+	};
+	let receipt: readonly string[] | null = null;
+	for (;;) {
+		const page = await sql<{
+			app_id: string;
+			project_id: string;
+			created_by: string;
+			entry_key: string;
+			result: Record<string, unknown>;
+		}>`
+			select app_id, project_id, created_by, entry_key, result
+			from public.form_submission_intents
+			where jsonb_typeof(result->'caseDatabasePatch'->'rows') = 'array'
+				and (${receipt === null}::boolean
+					or (app_id, project_id, created_by, entry_key) > (
+						${receipt?.[0] ?? ""}::text, ${receipt?.[1] ?? ""}::text,
+						${receipt?.[2] ?? ""}::text, ${receipt?.[3] ?? ""}::text))
+			order by app_id, project_id, created_by, entry_key
+			limit 256`.execute(db);
+		for (const row of page.rows) {
+			const settled = settleSnapshotClocks(
+				row.result,
+				await declaredIn("public.case_type_schemas", row.app_id),
+				mode,
+			);
+			clocks += settled.clocks;
+			if (write && settled.clocks > 0)
+				await sql`
+					update public.form_submission_intents
+					set result = ${JSON.stringify(settled.value)}::jsonb
+					where app_id = ${row.app_id} and project_id = ${row.project_id}
+						and created_by = ${row.created_by} and entry_key = ${row.entry_key}
+				`.execute(db);
+		}
+		if (page.rows.length < 256) break;
+		const last = page.rows[page.rows.length - 1];
+		receipt = [last.app_id, last.project_id, last.created_by, last.entry_key];
+	}
+	const sessions = await sql<{
+		id: string;
+		app_id: string;
+		state: Record<string, unknown>;
+		declarations: string | null;
+	}>`
+		select test.id, test.app_id, test.state,
+			to_regclass(format('%I.case_type_schemas', 'nova_app_test_' || replace(test.id::text, '-', '')))::text as declarations
+		from public.app_test_sessions test
+		where test.disposed_at is null
+		order by test.id`.execute(db);
+	for (const session of sessions.rows) {
+		const settled = settleSnapshotClocks(
+			session.state,
+			await declaredIn(
+				session.declarations ?? "public.case_type_schemas",
+				session.app_id,
+			),
+			mode,
+		);
+		clocks += settled.clocks;
+		if (write && settled.clocks > 0)
+			await sql`
+				update public.app_test_sessions
+				set state = ${JSON.stringify(settled.value)}::jsonb
+				where id = ${session.id}::uuid
+			`.execute(db);
+	}
+	return clocks;
 }
 
 /** Read-only checkpoint inventory. Old schemas, including retired ones, may
@@ -222,20 +422,41 @@ async function inventory<DB>(
 	return result.rows[0];
 }
 
+/** Whether this migration's columns are in place: the cutover has run. */
+async function cutoverApplied<DB>(
+	db: Kysely<DB>,
+	records: string,
+): Promise<boolean> {
+	const found = await sql<{ applied: boolean }>`
+		select exists (
+			select 1 from pg_attribute where attrelid = to_regclass(${records})
+				and attname = 'legacy_time_tags' and not attisdropped
+		) as applied
+	`.execute(db);
+	return found.rows[0].applied;
+}
+
 /** A receipt or worker test may still carry a new value after the live
- * case has changed. An older renderer cannot continue that device state. */
-async function retainedRuntimeClocks<DB>(db: Kysely<DB>): Promise<number> {
+ * case has changed. An older renderer cannot continue that device state.
+ * Before the cutover every retained snapshot was written by that renderer,
+ * and the cutover settles each one's clocks (`retainedSnapshotClocks`), so
+ * after it an untagged clock is a new value. */
+async function retainedRuntimeClocks<DB>(
+	db: Kysely<DB>,
+	cutover: boolean,
+): Promise<number> {
+	if (!cutover) return 0;
 	const found = await sql<{ count: number }>`
 		with device_snapshots as (
 			select intent.result->'caseDatabasePatch' as snapshot
 			from public.form_submission_intents intent
 			join public.apps app on app.id = intent.app_id and app.project_id = intent.project_id
-			where intent.result->'caseDatabasePatch'->>'legacyTimeTagsKnown' = 'true'
+			where jsonb_typeof(intent.result->'caseDatabasePatch'->'rows') = 'array'
 			union all
 			select retained.snapshot
 			from public.app_test_sessions test
 			cross join lateral jsonb_path_query(
-				test.state, 'strict $.** ? (@.type() == "object" && @.legacyTimeTagsKnown == true && @.rows.type() == "array")'
+				test.state, 'strict $.** ? (@.type() == "object" && @.rows.type() == "array" && @.indices.type() == "array")'
 			) retained(snapshot)
 			where test.disposed_at is null and test.expires_at > statement_timestamp()
 		)
@@ -339,7 +560,12 @@ export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 		for (const key of Object.keys(totals) as (keyof typeof totals)[])
 			totals[key] += count[key];
 	}
-	const retainedDeviceStates = await retainedRuntimeClocks(db);
+	const cutover = await cutoverApplied(db, tables[0].records);
+	const retainedDeviceStates = await retainedRuntimeClocks(db, cutover);
+	const retainedSnapshotClockCount = await retainedSnapshotClocks(
+		db,
+		cutover ? "count-tagged" : "count-untagged",
+	);
 	let oldWriterIncompatible = 0;
 	for (const tablesInSchema of tables)
 		oldWriterIncompatible += await oldWriterIncompatibleRows(
@@ -349,6 +575,7 @@ export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 	return {
 		...totals,
 		retained_device_states: retainedDeviceStates,
+		retained_snapshot_clocks: retainedSnapshotClockCount,
 		old_writer_incompatible_rows: oldWriterIncompatible,
 		requires_new_reader: totals.requires_new_reader + retainedDeviceStates,
 		test_namespaces: tables.length - 1,
@@ -363,6 +590,7 @@ export async function down<DB>(db: Kysely<DB>) {
 			"Saved case values require forward recovery or restoration of the cutover checkpoint.",
 		);
 	await convert(db, true);
+	await retainedSnapshotClocks(db, "untag");
 	for (const { records, parked } of await caseTables(db)) {
 		await sql`alter table ${sql.table(records)} drop column if exists legacy_time_tags`.execute(
 			db,

@@ -1,8 +1,12 @@
 import { type Kysely, sql } from "kysely";
 import { beforeEach, expect, test } from "vitest";
 import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
+import { restoreAppTestState } from "@/lib/preview/app-tests/retainedState";
 import { castAnswerText } from "@/lib/preview/engine/answerCast";
-import { restoredLegacyWallClock } from "../../restoredCaseValue";
+import {
+	restoredCaseValue,
+	restoredLegacyWallClock,
+} from "../../restoredCaseValue";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
 import { makeCaseRow } from "../../sql/__tests__/setup";
 import type { Database } from "../../sql/database";
@@ -365,7 +369,6 @@ test("requires the new reader for retained worker clocks after the live case is 
 	const testId = "ce9af6b9-de4d-4a22-9ce4-a0208bb1d257";
 	const previousText = "10:00:00.000Z";
 	const deviceState = {
-		legacyTimeTagsKnown: true,
 		propertyTypes: { person: { answer: "time", note: "text" } },
 		rows: [
 			{
@@ -425,6 +428,139 @@ test("requires the new reader for retained worker clocks after the live case is 
 		requires_new_reader: 0,
 	});
 }, 20_000);
+
+test("settles the clocks of retained receipts and App Test sessions at the cutover", async () => {
+	const db = database();
+	const app = "app-test";
+	const project = "project-test";
+	const testId = "6f0c2d55-0c43-4f0e-9a3e-2f7b7c1d9a10";
+	const namespace = "nova_app_test_6f0c2d550c434f0e9a3e2f7b7c1d9a10";
+	const clock = "07:00:00.000Z";
+	const previous = {
+		type: "object",
+		additionalProperties: false,
+		properties: {
+			arrival: { type: "string", format: "time" },
+			note: { type: "string" },
+		},
+	};
+	await sql`select public.nova_create_app_test_namespace(${testId}::uuid)`.execute(
+		db,
+	);
+	await sql`insert into ${sql.table(`${namespace}.apps`)} (id,owner,project_id,app_name,app_name_lower)
+		values (${app},${project},${project},'App Test','app test')`.execute(db);
+	await sql`insert into ${sql.table(`${namespace}.case_type_schemas`)} (app_id,case_type,schema,synced_seq)
+		values (${app},'visit',${JSON.stringify(previous)}::jsonb,1)`.execute(db);
+	const visit = (properties: Record<string, string>) => ({
+		case_id: "visit-1",
+		app_id: app,
+		case_type: "visit",
+		owner_id: "worker",
+		status: "open",
+		opened_on: null,
+		modified_on: null,
+		closed_on: null,
+		case_name: "Visit",
+		external_id: null,
+		parent_case_id: null,
+		properties,
+	});
+	/* Saved before the cutover: no row carries a tag. The worker's device
+	 * snapshot names no stored types, so the App Test's own declarations
+	 * decide its clock; the form's entry snapshot and the receipt name
+	 * theirs. A bare clock and a `Z` text that is no Time stay as they are. */
+	const saved = visit({ arrival: clock, note: clock });
+	const entryCases = {
+		rows: [visit({ arrival: clock, note: "07:00:00.000" })],
+		indices: [],
+		propertyTypes: { visit: { arrival: "time", note: "text" } },
+	};
+	const state = {
+		primarySessionId: "primary",
+		sessionOrder: ["primary"],
+		sessions: {
+			primary: {
+				language: "en",
+				platform: "web-apps",
+				androidDeviceId: "install",
+				personaUuid: null,
+				screen: { kind: "form", entryCases },
+				history: [],
+				selections: {},
+				deviceCases: { rows: [saved], indices: [] },
+			},
+		},
+	};
+	await sql`insert into public.app_test_sessions
+		(id, app_id, project_id, created_by, request_id, request_digest, blueprint_seq,
+		 blueprint_digest, runtime_version, snapshot, state)
+		values (${testId}::uuid, ${app}, ${project}, 'worker', 'request', 'digest', 1,
+		 'digest', 21, '{}'::jsonb, ${JSON.stringify(state)}::jsonb)`.execute(db);
+	await sql`insert into public.form_submission_intents
+		(app_id, project_id, created_by, entry_key, form_uuid, app_mutation_seq, request_digest, result)
+		values (${app}, ${project}, 'worker', 'entry', '65eb5bd2-5e15-4a02-afc8-aab7384e2ddf', 1, 'digest',
+		 ${JSON.stringify({ caseDatabasePatch: entryCases })}::jsonb)`.execute(db);
+	/* Left untagged, the cutover's reader would read each typed clock as an
+	 * explicit UTC one, and a rollback check counts them as new values. */
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		retained_device_states: 2,
+		retained_snapshot_clocks: 0,
+	});
+	await up(db);
+	const stored = async () => {
+		const session = await sql<{ state: Record<string, unknown> }>`
+			select state from public.app_test_sessions where id = ${testId}::uuid`.execute(
+			db,
+		);
+		const receipt = await sql<{
+			result: { caseDatabasePatch: typeof entryCases };
+		}>`select result from public.form_submission_intents where app_id = ${app}`.execute(
+			db,
+		);
+		return {
+			session: restoreAppTestState(session.rows[0].state).sessions.primary,
+			receipt: receipt.rows[0].result.caseDatabasePatch.rows[0],
+		};
+	};
+	const settled = await stored();
+	const tagged = { arrival: clock };
+	expect(settled.session.deviceCases.rows[0].legacy_time_tags).toEqual(tagged);
+	const entry = settled.session.screen;
+	if (entry.kind !== "form") throw new Error("Expected the form's entry.");
+	expect(entry.entryCases.rows[0].legacy_time_tags).toEqual(tagged);
+	expect(settled.receipt).toMatchObject({ legacy_time_tags: tagged });
+	// Each one reads the wall clock its worker was shown, as a live case does.
+	for (const row of [
+		settled.session.deviceCases.rows[0],
+		entry.entryCases.rows[0],
+	])
+		expect(restoredCaseValue(row, "arrival", row.properties.arrival)).toBe(
+			"07:00:00.000",
+		);
+	expect(
+		restoredCaseValue(
+			settled.session.deviceCases.rows[0],
+			"note",
+			settled.session.deviceCases.rows[0].properties.note,
+		),
+	).toBe(clock);
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		retained_device_states: 0,
+		retained_snapshot_clocks: 3,
+		requires_new_reader: 0,
+	});
+	// The reverse path leaves no tag the previous reader does not know.
+	await down(db);
+	const reversed = await stored();
+	expect(reversed.session.deviceCases.rows[0]).not.toHaveProperty(
+		"legacy_time_tags",
+	);
+	expect(reversed.receipt).not.toHaveProperty("legacy_time_tags");
+	await up(db);
+	expect((await stored()).session.deviceCases.rows[0].legacy_time_tags).toEqual(
+		tagged,
+	);
+}, 25_000);
 
 test("fences rollback when a native retype leaves values the preceding writer cannot edit", async () => {
 	const db = database();

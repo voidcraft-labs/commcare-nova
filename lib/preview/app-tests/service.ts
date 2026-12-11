@@ -356,7 +356,7 @@ export async function continueAppTest(
 		advance: async (tx, source, item) => {
 			let snapshot = source.snapshot as unknown as AppTestSnapshot;
 			const doc = hydratePersistedBlueprint(snapshot.blueprint);
-			const retained = restoreAppTestState(source.state, doc.caseTypes);
+			const retained = restoreAppTestState(source.state);
 			const authored = appTestActionItemSchema.parse(item);
 			await sql`SAVEPOINT app_test_action`.execute(tx);
 			try {

@@ -10075,7 +10075,6 @@ it.each([false, true])(
 			heldUpdate ? true : undefined,
 		);
 		expect(deviceCase?.deviceLocalOpenedOn).toBeUndefined();
-		expect(carried.projection.cases.legacyTimeTagsKnown).toBe(true);
 		const restored = restoreOpeningCases(carried.projection.cases);
 		const clocks = restored.rows.find((row) => row.case_id === caseId);
 		if (!clocks)

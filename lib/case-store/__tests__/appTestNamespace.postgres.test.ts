@@ -518,7 +518,6 @@ describe("isolated app-test submissions", () => {
 			rows: [],
 			indices: [],
 			propertyTypes: {},
-			legacyTimeTagsKnown: true,
 		});
 		const live = await sql<{
 			count: string;
