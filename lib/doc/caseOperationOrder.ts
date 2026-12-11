@@ -4,6 +4,7 @@ import type {
 	CasePlacement,
 	CaseTarget,
 	CaseWriteVia,
+	GuardKind,
 	TargetedCaseOperation,
 	Uuid,
 } from "@/lib/domain";
@@ -19,6 +20,7 @@ import {
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
 	moduleUuidOfForm,
+	operationGuardKinds,
 	orderedCaseOperations,
 	orderHeldCaseChangeSiblings,
 	skippedRetypeGuardType,
@@ -2312,6 +2314,59 @@ interface SubmittedCaseBlock {
 	/** The links a block of the operation's writes through `via` follows
 	 *  from the operation's case (`withCasesAbove`). */
 	readonly via?: CaseWriteVia;
+	/** A guard block of the operation (`withGuardBlocks`). */
+	readonly guard?: GuardKind;
+}
+
+/**
+ * `blocks` with each guard block a Save to Case change writes after its own
+ * block: an update-only block of the change's case that writes its type
+ * (`xform/caseOps.ts`, the guard loop after the operation's block).
+ */
+function withGuardBlocks(
+	blocks: readonly SubmittedCaseBlock[],
+	placementOf: (operation: CaseOperation) => CasePlacement | undefined,
+): SubmittedCaseBlock[] {
+	return blocks.flatMap((block) =>
+		block.via !== undefined ||
+		placementOf(block.operation)?.kind !== "save-to-case"
+			? [block]
+			: [
+					block,
+					...operationGuardKinds(block.operation).map((guard) => ({
+						...block,
+						guard,
+					})),
+				],
+	);
+}
+
+/** The type a guard block writes, where one expression or type names it
+ *  (the guard loop of `xform/caseOps.ts`). */
+function guardBlockType(
+	operation: CaseOperation,
+	guard: GuardKind,
+	moduleCaseType: string | undefined,
+): Expression | string | undefined {
+	const expression = guardTypeExpressionOf(operation, guard);
+	if (expression !== undefined) return expression;
+	const fixed = fixedRetypeGuardType(operation, guard);
+	if (fixed !== undefined) return fixed;
+	if (operation.action === "own") return moduleCaseType;
+	if (operation.action === "close") return operation.caseType;
+	if (operation.retypeCondition !== undefined) return undefined;
+	if (operation.retypeExpression !== undefined)
+		return operation.retypeExpression;
+	if (operation.retype !== undefined) return operation.retype;
+	if (operation.action === "create") {
+		if (operation.typeExpression !== undefined) return operation.typeExpression;
+		if (
+			operation.typeChoice !== undefined &&
+			!operation.typeChoice.reapplyPrimaryAtEnd
+		)
+			return undefined;
+	}
+	return operation.caseType;
 }
 
 /** The case a block changes: one an order proof names, or the case a link
@@ -2399,9 +2454,11 @@ function submittedCaseBlocks(
 }
 
 function serverBlockRank(
-	{ operation, via }: SubmittedCaseBlock,
+	{ operation, via, guard }: SubmittedCaseBlock,
 	formType: string | undefined,
 ): ServerBlockRank {
+	// A guard block holds a case id and an update of the case's type.
+	if (guard !== undefined) return "update";
 	// A block of writes through `via` is an update of the case it reaches
 	// (`XFormCaseBlock.make_parent_case_block`: a case id and an update).
 	if (via !== undefined) return "update";
@@ -2450,13 +2507,17 @@ function blockTarget(
 /** What one block sets of its case, with the value it sets where one
  *  expression or type names it. A block of writes through `via` sets only
  *  those writes of its link path. */
-function blockFacets({
-	operation,
-	via,
-}: SubmittedCaseBlock): ReadonlyMap<string, Expression | string | undefined> {
+function blockFacets(
+	{ operation, via, guard }: SubmittedCaseBlock,
+	moduleCaseType: string | undefined,
+): ReadonlyMap<string, Expression | string | undefined> {
 	const facets = new Map<string, Expression | string | undefined>();
 	const set = (facet: string, value: Expression | string | undefined) =>
 		facets.set(facet, facets.has(facet) ? undefined : value);
+	if (guard !== undefined) {
+		set("case_type", guardBlockType(operation, guard, moduleCaseType));
+		return facets;
+	}
 	if (via !== undefined) {
 		for (const write of operation.writes ?? []) {
 			if (write.via === undefined || !sameVia(write.via, via)) continue;
@@ -2533,6 +2594,9 @@ export function caseEffectOrderDifferences(
 	placements?: ReadonlyMap<Uuid, CasePlacement>,
 ): readonly CaseEffectOrderDifference[] {
 	const formType = doc.forms[formUuid]?.type;
+	const moduleUuid = moduleUuidOfForm(doc, formUuid);
+	const moduleCaseType =
+		moduleUuid === undefined ? undefined : doc.modules[moduleUuid]?.caseType;
 	const layout = caseEffectLayout(
 		doc,
 		formUuid,
@@ -2543,16 +2607,19 @@ export function caseEffectOrderDifferences(
 	);
 	const placementOf = (operation: CaseOperation) =>
 		placements?.get(operation.uuid) ?? operation.placement;
-	const blocks = withCasesAbove(
-		layout !== undefined &&
-			caseOperationsInLayout(layout).length === operations.length
-			? submittedCaseBlocks(layout, placementOf)
-			: caseOperationsInSubmissionOrder(doc, formUuid, operations).map(
-					(operation) => ({
-						operation,
-						repeats: operation.forEach ? [operation.forEach.repeat] : [],
-					}),
-				),
+	const blocks = withGuardBlocks(
+		withCasesAbove(
+			layout !== undefined &&
+				caseOperationsInLayout(layout).length === operations.length
+				? submittedCaseBlocks(layout, placementOf)
+				: caseOperationsInSubmissionOrder(doc, formUuid, operations).map(
+						(operation) => ({
+							operation,
+							repeats: operation.forEach ? [operation.forEach.repeat] : [],
+						}),
+					),
+			placementOf,
+		),
 		placementOf,
 	);
 	const creates = new Map<Uuid, CaseOperation>(
@@ -2566,6 +2633,30 @@ export function caseEffectOrderDifferences(
 	const rootFields = fieldsOutsideRepeats(doc, formUuid);
 	const rootTextFields = scalarTextFields(doc, rootFields);
 	const differences: CaseEffectOrderDifference[] = [];
+	// One pair of changes can meet in several blocks (a change's guard blocks
+	// follow its own block): the pair is named once, with every facet.
+	const record = (difference: CaseEffectOrderDifference) => {
+		const index = differences.findIndex(
+			(known) =>
+				known.kind === difference.kind &&
+				known.earlier === difference.earlier &&
+				known.later === difference.later &&
+				known.acrossRows === difference.acrossRows &&
+				deepEqual(known.through, difference.through),
+		);
+		if (index < 0) {
+			differences.push(difference);
+			return;
+		}
+		const known = differences[index];
+		differences[index] = {
+			...known,
+			facets: [
+				...known.facets,
+				...difference.facets.filter((facet) => !known.facets.includes(facet)),
+			],
+		};
+	};
 	const compare = (
 		earlier: SubmittedCaseBlock,
 		later: SubmittedCaseBlock,
@@ -2598,9 +2689,22 @@ export function caseEffectOrderDifferences(
 			return;
 		const exactUuid = (target: BlockTarget) =>
 			target.kind === "via" ? undefined : exactOperationTargetUuid(target);
+		// The two blocks stand in different rows of the innermost repeat they
+		// share. A fresh create in that repeat makes a new case in each of its
+		// rows; one at the root, or in a repeat around it, makes one case that
+		// the blocks of every such row reach.
+		const sharedRows = earlier.repeats.filter(
+			(repeat, depth) => later.repeats[depth] === repeat,
+		);
+		const innermostShared = sharedRows[sharedRows.length - 1];
 		const freshPerRow = (target: BlockTarget) => {
 			const uuid = exactUuid(target);
-			return uuid !== undefined && generatedCreate(creates.get(uuid));
+			const create = uuid === undefined ? undefined : creates.get(uuid);
+			return (
+				generatedCreate(create) &&
+				innermostShared !== undefined &&
+				create?.forEach?.repeat === innermostShared
+			);
 		};
 		if (acrossRows && (freshPerRow(firstTarget) || freshPerRow(secondTarget)))
 			return;
@@ -2611,7 +2715,7 @@ export function caseEffectOrderDifferences(
 			generatedCreate(second) &&
 			exactUuid(firstTarget) === second.uuid
 		) {
-			differences.push({
+			record({
 				kind: "device-refuses",
 				earlier: first.uuid,
 				later: second.uuid,
@@ -2620,24 +2724,26 @@ export function caseEffectOrderDifferences(
 			});
 			return;
 		}
-		const secondFacets = blockFacets(later);
+		const secondFacets = blockFacets(later, moduleCaseType);
 		const invariant = (value: Expression | string) =>
 			typeof value === "string" ||
 			(earlier.repeats.length === 0 && later.repeats.length === 0) ||
 			repeatInvariantValue(value, rootFields);
-		const shared = [...blockFacets(earlier)].flatMap(([facet, value]) => {
-			if (!secondFacets.has(facet)) return [];
-			const other = secondFacets.get(facet);
-			return value !== undefined &&
-				other !== undefined &&
-				deepEqual(value, other) &&
-				invariant(value)
-				? []
-				: [facet];
-		});
+		const shared = [...blockFacets(earlier, moduleCaseType)].flatMap(
+			([facet, value]) => {
+				if (!secondFacets.has(facet)) return [];
+				const other = secondFacets.get(facet);
+				return value !== undefined &&
+					other !== undefined &&
+					deepEqual(value, other) &&
+					invariant(value)
+					? []
+					: [facet];
+			},
+		);
 		const through = [earlier, later].find((block) => block.via !== undefined);
 		if (shared.length > 0)
-			differences.push({
+			record({
 				kind: reordered ? "after-sync" : "same-order",
 				earlier: first.uuid,
 				later: second.uuid,
