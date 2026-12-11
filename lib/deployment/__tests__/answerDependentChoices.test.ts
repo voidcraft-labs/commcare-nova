@@ -953,3 +953,235 @@ describe("a display condition that reads an answer the filter does not read", ()
 		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
 	});
 });
+
+/* A display condition the choice question and an answer the filter reads have
+ * in common (a group both sit in) hides them together: while the choice
+ * question shows, the answer shows too, and any value can be given. One the
+ * answers have in common, with the choice question outside, hides them all
+ * at once, and Core then reads each as blank (`XPathPathExpr.getRefValue`),
+ * a combination a worker also reaches by leaving them empty. Neither hides
+ * one answer while another shows, so the check stays exact. Conditions the
+ * questions do not have in common and that depend on one switch still leave
+ * it unverified. */
+describe("a display condition the questions have in common", () => {
+	type Shape =
+		| "one group"
+		| "answers in a group"
+		| "nested groups"
+		| "a switch another group shows"
+		| "a group and the question's own condition"
+		| "two groups on one switch";
+
+	const options = (values: readonly string[], question: string) =>
+		values.map((value) => ({
+			uuid: testUuid(`common-option-${question}-${value}`),
+			label: proseText(value),
+			value,
+		}));
+
+	/** `kind = #form/scope and parent = #form/district` over places. `visited`
+	 *  and `consent` are questions the filter does not read. */
+	function grouped(
+		shape: Shape,
+		rows: readonly { code: string; kind: string; parent: string }[],
+	) {
+		const table = wireTable("places", [
+			{ name: "code", type: "text" },
+			{ name: "name", type: "text" },
+			{ name: "kind", type: "text" },
+			{ name: "parent", type: "text" },
+		]);
+		const [code, name, kindColumn, parent] = table.columns;
+		const visited = testUuid("common-visited");
+		const consent = testUuid("common-consent");
+		const scope = testUuid("common-scope");
+		const district = testUuid("common-district");
+		const yesNo = (id: string, uuid: string, relevant?: Expression) =>
+			f({
+				kind: "single_select",
+				id,
+				uuid,
+				...(relevant && { relevant }),
+				optionsSource: { kind: "inline", options: options(["yes", "no"], id) },
+			});
+		const visitedYes = eq(formField(visited), literal("yes"));
+		const scopeQuestion = f({
+			kind: "single_select",
+			id: "scope",
+			uuid: scope,
+			optionsSource: {
+				kind: "inline",
+				options: options(["village", "district"], "scope"),
+			},
+		});
+		const districtQuestion = f({
+			kind: "text",
+			id: "district",
+			uuid: district,
+		});
+		const place = f({
+			kind: "single_select",
+			id: "place",
+			...(shape === "a group and the question's own condition" && {
+				relevant: eq(formField(scope), literal("village")),
+			}),
+			optionsSource: {
+				kind: "lookup",
+				tableId: table.id,
+				valueColumnId: code.id,
+				labelColumnId: name.id,
+				filter: and(
+					eq(tableColumn(table.id, kindColumn.id), formField(scope)),
+					eq(tableColumn(table.id, parent.id), formField(district)),
+				),
+			},
+		});
+		const group = (id: string, relevant: Expression, children: unknown[]) =>
+			f({ kind: "group", id, relevant, children: children as never });
+		const fields = (() => {
+			switch (shape) {
+				case "one group":
+				case "a group and the question's own condition":
+					return [
+						group("visit", visitedYes, [
+							scopeQuestion,
+							districtQuestion,
+							place,
+						]),
+					];
+				case "answers in a group":
+					return [
+						group("visit", visitedYes, [scopeQuestion, districtQuestion]),
+						place,
+					];
+				case "nested groups":
+					return [
+						group("visit", visitedYes, [
+							yesNo("consent", consent),
+							group("consented", eq(formField(consent), literal("yes")), [
+								scopeQuestion,
+								districtQuestion,
+								place,
+							]),
+						]),
+					];
+				case "a switch another group shows":
+					// The district's group reads a question the scope's group shows.
+					return [
+						group("visit", visitedYes, [
+							scopeQuestion,
+							yesNo("consent", consent),
+						]),
+						group("consented", eq(formField(consent), literal("yes")), [
+							districtQuestion,
+						]),
+						place,
+					];
+				case "two groups on one switch":
+					return [
+						group("visit", visitedYes, [scopeQuestion]),
+						group("revisit", eq(formField(visited), literal("no")), [
+							districtQuestion,
+						]),
+						place,
+					];
+			}
+		})();
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Places",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [yesNo("visited", visited), ...fields],
+						},
+					],
+				},
+			],
+		});
+		return {
+			doc,
+			table,
+			rows: rows.map((row, i) =>
+				wireRow(table, `row-${i}`, { ...row, name: `Place ${i}` }),
+			),
+		};
+	}
+
+	/** One code under each parent: no two rows offered together share it. */
+	const clean = [
+		{ code: "X", kind: "village", parent: "P" },
+		{ code: "Y", kind: "village", parent: "P" },
+		{ code: "X", kind: "village", parent: "Q" },
+	];
+	/** Two villages of one parent share a code. */
+	const duplicate = [
+		{ code: "X", kind: "village", parent: "P" },
+		{ code: "X", kind: "village", parent: "P" },
+	];
+	const definite = {
+		ordinary: [["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", undefined]],
+		streamed: ["duplicate"],
+	};
+
+	it.each([
+		"one group",
+		"answers in a group",
+		"nested groups",
+		"a switch another group shows",
+		"a group and the question's own condition",
+	] as const)("finds a clean table clean (%s)", async (shape) => {
+		const { doc, table, rows } = grouped(shape, clean);
+		expect(await verdicts(doc, table, rows)).toMatchObject({
+			ordinary: [],
+			streamed: [],
+		});
+	});
+
+	it.each([
+		"one group",
+		"answers in a group",
+		"nested groups",
+		"a switch another group shows",
+		"a group and the question's own condition",
+	] as const)("names the duplicate a worker meets (%s)", async (shape) => {
+		const { doc, table, rows } = grouped(shape, duplicate);
+		expect(await verdicts(doc, table, rows)).toMatchObject(definite);
+	});
+
+	// The group hides both answers at once: each reads blank, and the
+	// choice question, outside it, offers the rows with no kind and no parent.
+	it("names the duplicate a hidden group's blank answers offer", async () => {
+		const { doc, table, rows } = grouped("answers in a group", [
+			{ code: "X", kind: "", parent: "" },
+			{ code: "X", kind: "", parent: "" },
+		]);
+		expect(await verdicts(doc, table, rows)).toMatchObject(definite);
+	});
+
+	// The question's own condition still hides the district's rows.
+	it("names no duplicate the question's own condition hides inside a group", async () => {
+		const { doc, table, rows } = grouped(
+			"a group and the question's own condition",
+			[
+				{ code: "X", kind: "district", parent: "P" },
+				{ code: "X", kind: "district", parent: "P" },
+			],
+		);
+		expect(await verdicts(doc, table, rows)).toMatchObject({
+			ordinary: [],
+			streamed: [],
+		});
+	});
+
+	// One answer shows when visited is yes and the other when it is no, never both.
+	it("names no definite duplicate two groups on one switch hide", async () => {
+		const { doc, table, rows } = grouped("two groups on one switch", duplicate);
+		expect(await verdicts(doc, table, rows)).toMatchObject({
+			ordinary: [["LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED", undefined]],
+			streamed: ["filter-unverified"],
+		});
+	});
+});

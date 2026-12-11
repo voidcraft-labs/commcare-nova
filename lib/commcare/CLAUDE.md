@@ -2241,16 +2241,23 @@ Nova does not list) reports a shared value unverified, never as a definite
 duplicate. A display condition (a question's own and its groups') hides a
 question, and Core reads a question that does not show as blank
 (`XPathPathExpr.getRefValue`), while a choice question that does not show
-offers nothing (`choiceReachability.ts::choiceDisplayGates`). A condition
-that reads none of the answers the filter or the projections read restricts
-nothing a worker can enter while the question shows only where what it
-depends on is the worker's to choose apart from them: what it depends on is
-followed through each answer it reads, to that answer's own display
-conditions and the formulas that give it a value
-(`choiceReachability.ts::displayDependencies`). Where that reaches an answer
-the filter reads (a cascade, through a display condition or a calculation),
-or where two such conditions share something they depend on (one switch that
-shows one of two answers, never both), the filter is unverified. One that
+offers nothing (`choiceReachability.ts::choiceDisplayGates`). Each condition
+is judged once, by its owner, however many of these questions it hides. One
+that reads none of the answers the filter or the projections read is taken
+to hold where every question it hides shows: what it depends on is followed
+through each answer it reads, to that answer's own display conditions and
+the formulas that give it a value
+(`choiceReachability.ts::displayDependencies`). Where that reaches the choice
+question or an answer the filter reads (a cascade, through a display
+condition or a calculation), the filter is unverified. Otherwise these
+conditions are gathered into sets that depend on something in common, and
+each set must lie within the display conditions of one question: a group the
+choice question and its answers share, or groups nested in each other, hides
+them together, so while the choice question shows they show too and any
+answers can be given, and where it hides answers alone each reads blank, as a
+worker can also leave them. A set spread over questions that do not share it
+(one switch that shows one of two answers, never both) can hide one answer
+while another shows, and the filter is unverified. One that
 reads nothing but literals is evaluated once. One that reads only
 listed answers among them is evaluated under each combination of their values,
 and a combination it hides holds the hidden answer blank, or reaches no row

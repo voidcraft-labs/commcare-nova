@@ -739,24 +739,32 @@ function evaluableOverAnswers(expression: Expression): boolean {
  * The display conditions (a question's own and its groups') that hide the
  * choice question or one of `answers`, the earlier answers a filter reads,
  * under some of their values. `answers` maps each to its listed values, or to
- * nothing where Nova cannot list them.
+ * nothing where Nova cannot list them. Each condition is judged on its own,
+ * once however many of these questions it hides.
  *
- * A condition that reads none of `answers` hides no combination where what it
- * depends on is the worker's to choose apart from the filter: some entry
- * shows the question, and there any answer can be given. What it depends on
- * is followed through each other answer it reads, to that answer's own
- * display conditions and the formulas that give it a value
- * (`displayDependencies`), since a hidden answer reads blank and a calculated
- * one reads its formula. Where that reaches an answer the filter reads (a
- * cascade: the district shows when a second question is yes, which shows only
- * for villages), or where two of these conditions share something they
- * depend on (one switch shows one region or the other, never both), the
- * combinations it hides are not evaluated here, and the filter is
- * `unverified`. One that reads nothing but literals is evaluated once (always
- * false, it hides the question always). A condition that reads only listed
- * answers of the filter is evaluated under each combination of their values.
- * One that reads an answer Nova cannot list, or anything but answers and
- * literals beside them, leaves the filter `unverified`.
+ * A condition that reads only listed answers of the filter is evaluated under
+ * each combination of their values; one that reads nothing but literals is
+ * evaluated once. One that reads an answer Nova cannot list, or anything but
+ * answers and literals beside one of them, leaves the filter `unverified`.
+ *
+ * A condition that reads none of `answers` is taken to hold in the entries
+ * where every question it hides shows, and the filter stays exact only where
+ * that is so. What it depends on is followed through each other answer it
+ * reads, to that answer's own display conditions and the formulas that give
+ * it a value (`displayDependencies`), since a hidden answer reads blank and a
+ * calculated one reads its formula. Where that reaches the choice question or
+ * an answer the filter reads (a cascade: the district shows when a second
+ * question is yes, which shows only for villages), the filter is
+ * `unverified`. Otherwise these conditions are gathered into sets that depend
+ * on something in common, and each set must lie within the display
+ * conditions of one of the questions, which a worker can make show (the group
+ * the choice question and its answers sit in, or groups nested in each
+ * other): there every question shows together, and any answers can be given.
+ * A set spread over questions that do not share it (one switch shows one
+ * region or the other, never both) can hide one answer while another shows,
+ * and leaves the filter `unverified`. Where such a condition is false, each
+ * question it hides reads blank, which a worker also reaches by leaving the
+ * answer empty, or the choice question offers nothing.
  */
 function choiceDisplayGates(
 	doc: BlueprintDoc,
@@ -787,45 +795,37 @@ function choiceDisplayGates(
 		carrier.owner.fieldUuid,
 		...answers.keys(),
 	]);
-	/* What each condition that reads none of `answers` depends on, to find
-	 * two that share it. */
-	const apart: ReadonlySet<string>[] = [];
+	/* The owners of each question's display conditions, and the conditions
+	 * that read none of `answers`, by owner. */
+	const chains: ReadonlySet<Uuid>[] = [];
+	const apart = new Map<Uuid, Expression>();
 	let entry: ChoiceFormEntry | undefined;
 	const gates: ChoiceDisplayGate[] = [];
 	for (const target of [undefined, ...answers.keys()]) {
 		const question = target ?? carrier.owner.fieldUuid;
 		const chain = chainOf(question);
-		if (!chain.length) continue;
-		const reads = new Set<Uuid>();
-		let evaluable = true;
-		for (const { condition } of chain) {
-			if (!evaluableOverAnswers(condition)) evaluable = false;
-			walkExpressionTerms(condition, (term) => {
+		chains.push(new Set(chain.map(({ owner }) => owner)));
+		const tested: typeof chain = [];
+		const readSet = new Set<Uuid>();
+		for (const link of chain) {
+			const reads = new Set<Uuid>();
+			walkExpressionTerms(link.condition, (term) => {
 				if (term.kind === "field") reads.add(term.uuid);
 			});
+			const evaluable = evaluableOverAnswers(link.condition);
+			const read = [...reads].filter((uuid) => answers.has(uuid));
+			if (!read.length && (reads.size || !evaluable)) {
+				apart.set(link.owner, link.condition);
+				continue;
+			}
+			if (!evaluable || read.length !== reads.size) return "unverified";
+			for (const uuid of read) readSet.add(uuid);
+			tested.push(link);
 		}
-		const filterReads = [...reads].filter((uuid) => answers.has(uuid));
-		if (!filterReads.length && (reads.size || !evaluable)) {
-			const dependencies = displayDependencies(
-				doc,
-				chain.map(({ condition }) => condition),
-				filterAnswers,
-				chainOf,
-			);
-			if (
-				dependencies === "filter" ||
-				apart.some((other) =>
-					[...dependencies].some((source) => other.has(source)),
-				)
-			)
-				return "unverified";
-			apart.push(dependencies);
-			continue;
-		}
+		if (!tested.length) continue;
+		const filterReads = [...readSet];
 		const values = filterReads.map((uuid) => answers.get(uuid));
 		if (
-			!evaluable ||
-			filterReads.length !== reads.size ||
 			values.some((listed) => listed === undefined) ||
 			// The form entry that evaluates it holds one occurrence of each.
 			[carrier.owner.fieldUuid, question, ...filterReads].some(
@@ -841,7 +841,7 @@ function choiceDisplayGates(
 			return "unverified";
 		entry ??= choiceFormEntry(doc, carrier);
 		const evaluation = entry;
-		const tests = chain.map(({ owner, condition }) =>
+		const tests = tested.map(({ owner, condition }) =>
 			displayConditionTest(doc, evaluation, owner, condition),
 		);
 		const shown = new Set<string>();
@@ -865,23 +865,54 @@ function choiceDisplayGates(
 				shown,
 			});
 	}
+	/* The conditions that read none of `answers`, gathered into sets that
+	 * depend on something in common. */
+	const sets: { owners: Set<Uuid>; sources: Set<string> }[] = [];
+	for (const [owner, condition] of apart) {
+		const sources = displayDependencies(
+			doc,
+			condition,
+			filterAnswers,
+			new Set(apart.keys()),
+			chainOf,
+		);
+		if (sources === "filter") return "unverified";
+		const joined = { owners: new Set([owner]), sources: new Set(sources) };
+		for (let i = sets.length - 1; i >= 0; i--) {
+			const other = sets[i];
+			if (![...other.sources].some((source) => joined.sources.has(source)))
+				continue;
+			for (const o of other.owners) joined.owners.add(o);
+			for (const source of other.sources) joined.sources.add(source);
+			sets.splice(i, 1);
+		}
+		sets.push(joined);
+	}
+	for (const { owners } of sets)
+		if (!chains.some((chain) => [...owners].every((o) => chain.has(o))))
+			return "unverified";
 	return gates;
 }
 
 /**
- * What display conditions that read none of the filter's answers depend on:
- * each answer they read, followed through that answer's own display
+ * What a display condition that reads none of the filter's answers depends
+ * on: each answer it reads, followed through that answer's own display
  * conditions (its groups' included) and the formulas that give it a value (a
- * calculation, a default), and each other term they read, by its identity.
- * Anything but answers and literals adds one shared source, so two such
- * conditions are taken to share it. `"filter"` where that reaches one of
- * `filterAnswers` (the choice question and the answers the filter reads).
+ * calculation, a default), and each other term it reads, by its identity.
+ * A display condition in `held` is not followed: the caller asks about the
+ * entries where all of them hold, where it hides nothing. Anything but
+ * answers and literals adds one shared source, so two such conditions are
+ * taken to share it. `"filter"` where that reaches one of `filterAnswers`
+ * (the choice question and the answers the filter reads).
  */
 function displayDependencies(
 	doc: BlueprintDoc,
-	conditions: readonly Expression[],
+	condition: Expression,
 	filterAnswers: ReadonlySet<Uuid>,
-	chainOf: (question: Uuid) => readonly { condition: Expression }[],
+	held: ReadonlySet<Uuid>,
+	chainOf: (
+		question: Uuid,
+	) => readonly { owner: Uuid; condition: Expression }[],
 ): ReadonlySet<string> | "filter" {
 	const sources = new Set<string>();
 	const pending: Uuid[] = [];
@@ -901,9 +932,10 @@ function displayDependencies(
 			}
 		});
 	};
-	for (const condition of conditions) read(condition);
+	read(condition);
 	for (let uuid = pending.pop(); uuid !== undefined; uuid = pending.pop()) {
-		for (const { condition } of chainOf(uuid)) read(condition);
+		for (const link of chainOf(uuid))
+			if (!held.has(link.owner)) read(link.condition);
 		const field = doc.fields[uuid];
 		if (field && "calculate" in field && field.calculate) read(field.calculate);
 		if (field && "default_value" in field && field.default_value)
