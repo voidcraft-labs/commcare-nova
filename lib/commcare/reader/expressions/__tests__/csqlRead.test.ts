@@ -605,6 +605,9 @@ describe("a search filter row's CSQL", () => {
 				throw new Error(JSON.stringify(reading.predicate));
 			expect(reading.predicate.then).toMatchObject(yes);
 			expect(reading.predicate.else).toMatchObject(no);
+			// Nova prints the choice around each whole clause, so the first
+			// publish writes the row in that spelling.
+			expect(reading.respelled).toBe(true);
 			const source = readFormSyntax(clause);
 			if (!source.ok || !source.node) throw new Error("Expected a Search row.");
 			expect(
@@ -613,11 +616,22 @@ describe("a search filter row's CSQL", () => {
 		},
 	);
 
+	it("reads a row Nova prints as it is stored with no respelling", () => {
+		const reading = readSearchFilterRow(
+			`if(${ANSWER} = 'older', 'age > 4', 'age <= 4')`,
+			filter,
+			env,
+		);
+		expect(reading).toMatchObject({ ok: true });
+		expect(reading).not.toHaveProperty("respelled");
+	});
+
 	it("keeps a stable answer value before a finite operator choice", () => {
 		const source = `concat("village = '", ${ANSWER}, "' and age ",
 			if(${ANSWER} = 'older', '>', '<='), ' 4')`;
 		expect(readSearchFilterRow(source, filter, env)).toMatchObject({
 			ok: true,
+			respelled: true,
 			predicate: ifExpr(
 				eq(term(input(REGION)), term(literal("older"))),
 				and(eq(village, term(input(REGION))), {

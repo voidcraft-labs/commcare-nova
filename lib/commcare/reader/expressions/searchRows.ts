@@ -268,7 +268,8 @@ export function readSearchRowConjuncts(
 			/** The types the row's comparisons give properties the catalog
 			 *  holds untyped, under which the conjuncts read and print back. */
 			readonly types: readonly ComparedType[];
-			/** The row names a selection by a spelling HQ's search reads as Nova's. */
+			/** The row is read only in a spelling HQ's search reads as Nova's print
+			 *  (`csqlRead.ts::readSearchFilterRow`). */
 			readonly respelled?: true;
 	  }
 	| Extract<SearchRowReading, { ok: false }>
