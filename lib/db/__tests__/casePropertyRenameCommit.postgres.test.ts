@@ -10,6 +10,14 @@ import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import type { Database } from "@/lib/case-store/sql/database";
 import { commitGuardedBatchProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
+import {
+	HELD_CLOSED_RENAME,
+	heldClosed,
+} from "@/lib/doc/__tests__/heldReservedNameFixture";
+import { invertCasePropertyRenameMutation } from "@/lib/doc/casePropertyRenames";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { Mutation } from "@/lib/doc/types";
 import { setupAppStateTestDb } from "./appStateTestDb";
 
@@ -244,5 +252,86 @@ describe("case-property rename through the guarded writer", () => {
 			},
 		]);
 		expect((await h.readAppRow(appId))?.mutation_seq).toBe("1");
+	});
+
+	it("commits the undo of a rename of a held reserved name with the write's mark back", async () => {
+		const initial = heldClosed();
+		const appId = await h.seedAppWithBlueprint(initial, {
+			owner: OWNER,
+			projectId: PROJECT,
+		});
+		const caseStore = new PostgresCaseStore({
+			projectId: PROJECT,
+			actorUserId: OWNER,
+			ownerId: OWNER,
+			db: h.db() as unknown as Kysely<Database>,
+			sampleGenerator: new HeuristicCaseGenerator(),
+		});
+		await caseStore.applySchemaChange({
+			appId,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(initial),
+			syncedSeq: 0,
+		});
+		const commitRename = (mutation: Mutation) =>
+			commitGuardedBatchProposal(
+				{
+					appId,
+					expectedProjectId: PROJECT,
+					batchId: crypto.randomUUID(),
+					mutations: [mutation],
+					actorUserId: OWNER,
+					kind: "autosave",
+				},
+				{
+					beforeWrite: async ({ tx, nextDoc, seq, casePropertyRenamePlan }) => {
+						if (casePropertyRenamePlan === undefined) {
+							throw new Error("Guarded rename omitted its admitted plan.");
+						}
+						await caseStore.applyCasePropertyRenameInTransaction(
+							tx as unknown as Transaction<Database>,
+							{
+								appId,
+								desiredSeq: seq,
+								caseTypeSchemas: buildCaseTypeMap(nextDoc),
+								entries: casePropertyRenamePlan.entries,
+							},
+						);
+					},
+				},
+			);
+
+		const renamed = await commitRename(HELD_CLOSED_RENAME);
+		// The inverse the builder records for the rename (`store.ts`).
+		const local = mutationCommitVerdict(
+			initial,
+			[HELD_CLOSED_RENAME],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!local.ok) throw new Error(JSON.stringify(local.findings));
+		expect(renamed.committedDoc.forms).toEqual(
+			toPersistableDoc(local.nextDoc).forms,
+		);
+		const undo = invertCasePropertyRenameMutation(
+			HELD_CLOSED_RENAME,
+			initial,
+			local.nextDoc,
+		);
+		expect(undo.reservedNameWrites).toHaveLength(1);
+
+		const undone = await commitRename(undo);
+		expect(undone).toMatchObject({ seq: 2, deduped: false });
+		expect(undone.committedDoc.forms).toEqual(toPersistableDoc(initial).forms);
+		const stream = await h
+			.db()
+			.selectFrom("app_changes")
+			.select(["seq", "mutations"])
+			.where("app_id", "=", appId)
+			.orderBy("seq")
+			.execute();
+		expect(stream).toEqual([
+			{ seq: "1", mutations: [HELD_CLOSED_RENAME] },
+			{ seq: "2", mutations: [undo] },
+		]);
 	});
 });

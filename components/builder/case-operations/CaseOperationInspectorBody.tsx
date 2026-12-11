@@ -393,8 +393,8 @@ export function CaseOperationInspectorBody({
 							: operation.action === "create" &&
 									operation.typeChoice !== undefined
 								? operation.typeChoice.reapplyPrimaryAtEnd
-									? "The imported form applies this case type after creation. Choosing a different type replaces the imported calculation."
-									: `The imported condition chooses between ${humanizeId(operation.caseType)} and ${humanizeId(operation.typeChoice.otherwise)}. Choosing a different type replaces the condition.`
+									? "This form, brought in from CommCare HQ, sets this case type once it creates the case. Choosing a different type replaces that calculation."
+									: `A condition brought in from CommCare HQ chooses between ${humanizeId(operation.caseType)} and ${humanizeId(operation.typeChoice.otherwise)}. Choosing a different type replaces the condition.`
 								: "The type of case this change acts on."
 					}
 				>

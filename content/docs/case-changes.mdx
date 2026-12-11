@@ -487,13 +487,13 @@ can stay on the case even if the next question offers different choices.
 
 If a create brought in from CommCare HQ joins pieces of fixed text to name a case
 type, Nova shows the resulting type and keeps the calculation when you publish.
-An imported create can choose between two named types using a condition,
+A create brought in from CommCare HQ can choose between two named types using a condition,
 when both types accept the same saved values and the create has no case
 connections. A property one type keeps as text and the other as a number
 counts too: text the create saves there stays as written. A survey can bring in both case types when its form names them,
 even if neither has a case list. Preview creates the case with the type selected by
-the condition. Choosing a different case type replaces an imported calculation.
-If the imported form sets the primary type again in the same submission,
+the condition. Choosing a different case type replaces a calculation brought in from CommCare HQ.
+If the form brought in sets the primary type again in the same submission,
 Preview and the case list keep that final type.
 A create brought in from CommCare HQ can also keep a case type label that its
 own type calculation replaces, as a form edited outside the form builder can.
@@ -692,7 +692,7 @@ creating the case**. For either a create or an update, use **When the type
 changes** to apply the new type conditionally. The rest of the case change can
 still save when this condition is false.
 
-An imported form can have a separate calculation that sets the case type
+A form brought in from CommCare HQ can have a separate calculation that sets the case type
 after a Save to Case change. If the calculation uses another question,
 changing that answer can determine the final type even when the earlier type
 change has its own condition. Preview runs both changes in their saved order.

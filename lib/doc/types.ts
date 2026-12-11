@@ -1574,6 +1574,23 @@ function createMutationSchema({
 					}),
 				)
 				.min(1),
+			// The writes, by their keys after the rename, that the rename gives
+			// back the reading's mark (`CaseOperationWrite.reservedName`). A
+			// rename drops the mark from a held write it renames
+			// (`mutations/referenceRewrites.ts`); the inverse an undo records
+			// (`casePropertyRenames.ts::invertCasePropertyRenameMutation`)
+			// names each write it dropped from, so the undo puts the write back
+			// as the reading held it, in the one batch the rename stands alone in.
+			reservedNameWrites: z
+				.array(
+					z.strictObject({
+						formUuid: uuidSchema,
+						operationUuid: uuidSchema,
+						key: caseWriteKeySchema,
+					}),
+				)
+				.min(1)
+				.optional(),
 		}),
 		// ─── Granular case-type catalog ──────────────────────────────────────
 		//
