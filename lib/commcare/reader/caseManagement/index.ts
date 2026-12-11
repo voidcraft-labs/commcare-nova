@@ -16,25 +16,20 @@ import {
 	analyzeCaseOperationTargetOrder,
 	caseOperationRepeatScopes,
 } from "@/lib/doc/caseOperationOrder";
-import {
-	type BlueprintDoc,
-	CASE_OPENED_DAY_PROPERTY,
-	type CaseOperation,
-	type Uuid,
-} from "@/lib/domain";
+import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
 import {
 	caseCreateNameFields,
 	caseScalarTextGuardIsChecked,
 	caseScalarTextGuards,
 } from "@/lib/domain/caseScalarTextGuard";
+import {
+	applyCaseWriteMarkFlips,
+	caseWriteMarkFlips,
+} from "@/lib/domain/caseWriteMark";
 import { and } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
-import {
-	caseWriteKeyOf,
-	ownCaseOperationHasEffects,
-	sameCaseWriteKey,
-} from "@/lib/domain/forms";
+import { ownCaseOperationHasEffects } from "@/lib/domain/forms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
 import {
@@ -70,7 +65,6 @@ import {
 	type CaseWriteDuplicateReason,
 	changesHeldAcrossUnlikeDeclarations,
 	type LinkInvalidReason,
-	openingDayWriteNeedsMark,
 	type SessionUnavailableReason,
 	type TargetInvalidReason,
 	type TargetTypeMismatchReason,
@@ -87,6 +81,7 @@ import type { Claim } from "../claims";
 import type { DraftApp, DraftForm, DraftModule, ReadContext } from "../context";
 import { type PLACED_GATE_REFUSALS, readerDefect } from "../defects";
 import { EXPRESSION_CLAIMS } from "../expressions/findings";
+import { lookupTypes } from "../expressions/readExpression";
 import { isJsonObject, sameJson } from "../jsonCursor";
 import {
 	keepsRefusedCaseType,
@@ -1032,54 +1027,30 @@ function walkedBesideAdvancedWorkerLoad(
 
 /**
  * `doc` with the reading's mark (`CaseOperationWrite.reservedName`) on each
- * Save to Case write of the recorded opening day in `formUuid` exactly where
- * CommCare HQ's form builder saves what a case change of Nova's own doesn't:
- * a question whose kind gives no day, or a value that is no day
- * (`validator/rules/caseOperations.ts::openingDayWriteNeedsMark`). The block
- * reads every such write marked (`saveToCase.ts::operationOf`), so its value
- * is read as the block saves it; this drops the mark where it changes no
- * verdict, so a write Nova's emission prints reads back as it was. `doc`
- * itself where every mark already stands as it should.
+ * write of `formUuid` exactly where it needs one
+ * (`domain/caseWriteMark.ts::caseWriteMarkFlips`, the rule the reducer
+ * settles every batch by): the block reads every write of the recorded
+ * opening day marked (`saveToCase.ts::operationOf`), so its value is read as
+ * the block saves it, and this drops the mark where it changes no verdict
+ * (judged with the reading's own data table types, as the commit gate is),
+ * so a write Nova's emission prints reads back as it was. Only a change
+ * written as a Save to Case block gains one. `doc` itself where every mark
+ * already stands as it should.
  */
 function settleHeldOpeningDays(
+	ctx: ReadContext,
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): BlueprintDoc {
-	const flips = (doc.forms[formUuid]?.caseOperations ?? []).flatMap(
-		(operation) =>
-			operation.placement?.kind !== "save-to-case"
-				? []
-				: (operation.writes ?? []).flatMap((write) => {
-						if (write.property !== CASE_OPENED_DAY_PROPERTY) return [];
-						const held = openingDayWriteNeedsMark(
-							doc,
-							formUuid,
-							operation,
-							write,
-						);
-						return held === (write.reservedName === true)
-							? []
-							: [
-									{
-										operation: operation.uuid,
-										key: caseWriteKeyOf(write),
-										held,
-									},
-								];
-					}),
+	const flips = caseWriteMarkFlips(
+		doc,
+		formUuid,
+		(operation) => operation.placement?.kind === "save-to-case",
+		lookupTypes({ lookup: ctx.input.lookup.definitions }),
 	);
 	if (flips.length === 0) return doc;
 	return withCandidate(doc, (draft) => {
-		for (const flip of flips) {
-			const write = draft.forms[formUuid]?.caseOperations
-				?.find((operation) => operation.uuid === flip.operation)
-				?.writes?.find((one) =>
-					sameCaseWriteKey(caseWriteKeyOf(one), flip.key),
-				);
-			if (write === undefined) continue;
-			if (flip.held) write.reservedName = true;
-			else delete write.reservedName;
-		}
+		applyCaseWriteMarkFlips(draft.forms[formUuid]?.caseOperations, flips);
 	});
 }
 
@@ -1113,7 +1084,7 @@ function settleCaseChanges(
 				);
 		}
 	}
-	const marked = settleHeldOpeningDays(doc, form.uuid);
+	const marked = settleHeldOpeningDays(ctx, doc, form.uuid);
 	if (marked !== doc) {
 		doc = marked;
 		ctx.doc = doc;
@@ -1501,7 +1472,7 @@ function* settleCaseManagementForms(
 	// The writers' types settle the catalog a value's type reads, so each
 	// opening day is judged again on the settled document.
 	for (const formUuid of Object.keys((ctx.doc ?? doc).forms) as Uuid[])
-		ctx.doc = settleHeldOpeningDays(ctx.doc ?? doc, formUuid);
+		ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, formUuid);
 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
 	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
 	for (const module of app.modules)

@@ -31,6 +31,12 @@
  * - `write-condition`: a write, or an update, carries a condition: a
  *   `ConditionalCaseUpdate` holds none, and a `LoadUpdateAction` states a
  *   condition only for its close (`models/form_actions.py::AdvancedAction`).
+ * - `reserved-property-name`: a write saves a name CommCare keeps for a
+ *   case's own information (`standardCaseProperties.ts::
+ *   isHeldOnlyCaseWriteName`), held only where the reading of a Save to Case
+ *   block marked it: HQ's validator refuses a reserved word among an
+ *   action's properties (`helpers/validators.py::AdvancedFormValidator`,
+ *   `IndexedFormBaseValidator.check_case_properties`).
  * - `condition-not-stateable`: a close's condition is not stateable.
  * - `via-on-indexed-load`: a write goes to a case above the load, and the
  *   load is chosen under an earlier one (`check_case_properties`'
@@ -53,6 +59,7 @@
  *   create's; the page recomputes `repeat_context` from the name on save
  *   (`static/app_manager/js/forms/advanced/actions.js`, `repeat_context`).
  * - `write-condition`: a write carries a condition.
+ * - `reserved-property-name`: as a load's.
  * - `condition-not-stateable`: the create's condition (a registration's open
  *   and close conditions) is not stateable.
  * - `owner`: the owner is not the worker, `unowned` or one question's answer.

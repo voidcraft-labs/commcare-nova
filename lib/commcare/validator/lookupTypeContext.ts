@@ -15,17 +15,10 @@ import type {
 	ExpressionContext,
 	LookupTypeIndex,
 } from "@/lib/domain/expression/context";
-import type {
-	CheckError,
-	CheckOutcome,
-} from "@/lib/domain/expression/typeChecker";
+import type { CheckError } from "@/lib/domain/expression/typeChecker";
 
 export type { LookupTypeIndex } from "@/lib/domain/expression/context";
-
-const STRUCTURAL_LOOKUP_CHECK_CODES = new Set<CheckError["code"]>([
-	"unknown-lookup-table",
-	"unknown-lookup-column",
-]);
+export { semanticCheckErrors } from "@/lib/domain/expression/typeChecker";
 
 /**
  * Materialize one immutable-by-contract table -> column -> scalar-type index
@@ -42,18 +35,6 @@ export function lookupTypeIndex(
 	if (context.kind === "unavailable") return new Map();
 	return new Map(
 		context.definitions.map((table) => [table.id, lookupReadTypes(table)]),
-	);
-}
-
-/**
- * The semantic/type-checker errors left after the structural lookup validator
- * has taken ownership of missing/unavailable table and column identities.
- */
-export function semanticCheckErrors(
-	result: CheckOutcome,
-): readonly CheckError[] {
-	return result.errors.filter(
-		(error) => !STRUCTURAL_LOOKUP_CHECK_CODES.has(error.code),
 	);
 }
 

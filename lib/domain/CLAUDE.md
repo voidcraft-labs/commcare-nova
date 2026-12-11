@@ -426,9 +426,22 @@ whose value it can't parse as a date, Core keeps only a calendar day, and the
 case store applies both (`case-store/postgres/caseOpenedDate.ts`). The held
 write is the one the reading marks (`CaseOperationWrite.reservedName`), set
 exactly where the write would be refused unmarked
-(`validator/rules/caseOperations.ts::openingDayWriteNeedsMark`), so a day
-Nova's own change saves reads back unmarked; where a publish recorded the
-change is kept is no part of either verdict.
+(`caseWriteMark.ts::openingDayWriteNeedsMark`), so a day Nova's own change
+saves reads back unmarked; where a publish recorded the change is kept is no
+part of either verdict. A write keeps the mark only while it needs it, by one
+rule (`caseWriteMark.ts::caseWriteMarkFlips`): the reader settles a reading
+by it, and the reducer settles every batch by it
+(`doc/mutations/index.ts::dropUnneededCaseWriteMarks`), so an edit that lets
+the write be admitted unmarked (its value, or the question it saves, now
+gives a day) drops the mark in the same batch, whichever editor made it, and
+undo puts it back with the edit. An edit that leaves the mark needed, its
+value's included, keeps it. The document never holds a mark the reading of
+its own publish would not, with one exception: a data table's column types
+are the Project's, not the document's, so the reducer keeps the mark of a
+write whose verdict rests on one (its value reads a table), while the
+reader, which holds the reading's tables, judges it exactly, as the gate
+does. A held value edited to read a day column of a table keeps its mark,
+and the reading of its publish holds that write unmarked.
 
 `date_opened` and `last_modified` retain datetime storage and server-search
 semantics. Native casedb exposes them as calendar-only DateData, so form and
@@ -458,7 +471,7 @@ Every field carries a mutable **form `id`** (the XForm node name; unique among s
 
 A write belongs to a field's view only when its value is the field's answer alone (`term field` with no filters and no role, or `capture-link` of a capture); a value that computes from the answer saves something else and is not in the view. The views are derived once per document object from the reference index's form carriers (`caseWriteViews.ts::formCaseWriteViews`). `lib/commcare/placement.ts::planPlacements` decides where each operation is kept on the wire; `placements.ts` holds the placement shapes, which a publish records as holds. Which of the own arm and the creates take a slot of Case Management is decided here, in `basicCaseSlots.ts::basicCaseSlots` (the eligibility conditions, the held slots and the subcase index choice), because what a form's entry supplies reads it: `entryDatumSupplies` gives a registration's `new-case` only where its own arm takes the basic slot (`registrationMintsOwnCaseId`) and a `new-child-case` only for a basic subcase at the root (`rootBasicSubcaseCreates`), exactly the datums HQ's entry carries, and `placement.ts` builds every placement on the same answer.
 
-**A name CommCare keeps for a case's own information is saved only where CommCare HQ already saves it.** `standardCaseProperties.ts::isHeldOnlyCaseWriteName` names them: every reserved name a Save to Case block keeps as a leaf (`isSavedFormReservedCaseUpdateProperty`) and the `name` leaf. A write of one is admitted only when the reading of an app from CommCare HQ marked it (`CaseOperationWrite.reservedName`) and its change is still written as a Save to Case block, which the planner keeps it in: Case Management can't save such a leaf (`basicCaseSlots.ts::writesHeldOnlyCaseWriteName`, reason `reserved-property-name`). No editor states the mark, and a write's name never changes under it: a write sent back under another name is a new write, a case property rename that renames the leaf drops the mark (`mutations/referenceRewrites.ts::rewriteFormReferenceSlots`), and an edit of its value or condition keeps it. The verdict reads the document alone, never where a publish recorded the change is kept, so the same edit gets the same answer before and after a publish. `heldOnlyCaseWriteNameSentence` is the one sentence per cause (the device and HQ's server keeping different values, the device taking `userid` as the owner, HQ's Case Management refusing the name), which the gate, the builder's picker and the case change tools all speak.
+**A name CommCare keeps for a case's own information is saved only where CommCare HQ already saves it.** `standardCaseProperties.ts::isHeldOnlyCaseWriteName` names them: every reserved name a Save to Case block keeps as a leaf (`isSavedFormReservedCaseUpdateProperty`) and the `name` leaf. A write of one is admitted only when the reading of an app from CommCare HQ marked it (`CaseOperationWrite.reservedName`), and the planner keeps its change in a Save to Case block, the only place either runtime keeps such a leaf as written: no slot of Case Management and no advanced action can save it, since HQ's validator refuses a reserved word among a form's case properties, an advanced action's included (`basicCaseSlots.ts::writesHeldOnlyCaseWriteName`, `advancedEntryDatums.ts::loadClause` and `openActionClause`, reason `reserved-property-name`; `helpers/validators.py::IndexedFormBaseValidator.check_case_properties`), and a recorded place that would is one the change can no longer be kept at. Such a write always needs its mark, so no edit makes it unneeded. No editor states the mark, and a write's name never changes under it: a write sent back under another name is a new write, a case property rename that renames the leaf drops the mark (`mutations/referenceRewrites.ts::rewriteFormReferenceSlots`), and an edit of its value or condition keeps it. The verdict reads the document alone, never where a publish recorded the change is kept, so the same edit gets the same answer before and after a publish. `heldOnlyCaseWriteNameSentence` is the one sentence per cause (the device and HQ's server keeping different values, the device taking `userid` as the owner, HQ's Case Management refusing the name), which the gate, the builder's picker and the case change tools all speak.
 
 ## Fields are a registry, not a switch
 

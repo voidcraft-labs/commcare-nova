@@ -17,7 +17,7 @@ import { applyEntryPointMutation } from "./entryPoints";
  * mutation log.
  */
 
-import type { Draft } from "immer";
+import { type Draft, current as draftState, isDraft, original } from "immer";
 import {
 	applyCasePropertyRenamePlan,
 	CasePropertyRenamePlanError,
@@ -37,6 +37,10 @@ import {
 } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
 import { ownRecordValue, savedFieldSortId, type Uuid } from "@/lib/domain";
+import {
+	applyCaseWriteMarkFlips,
+	caseWriteMarkFlips,
+} from "@/lib/domain/caseWriteMark";
 import {
 	submissionLayout,
 	submitsWithoutQuestion,
@@ -284,6 +288,52 @@ function dropUncheckedGuardTypeExpressions(
 			if (kept.length === 0) delete operation.guardTypeExpressions;
 			else operation.guardTypeExpressions = kept;
 		}
+	}
+}
+
+/**
+ * A write keeps the reading's mark (`CaseOperationWrite.reservedName`) only
+ * while it needs it (`caseWriteMark.ts::caseWriteMarkFlips`, the rule the
+ * reader settles a reading by): an edit that lets the write be admitted
+ * unmarked (its value, or the question it saves, now gives a day) drops the
+ * mark in the same batch, whatever the edit names, so undo puts it back
+ * with the edit, and the document never holds a mark the reading of its own
+ * publish would not. The settle adds no mark. Judged on the batch's end
+ * state, so a batch that takes the need away and puts it back keeps the
+ * mark. The reducer holds no Project's data tables, so a write whose verdict
+ * rests on a column's type keeps the mark it has: the gate, which types the
+ * column, never finds a mark it needs gone.
+ */
+function dropUnneededCaseWriteMarks(
+	draft: Draft<BlueprintDoc>,
+	muts: readonly Mutation[],
+): void {
+	// Only a form that held a mark before the batch, or one the batch edits
+	// (where a mark can arrive), can hold one after it, so a batch over an app
+	// with no mark reads nothing more.
+	const before = (isDraft(draft) ? original(draft) : draft) as BlueprintDoc;
+	const candidates = new Set<Uuid>();
+	for (const [formUuid, form] of Object.entries(before.forms))
+		if (
+			(form.caseOperations ?? []).some((operation) =>
+				(operation.writes ?? []).some((write) => write.reservedName === true),
+			)
+		)
+			candidates.add(formUuid as Uuid);
+	for (const mut of muts)
+		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined)
+			candidates.add(mut.uuid);
+		else if (mut.kind === "addForm") candidates.add(mut.form.uuid);
+	if (candidates.size === 0) return;
+	const doc = (isDraft(draft) ? draftState(draft) : draft) as BlueprintDoc;
+	for (const formUuid of candidates) {
+		if (ownRecordValue(doc.forms, formUuid) === undefined) continue;
+		const flips = caseWriteMarkFlips(doc, formUuid, () => false);
+		if (flips.length > 0)
+			applyCaseWriteMarkFlips(
+				ownRecordValue(draft.forms, formUuid)?.caseOperations,
+				flips,
+			);
 	}
 }
 
@@ -540,6 +590,7 @@ export function applyMutations(
 	if (fieldTopologyChanged) {
 		rebuildFieldParent(draft as unknown as BlueprintDoc);
 	}
+	dropUnneededCaseWriteMarks(draft, muts);
 	devAssertReferenceIndexParity(draft as unknown as BlueprintDoc);
 	return results;
 }

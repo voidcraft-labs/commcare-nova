@@ -2399,6 +2399,18 @@ it("round trips a create that chooses one of two declared case types from an ans
 		});
 	});
 	expect(gateCodes(withLabeledGuard)).toEqual([]);
+	// Where a publish recorded the create is kept is no part of the verdict:
+	// the same create with no recorded place (as a duplicate starts) is judged
+	// by where the planner keeps it, a Save to Case block.
+	const unheld = produce(withLabeledGuard, (draft) => {
+		const create = draft.forms[FORM].caseOperations?.[0];
+		if (create === undefined) throw new Error("Expected the branch create.");
+		delete create.placement;
+	});
+	expect(
+		planPlacements(unheld, FORM).placements.get(VISIT)?.placement.kind,
+	).toBe("save-to-case");
+	expect(gateCodes(unheld)).toEqual([]);
 	const labeled = await readBack(withLabeledGuard);
 	if (labeled.kind !== "read")
 		throw new Error(JSON.stringify(labeled.findings));

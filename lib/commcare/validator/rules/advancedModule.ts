@@ -112,6 +112,12 @@ export function newCaseDatumCauseWords(
 				reason: "one of its values is saved only when a condition holds",
 				remedy: "save that value every time",
 			};
+		case "reserved-property-name":
+			return {
+				reason:
+					"one of its saves uses a name CommCare keeps for a case's own information",
+				remedy: "save that value under a name of your own",
+			};
 		case "condition-not-stateable":
 			return {
 				reason: "CommCare HQ can't state the condition it is created under",
