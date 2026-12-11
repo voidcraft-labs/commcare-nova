@@ -121,8 +121,6 @@ export function withStatementCtes(
 ): Kysely<Database> {
 	if (statement === db) return db;
 	const reads = registered.get(db) ?? { subqueries: subqueriesOf(db) };
-	registered.set(statement as Kysely<Database>, {
-		subqueries: reads.subqueries,
-	});
+	registered.set(statement as Kysely<Database>, reads);
 	return statement as Kysely<Database>;
 }
