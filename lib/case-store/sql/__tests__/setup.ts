@@ -29,7 +29,7 @@ import {
 } from "kysely";
 import type { PoolClient } from "pg";
 import { Pool } from "pg";
-import { afterAll, test as baseTest } from "vitest";
+import { afterAll, test as baseTest, beforeAll } from "vitest";
 import type { CasesTable, Database } from "../database";
 import { postgresTestUrl } from "./perTestDatabase";
 
@@ -46,9 +46,11 @@ const pool = new Pool({ connectionString, max: 5 });
 
 /**
  * Parent rows for every `(app_id, project_id)` pair the compiler harnesses
- * insert through `makeCaseRow`. They are seeded inside each test transaction,
- * so direct case fixtures exercise the real composite tenant FK under
- * immediate checking instead of depending on a never-reached COMMIT.
+ * insert through `makeCaseRow`, committed once before a file's tests, so
+ * direct case fixtures exercise the real composite tenant FK under immediate
+ * checking. Never inside each test's transaction: every file in every worker
+ * shares this database, and a test holding the uncommitted parent rows would
+ * make each other worker's test wait on their keys for as long as it runs.
  */
 const HARNESS_APP_PROJECTS = [
 	["app-test", "project-test"],
@@ -63,6 +65,21 @@ const HARNESS_APP_PROJECTS = [
 	["app-term-compiler", "owner-term-compiler"],
 	["app-csql-composition", "project-csql-composition"],
 ] as const;
+
+beforeAll(async () => {
+	await pool.query(
+		`
+			INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+			SELECT app_id, project_id, project_id, app_id, lower(app_id)
+			FROM unnest($1::text[], $2::text[]) AS fixture(app_id, project_id)
+			ON CONFLICT (id) DO NOTHING
+		`,
+		[
+			HARNESS_APP_PROJECTS.map(([appId]) => appId),
+			HARNESS_APP_PROJECTS.map(([, projectId]) => projectId),
+		],
+	);
+});
 
 afterAll(async () => {
 	// `pool.end()` is idempotent on closed pools, so re-firing
@@ -134,17 +151,6 @@ export const test = baseTest.extend<
 				const db = await driver.startTransaction().execute();
 				try {
 					await pgClient.query("SET CONSTRAINTS ALL IMMEDIATE");
-					await pgClient.query(
-						`
-							INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
-							SELECT app_id, project_id, project_id, app_id, lower(app_id)
-							FROM unnest($1::text[], $2::text[]) AS fixture(app_id, project_id)
-						`,
-						[
-							HARNESS_APP_PROJECTS.map(([appId]) => appId),
-							HARNESS_APP_PROJECTS.map(([, projectId]) => projectId),
-						],
-					);
 					await use({ db, pgClient });
 				} finally {
 					await db.rollback().execute();

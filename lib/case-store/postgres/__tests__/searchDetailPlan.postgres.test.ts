@@ -4,8 +4,10 @@
 // delivered (`store.ts::withDetailPopulation`). Every relation a calculation
 // walks from the selected case keeps only the cases the Search delivered
 // (`store.ts::buildCaseSelect`, `onlyDeliveredCases`), tested on each row the
-// walk reaches. The plausible failure: that test reads the whole list of
-// delivered IDs again for each row it keeps or drops, so a Details tab over a
+// walk reaches. The plausible failures: that test reads the whole list of
+// delivered IDs again for each row it keeps or drops, or a hop joins the
+// delivered cases, which carry no index, and reads all of them for each edge
+// (`compileRelationPath.ts::keyedHops`). Either way a Details tab over a
 // Search that delivered thousands of cases costs delivered cases times rows
 // walked. The plan of the statement the store really runs is measured.
 //

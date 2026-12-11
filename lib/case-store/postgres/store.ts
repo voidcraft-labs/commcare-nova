@@ -2003,6 +2003,17 @@ export class PostgresCaseStore implements CaseStore {
 							() => sql<Selectable<CaseIndicesTable>>`(
 							select * from jsonb_populate_recordset(null::case_indices, ${JSON.stringify(resultSnapshot.indices)}::jsonb)
 						)`,
+						)
+						// The same rows by key, for a walk's hops
+						// (`compileRelationPath.ts::keyedHops`): each hop reads the
+						// rows its key names, never every delivered case.
+						.with(
+							(cte) => cte("detail_result_keys").materialized(),
+							() => sql`(
+							select ${JSON.stringify(groupedRows(resultRows, (row) => row.case_id))}::jsonb as rows_by_id,
+								${JSON.stringify(groupedRows(resultSnapshot.indices, (edge) => edge.case_id))}::jsonb as edges_from,
+								${JSON.stringify(groupedRows(resultSnapshot.indices, (edge) => edge.ancestor_id))}::jsonb as edges_to
+						)`,
 						) as unknown as Kysely<Database>)
 				: restoreDb;
 			const options = readResults
@@ -9327,4 +9338,19 @@ function parentColumn(
 		(identifier ?? "parent") === "parent"
 		? parent
 		: null;
+}
+
+/** Rows grouped under one of their keys, for a keyed read of sealed rows. */
+function groupedRows<Row>(
+	rows: readonly Row[],
+	key: (row: Row) => string,
+): Record<string, Row[]> {
+	const grouped = new Map<string, Row[]>();
+	for (const row of rows) {
+		const name = key(row);
+		const group = grouped.get(name);
+		if (group === undefined) grouped.set(name, [row]);
+		else group.push(row);
+	}
+	return Object.fromEntries(grouped);
 }

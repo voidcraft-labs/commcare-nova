@@ -693,6 +693,15 @@ population is refused). `postgres/__tests__/deviceRestorePlan.postgres.test.ts`
 holds a restore, a list over a device holding 300 unsynced rows, and a parent
 column over it, each linear in the tenant and the patch.
 
+A walk from a Search result's Details reads the cases that Search delivered
+(`postgres/store.ts::withDetailPopulation`: `detail_result_cases`,
+`detail_result_indices`). Postgres holds no statistics or index for them, so
+each hop reads by key there too, from the one-row `detail_result_keys`
+(`compileRelationPath.ts::SEALED_RESULT_KEYS`), and keeps a row only if the
+Search delivered it (`store.ts::onlyDeliveredCases`, a set the plan hashes
+once). `postgres/__tests__/searchDetailPlan.postgres.test.ts` holds a count over
+3,000 delivered children linear in the delivered cases.
+
 **The closure is gathered once per statement.** The outer scan of a read keeps
 `RestoreScopeQuery.restrict`, a membership Postgres may turn into a join so a
 small closure drives the read of a large tenant by index. A `cases` source read
