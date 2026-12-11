@@ -199,15 +199,14 @@ function cascade(options: number, values: readonly string[]) {
 	);
 	// "Show everything until answered": or-clauses the leading-equality
 	// analysis does not read, so each combination of answers is evaluated.
-	const filter = and(
-		...levels.map(
-			(level, i): Expression =>
-				or(
-					eq(tableColumn(table.id, level.id), formField(questions[i])),
-					eq(formField(questions[i]), literal("")),
-				),
-		),
+	const [state, kind, area] = levels.map(
+		(level, i): Expression =>
+			or(
+				eq(tableColumn(table.id, level.id), formField(questions[i])),
+				eq(formField(questions[i]), literal("")),
+			),
 	);
+	const filter = and(state, kind, area);
 	const doc = buildDoc({
 		modules: [
 			{

@@ -692,7 +692,8 @@ export type ChoiceFormEntry = ReturnType<typeof choiceFormEntry>;
  *   than string literals, a filter reading what the fixture does not hold);
  * - `listed`: each answer has a closed list of values, `combinations` passes. */
 export type ProjectedChoiceAnswers =
-	| { kind: "none" | "unlisted" }
+	| { kind: "none" }
+	| { kind: "unlisted" }
 	| {
 			kind: "listed";
 			questions: readonly (readonly [Uuid, readonly string[]])[];

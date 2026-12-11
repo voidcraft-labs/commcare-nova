@@ -2168,7 +2168,20 @@ complete rows, because every mode carries the data: `ccz` embeds it as
 suite fixtures, and the two HQ modes build the fixapi workbook. The
 row-dependent select-source findings are common to all three. A code must
 identify one of the rows the worker can choose together. District-filtered
-villages may share a code across districts. These findings are `environment`-class, since rows change outside the
+villages may share a code across districts. Where which rows a worker reaches
+together depends on earlier answers, `lookup/choiceReachability.ts` lists
+those answers' values and evaluates every row under each combination, within
+`CHOICE_ANSWER_CHECK_LIMIT` evaluations a pass, each charged to the running
+work meter. Past the limit a filter's rows are checked as a superset (a clean
+table is clean under every answer) and a finding there reads
+`LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED` with `reason: answer-combinations`.
+A choice label, value or sort that reads an answer Nova cannot list (a repeat,
+a seeded or received answer, a text compared with more than string literals),
+or more combinations of them than the limit, is never evaluated without that
+answer: it reads `reason: answers-unlisted` or `answer-combinations`. An
+equality with an answer that may not reach every row value (a constraint, a
+display condition, a received or seeded answer, choices Nova does not list)
+reports a shared value unverified, never as a definite duplicate. These findings are `environment`-class, since rows change outside the
 document and must never gate a commit. Over a table CommCare HQ manages, each
 ends with the managed remedy (`selectSourceRows.ts::selectSourceManagedRemedy`:
 change its rows there and refresh Nova's copy, or choose another table or
