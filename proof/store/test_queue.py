@@ -554,6 +554,63 @@ def test_a_queue_without_the_readers_holds_nothing_only_a_reader_runs_and_keys_t
     assert "proof/connect" in connect["classes"]["observed"]
 
 
+def test_a_queue_holds_a_split_test_only_where_the_run_names_the_readers_it_starts(tmp_path, lane, monkeypatch):
+    """A test ``sharding.SPLIT`` makes a group of its own is queued only by a run that collects it: one that names
+    every reader the test's source says it starts, by its ``reader`` mark or by a reader-starting fixture. The
+    module's own group is queued while a test left in it is collected. The plausible failure is a queue without the
+    readers naming a group of no item, which the gate refuses."""
+    from proof.checks import sharding
+
+    checkout, corpus = lane
+    write_files(
+        checkout,
+        {
+            "proof/editors/test_marked.py": (
+                "import pytest\n\n\n"
+                "def test_plain():\n    pass\n\n\n"
+                '@pytest.mark.parametrize("n", [1, 2])\n@pytest.mark.reader("android")\n'
+                "def test_on_a_device(n):\n    pass\n\n\n"
+                '@pytest.mark.reader("webapps")\ndef test_in_web_apps():\n    pass\n\n\n'
+                "@pytest.mark.reader\ndef test_with_every_reader():\n    pass\n\n\n"
+                "def test_through_formplayer(formplayer_runner):\n    pass\n\n\n"
+                '@pytest.mark.reader("connect")\ndef test_left_in_the_module():\n    pass\n'
+            ),
+        },
+    )
+    split = ("test_plain", "test_on_a_device", "test_in_web_apps", "test_with_every_reader", "test_through_formplayer")
+    monkeypatch.setattr(sharding, "SPLIT", {"editors/test_marked.py": split})
+    assert queue.test_readers(checkout / "proof" / "editors" / "test_marked.py") == {
+        "test_plain": frozenset(),
+        "test_on_a_device": frozenset({"android", "formplayer"}),
+        "test_in_web_apps": frozenset({"webapps", "formplayer"}),
+        "test_with_every_reader": lane_readers.EVERY,
+        "test_through_formplayer": frozenset({"formplayer"}),
+        "test_left_in_the_module": frozenset({"connect", "formplayer"}),
+    }
+
+    def held(*arguments):
+        out = tmp_path / f"{'-'.join(arguments).replace('=', '-') or 'every'}.json"
+        value = _build(checkout, out, *arguments, corpus=corpus)
+        module = "proof/editors/test_marked.py"
+        return {
+            queued["group"].removeprefix(module)
+            for block in value["blocks"]
+            for queued in block["groups"]
+            if queued["group"].startswith(module)
+        }
+
+    every = {"", "::test_plain", "::test_on_a_device", "::test_in_web_apps", "::test_with_every_reader"}
+    every |= {"::test_through_formplayer"}
+    assert held() == every
+    assert held("--lane-env", "PROOF_READERS=0") == {"::test_plain"}
+    assert held("--lane-env", "PROOF_READERS=android") == {
+        "::test_plain",
+        "::test_on_a_device",
+        "::test_through_formplayer",
+    }
+    assert held("--lane-env", "PROOF_READERS=connect") == {"", "::test_plain", "::test_through_formplayer"}
+
+
 def test_a_control_only_a_fixed_entry_or_a_held_stop_names_is_queued_for_the_readers_that_hold_it(tmp_path, lane):
     """A control runs while an entry of either register, or a held stop's ``control`` entry, names it, in each
     profile whose readers hold that entry; a run over documents named by hand queues the controls of the known

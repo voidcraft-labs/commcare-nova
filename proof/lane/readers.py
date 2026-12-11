@@ -34,7 +34,9 @@ Without a reader:
   refuse to start a reader the run does not name (``proof.observe.services``),
   so a test that starts one unmarked fails rather than running half;
 - the queue builder queues no package whose every test starts a reader the
-  run does not name (``PACKAGES``) and no control only those readers' entries
+  run does not name (``PACKAGES``), no group a split module makes of tests that
+  all start one (``proof.store.queue.collects``, read from each test's source),
+  and no control only those readers' entries
   name, and the gate leaves to the nightly exactly the register's entries
   whose artifacts the unnamed readers write
   (``proof.checks.registers.held_entries``), saying which;
