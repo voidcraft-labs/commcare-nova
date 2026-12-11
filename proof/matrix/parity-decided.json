@@ -173,6 +173,8 @@
 		"hq-case-lists/companion-whitespace-result-mapping-does-not-install",
 		"hq-case-lists/conditional-id-mapping",
 		"hq-case-lists/continue-text",
+		"hq-case-lists/custom-tile-xml",
+		"hq-case-lists/custom-variables",
 		"hq-case-lists/data-tab-over-a-child-type-no-form-adds",
 		"hq-case-lists/date-format-with-an-unknown-escape",
 		"hq-case-lists/date-sort-beside-a-calculation",
