@@ -1989,7 +1989,7 @@ interface RuntimeGuardAssertion {
 }
 
 /** Ask the production projection for just the generated check on each field. */
-function projectedRuntimeGuards(
+export function projectedRuntimeGuards(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	mod: Module,

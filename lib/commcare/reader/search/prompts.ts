@@ -139,7 +139,10 @@ import { externalKey, externalKeyText } from "../identity";
 import { isJsonObject, type JsonCursor, sameJson } from "../jsonCursor";
 import { manifestFindingOf } from "../languages";
 import { lookupNameRefusal, undiscoveredLookupName } from "../lookupNames";
-import { pendingPlaceholder } from "../pendingExpressions";
+import {
+	type PendingExpression,
+	pendingPlaceholder,
+} from "../pendingExpressions";
 import { sourceFactories } from "../sourceFactories";
 import { sameXPathText } from "../syntaxCompare";
 import { readFormSyntax, readStoredNameSyntax } from "../syntaxRead";
@@ -687,6 +690,15 @@ export interface PromptReading {
 	 *  holds the stored one (`readValidation`): its message, held as every app string is, with
 	 *  the guard's text joined after it. The settle compares the projection's with it. */
 	readonly validationText?: Readonly<Record<string, string>>;
+	/** A check whose message names Nova's guard: the guard alone, or after the field's own rule
+	 *  (`validationRule`, whose claims wait). It is Nova's guard only where Nova's publish guards
+	 *  the field; elsewhere the whole check is the field's own, `whole` read as one rule with the
+	 *  message in `texts` (`index.ts::settleToldChecks`). */
+	readonly toldGuard?: {
+		readonly check: JsonCursor;
+		readonly whole: PendingExpression;
+		readonly texts: Readonly<Record<string, string>>;
+	};
 	readonly canonicalReceiver?: string;
 	/** The provisional entry written into the draft. */
 	readonly input: SearchInputDef;
@@ -2974,7 +2986,7 @@ function readPrompt(
 		claimText(prompt, "hint", P.hint, hintRead);
 		respelled(prompt, "hint", P.hint.entry, hintRead.held);
 	}
-	const register = (
+	const registration = (
 		slot:
 			| "search_input_default"
 			| "search_input_required_when"
@@ -2990,7 +3002,8 @@ function readPrompt(
 		interpolation: "none" | "no-case" | "no-dots",
 		key: string,
 		deferRefusal = false,
-	) => {
+		deferClaims = false,
+	): PendingExpression => {
 		// HQ interpolates the stored condition whole, a rule's runtime guard too.
 		const stored = at.json.peek(at.key);
 		// HQ discovers instances in the nodeset but skips the three projections.
@@ -3010,32 +3023,32 @@ function readPrompt(
 		const choiceSources =
 			choiceScope &&
 			intersectObservedSuiteSources(ctx.input.suiteDetails, choiceScope);
-		return ctx.pending.register(
-			{
-				ref: {
-					entity: "module",
-					uuid: module.uuid,
-					slot,
-					member: { searchInputUuid: uuid },
-				},
-				text,
-				mode: { target: "hq-json", interpolation },
-				suiteSources,
-				...(choiceScope && { suiteNavigation: choiceScope }),
-				...(choiceSources && {
-					navigationSources: choiceSources,
-					lookupUsesDeclaredInstances: true as const,
-				}),
-				place,
-				key,
-				...(deferRefusal && { deferRefusal: true as const }),
-				...(interpolation !== "none" &&
-					typeof stored === "string" &&
-					stored !== text && { slotText: stored }),
+		return {
+			ref: {
+				entity: "module",
+				uuid: module.uuid,
+				slot,
+				member: { searchInputUuid: uuid },
 			},
-			at,
-		);
+			text,
+			mode: { target: "hq-json", interpolation },
+			suiteSources,
+			...(choiceScope && { suiteNavigation: choiceScope }),
+			...(choiceSources && {
+				navigationSources: choiceSources,
+				lookupUsesDeclaredInstances: true as const,
+			}),
+			place,
+			key,
+			...(deferRefusal && { deferRefusal: true as const }),
+			...(deferClaims && { deferClaims: true as const }),
+			...(interpolation !== "none" &&
+				typeof stored === "string" &&
+				stored !== text && { slotText: stored }),
+		};
 	};
+	const register = (...args: Parameters<typeof registration>) =>
+		ctx.pending.register(registration(...args), args[2]);
 	if (storedAddressDefault !== undefined)
 		prompt.take("default_value", P.addressStoredDefault, String).value;
 	const defaultText = prompt.peek("default_value");
@@ -3102,6 +3115,7 @@ function readPrompt(
 	}
 	let validationRule: number | undefined;
 	let validationMessage: string | undefined;
+	let toldGuard: PromptReading["toldGuard"];
 	const validationList = readsValidation
 		? prompt.list("validations", "Assertion", P.validation)
 		: [];
@@ -3123,8 +3137,24 @@ function readPrompt(
 				? { ...whole, workersSeeAnother: true }
 				: whole,
 		);
-		if (validation.kind === "guard") first.derived("test", P.validationGuard);
-		else {
+		const storedTest = first.peek("test");
+		if (validation.kind === "guard" || validation.told) {
+			if (typeof storedTest === "string")
+				toldGuard = {
+					check: first,
+					whole: registration(
+						"search_input_validation_rule",
+						storedTest,
+						{ json: first, key: "test" },
+						"no-dots",
+						"schema:Assertion.test",
+					),
+					texts: validationRead?.texts ?? NO_ENTRIES,
+				};
+			else if (validation.kind === "guard")
+				first.derived("test", P.validationGuard);
+		}
+		if (validation.kind === "checked") {
 			if (validation.rule !== undefined) {
 				ctx.searchChecks.push({
 					moduleUuid: module.uuid,
@@ -3140,6 +3170,8 @@ function readPrompt(
 					"schema:Assertion.test",
 					// Whether the refusal is the rule's or the message's the settle tells.
 					validation.untold,
+					// Whether the rule stands apart from the guard the settle tells.
+					toldGuard !== undefined,
 				);
 			}
 			if (!validationBlank) {
@@ -3319,6 +3351,7 @@ function readPrompt(
 				: { default: defaultIndex })),
 		...(requiredWhen !== undefined && { requiredWhen }),
 		...(validationRule !== undefined && { validationRule }),
+		...(toldGuard !== undefined && { toldGuard }),
 		...(optionsFilter !== undefined && { optionsFilter }),
 		...(readsValidation &&
 			validation?.kind === "checked" && { validationText: validation.held }),
@@ -3398,6 +3431,10 @@ type ValidationReading =
 			 *  the rule is the whole stored test, and the settle tells by its structure
 			 *  (`settings.ts::settleUntoldChecks`). */
 			readonly untold: boolean;
+			/** A message told the guard's sentence after the rule's, so `rule` is the test before
+			 *  its last conjunct. The settle keeps that split only where Nova's publish guards the
+			 *  field (`index.ts::settleToldChecks`). */
+			readonly told: boolean;
 	  };
 
 /** `stored`, a prompt's first validation, as `ValidationReading`, over `text`, its text in each
@@ -3445,6 +3482,7 @@ function readValidation(
 		held,
 		workersSeeAnother,
 		untold: authored.kind === "whole",
+		told: authored.kind === "split",
 	};
 }
 

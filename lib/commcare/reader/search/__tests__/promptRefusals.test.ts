@@ -3523,19 +3523,25 @@ describe("a Search field Nova cannot hold", () => {
 			// give one verdict there too (`projectParameterBlankRefusal`).
 			describe("on a project search", () => {
 				// The fixture's own case filter counts cases, which a project search's request can't
-				// carry, so the project search has none; its other fields keep no conditions, which
-				// this verdict doesn't read.
+				// carry, so the project search has none. Its other fields keep their conditions, the
+				// status check as Nova publishes it on a project search: Nova's guard on that field
+				// stands only where the menu's own query quotes its answer
+				// (`toldGuardChecks.test.ts`).
 				const onProject = (body: JsonObject) => {
 					const modules = body.modules as JsonObject[];
 					Object.assign(modules[0]?.search_config as JsonObject, {
 						case_search_endpoint_id: 17,
 						default_properties: [],
 					});
-					for (const prompt of promptsOf(body).slice(1))
-						Object.assign(prompt, {
-							required: { doc_type: "Assertion", test: null, text: {} },
-							validations: [],
-						});
+					third(body).validations = [
+						{
+							test: "regex(if(count(instance('search-input:results')/input/field) > 0, instance('search-input:results')/input/field[@name = 'status'], ''), '^[a-z]+$')",
+							text: {
+								en: "Use lowercase letters only.",
+								es: "Use solo letras minúsculas.",
+							},
+						},
+					];
 					return body;
 				};
 				const owner = (doc: BlueprintDoc) =>

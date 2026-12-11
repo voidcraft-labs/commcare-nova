@@ -52,7 +52,12 @@ import {
 import { simpleArmNeedsXPathQueryEmission } from "../../suite/case-search/simpleArmDerivation";
 import { rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
-import { appCodes, sourceCode, translatedTexts } from "../caseList/columns";
+import {
+	appCodes,
+	sourceCode,
+	sourceText,
+	translatedTexts,
+} from "../caseList/columns";
 import { caseListReadings, sameState } from "../caseList/details";
 import { dateSortDeclarations } from "../caseList/order";
 import { noteProperty } from "../caseManagement/catalog";
@@ -85,10 +90,13 @@ import { readProjectionInputs } from "../projectionInputs";
 import {
 	applyExpressionCircumstance,
 	applyExpressionClaim,
+	claimsDeferred,
+	dropDeferredClaims,
 	provisionalDocument,
 	recordExpressionRewrite,
 	refusalDeferred,
 	replaceDeferredRefusal,
+	settleDeferredClaims,
 	settleDeferredRefusal,
 	settleDeferredRefusals,
 } from "../provisional";
@@ -114,6 +122,7 @@ import {
 	holdsText,
 	hqAutoSelects,
 	ownersWithoutClauseRegistration,
+	projectedRuntimeGuards,
 	readAdditionalSearchRecordTypes,
 	readSearchResultsName,
 	readSearchSettings,
@@ -1838,9 +1847,11 @@ function settleEachSearch(ctx: ReadContext, app: DraftApp): void {
 		const reading = readings.get(module.uuid);
 		if (reading === undefined) continue;
 		if (!reading.whole || ctx.doc.modules[module.uuid] === undefined) {
-			for (const prompt of reading.prompts)
+			for (const prompt of reading.prompts) {
 				if (prompt.validationRule !== undefined)
 					settleDeferredRefusal(ctx, prompt.validationRule);
+				toldGuardAsRead(ctx, prompt);
+			}
 			coverUnsettledRows(ctx, reading);
 			continue;
 		}
@@ -1855,9 +1866,120 @@ function settleEachSearch(ctx: ReadContext, app: DraftApp): void {
 		if (!reading.usesProjectSearch) fieldsOverAnotherType(ctx, reading);
 		placed.push(reading);
 	}
+	settleToldChecks(ctx, placed);
 	settleUntoldChecks(ctx, placed);
 	for (const reading of placed)
 		settleSearchSettings(ctx, reading.module, reading.cursor, reading.prompts);
+}
+
+/** A told check read as its message tells: Nova's guard alone, or the field's rule before it. */
+function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
+	if (prompt.toldGuard === undefined) return;
+	if (prompt.validationRule === undefined)
+		prompt.toldGuard.check.derived("test", PROMPT_CLAIMS.validationGuard);
+	else settleDeferredClaims(ctx, prompt.validationRule);
+}
+
+/**
+ * A check whose message names Nova's guard (`prompts.ts::PromptReading.toldGuard`) is Nova's guard,
+ * alone or after the field's rule, only where Nova's publish guards that field: the projection of
+ * the field with no check of its own prints one (`settings.ts::projectedRuntimeGuards`). Nova
+ * guards no field of a project search, whose answers HQ sends as they are, and no field of a
+ * menu's own Search whose answer the search's query never quotes. There the guard's clause and
+ * sentence are the field's own, and CommCare runs the check whole: Web Apps refuses an answer it
+ * fails before searching (`RemoteQuerySessionManager.validateUserAnswers`, the same on every
+ * search), and Android runs no check. So the whole stored test is read as the field's one rule
+ * with the whole stored message, as a check whose message names no guard is
+ * (`settleUntoldChecks`): held where Nova types it, and refused for its own reason where not.
+ */
+function settleToldChecks(
+	ctx: ReadContext,
+	readings: readonly SearchReading[],
+): void {
+	for (const reading of readings) {
+		const told = reading.prompts.filter(
+			(prompt) => prompt.toldGuard !== undefined,
+		);
+		const mod = ctx.doc?.modules[reading.module.uuid];
+		if (told.length === 0 || ctx.doc === undefined || mod === undefined)
+			continue;
+		const guards = projectedRuntimeGuards(ctx, ctx.doc, mod, told);
+		for (const prompt of told) {
+			const own = prompt.toldGuard;
+			if (own === undefined) continue;
+			const index = prompt.validationRule;
+			// A rule the expression stage refused stands refused for its own reason, guard or not.
+			const ruleHeld = index === undefined || claimsDeferred(ctx, index);
+			if (guards.has(prompt.cursor.pointer) || !ruleHeld) {
+				toldGuardAsRead(ctx, prompt);
+				continue;
+			}
+			readToldCheckWhole(ctx, reading.module, prompt, own, index);
+		}
+	}
+}
+
+/** `prompt`'s whole stored check read as its field's one rule, with its whole message. */
+function readToldCheckWhole(
+	ctx: ReadContext,
+	module: DraftModule,
+	prompt: PromptReading,
+	told: NonNullable<PromptReading["toldGuard"]>,
+	ruleIndex: number | undefined,
+): void {
+	const held = ctx.doc;
+	if (held === undefined) return;
+	if (ruleIndex !== undefined) dropDeferredClaims(ctx, ruleIndex);
+	const at = { json: told.check, key: "test" };
+	const index = ruleIndex ?? ctx.pending.register(told.whole, at);
+	const trial = withCandidate(held, (draft) => {
+		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
+			(one) => one.uuid === prompt.uuid,
+		);
+		if (field && field.kind !== "hidden" && !field.validation)
+			field.validation = { rule: pendingPlaceholder("condition") };
+	});
+	const result = readExpressions(trial, [told.whole], expressionEnvOf(ctx));
+	const claims = result.claims.filter((claim) => claim.source === 0);
+	for (const claim of claims) applyExpressionClaim(ctx, claim, at);
+	for (const row of result.circumstances)
+		if (row.source === 0) applyExpressionCircumstance(ctx, row, at);
+	const expression = result.bound[0];
+	if (expression === undefined) return;
+	const level = result.levels.get(0);
+	ctx.pending.replaceOutcome(index, {
+		expression,
+		claims,
+		claim: claims.find((claim) => claim.key === told.whole.key),
+		...(level === undefined ? {} : { level }),
+	});
+	for (const { source, ...rewrite } of result.rewrites)
+		if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
+	const message = sourceText(ctx, told.texts);
+	ctx.doc = withCandidate(result.doc, (draft) => {
+		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
+			(one) => one.uuid === prompt.uuid,
+		);
+		if (field === undefined || field.kind === "hidden") return;
+		field.validation = {
+			rule: expression as never,
+			...(message !== "" && { message }),
+		};
+	});
+	// A told message names the guard's sentence, so it is never blank.
+	if (message !== "")
+		ctx.translations.set(
+			makeTranslationUnitId("search-input", prompt.uuid, "validation-message"),
+			"text",
+			translatedTexts(ctx, told.texts),
+		);
+	if (ruleIndex === undefined)
+		ctx.searchChecks.push({
+			moduleUuid: module.uuid,
+			inputUuid: prompt.uuid,
+			check: told.check,
+			place: searchPlace(module),
+		});
 }
 
 /** Match a customized guard by its actual generated test after all search rows are placed.

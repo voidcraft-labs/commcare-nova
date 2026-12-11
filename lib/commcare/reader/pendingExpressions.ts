@@ -34,6 +34,11 @@ export interface PendingExpression {
 	 *  (`provisional.ts::settleDeferredRefusal`): a Search field's check whose message no longer
 	 *  tells whether Nova's runtime guard is joined to the rule. */
 	readonly deferRefusal?: true;
+	/** The claims the expression stage makes of this registration where it holds a tree wait for
+	 *  the stage that registered it, as a deferred refusal does: a Search field's rule read apart
+	 *  from what its message names as Nova's guard, which stands only where Nova's publish guards
+	 *  that field (`search/index.ts::settleToldChecks`). */
+	readonly deferClaims?: true;
 	/** The text is one Nova's emitter writes, which the reader recognized as its own and no slot
 	 *  holds (a Save to Case block's generated binds and setvalues): the expression stage binds
 	 *  nothing of it and claims each use its syntax makes, at the node it was read from, under the

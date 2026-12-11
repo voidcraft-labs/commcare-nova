@@ -766,7 +766,13 @@ waits for the search settle (`PendingExpression.deferRefusal`), and a test endin
 projection joins to the field (`search/settings.ts::runtimeGuardEndings`) is `unrecognized` at its
 message, which keeps it out, rather than refused for the guard's reads, and the rule before the
 guard is read on its own, its refusal standing beside the message's where Nova cannot hold it
-either (`search/index.ts::untoldRuleRefusal`). A
+either (`search/index.ts::untoldRuleRefusal`). Where a message does name the guard, alone or
+after the field's own, the split holds only where Nova's publish guards that field
+(`search/settings.ts::projectedRuntimeGuards`): the rule's claims wait for the settle
+(`PendingExpression.deferClaims`), and on a field Nova guards nowhere (every field of a project
+search, a field whose answer its menu's query never quotes) the whole stored test is read again as
+the field's one rule with the whole message, held where Nova types it and refused for its own
+reason where not, as the same check with a message of its own reads (`search/index.ts::settleToldChecks`). A
 respelling no worker meets is recorded under the surface's own id (`names-respelled`,
 `list-settings-respelled`), and one a worker meets under `text-spaces-dropped`
 (`heldText.ts::recordTextRewrite`); a question's or group's appearance whose display settings Nova

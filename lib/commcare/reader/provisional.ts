@@ -744,6 +744,31 @@ function slotWords(ref: {
  *  (`PendingExpression.deferRefusal`), with the steps that apply the refusal. */
 const DEFERRED = new WeakMap<ReadContext, Map<number, (() => void)[]>>();
 
+/** By reading, each registration the expression stage held a tree for whose claims wait for its
+ *  registrar (`PendingExpression.deferClaims`), with the steps that apply them. */
+const HELD_DEFERRED = new WeakMap<ReadContext, Map<number, (() => void)[]>>();
+
+/** Whether the expression stage held a tree for the registration at `index` and its claims wait
+ *  for the stage that registered it. */
+export function claimsDeferred(ctx: ReadContext, index: number): boolean {
+	return HELD_DEFERRED.get(ctx)?.has(index) === true;
+}
+
+/** Applies the claims of the tree held for the registration at `index` that waited for its
+ *  registrar, as the expression stage made them: the registrar keeps that tree. */
+export function settleDeferredClaims(ctx: ReadContext, index: number): void {
+	const steps = HELD_DEFERRED.get(ctx)?.get(index);
+	if (steps === undefined) return;
+	HELD_DEFERRED.get(ctx)?.delete(index);
+	for (const step of steps) step();
+}
+
+/** Drops the claims of the tree held for the registration at `index` that waited for its
+ *  registrar, which reads the slot again and claims what it reads. */
+export function dropDeferredClaims(ctx: ReadContext, index: number): void {
+	HELD_DEFERRED.get(ctx)?.delete(index);
+}
+
 /** Whether the expression stage refused the registration at `index` and its refusal waits for
  *  the stage that registered it. */
 export function refusalDeferred(ctx: ReadContext, index: number): boolean {
@@ -788,6 +813,8 @@ export function replaceDeferredRefusal(ctx: ReadContext, index: number): void {
 export function settleDeferredRefusals(ctx: ReadContext): void {
 	for (const index of [...(DEFERRED.get(ctx)?.keys() ?? [])])
 		settleDeferredRefusal(ctx, index);
+	for (const index of [...(HELD_DEFERRED.get(ctx)?.keys() ?? [])])
+		settleDeferredClaims(ctx, index);
 }
 
 /** One claim of an expression reading, applied to the node `at` its registration was read from:
@@ -1042,15 +1069,23 @@ export function applyExpressionReading(
 	const pending = ctx.pending.list();
 	const covered = new Map(readsOfRefusedInlineInstances(ctx, reading));
 	const missingChoiceSources = new Map<Uuid, Finding>();
-	// A refusal its registrar settles waits for it (`PendingExpression.deferRefusal`).
+	// A refusal its registrar settles waits for it (`PendingExpression.deferRefusal`), and so do
+	// the claims of a tree its registrar may still read again (`PendingExpression.deferClaims`).
 	const deferred = new Map<number, (() => void)[]>();
+	const heldDeferred = new Map<number, (() => void)[]>();
 	const apply = (source: number, step: () => void) => {
 		if (covered.has(source)) return;
-		if (
-			source < 0 ||
-			pending[source]?.deferRefusal !== true ||
-			reading.bound[source] !== undefined
-		) {
+		if (source < 0) {
+			step();
+			return;
+		}
+		if (reading.bound[source] !== undefined) {
+			if (pending[source]?.deferClaims === true)
+				heldDeferred.set(source, [...(heldDeferred.get(source) ?? []), step]);
+			else step();
+			return;
+		}
+		if (pending[source]?.deferRefusal !== true) {
 			step();
 			return;
 		}
@@ -1177,6 +1212,7 @@ export function applyExpressionReading(
 		);
 	});
 	DEFERRED.set(ctx, deferred);
+	HELD_DEFERRED.set(ctx, heldDeferred);
 	for (const at of reading.ownerless) {
 		const registration = pending[at];
 		if (registration === undefined) continue;
