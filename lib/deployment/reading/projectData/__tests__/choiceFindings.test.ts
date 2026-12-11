@@ -3,16 +3,19 @@ import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { wireRow } from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
+import type { ReadDraft } from "@/lib/commcare/reader/types";
+import { planDeclarationChoices } from "@/lib/doc/platformDeclaration";
 import { tableColumn } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
+import { candidateChoiceFindings } from "../choiceFixtures";
 import { type ReadingProjectData, readingChoiceFindings } from "../index";
 
 /* A question offering the second row of a table whose fields' indexes
  * CommCare HQ never showed: indexed on `province`, the device sorts the
  * fixture so the second row is the one with a blank code; otherwise it is
  * not. Which it is depends on an index Nova did not read. */
-function positionalChoice() {
+function positionalChoice(besides: readonly ReturnType<typeof f>[] = []) {
 	const { table, rows, context } = lookupAppFixture();
 	const [code, name, province] = table.columns;
 	const project = (id: typeof code.id): Expression => ({
@@ -44,6 +47,7 @@ function positionalChoice() {
 									rowValue: project(code.id),
 								},
 							}),
+							...besides,
 						],
 					},
 				],
@@ -100,26 +104,36 @@ it("says CommCare HQ refused the read where it refused the index", () => {
 	]);
 });
 
-/* Bring-in reads an app once per platform candidate (both platforms, Android
- * only, Web Apps only; `choiceFixtures.ts::readingLookupDeclarations`) and
- * says why a single platform is out only from that platform's own candidate
- * (`excludedTables`). So a table finding the both-platforms candidate carried
- * alone would remove its offer with nothing said. None can: every finding
- * `readingChoiceFindings` makes is the table's own (rows HQ never served, a
- * value a device can't hold), or a choice's, judged per platform over the
- * rows that platform's own iteration reaches (`choiceTraversalColumns`,
- * `selectSourceRows.ts::choiceFindingsForTable`), and the both-platforms
- * candidate's are the union of the two platforms' judgements, each the one
- * its single-platform candidate makes. This holds that over a choice whose
+/* Bring-in reads an app once per declaration candidate
+ * (`choiceFixtures.ts::candidateChoiceFindings`: both platforms, Android only,
+ * Web Apps only, and the date-and-time split of both and of Web Apps) and says
+ * why a single platform is out only from that platform's own candidates
+ * (`readingLookupDeclarations`' `excludedTables`). So a table finding a
+ * both-platforms candidate carried alone would remove its offer with nothing
+ * said. None can: every finding `readingChoiceFindings` makes is the table's
+ * own (rows HQ never served, a value a device can't hold), or a choice's,
+ * judged per platform over the rows that platform's own iteration reaches
+ * (`choiceTraversalColumns`, `selectSourceRows.ts::choiceFindingsForTable`),
+ * and a both-platforms candidate's are the union of the two platforms'
+ * judgements, each the one a single-platform candidate makes; the split
+ * changes only date-and-time questions, which no lookup pass reads. This holds
+ * that over every candidate, the split ones included, for a choice whose
  * reached row differs by platform: past 1000 rows Android walks an indexed
  * table in row order and Web Apps by its covering index. */
 it.each([
-	{ blank: "android", at: 1 },
-	{ blank: "web-apps", at: 2 },
+	{ blank: "android", at: 1, moment: false },
+	{ blank: "web-apps", at: 2, moment: false },
+	{ blank: "android", at: 1, moment: true },
+	{ blank: "web-apps", at: 2, moment: true },
 ] as const)(
-	"carries no table finding on the both-platforms candidate that $blank's own candidate does not",
-	({ blank, at }) => {
-		const { doc, snapshot, table } = positionalChoice();
+	"carries no table finding on a both-platforms candidate that no single-platform candidate carries, $blank's row blank, a date-and-time question beside it: $moment",
+	async ({ blank, at, moment }) => {
+		// A date-and-time question beside the choice makes the draft offer the split candidates.
+		const { doc, snapshot, table } = positionalChoice(
+			moment ? [f({ kind: "datetime", id: "seen", label: "Seen" })] : [],
+		);
+		// A reading's draft declares no platform; each candidate's mutations do.
+		delete doc.appSettings.runsOnlyOn;
 		const [code, name, province] = table.columns;
 		province.index = "indexed";
 		code.index = undefined;
@@ -133,25 +147,48 @@ it.each([
 			}),
 		);
 		const data = { gathered: { tables: [] } } as unknown as ReadingProjectData;
-		const placesOn = (runsOnlyOn: "android" | "web-apps" | undefined) =>
-			readingChoiceFindings(
-				data,
-				{ ...doc, appSettings: { ...doc.appSettings, runsOnlyOn } },
-				{ ...snapshot, rowsByTable: new Map([[table.id, rows]]) },
-			).map((finding) => JSON.stringify([finding.code, finding.place]));
-		const android = placesOn("android");
-		const webApps = placesOn("web-apps");
-		const both = placesOn(undefined);
+		const draft = {
+			doc,
+			declaration: planDeclarationChoices(doc, { webAppsOnInHq: true }),
+			facts: { webAppsOnInHq: true },
+		} as unknown as ReadDraft;
+		const candidates = await candidateChoiceFindings(
+			data,
+			{ ...snapshot, rowsByTable: new Map([[table.id, rows]]) },
+			draft,
+		);
+		const placesOf = (both: boolean) =>
+			[...candidates].flatMap(([choice, findings]) =>
+				(choice.runsOnlyOn === undefined) === both
+					? findings.map((one) => JSON.stringify([one.code, one.place]))
+					: [],
+			);
 		const unusable = JSON.stringify([
 			"table-choices-unusable",
 			{ kind: "lookup-table", tag: table.tag },
 		]);
-		expect({ android, webApps }).toEqual(
-			blank === "android"
-				? { android: [unusable], webApps: [] }
-				: { android: [], webApps: [unusable] },
+		expect(
+			[...candidates].map(([choice, findings]) => [
+				choice.runsOnlyOn ?? "both",
+				choice.split,
+				findings.length > 0,
+			]),
+		).toEqual(
+			moment
+				? // Web Apps can't take a date-and-time question unsplit, so both platforms run only split.
+					[
+						["android", false, blank === "android"],
+						["both", true, true],
+						["web-apps", true, blank === "web-apps"],
+					]
+				: [
+						["both", false, true],
+						["android", false, blank === "android"],
+						["web-apps", false, blank === "web-apps"],
+					],
 		);
-		expect(both).toEqual([unusable]);
-		for (const place of both) expect([...android, ...webApps]).toContain(place);
+		expect(new Set(placesOf(true))).toEqual(new Set([unusable]));
+		for (const place of placesOf(true))
+			expect(placesOf(false)).toContain(place);
 	},
 );
