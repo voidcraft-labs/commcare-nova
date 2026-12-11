@@ -1,4 +1,4 @@
-import type { Draft } from "immer";
+import { type Draft, produce } from "immer";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { PropertyColumn, Uuid } from "@/lib/domain";
 import {
@@ -9,9 +9,11 @@ import {
 	blueprintDocSchema,
 	CASE_SCALAR_PROPERTY_NAMES,
 	casePropertyOptionTranslationUnitId,
+	caseWriteKeyOf,
 	collectTranslationUnits,
 	mapCasePropertiesInProse,
 	materializableCaseTypes,
+	sameCaseWriteKey,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
 import {
@@ -305,10 +307,44 @@ export function planCasePropertyRenames(
 	};
 }
 
-/** Build the exact inverse command for undo history. */
+/**
+ * Build the exact inverse command for undo history: the inverse relation,
+ * and each write whose reading's mark (`CaseOperationWrite.reservedName`)
+ * `mutation` dropped on its way from `before` to `after`
+ * (`mutations/referenceRewrites.ts` drops it from a held write the rename
+ * renames), named by its key in `before`, which is its key once the inverse
+ * has renamed it back. The mark is no editor's to state, so the inverse
+ * carries it, and the undo leaves the write as the reading held it. A write
+ * keeps its place in its operation across a rename, so it is found by its
+ * operation and position.
+ */
 export function invertCasePropertyRenameMutation(
 	mutation: RenameCasePropertiesMutation,
+	before: BlueprintDoc,
+	after: BlueprintDoc,
 ): RenameCasePropertiesMutation {
+	const reservedNameWrites: NonNullable<
+		RenameCasePropertiesMutation["reservedNameWrites"]
+	>[number][] = [];
+	for (const [formUuid, form] of Object.entries(before.forms)) {
+		for (const operation of form.caseOperations ?? []) {
+			const writes = operation.writes ?? [];
+			if (!writes.some((write) => write.reservedName === true)) continue;
+			const later = after.forms[formUuid]?.caseOperations?.find(
+				({ uuid }) => uuid === operation.uuid,
+			)?.writes;
+			for (const [index, write] of writes.entries()) {
+				if (write.reservedName !== true) continue;
+				const now = later?.[index];
+				if (now === undefined || now.reservedName === true) continue;
+				reservedNameWrites.push({
+					formUuid: form.uuid,
+					operationUuid: operation.uuid,
+					key: caseWriteKeyOf(write),
+				});
+			}
+		}
+	}
 	return {
 		kind: "renameCaseProperties",
 		renames: mutation.renames.map(({ caseType, from, to }) => ({
@@ -316,7 +352,61 @@ export function invertCasePropertyRenameMutation(
 			from: to,
 			to: from,
 		})),
+		...(reservedNameWrites.length > 0 && { reservedNameWrites }),
 	};
+}
+
+/** The write `entry` names in `doc`, if its form and operation hold one. */
+function reservedNameWriteOf(
+	doc: BlueprintDoc,
+	entry: NonNullable<
+		RenameCasePropertiesMutation["reservedNameWrites"]
+	>[number],
+) {
+	return doc.forms[entry.formUuid]?.caseOperations
+		?.find(({ uuid }) => uuid === entry.operationUuid)
+		?.writes?.find((write) =>
+			sameCaseWriteKey(caseWriteKeyOf(write), entry.key),
+		);
+}
+
+/**
+ * Give each write `mutation.reservedNameWrites` names the reading's mark,
+ * once the rename has given every write its new key. Only the inverse an
+ * undo records names any (`invertCasePropertyRenameMutation`); target
+ * admission has refused an entry that names no write the rename leaves
+ * (`reservedNameWritesMissing`).
+ */
+export function applyReservedNameWrites(
+	draft: Draft<BlueprintDoc>,
+	mutation: RenameCasePropertiesMutation,
+): void {
+	for (const entry of mutation.reservedNameWrites ?? []) {
+		const write = reservedNameWriteOf(draft as unknown as BlueprintDoc, entry);
+		if (write !== undefined) write.reservedName = true;
+	}
+}
+
+/**
+ * Whether `mutation` names a write to give the reading's mark to that the
+ * rename leaves nowhere in `doc`: its form, its operation, or a write of its
+ * key after the rename is missing. A rename its planner refuses is left to
+ * that refusal.
+ */
+export function reservedNameWritesMissing(
+	doc: BlueprintDoc,
+	mutation: RenameCasePropertiesMutation,
+): boolean {
+	const entries = mutation.reservedNameWrites;
+	if (entries === undefined) return false;
+	const plan = planCasePropertyRenames(doc, mutation);
+	if (!plan.ok) return false;
+	const renamed = produce(doc, (draft) => {
+		applyCasePropertyRenamePlan(draft, plan.plan);
+	});
+	return entries.some(
+		(entry) => reservedNameWriteOf(renamed, entry) === undefined,
+	);
 }
 
 /**

@@ -793,7 +793,13 @@ export function createBlueprintDocStore() {
 			inverse:
 				rename === undefined
 					? (scalarInverse ?? deltaBetween(store.getState(), before, forward))
-					: admitMutationBatch([invertCasePropertyRenameMutation(rename)]),
+					: admitMutationBatch([
+							invertCasePropertyRenameMutation(
+								rename,
+								before,
+								store.getState(),
+							),
+						]),
 		});
 		// Bounded so a long session cannot grow the history without limit. The
 		// oldest step drops rather than the newest: an author reaches for the edit
@@ -823,7 +829,7 @@ export function createBlueprintDocStore() {
 			placementHoldEntry(change.target, change.to),
 		);
 		return admitMutationBatch([
-			invertCasePropertyRenameMutation(rename),
+			invertCasePropertyRenameMutation(rename, before, after),
 			...(holds.length > 0
 				? [{ kind: "holdPlacements", holds } satisfies Mutation]
 				: []),

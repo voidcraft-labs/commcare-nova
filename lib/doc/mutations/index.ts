@@ -20,6 +20,7 @@ import { applyEntryPointMutation } from "./entryPoints";
 import { type Draft, current as draftState, isDraft, original } from "immer";
 import {
 	applyCasePropertyRenamePlan,
+	applyReservedNameWrites,
 	CasePropertyRenamePlanError,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
@@ -114,6 +115,7 @@ function dispatchMutation(
 			);
 			if (!plan.ok) throw new CasePropertyRenamePlanError(plan.issue);
 			applyCasePropertyRenamePlan(draft, plan.plan);
+			applyReservedNameWrites(draft, mut);
 			return;
 		}
 		case "addModule":
@@ -309,8 +311,9 @@ function dropUnneededCaseWriteMarks(
 	muts: readonly Mutation[],
 ): void {
 	// Only a form that held a mark before the batch, or one the batch edits
-	// (where a mark can arrive), can hold one after it, so a batch over an app
-	// with no mark reads nothing more.
+	// or an undone rename gives a mark back to (where a mark can arrive), can
+	// hold one after it, so a batch over an app with no mark reads nothing
+	// more.
 	const before = (isDraft(draft) ? original(draft) : draft) as BlueprintDoc;
 	const candidates = new Set<Uuid>();
 	for (const [formUuid, form] of Object.entries(before.forms))
@@ -324,6 +327,9 @@ function dropUnneededCaseWriteMarks(
 		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined)
 			candidates.add(mut.uuid);
 		else if (mut.kind === "addForm") candidates.add(mut.form.uuid);
+		else if (mut.kind === "renameCaseProperties")
+			for (const entry of mut.reservedNameWrites ?? [])
+				candidates.add(entry.formUuid);
 	if (candidates.size === 0) return;
 	const doc = (isDraft(draft) ? draftState(draft) : draft) as BlueprintDoc;
 	for (const formUuid of candidates) {
