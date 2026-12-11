@@ -79,6 +79,10 @@ export function formPrintContext(
 		: entryDatumIdResolver(datums);
 	return {
 		projectSearchResults: readsProjectSearchResults(context),
+		...(context.slot.slot === "case_list_column_expression" &&
+			context.slot.member.branch === "search-result" && {
+				searchResultColumn: true,
+			}),
 		...names,
 		dataRootName: form?.dataRootName,
 		...(projection === undefined
