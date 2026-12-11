@@ -32,6 +32,7 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import { searchInputUpdateMutation } from "@/lib/doc/searchInputMutations";
+import type { BlueprintDoc } from "@/lib/domain";
 import { eq, input, literal, matchAll } from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import {
@@ -3367,6 +3368,170 @@ describe("a Search field Nova cannot hold", () => {
 				]);
 			},
 		);
+
+		// A hidden `owner_id` prompt an address picker fills, searching for blank. Web Apps ticks the
+		// model of every prompt whose receive topic is the picker's name when the worker ticks the
+		// picker's own box (`query.js::toggleBlankSearch`), and sends what each prompt's drawn box shows
+		// (`getEncodedValue`); a prompt with choices draws again after each answer Formplayer checks
+		// (`notifyFieldChange`), a hidden text prompt never does. So the text owner sends its value
+		// alone, and the choice owner sends a blank beside it, which HQ refuses beside an owner
+		// (`SearchCriteria._validate_multiple_terms`); the Web Apps walk
+		// `test_address_blank_reaches_a_hidden_owner_only_when_its_choices_redraw` shows both. The
+		// reader and the gate give one verdict (`hiddenSearchFieldSendsBlank`).
+		describe("a hidden owner an address picker fills, searching for blank", () => {
+			const OWNER = `${S}allow-blank-value-on-a-prompt-named-owner-id`;
+			const ownerFilled = (
+				body: JsonObject,
+				receive: string,
+				choices: boolean,
+				pickerBox = true,
+			) => {
+				renameFirst(body, "owner_id");
+				Object.assign(first(body), {
+					hidden: true,
+					allow_blank_value: true,
+					receiver_expression: receive,
+					required: { doc_type: "Assertion", test: null, text: {} },
+					validations: [],
+					...(choices && {
+						input_: "select1",
+						itemset: { ...TABLE, label: "code", sort: "code" },
+					}),
+				});
+				promptsOf(body).push({
+					name: "home",
+					doc_type: "CaseSearchProperty",
+					label: { en: "Find an address" },
+					appearance: "address",
+					exclude: true,
+					...(pickerBox && { allow_blank_value: true }),
+				});
+				return body;
+			};
+			const readTold = async (body: JsonObject) => {
+				const told = withTable(await inputFor(body));
+				const outcome = readHqApp({
+					...told,
+					lookup: {
+						...told.lookup,
+						definitions: new Map([[TABLE_T.id, TABLE_T]]),
+					},
+				});
+				expect(outcome.defects).toEqual([]);
+				return outcome;
+			};
+			const fieldsOf = (doc: BlueprintDoc) =>
+				doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
+			const blankRefusals = (doc: BlueprintDoc) =>
+				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
+					(error) =>
+						error.code === "CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY",
+				);
+			/** The document with the picker's own box turned on, as an author would. */
+			const withPickerBox = (doc: BlueprintDoc) => {
+				const moduleUuid = doc.moduleOrder[0];
+				const picker = fieldsOf(doc).find((one) => one.kind === "address");
+				if (picker?.kind !== "address") throw new Error("Expected the picker");
+				return produce(doc, (draft) => {
+					applyMutations(draft, [
+						{
+							kind: "updateSearchInput",
+							moduleUuid,
+							uuid: picker.uuid,
+							searchInput: { ...picker, allowBlank: true },
+						},
+					]);
+				});
+			};
+
+			it.each([
+				["home-region", "address"],
+				["home-landmark", "address-clear"],
+				["home.area-region", "address-events"],
+			] as const)(
+				"holds a text owner receiving %s, which never sends the blank, and the gate admits it",
+				async (receive, kind) => {
+					const body = ownerFilled(exportedBody(PROMPTS), receive, false);
+					const outcome = readHqApp(await inputFor(body));
+					expect(outcome.defects).toEqual([]);
+					if (outcome.kind !== "read")
+						throw new Error(JSON.stringify(outcome.findings));
+					const doc = outcome.draft.doc;
+					expect(
+						fieldsOf(doc).find((one) => one.name === "owner_id"),
+					).toMatchObject({
+						kind: "simple",
+						type: "text",
+						hidden: true,
+						allowBlank: true,
+						addressReceiver: { kind },
+					});
+					expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+					// What Nova writes back, Nova reads the same way.
+					const published = exportedBody(doc);
+					expect(
+						promptsOf(published).find((one) => one.name === "owner_id"),
+					).toMatchObject({
+						hidden: true,
+						allow_blank_value: true,
+						receiver_expression: receive,
+					});
+					const again = readHqApp(await inputFor(published));
+					expect(again.defects).toEqual([]);
+					if (again.kind !== "read")
+						throw new Error(JSON.stringify(again.findings));
+					expect(
+						fieldsOf(again.draft.doc).find((one) => one.name === "owner_id"),
+					).toMatchObject({ hidden: true, allowBlank: true });
+				},
+			);
+
+			it("refuses a choice owner a shown picker's box ticks, as the gate refuses that document", async () => {
+				const outcome = await readTold(
+					ownerFilled(exportedBody(PROMPTS), "home-region", true),
+				);
+				if (outcome.kind !== "account")
+					throw new Error("The owner read to a document, with no finding.");
+				expect(
+					outcome.findings.map((one) => [
+						one.code,
+						one.place.kind,
+						one.detail.name,
+					]),
+				).toEqual([[OWNER, "search", "owner_id"]]);
+				// The same document, reached by reading it with the picker's box off and turning the
+				// box on, is the gate's to refuse.
+				const boxless = await readTold(
+					ownerFilled(exportedBody(PROMPTS), "home-region", true, false),
+				);
+				if (boxless.kind !== "read")
+					throw new Error(JSON.stringify(boxless.findings));
+				expect(blankRefusals(withPickerBox(boxless.draft.doc))).toEqual([
+					expect.objectContaining({
+						details: expect.objectContaining({ inputName: "owner_id" }),
+					}),
+				]);
+			});
+
+			it("holds a choice owner whose picker offers no box, and the gate admits it", async () => {
+				const outcome = await readTold(
+					ownerFilled(exportedBody(PROMPTS), "home-region", true, false),
+				);
+				if (outcome.kind !== "read")
+					throw new Error(JSON.stringify(outcome.findings));
+				const doc = outcome.draft.doc;
+				expect(
+					fieldsOf(doc).find((one) => one.name === "owner_id"),
+				).toMatchObject({
+					kind: "simple",
+					type: "select",
+					hidden: true,
+					allowBlank: true,
+					addressReceiver: { kind: "address" },
+				});
+				expect(blankRefusals(doc)).toEqual([]);
+			});
+		});
 
 		it("a table the reading was not told of is handed off, and nothing else is a finding", async () => {
 			const body = exportedBody(PROMPTS);

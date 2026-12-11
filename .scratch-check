@@ -1,1 +1,2 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
+lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/validator/rules/case-list/__tests__/searchInputViaModeCompatibility.test.ts components/builder/case-list-config/__tests__/searchInputResolution.test.ts
