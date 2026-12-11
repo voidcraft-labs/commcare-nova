@@ -803,8 +803,9 @@ function literalOf(text: string | undefined): string | undefined {
  * A blank saved label beside one bare quoted type is that type too: the
  * builder routes a bare quoted calculation to its named-type dropdown
  * whatever label it was saved with, and keeps a grouped one, `('visit')`, in
- * its expression mode. A quoted name outside the case type grammar, or one of
- * the reserved types, stays a calculation.
+ * its expression mode. So a bare quoted reserved type, or one outside the
+ * case type grammar, is the type the builder then refuses
+ * (`saveToCase.js::case_type.validationFunc`), whatever the saved label.
  */
 export function createTypeLabel(
 	saved: string | undefined,
@@ -812,12 +813,6 @@ export function createTypeLabel(
 ): string | undefined {
 	if (saved === undefined) return saved;
 	const node = parse(calculate);
-	if (saved === "")
-		return node?.kind === "string" &&
-			!RESERVED_CASE_OPERATION_TYPES.has(node.value) &&
-			caseOperationCaseTypeNameProblem(node.value) === undefined
-			? node.value
-			: saved;
 	if (node === undefined) return saved;
 	if (node.kind !== "string") return "";
 	return node.value === "" ? saved : node.value;
@@ -1843,12 +1838,20 @@ function refusedRowKey(
 /** The rows of a block's own `case/update` that
  *  `isSavedFormReservedCaseUpdateProperty` names,
  *  in a block of any case but the worker's record (whose rows the gate holds
- *  to its own names, `workerKey`). */
+ *  to its own names, `workerKey`). Which case that is follows the case the
+ *  block reaches, as `refusedRowKey` decides, never the type label the block
+ *  was saved with, which neither runtime reads; a block no proposal reads
+ *  has only its label to go by. */
 function savedReservedRows(
 	xform: ReadXForm,
 	block: Element,
+	target: ProposedTarget | undefined,
 ): ReadonlySet<Element> {
-	if (block.attribs["vellum:case_type"] === USERCASE_CASE_TYPE)
+	if (
+		target === undefined
+			? block.attribs["vellum:case_type"] === USERCASE_CASE_TYPE
+			: targetsWorkerRecord(target)
+	)
 		return new Set();
 	const inCase = (element: Element) =>
 		elementNamespace(element, xform.parsed.scope(element)) ===
@@ -4943,7 +4946,13 @@ export function readSaveToCaseBlocks(
 	for (const candidate of proposed) {
 		let { read } = candidate;
 		const guardKinds = guardKindsBeside(xform, read.block, guards);
-		if (read.retypeExpression !== undefined || read.retype !== undefined) {
+		// Only an update's type change takes a retype guard
+		// (`forms.ts::caseOperationProtectsAuthoredKey`): a create's placement
+		// says nothing of one.
+		if (
+			read.kind === "update" &&
+			(read.retypeExpression !== undefined || read.retype !== undefined)
+		) {
 			if (!guardKinds.includes("retype"))
 				read = { ...read, noRetypeKeyGuard: true };
 			else if (read.retype !== undefined && read.retype === read.caseType)
@@ -5152,6 +5161,10 @@ export function readSaveToCaseBlocks(
 		firstBlock.typeCalculation === undefined &&
 		firstBlock.typeChoice === undefined &&
 		firstBlock.guardTypeExpressions === undefined &&
+		// A type change in the block, which the own arm does not hold.
+		firstBlock.retype === undefined &&
+		firstBlock.retypeExpression === undefined &&
+		firstBlock.retypeCondition === undefined &&
 		firstBlock.block.repeat === null &&
 		firstBlock.segments.join("/") === "operations/block" &&
 		firstBlock.name?.answer === undefined &&
@@ -5687,10 +5700,12 @@ function claimAccepted(
 		binds: ReadonlyMap<RegionKey, Claim<"derived">>;
 		bindFallback: Claim<"derived">;
 		links?: readonly ProposedLink[];
+		target?: ProposedTarget;
 	}[] = [
 		...reading.proposals.map((one) => ({
 			block: one.block,
 			links: one.links,
+			target: one.target,
 			// A block is claimed under the entry its own class names: an update
 			// of the worker's record in a repeat inside another under that one's,
 			// another in a repeat under the repeat's, one writing a property whose
@@ -5724,7 +5739,7 @@ function claimAccepted(
 			binds: REGION.updateBind,
 			bindFallback: SAVE_TO_CASE_CLAIMS.updateBind,
 		});
-	for (const { block, claim, binds, bindFallback, links } of blocks) {
+	for (const { block, claim, binds, bindFallback, links, target } of blocks) {
 		// The block's data node, recorded at its own depth, and each node it holds where the
 		// lane reads it (`recordWithin`).
 		const own = claim.get(
@@ -5736,7 +5751,7 @@ function claimAccepted(
 			block.element,
 			own,
 			controls,
-			savedReservedRows(xform, block.element),
+			savedReservedRows(xform, block.element, target),
 		);
 		// Each link and unlink, whatever its target, at its `index/<name>`.
 		for (const link of links ?? []) {
@@ -8132,6 +8147,28 @@ function writesAnswerAsIs(
 	);
 }
 
+/** The facts of an update of the session's case the own arm built from it
+ *  holds (`updateBesideBareOwnAsOwnArm`): its identity, the case it changes,
+ *  its rename as the arm's name, its owner, attribution, writes, links and
+ *  place; and in a follow-up, its close and the close's condition, which
+ *  make the form a close form. An update stating any other fact (a
+ *  condition, a type change, a rename's condition or its only-if-changed rule, a repeat) is
+ *  no member of the row, whatever guards it prints. */
+const UPDATE_FACTS_AN_OWN_ARM_HOLDS: ReadonlySet<string> = new Set([
+	"uuid",
+	"id",
+	"action",
+	"caseType",
+	"target",
+	"rename",
+	"owner",
+	"modifiedAt",
+	"modifiedBy",
+	"writes",
+	"links",
+	"placement",
+]);
+
 /**
  * The reader's canonical choice between an update of the session's case
  * beside a form's own arm that changes nothing, and that form's own arm in a
@@ -8144,7 +8181,9 @@ function writesAnswerAsIs(
  * (`readSaveToCaseBlocks`, `ownCandidate`). `doc` with each such update made
  * the form's own arm, in its place and under the UUID a reading of that place
  * mints for it (an operation's external key spells its action, so the key the
- * update held is no key of the reading); `doc` itself where no form holds one.
+ * update held is no key of the reading), a follow-up whose update closes its
+ * case made the close form the reading gives; `doc` itself where no form holds
+ * one.
  */
 export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 	const changes: {
@@ -8186,10 +8225,18 @@ export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 					one.id !== bareOwnId ||
 					one.target.kind !== "session" ||
 					one.caseType !== caseType ||
-					one.condition !== undefined ||
-					one.ownerCondition !== undefined ||
-					one.forEach !== undefined ||
-					one.retype !== undefined ||
+					Object.entries(one).some(
+						([key, value]) =>
+							value !== undefined &&
+							!UPDATE_FACTS_AN_OWN_ARM_HOLDS.has(key) &&
+							// A follow-up's own arm in a block that closes its case is a
+							// close form's (`readSaveToCaseBlocks`).
+							!(
+								form.type === "followup" &&
+								(key === "closeAfter" ||
+									(key === "closeCondition" && one.closeAfter === true))
+							),
+					) ||
 					(one.writes ?? []).some((write) => writesAnswerAsIs(doc, write))
 				)
 					return false;
@@ -8243,6 +8290,11 @@ export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 					(one) => one.uuid !== own && one.uuid !== update.uuid,
 				),
 			] as typeof form.caseOperations;
+			if (update.closeAfter === true) {
+				form.type = "close";
+				if (update.closeCondition !== undefined)
+					form.closeCondition = update.closeCondition;
+			}
 		}
 	});
 	// The own arm takes the UUID a reading gives its block's key, which `doc`
