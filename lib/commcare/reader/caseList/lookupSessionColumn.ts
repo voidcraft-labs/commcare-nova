@@ -13,6 +13,7 @@
  */
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { recordFromEntries } from "@/lib/domain/records";
+import { lookupSessionBuild } from "../../lookupSessionBuild";
 import {
 	isLookupSessionColumnShape,
 	lookupSessionColumnModules,
@@ -97,7 +98,7 @@ export function withoutGeneratedLookupSessionColumns(doc: BlueprintDoc): {
 	for (;;) {
 		if (dropping.size === 0) return { doc, dropped: new Set() };
 		const without = withoutColumns(doc, dropping);
-		const written = lookupSessionColumnModules(without);
+		const written = lookupSessionColumnModules(without, lookupSessionBuild);
 		const kept = new Map(
 			[...dropping].filter(([moduleUuid]) => written.has(moduleUuid)),
 		);

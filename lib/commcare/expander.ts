@@ -54,7 +54,10 @@ import {
 	commCareLocalization,
 	repeatForLanguages,
 } from "@/lib/commcare/localization";
-import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
+import {
+	identityLookupWireNaming,
+	type LookupWireNaming,
+} from "@/lib/commcare/lookup/naming";
 import {
 	type AssetManifest,
 	requireAssetRef,
@@ -101,6 +104,7 @@ import { recordFromEntries } from "@/lib/domain/records";
 import { advancedActionsWithEntry } from "./advancedEntryValues";
 import { caseImageOverridesForHq } from "./caseImageOverrides";
 import { type FormCaseWirePlan, planFormCaseWire } from "./casePlacementPlan";
+import { compileSuiteNavigation } from "./compileParts";
 import {
 	caseListFormLabelUnit,
 	caseListMenuItemLabelUnit,
@@ -142,6 +146,8 @@ import { emittedModuleKind } from "./moduleKind";
 import { placedMediaRef, withPlacedMediaFiles } from "./multimedia/placedFiles";
 import {
 	lookupSessionColumnModules,
+	provideLookupSessionBuild,
+	withLookupSessionColumn,
 	withLookupSessionColumns,
 } from "./suite/case-list/lookupSessionColumn";
 import { requiredProjectSearchId } from "./suite/case-search/projectSearch";
@@ -455,9 +461,10 @@ export function* expandDocSteps(
 	// The case lists' document: each list that holds the hidden column
 	// loading the session its lookup sends holds it here
 	// (`suite/case-list/lookupSessionColumn.ts`).
-	const listDoc = opts.withoutLookupSessionColumns
-		? doc
-		: withLookupSessionColumns(doc, lookupSessionColumnModules(authoredDoc));
+	const lookupSessionLists: ReadonlySet<Uuid> = opts.withoutLookupSessionColumns
+		? new Set()
+		: lookupSessionColumnModules(authoredDoc);
+	const listDoc = withLookupSessionColumns(doc, lookupSessionLists);
 	yield;
 
 	const moduleShellOf = (moduleUuid: Uuid, mIdx: number) => {
@@ -694,7 +701,7 @@ export function* expandDocSteps(
 		// stays at the shell defaults regardless of authored content.
 		const search = projectSearchOf(mod);
 		const projection = projectCaseListForHq(
-			listDoc.modules[moduleUuid] ?? mod,
+			lookupSessionLists.has(moduleUuid) ? withLookupSessionColumn(mod) : mod,
 			listDoc,
 			assets,
 			opts.lookupNaming,
@@ -1367,3 +1374,13 @@ export function expandAppShell(
 	if (profiles) shell.build_profiles = profiles;
 	return shell as HqAppShell;
 }
+
+// Nova's build of a document, which the hidden column that loads a lookup's
+// session is decided by (`suite/case-list/lookupSessionColumn.ts`), the
+// local suite's compiler asking it too; `lookupSessionBuild.ts` is the same
+// build for callers outside the emitters.
+provideLookupSessionBuild((doc, options) => {
+	const build = { ...options, lookupNaming: identityLookupWireNaming() };
+	const app = expandDoc(doc, build);
+	return { app, navigation: compileSuiteNavigation(app, doc, build) };
+});

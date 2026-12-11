@@ -34,7 +34,7 @@
  * a list for an app that runs on Android
  * (`validator/rules/case-list/caseListDeviceLookupSession.ts`).
  */
-import { type ChildNode, isTag } from "domhandler";
+import { type ChildNode, type Element, isTag } from "domhandler";
 import { v5 as uuidv5 } from "uuid";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import {
@@ -51,10 +51,8 @@ import type { Expression } from "@/lib/domain/expression/types";
 import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
 import { isDeeplySettled } from "@/lib/domain/settled";
 import { uuidSchema } from "@/lib/domain/uuid";
-import { compileSuiteNavigation } from "../../compileParts";
 import { el } from "../../elementBuilders";
 import { emissionPlan } from "../../emissionPlan";
-import { expandDoc } from "../../expander";
 import {
 	caseListLookupDetails,
 	caseListLookupScopes,
@@ -62,8 +60,8 @@ import {
 	lookupSessionUnloaded,
 } from "../../hq/lookupArgumentSession";
 import { readSuiteDetailSources } from "../../hq/suiteDetailSources";
-import { identityLookupWireNaming } from "../../lookup/naming";
 import { serializeXml } from "../../serializeXml";
+import type { HqApplication } from "../../types";
 import { rethrowWorkStop } from "../../workMeter";
 
 /** Namespace for the generated column's uuid; changing it re-ids no wire
@@ -73,6 +71,44 @@ const LOOKUP_SESSION_COLUMN_NAMESPACE = "cee07d5d-8aa0-4591-a64d-93174756eb08";
 /** A domain no legacy lookup rule applies to: Nova's own build evaluates
  *  every argument it writes, so a value that reads the session reads it. */
 const BUILD_DOMAIN = "nova-lookup-validation";
+
+/** The options a build that decides the column is made under: no wire
+ *  identity, a domain no legacy lookup rule applies to, lookup tables named
+ *  by identity, entry metadata only, with or without the generated columns. */
+export interface LookupSessionBuildOptions {
+	readonly runtimeTarget: {
+		readonly server: "production";
+		readonly appId: string;
+		readonly domain: string;
+	};
+	readonly installationProfileUuid: Uuid | undefined;
+	readonly entryMetadataOnly: true;
+	readonly withoutLookupSessionColumns?: true;
+}
+
+/** Nova's build of a document under `options`: the HQ app and the suite
+ *  navigation compiled from it. The expander provides it as it loads, so this
+ *  module imports no emitter and both emitters can ask it which lists hold
+ *  the column; a caller outside them passes `lookupSessionBuild.ts`'s. */
+export type LookupSessionBuild = (
+	doc: BlueprintDoc,
+	options: LookupSessionBuildOptions,
+) => { readonly app: HqApplication; readonly navigation: readonly Element[] };
+
+let providedBuild: LookupSessionBuild | undefined;
+
+/** Called once, by the expander as it loads. */
+export function provideLookupSessionBuild(build: LookupSessionBuild): void {
+	providedBuild = build;
+}
+
+function theBuild(): LookupSessionBuild {
+	if (providedBuild === undefined)
+		throw new Error(
+			"Nova's build was asked which case lists load the worker's session before the expander loaded. Import the expander before compiling an app.",
+		);
+	return providedBuild;
+}
 
 /** The generated column's uuid on one list. */
 export function lookupSessionColumnUuid(moduleUuid: Uuid): Uuid {
@@ -152,7 +188,7 @@ export function withLookupSessionColumns(
 
 /** `mod` with its generated column, the last of its Results and Details
  *  sequences. */
-function withLookupSessionColumn(mod: Module): Module {
+export function withLookupSessionColumn(mod: Module): Module {
 	const config = mod.caseListConfig;
 	if (config === undefined) return mod;
 	const column = lookupSessionColumn(mod.uuid);
@@ -190,11 +226,12 @@ const remembered = {
 export function unloadedLookupLists(
 	doc: BlueprintDoc,
 	generated: boolean,
+	build: LookupSessionBuild = theBuild(),
 ): UnloadedLookupLists {
 	const memory = generated ? remembered.generated : remembered.authored;
 	const known = memory.get(doc);
 	if (known !== undefined) return known;
-	const verdict = buildUnloadedLookupLists(doc, generated);
+	const verdict = buildUnloadedLookupLists(doc, generated, build);
 	if (isDeeplySettled(doc)) memory.set(doc, verdict);
 	return verdict;
 }
@@ -207,7 +244,10 @@ const NONE: UnloadedLookupLists = Object.freeze({
 function buildUnloadedLookupLists(
 	doc: BlueprintDoc,
 	generated: boolean,
+	build: LookupSessionBuild,
 ): UnloadedLookupLists {
+	// Only a list whose lookup may send a session read is asked of the build.
+	if (!Object.values(doc.modules).some(lookupMayReadSession)) return NONE;
 	const order = workerModuleOrder(emissionPlan(doc).doc);
 	const candidates = order.flatMap((uuid, index) =>
 		lookupMayReadSession(doc.modules[uuid]) ? [{ uuid, index }] : [],
@@ -226,18 +266,16 @@ function buildUnloadedLookupLists(
 			doc.appSettings.installationProfiles ?? {},
 		).map((id) => uuidSchema.parse(id));
 		for (const installationProfileUuid of [undefined, ...profiles]) {
-			const options = {
+			const { app, navigation } = build(doc, {
 				runtimeTarget: {
 					server: "production",
 					appId: doc.appId,
 					domain: BUILD_DOMAIN,
-				} as const,
-				lookupNaming: identityLookupWireNaming(),
+				},
 				installationProfileUuid,
-				entryMetadataOnly: true as const,
+				entryMetadataOnly: true,
 				...(!generated && { withoutLookupSessionColumns: true as const }),
-			};
-			const app = expandDoc(doc, options);
+			});
 			const reading = candidates.filter(({ index }) =>
 				lookupArgumentsReadSession(
 					(
@@ -252,7 +290,6 @@ function buildUnloadedLookupLists(
 			// The navigation carries every route into each list; each list a
 			// route asks for stands in as its detail, which the reading of
 			// routes keys them by.
-			const navigation = compileSuiteNavigation(app, doc, options);
 			const asked = new Set<string>();
 			const walk = (nodes: readonly ChildNode[]) => {
 				for (const node of nodes) {
@@ -290,8 +327,9 @@ function buildUnloadedLookupLists(
  *  unloaded. A document Nova cannot build gets none, and its own findings. */
 export function lookupSessionColumnModules(
 	doc: BlueprintDoc,
+	build?: LookupSessionBuild,
 ): ReadonlySet<Uuid> {
-	const verdict = unloadedLookupLists(doc, false);
+	const verdict = unloadedLookupLists(doc, false, build);
 	if (verdict.kind !== "built" || verdict.unloaded.size === 0) return NONE_SET;
 	return new Set(
 		[...verdict.unloaded].filter((uuid) => {

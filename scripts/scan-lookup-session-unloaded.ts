@@ -27,6 +27,7 @@
 import "./lib/loadEnv";
 import { Command } from "commander";
 import { closeCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
+import { lookupSessionBuild } from "@/lib/commcare/lookupSessionBuild";
 import { unloadedLookupLists } from "@/lib/commcare/suite/case-list/lookupSessionColumn";
 import { getAppDb } from "@/lib/db/pg";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -67,7 +68,7 @@ runMain(async () => {
 						if (!blueprint) return [];
 						const doc = hydratePersistedBlueprint(structuredClone(blueprint));
 						if (!declaresAndroid(doc)) return [];
-						const verdict = unloadedLookupLists(doc, true);
+						const verdict = unloadedLookupLists(doc, true, lookupSessionBuild);
 						// A document Nova's build stops on cannot be judged: the
 						// app is unreadable for this scan, never counted clean.
 						if (verdict.kind === "unbuildable")

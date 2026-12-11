@@ -159,7 +159,7 @@ function storedColumns(doc: BlueprintDoc): unknown[] {
 		},
 	});
 	return (
-		app.modules[index] as {
+		app.modules[index] as unknown as {
 			case_details: { short: { columns: Record<string, unknown>[] } };
 		}
 	).case_details.short.columns.map((column) => ({

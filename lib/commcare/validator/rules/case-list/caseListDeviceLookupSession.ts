@@ -1,5 +1,6 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { declaresAndroid } from "@/lib/domain/platforms";
+import { lookupSessionBuild } from "../../../lookupSessionBuild";
 import { unloadedLookupLists } from "../../../suite/case-list/lookupSessionColumn";
 import { type ValidationError, validationError } from "../../errors";
 
@@ -22,7 +23,7 @@ export function validateCaseListDeviceLookupSession(
 	moduleUuid: Uuid,
 ): ValidationError[] {
 	if (!declaresAndroid(doc)) return [];
-	const verdict = unloadedLookupLists(doc, true);
+	const verdict = unloadedLookupLists(doc, true, lookupSessionBuild);
 	// A document Nova cannot build has its own findings.
 	if (verdict.kind !== "built" || !verdict.unloaded.has(moduleUuid)) return [];
 	return [
