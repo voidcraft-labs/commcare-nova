@@ -26,6 +26,7 @@ import {
 	type XPathNode,
 	XPathNodesetCardinalityError,
 } from "@/lib/preview/xpath/runtimeValues";
+import { chargeWork } from "../workMeter";
 import {
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
@@ -55,7 +56,12 @@ export type ChoiceCondition = { indexedFirst: boolean } & (
 );
 
 export type ChoicePopulation =
-	| { kind: "all" | "none" | "during-entry" }
+	| { kind: "all" | "none" }
+	/** Rows a worker reaches depend on what they enter. Every row is checked
+	 * as a superset, and a finding there is reported unverified.
+	 * `answerCombinations`: the earlier answers have a closed list of values,
+	 * but more combinations of them than `CHOICE_ANSWER_CHECK_LIMIT` allows. */
+	| { kind: "during-entry"; answerCombinations?: true }
 	| {
 			kind: "fixture-filter";
 			predicates: readonly Expression[];
@@ -290,7 +296,9 @@ export function choicePopulation(
 		);
 	}
 	let allowTransforms = false;
-	let limitedSearchAnswer = false;
+	// An equality with an answer that may not reach every row value only
+	// shows rows that can be offered together, never rows that are.
+	let limitedAnswer = false;
 	let leadingIndex = indexed;
 	const visit = (predicate: Expression): boolean => {
 		const left =
@@ -415,7 +423,7 @@ export function choicePopulation(
 						sibling.hidden ||
 						sibling.type !== "text"
 					)
-						limitedSearchAnswer = true;
+						limitedAnswer = true;
 					conditions.push({
 						kind: "answer",
 						indexedFirst,
@@ -429,21 +437,35 @@ export function choicePopulation(
 				const field = doc.fields[term.uuid];
 				if (!sharedRow(term)) return false;
 				if (field?.kind === "text" || field?.kind === "single_select") {
+					// The worker can give every text, or every listed choice. A
+					// constraint, a display condition, a received or seeded
+					// answer, or choices Nova does not list may leave a row value
+					// no answer reaches.
+					const closedChoices =
+						field.kind === "single_select" &&
+						field.optionsSource.kind === "inline" &&
+						!field.default_value &&
+						!field.receiveFrom &&
+						!externalResults.has(field.uuid)
+							? field.optionsSource.options
+							: undefined;
+					if (
+						field.validate ||
+						field.relevant ||
+						field.receiveFrom ||
+						externalResults.has(field.uuid) ||
+						(field.kind === "text" && field.androidApp) ||
+						(field.kind === "single_select" && !closedChoices)
+					)
+						limitedAnswer = true;
 					conditions.push({
 						indexedFirst,
 						kind: "answer",
 						read,
 						answer: term.uuid,
-						...(field.kind === "single_select" &&
-							field.optionsSource.kind === "inline" &&
-							!field.default_value &&
-							!field.receiveFrom &&
-							!externalResults.has(field.uuid) && {
-								allowed: [
-									"",
-									...field.optionsSource.options.map((option) => option.value),
-								],
-							}),
+						...(closedChoices && {
+							allowed: ["", ...closedChoices.map((option) => option.value)],
+						}),
 					});
 					return true;
 				}
@@ -542,9 +564,38 @@ export function choicePopulation(
 		? {
 				kind: "filtered",
 				conditions,
-				...(limitedSearchAnswer ? { possibleOnly: true as const } : {}),
+				...(limitedAnswer ? { possibleOnly: true as const } : {}),
 			}
 		: { kind: "all" };
+}
+
+/** The most evaluations one pass of the reachable-choice check makes over a
+ * table: every row under every combination of the earlier answers it
+ * enumerates. Each evaluation runs the filter's predicates, so the product
+ * grows with each answer's choices. Past the limit Nova does not enumerate,
+ * and says it could not verify which rows a worker reaches together. */
+export const CHOICE_ANSWER_CHECK_LIMIT = 250_000;
+
+function withinAnswerCheckLimit(combinations: number, rowCount: number) {
+	return combinations * Math.max(1, rowCount) <= CHOICE_ANSWER_CHECK_LIMIT;
+}
+
+/** `population`, unless it enumerates more combinations of earlier answers
+ * over `rowCount` rows than one check makes. Then every row is checked as a
+ * superset: a clean table is clean under every answer, and a finding there
+ * is reported unverified. An answer bound to a row's own column counts once;
+ * a row offers it one value per cell it holds there. */
+export function boundedChoicePopulation(
+	population: ChoicePopulation,
+	rowCount: number,
+): ChoicePopulation {
+	if (population.kind !== "closed-answers") return population;
+	let combinations = 1;
+	for (const values of population.questions.values())
+		combinations *= "column" in values ? 1 : values.length;
+	return withinAnswerCheckLimit(combinations, rowCount)
+		? population
+		: { kind: "during-entry", answerCombinations: true };
 }
 
 /** The column that orders the row sequence for each declared reader. A
@@ -634,33 +685,39 @@ function choiceFormEntry(
 
 export type ChoiceFormEntry = ReturnType<typeof choiceFormEntry>;
 
+/** What a choice's row projections read of the form's earlier answers:
+ * - `none`: no projection reads an answer, so one pass checks every row;
+ * - `unlisted`: a projection reads an answer whose values Nova cannot list
+ *   (a repeat, a seeded or received answer, a free text compared with more
+ *   than string literals, a filter reading what the fixture does not hold);
+ * - `listed`: each answer has a closed list of values, `combinations` passes. */
+export type ProjectedChoiceAnswers =
+	| { kind: "none" | "unlisted" }
+	| {
+			kind: "listed";
+			questions: readonly (readonly [Uuid, readonly string[]])[];
+			combinations: number;
+	  };
+
 /** A row projection can read earlier answers. For a single-choice answer the
  * choices give its domain. A text answer compared only to string literals
- * has one equivalence class per literal and one for every other spelling.
- * Select rows and project all three refs with the same real form instance. */
-export function* projectedChoiceEntries(
+ * has one equivalence class per literal and one for every other spelling. */
+export function projectedChoiceAnswers(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
-): Generator<ChoiceFormEntry | undefined> {
+): ProjectedChoiceAnswers {
 	const projections = Object.values(carrier.projections ?? {});
 	const projected = new Set<Uuid>();
 	for (const expr of projections)
 		walkExpressionTerms(expr, (t) => {
 			if (t.kind === "field") projected.add(t.uuid);
 		});
-	if (
-		!projected.size ||
-		carrier.owner.kind !== "field" ||
-		!carrier.location.formUuid
-	) {
-		yield undefined;
-		return;
-	}
+	if (!projected.size) return { kind: "none" };
+	if (carrier.owner.kind !== "field" || !carrier.location.formUuid)
+		return { kind: "unlisted" };
 	const facts = formExpressionFacts(doc, carrier.location.formUuid)?.fields;
-	if (facts?.get(carrier.owner.fieldUuid)?.repeats.length !== 0) {
-		yield undefined;
-		return;
-	}
+	if (facts?.get(carrier.owner.fieldUuid)?.repeats.length !== 0)
+		return { kind: "unlisted" };
 	const comparisons = new Map<Term, string>();
 	const uses = new Map<Uuid, Term[]>();
 	for (const expr of [...projections, ...carrier.predicates]) {
@@ -690,24 +747,24 @@ export function* projectedChoiceEntries(
 			},
 		});
 	}
-	const choices = new Map<Uuid, readonly string[]>();
+	const questions: (readonly [Uuid, readonly string[]])[] = [];
+	let combinations = 1;
 	for (const [id, refs] of uses) {
 		const field = doc.fields[id];
 		if (
 			!field ||
 			facts?.get(id)?.repeats.length !== 0 ||
 			refs.some((t) => t.kind === "field" && (t.filters || t.role))
-		) {
-			yield undefined;
-			return;
-		}
+		)
+			return { kind: "unlisted" };
+		let values: readonly string[];
 		if (field.kind === "text" && refs.every((t) => comparisons.has(t))) {
-			const values = new Set(refs.flatMap((t) => comparisons.get(t) ?? []));
-			values.add("");
+			const listed = new Set(refs.flatMap((t) => comparisons.get(t) ?? []));
+			listed.add("");
 			let other = "a";
-			while (values.has(other)) other += "a";
-			values.add(other);
-			choices.set(id, [...values]);
+			while (listed.has(other)) other += "a";
+			listed.add(other);
+			values = [...listed];
 		} else if (
 			field.kind === "single_select" &&
 			field.optionsSource.kind === "inline" &&
@@ -720,17 +777,33 @@ export function* projectedChoiceEntries(
 					f.androidApp.receive.some((r) => r.question === id),
 			)
 		) {
-			choices.set(id, ["", ...field.optionsSource.options.map((o) => o.value)]);
-		} else {
-			yield undefined;
-			return;
-		}
+			values = ["", ...field.optionsSource.options.map((o) => o.value)];
+		} else return { kind: "unlisted" };
+		questions.push([id, values]);
+		combinations *= values.length;
 	}
-	if (!fixtureDeterminesChoices(carrier, new Set(choices.keys()))) {
-		yield undefined;
-		return;
-	}
-	const questions = [...choices];
+	if (!fixtureDeterminesChoices(carrier, new Set(questions.map(([id]) => id))))
+		return { kind: "unlisted" };
+	return { kind: "listed", questions, combinations };
+}
+
+/** Whether one check can evaluate each row under every listed combination
+ * of answers, within `CHOICE_ANSWER_CHECK_LIMIT`. */
+export function projectedAnswersWithinLimit(
+	answers: Extract<ProjectedChoiceAnswers, { kind: "listed" }>,
+	rowCount: number,
+) {
+	return withinAnswerCheckLimit(answers.combinations, rowCount);
+}
+
+/** Select rows and project all three refs with the same real form instance,
+ * once for each combination of the listed answers. */
+export function* projectedChoiceEntries(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	answers: Extract<ProjectedChoiceAnswers, { kind: "listed" }>,
+): Generator<ChoiceFormEntry> {
+	const { questions } = answers;
 	const entry = choiceFormEntry(doc, carrier);
 	function* add(i: number): Generator<ChoiceFormEntry> {
 		if (i === questions.length) {
@@ -765,8 +838,10 @@ export function fixtureMembershipTest(
 			entry.projection,
 			fixtures,
 		);
-		return (row: XPathNode) =>
-			matches(row, entry.context) ? ["all"] : undefined;
+		return (row: XPathNode) => {
+			chargeWork("visit", 1);
+			return matches(row, entry.context) ? ["all"] : undefined;
+		};
 	}
 	if (population.kind !== "closed-answers") {
 		if (
@@ -784,7 +859,10 @@ export function fixtureMembershipTest(
 			undefined,
 			fixtures,
 		);
-		return (row: XPathNode) => (matches(row) ? ["all"] : undefined);
+		return (row: XPathNode) => {
+			chargeWork("visit", 1);
+			return matches(row) ? ["all"] : undefined;
+		};
 	}
 	const { instance, projection, pathOf, context } = choiceFormEntry(
 		doc,
@@ -813,6 +891,7 @@ export function fixtureMembershipTest(
 				const key = JSON.stringify(assignment);
 				const counts = sequences?.get(key) ?? [];
 				sequences?.set(key, counts);
+				chargeWork("visit", 1);
 				if (matches(row, context, counts)) reached.push(key);
 				return;
 			}

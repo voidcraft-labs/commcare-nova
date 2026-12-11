@@ -42,8 +42,10 @@ import { type ValidationError, validationError } from "../validator/errors";
 import { fixtureFilterRefused } from "./choiceFixtureSelection";
 import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
 import {
+	boundedChoicePopulation,
 	type ChoiceFormEntry,
 	type ChoiceMembership,
+	type ChoicePopulation,
 	choiceMemberships,
 	choicePartition,
 	choicePopulation,
@@ -52,6 +54,8 @@ import {
 	fixtureMembershipTest,
 	ordinalMembership,
 	possibleChoiceFixtures,
+	projectedAnswersWithinLimit,
+	projectedChoiceAnswers,
 	projectedChoiceEntries,
 } from "./choiceReachability";
 import { orderedFixtureRows } from "./fixtureIteration";
@@ -526,7 +530,18 @@ function choiceFindingsForTable(
 	fixtures: LookupFixtureDataSnapshot,
 ): ValidationError[] {
 	const findings = new Map<string, ValidationError>();
-	for (const entry of projectedChoiceEntries(doc, carrier)) {
+	const answers = projectedChoiceAnswers(doc, carrier);
+	if (
+		answers.kind === "unlisted" ||
+		(answers.kind === "listed" &&
+			!projectedAnswersWithinLimit(answers, rows.length))
+	)
+		return [answerDependentChoicesFinding(carrier, table, answers.kind)];
+	const entries =
+		answers.kind === "listed"
+			? projectedChoiceEntries(doc, carrier, answers)
+			: [undefined];
+	for (const entry of entries) {
 		// The two workers can traverse an indexed table in different orders.
 		const readers =
 			carrier.androidSpinner && !doc.appSettings.runsOnlyOn
@@ -561,9 +576,12 @@ function choiceFindingsForEntry(
 	const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 	const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
 	if (valueColumn === undefined || labelColumn === undefined) return [];
-	const population = entry
-		? { kind: "fixture-filter" as const, predicates: carrier.predicates }
-		: choicePopulation(doc, carrier, table);
+	const population: ChoicePopulation = entry
+		? { kind: "fixture-filter", predicates: carrier.predicates }
+		: boundedChoicePopulation(
+				choicePopulation(doc, carrier, table),
+				rows.length,
+			);
 	const indexed = table.columns
 		.filter((c) => c.index === "indexed")
 		.map((c) => c.wireName);
@@ -721,15 +739,49 @@ function choiceFindingsForEntry(
 		labelColumn,
 	});
 	if (unverified && findings.length) {
+		const combinations =
+			population.kind === "during-entry" && population.answerCombinations;
 		return [
 			validationError(
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
 				carrier.location.scope,
-				`“${table.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`,
+				combinations
+					? `“${table.name}” contains rows that need the question’s filter to supply usable choices. The filter reads more combinations of earlier answers than Nova checks, so Nova could not verify which rows the worker can reach together. You can review the filter and the source rows.`
+					: `“${table.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`,
 				carrier.location,
-				{ ...findings[0].details, tableId: table.id },
+				{
+					...findings[0].details,
+					tableId: table.id,
+					...(combinations && { reason: "answer-combinations" }),
+				},
 			),
 		];
 	}
 	return findings;
+}
+
+/** A choice whose label, value or sort reads earlier answers Nova cannot
+ * list, or more combinations of them than one check makes: no row's choice
+ * can be evaluated without an answer, so nothing about the rows is known. */
+function answerDependentChoicesFinding(
+	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	answers: "unlisted" | "listed",
+): ValidationError {
+	const owner = describeLookupOptionsSourceOwner(carrier.owner);
+	return validationError(
+		"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
+		carrier.location.scope,
+		answers === "unlisted"
+			? `${owner} shows choices from “${table.name}” that depend on earlier answers Nova cannot list, so Nova could not check them. You can review the choice label, value and sort.`
+			: `${owner} shows choices from “${table.name}” that depend on more combinations of earlier answers than Nova checks, so Nova could not check them. You can review the choice label, value and sort.`,
+		carrier.location,
+		{
+			tableId: table.id,
+			tableName: table.name,
+			tableTag: table.tag,
+			reason:
+				answers === "unlisted" ? "answers-unlisted" : "answer-combinations",
+		},
+	);
 }

@@ -12,6 +12,7 @@ import {
 	compileChoiceProjection,
 } from "@/lib/commcare/lookup/choiceProjection";
 import {
+	boundedChoicePopulation,
 	type ChoiceFormEntry,
 	type ChoiceMembership,
 	type ChoicePopulation,
@@ -25,6 +26,8 @@ import {
 	ordinalMembership,
 	possibleChoiceFixtures,
 	prepareChoiceMembership,
+	projectedAnswersWithinLimit,
+	projectedChoiceAnswers,
 	projectedChoiceEntries,
 } from "@/lib/commcare/lookup/choiceReachability";
 import {
@@ -78,6 +81,8 @@ type Role = "value" | "label" | "sort";
 type Issue =
 	| "index-unobserved"
 	| "filter-unverified"
+	| "answers-unlisted"
+	| "answer-combinations"
 	| "invalid-filter-path"
 	| "unavailable"
 	| "empty-source"
@@ -528,17 +533,29 @@ class ChoiceOffences {
 
 /** Each assignment has a distinct set of co-offered values. Stream an
  * entire assignment before advancing its form instance. Static questions
- * share the existing bounded pass over large worker fixtures. */
+ * share the existing bounded pass over large worker fixtures. A choice whose
+ * label, value or sort reads answers Nova cannot list, or more combinations
+ * of them than one check makes, has no pass: `unchecked` names it. */
 function* choicePasses(
 	doc: BlueprintDoc,
 	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
+	rowCount: number,
+	unchecked: (
+		carrier: (typeof sources)[number],
+		kind: "answers-unlisted" | "answer-combinations",
+	) => void,
 ) {
 	const ordinary = [];
 	for (const carrier of sources) {
-		for (const entry of projectedChoiceEntries(doc, carrier)) {
-			if (entry) yield { sources: [carrier], entry };
-			else ordinary.push(carrier);
-		}
+		const answers = projectedChoiceAnswers(doc, carrier);
+		if (answers.kind === "none") ordinary.push(carrier);
+		else if (answers.kind === "unlisted")
+			unchecked(carrier, "answers-unlisted");
+		else if (!projectedAnswersWithinLimit(answers, rowCount))
+			unchecked(carrier, "answer-combinations");
+		else
+			for (const entry of projectedChoiceEntries(doc, carrier, answers))
+				yield { sources: [carrier], entry };
 	}
 	if (ordinary.length || !sources.length)
 		yield { sources: ordinary, entry: undefined };
@@ -557,9 +574,13 @@ async function checkWorkerFixture(
 		(c) => c.source.tableId === table.id,
 	);
 	let rowCount = options.rowCount;
+	// The row count also bounds the combinations of earlier answers a filter
+	// or a row projection enumerates.
 	if (
 		rowCount === undefined &&
-		(carriers.length > 1 || table.columns.some((c) => c.index === "indexed"))
+		(carriers.length > 1 ||
+			table.columns.some((c) => c.index === "indexed") ||
+			carriers.some((c) => c.predicates.length || c.projections))
 	) {
 		rowCount = 0;
 		for await (const _row of rows()) rowCount++;
@@ -579,7 +600,24 @@ async function checkWorkerFixture(
 		) {
 			const group = carriers.slice(start, start + groupSize);
 			const offences = new ChoiceOffences();
-			for (const { sources, entry } of choicePasses(doc, group)) {
+			const unchecked = (
+				carrier: (typeof group)[number],
+				kind: "answers-unlisted" | "answer-combinations",
+			) =>
+				offences.add(
+					carrier.owner.kind === "field"
+						? carrier.owner.fieldUuid
+						: carrier.owner.inputUuid,
+					"value",
+					kind,
+					0,
+				);
+			for (const { sources, entry } of choicePasses(
+				doc,
+				group,
+				rowCount ?? 0,
+				unchecked,
+			)) {
 				let from: number | undefined = 0;
 				let digest: string | undefined;
 				do {
@@ -646,6 +684,7 @@ async function checkWorkerChoicePass(
 		]),
 	);
 	const unverified = new Set<string>();
+	const combinations = new Set<string>();
 	function issue(owner: string, role: Role, kind: Issue, position: number) {
 		if (
 			unverified.has(owner) &&
@@ -653,15 +692,20 @@ async function checkWorkerChoicePass(
 			kind !== "unavailable" &&
 			kind !== "invalid-filter-path"
 		)
-			kind = "filter-unverified";
+			kind = combinations.has(owner)
+				? "answer-combinations"
+				: "filter-unverified";
 		offences.add(owner, role, kind, position);
 	}
 	const declaredCount = options.rowCount;
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
-		const population = entry
-			? { kind: "fixture-filter" as const, predicates: carrier.predicates }
-			: choicePopulation(doc, carrier, table);
+		const population: ChoicePopulation = entry
+			? { kind: "fixture-filter", predicates: carrier.predicates }
+			: boundedChoicePopulation(
+					choicePopulation(doc, carrier, table),
+					declaredCount ?? 0,
+				);
 		const workerMembership = prepareWorkerMembership(population, table);
 		const orderDependent =
 			population.kind === "ordinal"
@@ -713,6 +757,8 @@ async function checkWorkerChoicePass(
 				("possibleOnly" in population && population.possibleOnly)
 			)
 				unverified.add(id);
+			if (population.kind === "during-entry" && population.answerCombinations)
+				combinations.add(id);
 			const reads = [
 				["value", source.valueColumnId],
 				["label", source.labelColumnId],
@@ -1008,6 +1054,8 @@ export function workerChoiceFindings(
 			...(column?.member && { memberId: column.member.id }),
 			offendingRowCount: String(issue.count),
 			offendingRowPositions: issue.firstPositions.join(","),
+			...((issue.kind === "answers-unlisted" ||
+				issue.kind === "answer-combinations") && { reason: issue.kind }),
 		};
 		const findings: Record<Issue, [ValidationErrorCode, string]> = {
 			"index-unobserved": [
@@ -1017,6 +1065,14 @@ export function workerChoiceFindings(
 			"filter-unverified": [
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
 				"Nova could not verify which rows a worker can reach together.",
+			],
+			"answers-unlisted": [
+				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
+				"Its choices depend on earlier answers Nova cannot list, so Nova could not check them.",
+			],
+			"answer-combinations": [
+				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
+				"Its choices depend on more combinations of earlier answers than Nova checks, so Nova could not verify which rows a worker can reach together.",
 			],
 			"invalid-filter-path": [
 				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
@@ -1064,9 +1120,12 @@ export function workerChoiceFindings(
 		const remedy =
 			issue.kind === "index-unobserved"
 				? ""
-				: managedInDomain
-					? ` You can review the choices and source rows in ${managedInDomain} on CommCare HQ.`
-					: " You can review the choices and source rows in Project data.";
+				: issue.kind === "answers-unlisted" ||
+						issue.kind === "answer-combinations"
+					? " You can review the question’s filter and its choice label, value and sort."
+					: managedInDomain
+						? ` You can review the choices and source rows in ${managedInDomain} on CommCare HQ.`
+						: " You can review the choices and source rows in Project data.";
 		return validationError(
 			code,
 			carrier.location.scope,
