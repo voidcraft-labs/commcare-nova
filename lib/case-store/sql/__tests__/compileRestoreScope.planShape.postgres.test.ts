@@ -138,6 +138,9 @@ it("keeps the closure proportional to the restore, not to the tenant", async () 
 	// implied by the assertion above.
 	expect(plan).not.toMatch(/Seq Scan on cases probe_far/);
 
+	// No hop scans the edge table: each reads one case's edges by key.
+	expect(plan).not.toMatch(/Seq Scan on case_indices/);
+
 	// One tenant-proportional read survives, deliberately: the `avail` walk
 	// hash-joins the tenant's extension edges (5,000 rows / ~7 ms here) rather
 	// than probing them per available case. A `case_indices (case_id,

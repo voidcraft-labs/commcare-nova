@@ -1,18 +1,24 @@
 // lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts
 //
-// The worker's restore read over the submitted-device overlay
-// (`deviceCaseRead.ts::withSubmittedDeviceCases`), which shadows `cases` with
-// the tenant's rows plus the device's own. The overlay is active for every
-// read of a worker with no saved record (`RestoreScope.readOnlyWorkerProfile`)
-// and after a submission. The plausible failure: Postgres materializes the
-// shadowing CTE, and the restore's per-row read of each case scans the whole
-// materialized tenant again, so a form opening costs restore size times tenant
-// size; the same holds for the shadowing view of the case index rows. A
-// second: each lookup by key reads the device's own rows whole, so a device
-// holding several hundred unsynced rows costs restore size times patch size.
-// A third: a reader that joins the views by an equal key (a column read
-// through the case's parent) reads a view whole for each row of its list. The
-// plans of the statements the store really runs are measured here.
+// The worker's restore read, over the plain tables and over the
+// submitted-device overlay (`deviceCaseRead.ts::withSubmittedDeviceCases`),
+// which shadows `cases` with the tenant's rows plus the device's own. The
+// overlay is active for every read of a worker with no saved record
+// (`RestoreScope.readOnlyWorkerProfile`) and after a submission. The plausible
+// failures: the restore closure walks an edge by scanning the edge table once
+// per live case instead of looking the case's edges up by key (an OR across
+// `case_id` and `ancestor_id` is no key either index serves); Postgres
+// materializes the shadowing CTE, and the restore's per-row read of each case
+// scans the whole materialized tenant again, so a form opening costs restore
+// size times tenant size; the same holds for the shadowing view of the case
+// index rows. Another: each lookup by key reads the device's own rows whole,
+// so a device holding several hundred unsynced rows costs restore size times
+// patch size. Another: a reader that joins the views by an equal key (a
+// column read through the case's parent) reads a view whole for each row of
+// its list. And the other way: a closure whose estimated cost crosses
+// Postgres's JIT thresholds spends hundreds of milliseconds compiling a small
+// restore. The plans of the statements the store really runs are measured
+// here.
 
 import {
 	type CompiledQuery,
@@ -50,6 +56,7 @@ const OTHERS = 3000;
 
 interface PlanNode {
 	"Node Type": string;
+	"Total Cost"?: number;
 	"Actual Rows"?: number;
 	"Actual Loops"?: number;
 	"Rows Removed by Filter"?: number;
@@ -304,4 +311,185 @@ it("reads a column through each case's parent over the device overlay in time th
 	const bound = 40 * (OWNED + OTHERS + PATCHED);
 	for (const plan of await overlayPlans(statements))
 		expect(plan.read, plan.description).toBeLessThan(bound);
+});
+
+/** A tenant of `OWNED` cases of the worker's, each the child of a case of
+ * someone else's (3,000 parent edges the restore walks up); every fifth also
+ * the extension of a host it reaches up, and every second the host of an
+ * extension case of someone else's, a tenth of them closed, which the restore
+ * walks down to. Returns the store, every statement it runs and the number of
+ * cases the worker's device holds. */
+async function linkedTenant() {
+	const statements: CompiledQuery[] = [];
+	const db = new Kysely<Database>({
+		dialect: new PostgresDialect({
+			pool: database.pool as unknown as PostgresPool,
+		}),
+		log: (event) => {
+			if (event.level === "query") statements.push(event.query);
+		},
+	});
+	await database.pool.query(
+		`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+		VALUES ($1, $2, $3, 'Plan', 'plan')`,
+		[APP, WORKER, PROJECT],
+	);
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: WORKER,
+		ownerId: WORKER,
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: "household",
+		caseTypeSchemas: SCHEMAS,
+	});
+	await database.pool.query(
+		`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, status, properties)
+		SELECT 'owned-' || n, $1, $2, $3, 'household', 'Owned', 'open', '{}'::jsonb
+		FROM generate_series(1, $4::integer) AS n
+		UNION ALL
+		SELECT 'parent-' || n, $1, $2, 'someone-else', 'household', 'Parent', 'open', '{}'::jsonb
+		FROM generate_series(1, $4::integer) AS n
+		UNION ALL
+		SELECT 'host-' || n, $1, $2, 'someone-else', 'household', 'Host', 'open', '{}'::jsonb
+		FROM generate_series(5, $4::integer, 5) AS n
+		UNION ALL
+		SELECT 'extension-' || n, $1, $2, 'someone-else', 'household', 'Extension',
+			CASE WHEN n % 10 = 0 THEN 'closed' ELSE 'open' END, '{}'::jsonb
+		FROM generate_series(2, $4::integer, 2) AS n`,
+		[APP, PROJECT, WORKER, OWNED],
+	);
+	await database.pool.query(
+		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		SELECT 'owned-' || n, 'parent-' || n, 'household', 'parent', 'child', 1
+		FROM generate_series(1, $1::integer) AS n
+		UNION ALL
+		SELECT 'owned-' || n, 'host-' || n, 'household', 'host', 'extension', 1
+		FROM generate_series(5, $1::integer, 5) AS n
+		UNION ALL
+		SELECT 'extension-' || n, 'owned-' || n, 'household', 'host', 'extension', 1
+		FROM generate_series(2, $1::integer, 2) AS n`,
+		[OWNED],
+	);
+	await database.pool.query("ANALYZE cases");
+	await database.pool.query("ANALYZE case_indices");
+	const held =
+		2 * OWNED +
+		Math.floor(OWNED / 5) +
+		Math.floor(OWNED / 2) -
+		Math.floor(OWNED / 10);
+	return { store, statements, held };
+}
+
+/** Each statement's plan, the rows it read, and whether Postgres compiled it
+ * with JIT. */
+async function plans(statements: readonly CompiledQuery[]) {
+	expect(statements.length).toBeGreaterThan(0);
+	return Promise.all(
+		statements.map(async (statement) => {
+			const explained = await database.pool.query<{
+				"QUERY PLAN": [
+					{ Plan: PlanNode; "Execution Time": number; JIT?: unknown },
+				];
+			}>(`EXPLAIN (ANALYZE, FORMAT JSON) ${statement.sql}`, [
+				...statement.parameters,
+			]);
+			const [{ Plan: plan, "Execution Time": time, JIT: jit }] =
+				explained.rows[0]["QUERY PLAN"];
+			return {
+				read: rowsRead(plan),
+				jit: jit !== undefined,
+				description: [
+					`execution ${time} ms, estimated cost ${plan["Total Cost"]}, JIT ${jit === undefined ? "not used" : JSON.stringify(jit)}`,
+					...planLines(plan),
+				].join("\n"),
+			};
+		}),
+	);
+}
+
+it("reads a worker's restore over the plain tables with each closure hop looked up by key", {
+	timeout: 120_000,
+}, async () => {
+	const { store, statements, held } = await linkedTenant();
+	const restored = await store.readDeviceCaseDatabase({
+		appId: APP,
+		restoreScope: { ownerIds: [WORKER] },
+	});
+	expect(restored.rows).toHaveLength(held);
+
+	const closureReads = statements.filter((statement) =>
+		statement.sql.includes('"live"'),
+	);
+	expect(closureReads).toHaveLength(1);
+	const tenant = 2 * OWNED + Math.floor(OWNED / 5) + Math.floor(OWNED / 2);
+	// Each hop of the closure reads the edges of one case by key, so the
+	// statement touches each tenant row a bounded number of times. A walk
+	// that scans the edge table once per live case reads tenant times edges.
+	for (const plan of await plans(closureReads))
+		expect(plan.read, plan.description).toBeLessThan(40 * tenant);
+});
+
+it("plans a small restore under Postgres's JIT thresholds", {
+	timeout: 120_000,
+}, async () => {
+	// JIT compiles a statement whose estimated cost crosses
+	// `jit_above_cost`; for a small restore that costs hundreds of
+	// milliseconds the read itself does not. The edge rows of a new tenant
+	// carry no statistics yet, which is when the estimates are poorest.
+	const {
+		rows: [settings],
+	} = await database.pool.query<{ available: boolean; jit: string }>(
+		"SELECT pg_jit_available() AS available, current_setting('jit') AS jit",
+	);
+	expect(settings, "the test database compiles with JIT").toEqual({
+		available: true,
+		jit: "on",
+	});
+	const statements: CompiledQuery[] = [];
+	const db = new Kysely<Database>({
+		dialect: new PostgresDialect({
+			pool: database.pool as unknown as PostgresPool,
+		}),
+		log: (event) => {
+			if (event.level === "query") statements.push(event.query);
+		},
+	});
+	await database.pool.query(
+		`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+		VALUES ($1, $2, $3, 'Plan', 'plan')`,
+		[APP, WORKER, PROJECT],
+	);
+	await database.pool.query(
+		`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+		SELECT 'small-' || md5(n::text), $1, $2, $3, 'household', 'Small', '{}'::jsonb
+		FROM generate_series(1, 60) AS n`,
+		[APP, PROJECT, WORKER],
+	);
+	await database.pool.query(
+		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		SELECT case_id, 'village-' || case_id, 'village', 'parent', 'child', 1 FROM cases`,
+	);
+	await database.pool.query("ANALYZE cases");
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: WORKER,
+		ownerId: WORKER,
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	const restored = await store.readDeviceCaseDatabase({
+		appId: APP,
+		restoreScope: { ownerIds: [WORKER] },
+	});
+	expect(restored.rows).toHaveLength(60);
+	const closureReads = statements.filter((statement) =>
+		statement.sql.includes('"live"'),
+	);
+	expect(closureReads).toHaveLength(1);
+	for (const plan of await plans(closureReads))
+		expect(plan.jit, plan.description).toBe(false);
 });

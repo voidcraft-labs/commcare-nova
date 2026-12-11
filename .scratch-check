@@ -1,1 +1,2 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
+lib/case-store/sql/__tests__/compileRestoreScope.generated.postgres.test.ts lib/case-store/sql/__tests__/compileRestoreScope.planShape.postgres.test.ts lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts
