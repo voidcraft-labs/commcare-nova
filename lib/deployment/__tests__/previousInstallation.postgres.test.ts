@@ -78,7 +78,20 @@ describe("previousInstallationDoc", () => {
 		const horizon = await greatestFoldBaselineSeq(h.db(), appId);
 		expect(horizon).not.toBeNull();
 		expect(baseline.novaRevision).toBeLessThan(horizon ?? 0);
+		// After the cutover the person adds a language in Nova: the head holds
+		// it, the installations HQ still runs do not.
+		await commitGuardedBatch({
+			appId,
+			actorUserId: OWNER,
+			expectedProjectId: PROJECT,
+			kind: "autosave",
+			batchId: testUuid("installation added language"),
+			mutations: admitMutationBatch([
+				{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
+			]),
+		});
 		const current = await head(appId);
+		expect(current.doc.localization?.languageOrder).toContain("fra");
 		const reference = await loadReferenceDocument({
 			appId,
 			novaRevision: baseline.novaRevision,
@@ -94,6 +107,10 @@ describe("previousInstallationDoc", () => {
 			current,
 		);
 		expect(prior).toEqual({ kind: "ok", doc: reference.doc });
+		if (prior.kind !== "ok") throw new Error("Expected the earlier document.");
+		// The languages are the published revision's, never the head's.
+		expect(prior.doc.localization?.languageOrder ?? []).not.toContain("fra");
+		expect(prior.doc.localization?.wireCodes ?? {}).not.toHaveProperty("fra");
 	});
 
 	it("says the earlier publication is unavailable where its history is unreadable and nothing certified it", async () => {

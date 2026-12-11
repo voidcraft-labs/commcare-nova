@@ -64,6 +64,7 @@ import {
 	testMediaAssetId,
 } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { writeHorizonOverSavedApp } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
 import { caseOperationFixture } from "@/lib/commcare/__tests__/caseOperationFixture";
 import { readXmlEvidence } from "@/lib/commcare/__tests__/xmlEvidence";
 import { compileCcz } from "@/lib/commcare/compiler";
@@ -5728,6 +5729,83 @@ describe("named installations on a destination", () => {
 			});
 		},
 	);
+	it("says it needs the previous languages when the publication is behind a fold baseline nothing certified", async () => {
+		const uuid = installationUuid("language-horizon"),
+			key = uuid.replaceAll("-", "");
+		const doc = clinicVisitsDocument();
+		doc.appSettings.installationProfiles = {
+			[uuid]: {
+				uuid,
+				name: "Field office",
+				languages: ["eng"],
+				requiresPracticeWorker: false,
+			},
+		};
+		await seed(doc);
+		const raw = (name: "source-shell" | "source-after-create-then-update") => ({
+			...retainedBodyJson(retainedPublishRead(name)),
+			langs: ["en"],
+			build_profiles: {
+				[key]: {
+					name: "Field office",
+					langs: ["en"],
+					practice_mobile_worker_id: "",
+					doc_type: "BuildProfile",
+				},
+			},
+		});
+		await withPeer(async (peer) => {
+			accepted(peer, 201);
+			request(peer, SOURCE).reply(200, raw("source-shell"));
+			request(peer, SOURCE).reply(200, raw("source-shell"));
+			accepted(peer, 200);
+			request(peer, SOURCE).reply(200, raw("source-after-create-then-update"));
+			expect((await publish(doc)).landed).toBe(true);
+			// A cutover's fold baseline lands after the publication, and no
+			// certified comparison carries the publication across it.
+			await writeHorizonOverSavedApp(h.db(), APP);
+			const desired = await commitGuardedBatchProposal({
+				appId: APP,
+				expectedProjectId: PROJECT,
+				actorUserId: ACTOR,
+				batchId: crypto.randomUUID(),
+				kind: "autosave",
+				mutations: [
+					{
+						kind: "addLanguage",
+						language: { language: "spa" },
+						wireCode: "es",
+					},
+					{
+						kind: "setAppSettings",
+						settings: {
+							installationProfile: {
+								operation: "update",
+								uuid,
+								patch: { languages: ["spa"] },
+							},
+						},
+					},
+				],
+			});
+			const author = await managedPublisher(
+				hydratePersistedBlueprint(desired.committedDoc),
+			);
+			const sends = requests(peer).filter((p) => p.startsWith("POST ")).length;
+			request(peer, SOURCE)
+				.reply(200, raw("source-after-create-then-update"))
+				.persist();
+			const outcome = await author.publish(undefined, desired.seq);
+			// The person gets the sentence and the way forward, not the
+			// invariant error a fold through earlier history would throw.
+			expect(refusal(outcome).failure.message).toContain(
+				"Nova needs the app’s previous published languages to prepare this change.",
+			);
+			expect(
+				requests(peer).filter((p) => p.startsWith("POST ")).length - sends,
+			).toBe(0);
+		});
+	});
 	it("creates a profile on the shell, verifies its assigned key, and only records the final app after the complete map is read back", async () => {
 		const uuid = installationUuid("night-team");
 		const key = uuid.replaceAll("-", "");
