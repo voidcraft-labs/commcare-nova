@@ -592,3 +592,158 @@ it("plans a small restore under Postgres's JIT thresholds", {
 	for (const plan of await plans(closureReads))
 		expect(plan.jit, plan.description).toBe(false);
 });
+
+/** A chain of `length` cases, each the `relationship` member of the one
+ * before it, of which the worker owns only the last: the restore closure
+ * reaches the whole chain one case a round. With `household`, the tenant also
+ * holds a household of someone else's with that many children, so most edges
+ * point to one case. Returns the store and every statement it runs. */
+async function chainTenant(
+	length: number,
+	relationship: "child" | "extension",
+	household = 0,
+) {
+	const statements: CompiledQuery[] = [];
+	const db = new Kysely<Database>({
+		dialect: new PostgresDialect({
+			pool: database.pool as unknown as PostgresPool,
+		}),
+		log: (event) => {
+			if (event.level === "query") statements.push(event.query);
+		},
+	});
+	await database.pool.query(
+		`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+		VALUES ($1, $2, $3, 'Plan', 'plan')`,
+		[APP, WORKER, PROJECT],
+	);
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: WORKER,
+		ownerId: WORKER,
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: "household",
+		caseTypeSchemas: SCHEMAS,
+	});
+	await database.pool.query(
+		`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+		SELECT 'link-' || n, $1, $2, CASE WHEN n = $4 THEN $3 ELSE 'someone-else' END,
+			'household', 'Link', '{}'::jsonb
+		FROM generate_series(1, $4::integer) AS n
+		UNION ALL
+		SELECT 'household', $1, $2, 'someone-else', 'household', 'Household', '{}'::jsonb
+		WHERE $5::integer > 0
+		UNION ALL
+		SELECT 'member-' || n, $1, $2, 'someone-else', 'household', 'Member', '{}'::jsonb
+		FROM generate_series(1, $5::integer) AS n`,
+		[APP, PROJECT, WORKER, length, household],
+	);
+	await database.pool.query(
+		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		SELECT 'link-' || n, 'link-' || (n - 1), 'household', 'parent', $2, 1
+		FROM generate_series(2, $1::integer) AS n
+		UNION ALL
+		SELECT 'member-' || n, 'household', 'household', 'parent', 'child', 1
+		FROM generate_series(1, $3::integer) AS n`,
+		[length, relationship, household],
+	);
+	await database.pool.query("ANALYZE cases");
+	await database.pool.query("ANALYZE case_indices");
+	return { store, statements };
+}
+
+/** The plan of `statement` run with a fixed `work_mem`, so what it writes to
+ * temporary files does not depend on the server's setting: the rows it read
+ * and the blocks it wrote. With `withoutIndex`, that index is dropped for the
+ * run alone, inside a transaction that is rolled back. */
+async function bufferedPlan(statement: CompiledQuery, withoutIndex?: string) {
+	const client = await database.pool.connect();
+	try {
+		await client.query("BEGIN");
+		await client.query("SET LOCAL work_mem = '4MB'");
+		if (withoutIndex !== undefined)
+			await client.query(`DROP INDEX ${withoutIndex}`);
+		const explained = await client.query<{
+			"QUERY PLAN": [
+				{
+					Plan: PlanNode & { "Temp Written Blocks"?: number };
+					"Execution Time": number;
+				},
+			];
+		}>(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${statement.sql}`, [
+			...statement.parameters,
+		]);
+		const [{ Plan: plan, "Execution Time": time }] =
+			explained.rows[0]["QUERY PLAN"];
+		return {
+			read: rowsRead(plan),
+			tempWritten: plan["Temp Written Blocks"] ?? 0,
+			description: [
+				`execution ${time} ms, temp blocks written ${plan["Temp Written Blocks"]}`,
+				...planLines(plan),
+			].join("\n"),
+		};
+	} finally {
+		await client.query("ROLLBACK");
+		client.release();
+	}
+}
+
+const CHAIN = 3000;
+
+for (const relationship of ["child", "extension"] as const) {
+	it(`reads the restore of a worker who owns the end of a chain of ${CHAIN} ${relationship === "child" ? "children" : "extensions"} in work that grows with the chain`, {
+		timeout: 120_000,
+	}, async () => {
+		const { store, statements } = await chainTenant(CHAIN, relationship);
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP,
+			restoreScope: { ownerIds: [WORKER] },
+		});
+		expect(restored.rows).toHaveLength(CHAIN);
+		const [closure, ...others] = statements.filter((statement) =>
+			statement.sql.includes('"live"'),
+		);
+		expect(others).toEqual([]);
+		// The walk takes one round per case. A walk that carries every case it
+		// reached into each round's row holds the chain's length squared, and
+		// writes it to temporary files; one that reads the edge table once a
+		// round reads the chain's length squared.
+		const plan = await bufferedPlan(closure);
+		expect(plan.read, plan.description).toBeLessThan(40 * CHAIN);
+		expect(plan.tempWritten, plan.description).toBe(0);
+	});
+}
+
+it("reads the extensions of each round's cases through the index of extension edges, beside a household that holds most edges", {
+	timeout: 120_000,
+}, async () => {
+	const length = 300;
+	const household = 3000;
+	const { store, statements } = await chainTenant(length, "child", household);
+	const restored = await store.readDeviceCaseDatabase({
+		appId: APP,
+		restoreScope: { ownerIds: [WORKER] },
+	});
+	expect(restored.rows).toHaveLength(length);
+	const [closure, ...others] = statements.filter((statement) =>
+		statement.sql.includes('"live"'),
+	);
+	expect(others).toEqual([]);
+	// The household's case is the ancestor of nearly every edge, so a read of
+	// edges by their ancestor through `(ancestor_id, identifier)` is estimated
+	// as most of the table, and Postgres scans the table once a round
+	// instead. The index of extension edges holds none of the household's.
+	const bound = 40 * (length + household + 1);
+	const keyed = await bufferedPlan(closure);
+	expect(keyed.read, keyed.description).toBeLessThan(bound);
+	const unkeyed = await bufferedPlan(
+		closure,
+		"public.case_indices_extension_host_idx",
+	);
+	expect(unkeyed.read, unkeyed.description).toBeGreaterThan(bound);
+});
