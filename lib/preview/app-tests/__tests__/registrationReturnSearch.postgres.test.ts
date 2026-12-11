@@ -67,7 +67,7 @@ function visitReadsSearch(options: {
 					: [
 							simpleSearchInputDef(
 								OPENED_INPUT,
-								"opened",
+								"date_opened",
 								"Opened",
 								"date-range",
 								"date_opened",
