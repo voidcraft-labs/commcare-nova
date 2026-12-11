@@ -996,6 +996,11 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		body: "A question reads {name} in {space}. Nova could not verify which rows a worker can reach together.",
 		next: "You can review the filter and its source rows in CommCare HQ.",
 	},
+	"table-choice-index-unobserved": {
+		title: "A question's choices depend on an index Nova couldn't read",
+		body: "A question takes its choices from the lookup table {name} in {space}. Which of its rows the question offers depends on the fields CommCare HQ indexes in that table, and Nova couldn't read them while reading this app.",
+		next: "There is nothing for you to change in the app. If you'd like Nova to bring in an app like this, you can tell the team through Give feedback in Nova's account menu.",
+	},
 	"table-choices-unusable": {
 		title: "A lookup table's rows can't be a question's choices",
 		body: "A question takes its choices from the lookup table {name} in {space}, and that table has no rows there, has a filter that cannot read a single value from a row, or has a reachable choice with a missing label, an empty code, whitespace in its code, several values for one column, or a code offered twice together.",

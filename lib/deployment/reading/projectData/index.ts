@@ -851,7 +851,11 @@ function unrepresentableCellFindings(
  * question or search field that takes its choices from it. A table whose
  * rows CommCare HQ failed every time (`unreadable`, by tag) raises
  * `table-rows-unreadable` instead, named by its tag: its rows are not known
- * to break any rule.
+ * to break any rule. What Nova could not settle about a table is said as
+ * that, never as a rule the rows break: a filter it could not verify
+ * (`table-choice-filter-unverified`) and choices that depend on an index it
+ * did not read (`table-choice-index-unobserved`, or `cannot-read-worker-data`
+ * where CommCare HQ refused the read).
  */
 function tableChoicesUnusable(
 	doc: BlueprintDoc,
@@ -962,7 +966,9 @@ function tableChoicesUnusable(
 					? "table-value-too-long"
 					: error.code === "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
 						? "table-choice-filter-unverified"
-						: "table-choices-unusable",
+						: error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED"
+							? "table-choice-index-unobserved"
+							: "table-choices-unusable",
 				{ kind: "lookup-table", tag: table.tag },
 				{ name: fieldName(table.tag, wireName) },
 			),
