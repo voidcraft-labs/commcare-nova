@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from io import BytesIO
+from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
@@ -1024,8 +1025,21 @@ def test_case_list_lookup_sends_saved_extra_under_the_worker_mode(hq, editor_dri
     assert (reply["searchText"], reply["after"]) == ("Juniper", ["Juniper"])
 
 
-@pytest.mark.parametrize("list_reads_worker", [False, True], ids=["argument-only", "list-and-argument"])
-def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_driver, list_reads_worker):
+#: The hidden column Nova writes where a list's lookup sends a session read nothing else on the list loads
+#: (``lib/commcare/suite/case-list/lookupSessionColumn.ts``).
+NOVA_SESSION_COLUMN = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
+
+
+@pytest.mark.parametrize(
+    "shape", ["argument-only", "list-and-argument", "nova-session-column"],
+    ids=["argument-only", "list-and-argument", "nova-session-column"],
+)
+def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_driver, shape):
+    """HQ's build declares no session for a lookup argument, so Android cannot open the list (``argument-only``);
+    a list column that reads the worker makes HQ declare it (``list-and-argument``); and where Nova's edit of
+    that app leaves the lookup the only reader, Nova's emission writes its hidden column, which HQ keeps through
+    a Case List page save and builds into a list Android opens, and a later reading drops again
+    (``nova-session-column``)."""
     from corehq import privileges
 
     from proof.editors import pages, vellum
@@ -1035,6 +1049,7 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
     from proof.matrix import registry, retain
     from proof.matrix.authoring import Authoring
 
+    list_reads_worker = shape != "argument-only"
     worker = "instance('commcaresession')/session/context/username"
     database = casedata.CaseDatabase(
         casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-juniper", "Juniper"),),
@@ -1063,14 +1078,31 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
         if list_reads_worker:
             assert read["kind"] == "read", read.get("findings")
             doc = read["held"][0]["found"]
-            form_uuid = doc["formOrder"][doc["moduleOrder"][0]][0]
+            module_uuid = doc["moduleOrder"][0]
+            form_uuid = doc["formOrder"][module_uuid][0]
             title = "Confirm the result"
+            mutations = [{"kind": "renameForm", "uuid": form_uuid, "newId": title}]
+            if shape == "nova-session-column":
+                # The list shows the case's name again: the lookup alone reads the worker.
+                config = doc["modules"][module_uuid]["caseListConfig"]
+                [reads_worker] = [column["uuid"] for column in config["columns"] if column["kind"] == "calculated"]
+                mutations += [
+                    {"kind": "addColumn", "moduleUuid": module_uuid, "afterInList": None, "afterInDetail": None,
+                     "column": {"uuid": str(uuid4()), "kind": "plain", "field": "case_name", "header": "Name"}},
+                    {"kind": "removeColumn", "moduleUuid": module_uuid, "uuid": reads_worker},
+                ]
             [edited] = retain.run_bundle([{**request, "emitApplication": {
-                "appId": app_id, "domain": state.domain,
-                "mutations": [{"kind": "renameForm", "uuid": form_uuid, "newId": title}],
+                "appId": app_id, "domain": state.domain, "mutations": mutations,
             }}])
             assert edited["kind"] == "read", edited.get("findings")
             application = edited["application"]
+            stored = [(column["field"], column["format"]) for column in
+                      application["modules"][0]["case_details"]["short"]["columns"]]
+            write_evidence("lookup-worker-opening-stored-columns", stored)
+            if shape == "nova-session-column":
+                assert stored == [("name", "plain"), (NOVA_SESSION_COLUMN, "invisible")], stored
+            else:
+                assert (NOVA_SESSION_COLUMN, "invisible") not in stored, stored
             result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
             assert result.status == 200 and result.response["success"], result
             saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
@@ -1079,6 +1111,21 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
             assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
             current = operations.held_app(state, app_id).modules[0].forms[0]
             assert (current.unique_id, current.xmlns, current.name["en"]) == (original.unique_id, original.xmlns, title)
+            if shape == "nova-session-column":
+                # HQ's Case List page kept the column, and a reading of the app gives the list Nova edited.
+                kept = operations.held_app(state, app_id).modules[0].case_details.short.columns
+                assert [(column.field, column.format) for column in kept] == stored
+                with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+                    again = retain.app_reads(author, app_id, credential)
+                    tables, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(again, tables, media, registry.base("hq-case-lists"), claims="full")
+                [reread] = retain.run_bundle([{**request, "input": source}])
+                write_evidence("lookup-worker-opening-reread", reread)
+                assert reread["kind"] == "read", reread.get("findings")
+                found = reread["held"][0]["found"]
+                listed = found["modules"][found["moduleOrder"][0]]["caseListConfig"]
+                assert not [column for column in listed["columns"] if column["kind"] == "calculated"], listed
+                assert len(listed["listColumnOrder"]) == 1, listed
         else:
             assert read["kind"] == "account", read
             assert [finding["code"] for finding in read["findings"]] == [
