@@ -101,6 +101,10 @@ export type MediaRefLocation = {
 	readonly formerLanguage?: true;
 	readonly translationOverride?: true;
 	readonly iconPackagedByLogo?: true;
+	/** A file a menu's saved Register block names while the menu does not
+	 *  show it (`modules.ts::dormantRegistrationMedia` keeps the block from
+	 *  being emitted). Only {@link walkAuthoredAssetRefs} yields these. */
+	readonly keptNotShown?: true;
 } & (
 	| { readonly kind: "app_logo" }
 	| {
@@ -309,7 +313,7 @@ export function* walkAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 		}
 		const dormant = dormantRegistrationMedia(mod, doc.forms);
 		if (dormant !== undefined)
-			yield* dormantRegistrationFileRefs(dormant.filesByCode, menu);
+			yield* dormantRegistrationFileRefs(dormant.filesByCode, menu, true);
 		const lookupIcon = mod.caseListConfig?.deviceLookup?.icon;
 		if (lookupIcon !== undefined) {
 			yield {
@@ -557,7 +561,9 @@ export function bulkUploadAssetIds(doc: BlueprintDoc): Set<IconRef> {
 function* dormantRegistrationFileRefs(
 	filesByCode: NonNullable<Module["dormantRegistrationMedia"]>["filesByCode"],
 	menu: { readonly moduleUuid: Uuid; readonly moduleName: string },
+	shown: boolean,
 ): Generator<AssetRef> {
+	const state = shown ? {} : { keptNotShown: true as const };
 	for (const [code, files] of Object.entries(filesByCode)) {
 		if (files.icon)
 			yield {
@@ -567,6 +573,7 @@ function* dormantRegistrationFileRefs(
 					kind: "case_list_registration_icon",
 					...menu,
 					language: code,
+					...state,
 				},
 			};
 		if (files.audioLabel)
@@ -577,6 +584,7 @@ function* dormantRegistrationFileRefs(
 					kind: "case_list_registration_audio_label",
 					...menu,
 					language: code,
+					...state,
 				},
 			};
 	}
@@ -648,17 +656,19 @@ export function* walkAuthoredAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 		const moduleName = mod.name;
 		// The menu's saved Register files stay in the document while something
 		// keeps them from being emitted (the menu mounts a Register action of
-		// its own, holds a registration form, or no longer holds the block's
-		// form); the emitted walk yields them only while they are emitted.
+		// its own or offers a registration form); the emitted walk yields them
+		// only while they are emitted. Removing the block's form removes the
+		// block (`mutations/helpers.ts::dropCaseListRegistrationsNaming`).
 		const stored = mod.dormantRegistrationMedia;
 		if (
 			stored !== undefined &&
 			dormantRegistrationMedia(mod, doc.forms) === undefined
 		)
-			yield* dormantRegistrationFileRefs(stored.filesByCode, {
-				moduleUuid,
-				moduleName,
-			});
+			yield* dormantRegistrationFileRefs(
+				stored.filesByCode,
+				{ moduleUuid, moduleName },
+				false,
+			);
 		for (const column of mod.caseListConfig?.columns ?? []) {
 			if (column.kind !== "image-map" || caseListColumnTextShows(column)) {
 				continue;
@@ -879,7 +889,9 @@ function carrierName(ref: AssetRef): string {
 			return `the lookup button icon on module "${loc.moduleName}"`;
 		case "case_list_registration_icon":
 		case "case_list_registration_audio_label":
-			return `the Register button on ${loc.moduleName}'s case list`;
+			return loc.keptNotShown
+				? `the Register files from CommCare HQ that ${loc.moduleName}'s case list keeps and does not show now`
+				: `the Register button on ${loc.moduleName}'s case list`;
 		case "form_icon":
 			return `the icon on form "${loc.formName}" (module "${loc.moduleName}")`;
 		case "form_audio_label":

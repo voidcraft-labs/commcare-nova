@@ -59,7 +59,9 @@ export function cascadeDeleteForm(
  * and any other module's `always` arm. A removal the planners admitted
  * leaves no such slot standing (the dependents refusal of
  * `caseListRegistrationDependents.ts`); a replayed or concurrent removal
- * still leaves no dangling identity.
+ * still leaves no dangling identity. A saved Register block naming a
+ * removed form goes too: CommCare can never show its files again, and the
+ * deletion guard would otherwise hold them with nothing an author can edit.
  */
 export function dropCaseListRegistrationsNaming(
 	draft: Draft<BlueprintDoc>,
@@ -69,6 +71,9 @@ export function dropCaseListRegistrationsNaming(
 		const slot = mod.caseListRegistrationForm;
 		if (slot !== undefined && removedFormUuids.has(slot.formUuid))
 			delete mod.caseListRegistrationForm;
+		const saved = mod.dormantRegistrationMedia;
+		if (saved !== undefined && removedFormUuids.has(saved.formUuid))
+			delete mod.dormantRegistrationMedia;
 	}
 }
 
