@@ -372,7 +372,10 @@ scan in `scripts/lib/keyedCaseOrigin*.ts`) reads it through
 `canonicalMutationFold.ts::foldReadableAppChangeHistory`: the same strict
 envelope, mutation and document parsers, one stored change at a time, stopping
 at the first baseline document or stored change this release refuses and
-answering where. It is never a reader for an old stored shape: the caller
+answering where. A caller's baseline projection says a document is in a shape
+it cannot read by throwing `UnreadableBaselineShapeError`; any other error it
+throws (a document of another app) still stops the read. It is never a reader
+for an old stored shape: the caller
 treats the rest of that segment as evidence it lacks and reports the claim
 that needs it. A publish that needs the document an installation still runs
 reads it through the deployment's certified comparison instead

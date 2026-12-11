@@ -2,6 +2,7 @@ import type { Transaction } from "kysely";
 import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
 import {
 	foldReadableAppChangeHistory,
+	UnreadableBaselineShapeError,
 	type UnreadableHistoryPoint,
 } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
@@ -23,9 +24,17 @@ export function projectKeyedCaseHistory(appId: string) {
 			throw new Error(
 				"The historical case-key snapshot belongs to a different app.",
 			);
-		return Object.hasOwn(snapshot, "connectType")
-			? convertReleasedConnect(snapshot, null, { appId })
-			: snapshot;
+		if (!Object.hasOwn(snapshot, "connectType")) return snapshot;
+		try {
+			return convertReleasedConnect(snapshot, null, { appId });
+		} catch (error) {
+			// The released Connect conversion knows one shape. A document
+			// saved in any other is unreadable here, not a reason to stop.
+			throw new UnreadableBaselineShapeError(
+				"The historical case-key snapshot is in a shape this release cannot read.",
+				{ cause: error },
+			);
+		}
 	};
 }
 

@@ -8,6 +8,7 @@ import type { LookupRevision } from "@/lib/lookup/types";
 import {
 	foldReadableAppChangeHistory,
 	replayCanonicalAppChangeSuffix,
+	UnreadableBaselineShapeError,
 } from "../canonicalMutationFold";
 
 const SOURCE_PROJECT = "project-source";
@@ -357,6 +358,28 @@ describe("foldReadableAppChangeHistory", () => {
 			kind: "unreadable",
 			at: { seq: 4, part: "snapshot", mutationIndex: null },
 		});
+	});
+
+	it("treats a baseline document its projection cannot read as unreadable, and stops on any other projection error", () => {
+		const unreadable = foldReadableAppChangeHistory(
+			history([row("5", readable("Never read"))]),
+			{
+				projectBaseline: () => {
+					throw new UnreadableBaselineShapeError("an older shape");
+				},
+			},
+		);
+		expect(unreadable).toEqual({
+			kind: "unreadable",
+			at: { seq: 4, part: "snapshot", mutationIndex: null },
+		});
+		expect(() =>
+			foldReadableAppChangeHistory(history([row("5", readable("x"))]), {
+				projectBaseline: () => {
+					throw new Error("a different app");
+				},
+			}),
+		).toThrow("a different app");
 	});
 
 	it("reads a readable segment to its target like the bounded fold", () => {

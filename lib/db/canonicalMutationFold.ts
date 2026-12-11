@@ -226,6 +226,16 @@ function reduceAdmittedChange(
 	return { folded, foldedProjectId };
 }
 
+/** A baseline projection's answer that this release cannot read the shape a
+ * stored fold baseline document was saved in. A history reader treats the
+ * document as unreadable; any other error a projection throws still stops. */
+export class UnreadableBaselineShapeError extends Error {
+	constructor(message: string, options?: ErrorOptions) {
+		super(message, options);
+		this.name = "UnreadableBaselineShapeError";
+	}
+}
+
 /** The first point in a stored history segment this release cannot read. */
 export interface UnreadableHistoryPoint {
 	/** The first sequence whose document this release cannot build. */
@@ -292,7 +302,8 @@ export function foldReadableAppChangeHistory(
 	} catch (error) {
 		if (
 			error instanceof z.ZodError ||
-			error instanceof PersistedJsonRejectedError
+			error instanceof PersistedJsonRejectedError ||
+			error instanceof UnreadableBaselineShapeError
 		)
 			return {
 				kind: "unreadable",
