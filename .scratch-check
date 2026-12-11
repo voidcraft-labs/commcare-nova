@@ -1,3 +1,8 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
-lib/auth/__tests__/dataGrant.postgres.test.ts lib/deployment/__tests__/assignedReviewLockOrder.postgres.test.ts
-lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts -t "imports the dense village question"
+lib/auth lib/db/__tests__/projectMembership.postgres.test.ts lib/deployment/__tests__/assignedReviewLockOrder.postgres.test.ts lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts
+lib/deployment/__tests__/managedLookupObservation.postgres.test.ts
+lib/deployment/__tests__/publishSequence.postgres.test.ts lib/mcp/__tests__/uploadAppToHq.postgres.test.ts lib/deployment/__tests__/managedDataActionFailures.test.ts lib/deployment/__tests__/tableSources.postgres.test.ts
+lib/lookup
+lib/deployment/reading/__tests__/read.postgres.test.ts lib/deployment/reading/__tests__/create.postgres.test.ts lib/deployment/reading/__tests__/birth.postgres.test.ts lib/deployment/reading/__tests__/digest.test.ts lib/deployment/reading/__tests__/gather.test.ts lib/deployment/reading/projectData
+app/api/commcare/bring-in components/bring-in lib/mcp/__tests__/readingProjection.test.ts lib/publish/__tests__/bringInCopy.test.ts
+lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts
