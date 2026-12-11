@@ -491,6 +491,10 @@ export async function withVerifiedSourceOwners<T>(
 	options: {
 		review: ReturnType<typeof assignedSourceReviewEvidence>;
 		expectedGlobal?: true;
+		/** Locks `use` takes that come before the lookup lock prefix (an
+		 * app-bound writer's app rows), taken first in the writing transaction
+		 * so it follows lib/lookup/CLAUDE.md § Valid writes. */
+		lockFirst?: (tx: Transaction<AppDatabase>) => Promise<void>;
 	},
 ): Promise<T> {
 	return withSourceBulkRead(async (signal) => {
@@ -765,6 +769,7 @@ export async function withVerifiedSourceOwners<T>(
 		}
 		if (finalRevision.changed) return changed();
 		return withAppTx(async (tx) => {
+			await options.lockFirst?.(tx);
 			const after = await mappedAudience(
 				tx,
 				access,
