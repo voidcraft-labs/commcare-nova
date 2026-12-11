@@ -366,6 +366,9 @@ function rebase<T extends ExpressionNode>(
 				...(node.searchStoredKey && { searchStoredKey: true }),
 				...(node.searchNameAlias && { searchNameAlias: true }),
 				...(node.searchIndexKey && { searchIndexKey: node.searchIndexKey }),
+				...(node.searchIndexSource !== undefined && {
+					searchIndexSource: node.searchIndexSource,
+				}),
 			} as T;
 		return node;
 	}

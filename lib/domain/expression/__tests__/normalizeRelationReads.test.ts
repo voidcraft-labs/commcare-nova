@@ -93,6 +93,22 @@ describe("normalizeRelationPropertyReads", () => {
 		).toEqual(exists(via, eq(term(savedKey), literal("19"))));
 	});
 
+	it("keeps the native step a lifted Search index key was written with", () => {
+		const via = ancestorPath(relationStep("parent"));
+		const indexKey = {
+			kind: "prop",
+			caseType: "household",
+			property: "region[1]",
+			searchIndexKey: "step",
+			searchIndexSource: "region[ 1 ]",
+		} as const;
+		expect(
+			normalizeRelationPropertyReads(
+				eq(term({ ...indexKey, caseType: "patient", via }), literal("north")),
+			),
+		).toEqual(exists(via, eq(term(indexKey), literal("north"))));
+	});
+
 	it("reverses an ordered comparison when lifting its right operand", () => {
 		const via = subcasePath("parent", "patient");
 		const authored = gt(literal(18), prop("household", "age", via));
