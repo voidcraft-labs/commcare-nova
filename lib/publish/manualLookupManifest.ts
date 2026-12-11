@@ -22,7 +22,8 @@ export function readManualLookupManifest(
 	value: unknown,
 ):
 	| { readonly kind: "read"; readonly manifest: ManualLookupManifest }
-	| { readonly kind: "earlier" | "unreadable" } {
+	| { readonly kind: "earlier" }
+	| { readonly kind: "unreadable" } {
 	const parsed = manualLookupManifestSchema.safeParse(value);
 	if (parsed.success) return { kind: "read", manifest: parsed.data };
 	return typeof value === "object" &&
