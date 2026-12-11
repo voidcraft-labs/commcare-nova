@@ -2474,6 +2474,25 @@ it.each([
 						],
 					}),
 				);
+				/* Only Web Apps' reading carries the table's finding: the review
+				 * names it under Web Apps, and with Web Apps off in CommCare HQ
+				 * it never says the app can run there too. */
+				expect(review.review.webAppsOnInHq).toBe(false);
+				expect(review.review.runsOnWhy).toBe("content");
+				const webApps = review.review.platformsOut.find(
+					(out) => out.platform === "web-apps",
+				);
+				if (!webApps) throw new Error("Web Apps is not left out.");
+				const block = platformOutBlock(webApps);
+				expect(block.lead).toBe(
+					"This app can't run in Web Apps because of what it uses:",
+				);
+				expect(block.features).toEqual([
+					expect.stringContaining("“villages (the field"),
+				]);
+				expect(
+					review.review.platformsOut.some((out) => out.platform === "android"),
+				).toBe(false);
 			}
 			if (web)
 				expect(

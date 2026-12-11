@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { whileBlocked } from "@/__tests__/helpers/postgresBarrier";
 import { lockProjectDataGrant } from "@/lib/auth/dataGrant";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import { projectRoleForInTransaction } from "@/lib/db/projectMembership";
 
 const database = setupAppStateTestDb("data_grant_", {
 	authSchema: "migrated",
@@ -88,4 +89,57 @@ it("ends an impersonated grant when the acting admin is banned during the wait",
 			["target"],
 		);
 	expect(target.rows[0]?.banned ?? false).toBe(false);
+});
+
+it("waits for the membership gate before locking a session, so accepting an invitation finishes beside it", async () => {
+	await database.seedProjectMember("worker", "project");
+	await database.seedProjectMember("inviter", "invited-project", "owner");
+	await session("own", "worker");
+	/* Better Auth's acceptInvitation, in one transaction: the member row
+	 * (whose statement trigger takes the gate exclusively), then the accepting
+	 * session's active Project. The holder below is that transaction. */
+	const outcome = await whileBlocked(
+		database,
+		(pg) =>
+			pg.query(
+				`INSERT INTO auth_member (id, "userId", "organizationId", role, "createdAt")
+				VALUES ('accepted-membership', 'worker', 'invited-project', 'member', now())`,
+			),
+		/* A transaction that locks the grant and then reads membership, as a
+		 * grant taken ahead of a membership read does. */
+		() =>
+			database.withTransaction(async (tx) => ({
+				grant: await lockProjectDataGrant(
+					tx,
+					"worker",
+					{ kind: "session", sessionId: "own" },
+					[],
+				),
+				role: await projectRoleForInTransaction(tx, "worker", "project"),
+			})),
+		async (settled, pg) => {
+			expect(settled).toBe(false);
+			/* NOWAIT: a grant holding the session while it waits for the gate
+			 * makes the update below a deadlock, which PostgreSQL breaks only
+			 * after a second; here it fails at once. */
+			await pg.query(
+				"SELECT 1 FROM auth_session WHERE id = $1 FOR UPDATE NOWAIT",
+				["own"],
+			);
+			await pg.query(
+				'UPDATE auth_session SET "activeOrganizationId" = $1 WHERE id = $2',
+				["invited-project", "own"],
+			);
+		},
+		undefined,
+		"COMMIT",
+	);
+	expect(outcome).toEqual({ grant: ["session", "own"], role: "editor" });
+	const accepted = await database
+		.pool()
+		.query<{ active: string | null }>(
+			'SELECT "activeOrganizationId" AS active FROM auth_session WHERE id = $1',
+			["own"],
+		);
+	expect(accepted.rows[0]?.active).toBe("invited-project");
 });
