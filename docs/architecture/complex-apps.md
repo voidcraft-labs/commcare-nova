@@ -2952,11 +2952,16 @@ callout scope all load the session. The reader drops the column where the
 emission of what it read writes it again (`reader/caseList/
 lookupSessionColumn.ts`), so a publish reads back as the document it was, and
 a column of that shape HQ holds where Nova would write none stays a column.
-A list with a tile layout gets no column (a named tile writes no field it does
-not place, and every field of a custom tile is a placed cell), so the commit
-gate refuses that list for an app that runs on Android
+A list with a tile layout gets no column, so the commit gate refuses that list
+for an app that runs on Android
 (`validator/rules/case-list/caseListDeviceLookupSession.ts`, through the
 shared `hq/lookupArgumentSession.ts`, asked of the suite Nova's build ships).
+A named tile holds no lookup at all: HQ
+replaces the list's detail with the tile's template, which carries no callout
+(`suite_xml/features/case_tiles.py::CaseTileHelper.build_case_tile_detail`),
+and Nova's schema refuses the pair. On a custom tile, a column with no cell is
+one HQ's Case List page does not keep: a save gives it a cell over the top left
+of the tile (`menus-and-case-lists/custom-tile-column-with-grid-null-unplaced`).
 Web Apps ignores the lookup, so a Web Apps only app keeps it, and a re-read of
 an app Nova holds on Web Apps alone holds such a list and offers Web Apps only
 (`reader/caseList/details.ts::lookupSessionIsMissing`). The reader refuses
