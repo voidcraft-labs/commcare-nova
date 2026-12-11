@@ -4,3 +4,5 @@ lib/commcare/validator lib/doc lib/domain lib/publish
 lib/preview
 lib/deployment/reading lib/deployment/hqChanges lib/deployment/__tests__/publishSequence.postgres.test.ts
 lib/mcp
+lib/case-store/sql
+lib/case-store/postgres
