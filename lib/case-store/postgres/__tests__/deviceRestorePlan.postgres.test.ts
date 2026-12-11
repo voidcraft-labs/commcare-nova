@@ -18,7 +18,10 @@
 // its list. And the other way: a closure whose estimated cost crosses
 // Postgres's JIT thresholds spends hundreds of milliseconds compiling a small
 // restore. The plans of the statements the store really runs are measured
-// here.
+// here. And one that is not about time: a subquery built from the handle
+// that declares the overlay declares it again, binding the patch once more
+// for each subquery and, under `UNION ALL`, printing SQL Postgres refuses
+// (`sql/statementDb.ts`). Every overlay statement here declares it once.
 
 import {
 	type CompiledQuery,
@@ -30,11 +33,19 @@ import { expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
 import {
 	ancestorPath,
+	anyRelationPath,
+	count,
+	eq,
+	literal,
 	prop,
 	relationStep,
+	subcasePath,
 	term,
 } from "@/lib/domain/expression/builders";
-import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
@@ -160,12 +171,28 @@ async function seededTenant() {
 	return { store, statements };
 }
 
+/** The statement declares the device's patch once: one `__nova_device_patch`
+ * CTE, and none of the patch's JSON parameters bound twice. A subquery built
+ * from the handle that declares the overlay would declare it again. */
+function declaresThePatchOnce(statement: CompiledQuery) {
+	expect(
+		statement.sql.split('"__nova_device_patch" as materialized').length - 1,
+		statement.sql,
+	).toBe(1);
+	const json = statement.parameters.filter(
+		(parameter): parameter is string =>
+			typeof parameter === "string" && parameter.length > 200,
+	);
+	expect(new Set(json).size, statement.sql).toBe(json.length);
+}
+
 /** The rows each overlay statement's plan read, with its plan and timing. */
 async function overlayPlans(statements: readonly CompiledQuery[]) {
 	const overlay = statements.filter((statement) =>
 		statement.sql.includes("__nova_device_case_metadata"),
 	);
 	expect(overlay.length).toBeGreaterThan(0);
+	for (const statement of overlay) declaresThePatchOnce(statement);
 	return Promise.all(
 		overlay.map(async (statement) => {
 			const explained = await database.pool.query<{
@@ -313,6 +340,96 @@ it("reads a column through each case's parent over the device overlay in time th
 	const bound = 40 * (OWNED + OTHERS + PATCHED);
 	for (const plan of await overlayPlans(statements))
 		expect(plan.read, plan.description).toBeLessThan(bound);
+});
+
+it("counts the cases related either way over the device overlay, as a column, a filter and a node test", {
+	timeout: 120_000,
+}, async () => {
+	const { store, statements } = await seededTenant();
+	const deviceCasePatch = await devicePatch(store);
+	statements.length = 0;
+	// Each case is the parent of the next or the child of the one before, so
+	// it has one related case either way: a walk of `UNION ALL` arms.
+	const related = count(anyRelationPath("parent", "household"));
+	const RELATED = "related";
+	const rows = await store.query({
+		appId: APP,
+		caseType: "household",
+		reading: CASEDB_READING,
+		caseTypeSchemas: SCHEMAS,
+		restoreScope: { ownerIds: [WORKER] },
+		deviceCasePatch,
+		predicate: eq(related, literal(1)),
+		datumNodeTest: eq(related, literal(1)),
+		calculated: [{ uuid: RELATED, expression: related, deviceText: true }],
+		sort: BY_NAME,
+		offset: 0,
+		limit: 10,
+	});
+	expect(rows.map((row) => [row.case_name, row.calculated[RELATED]])).toEqual(
+		Array(10).fill(["Changed on the device", "1"]),
+	);
+	const overlay = statements.filter((statement) =>
+		statement.sql.includes("__nova_device_case_metadata"),
+	);
+	expect(overlay.length).toBeGreaterThan(0);
+	for (const statement of overlay) declaresThePatchOnce(statement);
+});
+
+it("reads the device's hold of a Search result's Details over the overlay with each closure hop looked up by key", {
+	timeout: 120_000,
+}, async () => {
+	const { store, statements } = await seededTenant();
+	const deviceCasePatch = await devicePatch(store);
+	// The Search delivered someone else's cases; the worker's own restore,
+	// read over the device's patch, answers whether the device holds each.
+	const delivered = await store.readCaseDatabasePatch({
+		appId: APP,
+		caseIds: Array.from({ length: 100 }, (_, n) => `other-${n + 1}`),
+	});
+	statements.length = 0;
+	const CHILDREN_COUNT = "children";
+	const rows = await store.query({
+		appId: APP,
+		caseType: "household",
+		reading: SEARCH_READING,
+		caseTypeSchemas: SCHEMAS,
+		caseIds: ["other-1"],
+		deviceCasePatch,
+		detailResultSnapshot: {
+			...delivered,
+			restoreScope: { ownerIds: [WORKER] },
+		},
+		calculated: [
+			{
+				uuid: CHILDREN_COUNT,
+				expression: count(subcasePath("parent", "household")),
+				deviceText: true,
+			},
+		],
+	});
+	expect(rows.map((row) => row.calculated[CHILDREN_COUNT])).toEqual(["1"]);
+	const read = statements.filter((statement) =>
+		statement.sql.includes("detail_result_cases"),
+	);
+	expect(read.length).toBeGreaterThan(0);
+	for (const statement of read) {
+		declaresThePatchOnce(statement);
+		const explained = await database.pool.query<{
+			"QUERY PLAN": [{ Plan: PlanNode; "Execution Time": number }];
+		}>(`EXPLAIN (ANALYZE, FORMAT JSON) ${statement.sql}`, [
+			...statement.parameters,
+		]);
+		const [{ Plan: plan, "Execution Time": time }] =
+			explained.rows[0]["QUERY PLAN"];
+		// Each closure hop reads the case it names and that case's edges by
+		// key. Read through the overlay's views instead, each hop reads the
+		// whole patch, about a thousand reads of 300 rows.
+		expect(
+			rowsRead(plan),
+			[`execution ${time} ms`, ...planLines(plan)].join("\n"),
+		).toBeLessThan(40 * (OWNED + OTHERS + PATCHED));
+	}
 });
 
 /** A tenant of `OWNED` cases of the worker's, each the child of a case of
