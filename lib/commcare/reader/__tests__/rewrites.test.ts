@@ -447,6 +447,34 @@ const CASES: {
 				},
 			),
 	},
+	// A row that chooses between finite clauses by a value the request reads
+	// (`csqlRead.ts::readSearchFilterRow`, `respelled`): Nova prints the choice
+	// around each whole clause, so the first publish writes the row anew.
+	...(
+		[
+			[
+				"a Search answer",
+				"instance('search-input:results')/input/field[@name = 'phone']",
+			],
+			[
+				"a worker property",
+				"instance('commcaresession')/session/user/data/zone",
+			],
+		] as const
+	).map(([name, read]) => ({
+		section: `12.3, one \`_xpath_query\` row choosing its operator by ${name}`,
+		register: "search-filter-rows-recut",
+		rewrites: () =>
+			listRewrites(searched({}, notesIs("open")), (app) => {
+				const rows = rowsOf(app);
+				const [first] = rows;
+				if (first !== undefined)
+					rows.splice(0, rows.length, {
+						...first,
+						defaultValue: `concat('notes ', if(${read} = 'north', '=', '!='), " 'open'")`,
+					});
+			}),
+	})),
 	{
 		section: "12.4, a search title of `{}`",
 		register: "list-settings-respelled",
