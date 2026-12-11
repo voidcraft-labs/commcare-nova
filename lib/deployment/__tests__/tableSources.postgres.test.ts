@@ -98,7 +98,12 @@ beforeEach(() => {
 	vi.mocked(decrypt).mockResolvedValue("fixture-key");
 });
 
-const h = setupAppStateTestDb("table_sources_", { authSchema: "migrated" });
+/* Four connections: a separation, the app-bound writer it waits for, and the
+ * test's own read of who is waiting, at once. */
+const h = setupAppStateTestDb("table_sources_", {
+	authSchema: "migrated",
+	poolMax: 4,
+});
 const APP = "visits-app";
 const OTHER_APP = "stock-app";
 const PROJECT = "program";
@@ -542,7 +547,9 @@ describe("Create a separate table", () => {
 		});
 	});
 
-	it("waits for an app-bound writer that holds a chosen app before taking Project state, so both finish", async () => {
+	it("waits for an app-bound writer that holds a chosen app before taking Project state, so both finish", {
+		timeout: 60_000,
+	}, async () => {
 		const { copy } = await shared();
 		const review = await reviewSeparateTable(EDITOR_LOOKUP, copy.tableId);
 		if (!review.ok) throw new Error(review.message);
