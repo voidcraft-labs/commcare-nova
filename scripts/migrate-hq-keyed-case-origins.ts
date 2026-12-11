@@ -34,6 +34,15 @@ runMain(async () => {
 		);
 		if (plan.digest !== options.digest)
 			throw new Error("The plan does not match the reviewed digest.");
+		// The scan named these apps instead of planning them: nothing is applied.
+		for (const { appId, evidence } of plan.needsEvidence ?? [])
+			console.log(
+				JSON.stringify({
+					appId,
+					result: "needs-evidence",
+					need: evidence.need,
+				}),
+			);
 		for (const entry of plan.entries) {
 			const result =
 				options.execute === true ? await repair.apply(entry) : "reviewed";

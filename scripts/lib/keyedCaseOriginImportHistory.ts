@@ -1,9 +1,13 @@
 import { type SqlBool, sql, type Transaction } from "kysely";
 import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
-import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
+import { foldReadableAppChangeHistory } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { readCutoverTargetIdentityRows } from "@/lib/deployment/store";
-import type { TargetIdentity } from "@/lib/deployment/targetIdentity";
+import {
+	canonicalTargetIdentity,
+	type TargetIdentity,
+	targetIdentityReceiptDigest,
+} from "@/lib/deployment/targetIdentity";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -14,7 +18,10 @@ import {
 } from "../migrations/step7-keyed-cases";
 import {
 	type CaseKeyProjectAt,
+	describeUnreadable,
+	KeyedCaseEvidenceNeeded,
 	projectKeyedCaseHistory,
+	type UnreadableCaseKeyRange,
 } from "./keyedCaseOriginHistory";
 import { caseKeysFromImportReceipt } from "./keyedCaseOriginReceipt";
 
@@ -122,7 +129,10 @@ export async function keyedCaseOriginsFromImportHistory(
 	const scopes = new Map<string, ReturnType<typeof heldKeyedScopes>>();
 	const unresolved = [];
 	const receipts = [];
-	const coordinates = new Map<number, ReturnType<typeof heldKeyedScopes>>();
+	const coordinates = new Map<
+		number,
+		Awaited<ReturnType<typeof publishedCaseKeyCandidates>>
+	>();
 	for (const row of await historicalCaseKeyImports(tx, doc.appId).execute()) {
 		if (row.projectId !== projectId || row.identityDigest === null)
 			throw new Error(
@@ -158,28 +168,38 @@ export async function keyedCaseOriginsFromImportHistory(
 			throw new Error(
 				"The prior case-key import belongs to a different Project.",
 			);
-		let historical = coordinates.get(revision);
-		if (historical === undefined) {
-			historical = await publishedCaseKeyCandidates(
+		let candidates = coordinates.get(revision);
+		if (candidates === undefined) {
+			candidates = await publishedCaseKeyCandidates(
 				tx,
 				doc.appId,
 				projectAt,
 				revision,
 			);
-			coordinates.set(revision, historical);
+			coordinates.set(revision, candidates);
 		}
-		if (historical.length === 0) continue;
+		const { scopes: historical, gaps } = candidates;
+		if (historical.length === 0 && !gaps.length) continue;
 		const removed = historical.filter(
 			(scope) => !live.has(caseKeyMember(scope)),
 		);
 		const archive = Object.hasOwn(archivedIdentities, row.receiptId)
 			? archivedIdentities[row.receiptId]
 			: undefined;
-		if (!removed.length && archive === undefined) continue;
+		if (!removed.length && archive === undefined && !gaps.length) continue;
 		const identity = await readCutoverTargetIdentityRows(tx, row.deploymentId, {
 			appId: doc.appId,
 			server: row.server,
 		});
+		// A scope held only inside an unreadable segment is unknown. The
+		// receipt still settles the claim when the target identity it
+		// authenticated is the one held now: nothing was removed since.
+		if (
+			gaps.length &&
+			targetIdentityReceiptDigest(canonicalTargetIdentity(identity)) ===
+				row.identityDigest
+		)
+			continue;
 		if (
 			archive !== undefined &&
 			canonicalJsonDigest(archive) !== row.identityDigest
@@ -187,6 +207,25 @@ export async function keyedCaseOriginsFromImportHistory(
 			throw new Error(
 				`The archived target identities do not match HQ receipt ${row.receiptId}.`,
 			);
+		const witnessed = (key: { operationUuid: string; caseType: string }) =>
+			historical.some(
+				(scope) =>
+					scope.operationUuid === key.operationUuid &&
+					scope.caseType === key.caseType,
+			);
+		if (
+			gaps.length &&
+			archive !== undefined &&
+			(archive as TargetIdentity).keyedCaseIds.some(
+				(key) => !witnessed(key) && !live.has(caseKeyMember(key)),
+			)
+		)
+			throw new KeyedCaseEvidenceNeeded({
+				need: "unreadable-history",
+				receiptId: row.receiptId,
+				unreadable: gaps,
+				detail: `App ${doc.appId}'s HQ import receipt ${row.receiptId} names a case change that only the edits saved in ${describeUnreadable(gaps)} could hold, and this version of Nova cannot read them. The repair leaves this app as it is.`,
+			});
 		// The receipt authenticated the original canonical TargetIdentity. Keep
 		// only operations also witnessed in this app's immutable history.
 		const keys =
@@ -198,14 +237,18 @@ export async function keyedCaseOriginsFromImportHistory(
 						removed,
 						row.identityDigest,
 					)
-				: (archive as TargetIdentity).keyedCaseIds.filter((key) =>
-						historical.some(
-							(scope) =>
-								scope.operationUuid === key.operationUuid &&
-								scope.caseType === key.caseType,
-						),
-					);
+				: (archive as TargetIdentity).keyedCaseIds.filter(witnessed);
 		if (keys === undefined) {
+			// A reconstruction the receipt's digest proves needs no history
+			// beyond what was read. Without one, a scope held only in an
+			// unreadable segment could be what is missing.
+			if (gaps.length)
+				throw new KeyedCaseEvidenceNeeded({
+					need: "identity-archive",
+					receiptId: row.receiptId,
+					unreadable: gaps,
+					detail: `App ${doc.appId} needs the earlier target identities for HQ import receipt ${row.receiptId}: this version of Nova cannot read the edits saved in ${describeUnreadable(gaps)}, and the receipt's identities differ from today's. Use the identity archive from a matching checkpoint.`,
+				});
 			// A retired-only group can still be recovered from an exact receipt.
 			// If its identities cannot be reconstructed, the removed-case scan
 			// checks for stored case rows before requiring a checkpoint.
@@ -249,7 +292,12 @@ export async function keyedCaseOriginsFromImportHistory(
 
 /** Admission follows compilation. An edit between them may already have
  * removed a member. The receipt digest selects the prior target identity;
- * an admission timestamp only bounds the local history it could have used. */
+ * an admission timestamp only bounds the local history it could have used.
+ *
+ * Every fold baseline's document and every stored edit this release can read
+ * contributes its scopes. A segment it cannot read past is returned as a gap:
+ * a scope held only inside it is unknown, and each caller decides whether its
+ * claim depends on that. */
 export async function publishedCaseKeyCandidates(
 	tx: Transaction<AppDatabase>,
 	appId: string,
@@ -260,7 +308,10 @@ export async function publishedCaseKeyCandidates(
 		scopes: readonly ReturnType<typeof heldKeyedScopes>[number][],
 	) => void,
 	firstRevision = 0,
-) {
+): Promise<{
+	readonly scopes: ReturnType<typeof heldKeyedScopes>;
+	readonly gaps: readonly UnreadableCaseKeyRange[];
+}> {
 	const boundaries = await tx
 		.selectFrom("app_change_fold_baselines")
 		.where("app_id", "=", appId)
@@ -269,22 +320,26 @@ export async function publishedCaseKeyCandidates(
 		.orderBy("seq", "desc")
 		.execute();
 	const scopes = new Map<string, ReturnType<typeof heldKeyedScopes>[number]>();
+	const gaps: UnreadableCaseKeyRange[] = [];
 	let edge = revision;
 	if (firstRevision > 0 && firstRevision <= revision) {
-		const start = foldCanonicalAppChangeSuffixBounded(
+		// An unreadable start lies inside a segment the walk below reports.
+		const start = foldReadableAppChangeHistory(
 			await readCanonicalFoldInputs(tx, { appId, seq: firstRevision }),
 			{ projectBaseline: projectKeyedCaseHistory(appId) },
 		);
-		if (
-			start.snapshot.appId !== appId ||
-			start.projectId !== projectAt(firstRevision)
-		)
-			throw new Error(
-				"The case-key claim begins in a different app or Project.",
-			);
-		const held = heldKeyedScopes(start.snapshot);
-		observe?.(hydratePersistedBlueprint(start.snapshot), held);
-		for (const scope of held) scopes.set(JSON.stringify(scope), scope);
+		if (start.kind === "read") {
+			if (
+				start.result.snapshot.appId !== appId ||
+				start.result.projectId !== projectAt(firstRevision)
+			)
+				throw new Error(
+					"The case-key claim begins in a different app or Project.",
+				);
+			const held = heldKeyedScopes(start.result.snapshot);
+			observe?.(hydratePersistedBlueprint(start.result.snapshot), held);
+			for (const scope of held) scopes.set(JSON.stringify(scope), scope);
+		}
 	}
 	for (const { seq } of boundaries) {
 		if (edge < firstRevision) break;
@@ -294,7 +349,7 @@ export async function publishedCaseKeyCandidates(
 			throw new Error(
 				"The case-key fold baseline belongs to a different Project.",
 			);
-		const result = foldCanonicalAppChangeSuffixBounded(inputs, {
+		const result = foldReadableAppChangeHistory(inputs, {
 			projectBaseline: projectKeyedCaseHistory(appId),
 			observe(snapshot, _project, seq) {
 				if (seq < firstRevision) return;
@@ -308,9 +363,15 @@ export async function publishedCaseKeyCandidates(
 					scopes.set(JSON.stringify(scope), scope);
 			},
 		});
-		if (result.projectId !== projectAt(edge))
+		if (result.kind === "unreadable")
+			gaps.push({
+				from: Math.max(result.at.seq, firstRevision),
+				through: edge,
+				firstRefused: result.at,
+			});
+		else if (result.result.projectId !== projectAt(edge))
 			throw new Error("The case-key fold ended in a different Project.");
 		edge = safePersistedSequence(seq) - 1;
 	}
-	return [...scopes.values()];
+	return { scopes: [...scopes.values()], gaps: gaps.reverse() };
 }

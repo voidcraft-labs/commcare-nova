@@ -31,6 +31,15 @@ const entrySchema = z.strictObject({
 	mutationDigest: hash,
 });
 type RepairEntry = z.infer<typeof entrySchema>;
+/** An app the policy could not plan without evidence it does not hold. The
+ * plan names it beside its entries; nothing is ever applied to it. */
+const needSchema = z.strictObject({
+	appId: z.string().min(1),
+	projectId: z.string().min(1),
+	headSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+	evidence: z.record(z.string(), z.json()),
+});
+type RepairNeed = z.infer<typeof needSchema>;
 interface RepairPolicy<Evidence> {
 	format: string;
 	actorId: `system:${string}`;
@@ -44,11 +53,14 @@ interface RepairPolicy<Evidence> {
 		tx: Transaction<AppDatabase>,
 		coordinate: { appId: string; projectId: string; headSeq: number },
 		before: BlueprintDoc,
-	): Promise<{
-		doc: BlueprintDoc;
-		basisDigest: string;
-		pendingEvidence?: Evidence;
-	}>;
+	): Promise<
+		| {
+				doc: BlueprintDoc;
+				basisDigest: string;
+				pendingEvidence?: Evidence;
+		  }
+		| { needsEvidence: object }
+	>;
 	recordEvidence?(
 		tx: Transaction<AppDatabase>,
 		appId: string,
@@ -66,15 +78,21 @@ async function inspect<Evidence>(
 	const app = await loadAuthoringMigrationApp(tx, appId);
 	if (!app) throw new Error("The scanned app is unavailable.");
 	const before = hydratePersistedBlueprint(app.blueprint);
-	const {
-		doc: after,
-		basisDigest,
-		pendingEvidence,
-	} = await policy.recover(
+	const recovered = await policy.recover(
 		tx,
 		{ appId, projectId: app.project_id, headSeq: app.mutation_seq },
 		before,
 	);
+	if ("needsEvidence" in recovered)
+		return {
+			need: needSchema.parse({
+				appId,
+				projectId: app.project_id,
+				headSeq: app.mutation_seq,
+				evidence: JSON.parse(JSON.stringify(recovered.needsEvidence)),
+			}),
+		} as const;
+	const { doc: after, basisDigest, pendingEvidence } = recovered;
 	const target = toPersistableDoc(after);
 	const mutations = diffDocsToMutations(before, after);
 	const entry: RepairEntry = {
@@ -102,6 +120,7 @@ export function hqAdoptionRepair<Evidence>(policy: RepairPolicy<Evidence>) {
 	const planBody = z.strictObject({
 		format: z.literal(policy.format),
 		entries: z.array(entrySchema),
+		needsEvidence: z.array(needSchema).min(1).optional(),
 	});
 	const planSchema = planBody.extend({ digest: hash });
 
@@ -113,13 +132,19 @@ export function hqAdoptionRepair<Evidence>(policy: RepairPolicy<Evidence>) {
 			.setAccessMode("read only")
 			.execute(async (tx) => {
 				const changes: RepairEntry[] = [];
+				const needs: RepairNeed[] = [];
 				for (const id of new Set(await policy.appIds(tx, appId))) {
 					const result = await inspect(tx, id, policy);
-					if (result.changed) changes.push(result.entry);
+					if ("need" in result) needs.push(result.need);
+					else if (result.changed) changes.push(result.entry);
 				}
-				return changes;
+				return { changes, needs };
 			});
-		const body = planBody.parse({ format: policy.format, entries });
+		const body = planBody.parse({
+			format: policy.format,
+			entries: entries.changes,
+			...(entries.needs.length > 0 && { needsEvidence: entries.needs }),
+		});
 		return { ...body, digest: canonicalJsonDigest(body) };
 	}
 
@@ -127,10 +152,11 @@ export function hqAdoptionRepair<Evidence>(policy: RepairPolicy<Evidence>) {
 		const { digest, ...body } = planSchema.parse(input);
 		if (canonicalJsonDigest(body) !== digest)
 			throw new Error("The HQ repair plan differs from the scan.");
-		if (
-			new Set(body.entries.map(({ appId }) => appId)).size !==
-			body.entries.length
-		)
+		const planned = [
+			...body.entries.map(({ appId }) => appId),
+			...(body.needsEvidence ?? []).map(({ appId }) => appId),
+		];
+		if (new Set(planned).size !== planned.length)
 			throw new Error("The HQ repair plan repeats an app.");
 		return { ...body, digest };
 	}
@@ -197,7 +223,10 @@ export function hqAdoptionRepair<Evidence>(policy: RepairPolicy<Evidence>) {
 			// stable even if a remote publish callback is already in flight.
 			await policy.lockEvidence(tx);
 			const checked = await inspect(tx, entry.appId, policy);
-			if (canonicalJsonDigest(checked.entry) !== canonicalJsonDigest(entry))
+			if (
+				"need" in checked ||
+				canonicalJsonDigest(checked.entry) !== canonicalJsonDigest(entry)
+			)
 				throw new Error("The app or its HQ evidence changed after the scan.");
 			if (!checked.changed) return "already-applied" as const;
 			if (checked.pendingEvidence !== undefined) {

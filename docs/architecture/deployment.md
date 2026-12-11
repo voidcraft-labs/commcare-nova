@@ -506,6 +506,41 @@ and HQ claim, including claims a recently deleted app can recover. Inspect
 the plan and repeat it after the rollout’s writer drain. The original Step 7
 migration and its receipt stay in place.
 
+The scan always finishes. An app whose claim needs evidence the scan does
+not hold is not planned: the plan names it under `needsEvidence` with its
+head sequence and what it needs, and the scan goes on to the next app. Each
+line it prints carries identifiers, counts and sequences only, never app
+content, so it is safe to share. The first line is the totals
+(`apps` planned, `needsEvidence`, the plan `digest`); then one line per app
+that needs evidence, with `need`:
+
+- `identity-archive`: an HQ import receipt's identities differ from today's
+  and cannot be rebuilt. Export the archive for that `receiptId` as described
+  below and scan again with `--identity-archive`.
+- `checkpoint` or `original-source`: existing Preview cases depend on an HQ
+  source the live database no longer holds. Connect the restored checkpoint
+  as described below and scan again.
+- `unreadable-history`: the claim depends on app history this version of
+  Nova cannot read. `unreadable` lists each range as `from` and `through`
+  sequences, with the first refused edit's sequence, its position in its
+  stored batch and, when it is a plain word, the retired mutation kind.
+
+Production's `app_changes` is permanent and keeps edits saved under earlier
+mutation schemas, behind each app's later fold baselines. The scan reads
+every fold baseline document and every stored edit this version can read,
+and stops a segment at the first one it refuses. It never reads an old
+stored shape another way. A claim that needs nothing from such a range is
+planned or reported clean as usual: an HQ import receipt whose identities
+are the ones held today, or whose identities the readable history rebuilds
+exactly, needs nothing from it. A claim that could depend on it is reported:
+a receipt the readable history cannot rebuild (`identity-archive`, with the
+range), existing cases under a case-ID prefix no readable case change
+accounts for (`unattributedCasePrefixes`), an HQ key whose original case
+change was not found beside the range, or a published revision inside it.
+No evidence this version reads can rebuild the documents inside such a
+range, so an app reported with `unreadable-history` stays as it is: the
+repair never changes it. Record its app id and ranges with the rollout.
+
 When a later publication removed a form from a shared key, the scan reads
 the same app and Project's immutable snapshots and the confirmed mutations
 between them. It checks each prior form and case change against the exact
@@ -586,7 +621,10 @@ older constraint requires restoring its matching checkpoint.
 
 After approval, use `scripts/migrate-hq-keyed-case-origins.ts --plan
 <private-plan> --digest <reviewed-digest> --execute` with the candidate’s
-migration connection. Each app’s original revision and HQ evidence must
+migration connection. The repair applies only the planned
+entries. It prints each app the plan names under `needsEvidence` with
+`"result": "needs-evidence"` and changes nothing for it, and a plan that
+names one app both ways is refused. Each app’s original revision and HQ evidence must
 still match. A retry verifies the recorded batch against the original plan;
 if an unmigrated app changed, scan it again. Verify that the remaining scan
 is empty and that signed Preview reaches the same case from both forms.

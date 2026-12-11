@@ -1,7 +1,5 @@
 import type { Transaction } from "kysely";
-import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
 import { retainedKeyedCaseIds } from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
-import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
 import { readFoldOperatorBaseline } from "@/lib/deployment/store";
@@ -13,7 +11,7 @@ import { keyedCaseOriginFactsSchema } from "../migrations/step7-keyed-cases";
 import {
 	type CaseKeyProjectAt,
 	lastPublishedCaseKeyReference,
-	projectKeyedCaseHistory,
+	readKeyedCaseHistoryAt,
 } from "./keyedCaseOriginHistory";
 
 export function endedCaseKeySources(
@@ -110,13 +108,11 @@ export async function endedKeyedCaseOriginFacts(
 			throw new Error(
 				"The stopped publication's original HQ source cannot be verified.",
 			);
-		const inputs = await readCanonicalFoldInputs(tx, {
-			appId: scope.appId,
-			seq: baseline.novaRevision,
-		});
-		const reference = foldCanonicalAppChangeSuffixBounded(inputs, {
-			projectBaseline: projectKeyedCaseHistory(scope.appId),
-		});
+		const reference = await readKeyedCaseHistoryAt(
+			tx,
+			scope.appId,
+			baseline.novaRevision,
+		);
 		if (
 			reference.snapshot.appId !== scope.appId ||
 			reference.projectId !== projectAt(baseline.novaRevision)
