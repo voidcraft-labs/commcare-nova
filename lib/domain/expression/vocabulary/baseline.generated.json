@@ -42428,7 +42428,7 @@
 			"call:pow/literal",
 			"call:pow/typed"
 		],
-		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:random)": [
+		"ok:{\"data\":\"decimal\",\"held\":\"number\"}": [
 			"call:random/literal",
 			"call:random/typed"
 		],
@@ -42506,11 +42506,13 @@
 			"call:upper-case/literal",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:uuid)": [
+		"ok:{\"data\":\"text\",\"held\":\"string\"}": [
 			"call:uuid/literal",
 			"call:uuid/typed",
 			"call:uuid/arity-1",
-			"call:uuid/arity-1-typed"
+			"call:uuid/arity-1-typed",
+			"arm:if/value",
+			"arm:switch/value"
 		],
 		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:weighted-checklist)": [
 			"call:weighted-checklist/literal",
@@ -42529,10 +42531,6 @@
 		],
 		"record-position:value-expected>menus-and-case-lists/sort-calculation-without-a-typed-value ; record-position:value-expected>menus-and-case-lists/sort-calculation-without-a-typed-value": [
 			"arm:if/condition"
-		],
-		"ok:{\"data\":\"text\",\"held\":\"string\"}": [
-			"arm:if/value",
-			"arm:switch/value"
 		],
 		"arm-unavailable:cases>menus-and-case-lists/sort-calculation-without-a-typed-value(cases)": [
 			"collection:cases"

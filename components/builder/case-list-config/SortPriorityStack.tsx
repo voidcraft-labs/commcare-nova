@@ -78,6 +78,7 @@ import {
 	typeOf,
 } from "@/lib/domain/expression";
 import { prop, term } from "@/lib/domain/expression/builders";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	platformPickerLine,
 	platformRefusal,
@@ -780,6 +781,9 @@ export function CaseOrderingComposer({
 																caseTypes={caseTypes}
 																userProperties={userProperties}
 															/>
+															{drawsPerCaseRowCheck(column.expression) && (
+																<DrawingOrderNote />
+															)}
 														</div>
 													)}
 												{previewPortal}
@@ -846,6 +850,9 @@ export function CaseOrderingComposer({
 											caseTypes={caseTypes}
 											userProperties={userProperties}
 										/>
+										{drawsPerCaseRowCheck(draftCalculation.expression) && (
+											<DrawingOrderNote />
+										)}
 										<div className="flex gap-2">
 											<Button
 												type="button"
@@ -896,6 +903,23 @@ export function CaseOrderingComposer({
 				</CollapsibleContent>
 			</Collapsible>
 		</div>
+	);
+}
+
+/** What a list ordered by a value drawn anew for each case does on each
+ *  platform (`caseRowDraws.ts`): CommCare works out each case's value once as
+ *  the list loads, Web Apps loads it on each request and Android on each
+ *  visit, and Preview reads each page as a new load. */
+function DrawingOrderNote() {
+	return (
+		<p className="mt-2 text-[13px] leading-relaxed text-nova-text-muted">
+			This order uses random() or uuid(), which draw a new value for each case
+			every time the list loads, so the cases can come in a different order each
+			time. Web Apps loads the list again for every page, so a case can move to
+			another page, while Android keeps one order until the list opens again.
+			Preview loads the list again for every page. To keep the order steady, you
+			can order by a property instead.
+		</p>
 	);
 }
 

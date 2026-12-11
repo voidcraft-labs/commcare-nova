@@ -201,6 +201,58 @@ def test_web_apps_draws_a_random_filter_for_each_case_on_each_load(
     assert "refused" in outcomes and len(outcomes - {"refused"}) == 1, chosen
 
 
+def test_web_apps_orders_a_list_by_a_fresh_random_draw_on_each_request(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """A calculated sort of ``random()``, saved by HQ's Case List tab, orders the list by a draw for each case:
+    Formplayer builds the list on each request (``EntityScreenHelper.java::initEntities``), working out each case's
+    sort value once (``NodeEntityFactory.java::getEntity``) and sorting by it (``EntitySorter``), and
+    ``XPathRandomFunc`` draws a fresh value each time it is evaluated. Every request lists all 12 cases. One draw for
+    the whole list would leave every request in the same tie order; a draw per case gives one order of 12! for each
+    request, so eight requests share one order with chance below 12!^-7."""
+    from proof.matrix.bases.case_lists import save_list
+
+    document = formplayer_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    sample = next(case for case in database.cases if case.case_type == "patient")
+    patients = tuple(replace(sample, case_id=f"ordered-patient-{i}") for i in range(12))
+    database = replace(database, cases=patients)
+    every = sorted(case.case_id for case in patients)
+    PAGE = 50
+    order = {
+        "field": "", "type": "plain", "direction": "ascending", "blanks": "first",
+        "display": "Drawn order", "sort_calculation": "random()",
+    }
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        list_view = app.get_module(0).case_details.short
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        columns = [column.to_json() for column in list_view.columns]
+        save_list(author, project.app_id, 0, columns=columns, sort_elements=[order])
+        with project.released(
+            formplayer_runner, driver=editor_driver,
+            saves=((pages.CASE_LIST, project.module_id(0)),), database=database,
+        ) as release, release.run("random-order"):
+            [saved] = release.doc["modules"][0]["case_details"]["short"]["sort_elements"]
+            assert saved["sort_calculation"] == "random()", saved
+            web = apps.web(formplayer_runner, release)
+            loads = []
+            for _ in range(8):
+                top = web.navigate()
+                titles = [command["displayText"] for command in top["commands"]]
+                response = web.navigate([str(titles.index("Patients"))], cases_per_page=PAGE)
+                if screen_kind(response) == "commands":
+                    response = web.navigate(
+                        [*response["selections"], str(len(response["commands"]) - 1)], cases_per_page=PAGE,
+                    )
+                assert screen_kind(response) == "entities", response
+                assert response["pageCount"] <= 1, response
+                loads.append([entity["id"] for entity in response.get("entities") or []])
+    evidence("random-order-loads", {"every": every, "loads": loads})
+    assert all(sorted(order) == every for order in loads), loads
+    assert len({tuple(order) for order in loads}) > 1, loads
+
+
 def test_web_apps_tests_each_case_with_a_fresh_uuid_on_each_load(
     hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
 ):

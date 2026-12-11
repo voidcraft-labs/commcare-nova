@@ -20,7 +20,8 @@ export const SITE_LABELS: { readonly [S in ExpressionSite]: string } = {
 	"case-operation": "a case change's conditions and targets",
 	"case-write-value": "the value a case change writes",
 	"detail-column": "a case list's calculated column",
-	"detail-row": "a case list's calculated sort and ID mapping",
+	"detail-row": "a case list's ID mapping",
+	"detail-order": "a case list's calculated sort",
 	"detail-node-test": "the case list filter",
 	"detail-action": "a case list button's condition",
 	"search-button": "the Search button's condition",
@@ -62,11 +63,14 @@ export function functionAvailability(name: FunctionName): {
 						: cell.within === "search-results"
 							? `${label}, over Search results`
 							: label;
-		// A menu's Search sends what it reads here as its search condition
-		// when it has none of its own, and CommCare HQ's case search refuses it.
+		// A menu's Search sends the list filter as its search condition when it
+		// has none of its own, and CommCare HQ's case search refuses it. A
+		// calculated sort holds a draw only on a menu without Search.
 		held.push(
 			withSearch !== undefined && withSearch.verdict !== "held"
-				? `${within}, unless the menu's Search also uses it as the search condition`
+				? site === "detail-order"
+					? `${within}, on a menu without Search`
+					: `${within}, unless the menu's Search also uses it as the search condition`
 				: within,
 		);
 	}

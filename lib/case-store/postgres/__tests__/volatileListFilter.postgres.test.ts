@@ -203,3 +203,47 @@ describe("a case list filter that reads uuid()", () => {
 		},
 	);
 });
+
+// A calculated sort that draws: Core works out each entity's sort value once
+// as the list loads (`NodeEntityFactory.getEntity`) and sorts by it, drawing
+// afresh on each load, and Formplayer loads the list again on each request.
+// The store computes each sort key once per listed row on each read
+// (`sortKeys.ts::sortedBy`), so each read is a new order of every case and a
+// page is a window of that read's order. Plausible failures: one draw for the
+// whole read (an InitPlan), which leaves the list in its tie-break order on
+// every read; or a read that loses or repeats a case.
+describe("a case list ordered by a draw", () => {
+	it.each([
+		["random()", RANDOM, "decimal"],
+		["uuid()", UUID, "text"],
+	] as const)(
+		"orders every case by a fresh %s on each read",
+		async (_name, drawn, comparator) => {
+			const store = await seededStore();
+			const all = await listed(store, gt(number(1), number(0)));
+			const orders: string[][] = [];
+			for (let read = 0; read < 5; read += 1) {
+				const rows = await store.query({
+					...base,
+					sort: [
+						{
+							kind: "expression",
+							expression: drawn,
+							comparator,
+							direction: "asc",
+							blanks: "first",
+						},
+					],
+					limit: CASES + 10,
+				});
+				const order = rows.map((row) => row.case_id);
+				expect([...order].sort()).toEqual(all);
+				orders.push(order);
+			}
+			// Five reads of 40 cases in one order by chance: below 40!^-4.
+			expect(new Set(orders.map((order) => order.join())).size).toBeGreaterThan(
+				1,
+			);
+		},
+	);
+});

@@ -257,3 +257,82 @@ describe("a case list filter that reads uuid()", () => {
 		]);
 	}, 180_000);
 });
+
+/**
+ * `random()` and `uuid()` in a case list's calculated sort. Core works out
+ * each entity's sort value once as the list loads
+ * (`NodeEntityFactory.getEntity`, `sortText.evaluate`) and sorts by what it
+ * drew (`EntitySorter`); both draws are new on each evaluation
+ * (`XPathRandomFunc.evalBody`, `XPathUuidFunc.evalBody`), so Web Apps orders
+ * the list afresh on each request (`EntityScreenHelper.initEntities`) and
+ * Android on each load (the walks
+ * `proof/formplayer/test_case_list_aggregates.py::test_web_apps_orders_a_list_by_a_fresh_random_draw_on_each_request`
+ * and `proof/android/test_case_lists.py::test_android_orders_a_list_by_a_fresh_random_draw_on_each_load`).
+ * A menu without Search holds the sort as CommCare runs it. The plausible
+ * failure: the sort refused as a calculation without a typed value
+ * (`call:random`), against the 2026-12-08 ruling. A menu that searches keeps
+ * it on that entry, with its cause.
+ */
+describe("a calculated sort that draws random() or uuid()", () => {
+	const sortBy =
+		(calculation: string) => (details: { short: Json; long: Json }) => {
+			details.short.sort_elements = [
+				{
+					field: "",
+					type: "plain",
+					direction: "ascending",
+					blanks: "first",
+					display: { en: "" },
+					sort_calculation: calculation,
+					doc_type: "SortElement",
+				},
+			];
+		};
+
+	it.each(["random()", "uuid()", "uuid(4)"])(
+		"holds %s as the order of a list with no search",
+		async (calculation) => {
+			const reading = await readWithDetails(
+				"hq-case-lists",
+				0,
+				sortBy(calculation),
+			);
+			if (reading.kind !== "read")
+				throw new Error(
+					`Expected the sort held, the reading was ${reading.kind}: ${JSON.stringify(
+						reading.kind === "account"
+							? reading.findings.map((one) => [one.code, one.detail])
+							: reading,
+					)}`,
+				);
+			const uuid = reading.doc.moduleOrder[0];
+			const menu = uuid === undefined ? undefined : reading.doc.modules[uuid];
+			expect(menu?.caseListConfig?.calculatedSorts).toEqual([
+				expect.objectContaining({
+					expression: expect.objectContaining({
+						kind: "call",
+						fn: calculation.slice(0, calculation.indexOf("(")),
+					}),
+				}),
+			]);
+		},
+		180_000,
+	);
+
+	it("places random() in the order of a menu that searches under the sort's entry", async () => {
+		const reading = await readWithDetails("hq-search", 0, sortBy("random()"));
+		if (reading.kind !== "account")
+			throw new Error(`Expected findings, the reading was ${reading.kind}.`);
+		expect(
+			reading.findings.map((one) => [
+				one.code,
+				(one.detail as { reason?: string } | undefined)?.reason,
+			]),
+		).toEqual([
+			[
+				"menus-and-case-lists/sort-calculation-without-a-typed-value",
+				"call:random",
+			],
+		]);
+	}, 180_000);
+});

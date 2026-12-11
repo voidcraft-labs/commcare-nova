@@ -164,6 +164,7 @@ import {
 	type Term,
 	type TermOfKind,
 } from "./types";
+import { CASE_ROW_DRAW_FUNCTIONS } from "./vocabulary/caseRowDraws";
 import {
 	type CallFacts,
 	callCell,
@@ -172,6 +173,8 @@ import {
 	hereCell,
 	patternCell,
 } from "./vocabulary/cells";
+import { functionRow } from "./vocabulary/functions";
+import { slotSite } from "./vocabulary/sites";
 import { walkExpression } from "./walk";
 
 export type ScalarType = CasePropertyDataType | "boolean" | "_any";
@@ -1771,6 +1774,25 @@ function admission(
 						ctx.supplies.searchResults !== undefined))
 			)
 				return undefined;
+			const listSite = slotSite(ctx.slot.slot);
+			if (
+				(listSite === "detail-node-test" || listSite === "detail-order") &&
+				functionRow(expression.fn)?.effect === "delay"
+			)
+				return refusal(
+					"arm-unavailable",
+					`${expression.fn}() pauses CommCare each time it reads a case. Nova doesn't hold that pause in a case list's ${listSite === "detail-order" ? "order" : "filter"}. You can remove it from this formula.`,
+					expression.kind,
+				);
+			if (
+				listSite === "detail-order" &&
+				CASE_ROW_DRAW_FUNCTIONS.has(expression.fn)
+			)
+				return refusal(
+					"arm-unavailable",
+					`${expression.fn}() draws a new value for each case. Nova holds that in a list's order only on a menu without Search. You can order this list by a property instead.`,
+					expression.kind,
+				);
 			return refusal(
 				"arm-unavailable",
 				"This expression is not available in a record rule.",

@@ -139,13 +139,13 @@ export function siteCallCell(
 	if (CALL_READINGS[at.calls](row, facts)) return HELD;
 	if (facts.nodeTest && caseRowTest(row)) return HELD;
 	// A device draw per case row (`caseRowDraws.ts`): `random()` and
-	// `uuid()`, which Core evaluates anew each time and caches nowhere. HQ's
-	// case search registers neither (`csql-fn:*`), so a filter it reads stays
-	// out.
+	// `uuid()`, which Core evaluates anew each time and caches nowhere, as a
+	// test of each row (the list filter) or as each row's value (a calculated
+	// sort). HQ's case search registers neither (`csql-fn:*`), so a slot it
+	// reads stays out.
 	if (
 		CASE_ROW_DRAW_FUNCTIONS.has(fn) &&
-		facts.nodeTest &&
-		at.caseRowDraw &&
+		(facts.nodeTest ? at.caseRowDraw : at.caseRowValueDraw) &&
 		!facts.serverSearch
 	)
 		return HELD;

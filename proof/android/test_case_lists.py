@@ -294,6 +294,43 @@ def test_android_tests_each_case_with_a_fresh_uuid(android_documents, hq, androi
     assert set(kept) == every, kept
 
 
+def test_android_orders_a_list_by_a_fresh_random_draw_on_each_load(android_documents, hq, android_evidence):
+    """A calculated sort of ``random()`` orders the list by a draw for each case: Android loads the list
+    (``EntityLoaderHelper.kt::loadEntities``), works out each case's sort value once (``NodeEntityFactory.getEntity``)
+    and sorts by it (``EntitySorter``), and ``XPathRandomFunc`` draws a fresh value each time it is evaluated. The
+    reader seeds Core's random source from the session it starts (``Peer.java::seed``), so each install draws the
+    same values in the same order: the list ordered by the same draws going down is the list going up, reversed.
+    One draw for the whole list would tie every case and give the same tie order both ways."""
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.rules.conftest import published
+
+    document = android_documents["targeted-independent-case-order"]
+    every = ["Asha", "Beno", "Caro", "Zuri"]
+
+    def ordered(direction):
+        def change(source):
+            source["modules"][0]["case_details"]["short"]["sort_elements"] = [{
+                "field": "", "type": "plain", "direction": direction, "blanks": "first",
+                "display": {"en": ""}, "sort_calculation": "random()", "doc_type": "SortElement",
+            }]
+
+        return change
+
+    orders = {}
+    with published(document, None) as app:
+        for direction in ("ascending", "descending"):
+            with formplayer_hq.serve(
+                app.unit, document, app.app_id, database=_restored(document), change=ordered(direction),
+            ) as served:
+                listed = _list(served, observe.release_archive(served), f"random-order-{direction}", "m0-f0", [])
+            orders[direction] = [_texts(row)[0] for row in listed["rows"] if _texts(row)]
+    android_evidence("orders", orders)
+    assert all(sorted(order) == every for order in orders.values()), orders
+    assert orders["descending"] == list(reversed(orders["ascending"])), orders
+    assert orders["descending"] != orders["ascending"], orders
+
+
 @pytest.mark.parametrize(("fix", "names"), [
     (None, ["Asha", "Zuri", "Beno"]),
     ([0, 0, 0, 5], ["Zuri", "Asha", "Beno"]),
