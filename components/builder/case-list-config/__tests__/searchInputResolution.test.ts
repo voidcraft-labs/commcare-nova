@@ -6,6 +6,7 @@ import {
 	advancedSearchInputDef,
 	type CaseType,
 	type SimpleSearchInputDef,
+	searchForBlankRefusal,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
@@ -31,6 +32,7 @@ import {
 	searchInputDecls,
 	seedCustomCondition,
 	typeCandidate,
+	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
 import { admittedWorkspace, commitWorkspace } from "./admittedWorkspace";
@@ -461,6 +463,59 @@ describe("search for blank across a Match change", () => {
 			row: rest,
 			removed: true,
 		});
+	});
+});
+
+// Choosing an address picker for a hidden field makes the picker's box
+// tick the field's own search for blank. A field whose search can't carry
+// a blank (the owner, matched by the project space) loses Also find blank in
+// the same edit, and says so; one that can keeps it.
+describe("filling a hidden field from an address picker", () => {
+	const picker = {
+		kind: "address",
+		type: "address",
+		uuid: testUuid("fill-home"),
+		name: "home",
+		label: "Home",
+	} as const;
+	const receiver = {
+		kind: "address",
+		source: picker.uuid,
+		parts: ["city"],
+	} as const;
+	const hiddenRow = (name: string, matching?: "project-space") =>
+		simpleSearchInputDef(testUuid(`fill-${name}`), name, name, "text", name, {
+			allowBlank: true,
+			hidden: true,
+			...(matching !== undefined && { matching }),
+		});
+
+	it("turns Also find blank off where the field can't search for blank", () => {
+		const row = hiddenRow("owner_id", "project-space");
+		// Nothing ticks the box yet, so the row stands as it is.
+		expect(searchForBlankRefusal(row, [picker, row])).toBeUndefined();
+		const { row: next, searchForBlankRemoved } = withAddressReceiver(
+			row,
+			receiver,
+			[picker, row],
+		);
+		expect(searchForBlankRemoved).toBe(true);
+		expect(next.allowBlank).toBeUndefined();
+		expect(next.addressReceiver).toEqual(receiver);
+		// The gate asks this of the row only while it searches for blank.
+		if (next.kind !== "simple") throw new Error("The row stays simple.");
+		expect(searchForBlankRefusal(next, [picker, next])).toBeDefined();
+	});
+
+	it("keeps Also find blank where the field can search for blank", () => {
+		const row = hiddenRow("village");
+		const { row: next, searchForBlankRemoved } = withAddressReceiver(
+			row,
+			receiver,
+			[picker, row],
+		);
+		expect(searchForBlankRemoved).toBe(false);
+		expect(next).toEqual({ ...row, addressReceiver: receiver });
 	});
 });
 

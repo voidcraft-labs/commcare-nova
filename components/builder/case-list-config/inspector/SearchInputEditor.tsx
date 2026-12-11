@@ -231,6 +231,7 @@ import {
 	seedCustomCondition,
 	seedDefaultExpression,
 	typeCandidate,
+	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
 import {
@@ -323,7 +324,7 @@ function SearchInputPlatformNotes({
  *  or a non-canonical relation walk authored elsewhere (chat, MCP). */
 type BindingScope = "self" | "parent" | "custom";
 
-type TransitionFocus = "binding" | "type" | "match";
+type TransitionFocus = "binding" | "type" | "match" | "address";
 
 interface PendingInputTransition {
 	readonly source: SearchInputDef;
@@ -1511,10 +1512,35 @@ function VisibleSearchInputEditor({
 						receiver={value.addressReceiver}
 						review={addressRemovalReview}
 						onChange={(addressReceiver) => {
-							const { addressReceiver: _previous, ...input } = value;
-							onChange({
-								...input,
-								...(addressReceiver === undefined ? {} : { addressReceiver }),
+							const { row: next, searchForBlankRemoved } = withAddressReceiver(
+								value,
+								addressReceiver,
+								siblings,
+							);
+							if (!searchForBlankRemoved) {
+								onChange(next);
+								return;
+							}
+							// A picker ticks a hidden field's search for blank, which
+							// this field's search can't carry: name the change first.
+							const reason =
+								value.kind === "simple"
+									? searchForBlankRefusal(
+											{ ...value, addressReceiver },
+											siblings,
+										)
+									: undefined;
+							transitionFocusRef.current = "address";
+							setPendingInputTransition({
+								source: value,
+								next,
+								focus: "address",
+								title: "Fill this field from the address?",
+								description: [
+									"Also find blank will be turned off, because the address picker ticks it on this hidden field.",
+									...(reason === undefined ? [] : [reason]),
+									"You can undo this change.",
+								].join(" "),
 							});
 						}}
 					/>
@@ -1938,7 +1964,9 @@ function VisibleSearchInputEditor({
 							? bindingTriggerRef
 							: transitionFocusRef.current === "match"
 								? matchTriggerRef
-								: typeTriggerRef
+								: transitionFocusRef.current === "address"
+									? undefined
+									: typeTriggerRef
 					}
 					className="text-left"
 				>
