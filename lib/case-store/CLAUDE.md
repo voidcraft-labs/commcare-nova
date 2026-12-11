@@ -607,6 +607,15 @@ length the compiler never passes, or, for `nova_device_utf16_text`, a U+0000,
 which only `json-property` produces (from a `\u0000` escape). Postgres text
 cannot hold it, so there a list with a case fails where Core answers; a list
 with none is empty, as `json-property` is `VOLATILE`.
+`json-property` reads org.json 20251224's permissive grammar, the version
+commcare-core pins (`20261211026000_case_json_property.ts`, mirrored by
+Preview's `lib/preview/xpath/javaRosaJson.ts`): a `\u` escape's four units read
+as `Integer.parseInt(s, 16)` reads them (a sign, any BMP decimal digit, full-width
+letters), a number's digits as `BigDecimal` reads them (any BMP decimal digit),
+and a comma right after a separating comma ends an array. Containers nest on an
+explicit stack, so no depth costs Postgres stack. Both readers answer
+`lib/preview/xpath/__tests__/orgJsonPropertyVectors.ts`, whose answers are the
+pinned jar's.
 A list filter condition that reads nothing of the listed case runs once
 before the first row whatever its functions' volatility, so the list and count
 reads compile the filter through `sql/compilePredicate.ts::compileListFilter`,

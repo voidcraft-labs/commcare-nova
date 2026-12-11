@@ -305,8 +305,22 @@ own local day (`compilePinnedInstant`) would count that one day earlier.
 Numeric and boolean literals carry their SQL type explicitly, so expressions such as
 `1 + 2` work as prepared statements. Whole numbers in int4 range use `integer`;
 fractions and wider numbers use `numeric`. Explicit authored types still win.
-`div` is real division; `quotient` is explicit truncating division. `negate` negates its operand read as `numeric`. Every arithmetic node preserves its grouping, including a nested right operand
+`div` is real division; `quotient` is explicit truncating division. Every arithmetic node preserves its grouping, including a nested right operand
 with the same precedence: `10 - (5 - 2)` must return `7`.
+
+Every device reading (`casedb`, `results`: a list's filter, order, columns and
+counts, a case change's value) computes `arith`, `negate` and `double` on
+binary64 as Core does (`XPathArithExpr.java::evalRaw`), through
+`nova_device_float_math` over each operand's Core number
+(`compileExpression.ts::compileArith`): `3 * 0.07` is 0.21000000000000002 and
+orders above `0.21`, in a filter as in the column beside it. A number a device
+compares with `=` is equal within Core's 1e-12 (`XPathEqExpr.java::testEquality`,
+`compileExpression.ts::deviceNumbersEqual`), and one it prints reads as Core's
+`FunctionUtils.toString` (`caseScalarText`). Core's NaN stays a value in a
+calculated column and a case datum's node test; every other consumer reads it as
+SQL `NULL` (`deviceNumber`), so a comparison with it is false and `coalesce`
+passes over it, where Postgres would order NaN above every number. A `search`
+reading is HQ's arithmetic, on `numeric`, as below.
 
 Numeric coercion binds its input through `text` before the numeric cast. Inside
 `if`, `switch` and `coalesce`, the operand's text value is also gated by the
@@ -315,8 +329,8 @@ PostgreSQL can fold invalid constant arithmetic during planning even when a
 row-backed condition never chooses it. Carry every enclosing condition, preserve
 the first matching switch case and the first nonblank coalesce value, and treat a
 null condition as the else/fallback branch. Executing arithmetic on invalid
-numeric text still fails, as does division by zero; this is not a general
-null-on-error rule.
+numeric text still fails in a `search` reading, as does division by zero; this
+is not a general null-on-error rule.
 
 A helper that reads its operand more than once binds it first (`bindOnce.ts`):
 the operand is projected once in a private one-row subquery with `OFFSET 0`, and
@@ -348,10 +362,14 @@ order the inline form evaluates them. `readOnce` skips a value that already is
 a bound reference, a column or a parameter. A binding whose operand reads no
 column of the row is an uncorrelated subquery that Postgres evaluates once per
 query, so a function that draws a fresh value or waits (`random`, `uuid`,
-`sleep`) must never be bound reading nothing of the row. The one such call a
-list slot compiles, `random()` in a device list's filter, reads the listed
-row's ID (`compileExpression.ts::compileCaseRowDraw`), so it draws for each
-row wherever it stands. The converse
+`sleep`) must never be bound reading nothing of the row. The calls a list slot
+compiles, `random()`, `uuid()` and `uuid(n)` in a device list's filter, each
+read the listed row's ID (`compileExpression.ts::compileCaseRowDraw`,
+`compileCaseRowUuid`, `randomBase36`), so each draws for each row wherever it
+stands. `uuid(n)` past `caseRowDraws.ts::PREVIEW_UUID_LENGTH_LIMIT` characters
+stops the read with a failing cast `uuidLength.ts::isUuidLengthOverLimitError`
+recognizes, which Preview shows as its own sentence; Core builds the identifier
+one character at a time, so its cost grows with the square of `n`. The converse
 holds too: a subquery that reads no row is evaluated once per query, and
 moving it inside a binding the row's test reads makes it run for every row.
 

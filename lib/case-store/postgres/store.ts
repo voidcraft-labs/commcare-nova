@@ -1092,11 +1092,15 @@ export class PostgresCaseStore implements CaseStore {
 		// reading holds it; under an effective Search that is the results
 		// instance, not the query that chose the rows.
 		ctx.indexedResultIds = indexedResultIds;
+		// Each row a relation walks is kept only if the Search delivered it.
+		// The delivered IDs are a set the planner hashes once for the read
+		// (a hashed subplan or a semi-join), never a list each walked row
+		// searches again: a Search can deliver thousands of cases.
 		const onlyDeliveredCases =
 			(ids: readonly string[]) =>
 			<QB>(qb: QB, alias: string): QB =>
 				(qb as { where(condition: ReturnType<typeof sql<boolean>>): QB }).where(
-					sql<boolean>`${sql.ref(`${alias}.case_id`)} = any(${ids}::text[])`,
+					sql<boolean>`${sql.ref(`${alias}.case_id`)} in (select delivered.id from unnest(${ids}::text[]) as delivered(id))`,
 				);
 		if (resultIds !== undefined)
 			ctx.restrictToRestoreScope = onlyDeliveredCases(resultIds);
