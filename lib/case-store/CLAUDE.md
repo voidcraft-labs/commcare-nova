@@ -729,9 +729,10 @@ chain beside a 3,000-child household with and without the index of extension
 edges, and a 60-case restore planned under the JIT thresholds. An App Test's
 copy of the edge table carries the same two keys by `ancestor_id`
 (`nova_create_app_test_namespace`), and
-`__tests__/appTestNamespace.postgres.test.ts` holds a 1,000-case chain there
+`__tests__/appTestNamespace.postgres.test.ts` holds a 3,000-case chain there
 beside a 5,000-child household (a copy without the keys read 5 million rows
-for a 1,000-case chain alone).
+for a 1,000-case chain alone). On an edge table of a few thousand rows
+Postgres may still scan the table once a round, as it estimates that cheaper.
 `sql/__tests__/compileRestoreScope.generated.postgres.test.ts` holds the
 closure's membership to the rule, written out in TypeScript, on generated
 graphs over the plain tables, Search seeds and the device overlay.

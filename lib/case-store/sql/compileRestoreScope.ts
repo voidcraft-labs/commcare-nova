@@ -261,13 +261,19 @@ function buildLiveCaseScope(
 	 * cross product it costs as cheap whenever the `(app_id, project_id)`
 	 * estimate is small, as it is before a tenant's new rows are analyzed.
 	 * `limit 1` trims nothing, because `case_id` is the key; it is what stops
-	 * Postgres flattening the lookup back into that join.
+	 * Postgres flattening the lookup back into that join. A condition on the
+	 * case (`when`, over `found`) is tested inside the lookup, so the plan has
+	 * no step of its own that passes each case found through it again.
 	 */
-	const caseNamed = (alias: string, key: RawBuilder<string>) => sql`
+	const caseNamed = (
+		alias: string,
+		key: RawBuilder<string>,
+		when: RawBuilder<boolean> = sql<boolean>`true`,
+	) => sql`
 		CROSS JOIN LATERAL (
 			SELECT found.case_id, found.status
 			FROM ${keys === undefined ? sql`cases` : keys.caseWithId(key)} AS found
-			WHERE found.case_id = ${key} AND ${heldCase("found")}
+			WHERE found.case_id = ${key} AND ${heldCase("found")} AND ${when}
 			LIMIT 1
 		) AS ${sql.id(alias)}`;
 	const seedValues = sql`${seed.values}::text[]`;
@@ -352,9 +358,12 @@ function buildLiveCaseScope(
 		// (measured at ~110 ms of a ~210 ms statement on a 50k-case tenant
 		// whose restore held 54 cases). A subquery carrying an aggregate cannot
 		// be pulled up, so this one stays a correlated probe: a handful of index
-		// rows per available case. The far case is read before its tenant is
-		// tested, so a dangling or cross-tenant edge cannot answer the question,
-		// and an unanalyzed new tenant cannot scan all its cases once per seed.
+		// rows per available case. The far case is looked up by its key within
+		// the tenant, so a dangling or cross-tenant edge cannot answer the
+		// question, and an unanalyzed new tenant cannot scan all its cases once
+		// per seed. The aggregate reads the far case's id, which is never null,
+		// so the lookup's row passes straight up from the index read rather than
+		// through a step of its own.
 		//
 		// A live case steps UP any of its own edges to its parent or host,
 		// whatever the ancestor's status, and DOWN an extension edge to an open
@@ -365,24 +374,20 @@ function buildLiveCaseScope(
 		.withRecursive(
 			"live_walk(case_id)",
 			() => sql<{ case_id: string }>`(
-				SELECT avail.key
-				FROM unnest((
-					SELECT array_agg(DISTINCT reached.case_id)
-					FROM avail_walk AS reached
-					WHERE reached.open
-				)) AS avail(key)
-				WHERE NOT EXISTS (
+				SELECT avail.case_id
+				FROM avail_walk AS avail
+				WHERE avail.open AND NOT EXISTS (
 					SELECT 1
-					FROM ${keys === undefined ? sql`case_indices` : keys.edgesFrom(sql.ref("avail.key"))} AS probe
+					FROM ${keys === undefined ? sql`case_indices` : keys.edgesFrom(sql.ref("avail.case_id"))} AS probe
 					CROSS JOIN LATERAL (
-						SELECT far.app_id, far.project_id
+						SELECT far.case_id
 						FROM ${keys === undefined ? sql`cases` : keys.caseWithId(sql.ref("probe.ancestor_id"))} AS far
 						WHERE far.case_id = probe.ancestor_id
+							AND far.app_id = ${appId} AND far.project_id = ${projectId}
 						LIMIT 1
 					) AS probe_far
-					WHERE probe.case_id = avail.key AND probe.depth = 1
-						AND probe_far.app_id = ${appId} AND probe_far.project_id = ${projectId}
-					HAVING bool_and(probe.relationship = 'extension')
+					WHERE probe.case_id = avail.case_id AND probe.depth = 1
+					HAVING bool_and(probe.relationship = 'extension' AND probe_far.case_id IS NOT NULL)
 				)
 				UNION
 				SELECT nxt.case_id
@@ -402,13 +407,16 @@ function buildLiveCaseScope(
 					) AS step
 					GROUP BY step.next_id
 				) AS hop
-				${caseNamed("nxt", sql.ref("hop.next_id"))}
-				WHERE round.position = 1
-					AND (hop.upward OR ${isOpen("nxt")}${
+				${caseNamed(
+					"nxt",
+					sql.ref("hop.next_id"),
+					sql<boolean>`(hop.upward OR ${isOpen("found")}${
 						seed.column === "seed.case_id"
-							? sql` OR nxt.case_id = any(${seedValues})`
+							? sql` OR found.case_id = any(${seedValues})`
 							: sql``
-					})
+					})`,
+				)}
+				WHERE round.position = 1
 			)`,
 		)
 		// The closure: every case the walk reached, as the keys of one object

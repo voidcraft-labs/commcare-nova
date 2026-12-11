@@ -409,9 +409,10 @@ describe("isolated app-test submissions", () => {
 		// extensions, and a chain takes one round per case. The session also
 		// holds a household of 5,000 children, so a scan of its edge table
 		// costs more than a round's lookups by key, and its tables carry the
-		// statistics autovacuum gives a running session.
+		// statistics autovacuum gives a running session. Each round passes its
+		// case through a few dozen steps of the plan.
 		const testId = await createNamespace();
-		const length = 1000;
+		const length = 3000;
 		const household = 5000;
 		const statements: CompiledQuery[] = [];
 		const logged = new Kysely<Database>({
@@ -470,7 +471,7 @@ describe("isolated app-test submissions", () => {
 			),
 		);
 		expect(rowsRead(plan), planLines(plan).join("\n")).toBeLessThan(
-			40 * length,
+			100 * length,
 		);
 	});
 

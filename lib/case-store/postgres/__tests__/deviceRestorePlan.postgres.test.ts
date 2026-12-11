@@ -709,12 +709,13 @@ for (const relationship of ["child", "extension"] as const) {
 			statement.sql.includes('"live"'),
 		);
 		expect(others).toEqual([]);
-		// The walk takes one round per case. A walk that carries every case it
-		// reached into each round's row holds the chain's length squared, and
+		// The walk takes one round per case, and each round passes its case
+		// through a few dozen steps of the plan. A walk that carries every case
+		// it reached into each round's row holds the chain's length squared, and
 		// writes it to temporary files; one that reads the edge table once a
-		// round reads the chain's length squared.
+		// round reads the chain's length squared (9 million rows).
 		const plan = await bufferedPlan(closure);
-		expect(plan.read, plan.description).toBeLessThan(40 * CHAIN);
+		expect(plan.read, plan.description).toBeLessThan(100 * CHAIN);
 		expect(plan.tempWritten, plan.description).toBe(0);
 	});
 }
