@@ -64,7 +64,6 @@ it("names a choice table workers receive by assignment that no delivery binds, b
 	const result = await verifyAssignedChoices({
 		doc,
 		snapshot: {
-			kind: "available",
 			projectId: "project-assigned-choices",
 			projectRevision: parseLookupRevision("1"),
 			definitions: [bound, unbound],

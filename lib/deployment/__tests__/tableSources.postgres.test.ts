@@ -579,13 +579,18 @@ describe("Create a separate table", () => {
 				appIds: [APP],
 				reviewDigest: review.review.reviewDigest,
 			});
-			await vi.waitFor(async () => {
-				const waiting = await sql<{ count: number }>`
-					SELECT count(*)::integer AS count FROM pg_stat_activity
-					WHERE datname = current_database() AND wait_event_type = 'Lock'
-				`.execute(h.db());
-				expect(waiting.rows[0]?.count).toBeGreaterThan(0);
-			});
+			/* The separation reads its review and source before its writing
+			 * transaction, so its wait on the app row can begin a while later. */
+			await vi.waitFor(
+				async () => {
+					const waiting = await sql<{ count: number }>`
+						SELECT count(*)::integer AS count FROM pg_stat_activity
+						WHERE datname = current_database() AND wait_event_type = 'Lock'
+					`.execute(h.db());
+					expect(waiting.rows[0]?.count).toBeGreaterThan(0);
+				},
+				{ timeout: 20_000, interval: 50 },
+			);
 			release();
 			await writer;
 			const outcome = await separating;
