@@ -176,6 +176,10 @@ export function rewriteFormReferenceSlots(
 					);
 					if (name !== write.property) {
 						write.property = name;
+						// The reading's mark holds the leaf CommCare HQ saves under
+						// its own name; under another name the write is a new one
+						// and the gate judges it as any author's.
+						delete write.reservedName;
 						changed++;
 					}
 				}

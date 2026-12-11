@@ -3,7 +3,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { makeToolWorkspaceHarness } from "@/lib/agent/__tests__/fixtures";
-import { type BlueprintDoc, fieldCaseWriteViews } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	fieldCaseWriteViews,
+	heldOnlyCaseWriteNameSentence,
+} from "@/lib/domain";
 import { formField, literal, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { expectAdmittedDoc } from "../../__tests__/admittedFixture";
@@ -18,6 +22,8 @@ const FIELD = testUuid("30000000-0000-4000-8000-000000000000");
 const OPERATION = testUuid("40000000-0000-4000-8000-000000000000");
 const COLUMN = testUuid("50000000-0000-4000-8000-000000000000");
 const OWN = testUuid("60000000-0000-4000-8000-000000000000");
+const HELD = testUuid("70000000-0000-4000-8000-000000000000");
+const CLOSED_FIELD = testUuid("80000000-0000-4000-8000-000000000000");
 
 function fixture(): BlueprintDoc {
 	return {
@@ -212,5 +218,78 @@ describe("renameCaseProperties shared SA/MCP tool", () => {
 				],
 			}).success,
 		).toBe(false);
+	});
+
+	// An app brought in from CommCare HQ whose Save to Case block saves the
+	// `closed` leaf from a question. The reading's mark holds that leaf under
+	// its own name only (`CaseOperationWrite.reservedName`).
+	function heldClosed(): BlueprintDoc {
+		const doc = fixture();
+		return {
+			...doc,
+			forms: {
+				...doc.forms,
+				[FORM]: {
+					...doc.forms[FORM],
+					caseOperations: [
+						...(doc.forms[FORM].caseOperations ?? []),
+						{
+							uuid: HELD,
+							id: "review",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							writes: [
+								{
+									property: "closed",
+									reservedName: true,
+									value: term(formField(CLOSED_FIELD)),
+								},
+							],
+						},
+					],
+				},
+			},
+			fields: {
+				...doc.fields,
+				[CLOSED_FIELD]: {
+					uuid: CLOSED_FIELD,
+					id: "closed_answer",
+					kind: "text",
+					label: proseText("Closed"),
+				},
+			},
+			fieldOrder: { [FORM]: [FIELD, CLOSED_FIELD] },
+			fieldParent: { ...doc.fieldParent, [CLOSED_FIELD]: FORM },
+		};
+	}
+
+	const heldWrite = (doc: BlueprintDoc) =>
+		doc.forms[FORM].caseOperations?.find(({ uuid }) => uuid === HELD)
+			?.writes?.[0];
+
+	it("drops the reading's mark from a held leaf renamed to a name of the author's own", async () => {
+		const harness = makeToolWorkspaceHarness(expectAdmittedDoc(heldClosed()));
+		const outcome = await harness.runTool(renameCasePropertiesTool, {
+			renames: [{ caseType: "patient", from: "closed", to: "visit_closed" }],
+		});
+		expect(outcome.result).not.toHaveProperty("error");
+		expect(heldWrite(harness.currentDoc())).toEqual({
+			property: "visit_closed",
+			value: term(formField(CLOSED_FIELD)),
+		});
+	});
+
+	it("refuses renaming a held leaf to another name CommCare keeps for the case", async () => {
+		const doc = expectAdmittedDoc(heldClosed());
+		const harness = makeToolWorkspaceHarness(doc);
+		const outcome = await harness.runTool(renameCasePropertiesTool, {
+			renames: [{ caseType: "patient", from: "closed", to: "userid" }],
+		});
+		expect(outcome.mutations).toEqual([]);
+		expect(harness.currentDoc()).toBe(doc);
+		expect(JSON.stringify(outcome.result)).toContain(
+			JSON.stringify(heldOnlyCaseWriteNameSentence("userid")).slice(1, -1),
+		);
 	});
 });
