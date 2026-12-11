@@ -1114,18 +1114,23 @@ it("keeps a reserved leaf brought in from CommCare HQ and refuses one an author 
 	});
 	await withMcpClient(register, async (client) => {
 		const { work_id } = await begin(client, doc.appId);
-		const refused = await client.callTool({
-			name: "update_case_operation",
-			arguments: {
-				work_id,
-				request_id: "add-closed",
-				moduleUuid,
-				formUuid,
-				operationUuid,
-				operation: review([{ property: "closed", value: "'no'" }]),
-			},
+		// Private work keeps the author's edit and its finding; the save is
+		// where the gate refuses it.
+		const refused = await call(client, "update_case_operation", {
+			work_id,
+			request_id: "add-closed",
+			moduleUuid,
+			formUuid,
+			operationUuid,
+			operation: review([{ property: "closed", value: "'no'" }]),
 		});
-		expect(resultContentText(refused)).toContain(
+		expect(refused.diagnostics).toMatchObject({
+			canCommit: false,
+			findingCount: 1,
+		});
+		const unsaved = await save(client, work_id);
+		expect(unsaved.success).toBe(false);
+		expect(JSON.stringify(unsaved)).toContain(
 			"Nova saves it only where an app brought in from CommCare HQ already does",
 		);
 		const kept = await call(client, "update_case_operation", {

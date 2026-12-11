@@ -2350,7 +2350,7 @@ function ownCaseIndependenceFindings(
 	const own = operations.find((operation) => operation.action === "own");
 	if (own === undefined) return [];
 	const placements = planPlacements(ctx.doc, ctx.formUuid).placements;
-	const ownPlacement = placements.get(own.uuid)?.placement;
+	const ownPlacement = own.placement ?? placements.get(own.uuid)?.placement;
 	const createsManagedCase =
 		ownPlacement?.kind === "basic" &&
 		ownPlacement.slot === "own" &&

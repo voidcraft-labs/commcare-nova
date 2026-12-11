@@ -14,7 +14,11 @@ import {
 	type ToolWorkspaceHarness,
 } from "@/lib/agent/__tests__/fixtures";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-import { type BlueprintDoc, fieldSchema } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	fieldSchema,
+	heldOnlyCaseWriteNameSentence,
+} from "@/lib/domain";
 import { eq, formField, literal } from "@/lib/domain/expression";
 import { addFieldsItemSchema, editFieldUpdatesSchema } from "../../toolSchemas";
 import { addFieldsTool } from "../addFields";
@@ -267,7 +271,11 @@ describe("RESERVED_CASE_PROPERTY — rejected at the introducing commit", () => 
 				},
 			],
 		});
-		expect("error" in out.result && out.result.error).toContain("reserved");
+		// The refusal names why: HQ's Case Management refuses the name, and
+		// only a write brought in from CommCare HQ keeps one.
+		expect("error" in out.result && out.result.error).toContain(
+			heldOnlyCaseWriteNameSentence("date"),
+		);
 		expect(h.recordMutations).not.toHaveBeenCalled();
 	});
 });
