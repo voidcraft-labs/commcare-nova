@@ -111,10 +111,12 @@ export async function startLookupRewrite(
 		return null;
 	const requireSession = sessionManagementGrant(scope.actorId, sessionId);
 	return withAppTx(async (tx) => {
-		await requireSession(tx);
-		const [table] = await lockLookupTablesForPublishInTransaction(tx, scope, [
-			tableId,
-		]);
+		const [table] = await lockLookupTablesForPublishInTransaction(
+			tx,
+			scope,
+			[tableId],
+			requireSession,
+		);
 		const destination = await readLookupJsonDestination(
 			tx,
 			{

@@ -8,7 +8,10 @@
 // Keep this module dependency-light. The auth migration imports the numeric
 // keys, while app/case/stream writers import the shared-lock helper. Existing-
 // app callers must lock `apps` before this gate; app creation is the explicit
-// exception because no app row exists yet.
+// exception because no app row exists yet. A grant's lock takes this gate
+// before any grant row (`lib/auth/dataGrant.ts::lockCurrentProjectGrant`), so
+// a transaction that checks its grant before it reads its app holds the gate
+// shared first (lib/db/CLAUDE.md).
 
 import { sql, type Transaction } from "kysely";
 import type { AppDatabase } from "./pg";

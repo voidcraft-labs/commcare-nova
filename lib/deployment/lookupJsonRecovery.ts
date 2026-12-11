@@ -115,10 +115,12 @@ export async function recoverLookupCreate(
 	]);
 	if (reviewDigest !== undefined && digest !== reviewDigest) return unavailable;
 	return withAppTx(async (tx) => {
-		await requireSession(tx);
-		const [table] = await lockLookupTablesForPublishInTransaction(tx, scope, [
-			tableId,
-		]);
+		const [table] = await lockLookupTablesForPublishInTransaction(
+			tx,
+			scope,
+			[tableId],
+			requireSession,
+		);
 		if (
 			!table ||
 			(!held.retainedPolicy && !table.isGlobal) ||
