@@ -72,7 +72,7 @@ describe("fixed fleet-wide case indexes", () => {
 			"cases_project_app_restored_type_idx",
 			"cases_project_app_type_idx",
 			// Partial indexes over worker profiles alone
-			// (20261210050000_worker_profile_origin).
+			// (`fixedCaseIndexes.ts`, built after the migration batch).
 			"cases_worker_profile_lookup",
 			"cases_worker_profile_origin",
 		]);

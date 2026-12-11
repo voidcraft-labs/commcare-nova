@@ -83,6 +83,12 @@ async function lockTestCopies<DB>(db: Kysely<DB>) {
 	await sql`LOCK TABLE public.app_test_sessions IN EXCLUSIVE MODE`.execute(db);
 }
 
+/** Runs inside the migration batch's one transaction, after an earlier
+ * migration of the batch has already locked the live case table: the table-wide
+ * clock tagging below holds the serving revision's case reads until the batch
+ * commits. The revision the batch admits reads the tags from its first request,
+ * so they are written here, in the drained cutover
+ * `docs/architecture/deployment.md` describes, not by a later script. */
 export async function up<DB>(db: Kysely<DB>) {
 	await lockTestCopies(db);
 	for (const { declarations, records, parked } of await caseTables(db)) {

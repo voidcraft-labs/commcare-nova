@@ -1,6 +1,11 @@
 import { type Kysely, sql } from "kysely";
 
-/** Record the legacy profile identity without rewriting any case value. */
+/** Record the legacy profile identity without rewriting any case value.
+ * The live table's indexes over worker profiles are built concurrently after
+ * the batch commits (`lib/case-store/fixedCaseIndexes.ts`). The copy of each
+ * worker record's key runs while the batch holds the live case table locked,
+ * so the serving revision's case reads wait for it: the revision the batch
+ * admits reads the origin from its first request. */
 export async function up(db: Kysely<unknown>): Promise<void> {
 	await sql`lock table public.app_test_sessions in exclusive mode`.execute(db);
 	const namespaces = await sql<{ schema: string }>`
@@ -23,12 +28,6 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 				and jsonb_typeof(properties->'hq_user_id') = 'string'
 				and properties->>'hq_user_id' <> ''
 		`.execute(db);
-		await sql`create index cases_worker_profile_lookup on ${cases}
-			(app_id, project_id, external_id)
-			where case_type = 'commcare-user'`.execute(db);
-		await sql`create index cases_worker_profile_origin on ${cases}
-			(app_id, project_id, worker_profile_origin_id)
-			where case_type = 'commcare-user'`.execute(db);
 	}
 }
 

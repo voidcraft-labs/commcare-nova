@@ -24,6 +24,7 @@
 
 import type { Kysely } from "kysely";
 import { Migrator } from "kysely/migration";
+import { buildFixedCaseIndexes } from "./fixedCaseIndexes";
 import { caseStoreMigrationProvider } from "./migrations";
 
 /**
@@ -44,6 +45,9 @@ export async function runCaseStoreMigrationsWithReport(
 
 	const failed = results?.find((r) => r.status === "Error");
 	if (error === undefined && failed === undefined) {
+		// Built only once the batch has committed: an index build inside the
+		// batch's one transaction would hold the live case table until it ends.
+		await buildFixedCaseIndexes(db);
 		return {
 			appliedMigrationNames:
 				results

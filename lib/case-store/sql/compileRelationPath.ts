@@ -12,7 +12,8 @@
 //   against the same identifier.
 //
 // The compiled result is an aliased subquery the caller
-// `innerJoin`s — not a list of `JoinExpression` clauses to splice.
+// joins laterally or reads in a correlated subquery — not a list of
+// `JoinExpression` clauses to splice.
 // The subquery holds every intermediate alias / tenant filter /
 // `depth = 1` filter / case-type filter; callers see a single
 // "innerJoin this on `<leaf>.anchor_case_id = anchor.case_id`"
@@ -60,7 +61,9 @@ import type { RestoredColumnCountMatch } from "@/lib/domain/expression/ruleSets"
 import type { CaseReading } from "@/lib/domain/expression/temporalType";
 import type { RelationPath, RelationStep } from "@/lib/domain/expression/types";
 import {
+	type DeviceCaseKeys,
 	type DeviceCaseReadMetadata,
+	deviceCaseKeys,
 	readsSubmittedDeviceCases,
 } from "../postgres/deviceCaseRead";
 import type { Database } from "./database";
@@ -121,7 +124,10 @@ export interface RelationPathCompileContext {
 	projectId: string;
 	/**
 	 * Outer query's alias for the anchor `cases` row. Recorded for
-	 * caller-side `onRef`; the subquery itself is uncorrelated.
+	 * caller-side `onRef`. The subquery is uncorrelated except over the
+	 * submitted-device overlay, where its first hop reads by this alias's
+	 * `case_id` (`keyedHops`), so a caller places it in a correlated
+	 * subquery or joins it `LATERAL`.
 	 */
 	anchorAlias: string;
 	reading?: CaseReading;
@@ -199,8 +205,8 @@ export function relationPathContextFrom(
  * Compiled result. `self` is the no-traversal degenerate (callers
  * read off the anchor directly, no identity join). `joined` is the
  * subquery-as-join shape every other arm produces — callers thread
- * `buildLeafSubquery()` into an `innerJoin` with
- * `onRef("<leafAlias>.anchor_case_id", "=", "<anchorAlias>.case_id")`.
+ * `buildLeafSubquery()` into an `innerJoinLateral` or a correlated
+ * subquery with `"<leafAlias>.anchor_case_id" = "<anchorAlias>.case_id"`.
  *
  * `buildLeafSubquery` is a function (not a pre-built expression)
  * so callers can place the subquery anywhere in the outer query
@@ -343,6 +349,64 @@ export function caseIndicesTable<A extends string>(
 	) as `case_indices as ${A}`;
 }
 
+/**
+ * Over the submitted-device overlay (`postgres/deviceCaseRead.ts`) every hop
+ * of a walk reads its rows by key: `cases` and `case_indices` are views there,
+ * and a join to one by the hop's key reads the whole patch, or with a poor
+ * estimate the whole tenant, once per row the walk starts from. Each keyed hop
+ * names its key, so the walk starts from the anchor itself (`anchorKey`): every
+ * caller correlates the leaf on `<anchorAlias>.case_id`, as a correlated
+ * subquery or a lateral join. A walk over the sealed Search results reads its
+ * own tables and is never keyed.
+ */
+function keyedHops(
+	ctx: RelationPathCompileContext,
+): DeviceCaseKeys | undefined {
+	return readsSealedResults(ctx) ? undefined : deviceCaseKeys(ctx.db);
+}
+
+function anchorKey(ctx: RelationPathCompileContext) {
+	return sql.ref<string>(`${ctx.anchorAlias}.case_id`);
+}
+
+/** The edges a hop reads. The first hop reads from the anchor, a column of
+ * the enclosing query; a later hop reads from the hop before it in the same
+ * FROM list, so its keyed source is `LATERAL`. The hop's own conditions still
+ * apply, and its key's condition is then already true. */
+function edgeSource<A extends string>(
+	ctx: RelationPathCompileContext,
+	alias: A,
+	keyed:
+		| { direction: "from" | "to"; key: string; lateral: boolean }
+		| undefined,
+): `case_indices as ${A}` {
+	const keys = keyedHops(ctx);
+	if (keys === undefined || keyed === undefined)
+		return caseIndicesTable(ctx, alias);
+	const key =
+		keyed.key === "anchor" ? anchorKey(ctx) : sql.ref<string>(keyed.key);
+	const edges =
+		keyed.direction === "from" ? keys.edgesFrom(key) : keys.edgesTo(key);
+	return (keyed.lateral ? sql`LATERAL ${edges}` : edges).as(
+		alias,
+	) as unknown as `case_indices as ${A}`;
+}
+
+/** The case a hop reaches, by the key its edge names, joined `LATERAL` over
+ * the overlay. The join's own `ON` is then already true. */
+function caseSource<A extends string>(
+	ctx: RelationPathCompileContext,
+	alias: A,
+	key: string,
+): `cases as ${A}` {
+	const keys = keyedHops(ctx);
+	return keys === undefined
+		? casesTable(ctx, alias)
+		: (sql`LATERAL ${keys.caseWithId(sql.ref(key))}`.as(
+				alias,
+			) as unknown as `cases as ${A}`);
+}
+
 function whereVisible<QB>(
 	ctx: RelationPathCompileContext,
 	qb: QB,
@@ -431,8 +495,18 @@ function buildAncestorLeaf(args: {
 	const firstStep = via[0];
 
 	const firstHop = ctx.db
-		.selectFrom(caseIndicesTable(ctx, "ci0"))
-		.innerJoin(casesTable(ctx, "cs0"), "cs0.case_id", "ci0.ancestor_id")
+		.selectFrom(
+			edgeSource(ctx, "ci0", {
+				direction: "from",
+				key: "anchor",
+				lateral: false,
+			}),
+		)
+		.innerJoin(
+			caseSource(ctx, "cs0", "ci0.ancestor_id"),
+			"cs0.case_id",
+			"ci0.ancestor_id",
+		)
 		.where("ci0.identifier", "=", firstStep.identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -491,11 +565,19 @@ function buildAncestorLeaf(args: {
 		const cs = `cs${i}`;
 		qb = qb
 			.innerJoin(
-				caseIndicesTable(ctx, ci),
+				edgeSource(ctx, ci, {
+					direction: "from",
+					key: `${prevCasesAlias}.case_id`,
+					lateral: true,
+				}),
 				`${ci}.case_id`,
 				`${prevCasesAlias}.case_id`,
 			)
-			.innerJoin(casesTable(ctx, cs), `${cs}.case_id`, `${ci}.ancestor_id`)
+			.innerJoin(
+				caseSource(ctx, cs, `${ci}.ancestor_id`),
+				`${cs}.case_id`,
+				`${ci}.ancestor_id`,
+			)
 			.where(`${ci}.identifier`, "=", step.identifier)
 			.where(`${ci}.depth`, "=", 1)
 			.where(`${cs}.app_id`, "=", ctx.appId);
@@ -551,8 +633,18 @@ function buildSubcaseLeaf(args: {
 	const { ctx, identifier, ofCaseType, leafAlias } = args;
 
 	const base = ctx.db
-		.selectFrom(caseIndicesTable(ctx, "ci0"))
-		.innerJoin(casesTable(ctx, "cs0"), "cs0.case_id", "ci0.case_id")
+		.selectFrom(
+			edgeSource(ctx, "ci0", {
+				direction: "to",
+				key: "anchor",
+				lateral: false,
+			}),
+		)
+		.innerJoin(
+			caseSource(ctx, "cs0", "ci0.case_id"),
+			"cs0.case_id",
+			"ci0.case_id",
+		)
 		.where("ci0.identifier", "=", identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -612,8 +704,18 @@ function buildAnyRelationLeaf(args: {
 	// `ofCaseType` here narrows the same way `throughCaseType` does
 	// on a single-hop ancestor.
 	const ancestorBase = ctx.db
-		.selectFrom(caseIndicesTable(ctx, "ci0"))
-		.innerJoin(casesTable(ctx, "cs0"), "cs0.case_id", "ci0.ancestor_id")
+		.selectFrom(
+			edgeSource(ctx, "ci0", {
+				direction: "from",
+				key: "anchor",
+				lateral: false,
+			}),
+		)
+		.innerJoin(
+			caseSource(ctx, "cs0", "ci0.ancestor_id"),
+			"cs0.case_id",
+			"ci0.ancestor_id",
+		)
 		.where("ci0.identifier", "=", identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);
@@ -654,8 +756,18 @@ function buildAnyRelationLeaf(args: {
 	// Both branches must project the same column names in the same
 	// order for `unionAll` to accept them.
 	const subcaseBase = ctx.db
-		.selectFrom(caseIndicesTable(ctx, "ci0"))
-		.innerJoin(casesTable(ctx, "cs0"), "cs0.case_id", "ci0.case_id")
+		.selectFrom(
+			edgeSource(ctx, "ci0", {
+				direction: "to",
+				key: "anchor",
+				lateral: false,
+			}),
+		)
+		.innerJoin(
+			caseSource(ctx, "cs0", "ci0.case_id"),
+			"cs0.case_id",
+			"ci0.case_id",
+		)
 		.where("ci0.identifier", "=", identifier)
 		.where("ci0.depth", "=", 1)
 		.where("cs0.app_id", "=", ctx.appId);

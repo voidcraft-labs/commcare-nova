@@ -453,10 +453,12 @@ Run `scripts/scan-worker-profile-origins.ts` on the restored checkpoint before
 release approval. Record the count of worker cases, legacy null external IDs,
 external IDs that differ from the device key, and duplicate device keys. Legacy
 nulls keep their current row and saved values. Investigate duplicates against
-their saved case history. The migration adds the profile origin column and
-indexes to the live case table and to active App Test namespaces. It copies the
+their saved case history. The migration adds the profile origin column to the
+live case table and to active App Test namespaces. It copies the
 existing worker key into the origin column, preserving case identities, owner,
-external ID and all case property values.
+external ID and all case property values. The live table's two indexes over the
+origin are built concurrently once the migration batch commits
+(`lib/case-store/fixedCaseIndexes.ts`).
 
 After the migration, verify an existing worker case, a new one and a form that
 changes either identity through signed Preview. Verify that a profile save
@@ -471,7 +473,7 @@ the association needed to distinguish those cases from an initial Preview.
 
 The cutover changes stored case property declarations for active, retired and linked record types. A submitted empty update leaf now remains present. A skipped leaf preserves the previous value. A fresh Time answer stores the same bare clock that HQ indexes. The migration marks existing `Z`-suffixed values declared as Time so Preview keeps the wall clock those workers were shown. The original text remains available for recovery. Preexisting explicitly zoned Time values also carry provenance for rollback. Values with an explicit UTC offset convert to the worker’s time zone when loaded into a Time question. A signed opening or receipt already held by a running device uses the stored declaration in that snapshot to recover the old clock interpretation. Earlier rows with a missing property cannot establish whether a worker once submitted an empty leaf.
 
-Run `scripts/scan-submitted-property-values.ts` against a restored checkpoint before approval and again during the drained cutover. Record the old and new declaration counts, tagged clocks on cases, tagged clocks in the archive, and values requiring the new reader. Preserve a database checkpoint and its matching application revision. Drain case and App Test writes before backfilling, and keep them drained until the new reader and writers are serving. An old writer can still emit an ambiguous clock. The Kysely migration replaces exact prior declarations in the live case schema and in existing App Test namespaces while keeping case property text intact. The scan includes those namespaces and requires read access to them. Verify that the old declaration count reaches zero and both tagged clock counts agree with the drained scan before reopening writes. Verify a skipped update, a present blank, and old and new Time values with identical text through signed Preview and case search.
+Run `scripts/scan-submitted-property-values.ts` against a restored checkpoint before approval and again during the drained cutover. Record the old and new declaration counts, tagged clocks on cases, tagged clocks in the archive, and values requiring the new reader. Preserve a database checkpoint and its matching application revision. Drain case and App Test writes before backfilling, and keep them drained until the new reader and writers are serving. An old writer can still emit an ambiguous clock. The Kysely migration replaces exact prior declarations in the live case schema and in existing App Test namespaces while keeping case property text intact. The scan includes those namespaces and requires read access to them. The migration batch holds the live case table locked from its first change to `cases` until it commits, so case reads of the serving revision also wait for the whole batch, including this clock tagging and the worker key copy above. Verify that the old declaration count reaches zero and both tagged clock counts agree with the drained scan before reopening writes. Verify a skipped update, a present blank, and old and new Time values with identical text through signed Preview and case search.
 
 New signed openings use a version that the previous reader refuses. The recovery scan also checks retained submission and App Test snapshots for clocks the previous reader would misread. The previous decoder requires its original declaration shapes. Use the migration’s reverse path only while the scan reports zero values requiring the new reader. Otherwise recover forward or restore the matching checkpoint with writes drained. A historical tagged clock does not identify which writer produced it. Use the original submission when recovering its intended spelling.
 

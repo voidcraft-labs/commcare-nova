@@ -659,6 +659,40 @@ is the rule, carries the citations, and is pinned against all 45 graphs of HQ's
 own `case_relationship_tests.json` — the oracle is that FILE, not `livequery.py`'s
 module docstring, whose eighth example the pinned fixtures contradict.
 
+**Over the device overlay every hop is read by key.** A device's reads after a
+submission (and a worker with no saved record) run over
+`postgres/deviceCaseRead.ts::withSubmittedDeviceCases`, which shadows `cases`
+and `case_indices` with views: the table's rows plus the device's own, the
+patch sent once in the one-row `__nova_device_patch`. Both views are
+`NOT MATERIALIZED`, so a set read of them (a list's rows, a hash join) reaches
+the tables once. A per-row read of them does not stay small: a key pushed into
+a view reaches the table's index but scans the device's whole patch, and a join
+inside a per-row subquery can be planned as a scan of the whole view for each
+row (a parent column on a 3,000-case list read 12 million rows). So every
+per-row hop over the overlay reads through `DeviceCaseKeys`, the table's rows
+by index and the device's by a key of the patch: the restore closure's edges,
+hosts and next cases (`sql/compileRestoreScope.ts`, fenced so Postgres keeps
+them lookups) and every hop of a relation walk (`sql/compileRelationPath.ts::keyedHops`,
+whose first hop reads from the anchor, so a walk is joined `LATERAL` or read in
+a correlated subquery). Over the plain tables the hops stay joins and the
+planner keeps its own choice: a fenced lookup there forces one index probe per
+case, whose estimated cost crossed the JIT thresholds of a 60-case read. Search
+reads the plain tables, never the overlay (a device patch with a Search
+population is refused). `postgres/__tests__/deviceRestorePlan.postgres.test.ts`
+holds a restore, a list over a device holding 300 unsynced rows, and a parent
+column over it, each linear in the tenant and the patch.
+
+**The closure is gathered once per statement.** The outer scan of a read keeps
+`RestoreScopeQuery.restrict`, a membership Postgres may turn into a join so a
+small closure drives the read of a large tenant by index. A `cases` source read
+once per row of another read (a relation walk's hops, a chosen case, a worker's
+record: the compile contexts' `restrictToRestoreScope` and
+`restrictWorkerToRestore`) takes `restrictEachRow`, which looks the row up
+among the closure's ids, gathered once for the statement as the keys of one
+object. As a join, or as a subplan Postgres declined to hash on the closure's
+estimate, the membership scanned the closure once per row, on the plain tables
+as over the overlay.
+
 **A claim is a row.** A search's claim is a `commcare-case-claim` case the store holds
 (`CaseStore.claimCases`): open, owned by the worker, with a `host` extension index to the chosen case, so
 the fixpoint's ordinary rules make it and its host live. `releaseClaims` closes a worker's claims, and a
@@ -1403,6 +1437,30 @@ on a large `cases` holds `ACCESS EXCLUSIVE` for the build's duration — and
 the migrate Job runs while the OLD revision is still serving, so live reads
 stall. Large index maintenance uses explicit scan-and-write tooling with
 concurrent DDL outside the migration transaction. Authoring creates no indexes.
+A fixed index the live `cases` table needs is declared in
+`fixedCaseIndexes.ts` and built by `runCaseStoreMigrationsWithReport` with
+`CREATE INDEX CONCURRENTLY` once the batch has committed, on every path that
+migrates (the production Job, `npm run dev`, the test harness); it rebuilds an
+index a failed concurrent build left invalid and stops on an index of the same
+name with another definition. A migration builds no index on the live table,
+and one that bounds its lock waits with `SET LOCAL lock_timeout` sets it back
+to `0` before it ends, since the setting otherwise lasts for every later
+migration of the batch. `migrations/__tests__/migrationBatch.postgres.test.ts`
+holds both over every migration from the first one this release adds.
+The same one transaction holds every table lock a migration takes until the
+whole batch commits. The first migration that alters `cases` (in this release
+`20261210005000_case_modifier`'s added column) takes `ACCESS EXCLUSIVE` on it,
+so every later statement of the batch runs while the serving revision's case
+reads and writes wait, including the two table-wide rewrites of case rows:
+`20261210020000_submitted_property_values` tags each stored legacy clock and
+`20261210055000_worker_profile_origin` copies each worker record's key. Their
+rows are rewritten inside the batch because the revision the batch admits reads
+both columns from its first request, so they cannot follow it as a later
+script. They commit together with the submitted-property cutover, which
+drains case and App Test writes before the batch runs
+(`docs/architecture/deployment.md`, "Submitted case property values"); the
+serving revision's case reads still wait for the whole batch, a stall that
+grows with the live `cases` table.
 
 Production privilege convergence moves `cases` (and its indexes) into the
 isolated `nova_case_runtime` schema. Every Nova connection uses search path

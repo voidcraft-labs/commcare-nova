@@ -1336,6 +1336,7 @@ test("worker-record reads use the current worker's visible record in the bound t
 				case_id: "worker",
 				app_id: APP_ID,
 				project_id: PROJECT_ID,
+				owner_id: "current-worker",
 				case_type: "commcare-user",
 				case_name: "Current worker",
 				properties: JSON.stringify({
@@ -1465,6 +1466,7 @@ test("a worker-record read answers from the derived record only where the worker
 				case_id: "worker",
 				app_id: APP_ID,
 				project_id: PROJECT_ID,
+				owner_id: "current-worker",
 				case_type: "commcare-user",
 				case_name: "Stored name",
 				properties: JSON.stringify({ hq_user_id: "current-worker" }),
@@ -1476,6 +1478,60 @@ test("a worker-record read answers from the derived record only where the worker
 		name: "Stored name",
 		undeclared: "",
 	});
+});
+
+test("a worker-record read answers from a row only where the worker owns exactly one record, as a form reads it", async ({
+	db,
+}) => {
+	// The store's form read (`PostgresCaseStore.readWorkerRecord`) answers from
+	// the worker's record only when exactly one row carries the worker's
+	// `hq_user_id` and the worker owns it; otherwise a form reads the derived
+	// record, which is empty once the worker has history. A list reads the same.
+	const record = (caseId: string, ownerId: string, region: string) =>
+		makeCaseRow({
+			case_id: caseId,
+			app_id: APP_ID,
+			project_id: PROJECT_ID,
+			owner_id: ownerId,
+			case_type: "commcare-user",
+			properties: JSON.stringify({ hq_user_id: "current-worker", region }),
+		});
+	const ctx = makeCtx(db, {
+		bindings: {
+			sessionContext: new Map([["userid", "current-worker"]]),
+			workerRecordWithoutRow: {},
+		},
+	});
+	const read = async () =>
+		(
+			await db
+				.selectNoFrom([
+					compileTerm(
+						{ kind: "session-user", field: "region", source: "worker-record" },
+						ctx,
+					).as("region"),
+				])
+				.executeTakeFirstOrThrow()
+		).region;
+	await db
+		.insertInto("cases")
+		.values(record("given-away", "someone-else", "Given away"))
+		.execute();
+	expect(await read()).toBe("");
+	await db
+		.updateTable("cases")
+		.set({ owner_id: "current-worker" })
+		.where("case_id", "=", "given-away")
+		.execute();
+	expect(await read()).toBe("Given away");
+	// A replacement made after a form changed the first record's external ID
+	// leaves two records for one worker. Neither answers, whichever Postgres
+	// would return first.
+	await db
+		.insertInto("cases")
+		.values(record("replacement", "current-worker", "Replacement"))
+		.execute();
+	for (let attempt = 0; attempt < 3; attempt++) expect(await read()).toBe("");
 });
 
 test("native property columns read the actual linked case across mixed and historical types", async ({

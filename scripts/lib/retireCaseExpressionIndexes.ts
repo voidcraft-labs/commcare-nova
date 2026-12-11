@@ -4,7 +4,7 @@ import { type Kysely, sql } from "kysely";
 import {
 	RESTORED_CASE_TYPE_INDEX,
 	restoredIndexTrimmedCharacters,
-} from "@/lib/case-store/migrations/20261210030000_restored_case_type_index";
+} from "@/lib/case-store/fixedCaseIndexes";
 
 export interface RetiredCaseIndex {
 	oid: number;

@@ -54,11 +54,13 @@
 
 import {
 	type AliasableExpression,
+	expressionBuilder,
 	type Kysely,
 	type RawBuilder,
 	type SelectQueryBuilder,
 	sql,
 } from "kysely";
+import { deviceCaseKeys } from "../postgres/deviceCaseRead";
 import type { Database } from "./database";
 
 export interface RestoreScopeArgs {
@@ -111,11 +113,56 @@ export interface RestoreScopeQuery {
 	 */
 	readonly restrict: <QB>(qb: QB, casesAlias: string) => QB;
 	/**
+	 * `restrict` for a `cases` row source read once per row of another read:
+	 * a relation walk, a chosen case, a worker's record. There a membership
+	 * scans the closure once per outer row (as a join, or as a subplan
+	 * Postgres declines to hash on the closure's estimate), so each row is
+	 * looked up in the closure's ids, gathered once for the statement. The
+	 * outer scan keeps `restrict`, whose join lets a small closure drive the
+	 * read of a large tenant by index.
+	 */
+	readonly restrictEachRow: <QB>(qb: QB, casesAlias: string) => QB;
+	/**
 	 * Whether one `cases` row is in the closure, as a value of the statement
 	 * `creator` builds rather than a filter on it. A search reads past the
 	 * restore and asks this of each row it returns.
 	 */
 	readonly holds: (casesAlias: string) => RawBuilder<boolean>;
+}
+
+/**
+ * The edges of one case, read from the case a hop starts at.
+ *
+ * Over the submitted-device overlay (`postgres/deviceCaseRead.ts`)
+ * `case_indices` and `cases` are views, a union of the table and the device's
+ * own rows, and the closure joins them on an OR or on a `CASE`, neither of
+ * which is a key a hash join or an index can use. There each hop reads its
+ * rows by key (`DeviceCaseKeys`): the table's rows by index and the device's
+ * by a key of the patch, so a hop costs neither the tenant nor the patch. The
+ * lookup is fenced with `offset 0`, which keeps Postgres from flattening it
+ * back into a join (a lookup by `case_id` alone uses `limit 1` instead, as
+ * `next_case` does). Over the plain tables the lookup is left unfenced, so
+ * Postgres flattens it into the join it is and plans it freely: a fence there
+ * only forces one index probe per case, whose estimated cost can cross the
+ * JIT thresholds of a small read.
+ */
+function edgesOf<QB extends { offset: (offset: number) => QB }>(
+	query: QB,
+	overOverlay: boolean,
+): QB {
+	return overOverlay ? query.offset(0) : query;
+}
+
+/** The source a hop reads, named as the plain table and alias it stands for:
+ * over the overlay the relation of the overlay's rows with the hop's key, which
+ * holds the same columns, so the hop's own conditions read the same either way
+ * (the key's condition is then already true). */
+function keyedSource<Source extends string>(
+	source: Source,
+	alias: string,
+	keyed: RawBuilder<unknown> | undefined,
+): Source {
+	return keyed === undefined ? source : (keyed.as(alias) as unknown as Source);
 }
 
 /**
@@ -201,6 +248,8 @@ function buildLiveCaseScope(
 	>,
 	seed: { column: "seed.case_id" | "seed.owner_id"; values: readonly string[] },
 ): RestoreScopeQuery {
+	const keys = deviceCaseKeys(db);
+	const overOverlay = keys !== undefined;
 	const scoped = db
 		.withRecursive("avail(case_id, is_open)", (qb) =>
 			qb
@@ -226,24 +275,56 @@ function buildLiveCaseScope(
 				//
 				// `union`, never `unionAll`: two hosts of one extension make the
 				// graph a diamond, and only the distinct union terminates.
+				//
+				// Each hop is a lookup from the row it starts at, fenced over the
+				// device overlay, whose `case_indices` and `cases` are views a
+				// plain join cannot reach by index (`edgesOf`).
 				.union((eb) =>
 					eb
 						.selectFrom("avail")
-						.innerJoin("case_indices as ci", (join) =>
-							join
-								.onRef("ci.case_id", "=", "avail.case_id")
-								.on("ci.depth", "=", 1)
-								.on("ci.relationship", "=", "extension"),
+						.innerJoinLateral(
+							(lateral) =>
+								edgesOf(
+									lateral
+										.selectFrom(
+											keyedSource(
+												"case_indices as ci",
+												"ci",
+												keys?.edgesFrom(sql.ref("avail.case_id")),
+											),
+										)
+										.select("ci.ancestor_id")
+										.whereRef("ci.case_id", "=", "avail.case_id")
+										.where("ci.depth", "=", 1)
+										.where("ci.relationship", "=", "extension"),
+									overOverlay,
+								).as("ci"),
+							(join) => join.onTrue(),
 						)
-						.innerJoin("cases as host", (join) => {
-							const host = join
-								.onRef("host.case_id", "=", "ci.ancestor_id")
-								.on("host.app_id", "=", appId)
-								.on("host.project_id", "=", projectId);
-							return withoutWorkerProfileRecords
-								? host.on("host.worker_profile_origin_id", "is", null)
-								: host;
-						})
+						.innerJoinLateral(
+							(lateral) =>
+								lateral
+									.selectFrom(
+										keyedSource(
+											"cases as host",
+											"host",
+											keys?.caseWithId(sql.ref("ci.ancestor_id")),
+										),
+									)
+									.select(["host.case_id", "host.status"])
+									.whereRef("host.case_id", "=", "ci.ancestor_id")
+									.where("host.app_id", "=", appId)
+									.where("host.project_id", "=", projectId)
+									.$if(withoutWorkerProfileRecords === true, (query) =>
+										query.where("host.worker_profile_origin_id", "is", null),
+									)
+									// `case_id` is the key; over the overlay the limit
+									// keeps the lookup from being flattened back into a
+									// join (`edgesOf`).
+									.$if(overOverlay, (query) => query.limit(1))
+									.as("host"),
+							(join) => join.onTrue(),
+						)
 						.select((inner) => [
 							"host.case_id",
 							inner("host.status", "is distinct from", CLOSED)
@@ -287,14 +368,26 @@ function buildLiveCaseScope(
 							// The join to `cases` is what makes a dangling or
 							// cross-tenant edge unable to answer the question.
 							eb
-								.selectFrom("case_indices as probe")
+								.selectFrom(
+									keyedSource(
+										"case_indices as probe",
+										"probe",
+										keys?.edgesFrom(sql.ref("avail.case_id")),
+									),
+								)
 								// Resolve the real edge before its far endpoint. Without
 								// this boundary an unanalyzed new tenant can scan all
 								// its cases once per seed even when it has no edges.
 								.innerJoinLateral(
 									(qb) =>
 										qb
-											.selectFrom("cases as far")
+											.selectFrom(
+												keyedSource(
+													"cases as far",
+													"far",
+													keys?.caseWithId(sql.ref("probe.ancestor_id")),
+												),
+											)
 											.select(["far.app_id", "far.project_id"])
 											.whereRef("far.case_id", "=", "probe.ancestor_id")
 											.limit(1)
@@ -317,29 +410,51 @@ function buildLiveCaseScope(
 						),
 					),
 				)
-				// Propagation. ONE join over `case_indices` with an OR rather than a
-				// union of three arms: Postgres allows the recursive name exactly
+				// Propagation. ONE lookup over `case_indices` with an OR rather than
+				// a union of three arms: Postgres allows the recursive name exactly
 				// once in the recursive term, and this shape also lets the planner
 				// reach the edge table through a bitmap OR of its two indexes, which
 				// is what keeps the walk proportional to the live set instead of the
-				// tenant's edge count.
+				// tenant's edge count. Over the device overlay it is a fenced
+				// lookup per live case (`edgesOf`): an OR is no hash key, so a
+				// join to the overlay's view would compare every live case with
+				// every edge.
 				.union((eb) =>
 					eb
 						.selectFrom("live")
-						.innerJoin("case_indices as ci", (join) =>
-							join.on("ci.depth", "=", 1).on((on) =>
-								on.or([
-									// live is the subordinate: step up to its parent or
-									// host, whatever the relationship and whatever the
-									// ancestor's status.
-									on(on.ref("ci.case_id"), "=", on.ref("live.case_id")),
-									// live is the host: step down to its extension.
-									on.and([
-										on(on.ref("ci.ancestor_id"), "=", on.ref("live.case_id")),
-										on("ci.relationship", "=", "extension"),
-									]),
-								]),
-							),
+						.innerJoinLateral(
+							(lateral) =>
+								edgesOf(
+									lateral
+										.selectFrom(
+											keyedSource(
+												"case_indices as ci",
+												"ci",
+												keys?.edgesTouching(sql.ref("live.case_id")),
+											),
+										)
+										.select(["ci.case_id", "ci.ancestor_id"])
+										.where("ci.depth", "=", 1)
+										.where((on) =>
+											on.or([
+												// live is the subordinate: step up to its parent
+												// or host, whatever the relationship and whatever
+												// the ancestor's status.
+												on(on.ref("ci.case_id"), "=", on.ref("live.case_id")),
+												// live is the host: step down to its extension.
+												on.and([
+													on(
+														on.ref("ci.ancestor_id"),
+														"=",
+														on.ref("live.case_id"),
+													),
+													on("ci.relationship", "=", "extension"),
+												]),
+											]),
+										),
+									overOverlay,
+								).as("ci"),
+							(join) => join.onTrue(),
 						)
 						// The next case is looked up per edge, never joined. Its key
 						// is a `CASE` over the edge and the live row, so as a join
@@ -357,7 +472,17 @@ function buildLiveCaseScope(
 						.innerJoinLateral(
 							(lateral) =>
 								lateral
-									.selectFrom("cases as next_case")
+									.selectFrom(
+										keyedSource(
+											"cases as next_case",
+											"next_case",
+											keys?.caseWithId(
+												nextCaseId(
+													expressionBuilder() as unknown as CaseHopBuilder,
+												),
+											),
+										),
+									)
 									.select(["next_case.case_id", "next_case.status"])
 									.where((eb) =>
 										eb(eb.ref("next_case.case_id"), "=", nextCaseId(eb)),
@@ -412,6 +537,12 @@ function buildLiveCaseScope(
 		.selectFrom("live")
 		.select("live.case_id");
 
+	const closureKeys = (
+		db as unknown as Kysely<Database & { live: { case_id: string } }>
+	)
+		.selectFrom("live")
+		.select(sql`jsonb_object_agg(live.case_id, true)`.as("keys"));
+
 	return {
 		creator: scoped as unknown as Kysely<Database>,
 		liveRows: (
@@ -423,6 +554,14 @@ function buildLiveCaseScope(
 					where: (column: string, op: "in", value: unknown) => QB;
 				}
 			).where(`${casesAlias}.case_id`, "in", membership),
+		// The closure's ids as the keys of one object, built once for the
+		// statement (it reads nothing of the row), so each row's test is a key
+		// lookup. A membership Postgres may run as a join or as a subplan it
+		// does not hash scans the closure once per row instead.
+		restrictEachRow: <QB>(qb: QB, casesAlias: string): QB =>
+			(qb as { where: (condition: RawBuilder<boolean>) => QB }).where(
+				sql<boolean>`(${closureKeys}) ? ${sql.ref(`${casesAlias}.case_id`)}`,
+			),
 		holds: (casesAlias: string) =>
 			sql<boolean>`${sql.ref(`${casesAlias}.case_id`)} in (${membership})`,
 	};

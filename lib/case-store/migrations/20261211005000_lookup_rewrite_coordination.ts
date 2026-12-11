@@ -1,5 +1,9 @@
 import { type Kysely, sql } from "kysely";
 
+/** While a rewrite window is open on a destination, only the transaction
+ * holding that window's binding, for its actor and before it expires, may
+ * journal a lookup write there (`lookupJsonLedger.ts::journalLookupJsonOperation`
+ * sets the binding). With no window open any journal write is admitted. */
 export async function up(db: Kysely<unknown>): Promise<void> {
 	await sql`
 		ALTER TABLE public.lookup_json_destinations
@@ -12,10 +16,6 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		DECLARE
 			window_record jsonb;
 		BEGIN
-			IF current_setting('nova.lookup_writer_protocol', true) IS DISTINCT FROM 'coordinated-lookup-writes' THEN
-				RAISE EXCEPTION 'This publisher cannot verify lookup rewrite windows'
-					USING ERRCODE = 'check_violation';
-			END IF;
 			SELECT rewrite_window INTO window_record
 			FROM public.lookup_json_destinations
 			WHERE (project_id, server, domain, table_id) =

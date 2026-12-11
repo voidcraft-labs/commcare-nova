@@ -153,7 +153,7 @@ describe("materializeCaseStoreSchemas — multi-case-type completion", () => {
 			"cases_pkey",
 			"cases_project_app_restored_type_idx",
 			"cases_project_app_type_idx",
-			// 20261210055000_worker_profile_origin: a worker's profile case is
+			// `lib/case-store/fixedCaseIndexes.ts`: a worker's profile case is
 			// found by its HQ user and by the profile it was first made from.
 			"cases_worker_profile_lookup",
 			"cases_worker_profile_origin",
