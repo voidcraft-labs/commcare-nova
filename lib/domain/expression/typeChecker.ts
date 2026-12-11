@@ -1610,8 +1610,8 @@ function admission(
 		return refusal(
 			"arm-unavailable",
 			profile.formAnswers
-				? "here() reads the worker's location, which CommCare offers only in a case list's calculated column. You can read a location question's answer instead."
-				: "here() reads the worker's location, which CommCare offers only in a case list's calculated column. You can show it in a calculated column instead.",
+				? "here() reads the worker's location, which CommCare offers only while a case list loads: in a calculated column, an order calculation, a column's mapping condition or a lookup's result. You can read a location question's answer instead."
+				: "here() reads the worker's location, which CommCare offers only while a case list loads: in a calculated column, an order calculation, a column's mapping condition or a lookup's result. You can show it in a calculated column instead.",
 			"here",
 		);
 	if (expression.kind === "case-list-lookup-count") {

@@ -3106,7 +3106,6 @@ export function parseIssueEntry(
 				: answer(M2);
 		}
 		case "relative-above-form":
-		case "form-root":
 		case "unknown-level":
 		case "unknown-column":
 		case "table-path-mismatch":
