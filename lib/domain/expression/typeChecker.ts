@@ -4125,9 +4125,14 @@ function inferNode(
 							: branches && ctx.ruleSet === "record"
 								? readBranch(argument, path, position)
 								: read(argument, path);
+				// `sleep`'s wait in a record rule (a case list's filter and
+				// calculated sort) is read as Core reads it, text that is no
+				// number waiting 0 (`FunctionUtils.toInt`), and the case store
+				// compiles that reading (`compileExpression.ts::compileSleep`).
 				if (
 					spec?.paramTypes?.[index] === "number" &&
-					position !== "case-node-test"
+					position !== "case-node-test" &&
+					!(expression.fn === "sleep" && ctx.ruleSet === "record")
 				)
 					numericLiteral(argument, ["call", "args", index], errors);
 				if (

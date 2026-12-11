@@ -245,6 +245,7 @@
 		"hq-case-lists/order-by-a-moment",
 		"hq-case-lists/order-by-a-random-draw",
 		"hq-case-lists/order-by-a-value-after-a-wait",
+		"hq-case-lists/order-by-a-value-after-a-wait-that-is-no-number",
 		"hq-case-lists/order-by-clinic-label",
 		"hq-case-lists/order-by-visit-priority",
 		"hq-case-lists/order-by-worker-name",

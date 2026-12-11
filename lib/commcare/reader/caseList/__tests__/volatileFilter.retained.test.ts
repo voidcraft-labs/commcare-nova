@@ -354,6 +354,7 @@ describe("sleep() in a case list's filter and calculated sort", () => {
 		["hq-case-lists", 0, "sleep(0, true())"],
 		["hq-case-lists", 0, "sleep(250, true())"],
 		["hq-case-lists", 0, "sleep('', true())"],
+		["hq-case-lists", 0, "sleep('soon', true())"],
 		["hq-case-lists", 0, "sleep(-1, true())"],
 		["hq-case-lists", 0, "sleep(5, random()) > 0.5"],
 	] as const)(
@@ -401,7 +402,9 @@ describe("sleep() in a case list's filter and calculated sort", () => {
 		180_000,
 	);
 
-	it.each(["sleep(1, 5)", "sleep(0, 'a')"])(
+	// A wait that is no number is read as Core's `FunctionUtils.toInt` reads
+	// it, a wait of 0, in the order as in the filter.
+	it.each(["sleep(1, 5)", "sleep(0, 'a')", "sleep('soon', case_name)"])(
 		"holds %s as the order of a list with no search, and prints it back",
 		async (calculation) => {
 			const reading = await readWithDetails(

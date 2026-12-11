@@ -10655,6 +10655,38 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/order-by-a-value-after-a-wait-that-is-no-number",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/sort-calculation-authored-calculation-row-field",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/sort_elements/-",
+			"value": {
+				"field": "",
+				"type": "plain",
+				"direction": "ascending",
+				"blanks": "first",
+				"display": {
+					"en": ""
+				},
+				"sort_calculation": "sleep('soon', 5)",
+				"doc_type": "SortElement"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/calculatedSorts/0/expression/fn",
+				"value": "sleep"
+			}
+		]
+	},
+	{
 		"id": "hq-case-lists/detail-tab-shown-when",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/tab-relevant-lifts-into-predicate-not",
