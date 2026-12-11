@@ -1,3 +1,9 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
-lib/deployment/__tests__/assignedChoices.test.ts lib/deployment/reading/projectData/__tests__/choiceFindings.test.ts lib/publish/__tests__/bringInCopy.test.ts lib/publish/__tests__/manualLookupManifest.test.ts
-lib/deployment/__tests__/tableSources.postgres.test.ts -t "Create a separate table"
+lib/deployment/__tests__/assignedChoices.test.ts lib/deployment/reading/projectData/__tests__/choiceFindings.test.ts lib/publish/__tests__/bringInCopy.test.ts lib/publish/__tests__/manualLookupManifest.test.ts lib/publish/__tests__/hqFindings.test.ts lib/publish/__tests__/hqFindingCopy.test.ts lib/mcp/__tests__/readingProjection.test.ts components/bring-in lib/deployment/reading/__tests__/digest.test.ts lib/deployment/reading/projectData/__tests__/lookupTables.test.ts lib/export/__tests__/boundaryManagedTables.test.ts lib/deployment/hqChanges/__tests__/checkIsNoServerAction.test.ts app/api/commcare/bring-in/__tests__/routes.test.ts app/api/commcare/changes/__tests__/routes.test.ts
+lib/deployment/__tests__/tableSources.postgres.test.ts lib/lookup/__tests__/generations.postgres.test.ts lib/mcp/__tests__/managedDataTools.postgres.test.ts
+lib/deployment/__tests__/managedLookupObservation.postgres.test.ts
+lib/deployment/__tests__/publishSequence.postgres.test.ts -t "manual"
+lib/deployment/__tests__/refreshKeptValues.postgres.test.ts lib/deployment/hqChanges/__tests__/check.postgres.test.ts
+lib/deployment/__tests__/hqChanges.postgres.test.ts
+lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts
+lib/deployment/reading/__tests__/read.postgres.test.ts lib/deployment/reading/projectData/__tests__/readingProjectData.postgres.test.ts
