@@ -221,6 +221,7 @@ import {
 	checkHqChanges,
 	type FetchedHqChanges,
 	type HqChangesBasis,
+	judgeLookupChoicesNow,
 	type PairedBaseline,
 	projectDataFindingsNow,
 	publishChangeSentences,
@@ -3037,9 +3038,10 @@ function captureProjectSide(source: PublishDocument): ReadingProjectSide {
  * source, and the application resource whose summary the peer models,
  * aligned by `alignHqForms`), the files the reference publishes, the
  * publish's own comparison, the flag a write saved only if changed needs,
- * the Project's data, both readings and the files they name, each fetched
- * from the peer and judged (`judgeReadingMedia`), then `checkHqChanges`
- * itself. No review stages a file's bytes: the capture holds no library to
+ * the Project's data, both readings, the lookup choices on the platforms
+ * the app runs on (`judgeLookupChoicesNow`), the files the readings name,
+ * each fetched from the peer and judged (`judgeReadingMedia`), then
+ * `checkHqChanges` itself. No review stages a file's bytes: the capture holds no library to
  * publish one to, and a bring-in names each file it takes by the asset of
  * the Project that holds its bytes (`projectAssetOf`).
  */
@@ -3050,6 +3052,8 @@ async function reviewOverPeer(input: {
 	readonly pushedRevision: number;
 	/** The target-identity record the deployment holds (`store.ts::readTargetIdentity`). */
 	readonly targetIdentity: TargetIdentity;
+	/** Holds what the lookup choices' read stages until the last check over its data. */
+	readonly scratch: DisposableStack;
 }): Promise<{
 	readonly review: HqChangesReview;
 	/** What the review read, from the publish's own comparison on; null where it found the app unchanged. */
@@ -3320,20 +3324,35 @@ async function reviewOverPeer(input: {
 	}
 	/* What the Project's data the reading now reads holds that Nova can't
 	 * hold, which production adds to the reading's own findings. */
-	const projectFindings = projectDataFindingsNow(
-		basis,
-		projectData.data,
-		nowFirst,
-	);
 	if (nowFirst.kind === "account") {
 		return {
-			review: accountReview([...nowFirst.findings, ...projectFindings]),
+			review: accountReview([
+				...nowFirst.findings,
+				...projectDataFindingsNow(basis, projectData.data, nowFirst),
+			]),
 			basis,
 			fetched,
 			checked: null,
 			summary,
 		};
 	}
+	/* The lookup choices on the platforms the app runs on, with the indexes
+	 * they need read from the peer, as production judges them. */
+	const choices = await judgeLookupChoicesNow(
+		CREDENTIALS,
+		fetched,
+		nowFirst,
+		input.scratch,
+	);
+	if (choices.kind === "answer")
+		return { review: choices.review, basis, fetched, checked: null, summary };
+	const judgedFetched: FetchedHqChanges = { ...fetched, data: choices.data };
+	const projectFindings = projectDataFindingsNow(
+		basis,
+		choices.data,
+		nowFirst,
+		choices.lookupChoices.findings,
+	);
 	/* Each side's files less the paths it names Nova's own file by
 	 * (`review.ts::plannedMedia`): every path the reference publishes on the
 	 * base's side, and on the side now each one `recorded` or `absent`. */
@@ -3365,7 +3384,7 @@ async function reviewOverPeer(input: {
 		return {
 			review: accountReview([...projectFindings, ...now.media.findings]),
 			basis,
-			fetched,
+			fetched: judgedFetched,
 			checked: null,
 			summary,
 		};
@@ -3396,15 +3415,15 @@ async function reviewOverPeer(input: {
 
 	/* The check: both readings with the files' verdicts, acceptance and the plan. */
 	const result = await checkHqChanges(
-		fetched,
+		judgedFetched,
 		{ base: withJudged(base.plan, judged), now: withJudged(now.plan, judged) },
-		projectData.data,
+		choices.data,
 		new Pieces(),
 	);
 	return {
 		review: result.review,
 		basis,
-		fetched,
+		fetched: judgedFetched,
 		checked: result.kind === "checked" ? result.checked : null,
 		summary,
 	};
@@ -3516,12 +3535,14 @@ async function bringInOverPeer(input: {
 }> {
 	const { peer, prepared, ledger, statement } = input;
 	const id = prepared.source.id;
+	using scratch = new DisposableStack();
 	const reviewed = await reviewOverPeer({
 		peer,
 		prepared,
 		ledger,
 		pushedRevision: input.pushedRevision,
 		targetIdentity: input.targetIdentity,
+		scratch,
 	});
 	const { review, basis, fetched } = reviewed;
 	let { checked } = reviewed;
@@ -3765,6 +3786,7 @@ async function bringInOverPeer(input: {
 		ledger: recorded,
 		pushedRevision: input.pushedRevision,
 		targetIdentity,
+		scratch,
 	});
 	if (again.review.kind !== "nothing" || again.review.reason !== "unchanged") {
 		throw new Error(

@@ -13,6 +13,7 @@ import "server-only";
 
 import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import { sourceUsesCaseListActionSetting } from "@/lib/commcare/hq/caseListActionSetting";
+import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { installationDefinitionsChanged } from "../installationProfileReview";
 
 /**
@@ -1686,46 +1687,17 @@ async function computeWith(
 				...projectDataFindingsNow(fetched, data, nowFirst),
 			]),
 		);
-	const reads = projectDataReadsOf(data, nowFirst);
-	/* The review offers the platforms the app runs on now, so it reads and
-	 * judges the lookup choices of those platforms alone. */
-	const observed = await readChoiceFixtures(
+	const choices = await judgeLookupChoicesNow(
 		creds,
-		data,
-		reads,
-		nowFirst.draft,
+		fetched,
+		nowFirst,
 		scratch,
 		cancel,
-		declaredBy(fetched.head.doc.appSettings.runsOnlyOn),
 	);
-	if ("success" in observed) {
-		const index = observed.invalidFixtureIndex;
-		return answer(
-			index
-				? accountReview([
-						circumstanceFinding(
-							"table-index-unusable",
-							{ kind: "lookup-table", tag: index.table },
-							{ name: index.field },
-						),
-					])
-				: failedRead(classifyHqFailure(observed, "lookup-rows")),
-		);
-	}
-	data = observed.data;
+	if (choices.kind === "answer") return answer(choices.review);
+	const { lookupChoices } = choices;
+	data = choices.data;
 	fetched = { ...fetched, data };
-	const lookupChoices = await readingLookupDeclarations(
-		data,
-		reads,
-		nowFirst.draft,
-	);
-	if (
-		lookupChoices.needsMobileAccess(
-			declaredBy(fetched.head.doc.appSettings.runsOnlyOn),
-			fetched.head.doc.appSettings,
-		)
-	)
-		return answer({ kind: "stop", finding: atApp("cannot-read-worker-data") });
 	const runsOn = declaredBy(reference.doc.appSettings.runsOnlyOn);
 	const planned = await pieces.at("the media plan").run(() => ({
 		base: planChangeReadingMedia(
@@ -1825,6 +1797,71 @@ export function projectDataFindingsNow(
 		resolverOf(fetched, data),
 		choiceFindings,
 	);
+}
+
+/**
+ * The lookup choices of the reading now. The review offers the platforms the
+ * app runs on now, so `readChoiceFixtures` reads the lookup indexes those
+ * platforms' declaration candidates need and records the platforms on the
+ * data it answers, and `readingLookupDeclarations` judges those candidates
+ * alone. A review answers instead where a read fails, an index is unusable,
+ * or the worker's data is out of reach. `checkHqChanges` judges the data this
+ * answers, and the capture's review over its peer
+ * (`proof/corpus/publish.ts::reviewOverPeer`) runs this step too.
+ */
+export async function judgeLookupChoicesNow(
+	creds: CommCareCredentials,
+	fetched: FetchedHqChanges,
+	now: Extract<HqChangeReadings["now"], { readonly kind: "read" }>,
+	scratch: DisposableStack,
+	cancel?: AbortSignal,
+): Promise<
+	| { readonly kind: "answer"; readonly review: HqChangesReview }
+	| {
+			readonly kind: "judged";
+			readonly data: ReadingProjectData;
+			readonly lookupChoices: Awaited<
+				ReturnType<typeof readingLookupDeclarations>
+			>;
+	  }
+> {
+	const platforms = declaredBy(fetched.head.doc.appSettings.runsOnlyOn);
+	const reads = projectDataReadsOf(fetched.data, now);
+	const observed = await readChoiceFixtures(
+		creds,
+		fetched.data,
+		reads,
+		now.draft,
+		scratch,
+		cancel,
+		platforms,
+	);
+	if ("success" in observed) {
+		const index = observed.invalidFixtureIndex;
+		return {
+			kind: "answer",
+			review: index
+				? accountReview([
+						circumstanceFinding(
+							"table-index-unusable",
+							{ kind: "lookup-table", tag: index.table },
+							{ name: index.field },
+						),
+					])
+				: failedRead(classifyHqFailure(observed, "lookup-rows")),
+		};
+	}
+	const lookupChoices = await readingLookupDeclarations(
+		observed.data,
+		reads,
+		now.draft,
+	);
+	if (lookupChoices.needsMobileAccess(platforms, fetched.head.doc.appSettings))
+		return {
+			kind: "answer",
+			review: { kind: "stop", finding: atApp("cannot-read-worker-data") },
+		};
+	return { kind: "judged", data: observed.data, lookupChoices };
 }
 
 /** The resolver over the reference's identities under the deployment's ids. */

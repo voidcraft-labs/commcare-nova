@@ -6,6 +6,11 @@
  * too and meeting a choice whose verdict there depends on an index no read
  * showed: Nova's own invariant error in place of a review.
  *
+ * The review of HQ changes reads and judges through one step
+ * (`hqChanges/review.ts::judgeLookupChoicesNow`), which the capture's review
+ * over its peer runs too; the last tests hold that step to the platforms the
+ * head runs on, whatever the reference ran on.
+ *
  * CommCare HQ answers through a controlled peer: its table list and the rows
  * of one global table of 1,001 rows whose field indexes the list never shows.
  */
@@ -21,10 +26,14 @@ import {
 	sourceFromBody,
 } from "@/lib/commcare/reader/__tests__/readerInput";
 import type { ReadDraft } from "@/lib/commcare/reader/types";
+import {
+	type FetchedHqChanges,
+	judgeLookupChoicesNow,
+} from "@/lib/deployment/hqChanges/review";
 import { planDeclarationChoices } from "@/lib/doc/platformDeclaration";
 import { tableColumn } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
-import { PLATFORMS } from "@/lib/domain/platforms";
+import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import type { LookupRevision } from "@/lib/lookup/types";
 import {
 	readChoiceFixtures,
@@ -227,7 +236,7 @@ async function villagesReading() {
 	const draft = {
 		doc,
 		declaration: planDeclarationChoices(doc, { webAppsOnInHq: true }),
-		facts: { webAppsOnInHq: true },
+		facts: { webAppsOnInHq: true, unreadTables: [] },
 	} as unknown as ReadDraft;
 	return { data: answer.data, draft };
 }
@@ -290,4 +299,62 @@ it("asks CommCare HQ for the index where it judges Web Apps too, as a first brin
 	} finally {
 		scratch.dispose();
 	}
+});
+
+/** The review's view of an app whose head runs on `head`, published from a
+ *  reference that ran on both platforms, over the reading's data. Only the
+ *  head, the reference and the data are read by the step under test. */
+function reviewOf(
+	data: Awaited<ReturnType<typeof villagesReading>>["data"],
+	head: Platform | undefined,
+) {
+	const settings = (runsOnlyOn: Platform | undefined) => ({
+		appSettings: runsOnlyOn === undefined ? {} : { runsOnlyOn },
+	});
+	return {
+		head: { doc: settings(head) },
+		reference: { doc: settings(undefined) },
+		data,
+	} as unknown as FetchedHqChanges;
+}
+
+it("judges the review of HQ changes for an app that runs only on Android without an index Web Apps would need", async () => {
+	const { data, draft } = await villagesReading();
+	using scratch = new DisposableStack();
+	const judged = await withHttpPeer(async (peer) => {
+		const answer = await judgeLookupChoicesNow(
+			CREDS,
+			reviewOf(data, "android"),
+			{ kind: "read", draft } as Parameters<typeof judgeLookupChoicesNow>[2],
+			scratch,
+		);
+		expect(peer.getCallHistory()?.calls() ?? []).toEqual([]);
+		return answer;
+	});
+	if (judged.kind !== "judged") throw new Error(JSON.stringify(judged));
+	expect(judged.data.choicePlatforms).toEqual(["android"]);
+	const offered = judged.lookupChoices.declarations();
+	expect(
+		offered.kind === "choices"
+			? offered.choices.map((choice) => choice.runsOnlyOn)
+			: offered,
+	).toEqual(["android"]);
+	expect(judged.lookupChoices.findings).toEqual([]);
+});
+
+it("answers the review of HQ changes with the failed read, not Nova's invariant, where the head runs on both platforms", async () => {
+	const { data, draft } = await villagesReading();
+	using scratch = new DisposableStack();
+	const judged = await withHttpPeer(async (peer) => {
+		// The peer answers no index read, so the read Web Apps needs fails.
+		const answer = await judgeLookupChoicesNow(
+			CREDS,
+			reviewOf(data, undefined),
+			{ kind: "read", draft } as Parameters<typeof judgeLookupChoicesNow>[2],
+			scratch,
+		);
+		expect(peer.getCallHistory()?.calls() ?? []).not.toEqual([]);
+		return answer;
+	});
+	expect(judged.kind).toBe("answer");
 });
