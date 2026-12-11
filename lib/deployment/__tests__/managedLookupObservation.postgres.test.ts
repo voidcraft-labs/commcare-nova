@@ -272,7 +272,9 @@ beforeEach(async () => {
 
 // A resumed review (throttled, changed during its pause) checks the workbook
 // three times over HQ's restore, each a whole pass through the review's
-// transactions: 3.7 to 5.5 s on a CI runner, depending on its speed.
+// transactions: 3.8 to 4.4 s where it finished on a CI shard runner. Slower
+// runners reached Vitest's 5 s default before the work ended, so that is no
+// ceiling. 15 s is about three times the longest finish measured.
 it.each([
 	"unchanged",
 	"becoming-global",
@@ -2204,7 +2206,10 @@ it.each(["user", "location"] as const)(
 
 // A check of the source workbook, then a takeover review confirmed three
 // times (twice paused by HQ's limiter, then finished), each its own pass over
-// HQ's tables and the review's transactions: 4.0 to 5.5 s on a CI runner.
+// HQ's tables and the review's transactions: 4.0 to 5.3 s where it finished
+// on a CI shard runner. Slower runners reached Vitest's 5 s default before
+// the work ended, so that is no ceiling. 15 s is about three times the
+// longest finish measured.
 it("resumes both final detail passes for a recovered global workbook and adopts those native row IDs", async () => {
 	const admin = { ...scope, role: "owner" } as const;
 	await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);

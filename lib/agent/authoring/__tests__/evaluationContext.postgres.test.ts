@@ -53,8 +53,10 @@ function mcpRequest<Context extends object>(
 }
 
 // Four whole evaluations, each opening the shared form through both of its
-// filtered case lists over real Postgres rows: about 1.2 s apiece on a CI
-// runner (4.7 to 5.5 s in all, depending on the runner's speed).
+// filtered case lists over real Postgres rows: 5.0 to 5.1 s where it
+// finished on a CI shard runner. Slower runners reached Vitest's 5 s default
+// before the work ended, so that is no ceiling. 15 s is about three times
+// the longest finish measured.
 it("checks shared opening choices against the worker's filtered lists in real and scenario data", async () => {
 	const source = independentChoicesBlueprint("opening-choices");
 	const parent = Object.values(source.forms).find(

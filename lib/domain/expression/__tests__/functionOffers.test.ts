@@ -123,8 +123,10 @@ describe("function offers", () => {
 	});
 
 	// Every recorded call probe at every site, each asking the gate about
-	// every function the place could offer: 2.4 to 5.2 s on a CI runner,
-	// depending on the runner's speed.
+	// every function the place could offer: 2.4 to 2.8 s where it finished on
+	// a CI shard runner. A slower runner reached Vitest's 5 s default before
+	// the work ended, so that is no ceiling. 15 s is about five times the
+	// longest finish measured.
 	it("offers, at the place each recorded probe's call stands, every call the gate admits there", () => {
 		const probes = admissionProbes();
 		const mismatches: string[] = [];

@@ -989,8 +989,10 @@ describe("Create a separate table", () => {
 	);
 
 	// Appends a 72 KB value in five parts, seeds 5,000 more rows and copies
-	// the whole table into a new one: 2.0 to 5.6 s on a CI runner, depending
-	// on the runner's speed.
+	// the whole table into a new one: 2.0 to 4.9 s where it finished on a CI
+	// shard runner. A slower runner reached Vitest's 5 s default before the
+	// work ended, so that is no ceiling. 15 s is about three times the longest
+	// finish measured.
 	it("copies paged rows and their external values without loading an inline table", async () => {
 		await members();
 		const source = await makeNovaTable(facilities);
