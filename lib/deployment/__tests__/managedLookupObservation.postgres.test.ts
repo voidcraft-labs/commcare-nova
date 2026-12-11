@@ -62,13 +62,11 @@ import { PLAN_FEATURE_IDS } from "@/lib/publish/planFeatures";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	assignedWorkbookReviewTargets,
-	assignedWorkbookUploadAccess,
 	beginAssignedWorkbookReview,
 	confirmAssignedWorkbookReview,
 	inspectAssignedWorkbookReview,
 	reviewedAssignedLookupCursor,
 } from "../assignedLookupPublishReview";
-import { scopedSourceWorkbookUpload } from "../assignedSourceTransfer";
 import {
 	canonicalLookupTable,
 	lookupDefinitionDigest,
@@ -540,14 +538,13 @@ it.each([
 				: workbook("North team");
 			let reviewed: Buffer | { uploadId: string } = native;
 			if (mode === "unchanged" || resumes) {
-				const access = assignedWorkbookUploadAccess(
-					scope,
+				// The builder's own path for a publish review's workbook.
+				const uploaded = await uploadAsBuilder(
+					scope.projectId,
 					local.id,
-					grant.sessionId,
-					selection.reviewId,
+					{ purpose: "publish", review: selection.reviewId },
+					native,
 				);
-				const uploaded = await beginLookupWorkbookUpload(access, native.length);
-				await appendLookupWorkbookUpload(access, uploaded.id, 0, native);
 				reviewed = { uploadId: uploaded.id };
 			}
 			const inspect = () =>
@@ -2848,14 +2845,17 @@ it.each([
 				if (staged) {
 					const token = separate.review.sourceReviewToken;
 					if (!token) throw new Error("Expected a signed workbook review");
-					const access = scopedSourceWorkbookUpload(
-						{ scope: admin, tableId, grant },
-						"read",
-						token,
-						separate.review.reviewDigest,
+					// The builder's own path for a source review's workbook.
+					const upload = await uploadAsBuilder(
+						admin.projectId,
+						tableId,
+						{
+							purpose: "source",
+							review: token,
+							reviewDigest: separate.review.reviewDigest,
+						},
+						bytes,
 					);
-					const upload = await beginLookupWorkbookUpload(access, bytes.length);
-					await appendLookupWorkbookUpload(access, upload.id, 0, bytes);
 					selected = { uploadId: upload.id };
 				}
 				return separateLookupTable(
@@ -2882,15 +2882,17 @@ it.each([
 			if (!opened.ok) throw new Error(opened.message);
 			let selected: { bytes: Buffer } | { uploadId: string } = { bytes };
 			if (staged) {
-				const access = takeoverWorkbookUploadAccess(
-					admin,
+				// The builder's own path for a takeover review's workbook.
+				const upload = await uploadAsBuilder(
+					admin.projectId,
 					tableId,
-					grant,
-					review.reviewDigest,
-					opened.token,
+					{
+						purpose: "takeover",
+						review: opened.token,
+						reviewDigest: review.reviewDigest,
+					},
+					bytes,
 				);
-				const upload = await beginLookupWorkbookUpload(access, bytes.length);
-				await appendLookupWorkbookUpload(access, upload.id, 0, bytes);
 				selected = { uploadId: upload.id };
 			}
 			const uploaded = { ...selected, reviewToken: opened.token };
