@@ -152,6 +152,7 @@ import {
 	javaOffsetMinutes,
 	javaWallInstant,
 } from "./javaZone";
+import { SLEEP_NEGATIVE } from "./sleepWait";
 import { UUID_TOO_LONG } from "./uuidLength";
 import { sqlViewerTimeZone } from "./viewerTimeZone";
 
@@ -252,6 +253,8 @@ export function compileExpression(
 		choosesBetweenHeldClasses(expr, ctx)
 	)
 		return caseScalarText(expr, ctx);
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileExpression);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx);
 	switch (expr.kind) {
@@ -780,6 +783,8 @@ export function canReturnNumericCaseText(
 	if (expr.kind === "call" && expr.fn === "index-of") return true;
 	if (expr.kind === "call" && expr.fn === "cond")
 		return canReturnNumericCaseText(conditionalBranches(expr.args), ctx);
+	if (expr.kind === "call" && expr.fn === "sleep" && expr.args[1] !== undefined)
+		return canReturnNumericCaseText(expr.args[1], ctx);
 	switch (expr.kind) {
 		case "term": {
 			if (expr.term.kind === "field")
@@ -829,6 +834,8 @@ export function compileCaseScalar(
 		return compileCaseIndexOf(expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx, compileCaseScalar);
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileCaseScalar);
 	if (expr.kind === "if")
 		return compileIf(expr.cond, expr.then, expr.else, ctx, compileCaseScalar);
 	if (expr.kind === "switch")
@@ -923,6 +930,10 @@ function compileCaseNodeTestValue(
 			conditionalBranches(expr.args),
 			ctx,
 			dateNumber,
+		);
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, (value, inner) =>
+			compileCaseNodeTestValue(value, inner, dateNumber),
 		);
 	if (expr.kind === "call" && expr.fn === "index-of")
 		return compileCaseIndexOf(expr.args, ctx);
@@ -1197,6 +1208,48 @@ function compileCaseRowDraw(ctx: ExpressionCompileContext) {
 }
 
 /**
+ * `sleep(ms, value)` where a case list reads it, in the same two slots as
+ * `random()` (`cells.ts`). Core evaluates both arguments, waits
+ * `FunctionUtils.toInt(ms).intValue()` milliseconds, and returns `value` as
+ * it evaluated (`XPathSleepFunc.evalBody`): a blank, non-numeric or NaN wait
+ * is 0, a fraction is truncated toward zero, a wait past the signed 32-bit
+ * range saturates, and a negative one throws (`Thread.sleep`'s
+ * IllegalArgumentException), which fails the list where the device reads that
+ * case. The case store returns `value` compiled as its consumer compiles it,
+ * and never waits: Preview's lists run in the database every Project shares,
+ * where a pause per row would hold a serving connection for rows times the
+ * wait. Only the negative wait is checked, before `value`, and its failure
+ * reads the listed row's ID so Postgres raises it only for a row it reaches
+ * (as `randomBase36` does), never while it plans a read of no cases. Core
+ * evaluates `value` before it checks the wait, so where both fail the device
+ * shows `value`'s failure and the store this one; either way the list fails.
+ */
+function compileSleep(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+	compileValue: (
+		value: DomainExpression,
+		ctx: ExpressionCompileContext,
+	) => AliasableExpression<unknown>,
+): AliasableExpression<unknown> {
+	const [wait, value] = args;
+	if (wait === undefined || value === undefined || args.length !== 2)
+		throw new Error(
+			compilerBugMessage({
+				where: "compileSleep",
+				invariant:
+					"a `sleep` call reached the case store without two arguments",
+				detail:
+					"Core's parser refuses any other count (`XPathSleepFunc`'s arity check), and so does the commit gate.",
+			}),
+		);
+	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	const accepted = sql<boolean>`((case when ${caseNodeTestJavaInt32(wait, ctx)} < 0
+		then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int else 0 end) = 0)`;
+	return sql`(case when ${accepted} then (${compileValue(value, ctx)}) end)`;
+}
+
+/**
  * `uuid()` in the same two slots: Core draws a new version 4 identifier in
  * lower-case hexadecimal each time it evaluates the call
  * (`PropertyUtils.genUUID`), as `gen_random_uuid()` does. The draw reads the
@@ -1277,6 +1330,8 @@ function compileCaseUtf16(
 		return compileCaseUtf16Rewrite(expr.fn, expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx, compileCaseUtf16);
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileCaseUtf16);
 	if (
 		expr.kind === "call" &&
 		expr.fn === "string" &&
@@ -1637,6 +1692,8 @@ export function compileReadingText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileReadingText);
 	if (
 		expr.kind === "term" &&
 		expr.term.kind === "form-node" &&
@@ -1739,6 +1796,10 @@ export function compileDeviceTextExpression(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	// `sleep` returns its value's node unchanged, so the device reads that
+	// value's own text: the projection below applies to the value inside.
+	if (expr.kind === "call" && expr.fn === "sleep")
+		return compileSleep(expr.args, ctx, compileDeviceTextExpression);
 	const compiled = compileReadingText(expr, ctx);
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
 	if (
@@ -3369,6 +3430,8 @@ function compileDateFormattingInstant(
 		return compileCoalesce(date.values, ctx, compileDateFormattingInstant);
 	if (date.kind === "call" && date.fn === "cond")
 		return compileCond(date.args, ctx, compileDateFormattingInstant);
+	if (date.kind === "call" && date.fn === "sleep")
+		return compileSleep(date.args, ctx, compileDateFormattingInstant);
 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	if (date.kind === "date-coerce" && usesCaseDateText(date.value, ctx))
 		return javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true));

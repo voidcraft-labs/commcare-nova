@@ -34769,6 +34769,7 @@
 			"call:random/node-test",
 			"call:round/node-test",
 			"call:sin/node-test",
+			"call:sleep/node-test",
 			"call:sqrt/node-test",
 			"call:string-length/node-test",
 			"call:tan/node-test",
@@ -34801,6 +34802,7 @@
 			"call:id-compress/typed",
 			"call:json-property/literal",
 			"call:json-property/typed",
+			"call:sleep/literal",
 			"call:uuid/literal",
 			"call:uuid/typed",
 			"call:uuid/arity-1",
@@ -34815,7 +34817,8 @@
 		],
 		"ok:{\"data\":{\"nodes\":\"text\",\"cardinality\":\"one\"},\"held\":{\"nodes\":\"string\"}}": [
 			"call:cond/typed",
-			"call:cond/arity-5-typed"
+			"call:cond/arity-5-typed",
+			"call:sleep/typed"
 		],
 		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:count-selected)": [
 			"call:count-selected/literal",
@@ -34917,11 +34920,6 @@
 			"call:selected-at/literal",
 			"call:selected-at/typed",
 			"call:selected-at/node-test"
-		],
-		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:sleep)": [
-			"call:sleep/literal",
-			"call:sleep/typed",
-			"call:sleep/node-test"
 		],
 		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:sort)": [
 			"call:sort/literal",
@@ -42448,8 +42446,16 @@
 			"call:sin/literal",
 			"call:sin/typed"
 		],
-		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:sleep)": [
+		"ok:{\"data\":\"text\",\"held\":\"string\"}": [
 			"call:sleep/literal",
+			"call:uuid/literal",
+			"call:uuid/typed",
+			"call:uuid/arity-1",
+			"call:uuid/arity-1-typed",
+			"arm:if/value",
+			"arm:switch/value"
+		],
+		"ok:{\"data\":{\"nodes\":\"text\",\"cardinality\":\"one\"},\"held\":{\"nodes\":\"string\"}}": [
 			"call:sleep/typed"
 		],
 		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:sort)": [
@@ -42505,14 +42511,6 @@
 		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:upper-case)": [
 			"call:upper-case/literal",
 			"call:upper-case/typed"
-		],
-		"ok:{\"data\":\"text\",\"held\":\"string\"}": [
-			"call:uuid/literal",
-			"call:uuid/typed",
-			"call:uuid/arity-1",
-			"call:uuid/arity-1-typed",
-			"arm:if/value",
-			"arm:switch/value"
 		],
 		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:weighted-checklist)": [
 			"call:weighted-checklist/literal",
@@ -59340,6 +59338,7 @@
 			"call:random/node-test",
 			"call:round/node-test",
 			"call:sin/node-test",
+			"call:sleep/node-test",
 			"call:sqrt/node-test",
 			"call:string-length/node-test",
 			"call:tan/node-test",
@@ -59372,6 +59371,7 @@
 			"call:id-compress/typed",
 			"call:json-property/literal",
 			"call:json-property/typed",
+			"call:sleep/literal",
 			"call:uuid/literal",
 			"call:uuid/typed",
 			"call:uuid/arity-1",
@@ -59386,7 +59386,8 @@
 		],
 		"ok:{\"data\":{\"nodes\":\"text\",\"cardinality\":\"one\"},\"held\":{\"nodes\":\"string\"}}": [
 			"call:cond/typed",
-			"call:cond/arity-5-typed"
+			"call:cond/arity-5-typed",
+			"call:sleep/typed"
 		],
 		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:count-selected)": [
 			"call:count-selected/literal",
@@ -59488,11 +59489,6 @@
 			"call:selected-at/literal",
 			"call:selected-at/typed",
 			"call:selected-at/node-test"
-		],
-		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:sleep)": [
-			"call:sleep/literal",
-			"call:sleep/typed",
-			"call:sleep/node-test"
 		],
 		"arm-unavailable:call>menus-and-case-lists/detail-filter-value-outside-predicate(call:sort)": [
 			"call:sort/literal",

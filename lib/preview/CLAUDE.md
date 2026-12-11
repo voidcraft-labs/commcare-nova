@@ -245,6 +245,14 @@ reviewed patterns Nova generates itself may use the synchronous allowlist in
 `generatedJavaRosaFunctions.ts`. The host timeout is a CPU watchdog, not a wall
 clock limit on JavaRosa semantics: a worker `sleep()` pauses it while its
 worker-owned timer is pending and resumes a fresh watchdog window afterward.
+That wait is Core's (`XPathSleepFunc.evalBody`: `FunctionUtils.toInt(ms).intValue()`
+milliseconds, so at most 2,147,483,647, and a negative wait fails the
+evaluation as `Thread.sleep` does), runs on a timer in the worker, never on
+the page's thread, and ends when the author leaves the form, which cancels the
+worker's request. A case list's filter and calculated sort are read in the
+case store, not the worker: there `sleep()` gives its value without waiting
+(`lib/case-store/sql/compileExpression.ts::compileSleep`), and the filter and
+sort editors say that Preview does not pause where a phone does.
 Cancellation terminates the worker generation out of band: a synchronously
 backtracking Java Pattern call cannot consume an ordinary cancel message, so
 settling its host Promise must never clear the only CPU bound while leaving the

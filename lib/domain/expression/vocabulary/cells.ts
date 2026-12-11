@@ -9,7 +9,10 @@
  * Nova refusals only shrink.
  */
 
-import { CASE_ROW_DRAW_FUNCTIONS } from "./caseRowDraws";
+import {
+	CASE_ROW_DRAW_FUNCTIONS,
+	CASE_ROW_PAUSE_FUNCTIONS,
+} from "./caseRowDraws";
 import { type FunctionRow, functionRow } from "./functions";
 import {
 	type ExpressionSite,
@@ -138,13 +141,14 @@ export function siteCallCell(
 	if (facts.ruleSet === "form") return HELD;
 	if (CALL_READINGS[at.calls](row, facts)) return HELD;
 	if (facts.nodeTest && caseRowTest(row)) return HELD;
-	// A device draw per case row (`caseRowDraws.ts`): `random()` and
-	// `uuid()`, which Core evaluates anew each time and caches nowhere, as a
+	// A device draw or wait per case row (`caseRowDraws.ts`): `random()` and
+	// `uuid()`, which Core evaluates anew each time and caches nowhere, and
+	// `sleep()`, which waits each time and returns its second argument, as a
 	// test of each row (the list filter) or as each row's value (a calculated
-	// sort). HQ's case search registers neither (`csql-fn:*`), so a slot it
-	// reads stays out.
+	// sort). HQ's case search registers none of them (`csql-fn:*`), so a slot
+	// it reads stays out.
 	if (
-		CASE_ROW_DRAW_FUNCTIONS.has(fn) &&
+		(CASE_ROW_DRAW_FUNCTIONS.has(fn) || CASE_ROW_PAUSE_FUNCTIONS.has(fn)) &&
 		(facts.nodeTest ? at.caseRowDraw : at.caseRowValueDraw) &&
 		!facts.serverSearch
 	)

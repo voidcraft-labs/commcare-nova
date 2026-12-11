@@ -40,6 +40,7 @@ import { serverOnlySearchSlot } from "./expression/profiles";
 import { walkSearchRuntimeValues } from "./expression/searchRuntimeValues";
 import { scalarDataType, typeOf } from "./expression/typeChecker";
 import type { CheckPath, Expression, SlotContextRef } from "./expression/types";
+import { slotSite } from "./expression/vocabulary/sites";
 import { walkExpressionNodes } from "./expression/walk";
 import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
@@ -168,6 +169,27 @@ const CALL_FEATURES: ReadonlyMap<string, PlatformFeatureId> = new Map([
 	["upper-case", "case-conversion"],
 	["replace", "text-pattern"],
 ]);
+
+/**
+ * The features whose platform notes describe form logic, which Web Apps works
+ * out again each time the worker answers a question: `random()`, `uuid()` and
+ * `sleep()`. In a case list's filter and calculated sort both platforms
+ * evaluate them once for each case as the list loads (`NodeEntityFactory`
+ * on Android, Formplayer's entity loader in Web Apps), so those notes would
+ * be false there; the notes beside the filter and the sort say what differs
+ * (`CaseAvailabilityComposer.tsx`, `SortPriorityStack.tsx`).
+ */
+const FORM_LOGIC_FEATURES: ReadonlySet<PlatformFeatureId> = new Set([
+	"random-and-unique-id",
+	"pause",
+]);
+
+/** Whether a slot is a case list's filter or calculated sort, which a device
+ *  evaluates once for each case as the list loads. */
+function evaluatedPerListedCase(ref: SlotContextRef): boolean {
+	const site = slotSite(ref.slot);
+	return site === "detail-node-test" || site === "detail-order";
+}
 
 /** The session context fields a term is a feature by. */
 const SESSION_CONTEXT_FEATURES: ReadonlyMap<string, PlatformFeatureId> =
@@ -328,17 +350,19 @@ export function platformFeatureUses(
 			});
 			if (!candidate) continue;
 			const owner = ownerOf(value.ref);
+			const perListedCase = evaluatedPerListedCase(value.ref);
 			const visit = (
 				node: Expression,
 				path: CheckPath,
 				nodeCtx: ExpressionContext,
 			) => {
 				for (const feature of nodeFeatures(node, nodeCtx, wanted))
-					uses.push({
-						feature,
-						owner,
-						site: { kind: "expression", ref: value.ref, path },
-					});
+					if (!(perListedCase && FORM_LOGIC_FEATURES.has(feature)))
+						uses.push({
+							feature,
+							owner,
+							site: { kind: "expression", ref: value.ref, path },
+						});
 			};
 			const context = slotContext(doc, value.ref, lookupTables);
 			if (context === undefined) continue;
