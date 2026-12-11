@@ -12,7 +12,6 @@
 import {
 	type LanguageTag,
 	type LocalizedValue,
-	languageWireCodeSchema,
 	makeTranslationUnitId,
 	type TranslationUnitId,
 	type Uuid,
@@ -826,11 +825,7 @@ function readFormKeys(
 	else if (
 		isJsonObject(confirmation) &&
 		languages?.source !== undefined &&
-		Object.entries(confirmation).every(
-			([code, value]) =>
-				languageWireCodeSchema.safeParse(code).success &&
-				typeof value === "string",
-		)
+		Object.values(confirmation).every((value) => typeof value === "string")
 	) {
 		read(json.take(notificationKey, notificationClaim, (raw) => raw));
 		const targets = new Map<LanguageTag, LocalizedValue>();

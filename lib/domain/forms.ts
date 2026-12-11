@@ -25,7 +25,6 @@ import {
 	sharedFormSchema,
 } from "./formEntryCases";
 import { firstModuleListingForm } from "./formMembership";
-import { languageWireCodeSchema } from "./localization";
 import { menuBadgeSchema } from "./menuBadge";
 import { mediaAssetIdSchema } from "./multimedia";
 import {
@@ -1381,14 +1380,14 @@ export const formSchema = z.strictObject({
 	 * languages use the form's submit-label translation unit. */
 	submitLabel: z.strictObject({ text: z.string().optional() }).optional(),
 	/** The Web Apps receipt, keyed by the account language on the server.
-	 * HQ keeps saved text for a language after it is removed from the app. */
+	 * HQ keeps saved text for a language after it is removed from the app,
+	 * and shows a worker the text saved under their account language's code
+	 * whatever that code is (`submission_post.py::_get_form_submission_text`),
+	 * so a key outside the app languages' code grammar is held as saved. */
 	submissionConfirmation: z
 		.strictObject({
 			text: z.string().optional(),
-			otherAccountLanguages: ownRecordSchema(
-				languageWireCodeSchema,
-				z.string(),
-			).optional(),
+			otherAccountLanguages: ownRecordSchema(z.string(), z.string()).optional(),
 		})
 		.optional(),
 	dataRootName: formRootNameSchema.optional(),

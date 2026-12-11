@@ -87,6 +87,13 @@ it.each<[Record<string, string>, string | undefined]>([
 	[{ en: "Sent.", es: "Guardado." }, "Guardado."],
 	[{ es: "Guardado.", fra: "Enregistré." }, "Guardado."],
 	[{ en: "" }, undefined],
+	// HQ shows a worker the text saved under their account language's code,
+	// whatever that code is, so codes outside the app languages' grammar are
+	// held as saved.
+	[
+		{ en: "Sent.", es: "Guardado.", EN: "Sent!", pt_BR: "Enviado.", hin2: "" },
+		"Guardado.",
+	],
 ])(
 	"keeps sparse submission confirmations and resolves the account/default languages (%j)",
 	async (held, expected) => {
