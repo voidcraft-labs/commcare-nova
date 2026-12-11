@@ -13,6 +13,7 @@ import {
 	TabsList,
 	TabsTrigger,
 } from "@/components/shadcn/tabs";
+import { useAuth } from "@/lib/auth/hooks/useAuth";
 import type { BlueprintDoc, CaseListConfig, Column, Uuid } from "@/lib/domain";
 import type { DetailTab } from "@/lib/domain/detailTabSchema";
 import { availableDetailTabs } from "@/lib/domain/detailTabs";
@@ -24,6 +25,7 @@ import { useCaseData } from "@/lib/preview/hooks/useCaseDataBinding";
 import { workerDetailTabTitle } from "@/lib/preview/workerModule";
 import { usePreviewPlatformRules } from "@/lib/session/hooks";
 import { CaseTile } from "./CaseTile";
+import { PreviewDataRefusalPanel } from "./PreviewDataRefusal";
 import { useColumnDisplayContext } from "./useColumnDisplayContext";
 import { WorkerText } from "./WorkerText";
 
@@ -183,6 +185,56 @@ export function CaseDetailFields({
 	);
 }
 
+/** Why a records tab has no page to show, as the case's own pane says it
+ *  (`CaseListScreen`'s route case fallback): the reason a read refused, the
+ *  case gone, the session ended, or the failure with a retry. */
+function DetailRecordFallback({
+	state,
+	reload,
+}: {
+	readonly state: Exclude<
+		ReturnType<typeof useCaseData>["state"],
+		{ kind: "idle" } | { kind: "loading" }
+	>;
+	readonly reload: () => Promise<void>;
+}) {
+	const { signIn } = useAuth();
+	if (state.kind === "data-refused")
+		return <PreviewDataRefusalPanel surface="list" reason={state.reason} />;
+	if (state.kind === "missing")
+		return (
+			<p role="status" className="text-sm text-nova-text-muted">
+				<WorkerText message="caseUnavailable" />.{" "}
+				<WorkerText message="chooseAnotherCase" />.
+			</p>
+		);
+	if (state.kind === "unauthenticated")
+		return (
+			<div role="status" className="space-y-2 text-sm">
+				<p className="text-nova-text-muted">
+					<WorkerText message="signedOut" />.{" "}
+					<WorkerText message="signInCase" />.
+				</p>
+				<Button type="button" variant="ghost" onClick={() => void signIn()}>
+					<WorkerText message="signIn" />
+				</Button>
+			</div>
+		);
+	return (
+		<div role="alert" className="space-y-2 text-sm">
+			{"message" in state && (
+				<p className="text-nova-text-muted">{state.message}</p>
+			)}
+			{(state.kind === "row" ||
+				(state.kind === "error" && state.timeZone === undefined)) && (
+				<Button type="button" variant="ghost" onClick={() => void reload()}>
+					<WorkerText message="retryCases" />
+				</Button>
+			)}
+		</div>
+	);
+}
+
 function DetailRecordTable({
 	caseId,
 	tab,
@@ -229,12 +281,7 @@ function DetailRecordTable({
 				<WorkerText message="loadingCases" />
 			</p>
 		);
-	if (!page)
-		return (
-			<Button type="button" variant="ghost" onClick={() => void reload()}>
-				<WorkerText message="retryCases" />
-			</Button>
-		);
+	if (!page) return <DetailRecordFallback state={state} reload={reload} />;
 	const placed =
 		tile &&
 		columns.map((column) => ({ ...column, tile: tile.cells[column.uuid] }));
