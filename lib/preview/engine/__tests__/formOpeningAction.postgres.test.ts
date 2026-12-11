@@ -13490,6 +13490,25 @@ it.each(["form", "linked", "menu"] as const)(
 		});
 		if (removeLast.kind !== "argument-selection")
 			throw new Error(removeLast.message);
+		/* A revision the server no longer holds names a draft the deep link
+		 * panel forgets, on an edit and on a launch alike. */
+		const draftChanged = { kind: "refused", reason: "arguments-changed" };
+		expect(
+			await updateEndpointCaseArgumentsAction({
+				...args,
+				edit: { kind: "remove", id, editRevision, ordinal: "1" },
+			}),
+		).toMatchObject(draftChanged);
+		expect(
+			await launchEntryPointAction({
+				appId: app,
+				entryPointUuid: endpoint,
+				expectedSeq: args.expectedSeq,
+				device,
+				argumentRun: run,
+				selections: [{ moduleUuid, argumentDraft: { id, editRevision } }],
+			}),
+		).toMatchObject(draftChanged);
 		const launchRequest = {
 			appId: app,
 			entryPointUuid: endpoint,

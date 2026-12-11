@@ -1,1 +1,5 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
+lib/preview/engine/__tests__/workerHistoryReplay.test.ts -t "location fix"
+lib/preview/engine/__tests__/chosenCaseFilter.postgres.test.ts
+lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "launches ordered direct-link case arguments"

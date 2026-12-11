@@ -28,6 +28,7 @@ import { REGISTERED_CASE_NOT_FOUND } from "../../registrationReturnSearch";
 import { continueAppTest, startAppTest } from "../service";
 import type { AppTestAction } from "../types";
 
+const OPENED_INPUT = testUuid("registration-return-opened");
 const h = setupAppStateTestDb("app_test_registration_return_", {
 	authSchema: "migrated",
 });
@@ -44,6 +45,8 @@ function visitReadsSearch(options: {
 	readonly workflow?: "skipToResults";
 	readonly startingName?: string;
 	readonly required?: true;
+	/** A date range over the day a record opened, starting as `openedWithin`. */
+	readonly openedWithin?: string;
 }): BlueprintDoc {
 	const doc = structuredClone(noMatchesWireFixture("new-case"));
 	const host = doc.modules[HOST_MODULE];
@@ -57,7 +60,21 @@ function visitReadsSearch(options: {
 		},
 		caseListConfig: {
 			...config,
-			searchInputs: config.searchInputs?.map((field) =>
+			searchInputs: [
+				...(config.searchInputs ?? []),
+				...(options.openedWithin === undefined
+					? []
+					: [
+							simpleSearchInputDef(
+								OPENED_INPUT,
+								"opened",
+								"Opened",
+								"date-range",
+								"date_opened",
+								{ default: term(literal(options.openedWithin)) },
+							),
+						]),
+			].map((field) =>
 				field.uuid === NAME_INPUT
 					? simpleSearchInputDef(
 							NAME_INPUT,
@@ -93,6 +110,14 @@ function visitReadsSearch(options: {
 		label: proseText("Searched"),
 		default_value: term(input(NAME_INPUT)),
 	});
+	if (options.openedWithin !== undefined)
+		addFixtureField(doc, FOLLOWUP_FORM, {
+			uuid: testUuid("visit-opened"),
+			kind: "text",
+			id: "opened",
+			label: proseText("Opened"),
+			default_value: term(input(OPENED_INPUT)),
+		});
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 	return verdict.nextDoc;
@@ -229,4 +254,17 @@ it("runs a skip-to-results menu's search again as its default search", {
 	expect(visit).toMatchObject({ screen: "form" });
 	expect(shown(visit, "found")).toBe("1");
 	expect(shown(visit, "searched")).toBe("");
+});
+
+it("reads a date range's starting answer in the search it runs again", {
+	timeout: 15_000,
+}, async () => {
+	const step = await journey(
+		visitReadsSearch({ openedWithin: "2000-01-01 to 2999-12-31" }),
+		["Amina"],
+		"range",
+	);
+	const visit = await registerThenVisit(step, "Maya");
+	expect(visit).toMatchObject({ screen: "form" });
+	expect(shown(visit, "opened")).toBe("__range__2000-01-01__2999-12-31");
 });

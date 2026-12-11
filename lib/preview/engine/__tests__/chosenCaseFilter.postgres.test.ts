@@ -55,11 +55,11 @@ const draw = (bound: number): Expression => ({
 	left: { kind: "call", fn: "random", args: [] },
 	right: { kind: "term", term: { kind: "literal", value: bound } },
 });
-const named = (name: string): Expression => ({
+const named = (name: string, caseType = "person"): Expression => ({
 	kind: "eq",
 	left: {
 		kind: "term",
-		term: { kind: "prop", property: "case_name", caseType: "person" },
+		term: { kind: "prop", property: "case_name", caseType },
 	},
 	right: { kind: "term", term: { kind: "literal", value: name } },
 });
@@ -211,3 +211,125 @@ it("answers a chosen case the worker's device does not hold as unavailable on bo
 			kind: "record-unavailable",
 		});
 }, 120_000);
+
+/** A parent chosen on the Households list before its member: the opening
+ *  checks it as the menu's own choice is checked, so Android keeps the
+ *  household its list showed and Web Apps, which walks every choice of the
+ *  entry again, refuses it with "Could not select case". */
+async function openUnderChosenParent(
+	filter: Expression,
+	device: ReturnType<typeof webAppsDevice>,
+) {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic chosen case filter secret");
+	seeded += 1;
+	const app = `chosen-parent-filter-${seeded}`;
+	const households = testUuid(`chosen-parent-households-${seeded}`);
+	const doc = buildDoc({
+		appId: app,
+		caseTypes: [
+			{ name: "household", properties: [] },
+			{ name: "member", parent_type: "household", properties: [] },
+		],
+		modules: [
+			{
+				uuid: households,
+				name: "Households",
+				caseType: "household",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					filter,
+				},
+				forms: [
+					{
+						name: "Visit household",
+						type: "followup",
+						fields: [{ kind: "text", id: "note", label: "Note" }],
+					},
+				],
+			},
+			{
+				name: "Members",
+				caseType: "member",
+				parentCaseModuleUuid: households,
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Visit member",
+						type: "followup",
+						fields: [{ kind: "text", id: "seen", label: "Seen" }],
+					},
+				],
+			},
+		],
+	});
+	await h.seedProjectMember(member.id, project, "editor");
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')
+		ON CONFLICT (id) DO NOTHING`,
+		[member.session, member.id],
+	);
+	const household = `household-${seeded}`;
+	const person = `member-${seeded}`;
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,$4,'household','Household','open',$3,'{}'),
+		       ($1,$2,$5,'member','Member','open',$3,'{}')`,
+		[app, project, member.id, household, person],
+	);
+	await pool.query(
+		`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+		VALUES ($1,$2,'household','parent','child',1)`,
+		[person, household],
+	);
+	const module = doc.moduleOrder[1];
+	return readFormOpeningAction(
+		{
+			app,
+			module,
+			form: doc.formOrder[module][0],
+			entry: testUuid(`chosen-parent-filter-entry-${seeded}`),
+			run: testUuid(`chosen-parent-filter-run-${seeded}`),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+			bound: [person],
+			parentChoices: { [households]: [household] },
+		},
+		device,
+	);
+}
+
+it.each([
+	["draws random() and keeps no case", draw(0), notSelectable(true), opens],
+	[
+		"draws uuid() and keeps no case",
+		neverIdentified,
+		notSelectable(true),
+		opens,
+	],
+	["draws random() and keeps every case", draw(2), opens, opens],
+	[
+		"draws nothing and keeps another case",
+		named("Other", "household"),
+		notSelectable(false),
+		{ kind: "reopen" },
+	],
+] as const)(
+	"opens under a parent whose list filter %s as each platform checks it",
+	async (_filter, filter, webApps, android) => {
+		const webAppsOpening = await openUnderChosenParent(filter, webAppsDevice());
+		const androidOpening = await openUnderChosenParent(filter, androidDevice());
+		if (webApps.kind === "opening") expect(webAppsOpening.kind).toBe("opening");
+		else expect(webAppsOpening).toEqual(webApps);
+		if (android.kind === "opening") expect(androidOpening.kind).toBe("opening");
+		else expect(androidOpening).toMatchObject(android);
+	},
+	120_000,
+);
