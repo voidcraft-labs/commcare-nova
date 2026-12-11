@@ -234,7 +234,11 @@ export function nativeSearchFilters(
 	) {
 		const menus = Object.values(doc.modules);
 		const typesWithMenus = new Set(menus.map((menu) => menu.caseType));
-		const conflicts = menus.find((menu) => {
+		// The setting is one for the whole project space, so the judged menu
+		// can conflict with itself: one field's starting value needs the setting
+		// on and another's inactive value needs it off. Name another menu where
+		// one conflicts, and the menu itself only where none does.
+		const needsSettingOff = (menu: Module) => {
 			const list = menuWithInheritedCaseSettings(doc, menu.uuid);
 			return (
 				(list && standaloneSearchResultTypeScope(list) === "primary") ||
@@ -250,13 +254,18 @@ export function nativeSearchFilters(
 						typesWithMenus,
 					) !== undefined)
 			);
-		});
+		};
+		const conflicts =
+			menus.find((menu) => menu.uuid !== moduleUuid && needsSettingOff(menu)) ??
+			menus.find((menu) => menu.uuid === moduleUuid && needsSettingOff(menu));
 		if (conflicts)
 			errors.push(
 				validationError(
 					"CASE_SEARCH_FILTER_INVALID",
 					"module",
-					`Search in “${mod.name}” and “${conflicts.name}” need different project settings. Review the record types, starting values, and behavior after Clear.`,
+					conflicts.uuid === moduleUuid
+						? `Search in “${mod.name}” needs one project space setting both on and off. Review its record types, starting values, and behavior after Clear.`
+						: `Search in “${mod.name}” and “${conflicts.name}” need different project settings. Review the record types, starting values, and behavior after Clear.`,
 					{ moduleUuid, moduleName: mod.name },
 					{
 						reason: "incompatible-search-record-types",
