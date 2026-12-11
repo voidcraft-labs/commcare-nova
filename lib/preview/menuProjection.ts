@@ -719,7 +719,11 @@ export function previewHiddenScreenEntries(args: {
 						summary: args.summary({
 							hiddenFromMenu: owner.hiddenFromMenu,
 							displayCondition: owner.displayCondition,
-							caseType: hidingModule?.caseType,
+							caseType:
+								hidingModuleUuid === undefined
+									? undefined
+									: menuWithInheritedCaseSettings(doc, hidingModuleUuid)
+											?.caseType,
 						}),
 					},
 				];

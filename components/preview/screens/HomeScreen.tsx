@@ -445,6 +445,11 @@ function ModuleListHome() {
 					}
 					const mod = menuSource.modules[entry.moduleUuid];
 					if (mod === undefined) return null;
+					/* A menu listing another menu's forms lists that menu's case type. */
+					const listedCaseType = menuWithInheritedCaseSettings(
+						menuSource.doc,
+						mod.uuid,
+					)?.caseType;
 					const localizedModuleName =
 						(localizedValues.get(generatedWordingId(mod.uuid, "menuTitle")) as
 							| string
@@ -531,9 +536,9 @@ function ModuleListHome() {
 									<div className="font-medium text-nova-text group-hover:text-pv-accent-bright transition-colors">
 										{localizedModuleName}
 									</div>
-									{mode === "edit" && mod.caseType && (
+									{mode === "edit" && listedCaseType && (
 										<Badge variant="muted" className="mt-1">
-											{mod.caseType}
+											{listedCaseType}
 										</Badge>
 									)}
 								</div>
