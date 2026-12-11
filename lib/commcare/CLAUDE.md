@@ -699,8 +699,9 @@ emitters write one generated, hidden, last stored column whose template is
 blank text read from the session
 (`suite/case-list/lookupSessionColumn.ts`, through the list document
 `withLookupSessionColumns` gives `projectCaseListForHq` and the short detail
-builders). It is decided by Nova's own build without it
-(`withoutLookupSessionColumns`), stored nowhere in the document, absent from
+builders). It is decided by Nova's own build without it (the build options'
+`lookupSessionLists` given the empty set, `compileParts.ts` and
+`expander.ts`, as `lookupSessionColumn.ts::unloadedLookupLists` asks it), stored nowhere in the document, absent from
 the order plan Preview and the validator read, and dropped by the reader
 where the emission writes it again (`reader/caseList/lookupSessionColumn.ts`).
 A list with a tile layout holds no such column; the gate refuses it for an
