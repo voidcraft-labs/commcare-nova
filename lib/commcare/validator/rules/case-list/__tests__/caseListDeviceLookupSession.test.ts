@@ -18,6 +18,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
 	type CaseListDeviceLookup,
+	type Column,
 	calculatedColumn,
 	plainColumn,
 } from "@/lib/domain";
@@ -44,7 +45,9 @@ const workerName = {
 /** A list of patients whose Android lookup sends `extras`, with `columns`. */
 function app(
 	extras: CaseListDeviceLookup["extras"],
-	columns = [plainColumn(testUuid("lookup-session-name"), "case_name", "Name")],
+	columns: Column[] = [
+		plainColumn(testUuid("lookup-session-name"), "case_name", "Name"),
+	],
 ): BlueprintDoc {
 	return buildDoc({
 		modules: [

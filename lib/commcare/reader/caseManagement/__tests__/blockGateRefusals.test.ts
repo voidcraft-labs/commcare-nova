@@ -2049,7 +2049,8 @@ describe("a Save to Case create's calculated type", () => {
 						),
 				}),
 			});
-			expect(outcome.kind).toBe("account");
+			if (outcome.kind !== "account")
+				throw new Error("The create was read, not refused.");
 			expect(outcome.findings.map((one) => one.code)).toEqual([
 				"questions/savetocase-create-close-or-link-of-commcare-user-or-type-user",
 			]);
