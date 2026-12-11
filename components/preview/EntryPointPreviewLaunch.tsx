@@ -119,7 +119,7 @@ export function EntryPointPreviewLaunch({
 			if (!draft) {
 				const started = await editArguments(moduleUuid, run, { kind: "begin" });
 				if (started.kind === "refused") {
-					if (started.reason === "arguments-changed") forgetDrafts([key]);
+					if ("reason" in started) forgetDrafts([key]);
 					setMessage(started.message);
 					return;
 				}
@@ -143,7 +143,7 @@ export function EntryPointPreviewLaunch({
 					: { ...draft, kind: "remove", ordinal: edit.ordinal },
 			);
 			if (saved.kind === "refused") {
-				if (saved.reason === "arguments-changed") {
+				if ("reason" in saved) {
 					forgetDrafts([key]);
 					setMessage(CASES_CLEARED);
 				} else setMessage(saved.message);
