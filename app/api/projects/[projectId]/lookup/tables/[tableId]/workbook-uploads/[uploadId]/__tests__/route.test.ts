@@ -3,14 +3,15 @@
  * body (never a multipart Server Action call) and is appended under the
  * review that travels in its header, for the signed-in person in the
  * Project the URL names. Anything else is refused before the store is
- * touched, and every refusal of the part itself reads as the review's
- * "choose the file again".
+ * touched. The store's own refusal of a part is answered in its words; a
+ * failure to save the part is a 5xx the browser resumes.
  */
 
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/apiError";
 import { AppAccessError } from "@/lib/db/appAccess";
+import { LookupError } from "@/lib/lookup/errors";
 import {
 	lookupWorkbookPartBytes,
 	lookupWorkbookReviewHeader,
@@ -167,7 +168,9 @@ describe("POST lookup workbook part", () => {
 	});
 
 	it("answers a part the upload refuses as the review's choose-again sentence", async () => {
-		mocks.appendLookupWorkbookUpload.mockRejectedValue(new Error("gone"));
+		mocks.appendLookupWorkbookUpload.mockRejectedValue(
+			new LookupError("not_found", "Lookup resource was not found."),
+		);
 		const response = await POST(request(), context());
 		expect(response.status).toBe(200);
 		await expect(response.json()).resolves.toEqual({
@@ -175,6 +178,37 @@ describe("POST lookup workbook part", () => {
 			message:
 				"This workbook is no longer available for this review. You can reopen the review and choose the file again.",
 		});
+		expect(mocks.logError).not.toHaveBeenCalled();
+	});
+
+	it("answers a workbook over the Project's room in the store's words", async () => {
+		const message =
+			"This Project needs more storage for this change. You can free space or keep the source reference.";
+		mocks.appendLookupWorkbookUpload.mockRejectedValue(
+			new LookupError("storage_limit", message),
+		);
+		const response = await POST(request(), context());
+		expect(response.status).toBe(200);
+		await expect(response.json()).resolves.toEqual({ ok: false, message });
+	});
+
+	it("answers a part the store could not save as a failure the browser resumes", async () => {
+		// A dropped connection or a timed-out statement refuses nothing: the
+		// same part sent again can land, so the answer is a 5xx, which the
+		// browser half (`uploadSelectedLookupWorkbook.ts`) resumes.
+		const transient = new Error("Connection terminated unexpectedly");
+		mocks.appendLookupWorkbookUpload.mockRejectedValue(transient);
+		const response = await POST(request(), context());
+		expect(response.status).toBe(500);
+		await expect(response.json()).resolves.toEqual({
+			ok: false,
+			message:
+				"Nova couldn't save this part of the workbook. You can try again.",
+		});
+		expect(mocks.logError).toHaveBeenCalledWith(
+			"[lookup/workbook-upload] unhandled",
+			transient,
+		);
 	});
 
 	it("answers a part sent after the sign-in ended in Nova's words", async () => {

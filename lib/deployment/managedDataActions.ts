@@ -567,6 +567,11 @@ const workbookUploadUnavailable = {
 	message: LOOKUP_WORKBOOK_UPLOAD_UNAVAILABLE,
 };
 
+const workbookUploadNotStarted = {
+	ok: false as const,
+	message: "Nova couldn't start sending this workbook. You can try again.",
+};
+
 /** Begin the upload of a workbook chosen under `review`. Its parts go up as
  *  raw bytes to the workbook-upload route. */
 export async function beginLookupWorkbookUploadAction(
@@ -589,7 +594,18 @@ export async function beginLookupWorkbookUploadAction(
 	} catch (error) {
 		if (error instanceof LookupError && error.code === "storage_limit")
 			return { ok: false as const, message: error.message };
-		return workbookUploadUnavailable;
+		if (error instanceof LookupError) return workbookUploadUnavailable;
+		// A failure to start the upload refuses nothing: the same file can be
+		// sent again.
+		log.error(
+			"[deployment/managed-data] workbook upload could not start",
+			error,
+			{
+				projectId: scope.scope.projectId,
+				tableId: scope.tableId,
+			},
+		);
+		return workbookUploadNotStarted;
 	}
 }
 

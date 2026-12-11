@@ -15,6 +15,7 @@ import {
 } from "@/lib/deployment/lookupWorkbookUploadAccess";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { log } from "@/lib/logger";
+import { LookupError } from "@/lib/lookup/errors";
 import {
 	lookupWorkbookPartBytes,
 	lookupWorkbookReviewHeader,
@@ -114,11 +115,19 @@ export async function POST(req: NextRequest, context: RouteContext) {
 				Buffer.from(bytes),
 			);
 			return answer({ ok: true, nextByte });
-		} catch {
-			// Every refusal of a part (an upload that expired or was never
-			// this review's, an offset or a length that does not match) reads
-			// the same: the person chooses the file again.
-			return unavailable();
+		} catch (error) {
+			// The store refuses a part with a `LookupError`: an upload that
+			// expired or was never this review's, an offset or a length that
+			// does not match, access the person no longer has (each read as the
+			// review's "choose the file again"), or a workbook over the
+			// Project's room (said in its own words). Sending the part again is
+			// refused again. Anything else is a failure to save the part,
+			// answered below as a 5xx the browser resumes.
+			if (error instanceof LookupError)
+				return error.code === "storage_limit"
+					? answer({ ok: false, message: error.message })
+					: unavailable();
+			throw error;
 		}
 	} catch (error) {
 		if (error instanceof AppAccessError) return unavailable(404);
