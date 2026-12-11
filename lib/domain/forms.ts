@@ -669,10 +669,12 @@ export const caseOperationWriteSchema = z.strictObject({
 	untypedAnswer: z.literal(true).optional(),
 	/**
 	 * A Save to Case leaf read from CommCare HQ whose name CommCare keeps for
-	 * a case's own information (`standardCaseProperties.ts::
-	 * isHeldOnlyCaseWriteName`). The reading sets it on exactly those writes,
-	 * and no editor states it, so the gate admits such a name only where an
-	 * app brought in from CommCare HQ already saves it.
+	 * a case's own information: a held-only name (`standardCaseProperties.ts::
+	 * isHeldOnlyCaseWriteName`), which the gate admits only with the mark, and
+	 * a `date_opened` leaf that saves what a case change of Nova's own can't
+	 * (`validator/rules/caseOperations.ts::openingDayWriteNeedsMark`), whose
+	 * value the mark holds as the block saves it. Only the reading sets it, and
+	 * no editor states it.
 	 */
 	reservedName: z.literal(true).optional(),
 });

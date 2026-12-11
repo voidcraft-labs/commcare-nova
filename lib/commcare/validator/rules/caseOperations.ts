@@ -37,6 +37,7 @@ import {
 	type BlueprintDoc,
 	CASE_FACET_OF_ONLY_IF_CHANGED,
 	CASE_LOADING_FORM_TYPES,
+	CASE_OPENED_DAY_PROPERTY,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
@@ -172,6 +173,7 @@ import {
 	type LookupTypeIndex,
 	semanticCheckErrors,
 } from "../lookupTypeContext";
+import { declaredTypeHolds } from "./fieldKindMatchesPropertyType";
 
 interface OperationFieldContext {
 	readonly dataType: ReturnType<typeof caseDataTypeForFieldKind>;
@@ -3191,6 +3193,112 @@ function operationSlot(
 	};
 }
 
+/**
+ * The type errors a slot's check gives. Whether a field's answer fits the
+ * property it saves to is the field's own rule
+ * (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, `FIELD_KIND_WRITERS_DISAGREE`,
+ * `HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), which names the field; the same
+ * refusal is not said again at the operation that saves it.
+ */
+function slotTypeErrors(
+	result: ReturnType<typeof checkExpression>,
+	fieldOwnsAssignment: boolean | undefined,
+): ReturnType<typeof semanticCheckErrors> {
+	return semanticCheckErrors(result).filter(
+		(error) =>
+			!(
+				fieldOwnsAssignment === true &&
+				error.code === "expected-value" &&
+				error.path.length === 0 &&
+				(error.reason === undefined || error.reason === "clock-lost")
+			),
+	);
+}
+
+/**
+ * Whether the reading of a Save to Case block holds its write of the
+ * recorded opening day only by marking it (`CaseOperationWrite.reservedName`):
+ * unmarked, the write would be refused, either because its question's kind
+ * gives no day (`fieldKindMatchesPropertyType`) or because its value is no
+ * day where the marked slot takes any value (`expression/context.ts::
+ * slotContext`, `savedScalar`). A case change of Nova's own saves a day
+ * there, so a write Nova's emission prints reads back unmarked, and the
+ * mark stands exactly where CommCare HQ's form builder saved what Nova's
+ * own authoring doesn't.
+ */
+export function openingDayWriteNeedsMark(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operation: CaseOperation,
+	write: CaseOperationWrite,
+	lookupTables: LookupTypeIndex = new Map(),
+): boolean {
+	if (write.property !== CASE_OPENED_DAY_PROPERTY) return false;
+	const read = caseWriteValueField(write.value);
+	const field =
+		read === undefined || read.link ? undefined : doc.fields[read.field];
+	const given =
+		field === undefined || field.kind === "hidden"
+			? undefined
+			: caseDataTypeForFieldKind(field.kind);
+	if (given !== undefined && !declaredTypeHolds(given, "date")) return true;
+	const fieldOwnsAssignment = field?.kind === "hidden" || given !== undefined;
+	const errors = (marked: boolean): number => {
+		const form = doc.forms[formUuid];
+		if (form === undefined) return 0;
+		const judged: BlueprintDoc = {
+			...doc,
+			forms: {
+				...doc.forms,
+				[formUuid]: {
+					...form,
+					caseOperations: (form.caseOperations ?? []).map((candidate) =>
+						candidate.uuid !== operation.uuid
+							? candidate
+							: {
+									...candidate,
+									writes: (candidate.writes ?? []).map((one) => {
+										if (
+											!sameCaseWriteKey(
+												caseWriteKeyOf(one),
+												caseWriteKeyOf(write),
+											)
+										)
+											return one;
+										const { reservedName: _held, ...unmarked } = one;
+										return marked
+											? { ...unmarked, reservedName: true as const }
+											: unmarked;
+									}),
+								},
+					),
+				},
+			},
+		};
+		const typeContext = slotContext(
+			judged,
+			{
+				entity: "form",
+				uuid: formUuid,
+				slot: "case_operation_write_value",
+				member: {
+					operationUuid: operation.uuid,
+					property: write.property,
+					...(write.via !== undefined && { via: write.via }),
+				},
+			},
+			lookupTables,
+		);
+		return typeContext === undefined
+			? 0
+			: slotTypeErrors(
+					checkExpression(write.value, typeContext),
+					fieldOwnsAssignment,
+				).length;
+	};
+	return errors(false) > errors(true);
+}
+
 function validateExpressionSlot(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -3212,19 +3320,7 @@ function validateExpressionSlot(
 		return;
 	}
 	const result = checkExpression(expression, typeContext);
-	// Whether a field's answer fits the property it saves to is the field's
-	// own rule (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, `FIELD_KIND_WRITERS_DISAGREE`,
-	// `HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), which names the field; the same
-	// refusal is not said again here at the operation that saves it.
-	const typeErrors = semanticCheckErrors(result).filter(
-		(error) =>
-			!(
-				options.fieldOwnsAssignment === true &&
-				error.code === "expected-value" &&
-				error.path.length === 0 &&
-				(error.reason === undefined || error.reason === "clock-lost")
-			),
-	);
+	const typeErrors = slotTypeErrors(result, options.fieldOwnsAssignment);
 	if (typeErrors.length > 0)
 		errors.push(
 			opError(

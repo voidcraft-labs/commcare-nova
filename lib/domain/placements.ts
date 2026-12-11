@@ -308,6 +308,7 @@ export const PLACEMENT_INELIGIBILITY_REASONS = [
 	"name-repeat",
 	"write-condition",
 	"basic-property-name",
+	"reserved-property-name",
 	"links",
 	"subcase-link",
 	"own-not-basic",

@@ -6510,8 +6510,12 @@ function operationOf(
 			}),
 			// A leaf of a name CommCare keeps for a case's own information is
 			// held as this block saves it, and only here: no editor can mark a
-			// write (`CaseOperationWrite.reservedName`).
-			...(isHeldOnlyCaseWriteName(write.property) && {
+			// write (`CaseOperationWrite.reservedName`). The recorded opening
+			// day is read marked, so its value is read as the block saves it,
+			// and keeps the mark only where a case change of Nova's own
+			// couldn't save it (`index.ts::settleHeldOpeningDays`).
+			...((isHeldOnlyCaseWriteName(write.property) ||
+				write.property === CASE_OPENED_DAY_PROPERTY) && {
 				reservedName: true as const,
 			}),
 			value:

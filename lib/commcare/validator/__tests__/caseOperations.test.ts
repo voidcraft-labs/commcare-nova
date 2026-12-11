@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { addFixtureField, buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
+import {
+	placementIneligibility,
+	planPlacements,
+} from "@/lib/commcare/placement";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import {
@@ -59,6 +63,7 @@ import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { ValidationErrorCode } from "../errors";
+import { openingDayWriteNeedsMark } from "../rules/caseOperations";
 import { runValidation } from "../runner";
 import { ownArms } from "./ownArms";
 
@@ -2630,35 +2635,117 @@ describe("a write to a name CommCare keeps for a case's own information", () => 
 		},
 	);
 
-	// The own case takes Case Management unless something of it needs Save
-	// to Case; a held leaf does, so the same write moves it there, held or
-	// not, and only the mark decides the verdict.
-	it("judges the own case's reserved write by its mark alone", () => {
+	// Case Management can't save a held-only name as a leaf of that name
+	// (`basicCaseSlots.ts::writesHeldOnlyCaseWriteName`), so the own case that
+	// saves one is planned as a Save to Case block even with no recorded hold
+	// and a value Case Management could save, and only the mark decides.
+	it("plans the own case's held write as Save to Case and judges it by its mark alone", () => {
 		const built = fixture();
 		const [own] = ownArms(built.doc.forms[built.formUuid]);
-		const verdict = (reservedName: boolean) => {
-			built.doc.forms[built.formUuid].caseOperations = [
-				{
-					...own,
-					writes: [
+		const withOwn = (reservedName: boolean): BlueprintDoc => ({
+			...built.doc,
+			forms: {
+				...built.doc.forms,
+				[built.formUuid]: {
+					...built.doc.forms[built.formUuid],
+					caseOperations: [
 						{
-							property: "status",
-							...(reservedName && { reservedName: true as const }),
-							value: term(literal("x")),
-						},
+							...own,
+							writes: [
+								{
+									property: "status",
+									...(reservedName && { reservedName: true as const }),
+									value: term(formField(TEXT)),
+								},
+							],
+						} as CaseOperation,
 					],
-				} as CaseOperation,
-			];
-			return findings(built.doc).filter(
+				},
+			},
+		});
+		const held = withOwn(true);
+		expect(
+			held.forms[built.formUuid].caseOperations?.[0]?.placement,
+		).toBeUndefined();
+		expect(
+			planPlacements(held, built.formUuid).placements.get(own.uuid)?.placement
+				.kind,
+		).toBe("save-to-case");
+		expect(
+			placementIneligibility(
+				held,
+				built.formUuid,
+				{ kind: "operation", operationUuid: own.uuid },
+				{ kind: "basic", slot: "own" },
+			).map(({ reason }) => reason),
+		).toEqual(["reserved-property-name"]);
+		const reserved = (doc: BlueprintDoc) =>
+			findings(doc).filter(
 				({ code }) => code === "CASE_OPERATION_RESERVED_PROPERTY",
 			);
-		};
-		expect(verdict(true)).toEqual([]);
-		expect(verdict(false)).toEqual([
+		expect(reserved(held)).toEqual([]);
+		expect(reserved(withOwn(false))).toEqual([
 			{
 				code: "CASE_OPERATION_RESERVED_PROPERTY",
 				message: heldOnlyCaseWriteNameSentence("status"),
 			},
 		]);
+	});
+
+	// A Save to Case block from CommCare HQ's form builder saves any question,
+	// or any value, to the recorded opening day; a case change of Nova's own
+	// saves a day there. The reading's mark tells the two apart, never where a
+	// publish recorded the change is kept.
+	it.each([
+		[
+			"a text question",
+			term(formField(TEXT)),
+			"FIELD_KIND_PROPERTY_TYPE_MISMATCH",
+		],
+		[
+			"a calculated text",
+			concat(term(literal("2024")), term(literal("-01-01"))),
+			"CASE_OPERATION_EXPRESSION_TYPE",
+		],
+	] as const)(
+		"refuses %s saved to date_opened the same way before and after a publish, and holds it marked",
+		(_label, value, code) => {
+			const { before, after } = beforeAndAfterPublish(
+				update({
+					writes: [{ property: "nickname", value: term(literal("Ada")) }],
+				}),
+			);
+			const write = { property: "date_opened", value };
+			const refusedBefore = findings(withWrite(before, SECOND, write));
+			expect(refusedBefore.map((finding) => finding.code)).toContain(code);
+			expect(findings(withWrite(after, SECOND, write))).toEqual(refusedBefore);
+			const marked = { ...write, reservedName: true as const };
+			expect(findings(withWrite(before, SECOND, marked))).toEqual([]);
+			expect(findings(withWrite(after, SECOND, marked))).toEqual([]);
+			const doc = withWrite(before, SECOND, write);
+			const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+			const operation = doc.forms[formUuid].caseOperations?.find(
+				(candidate) => candidate.uuid === SECOND,
+			);
+			if (operation === undefined) throw new Error("Missing case change.");
+			expect(openingDayWriteNeedsMark(doc, formUuid, operation, write)).toBe(
+				true,
+			);
+		},
+	);
+
+	it("leaves a day saved to date_opened unmarked, as Nova's own change saves it", () => {
+		const { before } = beforeAndAfterPublish(update());
+		const write = { property: "date_opened", value: today() };
+		const doc = withWrite(before, SECOND, write);
+		expect(findings(doc)).toEqual([]);
+		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const operation = doc.forms[formUuid].caseOperations?.find(
+			(candidate) => candidate.uuid === SECOND,
+		);
+		if (operation === undefined) throw new Error("Missing case change.");
+		expect(openingDayWriteNeedsMark(doc, formUuid, operation, write)).toBe(
+			false,
+		);
 	});
 });
