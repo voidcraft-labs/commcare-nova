@@ -235,6 +235,7 @@ import {
 	type SetupArtifactOrganization,
 } from "./setupArtifact";
 import {
+	appFirstGrant,
 	type DeploymentScope,
 	type DeploymentTargetKey,
 	publishManagementGrant,
@@ -952,13 +953,15 @@ export async function runDeploymentPreflight(
 		input.access.requireInstallationManagement ?? input.requireHqImport,
 	);
 	await installationGrant?.();
-	const authorizeManagedRefresh =
-		installationGrant || input.access.requireOperation
-			? async (tx?: Transaction<AppDatabase>) => {
-					await installationGrant?.(tx);
-					await input.access.requireOperation?.(tx);
-				}
-			: null;
+	/* The refreshes read the app after this grant, so the app row comes
+	 * first: the installation grant locks it for update itself, and
+	 * otherwise `appFirstGrant` locks it shared before the operation's. */
+	const authorizeManagedRefresh = installationGrant
+		? async (tx?: Transaction<AppDatabase>) => {
+				await installationGrant(tx);
+				await input.access.requireOperation?.(tx);
+			}
+		: appFirstGrant(input.access.appId, input.access.requireOperation);
 	const managedHere = await managedDataEdge(
 		input,
 		creds,
