@@ -1584,9 +1584,10 @@ function checkInstanceResolution(
 
 		// C2-4: every instance ref inside this element must resolve.
 		const inScope = new Set<string>([...scope.declaredInstances]);
-		for (const expr of collectEntryScopeXPaths(scope.element)) {
+		for (const [expr, site] of collectScopeXPathSites(scope.element, false)) {
+			const answers = promptChoiceAnswers(site);
 			for (const ref of collectOracleInstanceRefs(expr)) {
-				if (!inScope.has(ref)) {
+				if (!inScope.has(ref) && !answers?.has(ref)) {
 					errors.push(
 						validationError(
 							"SUITE_MISSING_INSTANCE",
@@ -1772,6 +1773,36 @@ function intersectDeclaredInstances(
  * element's own `<instance>` declarations. Excludes the element's own
  * `<instance src>` attribute (a `jr://` URL, not an XPath).
  */
+/** Core runs a Search prompt's choice label, code and order with the
+ * Search's own answers beside the entry's declarations, under the query's
+ * storage name and the legacy `search-input`
+ * (`RemoteQuerySessionManager.java::getEvaluationContextWithUserInputInstance`). */
+function promptChoiceAnswers(site: Element): ReadonlySet<string> | undefined {
+	const itemset = site.parent;
+	const prompt = itemset?.parent;
+	const group = prompt?.parent;
+	const query =
+		group && isTag(group) && group.name === "prompts" ? group.parent : group;
+	if (
+		!["label", "value", "sort"].includes(site.name) ||
+		!itemset ||
+		!isTag(itemset) ||
+		itemset.name !== "itemset" ||
+		!prompt ||
+		!isTag(prompt) ||
+		prompt.name !== "prompt" ||
+		!query ||
+		!isTag(query) ||
+		query.name !== "query"
+	)
+		return;
+	const storage = getAttributeValue(query, "storage-instance");
+	return new Set([
+		"search-input",
+		...(storage ? [`search-input:${storage}`] : []),
+	]);
+}
+
 function collectEntryScopeXPaths(entry: Element): string[] {
 	return collectScopeXPaths(entry, false);
 }

@@ -1,0 +1,169 @@
+import AdmZip from "adm-zip";
+import { expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { declareWorkerProperties } from "@/lib/__tests__/docHelpers";
+import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
+import { searchEmissionFixture } from "@/lib/commcare/__tests__/searchEmissionFixture";
+import {
+	promptLookupContext,
+	promptLookupFixtures,
+	promptLookupNaming,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
+import {
+	readXmlEvidence,
+	type XmlEvidence,
+	xmlChildren,
+} from "@/lib/commcare/__tests__/xmlEvidence";
+import { compileCcz } from "@/lib/commcare/compiler";
+import { expandDoc } from "@/lib/commcare/expander";
+import { runValidation } from "@/lib/commcare/validator/runner";
+import { proseText, simpleSearchInputDef } from "@/lib/domain";
+import {
+	eq,
+	input,
+	literal,
+	sessionUser,
+	tableColumn,
+	term,
+} from "@/lib/domain/expression";
+import type { Expression } from "@/lib/domain/expression/types";
+
+const [table] =
+	promptLookupContext.kind === "available"
+		? promptLookupContext.definitions
+		: [];
+const [code, label] = table.columns;
+
+/** A Search menu whose choice field takes its choices from the regions
+ * table, with a label filtered by the worker's region group or by the
+ * Search's first answer. */
+function sessionLabelDoc(
+	scenario: "remote" | "multiple" | "remote-multiple",
+	reads: "session" | "answer" = "session",
+) {
+	const base = searchEmissionFixture(scenario);
+	declareWorkerProperties(base, ["region_group"]);
+	base.caseTypes?.[0]?.properties.push({
+		name: "region",
+		label: proseText("Region"),
+		data_type: "text",
+	});
+	const config = base.modules[base.moduleOrder[0]].caseListConfig;
+	if (!config) throw new Error("Fixture has a case list");
+	const rowLabel: Expression = {
+		kind: "filtered-nodes",
+		of: term(tableColumn(table.id, label.id)),
+		where: [
+			reads === "session"
+				? eq(sessionUser("region_group"), literal("A"))
+				: eq(input(config.searchInputs[0].uuid), literal("A")),
+		],
+	};
+	config.searchInputs = [
+		...config.searchInputs,
+		simpleSearchInputDef(
+			testUuid("session-label-region"),
+			"region",
+			"Region",
+			"select",
+			"region",
+			{
+				options: {
+					kind: "query",
+					tableId: table.id,
+					rows: { kind: "table-rows", tableId: table.id, where: [] },
+					rowLabel,
+					rowValue: term(tableColumn(table.id, code.id)),
+				},
+			},
+		),
+	];
+	return structuredClone(base);
+}
+
+function compiledSuite(doc: ReturnType<typeof sessionLabelDoc>) {
+	const hq = expandDoc(doc, { lookupNaming: promptLookupNaming });
+	const zip = new AdmZip(
+		compileCcz(hq, doc.appName, doc, {
+			runtimeTarget: TEST_RUNTIME_TARGET,
+			lookup: { naming: promptLookupNaming, fixtures: promptLookupFixtures },
+		}),
+	);
+	return readXmlEvidence(zip.readAsText("suite.xml"));
+}
+
+function promptOwner(suite: XmlEvidence) {
+	return suite.children.find((owner) =>
+		xmlChildren(owner, "session").some((session) =>
+			xmlChildren(session, "query").some((query) =>
+				xmlChildren(query, "prompt").some(
+					(prompt) => prompt.attributes.key === "region",
+				),
+			),
+		),
+	);
+}
+
+// Core runs a Search's choice label, code and order in the context of the
+// instances its entry declares, plus the Search's own answers
+// (`RemoteQuerySessionManager.java::populateItemSetChoices`). HQ declares an
+// entry's instances from the expressions it scans, and those three are not
+// among them (`instances.py::_get_all_xpaths_for_entry`).
+it.each(["remote", "remote-multiple"] as const)(
+	"runs a Search choice label that reads the session where the entry declares it (%s)",
+	(scenario) => {
+		const doc = sessionLabelDoc(scenario);
+		expect(runValidation(doc, promptLookupContext)).toEqual([]);
+		const owner = promptOwner(compiledSuite(doc));
+		if (!owner) throw new Error("The suite has no Search prompt");
+		// The claim and the return to the chosen case read the session.
+		expect(owner.name).toBe("remote-request");
+		expect(
+			xmlChildren(owner, "instance").map((instance) => instance.attributes.id),
+		).toContain("commcaresession");
+	},
+);
+
+it("refuses a Search choice label that reads the session where nothing else in the entry does", () => {
+	// A menu whose forms read a search of several cases claims them from the
+	// selected list, so its form entry reads no session.
+	const doc = sessionLabelDoc("multiple");
+	const findings = runValidation(doc, promptLookupContext);
+	expect(findings.map((finding) => [finding.code, finding.message])).toEqual([
+		[
+			"CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_SCOPE",
+			"Search’s choice label, code or order reads the worker’s session. CommCare needs another part of the same Search entry to load those data, such as a starting value or its choice rows.",
+		],
+	]);
+});
+
+// The Search's own answers are in that context without a declaration, and HQ
+// declares none for them here, so the export carries the label as it is.
+it.each(["remote", "multiple"] as const)(
+	"exports a Search choice label that reads the Search's own answer (%s)",
+	(scenario) => {
+		const doc = sessionLabelDoc(scenario, "answer");
+		expect(runValidation(doc, promptLookupContext)).toEqual([]);
+		const owner = promptOwner(compiledSuite(doc));
+		if (!owner) throw new Error("The suite has no Search prompt");
+		const query = xmlChildren(owner, "session")
+			.flatMap((session) => xmlChildren(session, "query"))
+			.find((candidate) =>
+				xmlChildren(candidate, "prompt").some(
+					(prompt) => prompt.attributes.key === "region",
+				),
+			);
+		const prompt = xmlChildren(query ?? owner, "prompt").find(
+			(candidate) => candidate.attributes.key === "region",
+		);
+		const label = prompt?.children
+			.find((child) => child.name === "itemset")
+			?.children.find((child) => child.name === "label");
+		expect(label?.attributes.ref).toContain(
+			`instance('search-input:${query?.attributes["storage-instance"]}')`,
+		);
+		expect(
+			xmlChildren(owner, "instance").map((instance) => instance.attributes.id),
+		).not.toContain(`search-input:${query?.attributes["storage-instance"]}`);
+	},
+);

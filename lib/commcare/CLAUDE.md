@@ -2090,6 +2090,21 @@ records of the menu’s type, filtered to open or closed cases. The writer keeps
 the separate lookup table selected in HQ's editor. The runtime evaluates the
 casedb nodeset and sorts, displays, and sends the selected case name.
 
+A Search choice's label, code and order run in the instances their entry
+declares, plus the Search's own answers
+(`RemoteQuerySessionManager.java::populateItemSetChoices`). HQ declares an
+entry's instances from the expressions it scans, and those three are not among
+them (`instances.py::_get_all_xpaths_for_entry`), so the emitter declares
+nothing on their account. `validator/rules/queriedChoiceSource.ts` refuses
+every instance they name that the compiled entry does not declare from
+elsewhere (`hq/searchChoiceDeclarations.ts`), a table, worker groups, places,
+the worker's session or the device's cases alike: a remote request always
+reads the session and the device's cases (its claim and its return to the
+chosen case), and a form entry of a several-case search reads no session.
+The Search's own answers (`search-input` and `search-input:<storage>`) need
+no declaration there, and the suite oracle's instance check admits them in
+those three places alone (`suiteOracle.ts::promptChoiceAnswers`).
+
 A Search requirement can count restored cases of one type where a Text
 property equals the ID stored in a named index of the same case. The worker's
 case database supplies the index node without opening the linked record.

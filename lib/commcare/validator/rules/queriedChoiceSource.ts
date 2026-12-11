@@ -18,10 +18,6 @@ import { searchPromptWire } from "../../suite/case-search/searchPrompts";
 import { rethrowWorkStop } from "../../workMeter";
 import { formEmission } from "../../xform/documentFormEmission";
 import type { FormExpressionEmission } from "../../xform/formExpressions";
-import {
-	alwaysReadLookupInstances,
-	readFormSyntax,
-} from "../../xpath/formSyntax";
 import { serializeWire } from "../../xpath/wire/serialize";
 import { type ValidationError, validationError } from "../errors";
 
@@ -191,17 +187,15 @@ export function validateQueriedSearchChoiceSources(
 						({ id }) => id,
 					),
 				);
+				// Every instance the three paths name, read on every branch or
+				// not: the entry declares none of them on their account.
 				const other = [
 					...new Set(
-						[paths.label, paths.value, paths.sort].flatMap((path) => {
-							const parsed = readFormSyntax(
-								serializeWire(path, { target: "suite" }).text,
-							);
-							if (!parsed.ok || !parsed.node) return [];
-							return [...alwaysReadLookupInstances(parsed.node)].filter(
-								(id) => isSearchChoiceFixture(id) && !rowRefs.has(id),
-							);
-						}),
+						[paths.label, paths.value, paths.sort].flatMap((path) =>
+							[...serializeWire(path, { target: "suite" }).instances]
+								.map(({ id }) => id)
+								.filter((id) => !rowRefs.has(id) && !isSearchInputInstance(id)),
+						),
 					),
 				];
 				if (other.length) required.set(index, other);
@@ -224,19 +218,13 @@ export function validateQueriedSearchChoiceSources(
 			);
 			for (const [index, ids] of required) {
 				const id = ids.find((id) => missing.has(id));
-				if (id) {
-					const source = id.startsWith("item-list:")
-						? `“${id.slice("item-list:".length)}”`
-						: id === "groups"
-							? "worker groups"
-							: "places";
+				if (id)
 					errors.push(
 						invalid(
 							index,
-							`Search’s choice label, code or order reads ${source}. CommCare needs another part of the same Search entry to load those data, such as a starting value or its choice rows.`,
+							`Search’s choice label, code or order reads ${searchChoiceReadName(id)}. CommCare needs another part of the same Search entry to load those data, such as a starting value or its choice rows.`,
 						),
 					);
-				}
 			}
 		} catch (error) {
 			rethrowWorkStop(error);
@@ -248,6 +236,27 @@ export function validateQueriedSearchChoiceSources(
 	return errors;
 }
 
+/** Core adds the Search's own answers to the context its choice label, code
+ * and order run in (`RemoteQuerySessionManager.java::populateItemSetChoices`
+ * through `getEvaluationContextWithUserInputInstance`); every other instance
+ * comes from the entry's declarations. */
+function isSearchInputInstance(id: string) {
+	return id === "search-input" || id.startsWith("search-input:");
+}
+
+function searchChoiceReadName(id: string) {
+	if (id.startsWith("item-list:")) return `“${id.slice("item-list:".length)}”`;
+	if (id === "groups") return "worker groups";
+	if (id === "locations") return "places";
+	if (id === "commcaresession") return "the worker’s session";
+	if (id === "casedb") return "the cases on the device";
+	return `the data in “${id}”`;
+}
+
+/** The instances a Search entry reads only in its choice label, code or
+ * order and does not declare, or declares from another source. HQ declares
+ * an entry's instances from the expressions it scans, and those three are not
+ * among them, so another part of the entry must read each one. */
 function missingSearchChoiceFixtures(
 	doc: BlueprintDoc,
 	lookupNaming: LookupWireNaming,
@@ -269,8 +278,13 @@ function missingSearchChoiceFixtures(
 		if (declarations)
 			for (const [id, source] of declarations)
 				if (
-					source !== searchChoiceFixtureSource(id) &&
-					!(id === "locations" && source === "jr://fixture/commtrack:locations")
+					source === null ||
+					(isSearchChoiceFixture(id) &&
+						source !== searchChoiceFixtureSource(id) &&
+						!(
+							id === "locations" &&
+							source === "jr://fixture/commtrack:locations"
+						))
 				)
 					missing.add(id);
 	}
