@@ -279,9 +279,15 @@ async function readOpening(
 	/* Web Apps tests the chosen case against its list's filter again and the
 	 * case no longer passes: Web Apps shows "Could not select case".
 	 * `filterDraws` says whether the filter draws anew on each check, the
-	 * one cause that refuses a case the list just showed. */
-	const notSelectable = (filterDraws: boolean) =>
-		({ kind: "record-not-selectable", filterDraws }) as const;
+	 * one cause that refuses a case the list just showed. `refused` says
+	 * which choice it was, on the list of `menu`: a parent chosen on an
+	 * earlier list, the case the form opens on, or a case chosen on one of
+	 * the form's own steps, so the worker is sent back to that list. */
+	const notSelectable = (
+		{ filterDraws }: { readonly filterDraws: boolean },
+		refused: "parent" | "own" | "form-step",
+		menu: Uuid,
+	) => ({ kind: "record-not-selectable", filterDraws, refused, menu }) as const;
 	if (!parsed.success) return reopen;
 	const args = parsed.data;
 	try {
@@ -1074,7 +1080,7 @@ async function readOpening(
 			chosenCaseIds?: Readonly<Record<string, string>>,
 			boundAfterSubmit = false,
 			selectionSourceUuid?: Uuid,
-		): Promise<true | false | ReturnType<typeof notSelectable>> {
+		): Promise<true | false | { readonly filterDraws: boolean }> {
 			const check = (listFilter: "left-out" | "as-chosen") =>
 				available(
 					module,
@@ -1099,7 +1105,9 @@ async function readOpening(
 				true,
 				selectionSourceUuid,
 			);
-			return notSelectable(filterDraws(listed.modules[module]?.caseListConfig));
+			return {
+				filterDraws: filterDraws(listed.modules[module]?.caseListConfig),
+			};
 		}
 		const owner = doc.forms[args.form];
 		const bound =
@@ -1138,7 +1146,7 @@ async function readOpening(
 					source,
 				));
 			if (kept === false) return reopen;
-			if (kept !== true) return kept;
+			if (kept !== true) return notSelectable(kept, "parent", menu);
 			menuSelections[menu] = {
 				caseType: type,
 				cases: ids.map((caseId) => ({
@@ -1213,7 +1221,7 @@ async function readOpening(
 					true,
 				);
 				if (kept === false) return unavailable;
-				if (kept !== true) return kept;
+				if (kept !== true) return notSelectable(kept, "own", selectingMenu);
 			}
 		} else if (args.bound) return reopen;
 		const lookupCounts = [...(prior.caseListLookupCounts ?? [])];
@@ -1376,7 +1384,8 @@ async function readOpening(
 					manual === undefined,
 				));
 			if (kept === false) return reopen;
-			if (kept !== true) return kept;
+			if (kept !== true)
+				return notSelectable(kept, "form-step", next.moduleUuid);
 			if (choice.androidLookup) {
 				const command = choice.androidLookup.command;
 				const ownsChoice =

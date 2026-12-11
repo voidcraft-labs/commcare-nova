@@ -5090,7 +5090,12 @@ it.each([
 			 * and answers "Could not select case" for Maple. The other lists
 			 * keep it, and Maple holds no chosen member. */
 			authored
-				? { kind: "record-not-selectable", filterDraws: false }
+				? {
+						kind: "record-not-selectable",
+						filterDraws: false,
+						refused: "parent",
+						menu: chosenParent,
+					}
 				: { kind: "record-unavailable" },
 		);
 		const reached = await readFormOpeningAction(request, device);
@@ -6277,6 +6282,47 @@ async function openPracticeForm(
 		throw new Error(`Could not open first choice: ${first.kind}`);
 	return { app, pool, device, doc, module, request, first, next: first.next };
 }
+
+it("answers a case chosen on one of the form's own steps that the step's list filter now refuses as Web Apps does", async () => {
+	/* The worker chose Member 1 on the step's People list, and the list's
+	 * filter now refuses it (as after its name changed): Web Apps walks the
+	 * choice again and answers "Could not select case", naming the step's
+	 * list as where the worker chooses again. Another member opens. */
+	const { request, device, first } = await openPracticeForm(2, (blueprint) => {
+		const people = blueprint.modules[blueprint.moduleOrder[0]];
+		if (!people.caseListConfig) throw new Error("People needs its list.");
+		people.caseListConfig.filter = neq(
+			prop("person", "case_name"),
+			literal("Member 1"),
+		);
+	});
+	if (!first.next) throw new Error("The visit needs its first choice.");
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				previous: first.evidence,
+				choice: { selection: first.next.selectionUuid, caseId: "training-1" },
+			},
+			device,
+		),
+	).toEqual({
+		kind: "record-not-selectable",
+		filterDraws: false,
+		refused: "form-step",
+		menu: first.next.moduleUuid,
+	});
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				previous: first.evidence,
+				choice: { selection: first.next.selectionUuid, caseId: "training-2" },
+			},
+			device,
+		),
+	).toMatchObject({ kind: "opening" });
+});
 
 it("matches the native Android results for an HQ case-list lookup whose mapping was cleared", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic cleared Android lookup");
@@ -13473,6 +13519,35 @@ it.each(["form", "linked", "menu"] as const)(
 				selections: [{ moduleUuid, argumentDraft: { id, editRevision } }],
 			}),
 		).toMatchObject(draftChanged);
+		/* A failure that says nothing about the draft keeps the listed
+		 * cases: a request the panel cannot send, and an app this member
+		 * cannot read, answer without the reason. */
+		expect(
+			await updateEndpointCaseArgumentsAction({
+				...args,
+				edit: {
+					kind: "remove",
+					id,
+					editRevision: removeLast.selection.editRevision,
+					ordinal: "0",
+				},
+			}),
+		).toEqual({
+			kind: "refused",
+			message: "We could not update these cases. Try again.",
+		});
+		expect(
+			await updateEndpointCaseArgumentsAction({
+				...args,
+				appId: `${app}-missing`,
+				edit: {
+					kind: "remove",
+					id,
+					editRevision: removeLast.selection.editRevision,
+					ordinal: "1",
+				},
+			}),
+		).toEqual({ kind: "refused", message: "App not found." });
 		const launchRequest = {
 			appId: app,
 			entryPointUuid: endpoint,

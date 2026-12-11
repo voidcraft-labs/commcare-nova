@@ -134,7 +134,7 @@ async function openChosen(
 		[app, project, member.id, `first-${seeded}`, `visiting-${seeded}`],
 	);
 	const module = doc.moduleOrder[0];
-	return readFormOpeningAction(
+	const opening = await readFormOpeningAction(
 		{
 			app,
 			module,
@@ -146,6 +146,7 @@ async function openChosen(
 		},
 		device,
 	);
+	return { opening, list: module };
 }
 
 const neverIdentified: Expression = {
@@ -163,7 +164,8 @@ const alwaysIdentified: Expression = {
 	right: { kind: "term", term: { kind: "literal", value: 0 } },
 };
 
-/** The refusal Web Apps' check answers, saying whether the filter draws. */
+/** The refusal Web Apps' check answers, saying whether the filter draws;
+ *  the opening adds which choice it refused and on which list. */
 const notSelectable = (filterDraws: boolean) =>
 	({ kind: "record-not-selectable", filterDraws }) as const;
 const opens = { kind: "opening" } as const;
@@ -197,17 +199,30 @@ it.each([
 	async (_filter, filter, webApps, android) => {
 		const webAppsOpening = await openChosen(filter, webAppsDevice());
 		const androidOpening = await openChosen(filter, androidDevice());
-		if (webApps.kind === "opening") expect(webAppsOpening.kind).toBe("opening");
-		else expect(webAppsOpening).toEqual(webApps);
-		if (android.kind === "opening") expect(androidOpening.kind).toBe("opening");
-		else expect(androidOpening).toEqual(android);
+		/* The case the form opens on is refused on the form's own list. */
+		const onList = (expected: typeof webApps | typeof android, list: string) =>
+			expected.kind === "record-not-selectable"
+				? { ...expected, refused: "own", menu: list }
+				: expected;
+		if (webApps.kind === "opening")
+			expect(webAppsOpening.opening.kind).toBe("opening");
+		else
+			expect(webAppsOpening.opening).toEqual(
+				onList(webApps, webAppsOpening.list),
+			);
+		if (android.kind === "opening")
+			expect(androidOpening.opening.kind).toBe("opening");
+		else
+			expect(androidOpening.opening).toEqual(
+				onList(android, androidOpening.list),
+			);
 	},
 	120_000,
 );
 
 it("answers a chosen case the worker's device does not hold as unavailable on both platforms", async () => {
 	for (const device of [webAppsDevice(), androidDevice()])
-		expect(await openChosen(draw(2), device, "visitor")).toEqual({
+		expect((await openChosen(draw(2), device, "visitor")).opening).toEqual({
 			kind: "record-unavailable",
 		});
 }, 120_000);
@@ -291,7 +306,7 @@ async function openUnderChosenParent(
 		[person, household],
 	);
 	const module = doc.moduleOrder[1];
-	return readFormOpeningAction(
+	const opening = await readFormOpeningAction(
 		{
 			app,
 			module,
@@ -304,6 +319,7 @@ async function openUnderChosenParent(
 		},
 		device,
 	);
+	return { opening, list: households };
 }
 
 it.each([
@@ -326,10 +342,19 @@ it.each([
 	async (_filter, filter, webApps, android) => {
 		const webAppsOpening = await openUnderChosenParent(filter, webAppsDevice());
 		const androidOpening = await openUnderChosenParent(filter, androidDevice());
-		if (webApps.kind === "opening") expect(webAppsOpening.kind).toBe("opening");
-		else expect(webAppsOpening).toEqual(webApps);
-		if (android.kind === "opening") expect(androidOpening.kind).toBe("opening");
-		else expect(androidOpening).toMatchObject(android);
+		/* The household is refused on the Households list, the earlier list
+		 * the worker goes back to. */
+		if (webApps.kind === "opening")
+			expect(webAppsOpening.opening.kind).toBe("opening");
+		else
+			expect(webAppsOpening.opening).toEqual({
+				...webApps,
+				refused: "parent",
+				menu: webAppsOpening.list,
+			});
+		if (android.kind === "opening")
+			expect(androidOpening.opening.kind).toBe("opening");
+		else expect(androidOpening.opening).toMatchObject(android);
 	},
 	120_000,
 );
