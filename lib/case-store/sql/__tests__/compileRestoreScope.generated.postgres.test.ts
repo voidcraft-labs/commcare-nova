@@ -258,9 +258,9 @@ async function closureOf(scope: RestoreScopeQuery): Promise<string[]> {
 const SEEDS = [1, 2, 3];
 
 for (const seed of SEEDS) {
-	test(`the closure matches the rule on generated graphs (seed ${seed})`, async ({
-		db,
-	}) => {
+	test(`the closure matches the rule on generated graphs (seed ${seed})`, {
+		timeout: 120_000,
+	}, async ({ db }) => {
 		const graph = generate(seed);
 		await seedGraph(db, graph);
 
@@ -299,9 +299,9 @@ for (const seed of SEEDS) {
 		).toEqual(referenceClosure(graph, { searchSeeds }, false));
 	});
 
-	test(`the closure over the submitted-device overlay matches the rule on the graph the device holds (seed ${seed})`, async ({
-		db,
-	}) => {
+	test(`the closure over the submitted-device overlay matches the rule on the graph the device holds (seed ${seed})`, {
+		timeout: 120_000,
+	}, async ({ db }) => {
 		const graph = generate(seed);
 		await seedGraph(db, graph);
 

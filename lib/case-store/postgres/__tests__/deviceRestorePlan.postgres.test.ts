@@ -39,6 +39,7 @@ import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
+import { searchRelatedLiveScope } from "../../sql/compileRestoreScope";
 import type { Database } from "../../sql/database";
 import { buildCaseTypeMap, type QueryArgs, type SortKey } from "../../store";
 import { PostgresCaseStore } from "../store";
@@ -431,6 +432,103 @@ it("reads a worker's restore over the plain tables with each closure hop looked 
 	// that scans the edge table once per live case reads tenant times edges.
 	for (const plan of await plans(closureReads))
 		expect(plan.read, plan.description).toBeLessThan(40 * tenant);
+});
+
+/** One household holding `OWNED` members of `relationship`, every case
+ * owned by `owner`: the edge table's `ancestor_id` then holds one value, so
+ * Postgres estimates that a lookup by it returns every edge. Returns the
+ * store and every statement it runs. */
+async function hubTenant(relationship: "child" | "extension", owner: string) {
+	const statements: CompiledQuery[] = [];
+	const db = new Kysely<Database>({
+		dialect: new PostgresDialect({
+			pool: database.pool as unknown as PostgresPool,
+		}),
+		log: (event) => {
+			if (event.level === "query") statements.push(event.query);
+		},
+	});
+	await database.pool.query(
+		`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+		VALUES ($1, $2, $3, 'Plan', 'plan')`,
+		[APP, WORKER, PROJECT],
+	);
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: WORKER,
+		ownerId: WORKER,
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: "household",
+		caseTypeSchemas: SCHEMAS,
+	});
+	await database.pool.query(
+		`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+		SELECT 'hub', $1, $2, $3, 'household', 'Hub', '{}'::jsonb
+		UNION ALL
+		SELECT 'member-' || n, $1, $2, $3, 'household', 'Member', '{}'::jsonb
+		FROM generate_series(1, $4::integer) AS n`,
+		[APP, PROJECT, owner, OWNED],
+	);
+	await database.pool.query(
+		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		SELECT 'member-' || n, 'hub', 'household', 'parent', $2, 1
+		FROM generate_series(1, $1::integer) AS n`,
+		[OWNED, relationship],
+	);
+	await database.pool.query("ANALYZE cases");
+	await database.pool.query("ANALYZE case_indices");
+	return { db, store, statements };
+}
+
+for (const relationship of ["child", "extension"] as const) {
+	it(`reads the restore of a worker who owns a household and its ${OWNED} ${relationship === "child" ? "children" : "extensions"} with each closure hop looked up by key`, {
+		timeout: 120_000,
+	}, async () => {
+		const { store, statements } = await hubTenant(relationship, WORKER);
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP,
+			restoreScope: { ownerIds: [WORKER] },
+		});
+		expect(restored.rows).toHaveLength(OWNED + 1);
+		const closureReads = statements.filter((statement) =>
+			statement.sql.includes('"live"'),
+		);
+		expect(closureReads).toHaveLength(1);
+		// A walk that scans the edge table once per live case reads
+		// `OWNED` squared rows.
+		for (const plan of await plans(closureReads))
+			expect(plan.read, plan.description).toBeLessThan(40 * (OWNED + 1));
+	});
+}
+
+it("reads the cases related to a Search's results with each closure hop looked up by key", {
+	timeout: 120_000,
+}, async () => {
+	const { db } = await hubTenant("child", "someone-else");
+	const seeds = [
+		"hub",
+		...Array.from({ length: OWNED }, (_, n) => `member-${n + 1}`),
+	];
+	const { creator, holds } = searchRelatedLiveScope(
+		db,
+		{ appId: APP, projectId: PROJECT },
+		seeds,
+	);
+	const compiled = creator
+		.selectFrom("cases as c")
+		.select("c.case_id")
+		.where("c.app_id", "=", APP)
+		.where("c.project_id", "=", PROJECT)
+		.where(holds("c"))
+		.compile();
+	const related = await db.executeQuery(compiled);
+	expect(related.rows).toHaveLength(OWNED + 1);
+	for (const plan of await plans([compiled]))
+		expect(plan.read, plan.description).toBeLessThan(40 * (OWNED + 1));
 });
 
 it("plans a small restore under Postgres's JIT thresholds", {
