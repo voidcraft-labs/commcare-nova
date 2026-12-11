@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { simpleArmNeedsXPathQueryEmission } from "@/lib/commcare/suite/case-search/simpleArmDerivation";
 import {
+	type SearchAddressReceiver,
 	type SearchInputMode,
 	type SimpleSearchInputDef,
 	searchForBlankRefusal,
@@ -208,18 +209,11 @@ describe("search for blank admission", () => {
 					error.code === "CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY",
 			);
 
-		it.each([
-			[
-				"its parts",
-				{ kind: "address", source: picker.uuid, parts: ["city"] } as const,
-			],
+		const receivers: [string, SearchAddressReceiver][] = [
+			["its parts", { kind: "address", source: picker.uuid, parts: ["city"] }],
 			[
 				"a part it clears",
-				{
-					kind: "address-clear",
-					source: picker.uuid,
-					component: "landmark",
-				} as const,
+				{ kind: "address-clear", source: picker.uuid, component: "landmark" },
 			],
 			[
 				"its events",
@@ -230,9 +224,10 @@ describe("search for blank admission", () => {
 					],
 					trailingSpace: "",
 					parts: ["city"],
-				} as const,
+				},
 			],
-		])(
+		];
+		it.each(receivers)(
 			"refuses what the field cannot carry when it receives %s",
 			(_, receiver) => {
 				const field = owner(receiver);
