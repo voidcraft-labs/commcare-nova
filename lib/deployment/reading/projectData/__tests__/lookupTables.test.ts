@@ -20,6 +20,7 @@ import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourc
 import { mintingResolver } from "@/lib/commcare/reader/identity";
 import type { ReadOutcome } from "@/lib/commcare/reader/types";
 import type { BlueprintDoc } from "@/lib/domain";
+import { tableColumn } from "@/lib/domain/expression";
 import {
 	type LookupColumnId,
 	type LookupTableId,
@@ -1847,6 +1848,106 @@ describe("projectDataReview", () => {
 			review(repeatedData, PLAIN_READS, EMPTY_DOC).tables[0].choice?.options[
 				"use-project"
 			],
+		).toEqual({ offered: true, goneColumns: [], retypedColumns: [] });
+	});
+
+	it("withdraws use-project where the Project's table, managed in another project space, would leave a question's choices to an index no read showed", () => {
+		/* The second row of a table indexed on `province` is the one with a
+		 * blank code; unindexed it is `B`. CommCare HQ's table API never says
+		 * which, and the reading reads indexes only from its own project space,
+		 * so this table, managed from `district-office`, never comes in as it
+		 * stands: no reading raises the index finding (choiceFindings.test.ts). */
+		const district = (index: LookupColumn["index"]) =>
+			projectTable(
+				"plain",
+				[column("code"), column("name"), column("province")].map((each) => ({
+					...each,
+					...(index === undefined ? {} : { index }),
+				})),
+				[
+					{ code: "A", name: "Alpha", province: "a" },
+					{ code: "B", name: "Beta", province: "c" },
+					{ code: "", name: "Gamma", province: "b" },
+				],
+				origin("district-office", "commcare-hq"),
+			);
+		const secondRow = (binding: LookupTableBinding) =>
+			buildDoc({
+				appName: "Clinics",
+				modules: [
+					{
+						name: "Survey",
+						forms: [
+							{
+								name: "Visit",
+								type: "survey",
+								fields: [
+									f({
+										kind: "single_select",
+										id: "clinic",
+										label: proseText("Clinic"),
+										optionsSource: {
+											kind: "query",
+											rows: {
+												kind: "table-rows",
+												tableId: binding.tableId,
+												where: [
+													{ kind: "term", term: { kind: "literal", value: 2 } },
+												],
+											},
+											rowLabel: {
+												kind: "term",
+												term: tableColumn(
+													binding.tableId,
+													binding.columns.name,
+												),
+											},
+											rowValue: {
+												kind: "term",
+												term: tableColumn(
+													binding.tableId,
+													binding.columns.code,
+												),
+											},
+										},
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
+		const unread = gather([plain()], { tables: [district("unobserved")] });
+		const [table] = review(
+			unread,
+			PLAIN_READS,
+			secondRow(bindingOf(unread, "plain")),
+		).tables;
+		expect(table.standing).toBe("choice");
+		expect(table.choice?.options).toEqual({
+			"use-commcare-hq": {
+				offered: false,
+				why: "managed-elsewhere",
+				name: "district-office",
+			},
+			"use-project": {
+				offered: false,
+				why: "fails-a-project-space-rule",
+				name: null,
+			},
+		});
+		expect(resolveTableChoices([table], { plain: "use-project" })).toEqual({
+			ok: false,
+			missing: [],
+			notOffered: ["plain"],
+			unknown: [],
+		});
+
+		/* The same table whose indexes are known is offered as it stands. */
+		const known = gather([plain()], { tables: [district(undefined)] });
+		expect(
+			review(known, PLAIN_READS, secondRow(bindingOf(known, "plain"))).tables[0]
+				.choice?.options["use-project"],
 		).toEqual({ offered: true, goneColumns: [], retypedColumns: [] });
 	});
 

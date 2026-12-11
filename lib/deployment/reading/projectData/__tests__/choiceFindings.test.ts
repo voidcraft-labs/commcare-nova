@@ -70,20 +70,18 @@ function positionalChoice() {
 	return { doc, snapshot, table };
 }
 
-it("says a question's choices depend on an index Nova did not read, never that the rows break a rule", () => {
-	const { doc, snapshot, table } = positionalChoice();
-	/* The validator's own reason, which the reading words. */
+it("never words choices that depend on an index no read showed as rows to change: it is Nova's own defect", () => {
+	const { doc, snapshot } = positionalChoice();
+	/* The validator's own reason. No reading binds such a table: where each
+	 * shape goes instead is in lookupTables.test.ts ("withdraws use-project
+	 * where the Project's table, managed in another project space, ..."). */
 	expect(
 		lookupSelectSourceRowFindings(doc, snapshot).map((error) => error.code),
 	).toEqual(["LOOKUP_CHOICE_INDEX_UNOBSERVED"]);
 	const data = { gathered: { tables: [] } } as unknown as ReadingProjectData;
-	expect(readingChoiceFindings(data, doc, snapshot)).toEqual([
-		circumstanceFinding(
-			"table-choice-index-unobserved",
-			{ kind: "lookup-table", tag: table.tag },
-			{ name: `${table.tag} (the field value)` },
-		),
-	]);
+	expect(() => readingChoiceFindings(data, doc, snapshot)).toThrow(
+		/A question's choices depend on a lookup index the reading never read\./,
+	);
 });
 
 it("says CommCare HQ refused the read where it refused the index", () => {
