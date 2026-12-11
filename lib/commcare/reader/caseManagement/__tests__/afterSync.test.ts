@@ -25,7 +25,7 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { validateCaseOperations } from "@/lib/commcare/validator/rules/caseOperations";
 import { caseEffectOrderDifferences } from "@/lib/doc/caseOperationOrder";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
-import { formField, literal, term } from "@/lib/domain/expression";
+import { eq, formField, literal, term } from "@/lib/domain/expression";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { heldAppOf } from "../../held";
@@ -203,5 +203,63 @@ describe("a form whose blocks a device and HQ's server apply in opposite orders"
 				? [...outcome.claims.records()].map((one) => one.entry)
 				: outcome.findings.map((one) => one.code);
 		expect(entries).not.toContain(OPPOSITE);
+	});
+
+	// A fresh create at the form's root makes one case that every row of a
+	// repeat reaches, so a link-only change in one row stands ahead of the
+	// next row's update that sets the same link: the device keeps the later
+	// row's link until sync, HQ the earlier row's after it. The gate holds it
+	// as written (the 2026-12-08 ruling); no walk shows both results yet, so
+	// the reading names it not yet, as it does the same pair inside one row.
+	it("names the same pair across rows of a repeat over a root create not yet", async () => {
+		const ROOT_CREATE = testUuid("after-sync-root-create") as Uuid;
+		const ROW_UPDATE = testUuid("after-sync-row-update") as Uuid;
+		const ROW_LINK = testUuid("after-sync-row-link") as Uuid;
+		const link = {
+			identifier: "parent",
+			targetType: "visit",
+			target: { kind: "expression", expr: term(formField(MEMBER_NAME)) },
+			relationship: "child",
+		} as const;
+		const doc = survey([
+			{
+				uuid: ROOT_CREATE,
+				id: "household",
+				action: "create",
+				caseType: "visit",
+				target: { kind: "new" },
+				name: term(literal("Household")),
+			} as CaseOperation,
+			{
+				uuid: ROW_UPDATE,
+				id: "member_note",
+				action: "update",
+				caseType: "visit",
+				forEach: { repeat: MEMBERS },
+				target: { kind: "op", opUuid: ROOT_CREATE },
+				writes: [{ property: "note", value: term(formField(MEMBER_NAME)) }],
+				links: [link],
+			} as CaseOperation,
+			{
+				uuid: ROW_LINK,
+				id: "member_link",
+				action: "update",
+				caseType: "visit",
+				forEach: { repeat: MEMBERS },
+				target: { kind: "op", opUuid: ROOT_CREATE },
+				condition: eq(term(formField(MEMBER_NAME)), literal("Ana")),
+				links: [link],
+			} as CaseOperation,
+		]);
+		expect(
+			caseEffectOrderDifferences(doc, FORM)
+				.filter(({ acrossRows }) => acrossRows)
+				.map(({ kind, earlier, later }) => ({ kind, earlier, later })),
+		).toEqual([{ kind: "after-sync", earlier: ROW_LINK, later: ROW_UPDATE }]);
+		expect(validateCaseOperations(doc, FORM, MODULE)).toEqual([]);
+		const outcome = await readBack(doc);
+		if (outcome.kind === "read")
+			throw new Error("The reading held a form no walk shows.");
+		expect(outcome.findings.map((one) => one.code)).toContain(OPPOSITE);
 	});
 });
