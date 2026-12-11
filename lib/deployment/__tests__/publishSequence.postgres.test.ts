@@ -5732,23 +5732,31 @@ describe("named installations on a destination", () => {
 	it("says it needs the previous languages when the publication is behind a fold baseline nothing certified", async () => {
 		const uuid = installationUuid("language-horizon"),
 			key = uuid.replaceAll("-", "");
+		// Published with French, which the installation runs.
 		const doc = clinicVisitsDocument();
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: {},
+		};
 		doc.appSettings.installationProfiles = {
 			[uuid]: {
 				uuid,
 				name: "Field office",
-				languages: ["eng"],
+				languages: ["fra"],
 				requiresPracticeWorker: false,
 			},
 		};
 		await seed(doc);
 		const raw = (name: "source-shell" | "source-after-create-then-update") => ({
 			...retainedBodyJson(retainedPublishRead(name)),
-			langs: ["en"],
+			langs: ["en", "fr"],
 			build_profiles: {
 				[key]: {
 					name: "Field office",
-					langs: ["en"],
+					langs: ["fr"],
 					practice_mobile_worker_id: "",
 					doc_type: "BuildProfile",
 				},
@@ -5774,6 +5782,8 @@ describe("named installations on a destination", () => {
 						}
 					: published,
 			).toEqual({ origin: "push", behind: true, certified: false });
+			// Then the person moves the installation to English and removes
+			// French, which the installation keeps until its profile is edited.
 			const desired = await commitGuardedBatchProposal({
 				appId: APP,
 				expectedProjectId: PROJECT,
@@ -5782,20 +5792,16 @@ describe("named installations on a destination", () => {
 				kind: "autosave",
 				mutations: [
 					{
-						kind: "addLanguage",
-						language: { language: "spa" },
-						wireCode: "es",
-					},
-					{
 						kind: "setAppSettings",
 						settings: {
 							installationProfile: {
 								operation: "update",
 								uuid,
-								patch: { languages: ["spa"] },
+								patch: { languages: ["eng"] },
 							},
 						},
 					},
+					{ kind: "removeLanguage", code: "fra" },
 				],
 			});
 			const author = await managedPublisher(
