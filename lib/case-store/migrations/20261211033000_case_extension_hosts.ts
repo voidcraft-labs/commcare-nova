@@ -3,14 +3,14 @@ import { type Kysely, sql } from "kysely";
 /**
  * The extension edges of a host, found by the host.
  *
- * The restore closure walks DOWN from each live case to its open extensions
- * (`sql/compileRestoreScope.ts`), one lookup by `ancestor_id` per live case.
- * Postgres plans that lookup for any key, from the spread of `ancestor_id`
- * over every edge: where a few households hold most edges, a lookup by
- * `(ancestor_id, identifier)` looks as if it read most of the table, and
- * Postgres scans the table once per live case instead. This index holds only
- * the extension edges the walk reads, so a lookup through it is estimated
- * from them alone: a tenant whose edges are all children reads it as empty.
+ * Each round of the restore closure reads the extension edges that point to
+ * the cases it reached (`sql/compileRestoreScope.ts`), by `ancestor_id`.
+ * Postgres plans that read from the spread of `ancestor_id` over every edge:
+ * where a few households hold most edges, a read by `(ancestor_id,
+ * identifier)` looks as if it read most of the table for each case, and
+ * Postgres scans the table instead. This index holds only the extension edges
+ * the walk reads, so a read through it is estimated from them alone: a tenant
+ * whose edges are all children reads it as empty.
  *
  * `case_indices` is not the live case table, and the batch already holds every
  * case read for its length (`lib/case-store/CLAUDE.md`, migrations), so the

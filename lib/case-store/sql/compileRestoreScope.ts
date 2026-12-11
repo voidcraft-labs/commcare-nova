@@ -58,7 +58,10 @@ import {
 	type SelectQueryBuilder,
 	sql,
 } from "kysely";
-import { deviceCaseKeys } from "../postgres/deviceCaseRead";
+import {
+	type DeviceCaseKeys,
+	deviceCaseKeys,
+} from "../postgres/deviceCaseRead";
 import type { Database } from "./database";
 
 export interface RestoreScopeArgs {
@@ -86,8 +89,8 @@ export interface RestoreScopeArgs {
  */
 export interface RestoreScopeQuery {
 	/**
-	 * The same database, with the two CTEs attached to the next statement built
-	 * from it. Every existing filter, sort key, and join stays where it is.
+	 * The same database, with the closure's CTEs attached to the next statement
+	 * built from it. Every existing filter, sort key, and join stays where it is.
 	 */
 	readonly creator: Kysely<Database>;
 	/** Start a complete-device read with each live identity exactly once. */
@@ -129,38 +132,32 @@ export interface RestoreScopeQuery {
 }
 
 /**
- * The edges a hop reads, looked up from the case the hop starts at.
+ * The edges of each case of a walk's frontier (`k.id`), by the case's own id
+ * (`from`, the edge's `case_id`) or by the id the edges point to (`to`, its
+ * `ancestor_id`), as the next item of a `FROM` list that already holds
+ * `unnest(<frontier>) AS k(id)`.
  *
- * Every hop reads one case's edges by key, on the plain tables as over the
- * device overlay: a hop that joins the edge table instead leaves Postgres free
- * to plan it as a scan of the whole table (every tenant's edges) once per
- * case, or once per step of the walk, which is what it chose on a 3,000-case
- * restore (9 million rows read). A lookup that names its key in a correlated
- * `WHERE` stays a lookup only while Postgres cannot flatten it back into a
- * join, so it is fenced with `offset 0`; a lookup by `case_id` alone uses
- * `limit 1` instead, as `host` and `next_case` do.
- *
- * Over the submitted-device overlay (`postgres/deviceCaseRead.ts`)
- * `case_indices` and `cases` are views, a union of the table and the device's
- * own rows, and a key pushed into one reaches the table's index but scans the
- * whole patch. There each hop reads its rows through `DeviceCaseKeys`: the
- * table's rows by index and the device's by a key of the patch, so a hop
- * costs neither the tenant nor the patch.
+ * Over the plain tables it is a join on an equality an index leads with, so
+ * Postgres reads the frontier's edges by key, or, where it estimates the
+ * frontier reaches most of the table, scans the table once for the whole
+ * frontier. Over the submitted-device overlay (`postgres/deviceCaseRead.ts`)
+ * `case_indices` is a view, a union of the table and the device's own rows,
+ * and a key pushed into it reaches the table's index but scans the whole
+ * patch, so each id reads its rows through `DeviceCaseKeys`: the table's rows
+ * by index and the device's by a key of the patch.
  */
-function edgesOf<QB extends { offset: (offset: number) => QB }>(query: QB): QB {
-	return query.offset(0);
-}
-
-/** The source a hop reads, named as the plain table and alias it stands for:
- * over the overlay the relation of the overlay's rows with the hop's key, which
- * holds the same columns, so the hop's own conditions read the same either way
- * (the key's condition is then already true). */
-function keyedSource<Source extends string>(
-	source: Source,
+function frontierEdges(
+	keys: DeviceCaseKeys | undefined,
 	alias: string,
-	keyed: RawBuilder<unknown> | undefined,
-): Source {
-	return keyed === undefined ? source : (keyed.as(alias) as unknown as Source);
+	direction: "from" | "to",
+): RawBuilder<unknown> {
+	const id = sql.ref<string>("k.id");
+	if (keys === undefined)
+		return sql`JOIN case_indices AS ${sql.id(alias)} ON ${sql.ref(
+			`${alias}.${direction === "from" ? "case_id" : "ancestor_id"}`,
+		)} = ${id}`;
+	const keyed = direction === "from" ? keys.edgesFrom(id) : keys.edgesTo(id);
+	return sql`CROSS JOIN LATERAL ${keyed} AS ${sql.id(alias)}`;
 }
 
 /**
@@ -247,265 +244,177 @@ function buildLiveCaseScope(
 	seed: { column: "seed.case_id" | "seed.owner_id"; values: readonly string[] },
 ): RestoreScopeQuery {
 	const keys = deviceCaseKeys(db);
+	const ref = (column: string) => sql.ref(column);
+	/** A case of the tenant the closure may hold. */
+	const heldCase = (alias: string) =>
+		sql`${ref(`${alias}.app_id`)} = ${appId} AND ${ref(`${alias}.project_id`)} = ${projectId}${
+			withoutWorkerProfileRecords === true
+				? sql` AND ${ref(`${alias}.worker_profile_origin_id`)} IS NULL`
+				: sql``
+		}`;
+	const isOpen = (alias: string) =>
+		sql<boolean>`${ref(`${alias}.status`)} IS DISTINCT FROM ${CLOSED}`;
+	/**
+	 * The case `key` names, if the closure may hold it, as the next item of a
+	 * `FROM` list. Looked up per row, never joined: as a join the planner may
+	 * pair the walk with the tenant's `cases` before it reaches the edge, a
+	 * cross product it costs as cheap whenever the `(app_id, project_id)`
+	 * estimate is small, as it is before a tenant's new rows are analyzed.
+	 * `limit 1` trims nothing, because `case_id` is the key; it is what stops
+	 * Postgres flattening the lookup back into that join.
+	 */
+	const caseNamed = (alias: string, key: RawBuilder<string>) => sql`
+		CROSS JOIN LATERAL (
+			SELECT found.case_id, found.status
+			FROM ${keys === undefined ? sql`cases` : keys.caseWithId(key)} AS found
+			WHERE found.case_id = ${key} AND ${heldCase("found")}
+			LIMIT 1
+		) AS ${sql.id(alias)}`;
+	const seedValues = sql`${seed.values}::text[]`;
+
 	const scoped = db
-		.withRecursive("avail(case_id, is_open)", (qb) =>
-			qb
-				// Restore supplies the worker's open cases. Search supplies its
-				// selected IDs, including closed explicit related records.
-				.selectFrom("cases as seed")
-				.select((eb) => ["seed.case_id", eb.lit<boolean>(true).as("is_open")])
-				.where("seed.app_id", "=", appId)
-				.where("seed.project_id", "=", projectId)
-				.$if(withoutWorkerProfileRecords === true, (query) =>
-					query.where("seed.worker_profile_origin_id", "is", null),
-				)
-				.$if(seed.column === "seed.owner_id", (owned) =>
-					owned.where("seed.status", "is distinct from", CLOSED),
-				)
-				.where(
-					sql<boolean>`${sql.ref(seed.column)} = any(${seed.values}::text[])`,
-				)
-				// Walk UP extension edges toward the host, carrying whether each
-				// host is itself open. The walk continues only FROM an open row,
-				// which is what makes a closed host terminate the chain rather than
-				// relay availability past itself.
-				//
-				// `union`, never `unionAll`: two hosts of one extension make the
-				// graph a diamond, and only the distinct union terminates.
-				//
-				// Each hop is a lookup of the row's own edges by key (`edgesOf`).
-				.union((eb) =>
-					eb
-						.selectFrom("avail")
-						.innerJoinLateral(
-							(lateral) =>
-								edgesOf(
-									lateral
-										.selectFrom(
-											keyedSource(
-												"case_indices as ci",
-												"ci",
-												keys?.edgesFrom(sql.ref("avail.case_id")),
-											),
-										)
-										.select("ci.ancestor_id")
-										.whereRef("ci.case_id", "=", "avail.case_id")
-										.where("ci.depth", "=", 1)
-										.where("ci.relationship", "=", "extension"),
-								).as("ci"),
-							(join) => join.onTrue(),
-						)
-						.innerJoinLateral(
-							(lateral) =>
-								lateral
-									.selectFrom(
-										keyedSource(
-											"cases as host",
-											"host",
-											keys?.caseWithId(sql.ref("ci.ancestor_id")),
-										),
-									)
-									.select(["host.case_id", "host.status"])
-									.whereRef("host.case_id", "=", "ci.ancestor_id")
-									.where("host.app_id", "=", appId)
-									.where("host.project_id", "=", projectId)
-									.$if(withoutWorkerProfileRecords === true, (query) =>
-										query.where("host.worker_profile_origin_id", "is", null),
-									)
-									// `case_id` is the key; the limit keeps the lookup
-									// from being flattened back into a join (`edgesOf`).
-									.limit(1)
-									.as("host"),
-							(join) => join.onTrue(),
-						)
-						.select((inner) => [
-							"host.case_id",
-							inner("host.status", "is distinct from", CLOSED)
-								.$castTo<boolean>()
-								.as("is_open"),
-						])
-						.where("avail.is_open", "=", true),
-				),
+		// `avail`: the seeds, then each host reached by walking UP extension
+		// edges, with whether it is open. Restore seeds with the worker's open
+		// cases, Search with its selected IDs, including closed explicit related
+		// records, which it treats as open. The walk continues only FROM an open
+		// case, which is what makes a closed host end the chain rather than
+		// relay availability past itself.
+		//
+		// The walk runs round by round, as HQ's own `livequery` does: each round
+		// holds the cases it reached in an array (`frontier`) and reads all of
+		// their edges at once, and the cases reached so far are the keys of
+		// `reached`, which no later round reaches again, so the walk ends on any
+		// graph. A walk that read edges once per reached case would be planned
+		// from Postgres's estimate of a recursive query, ten times its first
+		// round at each level: either as a lookup whose estimated cost crosses
+		// the JIT thresholds of a small restore, or, left free, as a scan of
+		// the edge table once per case.
+		.withRecursive(
+			"avail_walk(step, frontier, reached)",
+			() => sql<{ step: number; frontier: string[]; reached: unknown }>`(
+				SELECT 0,
+					coalesce(array_agg(seed.case_id), '{}'::text[]),
+					coalesce(jsonb_object_agg(seed.case_id, true), '{}'::jsonb)
+				FROM cases AS seed
+				WHERE ${heldCase("seed")}
+					${seed.column === "seed.owner_id" ? sql`AND ${isOpen("seed")}` : sql``}
+					AND ${ref(seed.column)} = any(${seedValues})
+				UNION ALL
+				SELECT walk.step + 1,
+					coalesce(found.frontier, '{}'::text[]),
+					walk.reached || coalesce(found.added, '{}'::jsonb)
+				FROM avail_walk AS walk
+				CROSS JOIN LATERAL (
+					SELECT array_agg(host.case_id) FILTER (WHERE ${isOpen("host")}) AS frontier,
+						jsonb_object_agg(host.case_id, ${isOpen("host")}) AS added
+					FROM (
+						SELECT DISTINCT ci.ancestor_id
+						FROM unnest(walk.frontier) AS k(id)
+						${frontierEdges(keys, "ci", "from")}
+						WHERE ci.depth = 1 AND ci.relationship = 'extension'
+					) AS edge
+					${caseNamed("host", sql.ref("edge.ancestor_id"))}
+					WHERE NOT (walk.reached ? host.case_id)
+				) AS found
+				WHERE cardinality(walk.frontier) > 0
+			)`,
 		)
-		.withRecursive("live(case_id)", (qb) =>
-			qb
-				// Seed: available cases that are open and NOT extension cases —
-				// HQ's `enliven open roots` pass, both of its loops at once. An
-				// owned case with any child edge is already not-an-extension, and a
-				// host reached at one or more hops is precisely
-				// `has_live_extension`.
-				.selectFrom("avail")
-				.select("avail.case_id")
-				.where("avail.is_open", "=", true)
-				.where((eb) =>
-					eb.not(
-						eb.exists(
-							// `is_extension` is "has an extension edge AND no child
-							// edge", so a case is NOT an extension exactly when this
-							// aggregate finds no row: `bool_and` over zero edges is
-							// NULL (a case with no index is not an extension), false
-							// as soon as one edge is a child, and true only when
-							// every edge is an extension.
-							//
-							// **The aggregate is load-bearing, not a style choice.**
-							// Written as two plain `EXISTS` probes the same rule reads
-							// more directly, and Postgres then lifts each one into a
-							// hashed semi-join over the WHOLE tenant's `case_indices`
-							// ⋈ `cases` — measured at ~110 ms of a ~210 ms statement
-							// on a 50k-case tenant whose restore held 54 cases, and
-							// flat in the size of the restore. A subquery carrying an
-							// aggregate cannot be pulled up, so this one stays a
-							// correlated probe: a handful of index rows per available
-							// case.
-							//
-							// The join to `cases` is what makes a dangling or
-							// cross-tenant edge unable to answer the question.
-							eb
-								.selectFrom(
-									keyedSource(
-										"case_indices as probe",
-										"probe",
-										keys?.edgesFrom(sql.ref("avail.case_id")),
-									),
-								)
-								// Resolve the real edge before its far endpoint. Without
-								// this boundary an unanalyzed new tenant can scan all
-								// its cases once per seed even when it has no edges.
-								.innerJoinLateral(
-									(qb) =>
-										qb
-											.selectFrom(
-												keyedSource(
-													"cases as far",
-													"far",
-													keys?.caseWithId(sql.ref("probe.ancestor_id")),
-												),
-											)
-											.select(["far.app_id", "far.project_id"])
-											.whereRef("far.case_id", "=", "probe.ancestor_id")
-											.limit(1)
-											.as("probe_far"),
-									(join) =>
-										join
-											.on("probe_far.app_id", "=", appId)
-											.on("probe_far.project_id", "=", projectId),
-								)
-								.select((probe) => probe.lit(1).as("is_extension_case"))
-								.whereRef("probe.case_id", "=", "avail.case_id")
-								.where("probe.depth", "=", 1)
-								.having((probe) =>
-									probe.fn
-										.agg<boolean>("bool_and", [
-											probe("probe.relationship", "=", "extension"),
-										])
-										.$castTo<boolean>(),
-								),
-						),
-					),
-				)
-				// Propagation: a live case steps UP any of its own edges to the
-				// parent or host, and DOWN an extension edge to the extension.
-				// The two directions are two arms of one lookup, each an
-				// equality on the column an index leads with (`case_id` up,
-				// `ancestor_id` down), because Postgres allows the recursive name
-				// exactly once in the recursive term. One lookup with an OR
-				// across the two columns is no key: Postgres may plan it as a
-				// scan of the edge table per live case (`edgesOf`).
-				.union((eb) =>
-					eb
-						.selectFrom("live")
-						.innerJoinLateral(
-							(lateral) =>
-								edgesOf(
-									lateral
-										.selectFrom(
-											keyedSource(
-												"case_indices as up",
-												"up",
-												keys?.edgesFrom(sql.ref("live.case_id")),
-											),
-										)
-										.select((up) => [
-											up.ref("up.ancestor_id").as("next_id"),
-											up.lit(true).$castTo<boolean>().as("upward"),
-										])
-										.whereRef("up.case_id", "=", "live.case_id")
-										.where("up.depth", "=", 1)
-										.unionAll((arm) =>
-											arm
-												.selectFrom(
-													keyedSource(
-														"case_indices as down",
-														"down",
-														keys?.edgesTo(sql.ref("live.case_id")),
-													),
-												)
-												.select((down) => [
-													down.ref("down.case_id").as("next_id"),
-													down.lit(false).$castTo<boolean>().as("upward"),
-												])
-												.where(
-													"down.ancestor_id",
-													"=",
-													sql.ref<string>("live.case_id"),
-												)
-												.where("down.depth", "=", 1)
-												.where("down.relationship", "=", "extension"),
-										),
-								).as("hop"),
-							(join) => join.onTrue(),
-						)
-						// The next case is looked up per edge, never joined. As a
-						// join, the planner may pair the worktable with the tenant's
-						// `cases` before it reaches the edge: a cross product it costs
-						// as cheap whenever the `(app_id, project_id)` estimate is
-						// small, as it is before a tenant's new rows are analyzed,
-						// and which grows with the square of an edgeless restore. As
-						// a LATERAL lookup it can only run once the edge is known.
-						// `limit 1` trims nothing, because `case_id` is the key; it
-						// is what stops Postgres flattening the lookup back into
-						// that join.
-						.innerJoinLateral(
-							(lateral) =>
-								lateral
-									.selectFrom(
-										keyedSource(
-											"cases as next_case",
-											"next_case",
-											keys?.caseWithId(sql.ref("hop.next_id")),
-										),
-									)
-									.select(["next_case.case_id", "next_case.status"])
-									.whereRef("next_case.case_id", "=", "hop.next_id")
-									.where("next_case.app_id", "=", appId)
-									.where("next_case.project_id", "=", projectId)
-									.$if(withoutWorkerProfileRecords === true, (query) =>
-										query.where(
-											"next_case.worker_profile_origin_id",
-											"is",
-											null,
-										),
-									)
-									.limit(1)
-									.as("nxt"),
-							(join) => join.onTrue(),
-						)
-						.select("nxt.case_id")
-						.where((inner) =>
-							inner.or([
-								// Upward is unconditional: a live child pulls in its
-								// parent and a live extension pulls in its host even when
-								// that ancestor is closed.
-								inner("hop.upward", "=", true),
-								// HQ treats every explicit search seed as open for
-								// traversal. Other extension rows must really be open.
-								inner("nxt.status", "is distinct from", CLOSED),
-								...(seed.column === "seed.case_id"
-									? [sql<boolean>`nxt.case_id = any(${seed.values}::text[])`]
-									: []),
-							]),
-						),
-				),
+		// `live`: the available open cases that are NOT extension cases (HQ's
+		// `enliven open roots` pass, both of its loops at once: an owned case
+		// with any child edge is already not-an-extension, and a host reached at
+		// one or more hops is precisely `has_live_extension`), then, round by
+		// round, every case a live case steps to.
+		//
+		// `is_extension` is "has an extension edge AND no child edge", so a case
+		// is NOT an extension exactly when the aggregate below finds no row:
+		// `bool_and` over zero edges is NULL (a case with no index is not an
+		// extension), false as soon as one edge is a child, and true only when
+		// every edge is an extension. **The aggregate is load-bearing, not a
+		// style choice.** Written as two plain `EXISTS` probes the same rule
+		// reads more directly, and Postgres then lifts each one into a hashed
+		// semi-join over the WHOLE tenant's `case_indices` joined to `cases`
+		// (measured at ~110 ms of a ~210 ms statement on a 50k-case tenant
+		// whose restore held 54 cases). A subquery carrying an aggregate cannot
+		// be pulled up, so this one stays a correlated probe: a handful of index
+		// rows per available case. The far case is read before its tenant is
+		// tested, so a dangling or cross-tenant edge cannot answer the question,
+		// and an unanalyzed new tenant cannot scan all its cases once per seed.
+		//
+		// A live case steps UP any of its own edges to its parent or host,
+		// whatever the ancestor's status, and DOWN an extension edge to an open
+		// extension (or, for Search, to one of its seeds): two reads of the
+		// frontier's edges, each an equality an index leads with, as HQ's
+		// `get_related_indices` reads the same two directions. One read with an
+		// OR across `case_id` and `ancestor_id` is no key for either index.
+		.withRecursive(
+			"live_walk(step, frontier, reached)",
+			() => sql<{ step: number; frontier: string[]; reached: unknown }>`(
+				SELECT 0,
+					coalesce(array_agg(avail.key), '{}'::text[]),
+					coalesce(jsonb_object_agg(avail.key, true), '{}'::jsonb)
+				FROM (SELECT reached FROM avail_walk ORDER BY step DESC LIMIT 1) AS last
+				CROSS JOIN LATERAL jsonb_each(last.reached) AS avail(key, value)
+				WHERE avail.value = 'true'::jsonb
+					AND NOT EXISTS (
+						SELECT 1
+						FROM ${keys === undefined ? sql`case_indices` : keys.edgesFrom(sql.ref("avail.key"))} AS probe
+						CROSS JOIN LATERAL (
+							SELECT far.app_id, far.project_id
+							FROM ${keys === undefined ? sql`cases` : keys.caseWithId(sql.ref("probe.ancestor_id"))} AS far
+							WHERE far.case_id = probe.ancestor_id
+							LIMIT 1
+						) AS probe_far
+						WHERE probe.case_id = avail.key AND probe.depth = 1
+							AND probe_far.app_id = ${appId} AND probe_far.project_id = ${projectId}
+						HAVING bool_and(probe.relationship = 'extension')
+					)
+				UNION ALL
+				SELECT walk.step + 1,
+					coalesce(found.frontier, '{}'::text[]),
+					walk.reached || coalesce(found.added, '{}'::jsonb)
+				FROM live_walk AS walk
+				CROSS JOIN LATERAL (
+					SELECT array_agg(nxt.case_id) AS frontier,
+						jsonb_object_agg(nxt.case_id, true) AS added
+					FROM (
+						SELECT step.next_id, bool_or(step.upward) AS upward
+						FROM (
+							SELECT up.ancestor_id AS next_id, true AS upward
+							FROM unnest(walk.frontier) AS k(id)
+							${frontierEdges(keys, "up", "from")}
+							WHERE up.depth = 1
+							UNION ALL
+							SELECT down.case_id AS next_id, false AS upward
+							FROM unnest(walk.frontier) AS k(id)
+							${frontierEdges(keys, "down", "to")}
+							WHERE down.depth = 1 AND down.relationship = 'extension'
+						) AS step
+						GROUP BY step.next_id
+					) AS hop
+					${caseNamed("nxt", sql.ref("hop.next_id"))}
+					WHERE (hop.upward OR ${isOpen("nxt")}${
+						seed.column === "seed.case_id"
+							? sql` OR nxt.case_id = any(${seedValues})`
+							: sql``
+					})
+						AND NOT (walk.reached ? nxt.case_id)
+				) AS found
+				WHERE cardinality(walk.frontier) > 0
+			)`,
+		)
+		// The closure: the cases the last round had reached, as the keys of one
+		// object and as rows.
+		.with(
+			"live_reached(keys)",
+			() => sql<{ keys: unknown }>`(
+				SELECT reached FROM live_walk ORDER BY step DESC LIMIT 1
+			)`,
+		)
+		.with(
+			"live(case_id)",
+			() => sql<{ case_id: string }>`(
+				SELECT jsonb_object_keys(keys) FROM live_reached
+			)`,
 		);
 
 	// Built off the PLAIN database, never off `scoped`.
@@ -527,11 +436,7 @@ function buildLiveCaseScope(
 		.selectFrom("live")
 		.select("live.case_id");
 
-	const closureKeys = (
-		db as unknown as Kysely<Database & { live: { case_id: string } }>
-	)
-		.selectFrom("live")
-		.select(sql`jsonb_object_agg(live.case_id, true)`.as("keys"));
+	const closureKeys = sql`(SELECT keys FROM live_reached)`;
 
 	return {
 		creator: scoped as unknown as Kysely<Database>,
@@ -544,13 +449,13 @@ function buildLiveCaseScope(
 					where: (column: string, op: "in", value: unknown) => QB;
 				}
 			).where(`${casesAlias}.case_id`, "in", membership),
-		// The closure's ids as the keys of one object, built once for the
+		// The closure's ids as the keys of one object, read once for the
 		// statement (it reads nothing of the row), so each row's test is a key
 		// lookup. A membership Postgres may run as a join or as a subplan it
 		// does not hash scans the closure once per row instead.
 		restrictEachRow: <QB>(qb: QB, casesAlias: string): QB =>
 			(qb as { where: (condition: RawBuilder<boolean>) => QB }).where(
-				sql<boolean>`(${closureKeys}) ? ${sql.ref(`${casesAlias}.case_id`)}`,
+				sql<boolean>`${closureKeys} ? ${sql.ref(`${casesAlias}.case_id`)}`,
 			),
 		holds: (casesAlias: string) =>
 			sql<boolean>`${sql.ref(`${casesAlias}.case_id`)} in (${membership})`,
