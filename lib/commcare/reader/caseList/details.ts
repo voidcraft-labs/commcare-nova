@@ -65,20 +65,24 @@ import { recordFromEntries } from "@/lib/domain/records";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import {
+	caseListLookupScopes,
+	lastLookupExtraByName,
+	lookupArgumentsReadSession,
+	lookupSendsPlainText,
+	lookupSessionUnloaded,
+} from "../../hq/lookupArgumentSession";
+import {
 	reachableLookupSuiteSources,
 	sharedSources,
-	suiteLookupScope,
 } from "../../hq/suiteDetailSources";
 import { emptyShortListColumns } from "../../hqJson/caseList";
 import { hqXPath, hqXPathText } from "../../hqJson/xpath";
 import {
-	isLegacyLookupProject,
 	lookupCaseKeyWire,
 	lookupEvaluateExtrasControl,
 } from "../../suite/case-list/deviceLookup";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import type { FormSyntax } from "../../xpath/formSyntax";
-import { alwaysReadLookupInstances } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
 import { sessionContextPath } from "../../xpath/wire/fromExpression";
@@ -593,32 +597,6 @@ const LOOKUP_WITH_WORKER_EXTRA = defineClaims("caseList.details.workerLookup", {
 	),
 });
 
-function lastLookupExtraByName(
-	extras: readonly unknown[],
-): Map<string, number> {
-	const last = new Map<string, number>();
-	extras.forEach((extra, index) => {
-		if (isJsonObject(extra) && typeof extra.key === "string")
-			last.set(extra.key, index);
-	});
-	return last;
-}
-
-function lookupSendsPlainText(
-	ctx: ReadContext,
-	extras: readonly unknown[],
-): boolean {
-	if (!isLegacyLookupProject(ctx.input.target.domain)) return false;
-	const index = lastLookupExtraByName(extras).get(
-		lookupEvaluateExtrasControl.key,
-	);
-	const control = index === undefined ? undefined : extras[index];
-	return (
-		!isJsonObject(control) ||
-		control.value !== lookupEvaluateExtrasControl.value
-	);
-}
-
 /** Android evaluates the extra when it creates the list's click listener.
  * A relative child path needs a main instance, which the list session
  * has not got. Keep more complex expressions under the general refusal. */
@@ -650,46 +628,26 @@ function lookupHasPlainRelativeExtra(extras: unknown[]): boolean {
 }
 
 function caseListLookupScopeIds(module: DraftModule): readonly string[] {
-	return [
-		suiteLookupScope(`m${module.index}_case_short`),
-		suiteLookupScope(`m${module.index}_search_short`),
-	];
+	return caseListLookupScopes(module.index);
 }
 
 /** HQ does not scan a callout argument to add its instances to the suite.
  * Observe the routes into this list and use the declaration another feature
- * made there, where it exists. An unobserved route is not a native refusal. */
+ * made there, where it exists. An unobserved route is not a native refusal
+ * (`hq/lookupArgumentSession.ts`, which the commit gate asks of Nova's own
+ * build). */
 function lookupSessionIsMissing(
 	ctx: ReadContext,
 	module: DraftModule,
 	extras: unknown,
 ): boolean {
-	if (!Array.isArray(extras) || lookupSendsPlainText(ctx, extras)) return false;
-	const last = lastLookupExtraByName(extras);
-	const readsSession = extras.some((extra, index) => {
-		if (
-			!isJsonObject(extra) ||
-			typeof extra.key !== "string" ||
-			extra.key === lookupEvaluateExtrasControl.key ||
-			last.get(extra.key) !== index ||
-			typeof extra.value !== "string"
-		)
-			return false;
-		const syntax = sharedFormSyntax(extra.value);
-		return (
-			syntax.ok &&
-			syntax.node !== undefined &&
-			alwaysReadLookupInstances(syntax.node).has("commcaresession")
-		);
-	});
-	if (!readsSession) return false;
-	const scopes = caseListLookupScopeIds(module);
-	ctx.input.observeSuiteDetail?.(scopes, "commcaresession");
-	return (
-		reachableLookupSuiteSources(ctx.input.suiteDetails, scopes)?.get(
-			"commcaresession",
-		) === null
+	if (!lookupArgumentsReadSession(extras, ctx.input.target.domain))
+		return false;
+	ctx.input.observeSuiteDetail?.(
+		caseListLookupScopeIds(module),
+		"commcaresession",
 	);
+	return lookupSessionUnloaded(ctx.input.suiteDetails, module.index);
 }
 
 const workerExtraText = CASE_LIST_LOOKUP_WORKER_FIELDS.map((field) => ({
@@ -814,7 +772,7 @@ function lookupResultTextProperty(
 	return property.success ? property.data : undefined;
 }
 
-type LookupResultKey = Pick<
+export type LookupResultKey = Pick<
 	CaseListDeviceLookup,
 	"resultProperty" | "resultKeyAffixes"
 >;
@@ -835,7 +793,10 @@ function directLookupResultKey(
 	return resultProperty === undefined ? undefined : { resultProperty };
 }
 
-function lookupResultKey(template: string): LookupResultKey | undefined {
+/** The compact result key a stored `lookup_field_template` spells: the
+ *  case's id, one text property of the row, either between fixed texts;
+ *  undefined for any other formula. */
+export function lookupResultKey(template: string): LookupResultKey | undefined {
 	const parsed = sharedFormSyntax(template);
 	if (!parsed.ok) return undefined;
 	let { node } = parsed;
@@ -902,7 +863,10 @@ function textDeviceLookup(
 		!Array.isArray(rawResponses)
 	)
 		return undefined;
-	const sendsPlainText = lookupSendsPlainText(ctx, rawExtras);
+	const sendsPlainText = lookupSendsPlainText(
+		rawExtras,
+		ctx.input.target.domain,
+	);
 	if (!sendsPlainText && lookupHasPlainRelativeExtra(rawExtras))
 		return undefined;
 	const extras: DeviceLookupExtra[] = [];
@@ -2253,7 +2217,7 @@ function readDetailKeys(
 				!unready &&
 				typeof detail.peek("lookup_action") === "string" &&
 				typeof detail.peek("lookup_name") === "string" &&
-				!lookupSendsPlainText(ctx, extras) &&
+				!lookupSendsPlainText(extras, ctx.input.target.domain) &&
 				lookupHasPlainRelativeExtra(extras);
 			let cause: Claim<"refuse">;
 			if (unready) {
