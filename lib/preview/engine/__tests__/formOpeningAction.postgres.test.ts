@@ -5088,13 +5088,17 @@ it.each([
 			/* HQ's replacement parent list keeps only Cedar
 			 * (`case_name = 'Cedar'`): Web Apps walks the chosen parent again
 			 * and answers "Could not select case" for Maple. The other lists
-			 * keep it, and Maple holds no chosen member. */
+			 * keep it, and Maple holds no chosen member. The worker chose
+			 * Maple on the listing menu's parent screen, which lists the
+			 * source's households, and chooses there again on the way to the
+			 * listing menu's own list (`laterLists`). */
 			authored
 				? {
 						kind: "record-not-selectable",
 						filterDraws: false,
 						refused: "parent",
 						menu: chosenParent,
+						laterLists: [module],
 					}
 				: { kind: "record-unavailable" },
 		);

@@ -90,6 +90,10 @@ import { CaseListRegistrationRefusal } from "./CaseListRegistrationRefusal";
 import { CaseListScreen } from "./CaseListScreen";
 import { FormScreen } from "./FormScreen";
 import { FORM_PRIMARY_ACTION_CLS } from "./formActionButtonStyles";
+import {
+	previewEarlierListAgain,
+	previewListsChosenAfter,
+} from "./moduleScreenNavigation";
 
 type Screen = Extract<PreviewScreen, { type: "form" }>;
 interface FormEntryScreenProps {
@@ -771,7 +775,9 @@ function ConfiguredFormEntry({
 		/* Back to the list the refused record was chosen on: a form step's
 		 * list where the worker chose it inside the form, the earlier list
 		 * with that choice and every choice made under it dropped where a
-		 * parent was refused, and the form's own list otherwise. */
+		 * parent was refused, asking for its case again on the way to this
+		 * form (`moduleScreenNavigation.ts::previewEarlierListAgain`), and the
+		 * form's own list otherwise. */
 		const chooseAnother = () => {
 			if (refused?.refused === "form-step") {
 				if (choiceFailure) setChoiceFailure(undefined);
@@ -792,10 +798,20 @@ function ConfiguredFormEntry({
 				))
 					setMenuSelection(below, undefined);
 			}
-			const back =
-				refused && earlier
-					? previewSearchAgainReturn(caseTarget, formLocation, refused.menu)
-					: previewCaseListReturn(caseTarget, formLocation);
+			if (refused && earlier) {
+				const again = previewEarlierListAgain({
+					target: caseTarget,
+					form: formLocation,
+					list: refused.menu,
+					laterLists: "laterLists" in refused ? refused.laterLists : [],
+					opensOnChosenCase: (bound?.length ?? 0) > 0,
+				});
+				setTarget(again.target);
+				session.getState().setPreviewParentCaseRequest(again.request);
+				navigate.replace(again.location);
+				return;
+			}
+			const back = previewCaseListReturn(caseTarget, formLocation);
 			setTarget(back.target);
 			navigate.replace({ kind: "cases", moduleUuid: back.moduleUuid });
 		};
@@ -863,9 +879,34 @@ function ConfiguredFormEntry({
 					onClick={() => {
 						if (searchAgain) setSearchState(failure.menu, manualSearch());
 						setSelectedCase(undefined);
+						const caseTarget = session.getState().previewCaseTarget;
+						const formLocation = {
+							moduleUuid: screen.moduleUuid,
+							formUuid: screen.formUuid,
+						};
+						/* A Search run on an earlier list on the way to this form
+						 * is run there again as that list asked for its case. */
+						const laterLists = previewListsChosenAfter(
+							menuSource.doc,
+							screen.moduleUuid,
+							failure.menu,
+						);
+						if (laterLists !== undefined) {
+							const again = previewEarlierListAgain({
+								target: caseTarget,
+								form: formLocation,
+								list: failure.menu,
+								laterLists,
+								opensOnChosenCase: (bound?.length ?? 0) > 0,
+							});
+							setTarget(again.target);
+							session.getState().setPreviewParentCaseRequest(again.request);
+							navigate.replace(again.location);
+							return;
+						}
 						const back = previewSearchAgainReturn(
-							session.getState().previewCaseTarget,
-							{ moduleUuid: screen.moduleUuid, formUuid: screen.formUuid },
+							caseTarget,
+							formLocation,
 							failure.menu,
 						);
 						setTarget(back.target);

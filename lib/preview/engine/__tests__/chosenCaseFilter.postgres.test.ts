@@ -319,7 +319,7 @@ async function openUnderChosenParent(
 		},
 		device,
 	);
-	return { opening, list: households };
+	return { opening, list: households, laterLists: [module] };
 }
 
 it.each([
@@ -351,6 +351,7 @@ it.each([
 				...webApps,
 				refused: "parent",
 				menu: webAppsOpening.list,
+				laterLists: webAppsOpening.laterLists,
 			});
 		if (android.kind === "opening")
 			expect(androidOpening.opening.kind).toBe("opening");
