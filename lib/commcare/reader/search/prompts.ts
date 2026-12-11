@@ -698,6 +698,11 @@ export interface PromptReading {
 		readonly check: JsonCursor;
 		readonly whole: PendingExpression;
 		readonly texts: Readonly<Record<string, string>>;
+		/** The catalog key of the guard whose sentence the message names. */
+		readonly key: string;
+		/** Records the text Nova prints for the check: `asTold`, the message apart from the
+		 *  guard's sentence joined after it; otherwise the whole stored message. */
+		readonly recordText: (asTold: boolean) => void;
 	};
 	readonly canonicalReceiver?: string;
 	/** The provisional entry written into the draft. */
@@ -3127,32 +3132,39 @@ function readPrompt(
 		if (validationRead !== undefined)
 			claimText(first, "text", textClaim, validationRead);
 		const whole = validationRead?.held;
-		respelled(
-			first,
-			"text",
-			textClaim.entry,
-			whole !== undefined &&
-				validation.kind === "checked" &&
-				(validation.workersSeeAnother || validationShownBlank)
-				? { ...whole, workersSeeAnother: true }
-				: whole,
-		);
+		// The record of the text Nova prints: the message as told apart from the guard's sentence
+		// (where a space it lost there is one a worker meets), or the whole stored message.
+		const recordText = (asTold: boolean) =>
+			respelled(
+				first,
+				"text",
+				textClaim.entry,
+				whole !== undefined &&
+					validation.kind === "checked" &&
+					((asTold && validation.workersSeeAnother) || validationShownBlank)
+					? { ...whole, workersSeeAnother: true }
+					: whole,
+			);
 		const storedTest = first.peek("test");
-		if (validation.kind === "guard" || validation.told) {
-			if (typeof storedTest === "string")
-				toldGuard = {
-					check: first,
-					whole: registration(
-						"search_input_validation_rule",
-						storedTest,
-						{ json: first, key: "test" },
-						"no-dots",
-						"schema:Assertion.test",
-					),
-					texts: validationRead?.texts ?? NO_ENTRIES,
-				};
-			else if (validation.kind === "guard")
-				first.derived("test", P.validationGuard);
+		const guardKey =
+			validation.kind === "guard" ? validation.key : validation.toldKey;
+		if (guardKey !== undefined && typeof storedTest === "string")
+			toldGuard = {
+				check: first,
+				whole: registration(
+					"search_input_validation_rule",
+					storedTest,
+					{ json: first, key: "test" },
+					"no-dots",
+					"schema:Assertion.test",
+				),
+				texts: validationRead?.texts ?? NO_ENTRIES,
+				key: guardKey,
+				recordText,
+			};
+		else {
+			recordText(true);
+			if (validation.kind === "guard") first.derived("test", P.validationGuard);
 		}
 		if (validation.kind === "checked") {
 			if (validation.rule !== undefined) {
@@ -3416,7 +3428,7 @@ function claimText(
  *  it holds one) with each language's message as HQ's build shows it, less the guard's sentence
  *  where the stored check joins the guard after it. */
 type ValidationReading =
-	| { readonly kind: "guard" }
+	| { readonly kind: "guard"; readonly key: string }
 	| {
 			readonly kind: "checked";
 			readonly rule?: string;
@@ -3431,10 +3443,10 @@ type ValidationReading =
 			 *  the rule is the whole stored test, and the settle tells by its structure
 			 *  (`settings.ts::settleUntoldChecks`). */
 			readonly untold: boolean;
-			/** A message told the guard's sentence after the rule's, so `rule` is the test before
-			 *  its last conjunct. The settle keeps that split only where Nova's publish guards the
-			 *  field (`index.ts::settleToldChecks`). */
-			readonly told: boolean;
+			/** Where a message told a guard's sentence after the rule's, that guard's catalog key:
+			 *  `rule` is the test before its last conjunct. The settle keeps that split only where
+			 *  Nova's publish joins that guard to the field (`index.ts::settleToldChecks`). */
+			readonly toldKey?: string;
 	  };
 
 /** `stored`, a prompt's first validation, as `ValidationReading`, over `text`, its text in each
@@ -3452,7 +3464,7 @@ function readValidation(
 	);
 	if (authored.kind === "guard") {
 		guardTexts(ctx);
-		return { kind: "guard" };
+		return { kind: "guard", key: authored.guard.key };
 	}
 	const guarded =
 		authored.kind === "whole"
@@ -3482,7 +3494,7 @@ function readValidation(
 		held,
 		workersSeeAnother,
 		untold: authored.kind === "whole",
-		told: authored.kind === "split",
+		...(authored.kind === "split" && { toldKey: authored.guard.key }),
 	};
 }
 

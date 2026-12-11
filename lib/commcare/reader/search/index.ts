@@ -119,6 +119,7 @@ import {
 } from "./rows";
 import {
 	claimUndeclaredSearchKeys,
+	guardEnding,
 	holdsText,
 	hqAutoSelects,
 	ownersWithoutClauseRegistration,
@@ -1866,72 +1867,146 @@ function settleEachSearch(ctx: ReadContext, app: DraftApp): void {
 		if (!reading.usesProjectSearch) fieldsOverAnotherType(ctx, reading);
 		placed.push(reading);
 	}
-	settleToldChecks(ctx, placed);
-	settleUntoldChecks(ctx, placed);
-	for (const reading of placed)
+	const settled = settleToldChecks(ctx, placed);
+	settleUntoldChecks(ctx, settled);
+	for (const reading of settled)
 		settleSearchSettings(ctx, reading.module, reading.cursor, reading.prompts);
 }
 
 /** A told check read as its message tells: Nova's guard alone, or the field's rule before it. */
 function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
 	if (prompt.toldGuard === undefined) return;
+	prompt.toldGuard.recordText(true);
 	if (prompt.validationRule === undefined)
 		prompt.toldGuard.check.derived("test", PROMPT_CLAIMS.validationGuard);
 	else settleDeferredClaims(ctx, prompt.validationRule);
 }
 
 /**
- * A check whose message names Nova's guard (`prompts.ts::PromptReading.toldGuard`) is Nova's guard,
- * alone or after the field's rule, only where Nova's publish guards that field: the projection of
- * the field with no check of its own prints one (`settings.ts::projectedRuntimeGuards`). Nova
- * guards no field of a project search, whose answers HQ sends as they are, and no field of a
- * menu's own Search whose answer the search's query never quotes. There the guard's clause and
- * sentence are the field's own, and CommCare runs the check whole: Web Apps refuses an answer it
- * fails before searching (`RemoteQuerySessionManager.validateUserAnswers`, the same on every
- * search), and Android runs no check. So the whole stored test is read as the field's one rule
- * with the whole stored message, as a check whose message names no guard is
- * (`settleUntoldChecks`): held where Nova types it, and refused for its own reason where not.
+ * A check whose message names a guard's sentence (`prompts.ts::PromptReading.toldGuard`) is
+ * Nova's guard, alone or after the field's rule, only where it is the guard Nova's publish joins
+ * to that field (`settings.ts::projectedRuntimeGuards`): the stored test ends with that guard's
+ * clauses and the sentence is that guard's. Nova guards no field of a project search, whose
+ * answers HQ sends as they are, and no field of a menu's own Search whose answer the search's
+ * query never quotes; a field it does guard may hold a check whose clauses or sentence are
+ * another's. Wherever the message's word is not borne out, the guard's clauses and sentence are
+ * the field's own, and CommCare runs the check whole: Web Apps refuses an answer it fails before
+ * searching (`RemoteQuerySessionManager.validateUserAnswers`, the same on every search), and
+ * Android runs no check. So the check is read as one whose message names no guard is
+ * (`settleUntoldChecks`), held where Nova types it and refused for its own reason where not:
+ * - on a field Nova doesn't guard, the whole test is the rule and the whole text its message;
+ * - on a field Nova guards whose test holds none of the guard's clauses in place, the whole test
+ *   is the rule, the message as told where the sentence is that guard's (the publish joins the
+ *   guard to the rule and prints the stored text), else the whole text kept as the field's own
+ *   (`keepMessage`), the guard joined at the first publish (`search-value-guards`);
+ * - on a field Nova guards whose test holds the guard's clauses under another sentence, or in
+ *   another place, the clauses before and around them are the rule, placed as stored, with the
+ *   whole text kept as the field's own.
+ * Returns `readings` with each check read so holding its rule's registration where the rule is
+ * held (`PromptReading.validationRule`, which a guard read alone had none of) and, where its
+ * message is the whole text, that text, the one the settle compares the projection's with
+ * (`PromptReading.validationText`).
  */
 function settleToldChecks(
 	ctx: ReadContext,
 	readings: readonly SearchReading[],
-): void {
-	for (const reading of readings) {
+): SearchReading[] {
+	return readings.map((reading) => {
 		const told = reading.prompts.filter(
 			(prompt) => prompt.toldGuard !== undefined,
 		);
 		const mod = ctx.doc?.modules[reading.module.uuid];
 		if (told.length === 0 || ctx.doc === undefined || mod === undefined)
-			continue;
+			return reading;
 		const guards = projectedRuntimeGuards(ctx, ctx.doc, mod, told);
+		const settled = new Map<PromptReading, PromptReading>();
 		for (const prompt of told) {
 			const own = prompt.toldGuard;
 			if (own === undefined) continue;
 			const index = prompt.validationRule;
 			// A rule the expression stage refused stands refused for its own reason, guard or not.
 			const ruleHeld = index === undefined || claimsDeferred(ctx, index);
-			if (guards.has(prompt.cursor.pointer) || !ruleHeld) {
+			const stored = own.check.peek("test");
+			const guard = guards.get(prompt.cursor.pointer);
+			const ending =
+				guard === undefined || typeof stored !== "string"
+					? undefined
+					: guardEnding(stored, guard.test);
+			const named = guard?.message.key === own.key;
+			if (
+				!ruleHeld ||
+				typeof stored !== "string" ||
+				(ending !== undefined &&
+					named &&
+					ending.guardPositions === undefined &&
+					ending.whole === (index === undefined))
+			) {
 				toldGuardAsRead(ctx, prompt);
 				continue;
 			}
-			readToldCheckWhole(ctx, reading.module, prompt, own, index);
+			// The sentence is the guard's Nova joins, whose clauses the publish joins to the rule.
+			const messageAsTold =
+				guard !== undefined &&
+				ending === undefined &&
+				named &&
+				index !== undefined;
+			const held = readToldCheck(ctx, reading.module, prompt, own, index, {
+				rule: ending?.rule ?? stored,
+				messageAsTold,
+				keepMessage: guard !== undefined && !messageAsTold,
+				...(ending?.rule !== undefined &&
+					ending.guardPositions !== undefined && {
+						guardPositions: ending.guardPositions,
+					}),
+			});
+			settled.set(prompt, {
+				...prompt,
+				...(held !== undefined && { validationRule: held }),
+				...(!messageAsTold && { validationText: own.texts }),
+			});
 		}
-	}
+		if (settled.size === 0) return reading;
+		return {
+			...reading,
+			prompts: reading.prompts.map((prompt) => settled.get(prompt) ?? prompt),
+		};
+	});
 }
 
-/** `prompt`'s whole stored check read as its field's one rule, with its whole message. */
-function readToldCheckWhole(
+/**
+ * `prompt`'s told check read as its field's own (`settleToldChecks`): `rule`, the source's text of
+ * the stored test or of its clauses around Nova's guard, as the field's one rule, its claims made
+ * at the check's test, with the message as told apart from the guard's sentence
+ * (`messageAsTold`) or the whole stored text, kept as the field's own beside Nova's guard where
+ * `keepMessage`. Returns the rule's registration where the rule is held.
+ */
+function readToldCheck(
 	ctx: ReadContext,
 	module: DraftModule,
 	prompt: PromptReading,
 	told: NonNullable<PromptReading["toldGuard"]>,
 	ruleIndex: number | undefined,
-): void {
+	how: {
+		readonly rule: string;
+		readonly messageAsTold: boolean;
+		readonly keepMessage: boolean;
+		readonly guardPositions?: number[];
+	},
+): number | undefined {
 	const held = ctx.doc;
-	if (held === undefined) return;
-	if (ruleIndex !== undefined) dropDeferredClaims(ctx, ruleIndex);
+	if (held === undefined) return undefined;
+	told.recordText(how.messageAsTold);
 	const at = { json: told.check, key: "test" };
-	const index = ruleIndex ?? ctx.pending.register(told.whole, at);
+	if (ruleIndex !== undefined) {
+		dropDeferredClaims(ctx, ruleIndex);
+		// The expression stage's records of the rule told apart describe a tree no longer held.
+		const path = `${told.check.pointer}/test`;
+		const rewrites = ctx.facts.rewrites;
+		for (let i = rewrites.length - 1; i >= 0; i--)
+			if (rewrites[i]?.pointer === path) rewrites.splice(i, 1);
+	}
+	const registration = { ...told.whole, text: how.rule };
+	const index = ruleIndex ?? ctx.pending.register(registration, at);
 	const trial = withCandidate(held, (draft) => {
 		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
 			(one) => one.uuid === prompt.uuid,
@@ -1939,23 +2014,30 @@ function readToldCheckWhole(
 		if (field && field.kind !== "hidden" && !field.validation)
 			field.validation = { rule: pendingPlaceholder("condition") };
 	});
-	const result = readExpressions(trial, [told.whole], expressionEnvOf(ctx));
+	const result = readExpressions(trial, [registration], expressionEnvOf(ctx));
 	const claims = result.claims.filter((claim) => claim.source === 0);
 	for (const claim of claims) applyExpressionClaim(ctx, claim, at);
 	for (const row of result.circumstances)
 		if (row.source === 0) applyExpressionCircumstance(ctx, row, at);
 	const expression = result.bound[0];
-	if (expression === undefined) return;
+	if (expression === undefined) return undefined;
 	const level = result.levels.get(0);
 	ctx.pending.replaceOutcome(index, {
 		expression,
 		claims,
-		claim: claims.find((claim) => claim.key === told.whole.key),
+		claim: claims.find((claim) => claim.key === registration.key),
 		...(level === undefined ? {} : { level }),
 	});
 	for (const { source, ...rewrite } of result.rewrites)
 		if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
-	const message = sourceText(ctx, told.texts);
+	const asRead = held.modules[module.uuid]?.caseListConfig?.searchInputs.find(
+		(one) => one.uuid === prompt.uuid,
+	);
+	const message = how.messageAsTold
+		? asRead?.kind === "hidden"
+			? undefined
+			: asRead?.validation?.message
+		: sourceText(ctx, told.texts);
 	ctx.doc = withCandidate(result.doc, (draft) => {
 		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
 			(one) => one.uuid === prompt.uuid,
@@ -1963,11 +2045,18 @@ function readToldCheckWhole(
 		if (field === undefined || field.kind === "hidden") return;
 		field.validation = {
 			rule: expression as never,
-			...(message !== "" && { message }),
+			...(message !== undefined &&
+				message !== "" && {
+					message,
+					...(how.keepMessage && { keepMessage: true as const }),
+				}),
+			...(how.guardPositions !== undefined && {
+				guardPositions: how.guardPositions,
+			}),
 		};
 	});
-	// A told message names the guard's sentence, so it is never blank.
-	if (message !== "")
+	// A told message names a guard's sentence, so it is never blank.
+	if (!how.messageAsTold && message !== "")
 		ctx.translations.set(
 			makeTranslationUnitId("search-input", prompt.uuid, "validation-message"),
 			"text",
@@ -1980,6 +2069,7 @@ function readToldCheckWhole(
 			check: told.check,
 			place: searchPlace(module),
 		});
+	return index;
 }
 
 /** Match a customized guard by its actual generated test after all search rows are placed.

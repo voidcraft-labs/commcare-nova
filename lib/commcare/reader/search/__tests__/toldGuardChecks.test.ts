@@ -1,18 +1,20 @@
 /**
- * Contract: a Search field's check whose message names Nova's guard sentence (alone, or after the
- * field's own message) is Nova's guard only where Nova's publish guards that field
+ * Contract: a Search field's check whose message names a guard sentence of Nova's (alone, or after
+ * the field's own message) is Nova's guard only where it is the guard Nova's publish joins to that
+ * field: the stored test ends with that guard's clauses and the sentence is that guard's
  * (`index.ts::settleToldChecks`). Nova guards no field of a project search, whose answers CommCare
  * HQ sends as they are, and no field of a menu's own Search whose answer the search's query never
- * quotes. There CommCare runs the stored check whole (Web Apps refuses an answer it fails before
- * searching, `RemoteQuerySessionManager.validateUserAnswers`; Android runs no Search check), so
- * the reading holds the whole test as the field's rule with the whole message where Nova types
- * it, and otherwise names the check's own reason, as the same check whose message names no guard
- * reads.
+ * quotes. Wherever the message's word is not borne out, CommCare runs the stored check whole (Web
+ * Apps refuses an answer it fails before searching, `RemoteQuerySessionManager.validateUserAnswers`;
+ * Android runs no Search check), so the reading holds the field's own clauses as its rule where
+ * Nova types them, the guard's clauses where the field has them, and the stored text, and otherwise
+ * names the check's own reason, as the same check whose message names no guard reads.
  *
  * The failure it catches: the reading split the guard off by its sentence wherever a message
- * named it, the publish then printed the rule alone, and the reading stopped as `unrecognized`
- * at `schema:Assertion.test` (or `schema:CaseSearchProperty.validations` for the guard alone):
- * an app that runs in CommCare could not be brought in, with nothing said about why.
+ * named one, the publish then printed another check, and the reading stopped as `unrecognized`
+ * at `schema:Assertion.test` (or `schema:CaseSearchProperty.validations` for the guard alone, or
+ * `schema:Assertion.text` where the stored text kept a space the split dropped): an app that runs
+ * in CommCare could not be brought in, with nothing said about why.
  */
 import { describe, expect, it } from "vitest";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
@@ -41,6 +43,11 @@ const joined = {
 	en: `${OWN.en} ${GUARD.en}`,
 	es: `${OWN.es} ${GUARD.es}`,
 };
+/** Another of Nova's guard sentences, alone: the whole-number guard's. */
+const WHOLE_NUMBER = {
+	en: "Enter a whole number",
+	es: "Escriba un número entero.",
+};
 
 function promptsOf(body: JsonObject): JsonObject[] {
 	const config = (body.modules as JsonObject[])[0]?.search_config as JsonObject;
@@ -53,6 +60,7 @@ const answer = (name: string) =>
 const field = (name: string) =>
 	`instance('search-input:results')/input/field[@name = '${name}']`;
 const pattern = (name: string) => `regex(${answer(name)}, '^[a-z]+$')`;
+const digits = (name: string) => `regex(${answer(name)}, '^[0-9]+$')`;
 /** Nova's quote guard over `name`, as its publish joins it after a rule. */
 const quoteGuard = (name: string) =>
 	`not(count(${field(name)}) and contains(${field(name)}, "'") and contains(${field(name)}, '"'))`;
@@ -119,6 +127,34 @@ function inputNamed(doc: BlueprintDoc, name: string) {
 		.find((one) => one.name === name);
 }
 
+/** The pointer of the first check of the prompt at `at`. */
+const checkAt = (at: number) =>
+	`/modules/0/search_config/properties/${at}/validations`;
+
+/** `stored` read to a document Nova's gate admits, with the reading's facts, whose publish reads
+ *  back with field `name` the same, apart from the identity the second reading mints. */
+async function readsBack(stored: JsonObject, name: string) {
+	const outcome = await read(stored);
+	if (outcome.kind !== "read")
+		throw new Error(JSON.stringify(outcome.findings));
+	const { doc, facts } = outcome.draft;
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const again = await read(published(doc));
+	if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
+	// The second reading mints its own identities: each field's, matched by name.
+	const inputs = (one: BlueprintDoc) =>
+		Object.values(one.modules).flatMap(
+			(module) => module.caseListConfig?.searchInputs ?? [],
+		);
+	let first = JSON.stringify(inputNamed(doc, name));
+	for (const input of inputs(doc)) {
+		const minted = inputNamed(again.draft.doc, input.name)?.uuid;
+		if (minted !== undefined) first = first.replaceAll(input.uuid, minted);
+	}
+	expect(JSON.parse(first)).toEqual(inputNamed(again.draft.doc, name));
+	return { doc, facts };
+}
+
 // Prompt 1 is `phone`, a simple field HQ matches by its own key, whose answer the menu's query
 // never quotes; prompt 2 is `status`, whose condition the menu's query quotes, so Nova guards it
 // there and nowhere on a project search.
@@ -145,10 +181,10 @@ describe.each([
 
 		it("holds a check Nova types whole, with its whole message, and publishes it as stored", async () => {
 			const test = `${pattern(name)} and ${longEnough(name)}`;
-			const outcome = await read(checked(body(project), at, test, joined));
-			if (outcome.kind !== "read")
-				throw new Error(JSON.stringify(outcome.findings));
-			const doc = outcome.draft.doc;
+			const { doc } = await readsBack(
+				checked(body(project), at, test, joined),
+				name,
+			);
 			expect(inputNamed(doc, name)).toMatchObject({
 				validation: {
 					rule: {
@@ -158,20 +194,130 @@ describe.each([
 					message: joined.en,
 				},
 			});
-			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 			const prompt = promptsOf(published(doc))[at] as JsonObject;
 			expect(prompt.validations).toEqual([{ test, text: joined }]);
+		});
+
+		it("holds a whole message with two spaces before the guard's sentence as stored, and records no dropped space", async () => {
+			const test = `${pattern(name)} and ${longEnough(name)}`;
+			const text = { ...joined, en: `${OWN.en}  ${GUARD.en}` };
+			const { doc, facts } = await readsBack(
+				checked(body(project), at, test, text),
+				name,
+			);
+			expect(inputNamed(doc, name)).toMatchObject({
+				validation: { message: text.en },
+			});
+			const prompt = promptsOf(published(doc))[at] as JsonObject;
+			expect(prompt.validations).toEqual([{ test, text }]);
+			// Workers read the stored text after the publish, so no record says otherwise.
+			expect(
+				facts.sameStateRewrites.filter(
+					(record) => record.path === `${checkAt(at)}/0/text`,
+				),
+			).toEqual([]);
+		});
+
+		it("holds another guard's sentence alone over a test Nova types, as the field's own check", async () => {
+			const test = digits(name);
+			const { doc } = await readsBack(
+				checked(body(project), at, test, WHOLE_NUMBER),
+				name,
+			);
+			expect(inputNamed(doc, name)).toMatchObject({
+				validation: {
+					rule: { kind: "matches-pattern", pattern: "^[0-9]+$" },
+					message: WHOLE_NUMBER.en,
+				},
+			});
+			const prompt = promptsOf(published(doc))[at] as JsonObject;
+			expect(prompt.validations).toEqual([{ test, text: WHOLE_NUMBER }]);
 		});
 	},
 );
 
+// Prompt 2, `status`, on the menu's own Search: its condition quotes the answer, so Nova's publish
+// joins the quote guard to its check. A check there is that guard as its message tells only where
+// the stored test ends with the guard's clauses and the sentence is the guard's.
+describe("a check naming a guard sentence on a field Nova guards", () => {
+	const at = 2;
+	const name = "status";
+	const guarded = `${pattern(name)} and ${quoteGuard(name)}`;
+	const ownTest = `${pattern(name)} and ${longEnough(name)}`;
+
+	it("reads Nova's own join as the field's rule and message, the guard Nova's", async () => {
+		const { doc } = await readsBack(checked(body(false), at, guarded, joined), name);
+		const input = inputNamed(doc, name);
+		expect(input).toMatchObject({
+			validation: { rule: { kind: "matches-pattern" }, message: OWN.en },
+		});
+		expect(input).not.toHaveProperty("validation.keepMessage");
+		expect(promptsOf(published(doc))[at]?.validations).toEqual([
+			{ test: guarded, text: joined },
+		]);
+	});
+
+	it.each([
+		{
+			check: "a rule of its own in place of the guard, under the guard's own sentence",
+			test: ownTest,
+			text: joined,
+			validation: {
+				rule: { kind: "and", clauses: [{}, { kind: "gt" }] },
+				message: OWN.en,
+			},
+		},
+		{
+			check: "a rule of its own under another guard's sentence alone",
+			test: digits(name),
+			text: WHOLE_NUMBER,
+			validation: {
+				rule: { kind: "matches-pattern", pattern: "^[0-9]+$" },
+				message: WHOLE_NUMBER.en,
+				keepMessage: true,
+			},
+		},
+	])("holds $check whole, the guard joined at the first publish", async ({
+		test,
+		text,
+		validation,
+	}) => {
+		const { doc, facts } = await readsBack(
+			checked(body(false), at, test, text),
+			name,
+		);
+		expect(inputNamed(doc, name)).toMatchObject({ validation });
+		expect(promptsOf(published(doc))[at]?.validations).toEqual([
+			{ test: `${test} and ${quoteGuard(name)}`, text },
+		]);
+		expect(
+			facts.rewrites.filter((row) => row.id === "search-value-guards"),
+		).toEqual([expect.objectContaining({ pointer: checkAt(at) })]);
+	});
+
+	it("holds the guard under another guard's sentence after the field's own, as stored", async () => {
+		const text = {
+			en: `${OWN.en} ${WHOLE_NUMBER.en}`,
+			es: `${OWN.es} ${WHOLE_NUMBER.es}`,
+		};
+		const { doc } = await readsBack(checked(body(false), at, guarded, text), name);
+		expect(inputNamed(doc, name)).toMatchObject({
+			validation: {
+				rule: { kind: "matches-pattern" },
+				message: text.en,
+				keepMessage: true,
+			},
+		});
+		expect(promptsOf(published(doc))[at]?.validations).toEqual([
+			{ test: guarded, text },
+		]);
+	});
+});
+
 describe("a project search's pattern check as Nova publishes it", () => {
 	it("reads back the same, beside the fixture's other conditions", async () => {
 		const stored = checked(body(true), 2, pattern("status"), OWN);
-		const outcome = await read(stored);
-		if (outcome.kind !== "read")
-			throw new Error(JSON.stringify(outcome.findings));
-		const doc = outcome.draft.doc;
+		const { doc } = await readsBack(stored, "status");
 		expect(inputNamed(doc, "status")).toMatchObject({
 			kind: "parameter",
 			validation: {
@@ -183,21 +329,6 @@ describe("a project search's pattern check as Nova publishes it", () => {
 			kind: "parameter",
 			required: { when: { kind: "is-blank" } },
 		});
-		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-		const publish = published(doc);
-		expect(promptsOf(publish)).toEqual(promptsOf(stored));
-		const again = await read(publish);
-		if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
-		// The second reading mints its own identities; the field reads the same otherwise.
-		const reread = inputNamed(again.draft.doc, "status");
-		const uuid = reread?.uuid ?? "";
-		expect(
-			JSON.parse(
-				JSON.stringify(inputNamed(doc, "status")).replaceAll(
-					inputNamed(doc, "status")?.uuid ?? "",
-					uuid,
-				),
-			),
-		).toEqual(reread);
+		expect(promptsOf(published(doc))).toEqual(promptsOf(stored));
 	});
 });
