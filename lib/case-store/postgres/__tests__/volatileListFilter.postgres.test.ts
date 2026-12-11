@@ -26,6 +26,7 @@ import {
 	prop,
 	term,
 } from "@/lib/domain/expression/builders";
+import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
 import type { Expression } from "@/lib/domain/expression/types";
 import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
@@ -58,7 +59,10 @@ beforeEach(async () => {
 
 const HOUSEHOLD: CaseType = {
 	name: "household",
-	properties: [{ name: "code", label: proseText("code"), data_type: "text" }],
+	properties: [
+		{ name: "code", label: proseText("code"), data_type: "text" },
+		{ name: "visit_at", label: proseText("Visit"), data_type: "datetime" },
+	],
 };
 const SCHEMAS = buildCaseTypeMap(buildSimpleBlueprint([HOUSEHOLD], APP));
 
@@ -97,12 +101,31 @@ const base = {
 	caseTypeSchemas: SCHEMAS,
 };
 
-/** The IDs one read of the list filtered by `predicate` holds, sorted. */
+/**
+ * A list filter as Preview's list read sends it to the store
+ * (`caseDataBindingHelpers.ts`, `needsCaseDatumNodeTest`): a test that is not
+ * always a Boolean, or that reads positions or held-value conversions, is the
+ * case datum's node test (`compileCaseDatumNodeTest`, in the ranked read);
+ * any other shares the read's WHERE clause (`compilePredicate`).
+ */
+function filtered(
+	filter: Expression,
+): { datumNodeTest: Expression } | { predicate: Expression } {
+	return needsCaseDatumNodeTest(filter)
+		? { datumNodeTest: filter }
+		: { predicate: filter };
+}
+
+/** The IDs one read of the list filtered by `filter` holds, sorted. */
 async function listed(
 	store: PostgresCaseStore,
-	predicate: Expression,
+	filter: Expression,
 ): Promise<string[]> {
-	const rows = await store.query({ ...base, predicate, limit: CASES + 10 });
+	const rows = await store.query({
+		...base,
+		...filtered(filter),
+		limit: CASES + 10,
+	});
 	return rows.map((row) => row.case_id).sort();
 }
 
@@ -135,7 +158,7 @@ describe("a case list filter that draws random()", () => {
 					caseType: HOUSEHOLD.name,
 					reading: CASEDB_READING,
 					caseTypeSchemas: SCHEMAS,
-					predicate: gt(RANDOM, number(0.5)),
+					...filtered(gt(RANDOM, number(0.5))),
 				}),
 			);
 		expect(counts.every((count) => count > 0 && count < CASES)).toBe(true);
@@ -382,11 +405,16 @@ describe("a case list filter that reads a long uuid(n)", () => {
 // tests and once for each case's sort value; `Thread.sleep` throws for a
 // negative wait. The store gives `value` without waiting, since its lists run
 // in the database every Project shares (`compileExpression.ts::compileSleep`).
+// A filter whose root is `sleep(...)` is no Boolean test, so Preview sends it
+// as the case datum's node test; one under a comparison shares the WHERE
+// clause. `listed` routes each as Preview does, and each case below states
+// which route it takes.
 // Plausible failures: a wait in the database (`pg_sleep`), which a read of 40
 // cases at ten seconds each would show; a value other than `value`; a wait
 // read as Postgres reads it rather than as Core's `toInt` (a blank, text or NaN
 // wait is 0, a fraction toward zero, -0.5 is no negative wait); a negative
-// wait that passes, or one that fails a read of no cases.
+// wait that passes, or one that fails a read of no cases; a sort value that
+// is not the text the device reads for `value`.
 describe("a case list that calls sleep()", () => {
 	const code = term(prop(HOUSEHOLD.name, "code"));
 	const sleep = (wait: Expression, value: Expression): Expression => ({
@@ -408,44 +436,121 @@ describe("a case list that calls sleep()", () => {
 		return value;
 	}
 
+	function emptyStore(): Promise<PostgresCaseStore> {
+		const store = new PostgresCaseStore({
+			projectId: PROJECT,
+			actorUserId: "actor",
+			ownerId: "actor",
+			db: database.db as unknown as Kysely<Database>,
+			sampleGenerator: new HeuristicCaseGenerator(),
+		});
+		return store
+			.applySchemaChange({
+				appId: APP,
+				caseType: HOUSEHOLD.name,
+				caseTypeSchemas: SCHEMAS,
+			})
+			.then(() => store);
+	}
+
 	it("filters by the value without waiting, in the page and the count", async () => {
 		const store = await seededStore();
 		const kept = await listed(store, three);
 		expect(kept).toHaveLength(1);
+		// The whole filter: the node test, in the ranked read.
+		expect(filtered(sleep(LONG, three))).toEqual({
+			datumNodeTest: sleep(LONG, three),
+		});
 		expect(await timed(() => listed(store, sleep(LONG, three)))).toEqual(kept);
 		expect(
 			await timed(() =>
-				listed(store, eq(sleep(LONG, code), term(literal("3")))),
-			),
-		).toEqual(kept);
-		expect(
-			await timed(() =>
-				store.count({ ...base, predicate: sleep(LONG, three) }),
+				store.count({ ...base, ...filtered(sleep(LONG, three)) }),
 			),
 		).toBe(1);
+		// The value under a comparison: the WHERE clause.
+		const compared = eq(sleep(LONG, code), term(literal("3")));
+		expect(filtered(compared)).toEqual({ predicate: compared });
+		expect(await timed(() => listed(store, compared))).toEqual(kept);
+		expect(
+			await timed(() => store.count({ ...base, ...filtered(compared) })),
+		).toBe(1);
+		// A number is a position in the case datum: the fourth case.
+		const position = sleep(LONG, number(4));
+		expect(filtered(position)).toEqual({ datumNodeTest: position });
+		expect(await timed(() => listed(store, position))).toHaveLength(1);
 	}, 60_000);
+
+	const ordered = async (
+		store: PostgresCaseStore,
+		expression: Expression,
+		direction: "asc" | "desc",
+	) =>
+		(
+			await store.query({
+				...base,
+				sort: [
+					{
+						kind: "expression",
+						expression,
+						comparator: "text",
+						direction,
+						blanks: "first",
+					},
+				],
+				limit: CASES + 10,
+			})
+		).map((row) => row.case_id);
 
 	it("orders by the value without waiting", async () => {
 		const store = await seededStore();
-		const ordered = async (expression: Expression) =>
-			(
-				await store.query({
-					...base,
-					sort: [
-						{
-							kind: "expression",
-							expression,
-							comparator: "text",
-							direction: "desc",
-							blanks: "first",
-						},
-					],
-					limit: CASES + 10,
-				})
-			).map((row) => row.case_id);
-		const byCode = await ordered(code);
+		const byCode = await ordered(store, code, "desc");
 		expect(byCode).toHaveLength(CASES);
-		expect(await timed(() => ordered(sleep(LONG, code)))).toEqual(byCode);
+		expect(
+			await timed(() => ordered(store, sleep(LONG, code), "desc")),
+		).toEqual(byCode);
+	}, 60_000);
+
+	it.each([
+		["a blank wait", term(literal(""))],
+		["a wait that is no number", term(literal("soon"))],
+		["NaN", arith("div", number(0), number(0))],
+		["a fraction above -1", number(-0.5)],
+		["a wait read from the case", code],
+	] satisfies [string, Expression][])(
+		"orders by the value for %s",
+		async (_shape, wait) => {
+			const store = await seededStore();
+			expect(
+				await timed(() => ordered(store, sleep(wait, code), "desc")),
+			).toEqual(await ordered(store, code, "desc"));
+		},
+		60_000,
+	);
+
+	// A device's sort value for a date and time property is the text the case
+	// holds (`compileDeviceTextExpression`), and `sleep` hands that node back
+	// unchanged. The plausible failure: the value read as an instant, so a
+	// case whose text names no instant sorts as blank.
+	it("orders a date and time by the text the device reads for it", async () => {
+		const store = await seededStore();
+		await database.pool.query(
+			`UPDATE cases SET properties = properties || jsonb_build_object(
+				'visit_at',
+				case when properties->>'code' = '0' then 'soon'
+				else to_char(timestamp '2024-03-01' + (properties->>'code')::int * interval '7 hours',
+					'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') end)
+			WHERE app_id = $1`,
+			[APP],
+		);
+		const visit = term(prop(HOUSEHOLD.name, "visit_at"));
+		const byVisit = await ordered(store, visit, "asc");
+		expect(byVisit).toHaveLength(CASES);
+		// The case with no instant sorts by its text, after every date.
+		const [soon] = await listed(store, eq(code, term(literal("0"))));
+		expect(byVisit.at(-1)).toBe(soon);
+		expect(
+			await timed(() => ordered(store, sleep(LONG, visit), "asc")),
+		).toEqual(byVisit);
 	}, 60_000);
 
 	it.each([
@@ -462,6 +567,7 @@ describe("a case list that calls sleep()", () => {
 		"gives the value for %s",
 		async (_shape, wait) => {
 			const store = await seededStore();
+			expect(filtered(sleep(wait, three))).toHaveProperty("datumNodeTest");
 			expect(await timed(() => listed(store, sleep(wait, three)))).toEqual(
 				await listed(store, three),
 			);
@@ -476,28 +582,26 @@ describe("a case list that calls sleep()", () => {
 	] satisfies [string, Expression][])(
 		"fails a read that reaches a case with a negative wait of %s, and only then",
 		async (_shape, wait) => {
-			const emptyStore = new PostgresCaseStore({
-				projectId: PROJECT,
-				actorUserId: "actor",
-				ownerId: "actor",
-				db: database.db as unknown as Kysely<Database>,
-				sampleGenerator: new HeuristicCaseGenerator(),
-			});
-			await emptyStore.applySchemaChange({
-				appId: APP,
-				caseType: HOUSEHOLD.name,
-				caseTypeSchemas: SCHEMAS,
-			});
-			expect(await listed(emptyStore, sleep(wait, three))).toEqual([]);
+			const failing = sleep(wait, three);
+			expect(filtered(failing)).toHaveProperty("datumNodeTest");
+			const empty = await emptyStore();
+			expect(await listed(empty, failing)).toEqual([]);
+			expect(await empty.count({ ...base, ...filtered(failing) })).toBe(0);
 			const store = await seededStore();
-			const failure = await listed(store, sleep(wait, three)).then(
-				() => undefined,
-				(error: unknown) => error,
-			);
-			expect(failure).toMatchObject({
-				code: "22P02",
-				message: expect.stringContaining(SLEEP_NEGATIVE),
-			});
+			for (const read of [
+				() => listed(store, failing),
+				() => store.count({ ...base, ...filtered(failing) }),
+				() => ordered(store, sleep(wait, code), "asc"),
+			]) {
+				const failure = await read().then(
+					() => undefined,
+					(error: unknown) => error,
+				);
+				expect(failure).toMatchObject({
+					code: "22P02",
+					message: expect.stringContaining(SLEEP_NEGATIVE),
+				});
+			}
 		},
 		60_000,
 	);

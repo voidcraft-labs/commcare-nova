@@ -372,7 +372,8 @@ computes once per row), and each reads the listed row's ID
 `randomBase36`), so it draws for each row wherever it stands, bound or not.
 The same two slots compile `sleep(ms, value)` (`compileExpression.ts::compileSleep`):
 Core waits `ms` milliseconds per case and returns `value`, and the store
-returns `value`, compiled as its consumer compiles it, without waiting, since
+returns `value`, compiled as its consumer compiles it (a sort key's value as the
+device's text for it, `compileDeviceTextExpression`), without waiting, since
 a pause per row would hold a connection of the database every Project shares
 (never `pg_sleep`). The wait is read as Core's `FunctionUtils.toInt(...).intValue()`
 (blank, text and NaN are 0, fractions truncate, the 32-bit range saturates),
