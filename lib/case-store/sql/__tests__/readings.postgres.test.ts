@@ -361,9 +361,9 @@ test("reads retained choice, text, date and decimal values using the restored ty
 
 // A blank value of a selection prints as `selected(P, '')`, which Core holds
 // where P is blank (`XPathSelectedFunc.multiSelected` tests whether
-// `" " + P + " "` contains two spaces in a row). The plausible failure: the
-// blank value dropped, so `any` misses a blank selection and `all` keeps a
-// case a device leaves out.
+// `" " + P + " "` contains two spaces in a row), over a restored case and over
+// a search result alike. The plausible failure: the blank value dropped, so
+// `any` misses a blank selection and `all` keeps a case a device leaves out.
 test("tests a blank value of a selection as Core's selected(P, '') does", async ({
 	db,
 }) => {
@@ -386,43 +386,45 @@ test("tests a blank value of a selection as Core's selected(P, '') does", async 
 			}),
 		])
 		.execute();
-	const ctx = {
-		...context(db, "UTC"),
-		caseTypeSchemas: new Map<string, CaseType>([
-			[
-				"visit",
-				{
-					name: "visit",
-					properties: [
-						{
-							name: "choices",
-							data_type: "multi_select",
-							label: proseText("choices"),
-						},
-					],
-				},
-			],
-		]),
-	};
 	const choices = prop("visit", "choices");
-	const rows = await db
-		.selectFrom("cases as c")
-		.select([
-			"c.case_id",
-			sql`${compilePredicate(multiSelectAny(choices, literal("green"), literal(null)), ctx)}`.as(
-				"any_or_blank",
-			),
-			sql`${compilePredicate(multiSelectAll(choices, literal("red"), literal(null)), ctx)}`.as(
-				"all_and_blank",
-			),
-		])
-		.where("c.app_id", "=", APP)
-		.orderBy("c.case_id")
-		.execute();
-	expect(rows).toEqual([
-		{ case_id: CHILD, any_or_blank: true, all_and_blank: false },
-		{ case_id: SECOND, any_or_blank: false, all_and_blank: false },
-	]);
+	for (const reading of ["casedb", "results"] as const) {
+		const ctx = {
+			...context(db, "UTC", reading),
+			caseTypeSchemas: new Map<string, CaseType>([
+				[
+					"visit",
+					{
+						name: "visit",
+						properties: [
+							{
+								name: "choices",
+								data_type: "multi_select",
+								label: proseText("choices"),
+							},
+						],
+					},
+				],
+			]),
+		};
+		const rows = await db
+			.selectFrom("cases as c")
+			.select([
+				"c.case_id",
+				sql`${compilePredicate(multiSelectAny(choices, literal("green"), literal(null)), ctx)}`.as(
+					"any_or_blank",
+				),
+				sql`${compilePredicate(multiSelectAll(choices, literal("red"), literal(null)), ctx)}`.as(
+					"all_and_blank",
+				),
+			])
+			.where("c.app_id", "=", APP)
+			.orderBy("c.case_id")
+			.execute();
+		expect(rows, reading).toEqual([
+			{ case_id: CHILD, any_or_blank: true, all_and_blank: false },
+			{ case_id: SECOND, any_or_blank: false, all_and_blank: false },
+		]);
+	}
 });
 
 async function seed(db: ExpressionCompileContext["db"]) {

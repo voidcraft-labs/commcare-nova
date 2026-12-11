@@ -356,5 +356,19 @@ it("answers the review of HQ changes with the failed read, not Nova's invariant,
 		expect(peer.getCallHistory()?.calls() ?? []).not.toEqual([]);
 		return answer;
 	});
-	expect(judged.kind).toBe("answer");
+	// The read CommCare HQ never answered, never the stop for worker data
+	// or the unusable index the same answer kind could carry.
+	expect(judged).toEqual({
+		kind: "answer",
+		review: {
+			kind: "stop",
+			finding: {
+				code: "hq-unavailable",
+				standing: "stop",
+				place: { kind: "app" },
+				subject: null,
+				detail: {},
+			},
+		},
+	});
 });
