@@ -48,7 +48,7 @@
  * change of Nova's own saves there gives a date. A Save to Case block from
  * CommCare HQ's form builder saves any question there, and the rule holds
  * the write the reading marked (`CaseOperationWrite.reservedName`, set where
- * the write would be refused unmarked, `caseOperations.ts::
+ * the write would be refused unmarked, `domain/caseWriteMark.ts::
  * openingDayWriteNeedsMark`) as written, as the write's own slot does
  * (`expression/context.ts::slotContext`, `savedScalar`). The mark is the
  * document's own fact, never where a publish recorded the change is kept,
@@ -72,6 +72,7 @@ import {
 	sameCaseWriteKey,
 	type Uuid,
 } from "@/lib/domain";
+import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import {
 	severalTypesOfBlockWrites,
 	textHeldBesideNumber,
@@ -83,23 +84,6 @@ import { formOfField } from "@/lib/domain/fieldForm";
 import { operationCaseType } from "@/lib/domain/forms";
 import { valueKindPhrase } from "@/lib/domain/valueKindPhrases";
 import { type ValidationError, validationError } from "../errors";
-
-/** Whether a property declared `declared` holds the values a question of
- *  a kind giving `given` saves: its own type, an integer as a decimal, a
- *  choice as text, and a date and time as its day
- *  (`ruleSets.ts::isAnswerWriteAssignable`). */
-export function declaredTypeHolds(
-	given: CasePropertyDataType,
-	declared: CasePropertyDataType,
-): boolean {
-	return (
-		given === declared ||
-		(given === "int" && declared === "decimal") ||
-		(given === "single_select" && declared === "text") ||
-		(given === "single_select" && declared === "multi_select") ||
-		(given === "datetime" && declared === "date")
-	);
-}
 
 /**
  * Per-field-kind → the case-property `data_type` its values have. Thin

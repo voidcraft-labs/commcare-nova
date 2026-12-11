@@ -32,6 +32,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
+import { openingDayWriteNeedsMark } from "@/lib/domain/caseWriteMark";
 import {
 	concat,
 	count,
@@ -63,7 +64,6 @@ import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { ValidationErrorCode } from "../errors";
-import { openingDayWriteNeedsMark } from "../rules/caseOperations";
 import { runValidation } from "../runner";
 import { ownArms } from "./ownArms";
 

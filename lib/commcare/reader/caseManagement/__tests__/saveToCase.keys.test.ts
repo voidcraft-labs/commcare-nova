@@ -8,18 +8,34 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
+	committed,
+	readingOf,
+} from "@/lib/deployment/hqChanges/__tests__/hqChangeReadings";
+import { planFromDocuments } from "@/lib/deployment/hqChanges/plan";
+import {
 	readBackInput,
 	servedExport,
 } from "@/lib/deployment/reading/__tests__/novaReading";
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
+import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { planKindConversion } from "@/lib/doc/kindConversionCascade";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
 	fieldCaseWriteViews,
 } from "@/lib/domain";
-import { formField, term } from "@/lib/domain/expression";
+import {
+	type Expression,
+	formField,
+	term,
+	today,
+} from "@/lib/domain/expression";
 import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/workerRecordTarget";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -568,5 +584,145 @@ describe("claims for Save to Case blocks", () => {
 		).toEqual(["external_id"]);
 		const verdict = mutationCommitVerdict(read, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+	});
+});
+
+// A held write keeps the reading's mark only while it needs it: the edit that
+// lets it be admitted unmarked drops the mark in its own batch
+// (`mutations/index.ts::dropUnneededCaseWriteMarks`, the rule the reader
+// settles by), so the document never holds a mark the reading of its own
+// publish would not, and undo puts it back with the edit.
+describe("a held opening day after an edit", () => {
+	const openingDays = (from: BlueprintDoc) =>
+		(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
+			(operation.writes ?? []).filter(
+				(write) => write.property === "date_opened",
+			),
+		);
+	/** The marked reading of a time question saved to date_opened. */
+	async function heldTime(): Promise<BlueprintDoc> {
+		const result = await readWith("date_opened", WRITTEN, (xml) => xml, "time");
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			openingDays(result.draft.doc).map((write) => write.reservedName),
+		).toEqual([true]);
+		return result.draft.doc;
+	}
+	/** The batch that gives the held write `value`, as an editor sends it. */
+	function valueEdit(doc: BlueprintDoc, value: Expression) {
+		const operation = doc.forms[FORM]?.caseOperations?.find((one) =>
+			(one.writes ?? []).some((write) => write.property === "date_opened"),
+		);
+		if (operation === undefined) throw new Error("Missing the held change.");
+		const plan = planCaseOperationUpdate(doc, FORM, {
+			...operation,
+			writes: (operation.writes ?? []).map((write) =>
+				write.property === "date_opened" ? { ...write, value } : write,
+			),
+		} as CaseOperation);
+		if (!plan.ok) throw new Error(plan.reason);
+		return plan.mutations;
+	}
+	/** The batch that turns the held question into a date question. */
+	function toDate(doc: BlueprintDoc): readonly Mutation[] {
+		const field = doc.fields[NOTE];
+		if (field === undefined) throw new Error("Missing the held question.");
+		const plan = planKindConversion({ doc, field, toKind: "date" });
+		if (!plan.ok) throw new Error(`Blocked by ${plan.blocker.id}.`);
+		return plan.mutations;
+	}
+	/** `doc`'s opening days are what the reading of its publish holds. */
+	async function readsBackAsItIs(doc: BlueprintDoc) {
+		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(openingDays(back.draft.doc)).toEqual(openingDays(doc));
+		expect(
+			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	}
+
+	it.each<[string, (doc: BlueprintDoc) => readonly Mutation[]]>([
+		["its question becomes a date question", toDate],
+		["its value becomes today's date", (doc) => valueEdit(doc, today())],
+	])(
+		"drops the mark when %s, and the document is the reading of its publish",
+		async (_label, edit) => {
+			const doc = await heldTime();
+			const edited = committed(doc, edit(doc));
+			expect(openingDays(edited)).toHaveLength(1);
+			expect(openingDays(edited)[0]).not.toHaveProperty("reservedName");
+			await readsBackAsItIs(edited);
+		},
+	);
+
+	it("keeps the mark when its value becomes another question that gives no day", async () => {
+		const doc = await heldTime();
+		const edited = committed(doc, valueEdit(doc, term(formField(NAME))));
+		expect(openingDays(edited)).toEqual([
+			expect.objectContaining({
+				value: term(formField(NAME)),
+				reservedName: true,
+			}),
+		]);
+		await readsBackAsItIs(edited);
+	});
+
+	it("puts the mark back when the edit that dropped it is undone", async () => {
+		const doc = await heldTime();
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		store.getState().startTracking();
+		store.getState().applyMany(admitMutationBatch([...toDate(doc)]));
+		expect(openingDays(store.getState())[0]).not.toHaveProperty("reservedName");
+		const inverse = store.getState().undoBatch();
+		if (inverse === undefined) throw new Error("Expected an undo step.");
+		const verdict = mutationCommitVerdict(
+			{
+				...toPersistableDoc(store.getState()),
+				fieldParent: store.getState().fieldParent,
+			} as BlueprintDoc,
+			inverse,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		store.getState().undo();
+		expect(toPersistableDoc(store.getState()).forms).toEqual(
+			toPersistableDoc(doc).forms,
+		);
+		expect(toPersistableDoc(store.getState()).fields).toEqual(
+			toPersistableDoc(doc).fields,
+		);
+	});
+
+	it("shows nothing for it when changes are brought in from CommCare HQ", async () => {
+		const edited = committed(await heldTime(), toDate(await heldTime()));
+		const published = await readingOf(edited, edited);
+		expect(
+			planFromDocuments({
+				ref: edited,
+				now: edited,
+				base: published,
+				theirs: await readingOf(edited, edited),
+				renamesSince: [],
+			}).kind,
+		).toBe("nothing");
+		const renamed = produce(edited, (draft) => {
+			draft.appName = "Renamed in CommCare HQ";
+		});
+		const theirs = await readingOf(renamed, edited);
+		const plan = planFromDocuments({
+			ref: edited,
+			now: edited,
+			base: published,
+			theirs,
+			renamesSince: [],
+		});
+		if (plan.kind !== "changes") throw new Error(`The plan is ${plan.kind}.`);
+		expect(plan.target.appName).toBe("Renamed in CommCare HQ");
+		expect(openingDays(plan.target)).toEqual(openingDays(edited));
+		expect(openingDays(theirs)).toEqual(openingDays(edited));
 	});
 });

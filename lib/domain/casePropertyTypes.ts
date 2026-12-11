@@ -304,3 +304,20 @@ export function castCanFail(
 		}
 	}
 }
+
+/** Whether a property declared `declared` holds the values a question of
+ *  a kind giving `given` saves: its own type, an integer as a decimal, a
+ *  choice as text, and a date and time as its day
+ *  (`expression/ruleSets.ts::isAnswerWriteAssignable`). */
+export function declaredTypeHolds(
+	given: CasePropertyDataType,
+	declared: CasePropertyDataType,
+): boolean {
+	return (
+		given === declared ||
+		(given === "int" && declared === "decimal") ||
+		(given === "single_select" && declared === "text") ||
+		(given === "single_select" && declared === "multi_select") ||
+		(given === "datetime" && declared === "date")
+	);
+}

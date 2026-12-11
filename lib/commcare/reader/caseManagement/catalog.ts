@@ -26,6 +26,7 @@ import {
 import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
+import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import {
 	CaseRelationCatalog,
 	relationMetadata,
@@ -84,7 +85,6 @@ import {
 	CASE_SCALAR_PROPERTY_NAMES,
 	isStandardCaseListProperty,
 } from "@/lib/domain/standardCaseProperties";
-import { declaredTypeHolds } from "../../validator/rules/fieldKindMatchesPropertyType";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
 import { additionalListTypesOf } from "../caseList/sourceRecordTypes";

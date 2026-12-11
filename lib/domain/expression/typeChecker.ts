@@ -378,6 +378,23 @@ export interface CheckOutcome {
 	readonly type: NodeType | undefined;
 	readonly errors: readonly CheckError[];
 }
+
+const STRUCTURAL_LOOKUP_CHECK_CODES = new Set<CheckError["code"]>([
+	"unknown-lookup-table",
+	"unknown-lookup-column",
+]);
+
+/**
+ * The semantic/type-checker errors left after the structural lookup validator
+ * has taken ownership of missing/unavailable table and column identities.
+ */
+export function semanticCheckErrors(
+	result: CheckOutcome,
+): readonly CheckError[] {
+	return result.errors.filter(
+		(error) => !STRUCTURAL_LOOKUP_CHECK_CODES.has(error.code),
+	);
+}
 export {
 	ALL_RESOLVED_TYPES,
 	ANY_TYPE,
