@@ -374,12 +374,6 @@ const SEALED_RESULT_KEYS: DeviceCaseKeys = (() => {
 		caseWithId: sealedCases,
 		edgesFrom: (key) => sealedEdges("edges_from", key),
 		edgesTo: (key) => sealedEdges("edges_to", key),
-		edgesTouching: (key) =>
-			sql<Selectable<CaseIndicesTable>>`(
-				${sealedEdges("edges_from", key)}
-				union all
-				${sealedEdges("edges_to", key)}
-			)`,
 	};
 })();
 

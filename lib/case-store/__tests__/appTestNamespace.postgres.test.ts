@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { sql, type Transaction } from "kysely";
+import {
+	CompiledQuery,
+	Kysely,
+	PostgresDialect,
+	type PostgresPool,
+	sql,
+	type Transaction,
+} from "kysely";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -90,6 +97,32 @@ async function seed(testId: string) {
 			},
 		}),
 	);
+}
+
+interface PlanNode {
+	"Node Type": string;
+	"Actual Rows"?: number;
+	"Actual Loops"?: number;
+	"Rows Removed by Filter"?: number;
+	Alias?: string;
+	Plans?: PlanNode[];
+}
+
+/** Every row a node of the plan read, summed over its loops. */
+function rowsRead(node: PlanNode): number {
+	return (
+		((node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0)) *
+			(node["Actual Loops"] ?? 1) +
+		(node.Plans ?? []).reduce((total, child) => total + rowsRead(child), 0)
+	);
+}
+
+/** The plan's nodes, indented, with how often each ran. */
+function planLines(node: PlanNode, depth = 0): string[] {
+	return [
+		`${"  ".repeat(depth)}${node["Node Type"]} ${node.Alias ?? ""} loops=${node["Actual Loops"]} read=${rowsRead({ ...node, Plans: [] })}`,
+		...(node.Plans ?? []).flatMap((child) => planLines(child, depth + 1)),
+	];
 }
 
 describe("isolated app-test submissions", () => {
@@ -365,6 +398,81 @@ describe("isolated app-test submissions", () => {
 			fixture.db,
 		);
 		expect(live.rows[0].count).toBe("0");
+	});
+
+	it("reads a worker's restore in its own namespace with each closure hop looked up by key", {
+		timeout: 120_000,
+	}, async () => {
+		// An App Test's tables are copies of the live ones, made when the test
+		// starts. A copy without the edge table's keys by ancestor reads the
+		// whole table for each round of the closure's walk down to
+		// extensions, and a chain takes one round per case. The session also
+		// holds a household of 5,000 children, so a scan of its edge table
+		// costs more than a round's lookups by key, and its tables carry the
+		// statistics autovacuum gives a running session. Each round passes its
+		// case through a few dozen steps of the plan.
+		const testId = await createNamespace();
+		const length = 3000;
+		const household = 5000;
+		const statements: CompiledQuery[] = [];
+		const logged = new Kysely<Database>({
+			dialect: new PostgresDialect({
+				pool: fixture.pool as unknown as PostgresPool,
+			}),
+			log: (event) => {
+				if (event.level === "query") statements.push(event.query);
+			},
+		});
+		const plan = await logged.transaction().execute((tx) =>
+			withAppTestNamespace(
+				tx,
+				{ testId, appId, actorUserId, ownerId, projectId, blueprintSeq },
+				async (store, isolated) => {
+					await sql`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, status, properties)
+						SELECT 'link-' || n, ${appId}, ${projectId},
+							CASE WHEN n = ${length}::integer THEN ${ownerId} ELSE 'someone-else' END,
+							'equipment', 'Link', 'open', '{}'::jsonb
+						FROM generate_series(1, ${length}::integer) AS n
+						UNION ALL
+						SELECT 'member-' || n, ${appId}, ${projectId}, 'someone-else',
+							'equipment', 'Member', 'open', '{}'::jsonb
+						FROM generate_series(0, ${household}::integer) AS n`.execute(
+						isolated,
+					);
+					await sql`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+						SELECT 'link-' || n, 'link-' || (n - 1), 'equipment', 'host', 'extension', 1
+						FROM generate_series(2, ${length}::integer) AS n
+						UNION ALL
+						SELECT 'member-' || n, 'member-0', 'equipment', 'parent', 'child', 1
+						FROM generate_series(1, ${household}::integer) AS n`.execute(
+						isolated,
+					);
+					await sql`ANALYZE cases`.execute(isolated);
+					await sql`ANALYZE case_indices`.execute(isolated);
+					statements.length = 0;
+					const restored = await store.readDeviceCaseDatabase({
+						appId,
+						restoreScope: { ownerIds: [ownerId] },
+					});
+					expect(restored.rows).toHaveLength(length);
+					const [closure, ...others] = statements.filter((statement) =>
+						statement.sql.includes('"live"'),
+					);
+					expect(others).toEqual([]);
+					const explained = await isolated.executeQuery<{
+						"QUERY PLAN": [{ Plan: PlanNode }];
+					}>(
+						CompiledQuery.raw(`EXPLAIN (ANALYZE, FORMAT JSON) ${closure.sql}`, [
+							...closure.parameters,
+						]),
+					);
+					return explained.rows[0]["QUERY PLAN"][0].Plan;
+				},
+			),
+		);
+		expect(rowsRead(plan), planLines(plan).join("\n")).toBeLessThan(
+			100 * length,
+		);
 	});
 
 	it("reads a case's direct indices by id from its own namespace, inside the step's transaction", async () => {

@@ -194,6 +194,7 @@ import * as caseJsonProperty from "./20261211026000_case_json_property";
 import * as deviceLoneSurrogate from "./20261211030000_device_lone_surrogate";
 import * as deviceTextArgument from "./20261211031000_device_text_argument";
 import * as deviceRaisingFunctionsPerRow from "./20261211032000_device_raising_functions_per_row";
+import * as caseExtensionHosts from "./20261211033000_case_extension_hosts";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -401,6 +402,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211031000_device_text_argument": deviceTextArgument,
 	"20261211032000_device_raising_functions_per_row":
 		deviceRaisingFunctionsPerRow,
+	"20261211033000_case_extension_hosts": caseExtensionHosts,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {
