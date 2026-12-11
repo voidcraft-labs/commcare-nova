@@ -1947,6 +1947,11 @@ function compileMultiSelectContains(
 			}
 		}
 		if (v.value === null) {
+			// The wire prints a blank value as `selected(P, '')`, which Core
+			// holds where P is blank or holds two spaces in a row
+			// (`XPathSelectedFunc.multiSelected`); the case row test below
+			// reads it so. The key-existence operators have no blank key.
+			if (ctx.reading === "casedb") stringValues.push("");
 			continue;
 		}
 		if (typeof v.value !== "string") {
