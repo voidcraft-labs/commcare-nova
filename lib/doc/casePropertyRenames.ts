@@ -1,4 +1,4 @@
-import { type Draft, produce } from "immer";
+import type { Draft } from "immer";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { PropertyColumn, Uuid } from "@/lib/domain";
 import {
@@ -373,9 +373,12 @@ function reservedNameWriteOf(
 /**
  * Give each write `mutation.reservedNameWrites` names the reading's mark,
  * once the rename has given every write its new key. Only the inverse an
- * undo records names any (`invertCasePropertyRenameMutation`); target
- * admission has refused an entry that names no write the rename leaves
- * (`reservedNameWritesMissing`).
+ * undo records names any (`invertCasePropertyRenameMutation`). History
+ * outlives the writes it names: a co-member's or the chat agent's edit may
+ * have removed a named write, its case change or its form since the rename,
+ * and an entry naming no write is nothing to restore, so the undo still
+ * renames back what remains. A mark given to a write that turns out not to
+ * need it goes in the same batch (`mutations/index.ts::dropUnneededCaseWriteMarks`).
  */
 export function applyReservedNameWrites(
 	draft: Draft<BlueprintDoc>,
@@ -385,28 +388,6 @@ export function applyReservedNameWrites(
 		const write = reservedNameWriteOf(draft as unknown as BlueprintDoc, entry);
 		if (write !== undefined) write.reservedName = true;
 	}
-}
-
-/**
- * Whether `mutation` names a write to give the reading's mark to that the
- * rename leaves nowhere in `doc`: its form, its operation, or a write of its
- * key after the rename is missing. A rename its planner refuses is left to
- * that refusal.
- */
-export function reservedNameWritesMissing(
-	doc: BlueprintDoc,
-	mutation: RenameCasePropertiesMutation,
-): boolean {
-	const entries = mutation.reservedNameWrites;
-	if (entries === undefined) return false;
-	const plan = planCasePropertyRenames(doc, mutation);
-	if (!plan.ok) return false;
-	const renamed = produce(doc, (draft) => {
-		applyCasePropertyRenamePlan(draft, plan.plan);
-	});
-	return entries.some(
-		(entry) => reservedNameWriteOf(renamed, entry) === undefined,
-	);
 }
 
 /**

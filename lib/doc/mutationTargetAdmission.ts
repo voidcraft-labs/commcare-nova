@@ -1,5 +1,4 @@
 import { produce } from "immer";
-import { reservedNameWritesMissing } from "@/lib/doc/casePropertyRenames";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { mutationIdentityAdmissionIssue } from "@/lib/doc/mutationIdentityAdmission";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
@@ -1606,9 +1605,6 @@ export function mutationTargetsInvalid(
 				break;
 			}
 			case "renameCaseProperties":
-				// A rename stands alone in its batch, so `doc` is the document it
-				// renames; a mark it gives back names a write the rename leaves.
-				if (reservedNameWritesMissing(doc, m)) return true;
 				break;
 			case "holdPlacements": {
 				// A hold names an operation of its form, a form's own close, a

@@ -9,8 +9,14 @@
  * reducer a peer replays a persisted step through.
  */
 import { describe, expect, it } from "vitest";
-import { testUuid } from "@/__tests__/helpers/uuid";
-import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
+import {
+	CLOSED_FIELD,
+	FORM,
+	HELD,
+	HELD_CLOSED_RENAME,
+	heldClosed,
+	SECOND_FORM,
+} from "@/lib/doc/__tests__/heldReservedNameFixture";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -20,19 +26,9 @@ import {
 } from "@/lib/doc/mutationAdmission";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { createBlueprintDocStore } from "@/lib/doc/store";
-import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc, PersistableDoc } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
-import { proseText } from "@/lib/domain/prose";
 import { runHistoryStep } from "../historyStep";
-
-const MODULE = testUuid("10000000-0000-4000-8000-00000000a001");
-const FORM = testUuid("20000000-0000-4000-8000-00000000a001");
-const PHONE_FIELD = testUuid("30000000-0000-4000-8000-00000000a001");
-const CLOSED_FIELD = testUuid("30000000-0000-4000-8000-00000000a002");
-const OWN = testUuid("40000000-0000-4000-8000-00000000a001");
-const HELD = testUuid("40000000-0000-4000-8000-00000000a002");
-const COLUMN = testUuid("50000000-0000-4000-8000-00000000a001");
 
 const APPLIED = {
 	kind: "applied",
@@ -47,99 +43,6 @@ const ready = {
 		lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 	},
 } as const;
-
-/** An app brought in from CommCare HQ whose Save to Case block saves the
- *  `closed` leaf of the loaded patient from a question, held by the
- *  reading's mark. */
-function heldClosed(): BlueprintDoc {
-	return expectAdmittedDoc({
-		appId: "app",
-		appName: "App",
-		connectRoles: [],
-		appSettings: { showSavedForms: false, showIncompleteForms: false },
-		caseTypes: [
-			{
-				name: "patient",
-				properties: ["phone"].map((name) => ({
-					name,
-					label: proseText(name),
-					data_type: "text" as const,
-				})),
-			},
-		],
-		modules: {
-			[MODULE]: {
-				uuid: MODULE,
-				id: "patients",
-				name: "Patients",
-				caseType: "patient",
-				caseListConfig: {
-					columns: [
-						{ uuid: COLUMN, kind: "plain", field: "phone", header: "Phone" },
-					],
-					listColumnOrder: [COLUMN],
-					detailColumnOrder: [COLUMN],
-					searchInputs: [],
-				},
-			},
-		},
-		forms: {
-			[FORM]: {
-				uuid: FORM,
-				id: "review_patient",
-				name: "Review patient",
-				type: "followup",
-				caseOperations: [
-					{
-						uuid: OWN,
-						id: "patient",
-						action: "own",
-						writes: [
-							{ property: "phone", value: term(formField(PHONE_FIELD)) },
-						],
-					},
-					{
-						uuid: HELD,
-						id: "review",
-						action: "update",
-						caseType: "patient",
-						target: { kind: "session" },
-						writes: [
-							{
-								property: "closed",
-								reservedName: true,
-								value: term(formField(CLOSED_FIELD)),
-							},
-						],
-					},
-				],
-			},
-		},
-		fields: {
-			[PHONE_FIELD]: {
-				uuid: PHONE_FIELD,
-				id: "contact_number",
-				kind: "text",
-				label: proseText("Phone"),
-			},
-			[CLOSED_FIELD]: {
-				uuid: CLOSED_FIELD,
-				id: "closed_answer",
-				kind: "text",
-				label: proseText("Closed"),
-			},
-		},
-		moduleOrder: [MODULE],
-		formOrder: { [MODULE]: [FORM] },
-		fieldOrder: { [FORM]: [PHONE_FIELD, CLOSED_FIELD] },
-		fieldParent: { [PHONE_FIELD]: FORM, [CLOSED_FIELD]: FORM },
-	});
-}
-
-const RENAME = {
-	kind: "renameCaseProperties",
-	renames: [{ caseType: "patient", from: "closed", to: "visit_closed" }],
-} as const satisfies Mutation;
 
 const heldWrite = (doc: BlueprintDoc) =>
 	doc.forms[FORM]?.caseOperations?.find(({ uuid }) => uuid === HELD)
@@ -161,14 +64,14 @@ function persistedForms(doc: BlueprintDoc) {
 
 /** The builder's rename of the held leaf, committed as its dialog commits
  *  one: through the gate, then into the store as one step. */
-function renamedStore() {
-	const original = heldClosed();
+function renamedStore(fixture = heldClosed()) {
+	const original = fixture;
 	const store = createBlueprintDocStore();
 	store.getState().load(toPersistableDoc(original) as PersistableDoc);
 	store.getState().startTracking();
 	const verdict = mutationCommitVerdict(
 		store.getState(),
-		[RENAME],
+		[HELD_CLOSED_RENAME],
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
@@ -274,7 +177,34 @@ describe("undoing a rename of a write held under a name CommCare keeps", () => {
 		).toThrow(MutationWireCanonicalityError);
 	});
 
-	it("refuses a mark the rename would give to a write it doesn't leave", () => {
+	it("undoes the rename after a co-member removes a write the inverse names", () => {
+		const { store } = renamedStore(heldClosed({ secondForm: true }));
+		const restoring = store.getState().undoBatch()?.[0];
+		if (restoring?.kind !== "renameCaseProperties")
+			throw new Error("expected the inverse rename");
+		expect(restoring.reservedNameWrites).toHaveLength(2);
+
+		// A co-member's removal of the second form arrives as a remote frame,
+		// which leaves the author's history as it was.
+		store.getState().beginRemoteApply();
+		try {
+			store.getState().applyMany([{ kind: "removeForm", uuid: SECOND_FORM }]);
+		} finally {
+			store.getState().endRemoteApply();
+		}
+		expect(store.getState().forms[SECOND_FORM]).toBeUndefined();
+
+		// The server admits the persisted undo over that document: the entry
+		// naming the removed form's write is nothing to restore.
+		expect(mutationTargetsInvalid(store.getState(), [restoring])).toBe(false);
+		expect(runHistoryStep(store.getState(), "undo", ready)).toEqual(APPLIED);
+		expect(heldWrite(store.getState())).toEqual(MARKED);
+		expect(persistedForms(store.getState())).toEqual(
+			persistedForms(heldClosed()),
+		);
+	});
+
+	it("gives no mark for an entry whose write the rename doesn't leave", () => {
 		const { store } = renamedStore();
 		const restoring = store.getState().undoBatch()?.[0];
 		if (restoring?.kind !== "renameCaseProperties")
@@ -287,7 +217,15 @@ describe("undoing a rename of a write held under a name CommCare keeps", () => {
 			})),
 		};
 		expect(restoring.reservedNameWrites).toHaveLength(1);
-		expect(mutationTargetsInvalid(store.getState(), [stray])).toBe(true);
+		expect(mutationTargetsInvalid(store.getState(), [stray])).toBe(false);
+		// Without the mark the renamed-back `closed` is a reserved name no
+		// editor may write, so the gate refuses the batch.
+		const verdict = mutationCommitVerdict(
+			store.getState(),
+			[stray],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok).toBe(false);
 	});
 });
 
@@ -296,7 +234,7 @@ function heldClosedRenamed(): BlueprintDoc {
 	const doc = heldClosed();
 	const verdict = mutationCommitVerdict(
 		doc,
-		[RENAME],
+		[HELD_CLOSED_RENAME],
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
