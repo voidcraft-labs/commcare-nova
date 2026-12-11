@@ -187,8 +187,9 @@ async function insertHorizon(
 /**
  * One stored batch an earlier release admitted and this release's admission
  * refuses, written at the app's next sequence the way that release left it:
- * the admission trigger is off for this one insert, and the head moves with
- * it. Returns the batch's sequence.
+ * the admission trigger is off for this one insert (outside a transaction, as
+ * the insert's deferred checks must run before the trigger is enabled again),
+ * and the head moves with it. Returns the batch's sequence.
  */
 export async function writeEarlierReleaseBatch(
 	db: Kysely<AppDatabase>,
@@ -196,18 +197,17 @@ export async function writeEarlierReleaseBatch(
 	mutations: readonly unknown[],
 	actorId: string,
 ): Promise<number> {
-	return db.transaction().execute(async (tx) => {
-		const app = await tx
-			.selectFrom("apps")
-			.select("mutation_seq")
-			.where("id", "=", appId)
-			.forUpdate()
-			.executeTakeFirstOrThrow();
-		const seq = Number(app.mutation_seq) + 1;
-		await sql`ALTER TABLE app_changes DISABLE TRIGGER app_changes_admit_insert`.execute(
-			tx,
-		);
-		await tx
+	const app = await db
+		.selectFrom("apps")
+		.select("mutation_seq")
+		.where("id", "=", appId)
+		.executeTakeFirstOrThrow();
+	const seq = Number(app.mutation_seq) + 1;
+	await sql`ALTER TABLE app_changes DISABLE TRIGGER app_changes_admit_insert`.execute(
+		db,
+	);
+	try {
+		await db
 			.insertInto("app_changes")
 			.values({
 				app_id: appId,
@@ -221,16 +221,17 @@ export async function writeEarlierReleaseBatch(
 				to_project_id: null,
 			})
 			.execute();
+	} finally {
 		await sql`ALTER TABLE app_changes ENABLE TRIGGER app_changes_admit_insert`.execute(
-			tx,
+			db,
 		);
-		await tx
-			.updateTable("apps")
-			.set({ mutation_seq: seq })
-			.where("id", "=", appId)
-			.execute();
-		return seq;
-	});
+	}
+	await db
+		.updateTable("apps")
+		.set({ mutation_seq: seq })
+		.where("id", "=", appId)
+		.execute();
+	return seq;
 }
 
 /**
