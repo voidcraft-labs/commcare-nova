@@ -62,8 +62,8 @@ type LinkPatch = Extract<
  * The slots an author edits: the ones the builder and the tools can say.
  * An edit rebases only these from the snapshot its author saw onto the case
  * change as it stands, so a slot no editor can state (a guard's type
- * calculation, a create's kept name text, a link's saved-ID flag or
- * relationship question, a write's native leaf) stays as it is held.
+ * calculation, a create's kept name text, a link's saved-ID flag, a write's
+ * native leaf) stays as it is held.
  */
 const AUTHORED_OPERATION_SLOTS = [
 	"id",
@@ -99,6 +99,7 @@ const AUTHORED_LINK_SLOTS = [
 	"targetType",
 	"target",
 	"relationship",
+	"relationshipQuestion",
 ] as const satisfies readonly (keyof CaseOperationLink)[];
 
 /** An operation as a payload carries it: without its held placement, which
@@ -700,7 +701,10 @@ function rebaseCaseOperationEdit(
 		const was = currentLink.target;
 		for (const key of AUTHORED_LINK_SLOTS) {
 			if (deepEqual(prior[key], link[key])) continue;
-			currentLink[key] = structuredClone(link[key]) as never;
+			// An optional slot the edit clears leaves the link, as the reducer's
+			// `update-link` drops it on `null`.
+			if (link[key] === undefined) Reflect.deleteProperty(currentLink, key);
+			else currentLink[key] = structuredClone(link[key]) as never;
 		}
 		if (!linkKeepsSavedTargetId(was, currentLink.target))
 			delete currentLink.keepTargetId;

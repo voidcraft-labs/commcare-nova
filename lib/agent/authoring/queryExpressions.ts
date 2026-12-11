@@ -373,13 +373,50 @@ function guardedRecordType(nodes: readonly Node[]): string | undefined {
 	}
 	return undefined;
 }
+/** The condition reader met `node` and it is not a condition at all (a
+ *  calculation, an `if()` with a text branch), as opposed to a mistake inside
+ *  a condition. Only this refusal lets a node test read its text as a value
+ *  instead, so a mistake (a misspelled property in a comparison) reaches the
+ *  author as itself. */
+class NotAConditionError extends AuthoringInputError {
+	constructor(
+		readonly node: Node,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
 function compiler(bindings: QueryBindings, caseNodeTest = false) {
+	/** A node test reads its text as a condition, and as a value where the
+	 *  text is no condition. When neither reading holds, the refusal that
+	 *  reaches the author is the one about the place that went wrong: the
+	 *  value reader's when the test itself is no condition, the condition
+	 *  reader's when a part a condition needs (the `where` of `exists()`, the
+	 *  clause of `when-provided()`) is no condition. */
 	function nodeTest(node: Node): ObjectValue {
 		try {
 			return predicate(node);
 		} catch (error) {
-			if (!(error instanceof AuthoringInputError)) throw error;
-			return value(node);
+			if (!(error instanceof NotAConditionError)) throw error;
+			try {
+				return value(node);
+			} catch (valueError) {
+				if (error.node !== node && valueError instanceof AuthoringInputError)
+					throw error;
+				throw valueError;
+			}
+		}
+	}
+	/** A branch of a condition's `if()` or `switch()` that is no condition
+	 *  makes the whole choice no condition: it may be a value instead. */
+	function conditionBranch(choice: Node, branch: Node): ObjectValue {
+		try {
+			return predicate(branch);
+		} catch (error) {
+			if (error instanceof NotAConditionError)
+				throw new NotAConditionError(choice, error.message);
+			throw error;
 		}
 	}
 	const branch = caseNodeTest ? nodeTest : value;
@@ -1360,7 +1397,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		)
 			return { kind: "term", term: term(node) };
 		if (node.kind !== "call")
-			throw new AuthoringInputError(
+			throw new NotAConditionError(
+				node,
 				"This slot needs a condition, such as #case/age >= 18.",
 			);
 		const { name, args } = node;
@@ -1531,8 +1569,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				kind: name,
 				cond: predicate(args[0]),
 				// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
-				then: predicate(args[1]),
-				else: predicate(args[2]),
+				then: conditionBranch(node, args[1]),
+				else: conditionBranch(node, args[2]),
 			};
 		}
 		if (name === "switch") {
@@ -1543,13 +1581,13 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				cases.push({
 					when: choiceFor(literal(args[i]), on),
 					// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
-					then: predicate(args[i + 1]),
+					then: conditionBranch(node, args[i + 1]),
 				});
 			return {
 				kind: name,
 				on,
 				cases,
-				fallback: predicate(args[args.length - 1]),
+				fallback: conditionBranch(node, args[args.length - 1]),
 			};
 		}
 		if (name === "when-provided") {
@@ -1598,8 +1636,15 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		}
 		const stored = tableCall(name, args, true);
 		if (stored !== undefined) return stored;
-		arity(name, args);
-		throw new AuthoringInputError(
+		try {
+			arity(name, args);
+		} catch (error) {
+			if (error instanceof AuthoringInputError)
+				throw new NotAConditionError(node, error.message);
+			throw error;
+		}
+		throw new NotAConditionError(
+			node,
 			`${name}() does not produce a condition. This slot needs a condition, such as #case/age >= 18.`,
 		);
 	}

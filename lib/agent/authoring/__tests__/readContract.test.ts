@@ -1095,6 +1095,64 @@ it("keeps the sibling column referenced by a calculated Search choice filter", a
 	).toContain("../name");
 });
 
+it("adds a Search field read through a relationship beside a queried-choices field", async () => {
+	const h = await populatedApp();
+	expect(
+		await h.call("generateSchema", {
+			caseTypes: [
+				{
+					name: "household",
+					properties: [{ name: "region", label: "Region", data_type: "text" }],
+				},
+			],
+		}),
+	).not.toHaveProperty("error");
+	expect(
+		await h.call("setCaseTypeParent", {
+			caseType: "client",
+			parentType: "household",
+		}),
+	).not.toHaveProperty("error");
+	const result = await h.call("addSearchInputs", {
+		moduleUuid: "Clients",
+		searchInputs: [
+			{
+				kind: "simple",
+				type: "select",
+				name: "service",
+				label: "Service",
+				property: "case_name",
+				options: {
+					kind: "query",
+					tableId: services.id,
+					rows: "instance('item-list:services')/services_list/services",
+					rowLabel: "name",
+					rowValue: "code",
+				},
+			},
+			{
+				kind: "simple",
+				type: "text",
+				name: "household_region",
+				label: "Household region",
+				property: "region",
+				via: "ancestor('parent')",
+			},
+		],
+	});
+	expect(result).toMatchObject({ ok: true });
+	const clients = Object.values(h.currentDoc().modules).find(
+		({ name }) => name === "Clients",
+	);
+	expect(
+		clients?.caseListConfig?.searchInputs.find(
+			({ name }) => name === "household_region",
+		),
+	).toMatchObject({
+		via: { kind: "ancestor", via: [{ identifier: "parent" }] },
+	});
+});
+
 it("loads worker groups from a Search starting value and preserves the same authoring expression", async () => {
 	const h = await populatedApp();
 	expect(

@@ -622,6 +622,85 @@ export type CaseOperationUpdateInput = z.infer<
 	typeof caseOperationUpdateInputSchema
 >;
 
+/** A path into a case change, by key and list position. */
+export type OperationPath = readonly (string | number)[];
+
+/** The object schemas `schema` admits at its top: itself, each arm of a
+ *  union, or what an optional or a list holds. */
+function objectArms(schema: z.ZodType): readonly z.ZodObject[] {
+	if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
+		return objectArms(schema.unwrap() as z.ZodType);
+	if (schema instanceof z.ZodObject) return [schema];
+	if (schema instanceof z.ZodUnion)
+		return (schema.options as readonly z.ZodType[]).flatMap(objectArms);
+	return [];
+}
+
+function listElement(schema: z.ZodType): z.ZodType | undefined {
+	if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
+		return listElement(schema.unwrap() as z.ZodType);
+	return schema instanceof z.ZodArray
+		? (schema.element as z.ZodType)
+		: undefined;
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The paths in `value` that `schema` has no key for, down to the objects a
+ *  change holds directly (its writes, links, target and owner change). */
+function unacceptedPaths(
+	value: unknown,
+	schema: z.ZodType,
+	path: OperationPath,
+	depth: number,
+): OperationPath[] {
+	const element = listElement(schema);
+	if (Array.isArray(value))
+		return element === undefined
+			? []
+			: value.flatMap((item, index) =>
+					unacceptedPaths(item, element, [...path, index], depth),
+				);
+	const arms = objectArms(schema);
+	if (!isRecord(value) || arms.length === 0 || depth > 1) return [];
+	const held: OperationPath[] = [];
+	for (const [key, child] of Object.entries(value)) {
+		if (child === undefined) continue;
+		const arm = arms.find((candidate) => Object.hasOwn(candidate.shape, key));
+		if (arm === undefined) held.push([...path, key]);
+		else
+			held.push(
+				...unacceptedPaths(
+					child,
+					arm.shape[key] as z.ZodType,
+					[...path, key],
+					depth + 1,
+				),
+			);
+	}
+	return held;
+}
+
+/**
+ * The parts of `operation` that `updateCaseOperation`'s input has no place
+ * for: facts a change keeps (most from CommCare HQ) that an edit leaves as
+ * they are, since the planner starts from the stored change. A read names
+ * them apart from the change it can send back. The change's `uuid` is its
+ * address and its `placement` is read apart, so neither is listed.
+ */
+export function readOnlyOperationPaths(
+	operation: CaseOperation,
+): readonly OperationPath[] {
+	const arm = caseOperationUpdateInputSchema.options.find(
+		(candidate) => candidate.shape.action.value === operation.action,
+	);
+	if (arm === undefined) return [];
+	const { uuid: _address, placement: _placement, ...body } = operation;
+	return unacceptedPaths(body, arm, [], 0);
+}
+
 /** The refusal for adding, removing or moving this form's own case. */
 export const OWN_CASE_OPERATION_REFUSAL =
 	"This form's own case is always its first change, and it goes only with the form's type.";

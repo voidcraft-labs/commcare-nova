@@ -64,6 +64,33 @@ export interface QueryPrintContext {
 	): string;
 }
 
+/** `base` with its own references printed by `reference`. Every other member
+ *  calls `base` itself: a scope is a class instance whose methods live on its
+ *  prototype, which an object spread would leave behind. */
+function withReference(
+	base: QueryPrintContext,
+	reference: QueryPrintContext["reference"],
+): QueryPrintContext {
+	const { caseChangePath, memberName } = base;
+	return {
+		typeContext: base.typeContext,
+		...(caseChangePath && {
+			caseChangePath: (node) => caseChangePath.call(base, node),
+		}),
+		forRelation: (relation) => base.forRelation(relation),
+		forDeviceRecords: (caseType) => base.forDeviceRecords(caseType),
+		forTable: (tableId) => base.forTable(tableId),
+		forRows: (caseType) => base.forRows(caseType),
+		reference,
+		choiceValues: (field, options) => base.choiceValues(field, options),
+		...(memberName && {
+			memberName: (table, column, id) =>
+				memberName.call(base, table, column, id),
+		}),
+		name: (kind, id, owner) => base.name(kind, id, owner),
+	};
+}
+
 const comparisonOperators = {
 	eq: "=",
 	neq: "!=",
@@ -192,13 +219,11 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 		);
 		return queryPrinter(
 			rows.source === "search-results"
-				? {
-						...scoped,
-						reference: (value) =>
-							value.kind === "prop" && !value.via
-								? caseRowProperty("record-property", value)
-								: scoped.reference(value),
-					}
+				? withReference(scoped, (value) =>
+						value.kind === "prop" && !value.via
+							? caseRowProperty("record-property", value)
+							: scoped.reference(value),
+					)
 				: scoped,
 		);
 	}

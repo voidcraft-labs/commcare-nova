@@ -257,7 +257,7 @@ surfaces report truthfully without inviting a retry. On the canonical side a
 tagged union is read by its discriminator, never by re-running every variant's
 refinements.
 
-Read results use the same authored content shapes accepted by edits.
+Read results use the same authored content shapes accepted by edits. A part of a case change that `updateCaseOperation`'s input has no place for (a fact the change keeps, most from CommCare HQ, that an edit leaves as it is) is moved out of the change into its `readOnly`, keyed by path; `readOnlyOperationPaths` (`tools/case-operations/shared.ts`) derives the paths from the input schemas themselves, so the change a read gives is one an edit can send back after its address and read-only keys are dropped.
 `getCaseProperty` reads one exact catalog definition. `updateCaseProperty`
 merges an explicit patch into that definition under the workspace gate; null
 clears optional settings and omission preserves them. Type conversion remains

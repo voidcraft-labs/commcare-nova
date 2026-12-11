@@ -10,6 +10,7 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import type { SearchFilterOrder } from "@/lib/domain/modules";
+import { typedIndexKeyProblem } from "./searchOrderKey";
 
 interface Option {
 	value: string;
@@ -157,6 +158,7 @@ export function SearchResultOrder({
 								value={item.property}
 								ariaLabel={`Saved index key ${index + 1}`}
 								monospace
+								problem={typedIndexKeyProblem}
 								onCommit={(property) => change({ ...item, property })}
 							/>
 						)}

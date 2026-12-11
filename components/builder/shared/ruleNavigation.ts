@@ -1,6 +1,9 @@
 import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
 import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
-import { caseDatumPositionAvailable } from "@/lib/domain/expression/typeChecker";
+import {
+	caseDatumPositionAvailable,
+	expressionRowScope,
+} from "@/lib/domain/expression/typeChecker";
 import { isPredicateCardValue } from "./editorSchemas";
 // Navigation for condition and value presentations of the Expression AST.
 // The focus path deliberately matches the type checker's EditorPath so one
@@ -37,6 +40,7 @@ import {
 	withinCenterConstraint,
 } from "@/lib/domain/expression";
 import { expressionChildren } from "@/lib/domain/expression/children";
+import { functionArguments } from "./functionCallModel";
 import type { EditorPath } from "./path";
 import { resolveRelationDestination } from "./relationDestination";
 
@@ -608,24 +612,68 @@ function locateExpression(
 					)
 				: undefined;
 		case "count": {
-			if (first !== "count" || second !== "where" || !isRelationPath(value.via))
+			if (first !== "count") return undefined;
+			if (isRelationPath(value.via)) {
+				if (second !== "where") return undefined;
+				const destination = resolveRelationDestination(
+					value.via,
+					currentCaseType,
+					ctx.caseTypes,
+				);
+				return destination === undefined
+					? undefined
+					: descendPredicate(
+							value.where,
+							[first, second],
+							remaining.slice(2),
+							destination,
+							"Related cases",
+						);
+			}
+			// A count of the records on the device: `DeviceCountCard` mounts
+			// each of the counted rows' conditions at
+			// `[..., "count", "via", <rows kind>, "where", i]`.
+			const rows = value.via;
+			const index = remaining[4];
+			if (
+				second !== "via" ||
+				third !== rows.kind ||
+				fourth !== "where" ||
+				typeof index !== "number" ||
+				(rows.kind !== "cases" &&
+					rows.kind !== "table-rows" &&
+					rows.kind !== "locations" &&
+					rows.kind !== "worker-groups")
+			)
 				return undefined;
-			const destination = resolveRelationDestination(
-				value.via,
-				currentCaseType,
-				ctx.caseTypes,
+			const countContext = expressionContextAtPath(
+				ctx.root,
+				ctx.expressionContext,
+				path,
 			);
-			return destination === undefined
-				? undefined
-				: descendPredicate(
-						value.where,
-						[first, second],
-						remaining.slice(2),
-						destination,
-						"Related cases",
-					);
+			const scope =
+				countContext === undefined
+					? undefined
+					: expressionRowScope(rows, countContext);
+			return descendPredicate(
+				rows.where[index],
+				[first, second, third, fourth, index],
+				remaining.slice(5),
+				scope?.kind === "case" && scope.caseType !== undefined
+					? scope.caseType
+					: currentCaseType,
+				"Counted records",
+			);
 		}
 		case "format-date":
+			if (first === "pattern" && typeof value.pattern !== "string")
+				return descendExpression(
+					value.pattern,
+					[first],
+					remaining.slice(1),
+					ANY_CONSTRAINT,
+					"Date style",
+				);
 			return first === "date"
 				? descendExpression(
 						value.date,
@@ -633,6 +681,44 @@ function locateExpression(
 						remaining.slice(1),
 						dateOperandConstraint(),
 						"Date",
+					)
+				: undefined;
+		case "call": {
+			// `FunctionCallCard` mounts each argument at
+			// `[..., "call", "args", i]`: `cond()`'s tests as conditions, every
+			// other argument as a value typed by the function's row.
+			if (first !== "call" || second !== "args" || typeof third !== "number")
+				return undefined;
+			const use = functionArguments(value.fn, value.args.length)[third];
+			if (use === undefined) return undefined;
+			return use.kind === "condition"
+				? descendPredicate(
+						value.args[third],
+						[first, second, third],
+						remaining.slice(3),
+						currentCaseType,
+						use.name,
+					)
+				: descendExpression(
+						value.args[third],
+						[first, second, third],
+						remaining.slice(3),
+						use.constraint,
+						use.name,
+					);
+		}
+		case "value-list":
+			// `ValueListCard` mounts each value at `[..., "items", i]`, typed by
+			// the slot the list stands in unless HQ's JSON shape holds it.
+			return first === "items" && typeof second === "number"
+				? descendExpression(
+						value.items[second],
+						[first, second],
+						remaining.slice(2),
+						value.nativeJson || value.jsonParts !== undefined
+							? ANY_CONSTRAINT
+							: constraint,
+						"Value",
 					)
 				: undefined;
 		case "table-lookup":

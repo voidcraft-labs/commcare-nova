@@ -533,6 +533,18 @@ const assignmentReviewUnavailable = {
 	ok: false,
 	message: MANAGEMENT_REVIEW_MOVED,
 } as const;
+const assignmentReviewNotStarted = {
+	ok: false,
+	message: "Nova couldn't start this review. You can try again.",
+} as const;
+const assignedWorkbookNotChecked = {
+	ok: false,
+	message: "Nova couldn't check this workbook. You can try again.",
+} as const;
+const assignmentReviewNotSaved = {
+	ok: false,
+	message: "Nova couldn't save this review. You can try again.",
+} as const;
 
 export async function beginAssignedWorkbookReviewAction(
 	projectId: string,
@@ -552,11 +564,14 @@ export async function beginAssignedWorkbookReviewAction(
 	} catch (error) {
 		if (error instanceof DeploymentSessionEndedError)
 			return { ok: false as const, message: error.message };
-		log.warn("[deployment/managed-data] assignment review could not start", {
-			projectId,
-			tableId,
-		});
-		return assignmentReviewUnavailable;
+		if (error instanceof LookupError) return assignmentReviewUnavailable;
+		// A failure to start refuses nothing: the same review can start again.
+		log.error(
+			"[deployment/managed-data] assignment review could not start",
+			error,
+			{ projectId: scope.scope.projectId, tableId: scope.tableId },
+		);
+		return assignmentReviewNotStarted;
 	}
 }
 
@@ -565,6 +580,11 @@ export type { LookupWorkbookUploadReview } from "./lookupWorkbookUploadAccess";
 const workbookUploadUnavailable = {
 	ok: false as const,
 	message: LOOKUP_WORKBOOK_UPLOAD_UNAVAILABLE,
+};
+
+const workbookUploadNotStarted = {
+	ok: false as const,
+	message: "Nova couldn't start sending this workbook. You can try again.",
 };
 
 /** Begin the upload of a workbook chosen under `review`. Its parts go up as
@@ -589,7 +609,18 @@ export async function beginLookupWorkbookUploadAction(
 	} catch (error) {
 		if (error instanceof LookupError && error.code === "storage_limit")
 			return { ok: false as const, message: error.message };
-		return workbookUploadUnavailable;
+		if (error instanceof LookupError) return workbookUploadUnavailable;
+		// A failure to start the upload refuses nothing: the same file can be
+		// sent again.
+		log.error(
+			"[deployment/managed-data] workbook upload could not start",
+			error,
+			{
+				projectId: scope.scope.projectId,
+				tableId: scope.tableId,
+			},
+		);
+		return workbookUploadNotStarted;
 	}
 }
 
@@ -631,11 +662,15 @@ export async function inspectAssignedWorkbookReviewAction(
 			return { ok: false as const, message: error.message };
 		if (error instanceof LookupError && error.code === "invalid_input")
 			return { ok: false as const, message: error.message };
-		log.warn(
+		if (error instanceof LookupError) return assignmentReviewUnavailable;
+		// A failure to check the workbook refuses nothing: the uploaded
+		// workbook can be checked again.
+		log.error(
 			"[deployment/managed-data] assignment workbook could not be verified",
-			{ projectId, tableId },
+			error,
+			{ projectId: scope.scope.projectId, tableId: scope.tableId },
 		);
-		return assignmentReviewUnavailable;
+		return assignedWorkbookNotChecked;
 	}
 }
 
@@ -667,11 +702,15 @@ export async function confirmAssignedWorkbookReviewAction(
 			(error instanceof LookupError && error.code === "conflict")
 		)
 			return { ok: false as const, message: error.message };
-		log.warn(
+		if (error instanceof LookupError) return assignmentReviewUnavailable;
+		// A failure to save refuses nothing: the same review can be confirmed
+		// again.
+		log.error(
 			"[deployment/managed-data] assignment review could not be confirmed",
-			{ projectId, tableId },
+			error,
+			{ projectId: scope.scope.projectId, tableId: scope.tableId },
 		);
-		return assignmentReviewUnavailable;
+		return assignmentReviewNotSaved;
 	}
 }
 
