@@ -301,9 +301,11 @@ def test_android_waits_for_each_case_and_lists_by_the_value_sleep_gives(android_
     (``EntityLoaderHelper.kt::loadEntities``, ``expandReferenceList``) and works out each case's sort value once
     (``NodeEntityFactory.getEntity``), and ``XPathSleepFunc.evalBody`` waits, then returns its second argument as it
     evaluated. A filter that keeps every case but Zuri and a sort by the case's name going down list Caro, Beno,
-    Asha. A negative wait throws (``Thread.sleep``'s IllegalArgumentException) as the filter tests the
-    first case, and the list does not open."""
+    Asha. A negative wait throws (``Thread.sleep``'s IllegalArgumentException) as the filter tests the first case,
+    in the list's loading task (``EntityLoaderTask.doInBackground``), which nothing catches: the app crashes, which
+    the reader reports as its own stop with the device's stack."""
     from proof.android import observe
+    from proof.android.client import AndroidReaderError
     from proof.formplayer import hq as formplayer_hq
     from proof.observe.record import Blobs
     from proof.rules.conftest import published
@@ -323,22 +325,26 @@ def test_android_waits_for_each_case_and_lists_by_the_value_sleep_gives(android_
         formplayer_hq.serve(app.unit, document, app.app_id, database=_restored(document), change=change) as served,
     ):
         blobs = Blobs()
-        found = observe.app(
-            served, blobs, label=f"sleep-list-{wait}", archive=observe.release_archive(served),
-            commands=["m0-f0"], searches=[],
-        )
-        answer = blobs.get_json(found["answer"])
-    assert answer["install"] == "Installed", answer["install"]
+        try:
+            found = observe.app(
+                served, blobs, label=f"sleep-list-{wait}", archive=observe.release_archive(served),
+                commands=["m0-f0"], searches=[],
+            )
+            answer, stopped = blobs.get_json(found["answer"]), None
+        except AndroidReaderError as error:
+            answer, stopped = None, str(error)
+    if wait == "-1":
+        android_evidence("sleep-list", {"wait": wait, "stopped": (stopped or "")[-5000:]})
+        assert stopped is not None, answer
+        assert "IllegalArgumentException: timeout value is negative" in stopped, stopped[-5000:]
+        assert "XPathSleepFunc.evalBody" in stopped and "EntityLoaderHelper.loadEntities" in stopped, stopped[-5000:]
+        return
+    assert answer is not None and answer["install"] == "Installed", stopped
     walk = answer["walks"]["m0-f0"]
     lists = [step["list"] for step in walk.get("steps", []) if step["screen"] == LIST]
     listed = [_texts(row)[0] for row in lists[0]["rows"] if _texts(row)] if lists else None
-    raised = walk.get("raised") or {}
-    android_evidence("sleep-list", {"wait": wait, "listed": listed, "raised": raised.get("class")})
-    if wait == "-1":
-        assert not listed, (listed, raised)
-        assert "IllegalArgumentException" in f"{raised.get('class')} {raised.get('stack', '')}", walk
-        return
-    assert listed == ["Caro", "Beno", "Asha"], (listed, raised)
+    android_evidence("sleep-list", {"wait": wait, "listed": listed})
+    assert listed == ["Caro", "Beno", "Asha"], (listed, walk.get("raised"))
 
 
 def test_android_orders_a_list_by_a_fresh_random_draw_on_each_load(android_documents, hq, android_evidence):
