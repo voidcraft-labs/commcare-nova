@@ -42,7 +42,6 @@ import {
 	type DeviceLocation,
 	deviceLocationSchema,
 } from "@/lib/domain/locationCapture";
-import { restoreRetainedCaseClocks } from "./restoredCaseValue";
 import type { LookupTableSchemas } from "./sql/compileLookup";
 import type { DeviceCaseDatabase } from "./store";
 
@@ -656,15 +655,11 @@ export function parseSubmissionEnvelopeResult(
 		return canonical;
 	}
 	const patch = result.caseDatabasePatch;
-	const projected =
-		patch.propertyTypes === undefined
-			? patch
-			: restoreRetainedCaseClocks(patch);
 	return {
 		...canonical,
 		caseDatabasePatch: {
-			...projected,
-			rows: projected.rows.map((row) => ({
+			...patch,
+			rows: patch.rows.map((row) => ({
 				...row,
 				opened_on: receiptTimestamp(row.opened_on),
 				modified_on: receiptTimestamp(row.modified_on),

@@ -76,26 +76,6 @@ export function holdsUnprovenancedClocks<
 	);
 }
 
-/** An accepted submission's receipt keeps its own snapshot and schema. Use
- * those bytes to identify old clock tags instead of looking at a live row
- * that an entirely different transaction may have edited. */
-export function restoreRetainedCaseClocks<
-	Row extends Pick<CaseRow, "case_type" | "properties" | "legacy_time_tags">,
-	Snapshot extends ClockSnapshot<Row>,
->(snapshot: Snapshot, caseTypes: readonly CaseType[] | null = null): Snapshot {
-	const tags = unprovenancedClockTags(snapshot, caseTypes);
-	if (tags === undefined) return snapshot;
-	return {
-		...snapshot,
-		legacyTimeTagsKnown: true,
-		rows: snapshot.rows.map((row, index) =>
-			tags[index].length === 0
-				? row
-				: { ...row, legacy_time_tags: Object.fromEntries(tags[index]) },
-		),
-	};
-}
-
 /** Carry the stored types needed to spell numeric JSON values when the row
  * leaves its snapshot, for example as a case-list choice or a form preload. */
 export function withDeviceDecimals<
