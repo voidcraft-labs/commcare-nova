@@ -18,7 +18,9 @@ import { searchPromptWire } from "../../suite/case-search/searchPrompts";
 import { rethrowWorkStop } from "../../workMeter";
 import { formEmission } from "../../xform/documentFormEmission";
 import type { FormExpressionEmission } from "../../xform/formExpressions";
+import { evaluableInstances, readFormSyntax } from "../../xpath/formSyntax";
 import { serializeWire } from "../../xpath/wire/serialize";
+import type { WireExpr } from "../../xpath/wire/tree";
 import { type ValidationError, validationError } from "../errors";
 
 /** Checks the paths CommCare will bind before an edit can commit. */
@@ -187,14 +189,15 @@ export function validateQueriedSearchChoiceSources(
 						({ id }) => id,
 					),
 				);
-				// Every instance the three paths name, read on every branch or
-				// not: the entry declares none of them on their account.
+				// Every instance the three paths can read, on every branch or
+				// not: the entry declares none of them on their account. Only a
+				// branch no worker can reach reads nothing.
 				const other = [
 					...new Set(
 						[paths.label, paths.value, paths.sort].flatMap((path) =>
-							[...serializeWire(path, { target: "suite" }).instances]
-								.map(({ id }) => id)
-								.filter((id) => !rowRefs.has(id) && !isSearchInputInstance(id)),
+							[...evaluatedInstanceIds(path)].filter(
+								(id) => !rowRefs.has(id) && !isSearchInputInstance(id),
+							),
 						),
 					),
 				];
@@ -234,6 +237,18 @@ export function validateQueriedSearchChoiceSources(
 		}
 	}
 	return errors;
+}
+
+/** The instances Core can read when it evaluates a choice label, code or
+ * order: `formSyntax.ts::evaluableInstances` over the printed expression,
+ * which the suite oracle reads the same way. An expression the grammar cannot
+ * read counts every instance it names. */
+function evaluatedInstanceIds(path: WireExpr): ReadonlySet<string> {
+	const printed = serializeWire(path, { target: "suite" });
+	const parsed = readFormSyntax(printed.text);
+	return parsed.ok && parsed.node
+		? evaluableInstances(parsed.node)
+		: new Set([...printed.instances].map(({ id }) => id));
 }
 
 /** Core adds the Search's own answers to the context its choice label, code

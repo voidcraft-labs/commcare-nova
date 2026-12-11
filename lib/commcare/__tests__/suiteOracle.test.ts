@@ -275,6 +275,38 @@ describe("suite wire parser checks and explicit static joins", () => {
 			"SUITE_MISSING_INSTANCE",
 		]);
 	});
+	// Core evaluates if, cond, and, or lazily (`XPathIfFunc::evalBody`,
+	// `XPathCondFunc::evalBody`, `XPathBoolExpr::evalRaw`) and a path fails
+	// only when it is evaluated (`XPathPathExpr::eval`), so a choice read no
+	// branch reaches needs no declaration. One a branch can reach does.
+	it.each([
+		[`name[if(true(), true(), count(${expression}) &gt; 0)]`, []],
+		[`name[if(false(), count(${expression}) &gt; 0, true())]`, []],
+		[
+			`name[cond(true(), true(), count(${expression}) &gt; 0, false(), true())]`,
+			[],
+		],
+		[`name[false() and count(${expression}) &gt; 0]`, []],
+		[`name[true() or count(${expression}) &gt; 0]`, []],
+		[
+			`name[if(@id = 'a', count(${expression}) &gt; 0, true())]`,
+			["SUITE_MISSING_INSTANCE"],
+		],
+		[
+			`name[true() and count(${expression}) &gt; 0]`,
+			["SUITE_MISSING_INSTANCE"],
+		],
+		[
+			`name[cond(@id = 'a', true(), count(${expression}) &gt; 0)]`,
+			["SUITE_MISSING_INSTANCE"],
+		],
+	])(
+		"joins a search prompt's choice label %s only where a branch reaches it",
+		(label, expected) => {
+			const query = `<session><query url="https://example.org/search" storage-instance="results"><prompt key="q" input="q"><display><text>Question</text></display><itemset nodeset="/items/item"><label ref="${label}"/><value ref="@id"/></itemset></prompt></query></session>`;
+			expect(codes(suiteWire(fixture + entryWire(query)))).toEqual(expected);
+		},
+	);
 	it("joins assertion and nested detail reads to their actual loading entry", () => {
 		const assertion = `<assertions><assert test="${expression}"><text>Required</text></assert></assertions>`;
 		expect(

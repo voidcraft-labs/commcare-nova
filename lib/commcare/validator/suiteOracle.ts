@@ -17,7 +17,11 @@ import {
 	locationsInstance,
 } from "@/lib/commcare/xpath/wire/instances";
 import { tryParseXml } from "../xmlParse";
-import { alwaysReadLookupInstances, readFormSyntax } from "../xpath/formSyntax";
+import {
+	alwaysReadLookupInstances,
+	evaluableInstances,
+	readFormSyntax,
+} from "../xpath/formSyntax";
 import {
 	type ValidationError,
 	type ValidationLocation,
@@ -1586,7 +1590,9 @@ function checkInstanceResolution(
 		const inScope = new Set<string>([...scope.declaredInstances]);
 		for (const [expr, site] of collectScopeXPathSites(scope.element, false)) {
 			const answers = promptChoiceAnswers(site);
-			for (const ref of collectOracleInstanceRefs(expr)) {
+			for (const ref of answers
+				? promptChoiceReads(expr)
+				: collectOracleInstanceRefs(expr)) {
 				if (!inScope.has(ref) && !answers?.has(ref)) {
 					errors.push(
 						validationError(
@@ -1801,6 +1807,20 @@ function promptChoiceAnswers(site: Element): ReadonlySet<string> | undefined {
 		"search-input",
 		...(storage ? [`search-input:${storage}`] : []),
 	]);
+}
+
+/** The instances a prompt's choice label, code or order can read. HQ declares
+ * nothing on their account (`instances.py::_get_all_xpaths_for_entry` scans
+ * only the itemset's nodeset), so they are the one place an entry can name an
+ * instance it does not declare, and that holds only where Core never
+ * evaluates the read: `formSyntax.ts::evaluableInstances` leaves out a branch
+ * a literal condition never takes. An expression the grammar cannot read
+ * counts every instance it names. */
+function promptChoiceReads(expr: string): ReadonlySet<string> {
+	const parsed = readFormSyntax(expr);
+	return parsed.ok && parsed.node
+		? evaluableInstances(parsed.node)
+		: collectOracleInstanceRefs(expr);
 }
 
 function collectEntryScopeXPaths(entry: Element): string[] {
