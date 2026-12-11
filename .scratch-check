@@ -1,2 +1,8 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
-lib/commcare/validator lib/commcare/__tests__/placement.test.ts lib/commcare/__tests__/basicSlotSupplies.test.ts lib/commcare/xform components/builder/case-list-config
+lib/doc
+lib/commcare/validator lib/commcare/__tests__/placement.test.ts lib/commcare/xform components/builder/case-list-config components/builder/shared lib/agent/tools/case-operations
+lib/media lib/domain lib/agent/tools/media lib/agent/tools/__tests__/updateAppMedia.postgres.test.ts lib/db/__tests__/mediaDeletion.postgres.test.ts app/api/media
+lib/commcare/reader/caseManagement lib/commcare/reader/menus lib/commcare/reader/caseList
+lib/commcare/reader/__tests__
+lib/commcare/reader/expressions lib/commcare/reader/search lib/commcare/reader/xform
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
