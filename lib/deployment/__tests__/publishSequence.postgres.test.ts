@@ -2,7 +2,6 @@ import { v7 } from "uuid";
 import { installationCredential } from "@/__tests__/helpers/installationCredential";
 import { withInstallationRuntimeRole } from "@/__tests__/helpers/installationRuntimeRole";
 import { serveWorkingInstallationInventory } from "@/__tests__/helpers/workingInstallationInventory";
-import { lookupJsonDefinition } from "@/lib/commcare/lookup/jsonRows";
 import { withAppTx } from "@/lib/db/pg";
 import {
 	publishFromSession as publishAppToHq,
@@ -24,7 +23,6 @@ import { getLookupTable } from "@/lib/lookup/service";
 import type { LookupAuthoringRowOperation } from "@/lib/lookup/types";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { credentialWriteGrant } from "@/lib/mcp/credentialWriteGrant";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 /**
  * The publish sequence: the requests `publishAppToHq` sends, what it
  * records, and what it refuses, over real Postgres and a peer standing in
@@ -4887,38 +4885,11 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 		expect(boundary.prepared.pagedJsonRows?.size).toBe(1);
 		const manifest = manualLookupManifest(APP, boundary.prepared);
 		const request = { actorUserId: ACTOR, grant, target: TARGET, manifest };
-		const jsonTable = boundary.prepared.jsonLookupTables?.[0] ?? fail();
-		const paged =
-			boundary.prepared.pagedJsonRows?.get(jsonTable.tableId) ?? fail();
-		const legacyRows = [];
-		for (const row of paged.rows)
-			legacyRows.push({
-				novaRowId: row.novaRowId,
-				content: await row.readContent(),
-			});
-		const legacy = {
-			...manifest,
-			version: 1 as const,
-			digest: canonicalJsonDigest([
-				{
-					tableId: jsonTable.tableId,
-					tag: jsonTable.tag,
-					name: "Kinds",
-					definition: lookupJsonDefinition(jsonTable),
-					rows: legacyRows,
-					pagedBytes: paged.bytes,
-				},
-			]),
-		};
-
 		await withPeer(async (peer) => {
 			let mayEditData = true;
 			const hq = jsonLookupPeer(peer, { mayEditData: () => mayEditData });
 			const reviewed = await installManualLookupData(request);
 			if (reviewed.status !== "review") return fail();
-			await expect(
-				installManualLookupData({ ...request, manifest: legacy }),
-			).resolves.toMatchObject({ status: "review", tables: reviewed.tables });
 			expect(reviewed.tables).toEqual([
 				{ name: "Kinds", tag: "types", rows: 203 },
 			]);

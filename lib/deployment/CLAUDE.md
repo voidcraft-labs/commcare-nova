@@ -3041,9 +3041,11 @@ source and remote facts, and sends only outstanding work.
 
 An editor's HQ app download can opt in to the manual lookup installer.
 `lookup-install.json` identifies the exact app, data revision, and staged
-plan by digest. It carries no credentials or row bytes. Current manifests
-digest the order and content digests of the rows. An earlier version 1
-manifest still uses its original canonical bytes and bounds, read in order.
+plan by digest. It carries no credentials or row bytes. Its digest covers
+the order and content digests of the rows. A version 1 file, which an earlier
+Nova wrote over the complete rows, installs nothing: the page and the route
+answer it with one sentence that asks for the app file again
+(`lib/publish/manualLookupManifest.ts::readManualLookupManifest`).
 The installer rebuilds the plan and requires current Project edit access and the named
 HQ connection. It checks the destination before explicit confirmation and
 uses the same lookup journal and operation fences for every wave. It records

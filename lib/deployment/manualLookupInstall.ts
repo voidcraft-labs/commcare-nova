@@ -1,6 +1,5 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { ApiError } from "@/lib/apiError";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
@@ -10,10 +9,6 @@ import {
 	readLookupOwnershipRevision,
 } from "@/lib/commcare/hq/lookupRestore";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
-import {
-	MAX_LOOKUP_FIXTURE_BYTES,
-	MAX_LOOKUP_FIXTURE_ROWS,
-} from "@/lib/commcare/lookup/fixtures";
 import {
 	lookupJsonDefinition,
 	lookupJsonRowContent,
@@ -32,18 +27,12 @@ import {
 } from "@/lib/export/boundaryValidation";
 import { authorizeAssignmentExport } from "@/lib/export/privateAssignments";
 import type { ManualLookupManifest } from "@/lib/publish/manualLookupManifest";
-import {
-	canonicalJsonDigest,
-	canonicalJsonText,
-} from "@/lib/utils/canonicalJson";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { reviewedAssignedLookupCursor } from "./assignedLookupPublishReview";
 import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
 import { checkLookupJsonDefinitionForWrite } from "./lookupJsonExecutor";
 import { readLookupJsonDestination } from "./lookupJsonLedger";
-import {
-	lookupJsonLocalRowDigest,
-	lookupJsonRowDigest,
-} from "./lookupJsonPlan";
+import { lookupJsonLocalRowDigest } from "./lookupJsonPlan";
 import {
 	retainedLookupOwnerDigest,
 	retainedWorkbookAssignmentDigest,
@@ -115,68 +104,6 @@ function installationPlanDigest(tables: LookupJsonPushPlan["tables"]) {
 			})),
 		})),
 	);
-}
-
-/** A downloaded version 1 manifest hashed the complete rows. Reproduce its
- * exact canonical bytes in order without retaining the rows of a whole table. */
-async function originalInstallationPlanDigest(
-	tables: LookupJsonPushPlan["tables"],
-	pagedRows: PreparedExportBoundary["pagedJsonRows"],
-) {
-	const paged = tables.filter((table) => table.pagedBytes !== undefined);
-	if (
-		paged.reduce((count, table) => count + table.rows.length, 0) >
-			MAX_LOOKUP_FIXTURE_ROWS ||
-		paged.reduce((bytes, table) => bytes + (table.pagedBytes ?? 0), 0) >
-			MAX_LOOKUP_FIXTURE_BYTES
-	)
-		return changed();
-	const hash = createHash("sha256");
-	hash.update("[");
-	for (const [
-		index,
-		{ rows, fixtureWitness: _witness, ...table },
-	] of tables.entries()) {
-		if (index > 0) hash.update(",");
-		hash.update("{");
-		const entries = Object.entries({ ...table, rows }).sort(([a], [b]) =>
-			a < b ? -1 : a > b ? 1 : 0,
-		);
-		for (const [field, [name, value]] of entries.entries()) {
-			if (field > 0) hash.update(",");
-			hash.update(canonicalJsonText(name)).update(":");
-			if (name !== "rows") {
-				hash.update(canonicalJsonText(value));
-				continue;
-			}
-			hash.update("[");
-			const paged = pagedRows?.get(table.tableId);
-			if (paged) {
-				let position = 0;
-				for await (const row of paged.readOrderedContent()) {
-					const expected = rows[position];
-					if (
-						expected?.novaRowId !== row.novaRowId ||
-						lookupJsonLocalRowDigest(expected) !==
-							lookupJsonRowDigest(row.content)
-					)
-						return changed();
-					if (position++ > 0) hash.update(",");
-					hash.update(canonicalJsonText(row));
-				}
-				if (position !== rows.length) return changed();
-			} else {
-				for (const [position, row] of rows.entries()) {
-					if (!("content" in row)) return changed();
-					if (position > 0) hash.update(",");
-					hash.update(canonicalJsonText(row));
-				}
-			}
-			hash.update("]");
-		}
-		hash.update("}");
-	}
-	return hash.update("]").digest("hex");
 }
 
 function changed(): never {
@@ -271,14 +198,8 @@ export async function installManualLookupData(input: {
 	)
 		return changed();
 	const downloadTables = tablesToInstall(prepared.prepared);
-	const digest =
-		manifest.version === 1
-			? await originalInstallationPlanDigest(
-					downloadTables,
-					prepared.prepared.pagedJsonRows,
-				)
-			: installationPlanDigest(downloadTables);
-	if (digest !== manifest.digest) return changed();
+	if (installationPlanDigest(downloadTables) !== manifest.digest)
+		return changed();
 	if (!downloadTables.length) return changed();
 	const current = await readDeployment(scope, target);
 	const expectedEndings = current?.deployment.endings ?? 0;

@@ -5,9 +5,10 @@ import { Button } from "@/components/shadcn/button";
 import { Input } from "@/components/shadcn/input";
 import type { CommCareSettingsPublic } from "@/lib/db/settings";
 import {
+	EARLIER_MANUAL_LOOKUP_MANIFEST,
 	MANUAL_LOOKUP_MANIFEST,
 	type ManualLookupManifest,
-	manualLookupManifestSchema,
+	readManualLookupManifest,
 } from "@/lib/publish/manualLookupManifest";
 
 type Review = {
@@ -108,10 +109,14 @@ export function ManualLookupInstaller({
 						setManifest(undefined);
 						try {
 							if (!file || file.size > 2048) throw new Error();
-							const parsed = manualLookupManifestSchema.parse(
+							const read = readManualLookupManifest(
 								JSON.parse(await file.text()),
 							);
-							if (input.files?.[0] === file) setManifest(parsed);
+							if (read.kind === "unreadable") throw new Error();
+							if (input.files?.[0] !== file) return;
+							if (read.kind === "earlier")
+								setMessage(EARLIER_MANUAL_LOOKUP_MANIFEST);
+							else setManifest(read.manifest);
 						} catch {
 							if (file && input.files?.[0] === file)
 								setMessage(
