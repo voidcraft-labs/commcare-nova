@@ -19,6 +19,7 @@ import {
 	type Expression,
 	type Term,
 } from "@/lib/domain/expression/types";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import {
 	FUNCTION_REGISTRY,
 	functionArityIssue,
@@ -139,6 +140,11 @@ export function bindFormSyntax(
 		};
 	const positions = new WeakMap<object, Bounds>();
 	const hints = new Map<object, Expression | Term>();
+	// The text of each ordering the slot holds as Core's own from a reading
+	// (`heldCoreOrdering`), the one fact the text cannot restate: an edit
+	// that keeps that ordering's text keeps its ordering, wherever the edit
+	// moves it.
+	const heldOrderings = new Set<string>();
 	const printed =
 		scope.current === undefined
 			? undefined
@@ -169,6 +175,14 @@ export function bindFormSyntax(
 					if (child.kind !== "relation") collect(child.value, child.path);
 			};
 			collect(scope.current, []);
+			walkExpressionNodes(scope.current, (node, path) => {
+				if (!("heldCoreOrdering" in node) || !node.heldCoreOrdering) return;
+				const span = printed.spans.get(spanKey(path));
+				if (span === undefined) return;
+				const text = readFormSyntax(printed.text.slice(span.from, span.to));
+				if (text.ok && text.node !== undefined)
+					heldOrderings.add(formSyntaxKey(text.node));
+			});
 			matchFormSyntax(before.node, rootNode, (oldNode, newNode) => {
 				if (formSyntaxKey(oldNode) !== formSyntaxKey(newNode)) return;
 				const hint = byBounds.get(`${oldNode.from}:${oldNode.to}`);
@@ -871,7 +885,8 @@ export function bindFormSyntax(
 				// HQ's source keeps Core's ordering wherever Core orders numbers,
 				// and stores only what an author's same text would not bind.
 				const held =
-					scope.reading !== undefined &&
+					(scope.reading !== undefined ||
+						heldOrderings.has(formSyntaxKey(node))) &&
 					readingHoldsCoreOrdering(
 						{ kind, left, right },
 						typeOf(left, ctx),

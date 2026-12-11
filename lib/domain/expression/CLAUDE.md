@@ -49,8 +49,10 @@ relative/current spelling. Positioned activities and form metadata can also use
 absolute paths. Ordinary repeat attributes retain all field spellings. The
 metadata tree has one stable role per supplied value and a wildcard for its
 ordered children. Location is available when the form captures it.
-The form root has no filters. Every predicate is an `Expression`, since a numeric
-predicate selects a position and must not be coerced to boolean.
+The form root takes a filter only under an absolute spelling, where the root is
+the path's first step (`typeChecker.ts`, `form-filter-step`). Every predicate is
+an `Expression`, since a numeric predicate selects a position and must not be
+coerced to boolean.
 
 Computed operand slots retain one literal spelling. A direct property remains
 direct in match and multi-select subjects; a direct literal or choice remains
@@ -196,9 +198,10 @@ positions (`if` branches, `coalesce`'s last, `switch` results) carry the mark
 to their consumer. A date-and-time literal finer than a millisecond is
 `datetime-literal-precision` in every profile; a `format-date` pattern that is
 not one fixed CommCare pattern is `format-date-pattern-not-fixed` where the
-profile targets the case store. `here()` is admitted only where the profile's
-`here` fact holds, a case-list calculated column; elsewhere it is
-`arm-unavailable` reason `here`. Where the slot admits it, a leaf a declared
+profile targets the case store. `here()` is admitted where its cell holds
+(`vocabulary/cells.ts::hereCell`): where Core installs the handler, a case
+list's calculated column, order calculation and mapping condition, and a
+lookup's result; elsewhere it is `arm-unavailable` reason `here`. Where the slot admits it, a leaf a declared
 platform lacks is `arm-unavailable` reason `platform-unavailable`, read from
 `ExpressionContext.platforms` (`declaredPlatforms`, filled by `slotContext`),
 beside the reasons `here` and `places-unavailable`. `choice-name` is unavailable everywhere, reason
@@ -276,8 +279,11 @@ worker's day. Which subtree is which is one position function,
 this checker reads for its position-dependent findings and the emitter and
 the fold read through `lib/commcare/csql/positions.ts`. `ruleSets.ts` owns their scalar tables; editor
 constraints read those tables rather than introducing another checker. Form
-literals must have an exact supported spelling, and static choice defaults must
-name a current choice. Numeric defaults use `numericAnswerText`'s native answer
+literals must have an exact supported spelling. A static choice default is
+refused (`default-not-a-choice`) only where no output it can give succeeds: a
+blank token in a select's answer initialized as the form opens, or, in an app
+that runs on Web Apps alone, a value naming no current choice of a question
+always presented with its starting choice (`checkChoiceDefault`). Numeric defaults use `numericAnswerText`'s native answer
 spelling: Core's integer tolerance and signed-long conversion, then the shared
 OpenJDK 17 formatter for decimal answers. The finding's value uses the same
 spelling; JavaScript's `String(number)` is not the select's answer text. Shared
@@ -498,7 +504,9 @@ Python or Postgres.
   `proof/native/core/NumericCoercionRuntimeTest.java` over one checked-in
   control.
 - Strings are excluded from `ORDERED_TYPES`: locale-dependent string ordering is
-  rarely meaningful for a case-list filter, so `gt`/`lt` refuse text. An
+  rarely meaningful for a case-list filter, so `gt`/`lt` refuse text, except in
+  a worker search slot (`ruleSets.ts::ordersSearchText`) and in a condition
+  CommCare HQ's search orders by its index (`searchIndexedComparison.ts`). An
   operand of an ordering every value of which is `null` (the literal, or a
   `coalesce` of it) is `ordered-values` reason `blank`: a device reads it
   as no number and answers no for every case, and CommCare HQ's search refuses
@@ -569,7 +577,11 @@ pairwise node-set, or cross-product semantics.
 `jsonSchema.ts::caseTypeToJsonSchema` feeds the case store's write-time AJV
 validator. Properties without a declared `data_type` default to
 `{ type: "string" }`. `int` is bounded to int4's signed 32-bit range so AJV's
-acceptance set matches the Postgres `::integer` cast. Select values validate as
+acceptance set matches the Postgres `::integer` cast. `int`, `decimal`, `date`,
+`time`, `datetime` and `geopoint` also accept `""`, the present empty leaf a
+submission writes, which HQ's search index holds apart from an absent
+property; `decimal` also accepts a submitted decimal's text
+(`SUBMITTED_DECIMAL_FORMAT`). Select values validate as
 plain strings, never an option enum: the write path validates the merged row,
 so an enum would turn every option edit into a row poisoner.
 

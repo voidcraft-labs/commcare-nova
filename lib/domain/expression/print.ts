@@ -25,6 +25,10 @@ import {
 
 export interface FormPrintContext {
 	readonly projectSearchResults?: boolean;
+	/** A Results column, where a results path with no predicate reads the
+	 * displayed row and `[true()]` spells the whole roster
+	 * (`formPathBinding.ts`). */
+	readonly searchResultColumn?: true;
 	readonly graph?: FormNodeGraph;
 	readonly dataRootName?: string;
 	readonly sourceNode?: FormNodeRef;
@@ -852,8 +856,17 @@ function printWith(
 							? `instance('${id}')/results/case`
 							: `instance('${id}')/results/case[not(commcare_is_related_case = true())]`,
 				);
-				predicates(node, path, ctx);
 				const position = restoredCasePosition(node);
+				if (
+					ctx.searchResultColumn &&
+					node.source === "search-results" &&
+					node.includeRelatedSearchRows &&
+					!node.currentSearchResultRow &&
+					node.where.length === 0 &&
+					position === undefined
+				)
+					emit("[true()]");
+				predicates(node, path, ctx);
 				if (position !== undefined) emit(`[${position}]`);
 				break;
 			}

@@ -164,6 +164,7 @@ import {
 	type Term,
 	type TermOfKind,
 } from "./types";
+import { CASE_ROW_DRAW_FUNCTIONS } from "./vocabulary/caseRowDraws";
 import {
 	type CallFacts,
 	callCell,
@@ -172,6 +173,8 @@ import {
 	hereCell,
 	patternCell,
 } from "./vocabulary/cells";
+import { functionRow } from "./vocabulary/functions";
+import { slotSite } from "./vocabulary/sites";
 import { walkExpression } from "./walk";
 
 export type ScalarType = CasePropertyDataType | "boolean" | "_any";
@@ -633,22 +636,27 @@ function inferAt(
 	childTypes.get(errors)?.set(pathKey(path), outcome.type);
 	return outcome.type;
 }
+/** An operand of a condition's operator: a value, or, where the condition
+ * tests each device case row, part of that row's test (`case-node-test`). */
+type OperandPosition = "value" | "case-node-test";
 function inferScalar(
 	expression: Expression,
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): ScalarType | undefined {
-	return scalarDataType(inferAt(expression, ctx, errors, path, "value")?.data);
+	return scalarDataType(inferAt(expression, ctx, errors, path, position)?.data);
 }
 function inferOperand(
 	operand: Expression | Term,
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): ScalarType | undefined {
 	return isExpression(operand)
-		? inferScalar(operand, ctx, errors, path)
+		? inferScalar(operand, ctx, errors, path, position)
 		: scalarDataType(inferTerm(operand, ctx, errors, path)?.data);
 }
 function inferCondition(
@@ -1605,8 +1613,8 @@ function admission(
 		return refusal(
 			"arm-unavailable",
 			profile.formAnswers
-				? "here() reads the worker's location, which CommCare offers only in a case list's calculated column. You can read a location question's answer instead."
-				: "here() reads the worker's location, which CommCare offers only in a case list's calculated column. You can show it in a calculated column instead.",
+				? "here() reads the worker's location, which CommCare offers only while a case list loads: in a calculated column, an order calculation, a column's mapping condition or a lookup's result. You can read a location question's answer instead."
+				: "here() reads the worker's location, which CommCare offers only while a case list loads: in a calculated column, an order calculation, a column's mapping condition or a lookup's result. You can show it in a calculated column instead.",
 			"here",
 		);
 	if (expression.kind === "case-list-lookup-count") {
@@ -1766,6 +1774,25 @@ function admission(
 						ctx.supplies.searchResults !== undefined))
 			)
 				return undefined;
+			const listSite = slotSite(ctx.slot.slot);
+			if (
+				(listSite === "detail-node-test" || listSite === "detail-order") &&
+				functionRow(expression.fn)?.effect === "delay"
+			)
+				return refusal(
+					"arm-unavailable",
+					`${expression.fn}() pauses CommCare each time it reads a case. Nova doesn't hold that pause in a case list's ${listSite === "detail-order" ? "order" : "filter"}. You can remove it from this formula.`,
+					expression.kind,
+				);
+			if (
+				listSite === "detail-order" &&
+				CASE_ROW_DRAW_FUNCTIONS.has(expression.fn)
+			)
+				return refusal(
+					"arm-unavailable",
+					`${expression.fn}() draws a new value for each case. Nova holds that in a list's order only on a menu without Search. You can order this list by a property instead.`,
+					expression.kind,
+				);
 			return refusal(
 				"arm-unavailable",
 				"This expression is not available in a record rule.",
@@ -2412,11 +2439,13 @@ function termAdmission(
 	// list registration form, and the forms of a menu whose forms read the
 	// search, whose inline query holds `search-input:results:inline`. A form
 	// link runs after the form closes, where they are gone.
-	if (
-		term.kind === "input" &&
+	// A record slot's rows a device reads for a server Search take the
+	// device's scope (`runsOnDevice`) and stay that slot's record expression:
+	// its own Search fields decide which answers it reads.
+	const formExpression =
 		ctx.ruleSet === "form" &&
-		ctx.form?.opensFromAnotherList
-	)
+		!(ctx.runsOnDevice === true && profile.ruleSet === "record");
+	if (term.kind === "input" && formExpression && ctx.form?.opensFromAnotherList)
 		return refusal(
 			"search-answer-unavailable",
 			"Another case list opens this form without running the search that supplies this answer. You can ask for the value in the form or stop offering it from that list.",
@@ -2424,7 +2453,7 @@ function termAdmission(
 		);
 	if (
 		term.kind === "input" &&
-		ctx.ruleSet === "form" &&
+		formExpression &&
 		!isSearchChoiceSlot(ctx.slot.slot) &&
 		!ctx.form?.caseListRegistrationForm &&
 		!(
@@ -4309,6 +4338,10 @@ function checkConditionNode(
 		position === "case-node-test"
 			? inferAt(clause, ctx, errors, at, position)
 			: inferCondition(clause, ctx, errors, at);
+	// Every operator's operands stand where the condition does: in a test of
+	// each device case row, they are part of that row's test.
+	const operands: OperandPosition =
+		position === "case-node-test" ? position : "value";
 	switch (expression.kind) {
 		case "eq":
 		case "neq":
@@ -4349,7 +4382,7 @@ function checkConditionNode(
 				ctx,
 				errors,
 				[],
-				position === "case-node-test" ? position : "value",
+				operands,
 			);
 			return;
 		case "and":
@@ -4371,26 +4404,26 @@ function checkConditionNode(
 			]);
 			return;
 		case "in":
-			checkIn(expression, ctx, errors, []);
+			checkIn(expression, ctx, errors, [], operands);
 			return;
 		case "within-distance":
-			checkWithinDistance(expression, ctx, errors, []);
+			checkWithinDistance(expression, ctx, errors, [], operands);
 			return;
 		case "match":
-			checkMatch(expression, ctx, errors, []);
+			checkMatch(expression, ctx, errors, [], operands);
 			return;
 		case "multi-select-contains":
-			checkMultiSelectContains(expression, ctx, errors, []);
+			checkMultiSelectContains(expression, ctx, errors, [], operands);
 			return;
 		case "matches-pattern":
-			checkPatternMatch(expression, ctx, errors, []);
+			checkPatternMatch(expression, ctx, errors, [], operands);
 			return;
 		case "between":
-			checkBetween(expression, ctx, errors, []);
+			checkBetween(expression, ctx, errors, [], operands);
 			return;
 		case "is-blank": {
 			const path = ["left"];
-			const operand = inferAt(expression.left, ctx, errors, path, "value");
+			const operand = inferAt(expression.left, ctx, errors, path, operands);
 			if (
 				expression.spelling === "present-and-not-empty" &&
 				operand !== undefined &&
@@ -6973,9 +7006,16 @@ function checkIn(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	const before = errors.length;
-	const leftType = inferScalar(p.left, ctx, errors, [...path, "left"]);
+	const leftType = inferScalar(
+		p.left,
+		ctx,
+		errors,
+		[...path, "left"],
+		position,
+	);
 	if (leftType === undefined) return;
 	for (let i = 0; i < p.values.length; i++) {
 		const value = p.values[i];
@@ -6994,11 +7034,13 @@ function checkIn(
 			});
 			continue;
 		}
-		const valType = inferOperand(p.values[i], ctx, errors, [
-			...path,
-			"values",
-			i,
-		]);
+		const valType = inferOperand(
+			p.values[i],
+			ctx,
+			errors,
+			[...path, "values", i],
+			position,
+		);
 		if (valType === undefined) continue;
 		if (
 			"profile" in ctx &&
@@ -7048,6 +7090,7 @@ function checkWithinDistance(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	const serverOnly =
 		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
@@ -7066,10 +7109,13 @@ function checkWithinDistance(
 	// A value in place of the radius or the unit: HQ reads the
 	// radius with `float()` and the unit as one of its nine names.
 	if (typeof p.distance !== "number") {
-		const distance = inferScalar(p.distance, ctx, errors, [
-			...path,
-			"distance",
-		]);
+		const distance = inferScalar(
+			p.distance,
+			ctx,
+			errors,
+			[...path, "distance"],
+			position,
+		);
 		const acceptsText =
 			p.radiusSpelling === "as-written" &&
 			serverOnly &&
@@ -7082,7 +7128,7 @@ function checkWithinDistance(
 			});
 	}
 	if (typeof p.unit !== "string") {
-		const unit = inferScalar(p.unit, ctx, errors, [...path, "unit"]);
+		const unit = inferScalar(p.unit, ctx, errors, [...path, "unit"], position);
 		if (isKnown(unit) && unit !== "text" && unit !== "single_select")
 			errors.push({
 				path: [...path, "unit"],
@@ -7094,7 +7140,13 @@ function checkWithinDistance(
 		p.property.searchIndexKey !== undefined &&
 		searchesOnServer(ctx) &&
 		onDeviceContext(ctx) === undefined;
-	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
+	const propType = inferOperand(
+		p.property,
+		ctx,
+		errors,
+		[...path, "property"],
+		position,
+	);
 	if (!literalSearchKey && propType !== undefined && propType !== "geopoint") {
 		errors.push({
 			path: [...path, "property"],
@@ -7102,7 +7154,13 @@ function checkWithinDistance(
 			message: `within-distance requires a geopoint property; got '${describe(propType)}'.`,
 		});
 	}
-	const centerType = inferScalar(p.center, ctx, errors, [...path, "center"]);
+	const centerType = inferScalar(
+		p.center,
+		ctx,
+		errors,
+		[...path, "center"],
+		position,
+	);
 	if (
 		centerType !== undefined &&
 		centerType !== "geopoint" &&
@@ -7121,10 +7179,17 @@ function checkMatch(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	const searchOnly =
 		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
-	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
+	const propType = inferOperand(
+		p.property,
+		ctx,
+		errors,
+		[...path, "property"],
+		position,
+	);
 	const allowList = MATCH_PROPERTY_TYPES_BY_MODE[p.mode];
 	if (
 		!searchOnly &&
@@ -7154,7 +7219,13 @@ function checkMatch(
 			message: `match value cannot be the empty string or null. Every match mode collapses an empty value to a non-match (see matchSchema JSDoc). Use is-blank(prop) for absent-or-empty.`,
 		});
 	}
-	const valueType = inferScalar(p.value, ctx, errors, [...path, "value"]);
+	const valueType = inferScalar(
+		p.value,
+		ctx,
+		errors,
+		[...path, "value"],
+		position,
+	);
 	const valueTypes = matchValueTypes(p.mode, searchOnly);
 	if (
 		valueType !== undefined &&
@@ -7175,6 +7246,7 @@ function checkMultiSelectContains(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	const searchOnly =
 		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
@@ -7185,7 +7257,13 @@ function checkMultiSelectContains(
 			message:
 				"One indexed value can match all of these words in a server Search condition.",
 		});
-	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
+	const propType = inferOperand(
+		p.property,
+		ctx,
+		errors,
+		[...path, "property"],
+		position,
+	);
 	if (
 		propType !== undefined &&
 		propType !== ANY_TYPE &&
@@ -7202,7 +7280,13 @@ function checkMultiSelectContains(
 	if (propType === undefined) return;
 	for (let i = 0; i < p.values.length; i++) {
 		const value = p.values[i];
-		const valType = inferOperand(value, ctx, errors, [...path, "values", i]);
+		const valType = inferOperand(
+			value,
+			ctx,
+			errors,
+			[...path, "values", i],
+			position,
+		);
 		if (valType === undefined) continue;
 		if (isExpression(value)) {
 			runtimeSelectedValue(valType, ctx, errors, [...path, "values", i]);
@@ -7266,9 +7350,10 @@ function checkPatternMatch(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	if (typeof p.pattern !== "string")
-		inferScalar(p.pattern, ctx, errors, [...path, "pattern"]);
+		inferScalar(p.pattern, ctx, errors, [...path, "pattern"], position);
 	if (!("profile" in ctx && held(patternCell(ctx.slot.slot, ctx.ruleSet)))) {
 		errors.push({
 			path,
@@ -7277,7 +7362,7 @@ function checkPatternMatch(
 				"Operator 'matches-pattern' can only run where the device evaluates the rule with its Java Pattern engine: a Search field's required condition or check. This setting is evaluated elsewhere (the server's search language, the case store, or a device surface without a pattern engine), so use a comparison or a text match instead.",
 		});
 	}
-	inferScalar(p.left, ctx, errors, [...path, "left"]);
+	inferScalar(p.left, ctx, errors, [...path, "left"], position);
 }
 
 function checkBetween(
@@ -7285,6 +7370,7 @@ function checkBetween(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: OperandPosition = "value",
 ): void {
 	if (
 		"profile" in ctx &&
@@ -7299,7 +7385,7 @@ function checkBetween(
 				// Both bounds are independent comparisons in the server's
 				// query. Their values can address different native indexes.
 				const boundErrors: CheckError[] = [];
-				checkComparison(kind, p.left, value, ctx, boundErrors, path);
+				checkComparison(kind, p.left, value, ctx, boundErrors, path, position);
 				for (const error of boundErrors)
 					errors.push({
 						...error,
@@ -7312,7 +7398,13 @@ function checkBetween(
 		return;
 	}
 	const before = errors.length;
-	const leftType = inferScalar(p.left, ctx, errors, [...path, "left"]);
+	const leftType = inferScalar(
+		p.left,
+		ctx,
+		errors,
+		[...path, "left"],
+		position,
+	);
 	if (leftType === undefined) return;
 	if (isCaseRowType(p.left)) {
 		errors.push(caseTypeOrderingError(path));
@@ -7335,7 +7427,13 @@ function checkBetween(
 		return;
 	}
 	if (p.lower !== undefined) {
-		const lowerType = inferScalar(p.lower, ctx, errors, [...path, "lower"]);
+		const lowerType = inferScalar(
+			p.lower,
+			ctx,
+			errors,
+			[...path, "lower"],
+			position,
+		);
 		if (lowerType !== undefined && !typesCompatible(leftType, lowerType)) {
 			errors.push({
 				path: [...path, "lower"],
@@ -7346,7 +7444,13 @@ function checkBetween(
 		}
 	}
 	if (p.upper !== undefined) {
-		const upperType = inferScalar(p.upper, ctx, errors, [...path, "upper"]);
+		const upperType = inferScalar(
+			p.upper,
+			ctx,
+			errors,
+			[...path, "upper"],
+			position,
+		);
 		if (upperType !== undefined && !typesCompatible(leftType, upperType)) {
 			errors.push({
 				path: [...path, "upper"],

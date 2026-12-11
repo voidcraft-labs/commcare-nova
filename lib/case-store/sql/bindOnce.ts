@@ -18,10 +18,14 @@
 // use rather than once per row. For an operand that answers the same for every
 // row that is the same value, and a failing one fails at the same first use,
 // except where the planner compares an indexed column with it: there it is
-// an index key, evaluated before the first row. It is not the same for a function that draws a fresh value or waits
-// (`FunctionEffect` "fresh" or "delay": `random`, `uuid`, `sleep`): no case
-// list slot compiles one today (none has a case-store group), and a compile
-// path that admits one must not bind it.
+// an index key, evaluated before the first row. It is not the same for a
+// function that draws a fresh value or waits (`FunctionEffect` "fresh" or
+// "delay": `random`, `uuid`, `sleep`). A case list compiles `random()` and
+// `uuid()` in a device filter and in the calculated sort of a menu without
+// Search, and each draw reads the listed row's ID
+// (`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
+// `randomBase36`), so a binding of one runs again for each row; no case list
+// slot compiles `sleep`.
 
 import {
 	type AliasableExpression,

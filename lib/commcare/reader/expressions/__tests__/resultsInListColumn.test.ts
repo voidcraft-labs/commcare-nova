@@ -10,6 +10,10 @@ import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { calculatedColumnTypeCheck } from "@/lib/commcare/validator/rules/case-list/calculatedColumnTypeCheck";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
+import {
+	parseFormExpressionForSlot,
+	projectFormExpression,
+} from "@/lib/doc/expressionText";
 import { type BlueprintDoc, calculatedColumn, type Module } from "@/lib/domain";
 import { input, term } from "@/lib/domain/expression";
 import { simpleSearchInputDef } from "@/lib/domain/modules";
@@ -521,6 +525,50 @@ describe("a list column that reads a search's results", () => {
 				case_details: { long: { columns: Array<{ field: string }> } };
 			}>;
 			expect(emitted[0].case_details.long.columns[0].field).toBe(formula);
+		},
+	);
+
+	// The domain print is the text the builder shows and parses back: the
+	// whole roster and the displayed row are two trees, so two texts.
+	it.each([
+		"count(instance('results')/results/case/village)",
+		"count(instance('results')/results/case[true()]/village)",
+	])(
+		"prints the result roster %s as text that parses back to it",
+		async (formula) => {
+			const body = withColumn(app(false), formula, "long");
+			body.cloudcare_enabled = true;
+			const outcome = readHqApp(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = outcome.draft.doc;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const column = menu?.caseListConfig?.columns.find(
+				(entry) => entry.kind === "calculated" && entry.searchResultCalculation,
+			);
+			const stored =
+				column?.kind === "calculated"
+					? column.searchResultCalculation?.expression
+					: undefined;
+			if (menu === undefined || column === undefined || stored === undefined)
+				throw new Error("The reading holds the Results calculation.");
+			const slot = {
+				entity: "module",
+				uuid: menu.uuid,
+				slot: "case_list_column_expression",
+				member: { columnUuid: column.uuid, branch: "search-result" },
+			} as const;
+			const printed = projectFormExpression(doc, slot, stored, new Map());
+			expect(printed.unresolved).toEqual([]);
+			const parsed = parseFormExpressionForSlot(
+				doc,
+				slot,
+				printed.text,
+				new Map(),
+			);
+			expect(parsed.ok && parsed.expression).toEqual(stored);
 		},
 	);
 

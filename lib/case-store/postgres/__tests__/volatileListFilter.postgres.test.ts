@@ -16,7 +16,7 @@
 import type { Kysely } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
-import { gt, literal, lt, term } from "@/lib/domain/expression/builders";
+import { gt, isIn, literal, lt, term } from "@/lib/domain/expression/builders";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
 import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
@@ -162,13 +162,23 @@ describe("a case list filter that reads uuid()", () => {
 		).toEqual([]);
 	});
 
-	// `uuid(n)` and a slice of one are drawn per case too. The plausible
-	// failure: the draw made once for the whole read (a subquery that reads
-	// nothing of the row is an InitPlan), which keeps every case or none. A
-	// test that passes for 18 of Core's 36 upper-case base-36 characters keeps
-	// about half of 40 cases on each read, and a different half each time.
+	// `uuid(n)` and a slice of `uuid()` or `uuid(n)` are drawn per case too.
+	// The plausible failure: the draw made once for the whole read (a subquery
+	// that reads nothing of the row is an InitPlan), which keeps every case or
+	// none. A test that passes for 18 of Core's 36 upper-case base-36
+	// characters keeps about half of 40 cases on each read, and a different
+	// half each time; for the first, lower-case hexadecimal character of
+	// `uuid()` (`PropertyUtils.genUUID`) it passes for the 10 digits of 16.
 	it.each([
 		["uuid(1)", { kind: "call", fn: "uuid", args: [number(1)] }],
+		[
+			"substr(uuid(), 0, 1)",
+			{
+				kind: "call",
+				fn: "substr",
+				args: [UUID, number(0), number(1)],
+			},
+		],
 		[
 			"substr(uuid(8), 0, 1)",
 			{
@@ -200,6 +210,97 @@ describe("a case list filter that reads uuid()", () => {
 				reads.push(kept);
 			}
 			expect(new Set(reads.map((kept) => kept.join())).size).toBeGreaterThan(1);
+		},
+	);
+});
+
+// `in` and `between` read their left side in each arm: the wire prints it in
+// each (`random() >= 0.6 and random() <= 0.4`, `uuid(1) = '0' or uuid(1) =
+// '1' or ...`), and Core draws again each time it evaluates a call. The
+// plausible failure: the store compiles the left side once for all the arms
+// (`compileSharingOperands`), so one draw decides every arm.
+describe("in and between over a draw", () => {
+	it("draws the left side of a range again for each bound", async () => {
+		const store = await seededStore();
+		// A range no one number falls in keeps a case only where the first
+		// draw is at least 0.6 and the second at most 0.4 (0.16 each case). One
+		// draw for both bounds keeps none; the chance that 200 checks of two
+		// draws keep none is below 10^-15.
+		let kept = 0;
+		for (let read = 0; read < 5; read += 1)
+			kept += (
+				await listed(store, {
+					kind: "between",
+					left: RANDOM,
+					lower: number(0.6),
+					upper: number(0.4),
+					lowerInclusive: true,
+					upperInclusive: true,
+				})
+			).length;
+		expect(kept).toBeGreaterThan(0);
+	});
+
+	it("draws the left side of a list of values again for each value", async () => {
+		const store = await seededStore();
+		const all = await listed(store, gt(number(1), number(0)));
+		// Every character `uuid(1)` can draw is listed: one draw for all 36
+		// equalities keeps every case, and 36 draws keep a case with chance
+		// 1 - (35/36)^36, about 0.64, so a read keeps all 40 with chance below
+		// 10^-7.
+		const characters = [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+		const [first, ...rest] = characters.map((character) => literal(character));
+		for (let read = 0; read < 5; read += 1) {
+			const kept = await listed(
+				store,
+				isIn({ kind: "call", fn: "uuid", args: [number(1)] }, first, ...rest),
+			);
+			expect(kept.every((id) => all.includes(id))).toBe(true);
+			expect(kept.length).toBeLessThan(CASES);
+		}
+	});
+});
+
+// A calculated sort that draws: Core works out each entity's sort value once
+// as the list loads (`NodeEntityFactory.getEntity`) and sorts by it, drawing
+// afresh on each load, and Formplayer loads the list again on each request.
+// The store computes each sort key once per listed row on each read
+// (`sortKeys.ts::sortedBy`), so each read is a new order of every case and a
+// page is a window of that read's order. Plausible failures: one draw for the
+// whole read (an InitPlan), which leaves the list in its tie-break order on
+// every read; or a read that loses or repeats a case.
+describe("a case list ordered by a draw", () => {
+	it.each([
+		["random()", RANDOM, "decimal"],
+		["uuid()", UUID, "text"],
+	] as const)(
+		"orders every case by a fresh %s on each read",
+		async (_name, drawn, comparator) => {
+			const store = await seededStore();
+			const all = await listed(store, gt(number(1), number(0)));
+			const orders: string[][] = [];
+			for (let read = 0; read < 5; read += 1) {
+				const rows = await store.query({
+					...base,
+					sort: [
+						{
+							kind: "expression",
+							expression: drawn,
+							comparator,
+							direction: "asc",
+							blanks: "first",
+						},
+					],
+					limit: CASES + 10,
+				});
+				const order = rows.map((row) => row.case_id);
+				expect([...order].sort()).toEqual(all);
+				orders.push(order);
+			}
+			// Five reads of 40 cases in one order by chance: below 40!^-4.
+			expect(new Set(orders.map((order) => order.join())).size).toBeGreaterThan(
+				1,
+			);
 		},
 	);
 });

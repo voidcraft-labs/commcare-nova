@@ -21,6 +21,7 @@ import {
 	f,
 	parseFixtureExpression,
 } from "@/lib/__tests__/docHelpers";
+import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import {
 	type BlueprintDoc,
 	type CaseType,
@@ -3246,6 +3247,59 @@ describe("form comparisons", () => {
 		).toContain("arm-unavailable:held-core-ordering");
 	});
 	it.each([
+		["the same text", "#form/dt < 5", ["lt"]],
+		["a new clause beside it", "#form/dt < 5 or #form/n > 2", ["or", 0]],
+		["a wrapper around it", "not(#form/dt < 5)", ["not", "clause"]],
+	] as const)(
+		"keeps a reading's Core ordering when the slot's text is edited around it (%s)",
+		(_, text, at) => {
+			// The ordering an author's text cannot restate stays with the
+			// comparison it was read on, as a choice stays with its answer:
+			// an edit elsewhere in the slot is no reason to refuse it.
+			const doc = rulesDoc();
+			const slot = fieldSlot(RULES.probe);
+			const read = parseFixtureExpression(doc, slot, "#form/dt < 5");
+			if (read.kind !== "lt") throw new Error("The ordering did not parse.");
+			const current: Expression = { ...read, heldCoreOrdering: true };
+			const parsed = parseFormExpression(text, {
+				doc: { ...doc },
+				slot,
+				lookup: "unavailable",
+				current,
+			});
+			if (!parsed.ok || parsed.expression === undefined)
+				throw new Error(JSON.stringify(parsed));
+			let node: unknown = parsed.expression;
+			for (const step of at.slice(1)) {
+				const holder = node as Record<string | number, unknown>;
+				node =
+					typeof step === "number"
+						? (holder.clauses as unknown[])[step]
+						: holder[step];
+			}
+			expect(node).toMatchObject({ kind: "lt", heldCoreOrdering: true });
+			expect(slotOutcome(doc, slot, parsed.expression).errors).toEqual([]);
+		},
+	);
+	it("binds an author's new ordering beside a held one as the author's own", () => {
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const read = parseFixtureExpression(doc, slot, "#form/dt < 5");
+		if (read.kind !== "lt") throw new Error("The ordering did not parse.");
+		const parsed = parseFormExpression("#form/dt < 5 or #form/dt < 6", {
+			doc: { ...doc },
+			slot,
+			lookup: "unavailable",
+			current: { ...read, heldCoreOrdering: true },
+		});
+		if (!parsed.ok || parsed.expression?.kind !== "or")
+			throw new Error(JSON.stringify(parsed));
+		expect(parsed.expression.clauses[1]).not.toHaveProperty("heldCoreOrdering");
+		expect(codes(slotOutcome(doc, slot, parsed.expression).errors)).toEqual([
+			"incompatible-values:datetime-ordering",
+		]);
+	});
+	it.each([
 		"#form/t = #form/t",
 		"#form/n < '10'",
 		"#form/int_hidden < 5",
@@ -4822,4 +4876,61 @@ describe("the reads a form and a menu make of the session and the search", () =>
 			expect(typeOfField("userid")).toBe("text");
 		});
 	});
+});
+
+// ── A call testing each case row of a list the device filters ────────
+//
+// Core evaluates a case list filter once per case, so a numeric call over the
+// case's own value stands as part of that case's test wherever an operator
+// reads it: the left of `=` and of every other operator a filter writes.
+
+describe("a call in a case list filter the device evaluates", () => {
+	const FILTER: ExpressionSlotRef = {
+		entity: "module",
+		uuid: RULES.module,
+		slot: "case_list_filter",
+	};
+	const visits = term(prop("patient", "visits"));
+	const absVisits: Expression = { kind: "call", fn: "abs", args: [visits] };
+	const filterErrors = (expression: Expression) =>
+		slotOutcome(rulesDoc(), FILTER, expression).errors;
+
+	it.each([
+		["=", eq(absVisits, term(literal(3)))],
+		["in", isIn(absVisits, literal(3), literal(4))],
+		[
+			"between",
+			between(absVisits, { lower: term(literal(1)), upper: term(literal(5)) }),
+		],
+		["is-blank", isBlank(absVisits)],
+		["not is-blank", not(isBlank(absVisits))],
+	])("holds the call as each case's test under %s", (_operator, expression) => {
+		expect(codes(filterErrors(expression))).toEqual([]);
+	});
+
+	// A draw is held there as CommCare runs it: the wire prints the left side
+	// in each arm and the device draws again in each, as the case store does
+	// (`compilePredicate.ts::compileArmsReadingLeft`).
+	it.each([
+		[
+			"between",
+			between(
+				{ kind: "call", fn: "random", args: [] },
+				{ lower: term(literal(0.4)), upper: term(literal(0.6)) },
+			),
+		],
+		[
+			"in",
+			isIn(
+				{ kind: "call", fn: "uuid", args: [term(literal(1))] },
+				literal("A"),
+				literal("B"),
+			),
+		],
+	] satisfies [string, Expression][])(
+		"holds a draw as the left side of %s",
+		(_operator, expression) => {
+			expect(codes(filterErrors(expression))).toEqual([]);
+		},
+	);
 });

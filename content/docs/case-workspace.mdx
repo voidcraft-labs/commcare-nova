@@ -1467,6 +1467,13 @@ case name as the next item to break ties. **Name in Sort by** gives workers a
 way to choose that calculation themselves. Publishing checks that the project
 space can keep calculated order rules.
 
+A calculation that uses `random()` or `uuid()` draws a new value for each case
+every time the list loads, so the cases can come in a different order each
+time. Web Apps loads the list again for every page, so a case can move to
+another page, while Android keeps one order until the list opens again.
+Preview loads the list again for every page. A menu with Search can't order its
+list this way. To keep the order steady, you can order by a property instead.
+
 In an app that runs only on Android, a location can order cases by distance
 from the worker: open the rule of an item that holds a location and choose
 **Distance from worker**. Web Apps never shares where the worker is with a case

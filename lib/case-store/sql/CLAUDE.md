@@ -348,16 +348,22 @@ order the inline form evaluates them. `readOnce` skips a value that already is
 a bound reference, a column or a parameter. A binding whose operand reads no
 column of the row is an uncorrelated subquery that Postgres evaluates once per
 query, so a function that draws a fresh value or waits (`random`, `uuid`,
-`sleep`) must never be bound reading nothing of the row. The one such call a
-list slot compiles, `random()` in a device list's filter, reads the listed
-row's ID (`compileExpression.ts::compileCaseRowDraw`), so it draws for each
-row wherever it stands. The converse
+`sleep`) must never be bound reading nothing of the row. A list compiles
+`random()` and `uuid()` in two slots, a device list's filter and the
+calculated sort of a menu without Search (`cells.ts`, `caseRowDraw` and
+`caseRowValueDraw`; the sort's value is a key `postgres/sortKeys.ts::sortedBy`
+computes once per row), and each reads the listed row's ID
+(`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
+`randomBase36`), so it draws for each row wherever it stands, bound or not. The converse
 holds too: a subquery that reads no row is evaluated once per query, and
 moving it inside a binding the row's test reads makes it run for every row.
 
 A predicate whose arms each read one operand (`in`'s equalities, `between`'s
 two bounds, the typed and both-blank arms of a two-operand `=`) compiles it
-once for all of them (`compilePredicate.ts::compileSharingOperands`,
+once for all of them, except that a left side of `in` or `between` that draws
+(`caseRowDraws.ts`) compiles in each arm, since the wire prints it in each and
+a device draws again in each (`compilePredicate.ts::compileArmsReadingLeft`).
+Sharing works so (`compilePredicate.ts::compileSharingOperands`,
 `bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
 reference and records what the operand compiled to, and the predicate binds it
 around the arms only where every arm compiled it to one same SQL at the same

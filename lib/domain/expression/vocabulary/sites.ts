@@ -35,9 +35,12 @@ export type ExpressionSite =
 	/** A case list's calculated column, which the case store compiles over
 	 *  each listed case. */
 	| "detail-column"
-	/** A case list's calculated sort and an ID mapping's condition, evaluated
-	 *  on each entity row. */
+	/** An ID mapping's condition, evaluated on each entity row. */
 	| "detail-row"
+	/** A case list's calculated sort, evaluated once for each entity row as
+	 *  the list loads (`NodeEntityFactory.getEntity`), then compared
+	 *  (`EntitySorter`). */
+	| "detail-order"
 	/** The case list filter, a test of each device case row
 	 *  (`EvaluationContext.expandReferenceAccumulator`). */
 	| "detail-node-test"
@@ -121,10 +124,17 @@ export interface SiteFacts {
 	/** `random()` and `uuid()` as tests of each device case row: the device
 	 *  draws once per case it tests (Core's `XPathRandomFunc` and
 	 *  `XPathUuidFunc`, which nothing caches), and the case store draws once
-	 *  per listed row (`compileExpression.ts::compileCaseRowDraw`;
-	 *  `gen_random_uuid()` for `uuid()` and `randomBase36`, which reads the
-	 *  listed row, for `uuid(n)`). */
+	 *  per listed row (`compileExpression.ts::compileCaseRowDraw`,
+	 *  `compileCaseRowUuid` and `randomBase36`, each of which reads the listed
+	 *  row). */
 	readonly caseRowDraw: boolean;
+	/** `random()` and `uuid()` as the value of each device case row: the
+	 *  device draws once per entity as the list loads and sorts by what it
+	 *  drew (`NodeEntityFactory.getEntity`, `EntitySorter`), Formplayer again
+	 *  on each request (`EntityScreenHelper.initEntities`) and Android again
+	 *  on each load; the case store draws once per listed row on each read
+	 *  (`sortKeys.ts::sortedBy` computes each key once per row). */
+	readonly caseRowValueDraw: boolean;
 }
 
 /** The Android and CLI registrations of `here()` on an entity list. */
@@ -151,6 +161,7 @@ const site = (
 	calls: "none",
 	rowPosition: "never",
 	caseRowDraw: false,
+	caseRowValueDraw: false,
 	...facts,
 });
 
@@ -180,6 +191,12 @@ export const SITE_FACTS: Readonly<Record<ExpressionSite, SiteFacts>> = {
 		ruleSet: "record",
 		here: { kind: "installed", by: ENTITY_LIST_INSTALLERS },
 		serverSearch: "when-searchable",
+	}),
+	"detail-order": site({
+		ruleSet: "record",
+		here: { kind: "installed", by: ENTITY_LIST_INSTALLERS },
+		serverSearch: "when-searchable",
+		caseRowValueDraw: true,
 	}),
 	"detail-node-test": site({
 		ruleSet: "record",
@@ -311,7 +328,7 @@ export const SLOT_SITES: {
 	case_list_action_condition: "detail-action",
 	search_button_display_condition: "search-button",
 	case_list_column_expression: "detail-column",
-	case_list_sort_expression: "detail-row",
+	case_list_sort_expression: "detail-order",
 	case_list_mapping_condition: "detail-row",
 	case_detail_tab_condition: "detail-tab",
 	case_detail_tab_rows: "detail-tab",
