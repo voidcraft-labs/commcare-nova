@@ -682,6 +682,17 @@ population is refused). `postgres/__tests__/deviceRestorePlan.postgres.test.ts`
 holds a restore, a list over a device holding 300 unsynced rows, and a parent
 column over it, each linear in the tenant and the patch.
 
+**The closure is gathered once per statement.** The outer scan of a read keeps
+`RestoreScopeQuery.restrict`, a membership Postgres may turn into a join so a
+small closure drives the read of a large tenant by index. A `cases` source read
+once per row of another read (a relation walk's hops, a chosen case, a worker's
+record: the compile contexts' `restrictToRestoreScope` and
+`restrictWorkerToRestore`) takes `restrictEachRow`, which looks the row up
+among the closure's ids, gathered once for the statement as the keys of one
+object. As a join, or as a subplan Postgres declined to hash on the closure's
+estimate, the membership scanned the closure once per row, on the plain tables
+as over the overlay.
+
 **A claim is a row.** A search's claim is a `commcare-case-claim` case the store holds
 (`CaseStore.claimCases`): open, owned by the worker, with a `host` extension index to the chosen case, so
 the fixpoint's ordinary rules make it and its host live. `releaseClaims` closes a worker's claims, and a

@@ -114,11 +114,12 @@ export interface RestoreScopeQuery {
 	readonly restrict: <QB>(qb: QB, casesAlias: string) => QB;
 	/**
 	 * `restrict` for a `cases` row source read once per row of another read:
-	 * a relation walk, a chosen case, a worker's record. There Postgres would
-	 * turn the membership into a join with the closure and scan the closure
-	 * once per outer row, so it is kept a test Postgres hashes once for the
-	 * whole statement. The outer scan keeps `restrict`, whose join lets a small
-	 * closure drive the read of a large tenant by index.
+	 * a relation walk, a chosen case, a worker's record. There a membership
+	 * scans the closure once per outer row (as a join, or as a subplan
+	 * Postgres declines to hash on the closure's estimate), so each row is
+	 * looked up in the closure's ids, gathered once for the statement. The
+	 * outer scan keeps `restrict`, whose join lets a small closure drive the
+	 * read of a large tenant by index.
 	 */
 	readonly restrictEachRow: <QB>(qb: QB, casesAlias: string) => QB;
 	/**
@@ -536,6 +537,12 @@ function buildLiveCaseScope(
 		.selectFrom("live")
 		.select("live.case_id");
 
+	const closureKeys = (
+		db as unknown as Kysely<Database & { live: { case_id: string } }>
+	)
+		.selectFrom("live")
+		.select(sql`jsonb_object_agg(live.case_id, true)`.as("keys"));
+
 	return {
 		creator: scoped as unknown as Kysely<Database>,
 		liveRows: (
@@ -547,11 +554,13 @@ function buildLiveCaseScope(
 					where: (column: string, op: "in", value: unknown) => QB;
 				}
 			).where(`${casesAlias}.case_id`, "in", membership),
-		// `is true` keeps the membership a test of the row: Postgres turns
-		// only a bare `in` of a filter into a join.
+		// The closure's ids as the keys of one object, built once for the
+		// statement (it reads nothing of the row), so each row's test is a key
+		// lookup. A membership Postgres may run as a join or as a subplan it
+		// does not hash scans the closure once per row instead.
 		restrictEachRow: <QB>(qb: QB, casesAlias: string): QB =>
 			(qb as { where: (condition: RawBuilder<boolean>) => QB }).where(
-				sql<boolean>`(${sql.ref(`${casesAlias}.case_id`)} in (${membership})) is true`,
+				sql<boolean>`(${closureKeys}) ? ${sql.ref(`${casesAlias}.case_id`)}`,
 			),
 		holds: (casesAlias: string) =>
 			sql<boolean>`${sql.ref(`${casesAlias}.case_id`)} in (${membership})`,
