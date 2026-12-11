@@ -1,4 +1,8 @@
-# One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
-lib/doc lib/routing
-lib/db/__tests__/mutationTargetAdmission.test.ts lib/db/__tests__/casePropertyRenameCommit.postgres.test.ts lib/collab lib/agent/tools/__tests__/renameCaseProperties.test.ts lib/preview/engine/__tests__/casePropertyRenamePreflight.test.ts lib/deployment/hqChanges
-lib/agent/authoring components/builder/case-operations components/builder/shared/__tests__/functionReferenceDoc.test.ts lib/agent/__tests__/searchConditionValueList.test.ts lib/agent/tools/case-list-config/__tests__/startingRangeSpelling.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/agent/tools/case-operations lib/mcp/__tests__/servedSchemas.test.ts
+# One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/commcare/surface/__tests__ lib/commcare/reader lib/commcare/hqJson lib/commcare/suite proof/reader/__tests__ proof/corpus/__tests__
+lib/commcare/validator lib/doc lib/domain lib/publish
+lib/preview
+lib/deployment/reading lib/deployment/hqChanges lib/deployment/__tests__/publishSequence.postgres.test.ts
+lib/mcp
+lib/case-store/sql
+lib/case-store/postgres
