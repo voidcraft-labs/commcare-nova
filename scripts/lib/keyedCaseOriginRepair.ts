@@ -9,7 +9,10 @@ import {
 import { foldReadableAppChangeHistory } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
-import { loadFoldOperatorReference } from "@/lib/deployment/hqChanges/reference";
+import {
+	DeploymentFoldBindingChangedError,
+	loadFoldOperatorReference,
+} from "@/lib/deployment/hqChanges/reference";
 import { readFoldOperatorBaseline } from "@/lib/deployment/store";
 import { isDeploymentServer } from "@/lib/deployment/types";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -489,13 +492,29 @@ export function keyedCaseOriginRepair(
 										foldSeq: safePersistedSequence(row.referenceFoldSeq),
 									}
 								: undefined;
+						// The certified comparison carries the publication across a
+						// later fold baseline. Where none does (no certificate at the
+						// app's latest baseline, a Project move, or a later migration
+						// the comparison cannot take), the publication's keyed case
+						// changes are the document at its own revision, read as far
+						// as this release can: unreadable history there is reported.
 						const reference = await loadFoldOperatorReference(tx, {
 							appId: row.appId,
 							novaRevision,
 							headSeq: coordinate.headSeq,
 							binding,
+						}).catch((error: unknown) => {
+							if (error instanceof DeploymentFoldBindingChangedError)
+								return undefined;
+							throw error;
 						});
-						if (reference.kind === "app-moved") {
+						if (reference?.kind === "ok") {
+							if (reference.projectId !== row.projectId)
+								throw new Error(
+									"The original case-key publication cannot be compared.",
+								);
+							referenceDoc = reference.doc;
+						} else {
 							const historical = await readKeyedCaseHistoryAt(
 								tx,
 								row.appId,
@@ -509,15 +528,6 @@ export function keyedCaseOriginRepair(
 									"The original case-key publication belongs to a different app or Project.",
 								);
 							referenceDoc = hydratePersistedBlueprint(historical.snapshot);
-						} else {
-							if (
-								reference.kind !== "ok" ||
-								reference.projectId !== row.projectId
-							)
-								throw new Error(
-									"The original case-key publication cannot be compared.",
-								);
-							referenceDoc = reference.doc;
 						}
 						published.set(row.mappingId, referenceDoc);
 					}

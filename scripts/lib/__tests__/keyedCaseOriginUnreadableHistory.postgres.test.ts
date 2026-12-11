@@ -6,10 +6,12 @@
  * through those baselines to find the case keys a later publication removed.
  * Each app here has two fold baselines with a stored batch between them that
  * this release refuses (a retired mutation kind deep inside a large batch), and
- * an HQ import receipt admitted after the second baseline. One scan over all of
- * them completes: an app whose claim needs nothing from the unreadable range is
- * clean, a claim whose evidence lies in the readable range is planned and
- * repaired, and a claim that needs the unreadable range is named beside the
+ * an HQ import receipt admitted after the second baseline, or a publication
+ * behind the second baseline that no certified comparison carries across it.
+ * One scan over all of them completes: an app whose claim needs nothing from
+ * the unreadable range is clean, a claim whose evidence lies in the readable
+ * range is planned and repaired, and a claim that needs the unreadable range
+ * (or whose receipt the readable range cannot rebuild) is named beside the
  * plan with that range and is never applied.
  */
 
@@ -422,6 +424,66 @@ it("completes over apps with unreadable history and names only the claims that n
 		[occupied, project, `${strayPrefix}A17`, actor],
 	);
 
+	// Different: the receipt's identities differ from today's for a reason no
+	// case key shares (a form's recorded HQ id), and nothing was removed. The
+	// scan cannot rebuild the receipt from readable history, so it cannot rule
+	// out a keyed case change held only in the unreadable batch: it asks for
+	// the identity archive rather than reporting the app clean.
+	const different = await seedApp();
+	const differentHistory = await historyWithUnreadableSegment(different);
+	const differentDeployment = await adopted(
+		different,
+		differentHistory.horizon,
+		"a".repeat(32),
+		new Map(),
+	);
+	const differentReceipt = await importReceipt(
+		different,
+		differentHistory.horizon,
+	);
+	await h
+		.db()
+		.updateTable("app_deployment_baselines")
+		.set({ observed_at: new Date() })
+		.where("deployment_id", "=", differentDeployment)
+		.execute();
+	await h
+		.db()
+		.insertInto("app_deployment_identities")
+		.values({
+			deployment_id: differentDeployment,
+			entity_kind: "form",
+			nova_entity_uuid: forms[0].formUuid,
+			unique_id: "9".repeat(32),
+			xmlns: null,
+		})
+		.execute();
+
+	// Published behind the latest fold baseline, with no certified comparison
+	// carrying the publication across it: both forms share an HQ key. Read at
+	// the publication's own revision, which is readable, the claim is planned.
+	const sharedKey = `nova-case-v1:${testUuid("an HQ key both forms share")}:`;
+	const behindReadable = await seedApp();
+	const behindReadableHistory =
+		await historyWithUnreadableSegment(behindReadable);
+	await adopted(
+		behindReadable,
+		behindReadableHistory.refused - 1,
+		"b".repeat(32),
+		new Map(forms.map(({ operationUuid }) => [operationUuid, sharedKey])),
+	);
+	// The same, published at the revision of the batch this release refuses:
+	// the publication's own document is unreadable, and the app is named.
+	const behindUnreadable = await seedApp();
+	const behindUnreadableHistory =
+		await historyWithUnreadableSegment(behindUnreadable);
+	await adopted(
+		behindUnreadable,
+		behindUnreadableHistory.refused,
+		"0".repeat(32),
+		new Map(forms.map(({ operationUuid }) => [operationUuid, sharedKey])),
+	);
+
 	const unreadableAt = (history: { refused: number; horizon: number }) => [
 		{
 			from: history.refused,
@@ -437,13 +499,51 @@ it("completes over apps with unreadable history and names only the claims that n
 
 	const repair = keyedCaseOriginRepair();
 	const plan = repair.verify(await repair.scan());
-	expect(plan.entries.map(({ appId }) => appId)).toEqual([found]);
+	expect(plan.entries.map(({ appId }) => appId).sort()).toEqual(
+		[found, behindReadable].sort(),
+	);
 	expect(
 		[...(plan.needsEvidence ?? [])].sort((left, right) =>
 			left.appId.localeCompare(right.appId),
 		),
 	).toEqual(
 		[
+			{
+				appId: different,
+				projectId: project,
+				headSeq: expect.any(Number),
+				evidence: {
+					need: "identity-archive",
+					receiptId: differentReceipt,
+					unreadable: unreadableAt(differentHistory),
+					detail: expect.stringContaining(
+						`sequence ${differentHistory.refused}`,
+					),
+				},
+			},
+			{
+				appId: behindUnreadable,
+				projectId: project,
+				headSeq: expect.any(Number),
+				evidence: {
+					need: "unreadable-history",
+					unreadable: [
+						{
+							from: behindUnreadableHistory.refused,
+							through: behindUnreadableHistory.refused,
+							firstRefused: {
+								seq: behindUnreadableHistory.refused,
+								part: "change",
+								mutationIndex: REFUSED_INDEX,
+								mutationKind: "setConnectType",
+							},
+						},
+					],
+					detail: expect.stringContaining(
+						`sequence ${behindUnreadableHistory.refused}`,
+					),
+				},
+			},
 			{
 				appId: needed,
 				projectId: project,
@@ -475,7 +575,8 @@ it("completes over apps with unreadable history and names only the claims that n
 	expect(JSON.stringify(plan)).not.toContain("Samples in the field");
 
 	// A plan may never name an app both as an entry and as a need.
-	const [entry] = plan.entries;
+	const entry = plan.entries.find(({ appId }) => appId === found);
+	if (!entry) throw new Error("The found claim is not planned.");
 	const tampered = {
 		format: plan.format,
 		entries: plan.entries,
@@ -508,13 +609,30 @@ it("completes over apps with unreadable history and names only the claims that n
 			]),
 		},
 	});
+	// The publication behind the fold baseline repairs both forms onto the
+	// key they share.
+	const behindEntry = plan.entries.find(
+		({ appId }) => appId === behindReadable,
+	);
+	if (!behindEntry) throw new Error("The readable publication is not planned.");
+	expect(await repair.apply(behindEntry)).toBe("repaired");
+	const behindRepaired = await loadApp(behindReadable);
+	for (const { formUuid } of forms)
+		expect(
+			behindRepaired?.blueprint.forms[formUuid]?.caseOperations?.[0].placement,
+		).toMatchObject({
+			keyedCaseOrigin: {
+				prefix: sharedKey,
+				legacyScopes: expect.arrayContaining(forms.map(scopeOf)),
+			},
+		});
 	const rescanned = repair.verify(await repair.scan());
 	expect(rescanned.entries).toEqual([]);
 	expect(rescanned.needsEvidence?.map(({ appId }) => appId).sort()).toEqual(
-		[needed, occupied].sort(),
+		[needed, occupied, different, behindUnreadable].sort(),
 	);
-	// The two apps that need evidence were never changed.
-	for (const appId of [needed, occupied]) {
+	// The apps that need evidence were never changed.
+	for (const appId of [needed, occupied, different, behindUnreadable]) {
 		const app = await loadApp(appId);
 		expect(
 			app?.blueprint.forms[forms[0].formUuid]?.caseOperations?.[0].placement,
