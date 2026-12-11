@@ -48,7 +48,6 @@ import {
 	type CasePlacement,
 	type CaseTarget,
 	type CaseWriteVia,
-	canSetOwnerAfterCreate,
 	caseCreateHasNoManagedIdentity,
 	caseDataTypeForFieldKind,
 	caseOperationRunsPerSelectedCase,
@@ -78,6 +77,7 @@ import {
 	isStandardCaseListProperty,
 	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
+	laterOwnerIneligibility,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
 	operationCanReadFormField,
@@ -1109,20 +1109,23 @@ function validateOperation(
 					{ reason: "keep-owner-text" },
 				),
 			);
-		if (
-			!canSetOwnerAfterCreate(
-				operation,
-				ctx.form.type,
-				ctx.form.caseOperations?.length === 1,
-			)
-		) {
+		const ineligibility = laterOwnerIneligibility(
+			operation,
+			ctx.form.type,
+			ctx.form.caseOperations?.length === 1,
+		);
+		if (ineligibility !== undefined) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_OWNER_CONDITION_INVALID",
-					"Changing the owner after creation requires one fresh case created outside a repeat.",
-					{ reason: "standalone-fresh-create" },
+					ineligibility === "save-to-case"
+						? "A later owner saved in CommCare HQ's Save to Case needs its change to stay a Save to Case change."
+						: "Changing the owner after creation requires one fresh case created outside a repeat.",
+					ineligibility === "save-to-case"
+						? { reason: "save-to-case" }
+						: { reason: "standalone-fresh-create", cause: ineligibility },
 				),
 			);
 		}
