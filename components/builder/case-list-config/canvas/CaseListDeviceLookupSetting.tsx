@@ -15,6 +15,7 @@ import {
 } from "@/components/shadcn/select";
 import { useModuleCaseType } from "@/lib/doc/hooks/useCaseOperationFacts";
 import { useEffectiveCaseTypes } from "@/lib/doc/hooks/useCaseTypes";
+import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import {
 	type CaseListDeviceLookup,
@@ -138,6 +139,7 @@ export function CaseListDeviceLookupSetting({
 	const projectProse = useProseProjection();
 	const caseTypes = useEffectiveCaseTypes();
 	const caseType = useModuleCaseType(moduleUuid);
+	const platforms = useDeclaredPlatforms();
 	const [draft, setDraft] = useState<ReturnType<typeof edit>>();
 	const [base, setBase] = useState<CaseListDeviceLookup | undefined>();
 	const [error, setError] = useState<string>();
@@ -501,6 +503,11 @@ export function CaseListDeviceLookupSetting({
 					<LookupRows
 						kind="extras"
 						moduleUuid={moduleUuid}
+						workerNote={
+							resultColumnHidden && platforms.includes("android")
+								? TILED_WORKER_NOTE
+								: undefined
+						}
 						rows={draft.extras}
 						onChange={(extras) => setDraft({ ...draft, extras })}
 					/>
@@ -539,14 +546,23 @@ export function CaseListDeviceLookupSetting({
 	);
 }
 
+/** Nova loads the worker's details for a list's lookup with a hidden column
+ *  (`lib/commcare/suite/case-list/lookupSessionColumn.ts`), which a list with
+ *  a tile layout cannot hold. */
+const TILED_WORKER_NOTE =
+	"On Android, a list with a tile layout can send the worker's details only when a tile cell shows them too.";
+
 function LookupRows({
 	kind,
 	moduleUuid,
+	workerNote,
 	rows,
 	onChange,
 }: {
 	readonly kind: "extras" | "responses";
 	readonly moduleUuid?: Uuid;
+	/** Said beside a value read from the worker's details. */
+	readonly workerNote?: string;
 	readonly rows: ReturnType<typeof row>[];
 	readonly onChange: (rows: ReturnType<typeof row>[]) => void;
 }) {
@@ -629,6 +645,11 @@ function LookupRows({
 									<SelectItem value="userid">Worker ID</SelectItem>
 								</SelectContent>
 							</Select>
+						)}
+						{sending && field !== undefined && workerNote !== undefined && (
+							<p className="w-full text-[13px] leading-relaxed text-nova-text-muted">
+								{workerNote}
+							</p>
 						)}
 						{sending && shadowedText !== undefined && (
 							<LookupInput label="Saved value" value={shadowedText} readOnly />
