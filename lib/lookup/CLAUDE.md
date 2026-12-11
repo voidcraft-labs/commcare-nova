@@ -45,8 +45,12 @@ lookup lock order:
    membership gate with the member row `FOR SHARE`
    (`writerTransaction.ts::authorizeLookupWriteInTransaction`), with the
    capability the write needs;
+   then, for a write that acts on an MCP or API-key grant or a session's
+   CommCare HQ reach, lock that grant's rows `FOR SHARE`
+   (`lib/auth/dataGrant.ts::lockProjectDataGrant`);
 2. create-if-missing and lock `lookup_project_state` for the Project;
-3. lock the target `lookup_tables` row, when there is one;
+3. lock the target `lookup_tables` row, when there is one; then, for a
+   review that reads a chosen workbook, that workbook's upload row;
 4. compare `expectedTableRevision` and re-read the current definition;
 5. validate and write children/counters;
 6. advance the Project revision once, stamp the affected table revision axis,
@@ -100,6 +104,26 @@ deployment row, then the lookup authority, Project state and the tables; it
 holds the app row against that commit, so the two never cross. The
 app-bound bridge is app-first; the direct Project writer is Project-first with
 no reverse edge.
+
+One order holds for every transaction that takes more than one of these
+locks: the app rows it writes (in id order), the membership gate and member
+row, the data grant's rows, Project state, the tables, then a workbook upload
+row. `generations/scope.ts::lockInventoryScope` takes the gate,
+the grant, Project state and the table in that order, so a writer that also
+locks Project state for itself takes the inventory scope first and Project
+state only where it takes none. Create a separate table
+(`lib/deployment/separateTable.ts`) rewrites the apps it rebinds, so it locks
+their rows first, before the prefix, on its plain path and, through
+`assignedSourceTransfer.ts::withVerifiedSourceOwners`' `lockFirst`, on the
+workbook path, whose writing transaction otherwise opens with the owner
+mapping's inventory scope. One path takes the grant before the gate: the
+assigned-lookup publish review's `requireReview`
+(`lib/deployment/assignedLookupPublishReview.ts::assignedWorkbookUploadAccess`),
+which `lockInventoryScope` runs before its own prefix, locks the session grant
+(the acting user, then the session, `FOR SHARE`), then the gate, Project state
+and the table, then the user's CommCare HQ connection. Every lock it takes
+before the gate is shared; no writer is known to hold the gate exclusively
+while it waits for a session, and none has been proven absent.
 
 Case submissions also hold their app authority before locking the program's
 referenced lookup tables `FOR SHARE` in UUID order. These locks remain through

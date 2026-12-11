@@ -6,10 +6,13 @@ import { isCommCareServer } from "@/lib/commcare/servers";
 import { installManualLookupData } from "@/lib/deployment/manualLookupInstall";
 import { lookupPublishContinuationSchema } from "@/lib/deployment/types";
 import { LookupError } from "@/lib/lookup/errors";
-import { manualLookupManifestSchema } from "@/lib/publish/manualLookupManifest";
+import {
+	EARLIER_MANUAL_LOOKUP_MANIFEST,
+	readManualLookupManifest,
+} from "@/lib/publish/manualLookupManifest";
 
 const schema = z.strictObject({
-	manifest: manualLookupManifestSchema,
+	manifest: z.unknown(),
 	lookupContinuation: lookupPublishContinuationSchema.optional(),
 	server: z.string(),
 	domain: z.string().refine(isValidDomainSlug),
@@ -28,8 +31,16 @@ export async function POST(req: Request) {
 				"Choose a valid install file, server, and project space.",
 				400,
 			);
-		const { manifest, server, domain, confirm, lookupContinuation } =
-			request.data;
+		const read = readManualLookupManifest(request.data.manifest);
+		if (read.kind === "earlier")
+			throw new ApiError(EARLIER_MANUAL_LOOKUP_MANIFEST, 409);
+		if (read.kind === "unreadable")
+			throw new ApiError(
+				"Choose a valid install file, server, and project space.",
+				400,
+			);
+		const { manifest } = read;
+		const { server, domain, confirm, lookupContinuation } = request.data;
 		const result = await installManualLookupData({
 			actorUserId: session.user.id,
 			grant: { kind: "session", sessionId: session.session.id },

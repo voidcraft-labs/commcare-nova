@@ -13,14 +13,15 @@ import "server-only";
  * the answer is a hint nobody waits on, so it takes one connection and one
  * read of CommCare HQ at a time, and stops reading when the request is
  * cancelled. A deployment is listed only where the answer is `changed`.
- * Everything else is not listed, and a failure is logged at warn with the
- * app's id alone. Reached through a Route Handler's `fetch`, never a Server
- * Action, so no other action of the tab waits on CommCare HQ's answer.
+ * Everything else is not listed. A read of CommCare HQ that failed is
+ * logged at warn with the app's id alone; anything thrown is logged by
+ * `logCheckFailure`, so a defect reaches Sentry with its own error. Reached
+ * through a Route Handler's `fetch`, never a Server Action, so no other
+ * action of the tab waits on CommCare HQ's answer.
  */
 
 import { greatestFoldBaselineSeq } from "@/lib/agent/change-set/baseLoader";
 import { getAppDb } from "@/lib/db/pg";
-import { log } from "@/lib/logger";
 import { activeRemoteApp } from "../resources";
 import { peekReadDeploymentChanged } from "../service";
 import {
@@ -29,6 +30,7 @@ import {
 	readAppBaseline,
 	readDeploymentsForApp,
 } from "../store";
+import { logCheckFailure } from "./checkFailure";
 import { usablePair } from "./reference";
 
 /** The project spaces whose copy of this app changed, among those Nova could ask. */
@@ -56,8 +58,8 @@ export async function checkHqChangesForApp(
 				options,
 			);
 			if (answer === "changed") changed.push(target);
-		} catch {
-			log.warn("[hq-changes] check failed", { appId: scope.appId });
+		} catch (error) {
+			logCheckFailure(error, { appId: scope.appId, domain: target.domain });
 		}
 	}
 	return changed;

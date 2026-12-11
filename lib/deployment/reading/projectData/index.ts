@@ -851,7 +851,16 @@ function unrepresentableCellFindings(
  * question or search field that takes its choices from it. A table whose
  * rows CommCare HQ failed every time (`unreadable`, by tag) raises
  * `table-rows-unreadable` instead, named by its tag: its rows are not known
- * to break any rule.
+ * to break any rule. What Nova could not settle about a table is said as
+ * that, never as a rule the rows break: a filter it could not verify
+ * (`table-choice-filter-unverified`), and choices that depend on an index
+ * CommCare HQ refused to show (`cannot-read-worker-data`). Choices that depend
+ * on an index no read showed are no fact of the app: the reading reads the
+ * index of every table this project space manages that a choice needs
+ * (`choiceFixtures.ts::readChoiceFixtures`), a table Nova manages holds its
+ * indexes, and the review withdraws `use-project` wherever the Project's
+ * table as it stands would raise one (`review.ts::projectDataReview`), so one
+ * reaching here is Nova's own defect and throws.
  */
 function tableChoicesUnusable(
 	doc: BlueprintDoc,
@@ -940,6 +949,10 @@ function tableChoicesUnusable(
 			);
 			continue;
 		}
+		if (error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED")
+			throw new Error(
+				"A question's choices depend on a lookup index the reading never read. The reading reads the index of every table its project space manages that a choice needs, a table Nova manages holds its indexes, and the review withdraws the Project's table where it would raise this. Look at projectData/choiceFixtures.ts::readChoiceFixtures and projectData/review.ts::projectDataReview.",
+			);
 		const reported = [...lookupLexicalSlots(table)].find(
 			(slot) =>
 				slot.target.columnId === error.details?.columnId &&

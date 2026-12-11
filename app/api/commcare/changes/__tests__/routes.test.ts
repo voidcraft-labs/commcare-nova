@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/apiError";
 import { AppAccessError, resolveAppScope } from "@/lib/db/appAccess";
 import type { DeploymentView } from "@/lib/deployment/actions";
+import { DeploymentError } from "@/lib/deployment/errors";
 import {
 	bringInHqChanges,
 	checkHqChangesForApp,
@@ -44,10 +45,15 @@ vi.mock("@/lib/db/appAccess", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/db/appAccess")>()),
 	resolveAppScope: vi.fn(),
 }));
-vi.mock("@/lib/deployment/hqChanges", () => ({
+vi.mock("@/lib/deployment/hqChanges", async () => ({
 	reviewHqChanges: vi.fn(),
 	bringInHqChanges: vi.fn(),
 	checkHqChangesForApp: vi.fn(),
+	logCheckFailure: (
+		await vi.importActual<
+			typeof import("@/lib/deployment/hqChanges/checkFailure")
+		>("@/lib/deployment/hqChanges/checkFailure")
+	).logCheckFailure,
 }));
 
 const USER = "changes-member";
@@ -423,17 +429,37 @@ describe("the check route", () => {
 		expect(await response.json()).toEqual({ changed: [] });
 	});
 
-	it("answers 200 with an empty list when its service throws, and warns with the app's id alone", async () => {
+	it("answers 200 with an empty list when its service throws, and sends the error itself to Sentry's channel", async () => {
+		const error = vi.spyOn(log, "error").mockImplementation(() => {});
+		const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+		const thrown = new Error("the store went away");
+		vi.mocked(checkHqChangesForApp).mockRejectedValue(thrown);
+		const response = await post("check", request("check", { appId: APP }));
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ changed: [] });
+		expect(error).toHaveBeenCalledExactlyOnceWith(
+			"[hq-changes] check failed",
+			thrown,
+			{ appId: APP },
+		);
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("answers 200 with an empty list when its service rejects as expected, and warns with the rejection's code and message", async () => {
+		const error = vi.spyOn(log, "error").mockImplementation(() => {});
 		const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
 		vi.mocked(checkHqChangesForApp).mockRejectedValue(
-			new Error("the store went away"),
+			new DeploymentError("not_found", "This app was deleted."),
 		);
 		const response = await post("check", request("check", { appId: APP }));
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ changed: [] });
-		expect(warn).toHaveBeenCalledWith("[hq-changes] check failed", {
+		expect(warn).toHaveBeenCalledExactlyOnceWith("[hq-changes] check failed", {
 			appId: APP,
+			code: "not_found",
+			error: "This app was deleted.",
 		});
+		expect(error).not.toHaveBeenCalled();
 	});
 
 	it("hands the check the authorized read scope and the request's own signal", async () => {

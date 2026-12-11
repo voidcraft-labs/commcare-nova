@@ -413,7 +413,7 @@ export const REVIEW_WEB_APPS_ASKS_ON =
 export function platformOutBlock(entry: {
 	readonly platform: Platform;
 	readonly features: readonly PlatformFeatureId[];
-	readonly lookupTables?: readonly string[];
+	readonly tableFindings?: readonly Finding[];
 	readonly workerAccessTables?: readonly string[];
 	readonly searchFindings?: readonly Finding[];
 	readonly media: boolean;
@@ -428,7 +428,7 @@ export function platformOutBlock(entry: {
 	const where = inPlatform(entry.platform);
 	const lead =
 		entry.features.length > 0 ||
-		entry.lookupTables?.length ||
+		entry.tableFindings?.length ||
 		entry.searchFindings?.length
 			? `This app can't run ${where} because of what it uses:`
 			: entry.workerAccessTables?.length
@@ -443,26 +443,27 @@ export function platformOutBlock(entry: {
 		lead,
 		features: [
 			...entry.features.map((feature) => PLATFORM_FEATURES[feature].label),
-			...(entry.searchFindings ?? []).map((finding) => {
-				const field = finding.detail.name;
-				return [
-					placeLine(finding.place),
-					field && `“${field}”`,
-					findingLine(finding).sentence,
-				]
-					.filter(Boolean)
-					.join(" · ");
-			}),
+			...(entry.searchFindings ?? []).map(findingFeature),
 			...(entry.workerAccessTables ?? []).map(
 				(tag) =>
 					`Nova needs Mobile App Access in CommCare HQ to check choices from “${tag}” ${where}.`,
 			),
-			...(entry.lookupTables ?? []).map(
-				(tag) => `Choices from “${tag}” that cannot be used together ${where}.`,
-			),
+			...(entry.tableFindings ?? []).map(findingFeature),
 		],
 		files,
 	};
+}
+
+/** One finding as a line of the list: where it is, what it names, and its own sentence. */
+function findingFeature(finding: Finding): string {
+	const field = finding.detail.name;
+	return [
+		placeLine(finding.place),
+		field && `“${field}”`,
+		findingLine(finding).sentence,
+	]
+		.filter(Boolean)
+		.join(" · ");
 }
 
 export const REVIEW_CHANGE_LATER = "You can change this later in App settings.";

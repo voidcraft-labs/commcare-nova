@@ -14,6 +14,7 @@ export {
 	HqChangesDiscardMismatchError,
 } from "./bringIn";
 export { checkHqChangesForApp } from "./check";
+export { logCheckFailure } from "./checkFailure";
 export { type HqChangesProgress, reviewHqChanges } from "./review";
 export type {
 	HqChangesKey,

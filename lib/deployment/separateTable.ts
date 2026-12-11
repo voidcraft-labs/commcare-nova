@@ -8,6 +8,7 @@ import {
 	appendSyntheticBatchInTransaction,
 	loadAppInTransaction,
 } from "@/lib/db/apps";
+import { lockAppRow } from "@/lib/db/canonicalCommitKernel";
 import { BlueprintCommitRejectedError } from "@/lib/db/commitGuard";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
@@ -770,11 +771,15 @@ export async function separateLookupTable(
 				scope,
 				"edit",
 			);
-			await lockLookupProjectState(tx, authority);
+			/* The lookup lock order (lib/lookup/CLAUDE.md § Valid writes): a
+			 * protected source's inventory scope locks the data grant before
+			 * Project state, as the workbook path's transaction already holds
+			 * them, so Project state is never held while the grant is asked. */
 			const inventory =
 				source.kind === "protected"
 					? await lockInventoryScope(tx, source.access)
 					: undefined;
+			if (!inventory) await lockLookupProjectState(tx, authority);
 			if (
 				source.kind === "protected" &&
 				(!inventory ||
@@ -915,6 +920,18 @@ export async function separateLookupTable(
 			}
 			return created.tableId;
 		};
+		/* The chosen apps' rows come first, in id order, before the member's
+		 * authority, the data grant, Project state and the tables: an app-bound
+		 * writer that reads or writes a lookup table holds its app row first,
+		 * so a separation that asked for an app after Project state could wait
+		 * on it in a cycle (lib/lookup/CLAUDE.md § Valid writes). */
+		const lockApps = async (tx: Transaction<AppDatabase>) => {
+			for (const appId of appIds) {
+				const app = await lockAppRow(tx, appId);
+				if (app === undefined || app.project_id !== scope.projectId)
+					throw new AppMovedError(names.get(appId) ?? appId);
+			}
+		};
 		let newTableId: LookupTableId;
 		if (captureAssignments && workbook && input.sourceReviewToken) {
 			const sourceReview = assignedSourceReviewEvidence(
@@ -947,9 +964,14 @@ export async function separateLookupTable(
 				{
 					review: sourceReview,
 					...(!assigned && { expectedGlobal: true as const }),
+					lockFirst: lockApps,
 				},
 			);
-		} else newTableId = await withAppTx((tx) => write(tx));
+		} else
+			newTableId = await withAppTx(async (tx) => {
+				await lockApps(tx);
+				return write(tx);
+			});
 		const manifest = await getLookupManifest(scope);
 		const entry = manifest.tables.find((one) => one.id === newTableId);
 		if (entry === undefined)

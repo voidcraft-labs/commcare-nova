@@ -98,7 +98,12 @@ beforeEach(() => {
 	vi.mocked(decrypt).mockResolvedValue("fixture-key");
 });
 
-const h = setupAppStateTestDb("table_sources_", { authSchema: "migrated" });
+/* Four connections: a separation, the app-bound writer it waits for, and the
+ * test's own read of who is waiting, at once. */
+const h = setupAppStateTestDb("table_sources_", {
+	authSchema: "migrated",
+	poolMax: 4,
+});
 const APP = "visits-app";
 const OTHER_APP = "stock-app";
 const PROJECT = "program";
@@ -540,6 +545,71 @@ describe("Create a separate table", () => {
 			);
 			expect(publishRequests(peer)).toContain(`GET ${tablesPath(DOMAIN)}`);
 		});
+	});
+
+	it("waits for an app-bound writer that holds a chosen app before taking Project state, so both finish", {
+		timeout: 60_000,
+	}, async () => {
+		const { copy } = await shared();
+		const review = await reviewSeparateTable(EDITOR_LOOKUP, copy.tableId);
+		if (!review.ok) throw new Error(review.message);
+		/* An app-bound lookup writer: the app row first, then Project state
+		 * (lib/lookup/CLAUDE.md § Valid writes). The table's copy has already
+		 * written the Project's lookup state row. */
+		let holding!: () => void;
+		const held = new Promise<void>((resolve) => {
+			holding = resolve;
+		});
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const writer = h
+			.db()
+			.transaction()
+			.execute(async (tx) => {
+				await sql`SELECT id FROM apps WHERE id=${APP} FOR UPDATE`.execute(tx);
+				holding();
+				await released;
+				/* NOWAIT: a separation holding Project state while it waits for
+				 * this app would make this a deadlock, which Postgres breaks only
+				 * after a second and a retry hides; here it fails at once. */
+				const state =
+					await sql`SELECT revision FROM lookup_project_state WHERE project_id=${PROJECT} FOR UPDATE NOWAIT`.execute(
+						tx,
+					);
+				expect(state.rows).toHaveLength(1);
+			});
+		let separating: ReturnType<typeof separateLookupTable> | undefined;
+		try {
+			await held;
+			separating = separateLookupTable(EDITOR_LOOKUP, copy.tableId, {
+				name: "Clinic facilities",
+				tag: "clinic_facilities",
+				appIds: [APP],
+				reviewDigest: review.review.reviewDigest,
+			});
+			/* The separation reads its review and source before its writing
+			 * transaction, so its wait on the app row can begin a while later. */
+			await vi.waitFor(
+				async () => {
+					const waiting = await sql<{ count: number }>`
+						SELECT count(*)::integer AS count FROM pg_stat_activity
+						WHERE datname = current_database() AND wait_event_type = 'Lock'
+					`.execute(h.db());
+					expect(waiting.rows[0]?.count).toBeGreaterThan(0);
+				},
+				{ timeout: 20_000, interval: 50 },
+			);
+			release();
+			await writer;
+			const outcome = await separating;
+			expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
+		} finally {
+			release();
+			await writer.catch(() => undefined);
+			await separating?.catch(() => undefined);
+		}
 	});
 
 	it("changes nothing where another app started reading the table after the review, or for a viewer", async () => {

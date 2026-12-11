@@ -2467,7 +2467,11 @@ it.each([
 				expect(review.review.platformsOut).toContainEqual(
 					expect.objectContaining({
 						platform: "web-apps",
-						lookupTables: ["villages"],
+						tableFindings: [
+							expect.objectContaining({
+								place: { kind: "lookup-table", tag: "villages" },
+							}),
+						],
 					}),
 				);
 			}

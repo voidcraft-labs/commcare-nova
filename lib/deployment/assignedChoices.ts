@@ -251,6 +251,29 @@ export async function verifyAssignedChoices(input: VerificationInput) {
 	const assigned = [...source.map(({ definition }) => definition), ...owned];
 	const selected = snapshot.definitions.filter(({ id }) => choiceIds.has(id));
 	const assignedIds = new Set(assigned.map(({ id }) => id));
+	/* A table workers receive by assignment that the caller bound to no
+	 * delivery (neither CommCare HQ's table here, nor an installed one, nor a
+	 * Nova table with its owners) is read by none of the checks below. Every
+	 * choice list it supplies, or that a filter or projection reads it into,
+	 * is unverified, and says so, rather than passing with no finding. */
+	const unbound = new Set(
+		snapshot.definitions
+			.filter(
+				(table) =>
+					needed(table.id) &&
+					assignedTable(table, creds.server, domain) &&
+					!assignedIds.has(table.id),
+			)
+			.map(({ id }) => id),
+	);
+	const unverifiable = new Set(
+		choiceDependencies(doc).flatMap(({ sourceId, dependencies }) =>
+			choiceIds.has(sourceId) &&
+			(unbound.has(sourceId) || [...dependencies].some((id) => unbound.has(id)))
+				? [sourceId]
+				: [],
+		),
+	);
 	const findings = new Map<LookupTableId, readonly ValidationError[]>();
 	const delivery = new Map<LookupTableId, string>();
 	const nativeLimits = new Map<LookupTableId, readonly ValidationError[]>();
@@ -305,7 +328,11 @@ export async function verifyAssignedChoices(input: VerificationInput) {
 		if (await verifyHqLookupDefinition(creds, domain, table, cancel))
 			return unavailable();
 
-	for (const table of selected) findings.set(table.id, []);
+	for (const table of selected)
+		findings.set(
+			table.id,
+			unverifiable.has(table.id) ? [assignedChoiceUnavailable(table)] : [],
+		);
 	const record = (
 		id: LookupTableId,
 		workerScope: string,
