@@ -28,6 +28,7 @@ import {
 	type Field,
 	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
 	type Form,
+	heldOnlyCaseWriteNameSentence,
 	type Module,
 	NEW_APP_SETTINGS,
 	type Uuid,
@@ -527,28 +528,31 @@ describe("case-operation names HQ's form builder can't keep", () => {
 		});
 	});
 
-	// What the reader holds in a Save to Case change, its author can write
-	// there too (`isSavedFormReservedCaseUpdateProperty`); any other change
-	// still refuses the names, and every change refuses its own facets.
+	// A name CommCare keeps for a case's own information is saved only on a
+	// write brought in from CommCare HQ, whose mark no editor adds: an author
+	// adding one is refused with the gate's own sentence, and the case change
+	// tools, which may be sending a held write back as it is, leave the name
+	// to the gate. Every change refuses its own facets.
 	it.each(
 		[...FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES].filter(
 			(name) => !["case_type", "case_name", "owner_id"].includes(name),
 		),
 	)(
-		"admits a Save to Case write to %s and refuses it on another change",
+		"refuses an authored write to %s and leaves one sent back to the gate",
 		(name) => {
+			expect(caseOperationWritePropertyVerdict(name, new Set())).toEqual({
+				ok: false,
+				code: "reserved",
+				userMessage: heldOnlyCaseWriteNameSentence(name),
+			});
 			expect(
 				caseOperationWritePropertyVerdict(name, new Set(), false, true),
 			).toEqual({ ok: true });
-			expect(caseOperationWritePropertyVerdict(name, new Set())).toMatchObject({
-				ok: false,
-				code: "reserved",
-			});
 		},
 	);
 
 	it.each(["case_type", "case_name", "owner_id"])(
-		"refuses a Save to Case write to its own facet %s",
+		"refuses a write to its own facet %s, sent back or not",
 		(name) => {
 			expect(
 				caseOperationWritePropertyVerdict(name, new Set(), false, true),
@@ -681,7 +685,7 @@ describe("case-operation identifier vocabulary", () => {
 		// which the writer refuses as the change's own facet.
 		const verdict = caseOperationWritePropertyVerdict("name", new Set());
 		expect(!verdict.ok && verdict.userMessage).toBe(
-			"CommCare HQ saves name as the case's name, which this change sets itself. You can set the case's name on this change, or choose another name for a property of your own.",
+			`CommCare HQ saves "name" as the case's name, which this change sets itself, so Nova saves it only where an app brought in from CommCare HQ already does. You can set the case's name on this change, or choose another name for a property of your own.`,
 		);
 		expect(
 			mutationSchema.safeParse({

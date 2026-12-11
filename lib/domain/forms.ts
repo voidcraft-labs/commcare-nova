@@ -667,6 +667,14 @@ export const caseOperationWriteSchema = z.strictObject({
 	nativeScalar: z.enum(["raw", "trimmed"]).optional(),
 	/** An untyped Case Management leaf copies the answer's actual scalar class. */
 	untypedAnswer: z.literal(true).optional(),
+	/**
+	 * A Save to Case leaf read from CommCare HQ whose name CommCare keeps for
+	 * a case's own information (`standardCaseProperties.ts::
+	 * isHeldOnlyCaseWriteName`). The reading sets it on exactly those writes,
+	 * and no editor states it, so the gate admits such a name only where an
+	 * app brought in from CommCare HQ already saves it.
+	 */
+	reservedName: z.literal(true).optional(),
 });
 export type CaseOperationWrite = {
 	property: string;
@@ -678,6 +686,7 @@ export type CaseOperationWrite = {
 	requiresPresentAnswer?: true;
 	nativeScalar?: "raw" | "trimmed";
 	untypedAnswer?: true;
+	reservedName?: true;
 };
 
 /**

@@ -102,8 +102,15 @@ const propertyInputSchema = z
 	.regex(CASE_OPERATION_PROPERTY_REGEX, CASE_OPERATION_PROPERTY_FORMAT_MESSAGE)
 	.superRefine((value, ctx) => {
 		// The name and owner of a case above are writes through `via`; whether
-		// this write walks one is its object's to say (`facetNeedsVia`).
-		const verdict = caseOperationWritePropertyVerdict(value, new Set(), true);
+		// this write walks one is its object's to say (`facetNeedsVia`). A name
+		// only a write brought in from CommCare HQ saves may be that write sent
+		// back as it is, which the commit gate tells from a new one.
+		const verdict = caseOperationWritePropertyVerdict(
+			value,
+			new Set(),
+			true,
+			true,
+		);
 		if (verdict.ok) return;
 		ctx.addIssue({ code: "custom", message: verdict.userMessage });
 	});
@@ -250,7 +257,12 @@ function facetNeedsVia(
 	ctx: z.RefinementCtx,
 ): void {
 	if (!isReservedCaseOperationWrite(write)) return;
-	const verdict = caseOperationWritePropertyVerdict(write.property, new Set());
+	const verdict = caseOperationWritePropertyVerdict(
+		write.property,
+		new Set(),
+		false,
+		true,
+	);
 	if (verdict.ok) return;
 	ctx.addIssue({
 		code: "custom",

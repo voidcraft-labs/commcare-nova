@@ -1,5 +1,6 @@
 /** Real SDK dispatch through private work, migrated authorization and publication. */
 import type { Client } from "@modelcontextprotocol/client";
+import { produce } from "immer";
 import { sql } from "kysely";
 import { expect, it, vi } from "vitest";
 import { testUuid as profileUuid } from "@/__tests__/helpers/uuid";
@@ -8,6 +9,7 @@ import { buildAppStateMessage } from "@/lib/agent/prompts";
 import { SHARED_TOOL_REGISTRY } from "@/lib/agent/sharedToolRegistry";
 import { withProjectContext } from "@/lib/case-store";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
+import { placementsToHold } from "@/lib/commcare/placementHolds";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
 	prepareGenesisCandidate,
@@ -15,6 +17,7 @@ import {
 } from "@/lib/db/appGenesis";
 import { loadApp } from "@/lib/db/apps";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
+import { applyMutations } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
@@ -1016,3 +1019,140 @@ it("pages the entire admitted installation inventory through the shared read and
 		},
 	);
 }, 180_000);
+
+/** A published app whose update of the selected case holds the `status`
+ *  leaf a reading of CommCare HQ's Save to Case block marks. */
+function heldReservedDoc(): {
+	readonly doc: BlueprintDoc;
+	readonly moduleUuid: string;
+	readonly formUuid: string;
+	readonly operationUuid: string;
+	readonly answer: string;
+} {
+	const answer = profileUuid("held-reserved-answer");
+	const operationUuid = profileUuid("held-reserved-update");
+	const built = buildDoc({
+		appId: "held-reserved-app",
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{ name: "nickname", label: "Nickname", data_type: "text" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "nickname", header: "Nickname" },
+				]),
+				forms: [
+					{
+						name: "Review",
+						type: "followup",
+						fields: [
+							f({
+								uuid: answer,
+								kind: "text",
+								id: "nickname",
+								label: proseText("Nickname"),
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const moduleUuid = built.moduleOrder[0];
+	const formUuid = built.formOrder[moduleUuid][0];
+	const withUpdate = produce(built, (draft) => {
+		draft.forms[formUuid].caseOperations?.push({
+			uuid: operationUuid,
+			id: "review",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			writes: [
+				{
+					property: "nickname",
+					value: { kind: "term", term: { kind: "field", uuid: answer } },
+				},
+				{
+					property: "status",
+					reservedName: true,
+					value: { kind: "term", term: { kind: "literal", value: "reviewed" } },
+				},
+			],
+		});
+	});
+	const holds = placementsToHold(withUpdate);
+	const doc = produce(withUpdate, (draft) => {
+		applyMutations(draft, [
+			{ kind: "holdPlacements", holds: structuredClone([...holds]) },
+		]);
+	});
+	return { doc, moduleUuid, formUuid, operationUuid, answer };
+}
+
+it("keeps a reserved leaf brought in from CommCare HQ and refuses one an author adds", async () => {
+	const { doc, moduleUuid, formUuid, operationUuid, answer } =
+		heldReservedDoc();
+	await seedCanonical(doc);
+	const review = (extra: readonly Record<string, unknown>[]) => ({
+		id: "review",
+		action: "update",
+		caseType: "patient",
+		target: { kind: "session" },
+		// The authored spelling of each value, as a model writes it.
+		writes: [
+			{ property: "nickname", value: "#form/nickname" },
+			{ property: "status", value: "'checked'" },
+			...extra,
+		],
+	});
+	await withMcpClient(register, async (client) => {
+		const { work_id } = await begin(client, doc.appId);
+		const refused = await client.callTool({
+			name: "update_case_operation",
+			arguments: {
+				work_id,
+				request_id: "add-closed",
+				moduleUuid,
+				formUuid,
+				operationUuid,
+				operation: review([{ property: "closed", value: "'no'" }]),
+			},
+		});
+		expect(resultContentText(refused)).toContain(
+			"Nova saves it only where an app brought in from CommCare HQ already does",
+		);
+		const kept = await call(client, "update_case_operation", {
+			work_id,
+			request_id: "edit-held",
+			moduleUuid,
+			formUuid,
+			operationUuid,
+			operation: review([]),
+		});
+		expect(kept).toMatchObject({ ok: true });
+		expect((await save(client, work_id)).success).toBe(true);
+	});
+	const app = await loadApp(doc.appId);
+	expect(
+		app?.blueprint.forms[formUuid].caseOperations?.find(
+			(operation) => operation.uuid === operationUuid,
+		)?.writes,
+	).toEqual([
+		{
+			property: "nickname",
+			value: { kind: "term", term: { kind: "field", uuid: answer } },
+		},
+		{
+			property: "status",
+			reservedName: true,
+			value: { kind: "term", term: { kind: "literal", value: "checked" } },
+		},
+	]);
+});

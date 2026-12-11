@@ -1159,7 +1159,6 @@ export function CaseOperationDetailCanvas({
 								caseTypeName={destination}
 								alreadyWritten={destinationWrittenProperties(operation)}
 								formFields={formFields}
-								savedForm={operation.placement?.kind === "save-to-case"}
 								onChoose={(property, value) => {
 									commit({
 										...operation,

@@ -300,6 +300,10 @@ function caseOperationPatchSchemaFor(
 				.unwrap()
 				.nullable()
 				.optional(),
+			reservedName: writeSchema.shape.reservedName
+				.unwrap()
+				.nullable()
+				.optional(),
 			requiresPresentAnswer: writeSchema.shape.requiresPresentAnswer
 				.unwrap()
 				.nullable()

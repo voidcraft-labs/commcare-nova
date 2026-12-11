@@ -7,6 +7,11 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
+import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -263,6 +268,41 @@ describe("claims for Save to Case blocks", () => {
 			expect(
 				forms.some((xml) => xml.includes(`/photo/case/update/${key}"`)),
 			).toBe(true);
+		},
+	);
+
+	// A reserved leaf is held only on the write the reading marks, which no
+	// editor can add (`CaseOperationWrite.reservedName`): the gate admits the
+	// reading, its publish writes the leaf again, and the app read back from
+	// that publish holds the same marked write.
+	it.each([...reservedRows, "name"])(
+		"marks the saved %s leaf as held, admits it, and reads it back marked",
+		async (key) => {
+			const outcome = await readWith(key);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = outcome.draft.doc;
+			const written = (from: BlueprintDoc) =>
+				(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
+					(operation.writes ?? []).filter((write) => write.property === key),
+				);
+			expect(written(doc)).toEqual([
+				expect.objectContaining({ property: key, reservedName: true }),
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+			expect(back.defects).toEqual([]);
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(written(back.draft.doc)).toEqual(written(doc));
+			expect(
+				readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+			).toEqual([]);
 		},
 	);
 

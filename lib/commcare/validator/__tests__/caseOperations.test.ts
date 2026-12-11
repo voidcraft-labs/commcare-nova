@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { addFixtureField, buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
+import { placementsToHold } from "@/lib/commcare/placementHolds";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
@@ -16,7 +17,10 @@ import {
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
 	type CaseOperation,
 	effectiveCaseTypes,
+	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
 	formCaseWriteViews,
+	heldOnlyCaseWriteNameSentence,
+	isHeldOnlyCaseWriteName,
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 	plainColumn,
@@ -2512,5 +2516,149 @@ describe("a captured file's link saved as a standard case value", () => {
 		if (error === undefined) throw new Error("The write should be refused.");
 		expect(error.message).toContain(`as the case's ${words},`);
 		expect(userFacingError(error)).toContain(`as the case's ${words},`);
+	});
+});
+
+describe("a write to a name CommCare keeps for a case's own information", () => {
+	// A first publish records a Save to Case place on every update it carries
+	// (`placementHolds.ts::placementsToHold`). Whether the gate admits such a
+	// write is the document's own fact, the reading's mark, never that record.
+	const heldOnly = [
+		...[...FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES].filter(
+			isHeldOnlyCaseWriteName,
+		),
+		"name",
+	];
+
+	/** The fixture with `operation` beside its own case, before and after a
+	 *  publish records where each change is kept. */
+	function beforeAndAfterPublish(operation: CaseOperation): {
+		readonly before: BlueprintDoc;
+		readonly after: BlueprintDoc;
+	} {
+		const built = fixture();
+		built.doc.forms[built.formUuid].caseOperations = [
+			...ownArms(built.doc.forms[built.formUuid]),
+			operation,
+		];
+		// A fresh object: the placement plans are memoized per document.
+		const holds = placementsToHold({ ...built.doc });
+		const after = FIXTURE_IMMER.produce(built.doc, (draft) => {
+			applyMutations(draft, [
+				{ kind: "holdPlacements", holds: structuredClone([...holds]) },
+			]);
+		});
+		const recorded = after.forms[built.formUuid].caseOperations?.find(
+			(candidate) => candidate.uuid === operation.uuid,
+		);
+		expect(recorded?.placement?.kind).toBe("save-to-case");
+		return { before: built.doc, after };
+	}
+
+	/** `doc` with `write` added to the change `uuid`, as an editor adds it. */
+	function withWrite(
+		doc: BlueprintDoc,
+		uuid: Uuid,
+		write: NonNullable<CaseOperation["writes"]>[number],
+	): BlueprintDoc {
+		return FIXTURE_IMMER.produce(doc, (draft) => {
+			const formUuid = draft.formOrder[draft.moduleOrder[0]][0];
+			const operation = draft.forms[formUuid].caseOperations?.find(
+				(candidate) => candidate.uuid === uuid,
+			);
+			if (operation === undefined) throw new Error("Missing case change.");
+			operation.writes = [...(operation.writes ?? []), write];
+		});
+	}
+
+	const findings = (doc: BlueprintDoc) =>
+		validateCandidate(doc).map(({ code, message }) => ({ code, message }));
+
+	it.each(heldOnly)(
+		"refuses an added %s write the same way before and after a publish",
+		(property) => {
+			const { before, after } = beforeAndAfterPublish(
+				update({
+					writes: [{ property: "nickname", value: term(literal("Ada")) }],
+				}),
+			);
+			const write = { property, value: term(literal("x")) };
+			const refusedBefore = findings(withWrite(before, SECOND, write));
+			const refusedAfter = findings(withWrite(after, SECOND, write));
+			expect(refusedBefore).toContainEqual({
+				code: "CASE_OPERATION_RESERVED_PROPERTY",
+				message: heldOnlyCaseWriteNameSentence(property),
+			});
+			expect(refusedAfter).toEqual(refusedBefore);
+		},
+	);
+
+	it.each(["status", "last_modified"])(
+		"refuses an added %s write on the worker's record the same way before and after a publish",
+		(property) => {
+			const worker = update({
+				caseType: "commcare-user",
+				target: { kind: "worker-record" },
+				writes: [{ property: "nickname", value: term(literal("Ada")) }],
+			});
+			const { before, after } = beforeAndAfterPublish(worker);
+			const write = { property, value: term(literal("x")) };
+			const refusedBefore = findings(withWrite(before, SECOND, write));
+			expect(
+				refusedBefore.some(
+					({ code, message }) =>
+						code === "CASE_OPERATION_UNKNOWN_PROPERTY" &&
+						message.includes(heldOnlyCaseWriteNameSentence(property)),
+				),
+			).toBe(true);
+			expect(findings(withWrite(after, SECOND, write))).toEqual(refusedBefore);
+		},
+	);
+
+	it.each(heldOnly)(
+		"admits a %s write the reading marked where the change is a Save to Case block",
+		(property) => {
+			const { after } = beforeAndAfterPublish(update());
+			const held = findings(
+				withWrite(after, SECOND, {
+					property,
+					reservedName: true,
+					value: term(literal("x")),
+				}),
+			).filter(({ code }) => code === "CASE_OPERATION_RESERVED_PROPERTY");
+			expect(held).toEqual([]);
+		},
+	);
+
+	// The own case takes Case Management unless something of it needs Save
+	// to Case; a held leaf does, so the same write moves it there, held or
+	// not, and only the mark decides the verdict.
+	it("judges the own case's reserved write by its mark alone", () => {
+		const built = fixture();
+		const [own] = ownArms(built.doc.forms[built.formUuid]);
+		const verdict = (reservedName: boolean) => {
+			built.doc.forms[built.formUuid].caseOperations = [
+				{
+					...own,
+					writes: [
+						{
+							property: "status",
+							...(reservedName && { reservedName: true as const }),
+							value: term(literal("x")),
+						},
+					],
+				} as CaseOperation,
+			];
+			return findings(built.doc).filter(
+				({ code }) => code === "CASE_OPERATION_RESERVED_PROPERTY",
+			);
+		};
+		expect(verdict(true)).toEqual([]);
+		expect(verdict(false)).toEqual([
+			{
+				code: "CASE_OPERATION_RESERVED_PROPERTY",
+				message: heldOnlyCaseWriteNameSentence("status"),
+			},
+		]);
 	});
 });

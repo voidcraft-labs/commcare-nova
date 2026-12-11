@@ -633,14 +633,11 @@ describe("the properties the write picker offers", () => {
 			data_type: "text" as const,
 		})),
 	};
-	const names = (savedForm: boolean) =>
-		writePickerProperties(caseType, false, savedForm).map(({ name }) => name);
-
-	it("offers a Save to Case change the reserved names it saves as written, but not its own facets", () => {
-		expect(names(true)).toEqual(["status", "closed", "village", "date_opened"]);
-	});
-
-	it("leaves the reserved names out of any other change", () => {
-		expect(names(false)).toEqual(["village", "date_opened"]);
+	// Only a write brought in from CommCare HQ saves a reserved name, and
+	// the picker adds a new write, so it offers none on any change.
+	it("leaves the reserved names out of every change", () => {
+		expect(
+			writePickerProperties(caseType, false).map(({ name }) => name),
+		).toEqual(["village", "date_opened"]);
 	});
 });

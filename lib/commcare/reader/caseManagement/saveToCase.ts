@@ -39,6 +39,7 @@ import {
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
 	isCaseScalarTextProperty,
+	isHeldOnlyCaseWriteName,
 	isSavedCasePropertySharingMetadata,
 	isSavedFormReservedCaseUpdateProperty,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
@@ -6506,6 +6507,12 @@ function operationOf(
 			}),
 			...(write.nativeScalar !== undefined && {
 				nativeScalar: write.nativeScalar,
+			}),
+			// A leaf of a name CommCare keeps for a case's own information is
+			// held as this block saves it, and only here: no editor can mark a
+			// write (`CaseOperationWrite.reservedName`).
+			...(isHeldOnlyCaseWriteName(write.property) && {
+				reservedName: true as const,
 			}),
 			value:
 				write.value.kind === "answer" && write.value.calendarDay

@@ -5624,7 +5624,7 @@ async function resolveOperationProgram(
 				actualType === USERCASE_CASE_TYPE &&
 				!isFacetWriteThroughIndex(write) &&
 				!(
-					operation.placement?.kind === "save-to-case" &&
+					write.reservedName === true &&
 					isSavedCasePropertySharingMetadata(write.property)
 				) &&
 				(!workerRecordWriteNameAllowed(write.property) ||

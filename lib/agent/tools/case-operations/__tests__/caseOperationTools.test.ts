@@ -1,5 +1,6 @@
 /** Real input admission, tool planners, commit gate and reducer. The writer
  * is controlled; these tests do not prove SQL concurrency or wire execution. */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -8,6 +9,7 @@ import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { projectAuthoringRead } from "@/lib/agent/authoring/output";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
+import { placementsToHold } from "@/lib/commcare/placementHolds";
 import type { ValidationErrorCode } from "@/lib/commcare/validator/errors";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { BlueprintCommitRejectedError } from "@/lib/db/commitGuard";
@@ -26,6 +28,7 @@ import {
 	formCasePlacementView,
 } from "@/lib/doc/casePlacements";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { applyMutations } from "@/lib/doc/mutations";
 import type { BlueprintDoc, CaseOperationWrite, Uuid } from "@/lib/domain";
 import {
 	CASE_CLAIM_CASE_TYPE,
@@ -1821,6 +1824,156 @@ describe("saves to a case above, changed answers and the worker's record", () =>
 		const error = z.object({ error: z.string() }).parse(result.result).error;
 		expect(error).toContain(finding?.message);
 		expect(h.recordMutations).not.toHaveBeenCalled();
+		expect(h.currentDoc()).toEqual(doc);
+	});
+});
+
+describe("a write to a name CommCare keeps for a case's own information", () => {
+	const HELD_UPDATE = testUuid("held-reserved-update");
+	const HELD_NOTICE =
+		"Nova saves it only where an app brought in from CommCare HQ already does";
+
+	/** The fixture with an update of the selected case, published so a Save
+	 *  to Case place is recorded for it, and, where `held`, the `status` leaf
+	 *  a reading of CommCare HQ's Save to Case block marks. */
+	function published(held: boolean): {
+		readonly doc: BlueprintDoc;
+		readonly moduleUuid: Uuid;
+		readonly formUuid: Uuid;
+	} {
+		const { doc, moduleUuid, formUuid } = fixture();
+		const next = produce(doc, (draft) => {
+			draft.forms[formUuid].caseOperations?.push({
+				uuid: HELD_UPDATE,
+				id: "review",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{ property: "nickname", value: fieldValue },
+					...(held
+						? [
+								{
+									property: "status",
+									reservedName: true as const,
+									value: term(literal("reviewed")),
+								},
+							]
+						: []),
+				],
+			});
+		});
+		const holds = placementsToHold(next);
+		const recorded = produce(next, (draft) => {
+			applyMutations(draft, [
+				{ kind: "holdPlacements", holds: structuredClone([...holds]) },
+			]);
+		});
+		expect(
+			recorded.forms[formUuid].caseOperations?.find(
+				(operation) => operation.uuid === HELD_UPDATE,
+			)?.placement?.kind,
+		).toBe("save-to-case");
+		return { doc: expectAdmittedDoc(recorded), moduleUuid, formUuid };
+	}
+
+	const review = (
+		writes: Extract<CaseOperationInput, { action: "update" }>["writes"],
+	): CaseOperationInput => ({
+		id: "review",
+		action: "update",
+		caseType: "patient",
+		target: { kind: "session" },
+		writes,
+	});
+
+	it("refuses an author's status write on a published change, through update and add", async () => {
+		const { doc, moduleUuid, formUuid } = published(false);
+		const h = makeToolWorkspaceHarness(doc);
+		const updated = await h.runTool(updateCaseOperationTool, {
+			moduleUuid,
+			formUuid,
+			operationUuid: HELD_UPDATE,
+			operation: review([
+				{ property: "nickname", value: fieldValue },
+				{ property: "status", value: term(literal("reviewed")) },
+			]),
+		});
+		expect(JSON.stringify(updated.result)).toContain(HELD_NOTICE);
+		const added = await h.runTool(addCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+			operations: [
+				item(
+					{
+						...review([{ property: "closed", value: term(literal("no")) }]),
+						id: "close_review",
+					},
+					UPDATE_UUID,
+				),
+			],
+		});
+		expect(JSON.stringify(added.result)).toContain(HELD_NOTICE);
+		expect(h.currentDoc()).toEqual(doc);
+	});
+
+	it("keeps a held write's mark when the change is read and sent back edited", async () => {
+		const { doc, moduleUuid, formUuid } = published(true);
+		const h = makeToolWorkspaceHarness(doc);
+		const read = await h.runTool(getCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+		});
+		const data = z
+			.object({
+				operations: z.array(z.record(z.string(), z.unknown())),
+				readOnly: z.record(z.string(), z.array(z.array(z.unknown()))),
+			})
+			.parse(read.data);
+		expect(data.readOnly[HELD_UPDATE]).toContainEqual([
+			"writes",
+			1,
+			"reservedName",
+		]);
+		const updated = await h.runTool(updateCaseOperationTool, {
+			moduleUuid,
+			formUuid,
+			operationUuid: HELD_UPDATE,
+			operation: review([
+				{ property: "nickname", value: fieldValue },
+				{ property: "status", value: term(literal("checked")) },
+			]),
+		});
+		expect(updated.result).toMatchObject({ ok: true });
+		expect(
+			h
+				.currentDoc()
+				.forms[formUuid].caseOperations?.find(
+					(operation) => operation.uuid === HELD_UPDATE,
+				)?.writes,
+		).toEqual([
+			{ property: "nickname", value: fieldValue },
+			{
+				property: "status",
+				reservedName: true,
+				value: term(literal("checked")),
+			},
+		]);
+	});
+
+	it("refuses the held write renamed, which is a write of its own", async () => {
+		const { doc, moduleUuid, formUuid } = published(true);
+		const h = makeToolWorkspaceHarness(doc);
+		const updated = await h.runTool(updateCaseOperationTool, {
+			moduleUuid,
+			formUuid,
+			operationUuid: HELD_UPDATE,
+			operation: review([
+				{ property: "nickname", value: fieldValue },
+				{ property: "last_modified", value: term(literal("reviewed")) },
+			]),
+		});
+		expect(JSON.stringify(updated.result)).toContain(HELD_NOTICE);
 		expect(h.currentDoc()).toEqual(doc);
 	});
 });

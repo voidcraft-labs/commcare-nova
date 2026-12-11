@@ -92,6 +92,7 @@ import {
 	sourceWritePropertySentence,
 } from "@/lib/domain/questionId";
 import {
+	heldOnlyCaseWriteNameSentence,
 	isWritableStandardCaseProperty,
 	standardCasePropertyDisplayLabel,
 	WRITABLE_STANDARD_CASE_PROPERTY_WORDS,
@@ -2179,8 +2180,14 @@ const USER_MESSAGE_BY_CODE: Record<
 		"That case type is managed by the platform and can't be changed here. Choose one of your app's case types.",
 	CASE_OPERATION_UNKNOWN_PROPERTY: () =>
 		"A case operation writes case information that isn't set up on that case type. Add it or choose another property.",
-	CASE_OPERATION_RESERVED_PROPERTY: () =>
-		"A case operation writes to a reserved name. Use the operation's matching setting or another property.",
+	CASE_OPERATION_RESERVED_PROPERTY: (e) => {
+		const property = det(e, "property", "");
+		if (property !== "" && det(e, "reason", "") === "held-only")
+			return heldOnlyCaseWriteNameSentence(property);
+		if (property !== "" && det(e, "reason", "") === "facet")
+			return `"${property}" is set by this case change itself, not saved as a property. You can set it on the change instead.`;
+		return "A case change saves a property under a name CommCare keeps for the case's own information. You can choose another name for that property.";
+	},
 	CASE_OPERATION_EXPRESSION_TYPE: (e) => {
 		if (e.details?.reason === "datetime-base") {
 			return "A date calculation in this case operation starts from a date and time, but the time would be lost here. Use a whole date or choose another calculation.";
