@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compileTerm } from "@/lib/case-store/sql/compileTerm";
 import type { Database } from "@/lib/case-store/sql/database";
+import { subqueriesOf } from "@/lib/case-store/sql/statementDb";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { BlueprintCommitRejectedError } from "@/lib/db/commitGuard";
 import { createLocation, readOrganization } from "@/lib/organization/service";
@@ -85,7 +86,7 @@ describe("owner SQL over service-admitted organization rows", () => {
 					},
 					{
 						reading: "casedb",
-						db,
+						db: subqueriesOf(db),
 						appId: scope.appId,
 						projectId: scope.projectId,
 						anchorAlias: "c",

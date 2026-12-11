@@ -52,7 +52,6 @@
 import {
 	type AliasedExpression,
 	type Expression,
-	type Kysely,
 	type RawBuilder,
 	type Selectable,
 	sql,
@@ -73,6 +72,7 @@ import {
 	type RestoredPropertyTypes,
 	restoredPropertyText,
 } from "./restoredCaseText";
+import type { SubqueryDb } from "./statementDb";
 
 /**
  * Canonical depth-0 leaf alias. Deeper nestings get
@@ -113,7 +113,8 @@ export interface RelationPathLeafRow extends Selectable<Database["cases"]> {
 
 /** Compile context. */
 export interface RelationPathCompileContext {
-	db: Kysely<Database>;
+	/** The statement's subquery handle: every leaf starts from it. */
+	db: SubqueryDb;
 	/** First half of `(app_id, project_id)`. */
 	appId: string;
 	/**
@@ -157,7 +158,7 @@ export interface RelationPathCompileContext {
  * (`TermCompileContext` and the predicate / expression contexts built on it).
  */
 export interface RelationPathContextSource {
-	readonly db: Kysely<Database>;
+	readonly db: SubqueryDb;
 	readonly appId: string;
 	readonly projectId: string;
 	readonly anchorAlias: string;

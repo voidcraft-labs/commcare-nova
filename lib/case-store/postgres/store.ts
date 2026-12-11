@@ -170,6 +170,11 @@ import {
 	compileStoredDate,
 	matchesCaseTypes,
 } from "../sql/restoredCaseText";
+import {
+	type SubqueryDb,
+	subqueriesOf,
+	withStatementCtes,
+} from "../sql/statementDb";
 import type {
 	ApplyCasePropertyRenameArgs,
 	ApplyCaseTypeSchemaRetirementArgs,
@@ -1025,7 +1030,7 @@ export class PostgresCaseStore implements CaseStore {
 		resultIds?: readonly string[],
 		detail?: {
 			anchor: RawBuilder<Selectable<CasesTable>>;
-			expressionDb: Kysely<Database>;
+			expressionDb: SubqueryDb;
 			sealedResults?: true;
 			deviceCaseMetadata?: true;
 		},
@@ -1071,13 +1076,10 @@ export class PostgresCaseStore implements CaseStore {
 		// the device already holds it.
 		const heldBy = this.searchPopulationHeldBy(args, db);
 		const ctx = this.buildPredicateContext({
-			// The PLAIN handle, deliberately. `restore.creator` carries the
-			// `WITH` clause into every query built from it, and the compile
-			// stack builds subqueries — a relation walk's leaf, a `count`'s
-			// scalar select. Each would then re-declare and recompute the whole
-			// closure, and inside a `UNION` branch it is not even legal SQL.
-			// Only the outermost statement below attaches the CTEs; the
-			// membership reference is visible throughout it.
+			// The statement's subquery handle (`buildPredicateContext`), never
+			// `creator`: the compile stack builds subqueries, a relation walk's
+			// leaf and a `count`'s scalar select, and only the outermost
+			// statement below attaches the CTEs, which it reads by name.
 			db: detail?.expressionDb ?? db,
 			appId: args.appId,
 			caseType: args.caseType,
@@ -1284,8 +1286,14 @@ export class PostgresCaseStore implements CaseStore {
 					),
 				]);
 			datumPosition = sql.ref("datum_rank.position");
+			// `qb` came from `creator`; inside the statement it starts, the rank
+			// reads the statement's CTEs by name (`withoutCtes`).
 			qb = qb
-				.innerJoin(ranked.as("datum_rank"), "datum_rank.case_id", "c.case_id")
+				.innerJoin(
+					withoutCtes(ranked).as("datum_rank"),
+					"datum_rank.case_id",
+					"c.case_id",
+				)
 				.where(
 					compileCaseDatumNodeTest(args.datumNodeTest, {
 						...expressionContextFor(ctx),
@@ -1990,7 +1998,7 @@ export class PostgresCaseStore implements CaseStore {
 				select sealed.* ${deviceCaseMetadata ? sql`, null::jsonb as __nova_device_case_metadata` : sql``}
 				from jsonb_populate_record(null::cases, ${JSON.stringify(match)}::jsonb) as sealed
 			)`;
-			const population = readResults
+			const sealedResults = readResults
 				? (restoreDb
 						.withRecursive(
 							"detail_result_cases",
@@ -2016,6 +2024,10 @@ export class PostgresCaseStore implements CaseStore {
 						)`,
 						) as unknown as Kysely<Database>)
 				: restoreDb;
+			// A statement handle whose subqueries keep reading the restore's
+			// overlay by key, the searching worker's hold included
+			// (`searchPopulationHeldBy`).
+			const population = withStatementCtes(restoreDb, sealedResults);
 			const options = readResults
 				? {
 						...localOptions,
@@ -2029,7 +2041,7 @@ export class PostgresCaseStore implements CaseStore {
 				readResults ? resultIds : undefined,
 				{
 					anchor,
-					expressionDb: tx,
+					expressionDb: subqueriesOf(restoreDb),
 					...(readResults && { sealedResults: true as const }),
 					...(deviceCaseMetadata && { deviceCaseMetadata: true as const }),
 				},
@@ -3704,13 +3716,8 @@ export class PostgresCaseStore implements CaseStore {
 				? this.buildRestoreScopeFor(args.appId, args.searchPopulation.heldBy)
 				: undefined;
 		const ctx = this.buildPredicateContext({
-			// The PLAIN handle, deliberately. `restore.creator` carries the
-			// `WITH` clause into every query built from it, and the compile
-			// stack builds subqueries — a relation walk's leaf, a `count`'s
-			// scalar select. Each would then re-declare and recompute the whole
-			// closure, and inside a `UNION` branch it is not even legal SQL.
-			// Only the outermost statement below attaches the CTEs; the
-			// membership reference is visible throughout it.
+			// The plain handle, never `restore.creator`: only the outermost
+			// statement below attaches the CTEs (`sql/statementDb.ts`).
 			db: this.db,
 			appId: args.appId,
 			caseType: args.caseType,
@@ -5783,7 +5790,7 @@ export class PostgresCaseStore implements CaseStore {
 		// on every joined `cases` row inside its subquery; the outer
 		// scan adds the anchor's Project filter.
 		const compiled = compileRelationPath(args.via, {
-			db,
+			db: subqueriesOf(db),
 			appId: args.appId,
 			projectId: this.requireProjectId(),
 			anchorAlias: "c",
@@ -8067,7 +8074,7 @@ export class PostgresCaseStore implements CaseStore {
 	}): PredicateCompileContext {
 		return {
 			reading: args.reading,
-			db: args.db,
+			db: subqueriesOf(args.db),
 			appId: args.appId,
 			projectId: this.requireProjectId(),
 			anchorAlias: "c",

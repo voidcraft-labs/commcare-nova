@@ -12,6 +12,7 @@ import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
 import { compilePredicate } from "../../sql/compilePredicate";
 import type { Database } from "../../sql/database";
+import { subqueriesOf } from "../../sql/statementDb";
 import { PostgresCaseStore } from "../store";
 
 const database = setupPerTestDatabase({
@@ -99,7 +100,7 @@ describe("fixed fleet-wide case indexes", () => {
 			.where(
 				compilePredicate(predicate, {
 					reading: "search",
-					db: db(),
+					db: subqueriesOf(db()),
 					appId: app,
 					projectId: project,
 					anchorAlias: "c",

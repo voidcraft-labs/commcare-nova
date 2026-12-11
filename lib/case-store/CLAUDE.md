@@ -674,11 +674,32 @@ is the rule, carries the citations, and is pinned against all 45 graphs of HQ's
 own `case_relationship_tests.json` — the oracle is that FILE, not `livequery.py`'s
 module docstring, whose eighth example the pinned fixtures contradict.
 
+**One statement declares its CTEs once.** A Kysely creator that carries a
+`WITH` (the device overlay, the restore closure, a Search's sealed results)
+puts it on every query built from it, so a subquery built from it declares
+the `WITH` again: the overlay's patch bound again with its JSON, the closure
+computed again, and under `UNION ALL` SQL Postgres refuses (an any-relation
+walk printed `union all with recursive ...`). So each read has two handles
+(`sql/statementDb.ts`): the statement handle starts only the outermost
+statement, and every subquery is built from its `WITH`-less twin, which reads
+the CTEs by name. A compile context's `db` is that twin's type, `SubqueryDb`,
+and `subqueriesOf` is the one way to get one: it gives a plain handle back as
+itself and a registered statement handle's twin, and refuses an unregistered
+handle that carries a `WITH`. A handle that declares CTEs registers through
+`withDeviceOverlay` (the overlay, over a plain handle) or
+`withStatementCtes` (more CTEs over a handle, keeping its twin and its
+overlay keys: the restore closure's `creator`, a Search result's sealed
+results). A subquery derived from a builder the statement handle started
+(the case datum's rank in `buildCaseSelect`) is placed with
+`postgres/sortKeys.ts::withoutCtes`. `postgres/__tests__/deviceRestorePlan.postgres.test.ts`
+holds every overlay statement it reads to one `__nova_device_patch` and no
+patch parameter bound twice.
+
 **Over the device overlay every hop is read by key.** A device's reads after a
 submission (and a worker with no saved record) run over
 `postgres/deviceCaseRead.ts::withSubmittedDeviceCases`, which shadows `cases`
 and `case_indices` with views: the table's rows plus the device's own, the
-patch sent once in the one-row `__nova_device_patch`. Both views are
+patch sent once per statement in the one-row `__nova_device_patch`. Both views are
 `NOT MATERIALIZED`, so a set read of them (a list's rows, a hash join) reaches
 the tables once. A per-row read of them does not stay small: a key pushed into
 a view reaches the table's index but scans the device's whole patch, and a join
@@ -688,9 +709,13 @@ per-row hop over the overlay reads through `DeviceCaseKeys`, the table's rows
 by index and the device's by a key of the patch: the restore closure's edges,
 hosts and next cases (`sql/compileRestoreScope.ts`) and every hop of a relation
 walk (`sql/compileRelationPath.ts::keyedHops`, whose first hop reads from the
-anchor, so a walk is joined `LATERAL` or read in a correlated subquery). Search
-reads the plain tables, never the overlay (a device patch with a Search
-population is refused).
+anchor, so a walk is joined `LATERAL` or read in a correlated subquery). Both
+find the keys from the handle (`deviceCaseKeys`), which every handle of the
+statement shares. A Search reads the plain tables, never the overlay (a device
+patch with a Search population is refused); the one read that holds both is
+a Search result's Details (`store.ts::withDetailPopulation`), whose sealed
+results are declared over the restore's overlay handle, so the searching
+worker's hold (`searchPopulationHeldBy`) reads the device's cases by key too.
 
 **The restore closure walks round by round, reading each round's edges by
 key.** `sql/compileRestoreScope.ts` walks the graph as HQ's own `livequery`

@@ -6,6 +6,7 @@ import {
 	sql,
 } from "kysely";
 import type { CaseIndicesTable, CasesTable, Database } from "../sql/database";
+import { overlayKeysOf, withDeviceOverlay } from "../sql/statementDb";
 import type { CaseRow, DeviceCaseDatabase } from "../store";
 
 export type DeviceCaseReadMetadata = Pick<
@@ -44,18 +45,18 @@ export interface DeviceCaseKeys {
 	) => RawBuilder<Selectable<CaseIndicesTable>>;
 }
 
-/** Only readers over the submitted-device CTE have virtual restore metadata. */
-const submittedCaseReads = new WeakMap<Kysely<Database>, DeviceCaseKeys>();
-
+/** Only readers over the submitted-device CTE have virtual restore metadata:
+ * the overlay's statement handle, its subquery handle, and any statement
+ * handle that declares more CTEs over it (`sql/statementDb.ts`). */
 export function readsSubmittedDeviceCases(db: Kysely<Database>): boolean {
-	return submittedCaseReads.has(db);
+	return overlayKeysOf(db) !== undefined;
 }
 
 /** The keyed reads of the overlay `db` reads over, if it reads over one. */
 export function deviceCaseKeys(
 	db: Kysely<Database>,
 ): DeviceCaseKeys | undefined {
-	return submittedCaseReads.get(db);
+	return overlayKeysOf(db);
 }
 
 /** Rows grouped under one of their keys, for a keyed read of the patch. */
@@ -203,7 +204,10 @@ export async function withSubmittedDeviceCases(
 	// per restored case. A read that looks a key up per case uses
 	// `DeviceCaseKeys` instead. `withRecursive` only so the restore closure's
 	// own recursive views compile under the same `WITH RECURSIVE`; neither view
-	// refers to itself. The patch is sent once, in `__nova_device_patch`.
+	// refers to itself. The returned handle starts only the outermost
+	// statement, and the statement's subqueries are built from its `WITH`-less
+	// twin (`sql/statementDb.ts::subqueriesOf`), so the patch is bound once per
+	// statement, in `__nova_device_patch`.
 	const scoped = db
 		.withRecursive(
 			(cte) => cte("__nova_device_patch").materialized(),
@@ -234,7 +238,5 @@ export async function withSubmittedDeviceCases(
 		)`,
 		);
 	// The CTEs expose the same columns under the names the read compiler uses.
-	const read = scoped as unknown as Kysely<Database>;
-	submittedCaseReads.set(read, keys);
-	return read;
+	return withDeviceOverlay(db, keys, scoped);
 }

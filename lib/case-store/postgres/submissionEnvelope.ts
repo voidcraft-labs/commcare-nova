@@ -199,6 +199,7 @@ import {
 } from "../sql/compileRestoreScope";
 import type { FormFieldBindingValue, TermBindings } from "../sql/compileTerm";
 import type { Database, JsonObject, JsonValue } from "../sql/database";
+import { subqueriesOf } from "../sql/statementDb";
 import { resolveViewerTimeZone } from "../sql/viewerTimeZone";
 import type {
 	CaseIndexRow,
@@ -1203,7 +1204,7 @@ async function evaluateBatch(
 				// An operation's values and conditions are the form's, which a
 				// device evaluates over its casedb.
 				reading: "casedb",
-				db: trx,
+				db: subqueriesOf(trx),
 				appId,
 				projectId: host.projectId,
 				anchorAlias: "c",

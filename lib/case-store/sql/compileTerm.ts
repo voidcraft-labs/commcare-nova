@@ -39,7 +39,7 @@
 // `.as("v")` to wrap as a select column; the wider compilers
 // consume via `eb(...)` / `where(...)` / `selectFrom(...)`).
 
-import type { AliasableExpression, Kysely } from "kysely";
+import type { AliasableExpression } from "kysely";
 import { expressionBuilder, sql } from "kysely";
 import {
 	ancestorLevels,
@@ -115,6 +115,7 @@ import {
 	searchIndexedHeaderText,
 	searchIndexedMetadata,
 } from "./searchIndexedProperty";
+import type { SubqueryDb } from "./statementDb";
 import { sqlViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
@@ -283,7 +284,9 @@ export interface TermCompileContext {
 	readonly searchResultIds?: readonly string[];
 	/** A surrounding statement supplies the submitted-device metadata column. */
 	deviceCaseMetadata?: true;
-	db: Kysely<Database>;
+	/** The statement's subquery handle (`statementDb.ts`): every subquery a
+	 * compiler builds starts from it. */
+	db: SubqueryDb;
 	/** First half of the `(app_id, project_id)` tenant pair — forwarded to `compileRelationPath`. */
 	appId: string;
 	/** Second half — the bound Project (tenant). Non-null; forwarded to `compileRelationPath`. */
