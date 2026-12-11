@@ -1341,13 +1341,13 @@ function refuseTabChildTypesNoFormAdds(
 /**
  * Each calculated lookup value's saved spelling as the publish leaves it in CommCare HQ. Nova
  * writes the saved spelling as the value's protocol text only while its own print of the value
- * is that text (`deviceLookup.ts::deviceLookupArgumentRows`); where the publish prints the value
- * otherwise (a rewrite the reading withheld and recorded, such as a comparison of moments,
- * `instant-comparison`), CommCare HQ holds Nova's print afterwards, and a reading of it saves
- * that print. The reading keeps the print, so it is the document its own re-read gives. A
+ * is that text (`deviceLookup.ts::deviceLookupArgumentRows`), and its own print otherwise: where
+ * the publish prints the value otherwise (a rewrite the reading withheld and recorded, such as a
+ * comparison of moments, `instant-comparison`), CommCare HQ holds Nova's print afterwards. A
  * spelling that is Nova's print byte for byte says nothing the value does not, so the reading
- * holds none there, as for a fixed or a worker value (`details.ts::textDeviceLookup`), and a
- * value Nova wrote with no saved spelling reads back with none.
+ * holds a spelling only where it is another spelling of Nova's print, as for a fixed or a worker
+ * value (`details.ts::textDeviceLookup`): a value Nova wrote reads back with none, and the
+ * document is the one its own re-read gives.
  */
 function lookupValueSpellingsAsPrinted(
 	doc: BlueprintDoc,
@@ -1363,9 +1363,8 @@ function lookupValueSpellingsAsPrinted(
 		return doc;
 	const expressions = moduleExpressionContexts(doc, moduleUuid, naming);
 	const datumId = caseListStepDatumId(doc, moduleUuid, "chainId");
-	/** Each spelling to hold in place of the saved one; undefined where Nova's print is the
-	 *  saved text itself. */
-	const printed = new Map<Uuid, string | undefined>();
+	/** The values whose saved spelling the publish does not keep. */
+	const printed = new Set<Uuid>();
 	for (const extra of lookup.extras) {
 		if (!("formula" in extra) || extra.savedSpelling === undefined) continue;
 		const text = serializeWire(
@@ -1379,29 +1378,21 @@ function lookupValueSpellingsAsPrinted(
 			),
 			{ target: "hq-json", interpolation: "none" },
 		).text;
-		if (extra.savedSpelling === text) printed.set(extra.uuid, undefined);
-		else if (!sameXPathText(extra.savedSpelling, text))
-			printed.set(extra.uuid, text);
+		if (
+			extra.savedSpelling === text ||
+			!sameXPathText(extra.savedSpelling, text)
+		)
+			printed.add(extra.uuid);
 	}
 	if (printed.size === 0) return doc;
 	return withCandidate(doc, (draft) => {
 		for (const extra of draft.modules[moduleUuid]?.caseListConfig?.deviceLookup
-			?.extras ?? []) {
-			if (!("formula" in extra) || !printed.has(extra.uuid)) continue;
-			const text = printed.get(extra.uuid);
-			if (text === undefined) delete extra.savedSpelling;
-			else extra.savedSpelling = text;
-		}
+			?.extras ?? [])
+			if ("formula" in extra && printed.has(extra.uuid))
+				delete extra.savedSpelling;
 	});
 }
 
-/**
- * The reader's canonical choice between a lookup's result key written as a formula whose print
- * is a compact key (the case's id, or one text property of the row, either between fixed texts)
- * and that compact key: both print the same `lookup_field_template`, and the reader returns the
- * compact key (`details.ts::lookupResultKey`). `doc` with each such formula made its key; `doc`
- * itself where no list holds one.
- */
 export function lookupResultFormulasAsKeys(doc: BlueprintDoc): BlueprintDoc {
 	const keys = new Map<Uuid, LookupResultKey>();
 	for (const moduleUuid of doc.moduleOrder) {
