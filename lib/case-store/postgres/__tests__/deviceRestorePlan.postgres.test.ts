@@ -82,8 +82,10 @@ function planLines(node: PlanNode, out: string[] = [], depth = 0): string[] {
 	return out;
 }
 
+// Each even-numbered case is a child of the one before it, of its own type.
 const HOUSEHOLD: CaseType = {
 	name: "household",
+	parent_type: "household",
 	properties: [{ name: "code", label: proseText("code"), data_type: "text" }],
 };
 const SCHEMAS = buildCaseTypeMap(buildSimpleBlueprint([HOUSEHOLD], APP));

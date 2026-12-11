@@ -1426,6 +1426,20 @@ and one that bounds its lock waits with `SET LOCAL lock_timeout` sets it back
 to `0` before it ends, since the setting otherwise lasts for every later
 migration of the batch. `migrations/__tests__/migrationBatch.postgres.test.ts`
 holds both over every migration from the first one this release adds.
+The same one transaction holds every table lock a migration takes until the
+whole batch commits. The first migration that alters `cases` (in this release
+`20261210005000_case_modifier`'s added column) takes `ACCESS EXCLUSIVE` on it,
+so every later statement of the batch runs while the serving revision's case
+reads and writes wait, including the two table-wide rewrites of case rows:
+`20261210020000_submitted_property_values` tags each stored legacy clock and
+`20261210055000_worker_profile_origin` copies each worker record's key. Their
+rows are rewritten inside the batch because the revision the batch admits reads
+both columns from its first request, so they cannot follow it as a later
+script. They commit together with the submitted-property cutover, which
+drains case and App Test writes before the batch runs
+(`docs/architecture/deployment.md`, "Submitted case property values"); the
+serving revision's case reads still wait for the whole batch, a stall that
+grows with the live `cases` table.
 
 Production privilege convergence moves `cases` (and its indexes) into the
 isolated `nova_case_runtime` schema. Every Nova connection uses search path
