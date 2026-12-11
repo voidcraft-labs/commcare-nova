@@ -2922,14 +2922,39 @@ and settled with its remote write and the ledger in one transaction
 (`store.ts::settleLookupJsonWrite`). At most one operation per destination
 is open (a unique index over `admitted`, `uncertain`, `review`), so a
 second publisher of the table, from any app of the Project, stops `busy`
-rather than sending over the first.
+rather than sending over the first. A later publisher settles an unanswered
+request as not applied only once its hold has passed, so the hold counts from
+the moment the request leaves: just before sending, the executor restarts the
+operation's hold and its remote write's hold together
+(`store.ts::dispatchLookupJsonWrite`), and sends nothing where another
+publisher has settled the operation meanwhile, or where its hold already
+ended, which settles it as not sent in that same transaction. A native
+ownership read between the admission and the send can take many minutes, so
+it starts the hold again every third of the hold while it runs
+(`lookupJsonExecutor.ts::readWhileHeld`): the request stays on its way while
+its publisher prepares it, and reads as unable to land within one hold of
+the publisher stopping. A later
+publisher's not-applied settlement names the admission time it judged the
+hold from, and settles nothing where the hold was started again meanwhile
+(`lookupJsonLedger.ts::LookupJsonHoldRestartedError`): its clock and the
+database's need not agree. The assignment workbook does the same before its
+upload.
 
 An already verified destination may serve released apps. A publish that needs
 several writes there, including a create followed by a rank correction or a
 definition change followed by fixture activation, requires the publisher to
 coordinate a pause in HQ table edits and worker syncs. Project data
 records the confirmation for the requesting actor, connection, exact local
-revisions, remote table, plan and current Nova apps using the table. Direct publish and the download installer
+revisions, remote table, plan and current Nova apps using the table. A window
+belongs to the person who started it: while it runs, another person's publish
+of the table stops and says the window is theirs, whichever apps read the
+table by then. The person who started it
+may publish under another plan (a row corrected after a stop, another app
+of the Project publishing the same update, a change in which apps read the
+table): the window approved only the plan it was started for, so that
+publish ends it and asks them to start one for this plan, naming which of
+the three it was (`lookupJsonLedger.ts::requestLookupJsonRewriteWindow`). Their publish that finds CommCare HQ already holding
+what Nova holds ends their window too. Direct publish and the download installer
 share the same decision. Each new journal admission checks the expiry, and
 while a window is open on a destination the database admits a journal write
 there only from the transaction that presents the window's binding, for its

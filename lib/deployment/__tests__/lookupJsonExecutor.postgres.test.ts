@@ -43,6 +43,7 @@ import {
 	completeLookupJsonPublish,
 	confirmLookupJsonComparison,
 	discardLookupJsonComparison,
+	dispatchLookupJsonOperation,
 	journalLookupJsonOperation,
 	type LookupJsonDestinationKey,
 	markLookupJsonPublishVerified,
@@ -369,6 +370,13 @@ function journalFor(
 					? { kind: "refused", reason: "rewrite-window" }
 					: journaled;
 		},
+		dispatch: (operationId) =>
+			h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					dispatchLookupJsonOperation(tx, key, operationId, HOLD_MS),
+				),
 		settle: (operationId, settlement) =>
 			h
 				.db()
@@ -501,6 +509,242 @@ it("settles an unacknowledged native distribution change before updating retaine
 		"DISTRIBUTION all",
 	]);
 	expect(hq.view().map(({ id }) => id)).toEqual(nativeIds);
+});
+
+it("settles a lost row create after this publish's own restriction against the restricted table", async () => {
+	const { key, hq } = await setup();
+	const journal = journalFor(key);
+	expect(await publish(hq, journal, rows("a", "b"))).toMatchObject({
+		kind: "published",
+	});
+	await h
+		.db()
+		.updateTable("lookup_json_destinations")
+		.set({
+			retained_policy: JSON.stringify({
+				global: true,
+				indexedDeclarations: [0],
+				indexedFieldSequence: ["name"],
+				ownerDigest: "observed",
+				assignmentEvidence: true,
+			}),
+		})
+		.where("table_id", "=", key.tableId)
+		.execute();
+	hq.sent.length = 0;
+	hq.faults.push(undefined, "lose-answer");
+	const result = await publishLookupTableJson({
+		hq,
+		journal,
+		definition: DEFINITION,
+		rows: rows("a", "b", "c"),
+		holdMs: HOLD_MS,
+		retained: {
+			global: true,
+			desiredGlobal: false,
+			verify: async () => null,
+		},
+	});
+	expect(hq.sent).toEqual(["DISTRIBUTION assigned", "POST row"]);
+	/* Nothing changed in CommCare HQ but what Nova itself sent: the lost
+	 * answer is a row Nova must name, never a table someone else changed. */
+	expect(result).toMatchObject({
+		kind: "stopped",
+		stop: { kind: "unnamed-row" },
+	});
+});
+
+it.each(["another publisher settled it", "its hold ended"] as const)(
+	"sends nothing for an admitted request whose native ownership check outlasted it: %s",
+	async (meanwhile) => {
+		const { key, hq } = await setup();
+		const journal = journalFor(key);
+		expect(await publish(hq, journal, rows("a", "b"))).toMatchObject({
+			kind: "published",
+		});
+		await h
+			.db()
+			.updateTable("lookup_json_destinations")
+			.set({
+				retained_policy: JSON.stringify({
+					global: true,
+					indexedDeclarations: [0],
+					indexedFieldSequence: ["name"],
+					ownerDigest: "observed",
+					assignmentEvidence: true,
+				}),
+			})
+			.where("table_id", "=", key.tableId)
+			.execute();
+		const native = [...hq.tables.values()][0];
+		hq.sent.length = 0;
+		/* The restore read after the admission takes longer than the
+		 * request's hold, and meanwhile the open request is read as unable
+		 * to land. */
+		const verifyPriorOwnership = vi.fn(async () => {
+			const open = (await journal.read()).open;
+			if (open?.kind !== "update-distribution") return null;
+			if (meanwhile === "another publisher settled it")
+				await h
+					.db()
+					.transaction()
+					.execute((tx) =>
+						settleLookupJsonOperationInTransaction(tx, key, open.id, {
+							kind: "not-applied",
+						}),
+					);
+			else
+				await h
+					.db()
+					.updateTable("lookup_json_operations")
+					.set({ admitted_at: sql`now() - interval '10 minutes'` })
+					.where("id", "=", open.id)
+					.execute();
+			return null;
+		});
+		const result = await publishLookupTableJson({
+			hq,
+			journal,
+			definition: DEFINITION,
+			rows: rows("a", "b"),
+			holdMs: HOLD_MS,
+			retained: {
+				global: true,
+				desiredGlobal: false,
+				verifyPriorOwnership,
+				verify: async () => null,
+			},
+		});
+		expect(verifyPriorOwnership).toHaveBeenCalled();
+		expect(hq.sent).toEqual([]);
+		expect(hq.tables.get(native.id)?.isGlobal).toBe(true);
+		expect(result).toMatchObject({
+			kind: "stopped",
+			stop: {
+				kind: meanwhile === "its hold ended" ? "checkpoint" : "busy",
+			},
+			writes: 0,
+		});
+		expect(await journalStates()).toContain("update-distribution:not-applied");
+		expect((await journal.read()).open).toBeNull();
+	},
+);
+
+it("keeps a request on its way through an ownership read longer than its hold", async () => {
+	const { key, hq } = await setup();
+	const journal = journalFor(key);
+	expect(await publish(hq, journal, rows("a", "b"))).toMatchObject({
+		kind: "published",
+	});
+	await h
+		.db()
+		.updateTable("lookup_json_destinations")
+		.set({
+			retained_policy: JSON.stringify({
+				global: true,
+				indexedDeclarations: [0],
+				indexedFieldSequence: ["name"],
+				ownerDigest: "observed",
+				assignmentEvidence: true,
+			}),
+		})
+		.where("table_id", "=", key.tableId)
+		.execute();
+	const native = [...hq.tables.values()][0];
+	hq.sent.length = 0;
+	/* A hold short enough that the read below outlasts it twice over. */
+	const holdMs = 1_200;
+	const held: LookupJsonJournal = {
+		...journal,
+		dispatch: (operationId) =>
+			h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					dispatchLookupJsonOperation(tx, key, operationId, holdMs),
+				),
+	};
+	const admittedAt = async (id: string) =>
+		(
+			await h
+				.db()
+				.selectFrom("lookup_json_operations")
+				.select("admitted_at")
+				.where("id", "=", id)
+				.executeTakeFirstOrThrow()
+		).admitted_at;
+	const renewed: boolean[] = [];
+	const verifyPriorOwnership = vi.fn(async () => {
+		const open = (await journal.read()).open;
+		if (open?.kind !== "update-distribution") return null;
+		const before = await admittedAt(open.id);
+		await new Promise((resolve) => setTimeout(resolve, holdMs * 2.5));
+		renewed.push((await admittedAt(open.id)).getTime() > before.getTime());
+		return null;
+	});
+	const result = await publishLookupTableJson({
+		hq,
+		journal: held,
+		definition: DEFINITION,
+		rows: rows("a", "b"),
+		holdMs,
+		retained: {
+			global: true,
+			desiredGlobal: false,
+			verifyPriorOwnership,
+			verify: async () => null,
+		},
+	});
+	expect(renewed).toEqual([true]);
+	expect(hq.sent).toEqual(["DISTRIBUTION assigned"]);
+	expect(hq.tables.get(native.id)?.isGlobal).toBe(false);
+	expect(result).toMatchObject({ kind: "published" });
+	expect(await journalStates()).toContain("update-distribution:applied");
+});
+
+it("leaves a request its publisher sends while another publish judges it unable to land", async () => {
+	const { key } = await setup();
+	const journal = journalFor(key);
+	const created = await journal.admit(
+		{
+			kind: "create-table",
+			tag: DEFINITION.tag,
+			definitionDigest: lookupJsonDefinitionDigest(DEFINITION),
+		},
+		null,
+	);
+	if (created.kind !== "admitted") throw new Error("Expected the admission.");
+	const { operationId } = created;
+	/* The second publish reads the request when its hold has passed by its
+	 * own clock; while it reads CommCare HQ, the first publisher's request
+	 * leaves, which starts its hold again. */
+	class SendingMeanwhile extends HqPeer {
+		override async listTables() {
+			if (this.sent.length === 0 && !this.dispatched) {
+				this.dispatched = true;
+				expect(await journal.dispatch(operationId, [])).toBe("sending");
+			}
+			return super.listTables();
+		}
+		dispatched = false;
+	}
+	const hq = new SendingMeanwhile();
+	const result = await publish(
+		hq,
+		journal,
+		rows("a"),
+		() => Date.now() + HOLD_MS + 60_000,
+	);
+	expect(result).toMatchObject({
+		kind: "stopped",
+		stop: { kind: "unknown-outcome" },
+		writes: 0,
+	});
+	expect(hq.sent).toEqual([]);
+	expect((await journal.read()).open).toMatchObject({
+		id: operationId,
+		state: "admitted",
+	});
 });
 
 it.each([true, false])(
@@ -824,6 +1068,215 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 			kind: "published",
 			writes: 0,
 		});
+	});
+
+	it("lets the person who started a window publish a changed plan, and tells anyone else whose window it is", async () => {
+		const { key, hq } = await setup();
+		const journal = journalFor(key);
+		const connectionDigest = "e".repeat(64);
+		const revisions = { definitionRevision: "1", rowsRevision: "2" };
+		const tx = h.db().transaction();
+		const first = "1".repeat(64);
+		expect((await publish(hq, journal, rows("a", "b", "c"))).kind).toBe(
+			"published",
+		);
+		const baseline = (await journal.read()).revision as string;
+		/* A verified publish: from here workers may be reading the table. */
+		await expect(
+			tx.execute((trx) =>
+				markLookupJsonPublishVerified(trx, key, baseline, first, first),
+			),
+		).resolves.toBe(true);
+		const run = (
+			actorId: string,
+			binding: string,
+			intended: readonly LookupJsonLocalRow[],
+			readerDigest = READER_DIGEST,
+			tableRevisions = revisions,
+		) => {
+			const finish = (revision: string) =>
+				tx.execute((trx) =>
+					markLookupJsonPublishVerified(
+						trx,
+						key,
+						revision,
+						binding,
+						binding,
+						actorId,
+					),
+				);
+			return publishLookupTableJson({
+				hq,
+				journal,
+				definition: DEFINITION,
+				rows: intended,
+				holdMs: HOLD_MS,
+				rewriteWindow: {
+					binding,
+					request: (revision, remoteTableId) =>
+						tx.execute((trx) =>
+							requestLookupJsonRewriteWindow(trx, key, {
+								actorId,
+								connectionDigest,
+								...tableRevisions,
+								readerDigest,
+								readerNames: ["Clinic visits"],
+								binding,
+								revision,
+								remoteTableId,
+							}),
+						),
+				},
+				writeBatch: {
+					binding,
+					begin: (revision) =>
+						tx.execute((trx) =>
+							beginLookupJsonWriteBatch(trx, key, revision, binding),
+						),
+					end: finish,
+					finish,
+				},
+			});
+		};
+		const approve = async (
+			tableRevisions = revisions,
+			readerDigest = READER_DIGEST,
+		) => {
+			const window = (await journal.read()).rewriteWindow;
+			if (!window) throw new Error("Expected the requested window");
+			return tx.execute((trx) =>
+				approveLookupJsonRewriteWindow(
+					trx,
+					key,
+					ACTOR,
+					connectionDigest,
+					window.requestedAt,
+					tableRevisions,
+					readerDigest,
+				),
+			);
+		};
+		const planned = [renamed("a", "A"), renamed("b", "B"), ...rows("c")];
+		hq.sent.length = 0;
+		await expect(run(ACTOR, first, planned)).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window" },
+			writes: 0,
+		});
+		await expect(approve()).resolves.toEqual(expect.any(String));
+
+		/* Another person's publish meets the running window: it is told the
+		 * window is someone else's, never that a publish is writing. */
+		const elsewhere = "2".repeat(64);
+		await expect(
+			run("other-publisher", elsewhere, planned),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window-held" },
+			writes: 0,
+		});
+		await expect(
+			run("other-publisher", elsewhere, rows("a", "b", "c")),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window-held" },
+			writes: 0,
+		});
+		/* Nor does an edit to one of the apps reading the table make the
+		 * window anyone else's to replace. */
+		await expect(
+			run("other-publisher", elsewhere, planned, "f".repeat(64)),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window-held" },
+			writes: 0,
+		});
+		expect((await journal.read()).rewriteWindow).toMatchObject({
+			actorId: ACTOR,
+			binding: first,
+			expiresAt: expect.any(String),
+		});
+
+		/* The person corrects a row inside their own window. The window
+		 * approved only the earlier plan, so it ends and they start one for
+		 * this plan. */
+		const corrected = [renamed("a", "A2"), renamed("b", "B"), ...rows("c")];
+		const second = "3".repeat(64);
+		const correctedRevisions = { ...revisions, rowsRevision: "3" };
+		await expect(
+			run(ACTOR, second, corrected, READER_DIGEST, correctedRevisions),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window", replaced: "changed" },
+			writes: 0,
+		});
+		const replaced = (await journal.read()).rewriteWindow;
+		expect(replaced).toMatchObject({ actorId: ACTOR, binding: second });
+		expect(replaced?.expiresAt).toBeUndefined();
+		expect(hq.sent).toEqual([]);
+		await expect(approve(correctedRevisions)).resolves.toEqual(
+			expect.any(String),
+		);
+		await expect(
+			run(ACTOR, second, corrected, READER_DIGEST, correctedRevisions),
+		).resolves.toMatchObject({
+			kind: "published",
+			writes: 2,
+		});
+		expect(hq.view().map(({ name }) => name)).toEqual(["A2", "B", "c"]);
+		expect((await journal.read()).rewriteWindow).toBeUndefined();
+
+		/* The same update, unchanged, published from somewhere other than
+		 * where the window was started (another app of the Project, say):
+		 * the person is told that, never that their update changed. */
+		hq.sent.length = 0;
+		const update = [renamed("a", "A4"), renamed("b", "B4"), ...rows("c")];
+		const updateRevisions = { ...revisions, rowsRevision: "4" };
+		await expect(
+			run(ACTOR, "6".repeat(64), update, READER_DIGEST, updateRevisions),
+		).resolves.toMatchObject({ stop: { kind: "rewrite-window" } });
+		expect((await journal.read()).rewriteWindow?.binding).toBe("6".repeat(64));
+		await expect(approve(updateRevisions)).resolves.toEqual(expect.any(String));
+		await expect(
+			run(ACTOR, "7".repeat(64), update, READER_DIGEST, updateRevisions),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window", replaced: "another-publish" },
+			writes: 0,
+		});
+		await expect(approve(updateRevisions)).resolves.toEqual(expect.any(String));
+		/* An app that starts reading the table while the window runs: the
+		 * window was started for the apps that read it then. */
+		await expect(
+			run(ACTOR, "8".repeat(64), update, "a".repeat(64), updateRevisions),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window", replaced: "readers" },
+			writes: 0,
+		});
+		expect((await journal.read()).rewriteWindow).toMatchObject({
+			binding: "8".repeat(64),
+			readerDigest: "a".repeat(64),
+		});
+		expect(hq.sent).toEqual([]);
+
+		/* A window whose update the person undoes before publishing: the
+		 * publish finds nothing to write, and ends their window. */
+		const third = "4".repeat(64);
+		await expect(
+			run(ACTOR, third, [renamed("a", "A3"), renamed("b", "B3"), ...rows("c")]),
+		).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window" },
+		});
+		await expect(approve()).resolves.toEqual(expect.any(String));
+		hq.sent.length = 0;
+		await expect(run(ACTOR, "5".repeat(64), corrected)).resolves.toMatchObject({
+			kind: "published",
+			writes: 0,
+		});
+		expect(hq.sent).toEqual([]);
+		expect((await journal.read()).rewriteWindow).toBeUndefined();
 	});
 
 	it("does not dispatch a mutation when the native permission read finishes after expiry", async () => {

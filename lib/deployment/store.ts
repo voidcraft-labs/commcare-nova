@@ -90,9 +90,12 @@ import type { InstallationProfileCheckpoint } from "./installationProfileReview"
 import { lookupRewriteReaders } from "./lookupJsonCoordination";
 import {
 	completeLookupJsonPublish,
+	dispatchLookupJsonOperation,
 	journalLookupJsonOperation,
 	type LookupJsonDestinationKey,
+	type LookupJsonDispatch,
 	type LookupJsonJournalEntry,
+	type LookupJsonRewriteRequest,
 	type LookupJsonSettlement,
 	requestLookupJsonRewriteWindow,
 	reviseLookupJsonBaselineForDiscard,
@@ -4341,7 +4344,7 @@ export async function requestLookupRewrite(
 		readonly remoteTableId: string;
 		readonly changesExistingColumns: boolean;
 	},
-): Promise<"requested" | "stale" | "busy"> {
+): Promise<LookupJsonRewriteRequest> {
 	return withDeploymentRow(
 		scope,
 		target,
@@ -4408,6 +4411,41 @@ export async function requestLookupRewrite(
 /** How long after its admission a JSON request can no longer land. */
 export const LOOKUP_JSON_HOLD_MS =
 	REMOTE_WRITE_HOLD_SECONDS["lookup-json"] * 1000;
+
+/**
+ * Mark a table's admitted JSON request as leaving now: its journal hold and
+ * its remote write's hold both start again from this moment, in one
+ * transaction, so neither a later publisher nor a birth, hand-back or move
+ * reads it as unable to land while it is still on its way. Sends nothing
+ * where another publisher settled it, or where its hold already ended: then
+ * the request and its remote write are settled as not sent, here.
+ */
+export function dispatchLookupJsonWrite(
+	key: LookupJsonDestinationKey,
+	operationId: string,
+	writeIds: readonly string[],
+): Promise<LookupJsonDispatch> {
+	return withAppTx(async (tx) => {
+		const dispatch = await dispatchLookupJsonOperation(
+			tx,
+			key,
+			operationId,
+			LOOKUP_JSON_HOLD_MS,
+		);
+		if (dispatch === "sending" && writeIds.length)
+			await tx
+				.updateTable("hq_remote_writes")
+				.set({
+					held_until: sql<Date>`greatest(held_until, now() + make_interval(secs => ${REMOTE_WRITE_HOLD_SECONDS["lookup-json"]}))`,
+				})
+				.where(sql<SqlBool>`id = ANY(${sql.val(writeIds)}::uuid[])`)
+				.where("settled_at", "is", null)
+				.execute();
+		if (dispatch === "expired")
+			await settleRemoteWritesIn(tx, writeIds, { kind: "settled" });
+		return dispatch;
+	});
+}
 
 /**
  * Settle a table's JSON request and its remote write in one transaction:

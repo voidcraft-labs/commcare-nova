@@ -9,10 +9,12 @@ import {
 import { uploadLookupTableWorkbook } from "@/lib/commcare/hq/lookupTables";
 import { withAppTx } from "@/lib/db/pg";
 import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
-import type {
-	LookupJsonJournal,
-	LookupJsonPublishInput,
-	LookupJsonStop,
+import {
+	type HeldRead,
+	type LookupJsonJournal,
+	type LookupJsonPublishInput,
+	type LookupJsonStop,
+	readWhileHeld,
 } from "./lookupJsonExecutor";
 import type {
 	LookupJsonDestination,
@@ -58,6 +60,8 @@ export function retainedLookupAssignmentWriter(input: {
 	ownerDigest: string;
 	since?: LookupRestoreCursor;
 	cancel?: AbortSignal;
+	/** How long after its last start an admitted request can no longer land. */
+	holdMs: number;
 	journal(): LookupJsonJournal;
 }): AssignmentWriter {
 	const { creds, key, desired, authorize, change, ownerDigest, cancel } = input;
@@ -249,19 +253,37 @@ export function retainedLookupAssignmentWriter(input: {
 			await journal.settle(operationId, { kind: "not-applied" }, answered);
 			return { writes: 0, stop };
 		};
-		const unmodified = await readLookupOwnershipRevision(
-			creds,
-			domain,
-			native,
-			{
-				...restore,
-				since: current.cursor,
-			},
-		);
+		/* The ownership read can take minutes: the workbook's hold starts
+		 * again as it runs and again as the workbook leaves, or nothing is
+		 * sent. */
+		let held: HeldRead<Awaited<ReturnType<typeof readLookupOwnershipRevision>>>;
+		try {
+			held = await readWhileHeld(journal, admission, input.holdMs, () =>
+				readLookupOwnershipRevision(creds, domain, native, {
+					...restore,
+					since: current.cursor,
+				}),
+			);
+		} catch (error) {
+			await journal.settle(operationId, { kind: "not-applied" }, answered);
+			throw error;
+		}
+		if (held.kind === "lost")
+			return {
+				writes: 0,
+				stop: { kind: held.dispatch === "expired" ? "checkpoint" : "busy" },
+			};
+		const unmodified = held.value;
 		if ("success" in unmodified || unmodified.changed)
 			return unsent(stopBeforeSend.stop);
 		if (!nativeAssignmentIntervalIsOpen(destination))
 			return unsent({ kind: "rewrite-window" });
+		const dispatch = await journal.dispatch(operationId, writeIds);
+		if (dispatch !== "sending")
+			return {
+				writes: 0,
+				stop: { kind: dispatch === "expired" ? "checkpoint" : "busy" },
+			};
 
 		const uploaded = await uploadLookupTableWorkbook(
 			creds,

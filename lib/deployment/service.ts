@@ -271,6 +271,7 @@ import {
 	type DeploymentScope,
 	type DeploymentTargetKey,
 	deploymentAppDeletion,
+	dispatchLookupJsonWrite,
 	endDeployment,
 	finishAcknowledgedInstallationImport,
 	finishDeploymentContentWrite,
@@ -4452,6 +4453,8 @@ export async function pushLookupTablesJson(
 						}
 						return admission;
 					},
+					dispatch: (operationId, writeIds) =>
+						dispatchLookupJsonWrite(key, operationId, writeIds),
 					settle: (operationId, settlement, writes) =>
 						settleLookupJsonWrite(key, operationId, settlement, writes),
 				},
@@ -4475,6 +4478,7 @@ export async function pushLookupTablesJson(
 									ownerDigest: table.retainedOwnerDigest,
 									change: table.assignmentChange,
 									cancel: waveDeadline,
+									holdMs: LOOKUP_JSON_HOLD_MS,
 									journal: () => request.journal,
 								}),
 							}),
@@ -4595,6 +4599,7 @@ export async function pushLookupTablesJson(
 									revision,
 									writeBatchBinding,
 									rewriteBinding,
+									scope.actorUserId,
 								),
 							),
 				},
@@ -4726,6 +4731,19 @@ function lookupJsonStopFailure(
 	const retry = manualInstall ? "review the install again" : "publish again";
 	const retryFromNewFile = manualInstall ? "download a new import file" : retry;
 	const operation = manualInstall ? "request" : "publish";
+	if (stop.kind === "rewrite-window" && stop.replaced) {
+		const why =
+			stop.replaced === "changed"
+				? `The update to “${name}” on “${domain}” changed after you started its window, and that window covers only the earlier update,`
+				: stop.replaced === "readers"
+					? `The apps that use “${name}” changed after you started the window for updating it on “${domain}”, and that window covers only the apps it was started for,`
+					: `You started the window for updating “${name}” on “${domain}” from another ${operation} of the same update, and a window covers only the ${operation} it was started for,`;
+		return {
+			code: "hq_lookup_coordination_needed",
+			message: `${why} ${stopped} Nova ended that window. While edits and syncs stay paused, you can start a window for this ${operation} on the table’s Project data page, then ${manualInstall ? "continue installing" : "publish again"}.`,
+			details: [name],
+		};
+	}
 	if (
 		stop.kind === "rewrite-window" ||
 		(stop.kind === "admission" && stop.reason === "rewrite-window")
@@ -4800,6 +4818,12 @@ function lookupJsonStopFailure(
 			return {
 				code: "hq_lookup_publish_checkpoint",
 				message: `Nova saved its progress on “${name}” in “${domain}”, ${stopped} ${manualInstall ? "Choose Continue installing to pick up where Nova stopped." : "You can publish again to pick up where Nova stopped."}`,
+				details: [name],
+			};
+		case "rewrite-window-held":
+			return {
+				code: "hq_resource_state_unknown",
+				message: `Someone else started a window for updating “${name}” on “${domain}”, and it is still running, ${stopped} You can ${retry} once their window ends.`,
 				details: [name],
 			};
 		case "busy":
