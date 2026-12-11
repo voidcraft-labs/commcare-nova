@@ -1,1 +1,6 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
+lib/commcare/reader
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+lib/commcare/validator lib/doc/__tests__/userFacingErrors.test.ts lib/domain lib/agent/tools/case-list-config
+lib/commcare/hqJson lib/commcare/suite lib/commcare/__tests__ lib/commcare/surface/__tests__ proof/reader/__tests__ proof/corpus/__tests__
+lib/deployment/reading lib/deployment/hqChanges
