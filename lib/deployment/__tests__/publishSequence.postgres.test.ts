@@ -5782,8 +5782,10 @@ describe("named installations on a destination", () => {
 						}
 					: published,
 			).toEqual({ origin: "push", behind: true, certified: false });
-			// Then the person moves the installation to English and removes
-			// French, which the installation keeps until its profile is edited.
+			// Then the person moves the installation to Spanish and removes
+			// French. Spanish needs content before the profile edit, and the
+			// installation keeps French until that edit: the publish prepares an
+			// app holding both, from the languages the installation still runs.
 			const desired = await commitGuardedBatchProposal({
 				appId: APP,
 				expectedProjectId: PROJECT,
@@ -5792,12 +5794,17 @@ describe("named installations on a destination", () => {
 				kind: "autosave",
 				mutations: [
 					{
+						kind: "addLanguage",
+						language: { language: "spa" },
+						wireCode: "es",
+					},
+					{
 						kind: "setAppSettings",
 						settings: {
 							installationProfile: {
 								operation: "update",
 								uuid,
-								patch: { languages: ["eng"] },
+								patch: { languages: ["spa"] },
 							},
 						},
 					},
