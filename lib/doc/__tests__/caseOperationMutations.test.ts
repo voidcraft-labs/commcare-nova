@@ -590,6 +590,59 @@ describe("case-operation mutation planning", () => {
 		]);
 	});
 
+	it("saves and clears the question that chooses an existing link's relationship", () => {
+		const { doc, formUuid } = fixture();
+		const link = {
+			identifier: "parent",
+			targetType: "patient",
+			target: { kind: "expression" as const, expr: term(literal("case-id")) },
+			relationship: "child" as const,
+		};
+		const plain = createOperation({ links: [link] });
+		const asked = createOperation({
+			links: [{ ...link, relationshipQuestion: NAME }],
+		});
+		const linkPatch = (mutations: readonly Mutation[]) =>
+			mutations.flatMap((mutation) =>
+				"caseOperationPatch" in mutation &&
+				mutation.caseOperationPatch?.operation === "update-link"
+					? [mutation.caseOperationPatch.patch]
+					: [],
+			);
+		const linksAfter = (from: BlueprintDoc, mutations: readonly Mutation[]) =>
+			replay(from, mutations).forms[formUuid].caseOperations?.find(
+				(operation) => operation.uuid === CREATE,
+			)?.links;
+
+		doc.forms[formUuid].caseOperations = withOwnCase(plain);
+		const saving = actualplanCaseOperationUpdate(doc, formUuid, asked);
+		expect(saving.ok).toBe(true);
+		if (!saving.ok) return;
+		expect(linkPatch(saving.mutations)).toEqual([
+			{ relationshipQuestion: NAME },
+		]);
+		expect(linksAfter(doc, saving.mutations)).toEqual([
+			{ ...link, relationshipQuestion: NAME },
+		]);
+
+		const withQuestion = produce(doc, (draft) => {
+			draft.forms[formUuid].caseOperations = withOwnCase(asked);
+		});
+		const clearing = actualplanCaseOperationUpdate(
+			withQuestion,
+			formUuid,
+			createOperation({ links: [{ ...link, relationship: "extension" }] }),
+		);
+		expect(clearing.ok).toBe(true);
+		if (!clearing.ok) return;
+		expect(linkPatch(clearing.mutations)).toEqual([
+			{ relationship: "extension", relationshipQuestion: null },
+		]);
+		expect(linksAfter(withQuestion, clearing.mutations)).toEqual([
+			{ ...link, relationship: "extension" },
+		]);
+	});
+
 	it("rejects removal and reordering while later references depend on a create", () => {
 		const { doc, formUuid } = fixture();
 		doc.forms[formUuid].caseOperations = withOwnCase(

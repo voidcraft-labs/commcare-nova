@@ -99,6 +99,7 @@ const AUTHORED_LINK_SLOTS = [
 	"targetType",
 	"target",
 	"relationship",
+	"relationshipQuestion",
 ] as const satisfies readonly (keyof CaseOperationLink)[];
 
 /** An operation as a payload carries it: without its held placement, which
@@ -700,7 +701,10 @@ function rebaseCaseOperationEdit(
 		const was = currentLink.target;
 		for (const key of AUTHORED_LINK_SLOTS) {
 			if (deepEqual(prior[key], link[key])) continue;
-			currentLink[key] = structuredClone(link[key]) as never;
+			// An optional slot the edit clears leaves the link, as the reducer's
+			// `update-link` drops it on `null`.
+			if (link[key] === undefined) Reflect.deleteProperty(currentLink, key);
+			else currentLink[key] = structuredClone(link[key]) as never;
 		}
 		if (!linkKeepsSavedTargetId(was, currentLink.target))
 			delete currentLink.keepTargetId;
