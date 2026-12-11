@@ -4,3 +4,5 @@ lib/deployment/reading/projectData lib/deployment/hqChanges
 lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts
 lib/deployment/reading/__tests__/read.postgres.test.ts lib/deployment/reading/__tests__/gather.test.ts lib/deployment/reading/__tests__/birth.postgres.test.ts
 lib/commcare/validator
+proof/corpus/__tests__/bringsIn.test.ts
+lib/deployment/__tests__/hqChanges.postgres.test.ts lib/mcp/__tests__/hqChangesTools.postgres.test.ts
