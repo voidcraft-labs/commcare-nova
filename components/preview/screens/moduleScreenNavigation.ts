@@ -2,6 +2,7 @@ import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	type ModuleLanding,
+	menuFormUuidsOf,
 	type Uuid,
 } from "@/lib/domain";
 import { previewCaseSelectionPath } from "@/lib/preview/caseSelectionNavigation";
@@ -249,7 +250,10 @@ export function previewTargetKeptForParentCase(
 	const resume = request.resumeLocation;
 	if (target === undefined || resume === undefined || !isListLocation(resume))
 		return undefined;
-	const caseLoading = (source.formOrder[resume.moduleUuid] ?? []).filter(
+	/* The forms that list's menu offers, as its screen reads them
+	 * (`useOrderedMenuForms`): a menu listing another menu's forms owns none
+	 * of its own. */
+	const caseLoading = menuFormUuidsOf(source, resume.moduleUuid).filter(
 		(formUuid) => {
 			const form = source.forms[formUuid];
 			return form !== undefined && CASE_LOADING_FORM_TYPES.has(form.type);

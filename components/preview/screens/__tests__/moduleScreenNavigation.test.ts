@@ -776,6 +776,17 @@ describe("previewEarlierListAgain", () => {
 		expect(searchSelectionSource(doc, VILLAGES, requesting)).toBe(HOUSEHOLDS);
 		// Choosing the household ends the request at the member list.
 		expect(previewParentCaseRequestAfterChoice(again.request)).toBeUndefined();
+		/* That choice keeps the form for the member list it resumes, which
+		 * lists Members' forms and owns none (`CaseListScreen`'s choice
+		 * handler), so choosing the member opens the visit. */
+		expect(doc.formOrder[LISTED]).toEqual([]);
+		expect(
+			previewTargetKeptForParentCase(
+				{ ...doc, caseTypes: doc.caseTypes ?? [] },
+				again.target,
+				again.request,
+			),
+		).toEqual({ formUuid: VISIT });
 		// Back from the list cancels to the listing menu.
 		expect(previewParentCaseStepBack(again.request)).toEqual({
 			kind: "cancel",

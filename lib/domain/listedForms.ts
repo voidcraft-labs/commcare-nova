@@ -12,10 +12,18 @@ export type PreparedMenuForm = Pick<Form, "type"> & {
 	readonly formUuid: Uuid;
 };
 
+/** What `menuFormUuidsOf` reads: the document, or a menu source carrying its
+ *  menus and forms (`menuProjection.ts::PreviewMenuSource`). */
+type MenuFormSource = {
+	readonly modules: Readonly<Record<string, Module>>;
+	readonly forms: Readonly<Record<string, Form>>;
+	readonly formOrder: Readonly<Record<string, readonly Uuid[]>>;
+};
+
 /** The module's menu forms, in order: every form of the module except its
  *  case list registration form. */
 export function menuFormUuidsOf(
-	doc: MenuFormDoc,
+	doc: MenuFormSource,
 	moduleUuid: Uuid,
 	prepared?: PreparedMenuForm,
 ): Uuid[] {
