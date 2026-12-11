@@ -116,6 +116,31 @@ describe("parseQueryCaseNodeTest refusals", () => {
 		);
 	});
 
+	it("names a part a condition needs that is no condition", () => {
+		// The test is a condition; its where is not. Reading the whole
+		// exists() as a value would answer about exists() instead.
+		expect(refusal("exists(children('patient'), 'open')")).toBe(
+			"This slot needs a condition, such as #case/age >= 18.",
+		);
+		expect(
+			refusal("#case/age > 3 and exists(children('patient'), #case/age + 1)"),
+		).toBe("This slot needs a condition, such as #case/age >= 18.");
+	});
+
+	it("names a mistake in a value if() whose branch is text", () => {
+		// A text branch makes the if() a value, so the value reader's
+		// refusal is the one about the place that went wrong.
+		expect(refusal("if(#case/age > 3, 'a', #case/statu)")).toBe(
+			"Record patient has no property statu.",
+		);
+		expect(
+			parseQueryCaseNodeTest(
+				"if(#case/age > 3, if(#case/age > 9, 'a', 'b'), 'c')",
+				bindings(),
+			),
+		).toMatchObject({ kind: "if" });
+	});
+
 	it("still reads a condition", () => {
 		expect(
 			parseQueryCaseNodeTest("#case/status = 'open'", bindings()),
