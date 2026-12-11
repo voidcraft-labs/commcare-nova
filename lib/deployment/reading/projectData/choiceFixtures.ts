@@ -27,25 +27,28 @@ import { readingLookupSnapshot } from "./lookupTables";
 /** The table list omits indexes, and a zero-occurrence cell can make HQ's
  * entire selected-row API fail. A full restore of a global table verifies
  * the actual worker choices in either case. Its row identities exist only
- * for this reading. No device row supplies an HQ inventory ID. */
+ * for this reading. No device row supplies an HQ inventory ID.
+ *
+ * `platforms` are the platforms the reading judges: a first bring-in offers
+ * every platform the app's content runs on, and a review of later HQ edits
+ * the platforms the app runs on now. The indexes read are those the
+ * declaration candidates of those platforms need, and the data it answers
+ * records the platforms, so `readingLookupDeclarations` judges exactly those
+ * candidates and no candidate whose index no read asked for. */
 export async function readChoiceFixtures(
 	creds: CommCareCredentials,
 	data: ReadingProjectData,
 	reads: ReaderProjectDataReads,
 	draft: ReadDraft,
 	scratch: DisposableStack,
-	cancel?: AbortSignal,
-	currentPlatform?: Platform,
+	cancel: AbortSignal | undefined,
+	platforms: readonly Platform[],
 ) {
+	const judged = { ...data, choicePlatforms: platforms };
 	const snapshot = readingLookupSnapshot(data, reads);
-	if (!snapshot.definitions.length) return { data };
+	if (!snapshot.definitions.length) return { data: judged };
 	const needed = new Set(
-		[
-			...candidateDocuments(
-				draft,
-				currentPlatform ? [currentPlatform] : PLATFORMS,
-			).values(),
-		]
+		[...candidateDocuments(draft, platforms).values()]
 			.flatMap((doc) => lookupSelectSourceRowFindings(doc, snapshot))
 			.filter(
 				(e) =>
@@ -61,7 +64,7 @@ export async function readChoiceFixtures(
 				table.hq.source.inventory === "unavailable")
 		)
 			needed.add(table.id);
-	if (!needed.size) return { data };
+	if (!needed.size) return { data: judged };
 	const deniedIndexTags = new Set<string>();
 	const indices = new Map<string, ReadonlySet<string>>();
 	const fixtures = new Map<string, GlobalChoiceFixture>();
@@ -134,7 +137,7 @@ export async function readChoiceFixtures(
 	}
 	return {
 		data: {
-			...data,
+			...judged,
 			deniedIndexTags,
 			sourceIndices: indices,
 			sourceWorkerFixtures: fixtures,
@@ -146,10 +149,26 @@ function candidateKey(choice: DeclarationChoice) {
 	return JSON.stringify([choice.runsOnlyOn, choice.split]);
 }
 
-function candidateDocuments(
-	draft: ReadDraft,
-	platforms: readonly Platform[] = PLATFORMS,
-) {
+/** The platforms `readChoiceFixtures` read lookup indexes for. */
+function judgedPlatforms(data: ReadingProjectData): readonly Platform[] {
+	if (data.choicePlatforms === undefined)
+		throw new Error(
+			"A question's choices were judged before the reading read the lookup indexes they need. Look at projectData/choiceFixtures.ts::readChoiceFixtures, which every reading runs before it judges a declaration.",
+		);
+	return data.choicePlatforms;
+}
+
+/** `playsOn` narrowed to the platforms the reading judged. */
+function within(
+	playsOn: readonly Platform[],
+	judged: readonly Platform[],
+): Platform[] {
+	return playsOn.filter((platform) => judged.includes(platform));
+}
+
+/** The declaration candidates of `platforms`, each with its own document: the
+ * one set whose lookup indexes are read and whose choices are judged. */
+function candidateDocuments(draft: ReadDraft, platforms: readonly Platform[]) {
 	const documents = new Map<DeclarationChoice, BlueprintDoc>();
 	readingDeclarations(draft, platforms, (choice) => {
 		documents.set(
@@ -165,18 +184,21 @@ function candidateDocuments(
 	return documents;
 }
 
-/** Each declaration candidate `draft` offers (`planDeclarationChoices`: both
- * platforms, Android only, Web Apps only, and the date-and-time split of both
- * and of Web Apps where the document holds one), with the table findings its
- * own document carries, judged with that candidate's platforms' storage and
- * iteration order. */
+/** Each declaration candidate `draft` offers on the platforms the reading
+ * judged (`planDeclarationChoices`: both platforms, Android only, Web Apps
+ * only, and the date-and-time split of both and of Web Apps where the
+ * document holds one), with the table findings its own document carries,
+ * judged with that candidate's platforms' storage and iteration order. */
 export async function candidateChoiceFindings(
 	data: ReadingProjectData,
 	snapshot: ReturnType<typeof readingLookupSnapshot>,
 	draft: ReadDraft,
 ): Promise<ReadonlyMap<DeclarationChoice, readonly Finding[]>> {
 	const findings = new Map<DeclarationChoice, readonly Finding[]>();
-	for (const [choice, doc] of candidateDocuments(draft)) {
+	for (const [choice, doc] of candidateDocuments(
+		draft,
+		judgedPlatforms(data),
+	)) {
 		for (const fixture of data.sourceWorkerFixtures?.values() ?? [])
 			await fixture.verify(doc, snapshot);
 		findings.set(choice, readingChoiceFindings(data, doc, snapshot));
@@ -185,12 +207,16 @@ export async function candidateChoiceFindings(
 }
 
 /** Lookups run with the selected platform's storage and iteration order. Judge
- * the candidate before pruning equivalent date-and-time or media declarations. */
+ * the candidate before pruning equivalent date-and-time or media declarations.
+ * Only the platforms `readChoiceFixtures` read for are judged, and only their
+ * candidates are offered: a platform outside them is never offered, whatever
+ * `playsOn` names. */
 export async function readingLookupDeclarations(
 	data: ReadingProjectData,
 	reads: ReaderProjectDataReads,
 	draft: ReadDraft,
 ) {
+	const judged = judgedPlatforms(data);
 	const snapshot = readingLookupSnapshot(data, reads);
 	const byChoice = new Map<string, readonly Finding[]>();
 	const excludedTables = new Map<Platform, Finding[]>();
@@ -245,7 +271,7 @@ export async function readingLookupDeclarations(
 	const declarations = (playsOn: readonly Platform[] = PLATFORMS) => {
 		return readingDeclarations(
 			draft,
-			playsOn,
+			within(playsOn, judged),
 			failures.length
 				? (choice) => !byChoice.get(candidateKey(choice))?.length
 				: undefined,
@@ -266,7 +292,9 @@ export async function readingLookupDeclarations(
 		required?: { runsOnlyOn?: Platform },
 	) {
 		if (!data.deniedIndexTags?.size) return false;
-		const candidates = [...candidateDocuments(draft, playsOn).keys()].filter(
+		const candidates = [
+			...candidateDocuments(draft, within(playsOn, judged)).keys(),
+		].filter(
 			(choice) => !required || choice.runsOnlyOn === required.runsOnlyOn,
 		);
 		const issues = candidates.map(

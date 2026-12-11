@@ -235,6 +235,7 @@ function prepareWorkerMembership(
 		comparingText
 			? undefined
 			: (text) => createHash("sha256").update(text).digest("hex"),
+		population.gates,
 	);
 	const selectors = population.conditions.map((condition) => ({
 		condition,

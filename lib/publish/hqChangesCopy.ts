@@ -534,6 +534,8 @@ export function hqChangesUnavailableLine(
  * A change Nova names and can't take. `runs` is where the app
  * runs and where CommCare HQ's version runs, for `runs-elsewhere`; each
  * platform is named as a sentence names one ("in Web Apps", "on Android").
+ * The review judges CommCare HQ's version only on the platforms the app runs
+ * on, so `runs.hq` names some of `runs.app`, or none.
  */
 export function hqChangesHeldLine(
 	reason: HqChangeHeld,
@@ -558,7 +560,9 @@ export function hqChangesHeldLine(
 			const where =
 				runs === null
 					? ""
-					: ` This app runs ${namesInWords(runs.app.map(inPlatform))}, and what changed in CommCare HQ runs only ${namesInWords(runs.hq.map(inPlatform))}.`;
+					: runs.hq.length === 0
+						? ` This app runs ${namesInWords(runs.app.map(inPlatform))}, and what changed in CommCare HQ doesn't run there.`
+						: ` This app runs ${namesInWords(runs.app.map(inPlatform))}, and what changed in CommCare HQ runs only ${namesInWords(runs.hq.map(inPlatform))}.`;
 			return `CommCare HQ's version doesn't run everywhere this app does.${where} You can change where this app runs in App settings${next}`;
 		}
 		default: {

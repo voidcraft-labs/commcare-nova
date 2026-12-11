@@ -463,6 +463,13 @@ describe("the stops", () => {
 		).toBe(
 			"CommCare HQ's version doesn't run everywhere this app does. This app runs in Web Apps and on Android, and what changed in CommCare HQ runs only on Android. You can change where this app runs in App settings and check again, or publish over the change.",
 		);
+		/* The review judges only the platforms the app runs on, so an app
+		 * on one platform hears that HQ's version doesn't run there. */
+		expect(
+			hqChangesHeldLine("runs-elsewhere", { app: ["android"], hq: [] }),
+		).toBe(
+			"CommCare HQ's version doesn't run everywhere this app does. This app runs on Android, and what changed in CommCare HQ doesn't run there. You can change where this app runs in App settings and check again, or publish over the change.",
+		);
 		expect(HQ_CHANGE_HELD).toEqual([
 			"runs-elsewhere",
 			"stale-source-translation",
@@ -633,7 +640,11 @@ const SAMPLED: Readonly<Record<string, () => readonly string[]>> = {
 	hqChangesHeldLine: () =>
 		HQ_CHANGE_HELD.flatMap((reason) => [
 			hqChangesHeldLine(reason, null),
-			hqChangesHeldLine(reason, { app: ["web-apps"], hq: ["android"] }),
+			hqChangesHeldLine(reason, {
+				app: ["web-apps", "android"],
+				hq: ["android"],
+			}),
+			hqChangesHeldLine(reason, { app: ["web-apps"], hq: [] }),
 		]),
 	hqChangesMovedLine: () => [hqChangesMovedLine(null), hqChangesMovedLine("A")],
 	hqChangesPublishingStoppedLine: () => [

@@ -699,8 +699,9 @@ emitters write one generated, hidden, last stored column whose template is
 blank text read from the session
 (`suite/case-list/lookupSessionColumn.ts`, through the list document
 `withLookupSessionColumns` gives `projectCaseListForHq` and the short detail
-builders). It is decided by Nova's own build without it
-(`withoutLookupSessionColumns`), stored nowhere in the document, absent from
+builders). It is decided by Nova's own build without it (the build options'
+`lookupSessionLists` given the empty set, `compileParts.ts` and
+`expander.ts`, as `lookupSessionColumn.ts::unloadedLookupLists` asks it), stored nowhere in the document, absent from
 the order plan Preview and the validator read, and dropped by the reader
 where the emission writes it again (`reader/caseList/lookupSessionColumn.ts`).
 A list with a tile layout holds no such column; the gate refuses it for an
@@ -2237,8 +2238,26 @@ the limit, is left unread: the check says nothing of that part and still
 checks the parts and the rows that do not read it. An equality with an answer
 that may not reach every row value (a constraint, a received answer, choices
 Nova does not list) reports a shared value unverified, never as a definite
-duplicate; a display condition restricts nothing a worker can enter while
-the question shows. These findings are `environment`-class, since rows change outside the
+duplicate. A display condition (a question's own and its groups') hides a
+question, and Core reads a question that does not show as blank
+(`XPathPathExpr.getRefValue`), while a choice question that does not show
+offers nothing (`choiceReachability.ts::choiceDisplayGates`). A condition
+that reads none of the answers the filter or the projections read restricts
+nothing a worker can enter while the question shows only where what it
+depends on is the worker's to choose apart from them: what it depends on is
+followed through each answer it reads, to that answer's own display
+conditions and the formulas that give it a value
+(`choiceReachability.ts::displayDependencies`). Where that reaches an answer
+the filter reads (a cascade, through a display condition or a calculation),
+or where two such conditions share something they depend on (one switch that
+shows one of two answers, never both), the filter is unverified. One that
+reads nothing but literals is evaluated once. One that reads only
+listed answers among them is evaluated under each combination of their values,
+and a combination it hides holds the hidden answer blank, or reaches no row
+where it hides the choice question, in the filter's partitions, its enumerated
+combinations and the projections' passes alike. One that reads an answer Nova
+cannot list, or anything but answers and literals beside one of them, leaves a
+filter unverified and a projection's part unread. These findings are `environment`-class, since rows change outside the
 document and must never gate a commit. Over a table CommCare HQ manages, each
 ends with the managed remedy (`selectSourceRows.ts::selectSourceManagedRemedy`:
 change its rows there and refresh Nova's copy, or choose another table or

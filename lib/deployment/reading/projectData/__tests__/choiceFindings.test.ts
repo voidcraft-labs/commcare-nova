@@ -7,6 +7,7 @@ import type { ReadDraft } from "@/lib/commcare/reader/types";
 import { planDeclarationChoices } from "@/lib/doc/platformDeclaration";
 import { tableColumn } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
+import { PLATFORMS } from "@/lib/domain/platforms";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
 import { candidateChoiceFindings } from "../choiceFixtures";
 import { type ReadingProjectData, readingChoiceFindings } from "../index";
@@ -146,7 +147,11 @@ it.each([
 				province: i === 0 ? "a" : i === 2 ? "b" : `z${i}`,
 			}),
 		);
-		const data = { gathered: { tables: [] } } as unknown as ReadingProjectData;
+		// A first bring-in judges every platform.
+		const data = {
+			gathered: { tables: [] },
+			choicePlatforms: PLATFORMS,
+		} as unknown as ReadingProjectData;
 		const draft = {
 			doc,
 			declaration: planDeclarationChoices(doc, { webAppsOnInHq: true }),
