@@ -29,9 +29,13 @@
  * it: Preview, the builder, tiles and the order plan never see it, and the
  * reader drops it where the emission of what it read writes it again
  * (`reader/caseList/lookupSessionColumn.ts`). A list with a tile layout gets
- * none: a named tile writes no field for a column it does not place, and
- * every field of a custom tile is a placed cell. The commit gate refuses such
- * a list for an app that runs on Android
+ * none. A named tile holds no lookup: HQ replaces the list's detail with the
+ * tile's template, which carries no callout
+ * (`suite_xml/features/case_tiles.py::CaseTileHelper.build_case_tile_detail`),
+ * and Nova's schema refuses the pair. On a custom tile a column with no cell
+ * is no column HQ's Case List page keeps: a save gives it a cell over the top
+ * left of the tile (`menus-and-case-lists/custom-tile-column-with-grid-null-unplaced`).
+ * The commit gate refuses such a list for an app that runs on Android
  * (`validator/rules/case-list/caseListDeviceLookupSession.ts`).
  */
 import { type ChildNode, type Element, isTag } from "domhandler";
@@ -74,7 +78,8 @@ const BUILD_DOMAIN = "nova-lookup-validation";
 
 /** The options a build that decides the column is made under: no wire
  *  identity, a domain no legacy lookup rule applies to, lookup tables named
- *  by identity, entry metadata only, with or without the generated columns. */
+ *  by identity, entry metadata only, and the lists that hold the generated
+ *  column (none for the build that decides them). */
 export interface LookupSessionBuildOptions {
 	readonly runtimeTarget: {
 		readonly server: "production";
@@ -83,7 +88,7 @@ export interface LookupSessionBuildOptions {
 	};
 	readonly installationProfileUuid: Uuid | undefined;
 	readonly entryMetadataOnly: true;
-	readonly withoutLookupSessionColumns?: true;
+	readonly lookupSessionLists: ReadonlySet<Uuid>;
 }
 
 /** Nova's build of a document under `options`: the HQ app and the suite
@@ -147,8 +152,8 @@ export function isLookupSessionColumnShape(column: Column): boolean {
 }
 
 /** Whether the list's lookup may send a session read at all: a worker's
- *  detail or a calculation. */
-function lookupMayReadSession(mod: Module | undefined): boolean {
+ *  detail or a calculation. Only such a list is asked of the build. */
+export function lookupMayReadSession(mod: Module | undefined): boolean {
 	const extras = mod?.caseListConfig?.deviceLookup?.extras ?? [];
 	return extras.some(
 		(extra) =>
@@ -231,10 +236,33 @@ export function unloadedLookupLists(
 	const memory = generated ? remembered.generated : remembered.authored;
 	const known = memory.get(doc);
 	if (known !== undefined) return known;
-	const verdict = buildUnloadedLookupLists(doc, generated, build);
+	const verdict = generated
+		? generatedUnloadedLookupLists(doc, build)
+		: buildUnloadedLookupLists(doc, NONE_SET, build);
 	if (isDeeplySettled(doc)) memory.set(doc, verdict);
 	return verdict;
 }
+
+/**
+ * The verdict of the build Nova ships, from the verdict without the columns.
+ * A column only adds a read to the entries that ask for its list, and an
+ * entry declares every instance something it asks for reads, so a list the
+ * build without columns loads stays loaded, and so does each list given a
+ * column. Only the rest is asked of the build again, with the columns the
+ * first verdict decided.
+ */
+function generatedUnloadedLookupLists(
+	doc: BlueprintDoc,
+	build: LookupSessionBuild,
+): UnloadedLookupLists {
+	const authored = unloadedLookupLists(doc, false, build);
+	if (authored.kind !== "built") return authored;
+	const lists = columnLists(doc, authored);
+	if ([...authored.unloaded].every((uuid) => lists.has(uuid))) return NONE;
+	return buildUnloadedLookupLists(doc, lists, build);
+}
+
+const NONE_SET: ReadonlySet<Uuid> = new Set<Uuid>();
 
 const NONE: UnloadedLookupLists = Object.freeze({
 	kind: "built",
@@ -243,7 +271,7 @@ const NONE: UnloadedLookupLists = Object.freeze({
 
 function buildUnloadedLookupLists(
 	doc: BlueprintDoc,
-	generated: boolean,
+	lookupSessionLists: ReadonlySet<Uuid>,
 	build: LookupSessionBuild,
 ): UnloadedLookupLists {
 	// Only a list whose lookup may send a session read is asked of the build.
@@ -274,7 +302,7 @@ function buildUnloadedLookupLists(
 				},
 				installationProfileUuid,
 				entryMetadataOnly: true,
-				...(!generated && { withoutLookupSessionColumns: true as const }),
+				lookupSessionLists,
 			});
 			const reading = candidates.filter(({ index }) =>
 				lookupArgumentsReadSession(
@@ -329,14 +357,19 @@ export function lookupSessionColumnModules(
 	doc: BlueprintDoc,
 	build?: LookupSessionBuild,
 ): ReadonlySet<Uuid> {
-	const verdict = unloadedLookupLists(doc, false, build);
-	if (verdict.kind !== "built" || verdict.unloaded.size === 0) return NONE_SET;
+	return columnLists(doc, unloadedLookupLists(doc, false, build));
+}
+
+function columnLists(
+	doc: BlueprintDoc,
+	authored: UnloadedLookupLists,
+): ReadonlySet<Uuid> {
+	if (authored.kind !== "built" || authored.unloaded.size === 0)
+		return NONE_SET;
 	return new Set(
-		[...verdict.unloaded].filter((uuid) => {
+		[...authored.unloaded].filter((uuid) => {
 			const mod = doc.modules[uuid];
 			return mod !== undefined && mayHoldLookupSessionColumn(mod);
 		}),
 	);
 }
-
-const NONE_SET: ReadonlySet<Uuid> = new Set<Uuid>();

@@ -380,11 +380,12 @@ function emittedNavigationMedia(
  */
 export type CompilePartsOptions = Omit<CompileOptions, "lookup"> & {
 	readonly streamMedia?: boolean;
-	/** Leave out the hidden column Nova writes where a list's lookup sends a
-	 *  session read nothing else loads
-	 *  (`suite/case-list/lookupSessionColumn.ts`): the build that decides
-	 *  where it goes. */
-	readonly withoutLookupSessionColumns?: true;
+	/** The lists that hold the hidden column Nova writes where a list's
+	 *  lookup sends a session read nothing else loads
+	 *  (`suite/case-list/lookupSessionColumn.ts`), where the caller has
+	 *  decided them: none for the build that decides where it goes. Decided
+	 *  from the document when absent. */
+	readonly lookupSessionLists?: ReadonlySet<Uuid>;
 	readonly lookupNaming?: LookupWireNaming;
 	readonly lookupFixtures?: CompiledLookupFixtureSet;
 };
@@ -774,9 +775,8 @@ function compileArchive(
 	// The case lists' document: each list that holds the hidden column
 	// loading the session its lookup sends holds it here
 	// (`suite/case-list/lookupSessionColumn.ts`).
-	const lookupSessionLists: ReadonlySet<Uuid> = opts.withoutLookupSessionColumns
-		? new Set()
-		: lookupSessionColumnModules(authoredDoc);
+	const lookupSessionLists =
+		opts.lookupSessionLists ?? lookupSessionColumnModules(authoredDoc);
 	const listDoc = withLookupSessionColumns(doc, lookupSessionLists);
 
 	// The after-submit link projection and each form's `previous` frame read

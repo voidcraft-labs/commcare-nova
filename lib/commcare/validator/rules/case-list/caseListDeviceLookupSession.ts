@@ -1,7 +1,11 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { declaresAndroid } from "@/lib/domain/platforms";
 import { lookupSessionBuild } from "../../../lookupSessionBuild";
-import { unloadedLookupLists } from "../../../suite/case-list/lookupSessionColumn";
+import {
+	lookupMayReadSession,
+	type UnloadedLookupLists,
+	unloadedLookupLists,
+} from "../../../suite/case-list/lookupSessionColumn";
 import { type ValidationError, validationError } from "../../errors";
 
 /**
@@ -17,13 +21,19 @@ import { type ValidationError, validationError } from "../../errors";
  * Apps ignores the lookup (`lib/domain/platforms.ts`,
  * `case-list-android-lookup`), and a reading of an app Nova holds on Web
  * Apps alone holds the list.
+ *
+ * The verdict is the whole document's, asked once per validator run
+ * (`lookupSessionVerdict`) and only for a menu whose own lookup may send a
+ * session read.
  */
 export function validateCaseListDeviceLookupSession(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
+	documentVerdict: () => UnloadedLookupLists,
 ): ValidationError[] {
-	if (!declaresAndroid(doc)) return [];
-	const verdict = unloadedLookupLists(doc, true, lookupSessionBuild);
+	if (!declaresAndroid(doc) || !lookupMayReadSession(doc.modules[moduleUuid]))
+		return [];
+	const verdict = documentVerdict();
 	// A document Nova cannot build has its own findings.
 	if (verdict.kind !== "built" || !verdict.unloaded.has(moduleUuid)) return [];
 	return [
@@ -35,4 +45,13 @@ export function validateCaseListDeviceLookupSession(
 			{ reason: "session-unloaded" },
 		),
 	];
+}
+
+/** The document's verdict for the gate, built on the first ask and kept for
+ *  the rest of one validator run, where the document cannot change. */
+export function lookupSessionVerdict(
+	doc: BlueprintDoc,
+): () => UnloadedLookupLists {
+	let verdict: UnloadedLookupLists | undefined;
+	return () => (verdict ??= unloadedLookupLists(doc, true, lookupSessionBuild));
 }

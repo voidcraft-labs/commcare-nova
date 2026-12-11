@@ -37,7 +37,14 @@ import {
 	lookupSessionUnloaded,
 } from "../../../../hq/lookupArgumentSession";
 import { readSuiteDetailSources } from "../../../../hq/suiteDetailSources";
+import { lookupSessionBuild } from "../../../../lookupSessionBuild";
+import {
+	type LookupSessionBuild,
+	provideLookupSessionBuild,
+	unloadedLookupLists,
+} from "../../../../suite/case-list/lookupSessionColumn";
 import { runValidation } from "../../../runner";
+import { validateCaseListDeviceLookupSession } from "../caseListDeviceLookupSession";
 
 const MENU = testUuid("lookup-session-menu");
 
@@ -237,5 +244,53 @@ describe("an Android lookup value that reads the worker's session", () => {
 		expect(refusals(doc)).toEqual([]);
 		expect(readerRefuses(doc)).toBe(false);
 		expect(storedColumns(doc)).toHaveLength(1);
+	});
+
+	// The gate asks for every menu of every candidate the commit gate and a
+	// reading's acceptance validate, and a document under a declaration
+	// choice is open, so nothing is remembered between asks: the cost of one
+	// ask is what every validation pays.
+	describe("what the gate's verdict costs", () => {
+		/** Every build Nova makes to decide the column, nested ones included. */
+		function counted<T>(ask: () => T): { result: T; builds: number } {
+			let builds = 0;
+			const counting: LookupSessionBuild = (doc, options) => {
+				builds += 1;
+				return lookupSessionBuild(doc, options);
+			};
+			provideLookupSessionBuild(counting);
+			try {
+				return { result: ask(), builds };
+			} finally {
+				provideLookupSessionBuild(lookupSessionBuild);
+			}
+		}
+
+		it("asks no build again where every unloaded list gets the column", () => {
+			const doc = app([{ name: "worker", expression: workerName }]);
+			expect(Object.isFrozen(doc)).toBe(false);
+			const { result, builds } = counted(() => unloadedLookupLists(doc, true));
+			expect(result).toEqual({ kind: "built", unloaded: new Set() });
+			// The build without the columns, once for the one profile.
+			expect(builds).toBe(1);
+		});
+
+		it("asks the build with the columns only where a list stays without one", () => {
+			const doc = app([{ name: "worker", expression: workerName }], undefined, {
+				tile: true,
+			});
+			const { result, builds } = counted(() => unloadedLookupLists(doc, true));
+			expect(result).toEqual({ kind: "built", unloaded: new Set([MENU]) });
+			expect(builds).toBe(2);
+		});
+
+		it("asks nothing for a menu whose own lookup cannot send a session read", () => {
+			const doc = app([{ name: "mode", value: "scan" }]);
+			expect(
+				validateCaseListDeviceLookupSession(doc, MENU, () => {
+					throw new Error("The document's verdict was asked.");
+				}),
+			).toEqual([]);
+		});
 	});
 });

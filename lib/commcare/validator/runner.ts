@@ -50,7 +50,10 @@ import { validateLookupReferences } from "./lookupReferences";
 import { lookupTypeIndex } from "./lookupTypeContext";
 import { sharedRecordFinding } from "./recordFindings";
 import { APP_RULES } from "./rules/app";
-import { validateCaseListDeviceLookupSession } from "./rules/case-list/caseListDeviceLookupSession";
+import {
+	lookupSessionVerdict,
+	validateCaseListDeviceLookupSession,
+} from "./rules/case-list/caseListDeviceLookupSession";
 import { runFieldRules } from "./rules/field";
 import { entryPlanContext, runFormRules } from "./rules/form";
 import { groupedRootCaseNeverChosen } from "./rules/groupedRootCase";
@@ -338,6 +341,7 @@ export function* structuralValidationSteps(
 	}
 
 	const entryPlan = entryPlanContext(doc);
+	const lookupSession = lookupSessionVerdict(doc);
 	for (const moduleUuid of doc.moduleOrder) {
 		const mod =
 			menuWithInheritedCaseSettings(doc, moduleUuid) ?? doc.modules[moduleUuid];
@@ -348,7 +352,7 @@ export function* structuralValidationSteps(
 		if (inModuleScope) {
 			errors.push(
 				...validateQueriedSearchChoiceSources(doc, moduleUuid, naming),
-				...validateCaseListDeviceLookupSession(doc, moduleUuid),
+				...validateCaseListDeviceLookupSession(doc, moduleUuid, lookupSession),
 			);
 			for (const rule of MODULE_RULES) {
 				errors.push(...rule(mod, moduleUuid, doc, lookupTables));
