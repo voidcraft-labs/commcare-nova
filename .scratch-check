@@ -1,1 +1,8 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
+lib/agent/authoring
+lib/deployment/__tests__/managedLookupObservation.postgres.test.ts
+lib/commcare/validator lib/commcare/suite
+lib/commcare/lookup lib/deployment/__tests__/answerDependentChoices.test.ts
+lib/deployment/__tests__/tableSources.postgres.test.ts
+lib/commcare/__tests__/suiteOracle.test.ts lib/commcare/xpath lib/domain/expression/__tests__/functionOffers.test.ts
+--shard=9/10 --maxWorkers=3; s=$?; grep -m1 "model name" /proc/cpuinfo; nproc; exit $s
