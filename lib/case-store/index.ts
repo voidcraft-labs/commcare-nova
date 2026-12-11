@@ -54,7 +54,10 @@ export {
 	ViewerTimeZoneUnreadableError,
 } from "./errors";
 export { withProjectContext, withSchemaContext } from "./projectContext";
-export { isInvalidCaseLocationError } from "./sql/compileCaseDistance";
+export {
+	isInvalidCaseLocationError,
+	isInvalidDistanceCenterError,
+} from "./sql/compileCaseDistance";
 export type { LookupTableSchemas } from "./sql/compileLookup";
 export type {
 	FormFieldBindingValue,

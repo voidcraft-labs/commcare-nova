@@ -331,6 +331,8 @@ const english = {
 		"{subject} worker information you don't have, so a phone stops here. If it reads your place, you can preview as a persona who has a place.",
 	dataRefusalCaseLocation:
 		"A saved case location has coordinates a phone can’t read. A project editor can correct the location in the case data or choose another way to order the list.",
+	dataRefusalDistanceCenter:
+		"A distance test in this list’s filter reads its center again for each check, and one reading had coordinates a phone can’t read. A phone stops the list here too. You can check the calculation that gives the center.",
 	uuidLengthTitle: "Preview stops at this identifier",
 	uuidLengthBody:
 		"{subject} uuid() with a length over {limit} characters. Preview builds these identifiers on Nova’s servers, once for every case, so it makes them up to {limit} characters. A phone makes the longer one. You can choose a shorter length in the calculation.",
@@ -758,6 +760,8 @@ const spanish: Record<RuntimeMessage, string> = {
 		"{subject} información del trabajador que usted no tiene, así que un teléfono se detiene aquí. Si lee su lugar, puede ver la vista previa como una persona que tenga un lugar.",
 	dataRefusalCaseLocation:
 		"Una ubicación guardada tiene coordenadas que el teléfono no puede leer. Una persona con permiso para editar el proyecto puede corregir la ubicación en los datos del caso o elegir otro orden para la lista.",
+	dataRefusalDistanceCenter:
+		"Una prueba de distancia en el filtro de esta lista lee su centro de nuevo en cada comprobación, y una lectura tenía coordenadas que el teléfono no puede leer. Un teléfono también detiene la lista aquí. Puede revisar el cálculo que da el centro.",
 	uuidLengthTitle: "La vista previa se detiene en este identificador",
 	uuidLengthBody:
 		"{subject} uuid() con una longitud de más de {limit} caracteres. La vista previa crea estos identificadores en los servidores de Nova, uno por cada caso, así que los crea de hasta {limit} caracteres. Un teléfono crea el más largo. Puede elegir una longitud menor en el cálculo.",
@@ -1022,6 +1026,8 @@ export function dataRefusalCopy(
 			return { title, body: body("dataRefusalGroupCount") };
 		case "invalid-case-location":
 			return { title, body: body("dataRefusalCaseLocation") };
+		case "invalid-distance-center":
+			return { title, body: body("dataRefusalDistanceCenter") };
 		case "uuid-length-over-limit":
 			return {
 				title: runtimeMessage(language, "uuidLengthTitle"),

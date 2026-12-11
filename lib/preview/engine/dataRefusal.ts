@@ -51,6 +51,10 @@ type HiddenCalculationRefusal = {
 
 export type PreviewDataRefusalReason =
 	| { readonly kind: "invalid-case-location" }
+	/** A distance test whose center draws read, at one of its prints, a
+	 * center Core cannot cast to a point
+	 * (`compileCaseDistance.ts::compileCoreDistance`). */
+	| { readonly kind: "invalid-distance-center" }
 	/** A `uuid(n)` longer than Preview makes
 	 * (`vocabulary/uuidLength.ts::PREVIEW_UUID_LENGTH_LIMIT`). */
 	| { readonly kind: "uuid-length-over-limit" }
@@ -150,7 +154,9 @@ export class PreviewDataRefusal extends Error {
 																? "The entry did not load its Search answers."
 																: reason.kind === "uuid-length-over-limit"
 																	? `Preview makes uuid() identifiers of at most ${PREVIEW_UUID_LENGTH_LIMIT} characters.`
-																	: "CommCare refuses this choice list: its table has no rows.",
+																	: reason.kind === "invalid-distance-center"
+																		? "The center of a distance test cannot be read as coordinates."
+																		: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
 		this.reason = reason;
@@ -226,6 +232,7 @@ export function workerFailureError(failure: XPathRuntimeFailure): Error {
 /** What a refusal is about, named from the document and the lookup data. */
 export type PreviewDataRefusalSubject =
 	| { readonly kind: "invalid-case-location" }
+	| { readonly kind: "invalid-distance-center" }
 	| { readonly kind: "uuid-length-over-limit" }
 	| { readonly kind: "invalid-case-opened-date" }
 	| Extract<PreviewDataRefusalReason, { kind: "entry-record" }>
@@ -290,6 +297,7 @@ export function previewDataRefusalSubject(
 	if (reason.kind === "group-count") return { kind: "group-count" };
 	if (
 		reason.kind === "invalid-case-location" ||
+		reason.kind === "invalid-distance-center" ||
 		reason.kind === "invalid-case-opened-date" ||
 		reason.kind === "uuid-length-over-limit"
 	)

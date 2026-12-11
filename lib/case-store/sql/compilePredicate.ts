@@ -147,6 +147,7 @@ import {
 	indexTokens,
 	searchIndexLowercase,
 } from "./certifiedFuzzyMatch";
+import { compileCoreDistance } from "./compileCaseDistance";
 import {
 	type CompilePredicateThunk,
 	canReturnNumericCaseText,
@@ -175,6 +176,7 @@ import {
 } from "./compileTerm";
 import { compileCoreDayNumber } from "./coreDayNumber";
 import {
+	coreNumber,
 	JAVA_TRIMMED_CHARACTERS,
 	PLAIN_DECIMAL_PATTERN,
 } from "./coreSortNumber";
@@ -1994,31 +1996,52 @@ function compileMultiSelectContains(
 	if (ctx.reading === "casedb") {
 		// Core tests space-delimited substrings, including when a former Text
 		// property or a calculated selection supplied the lexical value.
-		const matchesIn = (text: AliasableExpression<unknown>) => {
-			const matches = stringValues.map(
-				(option) => sql<boolean>`strpos(
+		const matchesOne = (text: AliasableExpression<unknown>, option: string) =>
+			sql<boolean>`strpos(
 			' ' || coalesce(${text}, '') || ' ',
 			' ' || btrim(${option}, ${JAVA_TRIMMED_CHARACTERS}) || ' '
-		) > 0`,
-			);
-			return pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
-		};
+		) > 0`;
+		const combine = (matches: Expression<SqlBool>[]) =>
+			pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
+		const matchesIn =
+			(options: readonly string[]) => (text: AliasableExpression<unknown>) =>
+				combine(options.map((option) => matchesOne(text, option)));
 		if (pred.property.kind === "prop")
-			return matchesIn(compileStoredText(pred.property, ctx));
-		if (stringValues.length === 0) return matchesIn(left);
-		// A calculated selection, and its text, are each read once
+			return matchesIn(stringValues)(compileStoredText(pred.property, ctx));
+		if (stringValues.length === 0) return matchesIn(stringValues)(left);
+		// A calculated selection, and its text, are each read once per test
 		// (`bindOnce`): the first option's test reads the text, and the text
-		// reads the selection's JSON type first.
-		return bindOnce("selection", left, (selection) =>
-			bindOnce(
-				"selection_text",
-				sql`case when jsonb_typeof(${selection}) = 'array' then
-					(select string_agg(token, ' ' order by position)
-					 from jsonb_array_elements_text(${selection}) with ordinality as tokens(token, position))
-					else ${selection} #>> '{}' end`,
-				matchesIn,
-			),
-		) as Expression<SqlBool>;
+		// reads the selection's JSON type first. `to_jsonb` keeps a selection a
+		// calculation gives as text (an `if` over two texts) as it is, and a
+		// selection property's JSON as it is.
+		const selectionMatches = (
+			selection: AliasableExpression<unknown>,
+			options: readonly string[],
+		) =>
+			bindOnce("selection", sql`to_jsonb(${selection})`, (bound) =>
+				bindOnce(
+					"selection_text",
+					sql`case when jsonb_typeof(${bound}) = 'array' then
+						(select string_agg(token, ' ' order by position)
+						 from jsonb_array_elements_text(${bound}) with ordinality as tokens(token, position))
+						else ${bound} #>> '{}' end`,
+					matchesIn(options),
+				),
+			) as Expression<SqlBool>;
+		// The wire prints the selection in each option's `selected(P, v)`
+		// (`fromExpression.ts`, `multi-select-contains`), and Core evaluates
+		// each print it reaches afresh (`XPathBoolExpr.evalRaw` stops at the
+		// first `or` that holds or `and` that fails). A selection that draws
+		// (`caseRowDraws.ts`: `random()`, `uuid()`) is drawn again for each
+		// option, so each option's test compiles a draw of its own.
+		const calculated = pred.property;
+		if (drawsPerCaseRowCheck(calculated))
+			return combine(
+				stringValues.map((option) =>
+					selectionMatches(compileValueExprOperand(calculated, ctx), [option]),
+				),
+			);
+		return selectionMatches(left, stringValues);
 	}
 
 	const operatorToken = quantifierToOperator(pred.quantifier);
@@ -2536,6 +2559,13 @@ function compileWithinDistance(
 		const propLat = splitNumericComponent(propText, 1);
 		const propLon = splitNumericComponent(propText, 2);
 		const propShape = eb(propText, "~", eb.val(GEOPOINT_PROPERTY_PATTERN));
+		if (drawsPerCaseRowCheck(pred.center))
+			return drawnCenterWithin(
+				pred.center,
+				{ text: propText, shape: propShape, lat: propLat, lon: propLon },
+				distanceMeters,
+				ctx,
+			);
 		const rawCenterShape = (raw: AliasableExpression<string>) =>
 			eb(raw, "~", eb.val(GEOPOINT_RAW_CENTER_PATTERN));
 
@@ -2627,6 +2657,92 @@ function compileWithinDistance(
 }
 
 /**
+ * `within-distance` whose center draws (`caseRowDraws.ts`: `random()`,
+ * `uuid()`), as a device evaluates its print. The wire prints the center
+ * eight times (`fromExpression.ts`, `within-distance`;
+ * `geopoint.ts::validGeopointCenter`), in one conjunction a device tests in
+ * order and stops at the first test that fails (`XPathBoolExpr.evalRaw`):
+ *
+ * 1. the property's shape;
+ * 2. the center's shape, and 3. its normalized text's shape;
+ * 4. to 7. `double(selected-at(<normalized>, 0))` within -90 to 90 and
+ *    `double(selected-at(<normalized>, 1))` within -180 to 180, each test
+ *    its own print; `selected-at` past the last item fails the list
+ *    (`XPathSelectedAtFunc.selectedAt`);
+ * 8. to 11. the property's coordinates in range;
+ * 12. `distance(<property>, <normalized>) >= 0`, where a blank center reads
+ *    -1, and 13. `distance(<property>, <normalized>)` within the radius;
+ *    `distance` fails the list on a center it cannot cast to a point
+ *    (`XPathDistanceFunc.distance`, `compileCaseDistance.ts::compileCoreDistance`).
+ *
+ * Each print here compiles a draw of its own, and each test is reached only
+ * where every test before it held, as on a device. A center that reads the
+ * same on every evaluation keeps `compileWithinDistance`'s one read.
+ */
+function drawnCenterWithin(
+	center: DomainExpression,
+	property: {
+		readonly text: AliasableExpression<string>;
+		readonly shape: Expression<SqlBool>;
+		readonly lat: AliasableExpression<number>;
+		readonly lon: AliasableExpression<number>;
+	},
+	distanceMeters: Expression<unknown>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const raw = () =>
+		sql<string>`coalesce((${compileValueExprOperand(center, ctx)})::text, '')`;
+	const normalized = () => normalizeGeopointText(raw());
+	/** Core's comparison of a number it may read as NaN, which Postgres
+	 *  orders above every number and Core compares false. */
+	const holds = (
+		alias: string,
+		value: Expression<unknown>,
+		test: (number: AliasableExpression<unknown>) => Expression<SqlBool>,
+	) =>
+		readOnce(
+			alias,
+			value,
+			(number) =>
+				sql<SqlBool>`(${number} <> 'NaN'::float8 and ${test(number)})`,
+		) as Expression<SqlBool>;
+	const coordinate = (index: number) =>
+		coreNumber(
+			sql`public.nova_device_utf16_text(public.nova_device_select_at(
+				public.nova_device_selection(public.nova_device_utf16(${normalized()})),
+				${sql.lit(index)}))`,
+			ctx.bindings.viewerTimeZone,
+		);
+	const distance = () => compileCoreDistance(property.text, normalized());
+	const tests: Expression<SqlBool>[] = [
+		property.shape,
+		eb(raw(), "~", eb.val(GEOPOINT_RAW_CENTER_PATTERN)),
+		eb(normalized(), "~", eb.val(GEOPOINT_CENTER_PATTERN)),
+		holds("center_latitude", coordinate(0), (n) => eb(n, ">=", eb.lit(-90))),
+		holds("center_latitude", coordinate(0), (n) => eb(n, "<=", eb.lit(90))),
+		holds("center_longitude", coordinate(1), (n) => eb(n, ">=", eb.lit(-180))),
+		holds("center_longitude", coordinate(1), (n) => eb(n, "<=", eb.lit(180))),
+		eb(property.lat, ">=", eb.lit(-90)),
+		eb(property.lat, "<=", eb.lit(90)),
+		eb(property.lon, ">=", eb.lit(-180)),
+		eb(property.lon, "<=", eb.lit(180)),
+		holds("center_distance", distance(), (d) => eb(d, ">=", eb.lit(0))),
+		holds(
+			"center_distance",
+			distance(),
+			(d) => sql<SqlBool>`${d} <= (${distanceMeters})::float8`,
+		),
+	];
+	// A nested `CASE` evaluates each test only where the ones before it held;
+	// Postgres may reorder the terms of one `AND`.
+	return tests.reduceRight<Expression<SqlBool>>(
+		(rest, test) =>
+			sql<SqlBool>`(case when ${test} then ${rest} else false end)`,
+		sql<SqlBool>`true`,
+	);
+}
+
+/**
  * The radius in meters. A literal radius and unit are one bound number, from
  * the one meter table (`lib/domain/expression/distance.ts`). A runtime radius
  * or unit (a worker value in a browse list's filter; a CSQL slot's fold makes
@@ -2642,10 +2758,18 @@ function compileDistanceMeters(
 ): Expression<unknown> {
 	if (typeof distance === "number" && typeof unit === "string")
 		return eb.val(distanceToMeters(distance, unit));
+	// The wire prints a runtime radius once, `number(<d>)`
+	// (`fromExpression.ts::metersBound`), and `positiveRadius` reads it four
+	// times, so it is bound once (`readOnce`): a radius that draws
+	// (`caseRowDraws.ts`) is drawn once, as a device draws it.
 	const radius =
 		typeof distance === "number"
 			? eb.val(distance)
-			: positiveRadius(compileValueExprOperand(distance, ctx));
+			: readOnce(
+					"distance_radius",
+					compileValueExprOperand(distance, ctx),
+					positiveRadius,
+				);
 	const factor =
 		typeof unit === "string"
 			? eb.val(METERS_PER_DISTANCE_UNIT[unit])
