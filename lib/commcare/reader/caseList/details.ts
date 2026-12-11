@@ -1834,6 +1834,32 @@ function registerTabFilter(
 	);
 }
 
+/** HQ's Detail model reads the dictionary and custom XML even though the old
+ * XML variable key is gone. The same keys can survive on a menu with no case type. */
+function readDetailCustomizations(detail: JsonCursor): boolean {
+	let ok = true;
+	if (detail.used("custom_xml")) {
+		detail.refuse("custom_xml", D.customXml);
+		ok = false;
+	}
+	const variables = detail.peek("custom_variables_dict");
+	if (isJsonObject(variables) && Object.keys(variables).length > 0) {
+		detail.refuse("custom_variables_dict", D.customVariables);
+		ok = false;
+	}
+	for (const key of detail.undeclared()) {
+		if (key === "type") detail.drop(key, D.legacyType);
+		else if (key === "custom_variables") detail.drop(key, D.legacyVariables);
+		else if (key === "print_template") detail.drop(key, D.printTemplate);
+		else {
+			// A stored key is no word a person knows from HQ's pages, so the finding names nothing.
+			detail.refuse(key, D.undeclared);
+			ok = false;
+		}
+	}
+	return ok;
+}
+
 /** Claims the keys of a detail that hold no setting Nova reads: the inert ones and each finding. */
 function readDetailKeys(
 	ctx: ReadContext,
@@ -1843,7 +1869,7 @@ function readDetailKeys(
 	competingLine = false,
 	wording?: CaseListShortReading,
 ): boolean {
-	let ok = true;
+	let ok = readDetailCustomizations(detail);
 	detail.drop("display", D.display);
 	const instance = detail.peek("instance_name");
 	if (instance === "casedb" || instance === null || instance === undefined)
@@ -1891,15 +1917,6 @@ function readDetailKeys(
 			if (detail.used("persistent_case_context_xml"))
 				detail.drop("persistent_case_context_xml", D.contextXmlUnused);
 		}
-	}
-	if (detail.used("custom_xml")) {
-		detail.refuse("custom_xml", D.customXml);
-		ok = false;
-	}
-	const variables = detail.peek("custom_variables_dict");
-	if (isJsonObject(variables) && Object.keys(variables).length > 0) {
-		detail.refuse("custom_variables_dict", D.customVariables);
-		ok = false;
 	}
 	ok = readDetailTexts(ctx, detail, appCodes(ctx), screen, wording) && ok;
 	const stored = detail.peek("tabs");
@@ -2207,16 +2224,6 @@ function readDetailKeys(
 			if (claim !== undefined && detail.used(key)) detail.drop(key, claim);
 		}
 	}
-	for (const key of detail.undeclared()) {
-		if (key === "type") detail.drop(key, D.legacyType);
-		else if (key === "custom_variables") detail.drop(key, D.legacyVariables);
-		else if (key === "print_template") detail.drop(key, D.printTemplate);
-		else {
-			// A stored key is no word a person knows from HQ's pages, so the finding names nothing.
-			detail.refuse(key, D.undeclared);
-			ok = false;
-		}
-	}
 	return ok;
 }
 
@@ -2480,7 +2487,7 @@ export function readCaseDetails(
 		] as const) {
 			detail.drop("columns", D.surveyColumns);
 			detail.drop("display", D.display);
-			detail.drop("type", D.legacyType);
+			readDetailCustomizations(detail);
 			readDetailTexts(ctx, detail, appCodes(ctx), screen);
 		}
 		return;

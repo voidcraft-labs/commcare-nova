@@ -313,6 +313,15 @@ Four rules hold everywhere here:
   value only in `detail.name`; a defect and its log line name places, codes and shapes, never an
   app's text.
 
+Both screens of a menu with no case type use the same detail key rules as a
+case menu (`caseList/details.ts::readDetailCustomizations`). HQ's
+`models/case_list.py::Detail` no longer declares `custom_variables`, including
+the null earlier Nova exports wrote. The migration converted XML to
+`custom_variables_dict` when absent. The Case List editor and
+`DetailContributor._add_custom_variables` use the dictionary. Nova omits the
+old key, `type` and `print_template`. Custom XML, a nonempty dictionary and
+any other undeclared detail key still have their own findings.
+
 A Details tab is identified by its least external column key among its members.
 Read its offset and title independently. Reordering the fields or renaming the
 group in HQ preserves its identity. An explicit collection can name a separate
