@@ -2649,7 +2649,9 @@ function compileDistanceMeters(
 	const factor =
 		typeof unit === "string"
 			? eb.val(METERS_PER_DISTANCE_UNIT[unit])
-			: unitFactor(compileValueExprOperand(unit, ctx));
+			: drawsPerCaseRowCheck(unit)
+				? drawnUnitFactor(unit, ctx)
+				: unitFactor(compileValueExprOperand(unit, ctx));
 	return eb(eb.cast(radius, "numeric"), "*", eb.cast(factor, "numeric"));
 }
 
@@ -2695,6 +2697,25 @@ function unitFactor(
 	)
 		.else(eb.cast(eb.val(null), "numeric"))
 		.end();
+}
+
+/**
+ * `unitFactor` of a unit that draws (`caseRowDraws.ts`): the wire tests the
+ * unit against each of the nine names in turn, printing it in each test
+ * (`fromExpression.ts::metersBound`), and Core draws it again in each test it
+ * reaches (`XPathIfFunc.evalBody`), so each test here compiles its own draw.
+ */
+function drawnUnitFactor(
+	unit: DomainExpression,
+	ctx: PredicateCompileContext,
+): AliasableExpression<unknown> {
+	return sql`(case ${sql.join(
+		DISTANCE_UNITS.map(
+			(name) =>
+				sql`when (${compileValueExprOperand(unit, ctx)})::text = ${name} then ${eb.val(METERS_PER_DISTANCE_UNIT[name])}`,
+		),
+		sql` `,
+	)} else null::numeric end)`;
 }
 
 /** The text Core's `number()` reads as a number once trimmed: digits with an

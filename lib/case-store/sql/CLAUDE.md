@@ -389,11 +389,24 @@ length, as Core does. The converse
 holds too: a subquery that reads no row is evaluated once per query, and
 moving it inside a binding the row's test reads makes it run for every row.
 
-A predicate whose arms each read one operand (`in`'s equalities, `between`'s
-two bounds, the typed and both-blank arms of a two-operand `=`) compiles it
-once for all of them, except that a left side of `in` or `between` that draws
-(`caseRowDraws.ts`) compiles in each arm, since the wire prints it in each and
-a device draws again in each (`compilePredicate.ts::compileArmsReadingLeft`).
+A draw is drawn once for each print of it a device evaluates, and the wire
+prints some operands more than once. Where such an operand draws
+(`caseRowDraws.ts::drawsPerCaseRowCheck`), the store compiles a draw for each
+print the device reaches, in the device's order: the left side of `in` and
+`between` in each arm (`compilePredicate.ts::compileArmsReadingLeft`), a
+`switch`'s subject in each case's test, tested in order
+(`compileExpression.ts::switchDispatch`), `quotient` as its print
+`if(r = 0, l div r, (l - (l mod r)) div r)`
+(`compileExpression.ts::printedQuotient`), and a distance's unit in each of
+the nine name tests (`compilePredicate.ts::drawnUnitFactor`).
+`postgres/__tests__/volatileListFilter.postgres.test.ts` holds each to the
+rate a device keeps cases at. Three arms the wire multiplies are still read
+once here: a `within-distance` center (eight prints), the text of a moment
+Core parses field by field (`wire/instant.ts`), and the values ahead of a
+node-set a `coalesce` hands to `sum`; `caseRowDraws.ts` lists every arm.
+Without a draw, a predicate whose arms each read one operand (`in`'s
+equalities, `between`'s two bounds, the typed and both-blank arms of a
+two-operand `=`) compiles it once for all of them.
 Sharing works so (`compilePredicate.ts::compileSharingOperands`,
 `bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
 reference and records what the operand compiled to, and the predicate binds it

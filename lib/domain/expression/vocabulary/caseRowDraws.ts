@@ -19,12 +19,47 @@
  * (`compileExpression.ts::compileSleep`), since its lists run in the database
  * every Project shares.
  *
+ * A draw is drawn once for each time Core evaluates a printed call of it, and
+ * the wire prints some operands more than once (`fromExpression.ts`), so a
+ * draw there is drawn as often as the device reaches its prints. These are
+ * every such arm:
+ *
+ * - `in`'s left side, once in each value's equality, and `between`'s, once
+ *   in each bound's comparison. The case store compiles a draw in each arm
+ *   (`compilePredicate.ts::compileArmsReadingLeft`).
+ * - A `switch`'s subject, once in each case's test of the chain
+ *   `if(on = w1, t1, if(on = w2, t2, f))`, which Core tests in order until
+ *   one holds (`switchTests`, also where a switch is an operand of a moment's
+ *   text in `instant.ts`). The case store tests a draw of its own in each
+ *   case, in order (`compileExpression.ts::switchDispatch`).
+ * - `quotient`'s operands, printed `if(r = 0, l div r, (l - (l mod r)) div r)`:
+ *   the divisor twice or three times, the dividend once or twice. The case
+ *   store compiles that print where an operand draws
+ *   (`compileExpression.ts::printedQuotient`).
+ * - A `within-distance` unit, once in each of the nine tests of
+ *   `metersBound`, in order. The case store tests a draw of its own in each
+ *   (`compilePredicate.ts::drawnUnitFactor`).
+ * - A `within-distance` center, eight times: the shape and range checks of
+ *   `geopoint.ts::validGeopointCenter` and both comparisons of `distance()`.
+ *   The case store reads it once.
+ * - The text of a moment Core parses (`instant.ts`: `instantMicros`,
+ *   `deviceInstantText`, `blankGuard`, `coercedTextInstant`), printed once
+ *   for each field the parse reads. The case store reads it once.
+ * - The values ahead of a node-set a `coalesce` hands to `sum`
+ *   (`emptyRows.ts::guardNodeSetConsumer`), printed in the guard and in the
+ *   call. The case store reads them once.
+ *
+ * `is-blank` spelled `present-and-not-empty` prints its value in `count()`
+ * and in `string()`, but Core's `count` refuses a value that is no node-set,
+ * so a draw there fails before its second print. A related count's `where`
+ * is printed for the parent and for the children, each evaluated on its own
+ * rows, as the case store evaluates it.
+ *
  * The admission cell that holds them in a device list filter and in the
  * calculated sort of a menu without Search (`cells.ts`, `caseRowDraw` and
  * `caseRowValueDraw`), the Preview check of a chosen case
- * (`formOpeningAction.ts`), the case store's compile of `in` and `between`
- * over a draw (`compilePredicate.ts::compileArmsReadingLeft`) and the notes
- * beside the filter and the sort all read these lists.
+ * (`formOpeningAction.ts`), the case store's compile of the arms above and
+ * the notes beside the filter and the sort all read these lists.
  */
 
 import type { Expression } from "../types";
