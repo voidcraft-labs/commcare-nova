@@ -2237,8 +2237,19 @@ the limit, is left unread: the check says nothing of that part and still
 checks the parts and the rows that do not read it. An equality with an answer
 that may not reach every row value (a constraint, a received answer, choices
 Nova does not list) reports a shared value unverified, never as a definite
-duplicate; a display condition restricts nothing a worker can enter while
-the question shows. These findings are `environment`-class, since rows change outside the
+duplicate. A display condition (a question's own and its groups') hides a
+question, and Core reads a question that does not show as blank
+(`XPathPathExpr.getRefValue`), while a choice question that does not show
+offers nothing (`choiceReachability.ts::choiceDisplayGates`). A condition
+that reads other answers but none of those the filter or the projections read
+restricts nothing a worker can enter while the question shows; one that reads
+nothing but literals is evaluated once. One that reads only
+listed answers among them is evaluated under each combination of their values,
+and a combination it hides holds the hidden answer blank, or reaches no row
+where it hides the choice question, in the filter's partitions, its enumerated
+combinations and the projections' passes alike. One that reads an answer Nova
+cannot list, or anything but answers and literals beside one of them, leaves a
+filter unverified and a projection's part unread. These findings are `environment`-class, since rows change outside the
 document and must never gate a commit. Over a table CommCare HQ manages, each
 ends with the managed remedy (`selectSourceRows.ts::selectSourceManagedRemedy`:
 change its rows there and refresh Nova's copy, or choose another table or

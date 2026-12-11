@@ -188,6 +188,28 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		});
 	});
 
+	// Core reads a question that does not show as blank, so a language that
+	// never shows picks the first alias on every row.
+	it.each([
+		["never shows", "b", []],
+		[
+			"always shows",
+			"a",
+			[["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", undefined]],
+		],
+	] as const)(
+		"reads the answer as a worker can give it when its question %s",
+		async (_, other, expected) => {
+			const { doc, table, rows } = aliases(undefined, "value");
+			const language = Object.values(doc.fields).find(
+				(field) => field.id === "language",
+			);
+			if (!language) throw new Error("Missing the language question.");
+			language.relevant = eq(literal("a"), literal(other));
+			expect((await verdicts(doc, table, rows)).ordinary).toEqual(expected);
+		},
+	);
+
 	it("still checks the saved value when only the label reads the answer", async () => {
 		const { doc, table, rows } = aliases("upper-case('fr')", "label", [
 			"0",
@@ -546,5 +568,163 @@ describe("an equality with an earlier answer that may not reach every row value"
 			["LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED", undefined],
 		]);
 		expect(streamed).toEqual(["filter-unverified"]);
+	});
+});
+
+/* Core reads a question that does not show as blank
+ * (`XPathPathExpr.getRefValue`), and a choice question that does not show
+ * offers nothing. A filter over a scope and a district that shows only for
+ * villages never offers, with the scope a district, a row whose parent is a
+ * district: no worker reaches it. The same rows under the scope that shows
+ * the district are offered together. */
+describe("an answer a display condition hides", () => {
+	function scoped(
+		shape: "free text" | "listed choice" | "the choice question",
+		kind: "village" | "district",
+	) {
+		const table = wireTable("places", [
+			{ name: "code", type: "text" },
+			{ name: "name", type: "text" },
+			{ name: "kind", type: "text" },
+			{ name: "parent", type: "text" },
+		]);
+		const [code, name, kindColumn, parent] = table.columns;
+		const scope = testUuid("hidden-scope");
+		const district = testUuid("hidden-district");
+		const villagesOnly = eq(formField(scope), literal("village"));
+		const options = (values: readonly string[]) =>
+			values.map((value) => ({
+				uuid: testUuid(`hidden-option-${value}`),
+				label: proseText(value),
+				value,
+			}));
+		const byKind = eq(tableColumn(table.id, kindColumn.id), formField(scope));
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Places",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({
+									kind: "single_select",
+									id: "scope",
+									uuid: scope,
+									optionsSource: {
+										kind: "inline",
+										options: options(["village", "district"]),
+									},
+								}),
+								shape === "listed choice"
+									? f({
+											kind: "single_select",
+											id: "district",
+											uuid: district,
+											relevant: villagesOnly,
+											optionsSource: {
+												kind: "inline",
+												options: options(["P", "Q"]),
+											},
+										})
+									: f({
+											kind: "text",
+											id: "district",
+											uuid: district,
+											...(shape === "free text" && { relevant: villagesOnly }),
+										}),
+								f({
+									kind: "single_select",
+									id: "place",
+									...(shape === "the choice question" && {
+										relevant: villagesOnly,
+									}),
+									optionsSource: {
+										kind: "lookup",
+										tableId: table.id,
+										valueColumnId: code.id,
+										labelColumnId: name.id,
+										filter:
+											shape === "the choice question"
+												? byKind
+												: and(
+														byKind,
+														shape === "free text"
+															? eq(
+																	tableColumn(table.id, parent.id),
+																	formField(district),
+																)
+															: // An `or` the partition can't read: each combination is enumerated.
+																or(
+																	eq(
+																		tableColumn(table.id, parent.id),
+																		formField(district),
+																	),
+																	eq(
+																		tableColumn(table.id, parent.id),
+																		literal("none"),
+																	),
+																),
+													),
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		// Two rows of one kind share a parent and a code.
+		const rows = [
+			wireRow(table, "a", { code: "X", name: "First", kind, parent: "P" }),
+			wireRow(table, "b", { code: "X", name: "Second", kind, parent: "P" }),
+			wireRow(table, "c", {
+				code: "Y",
+				name: "Third",
+				kind: "village",
+				parent: "Q",
+			}),
+		];
+		return { doc, table, rows };
+	}
+
+	it.each(["free text", "listed choice", "the choice question"] as const)(
+		"names no duplicate only a hidden answer would offer (%s)",
+		async (shape) => {
+			const { doc, table, rows } = scoped(shape, "district");
+			expect(await verdicts(doc, table, rows)).toMatchObject({
+				ordinary: [],
+				streamed: [],
+			});
+		},
+	);
+
+	it.each(["free text", "listed choice", "the choice question"] as const)(
+		"names the duplicate the shown answer offers (%s)",
+		async (shape) => {
+			const { doc, table, rows } = scoped(shape, "village");
+			const { ordinary, streamed } = await verdicts(doc, table, rows);
+			expect(ordinary).toEqual([
+				["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", undefined],
+			]);
+			expect(streamed).toEqual(["duplicate"]);
+		},
+	);
+
+	it("leaves it unverified where the display condition reads an answer Nova can't list", () => {
+		const { doc, table } = scoped("free text", "district");
+		// The scope's display condition now reads the free-text district.
+		const scopeField = Object.values(doc.fields).find((f) => f.id === "scope");
+		const districtField = Object.values(doc.fields).find(
+			(f) => f.id === "district",
+		);
+		if (!scopeField || !districtField) throw new Error("Missing answers.");
+		scopeField.relevant = eq(formField(districtField.uuid), literal("P"));
+		const [carrier] = collectLookupOptionsSourceCarriers(doc);
+		expect(choicePopulation(doc, carrier, table)).toMatchObject({
+			kind: "filtered",
+			possibleOnly: true,
+		});
 	});
 });
