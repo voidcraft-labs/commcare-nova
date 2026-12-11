@@ -1908,17 +1908,19 @@ function compileBetween(
 }
 
 /**
- * `multi-select-contains` against a JSONB-array property. Operator
- * dispatch per Postgres docs § 9.16.1: `?|` (any-key-exists) for
- * `quantifier: "any"`, `?&` (all-keys-exist) for `quantifier:
- * "all"`. Both take JSONB left and `text[]` right.
+ * `multi-select-contains`. A device reading (`casedb`, and `results`, a
+ * device over HQ's search results instance) tests each value as Core's
+ * `selected(P, v)` does (`XPathSelectedFunc.multiSelected`): a
+ * space-delimited substring of the text the case holds, a blank value
+ * holding where that text is blank. HQ's case search (`search`) matches
+ * indexed words, and a blank value matches a missing property
+ * (`case_property_query`); a selection it does not read from a property
+ * tests JSONB key existence, per Postgres docs § 9.16.1: `?|`
+ * (any-key-exists) for `quantifier: "any"`, `?&` (all-keys-exist) for
+ * `quantifier: "all"`.
  *
- * Non-string tokens (numbers, booleans) reject at the SQL boundary
- * — the JSONB `?|` / `?&` operators match by string equality
- * against array elements, so a non-string token would silently
- * never match. Null literals drop for the same reason (JSONB
- * key-exists has no NULL semantic). The schema's `.refine` rejects
- * all-null lists at parse.
+ * Non-string tokens (numbers, booleans) reject at the SQL boundary. The
+ * schema's `.refine` rejects all-null lists at parse.
  */
 function compileMultiSelectContains(
 	pred: Extract<DomainExpression, { kind: "multi-select-contains" }>,
@@ -1950,8 +1952,10 @@ function compileMultiSelectContains(
 			// The wire prints a blank value as `selected(P, '')`, which Core
 			// holds where P is blank or holds two spaces in a row
 			// (`XPathSelectedFunc.multiSelected`); the case row test below
-			// reads it so. The key-existence operators have no blank key.
-			if (ctx.reading === "casedb") stringValues.push("");
+			// reads it so, under both device readings. The key-existence
+			// operators have no blank key.
+			if (ctx.reading === "casedb" || ctx.reading === "results")
+				stringValues.push("");
 			continue;
 		}
 		if (typeof v.value !== "string") {
@@ -1998,9 +2002,10 @@ function compileMultiSelectContains(
 			? compileTerm(pred.property, ctx)
 			: compileValueExprOperand(pred.property, ctx);
 
-	if (ctx.reading === "casedb") {
+	if (ctx.reading === "casedb" || ctx.reading === "results") {
 		// Core tests space-delimited substrings, including when a former Text
-		// property or a calculated selection supplied the lexical value.
+		// property or a calculated selection supplied the lexical value, over
+		// a restored case and over a search result alike.
 		const matchesOne = (text: AliasableExpression<unknown>, option: string) =>
 			sql<boolean>`strpos(
 			' ' || coalesce(${text}, '') || ' ',
