@@ -130,5 +130,22 @@ describe("forms-read-search smoke seed's listing menu", () => {
 				`<data key="case_type" ref="&apos;${FORMS_READ_SEARCH_SEED.caseType}&apos;"/>`,
 			);
 		}
+		/* As CommCare HQ builds a shadow menu's own inline Search
+		 * (`corehq/apps/app_manager/tests/test_suite_inline_search.py::
+		 * InlineSearchShadowModuleTest`, fixture `suite_inline_search/
+		 * shadow_module_entry.xml`): the query and its results run over the
+		 * listed menu's case type, while the title, prompts and details are
+		 * the listing menu's own. */
+		const listing = entries.find((text) =>
+			text.includes('<command id="m1-f0">'),
+		);
+		expect(listing).toContain('<locale id="case_search.m1.inputs"/>');
+		expect(listing).toContain('<locale id="search_property.m1.patient_name"/>');
+		expect(listing).toContain(
+			'detail-select="m1_case_short" detail-confirm="m1_case_long"',
+		);
+		expect(listing).toContain(
+			`nodeset="instance(&apos;results:inline&apos;)/results/case[@case_type = &apos;${FORMS_READ_SEARCH_SEED.caseType}&apos;][@status = &apos;open&apos;][not(commcare_is_related_case = true())]"`,
+		);
 	});
 });
