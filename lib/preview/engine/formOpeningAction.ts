@@ -282,12 +282,26 @@ async function readOpening(
 	 * one cause that refuses a case the list just showed. `refused` says
 	 * which choice it was, on the list of `menu`: a parent chosen on an
 	 * earlier list, the case the form opens on, or a case chosen on one of
-	 * the form's own steps, so the worker is sent back to that list. */
+	 * the form's own steps, so the worker is sent back to that list.
+	 * `laterLists` names the lists chosen after it on the way to the form:
+	 * for a refused parent, ending with the menu that asks for the form, so
+	 * the worker chooses on that list again as that menu asked for it (on a
+	 * menu listing another menu's forms, the listing menu's parent screen
+	 * over its source's parent cases, `listedForms.ts::basicMenuSelectionPath`);
+	 * none for the form's own lists. */
 	const notSelectable = (
 		{ filterDraws }: { readonly filterDraws: boolean },
 		refused: "parent" | "own" | "form-step",
 		menu: Uuid,
-	) => ({ kind: "record-not-selectable", filterDraws, refused, menu }) as const;
+		laterLists: readonly Uuid[] = [],
+	) =>
+		({
+			kind: "record-not-selectable",
+			filterDraws,
+			refused,
+			menu,
+			laterLists,
+		}) as const;
 	if (!parsed.success) return reopen;
 	const args = parsed.data;
 	try {
@@ -1146,7 +1160,11 @@ async function readOpening(
 					source,
 				));
 			if (kept === false) return reopen;
-			if (kept !== true) return notSelectable(kept, "parent", menu);
+			if (kept !== true)
+				return notSelectable(kept, "parent", menu, [
+					...chain.slice(index + 1).map(({ detail }) => detail),
+					selectingMenu,
+				]);
 			menuSelections[menu] = {
 				caseType: type,
 				cases: ids.map((caseId) => ({

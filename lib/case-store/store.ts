@@ -200,8 +200,6 @@ export interface SearchResultInstance extends DeviceCaseDatabase {
 export interface DeviceCaseDatabase {
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
-	/** Absent only in device snapshots saved before legacy clock provenance. */
-	readonly legacyTimeTagsKnown?: true;
 	/** Receipt rows carried from the opening without a device case action.
 	 * A later opening can retain them only while the worker can see them. */
 	readonly unchangedCaseIds?: readonly string[] | "all";

@@ -77,7 +77,6 @@ describe("the authorized running form's immutable opening", () => {
 					],
 					indices: [],
 					propertyTypes: { visit: { next_dose: "time", literal: "text" } },
-					legacyTimeTagsKnown: true,
 				},
 			};
 			const signed = await signFormOpening(secret, audience, opening);

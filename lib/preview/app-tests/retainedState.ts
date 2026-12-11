@@ -2,8 +2,6 @@
 //
 // Rehydrating a retained app-test checkpoint from its stored JSON.
 
-import { holdsUnprovenancedClocks } from "@/lib/case-store/restoredCaseValue";
-import type { CaseType } from "@/lib/domain";
 import { EMPTY_AFTER_SUBMIT_STACK } from "../afterSubmitStack";
 import type { CaseDatabaseSnapshot } from "../engine/xpathInstances";
 import { AppTestActionError } from "./errors";
@@ -25,35 +23,20 @@ type StoredAppTestSession = Omit<AppTestSessionState, "afterSubmitStack"> & {
 /** Stored checkpoints are server-produced, versioned by the session contract.
  * Rehydrate only database timestamps and fields a later contract added; user
  * answers remain exact strings. */
-function restoreSession(
-	{
-		claimedCaseIds: _sessionClaims,
-		afterSubmitStack,
-		...state
-	}: StoredAppTestSession,
-	caseTypes: readonly CaseType[] | null,
-): AppTestSessionState {
-	const restore = (snapshot: CaseDatabaseSnapshot): CaseDatabaseSnapshot => {
-		/* A session saved before Time readings carried their provenance cannot
-		 * tell an old clock from an explicit UTC one. */
-		if (holdsUnprovenancedClocks(snapshot, caseTypes))
-			throw new AppTestActionError(
-				"This test's worker session was saved before Nova changed how it reads Time values. You can finish this test without a session ID and start a new test.",
-			);
-		/* One that holds no such value needs no provenance: it is marked so
-		 * a clock a later submission saves joins it as a current snapshot. */
-		return {
-			...snapshot,
-			...(snapshot.rows.length > 0 && { legacyTimeTagsKnown: true as const }),
-			rows: snapshot.rows.map((row) => ({
-				...row,
-				opened_on: row.opened_on === null ? null : new Date(row.opened_on),
-				modified_on:
-					row.modified_on === null ? null : new Date(row.modified_on),
-				closed_on: row.closed_on === null ? null : new Date(row.closed_on),
-			})),
-		};
-	};
+function restoreSession({
+	claimedCaseIds: _sessionClaims,
+	afterSubmitStack,
+	...state
+}: StoredAppTestSession): AppTestSessionState {
+	const restore = (snapshot: CaseDatabaseSnapshot): CaseDatabaseSnapshot => ({
+		...snapshot,
+		rows: snapshot.rows.map((row) => ({
+			...row,
+			opened_on: row.opened_on === null ? null : new Date(row.opened_on),
+			modified_on: row.modified_on === null ? null : new Date(row.modified_on),
+			closed_on: row.closed_on === null ? null : new Date(row.closed_on),
+		})),
+	});
 	const restoreTask = <
 		T extends Extract<
 			AppTestSessionState["screen"],
@@ -130,7 +113,6 @@ function restoreSession(
 /** The retained worker sessions of a stored checkpoint, ready to advance. */
 export function restoreAppTestState(
 	value: Record<string, unknown>,
-	caseTypes: readonly CaseType[] | null = null,
 ): AppTestState {
 	const state = value as unknown as Omit<AppTestState, "sessions"> & {
 		sessions: Record<string, StoredAppTestSession>;
@@ -150,7 +132,7 @@ export function restoreAppTestState(
 		sessions: Object.fromEntries(
 			Object.entries(state.sessions).map(([id, session]) => [
 				id,
-				restoreSession(session, caseTypes),
+				restoreSession(session),
 			]),
 		),
 	};

@@ -202,7 +202,7 @@ it.each([
 		/* The case the form opens on is refused on the form's own list. */
 		const onList = (expected: typeof webApps | typeof android, list: string) =>
 			expected.kind === "record-not-selectable"
-				? { ...expected, refused: "own", menu: list }
+				? { ...expected, refused: "own", menu: list, laterLists: [] }
 				: expected;
 		if (webApps.kind === "opening")
 			expect(webAppsOpening.opening.kind).toBe("opening");
@@ -319,7 +319,7 @@ async function openUnderChosenParent(
 		},
 		device,
 	);
-	return { opening, list: households };
+	return { opening, list: households, laterLists: [module] };
 }
 
 it.each([
@@ -351,6 +351,7 @@ it.each([
 				...webApps,
 				refused: "parent",
 				menu: webAppsOpening.list,
+				laterLists: webAppsOpening.laterLists,
 			});
 		if (android.kind === "opening")
 			expect(androidOpening.opening.kind).toBe("opening");

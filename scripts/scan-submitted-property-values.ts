@@ -8,7 +8,7 @@ import { targetProdDb } from "./lib/prodDb";
 
 const options = new Command()
 	.description(
-		"Count stored case declarations, legacy time spellings and values that require the new reader.",
+		"Count stored case declarations, legacy time spellings on cases, in the archive and in retained receipts and App Test sessions, and values that require the new reader.",
 	)
 	.option("--prod", "read production using the operator identity")
 	.parse()
