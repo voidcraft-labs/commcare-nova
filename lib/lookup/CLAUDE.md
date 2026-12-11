@@ -116,7 +116,14 @@ state only where it takes none. Create a separate table
 their rows first, before the prefix, on its plain path and, through
 `assignedSourceTransfer.ts::withVerifiedSourceOwners`' `lockFirst`, on the
 workbook path, whose writing transaction otherwise opens with the owner
-mapping's inventory scope.
+mapping's inventory scope. One path takes the grant before the gate: the
+assigned-lookup publish review's `requireReview`
+(`lib/deployment/assignedLookupPublishReview.ts::assignedWorkbookUploadAccess`),
+which `lockInventoryScope` runs before its own prefix, locks the session grant
+(the acting user, then the session, `FOR SHARE`), then the gate, Project state
+and the table, then the user's CommCare HQ connection. Every lock it takes
+before the gate is shared; no writer is known to hold the gate exclusively
+while it waits for a session, and none has been proven absent.
 
 Case submissions also hold their app authority before locking the program's
 referenced lookup tables `FOR SHARE` in UUID order. These locks remain through
