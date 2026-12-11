@@ -130,6 +130,36 @@ export async function projectAuthoringReadInContext(
 	}
 }
 
+/** `operation` with each path in `paths` moved into its `readOnly`, keyed by
+ *  the path (`ownerAfterCreate.nativeUpdate`, `links.0.keepTargetId`): what
+ *  is left is what `updateCaseOperation` accepts back. */
+function withReadOnlyParts(
+	operation: Readonly<Record<string, unknown>>,
+	paths: readonly (readonly (string | number)[])[],
+): Record<string, unknown> {
+	if (paths.length === 0) return { ...operation };
+	const editable = structuredClone(operation) as Record<string, unknown>;
+	const readOnly: Record<string, unknown> = {};
+	for (const path of paths) {
+		const key = path.at(-1);
+		let parent: unknown = editable;
+		for (const step of path.slice(0, -1))
+			parent =
+				typeof parent === "object" && parent !== null
+					? (parent as Record<string | number, unknown>)[step]
+					: undefined;
+		if (key === undefined || typeof parent !== "object" || parent === null)
+			continue;
+		const holder = parent as Record<string | number, unknown>;
+		if (holder[key] === undefined) continue;
+		readOnly[path.join(".")] = holder[key];
+		delete holder[key];
+	}
+	return Object.keys(readOnly).length === 0
+		? editable
+		: { ...editable, readOnly };
+}
+
 export function authoringEncoders(
 	options: AuthoringScopeOptions,
 	source?: unknown,
@@ -733,7 +763,10 @@ const readProjectors: {
 			})),
 		};
 	},
-	getCaseOperations: ({ placements, ...data }, { project, scope }) => ({
+	getCaseOperations: (
+		{ placements, readOnly, ...data },
+		{ project, scope },
+	) => ({
 		...data,
 		operations: records
 			.parse(
@@ -746,9 +779,13 @@ const readProjectors: {
 			.map((operation, index) => {
 				const uuid = data.operations[index]?.uuid;
 				const placement = uuid === undefined ? undefined : placements[uuid];
+				const editable = withReadOnlyParts(
+					operation,
+					uuid === undefined ? [] : (readOnly[uuid] ?? []),
+				);
 				return placement === undefined
-					? operation
-					: { ...operation, ...placement };
+					? editable
+					: { ...editable, ...placement };
 			}),
 	}),
 	getTranslatableContent(data, { doc, lookup }) {
