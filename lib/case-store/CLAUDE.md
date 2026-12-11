@@ -659,18 +659,28 @@ is the rule, carries the citations, and is pinned against all 45 graphs of HQ's
 own `case_relationship_tests.json` — the oracle is that FILE, not `livequery.py`'s
 module docstring, whose eighth example the pinned fixtures contradict.
 
-**Over the device overlay every hop is a lookup.** A device's reads after a
+**Over the device overlay every hop is read by key.** A device's reads after a
 submission (and a worker with no saved record) run over
 `postgres/deviceCaseRead.ts::withSubmittedDeviceCases`, which shadows `cases`
-and `case_indices` with views: the table's rows plus the device's own. Both
-views are `NOT MATERIALIZED`, so each read reaches the tables' indexes, but a
-key reaches a view's arms only from inside a lateral lookup: a plain join reads
-the view whole for each row of its other side. So over the overlay the closure
-reads a case's edges and each next case by fenced lateral lookup (`edgesOf`,
-`host`, `next_case`), and the restore's rows are read by key. Over the plain
-tables the edge lookups stay unfenced, Postgres flattens them into joins, and
-the planner keeps its own choice. `postgres/__tests__/deviceRestorePlan.postgres.test.ts`
-holds the overlay's restore plan linear in the tenant.
+and `case_indices` with views: the table's rows plus the device's own, the
+patch sent once in the one-row `__nova_device_patch`. Both views are
+`NOT MATERIALIZED`, so a set read of them (a list's rows, a hash join) reaches
+the tables once. A per-row read of them does not stay small: a key pushed into
+a view reaches the table's index but scans the device's whole patch, and a join
+inside a per-row subquery can be planned as a scan of the whole view for each
+row (a parent column on a 3,000-case list read 12 million rows). So every
+per-row hop over the overlay reads through `DeviceCaseKeys`, the table's rows
+by index and the device's by a key of the patch: the restore closure's edges,
+hosts and next cases (`sql/compileRestoreScope.ts`, fenced so Postgres keeps
+them lookups) and every hop of a relation walk (`sql/compileRelationPath.ts::keyedHops`,
+whose first hop reads from the anchor, so a walk is joined `LATERAL` or read in
+a correlated subquery). Over the plain tables the hops stay joins and the
+planner keeps its own choice: a fenced lookup there forces one index probe per
+case, whose estimated cost crossed the JIT thresholds of a 60-case read. Search
+reads the plain tables, never the overlay (a device patch with a Search
+population is refused). `postgres/__tests__/deviceRestorePlan.postgres.test.ts`
+holds a restore, a list over a device holding 300 unsynced rows, and a parent
+column over it, each linear in the tenant and the patch.
 
 **A claim is a row.** A search's claim is a `commcare-case-claim` case the store holds
 (`CaseStore.claimCases`): open, owned by the worker, with a `host` extension index to the chosen case, so

@@ -5787,9 +5787,11 @@ export class PostgresCaseStore implements CaseStore {
 		// through to `undefined` at runtime even though the type-cast
 		// below narrows to `CaseRow`.
 		const leafAlias = compiled.leafAlias;
+		// Lateral: over the device overlay the walk reads its first hop by the
+		// anchor's key (`compileRelationPath.ts::keyedHops`).
 		const rows = await db
 			.selectFrom("cases as c")
-			.innerJoin(compiled.buildLeafSubquery(), (jb) =>
+			.innerJoinLateral(compiled.buildLeafSubquery(), (jb) =>
 				jb.onRef(`${leafAlias}.anchor_case_id`, "=", "c.case_id"),
 			)
 			.where("c.app_id", "=", args.appId)

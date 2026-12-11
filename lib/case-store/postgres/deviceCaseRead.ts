@@ -38,6 +38,10 @@ export interface DeviceCaseKeys {
 	readonly edgesFrom: (
 		key: Expression<string>,
 	) => RawBuilder<Selectable<CaseIndicesTable>>;
+	/** The overlay's `case_indices` rows whose `ancestor_id` is the key. */
+	readonly edgesTo: (
+		key: Expression<string>,
+	) => RawBuilder<Selectable<CaseIndicesTable>>;
 	/** The overlay's `case_indices` rows whose `case_id` or `ancestor_id` is
 	 * the key; an edge from a case to itself appears twice. */
 	readonly edgesTouching: (
@@ -189,6 +193,12 @@ export async function withSubmittedDeviceCases(
 				${tableIndices(sql<boolean>`base.case_id = ${key}`)}
 				UNION ALL
 				${deviceIndices(underKey("edges_from", key))}
+			)`,
+		edgesTo: (key) =>
+			sql<Selectable<CaseIndicesTable>>`(
+				${tableIndices(sql<boolean>`base.ancestor_id = ${key}`)}
+				UNION ALL
+				${deviceIndices(underKey("edges_to", key))}
 			)`,
 		edgesTouching: (key) =>
 			sql<Selectable<CaseIndicesTable>>`(
