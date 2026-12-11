@@ -81,6 +81,7 @@ import type { Claim } from "../claims";
 import type { DraftApp, DraftForm, DraftModule, ReadContext } from "../context";
 import { type PLACED_GATE_REFUSALS, readerDefect } from "../defects";
 import { EXPRESSION_CLAIMS } from "../expressions/findings";
+import { lookupTypes } from "../expressions/readExpression";
 import { isJsonObject, sameJson } from "../jsonCursor";
 import {
 	keepsRefusedCaseType,
@@ -1030,12 +1031,14 @@ function walkedBesideAdvancedWorkerLoad(
  * (`domain/caseWriteMark.ts::caseWriteMarkFlips`, the rule the reducer
  * settles every batch by): the block reads every write of the recorded
  * opening day marked (`saveToCase.ts::operationOf`), so its value is read as
- * the block saves it, and this drops the mark where it changes no verdict,
+ * the block saves it, and this drops the mark where it changes no verdict
+ * (judged with the reading's own data table types, as the commit gate is),
  * so a write Nova's emission prints reads back as it was. Only a change
  * written as a Save to Case block gains one. `doc` itself where every mark
  * already stands as it should.
  */
 function settleHeldOpeningDays(
+	ctx: ReadContext,
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): BlueprintDoc {
@@ -1043,6 +1046,7 @@ function settleHeldOpeningDays(
 		doc,
 		formUuid,
 		(operation) => operation.placement?.kind === "save-to-case",
+		lookupTypes({ lookup: ctx.input.lookup.definitions }),
 	);
 	if (flips.length === 0) return doc;
 	return withCandidate(doc, (draft) => {
@@ -1080,7 +1084,7 @@ function settleCaseChanges(
 				);
 		}
 	}
-	const marked = settleHeldOpeningDays(doc, form.uuid);
+	const marked = settleHeldOpeningDays(ctx, doc, form.uuid);
 	if (marked !== doc) {
 		doc = marked;
 		ctx.doc = doc;
@@ -1468,7 +1472,7 @@ function* settleCaseManagementForms(
 	// The writers' types settle the catalog a value's type reads, so each
 	// opening day is judged again on the settled document.
 	for (const formUuid of Object.keys((ctx.doc ?? doc).forms) as Uuid[])
-		ctx.doc = settleHeldOpeningDays(ctx.doc ?? doc, formUuid);
+		ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, formUuid);
 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
 	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
 	for (const module of app.modules)

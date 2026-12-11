@@ -379,10 +379,13 @@ export interface CheckOutcome {
 	readonly errors: readonly CheckError[];
 }
 
-const STRUCTURAL_LOOKUP_CHECK_CODES = new Set<CheckError["code"]>([
-	"unknown-lookup-table",
-	"unknown-lookup-column",
-]);
+/** The codes that say a data table or column read is not in the lookup
+ *  type index the check was given (`lookupReferences.ts` owns the finding). */
+export const STRUCTURAL_LOOKUP_CHECK_CODES: ReadonlySet<CheckError["code"]> =
+	new Set<CheckError["code"]>([
+		"unknown-lookup-table",
+		"unknown-lookup-column",
+	]);
 
 /**
  * The semantic/type-checker errors left after the structural lookup validator

@@ -17,6 +17,7 @@ import {
 import {
 	type CheckOutcome,
 	checkExpression,
+	STRUCTURAL_LOOKUP_CHECK_CODES,
 	semanticCheckErrors,
 } from "./expression/typeChecker";
 import {
@@ -64,16 +65,22 @@ export function slotTypeErrors(
  * Nova's own saves a day there, so a write Nova's emission prints reads back
  * unmarked, and the mark stands exactly where CommCare HQ's form builder
  * saved what Nova's own authoring doesn't. The mark changes no type the
- * document infers, so `facts` may be the document's own.
+ * document infers, so `facts` may give the document's own; it is asked for
+ * only where the question's kind leaves the verdict open.
+ *
+ * A data table's column types are the Project's, not the document's. Given
+ * them (`lookupTables`), the verdict is exact. Without them, a value whose
+ * unmarked check reads a table it can't type gets `undefined`: the verdict
+ * rests on a column type this judgment can't see.
  */
 export function openingDayWriteNeedsMark(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operation: CaseOperation,
 	write: CaseOperationWrite,
-	lookupTables: LookupTypeIndex = new Map(),
-	facts?: ExpressionFacts,
-): boolean {
+	lookupTables?: LookupTypeIndex,
+	facts?: () => ExpressionFacts,
+): boolean | undefined {
 	if (write.property !== CASE_OPENED_DAY_PROPERTY) return false;
 	const read = caseWriteValueField(write.value);
 	const field =
@@ -84,8 +91,8 @@ export function openingDayWriteNeedsMark(
 			: caseDataTypeForFieldKind(field.kind);
 	if (given !== undefined && !declaredTypeHolds(given, "date")) return true;
 	const fieldOwnsAssignment = field?.kind === "hidden" || given !== undefined;
-	const documentFacts = facts ?? expressionFacts(doc);
-	const errors = (marked: boolean): number => {
+	const documentFacts = facts?.() ?? expressionFacts(doc);
+	const errors = (marked: boolean): number | undefined => {
 		const form = doc.forms[formUuid];
 		if (form === undefined) return 0;
 		const judged: BlueprintDoc = {
@@ -129,17 +136,21 @@ export function openingDayWriteNeedsMark(
 					...(write.via !== undefined && { via: write.via }),
 				},
 			},
-			lookupTables,
+			lookupTables ?? new Map(),
 			{ facts: documentFacts },
 		);
-		return typeContext === undefined
-			? 0
-			: slotTypeErrors(
-					checkExpression(write.value, typeContext),
-					fieldOwnsAssignment,
-				).length;
+		if (typeContext === undefined) return 0;
+		const outcome = checkExpression(write.value, typeContext);
+		if (
+			lookupTables === undefined &&
+			outcome.errors.some(({ code }) => STRUCTURAL_LOOKUP_CHECK_CODES.has(code))
+		)
+			return undefined;
+		return slotTypeErrors(outcome, fieldOwnsAssignment).length;
 	};
-	return errors(false) > errors(true);
+	const unmarked = errors(false);
+	if (unmarked === undefined) return undefined;
+	return unmarked > (errors(true) ?? 0);
 }
 
 /**
@@ -147,7 +158,8 @@ export function openingDayWriteNeedsMark(
  * is what holds it: every write of a name CommCare keeps for a case's own
  * information (`isHeldOnlyCaseWriteName`), which no editor may add, and a
  * write of the recorded opening day where `openingDayWriteNeedsMark` says
- * so. A mark anywhere else changes no verdict.
+ * so. A mark anywhere else changes no verdict. `undefined` where the verdict
+ * rests on a data table's column types and `lookupTables` doesn't give them.
  */
 export function caseWriteNeedsMark(
 	doc: BlueprintDoc,
@@ -155,18 +167,17 @@ export function caseWriteNeedsMark(
 	operation: CaseOperation,
 	write: CaseOperationWrite,
 	facts: () => ExpressionFacts,
-): boolean {
+	lookupTables?: LookupTypeIndex,
+): boolean | undefined {
 	if (isHeldOnlyCaseWriteName(write.property)) return true;
-	return (
-		write.property === CASE_OPENED_DAY_PROPERTY &&
-		openingDayWriteNeedsMark(
-			doc,
-			formUuid,
-			operation,
-			write,
-			new Map(),
-			facts(),
-		)
+	if (write.property !== CASE_OPENED_DAY_PROPERTY) return false;
+	return openingDayWriteNeedsMark(
+		doc,
+		formUuid,
+		operation,
+		write,
+		lookupTables,
+		facts,
 	);
 }
 
@@ -181,12 +192,17 @@ export interface CaseWriteMarkFlip {
  * The writes in `formUuid` whose mark differs from what they need
  * (`caseWriteNeedsMark`): a mark no verdict needs goes, and where
  * `mayMark` says a change's writes may take one (the reading of a Save to
- * Case block, never an editor), a write that needs it gains it.
+ * Case block, never an editor), a write that needs it gains it. The reader
+ * gives the reading's data table types (`lookupTables`), so its verdict is
+ * exact; the reducer holds no Project's tables, so a write whose verdict
+ * rests on a column type keeps the mark it has, which is never one the
+ * commit gate needs and finds gone.
  */
 export function caseWriteMarkFlips(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	mayMark: (operation: CaseOperation) => boolean,
+	lookupTables?: LookupTypeIndex,
 ): readonly CaseWriteMarkFlip[] {
 	let facts: ExpressionFacts | undefined;
 	const documentFacts = () => {
@@ -210,8 +226,9 @@ export function caseWriteMarkFlips(
 				operation,
 				write,
 				documentFacts,
+				lookupTables,
 			);
-			return held === marked
+			return held === undefined || held === marked
 				? []
 				: [{ operation: operation.uuid, key: caseWriteKeyOf(write), held }];
 		});

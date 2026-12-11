@@ -21,7 +21,10 @@ import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { planKindConversion } from "@/lib/doc/kindConversionCascade";
-import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import {
+	LOOKUP_CONTEXT_UNAVAILABLE,
+	type LookupValidationContext,
+} from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
@@ -29,15 +32,24 @@ import {
 	type BlueprintDoc,
 	type CaseOperation,
 	fieldCaseWriteViews,
+	lookupColumnIdSchema,
+	lookupTableIdSchema,
 } from "@/lib/domain";
+import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
 import {
+	coalesce,
 	type Expression,
+	eq,
 	formField,
+	literal,
+	tableLookup,
 	term,
 	today,
 } from "@/lib/domain/expression";
 import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/workerRecordTarget";
+import { parseLookupRevision } from "@/lib/lookup/schema";
+import { lookupTypeIndex } from "../../../validator/lookupTypeContext";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import type { ClaimRecord } from "../../accounting";
@@ -676,6 +688,154 @@ describe("a held opening day after an edit", () => {
 		store.getState().load(doc);
 		store.getState().startTracking();
 		store.getState().applyMany(admitMutationBatch([...toDate(doc)]));
+		expect(openingDays(store.getState())[0]).not.toHaveProperty("reservedName");
+		const inverse = store.getState().undoBatch();
+		if (inverse === undefined) throw new Error("Expected an undo step.");
+		const verdict = mutationCommitVerdict(
+			{
+				...toPersistableDoc(store.getState()),
+				fieldParent: store.getState().fieldParent,
+			} as BlueprintDoc,
+			inverse,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		store.getState().undo();
+		expect(toPersistableDoc(store.getState()).forms).toEqual(
+			toPersistableDoc(doc).forms,
+		);
+		expect(toPersistableDoc(store.getState()).fields).toEqual(
+			toPersistableDoc(doc).fields,
+		);
+	});
+
+	const TABLE = lookupTableIdSchema.parse(
+		"00000000-0000-7000-8000-0000000000b1",
+	);
+	const TEXT_COLUMN = lookupColumnIdSchema.parse(
+		"10000000-0000-7000-8000-0000000000b1",
+	);
+	const DAY_COLUMN = lookupColumnIdSchema.parse(
+		"10000000-0000-7000-8000-0000000000b2",
+	);
+	/** A Project whose table "visits" holds a text and a date column. */
+	const TABLES: LookupValidationContext = {
+		kind: "available",
+		projectId: "project",
+		projectRevision: parseLookupRevision("1"),
+		definitions: [
+			{
+				id: TABLE,
+				name: "Visits",
+				tag: "visits",
+				definitionRevision: parseLookupRevision("1"),
+				columns: [
+					{
+						id: TEXT_COLUMN,
+						wireName: "note",
+						label: "Note",
+						dataType: "text",
+					},
+					{
+						id: DAY_COLUMN,
+						wireName: "day",
+						label: "Day",
+						dataType: "date",
+					},
+				],
+			},
+		],
+	};
+	const readOf = (column: typeof TEXT_COLUMN) =>
+		tableLookup(TABLE, column, eq(formField(NAME), literal("visit")));
+
+	// The reducer holds no Project's tables: a value that reads a column it
+	// can't type keeps its mark, which the gate, typing the column as text,
+	// still needs.
+	it("keeps the mark when its value becomes a read of a table's text column", async () => {
+		const doc = await heldTime();
+		const verdict = mutationCommitVerdict(
+			doc,
+			admitMutationBatch(
+				JSON.parse(JSON.stringify(valueEdit(doc, readOf(TEXT_COLUMN)))),
+			),
+			TABLES,
+		);
+		expect(verdict.ok ? [] : verdict.findings.map((one) => one.code)).toEqual(
+			[],
+		);
+		if (!verdict.ok) return;
+		expect(openingDays(verdict.nextDoc)).toEqual([
+			expect.objectContaining({
+				value: readOf(TEXT_COLUMN),
+				reservedName: true,
+			}),
+		]);
+	});
+
+	// The reader holds the reading's tables, so it judges the column's type
+	// exactly, as the gate does.
+	it("judges a value that reads a table by the column's type where the tables are given", async () => {
+		const doc = await heldTime();
+		const withValue = (marked: boolean, value: Expression) =>
+			produce(doc, (draft) => {
+				for (const operation of draft.forms[FORM]?.caseOperations ?? [])
+					for (const write of operation.writes ?? [])
+						if (write.property === "date_opened") {
+							write.value = value;
+							if (marked) write.reservedName = true;
+							else delete write.reservedName;
+						}
+			});
+		const types = lookupTypeIndex(TABLES);
+		const flips = (from: BlueprintDoc, given?: typeof types) =>
+			caseWriteMarkFlips(from, FORM, () => true, given).map(
+				(flip) => flip.held,
+			);
+		expect(flips(withValue(false, readOf(TEXT_COLUMN)), types)).toEqual([true]);
+		expect(flips(withValue(true, readOf(DAY_COLUMN)), types)).toEqual([false]);
+		expect(flips(withValue(true, readOf(TEXT_COLUMN)), types)).toEqual([]);
+		expect(flips(withValue(false, readOf(DAY_COLUMN)), types)).toEqual([]);
+		// Without the tables neither way is told.
+		expect(flips(withValue(false, readOf(TEXT_COLUMN)))).toEqual([]);
+		expect(flips(withValue(true, readOf(DAY_COLUMN)))).toEqual([]);
+	});
+
+	// A question patch that writes no form can still settle one: a Hidden
+	// Value read inside the held value comes to give a day.
+	it("puts the mark back when a Hidden Value's new value dropped it and is undone", async () => {
+		const HIDDEN = testUuid("block-keys-hidden");
+		const held = await heldTime();
+		const withHidden = committed(held, [
+			{
+				kind: "addField",
+				parentUuid: FORM,
+				field: {
+					uuid: HIDDEN,
+					kind: "hidden",
+					id: "visit_day",
+					calculate: term(literal("later")),
+				},
+			} as Mutation,
+		]);
+		const value = coalesce(term(formField(HIDDEN)), term(formField(HIDDEN)));
+		const doc = committed(withHidden, valueEdit(withHidden, value));
+		expect(openingDays(doc)).toEqual([
+			expect.objectContaining({ value, reservedName: true }),
+		]);
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		store.getState().startTracking();
+		store.getState().applyMany(
+			admitMutationBatch([
+				{
+					kind: "updateField",
+					uuid: HIDDEN,
+					targetKind: "hidden",
+					patch: { calculate: today() },
+				},
+			]),
+		);
 		expect(openingDays(store.getState())[0]).not.toHaveProperty("reservedName");
 		const inverse = store.getState().undoBatch();
 		if (inverse === undefined) throw new Error("Expected an undo step.");

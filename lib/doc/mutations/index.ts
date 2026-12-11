@@ -298,8 +298,11 @@ function dropUncheckedGuardTypeExpressions(
  * unmarked (its value, or the question it saves, now gives a day) drops the
  * mark in the same batch, whatever the edit names, so undo puts it back
  * with the edit, and the document never holds a mark the reading of its own
- * publish would not. No editor adds one. Judged on the batch's end state, so
- * a batch that takes the need away and puts it back keeps the mark.
+ * publish would not. The settle adds no mark. Judged on the batch's end
+ * state, so a batch that takes the need away and puts it back keeps the
+ * mark. The reducer holds no Project's data tables, so a write whose verdict
+ * rests on a column's type keeps the mark it has: the gate, which types the
+ * column, never finds a mark it needs gone.
  */
 function dropUnneededCaseWriteMarks(
 	draft: Draft<BlueprintDoc>,

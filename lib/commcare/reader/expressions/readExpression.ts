@@ -2477,7 +2477,9 @@ export function readExpression(
 /** The lookup column types of the reading's catalog, as the parser's
  *  `formScopeContext` builds them. */
 const typeIndexes = new WeakMap<object, LookupTypeIndex>();
-export function lookupTypes(env: ExpressionReadEnv): LookupTypeIndex {
+export function lookupTypes(
+	env: Pick<ExpressionReadEnv, "lookup">,
+): LookupTypeIndex {
 	let types = typeIndexes.get(env.lookup);
 	if (types === undefined) {
 		types = new Map(
