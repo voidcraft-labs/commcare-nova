@@ -595,6 +595,49 @@ test("A chosen address fills Search through its linked field and never sends the
 				"=blank:case_name": "true",
 				"=blank:region": "true",
 			});
+
+		// Two fields Web Apps does not draw take the address and search for blank.
+		// The picker's box ticks both, and Web Apps sends what each field's own box
+		// shows once the field draws again: a choice field draws again after the
+		// next answer and sends its blank, a text field never does and sends its
+		// value alone (`hiddenSearchFieldSendsBlank`).
+		await page.goto(`${peer.origin}/?platform=web-apps&address-blank=hidden`);
+		await pickerBlank.check();
+		await address.fill("Visit Road");
+		await page.getByRole("option", { name: "18 Visit Road" }).click();
+		await expect(address).toHaveValue("18 Visit Road, Example Town");
+		await name.fill("Worker entry");
+		await name.blur();
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		const hiddenBlanks = async () => {
+			const sent = JSON.parse(
+				await page.getByLabel("Submitted search").innerText(),
+			) as Record<string, string>;
+			return {
+				case_name: sent.case_name,
+				area: sent.area,
+				areaBlank: sent["=blank:area"],
+				sectorBlank: sent["=blank:sector"],
+			};
+		};
+		await expect.poll(hiddenBlanks).toEqual({
+			case_name: "Worker entry",
+			area: "Example Town",
+			areaBlank: undefined,
+			sectorBlank: "true",
+		});
+		// Android draws no address picker and no blank box.
+		await page.goto(`${peer.origin}/?platform=android&address-blank=hidden`);
+		await expect(address).toHaveCount(0);
+		await name.fill("Worker entry");
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect
+			.poll(async () =>
+				Object.keys(
+					JSON.parse(await page.getByLabel("Submitted search").innerText()),
+				),
+			)
+			.toEqual(["case_name"]);
 	} finally {
 		try {
 			if (!page.isClosed())
