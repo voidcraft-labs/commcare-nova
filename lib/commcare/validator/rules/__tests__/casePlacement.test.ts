@@ -294,6 +294,33 @@ describe("HELD_BLOCK_PATH_TAKEN", () => {
 		expect(findings(doc, "HELD_BLOCK_PATH_TAKEN")).toEqual([]);
 	});
 
+	// A held own close inside a group lives in that group's namespace: a
+	// question of the group under its first segment takes it, and a root
+	// question of the same name does not.
+	it("judges a held own close in a group against that group's questions", () => {
+		const heldIn = (first: string) =>
+			placementFixture("close", {
+				operations: () => [own()],
+				form: {
+					ownClosePlacement: {
+						kind: "save-to-case",
+						parent: U("grp"),
+						path: [first, "nova_condition_close", "nova_close"],
+					},
+				},
+			}).doc;
+		expect(findings(heldIn("name"), "HELD_BLOCK_PATH_TAKEN")).toEqual([]);
+		const [finding, ...more] = findings(
+			heldIn("inner"),
+			"HELD_BLOCK_PATH_TAKEN",
+		);
+		expect(more).toEqual([]);
+		expect(finding?.location.fieldId).toBe("inner");
+		expect(JSON.parse(finding?.details?.held ?? "")).toEqual({
+			kind: "own-close",
+		});
+	});
+
 	it("admits a held block named by its own case change", () => {
 		const { doc } = placementFixture("followup", {
 			operations: () => [
