@@ -171,7 +171,20 @@ async function declaredClocks<DB>(
 	return declared;
 }
 
-type SnapshotClocks = "tag" | "count-untagged" | "count-tagged" | "untag";
+type SnapshotClocks =
+	| "tag"
+	| "untag"
+	| "count-untagged"
+	| "count-tagged"
+	| "count-new";
+
+interface ReceiptRow {
+	readonly app_id: string;
+	readonly project_id: string;
+	readonly created_by: string;
+	readonly entry_key: string;
+	readonly result: Record<string, unknown>;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -186,7 +199,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * `tag` records each untagged one in the row's `legacy_time_tags`, as a live
  * case row holds it, and `untag` removes every row's tags, which the
  * previous reader does not know; each answers how many it changed. The
- * counts say how many such clocks are untagged, or tagged with their text.
+ * counts say how many such clocks are untagged, or tagged with their text,
+ * and `count-new` how many snapshots hold a value only the cutover's reader
+ * reads as it was meant: a Time value that is not its own tag, or a tagged
+ * `Z` value under another type.
  */
 function settleSnapshotClocks(
 	value: unknown,
@@ -206,6 +222,7 @@ function settleSnapshotClocks(
 		);
 		if (!snapshot || !Array.isArray(node.rows)) return walked;
 		const types = isRecord(node.propertyTypes) ? node.propertyTypes : {};
+		let holdsNew = false;
 		walked.rows = node.rows.map((row: unknown) => {
 			if (!isRecord(row) || !isRecord(row.properties)) return row;
 			const caseType = typeof row.case_type === "string" ? row.case_type : "";
@@ -222,6 +239,16 @@ function settleSnapshotClocks(
 				const type =
 					stored?.[key] ??
 					(declared.get(caseType)?.has(key) ? "time" : undefined);
+				if (mode === "count-new") {
+					if (
+						typeof text === "string" &&
+						(type === "time"
+							? tags[key] !== text
+							: tags[key] === text && /Z$/i.test(text))
+					)
+						holdsNew = true;
+					continue;
+				}
 				if (
 					type !== "time" ||
 					typeof text !== "string" ||
@@ -238,6 +265,7 @@ function settleSnapshotClocks(
 				? row
 				: { ...row, legacy_time_tags: { ...tags, ...added } };
 		});
+		if (holdsNew) clocks += 1;
 		return walked;
 	};
 	return { value: walk(value), clocks };
@@ -272,23 +300,19 @@ async function retainedSnapshotClocks<DB>(
 		declarations.set(key, found);
 		return found;
 	};
-	let receipt: readonly string[] | null = null;
+	let after: ReceiptRow | undefined;
 	for (;;) {
-		const page = await sql<{
-			app_id: string;
-			project_id: string;
-			created_by: string;
-			entry_key: string;
-			result: Record<string, unknown>;
-		}>`
-			select app_id, project_id, created_by, entry_key, result
-			from public.form_submission_intents
-			where jsonb_typeof(result->'caseDatabasePatch'->'rows') = 'array'
-				and (${receipt === null}::boolean
-					or (app_id, project_id, created_by, entry_key) > (
-						${receipt?.[0] ?? ""}::text, ${receipt?.[1] ?? ""}::text,
-						${receipt?.[2] ?? ""}::text, ${receipt?.[3] ?? ""}::text))
-			order by app_id, project_id, created_by, entry_key
+		const page: { readonly rows: readonly ReceiptRow[] } =
+			await sql<ReceiptRow>`
+			select intent.app_id, intent.project_id, intent.created_by, intent.entry_key, intent.result
+			from public.form_submission_intents intent
+			join public.apps app on app.id = intent.app_id and app.project_id = intent.project_id
+			where jsonb_typeof(intent.result->'caseDatabasePatch'->'rows') = 'array'
+				and (${after === undefined}::boolean
+					or (intent.app_id, intent.project_id, intent.created_by, intent.entry_key) > (
+						${after?.app_id ?? ""}::text, ${after?.project_id ?? ""}::text,
+						${after?.created_by ?? ""}::text, ${after?.entry_key ?? ""}::text))
+			order by intent.app_id, intent.project_id, intent.created_by, intent.entry_key
 			limit 256`.execute(db);
 		for (const row of page.rows) {
 			const settled = settleSnapshotClocks(
@@ -306,8 +330,7 @@ async function retainedSnapshotClocks<DB>(
 				`.execute(db);
 		}
 		if (page.rows.length < 256) break;
-		const last = page.rows[page.rows.length - 1];
-		receipt = [last.app_id, last.project_id, last.created_by, last.entry_key];
+		after = page.rows[page.rows.length - 1];
 	}
 	const sessions = await sql<{
 		id: string;
@@ -319,6 +342,7 @@ async function retainedSnapshotClocks<DB>(
 			to_regclass(format('%I.case_type_schemas', 'nova_app_test_' || replace(test.id::text, '-', '')))::text as declarations
 		from public.app_test_sessions test
 		where test.disposed_at is null
+			and (${mode !== "count-new"}::boolean or test.expires_at > statement_timestamp())
 		order by test.id`.execute(db);
 	for (const session of sessions.rows) {
 		const settled = settleSnapshotClocks(
@@ -439,45 +463,14 @@ async function cutoverApplied<DB>(
 /** A receipt or worker test may still carry a new value after the live
  * case has changed. An older renderer cannot continue that device state.
  * Before the cutover every retained snapshot was written by that renderer,
- * and the cutover settles each one's clocks (`retainedSnapshotClocks`), so
- * after it an untagged clock is a new value. */
+ * and the cutover settles each one's clocks, so after it a snapshot that
+ * holds such a value holds a new one. A receipt is counted while its app
+ * can be restored, and a session while it can still advance. */
 async function retainedRuntimeClocks<DB>(
 	db: Kysely<DB>,
 	cutover: boolean,
 ): Promise<number> {
-	if (!cutover) return 0;
-	const found = await sql<{ count: number }>`
-		with device_snapshots as (
-			select intent.result->'caseDatabasePatch' as snapshot
-			from public.form_submission_intents intent
-			join public.apps app on app.id = intent.app_id and app.project_id = intent.project_id
-			where jsonb_typeof(intent.result->'caseDatabasePatch'->'rows') = 'array'
-			union all
-			select retained.snapshot
-			from public.app_test_sessions test
-			cross join lateral jsonb_path_query(
-				test.state, 'strict $.** ? (@.type() == "object" && @.rows.type() == "array" && @.indices.type() == "array")'
-			) retained(snapshot)
-			where test.disposed_at is null and test.expires_at > statement_timestamp()
-		)
-		select count(*)::integer as count
-		from device_snapshots d
-		where exists (
-			select 1
-			from jsonb_array_elements(d.snapshot->'rows') as saved(row)
-			cross join lateral jsonb_each(saved.row->'properties') as leaf(name, value)
-			cross join lateral (select
-				d.snapshot->'propertyTypes'->(saved.row->>'case_type')->leaf.name as type,
-				saved.row->'legacy_time_tags'->leaf.name as legacy
-			) as reading
-			where jsonb_typeof(leaf.value) = 'string' and (
-				(reading.type = '"time"'::jsonb and leaf.value is distinct from reading.legacy)
-				or (reading.type is distinct from '"time"'::jsonb and leaf.value = reading.legacy
-					and (leaf.value #>> '{}') ~* 'Z$')
-			)
-		)
-	`.execute(db);
-	return found.rows[0].count;
+	return cutover ? await retainedSnapshotClocks(db, "count-new") : 0;
 }
 
 /** The preceding writer validates every present property the case type

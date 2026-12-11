@@ -202,7 +202,7 @@ it.each([
 		/* The case the form opens on is refused on the form's own list. */
 		const onList = (expected: typeof webApps | typeof android, list: string) =>
 			expected.kind === "record-not-selectable"
-				? { ...expected, refused: "own", menu: list }
+				? { ...expected, refused: "own", menu: list, laterLists: [] }
 				: expected;
 		if (webApps.kind === "opening")
 			expect(webAppsOpening.opening.kind).toBe("opening");

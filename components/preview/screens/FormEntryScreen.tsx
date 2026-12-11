@@ -803,7 +803,7 @@ function ConfiguredFormEntry({
 					target: caseTarget,
 					form: formLocation,
 					list: refused.menu,
-					laterLists: "laterLists" in refused ? refused.laterLists : [],
+					laterLists: refused.laterLists,
 					opensOnChosenCase: (bound?.length ?? 0) > 0,
 				});
 				setTarget(again.target);

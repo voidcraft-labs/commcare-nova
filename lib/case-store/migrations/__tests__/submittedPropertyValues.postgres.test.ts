@@ -501,9 +501,10 @@ test("settles the clocks of retained receipts and App Test sessions at the cutov
 		values (${app}, ${project}, 'worker', 'entry', '65eb5bd2-5e15-4a02-afc8-aab7384e2ddf', 1, 'digest',
 		 ${JSON.stringify({ caseDatabasePatch: entryCases })}::jsonb)`.execute(db);
 	/* Left untagged, the cutover's reader would read each typed clock as an
-	 * explicit UTC one, and a rollback check counts them as new values. */
+	 * explicit UTC one, and a rollback check counts each snapshot holding one
+	 * as holding new values. */
 	expect(await submittedPropertyInventory(db)).toMatchObject({
-		retained_device_states: 2,
+		retained_device_states: 3,
 		retained_snapshot_clocks: 0,
 	});
 	await up(db);

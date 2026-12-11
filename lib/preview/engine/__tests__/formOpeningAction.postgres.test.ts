@@ -6315,6 +6315,7 @@ it("answers a case chosen on one of the form's own steps that the step's list fi
 		filterDraws: false,
 		refused: "form-step",
 		menu: first.next.moduleUuid,
+		laterLists: [],
 	});
 	expect(
 		await readFormOpeningAction(
