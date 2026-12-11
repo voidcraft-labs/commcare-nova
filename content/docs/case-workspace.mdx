@@ -53,7 +53,7 @@ show the person chosen for this visit.
 
 ## Search existing HQ records by their stored keys
 
-When an imported Search field sends a stored key such as `external-id`, Nova
+When a Search field brought in from CommCare HQ sends a stored key such as `external-id`, Nova
 keeps that exact key. The key can differ from the name of a standard case
 property. A key such as `@status`, `@case_type`, `@owner_id` or `@case_id`
 matches the record’s own status, type, owner or ID, as CommCare HQ’s search
@@ -724,14 +724,14 @@ In Web Apps, workers can collapse a named group and keep the answers they
 entered. A group with a blank heading keeps its fields together without a
 collapse control. Android shows the same fields in order.
 
-Imported headings can share wording with each other or with a Search field.
+Headings brought in from CommCare HQ can share wording with each other or with a Search field.
 The last row supplies the worker labels and any shared field hint. Web Apps
 shows consecutive groups with the same wording entry together. You can see
 the result in Preview and translate the shared wording in **Languages**.
 
 If HQ saved a heading apart from its fields, Nova keeps that layout when
 you edit the wording. Web Apps groups the fields by their saved heading.
-An imported Search screen whose fields refer to a missing heading can
+A Search screen brought in from CommCare HQ whose fields refer to a missing heading can
 still run on Android. Assign the fields to a heading to use it in Web Apps.
 
 When you bring an app in, Nova names a Search heading CommCare HQ can't
@@ -749,7 +749,7 @@ Each field keeps its own answer and validation rule.
 A Search validation can use `.` to read the answer being checked. Use a
 named Search field reference to read another answer or write a required
 condition. Web Apps runs Search checks. Android sends the answer without
-running them. An Android app can keep an imported check that calls
+running them. An Android app can keep a check brought in from CommCare HQ that calls
 `current()`. Use the field's current answer if the check needs to run in Web
 Apps. When publishing adds a check for a value HQ cannot receive, Web Apps
 keeps the field's existing validation message. The publish review identifies
@@ -782,7 +782,7 @@ For legacy dates with a two-digit year, Preview applies HQ’s current
 100-year indexing window when only the saved text is available.
 
 A case can have a saved field named `status` alongside the built-in case
-status. An imported Search condition keeps the distinction. In a Search
+status. A Search condition brought in from CommCare HQ keeps the distinction. In a Search
 expression, `stored-search-property('status')` reads the saved field, and
 `#case/status` reads whether the case is open or closed. The same distinction
 applies to `case_id`, `case_type`, and `owner_id`. When a saved Search
@@ -1116,7 +1116,7 @@ Search setting. Workers opening an Advanced form choose from the cases on
 their device first. CommCare then checks whether the selected case needs
 to sync. Preview follows the same steps.
 
-If an earlier import left out a saved Search setting, publishing lists the
+If an earlier bring-in left out a saved Search setting, publishing lists the
 setting it would remove. Use **Review changes from CommCare HQ** to bring it
 into Nova before publishing to the same app.
 
@@ -1328,7 +1328,7 @@ runs in another time zone. **Use a calculation** can fill the dates from
 worker information. Preview shows the dates the selected worker will see.
 A date calculation brought in from CommCare HQ can start a day earlier on
 an Android device west of UTC. Choosing fixed dates avoids this shift.
-An imported starting value can show a single date or more than two dates on
+A starting value brought in from CommCare HQ can show a single date or more than two dates on
 Web Apps. If Search asks for a valid range, pick a start and an end and search
 again. You can also change the field’s starting dates in the Builder.
 The running search keeps the dates it opened with while the worker checks the results.
@@ -1412,7 +1412,7 @@ stored on a link, a case can match even if Search has no record at the
 other end of that link. A condition on the linked case’s details still
 needs that case in the index. You can also use a calculated interval in a
 date shift. A shift by months or years needs a whole number.
-An imported child-case count can use a Search answer or calculation as its
+A child-case count brought in from CommCare HQ can use a Search answer or calculation as its
 threshold. CommCare HQ reads a quoted threshold as whole-number text and
 truncates a decimal number toward zero. Preview uses the same threshold.
 
@@ -1440,15 +1440,15 @@ To keep particular owners' records out of the online results, add a search filte
 
 ### Choose which records appear and which supply information
 
-Choose additional record types for the menu when workers should be able to open them from its list. For an imported list, Nova can also keep a type whose original menu is gone. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
+Choose additional record types for the menu when workers should be able to open them from its list. For a list brought in from CommCare HQ, Nova can also keep a type whose original menu is gone. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
 
-Some imported apps show several record types in the case list and offer only the menu’s main type in Search results. Preview follows those settings. Before publishing, Nova checks whether the destination project space keeps the same choices in Search and when someone saves the menu in CommCare HQ.
+Some apps brought in from CommCare HQ show several record types in the case list and offer only the menu’s main type in Search results. Preview follows those settings. Before publishing, Nova checks whether the destination project space keeps the same choices in Search and when someone saves the menu in CommCare HQ.
 
 In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text Search sends for one Text, Date, Date range, Barcode, single-choice, or multiple-choice prompt. When the worker selects several choices, it shows their saved values in the order the question displays them, separated by `#,#`. A hidden Text or choice field can show its submitted starting value here. When a prompt matches a property on a related case, Details shows the value the worker sent for that prompt. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the field under **Submitted Search answer**. You can add text before or after the value, and set the text that appears when the worker opens an ordinary case. A missing value contributes empty text. Choose **Fixed text** to show wording on Search results without reading a field.
 
 A plain calculated column shown only on Results can also show any of those submitted answers when the menu opens Search first and has no separate case list. Start with an empty text value and choose the prompt under **Submitted Search answer**. You can add text before or after the answer. An unanswered prompt leaves those additions in place. In a mobile-only app, Android keeps the returned cases and cannot display the submitted Search answers in these columns.
 
-An imported Results or Details calculation can use a rule to choose between a
+A Results or Details calculation brought in from CommCare HQ can use a rule to choose between a
 returned case and a submitted answer. On Android, a branch that uses the
 returned case can run. If the rule reaches for a submitted answer, Android
 stops the screen. Preview shows that stop when it reaches the same rule.

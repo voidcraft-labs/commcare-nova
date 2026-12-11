@@ -884,7 +884,7 @@ export function caseTypeChoiceRunConditionReason(
 	choice: CaseTypeChoice | undefined,
 ): string | undefined {
 	return choice?.reapplyPrimaryAtEnd || choice?.keepPrimaryGuardLabel
-		? "This imported case type choice runs every time the form is submitted."
+		? "This case type choice, brought in from CommCare HQ, runs every time the form is submitted."
 		: undefined;
 }
 
