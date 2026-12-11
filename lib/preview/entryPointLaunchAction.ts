@@ -137,6 +137,12 @@ const endpointDraftChanged = {
 	reason: "arguments-changed",
 } as const;
 
+/** The edit did not reach the draft: the panel keeps the cases it lists. */
+const endpointEditFailed = {
+	kind: "refused",
+	message: "We could not update these cases. Try again.",
+} as const;
+
 function caseArgumentAudience(
 	context: Extract<AuthorizedPreviewContext, { kind: "ready" }>,
 	doc: BlueprintDoc,
@@ -160,7 +166,9 @@ export async function updateEndpointCaseArgumentsAction(
 	input: z.input<typeof endpointArgumentEdit>,
 ) {
 	const parsed = endpointArgumentEdit.safeParse(input);
-	if (!parsed.success) return endpointDraftChanged;
+	/* A request this panel cannot have sent says nothing about the draft: the
+	 * cases it lists stay. */
+	if (!parsed.success) return endpointEditFailed;
 	const args = parsed.data;
 	try {
 		const context = await resolveAuthorizedPreviewContext({
@@ -170,8 +178,14 @@ export async function updateEndpointCaseArgumentsAction(
 			loadBlueprint: true,
 			device: args.device,
 		});
+		if (context.kind === "unauthenticated")
+			return {
+				kind: "refused",
+				message: "Sign in to choose cases for this entry point.",
+			} as const;
+		if (context.kind !== "ready")
+			return { kind: "refused", message: context.message } as const;
 		if (
-			context.kind !== "ready" ||
 			!context.blueprint ||
 			!context.sessionId ||
 			context.baseSeq !== args.expectedSeq ||
@@ -215,11 +229,17 @@ export async function updateEndpointCaseArgumentsAction(
 				}
 			: endpointDraftChanged;
 	} catch (error) {
-		if (!(error instanceof AppAccessError))
-			reportUnexpectedActionError("updateEndpointCaseArguments", error, {
-				appId: args.appId,
-			});
-		return endpointDraftChanged;
+		/* A failure that rolled the edit back leaves the draft as the panel
+		 * holds it, so the listed cases stay and the edit can be tried again. */
+		if (error instanceof AppAccessError)
+			return {
+				kind: "refused",
+				message: "App not found.",
+			} as const;
+		reportUnexpectedActionError("updateEndpointCaseArguments", error, {
+			appId: args.appId,
+		});
+		return endpointEditFailed;
 	}
 }
 
