@@ -8,6 +8,7 @@ import {
 	caseWriteKeyOf,
 	type Form,
 	linkKeepsSavedTargetId,
+	type OwnerAfterCreate,
 	operationCaseType,
 	orderedCaseOperations,
 	type Uuid,
@@ -722,6 +723,42 @@ function rebaseCaseOperationEdit(
 }
 
 /**
+ * The later owner `desired` saves, keeping what the author can't see of
+ * `current`'s: where CommCare HQ saved it (`nativeUpdate`), and the exact
+ * text of the case name's question (`keepOwnerTextAfterWrites`) only while
+ * the edit keeps the case name, the later owner's answer and a saved
+ * property. An edit that changes one of them asks for an ordinary later
+ * owner, which the commit gate admits where the kept text no longer can.
+ */
+function withLaterOwnerText(
+	current: {
+		readonly name?: unknown;
+		readonly ownerAfterCreate: OwnerAfterCreate;
+	},
+	desired: {
+		readonly name?: unknown;
+		readonly writes?: readonly unknown[];
+		readonly ownerAfterCreate: OwnerAfterCreate;
+	},
+): OwnerAfterCreate {
+	const kept = current.ownerAfterCreate;
+	const asked = desired.ownerAfterCreate;
+	const keepsText =
+		kept.keepOwnerTextAfterWrites === true &&
+		deepEqual(current.name, desired.name) &&
+		deepEqual(kept.value, asked.value) &&
+		(desired.writes?.length ?? 0) > 0;
+	const { keepOwnerTextAfterWrites: _asked, ...rest } = asked;
+	return {
+		...(kept.nativeUpdate !== undefined && {
+			nativeUpdate: kept.nativeUpdate,
+		}),
+		...rest,
+		...(keepsText && { keepOwnerTextAfterWrites: true as const }),
+	};
+}
+
+/**
  * Plan a full-shape edit against the current doc while retaining the
  * render/tool snapshot that defines the caller's actual intent.
  *
@@ -751,16 +788,14 @@ export function planCaseOperationUpdate(
 		desired.ownerAfterCreate !== undefined
 			? {
 					...desired,
-					ownerAfterCreate: {
-						...(current.ownerAfterCreate.nativeUpdate !== undefined && {
-							nativeUpdate: current.ownerAfterCreate.nativeUpdate,
-						}),
-						...(current.ownerAfterCreate.keepOwnerTextAfterWrites && {
-							keepOwnerTextAfterWrites:
-								current.ownerAfterCreate.keepOwnerTextAfterWrites,
-						}),
-						...desired.ownerAfterCreate,
-					},
+					ownerAfterCreate: withLaterOwnerText(
+						{ name: current.name, ownerAfterCreate: current.ownerAfterCreate },
+						{
+							name: desired.name,
+							writes: desired.writes,
+							ownerAfterCreate: desired.ownerAfterCreate,
+						},
+					),
 				}
 			: desired;
 	if (deepEqual(intentBase, normalizedDesired)) {

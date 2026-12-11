@@ -219,6 +219,161 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 		);
 	});
 
+	// A Save to Case change writes each guard as its own block after its
+	// block, and the guard writes the case's type: a later change that
+	// retypes the same case keeps its type only because it stands later.
+	it("finds a guard's type write beside another change's retype of the case", () => {
+		const RETYPE = testUuid("order-retype");
+		const doc = survey([
+			rootUpdate({
+				rename: term(literal("Root name")),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "root_change"],
+					fixedGuardTypes: { text: "household" },
+				},
+			}),
+			{
+				...rootUpdate({ retype: "patient" }),
+				uuid: RETYPE,
+				id: "root_retype",
+			} as CaseOperation,
+		]);
+		expect(kinds(doc)).toEqual([
+			{
+				kind: "same-order",
+				earlier: UPDATE,
+				later: RETYPE,
+				facets: ["case_type"],
+				acrossRows: false,
+			},
+		]);
+	});
+
+	// A rename with no saved guard type writes its case's own type back in
+	// its guard block. Ahead of a retype, the device and HQ both apply the
+	// retype after it, so nothing differs; after a retype, it puts the own
+	// type back, which the case then keeps.
+	it.each([
+		["ahead of", false],
+		["after", true],
+	])(
+		"finds an own-type guard %s another change's retype only where it puts the type back",
+		(_, afterRetype) => {
+			const RETYPE = testUuid("order-retype");
+			const rename = rootUpdate({
+				rename: term(literal("Root name")),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "root_change"],
+				},
+			});
+			const retype = {
+				...rootUpdate({ retype: "household" }),
+				uuid: RETYPE,
+				id: "root_retype",
+			} as CaseOperation;
+			const doc = survey(afterRetype ? [retype, rename] : [rename, retype]);
+			expect(kinds(doc)).toEqual(
+				afterRetype
+					? [
+							{
+								kind: "same-order",
+								earlier: RETYPE,
+								later: UPDATE,
+								facets: ["case_type"],
+								acrossRows: false,
+							},
+						]
+					: [],
+			);
+		},
+	);
+
+	// A fresh create at the form's root makes one case for the whole
+	// submission, so two repeated changes of it reach that one case in every
+	// row: the device keeps row 2's link where row 2's link-only change is
+	// skipped, while HQ applies every link-only change after every update.
+	it("finds repeated changes of a root create across rows", () => {
+		const LINK_ONLY = testUuid("order-link-only");
+		const link = {
+			identifier: "parent",
+			targetType: "visit",
+			target: { kind: "expression", expr: term(formField(MEMBER_NAME)) },
+			relationship: "child",
+		} as const;
+		const doc = survey([
+			keyedRepeatCreate({
+				forEach: undefined,
+				target: { kind: "new" },
+				name: term(literal("Household")),
+			}),
+			{
+				uuid: CHILD_UPDATE,
+				id: "member_note",
+				action: "update",
+				caseType: "visit",
+				forEach: { repeat: MEMBERS },
+				target: { kind: "op", opUuid: CREATE },
+				writes: [{ property: "note", value: term(formField(MEMBER_NAME)) }],
+				links: [link],
+			} as CaseOperation,
+			{
+				uuid: LINK_ONLY,
+				id: "member_link",
+				action: "update",
+				caseType: "visit",
+				forEach: { repeat: MEMBERS },
+				target: { kind: "op", opUuid: CREATE },
+				condition: eq(term(formField(MEMBER_NAME)), literal("Ana")),
+				links: [link],
+			} as CaseOperation,
+		]);
+		expect(kinds(doc)).toContainEqual({
+			kind: "after-sync",
+			earlier: LINK_ONLY,
+			later: CHILD_UPDATE,
+			facets: ["index:parent"],
+			acrossRows: true,
+		});
+	});
+
+	// A fresh create in the shared repeat makes a new case in each row, so
+	// a change in one row never reaches another row's case.
+	it("finds nothing across rows of a create made fresh in each row", () => {
+		const LINK_ONLY = testUuid("order-link-only");
+		const link = {
+			identifier: "parent",
+			targetType: "visit",
+			target: { kind: "expression", expr: term(formField(MEMBER_NAME)) },
+			relationship: "child",
+		} as const;
+		const doc = survey([
+			keyedRepeatCreate({ target: { kind: "new" } }),
+			{
+				uuid: CHILD_UPDATE,
+				id: "member_note",
+				action: "update",
+				caseType: "visit",
+				forEach: { repeat: MEMBERS },
+				target: { kind: "op", opUuid: CREATE },
+				writes: [{ property: "note", value: term(formField(MEMBER_NAME)) }],
+				links: [link],
+			} as CaseOperation,
+			{
+				uuid: LINK_ONLY,
+				id: "member_link",
+				action: "update",
+				caseType: "visit",
+				forEach: { repeat: MEMBERS },
+				target: { kind: "op", opUuid: CREATE },
+				condition: eq(term(formField(MEMBER_NAME)), literal("Ana")),
+				links: [link],
+			} as CaseOperation,
+		]);
+		expect(kinds(doc).filter(({ acrossRows }) => acrossRows)).toEqual([]);
+	});
+
 	it("finds an update before the fresh create that alone makes its case", () => {
 		const fresh = keyedRepeatCreate({
 			forEach: undefined,

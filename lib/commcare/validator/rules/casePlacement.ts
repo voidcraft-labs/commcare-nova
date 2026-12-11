@@ -151,7 +151,7 @@ function holdsOf(
 		holds.push({
 			subject: { kind: "own-close" },
 			operation: undefined,
-			placement: { kind: "save-to-case", path: ownClose.path },
+			placement: ownClose,
 		});
 	return holds;
 }

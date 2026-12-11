@@ -188,7 +188,7 @@ Document extraction permissions follow the side effect: preview/status `GET` nee
 
 ### Files chosen for a language
 
-`walkAuthoredAssetRefs` includes a question's label and help, a static choice, a menu, a form, a case list item and its Register action. Each reference identifies its carrier and, for an override, its language. A former language code can still supply a menu file in an existing installation. Keep that file in the same Project-scoped manifest, deletion and move checks. Two references to one asset share its bytes and budget. The author and worker projections resolve the files each role actually shows before displaying them.
+`walkAuthoredAssetRefs` includes a question's label and help, a static choice, a menu, a form, a case list item and its Register action, and a menu's saved Register files whether or not they are emitted today (a file the menu does not show now is marked `keptNotShown` and named as such; removing the block's form removes the block). Each reference identifies its carrier and, for an override, its language. A former language code can still supply a menu file in an existing installation. Keep that file in the same Project-scoped manifest, deletion and move checks. Two references to one asset share its bytes and budget. The author and worker projections resolve the files each role actually shows before displaying them.
 
 ### Delivery of media already in the Project
 

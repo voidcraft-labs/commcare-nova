@@ -231,6 +231,7 @@ import {
 	seedCustomCondition,
 	seedDefaultExpression,
 	typeCandidate,
+	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
 import {
@@ -323,7 +324,7 @@ function SearchInputPlatformNotes({
  *  or a non-canonical relation walk authored elsewhere (chat, MCP). */
 type BindingScope = "self" | "parent" | "custom";
 
-type TransitionFocus = "binding" | "type" | "match";
+type TransitionFocus = "binding" | "type" | "match" | "address";
 
 interface PendingInputTransition {
 	readonly source: SearchInputDef;
@@ -868,6 +869,20 @@ function VisibleSearchInputEditor({
 	};
 	const hiddenFieldRefusal = (candidate: VisibleSearchInputDef) =>
 		hiddenSearchFieldRefusal(candidate, hintSuppliesCaption(candidate));
+	function rebuild(
+		row: SimpleSearchInputDef,
+		patch: RowPatch,
+	): SimpleSearchInputDef;
+	function rebuild(
+		row: VisibleSearchInputDef,
+		patch: RowPatch,
+	): VisibleSearchInputDef;
+	function rebuild(
+		row: VisibleSearchInputDef,
+		patch: RowPatch,
+	): VisibleSearchInputDef {
+		return rebuildRow(row, patch, siblings);
+	}
 	const [pendingStandardReplacement, setPendingStandardReplacement] =
 		useState<PendingStandardReplacement | null>(null);
 	const [pendingInputTransition, setPendingInputTransition] =
@@ -977,14 +992,14 @@ function VisibleSearchInputEditor({
 		// A hidden text field searches the property of its own name.
 		const hiddenRefusal =
 			value.hidden === true
-				? hiddenFieldRefusal(rebuildRow(value, { name }))
+				? hiddenFieldRefusal(rebuild(value, { name }))
 				: undefined;
 		if (hiddenRefusal !== undefined) {
 			setNameRefusal(hiddenRefusal);
 			return;
 		}
 		setNameRefusal(null);
-		onChange(rebuildRow(value, { name }));
+		onChange(rebuild(value, { name }));
 	};
 	/* The reason a multiple-choice widget is withheld from this row, if any:
 	 * the same verdict the commit gate applies. */
@@ -1007,7 +1022,7 @@ function VisibleSearchInputEditor({
 		}
 		return refusals;
 	}, [platforms, value.type]);
-	const setLabel = (label: string) => onChange(rebuildRow(value, { label }));
+	const setLabel = (label: string) => onChange(rebuild(value, { label }));
 	const requestInputTransition = (
 		next: VisibleSearchInputDef,
 		focus: TransitionFocus,
@@ -1079,12 +1094,12 @@ function VisibleSearchInputEditor({
 			currentDefault === undefined ||
 			((type === "date-range") === (value.type === "date-range") &&
 				defaultFits(
-					rebuildRow(value, {
+					rebuild(value, {
 						type,
 						...(options === undefined ? {} : { options }),
 					}),
 				));
-		const next = rebuildRow(value, {
+		const next = rebuild(value, {
 			type,
 			...(options === undefined ? {} : { options }),
 			...(keepMode ? {} : { mode: undefined }),
@@ -1112,15 +1127,15 @@ function VisibleSearchInputEditor({
 		applyType(type);
 	};
 	const setDefault = (next: Expression | undefined) =>
-		onChange(rebuildRow(value, { default: next }));
+		onChange(rebuild(value, { default: next }));
 	const setHint = (hint: string) =>
-		onChange(rebuildRow(value, { hint: hint === "" ? undefined : hint }));
+		onChange(rebuild(value, { hint: hint === "" ? undefined : hint }));
 	const setRequired = (required: SearchInputRequired | undefined) =>
-		onChange(rebuildRow(value, { required }));
+		onChange(rebuild(value, { required }));
 	const setValidation = (validation: SearchInputValidation | undefined) =>
-		onChange(rebuildRow(value, { validation }));
+		onChange(rebuild(value, { validation }));
 	const setOptions = (options: LookupOptionsSource) =>
-		onChange(rebuildRow(value, { options }));
+		onChange(rebuild(value, { options }));
 
 	// ── Simple-arm mutators ──
 
@@ -1223,19 +1238,16 @@ function VisibleSearchInputEditor({
 			}
 		}
 		const currentDefault = searchInputDefault(value);
-		if (
-			currentDefault !== undefined &&
-			!defaultFits(rebuildRow(value, patch))
-		) {
+		if (currentDefault !== undefined && !defaultFits(rebuild(value, patch))) {
 			patch.default = undefined;
 		}
 
-		const bound = rebuildRow(value, patch);
+		const bound = rebuild(value, patch);
 		// A hidden text field that no longer searches the property of its own
 		// name can't stay hidden: the transition says Web Apps will show it.
 		const next =
 			bound.hidden === true && hiddenFieldRefusal(bound) !== undefined
-				? rebuildRow(bound, { hidden: undefined })
+				? rebuild(bound, { hidden: undefined })
 				: bound;
 		const targetLabel =
 			propertyDef === undefined
@@ -1254,7 +1266,7 @@ function VisibleSearchInputEditor({
 		// widget in the same row replacement instead of saving a date+range
 		// combination that Preview and CommCare interpret differently.
 		if (kind === "range" && value.type !== "date-range") {
-			const next = rebuildRow(value, {
+			const next = rebuild(value, {
 				type: "date-range",
 				mode: undefined,
 				default: undefined,
@@ -1266,7 +1278,7 @@ function VisibleSearchInputEditor({
 			kind === DEFAULT_SEARCH_MODE_KIND[value.type]
 				? undefined
 				: buildMode(kind);
-		onChange(rebuildRow(value, { mode }));
+		onChange(rebuild(value, { mode }));
 	};
 
 	// ── Match-picker arm conversion ──
@@ -1411,7 +1423,8 @@ function VisibleSearchInputEditor({
 			withSearchForBlankItCanCarry(
 				keepDefault
 					? withDefault
-					: rebuildRow(withDefault, { default: undefined }),
+					: rebuild(withDefault, { default: undefined }),
+				siblings,
 			);
 		const resultingMode = effectiveModeKind(next);
 		const targetPropertyLabel = propertyDisplayLabel(propertyDef, projectProse);
@@ -1499,10 +1512,35 @@ function VisibleSearchInputEditor({
 						receiver={value.addressReceiver}
 						review={addressRemovalReview}
 						onChange={(addressReceiver) => {
-							const { addressReceiver: _previous, ...input } = value;
-							onChange({
-								...input,
-								...(addressReceiver === undefined ? {} : { addressReceiver }),
+							const { row: next, searchForBlankRemoved } = withAddressReceiver(
+								value,
+								addressReceiver,
+								siblings,
+							);
+							if (!searchForBlankRemoved) {
+								onChange(next);
+								return;
+							}
+							// A picker ticks a hidden field's search for blank, which
+							// this field's search can't carry: name the change first.
+							const reason =
+								value.kind === "simple"
+									? searchForBlankRefusal(
+											{ ...value, addressReceiver },
+											siblings,
+										)
+									: undefined;
+							transitionFocusRef.current = "address";
+							setPendingInputTransition({
+								source: value,
+								next,
+								focus: "address",
+								title: "Fill this field from the address?",
+								description: [
+									"Also find blank will be turned off, because the address picker ticks it on this hidden field.",
+									...(reason === undefined ? [] : [reason]),
+									"You can undo this change.",
+								].join(" "),
 							});
 						}}
 					/>
@@ -1561,7 +1599,7 @@ function VisibleSearchInputEditor({
 						<SearchChoiceSourceEditor
 							slot={inputSlot("search_input_options")}
 							candidateForSource={(options) =>
-								rebuildRow(value, { type: pendingChoiceType, options })
+								rebuild(value, { type: pendingChoiceType, options })
 							}
 							value={undefined}
 							caseTypes={caseTypes}
@@ -1596,15 +1634,13 @@ function VisibleSearchInputEditor({
 								moduleUuid={moduleUuid}
 								value={value}
 								source={value.options}
-								onChange={(options) => onChange(rebuildRow(value, { options }))}
+								onChange={(options) => onChange(rebuild(value, { options }))}
 							/>
 						) : (
 							<>
 								<SearchChoiceSourceEditor
 									slot={inputSlot("search_input_options")}
-									candidateForSource={(options) =>
-										rebuildRow(value, { options })
-									}
+									candidateForSource={(options) => rebuild(value, { options })}
 									value={searchInputOptions(value)}
 									caseTypes={caseTypes}
 									userProperties={userProperties}
@@ -1617,7 +1653,7 @@ function VisibleSearchInputEditor({
 									<UseCalculatedSearchChoices
 										source={value.options}
 										onChange={(options) =>
-											onChange(rebuildRow(value, { options }))
+											onChange(rebuild(value, { options }))
 										}
 									/>
 								) : null}
@@ -1688,7 +1724,7 @@ function VisibleSearchInputEditor({
 							checked={value.matching === "project-space"}
 							onChange={(enabled) =>
 								onChange(
-									rebuildRow(value, {
+									rebuild(value, {
 										matching: enabled ? "project-space" : undefined,
 									}),
 								)
@@ -1702,7 +1738,7 @@ function VisibleSearchInputEditor({
 					checked={value.hidden === true}
 					onChange={(enabled) =>
 						onChange(
-							rebuildRow(value, {
+							rebuild(value, {
 								hidden: enabled ? true : undefined,
 							}),
 						)
@@ -1715,14 +1751,14 @@ function VisibleSearchInputEditor({
 				{(value.allowBlank === true ||
 					(value.kind === "simple" &&
 						value.hidden !== true &&
-						searchForBlankRefusal(value) === undefined)) && (
+						searchForBlankRefusal(value, siblings) === undefined)) && (
 					<ToggleRow
 						label="Also find blank"
 						description="In Web Apps, people can include cases where this is blank."
 						checked={value.allowBlank === true}
 						onChange={(enabled) =>
 							onChange(
-								rebuildRow(value, {
+								rebuild(value, {
 									allowBlank: enabled ? true : undefined,
 								}),
 							)
@@ -1928,7 +1964,9 @@ function VisibleSearchInputEditor({
 							? bindingTriggerRef
 							: transitionFocusRef.current === "match"
 								? matchTriggerRef
-								: typeTriggerRef
+								: transitionFocusRef.current === "address"
+									? undefined
+									: typeTriggerRef
 					}
 					className="text-left"
 				>
@@ -2682,17 +2720,22 @@ function visibleSlotsOf(value: VisibleSearchInputDef): {
 	};
 }
 
+/** `value` with `patch` applied. `inputs` is the menu's Search field list,
+ *  which says whether an address picker ticks a hidden field's box. */
 function rebuildRow(
 	value: SimpleSearchInputDef,
 	patch: RowPatch,
+	inputs: readonly SearchInputDef[],
 ): SimpleSearchInputDef;
 function rebuildRow(
 	value: VisibleSearchInputDef,
 	patch: RowPatch,
+	inputs: readonly SearchInputDef[],
 ): VisibleSearchInputDef;
 function rebuildRow(
 	value: VisibleSearchInputDef,
 	patch: RowPatch,
+	inputs: readonly SearchInputDef[],
 ): VisibleSearchInputDef {
 	const type = patch.type ?? value.type;
 	const name = patch.name ?? value.name;
@@ -2767,14 +2810,19 @@ function rebuildRow(
 		// in the same edit, so the edit never makes the field refused.
 		if (
 			visible.allowBlank === true &&
-			searchForBlankRefusal({
-				name,
-				property,
-				via,
-				type,
-				mode: type === "date-range" ? { kind: "range" } : mode,
-				...native,
-			}) !== undefined
+			searchForBlankRefusal(
+				{
+					name,
+					property,
+					via,
+					type,
+					mode: type === "date-range" ? { kind: "range" } : mode,
+					...native,
+					...(hidden === true && { hidden }),
+					...(addressReceiver !== undefined && { addressReceiver }),
+				},
+				inputs,
+			) !== undefined
 		)
 			delete (visible as { allowBlank?: true }).allowBlank;
 		if (type === "date-range") {

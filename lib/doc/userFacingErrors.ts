@@ -1033,6 +1033,29 @@ function menuFormSourceLine(e: ValidationError): string {
 	}
 }
 
+/** Each cause `laterOwnerIneligibility` names, finishing "Changing the owner
+ * after creation works only". */
+const LATER_OWNER_CAUSE: Readonly<Record<string, string>> = {
+	create: "on a new case this change creates. You can remove the owner change.",
+	survey:
+		"in a survey form. You can remove the owner change, or make this form a survey.",
+	"only-change":
+		"when making this case is the form's only case change. You can remove the owner change, or the form's other case changes.",
+	repeat:
+		"on a case the form makes once, outside a repeat. You can remove the owner change, or make the case outside the repeat.",
+	"case-id":
+		"on a case whose ID CommCare makes. You can remove the owner change, or the question or calculation that gives the case ID.",
+	condition:
+		"on a case the form always makes. You can remove the owner change, or the condition on making the case.",
+	close:
+		"on a case the form leaves open. You can remove the owner change, or the close.",
+	"case-type":
+		"on a case with one fixed case type. You can remove the owner change, or the chosen case type.",
+	"owner-setting":
+		"beside an initial owner the change always saves. You can remove the owner change, or the initial owner's condition and its only-when-changed setting.",
+	link: "on a case with no links. You can remove the owner change, or the case's links.",
+};
+
 const USER_MESSAGE_BY_CODE: Record<
 	UserFacingValidationCode,
 	UserMessageBuilder
@@ -2197,8 +2220,14 @@ const USER_MESSAGE_BY_CODE: Record<
 		switch (det(e, "reason", "")) {
 			case "missing-owner":
 				return "Choose the new owner before setting when to change it.";
-			case "worker-record":
-				return "A change to the worker's record keeps its owner. Remove the owner condition.";
+			case "keep-owner-text":
+				return "This owner change after creation keeps the exact text of the question the case name reads. That works while the question is a Text question outside any group and the change saves at least one property. You can choose another question for the owner change or for the case name.";
+			case "save-to-case":
+				return "This owner change after creation came from CommCare HQ's Save to Case, so it works only while this change stays a Save to Case change. You can remove the owner change.";
+			case "standalone-fresh-create": {
+				const cause = det(e, "cause", "");
+				return `Changing the owner after creation works only ${Object.hasOwn(LATER_OWNER_CAUSE, cause) ? LATER_OWNER_CAUSE[cause] : "on one new case a survey form makes as its only case change. You can remove the owner change."}`;
+			}
 			default:
 				return "Review the owner and when this case change saves it.";
 		}

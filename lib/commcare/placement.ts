@@ -1101,8 +1101,7 @@ function formInexpressibleHolds(
 		if (op.placement !== undefined)
 			check({ kind: "operation", operationUuid: op.uuid }, op.placement);
 	const ownClose = f.form.ownClosePlacement;
-	if (ownClose !== undefined)
-		check({ kind: "own-close" }, { kind: "save-to-case", path: ownClose.path });
+	if (ownClose !== undefined) check({ kind: "own-close" }, ownClose);
 	forms.set(formUuid, found);
 	return found;
 }

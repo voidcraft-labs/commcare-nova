@@ -950,6 +950,68 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 
 /** A block which closes is a close operation unless it also carries
  * a facet that only an update can represent. Plain property writes fit both. */
+/** Why a case change can't change its new case's owner after creating it,
+ * one cause per value, in the order {@link laterOwnerIneligibility} checks. */
+export type LaterOwnerIneligibility =
+	| "save-to-case"
+	| "create"
+	| "survey"
+	| "only-change"
+	| "repeat"
+	| "case-id"
+	| "condition"
+	| "close"
+	| "case-type"
+	| "owner-setting"
+	| "link";
+
+/** The first reason `operation` can't change its new case's owner after
+ * creating it, or `undefined` where it can. A later owner CommCare HQ saved
+ * in Save to Case (`nativeUpdate`) needs only to stay a Save to Case change;
+ * any other one works on the ordinary fresh root create alone. */
+export function laterOwnerIneligibility(
+	operation: CaseOperation,
+	formType: FormType,
+	singleOperation: boolean,
+): LaterOwnerIneligibility | undefined {
+	if (
+		operation.action === "create" &&
+		operation.ownerAfterCreate?.nativeUpdate !== undefined
+	)
+		return operation.placement?.kind === "save-to-case"
+			? undefined
+			: "save-to-case";
+	if (operation.action !== "create" || operation.target.kind !== "new")
+		return "create";
+	if (formType !== "survey") return "survey";
+	if (!singleOperation) return "only-change";
+	if (operation.forEach !== undefined) return "repeat";
+	if (
+		operation.target.idFrom !== undefined ||
+		operation.target.expr !== undefined
+	)
+		return "case-id";
+	if (operation.condition !== undefined) return "condition";
+	if (
+		operation.closeAfter !== undefined ||
+		operation.closeCondition !== undefined
+	)
+		return "close";
+	if (
+		operation.typeCalculation !== undefined ||
+		operation.typeChoice !== undefined ||
+		operation.typeExpression !== undefined
+	)
+		return "case-type";
+	if (
+		operation.ownerCondition !== undefined ||
+		operation.ownerOnlyIfChanged !== undefined
+	)
+		return "owner-setting";
+	if ((operation.links?.length ?? 0) > 0) return "link";
+	return undefined;
+}
+
 /** The ordinary fresh root create is the only case change whose block may
  * set an initial owner and then change it under a separate condition. */
 export function canSetOwnerAfterCreate(
@@ -957,28 +1019,8 @@ export function canSetOwnerAfterCreate(
 	formType: FormType,
 	singleOperation: boolean,
 ): boolean {
-	if (
-		operation.action === "create" &&
-		operation.ownerAfterCreate?.nativeUpdate !== undefined
-	)
-		return operation.placement?.kind === "save-to-case";
 	return (
-		formType === "survey" &&
-		singleOperation &&
-		operation.action === "create" &&
-		operation.target.kind === "new" &&
-		operation.target.idFrom === undefined &&
-		operation.target.expr === undefined &&
-		operation.forEach === undefined &&
-		operation.condition === undefined &&
-		operation.closeAfter === undefined &&
-		operation.closeCondition === undefined &&
-		operation.typeCalculation === undefined &&
-		operation.typeChoice === undefined &&
-		operation.typeExpression === undefined &&
-		operation.ownerCondition === undefined &&
-		operation.ownerOnlyIfChanged === undefined &&
-		(operation.links?.length ?? 0) === 0
+		laterOwnerIneligibility(operation, formType, singleOperation) === undefined
 	);
 }
 

@@ -5,7 +5,9 @@ import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import {
 	advancedSearchInputDef,
 	type CaseType,
+	type SearchAddressReceiver,
 	type SimpleSearchInputDef,
+	searchForBlankRefusal,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
@@ -31,6 +33,7 @@ import {
 	searchInputDecls,
 	seedCustomCondition,
 	typeCandidate,
+	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
 import { admittedWorkspace, commitWorkspace } from "./admittedWorkspace";
@@ -399,7 +402,7 @@ describe("search for blank across a Match change", () => {
 
 	it("keeps it on an exact match of the field's own property", () => {
 		const row = village({});
-		expect(withSearchForBlankItCanCarry(row)).toEqual({
+		expect(withSearchForBlankItCanCarry(row, [row])).toEqual({
 			row,
 			removed: false,
 		});
@@ -419,11 +422,101 @@ describe("search for blank across a Match change", () => {
 			),
 		],
 	])("turns it off for %s, and says so", (_label, row) => {
-		const { row: next, removed } = withSearchForBlankItCanCarry(row);
+		const { row: next, removed } = withSearchForBlankItCanCarry(row, [row]);
 		expect(removed).toBe(true);
 		expect(next.allowBlank).toBeUndefined();
 		const { allowBlank: _dropped, ...rest } = row;
 		expect(next).toEqual(rest);
+	});
+
+	// A hidden field searches for blank when an address picker's box ticks
+	// it; the Builder sees the menu's pickers as the gate does.
+	it("turns it off on a hidden field a picker ticks, which the gate refuses", () => {
+		const picker = {
+			kind: "address",
+			type: "address",
+			uuid: testUuid("blank-home"),
+			name: "home",
+			label: "Home",
+		} as const;
+		const row = simpleSearchInputDef(
+			testUuid("blank-owner"),
+			"owner_id",
+			"Owner",
+			"text",
+			"owner_id",
+			{
+				allowBlank: true,
+				hidden: true,
+				matching: "project-space",
+				addressReceiver: {
+					kind: "address-events",
+					subscriptions: [
+						{ before: "", event: { kind: "picker", source: picker.uuid } },
+					],
+					trailingSpace: "",
+					parts: ["city"],
+				},
+			},
+		);
+		const { allowBlank: _dropped, ...rest } = row;
+		expect(withSearchForBlankItCanCarry(row, [picker, row])).toEqual({
+			row: rest,
+			removed: true,
+		});
+	});
+});
+
+// Choosing an address picker for a hidden field makes the picker's box
+// tick the field's own search for blank. A field whose search can't carry
+// a blank (the owner, matched by the project space) loses Also find blank in
+// the same edit, and says so; one that can keeps it.
+describe("filling a hidden field from an address picker", () => {
+	const picker = {
+		kind: "address",
+		type: "address",
+		uuid: testUuid("fill-home"),
+		name: "home",
+		label: "Home",
+	} as const;
+	const receiver: SearchAddressReceiver = {
+		kind: "address",
+		source: picker.uuid,
+		parts: ["city"],
+	};
+	const hiddenRow = (name: string, matching?: "project-space") =>
+		simpleSearchInputDef(testUuid(`fill-${name}`), name, name, "text", name, {
+			allowBlank: true,
+			hidden: true,
+			...(matching !== undefined && { matching }),
+		});
+
+	it("turns Also find blank off where the field can't search for blank", () => {
+		const row = hiddenRow("owner_id", "project-space");
+		// Nothing ticks the box yet, so the row stands as it is.
+		expect(searchForBlankRefusal(row, [picker, row])).toBeUndefined();
+		const { row: next, searchForBlankRemoved } = withAddressReceiver(
+			row,
+			receiver,
+			[picker, row],
+		);
+		expect(searchForBlankRemoved).toBe(true);
+		expect(next.allowBlank).toBeUndefined();
+		expect(next.addressReceiver).toEqual(receiver);
+		// The gate asks this of the row only while it searches for blank.
+		if (next.kind !== "simple") throw new Error("The row stays simple.");
+		expect(searchForBlankRefusal(next, [picker, next])).toBeDefined();
+	});
+
+	it("keeps Also find blank where the field can search for blank", () => {
+		const row = hiddenRow("village");
+		const { row: next, searchForBlankRemoved } = withAddressReceiver(
+			row,
+			receiver,
+			[picker, row],
+		);
+		expect(searchForBlankRemoved).toBe(false);
+		expect(next).toEqual({ ...row, addressReceiver: receiver });
 	});
 });
 

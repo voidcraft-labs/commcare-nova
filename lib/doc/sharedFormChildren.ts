@@ -7,6 +7,7 @@ import {
 	NAMED_TILE_SLOTS,
 	savedFieldSortId,
 	snapshotTranslationUnits,
+	type TranslationUnitId,
 	translationUnitIdSchema,
 	type Uuid,
 } from "@/lib/domain";
@@ -186,7 +187,45 @@ export function initialSharedChild(
 		formOrder: { ...doc.formOrder, [route.uuid]: [] },
 	};
 	const original = localization.sourceLanguage;
+	// The copy's unit inventory, read again only when a source wording copied
+	// since it was read can change the unit asked for: its own wording, its
+	// base's, or a generated check that reads other units (the same rule the
+	// commit's translation admission uses). Reading it again per copied
+	// wording would walk the whole app once per unit.
+	const copiedSourceWording: Record<
+		string,
+		NonNullable<typeof localization.generatedSourceWording>[string]
+	> = {};
+	const copiedSinceRead = new Set<string>();
 	let snapshot = copied;
+	let units = snapshotTranslationUnits(snapshot);
+	const currentUnit = (unitId: TranslationUnitId) => {
+		if (copiedSinceRead.size > 0) {
+			const held = units.get(unitId);
+			const base = held?.generated?.base;
+			if (
+				held === undefined ||
+				copiedSinceRead.has(unitId) ||
+				(base !== undefined && copiedSinceRead.has(base)) ||
+				held.generated?.role === "promptValidation"
+			) {
+				snapshot = {
+					...copied,
+					localization: {
+						...localization,
+						generatedSourceWording: {
+							...(localization.generatedSourceWording ?? {}),
+							...copiedSourceWording,
+						},
+					},
+				};
+				units = snapshotTranslationUnits(snapshot);
+				copiedSinceRead.clear();
+			}
+		}
+		const raw = units.get(unitId);
+		return raw && wordingSourceUnit(snapshot, raw);
+	};
 	for (const language of [
 		original,
 		...localization.languageOrder.filter((tag) => tag !== original),
@@ -212,9 +251,9 @@ export function initialSharedChild(
 				const unitId = translationUnitIdSchema.parse(
 					after + unit.slice(before.length),
 				);
-				const raw = snapshotTranslationUnits(snapshot).get(unitId);
-				if (!raw) continue;
-				const { sourceFingerprint } = wordingSourceUnit(snapshot, raw);
+				const current = currentUnit(unitId);
+				if (!current) continue;
+				const { sourceFingerprint } = current;
 				// Keep a former draft and its worker fallback as stored. The
 				// copy can restore that history only on its inspected source
 				// and before any translation of the new unit has been saved.
@@ -234,16 +273,8 @@ export function initialSharedChild(
 					}),
 				});
 				if (language === original) {
-					snapshot = {
-						...snapshot,
-						localization: {
-							...localization,
-							generatedSourceWording: {
-								...(snapshot.localization?.generatedSourceWording ?? {}),
-								[unitId]: entry,
-							},
-						},
-					};
+					copiedSourceWording[unitId] = entry;
+					copiedSinceRead.add(unitId);
 				}
 				break;
 			}
