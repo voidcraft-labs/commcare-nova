@@ -2554,7 +2554,7 @@ function compileWithinDistance(
 	}
 	// The property's text is read once (`readOnce`): every path tests its
 	// shape first.
-	return readOnce("distance_property", savedText, (property) => {
+	return readOnce<SqlBool>("distance_property", savedText, (property) => {
 		const propText = property as AliasableExpression<string>;
 		const propLat = splitNumericComponent(propText, 1);
 		const propLon = splitNumericComponent(propText, 2);
