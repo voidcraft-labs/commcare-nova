@@ -90,6 +90,7 @@ import type { DraftField, ReadXForm } from "../xform";
 import { absolutePath } from "../xform/generated";
 import {
 	advancedCaseNameReads,
+	caseManagementReadingOrder,
 	claimParentIndicesAgainstSelections,
 	guardAdvancedKind,
 	listFormRulesPlace,
@@ -156,7 +157,7 @@ import {
  * this (`mintFields`), so they reach the draft in `writeCaseOperations`.
  */
 export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
-	for (const module of app.modules) {
+	for (const module of caseManagementReadingOrder(ctx, app.modules)) {
 		readAdvancedMenu(ctx, module);
 		for (const form of module.forms) {
 			if (form.xform === null) continue;
