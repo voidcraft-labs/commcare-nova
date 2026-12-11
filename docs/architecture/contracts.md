@@ -476,7 +476,7 @@ These decisions are closed unless the project owner explicitly reopens them.
   places the Details fields in a tile Web Apps draws; Android ignores it and
   shows the Details as ordinary rows
   (`menus-and-case-lists/long-detail-custom-tile-case-detail-laid-out-as-a-tile`).
-- **The HQ round trip ends at the app.** A change made in both CommCare HQ and
+- **What the HQ round trip leaves out.** A change made in both CommCare HQ and
   Nova is never merged field by field: the review lists both and the person
   keeps one whole version (`content/docs/publishing.mdx`). A lookup table or an
   organization CommCare HQ manages stays managed there: Nova refreshes its copy
