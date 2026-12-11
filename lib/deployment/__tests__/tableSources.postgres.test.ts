@@ -542,6 +542,61 @@ describe("Create a separate table", () => {
 		});
 	});
 
+	it("waits for an app-bound writer that holds a chosen app before taking Project state, so both finish", async () => {
+		const { copy } = await shared();
+		const review = await reviewSeparateTable(EDITOR_LOOKUP, copy.tableId);
+		if (!review.ok) throw new Error(review.message);
+		/* An app-bound lookup writer: the app row first, then Project state
+		 * (lib/lookup/CLAUDE.md § Valid writes). */
+		let holding!: () => void;
+		const held = new Promise<void>((resolve) => {
+			holding = resolve;
+		});
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const writer = h
+			.db()
+			.transaction()
+			.execute(async (tx) => {
+				await sql`SELECT id FROM apps WHERE id=${APP} FOR UPDATE`.execute(tx);
+				holding();
+				await released;
+				await sql`INSERT INTO lookup_project_state (project_id) VALUES (${PROJECT}) ON CONFLICT (project_id) DO NOTHING`.execute(
+					tx,
+				);
+				await sql`SELECT revision FROM lookup_project_state WHERE project_id=${PROJECT} FOR UPDATE`.execute(
+					tx,
+				);
+			});
+		let separating: ReturnType<typeof separateLookupTable> | undefined;
+		try {
+			await held;
+			separating = separateLookupTable(EDITOR_LOOKUP, copy.tableId, {
+				name: "Clinic facilities",
+				tag: "clinic_facilities",
+				appIds: [APP],
+				reviewDigest: review.review.reviewDigest,
+			});
+			await vi.waitFor(async () => {
+				const waiting = await sql<{ count: number }>`
+					SELECT count(*)::integer AS count FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock'
+				`.execute(h.db());
+				expect(waiting.rows[0]?.count).toBeGreaterThan(0);
+			});
+			release();
+			await writer;
+			const outcome = await separating;
+			expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
+		} finally {
+			release();
+			await writer.catch(() => undefined);
+			await separating?.catch(() => undefined);
+		}
+	});
+
 	it("changes nothing where another app started reading the table after the review, or for a viewer", async () => {
 		const { copy } = await shared();
 		const review = await reviewSeparateTable(EDITOR_LOOKUP, copy.tableId);
