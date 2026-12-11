@@ -103,6 +103,8 @@ export function placementIneligibilitySentence(
 			return "Its name now comes from a question in another repeat than the one it runs in.";
 		case "basic-property-name":
 			return "One case property needs Advanced Case Management to keep its name.";
+		case "reserved-property-name":
+			return "One of its saves uses a name Case Management keeps for a case's own information.";
 		case "write-condition":
 			return "One of its saves now has a condition of its own, which Case Management can't hold.";
 		case "links":

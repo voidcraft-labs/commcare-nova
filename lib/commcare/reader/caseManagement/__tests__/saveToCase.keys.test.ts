@@ -7,6 +7,11 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
+import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -219,6 +224,45 @@ it.each<WrittenKind>(["int", "decimal", "date", "datetime", "time"])(
 	},
 );
 
+// The reading marks the write (`CaseOperationWrite.reservedName`) exactly
+// where a case change of Nova's own couldn't save it, a question whose kind
+// gives no day, so the gate's verdict reads the document alone, and a write
+// Nova's emission prints reads back as it was: marked where it was marked,
+// unmarked where it was not.
+it.each<[WrittenKind, boolean]>([
+	["int", true],
+	["decimal", true],
+	["time", true],
+	["date", false],
+])(
+	"marks a Save to Case write of a %s question to date_opened only where Nova's own change can't save it (%s)",
+	async (kind, marked) => {
+		const result = await readWith("date_opened", WRITTEN, (xml) => xml, kind);
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const doc = result.draft.doc;
+		const written = (from: BlueprintDoc) =>
+			(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
+				(operation.writes ?? []).filter(
+					(write) => write.property === "date_opened",
+				),
+			);
+		expect(written(doc).map((write) => write.reservedName === true)).toEqual([
+			marked,
+		]);
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(written(back.draft.doc)).toEqual(written(doc));
+		expect(
+			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	},
+);
+
 it("keeps the empty relationship action Vellum saves beside a property named index", async () => {
 	const result = await readWith("index", WRITTEN, (xml) =>
 		xml.replace("</update>", "</update><index/>"),
@@ -263,6 +307,41 @@ describe("claims for Save to Case blocks", () => {
 			expect(
 				forms.some((xml) => xml.includes(`/photo/case/update/${key}"`)),
 			).toBe(true);
+		},
+	);
+
+	// A reserved leaf is held only on the write the reading marks, which no
+	// editor can add (`CaseOperationWrite.reservedName`): the gate admits the
+	// reading, its publish writes the leaf again, and the app read back from
+	// that publish holds the same marked write.
+	it.each([...reservedRows, "name"])(
+		"marks the saved %s leaf as held, admits it, and reads it back marked",
+		async (key) => {
+			const outcome = await readWith(key);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = outcome.draft.doc;
+			const written = (from: BlueprintDoc) =>
+				(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
+					(operation.writes ?? []).filter((write) => write.property === key),
+				);
+			expect(written(doc)).toEqual([
+				expect.objectContaining({ property: key, reservedName: true }),
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+			expect(back.defects).toEqual([]);
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(written(back.draft.doc)).toEqual(written(doc));
+			expect(
+				readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+			).toEqual([]);
 		},
 	);
 

@@ -47,8 +47,12 @@
  * The recorded opening day (`date_opened`) holds a day. A question a case
  * change of Nova's own saves there gives a date. A Save to Case block from
  * CommCare HQ's form builder saves any question there, and the rule holds
- * that write as written, as the write's own slot does
- * (`expression/context.ts::slotContext`, `savedScalar`): CommCare HQ's
+ * the write the reading marked (`CaseOperationWrite.reservedName`, set where
+ * the write would be refused unmarked, `caseOperations.ts::
+ * openingDayWriteNeedsMark`) as written, as the write's own slot does
+ * (`expression/context.ts::slotContext`, `savedScalar`). The mark is the
+ * document's own fact, never where a publish recorded the change is kept,
+ * so the same edit gets the same verdict before and after a publish. CommCare HQ's
  * server parses the value as an ISO 8601 date and refuses the submission
  * when it can't (`update_strategy.py::_convert_type_check_length`,
  * `PROPERTY_TYPE_MAPPING["opened_on"]`), and Core keeps only a calendar day
@@ -61,9 +65,11 @@ import {
 	CASE_OPENED_DAY_PROPERTY,
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
+	caseWriteKeyOf,
 	entryCaseWriteViews,
 	type FieldKind,
 	isWritableStandardCaseProperty,
+	sameCaseWriteKey,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -146,18 +152,26 @@ export function fieldKindMatchesPropertyType(
 				if (field === undefined) continue;
 				for (const view of views) {
 					if (view.slot === "owner" || view.fromLinkedRecord) continue;
+					const operation = form.caseOperations?.find(
+						(one) => one.uuid === view.operationUuid,
+					);
+					// A `date_opened` leaf the reading of a Save to Case block marked
+					// is held as the block saves it, whatever the question's kind.
 					if (
+						view.slot === "write" &&
 						view.property === CASE_OPENED_DAY_PROPERTY &&
-						form.caseOperations?.find(
-							(operation) => operation.uuid === view.operationUuid,
-						)?.placement?.kind === "save-to-case"
+						operation?.writes?.some(
+							(write) =>
+								write.reservedName === true &&
+								sameCaseWriteKey(caseWriteKeyOf(write), {
+									property: view.property,
+									...(view.via !== undefined && { via: view.via }),
+								}),
+						)
 					)
 						continue;
 					const key = encodeTupleKey(view.caseType, view.property);
 					const bucket = writersByTuple.get(key) ?? [];
-					const operation = form.caseOperations?.find(
-						(one) => one.uuid === view.operationUuid,
-					);
 					const severalTypes =
 						view.slot === "write" && view.via === undefined && operation
 							? severalTypesOfBlockWrites(

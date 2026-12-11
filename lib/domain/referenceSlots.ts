@@ -2688,6 +2688,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].writes[].fromLinkedRecord": "config",
 	"caseOperations[].writes[].nativeScalar": "config",
 	"caseOperations[].writes[].untypedAnswer": "config",
+	"caseOperations[].writes[].reservedName": "config",
 	"caseOperations[].writes[].requiresPresentAnswer": "config",
 	"caseOperations[].nameOnlyIfChanged": "config",
 	"caseOperations[].keepNameText": "config",

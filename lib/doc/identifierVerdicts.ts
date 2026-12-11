@@ -46,12 +46,13 @@ import {
 	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
 	type FreeNameOffer,
 	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
+	heldOnlyCaseWriteNameSentence,
 	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
+	isHeldOnlyCaseWriteName,
 	isReservedCaseOperationWrite,
-	isSavedFormReservedCaseUpdateProperty,
 	type Uuid,
 } from "@/lib/domain";
 import { formOfField } from "@/lib/domain/fieldForm";
@@ -523,15 +524,19 @@ const CASE_OPERATION_PROPERTY_OK: CaseOperationPropertyVerdict = { ok: true };
  * closing the case. `alreadyWritten` is the set this operation already
  * writes: one operation may not write the same property twice. A write
  * `throughIndex` saves to a case above the operation's own, whose name and
- * owner it may save (`CASE_FACETS_THROUGH_INDEX`). A Save to Case change
- * (`savedForm`) saves the reserved names other than its own facets as
- * written (`isSavedFormReservedCaseUpdateProperty`).
+ * owner it may save (`CASE_FACETS_THROUGH_INDEX`). A name CommCare keeps
+ * for a case's own information is saved only on a write an app brought in
+ * from CommCare HQ already holds (`isHeldOnlyCaseWriteName`), whose mark no
+ * editor can add: a caller that may be sending such a write back as it is
+ * (`mayBeHeld`, the case change tools' input) leaves it to the commit gate,
+ * which knows whether the write carries the mark; every other caller refuses
+ * it with the gate's own sentence (`heldOnlyCaseWriteNameSentence`).
  */
 export function caseOperationWritePropertyVerdict(
 	property: string,
 	alreadyWritten: ReadonlySet<string>,
 	throughIndex = false,
-	savedForm = false,
+	mayBeHeld = false,
 ): CaseOperationPropertyVerdict {
 	const trimmed = property.trim();
 	if (trimmed.length === 0) {
@@ -550,18 +555,17 @@ export function caseOperationWritePropertyVerdict(
 			code: "too_long",
 			userMessage: HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 		};
-	// An authored change refers to the display name as `case_name`; only a
-	// saved form's own update block can carry a `name` leaf. CommCare HQ
-	// saves that leaf as the case's name, which the change sets itself.
-	if (trimmed === CASE_DEVICE_NAME_PROPERTY)
+	if (isHeldOnlyCaseWriteName(trimmed) && !mayBeHeld)
 		return {
 			ok: false,
-			code: "invalid_case_property_name",
-			userMessage:
-				"CommCare HQ saves name as the case's name, which this change sets itself. You can set the case's name on this change, or choose another name for a property of your own.",
+			code:
+				trimmed === CASE_DEVICE_NAME_PROPERTY
+					? "invalid_case_property_name"
+					: "reserved",
+			userMessage: heldOnlyCaseWriteNameSentence(trimmed),
 		};
 	const authoredName = authoredCasePropertyNameSchema.safeParse(trimmed);
-	if (!authoredName.success) {
+	if (!authoredName.success && !isHeldOnlyCaseWriteName(trimmed)) {
 		return {
 			ok: false,
 			code: "invalid_case_property_name",
@@ -571,11 +575,11 @@ export function caseOperationWritePropertyVerdict(
 		};
 	}
 	if (
+		!isHeldOnlyCaseWriteName(trimmed) &&
 		isReservedCaseOperationWrite({
 			property: trimmed,
 			...(throughIndex && { via: [] }),
-		}) &&
-		!(savedForm && isSavedFormReservedCaseUpdateProperty(trimmed))
+		})
 	) {
 		return {
 			ok: false,

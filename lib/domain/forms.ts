@@ -667,6 +667,16 @@ export const caseOperationWriteSchema = z.strictObject({
 	nativeScalar: z.enum(["raw", "trimmed"]).optional(),
 	/** An untyped Case Management leaf copies the answer's actual scalar class. */
 	untypedAnswer: z.literal(true).optional(),
+	/**
+	 * A Save to Case leaf read from CommCare HQ whose name CommCare keeps for
+	 * a case's own information: a held-only name (`standardCaseProperties.ts::
+	 * isHeldOnlyCaseWriteName`), which the gate admits only with the mark, and
+	 * a `date_opened` leaf that saves what a case change of Nova's own can't
+	 * (`validator/rules/caseOperations.ts::openingDayWriteNeedsMark`), whose
+	 * value the mark holds as the block saves it. Only the reading sets it, and
+	 * no editor states it.
+	 */
+	reservedName: z.literal(true).optional(),
 });
 export type CaseOperationWrite = {
 	property: string;
@@ -678,6 +688,7 @@ export type CaseOperationWrite = {
 	requiresPresentAnswer?: true;
 	nativeScalar?: "raw" | "trimmed";
 	untypedAnswer?: true;
+	reservedName?: true;
 };
 
 /**

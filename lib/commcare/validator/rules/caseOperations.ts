@@ -35,9 +35,9 @@ import {
 } from "@/lib/doc/caseOperationOrder";
 import {
 	type BlueprintDoc,
-	CASE_DEVICE_NAME_PROPERTY,
 	CASE_FACET_OF_ONLY_IF_CHANGED,
 	CASE_LOADING_FORM_TYPES,
+	CASE_OPENED_DAY_PROPERTY,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
@@ -64,16 +64,17 @@ import {
 	formFieldSharesCreateKey,
 	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 	hasUpdateOnlyCaseFacets,
+	heldOnlyCaseWriteNameSentence,
 	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
 	isDeviceOnlySavedCaseUpdateProperty,
 	isFacetWriteThroughIndex,
+	isHeldOnlyCaseWriteName,
 	isParentUserWritePath,
 	isReservedCaseOperationWrite,
 	isSavedCasePropertySharingMetadata,
-	isSavedFormCustomCaseProperty,
 	isStandardCaseListProperty,
 	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
@@ -172,6 +173,7 @@ import {
 	type LookupTypeIndex,
 	semanticCheckErrors,
 } from "../lookupTypeContext";
+import { declaredTypeHolds } from "./fieldKindMatchesPropertyType";
 
 interface OperationFieldContext {
 	readonly dataType: ReturnType<typeof caseDataTypeForFieldKind>;
@@ -222,6 +224,12 @@ export type TargetInvalidReason =
  *  registration's own arm writes that another operation writes on the own
  *  case before the case is created (`ownCaseIndependenceFindings`). */
 export type CaseWriteDuplicateReason = "operation" | "own-case";
+
+/** The reasons `CASE_OPERATION_RESERVED_PROPERTY` gives in `details.reason`:
+ *  a name CommCare keeps for a case's own information that the reading did
+ *  not mark (`held-only`, `isHeldOnlyCaseWriteName`), or one of the change's
+ *  own facets (`facet`). */
+export type ReservedPropertyReason = "held-only" | "facet";
 
 /** The reasons `CASE_OPERATION_TARGET_TYPE_MISMATCH` gives in `details.reason`:
  *  `type-change` where the type the case holds there is one a change of the
@@ -1336,7 +1344,8 @@ function validateLinks(
 			validateCaseType(ctx, operation, link.targetType, errors);
 		if (
 			link.keepTargetId &&
-			(operation.placement?.kind !== "save-to-case" ||
+			(placementsOfForm().placements.get(operation.uuid)?.placement.kind !==
+				"save-to-case" ||
 				(link.target?.kind !== "expression" &&
 					link.target?.kind !== "op" &&
 					link.target?.kind !== "session" &&
@@ -1619,7 +1628,7 @@ function validateWrites(
 			validateWriteProperty(
 				ctx,
 				operation,
-				write.property,
+				write,
 				reached,
 				// A field's answer saved as it is declares the property it saves
 				// to. A calculated destination can also declare its property on
@@ -1628,28 +1637,40 @@ function validateWrites(
 					((computesCaseType || findsTypeById) && write.via === undefined),
 				errors,
 			);
-		// The name and owner of a case above are writes through `via`
+		// A name CommCare keeps for a case's own information is saved only
+		// where the reading marked it (`heldReservedWrite`), whether or not a
+		// publish has recorded where the change is kept. The name and owner of
+		// a case above are writes through `via`
 		// (`standardCaseProperties.ts::CASE_FACETS_THROUGH_INDEX`); the own
 		// case's are the operation's facets.
-		if (
-			!workerRecord &&
-			((isReservedCaseOperationWrite(write) &&
-				!(
-					operation.placement?.kind === "save-to-case" &&
-					(isSavedFormCustomCaseProperty(write.property) ||
-						isDeviceOnlySavedCaseUpdateProperty(write.property))
-				)) ||
-				(write.property === CASE_DEVICE_NAME_PROPERTY &&
-					operation.placement?.kind !== "save-to-case"))
-		) {
-			errors.push(
-				opError(
-					ctx,
-					operation,
-					"CASE_OPERATION_RESERVED_PROPERTY",
-					`Case property "${write.property}" is reserved; use the operation's dedicated facet instead.`,
-				),
-			);
+		if (!workerRecord) {
+			if (isHeldOnlyCaseWriteName(write.property)) {
+				if (!heldReservedWrite(ctx, operation, write))
+					errors.push(
+						opError(
+							ctx,
+							operation,
+							"CASE_OPERATION_RESERVED_PROPERTY",
+							heldOnlyCaseWriteNameSentence(write.property),
+							{
+								property: write.property,
+								reason: "held-only" satisfies ReservedPropertyReason,
+							},
+						),
+					);
+			} else if (isReservedCaseOperationWrite(write))
+				errors.push(
+					opError(
+						ctx,
+						operation,
+						"CASE_OPERATION_RESERVED_PROPERTY",
+						`"${write.property}" is set by this change itself, not saved as a property. You can set it on the change instead.`,
+						{
+							property: write.property,
+							reason: "facet" satisfies ReservedPropertyReason,
+						},
+					),
+				);
 		}
 		const read = caseWriteValueField(write.value);
 		if (write.untypedAnswer) {
@@ -1798,11 +1819,19 @@ function fieldJudgesItsOwnType(
 function validateWriteProperty(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
-	property: string,
+	write: CaseOperationWrite,
 	destination: string,
 	writerDeclares: boolean,
 	errors: ValidationError[],
 ): void {
+	const property = write.property;
+	// The reserved-name finding (`validateWrites`) says why an unmarked write
+	// of such a name can't be saved; whether it is declared is no second cause.
+	if (
+		isHeldOnlyCaseWriteName(property) &&
+		!heldReservedWrite(ctx, operation, write)
+	)
+		return;
 	const declared =
 		writerDeclares ||
 		(ctx.doc.caseTypes ?? [])
@@ -1824,9 +1853,9 @@ function validateWriteProperty(
 		!invalidPropertyFormat &&
 		(declared === true ||
 			isWritableStandardCaseOperationProperty(property) ||
-			(operation.placement?.kind === "save-to-case" &&
-				(isDeviceOnlySavedCaseUpdateProperty(property) ||
-					isSavedCasePropertySharingMetadata(property))))
+			((isDeviceOnlySavedCaseUpdateProperty(property) ||
+				isSavedCasePropertySharingMetadata(property)) &&
+				heldReservedWrite(ctx, operation, write)))
 	)
 		return;
 	errors.push(
@@ -1854,8 +1883,8 @@ function validateWorkerRecordProperty(
 	const location = { property: write.property, caseType: USERCASE_CASE_TYPE };
 	if (
 		workerRecordWriteNameAllowed(write.property) ||
-		(operation.placement?.kind === "save-to-case" &&
-			isSavedCasePropertySharingMetadata(write.property))
+		(isSavedCasePropertySharingMetadata(write.property) &&
+			heldReservedWrite(ctx, operation, write))
 	)
 		return;
 	errors.push(
@@ -1863,9 +1892,32 @@ function validateWorkerRecordProperty(
 			ctx,
 			operation,
 			"CASE_OPERATION_UNKNOWN_PROPERTY",
-			`“${operation.id}” in “${ctx.form.name}” cannot save to "${write.property}" on the worker's record. Choose a valid case property name.`,
+			isSavedCasePropertySharingMetadata(write.property)
+				? `“${operation.id}” in “${ctx.form.name}” can't save "${write.property}" on the worker's record. ${heldOnlyCaseWriteNameSentence(write.property)}`
+				: `“${operation.id}” in “${ctx.form.name}” cannot save to "${write.property}" on the worker's record. Choose a valid case property name.`,
 			location,
 		),
+	);
+}
+
+/**
+ * Whether `write` is a Save to Case leaf of a name CommCare keeps for a
+ * case's own information (`isHeldOnlyCaseWriteName`) that an app brought in
+ * from CommCare HQ saves: the reading marked it (`reservedName`), which no
+ * editor can, and the change is still written as a Save to Case block,
+ * the only place either runtime keeps the leaf as written. Where a publish
+ * recorded the change's place is no part of it.
+ */
+function heldReservedWrite(
+	ctx: OperationRuleContext,
+	operation: CaseOperation,
+	write: CaseOperationWrite,
+): boolean {
+	return (
+		write.reservedName === true &&
+		isHeldOnlyCaseWriteName(write.property) &&
+		planPlacements(ctx.doc, ctx.formUuid).placements.get(operation.uuid)
+			?.placement.kind === "save-to-case"
 	);
 }
 
@@ -2462,7 +2514,8 @@ function workerRecordFindings(
 			continue;
 		}
 		const index =
-			operation.placement?.kind === "advanced"
+			planPlacements(ctx.doc, ctx.formUuid).placements.get(operation.uuid)
+				?.placement.kind === "advanced"
 				? chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target)
 				: undefined;
 		const selectsWorker =
@@ -2624,7 +2677,8 @@ function validateCreateTypeChoice(
 			(choice.reapplyPrimaryAtEnd ||
 				ctx.form.type !== "survey" ||
 				operation.forEach !== undefined ||
-				operation.placement?.kind !== "save-to-case")) ||
+				planPlacements(ctx.doc, ctx.formUuid).placements.get(operation.uuid)
+					?.placement.kind !== "save-to-case")) ||
 		choice.otherwise === operation.caseType ||
 		operation.target.kind !== "new" ||
 		operation.target.idFrom !== undefined ||
@@ -3139,6 +3193,112 @@ function operationSlot(
 	};
 }
 
+/**
+ * The type errors a slot's check gives. Whether a field's answer fits the
+ * property it saves to is the field's own rule
+ * (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, `FIELD_KIND_WRITERS_DISAGREE`,
+ * `HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), which names the field; the same
+ * refusal is not said again at the operation that saves it.
+ */
+function slotTypeErrors(
+	result: ReturnType<typeof checkExpression>,
+	fieldOwnsAssignment: boolean | undefined,
+): ReturnType<typeof semanticCheckErrors> {
+	return semanticCheckErrors(result).filter(
+		(error) =>
+			!(
+				fieldOwnsAssignment === true &&
+				error.code === "expected-value" &&
+				error.path.length === 0 &&
+				(error.reason === undefined || error.reason === "clock-lost")
+			),
+	);
+}
+
+/**
+ * Whether the reading of a Save to Case block holds its write of the
+ * recorded opening day only by marking it (`CaseOperationWrite.reservedName`):
+ * unmarked, the write would be refused, either because its question's kind
+ * gives no day (`fieldKindMatchesPropertyType`) or because its value is no
+ * day where the marked slot takes any value (`expression/context.ts::
+ * slotContext`, `savedScalar`). A case change of Nova's own saves a day
+ * there, so a write Nova's emission prints reads back unmarked, and the
+ * mark stands exactly where CommCare HQ's form builder saved what Nova's
+ * own authoring doesn't.
+ */
+export function openingDayWriteNeedsMark(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operation: CaseOperation,
+	write: CaseOperationWrite,
+	lookupTables: LookupTypeIndex = new Map(),
+): boolean {
+	if (write.property !== CASE_OPENED_DAY_PROPERTY) return false;
+	const read = caseWriteValueField(write.value);
+	const field =
+		read === undefined || read.link ? undefined : doc.fields[read.field];
+	const given =
+		field === undefined || field.kind === "hidden"
+			? undefined
+			: caseDataTypeForFieldKind(field.kind);
+	if (given !== undefined && !declaredTypeHolds(given, "date")) return true;
+	const fieldOwnsAssignment = field?.kind === "hidden" || given !== undefined;
+	const errors = (marked: boolean): number => {
+		const form = doc.forms[formUuid];
+		if (form === undefined) return 0;
+		const judged: BlueprintDoc = {
+			...doc,
+			forms: {
+				...doc.forms,
+				[formUuid]: {
+					...form,
+					caseOperations: (form.caseOperations ?? []).map((candidate) =>
+						candidate.uuid !== operation.uuid
+							? candidate
+							: {
+									...candidate,
+									writes: (candidate.writes ?? []).map((one) => {
+										if (
+											!sameCaseWriteKey(
+												caseWriteKeyOf(one),
+												caseWriteKeyOf(write),
+											)
+										)
+											return one;
+										const { reservedName: _held, ...unmarked } = one;
+										return marked
+											? { ...unmarked, reservedName: true as const }
+											: unmarked;
+									}),
+								},
+					),
+				},
+			},
+		};
+		const typeContext = slotContext(
+			judged,
+			{
+				entity: "form",
+				uuid: formUuid,
+				slot: "case_operation_write_value",
+				member: {
+					operationUuid: operation.uuid,
+					property: write.property,
+					...(write.via !== undefined && { via: write.via }),
+				},
+			},
+			lookupTables,
+		);
+		return typeContext === undefined
+			? 0
+			: slotTypeErrors(
+					checkExpression(write.value, typeContext),
+					fieldOwnsAssignment,
+				).length;
+	};
+	return errors(false) > errors(true);
+}
+
 function validateExpressionSlot(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -3160,19 +3320,7 @@ function validateExpressionSlot(
 		return;
 	}
 	const result = checkExpression(expression, typeContext);
-	// Whether a field's answer fits the property it saves to is the field's
-	// own rule (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`, `FIELD_KIND_WRITERS_DISAGREE`,
-	// `HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), which names the field; the same
-	// refusal is not said again here at the operation that saves it.
-	const typeErrors = semanticCheckErrors(result).filter(
-		(error) =>
-			!(
-				options.fieldOwnsAssignment === true &&
-				error.code === "expected-value" &&
-				error.path.length === 0 &&
-				(error.reason === undefined || error.reason === "clock-lost")
-			),
-	);
+	const typeErrors = slotTypeErrors(result, options.fieldOwnsAssignment);
 	if (typeErrors.length > 0)
 		errors.push(
 			opError(

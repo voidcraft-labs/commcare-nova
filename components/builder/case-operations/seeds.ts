@@ -31,7 +31,6 @@ import {
 	type CasePropertyDataType,
 	type CaseTarget,
 	humanizeId,
-	isSavedFormReservedCaseUpdateProperty,
 	proseText,
 	type TargetedCaseOperation,
 	USERCASE_CASE_TYPE,
@@ -194,15 +193,13 @@ export function seedCaseOperationWrite(
  * `date`), so Date opened is offered as a date whatever type the catalog
  * stores, and offered where the catalog leaves it out. The worker's own
  * record offers the names its record can hold; any other case type leaves
- * out the properties the change's own settings save, and outside a Save to
- * Case change (`savedForm`) the names the gate reserves for a case's own
- * facts, which a Save to Case change saves as written
- * (`isSavedFormReservedCaseUpdateProperty`).
+ * out the properties the change's own settings save and the names the gate
+ * reserves for a case's own facts, which only a write brought in from
+ * CommCare HQ saves (`isHeldOnlyCaseWriteName`).
  */
 export function writePickerProperties(
 	caseType: { readonly properties: readonly CaseProperty[] } | undefined,
 	workerRecord: boolean,
-	savedForm = false,
 ): readonly CaseProperty[] {
 	const properties = caseType?.properties ?? [];
 	if (workerRecord)
@@ -226,9 +223,7 @@ export function writePickerProperties(
 					property === opened ? { ...property, data_type: "date" } : property,
 				);
 	return offered.filter(
-		(property) =>
-			!isReservedCaseOperationProperty(property.name) ||
-			(savedForm && isSavedFormReservedCaseUpdateProperty(property.name)),
+		(property) => !isReservedCaseOperationProperty(property.name),
 	);
 }
 

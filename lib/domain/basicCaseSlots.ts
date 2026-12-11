@@ -63,6 +63,7 @@ import type {
 	SaveToCasePlacement,
 } from "./placements";
 import { isDeeplySettled, isSettled } from "./settled";
+import { isHeldOnlyCaseWriteName } from "./standardCaseProperties";
 import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 
@@ -739,6 +740,23 @@ function writesCasePropertyBasicWorkerCannotRead(
 	);
 }
 
+/**
+ * Whether a write saves a name Case Management can't save as a leaf of that
+ * name (`standardCaseProperties.ts::isHeldOnlyCaseWriteName`, held only where
+ * the reading of a Save to Case block marked it): CommCare HQ's build refuses
+ * a reserved word among a form's case updates, its own case's, its subcases'
+ * and the worker's record's alike
+ * (`app_manager/helpers/validators.py::IndexedFormBaseValidator.
+ * check_case_properties` over `FormActions.all_property_names`), and writes
+ * an update named `name` as the case's name
+ * (`app_manager/xform.py::XFormCaseBlock.add_case_updates`).
+ */
+function writesHeldOnlyCaseWriteName(operation: CaseOperation): boolean {
+	return (operation.writes ?? []).some(({ property }) =>
+		isHeldOnlyCaseWriteName(property),
+	);
+}
+
 export const SUBJECT_CANNOT_HOLD: PlacementIneligibility = { reason: "scope" };
 
 export function ownSlotReasons(
@@ -762,6 +780,8 @@ export function ownSlotReasons(
 	// flag the primary mapping's spelling and still keep it on save.
 	if (writesCasePropertyBasicWorkerCannotRead(operation))
 		reasons.push({ reason: "basic-property-name" });
+	if (writesHeldOnlyCaseWriteName(operation))
+		reasons.push({ reason: "reserved-property-name" });
 	if ((operation.links ?? []).length > 0) reasons.push({ reason: "links" });
 	if (f.registration) {
 		reasons.push(
@@ -818,6 +838,8 @@ export function usercaseSlotReasons(
 		reasons.push({ reason: "write-condition" });
 	if (writesCasePropertyBasicWorkerCannotRead(operation))
 		reasons.push({ reason: "basic-property-name" });
+	if (writesHeldOnlyCaseWriteName(operation))
+		reasons.push({ reason: "reserved-property-name" });
 	return reasons;
 }
 
@@ -888,6 +910,8 @@ export function subcaseReasons(
 		reasons.push({ reason: "write-condition" });
 	if (writesCasePropertyBasicWorkerCannotRead(operation))
 		reasons.push({ reason: "basic-property-name" });
+	if (writesHeldOnlyCaseWriteName(operation))
+		reasons.push({ reason: "reserved-property-name" });
 	const heldInactive =
 		operation.condition?.kind === "match-none" &&
 		operation.placement?.kind === "basic" &&

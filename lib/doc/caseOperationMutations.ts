@@ -353,6 +353,9 @@ export function caseOperationChangesForUpdate(
 		if (prior.untypedAnswer !== write.untypedAnswer) {
 			writePatch.untypedAnswer = write.untypedAnswer ?? null;
 		}
+		if (prior.reservedName !== write.reservedName) {
+			writePatch.reservedName = write.reservedName ?? null;
+		}
 		// A new value that is no direct question read drops the requirement
 		// unless the patch names it (`settleCaseWriteEdit`).
 		if (

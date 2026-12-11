@@ -1264,7 +1264,13 @@ describe("engine → builder → executor acceptance", () => {
 						path: ["nova_operations", "record_date"],
 					},
 					writes: [
-						{ property: "date_opened", value: term(formField(note)) },
+						// A text question saved to the opening day is held only as the
+						// reading of CommCare HQ's Save to Case block marks it.
+						{
+							property: "date_opened",
+							reservedName: true,
+							value: term(formField(note)),
+						},
 						{ property: "op_status", value: term(literal("Reviewed")) },
 					],
 				},
@@ -1423,18 +1429,42 @@ describe("engine → builder → executor acceptance", () => {
 						path: ["nova_operations", "record_name"],
 					},
 					...(rename && { rename: term(literal("Device name")) }),
+					// Each reserved leaf is one a reading of CommCare HQ's Save to
+					// Case block marks; the gate admits no other.
 					writes: [
-						{ property: "name", value: term(formField(note)) },
-						{ property: "case_id", value: term(literal("  Custom id  ")) },
+						{
+							property: "name",
+							reservedName: true,
+							value: term(formField(note)),
+						},
+						{
+							property: "case_id",
+							reservedName: true,
+							value: term(literal("  Custom id  ")),
+						},
 						{
 							property: "date_modified",
+							reservedName: true,
 							value: term(literal("  Custom date  ")),
 						},
-						{ property: "user_id", value: term(literal("  Custom user  ")) },
-						{ property: "closed", value: term(formField(note)) },
-						{ property: "status", value: term(formField(note)) },
+						{
+							property: "user_id",
+							reservedName: true,
+							value: term(literal("  Custom user  ")),
+						},
+						{
+							property: "closed",
+							reservedName: true,
+							value: term(formField(note)),
+						},
+						{
+							property: "status",
+							reservedName: true,
+							value: term(formField(note)),
+						},
 						{
 							property: "last_modified",
+							reservedName: true,
 							value: term(literal("Roster updated")),
 						},
 						{ property: "op_status", value: term(literal("Reviewed")) },
@@ -1589,7 +1619,7 @@ describe("engine → builder → executor acceptance", () => {
 						},
 						writes: [
 							{ property: "op_status", value: leaf(false) },
-							{ property: "closed", value: leaf(true) },
+							{ property: "closed", reservedName: true, value: leaf(true) },
 						],
 					},
 				];
