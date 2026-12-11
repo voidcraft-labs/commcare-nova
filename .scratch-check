@@ -1,5 +1,5 @@
 # One line of `vitest run` arguments per selection, each its own job. Removed before the PR heads.
 scripts/lib/__tests__/keyedCaseOriginUnreadableHistory.postgres.test.ts
 scripts/lib/__tests__/keyedCaseOriginRepair.postgres.test.ts
-lib/db/__tests__/canonicalMutationFold.test.ts lib/deployment/__tests__/previousInstallation.postgres.test.ts scripts/__tests__/searchResultsAdoption.postgres.test.ts lib/agent/change-set/__tests__/preHorizonReads.postgres.test.ts
+lib/db/__tests__/canonicalMutationFold.test.ts scripts/lib/__tests__/keyedCaseOriginHistory.test.ts lib/deployment/__tests__/previousInstallation.postgres.test.ts scripts/__tests__/searchResultsAdoption.postgres.test.ts lib/agent/change-set/__tests__/preHorizonReads.postgres.test.ts
 lib/deployment/__tests__/publishSequence.postgres.test.ts -t "named installations"
