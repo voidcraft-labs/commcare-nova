@@ -3525,6 +3525,11 @@ export function projectSpaceMatchingFits(
 	);
 }
 
+/** Why no Search field searches for blank on the owner: the reason
+ *  `searchForBlankRefusal` and `projectParameterBlankRefusal` give there. */
+export const OWNER_BLANK_REFUSAL =
+	"CommCare HQ stops a search that sends a blank beside the case owner, so searching for blank doesn't work on the owner.";
+
 /**
  * Whether a simple field can let the worker search for blank. The blank rides
  * beside the answer as one more value of the prompt's own request key
@@ -3573,9 +3578,7 @@ export function searchForBlankRefusal(
 	if (input.via !== undefined && input.via.kind !== "self")
 		return "Searching for blank works on this case's own properties, not a linked case's.";
 	if (input.matching === "project-space")
-		return input.name === "owner_id"
-			? "CommCare HQ stops a search that sends a blank beside the case owner, so searching for blank doesn't work on the owner."
-			: undefined;
+		return input.name === "owner_id" ? OWNER_BLANK_REFUSAL : undefined;
 	if (input.name !== input.property)
 		return "Searching for blank needs the field's name to be the property it searches.";
 	if (CASE_NODE_ATTRIBUTE_PROPERTIES.has(input.property))
@@ -3605,12 +3608,25 @@ export function searchForBlankRefusal(
  * sends its blank. Android shows no box anywhere.
  */
 export function hiddenSearchFieldSendsBlank(
-	input: Pick<SimpleSearchInputDef, "type" | "addressReceiver">,
+	input: Pick<VisibleSearchInputDef, "type" | "addressReceiver">,
 	inputs: readonly SearchInputDef[],
 ): boolean {
-	if (!isSelectSearchInputType(input.type)) return false;
-	return inputs.some(
-		(picker) =>
+	return hiddenSearchFieldBlankPickers(input, inputs).length > 0;
+}
+
+/**
+ * The address pickers whose own box ticks a hidden field's search for blank
+ * in Web Apps (`hiddenSearchFieldSendsBlank`): each is shown, offers the box,
+ * and the field receives its address. Empty where none does, including every
+ * field without choices.
+ */
+export function hiddenSearchFieldBlankPickers(
+	input: Pick<VisibleSearchInputDef, "type" | "addressReceiver">,
+	inputs: readonly SearchInputDef[],
+): readonly AddressSearchInput[] {
+	if (!isSelectSearchInputType(input.type)) return [];
+	return inputs.filter(
+		(picker): picker is AddressSearchInput =>
 			picker.kind === "address" &&
 			picker.allowBlank === true &&
 			picker.hidden !== true &&
@@ -3620,6 +3636,35 @@ export function hiddenSearchFieldSendsBlank(
 				picker.uuid,
 			),
 	);
+}
+
+/**
+ * Whether a project search's field can let the worker search for blank. The
+ * project search receives each answer under the field's name, and CommCare HQ
+ * checks every value of the request before it reaches the project search
+ * (`case_search/models.py::extract_search_request_config` validates each
+ * `SearchCriteria`), so a blank sent beside an owner stops the search there as
+ * it does for the menu's own search (`SearchCriteria._validate_multiple_terms`).
+ * A field that only supplies another parameter's expression sends nothing
+ * under its name. A field Web Apps does not draw sends a blank only where
+ * `hiddenSearchFieldSendsBlank` says so.
+ *
+ * Returns the reason a shape is refused, or `undefined` when it can. Shared by
+ * the commit gate and the builder, as `searchForBlankRefusal` is for the
+ * menu's own search.
+ */
+export function projectParameterBlankRefusal(
+	input: Pick<
+		ProjectParameterSearchInput,
+		"name" | "sendAnswer" | "type" | "hidden" | "addressReceiver"
+	>,
+	inputs: readonly SearchInputDef[],
+): string | undefined {
+	if (input.hidden && !hiddenSearchFieldSendsBlank(input, inputs))
+		return undefined;
+	return input.sendAnswer && input.name === "owner_id"
+		? OWNER_BLANK_REFUSAL
+		: undefined;
 }
 
 /**

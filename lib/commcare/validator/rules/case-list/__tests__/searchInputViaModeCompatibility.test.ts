@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { simpleArmNeedsXPathQueryEmission } from "@/lib/commcare/suite/case-search/simpleArmDerivation";
+import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
+	OWNER_BLANK_REFUSAL,
+	type ProjectParameterSearchInput,
+	projectParameterBlankRefusal,
 	type SearchAddressReceiver,
 	type SearchInputDef,
 	type SearchInputMode,
@@ -291,6 +295,99 @@ describe("search for blank admission", () => {
 
 		it("admits it on a hidden field nothing ticks", () => {
 			expect(agree(owner(undefined, "select"))).toBeUndefined();
+		});
+
+		it("names the picker's box as the cause when it refuses a hidden field", () => {
+			const field = owner(receivers[0][1], "select");
+			const [error] = blankFindings(field);
+			expect(error?.details).toMatchObject({
+				blankPicker: "Home",
+				ownerFilter: "true",
+			});
+			expect(error?.message).toContain(
+				'the blank checkbox of address field "Home" ticks it',
+			);
+			expect(error && userFacingError(error)).toBe(
+				`The search field "owner_id" can't search for blank. In Web Apps, the blank checkbox of the address field "Home" ticks this hidden field once its choices refresh. ${OWNER_BLANK_REFUSAL} You can turn off searching for blank on this field, or turn off the address field's blank checkbox.`,
+			);
+		});
+
+		// A project search receives each answer under the field's name, and CommCare HQ
+		// checks every value of the request before the project search runs
+		// (`case_search/models.py::extract_search_request_config`), so its owner refuses
+		// a blank beside it as the menu's own search does.
+		describe("of a project search", () => {
+			const parameter = (
+				slots: Partial<ProjectParameterSearchInput>,
+				widget: "text" | "select" = "text",
+			): ProjectParameterSearchInput =>
+				({
+					kind: "parameter",
+					uuid: testUuid("owner"),
+					name: "owner_id",
+					label: "Owner",
+					sendAnswer: true,
+					allowBlank: true,
+					...(widget === "text"
+						? { type: "text" }
+						: { type: "select", options: choices }),
+					...slots,
+				}) as ProjectParameterSearchInput;
+			const projectFindings = (
+				field: ProjectParameterSearchInput,
+				inputs: readonly SearchInputDef[] = [picker, field],
+			) => {
+				const reason = projectParameterBlankRefusal(field, inputs);
+				const found = findings(withSearchInputs(base(), [...inputs])).filter(
+					(error) =>
+						error.code === "CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY",
+				);
+				expect(found.map((error) => error.details?.reason)).toEqual(
+					reason === undefined ? [] : [reason],
+				);
+				return found;
+			};
+
+			it("refuses the owner's search for blank where its own box sends it", () => {
+				const [error] = projectFindings(parameter({}));
+				expect(error?.details).toMatchObject({
+					reason: OWNER_BLANK_REFUSAL,
+					ownerFilter: "true",
+				});
+				expect(error && userFacingError(error)).toBe(
+					`The search field "owner_id" can't search for blank. ${OWNER_BLANK_REFUSAL} You can turn off searching for blank on this field.`,
+				);
+			});
+
+			it("refuses a hidden choice owner a shown picker's box ticks, naming the box", () => {
+				const [error] = projectFindings(
+					parameter(
+						{ hidden: true, addressReceiver: receivers[0][1] },
+						"select",
+					),
+				);
+				expect(error?.details).toMatchObject({ blankPicker: "Home" });
+			});
+
+			it("admits a field that sends no blank beside the owner", () => {
+				const receiver = receivers[0][1];
+				const { allowBlank: _none, ...boxless } = picker;
+				for (const field of [
+					parameter({ name: "district" }),
+					parameter({ sendAnswer: false }),
+					parameter({ hidden: true, addressReceiver: receiver }),
+					parameter({ hidden: true, addressReceiver: receiver }, "select"),
+				])
+					expect(projectFindings(field, [boxless, field])).toEqual([]);
+				// With the box shown, only the hidden choice field sends its blank.
+				expect(
+					projectFindings(
+						parameter({ hidden: true, addressReceiver: receiver }),
+					),
+				).toEqual([]);
+				expect(projectFindings(parameter({ name: "district" }))).toEqual([]);
+				expect(projectFindings(parameter({ sendAnswer: false }))).toEqual([]);
+			});
 		});
 
 		it("admits it where the picker offers no box a worker can tick", () => {

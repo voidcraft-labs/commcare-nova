@@ -1564,8 +1564,20 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "The address settings need attention. You can open the Search screen to review them.";
 		}
 	},
-	CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY: (e) =>
-		`The search field ${q(det(e, "inputName", "in this module"))} can't search for blank. ${det(e, "reason", "Searching for blank needs a field that searches its own property directly.")} Turn off searching for blank, or change how the field searches.`,
+	CASE_LIST_SEARCH_FOR_BLANK_NEEDS_OWN_PROPERTY: (e) => {
+		const field = q(det(e, "inputName", "in this module"));
+		const reason = det(
+			e,
+			"reason",
+			"Searching for blank needs a field that searches its own property directly.",
+		);
+		const picker = e.details?.blankPicker;
+		if (picker !== undefined)
+			return `The search field ${field} can't search for blank. In Web Apps, the blank checkbox of the address field ${q(picker)} ticks this hidden field once its choices refresh. ${reason} You can turn off searching for blank on this field, or turn off the address field's blank checkbox.`;
+		if (e.details?.ownerFilter === "true")
+			return `The search field ${field} can't search for blank. ${reason} You can turn off searching for blank on this field.`;
+		return `The search field ${field} can't search for blank. ${reason} Turn off searching for blank, or change how the field searches.`;
+	},
 	CASE_LIST_SEARCH_INPUT_PREDICATE_TYPE_ERROR: (e) =>
 		recordFindingCopy(
 			e,

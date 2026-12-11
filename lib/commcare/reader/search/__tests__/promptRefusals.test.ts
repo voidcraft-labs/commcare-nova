@@ -3508,9 +3508,131 @@ describe("a Search field Nova cannot hold", () => {
 					throw new Error(JSON.stringify(boxless.findings));
 				expect(blankRefusals(withPickerBox(boxless.draft.doc))).toEqual([
 					expect.objectContaining({
-						details: expect.objectContaining({ inputName: "owner_id" }),
+						details: expect.objectContaining({
+							inputName: "owner_id",
+							blankPicker: "Find an address",
+						}),
 					}),
 				]);
+			});
+
+			// A project search receives each answer under the field's name, and CommCare HQ checks
+			// every value of the request before the project search runs
+			// (`case_search/models.py::extract_search_request_config`), so the owner of a project search
+			// refuses a blank beside it exactly as the menu's own search does. The reader and the gate
+			// give one verdict there too (`projectParameterBlankRefusal`).
+			describe("on a project search", () => {
+				// The fixture's own case filter counts cases, which a project search's request can't
+				// carry, so the project search has none; its other fields keep no conditions, which
+				// this verdict doesn't read.
+				const onProject = (body: JsonObject) => {
+					const modules = body.modules as JsonObject[];
+					Object.assign(modules[0]?.search_config as JsonObject, {
+						case_search_endpoint_id: 17,
+						default_properties: [],
+					});
+					for (const prompt of promptsOf(body).slice(1))
+						Object.assign(prompt, {
+							required: { doc_type: "Assertion", test: null, text: {} },
+							validations: [],
+						});
+					return body;
+				};
+				const owner = (doc: BlueprintDoc) =>
+					fieldsOf(doc).find((one) => one.name === "owner_id");
+
+				it("refuses a choice owner a shown picker's box ticks, as the gate refuses that document", async () => {
+					const outcome = await readTold(
+						onProject(ownerFilled(exportedBody(PROMPTS), "home-region", true)),
+					);
+					if (outcome.kind !== "account")
+						throw new Error("The owner read to a document, with no finding.");
+					expect(
+						outcome.findings.map((one) => [one.code, one.detail.name]),
+					).toEqual([[OWNER, "owner_id"]]);
+					const boxless = await readTold(
+						onProject(
+							ownerFilled(exportedBody(PROMPTS), "home-region", true, false),
+						),
+					);
+					if (boxless.kind !== "read")
+						throw new Error(JSON.stringify(boxless.findings));
+					expect(owner(boxless.draft.doc)).toMatchObject({
+						kind: "parameter",
+						type: "select",
+						hidden: true,
+						allowBlank: true,
+						sendAnswer: true,
+					});
+					expect(blankRefusals(boxless.draft.doc)).toEqual([]);
+					expect(blankRefusals(withPickerBox(boxless.draft.doc))).toEqual([
+						expect.objectContaining({
+							details: expect.objectContaining({
+								inputName: "owner_id",
+								blankPicker: "Find an address",
+							}),
+						}),
+					]);
+				});
+
+				it("holds a text owner, which never sends the blank, and the gate admits it", async () => {
+					const outcome = readHqApp(
+						await inputFor(
+							onProject(
+								ownerFilled(exportedBody(PROMPTS), "home-region", false),
+							),
+						),
+					);
+					expect(outcome.defects).toEqual([]);
+					if (outcome.kind !== "read")
+						throw new Error(JSON.stringify(outcome.findings));
+					// A hidden prompt with no widget on a project search is a value it sends.
+					expect(owner(outcome.draft.doc)).toMatchObject({
+						kind: "hidden",
+						allowBlank: true,
+					});
+					expect(blankRefusals(outcome.draft.doc)).toEqual([]);
+				});
+
+				it("refuses a shown owner's own box, as the gate refuses that document", async () => {
+					const shown = (blank: boolean) => {
+						const body = exportedBody(PROMPTS);
+						renameFirst(body, "owner_id");
+						Object.assign(first(body), { allow_blank_value: blank });
+						return onProject(body);
+					};
+					const outcome = readHqApp(await inputFor(shown(true)));
+					if (outcome.kind !== "account")
+						throw new Error("The owner read to a document, with no finding.");
+					expect(
+						outcome.findings.map((one) => [one.code, one.detail.name]),
+					).toEqual([[OWNER, "owner_id"]]);
+					const plain = readHqApp(await inputFor(shown(false)));
+					if (plain.kind !== "read")
+						throw new Error(JSON.stringify(plain.findings));
+					const doc = plain.draft.doc;
+					const field = owner(doc);
+					if (field?.kind !== "parameter")
+						throw new Error("Expected the project search's owner");
+					const ticked = produce(doc, (draft) => {
+						applyMutations(draft, [
+							{
+								kind: "updateSearchInput",
+								moduleUuid: doc.moduleOrder[0],
+								uuid: field.uuid,
+								searchInput: { ...field, allowBlank: true },
+							},
+						]);
+					});
+					expect(blankRefusals(ticked)).toEqual([
+						expect.objectContaining({
+							details: expect.objectContaining({
+								inputName: "owner_id",
+								ownerFilter: "true",
+							}),
+						}),
+					]);
+				});
 			});
 
 			it("holds a choice owner whose picker offers no box, and the gate admits it", async () => {
