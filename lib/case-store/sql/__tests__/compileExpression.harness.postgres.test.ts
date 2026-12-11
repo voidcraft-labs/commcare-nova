@@ -2366,7 +2366,9 @@ describe("compileExpression — round-trip — count arm", () => {
 		});
 		const deviceCount = compileExpression(
 			count(children),
-			makeCtx(restore.creator, {
+			// The statement `restore.creator` starts declares the closure; the
+			// count's subqueries read it by name.
+			makeCtx(db, {
 				currentCaseType: "household",
 				restrictToRestoreScope: restore.restrict,
 			}),

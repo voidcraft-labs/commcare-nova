@@ -32,6 +32,8 @@ The compiler emits no `sql.raw`. It writes much of its SQL as `sql` tagged templ
 
 A new arm needing an off-surface Postgres feature follows the same shape: find the function-call form that returns the typed value directly; never reach for `sql.raw`.
 
+A compile context's `db` is a `SubqueryDb` (`statementDb.ts`): every subquery an arm builds starts from a handle that carries no `WITH`, and reads by name the CTEs only the outermost statement declares (the device overlay, the restore closure, a Search's sealed results). `subqueriesOf` is the one way to get one; `lib/case-store/CLAUDE.md`, "One statement declares its CTEs once", is the rule.
+
 ## Readings
 
 Every compile site states what the rows it reads stand for, in a required
