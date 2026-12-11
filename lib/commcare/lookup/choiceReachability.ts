@@ -1,5 +1,6 @@
 import type { LookupOptionsSourceCarrier } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression, Term } from "@/lib/domain/expression/types";
@@ -30,6 +31,7 @@ import { chargeWork } from "../workMeter";
 import {
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
+	fixtureFilterRefused,
 } from "./choiceFixtureSelection";
 import type { ChoiceProjectionFixtures } from "./choiceProjection";
 import { coveringFixtureColumn, fixtureUsesIdSpans } from "./fixtureIteration";
@@ -134,6 +136,88 @@ function stringTest(predicate: Expression) {
 	}
 }
 
+/** The questions an external Android app's result writes. */
+function externalResultQuestions(
+	doc: BlueprintDoc,
+	fields: Iterable<Uuid> = Object.keys(doc.fields) as Uuid[],
+) {
+	const results = new Set<Uuid>();
+	for (const uuid of fields) {
+		const field = doc.fields[uuid];
+		if (
+			!field ||
+			!("androidApp" in field) ||
+			field.androidApp?.kind !== "open-app"
+		)
+			continue;
+		for (const result of field.androidApp.receive) results.add(result.question);
+	}
+	return results;
+}
+
+/** The text a fixed default gives: a choice, or text literals. */
+function fixedSeedText(
+	doc: BlueprintDoc,
+	seed: Expression,
+): string | undefined {
+	if (seed.kind !== "term" || seed.term.kind !== "choice")
+		return fixedChoiceText(seed);
+	const owner = doc.fields[seed.term.field];
+	if (
+		!owner ||
+		!("optionsSource" in owner) ||
+		owner.optionsSource.kind !== "inline"
+	)
+		return;
+	const options = owner.optionsSource.options;
+	const values = seed.term.options.map(
+		(uuid) => options.find((option) => option.uuid === uuid)?.value,
+	);
+	return values.every((value) => value !== undefined)
+		? values.join(" ")
+		: undefined;
+}
+
+/** Every value a single choice can hold, where Nova can list them: blank,
+ * each inline choice, and a fixed default, which the form sets once when it
+ * opens. Choices from a table, a received answer or a computed default can
+ * hold values the list does not name. */
+export function listedChoiceValues(
+	doc: BlueprintDoc,
+	field: BlueprintDoc["fields"][string] | undefined,
+	externalResults: ReadonlySet<Uuid>,
+): readonly string[] | undefined {
+	if (
+		field?.kind !== "single_select" ||
+		field.optionsSource.kind !== "inline" ||
+		field.receiveFrom ||
+		externalResults.has(field.uuid)
+	)
+		return;
+	let seeded: string[] = [];
+	if (field.default_value) {
+		const text = fixedSeedText(doc, field.default_value);
+		if (text === undefined) return;
+		seeded = [text];
+	}
+	return [
+		...new Set([
+			"",
+			...field.optionsSource.options.map((option) => option.value),
+			...seeded,
+		]),
+	];
+}
+
+/** Whether a choice label, value or sort reads an answer of the form. */
+export function projectionReadsAnswer(expression: Expression) {
+	let reads = false;
+	walkExpressionTerms(expression, (term) => {
+		if (term.kind === "field") reads = true;
+	});
+	return reads;
+}
+
 export function choicePopulation(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
@@ -148,18 +232,10 @@ export function choicePopulation(
 	const fieldFacts =
 		carrier.location.formUuid &&
 		formExpressionFacts(doc, carrier.location.formUuid)?.fields;
-	const externalResults = new Set<Uuid>();
-	for (const uuid of fieldFacts?.keys() ?? []) {
-		const field = doc.fields[uuid];
-		if (
-			!field ||
-			!("androidApp" in field) ||
-			field.androidApp?.kind !== "open-app"
-		)
-			continue;
-		for (const result of field.androidApp.receive)
-			externalResults.add(result.question);
-	}
+	const externalResults = externalResultQuestions(
+		doc,
+		fieldFacts?.keys() ?? [],
+	);
 	const sharedRow = (term: Extract<Term, { kind: "field" }>) => {
 		const repeats = fieldFacts?.get(term.uuid)?.repeats;
 		if (!repeats) return false;
@@ -187,20 +263,13 @@ export function choicePopulation(
 			sharedRow(arg.term)
 		) {
 			const field = doc.fields[arg.term.uuid];
-			if (
-				field?.kind === "single_select" &&
-				field.optionsSource.kind === "inline" &&
-				!field.default_value &&
-				!field.receiveFrom &&
-				!externalResults.has(field.uuid)
-			)
+			const listed = listedChoiceValues(doc, field, externalResults);
+			if (listed)
 				return {
 					kind: "ordinal",
 					positions: new Set(
-						field.optionsSource.options
-							.map((option) =>
-								Math.trunc(toNumber(option.value, "device-zone")),
-							)
+						listed
+							.map((value) => Math.trunc(toNumber(value, "device-zone")))
 							.filter((n) => n > 0),
 					),
 				};
@@ -335,7 +404,6 @@ export function choicePopulation(
 				!field.androidApp &&
 				!externalResults.has(answer.uuid) &&
 				!field.validate &&
-				!field.relevant &&
 				column.tableId === source.tableId &&
 				typeof column.columnId === "string" &&
 				resolveLookupRead(table, column.columnId)
@@ -438,24 +506,20 @@ export function choicePopulation(
 				if (!sharedRow(term)) return false;
 				if (field?.kind === "text" || field?.kind === "single_select") {
 					// The worker can give every text, or every listed choice. A
-					// constraint, a display condition, a received or seeded
-					// answer, or choices Nova does not list may leave a row value
-					// no answer reaches.
-					const closedChoices =
-						field.kind === "single_select" &&
-						field.optionsSource.kind === "inline" &&
-						!field.default_value &&
-						!field.receiveFrom &&
-						!externalResults.has(field.uuid)
-							? field.optionsSource.options
+					// constraint, a received answer, or choices Nova does not
+					// list may leave a row value no answer reaches. A display
+					// condition does not: while the question shows, any of
+					// those answers can be given.
+					const allowed =
+						field.kind === "single_select"
+							? listedChoiceValues(doc, field, externalResults)
 							: undefined;
 					if (
 						field.validate ||
-						field.relevant ||
 						field.receiveFrom ||
 						externalResults.has(field.uuid) ||
 						(field.kind === "text" && field.androidApp) ||
-						(field.kind === "single_select" && !closedChoices)
+						(field.kind === "single_select" && !allowed)
 					)
 						limitedAnswer = true;
 					conditions.push({
@@ -463,9 +527,7 @@ export function choicePopulation(
 						kind: "answer",
 						read,
 						answer: term.uuid,
-						...(closedChoices && {
-							allowed: ["", ...closedChoices.map((option) => option.value)],
-						}),
+						...(allowed && { allowed }),
 					});
 					return true;
 				}
@@ -533,18 +595,12 @@ export function choicePopulation(
 					fieldFacts?.get(term.uuid)?.repeats.length !== 0
 				)
 					return;
-				const f = doc.fields[term.uuid];
-				if (
-					f?.kind === "single_select" &&
-					f.optionsSource.kind === "inline" &&
-					!f.default_value &&
-					!f.receiveFrom &&
-					!externalResults.has(f.uuid)
-				)
-					questions.set(f.uuid, [
-						"",
-						...f.optionsSource.options.map((o) => o.value),
-					]);
+				const listed = listedChoiceValues(
+					doc,
+					doc.fields[term.uuid],
+					externalResults,
+				);
+				if (listed) questions.set(term.uuid, listed);
 			});
 		if (
 			questions.size &&
@@ -569,33 +625,94 @@ export function choicePopulation(
 		: { kind: "all" };
 }
 
-/** The most evaluations one pass of the reachable-choice check makes over a
- * table: every row under every combination of the earlier answers it
- * enumerates. Each evaluation runs the filter's predicates, so the product
- * grows with each answer's choices. Past the limit Nova does not enumerate,
- * and says it could not verify which rows a worker reaches together. */
-export const CHOICE_ANSWER_CHECK_LIMIT = 250_000;
+/** The most work one pass of the reachable-choice check does over a table
+ * while it enumerates earlier answers: each evaluation of a filter part for a
+ * row under some of their values, and each combination a row is reached
+ * under. Export and publish run it while serving a request and outside any
+ * work meter, so it is sized for seconds of work, not minutes. Past it,
+ * `ChoiceAnswerLimitReached` stops the pass, and the caller checks every row
+ * as a superset (`answerCombinations`): a clean table is clean under every
+ * answer, and a finding there is reported unverified. A row projection that
+ * would take more than this many evaluations is not evaluated. */
+export const CHOICE_ANSWER_CHECK_LIMIT = 100_000;
 
-function withinAnswerCheckLimit(combinations: number, rowCount: number) {
-	return combinations * Math.max(1, rowCount) <= CHOICE_ANSWER_CHECK_LIMIT;
+export class ChoiceAnswerLimitReached extends Error {
+	constructor() {
+		super(
+			"The reachable-choice check reached its limit of earlier-answer combinations.",
+		);
+		this.name = "ChoiceAnswerLimitReached";
+	}
 }
 
-/** `population`, unless it enumerates more combinations of earlier answers
- * over `rowCount` rows than one check makes. Then every row is checked as a
- * superset: a clean table is clean under every answer, and a finding there
- * is reported unverified. An answer bound to a row's own column counts once;
- * a row offers it one value per cell it holds there. */
-export function boundedChoicePopulation(
-	population: ChoicePopulation,
-	rowCount: number,
-): ChoicePopulation {
-	if (population.kind !== "closed-answers") return population;
-	let combinations = 1;
-	for (const values of population.questions.values())
-		combinations *= "column" in values ? 1 : values.length;
-	return withinAnswerCheckLimit(combinations, rowCount)
-		? population
-		: { kind: "during-entry", answerCombinations: true };
+/** The superset a closed-answers population falls back to past the limit. */
+export const ANSWER_COMBINATIONS_EXCEEDED: ChoicePopulation = {
+	kind: "during-entry",
+	answerCombinations: true,
+};
+
+/** A filter that is one conjunction (one step's `and`, or several steps that
+ * read no position) is true exactly when each clause is. Clauses that read
+ * no common answer are independent: a row is reached under a combination of
+ * answers exactly when each group of clauses holds under that combination's
+ * values for the group. Evaluating each group over its own answers costs
+ * their sum, not their product. A leading step that compares an indexed
+ * column runs as a storage query on the device, so a filter that starts with
+ * an equality is never split. Returns nothing when there is one group. */
+function independentAnswerGroups(
+	predicates: readonly Expression[],
+	questions: readonly Uuid[],
+) {
+	if (
+		!predicates.length ||
+		predicates[0].kind === "eq" ||
+		predicates[0].kind === "neq" ||
+		predicatesReadFixtureOrder(predicates)
+	)
+		return;
+	const clauses = predicates.flatMap((p) =>
+		p.kind === "and" ? p.clauses : [p],
+	);
+	const index = new Map(questions.map((uuid, i) => [uuid, i]));
+	const reads = clauses.map((clause) => {
+		const read = new Set<number>();
+		walkExpressionTerms(clause, (term) => {
+			const i = term.kind === "field" ? index.get(term.uuid) : undefined;
+			if (i !== undefined) read.add(i);
+		});
+		return [...read];
+	});
+	const parent = questions.map((_, i) => i);
+	const root = (i: number): number => {
+		while (parent[i] !== i) i = parent[i];
+		return i;
+	};
+	for (const [first, ...rest] of reads)
+		for (const other of rest) parent[root(other)] = root(first);
+	const groups = new Map<
+		number,
+		{ clauses: Expression[]; answers: number[] }
+	>();
+	for (const [i, clause] of clauses.entries()) {
+		const key = reads[i].length ? root(reads[i][0]) : -1;
+		const group = groups.get(key) ?? { clauses: [], answers: [] };
+		group.clauses.push(clause);
+		for (const answer of reads[i])
+			if (!group.answers.includes(answer)) group.answers.push(answer);
+		groups.set(key, group);
+	}
+	const covered = new Set([...groups.values()].flatMap((g) => g.answers));
+	if (
+		[...groups.keys()].filter((key) => key !== -1).length < 2 ||
+		covered.size !== questions.length
+	)
+		return;
+	return [...groups.values()].map(({ clauses: [first, ...rest], answers }) => {
+		const predicate: Expression = rest.length
+			? { kind: "and", clauses: [first, ...rest] }
+			: first;
+		return { predicate, answers };
+	});
 }
 
 /** The column that orders the row sequence for each declared reader. A
@@ -750,6 +867,7 @@ export function projectedChoiceAnswers(
 	}
 	const questions: (readonly [Uuid, readonly string[]])[] = [];
 	let combinations = 1;
+	let externalResults: ReadonlySet<Uuid> | undefined;
 	for (const [id, refs] of uses) {
 		const field = doc.fields[id];
 		if (
@@ -766,20 +884,12 @@ export function projectedChoiceAnswers(
 			while (listed.has(other)) other += "a";
 			listed.add(other);
 			values = [...listed];
-		} else if (
-			field.kind === "single_select" &&
-			field.optionsSource.kind === "inline" &&
-			!field.default_value &&
-			!field.receiveFrom &&
-			!Object.values(doc.fields).some(
-				(f) =>
-					"androidApp" in f &&
-					f.androidApp?.kind === "open-app" &&
-					f.androidApp.receive.some((r) => r.question === id),
-			)
-		) {
-			values = ["", ...field.optionsSource.options.map((o) => o.value)];
-		} else return { kind: "unlisted" };
+		} else {
+			externalResults ??= externalResultQuestions(doc);
+			const listed = listedChoiceValues(doc, field, externalResults);
+			if (!listed) return { kind: "unlisted" };
+			values = listed;
+		}
 		questions.push([id, values]);
 		combinations *= values.length;
 	}
@@ -794,7 +904,9 @@ export function projectedAnswersWithinLimit(
 	answers: Extract<ProjectedChoiceAnswers, { kind: "listed" }>,
 	rowCount: number,
 ) {
-	return withinAnswerCheckLimit(answers.combinations, rowCount);
+	return (
+		answers.combinations * Math.max(1, rowCount) <= CHOICE_ANSWER_CHECK_LIMIT
+	);
 }
 
 /** Select rows and project all three refs with the same real form instance,
@@ -878,13 +990,32 @@ export function fixtureMembershipTest(
 		fixtures,
 	);
 	const answers = [...population.questions].map(([uuid, values]) => ({
+		uuid,
 		path: pathOf(uuid),
 		values,
 	}));
 	const sequences = predicatesReadFixtureOrder(carrier.predicates)
 		? new Map<string, number[]>()
 		: undefined;
-	return (row: XPathNode) => {
+	let work = 0;
+	const charge = (amount: number) => {
+		work += amount;
+		if (work > CHOICE_ANSWER_CHECK_LIMIT) throw new ChoiceAnswerLimitReached();
+	};
+	// An absent element in a valid fixture path is an empty nodeset.
+	// Evaluating the real predicate also checks the delivery template.
+	const candidates = (row: XPathNode, i: number): readonly string[] => {
+		const { values } = answers[i];
+		if (!("column" in values)) return values;
+		const cells = new Set(
+			row
+				.children(values.column)
+				.map((node) => javaTrim(String(node.value() ?? ""))),
+		);
+		return cells.size ? [...cells] : [""];
+	};
+	/** Every combination of the answers, through the whole filter. */
+	const together = (row: XPathNode) => {
 		const assignment: string[] = [];
 		const reached: string[] = [];
 		function choose(i: number) {
@@ -892,31 +1023,90 @@ export function fixtureMembershipTest(
 				const key = JSON.stringify(assignment);
 				const counts = sequences?.get(key) ?? [];
 				sequences?.set(key, counts);
+				charge(1);
 				chargeWork("visit", 1);
 				if (matches(row, context, counts)) reached.push(key);
 				return;
 			}
-			const { path, values } = answers[i];
-			const candidates =
-				"column" in values
-					? [
-							...new Set(
-								row
-									.children(values.column)
-									.map((node) => javaTrim(String(node.value() ?? ""))),
-							),
-						]
-					: values;
-			// An absent element in a valid fixture path is an empty nodeset.
-			// Evaluating the real predicate also checks the delivery template.
-			for (const value of candidates.length ? candidates : [""]) {
+			for (const value of candidates(row, i)) {
 				assignment[i] = value;
-				instance.set(path, value);
+				instance.set(answers[i].path, value);
 				choose(i + 1);
 			}
 		}
 		choose(0);
 		return reached.length ? reached : undefined;
+	};
+	const groups = sequences
+		? undefined
+		: independentAnswerGroups(
+				carrier.source.filter
+					? [simplifyForEmission(carrier.source.filter)]
+					: carrier.predicates,
+				answers.map(({ uuid }) => uuid),
+			);
+	if (!groups) return together;
+	// Each group's clauses run as their own conjunction, never as a storage
+	// query: in the whole filter they follow another clause.
+	const parts = groups.map(({ predicate, answers }) => ({
+		answers,
+		matches: fixtureChoiceFilter(
+			doc,
+			carrier,
+			table,
+			[predicate],
+			projection,
+			fixtures,
+			false,
+		),
+	}));
+	return (row: XPathNode) => {
+		const holds: string[][][] = [];
+		try {
+			for (const part of parts) {
+				const values: string[] = [];
+				const found: string[][] = [];
+				const choose = (k: number) => {
+					if (k === part.answers.length) {
+						charge(1);
+						chargeWork("visit", 1);
+						if (part.matches(row, context)) found.push([...values]);
+						return;
+					}
+					const i = part.answers[k];
+					for (const value of candidates(row, i)) {
+						values[k] = value;
+						instance.set(answers[i].path, value);
+						choose(k + 1);
+					}
+				};
+				choose(0);
+				holds.push(found);
+			}
+		} catch (error) {
+			// The whole filter stops at its first false clause, and a clause
+			// it never reaches cannot fail. Run it whole to see whether the
+			// device reaches the failing one.
+			if (!fixtureFilterRefused(error)) throw error;
+			return together(row);
+		}
+		if (holds.some((found) => !found.length)) return undefined;
+		const assignment: string[] = [];
+		const reached: string[] = [];
+		const combine = (p: number) => {
+			if (p === parts.length) {
+				charge(1);
+				reached.push(JSON.stringify(assignment));
+				return;
+			}
+			for (const values of holds[p]) {
+				for (const [k, i] of parts[p].answers.entries())
+					assignment[i] = values[k];
+				combine(p + 1);
+			}
+		};
+		combine(0);
+		return reached;
 	};
 }
 

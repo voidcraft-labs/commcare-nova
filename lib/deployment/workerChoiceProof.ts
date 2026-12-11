@@ -12,7 +12,8 @@ import {
 	compileChoiceProjection,
 } from "@/lib/commcare/lookup/choiceProjection";
 import {
-	boundedChoicePopulation,
+	ANSWER_COMBINATIONS_EXCEEDED,
+	ChoiceAnswerLimitReached,
 	type ChoiceFormEntry,
 	type ChoiceMembership,
 	type ChoicePopulation,
@@ -29,6 +30,7 @@ import {
 	projectedAnswersWithinLimit,
 	projectedChoiceAnswers,
 	projectedChoiceEntries,
+	projectionReadsAnswer,
 } from "@/lib/commcare/lookup/choiceReachability";
 import {
 	lookupReadCandidates,
@@ -81,7 +83,6 @@ type Role = "value" | "label" | "sort";
 type Issue =
 	| "index-unobserved"
 	| "filter-unverified"
-	| "answers-unlisted"
 	| "answer-combinations"
 	| "invalid-filter-path"
 	| "unavailable"
@@ -533,32 +534,35 @@ class ChoiceOffences {
 
 /** Each assignment has a distinct set of co-offered values. Stream an
  * entire assignment before advancing its form instance. Static questions
- * share the existing bounded pass over large worker fixtures. A choice whose
- * label, value or sort reads answers Nova cannot list, or more combinations
- * of them than one check makes, has no pass: `unchecked` names it. */
+ * share the existing bounded pass over large worker fixtures, as does a
+ * choice whose label, value or sort reads answers Nova does not list, or more
+ * combinations of them than one check makes: that part is left unread. */
 function* choicePasses(
 	doc: BlueprintDoc,
 	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
 	rowCount: number,
-	unchecked: (
-		carrier: (typeof sources)[number],
-		kind: "answers-unlisted" | "answer-combinations",
-	) => void,
 ) {
 	const ordinary = [];
 	for (const carrier of sources) {
 		const answers = projectedChoiceAnswers(doc, carrier);
-		if (answers.kind === "none") ordinary.push(carrier);
-		else if (answers.kind === "unlisted")
-			unchecked(carrier, "answers-unlisted");
-		else if (!projectedAnswersWithinLimit(answers, rowCount))
-			unchecked(carrier, "answer-combinations");
-		else
+		if (
+			answers.kind === "listed" &&
+			projectedAnswersWithinLimit(answers, rowCount)
+		)
 			for (const entry of projectedChoiceEntries(doc, carrier, answers))
 				yield { sources: [carrier], entry };
+		else ordinary.push(carrier);
 	}
 	if (ordinary.length || !sources.length)
 		yield { sources: ordinary, entry: undefined };
+}
+
+/** A pass reached the limit of answer combinations for one owner's filter. */
+class OwnerAnswerLimitReached extends Error {
+	constructor(readonly owner: string) {
+		super("A choice filter reached its limit of earlier-answer combinations.");
+		this.name = "OwnerAnswerLimitReached";
+	}
 }
 
 async function checkWorkerFixture(
@@ -574,13 +578,13 @@ async function checkWorkerFixture(
 		(c) => c.source.tableId === table.id,
 	);
 	let rowCount = options.rowCount;
-	// The row count also bounds the combinations of earlier answers a filter
-	// or a row projection enumerates.
+	// The row count also bounds the combinations of earlier answers a row
+	// projection enumerates.
 	if (
 		rowCount === undefined &&
 		(carriers.length > 1 ||
 			table.columns.some((c) => c.index === "indexed") ||
-			carriers.some((c) => c.predicates.length || c.projections))
+			carriers.some((c) => c.projections))
 	) {
 		rowCount = 0;
 		for await (const _row of rows()) rowCount++;
@@ -591,6 +595,9 @@ async function checkWorkerFixture(
 	);
 	const digests: string[] = [];
 	const issues: Finding[] = [];
+	// Owners whose filter reached the limit of answer combinations: their
+	// rows are checked again as a superset.
+	const exceeded = new Set<string>();
 	const release = claimExportWorkspace("workerChoices");
 	try {
 		for (
@@ -599,53 +606,56 @@ async function checkWorkerFixture(
 			start += groupSize
 		) {
 			const group = carriers.slice(start, start + groupSize);
-			const offences = new ChoiceOffences();
-			const unchecked = (
-				carrier: (typeof group)[number],
-				kind: "answers-unlisted" | "answer-combinations",
-			) =>
-				offences.add(
-					carrier.owner.kind === "field"
-						? carrier.owner.fieldUuid
-						: carrier.owner.inputUuid,
-					"value",
-					kind,
-					0,
-				);
-			for (const { sources, entry } of choicePasses(
-				doc,
-				group,
-				rowCount ?? 0,
-				unchecked,
-			)) {
-				let from: number | undefined = 0;
-				let digest: string | undefined;
-				do {
-					const pass = await checkWorkerChoicePass(
+			for (;;) {
+				const offences = new ChoiceOffences();
+				const passDigests: string[] = [];
+				try {
+					for (const { sources, entry } of choicePasses(
 						doc,
-						table,
-						rows,
-						{ ...options, rowCount },
-						possibleCoveringField,
-						sources,
-						from,
-						offences,
-						entry,
-					);
+						group,
+						rowCount ?? 0,
+					)) {
+						let from: number | undefined = 0;
+						let digest: string | undefined;
+						do {
+							const pass = await checkWorkerChoicePass(
+								doc,
+								table,
+								rows,
+								{ ...options, rowCount },
+								possibleCoveringField,
+								sources,
+								from,
+								offences,
+								exceeded,
+								entry,
+							);
+							if (
+								(digest !== undefined && digest !== pass.digest) ||
+								(rowCount !== undefined && rowCount !== pass.rows)
+							)
+								throw new Error(
+									"The worker’s lookup rows changed during verification.",
+								);
+							digest = pass.digest;
+							rowCount = pass.rows;
+							from = pass.nextStart;
+						} while (from !== undefined);
+						passDigests.push(digest);
+					}
+				} catch (error) {
 					if (
-						(digest !== undefined && digest !== pass.digest) ||
-						(rowCount !== undefined && rowCount !== pass.rows)
+						!(error instanceof OwnerAnswerLimitReached) ||
+						exceeded.has(error.owner)
 					)
-						throw new Error(
-							"The worker’s lookup rows changed during verification.",
-						);
-					digest = pass.digest;
-					rowCount = pass.rows;
-					from = pass.nextStart;
-				} while (from !== undefined);
-				digests.push(digest);
+						throw error;
+					exceeded.add(error.owner);
+					continue;
+				}
+				digests.push(...passDigests);
+				issues.push(...offences.findings.values());
+				break;
 			}
-			issues.push(...offences.findings.values());
 		}
 		return {
 			rows: rowCount ?? 0,
@@ -666,6 +676,7 @@ async function checkWorkerChoicePass(
 	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
 	start: number,
 	offences: ChoiceOffences,
+	exceeded: ReadonlySet<string>,
 	entry?: ChoiceFormEntry,
 ) {
 	const receipt = createHash("sha256").update(
@@ -700,12 +711,12 @@ async function checkWorkerChoicePass(
 	const declaredCount = options.rowCount;
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
+		const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
 		const population: ChoicePopulation = entry
 			? { kind: "fixture-filter", predicates: carrier.predicates }
-			: boundedChoicePopulation(
-					choicePopulation(doc, carrier, table),
-					declaredCount ?? 0,
-				);
+			: exceeded.has(id)
+				? ANSWER_COMBINATIONS_EXCEEDED
+				: choicePopulation(doc, carrier, table);
 		const workerMembership = prepareWorkerMembership(population, table);
 		const orderDependent =
 			population.kind === "ordinal"
@@ -749,9 +760,16 @@ async function checkWorkerChoicePass(
 					? async (
 							row: WorkerChoiceRow,
 							template: ReturnType<LookupFixtureShape["template"]> | undefined,
-						) => staticFilter(await filterNode(row, template))
+						) => {
+							try {
+								return staticFilter(await filterNode(row, template));
+							} catch (error) {
+								if (error instanceof ChoiceAnswerLimitReached)
+									throw new OwnerAnswerLimitReached(id);
+								throw error;
+							}
+						}
 					: undefined;
-			const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
 			if (
 				(population.kind === "during-entry" && !fixtureFilter) ||
 				("possibleOnly" in population && population.possibleOnly)
@@ -772,8 +790,15 @@ async function checkWorkerChoicePass(
 					return [];
 				}
 				const expression = carrier.projections?.[role];
+				// Without an answer, a part that reads one is left unread: only
+				// the rows' filter runs for it.
+				const unread =
+					!entry &&
+					expression !== undefined &&
+					projectionReadsAnswer(expression);
 				const projection =
 					expression &&
+					!unread &&
 					compileChoiceProjection(
 						doc,
 						carrier,
@@ -785,8 +810,9 @@ async function checkWorkerChoicePass(
 					);
 				const projectionNode =
 					expression && streamedFixtureNode(table, [expression]);
-				const choose =
-					projection && projectionNode
+				const choose = unread
+					? undefined
+					: projection && projectionNode
 						? async (
 								row: WorkerChoiceRow,
 								template:
@@ -880,10 +906,11 @@ async function checkWorkerChoicePass(
 						);
 					}
 					const membership = populations.get(selector.population);
-					if (!membership) continue;
+					const choose = selector.choose;
+					if (!membership || !choose) continue;
 					let atom: FixtureReadAtom | "ambiguous" | undefined;
 					try {
-						atom = await selector.choose(row, template);
+						atom = await choose(row, template);
 					} catch (error) {
 						if (!selector.projection || !fixtureFilterRefused(error))
 							throw error;
@@ -939,7 +966,7 @@ async function checkWorkerChoicePass(
 							}
 							prior = Number(hit.position);
 							const earlier = await options.reopenRow(prior);
-							const representative = await selector.choose(earlier, template);
+							const representative = await choose(earlier, template);
 							if (!representative || representative === "ambiguous")
 								throw new Error(
 									"The worker’s lookup rows changed during verification.",
@@ -1054,8 +1081,7 @@ export function workerChoiceFindings(
 			...(column?.member && { memberId: column.member.id }),
 			offendingRowCount: String(issue.count),
 			offendingRowPositions: issue.firstPositions.join(","),
-			...((issue.kind === "answers-unlisted" ||
-				issue.kind === "answer-combinations") && { reason: issue.kind }),
+			...(issue.kind === "answer-combinations" && { reason: issue.kind }),
 		};
 		const findings: Record<Issue, [ValidationErrorCode, string]> = {
 			"index-unobserved": [
@@ -1066,13 +1092,9 @@ export function workerChoiceFindings(
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
 				"Nova could not verify which rows a worker can reach together.",
 			],
-			"answers-unlisted": [
-				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
-				"Its choices depend on earlier answers Nova cannot list, so Nova could not check them.",
-			],
 			"answer-combinations": [
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
-				"Its choices depend on more combinations of earlier answers than Nova checks, so Nova could not verify which rows a worker can reach together.",
+				"Its filter reads more combinations of earlier answers than Nova checks, so Nova could not verify which rows a worker can reach together.",
 			],
 			"invalid-filter-path": [
 				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
@@ -1120,12 +1142,9 @@ export function workerChoiceFindings(
 		const remedy =
 			issue.kind === "index-unobserved"
 				? ""
-				: issue.kind === "answers-unlisted" ||
-						issue.kind === "answer-combinations"
-					? " You can review the question’s filter and its choice label, value and sort."
-					: managedInDomain
-						? ` You can review the choices and source rows in ${managedInDomain} on CommCare HQ.`
-						: " You can review the choices and source rows in Project data.";
+				: managedInDomain
+					? ` You can review the choices and source rows in ${managedInDomain} on CommCare HQ.`
+					: " You can review the choices and source rows in Project data.";
 		return validationError(
 			code,
 			carrier.location.scope,

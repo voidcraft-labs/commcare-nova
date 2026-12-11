@@ -2170,18 +2170,27 @@ row-dependent select-source findings are common to all three. A code must
 identify one of the rows the worker can choose together. District-filtered
 villages may share a code across districts. Where which rows a worker reaches
 together depends on earlier answers, `lookup/choiceReachability.ts` lists
-those answers' values and evaluates every row under each combination, within
-`CHOICE_ANSWER_CHECK_LIMIT` evaluations a pass, each charged to the running
-work meter. Past the limit a filter's rows are checked as a superset (a clean
-table is clean under every answer) and a finding there reads
-`LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED` with `reason: answer-combinations`.
-A choice label, value or sort that reads an answer Nova cannot list (a repeat,
-a seeded or received answer, a text compared with more than string literals),
-or more combinations of them than the limit, is never evaluated without that
-answer: it reads `reason: answers-unlisted` or `answer-combinations`. An
-equality with an answer that may not reach every row value (a constraint, a
-display condition, a received or seeded answer, choices Nova does not list)
-reports a shared value unverified, never as a definite duplicate. These findings are `environment`-class, since rows change outside the
+those answers' values (a single choice's inline choices, blank, and a fixed
+default: `listedChoiceValues`) and evaluates every row under each
+combination. A filter that is one conjunction is split into groups of
+clauses that read no common answer (`independentAnswerGroups`), each group
+evaluated over its own answers, so a cascade costs the sum of its answers'
+choices, not their product; a clause that fails on a row sends that row
+through the whole filter, which stops where the device stops. One pass does
+at most `CHOICE_ANSWER_CHECK_LIMIT` units of work (each evaluation, and each
+combination a row is reached under), each evaluation also charged to the
+running work meter. Past the limit, `ChoiceAnswerLimitReached` stops the pass
+and the filter's rows are checked as a superset (a clean table is clean under
+every answer); a finding there reads `LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED`
+with `reason: answer-combinations`. A choice label, value or sort that reads
+an answer Nova cannot list (a repeat, a received or computed answer, a text
+compared with more than string literals), or more combinations of them than
+the limit, is left unread: the check says nothing of that part and still
+checks the parts and the rows that do not read it. An equality with an answer
+that may not reach every row value (a constraint, a received answer, choices
+Nova does not list) reports a shared value unverified, never as a definite
+duplicate; a display condition restricts nothing a worker can enter while
+the question shows. These findings are `environment`-class, since rows change outside the
 document and must never gate a commit. Over a table CommCare HQ manages, each
 ends with the managed remedy (`selectSourceRows.ts::selectSourceManagedRemedy`:
 change its rows there and refresh Nova's copy, or choose another table or
