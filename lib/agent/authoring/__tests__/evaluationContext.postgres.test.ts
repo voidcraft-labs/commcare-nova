@@ -150,7 +150,7 @@ it("checks shared opening choices against the worker's filtered lists in real an
 	});
 	expect(rows).toHaveLength(2);
 	expect(rows.map((row) => row.properties)).toEqual([{}, {}]);
-}, 15_000);
+}, 300);
 
 it("uses the authorized worker's records and makes no case or blueprint writes", async () => {
 	const source = await createEvaluationApp(
