@@ -2223,6 +2223,13 @@ export function appFirstGrant(
 ): HqManagementGrant | null {
 	if (!grant) return null;
 	return async (tx, afterInstallationImport) => {
+		if (tx)
+			await tx
+				.selectFrom("apps")
+				.select("id")
+				.where("id", "=", appId)
+				.forShare()
+				.execute();
 		await grant(tx, afterInstallationImport);
 	};
 }
