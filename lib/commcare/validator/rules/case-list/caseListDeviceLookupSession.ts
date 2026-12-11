@@ -22,6 +22,15 @@ import { type ValidationError, validationError } from "../../errors";
  *  every argument it writes. */
 const BUILD_DOMAIN = "nova-lookup-validation";
 
+/** What Nova's own build says of one list's lookup: `unloaded` where a value
+ *  it sends reads the worker's session and no route into the list loads it,
+ *  `unbuildable` where the build stopped on the document, and `admitted`
+ *  otherwise. */
+export type LookupSessionVerdict =
+	| { readonly kind: "admitted" }
+	| { readonly kind: "unloaded" }
+	| { readonly kind: "unbuildable"; readonly error: Error };
+
 /**
  * An Android case list lookup whose evaluated value reads the worker's
  * session on a list no route into which loads it: CommCare HQ's build
@@ -35,6 +44,27 @@ export function validateCaseListDeviceLookupSession(
 	moduleUuid: Uuid,
 	naming: () => LookupWireNaming,
 ): ValidationError[] {
+	// A document Nova cannot build has its own findings.
+	if (caseListLookupSessionVerdict(doc, moduleUuid, naming).kind !== "unloaded")
+		return [];
+	return [
+		validationError(
+			"CASE_LIST_DEVICE_LOOKUP_INVALID",
+			"module",
+			"Android can't open this list: a value the lookup sends reads the worker's details, and nothing else on the list loads them.",
+			{ moduleUuid, moduleName: doc.modules[moduleUuid]?.name },
+			{ reason: "session-unloaded" },
+		),
+	];
+}
+
+/** The verdict the gate rule acts on, with a build that stops told apart from
+ *  a list that loads the session, for a scan of saved apps. */
+export function caseListLookupSessionVerdict(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	naming: () => LookupWireNaming,
+): LookupSessionVerdict {
 	const mod = doc.modules[moduleUuid];
 	const lookup = mod?.caseListConfig?.deviceLookup;
 	// Only a calculated value or a worker's detail can read the session.
@@ -46,7 +76,7 @@ export function validateCaseListDeviceLookupSession(
 				("expression" in extra && extra.expression.kind === "term"),
 		)
 	)
-		return [];
+		return { kind: "admitted" };
 	let unloaded = false;
 	try {
 		const index = workerModuleOrder(emissionPlan(doc).doc).indexOf(moduleUuid);
@@ -75,7 +105,7 @@ export function validateCaseListDeviceLookupSession(
 					| undefined
 			)?.case_details?.short;
 			if (!lookupArgumentsReadSession(short?.lookup_extras, BUILD_DOMAIN))
-				return [];
+				return { kind: "admitted" };
 			// The navigation carries every route into the list; each list a
 			// route asks for stands in as its detail, which the reading of
 			// routes keys them by.
@@ -107,18 +137,7 @@ export function validateCaseListDeviceLookupSession(
 	} catch (error) {
 		rethrowWorkStop(error);
 		if (!(error instanceof Error)) throw error;
-		// A document Nova cannot build has its own findings.
-		return [];
+		return { kind: "unbuildable", error };
 	}
-	return unloaded
-		? [
-				validationError(
-					"CASE_LIST_DEVICE_LOOKUP_INVALID",
-					"module",
-					"Android can't open this list: a value the lookup sends reads the worker's details, and nothing else on the list loads them.",
-					{ moduleUuid, moduleName: mod.name },
-					{ reason: "session-unloaded" },
-				),
-			]
-		: [];
+	return { kind: unloaded ? "unloaded" : "admitted" };
 }

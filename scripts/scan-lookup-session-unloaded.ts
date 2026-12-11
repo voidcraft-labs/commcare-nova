@@ -14,7 +14,8 @@
  * rule, so saved apps may hold it.
  *
  * For each app, in one read-only transaction: the persisted blueprint,
- * hydrated, through the same rule the gate runs, for each menu. Lookup
+ * hydrated, through the same verdict the gate rule acts on, for each menu. An
+ * app on whose menu Nova's build stops is counted unreadable, never clean. Lookup
  * tables are named by their identities, as with no definitions loaded. Prints
  * one JSON line per finding (app, menu), then a summary. Exit 0 when nothing
  * is found, 1 when some app holds the shape, 2 when an app could not be
@@ -24,7 +25,7 @@ import "./lib/loadEnv";
 import { Command } from "commander";
 import { closeCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
-import { validateCaseListDeviceLookupSession } from "@/lib/commcare/validator/rules/case-list/caseListDeviceLookupSession";
+import { caseListLookupSessionVerdict } from "@/lib/commcare/validator/rules/case-list/caseListDeviceLookupSession";
 import { getAppDb } from "@/lib/db/pg";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { loadPersistedBlueprintReadOnly } from "./lib/loadPersistedBlueprint";
@@ -55,7 +56,7 @@ runMain(async () => {
 		const unreadable: string[] = [];
 		for (const { id } of apps) {
 			try {
-				const findings = await db
+				const verdicts = await db
 					.transaction()
 					.setIsolationLevel("repeatable read")
 					.setAccessMode("read only")
@@ -63,22 +64,36 @@ runMain(async () => {
 						const blueprint = await loadPersistedBlueprintReadOnly(tx, id);
 						if (!blueprint) return [];
 						const doc = hydratePersistedBlueprint(structuredClone(blueprint));
-						return doc.moduleOrder.flatMap((moduleUuid) =>
-							validateCaseListDeviceLookupSession(
+						return doc.moduleOrder.map((moduleUuid) => ({
+							moduleUuid,
+							menuName: doc.modules[moduleUuid]?.name,
+							verdict: caseListLookupSessionVerdict(
 								doc,
 								moduleUuid,
 								() => naming,
 							),
-						);
+						}));
 					});
+				// A menu Nova's build stops on cannot be judged: the app is
+				// unreadable for this scan, never counted clean.
+				const stopped = verdicts.find(
+					(one) => one.verdict.kind === "unbuildable",
+				);
+				if (stopped?.verdict.kind === "unbuildable")
+					throw new Error(
+						`Nova's build stopped on menu ${stopped.moduleUuid}: ${stopped.verdict.error.message}`,
+					);
+				const findings = verdicts.filter(
+					(one) => one.verdict.kind === "unloaded",
+				);
 				if (findings.length === 0) continue;
 				affected += 1;
 				for (const finding of findings)
 					console.log(
 						JSON.stringify({
 							appId: id,
-							menu: finding.location.moduleUuid,
-							menuName: finding.location.moduleName,
+							menu: finding.moduleUuid,
+							menuName: finding.menuName,
 						}),
 					);
 			} catch (error) {
