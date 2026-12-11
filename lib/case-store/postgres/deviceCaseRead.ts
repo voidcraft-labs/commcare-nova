@@ -42,11 +42,6 @@ export interface DeviceCaseKeys {
 	readonly edgesTo: (
 		key: Expression<string>,
 	) => RawBuilder<Selectable<CaseIndicesTable>>;
-	/** The overlay's `case_indices` rows whose `case_id` or `ancestor_id` is
-	 * the key; an edge from a case to itself appears twice. */
-	readonly edgesTouching: (
-		key: Expression<string>,
-	) => RawBuilder<Selectable<CaseIndicesTable>>;
 }
 
 /** Only readers over the submitted-device CTE have virtual restore metadata. */
@@ -197,16 +192,6 @@ export async function withSubmittedDeviceCases(
 		edgesTo: (key) =>
 			sql<Selectable<CaseIndicesTable>>`(
 				${tableIndices(sql<boolean>`base.ancestor_id = ${key}`)}
-				UNION ALL
-				${deviceIndices(underKey("edges_to", key))}
-			)`,
-		edgesTouching: (key) =>
-			sql<Selectable<CaseIndicesTable>>`(
-				${tableIndices(sql<boolean>`base.case_id = ${key}`)}
-				UNION ALL
-				${tableIndices(sql<boolean>`base.ancestor_id = ${key}`)}
-				UNION ALL
-				${deviceIndices(underKey("edges_from", key))}
 				UNION ALL
 				${deviceIndices(underKey("edges_to", key))}
 			)`,

@@ -124,12 +124,17 @@ it("keeps the closure proportional to the restore, not to the tenant", async () 
 	expect(plan).not.toMatch(/hashed SubPlan/);
 	expect(plan).toMatch(/SubPlan/);
 
-	// Propagation reaches `case_indices` through a bitmap OR of the two
-	// existing `(case_id, identifier)` / `(ancestor_id, identifier)` indexes,
-	// driven by the recursion's own worktable. Both halves matter: without the
-	// BitmapOr the walk scans the edge table, and without the WorkTable driving
-	// it the planner has picked the tenant as the outer relation.
-	expect(plan).toMatch(/BitmapOr/);
+	// Propagation reads each live case's edges by key in both directions:
+	// up through its own `case_id`, down through `ancestor_id`, each arm an
+	// index read driven by the recursion's own worktable. An OR across the
+	// two columns in one lookup is no key, and Postgres planned it as a scan
+	// of the whole edge table per live case.
+	expect(plan).toMatch(
+		/(?:Index Scan|Index Only Scan|Bitmap Heap Scan)(?: using \w+)? on case_indices up\b/,
+	);
+	expect(plan).toMatch(
+		/(?:Index Scan|Index Only Scan|Bitmap Heap Scan)(?: using \w+)? on case_indices down\b/,
+	);
 	expect(plan).toMatch(/WorkTable Scan/);
 
 	// The extension probe's far side — the join that proves the edge belongs to
@@ -141,14 +146,9 @@ it("keeps the closure proportional to the restore, not to the tenant", async () 
 	// No hop scans the edge table: each reads one case's edges by key.
 	expect(plan).not.toMatch(/Seq Scan on case_indices/);
 
-	// One tenant-proportional read survives, deliberately: the `avail` walk
-	// hash-joins the tenant's extension edges (5,000 rows / ~7 ms here) rather
-	// than probing them per available case. A `case_indices (case_id,
-	// relationship)` index does NOT change that — the planner still costs the
-	// hash lower, measured — so the index is not carried. The `cases` seed scan
-	// is likewise sequential, because `cases` deliberately carries no
-	// `(app_id, project_id, owner_id)` index; adding one is a decision about
-	// every owner-filtered read, not about this closure.
+	// The `cases` seed scan is sequential, because `cases` deliberately
+	// carries no `(app_id, project_id, owner_id)` index; adding one is a
+	// decision about every owner-filtered read, not about this closure.
 }, 300_000);
 
 it("probes the edge table once per live case before a tenant's rows are analyzed", async () => {
@@ -193,9 +193,9 @@ it("probes the edge table once per live case before a tenant's rows are analyzed
 		.map((row: Record<string, string>) => row["QUERY PLAN"])
 		.join("\n");
 
-	// Every scan of the propagation's edge alias, with how many times it ran.
+	// Every scan of the closure's edge aliases, with how many times it ran.
 	const edgeScanLoops = [
-		...plan.matchAll(/ on case_indices ci\b.*\bloops=(\d+)/g),
+		...plan.matchAll(/ on case_indices (?:ci|up|down)\b.*\bloops=(\d+)/g),
 	].map((match) => Number(match[1]));
 	expect(edgeScanLoops, plan).not.toHaveLength(0);
 	for (const loops of edgeScanLoops) {

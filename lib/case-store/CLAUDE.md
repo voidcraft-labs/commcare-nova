@@ -684,16 +684,33 @@ inside a per-row subquery can be planned as a scan of the whole view for each
 row (a parent column on a 3,000-case list read 12 million rows). So every
 per-row hop over the overlay reads through `DeviceCaseKeys`, the table's rows
 by index and the device's by a key of the patch: the restore closure's edges,
-hosts and next cases (`sql/compileRestoreScope.ts`, fenced so Postgres keeps
-them lookups) and every hop of a relation walk (`sql/compileRelationPath.ts::keyedHops`,
-whose first hop reads from the anchor, so a walk is joined `LATERAL` or read in
-a correlated subquery). Over the plain tables the hops stay joins and the
-planner keeps its own choice: a fenced lookup there forces one index probe per
-case, whose estimated cost crossed the JIT thresholds of a 60-case read. Search
+hosts and next cases (`sql/compileRestoreScope.ts`) and every hop of a relation
+walk (`sql/compileRelationPath.ts::keyedHops`, whose first hop reads from the
+anchor, so a walk is joined `LATERAL` or read in a correlated subquery). Search
 reads the plain tables, never the overlay (a device patch with a Search
-population is refused). `postgres/__tests__/deviceRestorePlan.postgres.test.ts`
-holds a restore, a list over a device holding 300 unsynced rows, and a parent
-column over it, each linear in the tenant and the patch.
+population is refused).
+
+**Every hop of the restore closure reads by key, on the plain tables too.**
+Each hop is a lookup from the case it starts at, fenced (`offset 0`, or
+`limit 1` for a case read by `case_id`) so Postgres cannot flatten it back
+into a join it is free to plan as a scan. The propagation walks UP a live
+case's own edges (`case_id = live`) and DOWN to its extensions
+(`ancestor_id = live`, extension edges) as two arms of one lookup, each an
+equality an index leads with, as HQ's own `get_related_indices` splits the
+same walk. Written as one lookup with an OR across the two columns, Postgres
+estimated the `ancestor_id` side from the table's spread of ancestors: where
+one household held every edge, every probe looked like the whole table, and
+the walk read the edge table once per live case (9 million rows and 1.3 s for
+a 3,000-case household, half of it JIT compiling a plan estimated at a
+billion). `postgres/__tests__/deviceRestorePlan.postgres.test.ts` holds
+restores linear in the tenant and the patch: over the device overlay, a list
+over a device holding 300 unsynced rows and a parent column over it; over the
+plain tables, linked parents, hosts and extensions, a household with 3,000
+children and one with 3,000 extensions, a Search's related cases over such a
+household, and a 60-case restore planned under the JIT thresholds.
+`sql/__tests__/compileRestoreScope.generated.postgres.test.ts` holds the
+closure's membership to the rule, written out in TypeScript, on generated
+graphs over the plain tables, Search seeds and the device overlay.
 
 A walk from a Search result's Details reads the cases that Search delivered
 (`postgres/store.ts::withDetailPopulation`: `detail_result_cases`,
