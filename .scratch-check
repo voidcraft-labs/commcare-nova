@@ -3,3 +3,4 @@ components/preview/screens/__tests__/moduleScreenNavigation.test.ts lib/preview/
 lib/preview/app-tests
 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
 lib/case-store/migrations/__tests__/submittedPropertyValues.postgres.test.ts lib/case-store/__tests__/appTestNamespace.postgres.test.ts
+lib/domain/__tests__/menuForms.test.ts lib/commcare/__tests__/menuFormRoutes.test.ts
