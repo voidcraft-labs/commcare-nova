@@ -105,6 +105,7 @@ import {
 	submissionCaseLeafOperand,
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import {
 	CASE_BOOLEAN_CALLS,
@@ -2408,6 +2409,11 @@ function compileArith(
 	// every device reading does: `3 * 0.07` is 0.21000000000000002 there,
 	// above 0.21, in a list's filter and sort as in its columns.
 	if (ctx.reading !== "search") {
+		if (
+			op === "quotient" &&
+			(drawsPerCaseRowCheck(left) || drawsPerCaseRowCheck(right))
+		)
+			return deviceNumber(printedQuotient(left, right, ctx), ctx);
 		const operation = op === "quotient" ? "div" : op;
 		const result = sql`public.nova_device_float_math(${operation}, ${caseNodeTestNumber(left, ctx)}, ${caseNodeTestNumber(right, ctx)})`;
 		return deviceNumber(
@@ -2450,6 +2456,34 @@ function compileArith(
 		return op === "quotient" ? sql`trunc(${divided})` : divided;
 	}
 	return eb.parens(eb(leftExpr, opToken, rightExpr));
+}
+
+/**
+ * `quotient` as a device evaluates its print, where an operand draws
+ * (`caseRowDraws.ts`: `random()`, `uuid()`). The wire prints it
+ * `if(r = 0, l div r, (l - (l mod r)) div r)` (`fromExpression.ts`), and
+ * Core evaluates the test and then one branch (`XPathIfFunc.evalBody`), each
+ * printed operand afresh (`XPathRandomFunc`, `XPathUuidFunc`: never cached),
+ * so the divisor is drawn twice where it is zero and three times otherwise,
+ * the dividend once and twice. Each occurrence here compiles its own draw,
+ * and `case` evaluates only the branch its test chooses. Without a draw the
+ * two forms are one number: the checker admits `quotient` only over whole
+ * numbers, which binary64 holds exactly.
+ */
+function printedQuotient(
+	left: DomainExpression,
+	right: DomainExpression,
+	ctx: ExpressionCompileContext,
+): RawBuilder<number> {
+	const l = () => caseNodeTestNumber(left, ctx);
+	const r = () => caseNodeTestNumber(right, ctx);
+	const math = (
+		op: "-" | "div" | "mod",
+		lhs: Expression<unknown>,
+		rhs: Expression<unknown>,
+	) => sql<number>`public.nova_device_float_math(${op}, ${lhs}, ${rhs})`;
+	return sql<number>`(case when ${r()} = 0 then ${math("div", l(), r())}
+		else ${math("div", math("-", l(), math("mod", l(), r())), r())} end)`;
 }
 
 /**
@@ -3046,13 +3080,33 @@ function compileIf(
 	) as unknown as AliasableExpression<unknown>;
 }
 
-/** Compile `switch` through a simple-CASE dispatch and one selected branch. */
+/**
+ * Compile `switch` through a simple-CASE dispatch and one selected branch.
+ *
+ * The wire prints the subject in each case's test, a chain of
+ * `if(on = w1, t1, if(on = w2, t2, f))` (`fromExpression.ts::switchTests`),
+ * and Core evaluates the tests in order until one holds
+ * (`XPathIfFunc.evalBody`). A subject that reads the same on every
+ * evaluation is compiled once. One that draws (`caseRowDraws.ts`:
+ * `random()`, `uuid()`) is drawn again by each test a device reaches, so
+ * each test compiles a draw of its own, and `case` tests them in order.
+ */
 function switchDispatch(
 	on: DomainExpression,
 	cases: ReadonlyArray<SwitchCase>,
 	ctx: ExpressionCompileContext,
 ) {
+	const drawn = drawsPerCaseRowCheck(on);
 	if (ctx.caseDatumPosition !== undefined) {
+		if (drawn) {
+			const clauses = cases.map(
+				({ when }, index) => sql`
+			when (select ${caseNodeTestEquality(sql.ref("drawn_native_switch.value"), compileCaseNodeTestValue({ kind: "term", term: when }, ctx), ctx)}
+				from (select ${compileCaseNodeTestValue(on, ctx)} as value offset 0) as drawn_native_switch)
+			then ${eb.lit(index)}`,
+			);
+			return sql`(case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end)`;
+		}
 		const selector = sql.ref("held_native_switch.value");
 		const clauses = cases.map(
 			({ when }, index) => sql`
@@ -3067,6 +3121,18 @@ function switchDispatch(
 		canReturnNumericCaseText(on, ctx) &&
 		cases.length > 0
 	) {
+		if (drawn) {
+			const clauses = cases.map((entry, index) => {
+				const match = compileCaseScalar(
+					{ kind: "term", term: entry.when },
+					ctx,
+				);
+				return sql`when (select ${caseScalarEquality(sql.ref("drawn_selector.v"), match, ctx)}
+					from (select (${compileCaseScalar(on, ctx)}) as v offset 0) as drawn_selector)
+				then ${eb.lit(index)}`;
+			});
+			return sql`(case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end)`;
+		}
 		const clauses = cases.map((entry, index) => {
 			const match = compileCaseScalar({ kind: "term", term: entry.when }, ctx);
 			return sql`when ${caseScalarEquality(sql.ref("selector.v"), match, ctx)} then ${eb.lit(index)}`;
@@ -3074,13 +3140,22 @@ function switchDispatch(
 		return sql`(select case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end
 			from (select (${compileCaseScalar(on, ctx)}) as v offset 0) as selector)`;
 	}
-	const comparisonValues = compileTemporalValues(
-		[
-			on,
-			...cases.map((entry) => ({ kind: "term" as const, term: entry.when })),
-		],
-		ctx,
-	);
+	const compared: DomainExpression[] = [
+		on,
+		...cases.map((entry) => ({ kind: "term" as const, term: entry.when })),
+	];
+	if (drawn && cases.length > 0) {
+		// Each test compiles its own draw of the subject, typed as the whole
+		// list types it.
+		const promotions = temporalBranchPromotions(compared, ctx);
+		const clauses = compared.slice(1).map((value, index) => {
+			const subject = compileBranchValue(on, ctx, promotions[0]);
+			const match = compileBranchValue(value, ctx, promotions[index + 1]);
+			return sql`when ${eb(subject, "=", match)} then ${eb.lit(index)}`;
+		});
+		return sql`(case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end)`;
+	}
+	const comparisonValues = compileTemporalValues(compared, ctx);
 	let dispatch = eb.case(comparisonValues[0]);
 	for (let index = 0; index < cases.length; index++) {
 		dispatch = dispatch

@@ -17,6 +17,7 @@
 import {
 	AbsentWorkerFieldError,
 	isInvalidCaseLocationError,
+	isInvalidDistanceCenterError,
 	isUuidLengthOverLimitError,
 } from "@/lib/case-store";
 import {
@@ -36,6 +37,8 @@ export function serverPreviewDataRefusalOf(
 		return new PreviewDataRefusal(WORKER_INFORMATION_REFUSAL);
 	if (isInvalidCaseLocationError(error))
 		return new PreviewDataRefusal({ kind: "invalid-case-location" });
+	if (isInvalidDistanceCenterError(error))
+		return new PreviewDataRefusal({ kind: "invalid-distance-center" });
 	if (isUuidLengthOverLimitError(error))
 		return new PreviewDataRefusal({ kind: "uuid-length-over-limit" });
 	return previewDataRefusalOf(error);

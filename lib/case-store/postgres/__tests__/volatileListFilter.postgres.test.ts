@@ -20,11 +20,15 @@ import {
 	arith,
 	eq,
 	gt,
+	ifExpr,
 	isIn,
 	literal,
 	lt,
 	prop,
+	switchCase,
+	switchExpr,
 	term,
+	within,
 } from "@/lib/domain/expression/builders";
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
@@ -34,6 +38,7 @@ import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
+import { isInvalidDistanceCenterError } from "../../sql/compileCaseDistance";
 import type { Database } from "../../sql/database";
 import { SLEEP_NEGATIVE } from "../../sql/sleepWait";
 import { isUuidLengthOverLimitError } from "../../sql/uuidLength";
@@ -62,6 +67,9 @@ const HOUSEHOLD: CaseType = {
 	properties: [
 		{ name: "code", label: proseText("code"), data_type: "text" },
 		{ name: "visit_at", label: proseText("Visit"), data_type: "datetime" },
+		{ name: "home", label: proseText("Home"), data_type: "geopoint" },
+		{ name: "colors", label: proseText("Colors"), data_type: "multi_select" },
+		{ name: "shapes", label: proseText("Shapes"), data_type: "multi_select" },
 	],
 };
 const SCHEMAS = buildCaseTypeMap(buildSimpleBlueprint([HOUSEHOLD], APP));
@@ -85,7 +93,13 @@ async function seededStore(): Promise<PostgresCaseStore> {
 			row: {
 				case_type: HOUSEHOLD.name,
 				case_name: `Household ${index}`,
-				properties: { code: String(index) },
+				// About 5.6 km east of `0 0`.
+				properties: {
+					code: String(index),
+					home: "0 0.05 0 0",
+					colors: ["red"],
+					shapes: ["square"],
+				},
 			},
 		});
 	return store;
@@ -214,14 +228,6 @@ describe("a case list filter that reads uuid()", () => {
 			},
 		],
 		["uuid(1)", { kind: "call", fn: "uuid", args: [number(1)] }],
-		[
-			"substr(uuid(), 0, 1)",
-			{
-				kind: "call",
-				fn: "substr",
-				args: [UUID, number(0), number(1)],
-			},
-		],
 		[
 			"substr(uuid(8), 0, 1)",
 			{
@@ -605,4 +611,259 @@ describe("a case list that calls sleep()", () => {
 		},
 		60_000,
 	);
+});
+
+// The wire prints some operands more than once: a `switch`'s subject in each
+// case's test (`if(on = w1, t1, if(on = w2, t2, f))`) and `quotient`'s
+// operands as `if(r = 0, l div r, (l - (l mod r)) div r)`
+// (`fromExpression.ts`). Core evaluates the tests of the chain in order and
+// then one branch (`XPathIfFunc.evalBody`), drawing again at each printed
+// draw it reaches. The plausible failure: the store draws such an operand
+// once, so a filter over it keeps cases at a rate no device keeps them at.
+// Each test counts the cases several reads keep, against bounds that hold
+// the device's rate and exclude the rate of one draw.
+describe("a case list filter over a draw the wire prints more than once", () => {
+	const READS = 10;
+
+	/** Cases kept over `READS` reads of the list filtered by `filter`. */
+	async function keptOverReads(
+		store: PostgresCaseStore,
+		filter: { datumNodeTest: Expression } | { predicate: Expression },
+	): Promise<number> {
+		let kept = 0;
+		for (let read = 0; read < READS; read += 1)
+			kept += (await store.query({ ...base, ...filter, limit: CASES + 10 }))
+				.length;
+		return kept;
+	}
+
+	const round = (value: Expression): Expression => ({
+		kind: "call",
+		fn: "round",
+		args: [value],
+	});
+	const drawnDigit = (scale: number) =>
+		round(arith("*", RANDOM, number(scale)));
+
+	it("draws quotient's operands as often as its print evaluates them", async () => {
+		const store = await seededStore();
+		// Each draw is a whole number from 0 to 10, 0 and 10 half as likely as
+		// the rest. Drawn once, quotient(A, 3) = 1 holds for A in 3, 4 and 5,
+		// 30% of cases. A device holds (A1 - (A2 mod 3)) div 3 = 1, A1 = 3 + m
+		// for m = A2 mod 3, 10% of cases.
+		const filter = eq(arith("quotient", drawnDigit(10), number(3)), number(1));
+		expect(filtered(filter)).toHaveProperty("datumNodeTest");
+		const kept = await keptOverReads(store, filtered(filter));
+		const trials = READS * CASES;
+		expect(kept).toBeGreaterThan(0.03 * trials);
+		expect(kept).toBeLessThan(0.18 * trials);
+	}, 60_000);
+
+	// Core's `uuid(1)` is one of 36 upper-case base-36 characters. A switch
+	// with a case for each of them always matches its subject drawn once. A
+	// device draws the subject again in each test it reaches and matches none
+	// with probability (35/36)^36, about 36%, so it keeps about 64% of cases.
+	const characters = [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+	const everyCharacter = eq(
+		switchExpr(
+			{ kind: "call", fn: "uuid", args: [number(1)] },
+			characters.map((character) =>
+				switchCase(literal(character), term(literal("x"))),
+			) as [ReturnType<typeof switchCase>, ...ReturnType<typeof switchCase>[]],
+			term(literal("y")),
+		),
+		term(literal("x")),
+	);
+	// round(random() * 2) is 0, 1 or 2 with 25%, 50% and 25%. A switch over
+	// all three always matches its subject drawn once; a device misses all
+	// three tests with probability 0.75 * 0.5 * 0.75, about 28%.
+	const everyNumber = eq(
+		switchExpr(
+			drawnDigit(2),
+			[
+				switchCase(literal(0), term(literal("x"))),
+				switchCase(literal(1), term(literal("x"))),
+				switchCase(literal(2), term(literal("x"))),
+			],
+			term(literal("y")),
+		),
+		term(literal("x")),
+	);
+	it.each([
+		[
+			"text, as the case datum's node test",
+			"datumNodeTest",
+			everyCharacter,
+			0.64,
+		],
+		["text, in the read's WHERE clause", "predicate", everyCharacter, 0.64],
+		[
+			"a number, as the case datum's node test",
+			"datumNodeTest",
+			everyNumber,
+			0.72,
+		],
+		["a number, in the read's WHERE clause", "predicate", everyNumber, 0.72],
+	] satisfies [string, "datumNodeTest" | "predicate", Expression, number][])(
+		"draws a switch's subject of %s again in each test a device reaches",
+		async (_shape, slot, filter, rate) => {
+			const store = await seededStore();
+			const kept = await keptOverReads(
+				store,
+				slot === "datumNodeTest"
+					? { datumNodeTest: filter }
+					: { predicate: filter },
+			);
+			const trials = READS * CASES;
+			expect(kept).toBeGreaterThan((rate - 0.15) * trials);
+			expect(kept).toBeLessThan((rate + 0.12) * trials);
+		},
+		60_000,
+	);
+
+	it("draws a distance's unit again in each of the nine tests a device reaches", async () => {
+		const store = await seededStore();
+		// Each case is about 5.6 km from the center: within 10 kilometers and
+		// not within 10 feet. The unit is feet or kilometers, half each. The
+		// wire tests it against the nine names in turn, feet before
+		// kilometers, drawing it again in each test: a device reads
+		// kilometers only where the test for feet missed and the test for
+		// kilometers matched, 25% of cases. Drawn once, it reads kilometers
+		// for 50%.
+		const filter = within(
+			prop(HOUSEHOLD.name, "home"),
+			term(literal("0 0")),
+			10,
+			ifExpr(
+				lt(RANDOM, number(0.5)),
+				term(literal("feet")),
+				term(literal("kilometers")),
+			),
+		);
+		const kept = await keptOverReads(store, filtered(filter));
+		const trials = READS * CASES;
+		expect(kept).toBeGreaterThan(0.14 * trials);
+		expect(kept).toBeLessThan(0.37 * trials);
+	}, 60_000);
+
+	// Each case holds colors `red` and shapes `square`, and the selection is
+	// one or the other, half each. The wire prints it in each value's
+	// `selected(P, v)`, joined by `or` or `and`, and a device draws it again
+	// in each it reaches. Drawn once, the selection holds one of `red` and
+	// `square`: `any` keeps every case and `all` none. A device keeps 75% for
+	// `any` (the first test fails half the time, the second then holds half
+	// the time) and 25% for `all`.
+	const coloredOrShaped: Expression = ifExpr(
+		lt(RANDOM, number(0.5)),
+		term(prop(HOUSEHOLD.name, "colors")),
+		term(prop(HOUSEHOLD.name, "shapes")),
+	);
+	it.each([
+		["any", 0.75],
+		["all", 0.25],
+	] as const)(
+		"draws a calculated selection again for each value a device tests, with %s",
+		async (quantifier, rate) => {
+			const store = await seededStore();
+			const filter: Expression = {
+				kind: "multi-select-contains",
+				property: coloredOrShaped,
+				values: [literal("red"), literal("square")],
+				quantifier,
+			};
+			const kept = await keptOverReads(store, filtered(filter));
+			const trials = READS * CASES;
+			expect(kept).toBeGreaterThan((rate - 0.1) * trials);
+			expect(kept).toBeLessThan((rate + 0.1) * trials);
+		},
+		60_000,
+	);
+
+	it("draws a distance's radius once, as the wire prints it", async () => {
+		const store = await seededStore();
+		// Each case is about 5.6 km from the center, and the radius is 0 or 10
+		// kilometers, half each. A device reads the radius once, as
+		// `number(<radius>)`, and keeps half the cases. A store that tests one
+		// draw for a radius above zero and uses another as the radius keeps a
+		// quarter.
+		const filter = within(
+			prop(HOUSEHOLD.name, "home"),
+			term(literal("0 0")),
+			arith("*", round(RANDOM), number(10)),
+			"kilometers",
+		);
+		const kept = await keptOverReads(store, filtered(filter));
+		const trials = READS * CASES;
+		expect(kept).toBeGreaterThan(0.37 * trials);
+		expect(kept).toBeLessThan(0.63 * trials);
+	}, 60_000);
+
+	/** A center that is `first` with probability `share`, `second` otherwise. */
+	const drawnCenter = (share: number, first: string, second: string) =>
+		ifExpr(
+			lt(RANDOM, number(share)),
+			term(literal(first)),
+			term(literal(second)),
+		);
+	const withinOf = (center: Expression) =>
+		within(prop(HOUSEHOLD.name, "home"), center, 10, "kilometers");
+
+	it("draws a distance's center again at each of its eight prints a device reaches", async () => {
+		const store = await seededStore();
+		// The center is `0 0` (about 5.6 km from each case) or `100 0`, a
+		// latitude past the pole, half each. Every print but two accepts both:
+		// the test of the latitude against 90 and the last distance, each half
+		// the time, so a device keeps a quarter of the cases. Drawn once, the
+		// center keeps half.
+		const kept = await keptOverReads(
+			store,
+			filtered(withinOf(drawnCenter(0.5, "0 0", "100 0"))),
+		);
+		const trials = READS * CASES;
+		expect(kept).toBeGreaterThan(0.14 * trials);
+		expect(kept).toBeLessThan(0.37 * trials);
+	}, 60_000);
+
+	it("fails the list where a print of the center has no item selected-at reads, as a device does", async () => {
+		const store = await seededStore();
+		// The center is `0 0` or blank, half each. A case whose first two
+		// prints read `0 0` reaches `selected-at(<center>, 0)`, which fails on
+		// a blank center (`XPathSelectedAtFunc.selectedAt`); a device fails the
+		// list there. About one case in four reaches a failing print, so a read
+		// of 40 cases fails but for a chance near 1 in 40,000. The failing print
+		// is the first or second item of a blank center. Drawn once, the
+		// center keeps half the cases and fails nothing.
+		await expect(
+			store.query({
+				...base,
+				...filtered(withinOf(drawnCenter(0.5, "0 0", ""))),
+				limit: CASES + 10,
+			}),
+		).rejects.toThrow(
+			/Attempting to select element [01] of a list with only 0 elements/,
+		);
+	}, 60_000);
+
+	it("fails the list where a distance reads a print of the center it cannot cast to a point, as a device does", async () => {
+		const store = await seededStore();
+		// The center is `0 0` six times in seven, or `x y`. A case whose first
+		// six prints read `0 0` and whose seventh reads `x y` reaches a
+		// `distance()` Core cannot cast (`XPathDistanceFunc.distance`), about
+		// 1 case in 18, and one read of 40 cases does so 9 times in 10. Drawn
+		// once, `x y` fails the center's shape and nothing fails.
+		const failures: unknown[] = [];
+		for (let read = 0; read < READS; read += 1)
+			await store
+				.query({
+					...base,
+					...filtered(withinOf(drawnCenter(6 / 7, "0 0", "x y"))),
+					limit: CASES + 10,
+				})
+				.catch((error: unknown) => {
+					failures.push(error);
+				});
+		expect(failures.length).toBeGreaterThan(0);
+		for (const error of failures)
+			expect(isInvalidDistanceCenterError(error), String(error)).toBe(true);
+	}, 60_000);
 });

@@ -26,15 +26,18 @@ import {
 	type PredicateCompileContext,
 } from "../compilePredicate";
 import type { Database } from "../database";
+import { subqueriesOf } from "../statementDb";
 
-const db = new Kysely<Database>({
-	dialect: {
-		createAdapter: () => new PostgresAdapter(),
-		createDriver: () => new DummyDriver(),
-		createIntrospector: (instance) => new PostgresIntrospector(instance),
-		createQueryCompiler: () => new PostgresQueryCompiler(),
-	},
-});
+const db = subqueriesOf(
+	new Kysely<Database>({
+		dialect: {
+			createAdapter: () => new PostgresAdapter(),
+			createDriver: () => new DummyDriver(),
+			createIntrospector: (instance) => new PostgresIntrospector(instance),
+			createQueryCompiler: () => new PostgresQueryCompiler(),
+		},
+	}),
+);
 
 const APP_ID = "app-uuid";
 const OWNER_ID = "owner-uuid";

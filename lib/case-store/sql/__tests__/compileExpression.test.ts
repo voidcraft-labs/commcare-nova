@@ -29,15 +29,18 @@ import {
 	type ExpressionCompileContext,
 } from "../compileExpression";
 import type { Database } from "../database";
+import { subqueriesOf } from "../statementDb";
 
-const db = new Kysely<Database>({
-	dialect: {
-		createAdapter: () => new PostgresAdapter(),
-		createDriver: () => new DummyDriver(),
-		createIntrospector: (instance) => new PostgresIntrospector(instance),
-		createQueryCompiler: () => new PostgresQueryCompiler(),
-	},
-});
+const db = subqueriesOf(
+	new Kysely<Database>({
+		dialect: {
+			createAdapter: () => new PostgresAdapter(),
+			createDriver: () => new DummyDriver(),
+			createIntrospector: (instance) => new PostgresIntrospector(instance),
+			createQueryCompiler: () => new PostgresQueryCompiler(),
+		},
+	}),
+);
 afterAll(() => db.destroy());
 const ctx: ExpressionCompileContext = {
 	reading: "search",

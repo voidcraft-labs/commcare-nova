@@ -84,15 +84,18 @@ import { compileIntervalText } from "../compileIntervalText";
 import { compileListFilter, compilePredicate } from "../compilePredicate";
 import { coreSortNumber } from "../coreSortNumber";
 import type { Database } from "../database";
+import { subqueriesOf } from "../statementDb";
 
-const db = new Kysely<Database>({
-	dialect: {
-		createAdapter: () => new PostgresAdapter(),
-		createDriver: () => new DummyDriver(),
-		createIntrospector: (instance) => new PostgresIntrospector(instance),
-		createQueryCompiler: () => new PostgresQueryCompiler(),
-	},
-});
+const db = subqueriesOf(
+	new Kysely<Database>({
+		dialect: {
+			createAdapter: () => new PostgresAdapter(),
+			createDriver: () => new DummyDriver(),
+			createIntrospector: (instance) => new PostgresIntrospector(instance),
+			createQueryCompiler: () => new PostgresQueryCompiler(),
+		},
+	}),
+);
 afterAll(() => db.destroy());
 
 const PROPERTIES = [

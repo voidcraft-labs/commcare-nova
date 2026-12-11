@@ -30,6 +30,7 @@ import type {
 } from "@/lib/case-store/searchRequest";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
+import { subqueriesOf } from "@/lib/case-store/sql/statementDb";
 import { SEARCH_RESULTS_CAP } from "@/lib/commcare/session";
 import type { CaseType, SearchInputDef } from "@/lib/domain";
 import { caseClaimCaseType } from "@/lib/domain/caseClaim";
@@ -1375,7 +1376,7 @@ describe("a completed search's snapshot", () => {
 			checkParentPathLookupLimit(
 				path,
 				{
-					db: dbHandle.db as unknown as Kysely<Database>,
+					db: subqueriesOf(dbHandle.db as unknown as Kysely<Database>),
 					appId: APP_ID,
 					projectId: PROJECT,
 				},
@@ -1391,7 +1392,7 @@ describe("a completed search's snapshot", () => {
 				"Grandparent ID",
 				suppliedId,
 				{
-					db: dbHandle.db as unknown as Kysely<Database>,
+					db: subqueriesOf(dbHandle.db as unknown as Kysely<Database>),
 					appId: APP_ID,
 					projectId: PROJECT,
 				},

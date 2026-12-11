@@ -13,7 +13,11 @@ import {
 import { afterAll, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
-import { compilePredicate, type Database } from "@/lib/case-store/sql";
+import {
+	compilePredicate,
+	type Database,
+	subqueriesOf,
+} from "@/lib/case-store/sql";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
 import { composeXPathQueryEmission } from "@/lib/commcare/suite/case-search/xpathQuery";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
@@ -240,14 +244,16 @@ describe("searchInputValues wire bridge", () => {
 
 const PATIENT = "patient";
 
-const SQL_DB = new Kysely<Database>({
-	dialect: {
-		createAdapter: () => new PostgresAdapter(),
-		createDriver: () => new DummyDriver(),
-		createIntrospector: (db) => new PostgresIntrospector(db),
-		createQueryCompiler: () => new PostgresQueryCompiler(),
-	},
-});
+const SQL_DB = subqueriesOf(
+	new Kysely<Database>({
+		dialect: {
+			createAdapter: () => new PostgresAdapter(),
+			createDriver: () => new DummyDriver(),
+			createIntrospector: (db) => new PostgresIntrospector(db),
+			createQueryCompiler: () => new PostgresQueryCompiler(),
+		},
+	}),
+);
 
 afterAll(async () => {
 	await SQL_DB.destroy();

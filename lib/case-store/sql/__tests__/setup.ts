@@ -31,6 +31,7 @@ import type { PoolClient } from "pg";
 import { Pool } from "pg";
 import { afterAll, test as baseTest, beforeAll } from "vitest";
 import type { CasesTable, Database } from "../database";
+import { type SubqueryDb, subqueriesOf } from "../statementDb";
 import { postgresTestUrl } from "./perTestDatabase";
 
 // Tests import everything from this module — fixture + `expect`
@@ -121,7 +122,8 @@ function singleConnectionPool(client: PoolClient): PostgresPool {
 }
 
 export interface CaseStoreFixtures {
-	db: Kysely<Database>;
+	/** A plain transaction, typed as the handle compile contexts take. */
+	db: SubqueryDb;
 	/** Raw `pg.PoolClient` underlying `db`'s transaction. */
 	pgClient: PoolClient;
 }
@@ -151,7 +153,7 @@ export const test = baseTest.extend<
 				const db = await driver.startTransaction().execute();
 				try {
 					await pgClient.query("SET CONSTRAINTS ALL IMMEDIATE");
-					await use({ db, pgClient });
+					await use({ db: subqueriesOf(db), pgClient });
 				} finally {
 					await db.rollback().execute();
 				}

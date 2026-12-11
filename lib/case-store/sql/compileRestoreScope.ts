@@ -63,6 +63,7 @@ import {
 	deviceCaseKeys,
 } from "../postgres/deviceCaseRead";
 import type { Database } from "./database";
+import { subqueriesOf, withStatementCtes } from "./statementDb";
 
 export interface RestoreScopeArgs {
 	readonly withoutWorkerProfileRecords?: true;
@@ -292,7 +293,7 @@ function buildLiveCaseScope(
 			WHERE ${where}
 		) AS round`;
 
-	const scoped = db
+	const ctes = db
 		// `avail`: the seeds, then each host reached by walking UP extension
 		// edges, with whether it is open. Restore seeds with the worker's open
 		// cases, Search with its selected IDs, including closed explicit related
@@ -434,22 +435,24 @@ function buildLiveCaseScope(
 				SELECT jsonb_object_keys(keys) FROM live_reached
 			)`,
 		);
+	const scoped = withStatementCtes(db, ctes);
 
-	// Built off the PLAIN database, never off `scoped`.
+	// Built off the statement's subquery handle, never off `scoped` or `db`.
 	//
 	// A Kysely creator carries its `WITH` clause into every query built from
 	// it, so `scoped.selectFrom("live")` is the whole `WITH RECURSIVE avail…,
 	// live… SELECT case_id FROM live` statement, not a reference to the CTE.
 	// Used as a subquery that reads as `IN (WITH RECURSIVE … )`: a second,
-	// independent copy of the closure per call site — recomputed for the outer
-	// scan and again inside every relation walk — and inside a `UNION` branch
-	// it is not even syntactically legal.
+	// independent copy of the closure per call site, and over the device
+	// overlay a second copy of the patch too (`sql/statementDb.ts`).
 	//
 	// The CTE is already visible everywhere in the statement `creator` builds,
 	// including a relation walk's leaf subqueries, so the reference is all that
 	// is wanted here. The cast names `live` without attaching anything.
 	const membership = (
-		db as unknown as Kysely<Database & { live: { case_id: string } }>
+		subqueriesOf(db) as unknown as Kysely<
+			Database & { live: { case_id: string } }
+		>
 	)
 		.selectFrom("live")
 		.select("live.case_id");
@@ -457,7 +460,7 @@ function buildLiveCaseScope(
 	const closureKeys = sql`(SELECT keys FROM live_reached)`;
 
 	return {
-		creator: scoped as unknown as Kysely<Database>,
+		creator: scoped,
 		liveRows: (
 			scoped as unknown as Kysely<Database & { live: { case_id: string } }>
 		).selectFrom("live"),

@@ -27,6 +27,7 @@ import {
 	isIn,
 	literal,
 	multiSelectAll,
+	multiSelectAny,
 	prop,
 	relationStep,
 	selfPath,
@@ -355,6 +356,72 @@ test("reads retained choice, text, date and decimal values using the restored ty
 			equal_choices: false,
 			decimal_spelling: "01",
 		},
+	]);
+});
+
+// A blank value of a selection prints as `selected(P, '')`, which Core holds
+// where P is blank (`XPathSelectedFunc.multiSelected` tests whether
+// `" " + P + " "` contains two spaces in a row). The plausible failure: the
+// blank value dropped, so `any` misses a blank selection and `all` keeps a
+// case a device leaves out.
+test("tests a blank value of a selection as Core's selected(P, '') does", async ({
+	db,
+}) => {
+	await db
+		.insertInto("cases")
+		.values([
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: CHILD,
+				case_type: "visit",
+				properties: JSON.stringify({ choices: "" }),
+			}),
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: SECOND,
+				case_type: "visit",
+				properties: JSON.stringify({ choices: ["red"] }),
+			}),
+		])
+		.execute();
+	const ctx = {
+		...context(db, "UTC"),
+		caseTypeSchemas: new Map<string, CaseType>([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: [
+						{
+							name: "choices",
+							data_type: "multi_select",
+							label: proseText("choices"),
+						},
+					],
+				},
+			],
+		]),
+	};
+	const choices = prop("visit", "choices");
+	const rows = await db
+		.selectFrom("cases as c")
+		.select([
+			"c.case_id",
+			sql`${compilePredicate(multiSelectAny(choices, literal("green"), literal(null)), ctx)}`.as(
+				"any_or_blank",
+			),
+			sql`${compilePredicate(multiSelectAll(choices, literal("red"), literal(null)), ctx)}`.as(
+				"all_and_blank",
+			),
+		])
+		.where("c.app_id", "=", APP)
+		.orderBy("c.case_id")
+		.execute();
+	expect(rows).toEqual([
+		{ case_id: CHILD, any_or_blank: true, all_and_blank: false },
+		{ case_id: SECOND, any_or_blank: false, all_and_blank: false },
 	]);
 });
 

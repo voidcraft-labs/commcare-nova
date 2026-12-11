@@ -89,3 +89,5 @@ export type {
 	ParkedCaseValuesTable,
 } from "./database";
 export { POSTGRES_CAST_FOR_DATA_TYPE } from "./dataTypeTokens";
+export type { SubqueryDb } from "./statementDb";
+export { subqueriesOf } from "./statementDb";

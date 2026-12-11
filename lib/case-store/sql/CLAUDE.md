@@ -32,6 +32,8 @@ The compiler emits no `sql.raw`. It writes much of its SQL as `sql` tagged templ
 
 A new arm needing an off-surface Postgres feature follows the same shape: find the function-call form that returns the typed value directly; never reach for `sql.raw`.
 
+A compile context's `db` is a `SubqueryDb` (`statementDb.ts`): every subquery an arm builds starts from a handle that carries no `WITH`, and reads by name the CTEs only the outermost statement declares (the device overlay, the restore closure, a Search's sealed results). `subqueriesOf` is the one way to get one; `lib/case-store/CLAUDE.md`, "One statement declares its CTEs once", is the rule.
+
 ## Readings
 
 Every compile site states what the rows it reads stand for, in a required
@@ -389,11 +391,28 @@ length, as Core does. The converse
 holds too: a subquery that reads no row is evaluated once per query, and
 moving it inside a binding the row's test reads makes it run for every row.
 
-A predicate whose arms each read one operand (`in`'s equalities, `between`'s
-two bounds, the typed and both-blank arms of a two-operand `=`) compiles it
-once for all of them, except that a left side of `in` or `between` that draws
-(`caseRowDraws.ts`) compiles in each arm, since the wire prints it in each and
-a device draws again in each (`compilePredicate.ts::compileArmsReadingLeft`).
+A draw is drawn once for each print of it a device evaluates, and the wire
+prints some operands more than once. Where such an operand draws
+(`caseRowDraws.ts::drawsPerCaseRowCheck`), the store compiles a draw for each
+print the device reaches, in the device's order: the left side of `in` and
+`between` in each arm (`compilePredicate.ts::compileArmsReadingLeft`), a
+`switch`'s subject in each case's test, tested in order
+(`compileExpression.ts::switchDispatch`), `quotient` as its print
+`if(r = 0, l div r, (l - (l mod r)) div r)`
+(`compileExpression.ts::printedQuotient`), a distance's unit in each of
+the nine name tests (`compilePredicate.ts::drawnUnitFactor`), a distance's
+center at each of its eight prints, failing the list where a print fails on
+a device (`compilePredicate.ts::drawnCenterWithin`), and a calculated
+selection in each value's `selected` (`compileMultiSelectContains`). A
+distance's radius, printed once, is bound once.
+`postgres/__tests__/volatileListFilter.postgres.test.ts` holds each to the
+rate a device keeps cases at. The text of a moment Core parses field by
+field (`wire/instant.ts`) is still read once here, and the values ahead of a
+node-set a `coalesce` hands to `sum` never reach a slot this compiler draws
+in; `caseRowDraws.ts` lists every arm.
+Without a draw, a predicate whose arms each read one operand (`in`'s
+equalities, `between`'s two bounds, the typed and both-blank arms of a
+two-operand `=`) compiles it once for all of them.
 Sharing works so (`compilePredicate.ts::compileSharingOperands`,
 `bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
 reference and records what the operand compiled to, and the predicate binds it
