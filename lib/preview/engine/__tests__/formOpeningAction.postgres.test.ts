@@ -4300,7 +4300,10 @@ it.each([
 				action: "update",
 				caseType: "patient",
 				target: { kind: "session" },
-				placement: { kind: "save-to-case", path: ["make_case"] },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "make_case"],
+				},
 				writes: [
 					{
 						property: "total",
