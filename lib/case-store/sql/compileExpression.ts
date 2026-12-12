@@ -49,6 +49,7 @@ import {
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { expressionChildren } from "@/lib/domain/expression/children";
 import {
+	copiesRestoredCalendarDay,
 	readChosenCaseProperty,
 	restoredPropertyById,
 } from "@/lib/domain/expression/chosenCase";
@@ -2064,8 +2065,15 @@ function compileCaseCopyWrite(
                         from (select ${selection} as v offset 0) as calculated_answer)`;
 		}
 	}
-	const restored = restoredPropertyById(expr);
 	const chosen = readChosenCaseProperty(expr);
+	// A sibling may copy the exact text of a custom timestamp. A built-in
+	// date still reads as a calendar value and has no stored text to copy.
+	if (
+		copiesRestoredCalendarDay(expr) ||
+		(chosen && readingCaseMetadataType(chosen.property, ctx.reading) === "date")
+	)
+		return compileSubmittedBranch(expr, ctx);
+	const restored = restoredPropertyById(expr);
 	const leaf = restored
 		? compileRestoredCaseLeaf(
 				restored.leaf,

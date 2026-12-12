@@ -86,6 +86,7 @@ import {
 } from "../standardCaseProperties";
 import { USERCASE_CASE_TYPE, usercaseCaseType } from "../usercase";
 import type { Uuid } from "../uuid";
+import { fixedChoiceText } from "./choiceValue";
 import {
 	type ExpressionFacts,
 	type LookupTypeIndex,
@@ -1111,7 +1112,7 @@ class Inference {
 			);
 		const nextCatalog = this.concreteCatalogOf(properties);
 		const operations = this.operationWrites.map((write) =>
-			this.operationOpinion(write, nextCatalog, hidden),
+			this.operationOpinion(write, nextCatalog, hidden, hiddenOpinions),
 		);
 		return { hidden, properties, operations };
 	}
@@ -1297,6 +1298,37 @@ class Inference {
 		};
 	}
 
+	/** Recalculate clears a node whose calculation returns the empty
+	 * string. A later clock reads a blank there, whatever type that
+	 * node's own case destination gave it. Follow only whole calculated
+	 * answers, and require every reachable result to be blank. */
+	private readonly blankClocks = new Map<Uuid, boolean>();
+	private blankClockOutput(output: Expression): boolean {
+		if (fixedChoiceText(output) === "") return true;
+		const field = writerOfValue(this.doc, output);
+		if (
+			field?.kind !== "hidden" ||
+			!keepsHiddenClock(field) ||
+			!isExpression(field.calculate)
+		)
+			return false;
+		const known = this.blankClocks.get(field.uuid);
+		if (known !== undefined) return known;
+		// A cycle supplies no evidence.
+		this.blankClocks.set(field.uuid, false);
+		let blank = true;
+		visitAssignmentOutputs(
+			field.calculate,
+			[],
+			(value) => {
+				if (!this.blankClockOutput(value)) blank = false;
+			},
+			"clock",
+		);
+		this.blankClocks.set(field.uuid, blank);
+		return blank;
+	}
+
 	private analyse(
 		site: HiddenWriterSite,
 		facts: ExpressionFacts,
@@ -1340,7 +1372,9 @@ class Inference {
 		const outputs: (HiddenWriterOutput & { node: NodeType | undefined })[] = [];
 		const recordOutput = (output: Expression, path: CheckPath) => {
 			const node = typeOf(output, ctx);
-			const blank = isBlankLiteral(output);
+			const blank = calculatedClock
+				? this.blankClockOutput(output)
+				: isBlankLiteral(output);
 			outputs.push({
 				path,
 				node,
@@ -1425,6 +1459,7 @@ class Inference {
 		write: OperationWrite,
 		caseTypes: readonly CaseType[],
 		hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>,
+		writers: ReadonlyMap<Uuid, HiddenAnalysis>,
 	): CasePropertyDataType | undefined {
 		// An opening-day slot accepts a day, including ISO-formatted
 		// text. A later reader sees datetime metadata.
@@ -1464,6 +1499,13 @@ class Inference {
 			resolved === "boolean"
 		)
 			return undefined;
+		// The first property can widen an integer answer to decimal for
+		// readers. A later numeric write still receives the original answer.
+		if (destination === "int" && resolved === "decimal") {
+			const field = writerOfValue(this.doc, write.value);
+			if (field && writers.get(field.uuid)?.opinion === "int")
+				return destination;
+		}
 		// An operation supplies a value to the destination's storage; it does
 		// not redefine the destination's type. A text literal can initialize a
 		// single-choice property, an integer can enter a decimal one, and an

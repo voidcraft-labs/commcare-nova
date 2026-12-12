@@ -56,6 +56,7 @@ import {
 	readChosenCaseProperty,
 	restoredPropertyById,
 } from "./chosenCase";
+import { calculationTruth, clockAnswerAlwaysPresent } from "./clockCalculation";
 import {
 	companionCountBounds,
 	companionResultSequenceInScope,
@@ -5759,10 +5760,10 @@ function checkChoiceDefault(
 	if (!canSucceed) errors.push(...failing);
 }
 
-/** A mixed Hidden Value can be untyped, or read as text because its
- * first destination stores every branch as text. Judge its actual outputs
- * against each number it supplies. The block's permission to retain text
- * applies only to this assignment, never to the answer. */
+/** A Hidden Value can read as its first destination's wider type, or
+ * have no single type. Judge its concrete results against each number
+ * it supplies. The block's permission to retain text applies only to this
+ * assignment, never to the answer. */
 function assignmentTypes(
 	output: Expression,
 	ctx: ExpressionContext,
@@ -5778,10 +5779,10 @@ function assignmentTypes(
 		output.term.filters === undefined
 	) {
 		const writer = ctx.facts.hiddenOpinions?.get(output.term.uuid);
-		if (writer?.outputsDisagree)
-			return writer.outputs.flatMap((result) =>
-				result.type === undefined ? [] : [result.type],
-			);
+		const results = writer?.outputs.flatMap((result) =>
+			result.type === undefined ? [] : [result.type],
+		);
+		if (results?.length) return results;
 	}
 	return type === undefined || type === ANY_TYPE ? [] : [type];
 }
@@ -5794,14 +5795,6 @@ function assignmentErrors(
 	identifierText: boolean,
 	textBesideNumber: boolean,
 ): void {
-	const nullPath = assignmentNullLiteralPath(expression, []);
-	if (nullPath !== undefined)
-		errors.push({
-			path: nullPath,
-			code: "expected-value",
-			message:
-				"Null is not a portable assignment value: device wire lowers it to blank text while Nova storage evaluates SQL NULL. Use a write condition to skip the write; an explicit clear operation is not available yet.",
-		});
 	assignmentRepresentationErrors(expression, [], "storage", ctx, errors);
 	visitAssignmentOutputs(expression, [], (output, path) => {
 		const node = infer(output, ctx, undefined, path.length === 0).type;
@@ -7645,6 +7638,17 @@ function assignmentRepresentationErrors(
 		case "term": {
 			if (
 				expression.term.kind === "literal" &&
+				expression.term.value === null &&
+				consumer !== "text-normalization"
+			)
+				errors.push({
+					path,
+					code: "expected-value",
+					message:
+						"Null is not a portable assignment value: device wire lowers it to blank text while Nova storage evaluates SQL NULL. Use a write condition to skip the write; an explicit clear operation is not available yet.",
+				});
+			if (
+				expression.term.kind === "literal" &&
 				expression.term.value === "" &&
 				(expression.term.data_type === "date" ||
 					expression.term.data_type === "time" ||
@@ -7717,32 +7721,24 @@ function assignmentRepresentationErrors(
 			descend(expression.left, ["left"], "scalar-coercion");
 			descend(expression.right, ["right"], "scalar-coercion");
 			return;
-		case "coalesce": {
-			const branchConsumer =
-				consumer === "text-normalization" ? "scalar-coercion" : consumer;
-			for (let index = 0; index < expression.values.length; index += 1) {
-				descend(expression.values[index], ["values", index], branchConsumer);
-			}
-			return;
-		}
-		case "if": {
-			const branchConsumer =
-				consumer === "text-normalization" ? "scalar-coercion" : consumer;
-			descend(expression.then, ["if", "then"], branchConsumer);
-			descend(expression.else, ["if", "else"], branchConsumer);
-			return;
-		}
+		case "call":
+		case "coalesce":
+		case "if":
 		case "switch": {
 			const branchConsumer =
 				consumer === "text-normalization" ? "scalar-coercion" : consumer;
-			for (let index = 0; index < expression.cases.length; index += 1) {
-				descend(
-					expression.cases[index].then,
-					["switch", "cases", index, "then"],
-					branchConsumer,
-				);
-			}
-			descend(expression.fallback, ["switch", "fallback"], branchConsumer);
+			// Follow the same outputs as assignment typing. A call with
+			// no pass-through branches supplies only its own result.
+			visitAssignmentOutputs(expression, path, (output, at) => {
+				if (output !== expression)
+					assignmentRepresentationErrors(
+						output,
+						at,
+						branchConsumer,
+						ctx,
+						errors,
+					);
+			});
 			return;
 		}
 		default: {
@@ -7761,73 +7757,6 @@ function branchArgumentIndices(expression: Expression): readonly number[] {
 	return expression.args.flatMap((_, index) =>
 		branches?.has(index) === true ? [index] : [],
 	);
-}
-
-/** Literal guards in form calculations. Core tests a number with
- * FunctionUtils.toBoolean and compares doubles with XPathEqExpr. Keep
- * unknown conditions open, including any that need the worker's answer. */
-function calculationTruth(node: Expression): boolean | undefined {
-	switch (node.kind) {
-		case "match-all":
-			return true;
-		case "match-none":
-			return false;
-		case "term": {
-			if (node.term.kind !== "literal") return;
-			const value = node.term.value;
-			if (typeof value === "number") return Math.abs(value) > 1e-12;
-			if (typeof value === "string") return value !== "";
-			return value ?? undefined;
-		}
-		case "negate": {
-			const value = literalNumber(node);
-			return value === undefined ? undefined : Math.abs(value) > 1e-12;
-		}
-		case "not": {
-			const value = calculationTruth(node.clause);
-			return value === undefined ? undefined : !value;
-		}
-		case "and":
-		case "or":
-			for (const clause of node.clauses) {
-				const value = calculationTruth(clause);
-				if (value === undefined || value === (node.kind === "or")) return value;
-			}
-			return node.kind === "and";
-		case "eq":
-		case "neq":
-		case "lt":
-		case "lte":
-		case "gt":
-		case "gte": {
-			const left = literalNumber(node.left);
-			const right = literalNumber(node.right);
-			if (left === undefined || right === undefined) return;
-			switch (node.kind) {
-				case "eq":
-					return Math.abs(left - right) < 1e-12;
-				case "neq":
-					return Math.abs(left - right) >= 1e-12;
-				case "lt":
-					return left < right;
-				case "lte":
-					return left <= right;
-				case "gt":
-					return left > right;
-				case "gte":
-					return left >= right;
-			}
-		}
-	}
-}
-
-function literalNumber(node: Expression): number | undefined {
-	if (node.kind === "negate") {
-		const value = literalNumber(node.value);
-		return value === undefined ? undefined : -value;
-	}
-	const value = unwrapLiteralOperand(node)?.value;
-	return typeof value === "number" ? value : undefined;
 }
 
 /** Every value an expression can end with: each `if`, `switch` and
@@ -7878,15 +7807,10 @@ export function visitAssignmentOutputs(
 				if (reachability === "all") continue;
 				// XpathCoalesceFunc evaluates all arguments, but a clock
 				// always supplies a value. Later arguments cannot be outputs.
-				if (
-					reachability === "clock" &&
-					(((value.kind === "now" || value.kind === "today") &&
-						value.clock === undefined) ||
-						value.kind === "match-all" ||
-						value.kind === "match-none" ||
-						literalNumber(value) !== undefined)
-				)
-					break;
+				if (reachability === "clock") {
+					if (clockAnswerAlwaysPresent(value)) break;
+					continue;
+				}
 				const fixed = fixedChoiceText(value);
 				if (
 					(fixed !== undefined && fixed !== "") ||
@@ -7916,107 +7840,5 @@ export function visitAssignmentOutputs(
 		}
 		default:
 			visit(expression, path);
-	}
-}
-
-function assignmentNullLiteralPath(
-	expression: Expression,
-	path: CheckPath,
-): CheckPath | undefined {
-	const first = (
-		values: readonly Expression[],
-		segment: string,
-	): CheckPath | undefined => {
-		for (let index = 0; index < values.length; index += 1) {
-			const found = assignmentNullLiteralPath(values[index], [
-				...path,
-				segment,
-				index,
-			]);
-			if (found !== undefined) return found;
-		}
-		return undefined;
-	};
-
-	switch (expression.kind) {
-		case "term":
-			return expression.term.kind === "literal" &&
-				expression.term.value === null
-				? path
-				: undefined;
-		case "today":
-		case "now":
-		case "id-of":
-		case "acting-user":
-		case "unowned":
-		case "table-lookup":
-		case "count":
-			return undefined;
-		case "concat":
-			for (let index = 0; index < expression.parts.length; index += 1) {
-				const part = expression.parts[index];
-				if (
-					part.kind === "term" &&
-					part.term.kind === "literal" &&
-					part.term.value === null
-				) {
-					continue;
-				}
-				const found = assignmentNullLiteralPath(part, [
-					...path,
-					"parts",
-					index,
-				]);
-				if (found !== undefined) return found;
-			}
-			return undefined;
-		case "date-add":
-			return (
-				assignmentNullLiteralPath(expression.date, [...path, "date"]) ??
-				assignmentNullLiteralPath(expression.quantity, [...path, "quantity"])
-			);
-		case "date-coerce":
-		case "datetime-coerce":
-		case "double":
-		case "negate":
-			return assignmentNullLiteralPath(expression.value, [...path, "value"]);
-		case "arith":
-			return (
-				assignmentNullLiteralPath(expression.left, [...path, "left"]) ??
-				assignmentNullLiteralPath(expression.right, [...path, "right"])
-			);
-		case "coalesce":
-			return first(expression.values, "values");
-		case "if":
-			return (
-				assignmentNullLiteralPath(expression.then, [...path, "if", "then"]) ??
-				assignmentNullLiteralPath(expression.else, [...path, "if", "else"])
-			);
-		case "switch": {
-			let branch: CheckPath | undefined;
-			for (let index = 0; index < expression.cases.length; index += 1) {
-				branch = assignmentNullLiteralPath(expression.cases[index].then, [
-					...path,
-					"switch",
-					"cases",
-					index,
-					"then",
-				]);
-				if (branch !== undefined) break;
-			}
-			return (
-				branch ??
-				assignmentNullLiteralPath(expression.fallback, [
-					...path,
-					"switch",
-					"fallback",
-				])
-			);
-		}
-		case "format-date":
-			return assignmentNullLiteralPath(expression.date, [...path, "date"]);
-		default: {
-			return undefined;
-		}
 	}
 }

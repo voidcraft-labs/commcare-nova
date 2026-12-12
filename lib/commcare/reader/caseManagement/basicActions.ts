@@ -40,6 +40,7 @@ import {
 	matchNone,
 	term,
 } from "@/lib/domain/expression/builders";
+import { clockChoiceAlwaysPresent } from "@/lib/domain/expression/clockCalculation";
 import { clockKeepingJoin } from "@/lib/domain/expression/datePattern";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import {
@@ -1310,6 +1311,15 @@ function clockOperandIssue(
 	return answer === "unknown" || answer === "invalid" ? answer : undefined;
 }
 
+/** The same fixed text calculationTruth recognizes after binding. */
+function clockText(node: FormSyntax): string | undefined {
+	while (node.kind === "group") node = node.value;
+	if (node.kind === "string") return node.value;
+	if (node.kind !== "call" || node.name !== "concat") return;
+	const parts = node.args.map(clockText);
+	if (!parts.includes(undefined)) return parts.join("");
+}
+
 function nativeClockAnswer(
 	syntax: FormSyntax,
 	readAnswer: (syntax: FormSyntax) => ClockAnswer,
@@ -1334,7 +1344,7 @@ function nativeClockAnswer(
 	if (syntax.kind === "binary") {
 		const left = clockOperandIssue(operand(syntax.left));
 		if (left) return left;
-		const known = staticBoolean(syntax.left);
+		const known = staticBoolean(syntax.left, clockText);
 		if (
 			(syntax.op === "or" && known === true) ||
 			(syntax.op === "and" && known === false)
@@ -1346,6 +1356,7 @@ function nativeClockAnswer(
 		);
 	}
 	if (syntax.kind !== "call") return readAnswer(syntax);
+	if (syntax.name === "concat" && clockText(syntax) === "") return "day";
 	switch (syntax.name) {
 		case "now":
 		case "today":
@@ -1366,7 +1377,7 @@ function nativeClockAnswer(
 			if (syntax.args.length !== 3) return "unknown";
 			const issue = clockOperandIssue(operand(test));
 			if (issue) return issue;
-			const truth = staticBoolean(test);
+			const truth = staticBoolean(test, clockText);
 			return truth === undefined
 				? mergeClockAnswers(result(yes), result(no))
 				: result(truth ? yes : no);
@@ -1380,7 +1391,7 @@ function nativeClockAnswer(
 			for (let i = 0; i < args.length - 1; i += 2) {
 				const issue = clockOperandIssue(operand(args[i]));
 				if (issue) return include(issue);
-				const truth = staticBoolean(args[i]);
+				const truth = staticBoolean(args[i], clockText);
 				if (truth === false) continue;
 				held = include(result(args[i + 1]));
 				if (truth === true || held === "unknown") return held;
@@ -1419,9 +1430,17 @@ function alwaysNonemptyClockAnswer(syntax: FormSyntax): boolean {
 	while (syntax.kind === "group" || syntax.kind === "negative")
 		syntax = syntax.value;
 	if (syntax.kind === "number") return !Number.isNaN(syntax.value);
-	if (syntax.kind === "string") return syntax.value !== "";
+	if (clockText(syntax)) return true;
+	if (syntax.kind !== "call") return false;
+	if (syntax.name === "if" || syntax.name === "cond")
+		return clockChoiceAlwaysPresent(
+			syntax.args,
+			(test) => staticBoolean(test, clockText),
+			alwaysNonemptyClockAnswer,
+		);
+	if (syntax.name === "coalesce")
+		return syntax.args.some(alwaysNonemptyClockAnswer);
 	return (
-		syntax.kind === "call" &&
 		syntax.args.length === 0 &&
 		["now", "today", "true", "false"].includes(syntax.name)
 	);

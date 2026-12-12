@@ -368,6 +368,61 @@ async function recordWorkerSubmission(args: {
 	}
 }
 
+async function signedTimestampVisit(
+	store: CaseStore,
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+) {
+	const snapshot = await store.readDeviceCaseDatabase({
+		appId: APP_ID,
+		restoreScope: { ownerIds: [ACTOR] },
+	});
+	const device = webAppsDevice();
+	const boundCases = [{ caseId: SESSION_CASE, caseName: "Ada" }];
+	const ready = entrySessionData(doc, formUuid, {
+		appId: APP_ID,
+		entryKey: ENTRY_KEY,
+		caseDatabase: snapshot,
+		session: IDENTITY.session,
+		boundCases,
+		menuSelections: {},
+	});
+	const audience = {
+		app: APP_ID,
+		project: PROJECT,
+		actor: ACTOR,
+		worker: ACTOR,
+		session: "session",
+		persona: null,
+		device,
+		module: doc.moduleOrder[0],
+		form: formUuid,
+		entry: ENTRY_KEY,
+		run: ENTRY_KEY,
+		revision: 0,
+		blueprintDigest: "0".repeat(64),
+	};
+	const secret = "synthetic signed timestamp";
+	const signed = await signFormOpening(secret, audience, {
+		cases: openingCaseData(snapshot),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+		choices: [],
+		primaryCaseIds: [SESSION_CASE],
+		datums: { ...ready.datumsByRef },
+		resolvedEntries: { ...ready.resolvedEntryValues },
+		sessionData: { ...ready.data },
+		complete: true,
+	});
+	return {
+		snapshot,
+		device,
+		boundCases,
+		ready,
+		audience,
+		opening: await verifyFormOpening(secret, audience, signed),
+	};
+}
+
 async function loadCase(store: CaseStore, caseId: string) {
 	const rows = await store.query({
 		reading: SEARCH_READING,
@@ -1494,6 +1549,110 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it.each(["calendar", "copy"])(
+		"selects restored calendar days or the original timestamp in a signed case update (%s)",
+		async (answer) => {
+			const prior = "2023-05-19T04:15:06.000000Z";
+			const { doc, formUuid } = acceptanceDoc(({ note }) => {
+				const select = (property: "date_opened" | "last_modified") =>
+					ifExpr(
+						eq(formField(note), literal("calendar")),
+						term(prop("patient", property)),
+						term(prop("patient", "prior_moment")),
+					);
+				return [
+					{
+						action: "update",
+						uuid: OP_ROOT,
+						id: "record_dates",
+						caseType: "patient",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "record_dates"],
+						},
+						writes: [
+							{
+								property: "status",
+								reservedName: true,
+								value: select("date_opened"),
+							},
+							{
+								property: "last_modified",
+								reservedName: true,
+								value: select("last_modified"),
+							},
+						],
+					},
+				];
+			});
+			doc.caseTypes?.[0].properties.push({
+				name: "prior_moment",
+				label: proseText("Prior moment"),
+				data_type: "datetime",
+			});
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc, { prior_moment: prior });
+			// A fresh restore supplies the UTC calendar dates. Both instants
+			// would fall on the next day if viewed as clocks in Kolkata.
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			await db
+				.updateTable("cases")
+				.set({
+					opened_on: "2024-01-29T23:40:00Z",
+					modified_on: "2024-02-29T23:40:00Z",
+				})
+				.where("app_id", "=", APP_ID)
+				.where("project_id", "=", PROJECT)
+				.where("case_id", "=", SESSION_CASE)
+				.execute();
+			const { snapshot, device, ready, opening } = await signedTimestampVisit(
+				store,
+				doc,
+				formUuid,
+			);
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the visit form.");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device, sessionData: ready.data },
+			);
+			engine.setValue("/data/note", answer);
+			const result = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				"Asia/Kolkata",
+				opening,
+			);
+			const expected = {
+				status: "open",
+				saved_case_properties: {
+					status: answer === "calendar" ? "2024-01-29" : prior,
+					last_modified: answer === "calendar" ? "2024-02-29" : prior,
+				},
+			};
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(expected);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		},
+	);
+
 	it.each([
 		["direct", "clock"],
 		["direct", "2024-02-29T00:10:15+05:30"],
@@ -1577,46 +1736,8 @@ describe("engine → builder → executor acceptance", () => {
 			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 			const store = makeStore(true);
 			await seedSessionCase(store, doc, { prior_moment: prior });
-			const snapshot = await store.readDeviceCaseDatabase({
-				appId: APP_ID,
-				restoreScope: { ownerIds: [ACTOR] },
-			});
-			const device = webAppsDevice();
-			const boundCases = [{ caseId: SESSION_CASE, caseName: "Ada" }];
-			const ready = entrySessionData(doc, formUuid, {
-				appId: APP_ID,
-				entryKey: ENTRY_KEY,
-				caseDatabase: snapshot,
-				session: IDENTITY.session,
-				boundCases,
-				menuSelections: {},
-			});
-			const audience = {
-				app: APP_ID,
-				project: PROJECT,
-				actor: ACTOR,
-				worker: ACTOR,
-				session: "session",
-				persona: null,
-				device,
-				module: doc.moduleOrder[0],
-				form: formUuid,
-				entry: ENTRY_KEY,
-				run: ENTRY_KEY,
-				revision: 0,
-				blueprintDigest: "0".repeat(64),
-			};
-			const secret = "synthetic signed timestamp";
-			const signed = await signFormOpening(secret, audience, {
-				cases: openingCaseData(snapshot),
-				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-				choices: [],
-				primaryCaseIds: [SESSION_CASE],
-				datums: { ...ready.datumsByRef },
-				resolvedEntries: { ...ready.resolvedEntryValues },
-				sessionData: { ...ready.data },
-				complete: true,
-			});
+			const { snapshot, device, boundCases, ready, audience, opening } =
+				await signedTimestampVisit(store, doc, formUuid);
 			const mutation = await recordWorkerSubmission({
 				doc,
 				form: formUuid,
@@ -1643,7 +1764,7 @@ describe("engine → builder → executor acceptance", () => {
 				device,
 				blueprint: doc,
 				identity: IDENTITY,
-				opening: await verifyFormOpening(secret, audience, signed),
+				opening,
 				viewerTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			};
 			const forged = {

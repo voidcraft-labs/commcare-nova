@@ -48,7 +48,7 @@ import type {
 } from "@/lib/domain";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { dateCoerce, formField, term } from "@/lib/domain/expression";
+import { dateCoerce, formField, literal, term } from "@/lib/domain/expression";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
@@ -126,6 +126,7 @@ function hiddenClockBody(
 	calculation: string,
 	question = false,
 	companion?: "child" | "day",
+	blankSource = false,
 ) {
 	const doc = buildDoc({
 		...(question && {
@@ -135,6 +136,15 @@ function hiddenClockBody(
 			{
 				name: "patient",
 				properties: [
+					...(blankSource
+						? [
+								{
+									name: "empty_day",
+									label: proseText("Empty day"),
+									data_type: "date" as const,
+								},
+							]
+						: []),
 					{
 						name: "seen_on",
 						label: proseText("Visit day"),
@@ -153,6 +163,17 @@ function hiddenClockBody(
 						name: "Visit",
 						type: "followup",
 						fields: [
+							...(blankSource
+								? [
+										f({
+											kind: "hidden",
+											id: "empty",
+											answerType: "datetime",
+											calculate: term(literal("")),
+											caseWrite: { caseType: "patient", property: "empty_day" },
+										}),
+									]
+								: []),
 							f({
 								kind: "hidden",
 								id: "seen",
@@ -253,14 +274,24 @@ it.each([
 
 it.each([
 	"coalesce(now(), /data/note)",
+	"coalesce(if(false(), /data/note, now()), /data/note)",
+	"coalesce(cond(/data/note = 'now', now(), today()), /data/note)",
 	"coalesce('', today(), /data/note)",
 	"if(false(), /data/note, now())",
 	"if(1 = 1, now(), /data/note)",
+	"if('yes' = 'yes', now(), concat('unused', date('soon')))",
+	"if('yes' != 'yes', /data/note, now())",
+	"coalesce(/data/empty, now())",
 	"cond(0, /data/note, not(false()), now(), /data/note)",
 ])(
 	"keeps %s intact when only a day reaches the shared case property",
 	async (calculation) => {
-		let body = hiddenClockBody(calculation, false, "day");
+		const blankSource = calculation.includes("/data/empty");
+		let body = hiddenClockBody(calculation, false, "day", blankSource);
+		if (blankSource) {
+			expect(Object.keys(update(body.modules))[0]).toBe("empty_day");
+			expect(update(body.modules).empty_day?.question_path).toBe("/data/empty");
+		}
 		for (let pass = 0; pass < 2; pass++) {
 			const result = await read(body);
 			if (result.kind !== "read")
@@ -604,6 +635,7 @@ it.each([
 	"coalesce('pending', date('soon'))",
 	"coalesce(false(), date('soon'))",
 	"coalesce('', now(), date('soon'))",
+	"if('yes' != 'yes', now(), concat('used', date('soon')))",
 ])(
 	"keeps the native invalid-date finding when %s evaluates that argument",
 	async (expression) => {
