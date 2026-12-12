@@ -487,7 +487,7 @@ export function emitPreviewSearchPredicate(
 
 /** The bag with every hidden input it lacks resolved in, or the bag
  *  itself when it already holds them all (or there are none). */
-function withSeededHiddenValues(
+export function withSeededHiddenValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
 	session: PreviewSearchSessionValues,

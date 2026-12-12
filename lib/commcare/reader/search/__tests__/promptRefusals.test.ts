@@ -922,18 +922,20 @@ it("keeps the findings for stale Search references when switching the source to 
 	const findings = await account((body) => {
 		addStoredAddressDefault(body).inline_search = true;
 	});
+	// The required condition binds first. The status check waits for the
+	// search rows to determine which guard the request generates.
 	expect(findings).toEqual([
 		[
 			`${S}required-or-validation-test-outside-what-nova-types`,
 			"search",
 			"phone",
 		],
+		["unrecognized", "search", "schema:DefaultCaseSearchProperty.defaultValue"],
 		[
 			`${S}required-or-validation-test-outside-what-nova-types`,
 			"search",
 			"status",
 		],
-		["unrecognized", "search", "schema:DefaultCaseSearchProperty.defaultValue"],
 	]);
 });
 

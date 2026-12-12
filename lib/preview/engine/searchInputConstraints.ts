@@ -65,6 +65,9 @@ type SearchFieldCheckRules = Pick<PreviewPlatformRules, "searchFieldChecks">;
 
 export interface SearchInputConstraintOptions {
 	readonly language?: LanguageTag;
+	/** Web Apps also checks the required flag against the widget's encoded
+	 * answer. The predicates still read the response's answer instance. */
+	readonly widgetAnswers?: SearchInputValues;
 	/**
 	 * Evaluate only constraints whose predicates read no authenticated session
 	 * data. The server action uses this pass before it has resolved the worker,
@@ -87,8 +90,8 @@ export interface SearchInputConstraintDeviceOptions
 
 /**
  * Per-prompt required / check errors over the draft, keyed by the prompt's
- * wire name. At most one message per prompt: required wins over the check,
- * because the check never runs on a blank answer. Pattern-bearing
+ * wire name. At most one message per prompt. A server error takes priority
+ * over a missing required widget (`query.js::getError`). Pattern-bearing
  * constraints are left unjudged here.
  */
 export function searchInputConstraintErrors(
@@ -108,7 +111,11 @@ export function searchInputConstraintErrors(
 		options,
 	);
 	const errors = new Map<string, string>();
-	for (const check of constraintChecks(searchInputs, values)) {
+	for (const check of constraintChecks(
+		searchInputs,
+		values,
+		options?.widgetAnswers,
+	)) {
 		if (errors.has(check.name)) continue;
 		if (
 			check.fires(judge(check.predicate, check.searchInputUuid, check.slot))
@@ -151,7 +158,11 @@ export async function searchInputConstraintErrorsOnDevice(
 		options,
 	);
 	const errors = new Map<string, string>();
-	for (const check of constraintChecks(searchInputs, values)) {
+	for (const check of constraintChecks(
+		searchInputs,
+		values,
+		options.widgetAnswers,
+	)) {
 		if (errors.has(check.name)) continue;
 		let holds: boolean | undefined;
 		if (
@@ -327,34 +338,45 @@ interface ConstraintCheck {
 	readonly fires: (holds: boolean | undefined) => boolean;
 }
 
-/** The checks the draft raises, in prompt order: at most one per prompt,
- *  the required side on a blank answer and the check on a nonblank one. */
+/** Core checks nonempty answers and requires empty ones. Web Apps also
+ * checks a missing or whitespace-only widget (`query.js::hasRequiredError`).
+ * It accepts an explicitly encoded "" from Search for blank at that step. */
 function constraintChecks(
 	searchInputs: readonly SearchInputDef[],
 	values: SearchInputValues,
+	widgetAnswers: SearchInputValues | undefined,
 ): readonly ConstraintCheck[] {
 	const expressionValues = withSearchInputExpressionValues(
 		searchInputs,
 		values,
 	);
+	const widgets =
+		widgetAnswers === values
+			? expressionValues
+			: widgetAnswers &&
+				withSearchInputExpressionValues(searchInputs, widgetAnswers);
 	const checks: ConstraintCheck[] = [];
 	for (const input of searchInputs) {
 		if (input.kind === "hidden" || input.kind === "address") continue;
 		const answer = expressionValues.get(input.name) ?? "";
-		if (answer === "") {
+		if (answer !== "" && input.validation !== undefined) {
+			checks.push({
+				searchInputUuid: input.uuid,
+				slot: "search_input_validation_rule",
+				name: input.name,
+				message: searchInputValidationMessage(input) ?? "",
+				predicate: input.validation.rule,
+				fires: (holds) => holds === false,
+			});
+		}
+		const widget = widgets?.get(input.name);
+		const missingWidget =
+			widgets !== undefined &&
+			(widget === undefined || (widget !== "" && widget.trim() === ""));
+		if (answer === "" || missingWidget) {
 			const required = requiredCheck(input);
 			if (required !== undefined) checks.push(required);
-			continue;
 		}
-		if (input.validation === undefined) continue;
-		checks.push({
-			searchInputUuid: input.uuid,
-			slot: "search_input_validation_rule",
-			name: input.name,
-			message: searchInputValidationMessage(input) ?? "",
-			predicate: input.validation.rule,
-			fires: (holds) => holds === false,
-		});
 	}
 	return checks;
 }

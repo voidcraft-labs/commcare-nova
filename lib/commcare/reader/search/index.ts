@@ -1907,6 +1907,8 @@ function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
  * - on a field Nova guards whose test holds the guard's clauses under another sentence, or in
  *   another place, the clauses before and around them are the rule, placed as stored, with the
  *   whole text kept as the field's own.
+ * Where removing the guard leaves no valid condition, the whole check can still bind.
+ * The writer skips guard clauses already in the rule and joins the wording independently.
  * Returns `readings` with each check read so holding its rule's registration where the rule is
  * held (`PromptReading.validationRule`, which a guard read alone had none of) and, where its
  * message is the whole text, that text, the one the settle compares the projection's with
@@ -1931,10 +1933,9 @@ function settleToldChecks(
 			const index = prompt.validationRule;
 			// A provisional prefix can be a numeric count. Only the
 			// complete check decides whether it stands in a boolean test.
+			const refused = index !== undefined && refusalDeferred(ctx, index);
 			const pending =
-				index === undefined ||
-				claimsDeferred(ctx, index) ||
-				refusalDeferred(ctx, index);
+				index === undefined || claimsDeferred(ctx, index) || refused;
 			const stored = own.check.peek("test");
 			const guard = guards.get(prompt.cursor.pointer);
 			const ending =
@@ -1942,13 +1943,15 @@ function settleToldChecks(
 					? undefined
 					: guardEnding(stored, guard.test);
 			const named = guard?.message.key === own.key;
+			const matchesSplit =
+				ending !== undefined &&
+				named &&
+				ending.guardPositions === undefined &&
+				ending.whole === (index === undefined);
 			if (
 				!pending ||
 				typeof stored !== "string" ||
-				(ending !== undefined &&
-					named &&
-					ending.guardPositions === undefined &&
-					ending.whole === (index === undefined)) ||
+				(matchesSplit && !refused) ||
 				// Part of the guard alone, whose first publish adds the rest (`search-value-guards`).
 				(guard !== undefined &&
 					named &&
@@ -1958,14 +1961,18 @@ function settleToldChecks(
 				toldGuardAsRead(ctx, prompt);
 				continue;
 			}
-			// The sentence is the guard's Nova joins, whose clauses the publish joins to the rule.
+			// The writer joins the sentence even when the author's complete
+			// rule already contains the guard and it adds no more clauses.
 			const messageAsTold =
-				guard !== undefined &&
-				ending === undefined &&
-				named &&
-				index !== undefined;
+				named && index !== undefined && (ending === undefined || matchesSplit);
 			const held = readToldCheck(ctx, reading.module, prompt, own, index, {
 				rule: ending?.rule ?? stored,
+				// The message suggests only the last conjunct. A guard with
+				// several clauses may leave a different prefix to bind.
+				prefixRefused:
+					matchesSplit &&
+					refused &&
+					ctx.pending.list()[index].text === ending.rule,
 				messageAsTold,
 				keepMessage: guard !== undefined && !messageAsTold,
 				...(ending?.rule !== undefined &&
@@ -2002,6 +2009,7 @@ function readToldCheck(
 	ruleIndex: number | undefined,
 	how: {
 		readonly rule: string;
+		readonly prefixRefused: boolean;
 		readonly messageAsTold: boolean;
 		readonly keepMessage: boolean;
 		readonly guardPositions?: number[];
@@ -2009,12 +2017,7 @@ function readToldCheck(
 ): number | undefined {
 	const held = ctx.doc;
 	if (held === undefined) return undefined;
-	told.recordText(how.messageAsTold);
 	const at = { json: told.check, key: "test" };
-	if (ruleIndex !== undefined)
-		dropProvisionalCheck(ctx, ruleIndex, told.check.pointer);
-	const registration = { ...told.whole, text: how.rule };
-	const index = ruleIndex ?? ctx.pending.register(registration, at);
 	const trial = withCandidate(held, (draft) => {
 		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
 			(one) => one.uuid === prompt.uuid,
@@ -2022,7 +2025,30 @@ function readToldCheck(
 		if (field && field.kind !== "hidden" && !field.validation)
 			field.validation = { rule: pendingPlaceholder("condition") };
 	});
-	const result = readExpressions(trial, [registration], expressionEnvOf(ctx));
+	const read = (registration: PendingExpression) =>
+		readExpressions(trial, [registration], expressionEnvOf(ctx));
+	let registration = { ...told.whole, text: how.rule };
+	let result = how.prefixRefused ? undefined : read(registration);
+	let positions = how.guardPositions;
+	// A count is numeric alone but valid in a conjunction. Keep the
+	// complete typed check when the writer can reproduce it, without
+	// inserting the guard again. The menu projection verifies the join.
+	if (result?.bound[0] === undefined && how.rule !== told.whole.text) {
+		const whole = read(told.whole);
+		if (whole.bound[0] !== undefined) {
+			registration = told.whole;
+			result = whole;
+			positions = undefined;
+		}
+	}
+	if (result === undefined) {
+		toldGuardAsRead(ctx, prompt);
+		return undefined;
+	}
+	told.recordText(how.messageAsTold);
+	if (ruleIndex !== undefined)
+		dropProvisionalCheck(ctx, ruleIndex, told.check.pointer);
+	const index = ruleIndex ?? ctx.pending.register(registration, at);
 	const claims = result.claims.filter((claim) => claim.source === 0);
 	for (const claim of claims) applyExpressionClaim(ctx, claim, at);
 	for (const row of result.circumstances)
@@ -2057,9 +2083,7 @@ function readToldCheck(
 					message,
 					...(how.keepMessage && { keepMessage: true as const }),
 				}),
-			...(how.guardPositions !== undefined && {
-				guardPositions: how.guardPositions,
-			}),
+			...(positions !== undefined && { guardPositions: positions }),
 		};
 	});
 	// A told message names a guard's sentence, so it is never blank.
@@ -2195,6 +2219,7 @@ function settleUntoldChecks(
 							(code) => stored[code] !== "" && stored[code] === texts[code],
 						)
 					: rule !== undefined && (joined || keepOwnMessage));
+			let positions = ending.guardPositions;
 			if (kept && rule) {
 				const registration = ctx.pending.list()[index];
 				const { deferRefusal: _defer, ...own } = registration;
@@ -2216,24 +2241,29 @@ function settleUntoldChecks(
 				);
 				const expression = result.bound[0];
 				if (expression === undefined) {
-					// The text can be retained. Report only the authored rule's
-					// failure so the transport and its message don't hide it.
-					settleDeferredRefusal(ctx, index);
-					continue;
+					if (!claimsDeferred(ctx, index)) {
+						settleDeferredRefusal(ctx, index);
+						continue;
+					}
+					// The full rule already bound. Its own clauses place the guard,
+					// and its wording still needs to be settled below.
+					settleDeferredClaims(ctx, index);
+					positions = undefined;
+				} else {
+					dropProvisionalCheck(ctx, index, point.json.pointer);
+					ctx.doc = result.doc;
+					const claims = result.claims.filter((claim) => claim.source === 0);
+					const level = result.levels.get(0);
+					ctx.pending.replaceOutcome(index, {
+						expression,
+						claims,
+						claim: claims.find((claim) => claim.key === own.key),
+						...(level === undefined ? {} : { level }),
+					});
+					for (const claim of claims) applyExpressionClaim(ctx, claim, point);
+					for (const { source, ...rewrite } of result.rewrites)
+						if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
 				}
-				dropProvisionalCheck(ctx, index, point.json.pointer);
-				ctx.doc = result.doc;
-				const claims = result.claims.filter((claim) => claim.source === 0);
-				const level = result.levels.get(0);
-				ctx.pending.replaceOutcome(index, {
-					expression,
-					claims,
-					claim: claims.find((claim) => claim.key === own.key),
-					...(level === undefined ? {} : { level }),
-				});
-				for (const claim of claims) applyExpressionClaim(ctx, claim, point);
-				for (const { source, ...rewrite } of result.rewrites)
-					if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
 			}
 			// A check with no message in any language is always kept with Core's own
 			// message (`usesNativeMessage`: `guardEnding` gives every ending a whole
@@ -2261,8 +2291,8 @@ function settleUntoldChecks(
 				if (!input || input.kind === "hidden") return;
 				if (ending.whole && !usesNativeMessage) delete input.validation;
 				else if (input.validation) {
-					if (ending.guardPositions !== undefined)
-						input.validation.guardPositions = ending.guardPositions;
+					if (positions !== undefined)
+						input.validation.guardPositions = positions;
 					if (usesNativeMessage) {
 						if (ending.whole)
 							input.validation.rule = pendingPlaceholder("condition");
