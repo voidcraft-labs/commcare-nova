@@ -844,8 +844,9 @@ def test_bare_create_name_and_guard_match_the_native_case_writes(
 HIDDEN_FLAG = "if(/data/weight = 1, 1, /data/weight = 2)"
 
 
-def _numeric_writes(text_field):
+def _numeric_writes(text_field, spelling):
     text = f"/data/{text_field}"
+    converted = "../converted" if spelling == "relative" else "/data/make_case/case/update/converted"
     return {
         "head": f"/data/age + number({text})",
         "backwards": f"{text} - /data/age",
@@ -865,7 +866,7 @@ def _numeric_writes(text_field):
         "copy_text": "string(/data/make_case/case/update/converted_copy)",
         "converted_text": "string(/data/make_case/case/update/converted)",
         "converted_label": "concat('ID-', /data/make_case/case/update/converted)",
-        "chosen": f"if(/data/weight = 1, /data/make_case/case/update/converted, {text})",
+        "chosen": f"if(/data/weight = 1, {converted}, {text})",
         "chosen_text": "string(/data/make_case/case/update/chosen)",
         "chosen_test": "cond(/data/make_case/case/update/chosen, 'Yes', 'No')",
         "flag_amount": "number(/data/age) - 10",
@@ -884,7 +885,7 @@ def _numeric_writes(text_field):
     }
 
 
-def _numeric_case_source(xmlns):
+def _numeric_case_source(xmlns, spelling):
     source = etree.fromstring(_source(xmlns, "'visit'").replace("selection", "full_name").encode())
     [data] = source.xpath("//*[local-name()='instance']/*[local-name()='data']")
     [model] = source.xpath("//*[local-name()='model']")
@@ -902,7 +903,7 @@ def _numeric_case_source(xmlns):
                      type="xsd:string", calculate=HIDDEN_FLAG)
     [case] = data.xpath("./*[local-name()='make_case']/*[local-name()='case']")
     update = etree.SubElement(case, f"{{{CASE}}}update")
-    for key, calculation in _numeric_writes("full_name").items():
+    for key, calculation in _numeric_writes("full_name", spelling).items():
         etree.SubElement(update, f"{{{CASE}}}{key}")
         bind = etree.SubElement(model, f"{{{XFORMS}}}bind",
                                 nodeset=f"/data/make_case/case/update/{key}", calculate=calculation)
@@ -997,8 +998,9 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
         assert server.type == "visit" and server.case_json == expected, (answers, server.case_json)
 
 
+@pytest.mark.parametrize("spelling", ["absolute", "relative"])
 def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, spelling,
 ):
     """Keep number, text and Boolean results through case copies, publish and a Text question rename."""
     from corehq import privileges
@@ -1018,7 +1020,7 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         menu = operations.held_app(state, app_id).get_module(0)
         form = menu.get_form(0)
         original = menu.unique_id, form.unique_id, form.xmlns
-        _patched(state, app_id, form.unique_id, _numeric_case_source(form.xmlns), "numeric case writes")
+        _patched(state, app_id, form.unique_id, _numeric_case_source(form.xmlns, spelling), "numeric case writes")
 
         def check(stage, text_field):
             saved = ops.builder_save(author, app_id, 0, 0)
@@ -1026,7 +1028,7 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
             current = operations.held_app(state, app_id).get_module(0)
             held = current.get_form(0)
             assert (current.unique_id, held.unique_id, held.xmlns) == original
-            formulas = _numeric_writes(text_field)
+            formulas = _numeric_writes(text_field, spelling)
             assert set(formulas) <= held.get_save_to_case_updates()["visit"]
             stored = etree.fromstring(saved.stored_source.encode())
             [hidden] = stored.xpath("//*[local-name()='bind' and @nodeset='/data/hidden_flag']")
@@ -1071,12 +1073,12 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         text_term = {"kind": "term", "term": {"kind": "field", "uuid": field["uuid"]}}
         [weight] = [item for item in doc["fields"].values() if item["id"] == "weight"]
 
-        def case_property(name):
+        def case_property(name, path_spelling="absolute"):
             node = {
                 "kind": "form-case-effect", "operation": operation["uuid"],
                 "facet": {"role": "property", "name": name},
             }
-            return {"kind": "term", "term": {"kind": "form-node", "spelling": "absolute", "node": node}}
+            return {"kind": "term", "term": {"kind": "form-node", "spelling": path_spelling, "node": node}}
 
         converted_term = case_property("converted")
         assert writes["backwards"]["left"] == text_term
@@ -1097,7 +1099,7 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
                 "left": {"kind": "term", "term": {"kind": "field", "uuid": weight["uuid"]}},
                 "right": {"kind": "term", "term": {"kind": "literal", "value": 1}},
             },
-            "then": converted_term,
+            "then": case_property("converted", spelling),
             "else": text_term,
         }
         assert writes["chosen_text"] == {"kind": "call", "fn": "string", "args": [case_property("chosen")]}
