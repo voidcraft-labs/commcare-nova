@@ -98,6 +98,7 @@ function childLinkIdentifiersOf(
 				if (childType === undefined) continue;
 				for (const link of links) {
 					if (
+						link.targetType === "" ||
 						link.relationship !== "child" ||
 						link.relationshipQuestion !== undefined
 					)
@@ -167,7 +168,7 @@ interface PairLinking {
 interface PairFacts {
 	/** Each operation that links the pair, in document order. */
 	readonly linkings: readonly PairLinking[];
-	/** Each identifier a link with no target removes from the case. */
+	/** Each identifier a removal or a lookup miss can clear. */
 	readonly removed: ReadonlySet<string>;
 	/** Each identifier's relationship, from the first link that writes it,
 	 *  a creating operation's first. */
@@ -235,10 +236,9 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 				const byTarget = new Map<string, string[]>();
 				for (const link of operation.links ?? []) {
 					const pair = pairOf(pairKey(childType, link.targetType));
-					if (link.target === null) {
+					if (link.target === null || link.nativeIndex === "lookup")
 						pair.removed.add(link.identifier);
-						continue;
-					}
+					if (link.target === null) continue;
 					const order = creating ? pair.created : pair.relationships;
 					if (
 						link.relationshipQuestion === undefined &&
@@ -346,8 +346,11 @@ export function ancestorWalk(
 		linkings.filter(
 			(linking) => linking.creates && linking.identifiers.includes(name),
 		).length === createCount;
+	// A removal with no label clears the named index whatever its old type.
+	const untypedRemovals = facts.pairs.get(pairKey(childType, ""))?.removed;
 	const onEveryCase = (name: string) =>
 		!pair.removed.has(name) &&
+		!untypedRemovals?.has(name) &&
 		linkings.every(
 			(linking) =>
 				linking.identifiers.includes(name) ||

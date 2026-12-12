@@ -4343,7 +4343,8 @@ async function resolveOperationProgram(
 		for (const [linkIndex, value] of bag?.links ?? []) {
 			const id = evaluatedText(value);
 			expressionIds.push(id);
-			if (instances[index].envelope.operation.links?.[linkIndex]?.keepTargetId)
+			const link = instances[index].envelope.operation.links?.[linkIndex];
+			if (link?.keepTargetId || link?.nativeIndex === "lookup")
 				expressionIds.push(receivedCaseDatetimeText(id));
 		}
 		for (const caseId of instances[
@@ -5020,9 +5021,20 @@ async function resolveOperationProgram(
 				link.target?.kind === "worker-record"
 					? (openingWorkerLinkId ?? "")
 					: undefined;
+			// The selector runs on the cases at form open. A miss submits an
+			// empty index, even when a matching case has since become visible.
+			// A hit still has to pass the live access and self-link checks.
+			let lookupId: string | undefined;
+			if (link.nativeIndex === "lookup") {
+				const type = openingRows
+					? openingRows.get(value)?.case_type
+					: knownDeviceRow(value)?.caseType;
+				lookupId = type === link.targetType ? value : "";
+			}
 			const directId =
 				instance.envelope.nativeEntryLinkIds?.get(linkIndex) ??
 				workerCaseForLink ??
+				lookupId ??
 				(link.target?.kind === "expression" &&
 				(link.keepTargetId || selectedLink)
 					? value

@@ -1006,6 +1006,7 @@ interface ProposedLink {
 	readonly targetType: string;
 	readonly relationship: "child" | "extension";
 	readonly keepTargetId?: true;
+	readonly nativeIndex?: CaseOperationLink["nativeIndex"];
 	readonly selected?: {
 		readonly caseType: string;
 		readonly row: string | undefined;
@@ -3206,10 +3207,17 @@ function readBlock(
 				(relationship !== "child" && relationship !== "extension")
 			)
 				return { ok: false };
-			if (caseOperationCaseTypeNameProblem(targetType) !== undefined)
-				return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 			const key = `case/index/${identifier}`;
 			const text = calc(key);
+			const empty = text !== undefined && literalOf(text) === "";
+			// The form builder's Parent / Host Case Type dropdown is optional.
+			// HQ needs the attribute even for an unlink, but removes the named
+			// connection independently of its saved type.
+			if (
+				(targetType !== "" || (text !== undefined && !empty)) &&
+				caseOperationCaseTypeNameProblem(targetType) !== undefined
+			)
+				return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 			let linkTarget: ProposedLink["target"] = null;
 			let keepTargetId: true | undefined;
 			let selected: ProposedLink["selected"];
@@ -3229,7 +3237,7 @@ function readBlock(
 				linkValuePath.join("/") === idPath.join("/")
 			)
 				return fail(SAVE_TO_CASE_CLAIMS.deviceRefuses);
-			if (text !== undefined && literalOf(text) !== "") {
+			if (text !== undefined && !empty) {
 				const read = readTarget(
 					xform,
 					text,
@@ -3288,6 +3296,7 @@ function readBlock(
 				targetType,
 				relationship,
 				target: linkTarget,
+				...(empty && { nativeIndex: "empty" as const }),
 				...(keepTargetId && { keepTargetId }),
 				...(selected !== undefined && { selected }),
 			});
@@ -4242,6 +4251,8 @@ function ownShape(read: NonNullable<BlockRead["proposal"]>): CaseOperation {
 			identifier: link.identifier,
 			targetType: link.targetType,
 			relationship: link.relationship,
+			keepTargetId: link.keepTargetId,
+			nativeIndex: link.nativeIndex,
 			target:
 				link.target === null
 					? null
@@ -4519,6 +4530,76 @@ function selectedRowTarget(
 	return isSelectedCaseRowId(xform, block, path) ? path?.join("/") : undefined;
 }
 
+/** A type-filtered parent ID is also a form builder calculation in its own
+ * right. A miss removes the link unless a separate case block requires the
+ * lookup to succeed. If the author added a second lookup to a published
+ * block, only the selectors counted by its guard are guarded. Test 4 still
+ * checks the complete guard and both sets of binds against the emitter. */
+function retainIndexLookups(
+	xform: ReadXForm,
+	proposal: NonNullable<BlockRead["proposal"]>,
+	guards: readonly ReadSaveToCaseBlock[],
+): NonNullable<BlockRead["proposal"]> {
+	const lookups = proposal.links.filter(
+		(link) => link.target?.kind === "expression" && !link.keepTargetId,
+	);
+	if (lookups.length === 0) return proposal;
+	const guard = guardBeside(xform, proposal.block, guards, "type");
+	const counted: string[] = [];
+	if (guard !== undefined) {
+		const text = bindsUnder(xform, guard.path).get("case/@case_id")?.attribs
+			.calculate;
+		const calculation = ungroup(parse(text));
+		if (text && calculation?.kind === "call" && calculation.args[0]) {
+			const test = w.gt(w.call("count", [holeWire()]), w.num(0));
+			for (const part of conjuncts(calculation.args[0])) {
+				const selector = insideNode(part, text, test);
+				if (selector !== undefined) counted.push(selector);
+			}
+		}
+		// A generated guard reads a repeat answer from its own position.
+		// Leave all selectors guarded unless there are fewer checks.
+		if (counted.length >= lookups.length) return proposal;
+	}
+	const idPath = (text: string, context: readonly string[]) => {
+		const node = parse(text);
+		return (
+			node && resolveContextPath(node, context, xform.parsed.dataRoot.name)
+		);
+	};
+	// Guards list their checks in index order. Each one covers a single
+	// connection, even when two have identical selectors.
+	let next = 0;
+	const links = proposal.links.map((link): ProposedLink => {
+		if (link.target?.kind !== "expression" || link.keepTargetId) return link;
+		const selector = counted[next];
+		if (!guard || selector === undefined)
+			return { ...link, nativeIndex: "lookup" };
+		const template = w.append(caseById(holeWire(), "casedb", link.targetType), [
+			w.attr("case_id"),
+		]);
+		const value = inside(selector, template);
+		if (value === undefined) return { ...link, nativeIndex: "lookup" };
+		const id = link.target.text;
+		if (!sameXPathText(value, id, { ruleSet: "form" })) {
+			const path = idPath(id, [
+				...proposal.block.path,
+				"case",
+				"index",
+				link.identifier,
+			]);
+			if (
+				path === undefined ||
+				!sameJson(path, idPath(value, [...guard.path, "case", "@case_id"]))
+			)
+				return { ...link, nativeIndex: "lookup" };
+		}
+		next++;
+		return link;
+	});
+	return { ...proposal, links };
+}
+
 function retainUntypedSelectedLinks(
 	xform: ReadXForm,
 	proposal: NonNullable<BlockRead["proposal"]>,
@@ -4745,7 +4826,7 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
-		let proposal = read.proposal;
+		let proposal = retainIndexLookups(xform, read.proposal, guards);
 		if (proposal.kind === "update" || proposal.kind === "create") {
 			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
 				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
@@ -6555,6 +6636,7 @@ function operationOf(
 			identifier: link.identifier,
 			targetType: link.targetType,
 			relationship: link.relationship,
+			...(link.nativeIndex && { nativeIndex: link.nativeIndex }),
 			...(link.keepTargetId && { keepTargetId: true as const }),
 			target,
 		} as CaseOperationLink);

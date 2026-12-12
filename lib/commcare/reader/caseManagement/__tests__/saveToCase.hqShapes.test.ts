@@ -37,7 +37,7 @@ import { appendChild } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, CaseOperationLink, Uuid } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
 import { saveToCaseShapesApp } from "@/proof/targeted/documents/saveToCaseShapes";
 import { serializeXml } from "../../../serializeXml";
@@ -56,7 +56,7 @@ const FORM = id("form");
 
 /** A survey whose repeat `r` makes a clinic case in each row, named by the
  *  row's `k` and saving its `j`. */
-function clinicsInARepeat(): BlueprintDoc {
+function clinicsInARepeat(links?: CaseOperationLink[]): BlueprintDoc {
 	return buildDoc(
 		{
 			appId: "app-1",
@@ -106,6 +106,7 @@ function clinicsInARepeat(): BlueprintDoc {
 						target: { kind: "new" },
 						name: term(formField(id("k"))),
 						forEach: { repeat: id("r") },
+						...(links && { links }),
 						writes: [
 							{ property: "clinic_name", value: term(formField(id("j"))) },
 						],
@@ -253,6 +254,145 @@ it.each([
 );
 
 describe("a Save to Case block the form builder wrote inside a repeat", () => {
+	const removals: CaseOperationLink[] = [
+		{
+			identifier: "previous",
+			targetType: "clinic",
+			target: null,
+			relationship: "extension",
+			nativeIndex: "empty",
+		},
+		{
+			identifier: "former",
+			targetType: "clinic",
+			target: null,
+			relationship: "child",
+		},
+	];
+	const removed = (xml: string, edit: (link: Element) => void) => {
+		const document = parseXml(xml);
+		for (const element of elementsOf(document as { children?: unknown[] }))
+			if ((element.parent as Element | null)?.name === "index") edit(element);
+		return serializeXml(document);
+	};
+
+	it.each(["clinic", ""])(
+		"keeps a calculated and an uncalculated unlink with type '%s'",
+		async (type) => {
+			const doc = clinicsInARepeat(removals);
+			const body = exportedBody(doc, {
+				xml: (xml) =>
+					removed(xml, (element) => {
+						element.attribs.case_type = type;
+					}),
+			});
+			const result = await readBody(doc, body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const read = result.draft.doc;
+			expect(read.forms[FORM].caseOperations?.[0].links).toEqual(
+				removals.map((link) => ({ ...link, targetType: type })),
+			);
+			expect(read.caseTypes?.map(({ name }) => name)).not.toContain("");
+			const printed = exportedBody(read);
+			expect(valueBind(printed, "/case/index/previous").calculate).toBe("''");
+			const [xml] = Object.values(
+				printed._attachments as Record<string, string>,
+			);
+			const elements = elementsOf(parseXml(xml) as { children?: unknown[] });
+			expect(
+				elements.filter(
+					(node) =>
+						node.name === "bind" &&
+						node.attribs.nodeset?.endsWith("/case/index/former"),
+				),
+			).toHaveLength(0);
+			for (const { identifier, relationship } of removals)
+				expect(
+					elements.find((node) => node.name === identifier)?.attribs,
+				).toEqual({ case_type: type, relationship });
+			expect((await readBody(read, printed)).kind).toBe("read");
+		},
+	);
+
+	it.each(["case_type", "relationship", "extra", "active"])(
+		"keeps the strict index comparison for a changed attribute (%s)",
+		async (attribute) => {
+			const doc = clinicsInARepeat(
+				attribute === "active"
+					? [
+							{
+								identifier: "previous",
+								relationship: "child",
+								targetType: "clinic",
+								target: { kind: "expression", expr: term(formField(id("j"))) },
+								keepTargetId: true,
+							},
+						]
+					: removals,
+			);
+			const body = exportedBody(doc, {
+				xml: (xml) =>
+					removed(xml, (link) => {
+						if (link.name !== "previous") return;
+						if (attribute === "active") link.attribs.case_type = "";
+						else if (attribute === "extra") link.attribs.extra = "value";
+						else delete link.attribs[attribute];
+					}),
+			});
+			const result = await readBody(doc, body);
+			expect(result.kind).toBe("account");
+			expect(result.defects).toEqual([]);
+		},
+	);
+
+	it.each([false, true])(
+		"keeps a lookup that can remove a connection beside a guarded lookup (%s)",
+		async (mixed) => {
+			const links: CaseOperationLink[] = [
+				{
+					identifier: "contact",
+					relationship: "child",
+					targetType: "clinic",
+					target: { kind: "expression", expr: term(formField(id("j"))) },
+					nativeIndex: "lookup",
+				},
+			];
+			if (mixed)
+				links.push({
+					identifier: "alternate",
+					relationship: "extension",
+					targetType: "clinic",
+					target: { kind: "expression", expr: term(formField(id("k"))) },
+				});
+			const doc = clinicsInARepeat(links);
+			const body = exportedBody(doc);
+			expect(valueBind(body, "/case/index/contact").calculate).toContain(
+				"@case_type",
+			);
+			const [xml] = Object.values(body._attachments as Record<string, string>);
+			const guards = elementsOf(
+				parseXml(xml) as { children?: unknown[] },
+			).filter(
+				(node) =>
+					node.name === "bind" &&
+					node.attribs.nodeset?.endsWith("/case/@case_id") &&
+					node.attribs.calculate?.includes("count("),
+			);
+			expect(guards).toHaveLength(mixed ? 1 : 0);
+			if (mixed) {
+				expect(guards[0].attribs.calculate).toContain("/k");
+				expect(guards[0].attribs.calculate).not.toContain("/j");
+			}
+			const result = await readBody(doc, body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.draft.doc.forms[FORM].caseOperations?.[0].links).toEqual(
+				links,
+			);
+		},
+	);
+
 	it("reads a value read by its absolute path into the same repeat as the block's own read", async () => {
 		const doc = clinicsInARepeat();
 		const body = exportedBody(doc, {

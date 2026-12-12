@@ -355,6 +355,64 @@ async function recordWorkerSubmission(args: {
 	}
 }
 
+async function openPatientForm(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	store: CaseStore,
+) {
+	const snapshot = await store.readDeviceCaseDatabase({
+		appId: APP_ID,
+		restoreScope: { ownerIds: [ACTOR] },
+	});
+	const device = webAppsDevice();
+	const audience = {
+		app: APP_ID,
+		project: PROJECT,
+		actor: ACTOR,
+		worker: ACTOR,
+		session: "session",
+		persona: null,
+		device,
+		module: doc.moduleOrder[0],
+		form: formUuid,
+		entry: ENTRY_KEY,
+		run: ENTRY_KEY,
+		revision: 0,
+		blueprintDigest: "0".repeat(64),
+	};
+	const entry = entrySessionData(doc, formUuid, {
+		appId: APP_ID,
+		entryKey: ENTRY_KEY,
+		caseDatabase: snapshot,
+		session: IDENTITY.session,
+		boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+		menuSelections: {},
+	});
+	const secret = "synthetic worker relationship opening key";
+	const signed = await signFormOpening(secret, audience, {
+		cases: openingCaseData(snapshot),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+		choices: [],
+		primaryCaseIds: [SESSION_CASE],
+		datums: { ...entry.datumsByRef },
+		resolvedEntries: { ...entry.resolvedEntryValues },
+		sessionData: { ...entry.data },
+		complete: true,
+	});
+	const input = buildEngineInput(doc, formUuid, null);
+	if (!input) throw new Error("Expected the visit form");
+	const engine = new FormEngine(
+		input,
+		"patient",
+		undefined,
+		IDENTITY,
+		null,
+		snapshot,
+		{ device, sessionData: entry.data },
+	);
+	return { engine, opening: await verifyFormOpening(secret, audience, signed) };
+}
+
 async function loadCase(store: CaseStore, caseId: string) {
 	const rows = await store.query({
 		reading: SEARCH_READING,
@@ -1091,6 +1149,166 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it("uses each saved index calculation on the signed cases and commits the other writes on a miss", async () => {
+		const source = acceptanceDoc(({ note, extra }) => [
+			{
+				action: "update",
+				uuid: OP_ROOT,
+				id: "connections",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "connections"],
+				},
+				writes: [{ property: "op_status", value: term(literal("checked")) }],
+				links: [
+					{
+						identifier: "contact",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: term(formField(note)) },
+						nativeIndex: "lookup",
+					},
+					{
+						identifier: "clinic",
+						relationship: "child",
+						targetType: "clinic",
+						target: { kind: "expression", expr: term(formField(note)) },
+						nativeIndex: "lookup",
+					},
+					{
+						identifier: "alternate",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: term(formField(extra)) },
+						nativeIndex: "lookup",
+					},
+					{
+						identifier: "former",
+						relationship: "extension",
+						targetType: "",
+						target: null,
+						nativeIndex: "empty",
+					},
+					{
+						identifier: "prior",
+						relationship: "child",
+						targetType: "",
+						target: null,
+					},
+				],
+			},
+		]);
+		const { formUuid } = source;
+		const doc = {
+			...source.doc,
+			caseTypes: [
+				...(source.doc.caseTypes ?? []),
+				{ name: "clinic", properties: [] },
+			],
+		};
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		await seedSecondSessionCase(store);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "clinic",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const before = ["alternate", "clinic", "former", "prior", "untouched"];
+		await db
+			.insertInto("case_indices")
+			.values(
+				before.map((identifier) => ({
+					case_id: SESSION_CASE,
+					ancestor_id: SECOND_SESSION_CASE,
+					target_case_type: "patient",
+					identifier,
+					relationship: "child" as const,
+					depth: 1,
+				})),
+			)
+			.execute();
+		const { engine, opening } = await openPatientForm(doc, formUuid, store);
+		const late = "patient-added-while-form-open";
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: late,
+				case_type: "patient",
+				case_name: "Later",
+				status: "open",
+				properties: {},
+			},
+		});
+		engine.setValue("/data/note", SECOND_SESSION_CASE);
+		engine.setValue("/data/extra", late);
+		const saved = await submit(
+			doc,
+			engine,
+			store,
+			undefined,
+			undefined,
+			opening,
+		);
+		const expected = ["contact", "untouched"].map((identifier) => ({
+			identifier,
+			ancestor_id: SECOND_SESSION_CASE,
+			target_case_type: "patient",
+		}));
+		expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
+			"checked",
+		);
+		expect(
+			await db
+				.selectFrom("case_indices")
+				.select(["identifier", "ancestor_id", "target_case_type"])
+				.where("case_id", "=", SESSION_CASE)
+				.orderBy("identifier")
+				.execute(),
+		).toEqual(expected);
+		expect(
+			saved.caseDatabasePatch?.indices
+				.filter((link) => link.case_id === SESSION_CASE)
+				.sort((a, b) => a.identifier.localeCompare(b.identifier)),
+		).toMatchObject(expected);
+	});
+
+	it("still rejects a missing parent when the lookup is guarded", async () => {
+		const { doc, formUuid } = acceptanceDoc(({ note }) => [
+			{
+				action: "update",
+				uuid: OP_ROOT,
+				id: "connections",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [{ property: "op_status", value: term(literal("checked")) }],
+				links: [
+					{
+						identifier: "contact",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: term(formField(note)) },
+					},
+				],
+			},
+		]);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openPatientForm(doc, formUuid, store);
+		engine.setValue("/data/note", "absent");
+		await expect(
+			submit(doc, engine, store, undefined, undefined, opening),
+		).rejects.toBeInstanceOf(SubmissionRejectedError);
+		expect(
+			(await loadCase(store, SESSION_CASE))?.properties.op_status,
+		).toBeUndefined();
+	});
+
 	it.each([true, false])(
 		"links a regular case to the worker record from its signed opening (%s)",
 		async (workerAtOpening) => {
@@ -1144,57 +1362,8 @@ describe("engine → builder → executor acceptance", () => {
 				});
 			await addWorkerRecord("other-worker-record", "other-worker");
 			if (workerAtOpening) await addWorkerRecord(workerCaseId, ACTOR);
-			const snapshot = await store.readDeviceCaseDatabase({
-				appId: APP_ID,
-				restoreScope: { ownerIds: [ACTOR] },
-			});
-			const device = webAppsDevice();
-			const audience = {
-				app: APP_ID,
-				project: PROJECT,
-				actor: ACTOR,
-				worker: ACTOR,
-				session: "session",
-				persona: null,
-				device,
-				module: doc.moduleOrder[0],
-				form: formUuid,
-				entry: ENTRY_KEY,
-				run: ENTRY_KEY,
-				revision: 0,
-				blueprintDigest: "0".repeat(64),
-			};
-			const entry = entrySessionData(doc, formUuid, {
-				appId: APP_ID,
-				entryKey: ENTRY_KEY,
-				caseDatabase: snapshot,
-				session: IDENTITY.session,
-				boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
-				menuSelections: {},
-			});
-			const secret = "synthetic worker relationship opening key";
-			const signed = await signFormOpening(secret, audience, {
-				cases: openingCaseData(snapshot),
-				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-				choices: [],
-				primaryCaseIds: [SESSION_CASE],
-				datums: { ...entry.datumsByRef },
-				resolvedEntries: { ...entry.resolvedEntryValues },
-				sessionData: { ...entry.data },
-				complete: true,
-			});
+			const { engine, opening } = await openPatientForm(doc, formUuid, store);
 			if (!workerAtOpening) await addWorkerRecord(workerCaseId, ACTOR);
-			const input = buildEngineInput(doc, formUuid, null);
-			if (!input) throw new Error("Expected the visit form");
-			const engine = new FormEngine(
-				input,
-				"patient",
-				undefined,
-				IDENTITY,
-				null,
-				snapshot,
-				{ device, sessionData: entry.data },
-			);
 			engine.setValue("/data/note", "Clinic visit");
 			const saved = await submit(
 				doc,
@@ -1202,7 +1371,7 @@ describe("engine → builder → executor acceptance", () => {
 				store,
 				undefined,
 				undefined,
-				await verifyFormOpening(secret, audience, signed),
+				opening,
 			);
 			const visit = saved.operations.find(
 				(operation) => operation.operationUuid === OP_ROOT,

@@ -1227,6 +1227,13 @@ A change that holds one removes its line.
   a keyed create of another type that declares a property the own change writes as another kind.
   The gate holds each as the 2026-12-08 retype ruling asks (`caseManagement/__tests__/
   typeChangeMet.test.ts`).
+- **A Save to Case connection removal** keeps the difference between no calculation and
+  an explicit empty string. Both forms require the `case_type` attribute and a supported
+  relationship. Only a removal may keep an empty type. A typed case ID selector with no
+  matching check in the sibling guard keeps the selector and removes the connection on
+  a miss. `saveToCase.ts::retainIndexLookups` pairs a partial guard's checks with their
+  selectors, accounting for the different positions of a repeated answer. The full block
+  comparison still checks every active bind, attribute and guard.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under

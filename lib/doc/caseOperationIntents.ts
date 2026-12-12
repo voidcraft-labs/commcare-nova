@@ -2,6 +2,7 @@ import {
 	type CaseOperation,
 	type CaseOperationLink,
 	type CaseTarget,
+	linkKeepsNativeIndex,
 	linkKeepsSavedTargetId,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
@@ -109,9 +110,12 @@ export function retargetCaseOperationLink(
 	precedingOperations: readonly CaseOperation[],
 	initialSessionCaseType: string | undefined,
 ): CaseOperationLink {
-	if (link.keepTargetId && linkKeepsSavedTargetId(link.target, target))
+	if (
+		linkKeepsNativeIndex(link.nativeIndex, target) ||
+		(link.keepTargetId && linkKeepsSavedTargetId(link.target, target))
+	)
 		return { ...link, target };
-	const { keepTargetId: _savedId, ...next } = link;
+	const { keepTargetId: _savedId, nativeIndex: _index, ...next } = link;
 	if (target === null) return { ...next, target };
 
 	const targetType =

@@ -8167,7 +8167,7 @@ function submissionCaseTypes(args: ApplySubmissionArgs): string[] {
 			types.add(entry.operation.retype);
 		}
 		for (const link of entry.operation.links ?? []) {
-			types.add(link.targetType);
+			if (link.targetType) types.add(link.targetType);
 		}
 		for (const caseType of entry.parentUserCaseTypes ?? []) types.add(caseType);
 		for (const caseType of entry.viaCaseTypes?.values() ?? []) {

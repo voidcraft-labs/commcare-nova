@@ -72,6 +72,7 @@ import {
 	formCaseWriteViews,
 	isCaseScalarTextProperty,
 	isViewAt,
+	linkRequiresTypeGuard,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	moduleUuidOfForm,
@@ -324,6 +325,14 @@ function saveToCaseBlock(
 				children,
 			),
 		],
+	);
+}
+
+function emptyIndexBind(path: FormPath, context: WireElementContext): Element {
+	return xel(
+		"bind",
+		{ xpath: { nodeset: path.toWire(), calculate: w.str("") } },
+		context,
 	);
 }
 
@@ -2075,7 +2084,12 @@ export function buildCaseOperations(
 		if (links.length > 0) {
 			const indexPath = casePath.child("index");
 			for (const [linkIndex, link] of links.entries()) {
-				if (link.target === null) continue;
+				const linkPath = indexPath.child(link.identifier);
+				if (link.target === null) {
+					if (link.nativeIndex === "empty")
+						blockBinds.push(emptyIndexBind(linkPath, context));
+					continue;
+				}
 				const linkExpression = (expression: Expression, targetPath: FormPath) =>
 					emitExpression(expression, targetPath, {
 						entity: "form",
@@ -2086,7 +2100,6 @@ export function buildCaseOperations(
 							identifier: link.identifier,
 						},
 					});
-				const linkPath = indexPath.child(link.identifier);
 				const linkSnapshotType =
 					operationSnapshotTypes?.links.get(linkIndex) ?? link.targetType;
 				blockBinds.push(
@@ -2114,7 +2127,7 @@ export function buildCaseOperations(
 						context,
 					),
 				);
-				if (link.target.kind === "expression" && !link.keepTargetId) {
+				if (linkRequiresTypeGuard(link)) {
 					const guardIdPath = guardCaseIdPath("type");
 					const linked = emitTarget(
 						link.target,
@@ -2569,8 +2582,12 @@ export function buildCaseOperations(
 				),
 			);
 		for (const link of links) {
-			if (link.target === null) continue;
 			const linkPath = indexPath.child(link.identifier);
+			if (link.target === null) {
+				if (link.nativeIndex === "empty")
+					binds.push(emptyIndexBind(linkPath, context));
+				continue;
+			}
 			const bindings = bindingsAt(linkPath, undefined, selectedRef(linkPath));
 			binds.push(
 				xel(

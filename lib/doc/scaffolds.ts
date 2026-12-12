@@ -265,7 +265,8 @@ export function catalogMutationsForOperations(
 		if (operationType !== "" && operationType !== CASE_CLAIM_CASE_TYPE)
 			ensureType(operationType);
 		if (operation.retype !== undefined) ensureType(operation.retype);
-		for (const link of operation.links ?? []) ensureType(link.targetType);
+		for (const link of operation.links ?? [])
+			if (link.targetType !== "") ensureType(link.targetType);
 
 		const writtenType = operation.retype ?? operationType;
 		const allocatedWriteTypes =

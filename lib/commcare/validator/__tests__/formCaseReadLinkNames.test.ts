@@ -30,7 +30,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { ancestorWalk } from "@/lib/domain/advancedModule";
-import { formField, term } from "@/lib/domain/expression/builders";
+import { formField, literal, term } from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -55,8 +55,8 @@ const householdRemark: Expression = {
 interface Link {
 	readonly identifier: string;
 	readonly relationship?: "child" | "extension";
-	/** A link with no target, which removes the index it names. */
-	readonly removes?: true;
+	/** A removal, or a lookup that can clear the index on a miss. */
+	readonly removes?: true | "untyped" | "lookup";
 }
 
 interface Options {
@@ -106,11 +106,24 @@ function members(
 							uuid: OP(`member${index}`),
 							id: `member${index}`,
 							caseType: "member",
+							...(links.some((link) => typeof link.removes === "string") && {
+								placement: {
+									kind: "save-to-case",
+									path: ["nova_operations", `member${index}`],
+								},
+							}),
 							...(links.length > 0 && {
 								links: links.map((link) => ({
 									identifier: link.identifier,
-									targetType: "household",
-									target: link.removes === true ? null : { kind: "session" },
+									targetType: link.removes === "untyped" ? "" : "household",
+									target: link.removes ? null : { kind: "session" },
+									...(link.removes === "lookup" && {
+										target: {
+											kind: "expression",
+											expr: term(literal("another-household")),
+										},
+										nativeIndex: "lookup",
+									}),
 									relationship: link.relationship ?? "child",
 								})),
 							}),
@@ -315,20 +328,23 @@ describe("a read no one name walks for every member", () => {
 		expect(codes(assigned)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
 
-	it("is several names where an update removes the one name every create writes", () => {
-		const removed = members(
-			[
-				[{ identifier: "home" }],
-				[{ identifier: "home", removes: true }, { identifier: "guardian" }],
-			],
-			{ update: 1 },
-		);
-		expect(ancestorWalk(removed, "member", "household")).toMatchObject({
-			kind: "several",
-			why: { kind: "no-name" },
-		});
-		expect(codes(removed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
-	});
+	it.each([true, "untyped", "lookup"] as const)(
+		"has several names when an update can remove the common name (%s)",
+		(removes) => {
+			const removed = members(
+				[
+					[{ identifier: "home" }],
+					[{ identifier: "home", removes }, { identifier: "guardian" }],
+				],
+				{ update: 1 },
+			);
+			expect(ancestorWalk(removed, "member", "household")).toMatchObject({
+				kind: "several",
+				why: { kind: "no-name" },
+			});
+			expect(codes(removed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
+		},
+	);
 
 	it("is refused at the read, in the checker's words and the builder's", () => {
 		const ctx = slotContext(

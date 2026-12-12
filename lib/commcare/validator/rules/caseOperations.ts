@@ -78,6 +78,7 @@ import {
 	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
 	laterOwnerIneligibility,
+	linkKeepsNativeIndex,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
 	operationCanReadFormField,
@@ -1334,9 +1335,30 @@ function validateLinks(
 			);
 		}
 		linkIds.add(link.identifier);
+		const savedUnlink =
+			link.target === null && operation.placement?.kind === "save-to-case";
 		// A connection references the worker's record without writing to it.
-		if (link.targetType !== USERCASE_CASE_TYPE)
+		if (
+			link.targetType !== USERCASE_CASE_TYPE &&
+			!(savedUnlink && link.targetType === "")
+		)
 			validateCaseType(ctx, operation, link.targetType, errors);
+		if (
+			link.nativeIndex !== undefined &&
+			(link.keepTargetId ||
+				!linkKeepsNativeIndex(link.nativeIndex, link.target) ||
+				placementsOfForm().placements.get(operation.uuid)?.placement.kind !==
+					"save-to-case")
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_LINK_INVALID",
+					"This calculation needs its original connection in Save to Case. You can choose a new target for the connection.",
+					{ reason: "target-kind" satisfies LinkInvalidReason },
+				),
+			);
 		if (
 			link.keepTargetId &&
 			(placementsOfForm().placements.get(operation.uuid)?.placement.kind !==
