@@ -14,13 +14,14 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	caseIdOriginPrefix,
 	caseOperationRunsPerSelectedCase,
-	caseSelectionCardinality,
 	fixedRetypeGuardType,
+	formSelectsSeveralCases,
 	guardTypeExpressionOf,
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
 	moduleUuidOfForm,
 	operationGuardKinds,
+	operationWithSharedLookups,
 	orderedCaseOperations,
 	orderHeldCaseChangeSiblings,
 	skippedRetypeGuardType,
@@ -213,18 +214,6 @@ type CaseEffectLayoutNode =
 			readonly condition: Expression;
 			readonly children: readonly CaseEffectLayoutNode[];
 	  };
-
-/** Whether `formUuid` loads the cases its menu selects, several at once. */
-function formSelectsSeveralCases(doc: BlueprintDoc, formUuid: Uuid): boolean {
-	const form = doc.forms[formUuid];
-	const module = moduleUuidOfForm(doc, formUuid);
-	return (
-		form !== undefined &&
-		CASE_LOADING_FORM_TYPES.has(form.type) &&
-		module !== undefined &&
-		caseSelectionCardinality(doc.modules[module]) === "multiple"
-	);
-}
 
 /** Whether the form itself holds where its case blocks stand: a Case change
  *  field or a kept group position (`Form.caseChangeGroups`). A layout
@@ -1898,14 +1887,9 @@ export function analyzeCaseOperationTargetOrder(
 		own === undefined
 			? undefined
 			: (placements?.get(own.uuid)?.placement ?? own.placement);
-	const menuUuid = moduleUuidOfForm(doc, formUuid);
 	// A shared update also submits each selected ID directly. Neither the
 	// generated wire block nor the signed executor reselects it by case type.
-	const sharedUpdate =
-		formType !== undefined &&
-		CASE_LOADING_FORM_TYPES.has(formType) &&
-		menuUuid !== undefined &&
-		caseSelectionCardinality(doc.modules[menuUuid]) === "multiple";
+	const sharedUpdate = formSelectsSeveralCases(doc, formUuid);
 	const nativeOwn =
 		ownPlacement?.kind === "basic" ||
 		ownPlacement?.kind === "advanced" ||
@@ -2326,6 +2310,8 @@ interface SubmittedCaseBlock {
 function withGuardBlocks(
 	blocks: readonly SubmittedCaseBlock[],
 	placementOf: (operation: CaseOperation) => CasePlacement | undefined,
+	doc: BlueprintDoc,
+	formUuid: Uuid,
 ): SubmittedCaseBlock[] {
 	return blocks.flatMap((block) =>
 		block.via !== undefined ||
@@ -2333,7 +2319,9 @@ function withGuardBlocks(
 			? [block]
 			: [
 					block,
-					...operationGuardKinds(block.operation).map((guard) => ({
+					...operationGuardKinds(
+						operationWithSharedLookups(doc, formUuid, block.operation),
+					).map((guard) => ({
 						...block,
 						guard,
 					})),
@@ -2638,6 +2626,8 @@ export function caseEffectOrderDifferences(
 			placementOf,
 		),
 		placementOf,
+		doc,
+		formUuid,
 	);
 	const creates = new Map<Uuid, CaseOperation>(
 		operations.flatMap((operation) =>

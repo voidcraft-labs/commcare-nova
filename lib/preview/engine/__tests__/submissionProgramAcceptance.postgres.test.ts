@@ -1199,6 +1199,27 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			},
+			{
+				action: "update",
+				uuid: testUuid("copy-contact"),
+				id: "copy_contact",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "visit_note",
+						value: term({
+							kind: "form-node",
+							node: {
+								kind: "form-case-effect",
+								operation: OP_ROOT,
+								facet: { role: "link", name: "contact" },
+							},
+							spelling: "absolute",
+						}),
+					},
+				],
+			},
 		]);
 		const { formUuid } = source;
 		const doc = {
@@ -1219,6 +1240,14 @@ describe("engine → builder → executor acceptance", () => {
 			caseTypeSchemas: buildCaseTypeMap(doc),
 		});
 		const db = dbHandle.db as unknown as Kysely<Database>;
+		// A calculated case type can keep this spelling on the server.
+		// Both the connection and a read of its calculated ID see the
+		// type as restored on the device.
+		await db
+			.updateTable("cases")
+			.set({ case_type: " patient " })
+			.where("case_id", "=", SECOND_SESSION_CASE)
+			.execute();
 		const before = ["alternate", "clinic", "former", "prior", "untouched"];
 		await db
 			.insertInto("case_indices")
@@ -1260,9 +1289,10 @@ describe("engine → builder → executor acceptance", () => {
 			ancestor_id: SECOND_SESSION_CASE,
 			target_case_type: "patient",
 		}));
-		expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
-			"checked",
-		);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
+			op_status: "checked",
+			visit_note: SECOND_SESSION_CASE,
+		});
 		expect(
 			await db
 				.selectFrom("case_indices")
@@ -1276,6 +1306,58 @@ describe("engine → builder → executor acceptance", () => {
 				.filter((link) => link.case_id === SESSION_CASE)
 				.sort((a, b) => a.identifier.localeCompare(b.identifier)),
 		).toMatchObject(expected);
+	});
+
+	it("a shared update saved without a lookup marker still removes a missed connection", async () => {
+		const source = conditionalCloseDoc();
+		const { formUuid, conditionFieldUuid } = source;
+		const doc = structuredClone(source.doc);
+		doc.forms[formUuid].caseOperations = [
+			{
+				action: "own",
+				uuid: OP_ROOT,
+				id: "patient",
+				links: [
+					{
+						identifier: "home",
+						relationship: "child",
+						targetType: "patient",
+						target: {
+							kind: "expression",
+							expr: term(formField(conditionFieldUuid)),
+						},
+					},
+				],
+			},
+		];
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		await seedSecondSessionCase(store);
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		await db
+			.insertInto("case_indices")
+			.values({
+				case_id: SESSION_CASE,
+				ancestor_id: SECOND_SESSION_CASE,
+				target_case_type: "patient",
+				identifier: "home",
+				relationship: "child",
+				depth: 1,
+			})
+			.execute();
+		const { engine, opening } = await openPatientForm(doc, formUuid, store);
+		engine.setValue("/data/close_when", "done");
+		await submit(doc, engine, store, undefined, undefined, opening);
+		expect((await loadCase(store, SESSION_CASE))?.status).toBe("closed");
+		expect(
+			await db
+				.selectFrom("case_indices")
+				.select("identifier")
+				.where("case_id", "=", SESSION_CASE)
+				.execute(),
+		).toEqual([]);
 	});
 
 	it("rejects a guarded lookup missing at opening beside a saved lookup", async () => {

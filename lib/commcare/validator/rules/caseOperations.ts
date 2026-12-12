@@ -49,6 +49,7 @@ import {
 	type CaseWriteVia,
 	caseCreateHasNoManagedIdentity,
 	caseDataTypeForFieldKind,
+	caseLinkUsesLookup,
 	caseOperationRunsPerSelectedCase,
 	casePropertyNameFitsHqSubmission,
 	caseSelectionCardinality,
@@ -61,6 +62,7 @@ import {
 	formFieldCanKeyCreate,
 	formFieldCorrelatesWithCreate,
 	formFieldSharesCreateKey,
+	formSelectsSeveralCases,
 	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 	hasUpdateOnlyCaseFacets,
 	heldOnlyCaseWriteNameSentence,
@@ -1196,6 +1198,66 @@ function validateOperation(
 	validateLinks(ctx, operation, priorCreates, errors);
 }
 
+/** A shared update cannot emit a guarded lookup. Its saved expression
+ * links predate the explicit lookup marker and already clear on a miss.
+ * Admit edits of those links without changing their behavior, but never
+ * turn a new guard into a removal (or vice versa on a menu change). */
+export function implicitSharedLookupChange(
+	before: BlueprintDoc,
+	after: BlueprintDoc,
+): ValidationError | undefined {
+	if (
+		before.forms === after.forms &&
+		before.modules === after.modules &&
+		before.formOrder === after.formOrder
+	)
+		return;
+	for (const moduleUuid of after.moduleOrder) {
+		const menu = after.modules[moduleUuid];
+		if (!menu) continue;
+		const sameMenu =
+			menu === before.modules[moduleUuid] &&
+			before.formOrder[moduleUuid] === after.formOrder[moduleUuid];
+		for (const formUuid of after.formOrder[moduleUuid] ?? []) {
+			const form = after.forms[formUuid];
+			const previous = before.forms[formUuid];
+			if (!form || (sameMenu && form === previous)) continue;
+			const own = form.caseOperations?.find(
+				(operation) => operation.action === "own",
+			);
+			if (!own?.links?.some(linkRequiresTypeGuard)) continue;
+			const shared = formSelectsSeveralCases(after, formUuid);
+			if (!shared && !formSelectsSeveralCases(before, formUuid)) continue;
+			const prior = previous?.caseOperations?.find(
+				(operation) => operation.uuid === own.uuid,
+			);
+			for (const link of own.links) {
+				if (!linkRequiresTypeGuard(link)) continue;
+				const held = prior?.links?.find(
+					({ identifier }) => identifier === link.identifier,
+				);
+				const wasLookup =
+					!!prior &&
+					!!held &&
+					caseLinkUsesLookup(before, formUuid, prior, held);
+				if (shared === wasLookup) continue;
+				return caseOperationError(
+					"CASE_OPERATION_LINK_INVALID",
+					shared
+						? "To check a calculated connection for each selected case, you can add a separate case change for the cases this form opened."
+						: "This change would stop the form from saving when a calculated connection finds no case. You can keep multiple selection or remove the connection first.",
+					{ moduleUuid, moduleName: menu.name, formUuid, formName: form.name },
+					own,
+					{
+						linkIdentifier: link.identifier,
+						reason: "shared-lookup" satisfies LinkInvalidReason,
+					},
+				);
+			}
+		}
+	}
+}
+
 function validateLinks(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -1337,26 +1399,6 @@ function validateLinks(
 			);
 		}
 		linkIds.add(link.identifier);
-		// The form's own shared update has no place for a per-case
-		// lookup guard. A missing ID would silently remove the link.
-		if (
-			operation.action === "own" &&
-			CASE_LOADING_FORM_TYPES.has(ctx.form.type) &&
-			caseSelectionCardinality(ctx.module) === "multiple" &&
-			linkRequiresTypeGuard(link)
-		)
-			errors.push(
-				opError(
-					ctx,
-					operation,
-					"CASE_OPERATION_LINK_INVALID",
-					"To check a calculated connection for each selected case, you can add a separate case change for the cases this form opened.",
-					{
-						linkIdentifier: link.identifier,
-						reason: "shared-lookup" satisfies LinkInvalidReason,
-					},
-				),
-			);
 		const savedUnlink =
 			link.target === null && operation.placement?.kind === "save-to-case";
 		// A connection references the worker's record without writing to it.

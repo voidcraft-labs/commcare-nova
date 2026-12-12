@@ -22,7 +22,7 @@ import { Icon } from "@iconify/react/offline";
 import tablerChevronDown from "@iconify-icons/tabler/chevron-down";
 import tablerPlus from "@iconify-icons/tabler/plus";
 import tablerTrash from "@iconify-icons/tabler/trash";
-import { type ComponentProps, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useId, useMemo, useRef, useState } from "react";
 import { CaseTypePicker } from "@/components/builder/shared/CaseTypePicker";
 import type { ExpressionCardEditor } from "@/components/builder/shared/ExpressionCardEditor";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
@@ -39,17 +39,20 @@ import {
 } from "@/components/shadcn/dropdown-menu";
 import { FieldError } from "@/components/shadcn/field";
 import { retargetCaseOperationLink } from "@/lib/doc/caseOperationIntents";
+import { useCaseLinkUsesLookup } from "@/lib/doc/hooks/useCaseOperationFacts";
 import { caseOperationLinkIdentifierVerdict } from "@/lib/doc/identifierVerdicts";
 import type { Uuid } from "@/lib/domain";
 import {
 	type CaseOperation,
 	type CaseOperationLink,
+	type CasePlacement,
 	RESERVED_CASE_OPERATION_TYPES,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
 import { type Expression, literal, term } from "@/lib/domain/expression";
 import { useRemovedRowFocus } from "@/lib/ui/hooks/useRemovedRowFocus";
 import { CaseTargetPicker, type TargetChoiceContext } from "./CaseTargetPicker";
+import { caseLinkTargetView } from "./caseLinkTargetView";
 import {
 	caseOperationRuntimeTargetConstraint,
 	RUNTIME_TARGET_OPERATION_SCOPE,
@@ -95,6 +98,7 @@ const RELATIONSHIP_DETAIL = {
 export function CaseOperationLinks({
 	formUuid,
 	operation,
+	placement,
 	targetContext,
 	defaultTargetType,
 	precedingOperations,
@@ -107,6 +111,7 @@ export function CaseOperationLinks({
 }: {
 	readonly formUuid: Uuid;
 	readonly operation: CaseOperation;
+	readonly placement: CasePlacement | undefined;
 	readonly targetContext: LinkTargetContext;
 	/** The rolling session-case type at this operation's exact insertion point,
 	 *  not this change's destination type. Defaulting to the destination would
@@ -157,6 +162,7 @@ export function CaseOperationLinks({
 				<LinkRow
 					formUuid={formUuid}
 					operation={operation}
+					placement={placement}
 					key={link.identifier}
 					link={link}
 					siblings={identifiers}
@@ -215,6 +221,7 @@ export function CaseOperationLinks({
 function LinkRow({
 	formUuid,
 	operation,
+	placement,
 	link,
 	siblings,
 	targetContext,
@@ -231,6 +238,7 @@ function LinkRow({
 }: {
 	readonly formUuid: Uuid;
 	readonly operation: CaseOperation;
+	readonly placement: CasePlacement | undefined;
 	readonly removeRef?: React.Ref<HTMLButtonElement>;
 	readonly link: CaseOperationLink;
 	readonly siblings: ReadonlySet<string>;
@@ -265,10 +273,20 @@ function LinkRow({
 					precedingOperations,
 					initialSessionCaseType,
 				);
-	const holdsTypeLabel =
-		link.keepTargetId || link.target?.kind === "worker-record";
+	const usesLookup = useCaseLinkUsesLookup(formUuid, operation, link);
+	const noticeId = useId();
+	const { calculation, holdsTypeLabel, notice, typePlaceholder } =
+		caseLinkTargetView(link, usesLookup, placement);
 	const runtimeTargetExpression =
 		link.target?.kind === "expression" ? link.target.expr : targetDraft;
+	const withCalculation = (expr: Expression): CaseOperationLink => {
+		const target = { kind: "expression", expr } as const;
+		// Editing a formula keeps its saved behavior. A draft replacing a
+		// removal must drop the removal's empty calculation even in the editor.
+		return link.target?.kind === "expression"
+			? { ...link, target }
+			: retarget(target);
+	};
 
 	return (
 		<div className="space-y-3 rounded-xl border border-white/[0.07] bg-nova-deep/30 p-3 @sm:p-4">
@@ -331,6 +349,8 @@ function LinkRow({
 				</p>
 				<CaseTargetPicker
 					value={link.target}
+					calculation={calculation}
+					descriptionId={notice ? noticeId : undefined}
 					ariaLabel="Connect to"
 					disabled={!canEdit}
 					context={{
@@ -347,6 +367,14 @@ function LinkRow({
 						onChange(retarget(target));
 					}}
 				/>
+				{notice && (
+					<p
+						id={noticeId}
+						className="break-words text-[13px] leading-relaxed text-nova-text-secondary"
+					>
+						{notice}
+					</p>
+				)}
 				{runtimeTargetExpression !== undefined && (
 					<div className="mt-3 rounded-lg border border-white/[0.06] bg-nova-deep/35 p-3">
 						<div className="mb-2 flex items-start justify-between gap-2">
@@ -382,35 +410,15 @@ function LinkRow({
 									...operation,
 									links: (operation.links ?? []).map((item) =>
 										item.identifier === link.identifier
-											? {
-													...item,
-													target: {
-														kind: "expression",
-														expr: runtimeTargetExpression,
-													},
-												}
+											? withCalculation(runtimeTargetExpression)
 											: item,
 									),
 								},
 							}}
 							value={runtimeTargetExpression}
 							onChange={(expr) => {
-								if (link.target?.kind === "expression") {
-									const candidate = {
-										...link,
-										target: { kind: "expression", expr } as const,
-									};
-									const verdict = linkVerdict(candidate);
-									if (!verdict.ok) {
-										setRejection(verdict.reason);
-										return;
-									}
-									setRejection(undefined);
-									onChange(candidate);
-									return;
-								}
-								setTargetDraft(expr);
-								const candidate = retarget({ kind: "expression", expr });
+								if (link.target?.kind !== "expression") setTargetDraft(expr);
+								const candidate = withCalculation(expr);
 								const verdict = linkVerdict(candidate);
 								if (!verdict.ok) {
 									setRejection(verdict.reason);
@@ -425,12 +433,6 @@ function LinkRow({
 							operationScope={RUNTIME_TARGET_OPERATION_SCOPE}
 						/>
 					</div>
-				)}
-				{link.target === null && (
-					<p className="text-[13px] leading-relaxed text-nova-text-muted">
-						Submitting this form breaks the “{link.identifier}” connection
-						instead of making one.
-					</p>
 				)}
 			</div>
 
@@ -448,6 +450,7 @@ function LinkRow({
 				)}
 				<CaseTypePicker
 					value={link.targetType}
+					placeholder={typePlaceholder}
 					disabled={!canEdit}
 					exclude={unavailableConnectionTypes}
 					offerWorkerRecord

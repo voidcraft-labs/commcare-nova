@@ -180,7 +180,8 @@ not repeat the tool inventory or teach the document's storage format.
 ## Write semantics
 
 `getCaseOperations` lists a saved connection's `nativeIndex` among its
-read-only facts. `updateCaseOperation` accepts an empty `targetType` only
+read-only facts. This includes a typed lookup on a shared update in a
+saved app that predates the marker. `updateCaseOperation` accepts an empty `targetType` only
 on an unlink with `target: null`. The planner checks that the operation
 already holds that removal under the same identifier. New connections
 and removals sent to `addCaseOperations` require a type.

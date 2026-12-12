@@ -20,6 +20,7 @@ import {
 	caseOperationSchema,
 	isReservedCaseOperationWrite,
 	type OwnCaseOperation,
+	operationWithSharedLookups,
 	orderedCaseOperations,
 	RESERVED_CASE_OPERATION_TYPES,
 	type RelationStep,
@@ -859,7 +860,9 @@ export function projectedCaseOperations(
 ): readonly CaseOperation[] {
 	const operations = orderedCaseOperations(doc.forms[formUuid] ?? {});
 	return [
-		...operations.filter((operation) => operation.action === "own"),
+		...operations
+			.filter((operation) => operation.action === "own")
+			.map((operation) => operationWithSharedLookups(doc, formUuid, operation)),
 		...operations.filter((operation) => operation.action !== "own"),
 	];
 }

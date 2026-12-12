@@ -15,12 +15,25 @@ import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
+	type CaseOperationLink,
+	caseLinkUsesLookup,
 	operationCaseType,
 } from "@/lib/domain";
 import { formCasePlacementView } from "../casePlacements";
 import { linkedAnswerOperation } from "../fieldCaseWriteMutations";
 import type { Uuid } from "../types";
 import { useBlueprintDoc, useBlueprintDocShallow } from "./useBlueprintDoc";
+
+/** Whether a missing calculated case removes this connection. */
+export function useCaseLinkUsesLookup(
+	formUuid: Uuid,
+	operation: CaseOperation,
+	link: CaseOperationLink,
+): boolean {
+	return useBlueprintDoc((doc) =>
+		caseLinkUsesLookup(doc, formUuid, operation, link),
+	);
+}
 
 /** How many case changes this form makes on submission. */
 export function useCaseOperationCount(formUuid: Uuid): number {

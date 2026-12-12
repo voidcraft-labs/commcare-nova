@@ -60,22 +60,20 @@ import {
 	AUTHORED_CASE_ID_VERSION,
 	authoredCaseIdPrefix,
 	type BlueprintDoc,
-	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CaseTarget,
 	caseIdScopeWithOrigin,
 	caseOperationRunsPerSelectedCase,
-	caseSelectionCardinality,
 	caseWriteValueField,
 	effectiveCaseTypes,
 	formCaseWriteViews,
+	formSelectsSeveralCases,
 	isCaseScalarTextProperty,
 	isViewAt,
 	linkRequiresTypeGuard,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
-	moduleUuidOfForm,
 	operationTarget,
 	orderedCaseOperations,
 	orderHeldCaseChangeSiblings,
@@ -520,20 +518,6 @@ function closesUnderCondition(
 	return condition === undefined || condition.kind === "match-all"
 		? undefined
 		: condition;
-}
-
-/** Whether `formUuid` is a follow-up or close form whose menu selects
- *  several cases. */
-function formSelectsSeveralCases(doc: BlueprintDoc, formUuid: Uuid): boolean {
-	const form = doc.forms[formUuid];
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	const mod = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
-	return (
-		form !== undefined &&
-		CASE_LOADING_FORM_TYPES.has(form.type) &&
-		mod !== undefined &&
-		caseSelectionCardinality(mod) === "multiple"
-	);
 }
 
 /** The element names a block's path gives each of its shape's segments. */
