@@ -491,19 +491,30 @@ Android and ordinary Web Apps lists keep their eager reads.
 selecting the first nonblank value. A wait in a fallback can therefore
 fail even where the first argument holds a value. `compileCoalesce` projects
 those waits ahead of selection. A wait involving a draw gets a separate
-evaluation if selection reaches it. `if` still reads only its chosen arm.
+evaluation if selection reaches it. Both passes share a single compiled
+expression, joined to one or two pass numbers. Each number contributes
+to the draw's row identity, including inside nested selections. `if`
+still reads only its chosen arm.
 
 The quick filter can reach a deferred calculation which comparison skipped,
 including a rule a worker's Sort by choice replaced. In the same snapshot
 `postgres/deferredSortWaits.ts::withDeferredFilterValues` reads just these
 missing values for the authorized page IDs, up to 100 cases per calculation
 per batch. A draw has a fresh seed for that request. Only this projection
-gives `compileSleep` a `markNegativeWait` expression. Each negative wait
+gives `compileSleep` a `deferredWait` context. Each negative wait
 the calculation reaches sets one bit in the transaction-local
 `nova.list_filter_waits` setting. The bit follows the outer page ID's
 position in the batch even inside a related case or lookup row's predicate.
 The setting contains only bits. It starts at zero for each batch and is
 cleared after the last one.
+
+The selector of an `if` or `switch` runs in its own projection with
+`OFFSET 0`. The outer expression checks the bit before entering either
+branch. A failed comparison could otherwise look false and run a fallback
+such as `uuid(10001)`, which would fail the whole page. A genuine false
+comparison still evaluates the fallback. A nested wait's duration, a UUID
+length and date conversions also check for a failed operand before
+using its value.
 
 A separate statement reads those bits after the value query finishes.
 That keeps a failure visible even when an enclosing expression such as

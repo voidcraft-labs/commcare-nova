@@ -391,6 +391,34 @@ function orderedBy(key: SortKey, ctx: ExpressionCompileContext) {
 	return query.compile();
 }
 
+it("keeps Search order parameters linear for a draw inside nested coalesce waits", () => {
+	const parameters = (depth: number) => {
+		let expression: Expression = {
+			kind: "call",
+			fn: "sleep",
+			args: [term(literal(0)), { kind: "call", fn: "uuid", args: [] }],
+		};
+		for (let i = 0; i < depth; i++)
+			expression = coalesce(read("case_id"), expression);
+		return orderedBy(
+			{
+				kind: "expression",
+				expression,
+				comparator: "text",
+				direction: "asc",
+				blanks: "first",
+				orderCalculation: { uuid: "order", load: "search" },
+			},
+			{ ...contextIn("UTC"), reading: "results" },
+		).parameters.length;
+	};
+	// Copying the fallback into both passes doubles it at every level.
+	// Tripling the depth should at most triple the parameter count.
+	const two = parameters(2);
+	expect(two).toBeGreaterThan(0);
+	expect(parameters(6)).toBeLessThanOrEqual(3 * two);
+});
+
 it("reads one property's key a fixed number of times", () => {
 	expect(KEY_NAMES_PER_READ).toBeGreaterThan(0);
 	expect(KEY_NAMES_PER_READ).toBeLessThanOrEqual(MAX_KEY_NAMES_PER_READ);

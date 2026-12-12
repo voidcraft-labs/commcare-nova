@@ -632,6 +632,7 @@ async function memberSearch(
 		loadBehavior?: ColumnLoadBehavior,
 		choice = LIST_ORDER,
 		page = { offset: 0, limit: 10 },
+		drawLoad?: string,
 	) => {
 		const list = { ...config, columns: [name, { ...code, loadBehavior }] };
 		const order = previewCaseStoreOrder(
@@ -650,7 +651,7 @@ async function memberSearch(
 			caseType: CASE_TYPE,
 			caseTypeSchemas: buildCaseTypeMap(doc),
 			caseListConfig: list,
-			order,
+			order: { ...order, drawLoad },
 			searchPopulation: {
 				heldBy: { ownerIds: ["owner-a"] },
 				request: { maximum: 500 },
@@ -741,6 +742,66 @@ it("evaluates every coalesce argument in a Search order but only the chosen if b
 			expect(row.invalidWaits ?? []).toEqual([]);
 		}
 	}
+});
+
+it("keeps a selected coalesce draw across Android Search pages and evaluates a hidden wait containing a draw", async () => {
+	const draw = (wait: number): CalculatedSort["expression"] => ({
+		kind: "call",
+		fn: "sleep",
+		args: [term(literal(wait)), { kind: "call", fn: "uuid", args: [] }],
+	});
+	const blank = term(literal(""));
+	const rule: CalculatedSort = {
+		uuid: testUuid("coalesce-draw"),
+		priority: 0,
+		direction: "asc",
+		// Both selection passes reach their fallback after the eager pass.
+		expression: coalesce(blank, coalesce(blank, draw(0))),
+	};
+	const { read, config } = await memberSearch(
+		{ a: "Ana", b: "Ben", c: "Cal", d: "Dee" },
+		rule,
+	);
+	const page = async (load: string, offset: number, limit: number) => {
+		const { rows } = await read(
+			"android",
+			undefined,
+			LIST_ORDER,
+			{ offset, limit },
+			load,
+		);
+		return rows.map((row) => ({
+			id: row.case_id,
+			key: String(row.calculated[rule.uuid]),
+		}));
+	};
+	const load = testUuid("first-search-draw");
+	const first = await page(load, 0, 2);
+	const second = await page(load, 2, 2);
+	expect(first).toHaveLength(2);
+	expect(second).toHaveLength(2);
+	const rows = [...first, ...second];
+	expect(rows.map(({ id }) => id).sort()).toEqual(["a", "b", "c", "d"]);
+	const keys = rows.map(({ key }) => key);
+	expect(new Set(keys).size).toBe(4);
+	for (const key of keys)
+		expect(key).toMatch(
+			/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+		);
+	expect(keys).toEqual([...keys].sort());
+	expect(await page(load, 0, 4)).toEqual(rows);
+	expect(await page(testUuid("next-search-draw"), 0, 4)).not.toEqual(rows);
+
+	config.calculatedSorts = [
+		{
+			...rule,
+			expression: coalesce(term(prop(CASE_TYPE, "case_id")), draw(-1)),
+		},
+	];
+	await expect(page(load, 0, 2)).rejects.toMatchObject(negativeWaitError);
+	await expect(read("web-apps", "defer")).rejects.toMatchObject(
+		negativeWaitError,
+	);
 });
 
 it("skips a deferred Web Apps Search calculation when names already decide the order", async () => {
@@ -1086,5 +1147,63 @@ describe("a pick and the filter's closeness on Web Apps with fuzzy search", () =
 			thenListOrder: false,
 		};
 		expect(await shown(choice)).toEqual(["t-2", "t-1"]);
+	});
+});
+
+it("stops deferred Search calculations at a failed wait but reports a chosen fallback's error", async () => {
+	const name = term(prop(CASE_TYPE, "case_name"));
+	const wait = (
+		value: CalculatedSort["expression"],
+	): CalculatedSort["expression"] => ({
+		kind: "call",
+		fn: "sleep",
+		args: [
+			ifExpr(eq(name, literal("Ana")), term(literal(-1)), term(literal(0))),
+			value,
+		],
+	});
+	const rule: CalculatedSort = {
+		...negativeWait,
+		priority: 1,
+		expression: ifExpr(eq(wait(name), literal("Ben")), term(literal("ok")), {
+			kind: "call",
+			fn: "uuid",
+			args: [term(literal(10_001))],
+		}),
+	};
+	// The failed argument would leave a date with no day if concat kept
+	// running and its result reached the date parser.
+	const date: CalculatedSort = {
+		uuid: testUuid("deferred-date-with-wait"),
+		priority: 2,
+		direction: "asc",
+		expression: {
+			kind: "date-coerce",
+			value: concat(term(literal("2026-02-")), wait(term(literal("10")))),
+		},
+	};
+	const { read } = await memberSearch(
+		{ a: "Ana", b: "Ben", c: "Cal" },
+		[rule, date],
+		columnSort("asc", 0),
+	);
+	const page = (offset: number) =>
+		read("web-apps", "defer", LIST_ORDER, { offset, limit: 2 });
+	const { rows } = await page(0);
+	expect(
+		rows.map((row) => [
+			row.case_id,
+			row.calculated[rule.uuid],
+			row.calculated[date.uuid],
+			row.invalidWaits ?? [],
+		]),
+	).toEqual([
+		["a", null, null, expect.arrayContaining([rule.uuid, date.uuid])],
+		["b", "ok", "2026-02-10", []],
+	]);
+	// Cal really is a false comparison, so its oversized uuid must fail.
+	await expect(page(2)).rejects.toMatchObject({
+		code: "22P02",
+		message: expect.stringContaining("nova_uuid_length_over_limit"),
 	});
 });
