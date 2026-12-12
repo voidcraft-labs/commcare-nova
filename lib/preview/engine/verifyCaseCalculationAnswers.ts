@@ -17,7 +17,10 @@ import {
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
-import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
+import {
+	evaluateChoiceProjection,
+	evaluateRuntimeAsync,
+} from "../xpath/asyncEvaluator";
 import { xpathToString } from "../xpath/coerce";
 import { evaluateInIsolatedDeviceZone } from "../xpath/coreDays";
 import {
@@ -333,19 +336,23 @@ async function replaySubmission(
 				throw invalid();
 			return observed.value;
 		};
-		const result = await evaluateRuntimeAsync(source, context, {
+		const tools = {
 			signal,
 			deviceTimeZone: zone,
 			delay: () => Promise.resolve(),
-		});
+		};
+		const result =
+			typeof mode === "object"
+				? await evaluateChoiceProjection(source, context, mode, tools)
+				: calculationResult(
+						{ nodeset: mode === "nodeset-values-or-scalar" },
+						await evaluateRuntimeAsync(source, context, tools),
+					);
 		if (reading !== undefined && used > 0) {
 			if (used !== reading.values.length) throw invalid();
 			nextReading++;
 		}
-		return calculationResult(
-			{ nodeset: mode === "nodeset-values-or-scalar" },
-			result,
-		);
+		return result;
 	}) as FormEngineAsyncEvaluator;
 	try {
 		await engine.initializeAsync(evaluate);

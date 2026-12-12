@@ -212,8 +212,11 @@ setvalues never re-run, so a calculate reading `now()`, `random()` or `uuid()`
 changes after an unrelated answer, and the response that made rows shows them
 narrowed while the next shows every row current. A worker-backed answer is
 applied to the instance after that opening pass (`stagedValues`). Wording,
-choices and validation run in every row the cascade reaches, as Core evaluates
-them when it shows a question. Android keeps what earlier changes left.
+choices and validation run after the triggerables in every row the cascade
+reaches, as Core evaluates them when it shows a question. When a choice list
+removes an answer, its dependents recalculate. Signed replay evaluates each
+selected row's label, value and sort expression in the same case tree.
+Android keeps what earlier changes left.
 **Day numbers**: below.
 
 Hidden calculations retain their evaluated numeric and boolean types in the live
@@ -496,7 +499,8 @@ boundaries. Each case reaches all its predicates before the next case starts.
 Equality and arithmetic read the left scalar before evaluating the right
 side. Ordered comparisons evaluate both sides before reading their scalars.
 This includes the guards in `if` and `cond`. When either function returns a
-case path, the predicates wait until the comparison reads that path.
+case path, the predicates wait until the comparison reads that path. With
+two paths the comparison unpacks the left before expanding the right.
 Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
 saved. Core saves a whole seven as `7` and a fraction as its Java decimal text.
 A retained string such as `007.0` reads verbatim. Index `@case_type` comes from the
@@ -3091,7 +3095,8 @@ Android's `WidgetFactory` calls `IntentCallout.generate` when it builds the
 question. The form engine evaluates the sent values in the invoking row
 when that question is drawn. Case reads therefore occur even if the worker
 never presses the button or cancels the dialog. Launch adds the question's
-current answer to the prepared inputs. The
+current answer to the prepared inputs. A live document edit refreshes
+the inputs even if the worker remains on the same screen. The
 Preview dialog offers local result entry. `androidAppWrites` implements the
 ordered native protocols and tracks the native return flag separately from
 the writes. The controller checks entry and row identity when a return

@@ -4792,6 +4792,19 @@ export class EngineController {
 					this.caseWriteProjectionDirty = false;
 				}
 			}
+			if (
+				engine.previewDevice.platform === "android" &&
+				activeFormRuntimeChanged(
+					documentState,
+					previousDocumentState,
+					formUuid,
+					this.trackedUuids,
+					this.presentationLanguage,
+				)
+			)
+				this.contain("document-update", formUuid, undefined, () =>
+					engine.refreshAndroidAppsAfterEdit(),
+				);
 			this.reconciledDocumentState = documentState;
 			return;
 		}

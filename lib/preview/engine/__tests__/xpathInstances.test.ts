@@ -154,6 +154,22 @@ it.each([false, true])(
 			),
 		).toBe(true);
 		const score = `${patients}[${test}]/score`;
+		const late = asyncPath
+			? "regex('a', 'a') and late = 'yes'"
+			: "late = 'yes'";
+		const right = `${patients}[count(${patients}/score) = 1][${late}][1]/amount`;
+		expect(
+			await read(
+				`count(${patients}[score < ${right}]) + count(${patients}/late)`,
+				[second],
+			),
+		).toBe(1);
+		expect(
+			await read(
+				`count(${patients}[if(true(), score, 0) < cond(false(), 0, ${right})]) + count(${patients}/late)`,
+				[second],
+			),
+		).toBe(1);
 		expect(
 			await read(`if(true(), ${score}, 0) > count(${patients}/flag)`, [first]),
 		).toBe(true);

@@ -636,11 +636,13 @@ export function* binaryOperands(
 	XPathRuntimeValue
 > {
 	if (!isOrderedComparison(type))
-		return [prepareXPathLeftOperand(type, yield left), yield right];
+		return [prepareXPathLeftOperand(yield left), yield right];
 	const lhs = yield* comparisonArm(left, source);
 	if (!casePath(lhs, source, context)) return [yield lhs, yield right];
 	const rhs = yield* comparisonArm(right, source);
-	if (isPath(rhs)) return [yield lhs, yield rhs];
+	// Unpacking a direct child can create a blank that the right path's
+	// predicates count. Selecting the left nodes alone doesn't read it.
+	if (isPath(rhs)) return [prepareXPathLeftOperand(yield lhs), yield rhs];
 	const first = yield rhs;
 	return [yield lhs, first];
 }

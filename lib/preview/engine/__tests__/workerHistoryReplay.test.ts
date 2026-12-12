@@ -456,34 +456,94 @@ it("keeps Android's blank child across serialized App Test turns of the same ent
 	expect(fresh.fields.find(({ path }) => path === "score")?.value).toBe("0");
 });
 
-it("runs Web Apps triggerables before a constraint reads a missing property on submit", async () => {
+const flagChoice: FieldSpec = {
+	kind: "single_select",
+	id: "patient",
+	label: "Patient",
+	optionsSource: {
+		kind: "query",
+		rows: { kind: "cases", source: "casedb", where: [] },
+		rowValue: term({ kind: "prop", property: "case_id" }),
+		rowLabel: term({ kind: "prop", property: "case_name" }),
+		rowSort: term({ kind: "restored-property", name: "flag" }),
+	},
+};
+
+it.each(["constraint", "label", "choice list"])(
+	"runs Web Apps triggerables before a %s reads a missing property on submit",
+	async (kind) => {
+		const read = `count(${selected}[flag = 'yes'])`;
+		const visit = flagVisit([
+			{
+				kind: "text",
+				id: "note",
+				...(kind === "constraint" && {
+					validate: `${read} = 0`,
+					validate_msg: "Check the flag",
+				}),
+				...(kind === "label" && {
+					label: { parts: [{ kind: "value" as const, expression: read }] },
+				}),
+			},
+			...(kind === "choice list" ? [flagChoice] : []),
+			scoreField,
+		]);
+		const input = buildEngineInput(visit, form, null);
+		if (!input) throw new Error("The visit is missing.");
+		const device = webAppsDevice();
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			identity,
+			null,
+			restoreOpeningCases(selectedOpening.cases),
+			{ device, sessionData: selectedOpening.sessionData },
+		);
+		engine.setValue("/data/note", "Visited");
+		engine.prepareSubmit();
+		expect(engine.getState("/data/score").value).toBe("0");
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+					true,
+				);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		expect(
+			mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === score,
+			)?.value,
+		).toBe("0");
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
+
+it("replays the property read used to sort Android choices before a later case calculation", async () => {
 	const visit = flagVisit([
-		{
-			kind: "text",
-			id: "note",
-			validate: `count(${selected}[flag = 'yes']) = 0`,
-			validate_msg: "Check the flag",
-		},
-		scoreField,
+		flagChoice,
+		{ kind: "text", id: "note" },
+		{ ...scoreField, calculate: `if(/data/note = 'Visited', ${flags}, 0)` },
 	]);
-	const input = buildEngineInput(visit, form, null);
-	if (!input) throw new Error("The visit is missing.");
-	const device = webAppsDevice();
-	const engine = new FormEngine(
-		input,
-		"patient",
-		undefined,
-		identity,
-		null,
-		restoreOpeningCases(selectedOpening.cases),
-		{ device, sessionData: selectedOpening.sessionData },
-	);
-	engine.setValue("/data/note", "Visited");
-	engine.prepareSubmit();
-	expect(engine.getState("/data/score").value).toBe("0");
+	const device = androidDevice();
 	const mutation = await recordEntry(
 		device,
 		async (controller) => {
+			expect(await controller.enterScreenAsync("/data/note")).toBe(true);
 			expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
 				true,
 			);
@@ -497,7 +557,7 @@ it("runs Web Apps triggerables before a constraint reads a missing property on s
 	expect(
 		mutation.operationAnswers?.root.find(({ fieldUuid }) => fieldUuid === score)
 			?.value,
-	).toBe("0");
+	).toBe("1");
 	const result = await buildCaseOperationProgramWithRuntime({
 		blueprint: visit,
 		opening: selectedOpening,

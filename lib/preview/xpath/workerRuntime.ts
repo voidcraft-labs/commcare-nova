@@ -7,9 +7,9 @@ import type { LookupChoice } from "../engine/types";
 import {
 	ASYNC_XPATH_FUNCTIONS,
 	evaluateAsync,
+	evaluateChoiceProjection,
 	evaluateRuntimeAsync,
 } from "./asyncEvaluator";
-import { projectChoices } from "./choiceRows";
 import { xpathToString } from "./coerce";
 import { type CaseBlank, setCasePropertyBlanks } from "./evaluator";
 import { initializationContextNode } from "./initializationContext";
@@ -568,19 +568,15 @@ export async function evaluateXPathWorkerRequest(
 		};
 		phase = "evaluation";
 		if (typeof request.resultMode === "object") {
-			const nodes = await evaluateRuntimeAsync(request.source, context, tools);
-			const reads = projectChoices(nodes, context, request.resultMode);
-			let step = reads.next();
-			while (!step.done) {
-				tools.signal.throwIfAborted();
-				const value = await evaluateRuntimeAsync(
-					step.value.source,
-					step.value.context,
+			return {
+				kind: "choice-rows",
+				choices: await evaluateChoiceProjection(
+					request.source,
+					context,
+					request.resultMode,
 					tools,
-				);
-				step = reads.next(xpathToString(value));
-			}
-			return { kind: "choice-rows", choices: step.value };
+				),
+			};
 		}
 		if (request.resultMode === "nodeset-values-or-scalar") {
 			const value = await evaluateRuntimeAsync(request.source, context, tools);

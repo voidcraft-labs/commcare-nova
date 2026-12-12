@@ -276,6 +276,7 @@ describe("case choices in the captured device world", () => {
 		async (kind, stagedAsync) => {
 			const form = choiceUuid("query-form");
 			const filter = choiceUuid("readiness");
+			const service = choiceUuid("service");
 			const doc = assertAdmittedPreviewDoc(
 				buildDoc({
 					modules: [
@@ -295,6 +296,7 @@ describe("case choices in the captured device world", () => {
 										}),
 										f({
 											kind,
+											uuid: service,
 											id: "services",
 											label: "Services",
 											optionsSource: {
@@ -322,6 +324,11 @@ describe("case choices in the captured device world", () => {
 													name: "priority",
 												}),
 											},
+										}),
+										f({
+											kind: "hidden",
+											id: "copy",
+											calculate: term(formField(service)),
 										}),
 									],
 								},
@@ -371,8 +378,12 @@ describe("case choices in the captured device world", () => {
 					"/data/services",
 					kind === "multi_select" ? "beta gamma" : "gamma",
 				);
+				expect(engine.getState("/data/copy").value).toBe(
+					kind === "multi_select" ? "beta gamma" : "gamma",
+				);
 				await answer("/data/readiness", "closed");
 				expect(choices()).toEqual([["Delta", "delta"]]);
+				expect(engine.getState("/data/copy").value).toBe("");
 				await answer("/data/services", "delta");
 				expect(engine.getState("/data/services").value).toEqual("delta");
 			} finally {
