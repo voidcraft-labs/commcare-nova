@@ -127,12 +127,12 @@ export interface HiddenWriterOutput {
 	/** The output's path inside the value expression (`[]` for the whole). */
 	readonly path: CheckPath;
 	/** Its concrete type. Undefined for a blank `''` (Core stores no value,
-	 * `Recalculate.wrapData`), a yes/no result, or a type nothing decides. */
+	 * `Recalculate.wrapData`) or a type nothing decides. */
 	readonly type: CasePropertyDataType | undefined;
 	/** A blank `''` literal, which fits every destination. */
 	readonly blank: boolean;
-	/** A `format-date` with the fixed pattern `%Y-%m-%d`: text, which a date
-	 * destination also takes (`ruleSets.ts::isWriteAssignable`). */
+	/** Text known to be an ISO day, which a date destination also takes
+	 * (`ruleSets.ts::isWriteAssignable`). */
 	readonly isoDateText: boolean;
 	/** The output is a date and time whose clock may be gone. */
 	readonly clockLost: boolean;
@@ -503,16 +503,14 @@ export function hiddenWriterVerdicts(
 			const fitted = FITTED_PROPERTY_TYPES.has(property.type);
 			const writesDay =
 				property.type === "date" && directHiddenDayWriter(doc, writer);
-			const outputs = inference.submittedOutputs.get(writer.field);
-			const whole =
-				outputs && submitsBoolean(outputs) ? "int" : writer.wholeType;
+			const whole = writer.wholeType;
 			if (
 				!fitted &&
 				whole !== undefined &&
 				!isWriteAssignable(whole, property.type, false)
 			)
 				findings.push({ reason: "type", path: [], type: whole });
-			for (const output of outputs ?? writer.outputs) {
+			for (const output of writer.outputs) {
 				if (
 					fitted &&
 					output.type !== undefined &&
@@ -667,20 +665,17 @@ function calculatedAssignmentType(
 	return value;
 }
 
-/** A Hidden Value writer's types for its property: its agreed type, or each
- * type its results name where they agree on none. */
-function hiddenWriterTypes(
-	analysis: HiddenAnalysis,
-): readonly CasePropertyDataType[] {
-	if (analysis.opinion !== undefined) return [analysis.opinion];
-	if (!analysis.outputsDisagree) return [];
-	return [
-		...new Set(
-			analysis.outputs.flatMap((output) =>
-				output.type === undefined ? [] : [output.type],
-			),
-		),
-	];
+/** A writer contributes its agreed storage type, or all its concrete types
+ * when there is no agreement. Unknown and empty results contribute none. */
+function storageOpinion(outputs: readonly HiddenWriterOutput[]) {
+	const types = new Set<CasePropertyDataType>();
+	for (const { type } of outputs) if (type !== undefined) types.add(type);
+	const opinion = agreedStorageType(types);
+	return {
+		opinion,
+		types: opinion === undefined ? [...types] : [opinion],
+		outputsDisagree: types.size > 0 && opinion === undefined,
+	};
 }
 
 /** Every result an assignment can end with is an ISO date text, as the
@@ -743,6 +738,7 @@ interface OperationWrite {
 /** One Hidden Value typed over one set of provisional facts. */
 interface HiddenAnalysis {
 	readonly bind?: HiddenField["answerType"];
+	readonly source?: HiddenValueSource;
 	readonly expressionType: CasePropertyDataType | undefined;
 	readonly whole: NodeType | undefined;
 	readonly outputs: readonly (HiddenWriterOutput & {
@@ -807,19 +803,55 @@ function submittedOutputs(
 			);
 		}
 	}
-	for (const [source, result] of pending)
-		for (const { field, path, clockLost } of copies.get(source) ?? []) {
-			const bind = analyses.get(field)?.bind;
-			add(field, {
-				...result,
-				path,
-				held: calculatedHeld(bind, result.held),
-				type: result.blank
-					? undefined
-					: calculatedAssignmentType(bind, result.type, result.held, true),
-				clockLost: result.clockLost || clockLost,
-			});
+	let cursor = 0;
+	function propagate() {
+		while (cursor < pending.length) {
+			const [source, result] = pending[cursor++];
+			for (const { field, path, clockLost } of copies.get(source) ?? []) {
+				const target = analyses.get(field);
+				const bind = target?.bind;
+				const starting = target?.source === "default_value";
+				const startingType = bind === "text" ? "text" : result.type;
+				add(field, {
+					...result,
+					path,
+					// SetValueAction casts the submitted text through the target's
+					// bind. Only string and untyped starting answers copy results.
+					held: starting ? "string" : calculatedHeld(bind, result.held),
+					type: result.blank
+						? undefined
+						: starting
+							? startingType
+							: calculatedAssignmentType(bind, result.type, result.held, true),
+					clockLost: result.clockLost || clockLost,
+				});
+			}
 		}
+	}
+	propagate();
+	// A chain ending in a copy cycle with no result supplies no evidence.
+	// Keep that branch present even when another branch supplies a day.
+	for (const source of copies.keys()) {
+		if (results.has(source)) continue;
+		add(source, {
+			path: [],
+			type: undefined,
+			held: undefined,
+			blank: false,
+			isoDateText: false,
+			clockLost: false,
+		});
+	}
+	propagate();
+	// The ISO exception is evidence about the text the field submits. An
+	// unresolved nonblank branch prevents a partial list from certifying
+	// that text as a day. A genuine unknown keeps its lack of an opinion.
+	for (const values of results.values()) {
+		if (!values.some(({ type, blank }) => type === undefined && !blank))
+			continue;
+		for (const [index, value] of values.entries())
+			if (value.isoDateText) values[index] = { ...value, isoDateText: false };
+	}
 	return results;
 }
 
@@ -1211,14 +1243,9 @@ class Inference {
 			this.passAnalyses.set(uuid, { key, catalogKey, analysis });
 			analyses.set(uuid, analysis);
 		}
-		const hiddenOpinions = new Map<Uuid, HiddenAnalysis>();
-		for (const site of this.hiddenSites) {
-			const analysis = analyses.get(site.field.uuid);
-			if (site.write !== undefined && analysis !== undefined)
-				hiddenOpinions.set(site.field.uuid, analysis);
-		}
+		const submitted = submittedOutputs(analyses);
 		const properties = this.resolveProperties(
-			hiddenOpinions,
+			submitted,
 			state.operations,
 			state.properties,
 		);
@@ -1229,17 +1256,8 @@ class Inference {
 				this.hiddenDataType(site, analyses.get(site.field.uuid), properties),
 			);
 		const nextCatalog = this.concreteCatalogOf(properties);
-		const submitted = this.operationsReadHidden
-			? submittedOutputs(analyses)
-			: undefined;
 		const operations = this.operationWrites.map((write) =>
-			this.operationOpinion(
-				write,
-				nextCatalog,
-				hidden,
-				hiddenOpinions,
-				submitted,
-			),
+			this.operationOpinion(write, nextCatalog, hidden, analyses, submitted),
 		);
 		return { hidden, properties, operations };
 	}
@@ -1313,28 +1331,23 @@ class Inference {
 		for (const [uuid, type] of state.hidden)
 			if (type !== undefined) hiddenTypes.set(uuid, type);
 		const hiddenOpinions = new Map<Uuid, HiddenOpinion>();
+		const submitted = submittedOutputs(analyses);
 		for (const site of this.hiddenSites) {
 			if (site.write === undefined) continue;
 			const analysis = analyses.get(site.field.uuid);
+			const outputs = submitted.get(site.field.uuid) ?? [];
+			const { opinion, outputsDisagree } = storageOpinion(outputs);
 			hiddenOpinions.set(site.field.uuid, {
 				field: site.field.uuid,
 				form: site.form,
 				...site.write,
 				source: site.source,
-				outputs: (analysis?.outputs ?? []).map(
-					({ path, type, blank, isoDateText, clockLost: lost }) => ({
-						path,
-						type,
-						blank,
-						isoDateText,
-						clockLost: lost,
-					}),
-				),
+				outputs: outputs.map(({ held: _held, ...output }) => output),
 				holdsCalendarValues:
 					analysis !== undefined && holdsCalendarValues(analysis),
-				opinion: analysis?.opinion,
-				outputsDisagree: analysis?.outputsDisagree ?? false,
-				wholeType: analysis?.expressionType,
+				opinion,
+				outputsDisagree,
+				wholeType: submitsBoolean(outputs) ? "int" : analysis?.expressionType,
 			});
 		}
 		return {
@@ -1351,7 +1364,7 @@ class Inference {
 			writerOpinions: this.writerOpinions(state, hiddenOpinions),
 			propertyTypes: this.propertyTypes(state.properties),
 			hiddenOpinions,
-			submittedOutputs: submittedOutputs(analyses),
+			submittedOutputs: submitted,
 		};
 	}
 
@@ -1507,25 +1520,45 @@ class Inference {
 		const outputs: HiddenAnalysis["outputs"][number][] = [];
 		const recordOutput = (output: Expression, path: CheckPath) => {
 			const node = typeOf(output, ctx);
-			const blank = calculatedClock
-				? this.blankClockOutput(output)
-				: isBlankLiteral(output);
+			const field =
+				output.kind === "term" &&
+				output.term.kind === "field" &&
+				output.term.role === undefined
+					? this.doc.fields[output.term.uuid]
+					: undefined;
+			const source =
+				field?.kind === "hidden" &&
+				formOfField(this.doc, field.uuid) === site.form
+					? field
+					: undefined;
+			const blank =
+				(calculatedClock
+					? this.blankClockOutput(output)
+					: isBlankLiteral(output)) ||
+				(source !== undefined &&
+					source.calculate === undefined &&
+					!this.hasOpeningAnswer(source));
 			const copiedNumber =
 				numericDestination &&
 				copiedNumericOutput(output, ctx, numericDestination);
-			const source =
-				site.source === "calculate" &&
+			const copy =
+				source !== undefined &&
+				(isExpression(source.calculate) ||
+					isExpression(source.default_value)) &&
+				(site.source === "calculate" ||
+					transparent ||
+					site.field.answerType === "text") &&
 				!blank &&
 				!copiedNumber &&
 				site.field.answerType !== "boolean"
-					? writerOfValue(this.doc, output)
-					: undefined;
-			const copy =
-				source?.kind === "hidden" &&
-				isExpression(source.calculate) &&
-				formOfField(this.doc, source.uuid) === site.form
 					? source.uuid
 					: undefined;
+			// BooleanData.uncast() supplies SetValueAction one digit even
+			// when the starting answer will hold that digit as a string.
+			const startingDigit =
+				site.source === "default_value" &&
+				transparent &&
+				scalarHeldOf(node) === "boolean";
 			outputs.push({
 				path,
 				node,
@@ -1540,7 +1573,9 @@ class Inference {
 					? undefined
 					: copiedNumber
 						? numericDestination
-						: hiddenAssignmentType(site, node, true),
+						: startingDigit
+							? "int"
+							: hiddenAssignmentType(site, node, true),
 				clockLost: node?.clockLost === true,
 			});
 		};
@@ -1564,12 +1599,7 @@ class Inference {
 			outputs.every(({ blank, node }) => blank || scalarHeldOf(node) === "date")
 				? (outputs.find(({ blank }) => !blank)?.node ?? openingClock)
 				: typeOf(expression, ctx);
-		const typed = new Set(
-			outputs.flatMap((output) =>
-				output.type === undefined ? [] : [output.type],
-			),
-		);
-		const opinion = agreedStorageType(typed);
+		const { opinion, outputsDisagree } = storageOpinion(outputs);
 		// A clock read from another calculated field can already have
 		// a known type while its held class is still settling. When all
 		// nonblank results supply datetime to this bind, a date fallback
@@ -1580,13 +1610,14 @@ class Inference {
 			outputs.every(({ blank, type }) => blank || type === "datetime");
 		return {
 			bind: site.field.answerType,
+			source: site.source,
 			expressionType: clockType
 				? "datetime"
 				: hiddenAssignmentType(site, whole, false),
 			whole,
 			outputs,
 			opinion,
-			outputsDisagree: typed.size > 0 && opinion === undefined,
+			outputsDisagree,
 		};
 	}
 
@@ -1632,7 +1663,7 @@ class Inference {
 		caseTypes: readonly CaseType[],
 		hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>,
 		writers: ReadonlyMap<Uuid, HiddenAnalysis>,
-		submitted: SubmittedOutputs | undefined,
+		submitted: SubmittedOutputs,
 	): CasePropertyDataType | undefined {
 		// An opening-day slot accepts a day, including ISO-formatted
 		// text. A later reader sees datetime metadata.
@@ -1664,21 +1695,20 @@ class Inference {
 			"value",
 			numericCopyDestination(write.value, context, destination),
 		);
-		const resolved = scalarDataType(outcome.type?.data);
-		if (
-			outcome.errors.length > 0 ||
-			resolved === undefined ||
-			resolved === ANY_TYPE ||
-			resolved === "boolean"
-		)
-			return undefined;
+		if (outcome.errors.length > 0) return undefined;
+		let resolved = concreteType(outcome.type);
 		// A later write receives the original results, including ISO days and
 		// whole numbers the first property widened to decimals for readers.
-		if (destination !== undefined && submitted) {
-			const field = writerOfValue(this.doc, write.value);
-			const results = field && submitted.get(field.uuid);
+		const field =
+			write.value.kind === "term" &&
+			write.value.term.kind === "field" &&
+			write.value.term.role === undefined
+				? this.doc.fields[write.value.term.uuid]
+				: undefined;
+		const results = field && submitted.get(field.uuid);
+		if (field && results?.length) {
 			if (
-				results?.length &&
+				destination !== undefined &&
 				FITTED_PROPERTY_TYPES.has(destination) &&
 				results.every(
 					({ type, blank, isoDateText }) =>
@@ -1688,23 +1718,40 @@ class Inference {
 				)
 			)
 				return destination;
-			const writer = field && writers.get(field.uuid);
-			if (field && writer?.outputs.length) {
-				if (
-					destination === "date" &&
-					directHiddenDayWriter(
-						this.doc,
-						{
-							...write,
-							field: field.uuid,
-							holdsCalendarValues: holdsCalendarValues(writer),
-						},
-						write.operation,
-					)
+			const writer = writers.get(field.uuid);
+			if (
+				destination === "date" &&
+				writer &&
+				directHiddenDayWriter(
+					this.doc,
+					{
+						...write,
+						field: field.uuid,
+						holdsCalendarValues: holdsCalendarValues(writer),
+					},
+					write.operation,
 				)
-					return destination;
+			)
+				return destination;
+			// Even when the form can't name a single read type, the results
+			// still take part in agreement with the property's other writers.
+			if (
+				(destination === "int" || destination === "decimal") &&
+				copiedNumericOutput(write.value, context, destination)
+			)
+				return destination;
+			if (
+				resolved === undefined ||
+				destination === undefined ||
+				FITTED_PROPERTY_TYPES.has(destination) ||
+				submitsBoolean(results)
+			) {
+				const { opinion, types } = storageOpinion(results);
+				if (types.length)
+					resolved = opinion ?? (joinsAsText(types) ? "text" : undefined);
 			}
 		}
+		if (resolved === undefined) return undefined;
 		// An operation supplies a value to the destination's storage; it does
 		// not redefine the destination's type. A text literal can initialize a
 		// single-choice property, an integer can enter a decimal one, and an
@@ -1761,7 +1808,7 @@ class Inference {
 	 * `previous` is the last pass's `P`, which says what a Hidden Value that
 	 * opens on a property binds as (the type of the property it writes). */
 	private resolveProperties(
-		hiddenOpinions: ReadonlyMap<Uuid, HiddenAnalysis>,
+		submitted: SubmittedOutputs,
 		operations: readonly (CasePropertyDataType | undefined)[],
 		previous: ReadonlyMap<string, PropertyAgreement>,
 	): ReadonlyMap<string, PropertyAgreement> {
@@ -1802,23 +1849,23 @@ class Inference {
 				/** Each writer's agreed type, or every type its results name where
 				 * they agree on none. */
 				types: Set<CasePropertyDataType>;
-				analyses: HiddenAnalysis[];
+				outputs: SubmittedOutput[];
 				fields: Uuid[];
 			}
 		>();
 		for (const site of this.hiddenSites) {
-			const analysis = hiddenOpinions.get(site.field.uuid);
-			if (site.write === undefined || analysis === undefined) continue;
-			const types = hiddenWriterTypes(analysis);
+			const outputs = submitted.get(site.field.uuid);
+			if (site.write === undefined || outputs === undefined) continue;
+			const { types } = storageOpinion(outputs);
 			if (types.length === 0) continue;
 			const key = propertyKey(site.write.caseType, site.write.property);
 			let entry = hidden.get(key);
 			if (entry === undefined) {
-				entry = { types: new Set(), analyses: [], fields: [] };
+				entry = { types: new Set(), outputs: [], fields: [] };
 				hidden.set(key, entry);
 			}
 			for (const type of types) entry.types.add(type);
-			entry.analyses.push(analysis);
+			for (const output of outputs) entry.outputs.push(output);
 			entry.fields.push(site.field.uuid);
 		}
 		const result = new Map<string, PropertyAgreement>();
@@ -1888,12 +1935,10 @@ class Inference {
 				// them, on the one type every one of them is stored as, or as
 				// text; otherwise each such Hidden Value is its own finding.
 				const misfit =
-					hiddenEntry?.analyses.some((analysis) =>
-						analysis.outputs.some(
-							(output) =>
-								output.type !== undefined &&
-								!isWriteAssignable(output.type, agreed, output.isoDateText),
-						),
+					hiddenEntry?.outputs.some(
+						(output) =>
+							output.type !== undefined &&
+							!isWriteAssignable(output.type, agreed, output.isoDateText),
 					) ?? false;
 				if (misfit && hiddenEntry !== undefined) {
 					const every = [...opinions.keys(), ...hiddenEntry.types];

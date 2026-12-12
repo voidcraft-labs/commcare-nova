@@ -17,6 +17,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutation } from "@/lib/doc/mutations";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
 import { fieldCaseWriteViews } from "../../caseWriteViews";
+import { effectiveCaseTypes } from "../../effectiveCaseTypes";
 import { fieldValueType } from "../../fieldValueType";
 import {
 	hiddenWriterVerdicts,
@@ -295,6 +296,82 @@ describe("Hidden Value data types", () => {
 });
 
 describe("Hidden Value writer opinions", () => {
+	it.each([
+		[
+			"a yes or no answer",
+			[hidden("result", { calculate: "#form/flag = 'yes'" }, "seen_on")],
+		],
+		[
+			"a copied yes or no answer",
+			[
+				hidden("inner", { calculate: "#form/flag = 'yes'" }),
+				hidden("result", { calculate: "#form/inner" }, "seen_on"),
+			],
+		],
+		[
+			"a copied calculation",
+			[
+				hidden("inner", { calculate: "if(#form/flag = 'yes', 7, 'blue')" }),
+				hidden("result", { calculate: "#form/inner" }, "seen_on"),
+			],
+		],
+		[
+			"a copied starting answer",
+			[
+				hidden("inner", { default_value: "if(#form/flag = 'yes', 7, 'blue')" }),
+				hidden("result", { calculate: "#form/inner" }, "seen_on"),
+			],
+		],
+		[
+			"a starting answer copied from a calculation",
+			[
+				hidden("inner", { calculate: "if(#form/flag = 'yes', 7, 'blue')" }),
+				hidden("result", { default_value: "#form/inner" }, "seen_on"),
+			],
+		],
+	] as const)(
+		"joins a date question with %s only on an inferred property",
+		(_, fields) => {
+			const build = (declared: boolean) =>
+				doc({
+					properties: declared
+						? [{ name: "seen_on", label: "Seen", data_type: "date" }]
+						: [],
+					register: [...fields],
+					followUp: [
+						f({
+							kind: "date",
+							id: "day",
+							label: "Day",
+							caseWrite: { caseType: "patient", property: "seen_on" },
+						}),
+					],
+				});
+			const inferred = build(false);
+			const inference = inferExpressionTypes(inferred);
+			expect(
+				inference.propertyTypes.get("patient")?.get("seen_on"),
+			).toMatchObject({
+				type: "text",
+				origin: { kind: "joined" },
+			});
+			expect(inference.writerOpinions.get("patient")?.get("seen_on")).toEqual(
+				new Set(["text"]),
+			);
+			expect(
+				effectiveCaseTypes(inferred)
+					.find(({ name }) => name === "patient")
+					?.properties.find(({ name }) => name === "seen_on")?.data_type,
+			).toBe("text");
+			expect(validate(inferred)).toEqual([]);
+			const declared = build(true);
+			expect(propertyType(declared, "seen_on")).toBe("date");
+			expect(validate(declared)).toContainEqual(
+				expect.objectContaining({ code: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH" }),
+			);
+		},
+	);
+
 	it("accounts for a calculated writer alongside disagreeing question writers", () => {
 		const built = doc({
 			register: [

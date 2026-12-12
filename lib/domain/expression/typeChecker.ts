@@ -5789,30 +5789,41 @@ function assignmentValues(
 	type: ScalarType | undefined,
 	destination: CasePropertyDataType,
 ): readonly {
-	readonly type: ScalarType | undefined;
+	readonly type: ScalarType;
 	readonly isoDateText: boolean;
 }[] {
+	const values: { type: ScalarType; isoDateText: boolean }[] = [];
 	if (
 		ctx.slot.slot === "case_operation_write_value" &&
 		output.kind === "term" &&
 		output.term.kind === "field" &&
-		output.term.role === undefined &&
-		output.term.filters === undefined
+		output.term.role === undefined
 	) {
 		const results = ctx.facts.submittedOutputs?.get(output.term.uuid);
 		if (results?.length) {
 			if (submitsBoolean(results)) return [{ type: "int", isoDateText: false }];
-			if (
-				FITTED_PROPERTY_TYPES.has(destination) &&
-				(results.some((result) => result.type !== undefined) ||
-					results.every((result) => result.blank))
-			)
-				return results;
+			if (FITTED_PROPERTY_TYPES.has(destination)) {
+				// Only a complete list may replace the answer's ordinary type.
+				// For a partial list keep checking both the known branches and
+				// the original read, as for a wholly unresolved answer.
+				let complete = true;
+				for (const result of results) {
+					if (result.blank) continue;
+					if (result.type === undefined) complete = false;
+					else
+						values.push({ type: result.type, isoDateText: result.isoDateText });
+				}
+				if (complete) return values;
+			}
 		}
 	}
-	return type === undefined || type === ANY_TYPE
-		? []
-		: [{ type, isoDateText: isIsoDateText(output) }];
+	if (
+		type !== undefined &&
+		type !== ANY_TYPE &&
+		!values.some((value) => value.type === type && !value.isoDateText)
+	)
+		values.push({ type, isoDateText: isIsoDateText(output) });
+	return values;
 }
 
 function assignmentErrors(
@@ -5842,7 +5853,6 @@ function assignmentErrors(
 				data,
 				destination,
 			)) {
-				if (type === undefined) continue;
 				if (heldAsTextBesideNumber(textBesideNumber, type, destination))
 					continue;
 				if (
