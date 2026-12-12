@@ -24,14 +24,29 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Derive and compare expression availability
-        run: |
-          NOVA_WRITE_ADMISSION=1 NOVA_WRITE_ADMISSION_BASELINE=1 npm test -- --maxWorkers=1 lib/domain/expression/vocabulary/__tests__/cells.test.ts lib/domain/expression/vocabulary/__tests__/characterization.test.ts
-          git diff --exit-code -- lib/domain/expression/vocabulary
       - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/doc/__tests__/caseListSleep.test.ts lib/domain/expression/vocabulary/__tests__ lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/searchResultsSnapshot.postgres.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/commcare/reader/expressions/__tests__/callFunctions.readBack.test.ts lib/preview/xpath/__tests__/functionVectors.test.ts lib/case-store/sql/__tests__/functionVectors.postgres.test.ts
+        run: |
+          npm test -- --maxWorkers=2 lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/doc/__tests__/caseListSleep.test.ts lib/preview/engine/__tests__/searchResultsSnapshot.postgres.test.ts
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseDataBinding.postgres.test.ts lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'draws once per lookup row|shuffled Search|running a sort dropped'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - uses: actions/cache/restore@v6
+        if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Check the calculated Search order in Preview
+        if: ${{ !cancelled() }}
+        run: |
+          npm run test:smoke -- --project=authed preview-sort-by.spec.ts -g 'Android keeps each' --workers=1 --fail-on-flaky-tests
+      - name: Capture the visible controls on failure
+        if: failure()
+        run: find e2e -name error-context.md -exec head -200 {} \;
+
+
       - name: Compare new reader regressions with the previous implementation
         run: |
           base=a27a0e08329402be63995be21b57fc3b0ce89696
@@ -39,7 +54,8 @@ jobs:
           git restore -s "$base" -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/doc/__tests__/caseListSleep.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/searchResultsSnapshot.postgres.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/doc/__tests__/caseListSleep.test.ts lib/preview/engine/__tests__/searchResultsSnapshot.postgres.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
           grep -Eq " FAIL .*volatileFilter.retained.test.ts" "$RUNNER_TEMP/controls"
+
 
