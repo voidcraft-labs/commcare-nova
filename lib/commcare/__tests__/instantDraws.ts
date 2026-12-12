@@ -61,11 +61,54 @@ const midnight = datetimeCoerce(dateCoerce(random));
 const early = datetimeLiteral("2026-01-15T05:00:00Z");
 const late = datetimeLiteral("2026-01-15T06:00:00Z");
 const badDate = datetimeCoerce(dateCoerce(text("nope")));
+const pending = datetimeCoerce(concat(text("pen"), text("ding")));
 
 /** Each printed coalesce first evaluates every argument, then reads
  * through the first nonblank argument again. A typed day prints a
  * coalesce of its own inside format-date. */
 export const instantBranchFilters = [
+	{
+		clock: "only the selected clock reaches format-date",
+		draws: 0,
+		filter: eq(
+			formatDate(coalesce(term(early), pending), "%Y"),
+			literal("2026"),
+		),
+	},
+	{
+		clock: "only the selected clock reaches the instant comparison",
+		draws: 0,
+		filter: eq(coalesce(term(early), pending), early),
+	},
+	{
+		clock: "a selected clock with no offset keeps the worker's wall time",
+		draws: 0,
+		filter: eq(
+			formatDate(
+				coalesce(
+					datetimeCoerce(concat(text("2026-01-15T"), text("05:00:00"))),
+					pending,
+				),
+				"%H:%M",
+			),
+			literal("05:00"),
+		),
+	},
+	{
+		clock: "a stable moment comparison chooses the formatted year",
+		draws: 0,
+		filter: eq(
+			formatDate(
+				ifExpr(
+					eq(datetimeLiteral("2026-01-15T06:00:00+01:00"), early),
+					term(early),
+					term(datetimeLiteral("2027-01-15T05:00:00Z")),
+				),
+				"%Y",
+			),
+			literal("2026"),
+		),
+	},
 	{
 		clock: "typed midnight",
 		draws: 22 * 2,
@@ -148,6 +191,22 @@ export const typedClockFilter = gt(
 );
 
 export const failingInstantFilters = [
+	{
+		clock: "the selected text must be a date for format-date",
+		draws: 0,
+		filter: eq(
+			formatDate(coalesce(pending, term(early)), "%Y"),
+			literal("2026"),
+		),
+	},
+	{
+		clock: "format-date cannot skip a failing date call inside its fallback",
+		draws: 0,
+		filter: eq(
+			formatDate(coalesce(term(early), badDate), "%Y"),
+			literal("2026"),
+		),
+	},
 	{
 		clock: "stable first date",
 		draws: 0,

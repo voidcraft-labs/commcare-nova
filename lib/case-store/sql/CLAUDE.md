@@ -443,7 +443,11 @@ that can fail, then evaluates through the first nonblank argument again
 printer unpacks a typed date or date and time through its own coalesce.
 An enclosing blank guard reads that value once before the two unpacking
 reads and skips both if blank. A numeric `if` condition in a case test
-uses Core's truth conversion once. Field positions count UTF-16 units.
+uses Core's truth conversion once. A condition comparing two moments
+keeps the typed comparison even inside that test. Field positions count
+UTF-16 units. An explicit `date()` in a fallback evaluates even if
+the first option wins. Date and time text itself is a value. Only the
+selected text reaches a surrounding formatter's date parser.
 `__tests__/instantDraws.postgres.test.ts` counts the draws in the executed
 query and checks the size and estimated cost of a nested conversion.
 An imported bare comparison keeps Core's conversions. A server Search
