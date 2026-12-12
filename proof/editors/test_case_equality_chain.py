@@ -169,7 +169,9 @@ def test_save_to_case_preserves_nested_equality_across_both_publishes(hq, core_r
                               "document": {"doc": expected, "identity": identity}},
                 })
             result, *matched = retain.run_bundle(requests)
-            assert result["kind"] == "read", result.get("findings")
+            if result["kind"] != "read":
+                write_evidence(f"case-equality-{stage}-source", source)
+                raise AssertionError(f"{stage} findings: {result.get('findings')}")
             if expected is not None:
                 [checked] = matched
                 assert checked["kind"] == "read" and checked["differences"] == [], checked

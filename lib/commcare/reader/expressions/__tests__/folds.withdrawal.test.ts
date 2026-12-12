@@ -276,6 +276,96 @@ describe("a fold that declines a node binds none of it", () => {
 		expect(reading.bound[0]).toBeDefined();
 	});
 
+	function readFilter(text: string) {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "p", label: "P" },
+						{ name: "dob", label: "Date of birth", data_type: "date" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [{ name: "Visit", type: "followup", fields: [] }],
+				},
+			],
+		});
+		const filter = {
+			entity: "module",
+			uuid: doc.moduleOrder[0] as (typeof doc.moduleOrder)[number],
+			slot: "case_list_filter",
+		} as const;
+		return readExpression(doc, registration(doc, filter, text), readEnv());
+	}
+
+	it("keeps date-shaped labels and blanks as text across forty numeric tests of the case name", () => {
+		// Each equality needs its own numeric conversion. A blank can have
+		// another date-shaped label anywhere in its remaining else chain.
+		let text = "'other'";
+		for (let level = DEPTH; level > 0; level--) {
+			const label = level % 2 === 0 ? "2024-02-29" : "";
+			text = `if(case_name = ${level}, '${label}', ${text})`;
+		}
+		const judgment = readFilter(`${text} = 'other'`);
+		expect(judgment).toMatchObject({
+			kind: "bound",
+			equal: true,
+			foldSites: [],
+		});
+		if (judgment.kind !== "bound" || judgment.candidate.kind !== "eq")
+			throw new Error("Expected a comparison of the label with 'other'.");
+		let branch = judgment.candidate.left;
+		for (let level = 1; level <= DEPTH; level++) {
+			if (branch.kind !== "if") throw new Error(`Expected if ${level}.`);
+			expect(branch.cond).toMatchObject({
+				kind: "eq",
+				left: { term: { kind: "prop", property: "case_name" } },
+				right: { term: { kind: "literal", value: level } },
+			});
+			expect(branch.then).toEqual({
+				kind: "term",
+				term: { kind: "literal", value: level % 2 === 0 ? "2024-02-29" : "" },
+			});
+			branch = branch.else;
+		}
+		expect(branch).toEqual({
+			kind: "term",
+			term: { kind: "literal", value: "other" },
+		});
+	});
+
+	it("keeps both fold sites when a date property types the label and the outer blank", () => {
+		const judgment = readFilter(
+			"if(case_name = 1, '', if(case_name = 2, '2024-02-29', dob)) = dob",
+		);
+		expect(judgment).toMatchObject({
+			kind: "bound",
+			equal: true,
+			foldSites: [
+				expect.stringMatching(/^blank-branch:/),
+				expect.stringMatching(/^typed-branch-literal:/),
+			],
+		});
+		if (judgment.kind !== "bound" || judgment.candidate.kind !== "eq")
+			throw new Error("Expected a date comparison.");
+		const branch = judgment.candidate.left;
+		if (branch.kind !== "if" || branch.else.kind !== "if")
+			throw new Error("Expected two separate tests of the case name.");
+		expect(branch.then).toEqual({
+			kind: "term",
+			term: { kind: "literal", value: null },
+		});
+		expect(branch.else.then).toEqual({
+			kind: "term",
+			term: { kind: "literal", value: "2024-02-29", data_type: "date" },
+		});
+	});
+
 	it("reads forty nested concats with no run of literals to join", () => {
 		const doc = formDoc();
 		let text = "concat(/data/q1, 'end')";
@@ -294,29 +384,10 @@ describe("a fold that declines a node binds none of it", () => {
 		// The relation test's fold reads a run of two clauses of a longer
 		// `and`; an `and` with no such run is declined before any clause of it
 		// is bound, so the `or` and the `and` each bind a level once.
-		const doc = buildDoc({
-			caseTypes: [{ name: "patient", properties: [{ name: "p", label: "P" }] }],
-			modules: [
-				{
-					name: "Patients",
-					caseType: "patient",
-					forms: [{ name: "Visit", type: "followup", fields: [] }],
-				},
-			],
-		});
-		const filter = {
-			entity: "module",
-			uuid: doc.moduleOrder[0] as (typeof doc.moduleOrder)[number],
-			slot: "case_list_filter",
-		} as const;
 		let text = "p = 'end'";
 		for (let level = DEPTH; level > 0; level--)
 			text = `p = 'a${level}' and p != 'b${level}' and (p = 'c${level}' or ${text})`;
-		const judgment = readExpression(
-			doc,
-			registration(doc, filter, text),
-			readEnv(),
-		);
+		const judgment = readFilter(text);
 		expect(judgment).toMatchObject({ kind: "bound", equal: true });
 	});
 });

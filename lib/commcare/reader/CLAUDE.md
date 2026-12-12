@@ -576,6 +576,9 @@ of that individual equality. Keep those comparisons in the original branches,
 including inside a lowered moment. A membership already checks each equality.
 In either shape, quoted codes that name inline choices keep the choices'
 identities, including in the rest of a chain after a numeric comparison.
+For an unwritten property, a device test against a number literal alone
+suggests a number. Leave it as Text if another test needs its exact text
+and no ordering, writer or other position requires a number.
 The same distinction applies when comparing the accepted document with its
 export. Search still refuses conversions that only a device can perform.
 

@@ -871,7 +871,7 @@ function branchLiteralShape(branch: {
 const typedBranchLiteral: Fold = {
 	id: "typed-branch-literal",
 	ruleSets: ["record"],
-	propose(node, context, api) {
+	propose(node, context, api, env) {
 		const branchIf = call(node, "if", 3);
 		const values = call(node, "coalesce");
 		const positions =
@@ -882,6 +882,11 @@ const typedBranchLiteral: Fold = {
 					: undefined;
 		const args = (branchIf ?? values)?.args;
 		if (positions === undefined || args === undefined) return undefined;
+		// A blank gives the other arm of an if no date type. Let blankBranch
+		// bind that arm once, even if it contains date-shaped labels of its own.
+		// A coalesce can have other siblings that do give a date type.
+		if (branchIf && positions.some((index) => stringValue(args[index]) === ""))
+			return undefined;
 		if (!positions.some((index) => givesDateShapedLiteral(args[index])))
 			return undefined;
 		const bound = args.map((arg) => api.bind(arg as FormSyntax, context));
@@ -893,8 +898,12 @@ const typedBranchLiteral: Fold = {
 			context,
 			api,
 		);
-		if (branches.every((branch, at) => branch === bound[positions[at] ?? 0]))
-			return undefined;
+		if (branches.every((branch, at) => branch === bound[positions[at] ?? 0])) {
+			if (branchIf === undefined) return undefined;
+			// This is already the plain if. Declining would bind the nested
+			// results again at every level of a chain that cannot be a switch.
+			env.ownReading();
+		}
 		if (branchIf !== undefined)
 			return api.remember(
 				{
@@ -933,7 +942,7 @@ export function untextualType(type: string | undefined): boolean {
 const blankBranch: Fold = {
 	id: "blank-branch",
 	ruleSets: ["record"],
-	propose(node, context, api) {
+	propose(node, context, api, env) {
 		const branchIf = call(node, "if", 3);
 		const values = call(node, "coalesce");
 		const args = (branchIf ?? values)?.args;
@@ -952,9 +961,12 @@ const blankBranch: Fold = {
 				return false;
 			}
 		});
-		if (!typed) return undefined;
+		if (!typed) {
+			if (branchIf === undefined) return undefined;
+			env.ownReading();
+		}
 		const branches = bound.map((one, at) =>
-			positions.includes(at) && stringValue(args[at]) === ""
+			typed && positions.includes(at) && stringValue(args[at]) === ""
 				? api.term({ kind: "literal", value: null }, args[at] as FormSyntax)
 				: one,
 		);
