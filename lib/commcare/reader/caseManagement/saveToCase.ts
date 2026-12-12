@@ -4530,74 +4530,105 @@ function selectedRowTarget(
 	return isSelectedCaseRowId(xform, block, path) ? path?.join("/") : undefined;
 }
 
-/** A type-filtered parent ID is also a form builder calculation in its own
- * right. A miss removes the link unless a separate case block requires the
- * lookup to succeed. If the author added a second lookup to a published
- * block, only the selectors counted by its guard are guarded. Test 4 still
- * checks the complete guard and both sets of binds against the emitter. */
-function retainIndexLookups(
+/** Resolve each current() path at its own bind, including paths nested
+ * inside a function or predicate. Only the comparison used to assign
+ * guard checks sees these paths. Test 4 compares the original binds. */
+function selectorAtBind(
+	text: string | undefined,
+	context: readonly string[],
+	root: string,
+): FormSyntax | undefined {
+	const tree = parse(text);
+	if (!tree || text === undefined) return undefined;
+	let end = 0;
+	const parts: string[] = [];
+	visitSyntax(tree, (node) => {
+		if (node.from < end || node.kind !== "child") return;
+		if (!relativeContextPathSteps(node)) return;
+		const path = resolveContextPath(node, context, root, {
+			leadingParentsOnly: true,
+		});
+		if (path === undefined) return;
+		parts.push(text.slice(end, node.from), [`/${root}`, ...path].join("/"));
+		end = node.to;
+	});
+	return end === 0 ? tree : parse(parts.join("") + text.slice(end));
+}
+
+function isIndexLookup(link: ProposedLink): boolean {
+	return link.target?.kind === "expression" && !link.keepTargetId;
+}
+
+function markIndexLookups(
+	proposal: NonNullable<BlockRead["proposal"]>,
+	guarded: ReadonlySet<string>,
+): NonNullable<BlockRead["proposal"]> {
+	return {
+		...proposal,
+		links: proposal.links.map((link) =>
+			isIndexLookup(link) && !guarded.has(link.identifier)
+				? { ...link, nativeIndex: "lookup" as const }
+				: link,
+		),
+	};
+}
+
+/** A guard counts only the selectors it protects, in index order. Match
+ * the complete saved selector, including the case type at form opening
+ * (which may differ from the label written after a retype). For identical
+ * selectors keep the held names if they still account for every check. */
+function retainMixedIndexLookups(
 	xform: ReadXForm,
 	proposal: NonNullable<BlockRead["proposal"]>,
 	guards: readonly ReadSaveToCaseBlock[],
+	held: ReadonlySet<string> | undefined,
 ): NonNullable<BlockRead["proposal"]> {
-	const lookups = proposal.links.filter(
-		(link) => link.target?.kind === "expression" && !link.keepTargetId,
-	);
-	if (lookups.length === 0) return proposal;
+	const lookups = proposal.links.filter(isIndexLookup);
+	if (lookups.length < 2) return proposal;
 	const guard = guardBeside(xform, proposal.block, guards, "type");
-	const counted: string[] = [];
-	if (guard !== undefined) {
-		const text = bindsUnder(xform, guard.path).get("case/@case_id")?.attribs
-			.calculate;
-		const calculation = ungroup(parse(text));
-		if (text && calculation?.kind === "call" && calculation.args[0]) {
-			const test = w.gt(w.call("count", [holeWire()]), w.num(0));
-			for (const part of conjuncts(calculation.args[0])) {
-				const selector = insideNode(part, text, test);
-				if (selector !== undefined) counted.push(selector);
-			}
-		}
-		// A generated guard reads a repeat answer from its own position.
-		// Leave all selectors guarded unless there are fewer checks.
-		if (counted.length >= lookups.length) return proposal;
-	}
-	const idPath = (text: string, context: readonly string[]) => {
-		const node = parse(text);
-		return (
-			node && resolveContextPath(node, context, xform.parsed.dataRoot.name)
+	if (!guard) return proposal;
+	const bind = bindsUnder(xform, guard.path).get("case/@case_id");
+	const text = bind?.attribs.calculate;
+	const calculation = ungroup(parse(text));
+	if (!text || calculation?.kind !== "call" || !calculation.args[0])
+		return proposal;
+	const root = xform.parsed.dataRoot.name;
+	const checks: FormSyntax[] = [];
+	const test = w.gt(w.call("count", [holeWire()]), w.num(0));
+	for (const part of conjuncts(calculation.args[0])) {
+		const selector = insideNode(part, text, test);
+		if (selector === undefined) continue;
+		const syntax = selectorAtBind(
+			selector,
+			[...guard.path, "case", "@case_id"],
+			root,
 		);
-	};
-	// Guards list their checks in index order. Each one covers a single
-	// connection, even when two have identical selectors.
-	let next = 0;
-	const links = proposal.links.map((link): ProposedLink => {
-		if (link.target?.kind !== "expression" || link.keepTargetId) return link;
-		const selector = counted[next];
-		if (!guard || selector === undefined)
-			return { ...link, nativeIndex: "lookup" };
-		const template = w.append(caseById(holeWire(), "casedb", link.targetType), [
-			w.attr("case_id"),
-		]);
-		const value = inside(selector, template);
-		if (value === undefined) return { ...link, nativeIndex: "lookup" };
-		const id = link.target.text;
-		if (!sameXPathText(value, id, { ruleSet: "form" })) {
-			const path = idPath(id, [
-				...proposal.block.path,
-				"case",
-				"index",
-				link.identifier,
-			]);
-			if (
-				path === undefined ||
-				!sameJson(path, idPath(value, [...guard.path, "case", "@case_id"]))
-			)
-				return { ...link, nativeIndex: "lookup" };
+		if (!syntax) return proposal;
+		checks.push(syntax);
+	}
+	if (checks.length === 0 || checks.length >= lookups.length) return proposal;
+	const binds = bindsUnder(xform, proposal.block.path);
+	const candidates = lookups.map(({ identifier }) => ({
+		identifier,
+		selector: selectorAtBind(
+			binds.get(`case/index/${identifier}`)?.attribs.calculate,
+			[...proposal.block.path, "case", "index", identifier],
+			root,
+		),
+	}));
+	const match = (preferred?: ReadonlySet<string>) => {
+		const guarded = new Set<string>();
+		for (const { identifier, selector } of candidates) {
+			if (preferred && !preferred.has(identifier)) continue;
+			const check = checks[guarded.size];
+			if (check && selector && sameSyntax(selector, check, { ruleSet: "form" }))
+				guarded.add(identifier);
+			else if (preferred) return undefined;
 		}
-		next++;
-		return link;
-	});
-	return { ...proposal, links };
+		return guarded.size === checks.length ? guarded : undefined;
+	};
+	const guarded = (held && match(held)) ?? match();
+	return guarded ? markIndexLookups(proposal, guarded) : proposal;
 }
 
 function retainUntypedSelectedLinks(
@@ -4826,7 +4857,14 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
-		let proposal = retainIndexLookups(xform, read.proposal, guards);
+		let proposal = read.proposal;
+		// Own-case recognition needs the presence of a guard. Which links
+		// it protects can wait until the operation has its identity.
+		if (
+			proposal.links.some(isIndexLookup) &&
+			!guardBeside(xform, proposal.block, guards, "type")
+		)
+			proposal = markIndexLookups(proposal, new Set());
 		if (proposal.kind === "update" || proposal.kind === "create") {
 			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
 				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
@@ -5366,7 +5404,13 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
-		reading.proposals.push({ ...read, writes, uuid, id, action });
+		const guarded = retainMixedIndexLookups(
+			xform,
+			read,
+			guards,
+			ctx.input.held?.guardedIndexLinks.get(uuid),
+		);
+		reading.proposals.push({ ...guarded, writes, uuid, id, action });
 		if (read.block.authoredScopeLength !== undefined) {
 			const node = xform.nodes.get(read.block.path.join("/"));
 			if (node !== undefined) xform.attachCaseChange(node, uuid);

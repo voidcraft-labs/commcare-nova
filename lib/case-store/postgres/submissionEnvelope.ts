@@ -5014,9 +5014,13 @@ async function resolveOperationProgram(
 					answer === "extension" ? UNOWNED_OWNER_ID : host.actingUserId;
 			}
 			const value = evaluatedText(bag?.links.get(linkIndex));
+			const opened = openingRows?.get(value);
+			const expectedSnapshotType =
+				instance.envelope.expressionSnapshotTypes.links.get(linkIndex) ??
+				link.targetType;
 			const selectedLink =
 				advancedIndexHoldsSelectedId(placement, link.target) &&
-				openingRows?.has(value) === true;
+				opened !== undefined;
 			const workerCaseForLink =
 				link.target?.kind === "worker-record"
 					? (openingWorkerLinkId ?? "")
@@ -5027,9 +5031,9 @@ async function resolveOperationProgram(
 			let lookupId: string | undefined;
 			if (link.nativeIndex === "lookup") {
 				const type = openingRows
-					? openingRows.get(value)?.case_type
+					? opened?.case_type
 					: knownDeviceRow(value)?.caseType;
-				lookupId = type === link.targetType ? value : "";
+				lookupId = type === expectedSnapshotType ? value : "";
 			}
 			const directId =
 				instance.envelope.nativeEntryLinkIds?.get(linkIndex) ??
@@ -5146,18 +5150,16 @@ async function resolveOperationProgram(
 						snapshotCaseType: knownRows.get(instance.sessionCaseId)?.caseType,
 					};
 				}
-				const evaluated = evaluatedText(bag?.links.get(linkIndex));
-				const expectedSnapshotType =
-					instance.envelope.expressionSnapshotTypes.links.get(linkIndex) ??
-					link.targetType;
-				const row = knownDeviceRow(evaluated);
+				// Guarded selectors see the same opening as unguarded ones.
+				// A matching opening row still needs access at submission.
+				const row = knownDeviceRow(value);
 				const verdict = validateCaseOperationTargetDescriptor(
-					{ caseId: evaluated },
-					row === undefined
+					{ caseId: value },
+					row === undefined || (openingRows && !opened)
 						? undefined
 						: {
 								caseId: row.caseId,
-								caseType: row.caseType,
+								caseType: opened?.case_type ?? row.caseType,
 								projectId: host.projectId,
 							},
 					{

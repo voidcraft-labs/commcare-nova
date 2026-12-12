@@ -2294,8 +2294,10 @@ const USER_MESSAGE_BY_CODE: Record<
 	MULTI_SELECT_OPERATION_ORDER: (e) =>
 		`In ${q(formName(e))}, a Case change that runs once comes after a change that runs for each selected case. Move every once-per-form change above the selected-case changes.`,
 	CASE_OPERATION_LINK_INVALID: (e) =>
-		caseOperationNameFindingSentence(e, e.details?.linkIdentifier) ??
-		"A case link in this operation isn't valid. Review its name and target.",
+		e.details?.reason === "shared-lookup"
+			? e.message
+			: (caseOperationNameFindingSentence(e, e.details?.linkIdentifier) ??
+				"A case link in this operation isn't valid. Review its name and target."),
 	CASE_OPERATION_RETYPE_UNSAFE: () =>
 		"Changing this case's type would leave required information missing. Add those values or choose another case type.",
 	// The validator's own sentences, from the words its details carry

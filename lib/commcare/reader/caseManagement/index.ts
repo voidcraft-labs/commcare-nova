@@ -1324,6 +1324,11 @@ function settleCaseChanges(
 					reason === ("self-link" satisfies LinkInvalidReason)
 				)
 					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.deviceRefuses);
+				if (
+					block !== undefined &&
+					reason === ("shared-lookup" satisfies LinkInvalidReason)
+				)
+					refuseBlock(block.uuid, OUTSIDE_VOCABULARY);
 				break;
 			case "CASE_OPERATION_AMBIGUOUS_REFERENCE":
 			case "CASE_OPERATION_REPEAT_CORRELATION":

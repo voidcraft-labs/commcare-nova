@@ -1747,6 +1747,10 @@ and a miss removes the connection. `linkRequiresTypeGuard` chooses the
 guard's members for both placement and emission. An unlink with an explicit
 empty calculation retains that bind. An unlink without a calculation gets
 no new bind. Both retain the original type attribute, even when empty.
+The shared update of several selected cases can carry a saved direct ID,
+an unguarded lookup or an unlink. It has no place for a per-case lookup
+guard. The validator refuses an edit that would require one there.
+A separate update of each selected case can carry the guard.
 
 The operation export corpus starts from strictly admitted documents and emits actual HQ source and CCZ forms. `proof/native/core/CaseOperationRuntimeTest.java` opens both those CCZ forms and the native HQ-regenerated counterparts, evaluates them over native case instances, and applies finalized submissions through `CaseXmlParser`. Stored-record assertions cover ordering, pre-submission reads, conditional dependencies, repeat correlation, authored-key merges, scalar bounds, dynamic-link refusal and nested-menu child selection. The sequence form's recorded-clock matrix preserves typed `now()` capture and formats both the direct clock and a coalesced typed answer as text, then reads unchanged plain and Markdown prompts across writer and reader zones. Only `now()` is controlled through Core's supported function-handler seam; `java.time` supplies independent expected calendars and offsets. This proves capture-as-recorded display, not viewer-local conversion of stored datetime strings. These examples run against Core's indexed in-memory storage; they do not prove rollback or HQ server case processing. They run in the proof lane; `proof/README.md` ("Native proofs") describes them.
 

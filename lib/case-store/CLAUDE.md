@@ -257,9 +257,11 @@ lifecycle prefix.
 A Save to Case index with `nativeIndex: "lookup"` filters by ID and type on
 the cases at form open. An absent or differently typed case produces an
 empty index, removing the existing connection under that identifier while
-the other effects run. A match still passes the live access and self-link
-checks. A guarded lookup rejects the submission on a miss. An explicit
-empty formula and a removal without a formula both clear the connection.
+the other effects run. A guarded lookup uses the same opening rows and
+types and rejects the submission on a miss. If an earlier change retypes
+the parent, the guard checks the parent's type before that change. A match
+still passes the live access and self-link checks. An explicit empty
+formula and a removal without a formula both clear the connection.
 
 A nested case change can use the ID allocated by an earlier create in an
 enclosing repeat. The submitted operation schedule preserves the form's
