@@ -12,7 +12,9 @@ from lxml import etree
 
 from proof.android import observe
 from proof.editors.conftest import write_evidence
-from proof.editors.test_case_list_lookup_page import ACTION, LOOKUP, _lookup_case_list
+from proof.editors.test_case_list_lookup_page import (
+    ACTION, LOOKUP, WORKER_LOOKUP, _lookup_case_list, worker_lookup_entry, worker_lookup_list,
+)
 from proof.formplayer import hq as formplayer
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
@@ -1031,8 +1033,8 @@ NOVA_SESSION_COLUMN = "substr(instance('commcaresession')/session/context/userid
 
 
 @pytest.mark.parametrize(
-    "shape", ["argument-only", "tile-argument-only", "list-and-argument", "nova-session-column"],
-    ids=["argument-only", "tile-argument-only", "list-and-argument", "nova-session-column"],
+    "shape",
+    ["argument-only", "tile-argument-only", "list-and-argument", "tile-list-and-argument", "nova-session-column"],
 )
 def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_driver, shape):
     """HQ's build declares no session for a lookup argument, so Android cannot open the list (``argument-only``);
@@ -1041,7 +1043,8 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
     a Case List page save and builds into a list Android opens, and a later reading drops again
     (``nova-session-column``). A custom tile changes nothing HQ declares: with every column a placed cell and
     none reading the worker, Android cannot open the list either (``tile-argument-only``), which is the list
-    Nova's gate refuses for an app that runs on Android."""
+    Nova's gate refuses for an app that runs on Android. With the same cell reading the worker
+    (``tile-list-and-argument``), the tile opens on Android too."""
     from corehq import privileges
 
     from proof.editors import pages, vellum
@@ -1052,30 +1055,13 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
     from proof.matrix.authoring import Authoring
 
     list_reads_worker = shape not in ("argument-only", "tile-argument-only")
-    worker = "instance('commcaresession')/session/context/username"
+    tile = shape.startswith("tile-")
+    label = f"lookup-opening-session-{shape}"
     database = casedata.CaseDatabase(
         casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-juniper", "Juniper"),),
     )
-    with hq_check(CONFIGURATION) as (state, _):
-        app_id, menu_id = _lookup_case_list(state, editor_driver, extras=[{"key": "worker", "value": worker}])
-        if list_reads_worker:
-            app = operations.held_app(state, app_id)
-            column = app.get_module_by_unique_id(menu_id).case_details.short.columns[0]
-            column.field = worker
-            column.useXpathExpression = True
-            app.save()
-        if shape == "tile-argument-only":
-            app = operations.held_app(state, app_id)
-            short = app.get_module_by_unique_id(menu_id).case_details.short
-            short.case_tile_template = "custom"
-            for index, column in enumerate(short.columns):
-                column.grid_x, column.grid_y, column.width, column.height = 0, index, 12, 1
-            app.save()
-        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
-        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
-        if shape == "tile-argument-only":
-            kept = operations.held_app(state, app_id).get_module_by_unique_id(menu_id).case_details.short
-            assert kept.case_tile_template == "custom" and kept.lookup_enabled, kept.to_json()
+    with hq_check(WORKER_LOOKUP) as (state, _):
+        app_id, menu_id = worker_lookup_list(state, editor_driver, tile=tile, column_reads_worker=list_reads_worker)
         original = operations.held_app(state, app_id).modules[0].forms[0]
         author = Authoring(state, {}, "lookup-opening-session", operation=state.operation, driver=editor_driver)
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
@@ -1086,7 +1072,7 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
         request = {"id": "worker-lookup", "mode": "first-read", "input": source,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
         [read] = retain.run_bundle([request])
-        write_evidence("lookup-worker-opening-reader", read)
+        write_evidence(f"{label}-reader", read)
         if list_reads_worker:
             assert read["kind"] == "read", read.get("findings")
             doc = read["held"][0]["found"]
@@ -1110,7 +1096,7 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
             application = edited["application"]
             stored = [(column["field"], column["format"]) for column in
                       application["modules"][0]["case_details"]["short"]["columns"]]
-            write_evidence("lookup-worker-opening-stored-columns", stored)
+            write_evidence(f"{label}-stored-columns", stored)
             if shape == "nova-session-column":
                 assert stored == [("name", "plain"), (NOVA_SESSION_COLUMN, "invisible")], stored
             else:
@@ -1132,7 +1118,7 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
                     tables, media = retain.project_data_reads(author, app_id, credential)
                 source = retain.reading_input(again, tables, media, registry.base("hq-case-lists"), claims="full")
                 [reread] = retain.run_bundle([{**request, "input": source}])
-                write_evidence("lookup-worker-opening-reread", reread)
+                write_evidence(f"{label}-reread", reread)
                 assert reread["kind"] == "read", reread.get("findings")
                 found = reread["held"][0]["found"]
                 listed = found["modules"][found["moduleOrder"][0]]["caseListConfig"]
@@ -1144,39 +1130,44 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
             assert [finding["code"] for finding in read["findings"]] == [
                 "menus-and-case-lists/lookup-extra-reads-unloaded-session",
             ], read["findings"]
-        with formplayer.serve(state, None, app_id, database=database, label="lookup-opening-session") as served:
+        with formplayer.serve(state, None, app_id, database=database, label=label) as served:
             archive = observe.release_archive(served)
             with ZipFile(BytesIO(archive)) as build:
                 suite = etree.fromstring(build.read("suite.xml"))
-                [detail] = suite.xpath(".//detail[lookup/extra[@key='worker']]")
-                assert detail.xpath("./lookup/extra[@key='worker']/@value") == [worker]
-                declarations = suite.xpath(
-                    ".//entry[session/datum/@detail-select=$detail]/instance[@id='commcaresession']/@src",
-                    detail=detail.get("id"),
-                )
-                write_evidence("lookup-worker-opening-instances", {"session": declarations})
+                detail, commands, declarations = worker_lookup_entry(suite)
+                write_evidence(f"{label}-opening", {
+                    "commands": commands, "session": declarations, "detail": etree.tostring(detail, encoding="unicode"),
+                })
+                if shape == "nova-session-column":
+                    [hidden] = detail.xpath("./field[template/text/xpath/variable/xpath/@function=$expression]",
+                                            expression=NOVA_SESSION_COLUMN)
+                    assert hidden is detail.findall("field")[-1] and not hidden.xpath("./sort")
+                    assert hidden.xpath("./header/@width | ./template/@width") == ["0", "0"]
             blobs = Blobs()
             result = observe.app(
-                served, blobs, label="lookup-opening-session", archive=archive,
+                served, blobs, label=label, archive=archive, commands=commands,
                 case_lookup_returns=[{"primary": "Juniper"}],
             )
             installed = blobs.get_json(result["answer"])
     assert installed["install"] == "Installed", installed
-    write_evidence("lookup-worker-opening-walks", installed["walks"])
-    raised = [walk["raised"] for walk in installed["walks"].values() if "raised" in walk]
+    assert installed["signIn"].startswith("Success("), installed
+    write_evidence(f"{label}-walks", installed["walks"])
+    walks = [installed["walks"][command] for command in commands]
     if not list_reads_worker:
-        assert not declarations
-        assert raised and all("commcaresession" in error["message"] for error in raised), raised
+        assert not declarations, declarations
+        for walk in walks:
+            assert "commcaresession" in walk["raised"]["message"], walk
+            assert "EntitySelectCalloutSetup.buildCalloutIntent" in walk["raised"]["stack"], walk
+            assert "EntitySelectActivity.setUpCalloutClickListener" in walk["raised"]["stack"], walk
         return
-    assert declarations and set(declarations) == {"jr://instance/session"}
-    assert not raised, raised
-    [sent] = [
-        reply["sent"]
-        for walk in installed["walks"].values()
-        for step in walk.get("steps", [])
-        for reply in (step.get("list") or {}).get("lookupReturns", [])
-    ]
-    assert sent == {"worker": database.username}
+    assert declarations == ["jr://instance/session"]
+    for walk in walks:
+        assert "raised" not in walk and any("list" in step for step in walk["steps"]), walk
+    # The device's companion answers the first opening, through the menu.
+    [reply] = [reply for step in walks[0]["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
+    assert reply["action"] == ACTION and reply["sent"] == {"worker": database.username}, reply
+    if shape == "nova-session-column":
+        assert reply["before"] == reply["after"] == ["Juniper"], reply
 
 
 @pytest.mark.parametrize("heading", ["ordinary", "generated", "session-column"])

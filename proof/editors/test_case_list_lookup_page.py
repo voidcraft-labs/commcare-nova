@@ -10,7 +10,7 @@ import pytest
 from proof.editors import pages
 from proof.editors.conftest import write_evidence
 from proof.editors.hq import HQAnswers, editor_build
-from proof.editors.test_gated_pages import _offered
+from proof.editors.test_gated_pages import CUSTOM_TILE, TILE, _offered
 from proof.editors.test_hq_own_registration_alert import _hq
 from proof.editors.test_hq_own_settings_page import _case_list_app
 from proof.hq import operations
@@ -18,6 +18,8 @@ from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
 
 ACTION = "org.nova.proof.CASE_LOOKUP"
+WORKER = "instance('commcaresession')/session/context/username"
+WORKER_LOOKUP = Configuration(privileges={"CLOUDCARE"}, flags={"CASE_LIST_LOOKUP", TILE, CUSTOM_TILE})
 LOOKUP = {
     "lookup_enabled": True,
     "lookup_autolaunch": False,
@@ -73,6 +75,46 @@ def _lookup_case_list(
     assert held.lookup_field_header == ({} if result_heading is None else {"en": result_heading})
     assert held.lookup_field_template == result_template
     return app_id, module.unique_id
+
+
+def worker_lookup_list(state, driver, *, tile, column_reads_worker):
+    """The same lookup on both clients. The only session supplier is an optional calculated cell."""
+    extras = [{"key": "worker", "value": WORKER}]
+    app_id, menu_id = _lookup_case_list(state, driver, extras=extras)
+    app = operations.held_app(state, app_id)
+    app.cloudcare_enabled = True
+    short = app.get_module_by_unique_id(menu_id).case_details.short
+    [column] = short.columns
+    if column_reads_worker:
+        column.field = WORKER
+        column.useXpathExpression = True
+    if tile:
+        short.case_tile_template = "custom"
+        column.grid_x, column.grid_y, column.width, column.height = 0, 0, 12, 1
+    app.save()
+    saved = pages.fresh_section_save(driver, state, pages.CASE_LIST, app_id, menu_id)
+    assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+    kept = operations.held_app(state, app_id).get_module_by_unique_id(menu_id).case_details.short
+    assert kept.lookup_enabled and kept.lookup_extras == extras, kept.to_json()
+    [cell] = kept.columns
+    assert cell.field == (WORKER if column_reads_worker else "name")
+    if tile:
+        assert kept.case_tile_template == "custom"
+        assert (cell.grid_x, cell.grid_y, cell.width, cell.height) == (0, 0, 12, 1)
+    else:
+        assert not kept.case_tile_template
+    return app_id, menu_id
+
+
+def worker_lookup_entry(suite):
+    """Both ways into the detail. No separate menu expression supplies the session."""
+    [detail] = suite.xpath("./detail[lookup/extra[@key='worker']]")
+    assert detail.xpath("./lookup/extra[@key='worker']/@value") == [WORKER]
+    [entry] = suite.xpath("./entry[session/datum/@detail-select=$detail]", detail=detail.get("id"))
+    [command] = entry.xpath("./command/@id")
+    [menu] = suite.xpath("./menu[command/@id=$command]/@id", command=command)
+    assert not suite.xpath("./menu[@id=$menu]/instance[@id='commcaresession']", menu=menu)
+    return detail, [menu, command], entry.xpath("./instance[@id='commcaresession']/@src")
 
 
 @pytest.mark.parametrize("flag", [None, "CASE_LIST_LOOKUP", "BIOMETRIC_INTEGRATION"])
