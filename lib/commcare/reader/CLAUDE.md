@@ -515,6 +515,13 @@ Questions can also read a Save to Case create's physical ID path directly, by an
 relative path or from `current()`. Such a read binds to the operation's `form-case-effect`
 node with facet `case-id` and keeps its original spelling. The checker types that node as text.
 
+Within a Save to Case bind, an expression can also reach another generated value or
+an answer by climbing from the bind's own node. `readExpression.ts::operationPlaceReads`
+supplies that node's path. The XPath binder keeps the relative spelling and resolves
+each step through the source projection, so a sibling property and a property on
+the selected case keep separate identities. A case or link ID taken from inside a
+generated case query still runs from that query's candidate row.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in

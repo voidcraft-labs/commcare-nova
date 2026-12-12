@@ -27,6 +27,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
@@ -39,6 +40,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+import { parseFormExpression } from "../../../xpath/expressionAst";
 import {
 	type ExportEdits,
 	exportedBody,
@@ -82,7 +84,13 @@ function app(
 						{ name: "visit_id", label: "Visit" },
 					],
 				},
-				{ name: "visit", properties: [{ name: "outcome", label: "Outcome" }] },
+				{
+					name: "visit",
+					properties: [
+						{ name: "outcome", label: "Outcome" },
+						{ name: "echo", label: "Copy" },
+					],
+				},
 			],
 			modules: [
 				{
@@ -285,6 +293,140 @@ function operationsOf(outcome: Awaited<ReturnType<typeof readBack>>) {
 		(form) => form.caseOperations ?? [],
 	);
 }
+
+describe("relative reads from a Save to Case bind", () => {
+	const property = (name: string) =>
+		({
+			kind: "form-case-effect",
+			operation: VISIT,
+			facet: { role: "property", name },
+		}) as const;
+	const copy = term({
+		kind: "form-node",
+		node: property("outcome"),
+		spelling: "relative",
+	});
+	const slot = {
+		entity: "form",
+		uuid: FORM,
+		slot: "case_operation_write_value",
+		member: { operationUuid: VISIT, property: "echo" },
+	} as const;
+	const makeDoc = () =>
+		app([
+			own,
+			create({
+				writes: [
+					{ property: "outcome", value: answer },
+					{ property: "echo", value: copy },
+				],
+			}),
+		]);
+
+	it("reads its own export as a sibling write even when the selected case has the same property", async () => {
+		const doc = makeDoc();
+		expect(recordDialectRoundTrip(doc, slot, copy, new Map())).toBeUndefined();
+		const result = await readBack(doc, {
+			xml(source) {
+				expect(source).toContain('calculate="../outcome"');
+				return source;
+			},
+		});
+		expect(result.defects).toEqual([]);
+		const visit = operationsOf(result).find((op) => op.uuid === VISIT);
+		expect(
+			visit?.writes?.find((write) => write.property === "echo")?.value,
+		).toEqual(copy);
+	});
+
+	it("resolves equivalent parent steps and keeps the original anchor inside a query", () => {
+		const scope = {
+			doc: makeDoc(),
+			slot,
+			sourceNode: property("echo"),
+			lookup: new Map(),
+		};
+		for (const path of [
+			"../outcome",
+			"./../outcome",
+			"self::node()/parent::node()/outcome",
+		])
+			expect(parseFormExpression(path, scope), path).toMatchObject({
+				ok: true,
+				expression: copy,
+			});
+		expect(parseFormExpression("outcome", scope)).toMatchObject({
+			ok: true,
+			expression: {
+				kind: "term",
+				term: { kind: "prop", property: "outcome", caseType: "patient" },
+			},
+		});
+		const cases = "instance('casedb')/casedb/case[@case_type = 'patient']";
+		const query = (path: string) => `${cases}[outcome = ${path}]/@case_id`;
+		expect(
+			parseFormExpression(query("current()/../outcome"), scope),
+		).toMatchObject({ ok: true });
+		for (const path of [
+			query("../outcome"),
+			`../outcome[${query("../outcome")}]`,
+		])
+			expect(parseFormExpression(path, scope), path).toMatchObject({
+				ok: false,
+				issues: [{ code: "row-leaves-record" }],
+			});
+		expect(parseFormExpression(query("parent::node()/outcome"), scope).ok).toBe(
+			false,
+		);
+		expect(parseFormExpression("../unknown", scope)).toMatchObject({
+			ok: false,
+			issues: [{ code: "relative-unknown" }],
+		});
+		expect(
+			parseFormExpression("../outcome", { ...scope, sourceNode: undefined }),
+		).toMatchObject({
+			ok: false,
+			issues: [{ code: "row-leaves-record" }],
+		});
+	});
+
+	it("keeps a generated case selector scoped to its candidate when the reader extracts the ID", () => {
+		const update = testUuid("select-visit");
+		const doc = app([
+			own,
+			{
+				uuid: update,
+				id: "select_visit",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "expression", expr: answer },
+				writes: [{ property: "outcome", value: answer }],
+			},
+		]);
+		const scope = {
+			doc,
+			lookup: new Map(),
+			slot: {
+				entity: "form",
+				uuid: FORM,
+				slot: "case_operation_target_expression",
+				member: { operationUuid: update },
+			},
+			sourceNode: {
+				kind: "form-case-effect",
+				operation: update,
+				facet: { role: "case-id" },
+			},
+		} as const;
+		expect(parseFormExpression("../update/outcome", scope)).toMatchObject({
+			ok: false,
+			issues: [{ code: "row-leaves-record" }],
+		});
+		expect(
+			parseFormExpression("current()/../update/outcome", scope),
+		).toMatchObject({ ok: true });
+	});
+});
 
 describe("a create's id read by the create block's absolute path", () => {
 	const held = [
