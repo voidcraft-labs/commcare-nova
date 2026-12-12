@@ -5042,6 +5042,7 @@ describe("engine → builder → executor acceptance", () => {
 		async (answer, seenChosen) => {
 			const formUuid = testUuid("read-numeric-case-property");
 			const quantity = testUuid("quantity");
+			const calculated = testUuid("calculated-quantity");
 			const tiny = testUuid("tiny");
 			const note = testUuid("note");
 			const asNumber = (field: Uuid): Expression => ({
@@ -5051,6 +5052,7 @@ describe("engine → builder → executor acceptance", () => {
 			});
 			const writes = [
 				{ property: "total", value: asNumber(quantity) },
+				{ property: "calculated", value: term(formField(calculated)) },
 				{ property: "original", value: term(formField(quantity)) },
 				{ property: "rounded", value: asNumber(tiny) },
 				{ property: "invalid", value: asNumber(note) },
@@ -5072,6 +5074,8 @@ describe("engine → builder → executor acceptance", () => {
 				fn: "string",
 				args: [value],
 			});
+			const product = arith("*", leaf("total"), term(literal(1)));
+			const scale = term(literal(10_000_000_000));
 			const reads: CaseOperationWrite[] = [
 				...writes.map(({ property }) => ({
 					property: `seen_${property}`,
@@ -5081,6 +5085,60 @@ describe("engine → builder → executor acceptance", () => {
 				{
 					property: "seen_copy",
 					value: asString(leaf("copy_total", readCase)),
+				},
+				{ property: "repeated", value: product },
+				{
+					property: "seen_repeated",
+					value: asString(leaf("repeated", readCase)),
+				},
+				{ property: "copy_product", value: leaf("repeated", readCase) },
+				{
+					property: "seen_product_copy",
+					value: asString(leaf("copy_product", readCase)),
+				},
+				{
+					property: "unit",
+					value: arith("div", leaf("total"), leaf("total")),
+				},
+				{
+					property: "fraction",
+					value: arith("div", leaf("unit", readCase), scale),
+				},
+				{
+					property: "seen_fraction",
+					value: asString(leaf("fraction", readCase)),
+				},
+				{
+					property: "scaled",
+					value: arith("*", leaf("fraction", readCase), scale),
+				},
+				{
+					property: "mixed",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						product,
+						leaf("original"),
+					),
+				},
+				{ property: "seen_mixed", value: asString(leaf("mixed", readCase)) },
+				{
+					property: "code",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						term(literal("01")),
+						term(literal("")),
+					),
+				},
+				{
+					property: "matched",
+					value: switchExpr(
+						leaf("code", readCase),
+						[
+							switchCase(literal(0), term(literal("zero"))),
+							switchCase(literal(1), term(literal("one"))),
+						],
+						term(literal("other")),
+					),
 				},
 				{
 					property: "chosen",
@@ -5139,6 +5197,12 @@ describe("engine → builder → executor acceptance", () => {
 								name: "Visit",
 								fields: [
 									f({ uuid: quantity, id: "quantity", kind: "text" }),
+									f({
+										uuid: calculated,
+										id: "computed_quantity",
+										kind: "hidden",
+										calculate: asNumber(quantity),
+									}),
 									f({ uuid: tiny, id: "tiny", kind: "text" }),
 									f({ uuid: note, id: "note", kind: "text" }),
 								],
@@ -5174,6 +5238,10 @@ describe("engine → builder → executor acceptance", () => {
 					writes: [
 						...reads,
 						{ property: "external_id", value: leaf("total") },
+						{
+							property: "location_id",
+							value: arith("*", leaf("total"), leaf("code", readCase)),
+						},
 						{ property: "invalid_count", value: count(leaf("invalid")) },
 						{
 							property: "ratio",
@@ -5214,12 +5282,30 @@ describe("engine → builder → executor acceptance", () => {
 			await submit(doc, engine, store);
 			const saved = await loadCase(store, SESSION_CASE);
 			expect(saved?.external_id).toBe("3.0E9");
+			// replace() takes the product's XPath text before wrapping.
+			expect(saved?.location_id).toBe(answer === "yes" ? "3.0E9" : "NaN");
 			// Both branches submit the same digits. Only the numeric branch
 			// unpacks LongData to Double when a later calculation reads it.
 			expect(saved?.properties).toEqual({
 				total: "3000000000",
+				calculated: "3000000000",
+				seen_calculated: "3.0E9",
 				copy_total: "3000000000",
 				seen_copy: "3.0E9",
+				repeated: "3000000000",
+				seen_repeated: "3.0E9",
+				copy_product: "3000000000",
+				seen_product_copy: "3.0E9",
+				// Each leaf wraps independently. Multiplying after the
+				// division cannot recover the discarded fraction.
+				unit: "1",
+				fraction: "0",
+				seen_fraction: "0",
+				scaled: "0",
+				mixed: "3000000000",
+				seen_mixed: seenChosen,
+				code: answer === "yes" ? "01" : "",
+				matched: answer === "yes" ? "one" : "other",
 				chosen: "3000000000",
 				seen_chosen: seenChosen,
 				total_match: "yes",

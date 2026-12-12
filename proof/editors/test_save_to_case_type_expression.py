@@ -851,6 +851,14 @@ def _numeric_writes(text_field):
         "remainder": f"{text} mod /data/weight",
         "converted": f"number({text})",
         "converted_copy": "/data/make_case/case/update/converted",
+        "repeated": "/data/make_case/case/update/converted * 1",
+        "seen_repeated": "string(/data/make_case/case/update/repeated)",
+        "fraction": "/data/make_case/case/update/converted div 1000000 div 1000000",
+        "seen_fraction": "string(/data/make_case/case/update/fraction)",
+        "bucket": (
+            "if(/data/make_case/case/update/converted = 7, 'Seven', "
+            "if(/data/make_case/case/update/converted = 1, 'One', 'Other'))"
+        ),
         "copy_text": "string(/data/make_case/case/update/converted_copy)",
         "converted_text": "string(/data/make_case/case/update/converted)",
         "converted_label": "concat('ID-', /data/make_case/case/update/converted)",
@@ -928,6 +936,13 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
         [update] = case.findall(f"{{{CASE}}}update")
         properties = dict(zip(columns, values, strict=True), converted_text=converted_text, note="Reviewed")
         properties["converted_copy"] = properties["converted"]
+        # The product is wrapped again. A third calculation reads the wrapped number,
+        # including the zero produced by a division within 1e-9 of a whole number.
+        properties["repeated"] = properties["converted"]
+        properties["seen_repeated"] = converted_text
+        properties["fraction"] = "0.003" if text == "3000000000" else ("0" if converted_text else "")
+        properties["seen_fraction"] = properties["fraction"]
+        properties["bucket"] = {"7": "Seven", "1": "One"}.get(converted_text, "Other")
         properties["copy_text"] = converted_text
         properties["converted_label"] = "ID-" + converted_text
         # XPathIfFunc returns the selected node. Both branches can submit 3000000000 while a
@@ -1034,6 +1049,9 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         assert writes["head"]["right"] == {"kind": "call", "fn": "number", "args": [text_term]}
         assert writes["converted"] == writes["head"]["right"]
         assert writes["converted_copy"] == converted_term
+        assert writes["repeated"]["left"] == converted_term
+        assert writes["seen_repeated"] == {"kind": "call", "fn": "string", "args": [case_property("repeated")]}
+        assert writes["seen_fraction"] == {"kind": "call", "fn": "string", "args": [case_property("fraction")]}
         assert writes["converted_text"] == {"kind": "call", "fn": "string", "args": [converted_term]}
         assert writes["converted_label"] == {
             "kind": "concat", "parts": [{"kind": "term", "term": {"kind": "literal", "value": "ID-"}}, converted_term],

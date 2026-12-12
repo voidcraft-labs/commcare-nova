@@ -34,10 +34,13 @@ repeat row saw when added. Web Apps can recalculate all rows on its next
 request. The submission uses the state the chosen platform reaches.
 
 `formWorkerHistory.ts::caseCalculationRoots` selects the numeric Hidden
-Values a case change reads and the Hidden Values a property calculation uses
-as numeric operands. This includes a Hidden Value that also writes to a text
-property. The number `0.0001` and the string `1.0E-4` have the same submitted
-spelling. The replayed class decides which operand the calculation reads.
+Values a case change reads, the Hidden Values a property calculation uses
+as numeric operands and any calculated Hidden Value that can return a
+number, even through a copy. A comparison alone can need the replayed
+class. The number `0.0001` and the string `1.0E-4` have the same submitted
+spelling. Only the number equals the numeric literal `0.0001` in Core.
+A number used solely in the condition of a calculation that always returns
+text does not make its result numeric.
 
 ## Unavailable inline choice answers
 

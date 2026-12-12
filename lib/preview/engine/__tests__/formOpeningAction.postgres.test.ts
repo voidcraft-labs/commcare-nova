@@ -76,6 +76,8 @@ import {
 	neq,
 	now,
 	prop,
+	switchCase,
+	switchExpr,
 	tableLookup,
 	term,
 } from "@/lib/domain/expression";
@@ -4161,26 +4163,57 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 });
 
 it.each([
-	["Web Apps", webAppsDevice(), "number", "1"],
-	["Android", androidDevice(), "string", ""],
+	["Web Apps", "with scaling", webAppsDevice(), "number", "1", 0.0001],
+	["Android", "with scaling", androidDevice(), "string", "", 0.0001],
+	["Web Apps", "without scaling", webAppsDevice(), "number", undefined, 0.0001],
+	["Android", "without scaling", androidDevice(), "string", undefined, 0.0001],
+	["Web Apps", "against '01'", webAppsDevice(), "number", undefined, "01"],
+	["Android", "against '01'", androidDevice(), "string", undefined, "01"],
 ] as const)(
-	"replays the %s read of a missing property before writing the calculated result back to it",
-	async (_, device, held, scaled) => {
+	"replays the %s read of a missing property before comparing a Hidden Value %s",
+	async (_, _comparison, device, held, scaled, threshold) => {
 		const selected =
 			"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
 		const mixed = testUuid("arithmetic-mixed");
 		// Web Apps runs the display condition first, caching a blank scaled
 		// child. Android counts before that read. Both branches submit the
-		// same text, but number() accepts only the held double.
+		// same text. Only the double equals 0.0001 or turns '01' into 1.
+		const original = threshold === "01" ? "1" : "1.0E-4";
+		const number = threshold === "01" ? "1" : "0.0001";
+		const writes: CaseOperationWrite[] = [
+			{ property: "original", value: term(formField(mixed)) },
+			{
+				property: "comparison",
+				value: ifExpr(
+					eq(formField(mixed), literal(threshold)),
+					term(literal("A")),
+					ifExpr(
+						eq(formField(mixed), literal(2)),
+						term(literal("B")),
+						term(literal("C")),
+					),
+				),
+			},
+		];
+		if (scaled !== undefined)
+			writes.push({
+				property: "scaled",
+				value: arith(
+					"*",
+					{ kind: "call", fn: "number", args: [term(formField(mixed))] },
+					term(literal(10000)),
+				),
+			});
 		await checkSignedCaseArithmetic({
 			device,
 			before: { original: "old" },
+			reads: ["scaled"],
 			fields: [
 				{
 					uuid: mixed,
 					kind: "hidden",
 					id: "mixed",
-					calculate: `if(count(${selected}[@status = 'open']/scaled) = 1, 0.0001, '1.0E-4')`,
+					calculate: `if(count(${selected}[@status = 'open']/scaled) = 1, ${number}, '${original}')`,
 				},
 				{ kind: "text", id: "note" },
 				{
@@ -4189,22 +4222,12 @@ it.each([
 					relevant: `count(${selected}[scaled = 'yes']) > 0`,
 				},
 			],
-			writes: [
-				{
-					property: "scaled",
-					value: arith(
-						"*",
-						{ kind: "call", fn: "number", args: [term(formField(mixed))] },
-						term(literal(10000)),
-					),
-				},
-				{ property: "original", value: term(formField(mixed)) },
-			],
+			writes,
 			entered: { note: "Visited" },
 			tamper: (answer) => {
 				if (answer.fieldUuid !== mixed) return answer;
 				expect(answer).toMatchObject({
-					value: "1.0E-4",
+					value: original,
 					calculatedClass: held,
 				});
 				return {
@@ -4212,7 +4235,40 @@ it.each([
 					calculatedClass: held === "number" ? "string" : "number",
 				};
 			},
-			expected: { original: "1.0E-4", scaled },
+			expected: {
+				original,
+				comparison: held === "number" ? "A" : "C",
+				...(scaled !== undefined && { scaled }),
+			},
+		});
+	},
+);
+
+it.each([
+	["", "blank"],
+	["2", "two"],
+	["3", "other"],
+] as const)(
+	"uses the Whole Number answer %j to choose the %s switch result",
+	async (answer, expected) => {
+		const countId = testUuid("switch-count");
+		await checkSignedCaseArithmetic({
+			fields: [{ uuid: countId, kind: "int", id: "count" }],
+			writes: [
+				{
+					property: "result",
+					value: switchExpr(
+						term(formField(countId)),
+						[
+							switchCase(literal(null), term(literal("blank"))),
+							switchCase(literal(2), term(literal("two"))),
+						],
+						term(literal("other")),
+					),
+				},
+			],
+			entered: answer === "" ? {} : { count: answer },
+			expected: { result: expected },
 		});
 	},
 );
@@ -4265,6 +4321,7 @@ it.each([
 async function checkSignedCaseArithmetic({
 	fields,
 	writes,
+	reads = [],
 	device = webAppsDevice(),
 	before = Object.fromEntries(writes.map(({ property }) => [property, "old"])),
 	entered,
@@ -4273,22 +4330,27 @@ async function checkSignedCaseArithmetic({
 }: {
 	fields: FieldSpec[];
 	writes: CaseOperationWrite[];
+	reads?: string[];
 	device?: PreviewDevice;
 	before?: Record<string, string>;
 	entered: Record<string, string>;
-	tamper: (answer: SubmissionAnswerEntry) => SubmissionAnswerEntry;
+	tamper?: (answer: SubmissionAnswerEntry) => SubmissionAnswerEntry;
 	expected: Record<string, string>;
 }) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case arithmetic opening");
 	const app = "signed-case-arithmetic";
 	const form = testUuid("arithmetic-visit");
+	const properties = new Set([
+		...writes.map(({ property }) => property),
+		...reads,
+	]);
 	const source = buildDoc(
 		{
 			appId: app,
 			caseTypes: [
 				{
 					name: "patient",
-					properties: writes.map(({ property }) => ({
+					properties: [...properties].map((property) => ({
 						name: property,
 						label: property,
 						data_type: "text" as const,
@@ -4403,8 +4465,8 @@ async function checkSignedCaseArithmetic({
 			entry,
 			checked,
 		);
-		if (!ready?.mutation.operationAnswers?.workerHistory)
-			throw new Error("Expected the answers and their worker history.");
+		if (!ready?.mutation.operationAnswers)
+			throw new Error("Expected the answers for the case change.");
 		const answers = ready.mutation.operationAnswers;
 		const submit = async (root: typeof answers.root) => {
 			const packed = await packSubmissionWorkerHistory({
@@ -4427,16 +4489,21 @@ async function checkSignedCaseArithmetic({
 				packed.historyData,
 			);
 		};
-		const changed = answers.root.map(tamper);
-		expect(await submit(changed)).toEqual({
-			kind: "error",
-			message:
-				"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
-		});
-		expect(await savedCases()).toEqual([
-			{ case_id: "selected", properties: before },
-			{ case_id: "unrelated", properties: neighbor },
-		]);
+		if (tamper) {
+			expect(answers.workerHistory).toBeDefined();
+			const changed = answers.root.map(tamper);
+			expect(await submit(changed)).toEqual({
+				kind: "error",
+				message:
+					"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+			});
+			expect(await savedCases()).toEqual([
+				{ case_id: "selected", properties: before },
+				{ case_id: "unrelated", properties: neighbor },
+			]);
+		} else {
+			expect(answers.workerHistory).toBeUndefined();
+		}
 		const result = await submit(answers.root);
 		if (result.kind !== "followup") throw new Error(JSON.stringify(result));
 		expect(

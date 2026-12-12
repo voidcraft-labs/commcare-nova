@@ -175,6 +175,15 @@ cases that lack the property.
 `is-blank` is `coalesce(text, '') = ''`, so absent, JSON `null` and empty text
 all read blank.
 
+On submission, a Hidden Value inferred as Text can hold a number, just as
+a numeric answer can hold copied text. The class in `formFieldHeld` decides
+which one Core reads. A generated case update can contain a wrapped number,
+ordinary text or a blank. Equality, membership, ordering and a switch over
+these values keep the chosen class through each branch. A number held as
+`1.0E-4` equals `0.0001`. The string with that spelling fails Core’s text
+conversion to a number. A blank numeric question matches a blank switch
+case. A numeric NaN in a calculation matches neither blank nor itself.
+
 A read standing where a condition belongs is Core's `toBoolean` of the value it
 unpacks to (`compilePredicate.ts::compileBareRead`): a form answer's truth is
 decided in JavaScript from its binding and what CommCare holds it as
@@ -488,8 +497,18 @@ so numeric fallback chains do not recursively duplicate parameters and a switch
 relation count executes once per row. Keep nested projection aliases distinct.
 Keep the final coalesce fallback inside `COALESCE`, where an unknown bound input
 inherits the preceding SQL type. Switch dispatch retains its authored comparison
-context; numeric question discriminators carry an explicit numeric cast and a
-literal null discriminator selects the fallback.
+context. A numeric question with numeric matches carries an explicit numeric
+cast. A form switch crossing text and numeric classes or testing a numeric
+question against blank uses `caseScalarEquality` for each match. A literal null
+discriminator selects the fallback.
+
+The submission spelling and XPath text of a numeric Hidden Value can differ.
+For example, a calculated whole number can submit `3000000000` and read as
+`3.0E9` in `string()`. A selection keeps a verified numeric answer numeric.
+JSONB represents infinities as strings, so `submittedNumberBranch` retains
+their two readings explicitly. A numeric NaN submits blank. When a trim
+guard applies `string()` first, it reads `NaN`, while an enclosing `coalesce`
+can still skip that numeric value.
 
 ## Blank semantics
 

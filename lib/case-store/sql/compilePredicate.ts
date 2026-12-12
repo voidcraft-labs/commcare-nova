@@ -784,8 +784,8 @@ function compileEquality(
 	if (ctx.reading !== "search") {
 		const context = expressionContextFor(ctx);
 		if (
-			canReturnNumericCaseText(left, context) ||
-			canReturnNumericCaseText(right, context) ||
+			canReturnNumericCaseText(left, context, "comparison") ||
+			canReturnNumericCaseText(right, context, "comparison") ||
 			(ctx.reading === "casedb" &&
 				(readsRestoredCaseCount(left) || readsRestoredCaseCount(right)))
 		) {
@@ -1756,12 +1756,11 @@ function compileOrderedComparison(
 	}
 	if (operator !== "=" && ctx.reading !== "search") {
 		const context = expressionContextFor(ctx);
-		if (
-			canReturnNumericCaseText(left, context) ||
-			canReturnNumericCaseText(right, context)
-		) {
+		const usesScalar = (value: DomainExpression) =>
+			canReturnNumericCaseText(value, context, "comparison");
+		if (usesScalar(left) || usesScalar(right)) {
 			const operand = (value: DomainExpression) =>
-				canReturnNumericCaseText(value, context)
+				usesScalar(value) || !isNumberOperand(value, ctx)
 					? orderedCaseNumber(value, context)
 					: sql<number>`(${compileExpression(value, context)})::float8`;
 			return eb(operand(left), operator, operand(right));
