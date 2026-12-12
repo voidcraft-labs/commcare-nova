@@ -312,13 +312,14 @@ function prepareWire(
 ): { readonly normalized: Expression; readonly context: Context } {
 	const bindings = ctx.bindings ?? {};
 	const target = bindings.caseOperationTargetPath;
-	// The writer supplies the physical bind target. Independent checks for
-	// wire support or fixture usage can lower at the operation's enclosing
-	// row. A root operation has the form root as its enclosing context.
+	// The writer supplies the physical bind target. While discovering the
+	// case layout that target does not exist yet. Lower the throwaway
+	// expressions at the enclosing row or form root, as independent wire
+	// checks do. Real emission still requires the bind's own coordinate.
 	const sourceNode =
-		ctx.form === undefined || ctx.form.discoveringCaseEffects
+		ctx.form === undefined
 			? undefined
-			: target !== undefined
+			: target !== undefined && !ctx.form.discoveringCaseEffects
 				? formNodeAt(ctx.form, target)
 				: ctx.types.profile.scope === "submission"
 					? (ctx.types.sourceNode ?? ctx.form.graph.root)

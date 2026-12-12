@@ -36,6 +36,7 @@ import {
 	eq,
 	formField,
 	idOf,
+	ifExpr,
 	literal,
 	term,
 } from "@/lib/domain/expression";
@@ -338,6 +339,45 @@ describe("relative reads from a Save to Case bind", () => {
 			visit?.writes?.find((write) => write.property === "echo")?.value,
 		).toEqual(copy);
 	});
+
+	it.each([
+		{ question: "note", uuid: NOTE, repeat: undefined },
+		{ question: "kid", uuid: KID, repeat: KIDS },
+	])(
+		"keeps a sibling write and a relative read of $question in one calculation",
+		async ({ question, uuid, repeat }) => {
+			const value = ifExpr(
+				eq(answer, literal("north")),
+				copy,
+				term({ kind: "field", uuid, spelling: "relative" }),
+			);
+			const doc = app([
+				own,
+				create({
+					...(repeat && { forEach: { repeat } }),
+					writes: [
+						{ property: "outcome", value: term(literal("North")) },
+						{ property: "echo", value },
+					],
+				}),
+			]);
+			expect(gateCodes(doc)).toEqual([]);
+			expect(
+				recordDialectRoundTrip(doc, slot, value, new Map()),
+			).toBeUndefined();
+			const result = await readBack(doc, {
+				xml(source) {
+					expect(source).toContain(`, ../outcome, ../../../../../${question})`);
+					return source;
+				},
+			});
+			expect(result.defects).toEqual([]);
+			const visit = operationsOf(result).find((op) => op.uuid === VISIT);
+			expect(
+				visit?.writes?.find((write) => write.property === "echo")?.value,
+			).toEqual(value);
+		},
+	);
 
 	it("resolves equivalent parent steps and keeps the original anchor inside a query", () => {
 		const scope = {
