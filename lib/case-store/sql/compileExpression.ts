@@ -3156,20 +3156,11 @@ function compileComparisonValue(
 	promoteDate: boolean,
 	choices: boolean,
 ) {
-	// A device compares the code(s) with the spelling of the literal.
-	// Even a Boolean literal prints as quoted text (wireLiteral).
-	if (
-		choices &&
-		value.kind === "term" &&
-		value.term.kind === "literal" &&
-		typeof value.term.value !== "number" &&
-		value.term.value !== null
-	)
-		return eb.cast(eb.val(String(value.term.value)), "text");
-	return (
-		multiSelectComparisonText(value, ctx) ??
-		compileBranchValue(value, ctx, promoteDate)
-	);
+	// Both operands compare as text, including branches that return a
+	// Boolean literal (quoted on the wire) or a typed choice literal.
+	return choices
+		? deviceSelectionText(value, ctx)
+		: compileBranchValue(value, ctx, promoteDate);
 }
 
 function temporalBranchPromotions(

@@ -7275,9 +7275,7 @@ function selectionEqualityCheck(
 ) {
 	if (
 		type === undefined ||
-		(isKnown(type) &&
-			!TEXT_SHAPED_TYPES.has(type) &&
-			typeof directLiteral(subject)?.value !== "number") ||
+		(isKnown(type) && !TEXT_SHAPED_TYPES.has(type)) ||
 		ctx.ruleSet !== "record" ||
 		(searchesOnServer(ctx) && onDeviceContext(ctx) === undefined)
 	)
@@ -7286,7 +7284,14 @@ function selectionEqualityCheck(
 		let multiple = data === "multi_select";
 		const numbers: CheckPath[] = [];
 		visitSelectionOutputs(value, at, (output, location) => {
-			if (typeof directLiteral(output)?.value === "number")
+			// Bare numbers in a Text comparison already follow the
+			// text-to-number conversion. An annotation can hide that need.
+			const literal = directLiteral(output);
+			if (
+				typeof literal?.value === "number" &&
+				literal.data_type !== undefined &&
+				TEXT_SHAPED_TYPES.has(literal.data_type)
+			)
 				numbers.push(location);
 			if (output !== value && !multiple)
 				multiple =
