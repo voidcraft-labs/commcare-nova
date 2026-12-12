@@ -3571,7 +3571,120 @@ describe("several values where one is needed", () => {
 		expect(codes(slotOutcome(operation(false), slot, numeric).errors)).toEqual([
 			"many-values:repeat",
 		]);
+		const nested: Expression = {
+			kind: "call",
+			fn: "number",
+			args: [arith("mod", { kind: "negate", value }, term(literal(3)))],
+		};
+		expect(slotOutcome(operation(true), slot, nested).errors).toEqual([]);
+		expect(slotOutcome(operation(false), slot, nested).errors).toMatchObject([
+			{
+				path: ["call", "args", 0, "left", "negate", "value"],
+				code: "many-values",
+				reason: "repeat",
+			},
+		]);
 	});
+});
+
+it("keeps answer conversions inside a complete text property calculation", () => {
+	const base = rulesDoc();
+	const doc: BlueprintDoc = {
+		...base,
+		forms: {
+			...base.forms,
+			[RULES.form]: {
+				...base.forms[RULES.form],
+				caseOperations: [
+					{
+						uuid: RULES.operation,
+						id: "visit",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						forEach: { repeat: RULES.rep },
+						writes: [
+							{ property: "note", value: term(formField(RULES.q)) },
+							{ property: "visits", value: term(formField(RULES.n)) },
+						],
+					},
+				],
+			},
+		},
+	};
+	const slot = (property: string): ExpressionSlotRef => ({
+		entity: "form",
+		uuid: RULES.form,
+		slot: "case_operation_write_value",
+		member: { operationUuid: RULES.operation, property },
+	});
+	const numeric = (...args: Expression[]): Expression => ({
+		kind: "call",
+		fn: "number",
+		args,
+	});
+	const amount = term(formField(RULES.q));
+	const count = term(formField(RULES.n));
+	const mixed = arith("-", amount, numeric(count));
+	const outcome = slotOutcome(doc, slot("note"), mixed);
+	expect(outcome.errors).toEqual([]);
+	expect(outcome.type).toMatchObject({ data: "text", held: "number" });
+	expect(codes(slotOutcome(doc, slot("visits"), mixed).errors)).toContain(
+		"expected-value",
+	);
+	const rejected = (value: Expression) =>
+		codes(slotOutcome(doc, slot("note"), value).errors);
+	expect(rejected(numeric(amount, count))).toContain(
+		"arm-unavailable:function-arity",
+	);
+	expect(rejected(conditionalValue(mixed))).toContain("arm-unavailable:call");
+	expect(rejected(arith("quotient", amount, count))).toContain("number-value");
+	expect(
+		rejected(arith("*", amount, term(prop("patient", "visits")))),
+	).toContain("number-value");
+	for (const nonNumeric of [
+		RULES.d,
+		RULES.dt,
+		RULES.t,
+		RULES.tally,
+		RULES.score,
+	])
+		expect(rejected(numeric(term(formField(nonNumeric))))).toContain(
+			"arm-unavailable:call",
+		);
+	expect(
+		codes(
+			slotOutcome(
+				doc,
+				{
+					entity: "form",
+					uuid: RULES.form,
+					slot: "case_operation_modified_by",
+					member: { operationUuid: RULES.operation },
+				},
+				mixed,
+			).errors,
+		),
+	).toContain("arm-unavailable:call");
+	const unrelated = inferRecordQuery(
+		arith("+", count, amount),
+		recordQueryContext({
+			caseTypes: doc.caseTypes ?? [],
+			formFieldTypes: new Map([
+				[RULES.n, "int"],
+				[RULES.q, "text"],
+			]),
+		}),
+	);
+	expect(codes(unrelated.errors)).toEqual(["number-value"]);
+
+	function conditionalValue(yes: Expression) {
+		return ifExpr(
+			gt(formField(RULES.n), literal(1)),
+			yes,
+			term(literal("skip")),
+		);
+	}
 });
 
 it("checks writes against each known type a case-change formula can reach, holding text beside a number", () => {

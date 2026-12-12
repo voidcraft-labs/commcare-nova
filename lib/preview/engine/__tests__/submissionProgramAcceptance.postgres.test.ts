@@ -29,6 +29,7 @@ import type { CaseStore, LookupTableSchemas } from "@/lib/case-store";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import {
+	CaptureSubmissionRejectedError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
 } from "@/lib/case-store/errors";
@@ -57,6 +58,7 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	type CaseOperationWrite,
 	caseSelectionCardinality,
 	type Expression,
 	reachableCaseTypes,
@@ -107,6 +109,7 @@ import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import {
 	androidDevice,
 	webAppsDevice,
@@ -257,6 +260,24 @@ async function submit(
 		caseIds: [SESSION_CASE],
 		entryKey,
 	});
+	return submitMutation(
+		doc,
+		store,
+		mutation,
+		lookupTableSchemas,
+		viewerTimeZone,
+		opening,
+	);
+}
+
+async function submitMutation(
+	doc: BlueprintDoc,
+	store: CaseStore,
+	mutation: ReturnType<FormEngine["computeSubmissionMutation"]>,
+	lookupTableSchemas?: LookupTableSchemas,
+	viewerTimeZone?: string,
+	opening?: FormOpeningProjection,
+) {
 	const projection = validateCaptureSubmissionProjection(mutation);
 	const built = buildCaseOperationProgramFromDoc({
 		device: webAppsDevice(),
@@ -4917,12 +4938,15 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 	it.each([
-		["7", "19"],
-		["3.5", "15.5"],
-		["Alice", ""],
+		["12", "7", "19", "19"],
+		["12", "3.5", "15.5", "15.5"],
+		["12", "Alice", "", "NaN"],
+		["12", "", "", "NaN"],
+		["", "7", "", "NaN"],
+		["12x", "7", null, null],
 	] as const)(
-		"saves the case field using explicit number conversion from %s",
-		async (answer, expected) => {
+		"checks the whole-number answer %s independently of number() on Text %s",
+		async (whole, answer, expected, expectedId) => {
 			const formUuid = testUuid("case-write-number-form");
 			const age = testUuid("case-write-number-age");
 			const name = testUuid("case-write-number-name");
@@ -4954,6 +4978,12 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
+			const implicit = arith("+", term(formField(age)), term(formField(name)));
+			const explicit = arith("+", term(formField(age)), {
+				kind: "call",
+				fn: "number",
+				args: [term(formField(name))],
+			});
 			doc.forms[formUuid].caseOperations = [
 				...(doc.forms[formUuid].caseOperations ?? []),
 				{
@@ -4963,28 +4993,252 @@ describe("engine → builder → executor acceptance", () => {
 					caseType: "patient",
 					target: { kind: "session" },
 					writes: [
+						{ property: "head", value: explicit },
+						{ property: "external_id", value: implicit },
+						{ property: "location_id", value: explicit },
+					],
+				},
+			];
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/age", whole);
+			engine.setValue("/data/full_name", answer);
+			if (expected === null) {
+				// Bypass client validation. An invalid whole-number operand must
+				// reject even on a form with no Hidden Value to trigger replay.
+				await expect(submit(doc, engine, store)).rejects.toThrow(
+					CaptureSubmissionRejectedError,
+				);
+				expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+					external_id: "seed-external",
+					location_id: null,
+					properties: {},
+				});
+				return;
+			}
+			// Core's replace() converts the two IDs to text before wrapData
+			// can turn a numeric NaN into a blank untyped update.
+			const result = await submit(doc, engine, store);
+			const saved = {
+				external_id: expectedId,
+				location_id: expectedId,
+				properties: { head: expected },
+			};
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(saved);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(saved);
+		},
+	);
+	it.each([
+		["yes", "3.0E9"],
+		["no", "3000000000"],
+	] as const)(
+		"reads a generated numeric case property as a wrapped number in a later Save to Case block (note = %s)",
+		async (answer, seenChosen) => {
+			const formUuid = testUuid("read-numeric-case-property");
+			const quantity = testUuid("quantity");
+			const tiny = testUuid("tiny");
+			const note = testUuid("note");
+			const asNumber = (field: Uuid): Expression => ({
+				kind: "call",
+				fn: "number",
+				args: [term(formField(field))],
+			});
+			const writes = [
+				{ property: "total", value: asNumber(quantity) },
+				{ property: "original", value: term(formField(quantity)) },
+				{ property: "rounded", value: asNumber(tiny) },
+				{ property: "invalid", value: asNumber(note) },
+			];
+			// /data/nova_operations/make_case/case/update/<name> by default.
+			const leaf = (name: string, operation: Uuid = OP_ROOT) =>
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation,
+						facet: { role: "property", name },
+					},
+					spelling: "absolute",
+				});
+			const readCase = testUuid("read-case-properties");
+			const asString = (value: Expression): Expression => ({
+				kind: "call",
+				fn: "string",
+				args: [value],
+			});
+			const reads: CaseOperationWrite[] = [
+				...writes.map(({ property }) => ({
+					property: `seen_${property}`,
+					value: asString(leaf(property)),
+				})),
+				{ property: "copy_total", value: leaf("total") },
+				{
+					property: "seen_copy",
+					value: asString(leaf("copy_total", readCase)),
+				},
+				{
+					property: "chosen",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						leaf("total"),
+						leaf("original"),
+					),
+				},
+				{ property: "seen_chosen", value: asString(leaf("chosen", readCase)) },
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), leaf("total")),
+				},
+				{
+					property: "total_match",
+					condition: eq(leaf("total"), literal("3000000000")),
+					value: term(literal("yes")),
+				},
+				{
+					property: "chosen_match",
+					condition: eq(leaf("chosen", readCase), literal("03000000000")),
+					value: term(literal("yes")),
+				},
+			];
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							...[...writes, ...reads].map(({ property }) => ({
+								name: property,
+								label: property,
+								data_type: "text" as const,
+							})),
+							{
+								name: "invalid_count",
+								label: "Invalid count",
+								data_type: "int",
+							},
+							{ name: "ratio", label: "Ratio", data_type: "decimal" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								type: "followup",
+								name: "Visit",
+								fields: [
+									f({ uuid: quantity, id: "quantity", kind: "text" }),
+									f({ uuid: tiny, id: "tiny", kind: "text" }),
+									f({ uuid: note, id: "note", kind: "text" }),
+								],
+							},
+						],
+					},
+				],
+			});
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: OP_ROOT,
+					id: "make_case",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "make_case"],
+					},
+					writes,
+				},
+				{
+					uuid: readCase,
+					id: "read_case",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "read_case"],
+					},
+					writes: [
+						...reads,
+						{ property: "external_id", value: leaf("total") },
+						{ property: "invalid_count", value: count(leaf("invalid")) },
 						{
-							property: "head",
-							value: arith("+", term(formField(age)), {
-								kind: "call",
-								fn: "number",
-								args: [term(formField(name))],
-							}),
+							property: "ratio",
+							value: arith("div", leaf("total"), term(literal(1_000_000_000))),
 						},
 					],
 				},
 			];
+			assertAdmittedPreviewDoc(doc);
 			const store = makeStore();
 			await seedSessionCase(store, doc);
-			const engine = engineFor(doc, formUuid);
-			engine.setValue("/data/age", "12");
-			engine.setValue("/data/full_name", answer);
-			await submit(doc, engine, store);
-			expect((await loadCase(store, SESSION_CASE))?.properties.head).toBe(
-				expected,
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the visit form.");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device: webAppsDevice(), sessionData: entry.data },
 			);
+			engine.setValue("/data/quantity", "3000000000");
+			engine.setValue("/data/tiny", "0.0000000001");
+			engine.setValue("/data/note", answer);
+			await submit(doc, engine, store);
+			const saved = await loadCase(store, SESSION_CASE);
+			expect(saved?.external_id).toBe("3.0E9");
+			// Both branches submit the same digits. Only the numeric branch
+			// unpacks LongData to Double when a later calculation reads it.
+			expect(saved?.properties).toEqual({
+				total: "3000000000",
+				copy_total: "3000000000",
+				seen_copy: "3.0E9",
+				chosen: "3000000000",
+				seen_chosen: seenChosen,
+				total_match: "yes",
+				// Only a numeric comparison ignores the extra leading zero.
+				...(answer === "yes" && { chosen_match: "yes" }),
+				ratio: "3",
+				label: "ID-3.0E9",
+				seen_total: "3.0E9",
+				original: "3000000000",
+				seen_original: "3000000000",
+				rounded: "0",
+				seen_rounded: "0",
+				invalid: "",
+				seen_invalid: "",
+				invalid_count: 1,
+			});
 		},
 	);
+
 	it("creates a registration's case and its children from the committed form, each named case under the id its entry minted", async () => {
 		const { doc, formUuid } = ordinaryAuthorityDoc();
 		const store = makeStore();
@@ -5891,6 +6145,112 @@ describe("engine → builder → executor acceptance", () => {
 		).toEqual(["open", "open"]);
 	});
 
+	it("clears a shared calculated property and external ID on just the selected cases when number() returns NaN", async () => {
+		const form = testUuid("shared-calculation-form");
+		const text = testUuid("shared-calculation-text");
+		const number: Expression = {
+			kind: "call",
+			fn: "number",
+			args: [term(formField(text))],
+		};
+		const doc = buildDoc(
+			{
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "outcome", label: "Outcome", data_type: "text" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: { kind: "multiple", maximum: 4 },
+						},
+						forms: [
+							{
+								uuid: form,
+								name: "Review",
+								type: "followup",
+								fields: [{ uuid: text, kind: "text", id: "text" }],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+				draft.forms[form].caseOperations = [
+					{
+						uuid: testUuid("shared-calculation-own"),
+						action: "own",
+						id: "patient",
+						writes: [
+							{ property: "outcome", value: number },
+							{ property: "external_id", value: number },
+						],
+					},
+				];
+			},
+		);
+		const store = makeStore();
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const selected = [SESSION_CASE, SECOND_SESSION_CASE];
+		const neighbor = "unselected";
+		for (const caseId of [...selected, neighbor]) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: caseId,
+					status: "open",
+					external_id: caseId,
+					properties: { outcome: "old" },
+				},
+			});
+		}
+		const engine = engineFor(doc, form);
+		expect(engine.setValue("/data/text", "Alice")).toBe(true);
+		const result = await submitMutation(
+			doc,
+			store,
+			engine.computeSubmissionMutation({
+				caseIds: selected,
+				entryKey: ENTRY_KEY,
+			}),
+		);
+		// string(NaN) makes the shared group and both rows present. Core
+		// wraps each untyped result as blank, including the external ID.
+		const cleared = { external_id: "", properties: { outcome: "" } };
+		for (const caseId of selected) {
+			expect(
+				result.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
+			).toMatchObject(cleared);
+		}
+		const { rows } =
+			await sql`SELECT case_id, external_id, properties FROM cases
+			WHERE app_id=${APP_ID} AND project_id=${PROJECT} AND case_type='patient'
+			ORDER BY case_id`.execute(dbHandle.db);
+		expect(rows).toEqual([
+			{ case_id: SESSION_CASE, ...cleared },
+			{ case_id: SECOND_SESSION_CASE, ...cleared },
+			{
+				case_id: neighbor,
+				external_id: neighbor,
+				properties: { outcome: "old" },
+			},
+		]);
+	});
+
 	// The own change of a form whose menu chooses several cases is a Save to
 	// Case block of its own, and so is a follow-up's own write under a
 	// condition Case Management cannot state. A later block of the same case
@@ -6009,29 +6369,7 @@ describe("engine → builder → executor acceptance", () => {
 				caseIds: selected,
 				entryKey: ENTRY_KEY,
 			});
-			const projection = validateCaptureSubmissionProjection(mutation);
-			const built = buildCaseOperationProgramFromDoc({
-				device: webAppsDevice(),
-				blueprint: doc,
-				mutation,
-				projection,
-				identity: IDENTITY,
-			});
-			await store.applySubmission(
-				submissionEnvelopeArgs(mutation, APP_ID, {
-					...built,
-					submissionReceipt: {
-						...buildSubmissionReceiptIdentity({
-							appId: APP_ID,
-							identity: IDENTITY,
-							mutation,
-							projection,
-						}),
-						expectedAppMutationSeq: 0,
-						blueprintDigest: "0".repeat(64),
-					},
-				}),
-			);
+			await submitMutation(doc, store, mutation);
 			const rows = await store.query({
 				reading: SEARCH_READING,
 				appId: APP_ID,

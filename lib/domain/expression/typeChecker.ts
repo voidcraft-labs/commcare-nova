@@ -48,7 +48,7 @@ import { itextUnitTranslationId } from "../translationUnits";
 import { BUILT_IN_USER_PROPERTY_SLUGS } from "../users";
 import type { Uuid } from "../uuid";
 import { term as termExpression } from "./builders";
-import { wholeNumberAndTextSum } from "./caseWriteNumberText";
+import { caseWriteNumberText } from "./caseWriteNumberText";
 import { type ExpressionChild, expressionChildren } from "./children";
 import { fixedChoiceText, selectAnswerTokens } from "./choiceValue";
 import {
@@ -587,6 +587,34 @@ function infer(
 	// being validated. The dependency checker reports the cycle; inference
 	// remains unknown rather than recursively manufacturing a type.
 	byPosition.set(key, { type: undefined, errors: [] });
+	// A property calculation over just this form's answers uses Core's
+	// form coercions. Keep the actual slot and node for scope, availability
+	// and scalar consumption, including answers nested inside number().
+	if (
+		whole &&
+		"profile" in ctx &&
+		ctx.ruleSet === "record" &&
+		ctx.slot.slot === "case_operation_write_value" &&
+		// The reader marks an imported name or date_opened update as
+		// a value. It uses the same numeric calculation as a property.
+		(ctx.profile.expectation.kind === "value" ||
+			(ctx.profile.expectation.kind === "assignment" &&
+				!ctx.profile.expectation.identifierText)) &&
+		caseWriteNumberText(expression, (uuid) => ctx.form?.fields.get(uuid)?.type)
+	) {
+		const checked = infer(
+			expression,
+			{ ...ctx, ruleSet: "form" },
+			position,
+			true,
+		);
+		const outcome = {
+			type: checked.type && scalar("text", "number"),
+			errors: checked.errors,
+		};
+		byPosition.set(key, outcome);
+		return outcome;
+	}
 	const refusal = admission(expression, ctx, position, whole);
 	if (refusal !== undefined) {
 		const outcome = { type: undefined, errors: [refusal] };
@@ -3448,25 +3476,7 @@ function inferNode(
 			return scalar("text");
 		case "arith": {
 			const left = readScalar(expression.left, ["left"]);
-			const savedAsText =
-				ctx.ruleSet === "record" &&
-				(!("profile" in ctx) ||
-					(whole && ctx.slot.slot === "case_operation_write_value"));
-			const textSum = savedAsText
-				? wholeNumberAndTextSum(expression, (uuid) =>
-						"profile" in ctx
-							? ctx.form?.fields.get(uuid)?.type
-							: ctx.bindings.formFieldTypes.get(uuid),
-					)
-				: undefined;
-			const right =
-				textSum !== undefined && expression.right.kind === "call"
-					? // number() consumes this operand as one value. Keep its
-						// cardinality at the arithmetic child for settle() to check.
-						readScalar(expression.right.args[0], ["right"])
-					: readScalar(expression.right, ["right"]);
-			if (textSum !== undefined && left === "int" && right === "text")
-				return scalar("text");
+			const right = readScalar(expression.right, ["right"]);
 			// XPathArithExpr reads each operand through toNumeric, as number() does.
 			const leftNumber = integerCodedSelect(expression.left, ctx)
 				? "int"

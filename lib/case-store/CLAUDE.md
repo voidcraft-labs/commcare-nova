@@ -326,6 +326,28 @@ condition holds for it, as the form's own evaluation on a device does. The focus
 `postgres/__tests__/conditionalWrite.postgres.test.ts` checks both omitted and
 executing calculations, including decimal inputs, numeric zero and failures.
 
+For a property calculation over form answers that requires numeric conversion,
+`submissionEnvelope.ts::evaluateBatch` binds the result computed from that
+iteration's answers. `caseWriteNumberText` recognizes the same complete tree
+at admission, writer inference and submission. Numeric questions keep their
+validated value. A Hidden Value keeps its verified class. Text uses Core's
+`FunctionUtils.toNumeric` in the worker's zone, including the platform's
+day-number epoch. The calculation keeps binary64 intermediates until the
+untyped case leaf is written. NaN writes an empty leaf, infinity keeps its
+sign, and a false write condition omits the leaf. A fixed text column with a
+trim guard (`external_id`, `location_id` or `hq_user_id`) first passes through
+Core's `replace`. Its XPath string conversion spells NaN as `NaN`. A native
+raw column has no such conversion.
+
+When another operation reads a generated numeric update, Core reads the
+wrapped value as a Double. Its XPath spelling can differ from the text
+submitted for that update. For example, an untyped leaf can submit
+`3000000000` and a later `string()` can return `3.0E9`. A bare copy keeps
+the digits. Keep a generated number distinct from Text even when both
+submit the same digits. A conditional returns the selected value, so a
+later comparison or calculation still uses its type. An empty leaf counts
+as one node, and an omitted update as none.
+
 For a several-case form's own arm, the envelope independently drops blank
 shared answers before touching any row (`blankSavesNothing`): normalized blank `case_name` and
 `external_id`, empty text, and an empty multi-select are all no intent. This

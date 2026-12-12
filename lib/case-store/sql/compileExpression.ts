@@ -801,6 +801,8 @@ export function canReturnNumericCaseText(
 		return canReturnNumericCaseText(expr.args[1], ctx);
 	switch (expr.kind) {
 		case "term": {
+			if (expr.term.kind === "form-node")
+				return generatedNumber(expr, ctx) !== undefined;
 			if (expr.term.kind === "field")
 				return (
 					ctx.formFieldHeld?.get(expr.term.uuid) === "string" &&
@@ -862,6 +864,8 @@ export function compileCaseScalar(
 		);
 	if (expr.kind === "coalesce")
 		return compileCoalesce(expr.values, ctx, compileCaseScalar);
+	const generated = generatedNumber(expr, ctx);
+	if (generated) return sql`jsonb_build_array(${generated.submitted}::text)`;
 	if (expr.kind === "term" && expr.term.kind === "prop")
 		return sql`to_jsonb((${compileStoredText(expr.term, ctx)})::text)`;
 	if (expr.kind === "project") {
@@ -1084,6 +1088,8 @@ function compileCaseNodeTestValue(
 		return compileCaseIndexOf(expr.args, ctx);
 	if (reading === "coerced")
 		return sql`to_jsonb((${heldCoercedText(expr, ctx)})::text)`;
+	const generated = generatedNumber(expr, ctx);
+	if (generated) return sql`jsonb_build_array(${generated.submitted}::text)`;
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
 	if (reading === "comparison") {
@@ -2096,6 +2102,8 @@ export function compileSubmissionValue(
 	savedAsText: boolean,
 	keepsCaseLeaf = false,
 ): AliasableExpression<unknown> {
+	const generated = generatedNumber(expr, ctx);
+	if (generated) return sql`${JSON.stringify(generated)}::jsonb`;
 	if (keepsCaseLeaf) {
 		let mayCopyVerifiedAnswer = false;
 		if (ctx.bindings.calculatedFieldClasses !== undefined)
@@ -2186,12 +2194,26 @@ function submittedDateIsTyped(
 	return held === "date" || (typeof held === "object" && held.nodes === "date");
 }
 
+/** A bare node selected by a calculated bind keeps both spellings. Use the
+ * normal term compiler for text operations and for paths with zero or many
+ * matches, including its lazy refusal on a multi-node scalar read. */
+function generatedNumber(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (expr.kind !== "term" || expr.term.kind !== "form-node") return;
+	const nodes = ctx.bindings.formNodes?.get(formNodeReadKey(expr.term));
+	if (nodes?.length === 1 && typeof nodes[0] !== "string") return nodes[0];
+}
+
 /** A branch's runtime type controls its lexical output. Project compatible
  * JSON scalars in SQL so a number, a day, and text can share one CASE. */
 function compileSubmittedBranch(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const generated = generatedNumber(expr, ctx);
+	if (generated) return sql`${JSON.stringify(generated)}::jsonb`;
 	switch (expr.kind) {
 		case "if":
 			return compileIf(
@@ -3170,7 +3192,7 @@ function compileCoalesce(
 			? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
 				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
 			: branch === compileCaseCopyWrite
-				? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
+				? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf', ${value}->>'submitted', '') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
 				: branch === compileSubmittedBranch
 					? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
 					: branch === compileCaseUtf16

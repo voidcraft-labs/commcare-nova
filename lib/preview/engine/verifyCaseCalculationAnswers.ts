@@ -14,7 +14,7 @@ import {
 	resolveDeviceTimeZone,
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
-import { formExpressionFacts } from "@/lib/domain/expression/context";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import {
@@ -66,7 +66,7 @@ export interface CaseCalculationVerification {
 	readonly entryUuid: Uuid;
 	readonly entryKey?: string;
 	readonly answers: SubmissionOperationAnswers;
-	readonly consumedFields: ReadonlySet<Uuid>;
+	readonly calculationRoots: ReadonlySet<Uuid>;
 	readonly opening: FormOpeningProjection;
 	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly device: PreviewDevice;
@@ -101,23 +101,7 @@ export function submissionCalculationEntries(
 export function hasCaseCalculationsToVerify(
 	args: CaseCalculationVerification,
 ): boolean {
-	return caseCalculationRoots(args).length > 0;
-}
-
-/** Every numeric Hidden Value a case change consumes, whatever supplied it:
- * a calculation, a default, or nothing at all. The replay recomputes each one
- * from the worker's recorded actions, so a blank or default value is checked
- * as strictly as a calculated one. */
-function caseCalculationRoots(args: CaseCalculationVerification): Uuid[] {
-	const { doc, formUuid, consumedFields } = args;
-	const fields = formExpressionFacts(doc, formUuid)?.fields;
-	return [...consumedFields].filter((uuid) => {
-		const field = fields?.get(uuid);
-		return (
-			field?.kind === "hidden" &&
-			(field.type === "decimal" || field.type === "int")
-		);
-	});
+	return args.calculationRoots.size > 0;
 }
 
 function buildCaseCalculationEngine(
@@ -239,13 +223,13 @@ function buildCaseCalculationEngine(
 }
 
 /** The synchronous program builder has no replay. It serves only entries
- * with no numeric Hidden Value for a case change to read. */
+ * without Hidden Values that need submission replay. */
 export function requireNoCaseCalculations(
 	args: CaseCalculationVerification,
 ): undefined {
 	if (hasCaseCalculationsToVerify(args))
 		throw new Error(
-			"This submission's case changes read a numeric Hidden Value, which only the worker-history replay can check. Build its program with `buildCaseOperationProgramWithRuntime`, which runs that replay.",
+			"This submission's case changes read a Hidden Value that needs worker-history replay. Build its program with `buildCaseOperationProgramWithRuntime`, which runs that replay.",
 		);
 	return undefined;
 }
@@ -258,9 +242,7 @@ export async function verifyCaseCalculationAnswersAsync(
 	allowance: SubmissionReplayAllowance,
 	/** Called with the number of actions replayed, after each one. */
 	onProgress?: (replayed: number) => void,
-): Promise<
-	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
-> {
+): Promise<ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined> {
 	if (!hasCaseCalculationsToVerify(args)) return undefined;
 	const zone = resolveDeviceTimeZone(args.viewerTimeZone);
 	if (zone === undefined)
@@ -383,8 +365,7 @@ async function replaySubmission(
 		throw invalid();
 	const actual = engine.computeOperationAnswers();
 	if (!actual) throw invalid();
-	const held = new Map<SubmissionAnswerEntry, "number" | "string">();
-	const roots = new Set(caseCalculationRoots(args));
+	const held = new Map<SubmissionAnswerEntry, ScalarHeld>();
 	const compare = (
 		reported: readonly SubmissionAnswerEntry[],
 		replayed: readonly SubmissionAnswerEntry[],
@@ -403,7 +384,7 @@ async function replaySubmission(
 			)
 				throw invalid();
 			if (
-				roots.has(entry.fieldUuid as Uuid) &&
+				args.calculationRoots.has(entry.fieldUuid as Uuid) &&
 				value.calculatedClass !== undefined
 			)
 				held.set(entry, value.calculatedClass);

@@ -4,7 +4,12 @@ import { readFileSync } from "node:fs";
 import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	listIconVisits,
 	visitActionForm,
@@ -44,6 +49,8 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	type CaseOperationWrite,
+	type Expression,
 	effectiveCaseTypes,
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
@@ -54,6 +61,7 @@ import {
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { deriveAuthoredCaseId } from "@/lib/domain/caseOperationIdentity";
 import {
+	arith,
 	caseListSearchText,
 	concat,
 	count,
@@ -61,6 +69,7 @@ import {
 	eq,
 	formatDate,
 	formField,
+	ifExpr,
 	literal,
 	matchAll,
 	matchNone,
@@ -109,6 +118,7 @@ import {
 	blueprintRevisionDigest,
 	caseDatabaseToFormPreloads,
 } from "../caseDataBindingClient";
+import type { SubmissionAnswerEntry } from "../caseDataBindingTypes";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {
@@ -124,6 +134,7 @@ import { formNeedsWorkerHistory } from "../formWorkerHistory";
 import { firstMenuCases, firstMenuSelections } from "../frameLanding";
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
+import type { PreviewDevice } from "../previewDevice";
 import { openingCarryScope, signFormOpening } from "../signedFormOpening";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { caseDatabaseXPathInstance } from "../xpathInstances";
@@ -4034,6 +4045,413 @@ it.each([
 	},
 	20_000,
 );
+
+it("replays signed answers before saving mixed numeric calculations to the chosen case", async () => {
+	const ageId = testUuid("arithmetic-age");
+	const weightId = testUuid("arithmetic-weight");
+	const textId = testUuid("arithmetic-text");
+	const rateId = testUuid("arithmetic-rate");
+	const smallId = testUuid("arithmetic-small");
+	const emptyId = testUuid("arithmetic-empty");
+	const invalidId = testUuid("arithmetic-invalid");
+	const hiddenCount = testUuid("arithmetic-hidden-count");
+	const age = term(formField(ageId));
+	const weight = term(formField(weightId));
+	const text = term(formField(textId));
+	const converted: Expression = { kind: "call", fn: "number", args: [text] };
+	const writes: CaseOperationWrite[] = [
+		{ property: "head", value: arith("+", age, converted) },
+		{ property: "implicit_sum", value: arith("+", age, text) },
+		{ property: "backwards", value: arith("-", text, age) },
+		{ property: "decimal_sum", value: arith("+", weight, text) },
+		{
+			property: "weighted",
+			value: arith("*", arith("-", age, converted), weight),
+		},
+		{ property: "ratio", value: arith("div", age, weight) },
+		{ property: "remainder", value: arith("mod", text, weight) },
+		{ property: "adjustment", value: { kind: "negate", value: converted } },
+		{ property: "unbounded", value: arith("div", text, arith("-", age, age)) },
+		{
+			property: "negative_infinity",
+			value: arith("div", text, {
+				kind: "negate",
+				value: arith("-", age, age),
+			}),
+		},
+		{
+			property: "small",
+			value: arith("*", text, term(formField(smallId))),
+		},
+		{
+			property: "fee",
+			value: arith("*", term(literal(3)), term(formField(rateId))),
+		},
+		{
+			property: "invalid",
+			value: arith("+", weight, term(formField(invalidId))),
+		},
+		{
+			property: "missing",
+			value: arith("+", weight, term(formField(emptyId))),
+		},
+		{
+			property: "guarded",
+			value: arith("+", weight, term(formField(emptyId))),
+			condition: neq(formField(emptyId), literal("")),
+		},
+		// Reading a numeric Hidden Value makes Preview replay the worker's
+		// answers against the signed opening before applying the case change.
+		{
+			property: "held_total",
+			value: arith("+", text, {
+				kind: "call",
+				fn: "number",
+				args: [term(formField(hiddenCount))],
+			}),
+		},
+	];
+	await checkSignedCaseArithmetic({
+		writes,
+		fields: [
+			{ uuid: ageId, kind: "int", id: "age" },
+			{ uuid: weightId, kind: "decimal", id: "weight" },
+			{ uuid: textId, kind: "text", id: "full_name" },
+			{ uuid: rateId, kind: "text", id: "rate" },
+			{ uuid: smallId, kind: "decimal", id: "factor" },
+			{ uuid: emptyId, kind: "text", id: "optional_amount" },
+			{ uuid: invalidId, kind: "text", id: "note" },
+			{
+				uuid: hiddenCount,
+				kind: "hidden",
+				id: "hidden_count",
+				answerType: "int",
+				calculate: arith("+", age, term(literal(2))),
+			},
+		],
+		entered: {
+			age: "12",
+			weight: "2.5",
+			full_name: "3.5",
+			rate: "0.07",
+			factor: "1.0E-4",
+			note: "Alice",
+		},
+		tamper: (answer) =>
+			answer.fieldUuid === textId ? { ...answer, value: "7" } : answer,
+		expected: {
+			head: "15.5",
+			implicit_sum: "15.5",
+			backwards: "-8.5",
+			weighted: "21.25",
+			ratio: "4.8",
+			remainder: "1",
+			adjustment: "-3.5",
+			unbounded: "Infinity",
+			negative_infinity: "-Infinity",
+			small: "3.5E-4",
+			fee: "0.21000000000000002",
+			decimal_sum: "6",
+			held_total: "17.5",
+			invalid: "",
+			missing: "",
+			guarded: "old",
+		},
+	});
+});
+
+it.each([
+	["Web Apps", webAppsDevice(), "number", "1"],
+	["Android", androidDevice(), "string", ""],
+] as const)(
+	"replays the %s read of a missing property before writing the calculated result back to it",
+	async (_, device, held, scaled) => {
+		const selected =
+			"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
+		const mixed = testUuid("arithmetic-mixed");
+		// Web Apps runs the display condition first, caching a blank scaled
+		// child. Android counts before that read. Both branches submit the
+		// same text, but number() accepts only the held double.
+		await checkSignedCaseArithmetic({
+			device,
+			before: { original: "old" },
+			fields: [
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: `if(count(${selected}[@status = 'open']/scaled) = 1, 0.0001, '1.0E-4')`,
+				},
+				{ kind: "text", id: "note" },
+				{
+					kind: "text",
+					id: "reason",
+					relevant: `count(${selected}[scaled = 'yes']) > 0`,
+				},
+			],
+			writes: [
+				{
+					property: "scaled",
+					value: arith(
+						"*",
+						{ kind: "call", fn: "number", args: [term(formField(mixed))] },
+						term(literal(10000)),
+					),
+				},
+				{ property: "original", value: term(formField(mixed)) },
+			],
+			entered: { note: "Visited" },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: "1.0E-4",
+					calculatedClass: held,
+				});
+				return {
+					...answer,
+					calculatedClass: held === "number" ? "string" : "number",
+				};
+			},
+			expected: { original: "1.0E-4", scaled },
+		});
+	},
+);
+
+it.each([
+	["date", dateCoerce(term(literal("1970-01-08"))), "1970-01-08", "7"],
+	["boolean", matchNone(), "0", "0"],
+] as const)(
+	"replays a Hidden Value holding a %s before saving both its text and its number",
+	async (held, alternative, original, converted) => {
+		const flag = testUuid("mixed-flag");
+		const mixed = testUuid("mixed-value");
+		// A fixed date keeps the day count independent of the test clock.
+		// In UTC, Core counts 8 January 1970 as seven days after the epoch.
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: flag, kind: "text", id: "flag" },
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: ifExpr(
+						eq(formField(flag), literal("yes")),
+						term(literal(1)),
+						alternative,
+					),
+				},
+			],
+			writes: [
+				{ property: "original", value: term(formField(mixed)) },
+				{
+					property: "converted",
+					value: { kind: "call", fn: "number", args: [term(formField(mixed))] },
+				},
+			],
+			entered: { flag: "no" },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: original,
+					calculatedClass: held,
+				});
+				return { ...answer, calculatedClass: "number" };
+			},
+			expected: { original, converted },
+		});
+	},
+);
+
+async function checkSignedCaseArithmetic({
+	fields,
+	writes,
+	device = webAppsDevice(),
+	before = Object.fromEntries(writes.map(({ property }) => [property, "old"])),
+	entered,
+	tamper,
+	expected,
+}: {
+	fields: FieldSpec[];
+	writes: CaseOperationWrite[];
+	device?: PreviewDevice;
+	before?: Record<string, string>;
+	entered: Record<string, string>;
+	tamper: (answer: SubmissionAnswerEntry) => SubmissionAnswerEntry;
+	expected: Record<string, string>;
+}) {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case arithmetic opening");
+	const app = "signed-case-arithmetic";
+	const form = testUuid("arithmetic-visit");
+	const source = buildDoc(
+		{
+			appId: app,
+			caseTypes: [
+				{
+					name: "patient",
+					properties: writes.map(({ property }) => ({
+						name: property,
+						label: property,
+						data_type: "text" as const,
+					})),
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: form,
+							name: "Visit",
+							type: "followup",
+							fields,
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			draft.forms[form].caseOperations = [
+				{
+					uuid: testUuid("arithmetic-save"),
+					id: "save_results",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes,
+				},
+			];
+		},
+	);
+	expect(runValidation(source, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	await h.seedAppWithBlueprint(source, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	const neighbor = { [writes[0].property]: "unchanged" };
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'selected','patient','Selected','open',$3,$4),
+		        ($1,$2,'unrelated','patient','Unrelated','open',$3,$5)`,
+		[app, project, member.id, before, neighbor],
+	);
+	const savedCases = async () =>
+		(
+			await pool.query(
+				`SELECT case_id, properties FROM cases
+				 WHERE app_id=$1 AND project_id=$2 AND case_type='patient' ORDER BY case_id`,
+				[app, project],
+			)
+		).rows;
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device,
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error(JSON.stringify(context));
+	const doc = hydratePersistedBlueprint(context.blueprint);
+	const [module] = doc.moduleOrder;
+	const blueprintDigest = await blueprintRevisionDigest(doc);
+	const run = v7();
+	const entry = v7();
+	const opened = await readFormOpeningAction(
+		{ app, module, form, run, entry, blueprintDigest, bound: ["selected"] },
+		device,
+	);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	const snapshot = restoreOpeningCases(opened.projection.cases);
+	const selected = snapshot.rows.find(({ case_id }) => case_id === "selected");
+	if (!selected)
+		throw new Error("The selected case is missing from the restore.");
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const engine = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	try {
+		engine.setDocStore(store);
+		engine.setPreviewDevice(device);
+		engine.setPreviewIdentity(context.identity);
+		await engine.activateFormAsync(form, undefined, snapshot, undefined, {
+			appId: app,
+			boundCases: [previewCaseChoiceOf(selected)],
+			openedEntryKey: entry,
+			menuSelections: {},
+			heldEntryValues: opened.projection.resolvedEntries,
+			openingLookup: restoreOpeningLookup(opened.projection.lookup),
+		});
+		for (const [id, value] of Object.entries(entered)) {
+			expect(await engine.setValueAtAsync(`/data/${id}`, value)).toBe(true);
+		}
+		const checked = await engine.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const ready = await engine.computeSubmissionMutationAsync(
+			{ caseIds: ["selected"] },
+			entry,
+			checked,
+		);
+		if (!ready?.mutation.operationAnswers?.workerHistory)
+			throw new Error("Expected the answers and their worker history.");
+		const answers = ready.mutation.operationAnswers;
+		const submit = async (root: typeof answers.root) => {
+			const packed = await packSubmissionWorkerHistory({
+				...ready.mutation,
+				formOpening: { module, run, evidence: opened.evidence },
+				operationAnswers: { ...answers, root },
+			});
+			return submitFormAction(
+				packed.mutation,
+				app,
+				blueprintDigest,
+				"UTC",
+				undefined,
+				undefined,
+				device,
+				undefined,
+				run,
+				undefined,
+				undefined,
+				packed.historyData,
+			);
+		};
+		const changed = answers.root.map(tamper);
+		expect(await submit(changed)).toEqual({
+			kind: "error",
+			message:
+				"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+		});
+		expect(await savedCases()).toEqual([
+			{ case_id: "selected", properties: before },
+			{ case_id: "unrelated", properties: neighbor },
+		]);
+		const result = await submit(answers.root);
+		if (result.kind !== "followup") throw new Error(JSON.stringify(result));
+		expect(
+			result.caseDatabasePatch?.rows.find((row) => row.case_id === "selected")
+				?.properties,
+		).toEqual(expected);
+		expect(await savedCases()).toEqual([
+			{ case_id: "selected", properties: expected },
+			{ case_id: "unrelated", properties: neighbor },
+		]);
+	} finally {
+		engine.dispose();
+		await engine.awaitSettled();
+	}
+}
 
 const EARLIER_PREVIEW =
 	"This form was opened in an earlier version of Preview, so we couldn't check its calculated values. You can refresh the page and open the form again to submit it.";
