@@ -146,6 +146,7 @@ import {
 	compileBoundValue,
 	compileCaseInstanceLeaf,
 	compileChosenCaseProperty,
+	compileFormNode,
 	compileRestoredCaseLeaf,
 	compileStoredText,
 	compileTerm,
@@ -652,7 +653,12 @@ export function compileExpression(
 						),
 						eb.val(""),
 					);
-				const answer = caseLeaf ?? submittedAnswerOperand(expr);
+				if (caseLeaf !== undefined)
+					return eb.fn.coalesce(
+						compileFormNode(caseLeaf, ctx, "xpathString"),
+						eb.val(""),
+					);
+				const answer = submittedAnswerOperand(expr);
 				if (answer !== undefined)
 					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
 				const value = expr.args[0];

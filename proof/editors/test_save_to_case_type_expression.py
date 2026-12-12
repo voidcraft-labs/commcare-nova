@@ -850,6 +850,8 @@ def _numeric_writes(text_field):
         "ratio": "/data/age div /data/weight",
         "remainder": f"{text} mod /data/weight",
         "converted": f"number({text})",
+        "converted_copy": "/data/make_case/case/update/converted",
+        "copy_text": "string(/data/make_case/case/update/converted_copy)",
         "converted_text": "string(/data/make_case/case/update/converted)",
         "adjustment": f"-number({text})",
         "held_total": f"{text} + number(/data/hidden_count)",
@@ -918,6 +920,8 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
         case_id = case.attrib["case_id"]
         [update] = case.findall(f"{{{CASE}}}update")
         properties = dict(zip(columns, values, strict=True), converted_text=converted_text, note="Reviewed")
+        properties["converted_copy"] = properties["converted"]
+        properties["copy_text"] = converted_text
         expected = {key: value for key, value in properties.items() if value is not None}
         assert sorted((leaf.tag, leaf.text or "") for leaf in update) == sorted(
             (f"{{{CASE}}}{key}", value) for key, value in expected.items()
@@ -1013,6 +1017,7 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         assert writes["backwards"]["left"] == text_term
         assert writes["head"]["right"] == {"kind": "call", "fn": "number", "args": [text_term]}
         assert writes["converted"] == writes["head"]["right"]
+        assert writes["converted_copy"] == converted_term
         assert writes["converted_text"] == {"kind": "call", "fn": "string", "args": [converted_term]}
         identity = [
             {"entityKind": "module", "novaEntityUuid": module_uuid, "uniqueId": menu.unique_id, "xmlns": None},

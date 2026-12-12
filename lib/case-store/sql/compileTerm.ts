@@ -140,6 +140,12 @@ export type TermBindingValue = string | number | boolean | Date | null;
  */
 export type FormFieldBindingValue = TermBindingValue | readonly string[];
 
+/** Core can submit a LongData leaf as digits while string() reads a Double. */
+export interface FormNodeBinding {
+	readonly submitted: string;
+	readonly xpathString: string;
+}
+
 type RuntimeBindingValue = TermBindingValue | FormFieldBindingValue;
 
 /**
@@ -209,7 +215,7 @@ export interface TermBindings {
 	/** The containing expression’s answer rows inside a form path bracket. */
 	originFormFields?: ReadonlyMap<string, FormFieldBindingValue>;
 	/** Physical primary-instance case leaves evaluated by this submission. */
-	formNodes?: ReadonlyMap<string, readonly string[]>;
+	formNodes?: ReadonlyMap<string, readonly FormNodeBinding[]>;
 	/** The live row positions of this submission's enclosing repeats. */
 	formRepeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Start of the worker’s signed form entry. */
@@ -443,6 +449,31 @@ export function recordQueryContextFor(
  */
 const eb = expressionBuilder<Database, keyof Database>();
 
+export function compileFormNode(
+	term: Extract<Term, { kind: "form-node" }>,
+	ctx: TermCompileContext,
+	reading: keyof FormNodeBinding,
+) {
+	const name = formNodeReadKey(term);
+	const nodes = ctx.bindings.formNodes?.get(name);
+	// A scalar subquery fails at evaluation if the path reaches
+	// several leaves. An unchosen branch never unpacks them.
+	const value =
+		nodes !== undefined && nodes.length > 1
+			? sql`(select value from jsonb_array_elements_text(${JSON.stringify(nodes.map((node) => node[reading]))}::jsonb) as leaf(value))`
+			: compileBoundValue(
+					nodes === undefined ? undefined : (nodes[0]?.[reading] ?? null),
+					`form node ${name}`,
+				);
+	return eb.cast(
+		value,
+		term.node.kind === "form-case-effect" &&
+			term.node.facet.role === "modified-at"
+			? "timestamptz"
+			: "text",
+	);
+}
+
 /** Compile a `Term` to a Kysely expression. */
 export function compileTerm(
 	term: Term,
@@ -493,26 +524,8 @@ export function compileTerm(
 			const group = "level" in field ? "levels" : "properties";
 			return sql<string>`${body} -> ${group}::text ->> ${key}::text`;
 		}
-		case "form-node": {
-			const name = formNodeReadKey(term);
-			const nodes = ctx.bindings.formNodes?.get(name);
-			// A scalar subquery fails at evaluation if the path reaches
-			// several leaves. An unchosen branch never unpacks them.
-			const value =
-				nodes !== undefined && nodes.length > 1
-					? sql`(select value from jsonb_array_elements_text(${JSON.stringify(nodes)}::jsonb) as leaf(value))`
-					: compileBoundValue(
-							nodes === undefined ? undefined : (nodes[0] ?? null),
-							`form node ${name}`,
-						);
-			return eb.cast(
-				value,
-				term.node.kind === "form-case-effect" &&
-					term.node.facet.role === "modified-at"
-					? "timestamptz"
-					: "text",
-			);
-		}
+		case "form-node":
+			return compileFormNode(term, ctx, "submitted");
 		case "case-index":
 		case "repeat-row":
 		case "location-level":
