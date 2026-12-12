@@ -190,6 +190,17 @@ describe("secondary-instance reads in form logic", () => {
 		).toEqual(["case-query-untyped"]);
 	});
 
+	it("never takes an inner candidate's own ID as evidence of the outer type", () => {
+		const cases = "instance('casedb')/casedb/case";
+		const inner = `${cases}[(@case_id) = @case_id][district = 'north']`;
+		expect(
+			refusal(
+				`count(${cases}[@case_type = 'patient'][count(${inner}) > 0])`,
+				VISIT,
+			).map(([code]) => code),
+		).toEqual(["case-query-untyped"]);
+	});
+
 	it("round-trip what the search found, typed as the searched case type", () => {
 		const excluded =
 			"instance('results:inline')/results/case[not(commcare_is_related_case = true())]";

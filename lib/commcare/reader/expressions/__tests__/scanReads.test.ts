@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
 	childCreate,
 	OP,
@@ -21,11 +21,15 @@ import {
 	read,
 	U,
 } from "@/lib/commcare/__tests__/placementFixture";
+import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { slotContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
 import { calculatedColumn } from "@/lib/domain/modules";
+import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { readHqApp } from "../../index";
 import { readExpressions } from "../index";
+import { readingScope } from "../readExpression";
 import { scanReads } from "../scanReads";
 import {
 	fieldNamed,
@@ -77,6 +81,181 @@ const CASES = "instance('casedb')/casedb/case";
 const SESSION = "instance('commcaresession')/session/data";
 
 describe("the scan of an app's expressions", () => {
+	it("reads a repeat's pending query before a calculation that uses the row ID", async () => {
+		const app = buildDoc({
+			caseTypes: [
+				{ name: "patient", properties: [{ name: "flag", label: "Flag" }] },
+				{ name: "asset", properties: [{ name: "flag", label: "Flag" }] },
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([{ field: "flag", header: "Flag" }]),
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									kind: "repeat",
+									id: "assets",
+									repeat_mode: "query_bound",
+									data_source: {
+										ids_query: `${CASES}[@case_type = 'asset']/@case_id`,
+									},
+									children: [
+										f({ kind: "hidden", id: "flagged", calculate: "424242" }),
+										f({ kind: "text", id: "note", label: "Note" }),
+									],
+								}),
+							],
+						},
+					],
+				},
+				{
+					name: "Assets",
+					caseType: "asset",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							name: "Inspect",
+							type: "followup",
+							fields: [f({ kind: "text", id: "details" })],
+						},
+					],
+				},
+			],
+		});
+		const source = exportedBody(app, {
+			xml: (xml) =>
+				xml.replace(
+					'calculate="424242"',
+					`calculate="count(${CASES}[@case_id = current()/../@id and flag = 'yes'])"`,
+				),
+		});
+		const reading = readHqApp(await inputFor(source));
+		if (reading.kind !== "read")
+			throw new Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const result = reading.draft.doc;
+		expect(result.fields[fieldNamed(result, "flagged")]).toMatchObject({
+			calculate: {
+				kind: "count",
+				via: {
+					kind: "cases",
+					where: [
+						{
+							kind: "and",
+							clauses: [
+								{
+									right: {
+										term: {
+											kind: "repeat-row",
+											repeat: fieldNamed(result, "assets"),
+										},
+									},
+								},
+								{
+									left: {
+										term: { kind: "prop", caseType: "asset", property: "flag" },
+									},
+								},
+							],
+						},
+					],
+				},
+			},
+		});
+	});
+
+	it("bounds repeated binding and checking of nested case ID projections", () => {
+		const app = doc();
+		const slot: SlotContextRef = {
+			entity: "field",
+			uuid: fieldNamed(app, "q1"),
+			slot: "relevant",
+		};
+		const context = slotContext(app, slot, new Map());
+		if (!context) throw new Error("Missing question context");
+		const visits = (depth: number) => {
+			let key = `${CASES}[@case_type = 'household']/@case_id`;
+			for (let index = 1; index < depth; index++)
+				key = `${CASES}[(@case_id) = (${key})]/@case_id`;
+			const text = `count(${key}) > 0`;
+			const pending = registration(app, slot, text);
+			let resolutions = 0;
+			class Sources extends Map<string, string> {
+				override get(id: string) {
+					if (id === "casedb") resolutions++;
+					return super.get(id);
+				}
+			}
+			const env = readEnv({
+				formReadSources: new Map([
+					[onlyForm(app), new Sources([["casedb", "jr://instance/casedb"]])],
+				]),
+			});
+			scanReads([pending], app, env);
+			const scan = resolutions;
+			const parsed = parseFormExpression(
+				text,
+				readingScope(app, pending, env, new Set()),
+			);
+			if (!parsed.ok || !parsed.expression)
+				throw new Error("Missing nested query");
+			let checks = 0;
+			const checked = checkExpression(parsed.expression, {
+				...context,
+				facts: {
+					...context.facts,
+					get caseTypes() {
+						checks++;
+						return context.facts.caseTypes;
+					},
+				},
+			});
+			expect(checked.errors).toEqual([]);
+			return { scan, bind: resolutions - scan, checks };
+		};
+		const short = visits(5);
+		const deep = visits(10);
+		// Doubling depth can quadruple the checks of nested projections,
+		// but each instance should bind once within one syntax tree.
+		expect(short.scan).toBeGreaterThan(0);
+		expect(short.bind).toBeGreaterThan(0);
+		expect(short.checks).toBeGreaterThan(0);
+		expect(deep.scan).toBeLessThanOrEqual(4 * short.scan);
+		expect(deep.bind).toBeLessThanOrEqual(2 * short.bind);
+		expect(deep.checks).toBeLessThanOrEqual(4 * short.checks);
+	});
+
+	it("still checks every predicate inside the query supplying an ID", () => {
+		const app = doc();
+		const slot: SlotContextRef = {
+			entity: "field",
+			uuid: fieldNamed(app, "q1"),
+			slot: "relevant",
+		};
+		const context = slotContext(app, slot, new Map());
+		const key = `${CASES}[@case_type = 'household'][missing = 'yes']/@case_id`;
+		const parsed = parseFormExpression(
+			`count(${CASES}[(@case_id) = (${key})]) > 0`,
+			{
+				doc: app,
+				slot,
+				lookup: new Map(),
+			},
+		);
+		if (!context || !parsed.ok || !parsed.expression)
+			throw new Error("Missing nested query");
+		expect(checkExpression(parsed.expression, context).errors).toContainEqual(
+			expect.objectContaining({ code: "unknown-property" }),
+		);
+	});
+
 	it("binds a question's conditions and calculations to the case identified across all predicates", () => {
 		const app = doc();
 		const question = (

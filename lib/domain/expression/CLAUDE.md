@@ -140,6 +140,12 @@ rebind only their context node, retaining the original slot, source node,
 profile, and entry supplies. `expressionContextAtPath` performs the same rebinding
 for the editor's semantic path.
 
+`caseQueryKeyType` asks the checker for the case type of an ID before
+binding the candidate row. A form's nested case query hides the enclosing
+candidate even during that step. The checker keeps ID inference separate
+from the full walk so a projected ID does not require checking all nested
+predicates again. The full walk checks those predicates in their actual rows.
+
 `typeOf` uses the same walk and cache without applying the slot's root expectation.
 Its `NodeType` separates semantic `data`, Core's native `held` class, and optional
 record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers

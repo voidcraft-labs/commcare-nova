@@ -125,7 +125,9 @@ For a case query, `formSyntax.ts::caseRowIdentities` finds the row's guaranteed 
 equalities across grouped operands, conjunctions and successive predicates. The form binder
 and HQ reader share this walk. An alternative or nested predicate cannot supply the outer
 row's identity. The binder keeps each original test in place and asks the checker for the
-row scope before binding the rest of the query.
+row scope before binding the rest of the query. During one bind a nested case instance
+path supplies its own row and can be shared between those two passes at that syntax site.
+Relative steps and lookups that capture a candidate still bind against each actual row.
 
 `formPathBinding.ts` binds a search results read without the related-case
 exclusion as a read that includes the related rows (`includeRelatedSearchRows`),

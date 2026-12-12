@@ -1247,12 +1247,13 @@ export function* readExpressionsSteps(
 		withdrawn.forEach((taken, index) => {
 			if (!settled.has(index)) taken.clear();
 		});
-		// Bind the collections first. Each detail column and each choice's
-		// display, saved value and sort key resolve in their actual row.
+		// Bind the collections first. Each repeat ID, detail column and
+		// choice's display, saved value and sort key resolve in their actual row.
 		const supplies = (index: number) => {
 			const slot = pending[index].ref.slot;
 			return (
 				slot === "case_detail_tab_rows" ||
+				slot === "ids_query" ||
 				slot === "choice_rows" ||
 				slot === "search_choice_rows"
 			);

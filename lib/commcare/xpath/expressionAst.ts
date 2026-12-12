@@ -927,6 +927,7 @@ export function bindFormSyntax(
 	const foldApi: FoldApi = { bind, term, remember };
 	const binder: FormPathBinder = {
 		scope,
+		caseQueries: new WeakMap(),
 		projection:
 			scope.sourceProjection ??
 			(context.form === undefined
