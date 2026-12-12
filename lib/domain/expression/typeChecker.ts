@@ -2965,6 +2965,21 @@ export function caseQueryKeyType(
 	source: "casedb" | "search-results",
 	boundId?: { readonly caseType?: string },
 ): string | undefined {
+	// An older form could save this equality with an unqualified @case_id.
+	// Its other reads bind to their own declarations. Retyping that row
+	// would invalidate the saved expression, including after a sibling edit.
+	// A new equality has no bound ID and stores its inferred qualifier.
+	if (
+		source === "casedb" &&
+		ctx.ruleSet === "form" &&
+		"form" in ctx &&
+		key.kind === "term" &&
+		key.term.kind === "session-datum" &&
+		key.term.datum.kind === "form-selection"
+	)
+		return boundId !== undefined && boundId.caseType === undefined
+			? undefined
+			: ctx.form?.selectionCaseType(key.term.datum.selection);
 	const id = caseQueryKey(key, ctx, source);
 	// A saved form can bind @case_id and the rest of this row to the
 	// index owner. Grouped IDs can have no explicit qualifier even though
@@ -5439,17 +5454,15 @@ function inferTerm(
 			const caseIdOf =
 				datum.kind === "selected-case"
 					? ctx.facts.moduleCaseTypes.get(datum.module)
-					: datum.kind === "form-selection"
-						? ctx.form?.selectionCaseType(datum.selection)
-						: datum.kind === "new-case"
-							? ctx.form === undefined
-								? undefined
-								: ctx.facts.moduleCaseTypes.get(ctx.form.moduleUuid)
-							: datum.kind === "new-child-case"
-								? datum.caseType
-								: datum.kind === "worker-record"
-									? "commcare-user"
-									: undefined;
+					: datum.kind === "new-case"
+						? ctx.form === undefined
+							? undefined
+							: ctx.facts.moduleCaseTypes.get(ctx.form.moduleUuid)
+						: datum.kind === "new-child-case"
+							? datum.caseType
+							: datum.kind === "worker-record"
+								? "commcare-user"
+								: undefined;
 			return nodes("text", "string", "one", caseIdOf);
 		}
 		case "location-level":
