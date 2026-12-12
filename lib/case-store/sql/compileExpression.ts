@@ -1554,9 +1554,12 @@ function compileCaseCopiedClock(
 	const offset = sql.ref("date_parts.offset_milliseconds");
 	const provided = sql`((${parsed} + ${clock}) at time zone 'UTC') - (${offset} * interval '1 millisecond')`;
 	const adjusted = javaLocalTimestamp(zone, provided);
+	// The parser returns one row for a timestamp, zero for a blank.
+	// Expose that bound at the scan. Its generic set-returning estimate
+	// otherwise charges every use of a clock for a thousand conversions.
 	return sql`(select ${parsed} + case when ${offset} is null then ${clock}
 		else (${adjusted})::time end
-		from public.nova_device_date_parts(${text}) as date_parts)`;
+		from public.nova_device_date_parts(${text}) as date_parts limit 1)`;
 }
 
 export function caseScalarEquality(

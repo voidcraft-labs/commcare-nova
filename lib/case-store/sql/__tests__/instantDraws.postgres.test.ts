@@ -236,6 +236,15 @@ test("a nested calendar conversion compiles each fresh source once and reevaluat
 	// so replacing binds by literals cannot conceal that multiplication.
 	expect(compiled.parameters.length).toBeLessThan(2048);
 	expect(Buffer.byteLength(compiled.sql)).toBeLessThan(256 * 1024);
+	// A single case should stay below PostgreSQL's default JIT threshold.
+	// A worktable for each two-read conversion multiplied the estimated
+	// work even with a compact statement. Check the plan before executing.
+	const explained = await sql<{
+		"QUERY PLAN": [{ Plan: { "Total Cost": number } }];
+	}>`explain (format json) ${query}`.execute(db);
+	expect(explained.rows[0]["QUERY PLAN"][0].Plan["Total Cost"]).toBeLessThan(
+		100_000,
+	);
 	// Midnight with a Z and no fraction takes 22 reads, each evaluating
 	// the day for length and for value. The zoned source takes 118 draws.
 	await reset();
