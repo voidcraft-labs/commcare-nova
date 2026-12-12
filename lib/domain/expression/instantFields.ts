@@ -51,9 +51,10 @@ export function textOrMidnight<T>(
 	p: InstantFields<T>,
 	value: T,
 	suffix: string,
+	lengthSource: T = value,
 ): T {
 	return p.choose(
-		p.eq(p.length(value), p.num(10)),
+		p.eq(p.length(lengthSource), p.num(10)),
 		p.join(value, p.str(suffix)),
 		value,
 	);

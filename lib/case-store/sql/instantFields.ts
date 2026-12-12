@@ -42,6 +42,25 @@ export function readInstantFields(
 	const depth = (parent?.depth ?? 0) + 1;
 	const name = `instant_reads_${depth}`;
 	const step = sql.ref(`${name}.step`);
+	const first = parent ? sql`1 + 0 * ${parent.step}` : sql`1`;
+	if (typeof plan === "object") {
+		// Both arms take exactly one read after the length check. A fixed
+		// pair lets the planner see two evaluations, even inside another
+		// parse. A recursive worktable here multiplies its estimated row
+		// count at each level and can trigger JIT for a single case.
+		const value = compileSource({ depth, step }, sql`false`);
+		const pair = sql`array(select (${value})::text
+			from (values (${first}), (2)) as ${sql.id(name)}(step)
+			order by ${step})`;
+		return bindOnce("instant_pair", pair, (values) =>
+			textOrMidnight(
+				operations,
+				sql`${values}[2]`,
+				plan.midnight,
+				sql`${values}[1]`,
+			),
+		);
+	}
 	const held = sql.ref(`${name}.held`);
 	const slot = (index: number) => sql`${held}[${sql.lit(index)}]`;
 	let size = 0;
@@ -136,9 +155,7 @@ export function readInstantFields(
 	const result = (
 		plan === "micros"
 			? instantFieldMicros(fields, text)
-			: plan === "local"
-				? localInstantFields(fields, text, source(true))
-				: textOrMidnight(fields, text, plan.midnight)
+			: localInstantFields(fields, text, source(true))
 	)();
 	const member = (indexes: number[]) =>
 		indexes.length
@@ -154,7 +171,6 @@ export function readInstantFields(
 		tests.length === 0
 			? draw
 			: sql`case ${step} ${sql.join(tests, sql` `)} else ${draw} end`;
-	const first = parent ? sql`1 + 0 * ${parent.step}` : sql`1`;
 	return sql`(with recursive ${sql.id(name)}(step,held) as (
 		select ${first}, array[]::text[]
 		union all

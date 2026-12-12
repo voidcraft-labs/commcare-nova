@@ -431,8 +431,14 @@ a switch case. Each field reads the text anew, including each guard and
 each reached use of the offset and fraction. A local day or formatted clock
 reads fresh text through `drawnLocalInstant`. Both share their arithmetic
 with the printer through `lib/domain/expression/instantFields.ts`.
+`instantFields.ts::readInstantFields` keeps one copy of each fresh source in
+SQL. A bounded recursive query visits the fields in order, using the guard
+results to skip unchosen reads. A date-only check always takes two reads,
+one for the length and one for the value. Two ordered rows give the planner
+that exact count even when the text itself formats another date.
 `__tests__/instantDraws.postgres.test.ts` counts the draws in the executed
-query. An imported bare comparison keeps Core's conversions. A server Search
+query and checks the size and estimated cost of a nested conversion.
+An imported bare comparison keeps Core's conversions. A server Search
 and a comparison with no draw keep their ordinary typed reads.
 The values ahead of a node-set a `coalesce` hands to `sum` never reach a slot
 this compiler draws in. `caseRowDraws.ts` lists every arm.
