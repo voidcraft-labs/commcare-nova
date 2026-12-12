@@ -9,8 +9,8 @@ for the list, or keeping the first draw across requests each changes a control.
 import pytest
 
 from proof.matrix.search_order_calculations import (
-    LIMIT, MATCHES, NEGATIVE_WAIT, ORDERS, check_searches, publish_search_order, returned_cases,
-    save_search_order, search_order_cases, search_order_project,
+    FILTER_TERMS, LIMIT, LOADING, MATCHES, NEGATIVE_WAIT, ORDERS, check_searches, publish_search_order,
+    returned_cases, save_search_order, search_order_cases, search_order_project, visit_quick_filter,
 )
 from proof.webapps import hq as webapps_hq
 from proof.webapps import steps
@@ -38,6 +38,57 @@ def test_search_orders_the_returned_cases_again_on_each_page(
         publish_search_order(project, editor_driver, inline, calculation, fn, identities, evidence, web=True)
         with project.released(formplayer_runner, database=database, label="published") as release:
             _pages(release, editor_driver, evidence, calculation, fn, "published")
+
+
+@pytest.mark.parametrize("loading", LOADING)
+def test_web_apps_quick_filter_reads_the_hidden_order_only_when_code_is_deferred(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, monkeypatch, loading,
+):
+    from corehq.apps.case_search import utils as case_search
+
+    monkeypatch.setattr(case_search, "CASE_SEARCH_MAX_RESULTS", LIMIT)
+
+    def visit(release, database, stage):
+        release.hq.capture_search_fixtures = True
+        journey = [
+            *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+            *steps.arrive(any_screen=True), steps.SCREEN,
+        ]
+        for term in FILTER_TERMS:
+            journey.extend([*steps.search_list(term), steps.SCREEN])
+        run = Session(release, editor_driver).run(journey)
+        searches = returned_cases(release.hq.searches)
+        replies = [(item.request_json(), item.json()) for item in run.answered("navigate_menu")]
+        evidence(f"quick-filter-{stage}", {
+            "loading": loading, "searches": searches, "replies": replies, "screens": run.screens,
+            "errors": run.page_errors, "dialogs": run.dialogs,
+        })
+        assert not run.page_errors and not run.dialogs, run.screens
+        assert not any(step.get("missed") for step in run.outcomes), run.outcomes
+        check_searches(searches)
+        # EntityScreenHelper selects AsyncNodeEntityFactory for deferred loading.
+        # With cache alone the same two visible fields still match as usual.
+        deferred = loading == "lazy_load"
+        expected = {
+            "": MATCHES,
+            "result-04": ["result-04"] if deferred else [],
+            "code04": [] if deferred else ["result-04"],
+            "Clinic": [] if deferred else MATCHES,
+            "result-00": [],
+        }
+        names = {case.case_id: case.name for case in database.cases}
+        lists = [(sent, answer) for sent, answer in replies if answer.get("type") == "entities"]
+        for (term, ids), (sent, answer), screen in zip(expected.items(), lists, run.screens, strict=True):
+            assert (sent.get("search_text") or "") == term, sent
+            assert [row["id"] for row in answer["entities"]] == ids, (term, answer)
+            rows = screen["list"]["rows"]
+            assert [row["id"] for row in rows] == [f"row-{key}" for key in ids], (term, screen)
+            assert [[cell["text"] for cell in row["cells"]] for row in rows] == [
+                [names[key], f"code{key[-2:]}"] for key in ids
+            ], (term, screen)
+
+    visit_quick_filter(webapps_documents["hq-search"], editor_driver, formplayer_runner, evidence,
+                       loading, visit, web=True)
 
 
 def _pages(release, editor_driver, evidence, calculation, fn, stage):

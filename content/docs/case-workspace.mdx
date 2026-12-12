@@ -1762,14 +1762,23 @@ cases** in the worker menu to remove those claims. A one-case row opens that cas
 several-case workflow, its checkbox adds or removes the case and **Details**
 opens it without changing the selection. Other actions inside the row, such as
 calling a phone number or checking why a value is shown, work independently.
-The Results filter matches the text a device's search reads, which is mostly
-the text people see, including formatted dates and choice labels, and ignores
-accents, so "jose" finds "José" as it does on a device. Where a cell draws
+The Results filter usually matches the text people see, including formatted
+dates and choice labels, and ignores accents, so "jose" finds "José". Where a cell draws
 something else, the filter reads what the device holds: a link column's
 `[text](address)`, the address of the image file a column shows, and a calculated
 answer as `true`, `false`, or a date written year first. If an older case contains a choice value
 that is no longer in the app, Nova leaves that saved value visible instead of
 hiding the data.
+
+On a list with columns, choosing **Work it out after the list shows** or
+**Both** for a Results column changes what the quick filter can find across
+the whole list. Web Apps and Android use the values that sort the list.
+For example, if a **Default order** calculation returns the case ID, typing
+part of that ID can find a case even when no column shows it. A visible
+name without a sort value can stop matching. With **Keep between visits**
+alone, this change applies only on Android. You can try the words your
+workers use in Preview on each platform.
+
 Large result sets appear 50 cases at a time with **Previous** and **Next**.
 When paging is active, the quick filter is labeled **Filter this page** and
 explains its scope, so an empty page filter never claims that no matching case

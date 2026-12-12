@@ -7,12 +7,13 @@
 // template evaluates to (commcare-core `cases/entity/NodeEntityFactory.getEntity`,
 // `fieldData[i] = template.evaluate(...)`), and a `Text` of type XPath wraps
 // its expression in `string(...)` (`suite/model/Text.java::ensureCacheIsParsed`).
-// The filter matches that text (`cases/entity/Entity.getNormalizedField`,
+// The ordinary filter matches that text (`cases/entity/Entity.getNormalizedField`,
 // `util/EntitySortUtil.sortEntities`), not what the cell draws: a link column
 // in Web Apps draws its wording and holds `[text](address)`, an image map draws
 // an image and holds the image's `jr://file/` path, and a calculated column
 // draws Preview's worker-facing value and holds XPath's string of it
 // (`xpath/expr/FunctionUtils.toString`: `true`, `false`, a date's ISO day).
+// AsyncEntity uses the field's sort value for both kinds of match.
 //
 // The order's ties are read from the same values: two rows tie on a rule where
 // the rule's key text compares equal under its comparator, as the case store
@@ -28,9 +29,11 @@ import {
 	placedMediaRef,
 	withPlacedMediaFiles,
 } from "@/lib/commcare/multimedia/placedFiles";
+import { columnLoadBehavior } from "@/lib/commcare/suite/case-list/optimizations";
 import {
 	type BlueprintDoc,
 	type CaseListComparator,
+	type CaseListConfig,
 	type CaseListOrderPlan,
 	type CaseListShortField,
 	type CaseListSortKey,
@@ -58,6 +61,7 @@ import {
 	mappingPositionText,
 	projectColumnDisplay,
 } from "@/lib/preview/columnDisplay";
+import type { PreviewPlatformRules } from "@/lib/preview/platform";
 import { xpathToString } from "@/lib/preview/xpath/coerce";
 import { XPathDate } from "@/lib/preview/xpath/types";
 import type { AssetMetaRow } from "@/lib/session/store";
@@ -71,6 +75,49 @@ import type {
 export interface CaseListFilterField {
 	readonly text: string;
 	readonly sortText: string | null;
+	readonly rawFallback?: true;
+}
+
+interface AsyncFilter {
+	readonly cacheEnabled: boolean;
+	readonly cached: ReadonlySet<Uuid>;
+}
+
+/** The short detail promotes each shown column's load behavior. A named tile
+ * rebuilds its slots without field flags, retaining only the original fields
+ * appended after the slots. Android's Detail.shouldOptimize needs a flag on
+ * a real field too. Nova emits no legacy cache sort (order -2). */
+export function caseListFilterLoading(
+	plan: CaseListOrderPlan | undefined,
+	config: Pick<CaseListConfig, "optimizations">,
+	sortTextWhen: PreviewPlatformRules["listFilter"]["sortTextWhen"],
+): AsyncFilter | undefined {
+	if (!config.optimizations || !plan) return undefined;
+	let deferred = false;
+	let cacheEnabled = false;
+	let optimizedField = false;
+	const cached = new Set<Uuid>();
+	for (const { column, hidden, rule } of plan.fields) {
+		if (column.visibleInList === false) continue;
+		const behavior = columnLoadBehavior(config, column);
+		if (!behavior) continue;
+		if (behavior !== "cache") deferred = true;
+		if (behavior !== "defer") cacheEnabled = true;
+		if (hidden) continue;
+		// A link's separate sort carrier can share its column ID.
+		if (
+			plan.workerSortFields &&
+			!plan.workerSortFields.some(
+				({ id, rank }) => id === column.uuid && rank === rule?.order,
+			)
+		)
+			continue;
+		optimizedField = true;
+		if (behavior !== "defer") cached.add(column.uuid);
+	}
+	if (sortTextWhen === "deferred" ? !deferred : !optimizedField)
+		return undefined;
+	return { cacheEnabled, cached };
 }
 
 /**
@@ -221,9 +268,9 @@ export function columnDeviceText(
  * column's `columnDeviceText`, and with the list's order plan each hidden
  * field's text (the raw value, or a hidden calculated column's value) and
  * each carrier's raw value, a hidden field's template and HQ's appended
- * carrier both holding the raw value. A field's sort text, which fuzzy search
- * reads, is the value its plan key orders by; a field that keeps no key has
- * none, and a carrier's raw value is its own.
+ * carrier both holding the raw value. Core's AsyncEntity.getNormalizedField
+ * reads getSortField for every field, including the blank-template fields
+ * that carry independent order calculations.
  */
 export function caseListFilterFields(
 	columns: readonly Column[],
@@ -231,6 +278,7 @@ export function caseListFilterFields(
 	context: ColumnDisplayContext,
 	plan: CaseListOrderPlan | undefined,
 	imageReference: ImageReference,
+	loading?: AsyncFilter,
 ): CaseListFilterField[] {
 	const shownText = (column: Column) =>
 		columnDeviceText(column, row, context, imageReference);
@@ -239,43 +287,95 @@ export function caseListFilterFields(
 			text: shownText(column),
 			sortText: null,
 		}));
-	const shown = new Set<Uuid>(columns.map((column) => column.uuid));
+	const shown = new Map(columns.map((column) => [column.uuid, column]));
 	const named = new Set<Uuid>();
 	const fields: CaseListFilterField[] = [];
+	const slots = loading && plan.workerSortFields;
+	const byColumn = slots && new Map<Uuid, CaseListFilterField>();
+	const byOrder = slots && new Map<number, string>();
+	function matchField(
+		text: string,
+		sortText: string | null,
+		cached: boolean,
+	): CaseListFilterField {
+		if (!loading) return { text, sortText };
+		if (sortText !== null) return { text: sortText, sortText };
+		// AsyncEntity.evaluateSortData reaches getFieldString only for
+		// an uncached field on a cache-enabled detail.
+		if (loading.cacheEnabled && !cached)
+			return { text, sortText: text, rawFallback: true };
+		return { text: "", sortText: null };
+	}
+	function add(
+		id: Uuid,
+		text: string,
+		sortText: string | null,
+		order?: number,
+	) {
+		if (byColumn && byOrder) {
+			if (!byColumn.has(id)) byColumn.set(id, { text, sortText });
+			if (order !== undefined && sortText !== null)
+				byOrder.set(order, sortText);
+		} else {
+			fields.push(matchField(text, sortText, loading?.cached.has(id) ?? false));
+		}
+	}
 	for (const field of plan.fields) {
-		const { column } = field;
+		const column = loading
+			? (shown.get(field.column.uuid) ?? field.column)
+			: field.column;
 		named.add(column.uuid);
-		if (!field.hidden && !shown.has(column.uuid)) continue;
+		if (!loading && !field.hidden && !shown.has(column.uuid)) continue;
 		const text =
-			!field.hidden || column.kind === "calculated"
-				? shownText(column)
-				: columnRawText(column, row, context.reading);
-		fields.push({
+			loading && !loading.cacheEnabled
+				? ""
+				: !field.hidden || column.kind === "calculated"
+					? shownText(column)
+					: columnRawText(column, row, context.reading);
+		add(
+			column.uuid,
 			text,
-			sortText:
-				field.key === undefined
-					? null
-					: sortKeyText(field.key, field, row, context),
-		});
+			field.key === undefined
+				? null
+				: sortKeyText(field.key, column, row, context),
+			field.rule?.order,
+		);
 	}
 	for (const column of columns)
-		if (!named.has(column.uuid))
-			fields.push({ text: shownText(column), sortText: null });
+		if (!named.has(column.uuid)) add(column.uuid, shownText(column), null);
 	for (const carrier of plan.carriers) {
 		const raw = carrierRawText(carrier, row, context);
-		fields.push({
-			text: raw,
-			sortText:
-				carrier.key.kind === "distance-property"
-					? String(row.calculated[caseSortDistanceValue(carrier.column)] ?? "")
-					: raw,
-		});
+		add(
+			carrier.column,
+			raw,
+			carrier.key.kind === "distance-property"
+				? String(row.calculated[caseSortDistanceValue(carrier.column)] ?? "")
+				: raw,
+			carrier.rule.order,
+		);
 	}
-	for (const calc of plan.calculations)
-		fields.push({
-			text: "",
-			sortText: String(row.calculated[calc.sort.uuid] ?? ""),
-		});
+	for (const { sort, order } of plan.calculations)
+		add(sort.uuid, "", String(row.calculated[sort.uuid] ?? ""), order);
+	if (slots && byColumn && byOrder)
+		return slots.map(
+			({ id, column, rank, ruleColumn, hasHeading, hasSort }) => {
+				// buildNamedTileFields moves a sort to the first matching slot.
+				// The others have only their template, including its heading.
+				const field = byColumn.get(column);
+				const heading =
+					id !== column && hasHeading ? shown.get(column)?.header : undefined;
+				const text =
+					(heading === undefined ? "" : `${heading}\u2005`) +
+					(field?.text ?? "");
+				const sortText =
+					rank !== undefined
+						? byOrder.get(rank)
+						: hasSort
+							? byColumn.get(ruleColumn ?? column)?.sortText
+							: null;
+				return matchField(text, sortText ?? null, false);
+			},
+		);
 	return fields;
 }
 
@@ -288,7 +388,13 @@ function keyRawText(
 	context: ColumnDisplayContext,
 ): string {
 	return columnRawText(
-		{ uuid: column.uuid, field: key.property, via: key.via },
+		{
+			uuid: column.uuid,
+			field: key.property,
+			via: key.via,
+			readFrom: key.readFrom,
+			showOwner: key.showOwner,
+		},
 		row,
 		context.reading,
 	);
@@ -301,7 +407,13 @@ function carrierRawText(
 	context: ColumnDisplayContext,
 ): string {
 	return columnRawText(
-		{ uuid: carrier.column, field: carrier.field, via: carrier.via },
+		{
+			uuid: carrier.column,
+			field: carrier.field,
+			via: carrier.via,
+			readFrom: carrier.readFrom,
+			showOwner: carrier.showOwner,
+		},
 		row,
 		context.reading,
 	);
@@ -317,11 +429,10 @@ function carrierRawText(
  */
 function sortKeyText(
 	key: CaseListSortKey,
-	field: CaseListShortField,
+	column: Column,
 	row: CaseRowWithCalculated,
 	context: ColumnDisplayContext,
 ): string {
-	const { column } = field;
 	switch (key.kind) {
 		case "distance-property":
 		case "distance-calculated":
@@ -475,7 +586,7 @@ function fieldOrderTerms(
 	if (key.kind !== "option-label")
 		return [
 			{
-				text: sortKeyText(key, field, row, context),
+				text: sortKeyText(key, field.column, row, context),
 				comparator:
 					key.kind === "property" ||
 					key.kind === "calculated" ||

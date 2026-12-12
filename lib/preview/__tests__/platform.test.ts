@@ -54,6 +54,7 @@ describe("the rule table", () => {
 describe("the list filter and the required mark", () => {
 	it("splits on single spaces, keeps the list's order and skips an empty box in Web Apps", () => {
 		expect(previewPlatformRules("web-apps").listFilter).toEqual({
+			sortTextWhen: "deferred",
 			terms: "single-spaces",
 			fuzzyOrder: "closest-among-ties",
 			emptyText: "skipped",
@@ -63,6 +64,7 @@ describe("the list filter and the required mark", () => {
 
 	it("splits on runs of whitespace, puts the closest first and runs an edited empty box on Android", () => {
 		expect(previewPlatformRules("android").listFilter).toEqual({
+			sortTextWhen: "optimized-field",
 			terms: "whitespace-runs",
 			fuzzyOrder: "closest-first",
 			emptyText: "runs-once-edited",

@@ -3,12 +3,10 @@
 // The case list's own filter box, and the rule it runs: Core's entity
 // filter (`lib/preview/listFilterMatch.ts`), the one CommCare runs when a
 // worker types into a list's search box. Every typed term has to match
-// somewhere in the row, with accents folded and case ignored; with the project
-// space's fuzzy search on, a near miss also matches a word of a field's sort
-// text. A device matches every field of the list, so the box also matches each
-// field hidden from Results and each carrier of the list's order plan, each
-// read as the device holds it. How the
-// typed text splits into terms, what closeness does to the order and what an
+// somewhere in the row. With the project space's fuzzy search on, a near
+// miss also matches a word of a field's sort text. Core reads every field,
+// including hidden ones, the carriers and independent order calculations.
+// How typed text splits into terms, what closeness does to the order and what an
 // emptied box does are the platform's (`PreviewPlatformRules.listFilter`). It
 // runs entirely client-side over the rows already on screen: the authored
 // search fields query the case store, this narrows what came back.
@@ -26,6 +24,7 @@ import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
 import {
 	caseListFilterFields,
+	caseListFilterLoading,
 	caseListOrderTerms,
 	type ImageReference,
 	orderTermsTie,
@@ -41,6 +40,8 @@ import { useWorkerMessage } from "./WorkerText";
 export interface ListFilterOptions {
 	readonly fuzzy: boolean;
 	readonly rules: PreviewPlatformRules["listFilter"];
+	/** Faster loading on the list enables the individual column choices. */
+	readonly optimizations?: true;
 	readonly edited: boolean;
 	readonly imageReference: ImageReference;
 	/** The worker's picks in the list's Sort by, which ordered the rows;
@@ -53,8 +54,7 @@ export interface ListFilterOptions {
  *
  * A row's fields are what a device's filter reads
  * (`lib/preview/engine/caseListFilterFields.ts::caseListFilterFields`): the
- * text each field's template evaluates to, which is not always what its cell
- * draws.
+ * template on ordinary lists or the sort value on optimized lists.
  *
  * The matches keep the given order with `fuzzy` off. With `fuzzy` on they
  * are stably re-sorted by ascending score: over the whole list under
@@ -83,10 +83,22 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 		return rows;
 	const terms = filterTerms(filterText, options.rules.terms);
 	if (terms.length === 0) return rows;
+	const loading = caseListFilterLoading(
+		plan,
+		options,
+		options.rules.sortTextWhen,
+	);
 	const matches = rows.flatMap((row) => {
 		const verdict = rowFilterScore(
 			terms,
-			caseListFilterFields(columns, row, context, plan, options.imageReference),
+			caseListFilterFields(
+				columns,
+				row,
+				context,
+				plan,
+				options.imageReference,
+				loading,
+			),
 			options.fuzzy,
 		);
 		return verdict.matches ? [{ row, score: verdict.score }] : [];

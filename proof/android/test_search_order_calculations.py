@@ -15,8 +15,9 @@ from proof.android import observe
 from proof.android.client import AndroidReaderError
 from proof.android.test_case_lists import _texts
 from proof.matrix.search_order_calculations import (
-    EDITED_LABEL, LIMIT, MATCHES, NEGATIVE_WAIT, ORDERS, REQUEST_ORDER, SOURCE_LABEL, check_searches,
-    publish_search_order, returned_cases, save_search_order, search_order_cases, search_order_project,
+    EDITED_LABEL, FILTER_ORDER, FILTER_TERMS, LIMIT, LOADING, MATCHES, NEGATIVE_WAIT, ORDERS, REQUEST_ORDER,
+    SOURCE_LABEL, check_searches, publish_search_order, returned_cases, save_search_order, search_order_cases,
+    search_order_project, visit_quick_filter,
 )
 from proof.observe import services
 from proof.observe.record import Blobs
@@ -49,7 +50,23 @@ def test_android_keeps_one_order_per_search_results_load(
             assert any(initial != sorted(initial) for initial in (source, published)), (source, published)
 
 
-def _visit(release, database, inline, calculation, fn, android_evidence, stage, label):
+@pytest.mark.parametrize("loading", LOADING)
+def test_android_quick_filter_reads_the_hidden_order_when_code_is_cached_or_deferred(
+    android_documents, hq, editor_driver, android_evidence, monkeypatch, loading,
+):
+    from corehq.apps.case_search import utils as case_search
+
+    monkeypatch.setattr(case_search, "CASE_SEARCH_MAX_RESULTS", LIMIT)
+
+    def visit(release, database, stage):
+        label = SOURCE_LABEL if stage == "source" else EDITED_LABEL
+        _visit(release, database, False, FILTER_ORDER, "sleep", android_evidence, stage, label, loading=loading)
+
+    visit_quick_filter(android_documents["hq-search"], editor_driver, services.formplayer(),
+                       android_evidence, loading, visit, web=False)
+
+
+def _visit(release, database, inline, calculation, fn, android_evidence, stage, label, *, loading=None):
     storage = "results:inline" if inline else "results"
     archive = observe.release_archive(release)
     with ZipFile(BytesIO(archive)) as files:
@@ -67,7 +84,8 @@ def _visit(release, database, inline, calculation, fn, android_evidence, stage, 
     try:
         record = observe.app(
             release, blobs, label=f"search-order-{storage}-{stage}", archive=archive, commands=[command],
-            searches=["Clinic", "Visit"], capture_sort_rows=True, search_answers={storage: {"village": "north"}},
+            searches=list(FILTER_TERMS) if loading else ["Clinic", "Visit"], capture_sort_rows=True,
+            search_answers={storage: {"village": "north"}},
             search_fixtures=fixtures,
         )
     except AndroidReaderError as error:
@@ -109,6 +127,21 @@ def _visit(release, database, inline, calculation, fn, android_evidence, stage, 
     names = {row.case_id: row.name for row in database.cases}
     assert sorted(listing["order"]) == MATCHES, listing
     opened = [names[key] for key in listing["order"]]
+    if loading:
+        assert listing["order"] == MATCHES, listing
+        assert [_texts(row) for row in listing["rows"]] == [
+            [names[key], f"code{key[-2:]}"] for key in MATCHES
+        ], listing
+        # AsyncEntity reads the sort text of every field. Only a cache-enabled
+        # detail falls back to the template for an uncached field without a sort.
+        # The fourth ID and Code identify the same row. result-00 missed HQ's cut.
+        matches = listing["searches"]["fuzzyOff"]
+        target = [names["result-04"]]
+        assert matches["result-04"] == ([] if loading == "ordinary" else target), matches
+        assert matches["code04"] == (target if loading == "ordinary" else []), matches
+        assert matches["Clinic"] == ([] if loading == "lazy_load" else opened), matches
+        assert matches["result-00"] == [], matches
+        return
     assert [_texts(row) for row in listing["rows"]] == [[name] for name in opened], listing
     # Lists.sorted opens a second list with fresh keys. Switching back from
     # Name must restore this adapter's initial order, including its draws.
