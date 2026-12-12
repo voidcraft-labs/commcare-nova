@@ -35,6 +35,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { FirstPublishLines } from "@/components/bring-in/FirstPublishLines";
 import {
@@ -149,6 +150,7 @@ import {
 	useAppSettings,
 	useNeedsProjectSearchDestination,
 } from "@/lib/doc/hooks/useAppSettings";
+import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import {
 	CONNECTION_CHECK_FAILED,
 	DRIFT_STOP_EDITOR_LINE,
@@ -204,6 +206,9 @@ import { useInstallationChoiceLabels } from "./localization/useInstallationChoic
 
 type Domain = { name: string; displayName: string };
 type PublishTarget = "hq" | "web" | "mobile";
+
+const noRevisionSubscription = () => () => {};
+const noRevision = () => 0;
 
 const PUBLISH_TARGET_ORDER: readonly PublishTarget[] = ["hq", "web", "mobile"];
 const PUBLISH_TARGET_OPTIONS = {
@@ -392,8 +397,7 @@ function compatibilityTargetDisplayName(
 /** The deployments this app already has, loaded when the dialog opens. */
 type ExistingDeployments =
 	| { type: "idle" }
-	| { type: "loading" }
-	| { type: "ready"; views: readonly DeploymentView[] }
+	| { type: "loading" | "ready"; views: readonly DeploymentView[] }
 	| { type: "error"; message: string };
 
 export function PublishDialogBody({
@@ -727,34 +731,71 @@ export function PublishDialogBody({
 	const [existing, setExisting] = useState<ExistingDeployments>({
 		type: "idle",
 	});
-	useEffect(() => {
-		if (!open || !canUploadToHq) return;
-		let live = true;
-		setExisting({ type: "loading" });
-		/* A rejected Server Action must land in this dialog's own error slot.
-		 * Without the catch it is an unhandled rejection and the panel sits
-		 * on "loading" forever, which reads as "you have published nowhere". */
-		void readDeploymentsAction(getAppId())
-			.then((result) => {
-				if (!live) return;
+	/* First-publish consequences depend on the committed app. A restored
+	 * lookup, for example, can put a worker-data warning back on the card.
+	 * Hold Upload through the save AND the read, including on a peer edit. */
+	const docApi = useBlueprintDocApi();
+	const revision = useSyncExternalStore(
+		reconciler?.reconciler.subscribeCanonicalRevision ?? noRevisionSubscription,
+		reconciler?.reconciler.canonicalRevision ?? noRevision,
+		noRevision,
+	);
+	const recordsGeneration = useRef(0);
+	const reviewedCommands = useRef(0);
+	const loadRecords = useCallback(
+		async (onLoaded?: (views: readonly DeploymentView[]) => void) => {
+			const generation = ++recordsGeneration.current;
+			const { scopeEpoch } = session.getState();
+			const current = () =>
+				generation === recordsGeneration.current &&
+				revision === (reconciler?.reconciler.canonicalRevision() ?? 0) &&
+				session.getState().scopeEpoch === scopeEpoch &&
+				session.getState().accessPhase === "authorized";
+			const commands = docApi.getState().commandQueueRevision;
+			/* A publish that lands during the read still needs the held
+			 * records for other targets and for lists its reply left unread. */
+			setExisting((held) => ({
+				type: "loading",
+				views: "views" in held ? held.views : [],
+			}));
+			try {
+				const saved = await reconciler?.reconciler.waitForHumanSaveBarrier();
+				if (!current()) return;
+				if (saved?.kind !== "saved") {
+					setExisting({
+						type: "error",
+						message:
+							"Nova hasn't finished saving your latest changes. You can try again once they're saved.",
+					});
+					return;
+				}
+				const result = await readDeploymentsAction(getAppId());
+				if (!current()) return;
+				reviewedCommands.current = commands;
 				setExisting(
 					result.success
 						? { type: "ready", views: result.data }
 						: { type: "error", message: result.message },
 				);
-			})
-			.catch(() => {
-				if (!live) return;
+				if (result.success) onLoaded?.(result.data);
+			} catch {
+				if (!current()) return;
 				setExisting({
 					type: "error",
 					message:
 						"Nova couldn't load where this app has been published. Close and reopen to try again.",
 				});
-			});
+			}
+		},
+		[docApi, getAppId, reconciler, revision, session],
+	);
+	useLayoutEffect(() => {
+		if (!open || !canUploadToHq) return;
+		void loadRecords();
 		return () => {
-			live = false;
+			recordsGeneration.current += 1;
 		};
-	}, [open, canUploadToHq, getAppId]);
+	}, [open, canUploadToHq, loadRecords]);
 	/* Which project spaces a CCZ can be made for: the same ledger read, the
 	 * same lines and the same standing of each space the download itself
 	 * answers from, so the dialog never offers a space the download would
@@ -803,10 +844,11 @@ export function PublishDialogBody({
 	const noteDeploymentRecordsChanged = useNoteDeploymentRecordsChanged();
 	const upsertView = useCallback(
 		(next: DeploymentView) => {
+			recordsGeneration.current += 1;
 			setExisting((current) => ({
 				type: "ready",
 				views: upsertDeploymentViews(
-					current.type === "ready" ? current.views : [],
+					"views" in current ? current.views : [],
 					next,
 				),
 			}));
@@ -818,8 +860,9 @@ export function PublishDialogBody({
 	 * held record shows it (`publishedViewToHold`). */
 	const upsertPublishedView = useCallback(
 		(next: PublishedDeploymentView) => {
+			recordsGeneration.current += 1;
 			setExisting((current) => {
-				const views = current.type === "ready" ? current.views : [];
+				const views = "views" in current ? current.views : [];
 				return {
 					type: "ready",
 					views: upsertDeploymentViews(views, publishedViewToHold(views, next)),
@@ -875,29 +918,24 @@ export function PublishDialogBody({
 			settleIfEnded: boolean,
 		) => {
 			const generation = operationGenerationRef.current;
-			void readDeploymentsAction(getAppId())
-				.then((result) => {
-					if (!result.success) return;
-					setExisting({ type: "ready", views: result.data });
-					noteDeploymentRecordsChanged();
-					const view = result.data.find(
-						(candidate) =>
-							candidate.deployment.deployment.server === target.server &&
-							candidate.deployment.deployment.domain === target.domain,
-					);
-					if (
-						settleIfEnded &&
-						operationGenerationRef.current === generation &&
-						view !== undefined &&
-						cardKind(view) === "ended"
-					) {
-						settleStopped(target);
-					}
-				})
-				/* The records on screen stay; the next opening reads them. */
-				.catch(() => {});
+			void loadRecords((views) => {
+				noteDeploymentRecordsChanged();
+				const view = views.find(
+					(candidate) =>
+						candidate.deployment.deployment.server === target.server &&
+						candidate.deployment.deployment.domain === target.domain,
+				);
+				if (
+					settleIfEnded &&
+					operationGenerationRef.current === generation &&
+					view !== undefined &&
+					cardKind(view) === "ended"
+				) {
+					settleStopped(target);
+				}
+			});
 		},
-		[getAppId, noteDeploymentRecordsChanged, settleStopped],
+		[loadRecords, noteDeploymentRecordsChanged, settleStopped],
 	);
 	/* The stop's answer was read on the server after the ending landed, the
 	 * Preview answer included, so it is applied as it came, whichever of it
@@ -1174,9 +1212,16 @@ export function PublishDialogBody({
 		if (
 			!selectedDomain ||
 			!appName.trim() ||
+			existing.type !== "ready" ||
 			!compatibilityAllowsDirectUpload(compatibilityState, selectedDomain)
 		)
 			return;
+		/* A local edit after opening can already have a PUT receipt while
+		 * its stream echo is still on the way. Show the new review first. */
+		if (reviewedCommands.current !== docApi.getState().commandQueueRevision) {
+			void loadRecords();
+			return;
+		}
 		const generation = ++operationGenerationRef.current;
 		const start = session.getState();
 		if (start.accessPhase !== "authorized" || !start.canEdit) return;
@@ -1440,6 +1485,9 @@ export function PublishDialogBody({
 		confirmWebApps,
 		acceptMoves,
 		compatibilityState,
+		docApi,
+		existing.type,
+		loadRecords,
 		loadProjectSpaceCompatibility,
 		selectedDomain,
 		appName,
@@ -1630,6 +1678,7 @@ export function PublishDialogBody({
 	const canUpload =
 		canEdit &&
 		canUploadToHq &&
+		existing.type === "ready" &&
 		!notConfigured &&
 		!!selectedDomain &&
 		!isWorking &&
@@ -2073,7 +2122,9 @@ export function PublishDialogBody({
 								{target === "hq" ? (
 									<>
 										<p className="mt-2 text-sm text-nova-text-secondary">
-											{publishPlanCopy(publishPlan, publishPlanContext)}
+											{existing.type === "error"
+												? existing.message
+												: publishPlanCopy(publishPlan, publishPlanContext)}
 										</p>
 										{publishOverChosen ? (
 											<p className="mt-1 text-sm text-nova-text-secondary">
