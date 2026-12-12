@@ -4,14 +4,26 @@
  * those writes as well as the ones in its own menu. Missing that second
  * destination can pin a select type or turn a calendar day into a moment.
  */
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { runValidation } from "@/lib/commcare/validator/runner";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { dateCoerce, formField, term } from "@/lib/domain/expression";
+import {
+	dateCoerce,
+	eq,
+	formField,
+	literal,
+	term,
+} from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { heldAppOf } from "../../held";
+import { matchingResolver } from "../../identity";
+import { externalIdentityMap } from "../../identityMap";
 import { readHqApp } from "./heldReading";
 
 type Answer = "int" | "single_select" | "text" | "datetime";
@@ -344,6 +356,78 @@ it.each([
 		}
 	},
 );
+
+// The same answer updates the chosen patient and goes on a new doctor or
+// patient. Only the create can save its text beside the doctor's number.
+function visitsWithCreate() {
+	return produce(visits("text", "int"), (draft) => {
+		const note = term(formField(answer));
+		draft.forms[visit].caseOperations?.push({
+			uuid: testUuid("create-from-note"),
+			id: "record",
+			action: "create",
+			target: { kind: "new" },
+			caseType: "doctor",
+			typeChoice: {
+				condition: eq(note, literal("doctor")),
+				otherwise: "patient",
+			},
+			name: note,
+			writes: [{ property, value: note }],
+		});
+	});
+}
+
+it("keeps the parent's choice of case type and the doctor's number through a shared entry", async () => {
+	const original = visitsWithCreate();
+	expect(runValidation(original, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const result = readHqApp(
+		await inputFor(exportedBody(original), {
+			appId: original.appId,
+			held: heldAppOf(original),
+			resolver: matchingResolver(
+				original.appId,
+				externalIdentityMap(original, DERIVED_WIRE_IDENTITY),
+			),
+		}),
+	);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	expect(result.defects).toEqual([]);
+	const doc = result.draft.doc;
+	expect(doc.forms[shared].shadowOf?.form).toBe(visit);
+	expect(
+		doc.forms[visit].caseOperations?.find(({ action }) => action === "create"),
+	).toMatchObject({
+		caseType: "doctor",
+		typeChoice: { otherwise: "patient" },
+		writes: [{ property, value: term(formField(answer)) }],
+	});
+	const typeOf = (type: string) =>
+		doc.caseTypes
+			?.find(({ name }) => name === type)
+			?.properties.find(({ name }) => name === property)?.data_type;
+	expect(typeOf("doctor")).toBe("int");
+	expect(typeOf("patient")).toBe("text");
+});
+
+it("refuses the same answer on a doctor selected by the shared entry", () => {
+	const doc = produce(visitsWithCreate(), (draft) => {
+		const replacement = draft.forms[shared].shadowOf?.selections[0];
+		if (!replacement) throw new Error("The shared entry needs a selection.");
+		replacement.caseType = "doctor";
+		replacement.source = { kind: "choose", module: draft.moduleOrder[1] };
+	});
+	expect(
+		runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
+			({ code }) => code === "FIELD_KIND_PROPERTY_TYPE_MISMATCH",
+		),
+	).toMatchObject([
+		{
+			location: { formUuid: shared, fieldUuid: answer },
+			details: { caseType: "doctor", property, declaredDataType: "int" },
+		},
+	]);
+});
 
 it("keeps a separate list of choices when both entries select a patient", async () => {
 	const result = readHqApp(
