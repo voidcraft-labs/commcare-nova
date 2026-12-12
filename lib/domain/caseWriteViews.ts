@@ -24,7 +24,12 @@ import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import { columnPropertyScope } from "./columnRelation";
 import { isClockKeepingDate } from "./expression/datePattern";
 import { resolveRelationDestination } from "./expression/relationDestination";
-import type { Expression, RelationStep } from "./expression/types";
+import type {
+	Expression,
+	FormCaseEffectRef,
+	FormExpressionSlotRef,
+	RelationStep,
+} from "./expression/types";
 import { formOfField } from "./fieldForm";
 import {
 	type CaseOperation,
@@ -311,6 +316,53 @@ export function formCaseWriteViews(
 		forms.set(formUuid, views);
 	}
 	return views;
+}
+
+/** The expression whose result a subsequent read of an untyped case
+ * name, owner or ID receives. A trimmed sibling or a lookup by ID
+ * supplies its own text instead. Update properties have their own writers. */
+export function rawCaseFacetSlot(
+	uuid: Uuid,
+	source: CaseOperation,
+	facet: FormCaseEffectRef["facet"],
+): FormExpressionSlotRef | undefined {
+	const member = { operationUuid: source.uuid };
+	const base = { entity: "form" as const, uuid, member };
+	const scalar =
+		source.placement?.kind === "save-to-case"
+			? source.placement.createScalars
+			: undefined;
+	switch (facet.role) {
+		case "case-name":
+			if (
+				source.name &&
+				!scalar?.nameFromTrimmedAnswer &&
+				(scalar?.rawName || (source.action === "create" && source.keepNameText))
+			)
+				return { ...base, slot: "case_operation_name" };
+			return;
+		case "owner-id":
+			if (source.owner && scalar?.rawOwner)
+				return { ...base, slot: "case_operation_owner" };
+			return;
+		case "case-type":
+			if (source.typeExpression)
+				return { ...base, slot: "case_operation_type_expression" };
+			return;
+		case "worker-id":
+			if (source.modifiedBy)
+				return { ...base, slot: "case_operation_modified_by" };
+			return;
+		case "link": {
+			const link = source.links?.find((row) => row.identifier === facet.name);
+			if (link?.keepTargetId && link.target?.kind === "expression")
+				return {
+					...base,
+					slot: "case_operation_link_target_expression",
+					member: { ...member, identifier: facet.name },
+				};
+		}
+	}
 }
 
 /** The field a value saves as it is, and whether it saves the file's link. */

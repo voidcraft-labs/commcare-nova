@@ -4906,6 +4906,7 @@ async function checkSignedCaseArithmetic({
 			appId: app,
 			boundCases: [previewCaseChoiceOf(selected)],
 			openedEntryKey: entry,
+			resumedCheckpoint: opened.projection.openingCheckpoint,
 			menuSelections: {},
 			heldEntryValues: opened.projection.resolvedEntries,
 			openingLookup: restoreOpeningLookup(opened.projection.lookup),
@@ -4969,7 +4970,7 @@ async function checkSignedCaseArithmetic({
 			...(create
 				? [
 						{
-							case_id: expect.any(String),
+							case_id: opened.projection.caseCreateIds?.[create.operation.uuid],
 							case_name: create.expectedName,
 							properties: {},
 						},

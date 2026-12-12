@@ -38,7 +38,10 @@ Values a case change reads, the Hidden Values a property calculation uses
 as numeric operands and any calculated Hidden Value that can return a
 number or Boolean, even through a copy. A Boolean and the text `0` can
 both submit `0` while only the Boolean tests false. A Hidden Value copying
-a generated case property can keep a number even when it stores text. A comparison
+a generated case property can keep a number even when it stores text.
+So can a copy through an unformatted case name, owner or link ID.
+`rawCaseFacetSlot` distinguishes these values from calculated text such as
+a trimmed name or the result of looking up a case by ID. A comparison
 alone can need the replayed class. The number `0.0001` and the string `1.0E-4`
 have the same submitted spelling. Only the number equals the numeric
 literal `0.0001` in Core.

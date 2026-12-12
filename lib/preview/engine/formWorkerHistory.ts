@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { BlueprintDoc, Expression, Uuid } from "@/lib/domain";
+import { rawCaseFacetSlot } from "@/lib/domain/caseWriteViews";
 import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
 import {
 	type ExpressionContext,
@@ -127,26 +128,7 @@ export function caseCalculationRoots(
 						const source = doc.forms[formUuid]?.caseOperations?.find(
 							(operation) => operation.uuid === node.operation,
 						);
-						const scalar =
-							source?.placement?.kind === "save-to-case"
-								? source.placement.createScalars
-								: undefined;
-						if (
-							(facet.role === "case-name" &&
-								!scalar?.nameFromTrimmedAnswer &&
-								(scalar?.rawName ||
-									(source?.action === "create" && source.keepNameText))) ||
-							(facet.role === "owner-id" && scalar?.rawOwner) ||
-							(facet.role === "worker-id" && source?.modifiedBy) ||
-							(facet.role === "case-type" && source?.typeExpression) ||
-							(facet.role === "link" &&
-								source?.links?.some(
-									(link) =>
-										link.identifier === facet.name &&
-										link.keepTargetId &&
-										link.target?.kind === "expression",
-								))
-						) {
+						if (source && rawCaseFacetSlot(formUuid, source, facet)) {
 							found = true;
 							return;
 						}
