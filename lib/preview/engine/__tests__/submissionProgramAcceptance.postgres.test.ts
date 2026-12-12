@@ -5225,7 +5225,7 @@ describe("engine → builder → executor acceptance", () => {
 				total_match: "yes",
 				// Only a numeric comparison ignores the extra leading zero.
 				...(answer === "yes" && { chosen_match: "yes" }),
-				ratio: 3,
+				ratio: "3",
 				label: "ID-3.0E9",
 				seen_total: "3.0E9",
 				original: "3000000000",
