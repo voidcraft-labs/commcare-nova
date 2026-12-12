@@ -423,30 +423,49 @@ describe("XPath worker host protocol", () => {
 		expect(worker.terminated).toBe(true);
 	});
 
-	it("rejects a response whose revision metadata does not match", async () => {
-		const controlled = controlledFactory();
-		const runtime = ownedRuntime({ workerFactory: controlled.factory });
-		const result = runtime.request(request());
-		const worker = controlled.workers[0];
-		if (!worker) throw new Error("Expected worker");
-		const sent = evaluateRequest(worker);
-		worker.respond({
-			protocolVersion: XPATH_WORKER_PROTOCOL_VERSION,
-			operation: "evaluate",
-			requestId: sent.requestId,
-			entryKey: sent.entryKey,
-			revision: sent.revision + 1,
-			profile: sent.profile,
-			ok: true,
-			value: "wrong-revision",
-		});
+	it.each(["success", "ambiguous warning"])(
+		"discards the result and reads of a different revision on %s",
+		async (kind) => {
+			const controlled = controlledFactory();
+			const runtime = ownedRuntime({ workerFactory: controlled.factory });
+			const result = runtime.request(request());
+			const worker = controlled.workers[0];
+			if (!worker) throw new Error("Expected worker");
+			const sent = evaluateRequest(worker);
+			const scope = {
+				operation: "evaluate" as const,
+				entryKey: sent.entryKey,
+				revision: sent.revision + 1,
+				profile: sent.profile,
+			};
+			const response = {
+				...scope,
+				protocolVersion: XPATH_WORKER_PROTOCOL_VERSION,
+				requestId: sent.requestId,
+				newCaseBlanks: [[0, "flag"]],
+				observations: [{ name: "random", value: 0.5 }],
+			} as const;
+			worker.respond(
+				kind === "success"
+					? { ...response, ok: true, value: "wrong-revision" }
+					: {
+							...response,
+							ok: false,
+							error: {
+								...scope,
+								code: "evaluation-failed",
+								reason: { phase: "evaluation", kind: "nodeset-cardinality" },
+							},
+						},
+			);
 
-		await expect(result).resolves.toMatchObject({
-			ok: false,
-			error: { code: "protocol-mismatch", revision: 1 },
-		});
-		expect(worker.terminated).toBe(true);
-	});
+			await expect(result).resolves.toEqual({
+				ok: false,
+				error: { ...scope, code: "protocol-mismatch", revision: sent.revision },
+			});
+			expect(worker.terminated).toBe(true);
+		},
+	);
 
 	it("retires the Worker and invokes recovery when it belongs to another build", async () => {
 		const controlled = controlledFactory();

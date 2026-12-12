@@ -1431,14 +1431,15 @@ export class EngineController {
 			) {
 				throw new Error("The XPath evaluation revision was retired.");
 			}
-			if (!result.ok) throw workerFailureError(result);
 			// Blur checks, saved-form descriptions and editor refreshes run in
 			// their own worker world. Only actions replayed by the device can
-			// change which blank properties a later calculation sees.
+			// change which blank properties a later calculation sees. Keep reads
+			// even when an ambiguous custom warning falls back to standard text.
 			if (recordWorkerReadings) {
 				engine.recordCaseBlanks(result.newCaseBlanks);
 				engine.recordWorkerReading(path, source, result.observations);
 			}
+			if (!result.ok) throw workerFailureError(result);
 			if (result.choices !== undefined) return result.choices;
 			if (
 				resultMode === "nodeset-values-or-scalar" &&
@@ -4824,7 +4825,7 @@ export class EngineController {
 				}
 			}
 			if (
-				engine.previewDevice.platform === "android" &&
+				previewPlatformRules(engine.previewDevice.platform).androidAppAnswers &&
 				activeFormRuntimeChanged(
 					documentState,
 					previousDocumentState,

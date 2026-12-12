@@ -4,16 +4,21 @@ import { toBoolean, toNumber, xpathToString } from "./coerce";
 import { type DayNumberEpoch, evaluateInDeviceZone } from "./coreDays";
 import {
 	applyContextualPathStep,
-	binaryOperands,
+	casePath,
+	caseProjection,
+	DeferredCasePath,
 	directExpressionChildren,
+	evaluateArgument,
 	evaluateSyntaxNode,
 	filterCandidates,
 	filterSteps,
 	fixtureComparisonFallback,
+	functionArguments,
 	getBinaryOperands,
 	isInstanceRootFilter,
 	parseAdmittedXPath,
 	planFixtureComparison,
+	type XPathArgument,
 } from "./evaluator";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
 import { prepareOpenJdk17Pattern } from "./javaPatternNamedCharacters";
@@ -22,8 +27,10 @@ import { javaRosaDecryptString, javaRosaEncryptString } from "./javaRosaCrypto";
 import { javaRosaSleep } from "./javaRosaSleep";
 import {
 	applyXPathBinaryOperation,
+	isOrderedComparison,
 	isXPathBinaryOperation,
 	missingXPathBinaryOperand,
+	prepareXPathLeftOperand,
 } from "./operatorSemantics";
 import {
 	isXPathCoreNull,
@@ -130,7 +137,12 @@ async function evaluateAsyncNode(
 			: evaluateAsyncNode(child, source, context, tools);
 	}
 	if (type === "Invoke") {
-		return evaluateAsyncInvoke(node, source, context, tools);
+		return readArgument(
+			await evaluateAsyncInvoke(node, source, context, tools),
+			source,
+			context,
+			tools,
+		);
 	}
 	if (type === "Filtered") {
 		return evaluateAsyncFilter(node, source, context, tools);
@@ -139,6 +151,15 @@ async function evaluateAsyncNode(
 		if (type === "Descendant") {
 			throw new Error("Unsupported XPath descendant axis in JavaRosa: //");
 		}
+		const projection = caseProjection(node, source, context);
+		if (projection)
+			return evaluateAsyncFilter(
+				projection.filtered,
+				source,
+				context,
+				tools,
+				projection.expand,
+			);
 		const expressions = directExpressionChildren(node);
 		const beginsAtRoot = node.firstChild?.type.name === "/";
 		let base: XPathRuntimeValue;
@@ -188,13 +209,19 @@ async function evaluateAsyncNode(
 	if (isXPathBinaryOperation(type)) {
 		const [left, right] = getBinaryOperands(node);
 		if (!left || !right) return missingXPathBinaryOperand(type);
-		const walk = binaryOperands(type, left, right, source, context);
-		let step = walk.next();
-		while (!step.done)
-			step = walk.next(
-				await evaluateAsyncNode(step.value, source, context, tools),
-			);
-		const [leftValue, rightValue] = step.value;
+		const lhs = isOrderedComparison(type)
+			? await evaluateAsyncArgument(left, source, context, tools)
+			: prepareXPathLeftOperand(
+					await evaluateAsyncNode(left, source, context, tools),
+				);
+		const rhs = await evaluateAsyncArgument(right, source, context, tools);
+		const leftValue =
+			lhs instanceof DeferredCasePath
+				? prepareXPathLeftOperand(
+						await evaluateAsyncNode(lhs.path, source, context, tools),
+					)
+				: lhs;
+		const rightValue = await readArgument(rhs, source, context, tools);
 		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
 			applyXPathBinaryOperation(
 				type,
@@ -211,12 +238,40 @@ async function evaluateAsyncNode(
 		: evaluateAsyncNode(first, source, context, tools);
 }
 
+async function evaluateAsyncArgument(
+	node: SyntaxNode,
+	source: string,
+	context: EvalContext,
+	tools: XPathAsyncEvaluationTools,
+): Promise<XPathArgument> {
+	throwIfAborted(tools.signal);
+	if (!containsAsyncFunction(node, source))
+		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
+			evaluateArgument(node, source, context),
+		);
+	if (casePath(node, source, context)) return new DeferredCasePath(node);
+	return node.type.name === "Invoke"
+		? evaluateAsyncInvoke(node, source, context, tools)
+		: evaluateAsyncNode(node, source, context, tools);
+}
+
+function readArgument(
+	value: XPathArgument,
+	source: string,
+	context: EvalContext,
+	tools: XPathAsyncEvaluationTools,
+) {
+	return value instanceof DeferredCasePath
+		? evaluateAsyncNode(value.path, source, context, tools)
+		: value;
+}
+
 async function evaluateAsyncInvoke(
 	node: SyntaxNode,
 	source: string,
 	context: EvalContext,
 	tools: XPathAsyncEvaluationTools,
-): Promise<XPathRuntimeValue> {
+): Promise<XPathArgument> {
 	const nameNode = node.getChild("FunctionName");
 	const name = nameNode ? source.slice(nameNode.from, nameNode.to) : "";
 	const argumentList = node.getChild("ArgumentList");
@@ -231,7 +286,9 @@ async function evaluateAsyncInvoke(
 		)
 			? args[1]
 			: args[2];
-		return selected ? evaluateAsyncNode(selected, source, context, tools) : "";
+		return selected
+			? evaluateAsyncArgument(selected, source, context, tools)
+			: "";
 	}
 	if (name === "cond") {
 		for (let index = 0; index < args.length - 2; index += 2) {
@@ -242,19 +299,21 @@ async function evaluateAsyncInvoke(
 			) {
 				const selected = args[index + 1];
 				return selected
-					? evaluateAsyncNode(selected, source, context, tools)
+					? evaluateAsyncArgument(selected, source, context, tools)
 					: "";
 			}
 		}
 		const fallback = args.at(-1);
-		return fallback ? evaluateAsyncNode(fallback, source, context, tools) : "";
+		return fallback
+			? evaluateAsyncArgument(fallback, source, context, tools)
+			: "";
 	}
 	if (name === "coalesce") {
 		// Core evaluates all arguments once in XPathFuncExpr, then evaluates
 		// candidate arms again inside XpathCoalesceFunc while selecting a result.
 		// The eager pass is observable when a later arm fails or an arm is volatile.
 		for (const arg of args) {
-			await evaluateAsyncNode(arg, source, context, tools);
+			await evaluateAsyncArgument(arg, source, context, tools);
 		}
 		for (const arg of args.slice(0, -1)) {
 			const candidate = await evaluateAsyncNode(arg, source, context, tools);
@@ -269,18 +328,22 @@ async function evaluateAsyncInvoke(
 			}
 		}
 		const fallback = args.at(-1);
-		return fallback ? evaluateAsyncNode(fallback, source, context, tools) : "";
+		return fallback
+			? evaluateAsyncArgument(fallback, source, context, tools)
+			: "";
 	}
 
-	const values: XPathRuntimeValue[] = [];
+	const raw: XPathArgument[] = [];
 	for (const arg of args) {
-		values.push(await evaluateAsyncNode(arg, source, context, tools));
+		raw.push(await evaluateAsyncArgument(arg, source, context, tools));
 	}
 
+	if (name === "depend") return raw[0] ?? "";
 	if (name === "sleep") {
-		if (values.length !== 2) throw new Error("sleep() requires two arguments.");
+		if (raw.length !== 2) throw new Error("sleep() requires two arguments.");
+		const duration = await readArgument(raw[0], source, context, tools);
 		const milliseconds = evaluateInDeviceZone(tools.deviceTimeZone, () =>
-			javaInt32(values[0] ?? Number.NaN, dayNumberEpochOf(context)),
+			javaInt32(duration, dayNumberEpochOf(context)),
 		);
 		if (milliseconds < 0) {
 			throw new Error("Sleep duration must be a nonnegative integer.");
@@ -289,8 +352,15 @@ async function evaluateAsyncInvoke(
 		if (tools.delay) await tools.delay(milliseconds);
 		else await javaRosaSleep(milliseconds, undefined, tools.signal);
 		throwIfAborted(tools.signal);
-		return values[1] ?? "";
+		return raw[1] ?? "";
 	}
+	const walk = functionArguments(name, raw);
+	let step = evaluateInDeviceZone(tools.deviceTimeZone, () => walk.next());
+	while (!step.done) {
+		const value = await evaluateAsyncNode(step.value, source, context, tools);
+		step = evaluateInDeviceZone(tools.deviceTimeZone, () => walk.next(value));
+	}
+	const values = step.value;
 	if (name === "encrypt-string") {
 		requireArity(name, values, 3);
 		throwIfAborted(tools.signal);
@@ -422,6 +492,7 @@ async function evaluateAsyncFilter(
 	source: string,
 	context: EvalContext,
 	tools: XPathAsyncEvaluationTools,
+	project?: (row: XPathNodeSet) => XPathNodeSet,
 ): Promise<XPathNodeSet> {
 	const [baseNode, ...predicates] = filterSteps(node, source, context);
 	const predicate = predicates[0];
@@ -451,7 +522,7 @@ async function evaluateAsyncFilter(
 				throw error;
 		}
 	}
-	const walk = filterCandidates(base, predicates, context);
+	const walk = filterCandidates(base, predicates, context, project);
 	let step = walk.next();
 	while (!step.done)
 		step = walk.next(

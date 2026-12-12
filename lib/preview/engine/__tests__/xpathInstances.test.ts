@@ -200,6 +200,94 @@ it.each([false, true])(
 	},
 );
 
+// StandardCaseReadsRuntimeTest observes the same case tree in Core. A count
+// after the expression distinguishes a delayed read from a skipped one.
+it.each([false, true])(
+	"reads case arguments when the consuming function needs them (async: %s)",
+	async (asyncPath) => {
+		const patients = "instance('casedb')/casedb/case[@case_type='patient']";
+		const count = `count(${patients}/flag)`;
+		const predicate = asyncPath ? "sleep(1, flag != 'yes')" : "flag != 'yes'";
+		const names = `${patients}[${predicate}]/case_name`;
+		const read = async (source: string) => {
+			const instance = caseDatabaseXPathInstance({
+				rows: [row()],
+				indices: [],
+			});
+			const ctx = context(new Map([["casedb", instance]]));
+			const delays: number[] = [];
+			const result = asyncPath
+				? await evaluateAsync(source, ctx, {
+						delay: async (ms) => {
+							delays.push(ms);
+						},
+					})
+				: evaluate(source, ctx);
+			return [result, evaluate(count, ctx), delays];
+		};
+		const once = asyncPath ? [1] : [];
+		for (const path of [
+			names,
+			`cond(false(), '', if(true(), ${names}, ''))`,
+			`depend(${names}, 'given')`,
+			`coalesce('', ${names})`,
+		]) {
+			expect(await read(`concat(${path}, ${count})`), path).toEqual([
+				"Ada0",
+				1,
+				once,
+			]);
+		}
+		for (const name of ["coalesce", "depend"]) {
+			expect(await read(`${name}('given', ${names})`)).toEqual([
+				"given",
+				0,
+				[],
+			]);
+			expect(await read(`${name}('given', count(${names}))`)).toEqual([
+				"given",
+				1,
+				once,
+			]);
+		}
+		expect(await read(`concat(coalesce(${names}, 'given'), ${count})`)).toEqual(
+			["Ada1", 1, once],
+		);
+		expect(await read(`substr('', ${names})`)).toEqual(["", 0, []]);
+		expect(await read(`format-date('', ${names})`)).toEqual(["", 0, []]);
+		const afterFlag = `${patients}[${count}=1][${predicate}]/case_name`;
+		expect(
+			await read(`count(${patients}[concat(flag, ${afterFlag})='Ada'])`),
+		).toEqual([1, 1, once]);
+		expect(
+			await read(`join(${names}, ${patients}[${count}=0]/case_name)`),
+		).toEqual(["Ada", 1, once]);
+		if (asyncPath)
+			expect(await read(`concat(sleep(2, ${names}), ${count})`)).toEqual([
+				"Ada0",
+				1,
+				[2, 1],
+			]);
+	},
+);
+
+it.each([false, true])(
+	"projects a matched row before another row can read its missing child (async: %s)",
+	async (asyncPath) => {
+		const rows = [row(), row({ case_id: "case-2", case_name: "Bea" })];
+		const instance = caseDatabaseXPathInstance({ rows, indices: [] });
+		const ctx = context(new Map([["casedb", instance]]));
+		const patients = "instance('casedb')/casedb/case[@case_type='patient']";
+		const first = asyncPath ? "regex(case_name, 'Ada')" : "case_name = 'Ada'";
+		const later = `count(${patients}[flag != 'yes']) > 0`;
+		const source = `count(${patients}[if(${first}, true(), ${later})]/flag)`;
+		expect(
+			asyncPath ? await evaluateAsync(source, ctx) : evaluate(source, ctx),
+		).toBe(1);
+		expect(evaluate(`count(${patients}/flag)`, ctx)).toBe(2);
+	},
+);
+
 it("reads Android's completed Search results and stops only when the form reaches the missing answers", () => {
 	const results = {
 		totalMatches: 1,

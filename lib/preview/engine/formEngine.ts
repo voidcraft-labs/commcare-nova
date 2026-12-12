@@ -1519,7 +1519,7 @@ export class FormEngine {
 	 * rerun defaults and query-repeat initialization at the wrong time. */
 	entryCheckpoint(continuation?: "same-entry"): FormEngineEntryCheckpoint {
 		const root =
-			continuation === "same-entry" && this.device.platform === "android"
+			continuation === "same-entry" && this.rules.recalculation === "on-change"
 				? this.secondaryInstances.get("casedb")?.root()
 				: undefined;
 		const blanks = root && casePropertyBlanks(root);
@@ -1558,7 +1558,7 @@ export class FormEngine {
 		const blanks = checkpoint.androidCaseBlanks;
 		if (
 			blanks &&
-			this.device.platform === "android" &&
+			this.rules.recalculation === "on-change" &&
 			blanks.entryKey === this.entryKey
 		)
 			this.recordCaseBlanks(blanks.reads);
@@ -1707,10 +1707,15 @@ export class FormEngine {
 				this.stagedWorkerAnswers.delete(path);
 			}
 		}
-		await this.evaluateWorkAsync(
-			this.cascadeWork(paths.map((anchor) => ({ anchor }))),
-			evaluateAsync,
-		);
+		// Formplayer checks the answer's own constraint before Core commits it
+		// and triggers readers of that answer (FormEntryController.answerQuestion).
+		const cascade = () =>
+			this.evaluateWorkAsync(
+				this.cascadeWork(paths.map((anchor) => ({ anchor }))),
+				evaluateAsync,
+			);
+		const checkFirst = this.rules.recalculation === "every-request";
+		if (!checkFirst) await cascade();
 		const updates: EngineStoreState = {};
 		for (const path of paths) {
 			const current = updates[path] ?? this.store.getState()[path];
@@ -1724,6 +1729,7 @@ export class FormEngine {
 			this.recordAcceptedAnswer(updates[path] ?? current, updates);
 		}
 		if (Object.keys(updates).length > 0) this.store.setState(updates);
+		if (checkFirst) await cascade();
 		await this.settleLiveRepeatsAsync(evaluateAsync, beforeInsertion);
 		this.drawAndroidCalendarPickers(this.activeScreenPath);
 		await this.drawAndroidAppsAsync(evaluateAsync);
@@ -2000,10 +2006,15 @@ export class FormEngine {
 		 * Core narrows it. Only paths whose state actually changed are
 		 * included in the update. An answer the platform refused changed
 		 * nothing the form reads. */
-		if (stores) {
-			const affected = this.cascadeWork([{ anchor: path }]);
-			this.evaluateWorkInto(affected, updates);
-		}
+		const cascade =
+			stores && !this.asyncRuntime
+				? this.cascadeWork([{ anchor: path }])
+				: undefined;
+		// As in settleValueChangesAsync, a nonblank Web Apps answer can read
+		// a missing case property in its own constraint before the cascade.
+		const checkFirst =
+			value !== "" && this.rules.recalculation === "every-request";
+		if (cascade && !checkFirst) this.evaluateWorkInto(cascade, updates);
 
 		/* Re-validate the changed field itself. A refused answer's verdict is
 		 * the keypad's own message, which needs no evaluation, so it lands
@@ -2028,6 +2039,7 @@ export class FormEngine {
 
 		if (stores && latestState && !this.asyncRuntime)
 			this.recordAcceptedAnswer(updates[path] ?? latestState, updates);
+		if (cascade && checkFirst) this.evaluateWorkInto(cascade, updates);
 		if (Object.keys(updates).length > 0) {
 			this.store.setState(updates);
 		}
@@ -2121,7 +2133,9 @@ export class FormEngine {
 	removeRepeat(repeatPath: string, index: number): void {
 		const count = this.instance.getRepeatCount(repeatPath);
 		if (!Number.isInteger(index) || index < 0 || index >= count) return;
-		this.beginRequest();
+		// removeRepeatAsync already reloaded the session and will run the
+		// cascade. That reload's case reads belong to this same deletion.
+		if (!this.asyncRuntime) this.beginRequest();
 
 		const currentState = this.store.getState();
 		const updates: EngineStoreState = {};
@@ -2190,6 +2204,7 @@ export class FormEngine {
 			this.store.setState(updates);
 		}
 
+		if (this.asyncRuntime) return;
 		/* Core cascades from the removed row's reference
 		 * (`FormDef.java::deleteRepeat` → `triggerTriggerables(deleteRef)`):
 		 * what reads the repeat runs, narrowed to that place, which now holds
@@ -2229,12 +2244,16 @@ export class FormEngine {
 		);
 	}
 
-	/** The work a request's changes cascade to on either platform, each node
-	 * narrowed to the change as Core narrows it (`TriggerDag.getCascadeWork`). */
+	/** JsonActionUtils returns the entire question tree after an answer or
+	 * deletion. Reading it during the reload could create a blank case child
+	 * before the change runs. Insertion draws it in commitInitialization. */
 	private cascadeWork(
 		changes: readonly CascadeChange[],
 	): ExpressionEvaluationPaths {
-		return this.dag.getCascadeWork(changes, this.repeatCounts);
+		const work = this.dag.getCascadeWork(changes, this.repeatCounts);
+		return this.rules.recalculation === "every-request"
+			? { ...work, presentation: this.presentationWork().presentation }
+			: work;
 	}
 
 	/** Publish what an initialization program left and run the on-demand
@@ -2254,7 +2273,7 @@ export class FormEngine {
 		await this.evaluateWorkAsync(this.presentationWork(), evaluateAsync);
 	}
 
-	/** Every required condition, wording, choice list and validation, and
+	/** Every wording, choice list and validation, and
 	 * every wording a removed reference left resolved. */
 	private presentationWork(): ExpressionEvaluationPaths {
 		const work = this.dag.getPresentationWork(this.repeatCounts);
@@ -3470,7 +3489,10 @@ export class FormEngine {
 	}
 
 	private get deferCasePresentation(): boolean {
-		return this.device.platform === "android" && this.dag.hasCasePresentation;
+		return (
+			this.rules.formScreens === "field-list-or-question" &&
+			this.dag.hasCasePresentation
+		);
 	}
 
 	/** A screen shows its controls plus the enclosing group and repeat
@@ -4880,6 +4902,10 @@ export class FormEngine {
 		let visible = defer && screen ? this.workerRelevantPaths() : undefined;
 		const presentation = new Set<string>();
 		for (;;) {
+			for (const { path, type } of this.dag.triggerables(batch))
+				yield [path, type];
+			if (batch.triggerablesOnly) return;
+			for (const path of batch.presentation ?? []) presentation.add(path);
 			for (const path of batch.values) {
 				const current = state(path);
 				if (
@@ -4889,10 +4915,7 @@ export class FormEngine {
 					)
 				)
 					presentation.add(path);
-				yield [path, "values"];
 			}
-			for (const path of batch.required) yield [path, "required"];
-			for (const path of batch.presentation ?? []) presentation.add(path);
 			if (visible && batch.values.length && Object.keys(updates).length) {
 				// A question can appear under a group whose relevance changed
 				// without any change to the question's own expression.
@@ -4923,7 +4946,7 @@ export class FormEngine {
 			if (!cleared) return;
 			// Finish this unselection's calculations before another list
 			// reads them. Leave later lists in dependency order.
-			batch = this.cascadeWork([{ anchor: cleared }]);
+			batch = this.dag.getCascadeWork([{ anchor: cleared }], this.repeatCounts);
 		}
 	}
 
@@ -5644,6 +5667,8 @@ export class FormEngine {
 	/** Full reset — reinitialize all values, defaults, and expressions. */
 	reset(): void {
 		this.repeatInstanceKeys.clear();
+		this.androidAppInputs.clear();
+		this.resetCaseBlanks();
 		this.startedAt = new Date().toISOString();
 		this.submissionInstanceId = uuidv4();
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
@@ -5826,9 +5851,6 @@ export class FormEngine {
 		updates[row.repeatPath] = { ...current, rowConditions };
 	}
 
-	// Required is metadata: a rule may read the answer or a calculation that
-	// reads that answer without creating a value cycle. Every batch therefore
-	// evaluates values/relevance before required flags.
 	private async evaluateAndCollectAsync(
 		path: string,
 		updates: EngineStoreState,
@@ -5838,7 +5860,7 @@ export class FormEngine {
 	): Promise<void> {
 		const row = this.queryConditionRow(path);
 		if (row !== undefined) {
-			if (phase !== "values") return;
+			if (phase !== "relevant") return;
 			const source = this.dag
 				.getExpressions(row.repeatPath)
 				.find(({ type }) => type === "relevant")?.expr;
@@ -5852,8 +5874,8 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			if (phase !== "values") return;
 			for (const { type, expr } of this.generatedRules(path)) {
+				if (type !== phase) continue;
 				const initialized =
 					type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
 				const result = initialized ?? (await evaluateAsync(expr, path));
@@ -6173,7 +6195,7 @@ export class FormEngine {
 		if (this.asyncRuntime) return;
 		const row = this.queryConditionRow(path);
 		if (row !== undefined) {
-			if (phase !== "values") return;
+			if (phase !== "relevant") return;
 			const source = this.dag
 				.getExpressions(row.repeatPath)
 				.find(({ type }) => type === "relevant")?.expr;
@@ -6187,8 +6209,8 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			if (phase !== "values") return;
 			for (const { type, expr } of this.generatedRules(path)) {
+				if (type !== phase) continue;
 				const initialized =
 					type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
 				const result =
@@ -7162,10 +7184,9 @@ export class FormEngine {
 			);
 		} else
 			yield* this.initializeExpressions(
-				this.dag
-					.getAllPaths(this.repeatCounts)
-					.filter((path) => path.startsWith(`${prefix}/`))
-					.flatMap((path) => this.dag.initializationExpressions(path)),
+				[
+					...this.dag.triggerables(this.dag.getAllWork(this.repeatCounts)),
+				].filter(({ path }) => path.startsWith(`${prefix}/`)),
 				calculated,
 			);
 		// A ready action sets a model repeat's count. Core then creates
@@ -7889,6 +7910,12 @@ export class FormEngine {
 				states[path] = {
 					...published,
 					visible: ran.visible,
+					...this.projectRequired(
+						published.authoredRequired === undefined
+							? undefined
+							: this.findField(path),
+						ran.authoredRequired ?? ran.required,
+					),
 					...(ran.rowConditions === undefined
 						? {}
 						: { rowConditions: ran.rowConditions }),
@@ -8010,15 +8037,14 @@ export class FormEngine {
 		else await this.enterFirstScreenAsync(evaluateAsync);
 	}
 
-	/** Android stops on EVENT_PROMPT_NEW_REPEAT before drawing the next
-	 * question. Leave its case reads to the pager (or App Test) once the
-	 * worker has chosen whether to enter the repeat. */
+	/** FormEntryActivityUIController.showNextView stops on EVENT_PROMPT_NEW_REPEAT
+	 * before building any widget. Even a question with no case-backed wording
+	 * can read cases when WidgetFactory builds its Android app inputs. */
 	private firstScreen() {
 		const pages = this.formScreens();
 		const first = resolveCurrentPage(pages, undefined);
 		if (
 			first &&
-			this.deferCasePresentation &&
 			repeatPromptsBetween(this.repeatPromptPoints(), -1, pages.indexOf(first))
 				.length
 		)
@@ -8121,7 +8147,9 @@ export class FormEngine {
 			else if (this.initializationStates)
 				this.initializationStates[path] = {
 					...(this.initializationStates[path] ?? DEFAULT_ENGINE_STATE),
-					visible: toBoolean(value),
+					...(type === "required"
+						? this.projectRequired(field, toBoolean(value))
+						: { visible: toBoolean(value) }),
 				};
 			calculated.add(`${path}:${type}`);
 		}
@@ -8783,19 +8811,16 @@ function readNumericAnswer(
 	return { ok: true, value: value === 0 ? 0 : value };
 }
 
-/** A repeat's state carrying exactly the given insert refusal. */
-/** Calculations and relevance, required metadata, then on-demand reads. */
+/** Triggerables in bind order within each dependency layer, then on-demand reads. */
 type EvaluationPhase =
-	| "values"
+	| InitializationExpression["type"]
 	| "presentation"
-	| "required"
 	| "caption"
 	| "invitation";
 
 function inPhase(type: string, phase: EvaluationPhase): boolean {
-	if (phase === "required") return type === "required";
-	if (phase === "values") return type === "calculate" || type === "relevant";
 	if (phase === "caption" || phase === "invitation") return type === "output";
+	if (phase !== "presentation") return type === phase;
 	return type === "output" || type === "choices" || type === "validation";
 }
 

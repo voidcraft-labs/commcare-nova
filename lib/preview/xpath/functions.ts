@@ -420,7 +420,7 @@ register("format-date", (args) => {
 });
 
 /** `expandDateSafe`, with Core's conversion refusal in Preview's words. */
-function expandPreviewDate(
+export function expandPreviewDate(
 	value: XPathRuntimeValue,
 	name: "format-date" | "format-date-for-calendar",
 ): XPathDate | null {

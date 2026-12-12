@@ -26,6 +26,7 @@ import { evaluateInIsolatedDeviceZone } from "../xpath/coreDays";
 import {
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
+	XPathNodesetCardinalityError,
 	type XPathRuntimeValue,
 } from "../xpath/runtimeValues";
 import { dayNumberEpochOf } from "../xpath/types";
@@ -341,18 +342,27 @@ async function replaySubmission(
 			deviceTimeZone: zone,
 			delay: () => Promise.resolve(),
 		};
-		const result =
-			typeof mode === "object"
-				? await evaluateChoiceProjection(source, context, mode, tools)
-				: calculationResult(
-						{ nodeset: mode === "nodeset-values-or-scalar" },
-						await evaluateRuntimeAsync(source, context, tools),
-					);
-		if (reading !== undefined && used > 0) {
+		const finishReading = () => {
+			if (reading === undefined || used === 0) return;
 			if (used !== reading.values.length) throw invalid();
 			nextReading++;
+		};
+		try {
+			const result =
+				typeof mode === "object"
+					? await evaluateChoiceProjection(source, context, mode, tools)
+					: calculationResult(
+							{ nodeset: mode === "nodeset-values-or-scalar" },
+							await evaluateRuntimeAsync(source, context, tools),
+						);
+			finishReading();
+			return result;
+		} catch (error) {
+			// A custom warning can recover after using a device reading. Check
+			// the exact sequence before FormEngine handles that failure.
+			if (error instanceof XPathNodesetCardinalityError) finishReading();
+			throw error;
 		}
-		return result;
 	}) as FormEngineAsyncEvaluator;
 	try {
 		await engine.initializeAsync(evaluate);
