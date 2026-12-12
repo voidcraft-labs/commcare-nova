@@ -375,6 +375,7 @@ async function lexical(
 	atom: FixtureReadAtom,
 	row: WorkerChoiceRow,
 	secret: Buffer,
+	id = 0,
 ) {
 	const hash = createHash("sha256"),
 		key = createHmac("sha256", secret);
@@ -403,6 +404,7 @@ async function lexical(
 	}
 	scan(decoder.decode());
 	return {
+		id,
 		bytes,
 		allBlank,
 		hasSpace,
@@ -747,16 +749,21 @@ async function scanChoiceAssignments(
 			seen++;
 			const candidate = await node(row, template);
 			for (let i = 0; i < count; i++) {
-				if (unknown[i]) continue;
 				entries.set(i);
 				const offset = (position - 1) * count + i;
+				if (unknown[i]) {
+					if (entries.possible(candidate)) outcomes[offset] = 1;
+					continue;
+				}
 				try {
 					const counts = sequences[i] ?? [];
 					if (ordered) sequences[i] = counts;
 					if (matches(candidate, counts)) outcomes[offset] = 1;
 				} catch (error) {
-					if (unknownChoiceContext(error)) unknown[i] = 1;
-					else if (fixtureFilterRefused(error)) outcomes[offset] = 2;
+					if (unknownChoiceContext(error)) {
+						unknown[i] = 1;
+						if (entries.possible(candidate)) outcomes[offset] = 1;
+					} else if (fixtureFilterRefused(error)) outcomes[offset] = 2;
 					else throw error;
 				}
 			}
@@ -767,12 +774,13 @@ async function scanChoiceAssignments(
 	const fallback = unknown.includes(1)
 		? choicePopulation(doc, carrier, table, "uncertain")
 		: undefined;
+	const mayFail = fallback?.kind === "during-entry" && fallback.mayFail;
 	return {
 		fallback: fallback && prepareWorkerMembership(fallback, table),
-		mayFail: fallback?.kind === "during-entry" && fallback.mayFail,
+		mayFail,
 		result(field: string | undefined, position: number, index: number) {
-			if (unknown[index]) return "uncertain";
 			const outcome = byOrder.get(field)?.[(position - 1) * count + index];
+			if (unknown[index]) return outcome ? "uncertain" : "uncertain-excluded";
 			return outcome === 2 ? "invalid" : outcome ? "selected" : "excluded";
 		},
 	};
@@ -808,6 +816,7 @@ async function checkWorkerChoicePass(
 	);
 	const entry = entries?.entry;
 	const unverified = new Set<string>();
+	const widenedResults = new Set<string>();
 	const combinations = new Set<string>();
 	let possibleOnly: "limit" | "unverified" | undefined;
 	function rowIssue(
@@ -816,7 +825,11 @@ async function checkWorkerChoicePass(
 		kind: Issue,
 		position: number,
 	) {
-		if (possibleOnly || unverified.has(owner))
+		if (
+			possibleOnly ||
+			unverified.has(owner) ||
+			(role !== "filter" && widenedResults.has(owner))
+		)
 			kind =
 				possibleOnly === "limit" || combinations.has(owner)
 					? "answer-combinations"
@@ -917,6 +930,8 @@ async function checkWorkerChoicePass(
 			)
 				unverified.add(id);
 			if (population.answerCombinations) combinations.add(id);
+			if (population.kind === "fixture-filter" && population.widenedResult)
+				widenedResults.add(id);
 			const reads = [
 				["value", source.valueColumnId],
 				["label", source.labelColumnId],
@@ -1016,18 +1031,16 @@ async function checkWorkerChoicePass(
 				template,
 			));
 		type RowSelector = (typeof selectors)[number];
+		let nextSlot = 0;
 		// Cache only this row and its current collision representative.
-		// Several assignments can select the same streamed slot.
+		// A projection can alternate between occurrences on every
+		// assignment. Each slot belongs to this immutable row reading.
 		const readRow = (row: WorkerChoiceRow) => {
 			const nodes = entries && new Map<RowSelector, XPathNode>();
 			const direct =
 				entries && new Map<RowSelector, Awaited<ReturnType<typeof selected>>>();
 			const checked =
-				entries &&
-				new Map<
-					RowSelector,
-					{ slot: string; value: Awaited<ReturnType<typeof lexical>> }
-				>();
+				entries && new Map<string, Awaited<ReturnType<typeof lexical>>>();
 			return {
 				async choose(
 					selector: RowSelector,
@@ -1046,19 +1059,25 @@ async function checkWorkerChoicePass(
 						direct.set(selector, await selected(row, selector));
 					return direct.get(selector);
 				},
-				async inspect(selector: RowSelector, atom: FixtureReadAtom) {
+				async inspect(atom: FixtureReadAtom) {
 					if (!checked || !atom.slot) return lexical(atom, row, secret);
 					const slot = JSON.stringify(atom.slot);
-					const prior = checked.get(selector);
-					if (prior?.slot === slot) return prior.value;
-					const value = await lexical(atom, row, secret);
-					checked.set(selector, { slot, value });
+					const prior = checked.get(slot);
+					if (prior) return prior;
+					const value = await lexical(atom, row, secret, ++nextSlot);
+					checked.set(slot, value);
 					return value;
 				},
 			};
 		};
 		for (const field of orderFields) {
 			const orderedSelectors = selectors.filter((s) => s.orderField === field);
+			// One finite owner and one saved value per row and assignment.
+			// These identities let us reuse an exact byte comparison even
+			// when the next assignment collides with a different prior row.
+			const count = entries?.count ?? 1;
+			const savedSlots =
+				entries && new Uint32Array(count * (declaredCount ?? 0));
 			let ordinal = 0;
 			for await (const { position, row } of orderedWorkerRows(
 				db,
@@ -1069,26 +1088,24 @@ async function checkWorkerChoicePass(
 			)) {
 				ordinal++;
 				const current = readRow(row);
+				const confirmed = savedSlots && new Set<string>();
 				let reopened:
 					| {
 							position: number;
 							row: WorkerChoiceRow;
 							values: ReturnType<typeof readRow>;
-							pair?: string;
 					  }
 					| undefined;
 				let fallbackMembership:
 					| Promise<ChoiceMembership | undefined>
 					| undefined;
-				for (
-					let assignment = 0;
-					assignment < (entries?.count ?? 1);
-					assignment++
-				) {
+				for (let assignment = 0; assignment < count; assignment++) {
 					const result = scan?.result(field, position, assignment);
+					const uncertainFilter =
+						result === "uncertain" || result === "uncertain-excluded";
 					offences.assignment = assignment;
 					possibleOnly = entries?.set(assignment).possibleOnly;
-					if (result === "uncertain") possibleOnly ??= "unverified";
+					if (uncertainFilter) possibleOnly ??= "unverified";
 					const populations = new Map<
 						ChoicePopulation,
 						ChoiceMembership | undefined
@@ -1106,11 +1123,14 @@ async function checkWorkerChoicePass(
 								if (result === "invalid") {
 									rowIssue(owner, "filter", "invalid-filter-path", position);
 									receipt.update("invalid-filter-path");
-								} else if (result === "uncertain" && scan?.fallback) {
+								} else if (uncertainFilter && scan?.fallback) {
 									if (scan.mayFail)
 										rowIssue(owner, "filter", "filter-unverified", position);
 									fallbackMembership ??= scan.fallback(row, position, template);
-									membership = await fallbackMembership;
+									// A row excluded by a later condition can still
+									// fail an earlier path read.
+									const reached = await fallbackMembership;
+									if (result === "uncertain") membership = reached;
 								} else if (result === "selected") {
 									membership = ["all"];
 								} else if (result !== "excluded") {
@@ -1174,7 +1194,7 @@ async function checkWorkerChoicePass(
 							receipt.update("M");
 							continue;
 						}
-						const value = await current.inspect(selector, atom);
+						const value = await current.inspect(atom);
 						receipt.update(`V${value.digest}`);
 						if (role === "label" && value.allBlank) {
 							rowIssue(owner, role, "blank", position);
@@ -1190,6 +1210,8 @@ async function checkWorkerChoicePass(
 							continue;
 						}
 						if (selector.searchPrompt && !selector.androidSpinner) continue;
+						if (savedSlots)
+							savedSlots[(position - 1) * count + assignment] = value.id;
 						for (const group of membership) {
 							const slot = keyPosition++;
 							if (slot < start) continue;
@@ -1212,56 +1234,62 @@ async function checkWorkerChoicePass(
 									break;
 								}
 								prior = Number(hit.position);
-								if (!entries || !reopened || reopened.position !== prior) {
-									const earlier = await options.reopenRow(prior);
-									reopened = {
-										position: prior,
-										row: earlier,
-										values: readRow(earlier),
-									};
-								}
-								const earlier = reopened.row;
-								const representative = await reopened.values.choose(selector);
-								if (!representative || representative === "ambiguous")
-									throw new Error(
-										"The worker’s lookup rows changed during verification.",
-									);
+								const priorId = savedSlots?.[(prior - 1) * count + assignment];
 								const pair =
-									entries && atom.slot && representative.slot
-										? JSON.stringify([atom.slot, representative.slot])
-										: undefined;
-								if (
-									(!pair || pair !== reopened.pair) &&
-									!(await sameBytes(
-										checkedTokenBytes(atom, row),
-										checkedTokenBytes(representative, earlier),
-									))
-								)
-									continue;
-								reopened.pair = pair;
-								if (typeof group !== "string") {
-									const [previous] =
-										(await (result === "uncertain" && scan?.fallback
-											? scan.fallback
-											: selector.workerMembership)(
-											earlier,
-											prior,
-											template,
-											group.partition,
-										)) ?? [];
-									if (!previous || typeof previous === "string")
+									priorId && value.id ? `${priorId}:${value.id}` : undefined;
+								const compared = pair && confirmed?.has(pair);
+								if (!compared || typeof group !== "string") {
+									if (!entries || !reopened || reopened.position !== prior) {
+										const earlier = await options.reopenRow(prior);
+										reopened = {
+											position: prior,
+											row: earlier,
+											values: readRow(earlier),
+										};
+									}
+									const earlier = reopened.row;
+									const representative = await reopened.values.choose(selector);
+									if (!representative || representative === "ambiguous")
 										throw new Error(
-											"The worker’s lookup choices changed during verification.",
+											"The worker’s lookup rows changed during verification.",
 										);
 									if (
-										!compatibleChoicePrefixes(previous.prefixes, group.prefixes)
+										!compared &&
+										!(await sameBytes(
+											checkedTokenBytes(atom, row),
+											checkedTokenBytes(representative, earlier),
+										))
 									)
 										continue;
-									if (
-										previous.prefixes.every((p, i) => p === group.prefixes[i])
-									)
-										represented = true;
-								} else represented = true;
+									if (pair) confirmed?.add(pair);
+									if (typeof group !== "string") {
+										const [previous] =
+											(await (result === "uncertain" && scan?.fallback
+												? scan.fallback
+												: selector.workerMembership)(
+												earlier,
+												prior,
+												template,
+												group.partition,
+											)) ?? [];
+										if (!previous || typeof previous === "string")
+											throw new Error(
+												"The worker’s lookup choices changed during verification.",
+											);
+										if (
+											!compatibleChoicePrefixes(
+												previous.prefixes,
+												group.prefixes,
+											)
+										)
+											continue;
+										if (
+											previous.prefixes.every((p, i) => p === group.prefixes[i])
+										)
+											represented = true;
+									}
+								}
+								if (typeof group === "string") represented = true;
 								for (const at of [prior, position])
 									rowIssue(
 										owner,

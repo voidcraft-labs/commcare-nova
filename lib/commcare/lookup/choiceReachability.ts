@@ -105,6 +105,9 @@ type ChoiceRowSelection =
 	| {
 			kind: "fixture-filter";
 			predicates: readonly Expression[];
+			/** Substituting a blank prefix can widen the final result,
+			 * but each real prefix still evaluates that column path. */
+			widenedResult?: boolean;
 	  }
 	| {
 			kind: "closed-answers";
@@ -457,7 +460,7 @@ export function choicePopulation(
 			return whenShown({
 				kind: "fixture-filter",
 				predicates: candidate,
-				possibleOnly: blankReachable ? undefined : true,
+				widenedResult: !blankReachable,
 			});
 	}
 	// A pure string transform of form answers has one value throughout an
@@ -1314,9 +1317,61 @@ export function prepareProjectedChoices(
 					fixtures,
 				)
 			: undefined;
+	// A device-sensitive clause cannot change another clause's answer.
+	// Recheck each necessary, non-positional condition against the same
+	// form. A standalone indexed predicate keeps its storage semantics,
+	// whereas a conjunct always runs in the row's own context.
+	let restrictions: ReturnType<typeof fixtureChoiceFilter>[] | undefined;
+	function requiredTests() {
+		const tests: ReturnType<typeof fixtureChoiceFilter>[] = [];
+		const indexed = table.columns.some((column) => column.index === "indexed");
+		const add = (predicate: Expression, storage: boolean) => {
+			if (predicate.kind === "and") {
+				for (const clause of predicate.clauses) add(clause, false);
+			} else if (!predicatesReadFixtureOrder([predicate])) {
+				tests.push(
+					fixtureChoiceFilter(
+						doc,
+						carrier,
+						table,
+						[predicate],
+						entry.projection,
+						fixtures,
+						storage,
+					),
+				);
+			}
+		};
+		const predicates = carrier.source.filter
+			? [simplifyForEmission(carrier.source.filter)]
+			: carrier.predicates;
+		for (const [i, predicate] of predicates.entries()) {
+			// A preceding device-dependent comparison may or may not
+			// leave a later equality eligible for an indexed read.
+			if (i && indexed && (predicate.kind === "eq" || predicate.kind === "neq"))
+				continue;
+			add(predicate, i === 0);
+		}
+		return tests;
+	}
 	return {
 		count,
 		entry,
+		possible(row: XPathNode) {
+			restrictions ??= requiredTests();
+			return restrictions.every((test) => {
+				chargeWork("visit", 1);
+				try {
+					return test(row, entry.context, []);
+				} catch (error) {
+					// Only a definite false excludes a row. The wider
+					// membership check still owns path and input failures.
+					if (unknownChoiceContext(error) || fixtureFilterRefused(error))
+						return true;
+					throw error;
+				}
+			});
+		},
 		set(index: number) {
 			let ordinal = ordinals[index];
 			for (let i = questions.length - 1; i >= 0; i--) {

@@ -45,6 +45,7 @@ import type {
 } from "@/lib/lookup/types";
 import {
 	verifyWorkerChoices,
+	type WorkerChoiceRow,
 	workerChoiceFindings,
 } from "../workerChoiceProof";
 
@@ -815,7 +816,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			rowValue: term(tableColumn(table.id, code.id)),
 			rowLabel: term(tableColumn(table.id, district.id)),
 		};
-		const source = rows.map((row, i) => ({
+		const source: LookupFixtureRow[] = rows.map((row, i) => ({
 			...row,
 			values: { ...row.values, [district.id]: ["IT", "İT", "FR"][i] },
 		}));
@@ -824,7 +825,117 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		expect(await verdicts(doc, table, source)).toMatchObject(unverified);
 		source[1].values[code.id] = "Z";
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+
+		// Only Italian reaches the uncertain comparison. French rows
+		// cannot be admitted by replaying the equality with a different
+		// language. This holds in either evaluation order.
+		const answer = formField(language.uuid);
+		const device = eq(
+			{ kind: "call", fn: "upper-case", args: [term(answer)] },
+			literal("IT"),
+		);
+		const matching = eq(tableColumn(table.id, district.id), answer);
+		const query = village.optionsSource.rows;
+		if (query.kind !== "table-rows")
+			throw new Error("Missing the village query.");
+		source[1].values[code.id] = "X";
+		for (const predicate of [and(matching, device), and(device, matching)]) {
+			query.where = [predicate];
+			for (const [i, row] of source.entries())
+				row.values[district.id] = i < 2 ? "fr" : "it";
+			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+			for (const row of source) row.values[district.id] = "it";
+			expect(await verdicts({ ...doc }, table, source)).toMatchObject(
+				unverified,
+			);
+		}
 	});
+
+	it("reads each alternating external alias and verifies each colliding pair a bounded number of times", async () => {
+		const before = ["first", "second"].map((id) =>
+			f({
+				kind: "single_select",
+				uuid: testUuid(id),
+				id,
+				optionsSource: {
+					kind: "inline",
+					options: Array.from({ length: 100 }, (_, n) => ({
+						uuid: testUuid(`${id}-${n}`),
+						label: proseText(`Choice ${n}`),
+						value: `c${n}`,
+					})),
+				},
+			}),
+		);
+		const { doc, table, rows } = aliases(
+			undefined,
+			"value",
+			undefined,
+			undefined,
+			true,
+			before,
+		);
+		const village = Object.values(doc.fields).find(
+			(field) => field.id === "village",
+		);
+		if (
+			village?.kind !== "single_select" ||
+			village.optionsSource.kind !== "query" ||
+			village.optionsSource.rowValue.kind !== "filtered-nodes"
+		)
+			throw new Error("Missing the saved village alias.");
+		const pickSecond = and(
+			neq(formField(testUuid("first")), literal("c1")),
+			neq(formField(testUuid("second")), literal("c1")),
+			eq(formField(testUuid("preferred-language")), literal("fr")),
+		);
+		village.optionsSource.rowValue.where = [
+			ifExpr(pickSecond, term(literal(2)), term(literal(1))),
+		];
+		expect(runValidation(doc, context(table))).toEqual([]);
+		// The last row duplicates the first row for alias 1 and the
+		// second row for alias 2. The inline values disagree by design.
+		const codes = [
+			["A", "B"],
+			["C", "D"],
+			["A", "D"],
+		];
+		let reads = 0;
+		const source = rows.map<WorkerChoiceRow>((row, i) => ({
+			row,
+			read({ slot }) {
+				if (slot.kind !== "occurrence") return;
+				reads++;
+				const code = codes[i][slot.index];
+				return (async function* () {
+					yield Buffer.from(code);
+				})();
+			},
+		}));
+		let passes = 0;
+		let reopens = 0;
+		const result = await verifyWorkerChoices(
+			doc,
+			table,
+			async function* () {
+				passes++;
+				yield* source;
+			},
+			{
+				workerBinding: "alternating aliases",
+				reopenRow: async (position) => {
+					reopens++;
+					return source[position - 1];
+				},
+			},
+		);
+		expect(result.issues).toMatchObject([
+			{ kind: "duplicate", firstPositions: [1, 2, 3] },
+		]);
+		expect(passes).toBeLessThanOrEqual(3);
+		expect(reopens).toBe(2);
+		expect(reads).toBeLessThanOrEqual(24);
+	}, 30_000);
 
 	it("separates projected codes by answer and bounds reads when a device can change the filter", async () => {
 		const { doc, table, rows, query, language } = manyAliases("value", 3);
@@ -962,6 +1073,20 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 					village.optionsSource.rows.where = [reversed];
 				}
 				expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
+				if (slot === "filter") {
+					const code = table.columns[0].id;
+					rows[1].values[code] = rows[0].values[code];
+					const possible = await verdicts(doc, table, rows);
+					expect(possible).toMatchObject({
+						ordinary: [...unverified.ordinary, ...unverified.ordinary],
+						streamed: [...unverified.streamed, ...unverified.streamed],
+					});
+					for (const details of [possible.details, possible.workerDetails]) {
+						expect(details[0]).toMatchObject({ role: "filter" });
+						expect(details[0]).not.toHaveProperty("columnId");
+						expect(details[1]).toMatchObject({ columnId: code });
+					}
+				}
 			}
 			if (slot === "value") {
 				const target = {

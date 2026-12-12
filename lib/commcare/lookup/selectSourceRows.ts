@@ -80,14 +80,17 @@ interface RowOffence {
 	readonly rowId: string;
 }
 
-function offenceDetails(offences: readonly RowOffence[]): {
+function offenceDetails(
+	offences: readonly RowOffence[],
+	count = offences.length,
+): {
 	offendingRowCount: string;
 	offendingRowPositions: string;
 	offendingRowIds: string;
 } {
 	const reported = offences.slice(0, MAX_REPORTED_POSITIONS);
 	return {
-		offendingRowCount: String(offences.length),
+		offendingRowCount: String(count),
 		offendingRowPositions: reported.map((o) => String(o.position)).join(","),
 		offendingRowIds: reported.map((o) => o.rowId).join(","),
 	};
@@ -642,7 +645,10 @@ function choiceFindingsForEntry(
 	);
 	const fixture = { ...table, rowElementName: table.tag };
 	const needsShape =
-		testRow || carrier.projections || population.kind === "filtered";
+		testRow ||
+		entries?.matches ||
+		carrier.projections ||
+		population.kind === "filtered";
 	const shape = new LookupFixtureShape(indexed.length !== 0);
 	if (needsShape) for (const row of rows) shape.observe(fixture, row);
 	const template = needsShape ? shape.template() : undefined;
@@ -654,6 +660,23 @@ function choiceFindingsForEntry(
 				)
 			: undefined;
 	let positions: Iterable<number> | undefined = memberships?.keys();
+	if (
+		entries?.matches &&
+		(population.kind === "filtered" || population.kind === "during-entry")
+	) {
+		const plain = table.columns.every((c) => c.index === undefined);
+		const possible = [];
+		for (const i of positions ?? rows.keys()) {
+			const node = deviceLookupRowNode(
+				workerFixtureRow(fixture, rows[i]),
+				template,
+				plain,
+				indexed,
+			);
+			if (entries.possible(node)) possible.push(i);
+		}
+		positions = possible;
+	}
 	if (population.kind === "none") positions = [];
 	else if (population.kind === "ordinal" || testRow) {
 		const selected = new Map<number, string[]>();
@@ -818,7 +841,9 @@ function choiceFindingsForEntry(
 		}
 	}
 	const unverified =
-		(population.kind === "during-entry" && !testRow) || population.possibleOnly;
+		(population.kind === "during-entry" && !testRow) ||
+		population.possibleOnly ||
+		(population.kind === "fixture-filter" && population.widenedResult);
 	const findings = lookupChoiceBaseFindings({
 		source: carrier.source,
 		location: carrier.location,
@@ -834,16 +859,20 @@ function choiceFindingsForEntry(
 		valueColumn,
 		labelColumn,
 	});
-	if (
-		population.kind === "during-entry" &&
-		population.mayFail &&
-		!findings.length &&
-		!uncertain.size
-	)
-		return [qualify({ role: "filter" })];
-	if (!(unverified && findings.length) && !uncertain.size) return findings;
 	const result =
 		unverified && findings.length ? [qualify(findings[0].details)] : findings;
+	if (population.kind === "during-entry" && population.mayFail && rows.length)
+		result.unshift(
+			qualify({
+				role: "filter",
+				...offenceDetails(
+					rows
+						.slice(0, MAX_REPORTED_POSITIONS)
+						.map((row, i) => ({ rowId: row.id, position: i + 1 })),
+					rows.length,
+				),
+			}),
+		);
 	for (const [role, limit] of uncertain) {
 		const read =
 			role === "label"
