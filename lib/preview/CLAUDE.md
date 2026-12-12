@@ -1666,18 +1666,31 @@ own can use the same results data with its ordinary calculation.
 In an app that also runs on Android, Web Apps still evaluates Results
 columns in the case query and keeps the chosen row's calculated values
 for Details. A calculation over returned records can have an empty map of
-submitted answers. Android evaluates against the returned records and stops
-if the calculation reaches an unloaded answer. A Results-only calculation
-uses the current response even when no later screen needs a receipt.
+submitted answers. Android evaluates against the returned records without
+the submitted answer instance. A Results-only calculation uses the current
+response even when no later screen needs a receipt.
 When a Search calculation supplies the value, the case query skips the
 ordinary formula. An error in that unused formula cannot block the row.
 When a Results field supplies the implicit order or the worker's chosen
 order, its calculation runs before paging. Web Apps uses the submitted
 answers for both the order and the cell, including the distinction between
-an absent answer and an explicitly blank one. Android evaluates that field
-on each eligible case against the same response. A reached answer read
-stops the list even on a case beyond the current page. Other fields still
-evaluate only for the page. Android reuses a deterministic calculation over
+an absent answer and an explicitly blank one.
+
+On Android, Preview and App Test load every Search calculation in the
+ordinary list on every eligible case before paging (`EntityLoaderHelper`
+and Core's `NodeEntityFactory.getEntity`). Reaching an unloaded answer
+stops the list even in a field outside the order on a later page.
+Supporting cases remain available to calculations without becoming list
+rows. An automatic selection with no list reads no screen fields.
+A visible Results column with caching or deferred loading selects
+`AsyncEntity` for the whole list (`Detail.shouldOptimize`). Then
+`AsyncEntity.evaluateField` and `evaluateSortData` put the unloaded
+answer's error text in that cell and its sort key. Details still use the
+ordinary reader. Only the case store orders the rows. It returns the sort
+fields with the page. Other ordinary fields keep their compact pieces
+until Preview expands the page's cells.
+
+Android reuses a deterministic calculation over
 the same roster once a row reaches it. The values live only for that Search
 response. A filtered case step can read the whole roster, while an unfiltered
 step can bind to the current case. Calls that depend on that case, its

@@ -738,7 +738,6 @@ async function readCaseListPopulation(
 			projectSort: ProjectSearchSort;
 			projectRows: (
 				rows: readonly CaseRowWithCalculated[],
-				instance: SearchResultInstance,
 			) => CaseRowWithCalculated[];
 		}>;
 		keepInstance?: (
@@ -861,12 +860,16 @@ async function readCaseListPopulation(
 					: [],
 			),
 		);
-		const preparePage = retainSearchResult?.preparePage;
+		// An automatic selection reads the datum without opening the list.
+		// A displayed Android list loads its fields even when none supplies
+		// the order, over exactly the IDs the store found eligible.
 		const projection =
-			sorted.size > 0 && preparePage ? await preparePage(sorted) : undefined;
+			!args.datumOrder && retainSearchResult?.preparePage
+				? await retainSearchResult.preparePage(sorted)
+				: undefined;
 		const capture =
-			retainSearchResult?.keepInstance || retainSearchResult?.preparePage
-				? retainSearchResult.keepDetail
+			retainSearchResult?.keepInstance || projection
+				? retainSearchResult?.keepDetail
 					? ("instance-and-offered-primary-ids" as const)
 					: true
 				: retainSearchResult?.keepDetail
@@ -882,15 +885,7 @@ async function readCaseListPopulation(
 			: capture === undefined
 				? await store.querySearchResults(query, groupBy)
 				: await store.querySearchResults(query, groupBy, capture);
-		let rows = found.rows;
-		if (preparePage && rows.length > 0) {
-			if (!found.instance)
-				throw new Error(
-					"The result columns did not receive the captured search.",
-				);
-			const fields = projection ?? (await preparePage(sorted));
-			rows = fields.projectRows(rows, found.instance);
-		}
+		const rows = projection ? projection.projectRows(found.rows) : found.rows;
 		let resultReceipt: string | undefined;
 		let resultDetailReceipt: string | undefined;
 		if (retainSearchResult?.keepInstance) {
