@@ -14658,6 +14658,47 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     return name, declared
 
 
+def _guard_case_type_results(form, case_path, leaf, value, types):
+    """A generated guard repeats its own block's type write and supplies a fallback
+    when that leaf is skipped. Independent calculations retain all possible results."""
+    create = f"{case_path}/create/case_type"
+    update = f"{case_path}/update/case_type"
+    expression = expression_tree(value)
+    if expression and expression[0] == "path":
+        reference = _anchored(expression, leaf)
+        if reference in (["node", create], ["node", update]):
+            return types.get(reference[1])
+
+    independent = _case_type_results(core_xpath_tree(value))
+    choice = _call_of(expression, "if", 3)
+    bind = form.bind(update)
+    if choice is None or update not in types or bind is None or not bind.get("relevant"):
+        return independent
+    test, changed, skipped = choice
+    calculation = expression_tree(bind.get("calculate") or "")
+    if calculation is None or test != expression_tree(bind.get("relevant")):
+        return independent
+    # A calculated type is copied from the main block, a literal is repeated.
+    expected = calculation if calculation[0] == "text" else ["node", update]
+    if _anchored(changed, leaf) != expected:
+        return independent
+    if (skipped[0] == "text" and len(skipped[1]) <= 255 and MENU_PAGE_CASE_TYPE.fullmatch(skipped[1])
+            and skipped[1] not in RESERVED_CASE_TYPES and skipped[1] != "commcare-case-claim"):
+        fallback = {skipped[1]}
+    elif create in types and _anchored(skipped, leaf) == ["node", create]:
+        fallback = types[create]
+    else:
+        return independent
+
+    # Core's XPathIfFunc evaluates only the arm chosen by the test.
+    if test == ["call", "false", []]:
+        return fallback
+    active = types[update]
+    if test == ["call", "true", []]:
+        return active
+    return active | fallback if active is not None and fallback is not None else None
+
+
 def _selected_case_type_writes(form, block, selected):
     """Read the transactions up to this writer in submission order. A create
     can replace an existing case. An authored ID can be the selected one,
@@ -14710,11 +14751,9 @@ def _selected_case_type_writes(form, block, selected):
             leaf = f"{path}/case/{action}/case_type"
             bind = form.bind(leaf)
             value = (bind.get("calculate") or "") if bind is not None else ""
-            # A generated guard may copy its block's create or update type.
-            reference = _anchored(expression_tree(value), leaf) if owner != site else None
             case_path = owner.removesuffix("/@case_id")
-            if reference in (["node", f"{case_path}/create/case_type"], ["node", f"{case_path}/update/case_type"]):
-                types[leaf] = types.get(reference[1])
+            if owner != site:
+                types[leaf] = _guard_case_type_results(form, case_path, leaf, value, types)
             else:
                 types[leaf] = _case_type_results(core_xpath_tree(value))
             # The create, its own update and its guards address one ID even
