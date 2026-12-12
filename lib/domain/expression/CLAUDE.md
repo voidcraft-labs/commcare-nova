@@ -483,7 +483,8 @@ direct Basic calendar-day case write keeps the day in its separate case leaf.
 Inference follows the results an explicitly typed clock calculation can
 return. A fixed `if` or `cond` test excludes unselected branches. A reference
 to another calculated clock that always gives blank stays blank even when
-that field has a display condition. An opening assignment can still supply a
+that field has a display condition. A clock and a day fallback such as
+`today()` agree on the clock bind even before held classes settle. An opening assignment can still supply a
 clock through the field's date-and-time cast. A present
 value such as `now()` or `today()` ends the possible results of `coalesce`,
 including when every reachable result of a conditional is present.

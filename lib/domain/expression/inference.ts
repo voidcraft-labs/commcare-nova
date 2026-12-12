@@ -1427,8 +1427,18 @@ class Inference {
 			),
 		);
 		const opinion = agreedStorageType(typed);
+		// A clock read from another calculated field can already have
+		// a known type while its held class is still settling. When all
+		// nonblank results supply datetime to this bind, a date fallback
+		// such as today() must not give the source the case leaf's day.
+		const clockType =
+			calculatedClock &&
+			opinion === "datetime" &&
+			outputs.every(({ blank, type }) => blank || type === "datetime");
 		return {
-			expressionType: hiddenAssignmentType(site, whole, false),
+			expressionType: clockType
+				? "datetime"
+				: hiddenAssignmentType(site, whole, false),
 			whole,
 			outputs,
 			opinion,
