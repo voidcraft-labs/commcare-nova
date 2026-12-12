@@ -1811,6 +1811,39 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				expect(await verdicts(ownerDoc(), table, source)).toMatchObject(
 					owner === "search" ? unverified : clean,
 				);
+				if (owner === "search") {
+					// Record rules can also spell the leading indexed equality
+					// as a one-value list, even below a logical wrapper.
+					code.wireName = "a";
+					district.wireName = "b";
+					district.index = "indexed";
+					for (const [i, row] of source.entries()) {
+						row.values[code.id] = i === 2 ? "A" : "Z";
+						row.values[district.id] = "fr";
+					}
+					const one: Expression = {
+						kind: "in",
+						left: term(tableColumn(table.id, district.id)),
+						values: [literal("fr")],
+					};
+					const firstTwo: Expression = {
+						kind: "lte",
+						left: { kind: "call", fn: "position", args: [] },
+						right: term(literal(2)),
+					};
+					options.rows.where = [{ kind: "and", clauses: [one] }, firstTwo];
+					expect(await verdicts(searchDoc(), table, source)).toMatchObject({
+						ordinary: [["LOOKUP_SEARCH_ANDROID_DUPLICATE", undefined]],
+						streamed: ["android-spinner-duplicate"],
+					});
+					options.rows.where = [
+						{ ...one, values: [literal("fr"), literal("en")] },
+						firstTwo,
+					];
+					expect(await verdicts(searchDoc(), table, source)).toMatchObject(
+						clean,
+					);
+				}
 			}
 		},
 	);
