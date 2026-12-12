@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 12
+          fetch-depth: 15
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -25,29 +25,21 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Reproduce the reader finding with the actual authoring dialect
+      - name: Read form writes, list conditions and lowered operands
         run: |
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'accepts and preserves' > "$RUNNER_TEMP/dialect" 2>&1; then cat "$RUNNER_TEMP/dialect"; exit 1; fi
-          grep -E ' FAIL |Error:|Tests  |dialect:' "$RUNNER_TEMP/dialect" |cut -c1-455|head -18
-          grep -q 'dialect:round-trip' "$RUNNER_TEMP/dialect"
-      - name: Verify signed calculations
-        if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed multi-select|keeps the server and local opened dates of a signed update'
-      - name: Compare the same signed updates without each correction
+          npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/{comparedPeers,recordSlotReadBack,readExpression.record,folds.withdrawal,temporalLiteralsWork,printCollisions,csqlRead,splitDatetimeComparison.readBack}.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts lib/agent/authoring/__tests__/{queryExpressions,bindings,recordCoercionDialect}.test.ts lib/commcare/xpath/__tests__/expressionAst{,.roundtrip}.test.ts
+      - name: Compare each control before the reader fixes
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          for old in 934907aba94380d15b0f886f7c8bc2130e6a614f fefda2e8947244b677efd13510ee0a8e7e6d0b43; do
-            git restore --source="$old" --worktree -- lib/case-store/sql
-            if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed multi-select' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-            grep -Ei ' FAIL |Error:|Tests  |invalid input|operator does not|jsonb|differ|rejected' "$RUNNER_TEMP/old" |cut -c1-280|head -31
-            grep -q ' FAIL .*signed multi-select' "$RUNNER_TEMP/old"
-          done
+          git restore --worktree --source=33bf992b0eb8bec5f35b0be3d8ad70a0e5124a77 -- lib/agent/authoring/{queryExpressions,bindings}.ts lib/commcare/reader/expressions/{comparedTypes,canonical}.ts
+          if npm test -- --maxWorkers=2 lib/agent/authoring/__tests__/queryExpressions.test.ts lib/commcare/reader/expressions/__tests__/{recordSlotReadBack,comparedPeers}.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'keeps a Whole Number blank|accepts and preserves|code = backup and backup = 1|reads nested Save to Case membership|binds exact choice text' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |dialect:|Error:' "$RUNNER_TEMP/old" |cut -c1-270|head -30
+          grep -q ' FAIL .*comparedPeers' "$RUNNER_TEMP/old"
+          grep -q ' FAIL .*recordSlotReadBack' "$RUNNER_TEMP/old"
+          grep -q ' FAIL .*queryExpressions' "$RUNNER_TEMP/old"
       - if: ${{ !cancelled() }}
         run: |
-          git restore --worktree -- lib/case-store/sql
+          git restore --worktree -- lib
           npm run typecheck

@@ -1357,11 +1357,21 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		if (stored !== undefined) return stored;
 		return { kind: "term", term: term(node) };
 	}
-	/** A selection value: a literal is one choice as written, anything else a
-	 *  value worked out when the condition runs. */
-	function selectionValue(node: Node): ObjectValue {
+	/** As in the form parser, a property is a bare reference and a question
+	 *  is a field expression. The checker requires a multi-select answer. */
+	function selectionSubject(node: Node): ObjectValue {
+		const subject = term(node);
+		if (subject.kind === "prop") return subject;
+		if (subject.kind === "field") return { kind: "term", term: subject };
+		throw new AuthoringInputError(
+			"Choose a multi-select question or a record property.",
+		);
+	}
+	function selectionValue(node: Node, subject: ObjectValue): ObjectValue {
 		if (isCall(node, "server-number")) return term(node);
-		return isLiteralNode(node) ? literal(node) : value(node);
+		if (!isLiteralNode(node)) return value(node);
+		const fixed = literal(node);
+		return fixed.data_type === undefined ? choiceFor(fixed, subject) : fixed;
 	}
 
 	function property(node: Node): ObjectValue {
@@ -1532,12 +1542,16 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			name === "search-selected-all"
 		) {
 			arity(name, args);
+			const subject =
+				name === "search-selected-all"
+					? property(args[0])
+					: selectionSubject(args[0]);
 			return {
 				kind: "multi-select-contains",
 				quantifier: name === "selected-any" ? "any" : "all",
 				...(name === "search-selected-all" && { searchGrouped: true }),
-				property: property(args[0]),
-				values: args.slice(1).map(selectionValue),
+				property: subject,
+				values: args.slice(1).map((node) => selectionValue(node, subject)),
 			};
 		}
 		if (name === "within-distance") {
