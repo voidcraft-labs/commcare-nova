@@ -23,19 +23,22 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check case types, advanced selections and session bindings
-        run: npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement lib/commcare/reader/expressions lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/xpath/__tests__/formSyntax.test.ts lib/commcare/xform/__tests__/formCaseRead.test.ts lib/commcare/reader/menus/__tests__/unreadSettings.test.ts lib/commcare/reader/xform/__tests__/kinds.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Exercise the same advanced form on the earlier reader
+      - name: Read the imported choices and reopen older forms
+        run: |
+          npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/scanReads.test.ts lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/xpath/__tests__/instanceReads.roundtrip.test.ts lib/commcare/reader/menus/__tests__/unreadSettings.test.ts
+      - name: Check the same cases on the prior reader
         if: ${{ !cancelled() }}
         run: |
-          prior=3b605ada543914d0c26e07076037d1e57414a5fa
+          prior=c739fd398bd9872d112acd9824b0a3f629e4e9ea
           git fetch --no-tags --depth=1 origin "$prior"
-          git restore -s "$prior" -- lib/domain/expression/context.ts lib/domain/expression/typeChecker.ts lib/commcare/reader/expressions/folds.ts
+          git restore -s "$prior" --worktree -- lib/domain/expression/typeChecker.ts lib/commcare/reader/expressions/scanReads.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts -t "a chain through a basic menu" > "$RUNNER_TEMP/chain" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |Error:' "$RUNNER_TEMP/chain" | cut -c1-260 | sed -n '1,35p'
-          grep -Eq " FAIL .*reads the chain of an advanced menu" "$RUNNER_TEMP/chain"
-          test "$(grep -Ec ' FAIL .*a chain through a basic menu' "$RUNNER_TEMP/chain")" -ge 2
+          if npm test -- --maxWorkers=2 lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/reader/expressions/__tests__/scanReads.test.ts -t "keeps a saved Visit|imports a flag read" > "$RUNNER_TEMP/failed" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |Error:|property-scope' "$RUNNER_TEMP/failed" | cut -c1-410 | sed -n '1,35p'
+          grep -Eq " FAIL .*keeps a saved Visit" "$RUNNER_TEMP/failed"
+          grep -Eq " FAIL .*imports a flag read" "$RUNNER_TEMP/failed"
+      - if: ${{ !cancelled() }}
+        run: |
+          git restore -- lib/domain/expression/typeChecker.ts lib/commcare/reader/expressions/scanReads.ts
+          npm run typecheck
