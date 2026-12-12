@@ -948,6 +948,9 @@ type ProposedTarget =
 	| { readonly kind: "session"; readonly text: string }
 	| {
 			readonly kind: "expression";
+			/** The Advanced selection that supplies the ID, directly or
+			 * inside the case lookup that checks its type. */
+			readonly selectionTag?: string;
 			/** For an Advanced selection the stored session reference is the case ID. */
 			readonly selectionCaseType?: string;
 			readonly keepTargetId?: true;
@@ -2627,8 +2630,11 @@ function readBlock(
 			earlierCreates,
 			site("case/@case_id", "calculate"),
 		);
+		const selection =
+			target.kind === "session" || target.kind === "expression"
+				? selectionForId(target.text)
+				: undefined;
 		if (target.kind === "session") {
-			const selection = selectionForId(idText);
 			if (
 				selection !== undefined &&
 				(selection !== advanced?.ownSelection ||
@@ -2662,6 +2668,8 @@ function readBlock(
 					};
 			}
 		}
+		if (target.kind === "expression" && selection !== undefined)
+			target = { ...target, selectionTag: selection.tag };
 		const usesRawCaseId = target.kind === "expression" && target.keepTargetId;
 		if (parts.has("close")) {
 			if (targetsWorkerRecord(target))
@@ -6369,11 +6377,13 @@ function answerOf(field: DraftField): Expression | undefined {
 		: term({ kind: "field", uuid: field.uuid });
 }
 
-/** The operation a proposal writes into the draft, its texts as placeholders until the expression stage binds them. */
+/** The operation a proposal writes into the draft. A selected ID already
+ * has an identity. Other texts wait for the expression stage. */
 function operationOf(
 	form: DraftForm,
 	one: ProposedBlock,
 	byPath: ReadonlyMap<string, Uuid>,
+	selections: ReadonlyMap<string, Uuid>,
 	ownerChoice: "absent" | "acting-user",
 	sharedKeys: ReadonlyMap<string, KeyedCaseScope[]>,
 	keyOrigins: ReadonlyMap<string, string>,
@@ -6686,6 +6696,13 @@ function operationOf(
 			...(forEach !== undefined && { forEach }),
 		} as CaseOperation;
 	}
+	// The catalog needs the same selection as the eventual bound expression
+	// to follow a shared entry's replacements. The registered expression
+	// still binds and checks the source in the ordinary expression pass.
+	const selected =
+		one.target.kind === "expression" && one.target.selectionTag !== undefined
+			? selections.get(one.target.selectionTag)
+			: undefined;
 	const target =
 		one.target.kind === "op"
 			? byPath.has(one.target.path)
@@ -6696,7 +6713,16 @@ function operationOf(
 				: one.target.kind === "session"
 					? { kind: "session" as const }
 					: one.target.kind === "expression"
-						? { kind: "expression" as const, expr: placeholder("value") }
+						? {
+								kind: "expression" as const,
+								expr:
+									selected === undefined
+										? placeholder("value")
+										: term({
+												kind: "session-datum",
+												datum: { kind: "form-selection", selection: selected },
+											}),
+							}
 						: undefined;
 	if (target === undefined) return undefined;
 	return {
@@ -6997,12 +7023,16 @@ export function writeSaveToCaseOperations(
 	const reading = READINGS.get(form);
 	if (reading === undefined) return;
 	const byPath = createPaths(form, reading);
+	const selections = new Map<string, Uuid>();
+	for (const [uuid, tag] of Object.entries(form.form.heldSelectionTags ?? {}))
+		selections.set(tag, uuid as Uuid);
 	const operations: CaseOperation[] = [];
 	for (const one of reading.proposals) {
 		const operation = operationOf(
 			form,
 			one,
 			byPath,
+			selections,
 			"absent",
 			sharedKeys,
 			keyOrigins,

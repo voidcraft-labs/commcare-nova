@@ -15,6 +15,7 @@ import { heldAppOf } from "../../held";
 import { readHqApp } from "./heldReading";
 
 type Answer = "int" | "single_select" | "text" | "datetime";
+type Block = "close" | "direct" | "lookup";
 const property = "visit_note";
 const menu = testUuid("patients");
 const visit = testUuid("visit");
@@ -22,11 +23,24 @@ const shared = testUuid("shared-visit");
 const selection = testUuid("selected");
 const answer = testUuid("visit-answer");
 
-function visits(parent: Exclude<Answer, "single_select">, ordinary: Answer) {
+function visits(
+	parent: Exclude<Answer, "single_select">,
+	ordinary: Answer,
+	block?: Block,
+) {
 	const records = (name: string, kind: Answer) => ({
 		name,
 		properties: [
 			{ name: "case_name", label: "Name" },
+			...(block && name === "patient"
+				? [
+						{
+							name: "visit_count",
+							label: "Visit count",
+							data_type: "int" as const,
+						},
+					]
+				: []),
 			{
 				name: property,
 				label: "Visit note",
@@ -112,7 +126,12 @@ function visits(parent: Exclude<Answer, "single_select">, ordinary: Answer) {
 					uuid: testUuid("save-note"),
 					id: "visit",
 					action: "own",
-					writes: [{ property, value: term(formField(answer)) }],
+					writes: [
+						{
+							property: block ? "visit_count" : property,
+							value: term(formField(answer)),
+						},
+					],
 				},
 			];
 			draft.forms[shared].shadowOf = {
@@ -126,6 +145,47 @@ function visits(parent: Exclude<Answer, "single_select">, ordinary: Answer) {
 					},
 				],
 			};
+			if (!block) return;
+			// A close writes to the form's own selection. The other blocks
+			// name the earlier choice, even when both originally picked a patient.
+			if (block !== "close") {
+				const last = testUuid("last-patient");
+				draft.forms[visit].caseSelections?.push({
+					uuid: last,
+					name: "Current patient",
+					tag: "current_patient",
+					caseType: "patient",
+					source: { kind: "choose", module: menu },
+				});
+				draft.forms[shared].shadowOf?.selections.push({
+					kind: "replace",
+					selection: last,
+					caseType: "patient",
+					source: { kind: "choose", module: menu },
+				});
+			}
+			draft.forms[visit].caseOperations?.push({
+				uuid: testUuid("block-note"),
+				id: "again",
+				action: block === "close" ? "close" : "update",
+				caseType: "patient",
+				target:
+					block === "close"
+						? { kind: "session" }
+						: {
+								kind: "expression",
+								expr: term({
+									kind: "session-datum",
+									datum: { kind: "form-selection", selection },
+								}),
+							},
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "again"],
+					...(block === "direct" && { directSelectionId: true as const }),
+				},
+				writes: [{ property, value: term(formField(answer)) }],
+			});
 		},
 	);
 }
@@ -160,6 +220,7 @@ function actions(body: Record<string, unknown>) {
 	return {
 		parent: patients.forms[0].actions.load_update_cases[0],
 		replacement: patients.forms[1].extra_actions.load_update_cases[0],
+		replacements: patients.forms[1].extra_actions.load_update_cases,
 		patient: patients.unique_id,
 		doctor: doctors.unique_id,
 		ordinary: doctors.forms[0].actions.update_case.update,
@@ -217,6 +278,69 @@ it.each([
 				details_module: next.doctor,
 			});
 			expect(next.ordinary[property]?.question_path).toBe("/data/other");
+		}
+	},
+);
+
+it.each([
+	["close", 0, "text"],
+	["direct", 0, "text"],
+	["lookup", 0, "text"],
+	["direct", 1, "single_select"],
+] as const)(
+	"follows a %s Save to Case block when shared choice %i changes",
+	async (block, changed, expected) => {
+		let body = exportedBody(visits("int", "single_select", block));
+		const edited = actions(body);
+		edited.replacements[changed].case_type = "doctor";
+		edited.replacements[changed].details_module = edited.doctor;
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(await inputFor(body));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const doctor = effectiveCaseTypes(doc).find(
+				({ name }) => name === "doctor",
+			);
+			expect(
+				doctor?.properties.find(({ name }) => name === property)?.data_type,
+			).toBe(expected);
+			const parent = Object.values(doc.forms).find(
+				({ name }) => name === "Visit",
+			);
+			const save = parent?.caseOperations?.find(
+				(op) => op.placement?.kind === "save-to-case",
+			);
+			const note = Object.values(doc.fields).find(({ id }) => id === "note");
+			if (!note) throw new Error("The saved answer was lost.");
+			expect(save).toMatchObject({
+				action: block === "close" ? "close" : "update",
+				caseType: "patient",
+				writes: [{ property, value: term(formField(note.uuid)) }],
+			});
+			if (block === "close") expect(save?.target).toEqual({ kind: "session" });
+			else {
+				const first = parent?.caseSelections?.[0];
+				if (!first) throw new Error("The first selected patient was lost.");
+				expect(save?.target).toEqual({
+					kind: "expression",
+					expr: term({
+						kind: "session-datum",
+						datum: { kind: "form-selection", selection: first.uuid },
+					}),
+				});
+				expect(
+					save?.placement?.kind === "save-to-case" &&
+						save.placement.directSelectionId === true,
+				).toBe(block === "direct");
+			}
+			body = exportedBody(doc);
+			const next = actions(body);
+			expect(next.replacements[changed]).toMatchObject({
+				case_type: "doctor",
+				details_module: next.doctor,
+			});
 		}
 	},
 );
