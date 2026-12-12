@@ -36,6 +36,9 @@ LOOKUP = "org.nova.proof.CASE_LOOKUP"
 PATIENTS = ("Ash", "Birch", "Cedar")
 # The order by id differs from both the name and phone orders.
 IDS = ["moment-patient-2", "moment-patient-0", "moment-patient-1"]
+# The registration form saves notes from a Text question. XPathEqExpr.testEquality reads it numerically
+# beside a number. Quoting the literals would send the first two patients to the fallback.
+CONTACT = "if(notes = 1, 'Call', if(notes = 2, 'Write', 'Wait'))"
 
 
 @dataclass(frozen=True)
@@ -107,6 +110,7 @@ def _patients(project, author, comparison):
             ]),
             _column(f"if({condition}, 'After', 'Before')", "Period", useXpathExpression=True),
             _column("if(now() <= today(), 'Today', 'Later')", "Day", useXpathExpression=True),
+            _column(CONTACT, "Contact", useXpathExpression=True),
         ],
         multi_select=False, auto_select=False, filter="now() = today()",
         sort_elements=[{
@@ -137,7 +141,7 @@ def _patients(project, author, comparison):
     # One patient passes even when the new Nova comparison is false, so the action and form stay reachable.
     _details(
         author, app_id, 2, short=[_column("name", "Name")], multi_select=False, auto_select=False,
-        sort_elements=[], filter="phone = '3'", persistCaseContext=True,
+        sort_elements=[], filter=f"{CONTACT} = 'Call'", persistCaseContext=True,
         persistentCaseContextXML=f"if({condition}, 'Follow up', 'First visit')",
     )
     _pages.save_module_attributes(author, app_id, 2, [
@@ -149,8 +153,9 @@ def _patients(project, author, comparison):
     sample = next(case for case in database.cases if case.case_type == "patient")
     # The names sort in the opposite order from the phones.
     return replace(database, cases=tuple(
-        replace(sample, case_id=case_id, name=name, properties=(("phone", phone), ("village", "north")))
-        for case_id, name, phone in zip(IDS, PATIENTS, ("3", "2", "1"), strict=True)
+        replace(sample, case_id=case_id, name=name,
+                properties=(("phone", phone), ("village", "north"), ("notes", notes)))
+        for case_id, name, phone, notes in zip(IDS, PATIENTS, ("3", "2", "1"), ("01", "02", ""), strict=True)
     ))
 
 
@@ -173,6 +178,10 @@ def _stages(project, author, label, comparison=None):
         assert read["kind"] == "read", read.get("findings")
         assert "instant-comparison" not in read["firstPublish"], read["firstPublish"]
         doc = read["held"][0]["found"]
+        if comparison is not None:
+            [patient] = [case for case in doc["caseTypes"] if case["name"] == "patient"]
+            [notes] = [prop for prop in patient["properties"] if prop["name"] == "notes"]
+            assert notes.get("data_type", "text") == "text" and not notes.get("options"), notes
         target = {"appId": app_id, "domain": unit.domain}
         if stage == "first" and comparison is not None:
             menu = doc["moduleOrder"][2]
@@ -196,12 +205,24 @@ def _stages(project, author, label, comparison=None):
         yield stage
 
 
+def _save_case_lists(project, driver, menus):
+    # Project.released rolls its saves back. Save outside that fork so the next Nova read sees HQ's editor output.
+    for menu in menus:
+        saved = pages.fresh_section_save(
+            driver, project.unit, pages.CASE_LIST, project.app_id, project.module_id(menu), unit=project.unit,
+        )
+        assert saved.save and saved.save.status == 200 and not saved.refused, (menu, saved.alerts, saved.unsent)
+
+
 def _check_patients(stage, comparison, modules, *, badges, order, cells, filtered, due, actions, context):
     """The two presentations have different tab fallbacks, but the same case identities and values."""
     holds = comparison.core
     assert badges == (("11", "21") if holds else ("12", "22"))
     assert order == (IDS if holds else IDS[::-1])
-    assert cells == [("Late" if holds else "", "After" if holds else "Before", "Today")] * len(IDS)
+    contact = dict(zip(IDS, ("Call", "Write", "Wait"), strict=True))
+    assert cells == [
+        ("Late" if holds else "", "After" if holds else "Before", "Today", contact[case_id]) for case_id in order
+    ]
     assert sorted(filtered) == (sorted(IDS) if holds else [])
     assert sorted(due) == (sorted(IDS) if stage != "source" and comparison.nova else IDS[:1])
     assert actions == ([ACTION] if holds else [])
@@ -271,10 +292,10 @@ def test_web_apps_keeps_hq_comparisons_beside_a_new_instant_filter(
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         database = _patients(project, author, comparison)
         for stage in _stages(project, author, scenario, comparison):
-            with project.released(
-                formplayer_runner, driver=editor_driver, database=database,
-                saves=tuple((pages.CASE_LIST, project.module_id(menu)) for menu in (0, 1)),
-            ) as release, release.run(f"moments-{scenario}:{stage}"):
+            _save_case_lists(project, editor_driver, (0, 1, 2))
+            with project.released(formplayer_runner, database=database) as release, release.run(
+                f"moments-{scenario}:{stage}"
+            ):
                 web = apps.web(formplayer_runner, release)
                 home = web.navigate()
                 title = "Reviewed" if stage == "later" else "Patients"
@@ -303,7 +324,7 @@ def test_web_apps_keeps_hq_comparisons_beside_a_new_instant_filter(
                 # EntityScreen.getLongDetailList falls back to the whole detail if no tab is visible.
                 [shown] = [detail["title"] for detail in details["details"]]
                 assert shown == (TAB if comparison.core else "Case"), details
-                columns = [patients["headers"].index(header) for header in ("Due", "Period", "Day")]
+                columns = [patients["headers"].index(header) for header in ("Due", "Period", "Day", "Contact")]
                 _check_patients(
                     stage, comparison, release.doc["modules"],
                     badges=(menu["badgeText"], forms["commands"][1]["badgeText"]),
