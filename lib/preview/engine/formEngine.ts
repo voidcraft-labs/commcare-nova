@@ -612,6 +612,11 @@ export interface FormEngineRuntimeOptions {
 	/** Construct only the immutable form world. `initializeAsync` performs the
 	 * structural/default/cascade stages before the controller publishes it. */
 	readonly stagedAsync?: boolean;
+	/** Browser controls see the controller's last publication while the
+	 * worker is still settling an earlier answer. */
+	readonly publishedChoices?: (
+		path: string,
+	) => readonly LookupChoice[] | undefined;
 	/** Real browser form entries can carry the steps the worker performed. */
 	readonly trackWorkerHistory?: boolean;
 	readonly workerWidgetClock?: () => number;
@@ -944,6 +949,7 @@ export class FormEngine {
 	 * opening pass (`beginRequest`), which reads the instance as it was
 	 * before the request. */
 	private stagedValues = new Map<string, string>();
+	private readonly publishedChoices: FormEngineRuntimeOptions["publishedChoices"];
 	private stagedWorkerAnswers = new Map<string, FormWorkerAnswer>();
 	private workerHistoryInputs = new Map<string, string>();
 	private workerActions = 0;
@@ -1115,6 +1121,7 @@ export class FormEngine {
 		this.caseCreateNames = input.caseCreateNames ?? new Set();
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 		this.asyncRuntime = runtimeOptions.stagedAsync === true;
+		this.publishedChoices = runtimeOptions.publishedChoices;
 		this.castZone = runtimeOptions.viewerTimeZone ?? realmTimeZone();
 		this.workerWidgetClock = runtimeOptions.workerWidgetClock;
 		if (this.asyncRuntime && runtimeOptions.trackWorkerHistory) {
@@ -2115,7 +2122,11 @@ export class FormEngine {
 				choicePositions,
 				this.replayShownSinceAnswers
 					? (this.replayShownSinceAnswers.choices.get(path) ?? [])
-					: [current.choices],
+					: [
+							this.publishedChoices
+								? this.publishedChoices(path)
+								: current.choices,
+						],
 			)
 		)
 			return false;

@@ -329,12 +329,15 @@ function insertAction(
 	};
 }
 
-/** The in-process XPath worker, with one evaluation that can be held: the
- * next request after `hold()` waits until it is released, so a test can act
- * while a revision is in flight, as a worker types while a request is out. */
+/** Hold the next evaluation, or wait for a live repeat count after the
+ * answer's choices have settled but before the controller publishes them. */
 function heldWorker() {
 	let next:
-		| { readonly arrived: () => void; readonly release: Promise<void> }
+		| {
+				readonly liveCount: boolean;
+				readonly arrived: () => void;
+				readonly release: Promise<void>;
+		  }
 		| undefined;
 	const workerFactory: XPathWorkerFactory = () => {
 		const worldCache: NonNullable<
@@ -342,8 +345,11 @@ function heldWorker() {
 		> = {};
 		return createInProcessXPathWorkerFactory(async (request, tools) => {
 			const held = next;
-			next = undefined;
-			if (held) {
+			if (
+				held &&
+				(!held.liveCount || request.instances.initializationContext)
+			) {
+				next = undefined;
 				held.arrived();
 				await held.release;
 			}
@@ -352,7 +358,7 @@ function heldWorker() {
 	};
 	return {
 		workerFactory,
-		hold() {
+		hold(liveCount = false) {
 			let arrived = () => {};
 			let release = () => {};
 			const reached = new Promise<void>((resolve) => {
@@ -361,7 +367,7 @@ function heldWorker() {
 			const released = new Promise<void>((resolve) => {
 				release = resolve;
 			});
-			next = { arrived, release: released };
+			next = { liveCount, arrived, release: released };
 			return { reached, release };
 		},
 	};
@@ -3345,14 +3351,16 @@ it("keeps a Web Apps refusal when its warning reads the missing flag", async () 
 
 const webPatient = testUuid("web-patient-position");
 const webPatientPath = "/data/patient";
+const webVisits = testUuid("web-patient-visits");
 
 function webPatientVisit(
 	kind: "single_select" | "multi_select",
 	preselected = false,
 	code: "case_id" | "service_code" = "case_id",
+	lateClick?: "root" | "repeat",
 ) {
 	const filter = testUuid("web-patient-filter");
-	return flagVisit([
+	const [filterQuestion, caption, patient]: FieldSpec[] = [
 		{ kind: "text", id: "filter", uuid: filter },
 		{
 			kind: "text",
@@ -3396,8 +3404,29 @@ function webPatientVisit(
 				rowSort: term({ kind: "prop", property: "case_name" }),
 			},
 		},
-		scoreField,
-	]);
+	];
+	const fields = [filterQuestion, caption];
+	if (lateClick === "repeat")
+		fields.push({
+			kind: "repeat",
+			uuid: webVisits,
+			id: "visits",
+			repeat_mode: "user_controlled",
+			children: [patient],
+		});
+	else fields.push(patient);
+	if (lateClick)
+		fields.push(
+			{ kind: "int", id: "quantity" },
+			{
+				kind: "repeat",
+				id: "extra",
+				repeat_mode: "count_bound",
+				repeat_count: "/data/quantity",
+				children: [{ kind: "text", id: "comment" }],
+			},
+		);
+	return flagVisit([...fields, scoreField]);
 }
 
 it.each(["single_select", "multi_select"] as const)(
@@ -3785,33 +3814,50 @@ it("replays the clicked case row even when a later correction has exactly the sa
 });
 
 it.each([
-	["Bea", "case_id", twoPatients, [0], "patient-2"],
-	["Cora", "service_code", sharedCodes, [1], "A"],
-	["Ada and Cora", "service_code", sharedCodes, [0, 1], "A A"],
+	["Bea", "case_id", twoPatients, [0], "patient-2", undefined],
+	["Cora", "service_code", sharedCodes, [1], "A", undefined],
+	["Ada and Cora", "service_code", sharedCodes, [0, 1], "A A", undefined],
+	["Bea", "case_id", twoPatients, [0], "patient-2", "root"],
+	["Bea", "case_id", twoPatients, [0], "patient-2", "repeat"],
 ] as const)(
-	"checks the Web Apps choices clicked for %s while an earlier answer changes the list",
-	async (patientName, code, opened, positions, value) => {
+	"checks the Web Apps choices clicked for %s while an earlier answer changes the list (#%#)",
+	async (patientName, code, opened, positions, value, lateClick) => {
 		const kind = positions.length > 1 ? "multi_select" : "single_select";
-		const visit = webPatientVisit(kind, false, code);
+		const visit = webPatientVisit(kind, false, code, lateClick);
+		const path =
+			lateClick === "repeat" ? "/data/visits[1]/patient" : webPatientPath;
 		const device = webAppsDevice();
 		const worker = heldWorker();
 		const mutation = await recordEntry(
 			device,
 			async (controller) => {
-				const patient = () => controller.store.getState()[webPatient];
-				const held = worker.hold();
+				if (lateClick === "repeat") {
+					expect(await controller.addRepeatAsync(webVisits)).toBe(0);
+					expect(await controller.addRepeatAsync(webVisits)).toBe(1);
+				}
+				const patient = () =>
+					controller.store.getState()[
+						lateClick === "repeat" ? path : webPatient
+					];
+				const held = worker.hold(lateClick !== undefined);
 				const requests = [controller.setValueAtAsync("/data/filter", "both")];
 				let results: boolean[];
 				try {
-					await held.reached;
+					await expect(
+						Promise.race([held.reached, requests[0]]),
+					).resolves.toBeUndefined();
 					const rows = patient().choices ?? [];
 					const clicked = positions.map((index) => rows[index]);
 					expect(clicked.map(({ label }) => label).join(" and ")).toBe(
 						patientName,
 					);
+					// The engine has Ada at index 0 during the live count read,
+					// but only Bea was offered to the worker.
+					if (lateClick)
+						requests.push(controller.setValueAtAsync(path, "patient-1", [0]));
 					requests.push(
 						controller.setValueAtAsync(
-							webPatientPath,
+							path,
 							choiceWidgetAnswer(rows, clicked, true),
 							caseChoicePositions(rows, clicked, true),
 						),
@@ -3820,7 +3866,7 @@ it.each([
 					held.release();
 					results = await Promise.all(requests);
 				}
-				expect(results).toEqual([true, true]);
+				expect(results).toEqual(lateClick ? [true, false, true] : [true, true]);
 				expect(patient().choices?.map(({ label }) => label)).toEqual(
 					code === "case_id" ? ["Ada", "Bea"] : ["Ada", "Bea", "Cora"],
 				);
@@ -3830,7 +3876,7 @@ it.each([
 					webChoiceRefused: true,
 				});
 				expect((await controller.validateAllAsync()).kind).toBe("invalid");
-				expect(await controller.setValueAtAsync(webPatientPath, "")).toBe(true);
+				expect(await controller.setValueAtAsync(path, "")).toBe(true);
 			},
 			visit,
 			form,
@@ -3855,7 +3901,7 @@ it.each([
 			const clicked = history.actions.findIndex(
 				(action) =>
 					action.kind === "answers" &&
-					action.answers.some((answer) => answer.path === webPatientPath),
+					action.answers.some((answer) => answer.path === path),
 			);
 			expect(history.actions[clicked]).toMatchObject({
 				answers: [{ value, choicePositions: positions }],
