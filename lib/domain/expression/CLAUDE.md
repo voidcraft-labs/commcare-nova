@@ -482,11 +482,17 @@ function. An explicit date-and-time bind preserves a calculated clock, and a
 direct Basic calendar-day case write keeps the day in its separate case leaf.
 Inference follows the results an explicitly typed clock calculation can
 return. A fixed `if` or `cond` test excludes unselected branches. A reference
-to another calculated clock that always gives blank stays blank. A present
+to another calculated clock that always gives blank stays blank even when
+that field has a display condition. An opening assignment can still supply a
+clock through the field's date-and-time cast. A present
 value such as `now()` or `today()` ends the possible results of `coalesce`,
 including when every reachable result of a conditional is present.
 Core evaluates all its arguments first, so a conversion that always fails
-still stops the reading. The calculation keeps all its arguments on export.
+still stops the reading. A failure behind a short-circuited `and` or `or`
+only stops an evaluation that reached it. When a condition is unresolved,
+an invalid conversion in a text result beside a clock keeps the direct
+update's untyped case leaf.
+The calculation keeps all its arguments on export.
 `device-datetime-default(...)` preserves the native cast of an opening
 assignment. It supplies the whole Date and time starting value. The emitter
 prints the argument itself, which the device assigns to the typed answer.
