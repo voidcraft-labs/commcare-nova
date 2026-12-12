@@ -11,7 +11,11 @@ import {
 } from "@/lib/commcare/reader/identity";
 import { entriesAsPrinted } from "@/lib/commcare/reader/identityMap";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { expressionChildren } from "@/lib/domain/expression/children";
+import {
+	type ExpressionChildRole,
+	type ExpressionNode,
+	expressionChildren,
+} from "@/lib/domain/expression/children";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import { type Expression, isExpression } from "@/lib/domain/expression/types";
 import {
@@ -90,6 +94,44 @@ interface Edition {
 	readonly actual: Expression | undefined;
 }
 
+type InScope = (test: Expression) => Expression;
+
+/** Keep the path or row that binds a predicate, even if the predicate
+ * itself must be split. A relative read starts at that step, and a table
+ * column or related case property needs its own row. */
+function predicateScope(
+	parent: ExpressionNode,
+	role: ExpressionChildRole,
+	outer: InScope,
+): InScope {
+	if (role.kind === "form-step-filter" && "filters" in parent)
+		return (test) =>
+			outer({
+				kind: "term",
+				term: { ...parent, filters: [{ step: role.step, where: [test] }] },
+			});
+	if (role.kind !== "operand" && role.kind !== "item") return outer;
+	if (role.slot !== "where") return outer;
+	switch (parent.kind) {
+		case "cases":
+		case "table-rows":
+		case "worker-groups":
+		case "locations":
+		case "filtered-nodes":
+			return (test) => {
+				const where: [Expression] = [test];
+				return outer({ ...parent, where });
+			};
+		case "exists":
+		case "missing":
+		case "count":
+		case "table-lookup":
+			return (test) => outer({ ...parent, where: test });
+		default:
+			return outer;
+	}
+}
+
 /** Compare the same source occurrences under both documents' bindings.
  * A deleted question can make the old slot unprintable in just one of
  * them. Split the source at the same edges on both sides so a lost test
@@ -112,34 +154,44 @@ export function sharesLoweredTest(
 
 	const before: Projection[] = [];
 	const after: Projection[] = [];
-	function collect(value: Expression, former: Expression): boolean {
-		const project = (doc: BlueprintDoc) => {
-			const source = print(doc, value);
-			if (!source) return undefined;
-			const projected = former === value ? source : print(doc, former);
-			return projected && { source, projected };
-		};
-		const left = project(prior.doc);
-		const right = same ? left : project(taken.doc);
-		if (
-			left &&
-			right &&
-			left.projected.instants.length === right.projected.instants.length
-		) {
-			before.push(left);
-			after.push(right);
-			return true;
+	function collect(
+		value: ExpressionNode,
+		former: ExpressionNode,
+		inScope: InScope,
+	): boolean {
+		if (isExpression(value) && isExpression(former)) {
+			const current = inScope(value);
+			const old = value === former ? current : inScope(former);
+			const project = (doc: BlueprintDoc) => {
+				const source = print(doc, current);
+				if (!source) return undefined;
+				const projected = old === current ? source : print(doc, old);
+				return projected && { source, projected };
+			};
+			const left = project(prior.doc);
+			const right = same ? left : project(taken.doc);
+			if (
+				left &&
+				right &&
+				left.projected.instants.length === right.projected.instants.length
+			) {
+				before.push(left);
+				after.push(right);
+				return true;
+			}
 		}
-		// Removing the marker leaves the child edges in place.
+		// Removing the marker leaves the child edges in place. A form path
+		// stores its predicates one edge below the term expression.
 		const children = expressionChildren(former);
 		for (const [index, child] of expressionChildren(value).entries()) {
 			const old = children[index];
-			if (child.kind === "expression" && old.kind === "expression")
-				collect(child.value, old.value);
+			if (child.kind === "relation" || old.kind === "relation") continue;
+			const scope = predicateScope(value, child.role, inScope);
+			collect(child.value, old.value, scope);
 		}
 		return false;
 	}
-	const whole = collect(expression, earlier);
+	const whole = collect(expression, earlier, (value) => value);
 	const adopted = loweredTests(previous, before, whole);
 	if (same || !adopted.size) return adopted.size > 0;
 	const publishing = loweredTests(outgoing, after, whole);

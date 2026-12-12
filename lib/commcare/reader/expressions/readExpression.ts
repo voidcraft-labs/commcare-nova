@@ -1233,9 +1233,10 @@ export function printSlotUnder(
 	}
 }
 
-/** The same slot print, with each comparison captured after resolving its
- * operands in context. A range, membership and switch each emit their tests
- * there too. Only an earlier adoption's review needs this extra work. */
+/** The comparison trace for an earlier adoption's review. Capture each
+ * comparison after resolving its operands in context, including the tests
+ * in a range, membership or switch. Keep validation counts inline for this
+ * trace so the name of a generated calculation cannot hide its predicates. */
 export function printSlotWithComparisons(
 	doc: BlueprintDoc,
 	ref: SlotContextRef,
@@ -1254,7 +1255,7 @@ export function printSlotWithComparisons(
 	try {
 		const text = printSlotWith(doc, ref, expression, naming, NO_OPERATION_IDS, {
 			rewrites: {
-				withhold: new Set(),
+				withhold: new Set(["validation-counts-moved"]),
 				observeComparison(wire, lowered) {
 					(lowered ? instants : other).push(serializeWire(wire, mode).text);
 				},

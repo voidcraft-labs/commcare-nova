@@ -982,7 +982,9 @@ change. New readings keep the incoming operator. When taking later changes,
 check the original and current HQ comparisons against the adopted and
 outgoing expressions at the same slot before carrying the historical
 notice. If a deleted question prevents printing the old condition, compare
-the remaining clauses under each document's own names. Count repeated
+the remaining clauses under each document's own names. Keep each filter
+on the path or row it tests. The review traces validation counts inline
+so it sees the comparisons a generated calculation will run. Count repeated
 comparisons across the whole slot so a test already in HQ cannot take
 over another's warning. A passive refresh preserves the card. A content
 push clears it.

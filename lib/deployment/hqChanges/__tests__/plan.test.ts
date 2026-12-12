@@ -81,6 +81,7 @@ import { advancedSearchInputDef } from "@/lib/domain";
 import {
 	and,
 	between,
+	count,
 	dateAdd,
 	dateCoerce,
 	datetimeLiteral,
@@ -602,13 +603,16 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 				},
 			],
 		});
-		const condition = (relevant: Expression): Mutation => ({
+		const condition = (
+			value: Expression,
+			slot: "relevant" | "validate" = "relevant",
+		): Mutation => ({
 			kind: "updateField",
 			uuid: comment,
 			targetKind: "text",
-			patch: { relevant },
+			patch: slot === "validate" ? { validate: value } : { relevant: value },
 		});
-		return { doc, condition };
+		return { doc, comment, condition };
 	}
 
 	it("keeps a reviewed comparison after removing a question used by a different clause", async () => {
@@ -616,7 +620,7 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 		const { doc, condition } = conditionalComment(
 			f({ uuid: q, kind: "text", id: "q" }),
 		);
-		const test = gt(momentNow(), datetimeLiteral("2020-01-01T00:00:00.000Z"));
+		const test = gt(momentNow(), literal("2020-01-01T00:00:00.000Z"));
 		const other = eq(formField(q), literal("yes"));
 		const source = committed(doc, [
 			condition(and({ ...test, heldCoreComparison: true }, other)),
@@ -654,6 +658,59 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			publishChanges: [],
 		});
 	});
+
+	it.each(["clock", "relative answer", "validation"] as const)(
+		"keeps a reviewed comparison inside a repeat filter after deleting a sibling question (%s)",
+		(kind) => {
+			const q = id("earlier-question");
+			const k = formField(id("repeat-answer"));
+			const { doc, comment, condition } = conditionalComment(
+				f({ uuid: q, kind: "text", id: "q" }),
+				f({
+					kind: "repeat",
+					id: "r",
+					repeat_mode: "user_controlled",
+					children: [f({ uuid: k.uuid, kind: "datetime", id: "k" })],
+				}),
+			);
+			const slot = kind === "validation" ? "validate" : "relevant";
+			const test = gt(
+				kind === "clock" ? momentNow() : { ...k, spelling: "relative" },
+				literal("2020-01-01T00:00:00.000Z"),
+			);
+			const other = eq(formField(q), literal("yes"));
+			const filtered = (predicate: Expression) =>
+				gt(
+					count(term({ ...k, filters: [{ step: k, where: [predicate] }] })),
+					literal(0),
+				);
+			const held = and({ ...test, heldCoreComparison: true }, other);
+			const source = committed(doc, [condition(filtered(held), slot)]);
+			const original = filtered(and(test, other));
+			const prior = committed(doc, [condition(original, slot)]);
+			if (slot === "validate") {
+				// The comparison lives in the generated calculation. The
+				// validation that refers to it has the same name in both apps.
+				expect(
+					printSlotUnder(
+						prior,
+						{ entity: "field", uuid: comment, slot },
+						original,
+						identityLookupWireNaming(),
+					),
+				).toContain("nova_constraint_comment_");
+			}
+			const stillPending = (kept: Expression) => {
+				const local = committed(prior, [
+					condition(filtered(kept), slot),
+					{ kind: "removeField", uuid: q },
+				]);
+				return stillLowersCoreComparison(source, prior, source, local);
+			};
+			expect(stillPending(test)).toBe(true);
+			expect(stillPending({ ...test, kind: "lt" })).toBe(false);
+		},
+	);
 
 	it("tracks a renamed question without transferring a deleted question's warning to it", () => {
 		const start = id("visit-start");
