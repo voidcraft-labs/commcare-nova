@@ -32,7 +32,7 @@ jobs:
         run: |
           prior=69ae83df7890e7fc0ba4aea0bc4469485a58f242
           git fetch --no-tags --depth=1 origin "$prior"
-          git restore -s "$prior" --worktree -- lib/preview/engine/dataInstance.ts lib/domain/expression/typeChecker.ts lib/case-store/postgres/submissionEnvelope.ts
+          git restore -s "$prior" --worktree -- lib/preview/engine/dataInstance.ts lib/domain/expression/typeChecker.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/sql/{compileTerm,compileExpression}.ts
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/preview/engine/__tests__/{evaluateForm,submissionProgramAcceptance.postgres}.test.ts -t 'keeps a mixed sum on a marked|keeps calculated numbers through an App Test JSON checkpoint|reads a generated numeric case property' > "$RUNNER_TEMP/control" 2>&1; then exit 1; fi
@@ -42,5 +42,5 @@ jobs:
           grep -Eq " FAIL .*submissionProgramAcceptance.postgres.test.ts" "$RUNNER_TEMP/control"
       - if: ${{ !cancelled() }}
         run: |
-          git restore -- lib/preview/engine/dataInstance.ts lib/domain/expression/typeChecker.ts lib/case-store/postgres/submissionEnvelope.ts
+          git restore -- lib/preview/engine/dataInstance.ts lib/domain/expression/typeChecker.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/sql/{compileTerm,compileExpression}.ts
           npm run typecheck
