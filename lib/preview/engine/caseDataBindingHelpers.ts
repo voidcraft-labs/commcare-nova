@@ -9,6 +9,7 @@ import {
 	joinDatumOwnerPredicate,
 } from "./completedSearchRequest";
 import { verifySubmissionCaseCalculations } from "./evaluateForm";
+import { caseCalculationRoots } from "./formWorkerHistory";
 import {
 	type CaseCalculationVerification,
 	requireNoCaseCalculations,
@@ -75,6 +76,7 @@ import {
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationGuardKinds } from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
@@ -2533,10 +2535,8 @@ function caseOperationAnswerScopes(
 	ownConditions: readonly Expression[],
 	appendedRoot: readonly Uuid[] | undefined,
 	placements: ReadonlyMap<Uuid, CasePlacement>,
-	consumedFields: ReadonlySet<Uuid>,
-	verifiedClasses:
-		| ReadonlyMap<SubmissionAnswerEntry, "number" | "string">
-		| undefined,
+	calculationRoots: ReadonlySet<Uuid>,
+	verifiedClasses: ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined,
 	hasSignedOpening: boolean,
 	serverEvaluatedAnswers = false,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
@@ -2544,10 +2544,7 @@ function caseOperationAnswerScopes(
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
-		const calculatedClasses = new Map<
-			Uuid,
-			NonNullable<SubmissionAnswerEntry["calculatedClass"]>
-		>();
+		const calculatedClasses = new Map<Uuid, ScalarHeld>();
 		const untypedAnswerClasses = new Map<
 			Uuid,
 			NonNullable<SubmissionAnswerEntry["untypedAnswerClass"]>
@@ -2569,15 +2566,19 @@ function caseOperationAnswerScopes(
 				absent ||
 				typeof value !== "string" ||
 				value === "" ||
-				!consumedFields.has(field)
+				!calculationRoots.has(field)
 			)
 				continue;
 			const authored = fields?.get(field);
 			if (authored?.hiddenValueSource !== "calculate") continue;
-			if (authored.type !== "decimal" && authored.type !== "int") continue;
 			const verified = verifiedClasses?.get(entry);
+			// A text destination cannot tell a numeric branch from a string
+			// with exactly the same spelling. Only the replay or a server
+			// evaluation can supply that class.
 			if (
-				(calculatedClass === "string" || hasSignedOpening) &&
+				(authored.type === "text" ||
+					(calculatedClass !== undefined && calculatedClass !== "number") ||
+					hasSignedOpening) &&
 				!serverEvaluatedAnswers &&
 				verified === undefined
 			)
@@ -2587,7 +2588,12 @@ function caseOperationAnswerScopes(
 			const held = verified ?? calculatedClass;
 			if (
 				held === "string" ||
-				(held === "number" && Number.isFinite(Number(value)))
+				held === "date" ||
+				held === "boolean" ||
+				(held === "number" &&
+					(Number.isFinite(Number(value)) ||
+						((verified !== undefined || serverEvaluatedAnswers) &&
+							(value === "Infinity" || value === "-Infinity"))))
 			)
 				calculatedClasses.set(field, held);
 		}
@@ -3300,7 +3306,7 @@ function* deriveCaseOperationProgram(
 ): Generator<
 	CaseCalculationVerification,
 	BuiltSubmissionOperations,
-	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
+	ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined
 > {
 	const { mutation } = args;
 	const entryUuid = args.projection.formUuid;
@@ -3900,6 +3906,7 @@ function* deriveCaseOperationProgram(
 	const consumedFields = new Set(
 		[...referencedByScope.values()].flatMap((fields) => [...fields]),
 	);
+	const calculationRoots = caseCalculationRoots(doc, formUuid, consumedFields);
 	const verifyOpeningCalculations = args.opening !== undefined;
 	const { scopes, scopeOrder, effectOrder } = caseOperationAnswerScopes(
 		doc,
@@ -3915,7 +3922,7 @@ function* deriveCaseOperationProgram(
 					: [[operation.uuid, physicalPlacement] as const],
 			),
 		),
-		consumedFields,
+		calculationRoots,
 		verifyOpeningCalculations && !args.serverEvaluatedAnswers
 			? yield {
 					doc,
@@ -3923,7 +3930,7 @@ function* deriveCaseOperationProgram(
 					entryUuid,
 					entryKey: mutation.entryKey,
 					answers,
-					consumedFields,
+					calculationRoots,
 					opening: args.opening,
 					searchFrames: args.searchFrames,
 					device: args.device,

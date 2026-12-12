@@ -33,6 +33,12 @@ transaction. Android's narrowed recalculation can keep the total each
 repeat row saw when added. Web Apps can recalculate all rows on its next
 request. The submission uses the state the chosen platform reaches.
 
+`formWorkerHistory.ts::caseCalculationRoots` selects the numeric Hidden
+Values a case change reads and the Hidden Values a property calculation uses
+as numeric operands. This includes a Hidden Value that also writes to a text
+property. The number `0.0001` and the string `1.0E-4` have the same submitted
+spelling. The replayed class decides which operand the calculation reads.
+
 ## Unavailable inline choice answers
 
 Formplayer resolves each selection when it builds the visible question tree.
@@ -269,6 +275,13 @@ whole-number bind, else its long where it is within a billionth of one, else
 the double, and its text is that holding's (`3e9` is `3000000000`, `1e-10` is
 `0`, `2e-9` is `2.0E-9`), never XPath's string of the double, so a Hidden Value
 saved to a text property stores what a device submits.
+
+The form and a Save to Case calculation share `numericAnswer.ts` for Whole
+number and Decimal answers. A Decimal can carry exponent notation. A Text
+answer used in arithmetic instead goes through `xpath/coerce.ts::toNumber`,
+so the same exponent text yields NaN and an untyped case leaf is blank.
+When the form trims a fixed column such as the external ID, its `replace`
+converts that number to the string `NaN` before submitting it.
 
 Calculated/default datetime answers retain the XPath Date's instant, including
 hidden writers whose effective destination is datetime. Both synchronous and
