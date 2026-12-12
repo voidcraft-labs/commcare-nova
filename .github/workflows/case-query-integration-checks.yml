@@ -23,7 +23,7 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check the stored and newly authored bindings
+      - name: Read back both selections in the declared Visit catalog
         run: |
           npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/scanReads.test.ts lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/reader/menus/__tests__/afterSubmit.hqShapes.test.ts lib/commcare/reader/menus/__tests__/unreadSettings.test.ts lib/commcare/reader/expressions/__tests__/readExpression.form.test.ts
       - name: Check the two saved shapes with the previous reader
@@ -35,7 +35,9 @@ jobs:
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=2 lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/reader/expressions/__tests__/readExpression.form.test.ts -t "keeps both saved Visit|keeps the explicit Visit choice" > "$RUNNER_TEMP/failed" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |Error:|property-scope' "$RUNNER_TEMP/failed" | cut -c1-410 | sed -n '1,35p'
+          grep -E ' FAIL |AssertionError|Tests  |Error:|property-scope|form-selection|form-case|datum|case_id' "$RUNNER_TEMP/failed" | cut -c1-410 | sed -n '1,35p'
+          if grep -q 'CASE_LIST_COLUMN_UNKNOWN_FIELD' "$RUNNER_TEMP/failed"; then exit 1; fi
+          grep -q 'property-scope' "$RUNNER_TEMP/failed"
           grep -Eq " FAIL .*keeps both saved Visit" "$RUNNER_TEMP/failed"
           grep -Eq " FAIL .*keeps the explicit Visit choice" "$RUNNER_TEMP/failed"
       - if: ${{ !cancelled() }}
