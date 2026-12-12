@@ -200,6 +200,7 @@ function sortColumn(
 ): SearchSortColumn {
 	const cells: Record<string, SearchSortCell> = Object.create(null);
 	const shared: string[] = [];
+	const longestFirst: number[] = [];
 	for (const id of ids) {
 		const value = read(id);
 		// A lazy branch may reach a new aggregate in a later row. Keep
@@ -210,14 +211,21 @@ function sortColumn(
 				slot.value.length >= 128 &&
 				!shared.includes(slot.value) &&
 				value.includes(slot.value)
-			)
+			) {
+				// A shorter join may occur inside the roster or across the
+				// boundary with a case's own text. Match the whole roster first.
+				// Only reorder the indices: earlier cells already refer to them.
+				longestFirst.push(shared.length);
 				shared.push(slot.value);
+				longestFirst.sort((a, b) => shared[b].length - shared[a].length);
+			}
 		if (!shared.length) {
 			cells[id] = value;
 			continue;
 		}
 		let parts: (number | string)[] = [value];
-		for (const [index, text] of shared.entries())
+		for (const index of longestFirst) {
+			const text = shared[index];
 			parts = parts.flatMap((part): (number | string)[] =>
 				typeof part === "number" || !part.includes(text)
 					? [part]
@@ -225,6 +233,7 @@ function sortColumn(
 							.split(text)
 							.flatMap((piece, i) => (i === 0 ? [piece] : [index, piece])),
 			);
+		}
 		cells[id] = parts.length === 1 ? value : parts;
 	}
 	return { cells, shared };
