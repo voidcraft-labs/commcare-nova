@@ -180,11 +180,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   column's type decides it, and the reading of that publish holds the write
   unmarked (`lib/domain/CLAUDE.md` names the exception). Left: drop the mark
   on the commit path, which holds the table snapshot.
-- **Nova's quote check on a Search field Nova does not guard.** Web Apps runs
-  it and Android ignores it; a reading places it as "not yet"
-  (`lib/commcare/reader/search/index.ts::readToldCheck`). Left: hold it with a
-  mark that makes the publish print the guard and its sentence on that field,
-  with a Web Apps walk.
 
 ## Rules the Step 7 plans follow
 
