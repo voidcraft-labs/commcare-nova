@@ -126,7 +126,7 @@ function hiddenClockBody(
 	calculation: string,
 	question = false,
 	companion?: "child" | "day",
-	blankSource = false,
+	blankSource: boolean | "relevant" = false,
 ) {
 	const doc = buildDoc({
 		...(question && {
@@ -169,7 +169,12 @@ function hiddenClockBody(
 											kind: "hidden",
 											id: "empty",
 											answerType: "datetime",
-											calculate: term(literal("")),
+											...(blankSource === "relevant"
+												? {
+														calculate: "concat('', '')",
+														relevant: "#form/note != ''",
+													}
+												: { calculate: term(literal("")) }),
 											caseWrite: { caseType: "patient", property: "empty_day" },
 										}),
 									]
@@ -281,6 +286,7 @@ it.each([
 	"if(1 = 1, now(), /data/note)",
 	"if('yes' = 'yes', now(), concat('unused', date('soon')))",
 	"if('yes' != 'yes', /data/note, now())",
+	"if(/data/note = 'clock', now(), date('soon'))",
 	"coalesce(/data/empty, now())",
 	"cond(0, /data/note, not(false()), now(), /data/note)",
 ])(
@@ -315,6 +321,119 @@ it.each([
 			expect(update(body.modules, 1).seen_on?.question_path).toBe(
 				"/data/observed",
 			);
+		}
+	},
+);
+
+it.each(["relevant", "default", "preload"])(
+	"keeps a day read from a blank calculation with %s",
+	async (start) => {
+		const calculation = "coalesce(/data/empty, now())";
+		let body = hiddenClockBody(
+			calculation,
+			false,
+			"day",
+			start === "relevant" ? "relevant" : true,
+		);
+		const first = (body.modules as Modules)[0].forms[0];
+		if (start === "preload")
+			first.actions.case_preload.preload["/data/empty"] = "prior_moment";
+		if (start === "default")
+			(body._attachments as Record<string, string>)[`${first.unique_id}.xml`] =
+				source(body).replace(
+					"</model>",
+					'<setvalue event="xforms-ready" ref="/data/empty" value="now()"/></model>',
+				);
+		expect(Object.keys(update(body.modules))[0]).toBe("empty_day");
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const empty = Object.values(doc.fields).find(({ id }) => id === "empty");
+			const seen = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (empty?.kind !== "hidden" || seen?.kind !== "hidden")
+				throw new Error("Both calculated clocks must survive the reading.");
+			const facts = inferExpressionTypes(doc);
+			if (start === "relevant") expect(empty.relevant).toBeDefined();
+			else {
+				expect(facts.hiddenHeld.get(empty.uuid)).toBe("date");
+				if (start === "default")
+					expect(empty.default_value).toMatchObject({ kind: "now" });
+				else
+					expect(
+						doc.forms[doc.formOrder[doc.moduleOrder[0]][0]].openingAssignments,
+					).toMatchObject([{ field: empty.uuid, property: "prior_moment" }]);
+			}
+			expect(facts.hiddenHeld.get(seen.uuid)).toBe("date");
+			expect(facts.hiddenTypes.get(seen.uuid)).toBe("datetime");
+			expect(facts.propertyTypes.get("patient")?.get("seen_on")?.type).toBe(
+				"date",
+			);
+			body = exportedBody(doc);
+			const xml = source(body).replaceAll("&apos;", "'");
+			expect(xml).toContain(
+				start === "relevant" ? `calculate="concat('', '')"` : `calculate="''"`,
+			);
+			expect(xml).toContain(`calculate="${calculation}"`);
+			expect(update(body.modules)).toMatchObject({
+				empty_day: { question_path: "/data/empty" },
+				seen_on: { question_path: "/data/seen" },
+			});
+			expect(update(body.modules, 1).seen_on?.question_path).toBe(
+				"/data/observed",
+			);
+		}
+	},
+);
+
+it.each([
+	["if(1 + 1 = 2, now(), concat('unused', date('soon')))", undefined],
+	["if(1 + 1 = 2, now(), concat('unused', date('soon')))", "day"],
+	["cond(/data/note = 'skip', concat('unused', date('soon')), now())", "day"],
+	[
+		"if(/data/note = 'skip' or string(date('soon')) = 'never', now(), /data/note)",
+		"day",
+	],
+	[
+		"cond(/data/note = 'skip' and string(date('soon')) = 'never', /data/note, now())",
+		"day",
+	],
+] as const)(
+	"keeps the untyped leaf for unresolved clock and text branches in %s with companion %s",
+	async (calculation, companion) => {
+		let body = hiddenClockBody(calculation, false, companion);
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
+			expect(clock.answerType).toBe("datetime");
+			const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+			expect(form.caseOperations?.[0].writes).toEqual([
+				{
+					property: "seen_on",
+					value: term(formField(clock.uuid)),
+					untypedAnswer: true,
+				},
+			]);
+			expect(effectiveCaseTypes(doc)[0]?.properties).toContainEqual(
+				expect.objectContaining({ name: "seen_on", data_type: "text" }),
+			);
+			body = exportedBody(doc);
+			expect(source(body).replaceAll("&apos;", "'")).toContain(
+				`calculate="${calculation}"`,
+			);
+			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+			if (companion)
+				expect(update(body.modules, 1).seen_on?.question_path).toBe(
+					"/data/observed",
+				);
+			expect(source(body)).not.toContain("nova_datetime_seen");
 		}
 	},
 );
@@ -636,6 +755,12 @@ it.each([
 	"coalesce(false(), date('soon'))",
 	"coalesce('', now(), date('soon'))",
 	"if('yes' != 'yes', now(), concat('used', date('soon')))",
+	"if(/data/note = 'clock', date('soon'), concat('used', date('soon')))",
+	"cond(/data/note = 'clock', concat('used', date('soon')), date('soon'))",
+	"coalesce(now(), concat('used', date('soon')))",
+	"if(true() and string(date('soon')) = 'never', now(), /data/note)",
+	"if(/data/note = 'skip' or string(date('soon')) = 'never', date('soon'), now())",
+	"cond(/data/note = 'skip' and string(date('soon')) = 'never', now(), date('soon'))",
 ])(
 	"keeps the native invalid-date finding when %s evaluates that argument",
 	async (expression) => {

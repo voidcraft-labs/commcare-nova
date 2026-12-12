@@ -743,6 +743,8 @@ class Inference {
 	/** Every field whose starting value is a property's value, by the
 	 * property's key. */
 	private readonly preloadReaders = new Map<string, Field[]>();
+	/** The fields that can receive an opening answer outside default_value. */
+	private readonly openingAssignments = new Set<Uuid>();
 	/** Every written property, by key, with its case type and name. */
 	private readonly written = new Map<
 		string,
@@ -962,6 +964,7 @@ class Inference {
 		// answer class, so its field reads that property too.
 		for (const form of Object.values(doc.forms)) {
 			for (const assignment of form.openingAssignments ?? []) {
+				this.openingAssignments.add(assignment.field);
 				const field = doc.fields[assignment.field];
 				const caseType = openingAssignmentPropertyType(
 					doc,
@@ -1300,15 +1303,24 @@ class Inference {
 
 	/** Recalculate clears a node whose calculation returns the empty
 	 * string. A later clock reads a blank there, whatever type that
-	 * node's own case destination gave it. Follow only whole calculated
-	 * answers, and require every reachable result to be blank. */
+	 * node's own case destination gave it. Relevance can suppress a
+	 * blank answer, but cannot supply a value. The restrictions on an
+	 * implicit day write (directHiddenDayWriter) do not apply to reads. */
 	private readonly blankClocks = new Map<Uuid, boolean>();
+	private hasOpeningAnswer(field: HiddenField): boolean {
+		return (
+			field.default_value !== undefined ||
+			this.openingAssignments.has(field.uuid)
+		);
+	}
+
 	private blankClockOutput(output: Expression): boolean {
 		if (fixedChoiceText(output) === "") return true;
 		const field = writerOfValue(this.doc, output);
 		if (
 			field?.kind !== "hidden" ||
-			!keepsHiddenClock(field) ||
+			field.answerType !== "datetime" ||
+			this.hasOpeningAnswer(field) ||
 			!isExpression(field.calculate)
 		)
 			return false;
@@ -1398,10 +1410,16 @@ class Inference {
 		// The full calculation is still checked and emitted. If every
 		// possible answer is a Date or blank, the typed node keeps the
 		// clock even when a branch Core cannot return would give text.
+		// Even an always-blank calculation can be read after a setvalue.
+		// SetValueAction casts through DateTimeData on an explicit clock.
+		const openingClock: NodeType | undefined =
+			calculatedClock && this.hasOpeningAnswer(site.field)
+				? { data: "datetime", held: "date" }
+				: undefined;
 		const whole =
 			calculatedClock &&
 			outputs.every(({ blank, node }) => blank || scalarHeldOf(node) === "date")
-				? outputs.find(({ blank }) => !blank)?.node
+				? (outputs.find(({ blank }) => !blank)?.node ?? openingClock)
 				: typeOf(expression, ctx);
 		const typed = new Set(
 			outputs.flatMap((output) =>
