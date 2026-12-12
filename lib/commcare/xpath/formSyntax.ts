@@ -64,6 +64,58 @@ export function anyNameTest(node: FormSyntax): boolean {
 	return node.kind === "name" && node.wildcard && node.name === "*";
 }
 
+/** Equalities guaranteed by a row's predicates. Grouping either operand
+ * does not change the test. An equality inside an alternative, another
+ * query or a function does not identify this row. Keep the original test
+ * for the binder, including its operand order and source positions. Only
+ * form queries of the device's cases admit grouped identity operands. */
+export function caseRowIdentities(
+	predicates: readonly FormSyntax[],
+	groupedOperands: boolean,
+	checkOperand?: (node: FormSyntax) => void,
+) {
+	const found: (
+		| { test: FormSyntax; caseType: string }
+		| { test: FormSyntax; key: FormSyntax; attribute: FormSyntax }
+	)[] = [];
+	const ungroup = (node: FormSyntax) => {
+		while (node.kind === "group") node = node.value;
+		return node;
+	};
+	const collect = (node: FormSyntax): void => {
+		const test = ungroup(node);
+		if (test.kind !== "binary") return;
+		if (test.op === "and") {
+			collect(test.left);
+			collect(test.right);
+			return;
+		}
+		if (test.op !== "=") return;
+		// A non-identity equality must still pass the binder's named-step
+		// checks. In particular * cannot stand for a property comparison.
+		checkOperand?.(ungroup(test.left));
+		checkOperand?.(ungroup(test.right));
+		const left = groupedOperands ? ungroup(test.left) : test.left;
+		const right = groupedOperands ? ungroup(test.right) : test.right;
+		for (const [target, value] of [
+			[left, right],
+			[right, left],
+		] as const) {
+			if (target.kind !== "axis" || target.axis !== "attribute") continue;
+			const name = target.value;
+			if (name.kind !== "name") continue;
+			if (name.name === "case_id")
+				found.push({ test, key: value, attribute: target });
+			else if (name.name === "case_type" && value.kind === "string")
+				found.push({ test, caseType: value.value });
+			else continue;
+			return;
+		}
+	};
+	predicates.forEach(collect);
+	return found;
+}
+
 /** Core takes precisely one XPathStringLiteral as an instance path root
  * (XPathPathExpr.getReference): parentheses around the literal do not supply
  * another argument. Return the literal itself to retain its source span. */
@@ -528,13 +580,20 @@ export function readFormSyntax(
  *  The key is one serialization of the whole tree (`keyTree`), so its length
  *  grows with the tree's size and never with its depth. */
 export function formSyntaxKey(node: FormSyntax): string {
-	return JSON.stringify(keyTree(node));
+	return JSON.stringify(keyTree(node, false));
+}
+
+/** A row keeps its identity when parentheses leave the parsed operators
+ *  and operands in place. This key never determines the stored expression. */
+export function rowBindingKey(node: FormSyntax): string {
+	return JSON.stringify(keyTree(node, true));
 }
 
 /** A JSON value for one syntax tree: two trees give the same value exactly
  *  where they have the same structure. */
 type KeyTree = string | number | boolean | null | readonly KeyTree[];
-function keyTree(node: FormSyntax): KeyTree {
+function keyTree(node: FormSyntax, ignoreGrouping: boolean): KeyTree {
+	const child = (value: FormSyntax) => keyTree(value, ignoreGrouping);
 	switch (node.kind) {
 		case "string":
 		case "number":
@@ -550,23 +609,26 @@ function keyTree(node: FormSyntax): KeyTree {
 		case "variable":
 			return [node.kind, node.name];
 		case "group":
+			return ignoreGrouping
+				? child(node.value)
+				: [node.kind, child(node.value)];
 		case "negative":
-			return [node.kind, keyTree(node.value)];
+			return [node.kind, child(node.value)];
 		case "axis":
-			return [node.kind, node.axis, keyTree(node.value)];
+			return [node.kind, node.axis, child(node.value)];
 		case "child":
 			return [
 				node.kind,
-				node.left === undefined ? null : keyTree(node.left),
-				keyTree(node.step),
+				node.left === undefined ? null : child(node.left),
+				child(node.step),
 				node.descendant,
 			];
 		case "filter":
-			return [node.kind, keyTree(node.base), keyTree(node.where)];
+			return [node.kind, child(node.base), child(node.where)];
 		case "binary":
-			return [node.kind, node.op, keyTree(node.left), keyTree(node.right)];
+			return [node.kind, node.op, child(node.left), child(node.right)];
 		case "call":
-			return [node.kind, node.name, node.args.map(keyTree)];
+			return [node.kind, node.name, node.args.map(child)];
 	}
 }
 
@@ -577,14 +639,18 @@ export function matchFormSyntax(
 	after: FormSyntax,
 	matched: (before: FormSyntax, after: FormSyntax) => void,
 ): void {
-	if (before.kind !== after.kind) return;
+	if (before.kind !== after.kind) {
+		if (before.kind === "group") matchFormSyntax(before.value, after, matched);
+		if (after.kind === "group") matchFormSyntax(before, after.value, matched);
+		return;
+	}
 	matched(before, after);
 	function arrays(
 		left: readonly FormSyntax[],
 		right: readonly FormSyntax[],
 	): void {
-		const leftKeys = left.map(formSyntaxKey);
-		const rightKeys = right.map(formSyntaxKey);
+		const leftKeys = left.map(rowBindingKey);
+		const rightKeys = right.map(rowBindingKey);
 		if (
 			leftKeys.length === rightKeys.length &&
 			leftKeys.every((key, index) => key === rightKeys[index])
@@ -594,18 +660,34 @@ export function matchFormSyntax(
 			});
 			return;
 		}
+		// A save can edit several arguments. Look inside corresponding
+		// positions for unchanged references while every surviving member
+		// stays in place. After an insertion or move, use exact matches only.
+		const samePositions =
+			left.length === right.length &&
+			leftKeys.every(
+				(key, i) =>
+					key === rightKeys[i] ||
+					(!rightKeys.includes(key) && !leftKeys.includes(rightKeys[i])),
+			);
 		let previous = -1;
 		for (const [index, key] of leftKeys.entries()) {
+			// A separate argument can change while both occurrences of a
+			// repeated read stay at exactly the same positions.
+			if (samePositions && key === rightKeys[index]) {
+				matchFormSyntax(left[index], right[index], matched);
+				continue;
+			}
 			if (
 				leftKeys.indexOf(key) !== index ||
 				leftKeys.lastIndexOf(key) !== index
 			)
 				continue;
-			const target = rightKeys.indexOf(key);
+			const target = samePositions ? index : rightKeys.indexOf(key);
 			if (
 				target <= previous ||
-				target === -1 ||
-				rightKeys.lastIndexOf(key) !== target
+				rightKeys.indexOf(rightKeys[target]) !== target ||
+				rightKeys.lastIndexOf(rightKeys[target]) !== target
 			)
 				continue;
 			previous = target;
@@ -647,10 +729,14 @@ export function matchFormSyntax(
 		case "binary":
 			if (after.kind === "binary" && before.op === after.op) {
 				if (before.op === "and" || before.op === "or") {
-					const collect = (node: FormSyntax): FormSyntax[] =>
-						node.kind === "binary" && node.op === before.op
+					// The binder keeps the author's grouping. The corresponding
+					// operands of the same operator can still supply their hints.
+					const collect = (node: FormSyntax): FormSyntax[] => {
+						while (node.kind === "group") node = node.value;
+						return node.kind === "binary" && node.op === before.op
 							? [...collect(node.left), ...collect(node.right)]
 							: [node];
+					};
 					arrays(collect(before), collect(after));
 				} else {
 					matchFormSyntax(before.left, after.left, matched);

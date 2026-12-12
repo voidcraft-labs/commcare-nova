@@ -212,8 +212,52 @@ setvalues never re-run, so a calculate reading `now()`, `random()` or `uuid()`
 changes after an unrelated answer, and the response that made rows shows them
 narrowed while the next shows every row current. A worker-backed answer is
 applied to the instance after that opening pass (`stagedValues`). Wording,
-choices and validation run in every row the cascade reaches, as Core evaluates
-them when it shows a question. Android keeps what earlier changes left.
+choices and validation run after the triggerables in every row the cascade
+reaches, as Core evaluates them when it shows a question. Independent required
+and relevance conditions run in bind order. Equivalent absolute conditions share
+the first evaluation across their targets. At each dependency layer, installed
+Web Apps runs conditions before calculations (`FormDef.readExternal` via
+`CommCareConfigEngine.loadFormByXmlns`). Android Preview models a fresh
+`FormLoaderTask` opening the XML in document order. A phone reopening the
+cached definition can instead use the serialized order. Web Apps resolves
+an answered choice against its list before checking the constraint, including
+on Submit. The check precedes the answer's cascade. Blur and App Test
+inspection keep the verdict for that answer even if rendering a warning
+or another question created blank properties. Formplayer's Walker draws
+relevant prompts in control order, including after a repeat insertion or
+removal. For a case choice, Formplayer resolves the displayed position
+before that walk. If the position now means a different case, Preview
+keeps the worker's selection unconfirmed until the worker clears or
+confirms it. A rebuild of the choices cannot confirm it for the worker.
+This includes starting values at Submit. An explicit case selection
+records the positions the worker saw, even when a preceding answer
+is still updating the list. A held answer resolves to the first matching
+row for each code.
+Android waits to
+read cases for a prompt until that control is relevant on the current screen
+(`FormEntryController`, `FormEntryPrompt`). This includes questions revealed
+by another answer on that screen and the enclosing group and repeat titles
+that `QuestionsView` displays. Android prepares app inputs before the widget
+draws its own wording. Re-entering an already displayed section for paging
+does not draw it again. A retained App Test saves the entry before inspecting
+validation on later pages, so those checks cannot seed the next answer.
+Only Next and Submit keep the case reads from Android constraints and
+warnings. Checks for the displayed state or for a changed answer are advisory.
+On a required blank Android skips the constraint but still reads its warning
+before showing the required message. On a field list Android probes shared
+hints before constructing widgets.
+On an edit it compares the surviving prompts before it rebuilds the app inputs.
+The Android Add dialog resolves the title and
+the invitation for the current number of entries (`FormEntryCaption.getRepeatText`).
+Opening a case-backed dialog records its repeat path for replay even when the
+worker declines. Other dialogs in the queue and the following question wait
+until they open, including on the first page (`FormEntryActivityUIController`,
+`EVENT_PROMPT_NEW_REPEAT`).
+When a choice list removes an answer,
+its dependent calculations settle before the next list decides whether to
+keep its own answer. Signed replay evaluates each selected row's label,
+value and sort expression in the same case tree.
+Android keeps what earlier changes left.
 **Day numbers**: below.
 
 Hidden calculations retain their evaluated numeric and boolean types in the live
@@ -472,9 +516,9 @@ as printed references.
 
 Each controller revision owns one worker evaluation world. Its first request
 copies the main structure plus the engine-lifetime secondary snapshots; later
-expressions reuse that world and carry only changed main-instance scalar
+expressions reuse that world and carry changed main-instance scalar
 values and their expression-local context. No request carries hashtag values,
-because no printed source holds a hashtag (worker protocol 8). A topology change reinitializes the
+because no printed source holds a hashtag. A topology change reinitializes the
 world. Repeat cardinality participates explicitly in that topology signature;
 a zero-row bound repeat retains one dormant template subtree whose value keys
 alone cannot distinguish it from a live row. Never restore recursive
@@ -490,10 +534,34 @@ A worker read prints a string literal of the identity's usercase value only
 when the snapshot holds no `commcare-user` row for the worker
 (`engine/workerExpressionBindings.ts::previewWorkerPropertyBinding`).
 
-The casedb projection separates schema from cardinality. Dynamic property and
-index names remain valid through template metadata, but an absent property or
-index identifier is an empty nodeset and `count(...)` is zero; Preview never
-materializes a blank synthetic element. Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
+The casedb projection separates schema from cardinality. An absent property
+or index identifier has a valid path and starts with zero nodes. A direct
+scalar read such as `flag = 'yes'` inside a case predicate asks Core for
+the child at position zero. Core caches one blank child on that case
+(`XPathLazyNodeset.unpack`, `StorageBackedChildElement.getChild` and
+`CaseChildElement`). A later `count(.../flag)` sees one node. A count alone
+or a scalar path that includes a predicate expands the existing nodes and
+leaves a missing child absent. Preview applies this rule to direct case
+properties. Index lookups can be satisfied by Core's storage index without
+reading a child. A blank property never changes a stored row or creates a case.
+Web Apps starts with a fresh case tree on each Formplayer request, including
+submission. Android retains the tree while the form stays open. Worker
+protocol 14 returns newly read blanks by restore position and property name.
+The engine supplies them again when a worker revision or a repeat rebuilds
+the world. Even when a warning falls back after an evaluation error, replay
+needs the case reads and random draws consumed before the error.
+An Android App Test also carries them across turns of that same
+entry in its server-owned checkpoint. Signed replay and the non-writing evaluator use the same request
+boundaries. Each case reaches all its predicates before the next case starts.
+Equality and arithmetic read the left scalar before evaluating the right
+side. Ordered comparisons evaluate both sides before reading their scalars.
+This includes the guards in `if` and `cond`. When either function returns a
+case path, the predicates wait until the comparison reads that path. With
+two paths the comparison unpacks the left before expanding the right.
+Function arguments can carry unevaluated paths. A later argument can count
+nodes before the function unpacks its first argument. Each matched case
+supplies its projected value before evaluation advances to the next row.
+Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
 saved. Core saves a whole seven as `7` and a fraction as its Java decimal text.
 A retained string such as `007.0` reads verbatim. Index `@case_type` comes from the
 type captured on the stored edge, not the target case's current type.
@@ -502,7 +570,7 @@ case type, including a type retired from the current blueprint. Stored types
 win property by property while a blueprint retype awaits schema healing;
 active materializable declarations fill properties absent from the stored
 catalog. This prevents existing decimal/date JSON from silently changing XPath
-text during either window. For an unassigned dependency HQ restores its last modifying worker as the owner. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry. A saved dynamic property named `case-id` exposes the record ID in the device tree. Without that property the child is absent.
+text during either window. For an unassigned dependency HQ restores its last modifying worker as the owner. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry. A saved dynamic property named `case-id` exposes the record ID in the device tree. Without that property the child starts absent.
 
 The casedb load signal is structural:
 `engine/expressionCaseReads.ts::expressionReadsCaseDatabase` loads the device
@@ -3083,7 +3151,12 @@ An incomplete save keeps the engine checkpoint, entry key, signed opening and au
 
 ### Android app answers
 
-The form engine computes the request in the concrete invoking row. The
+Android's `WidgetFactory` calls `IntentCallout.generate` when it builds the
+question. The form engine evaluates the sent values in the invoking row
+when that question is drawn. Case reads therefore occur even if the worker
+never presses the button or cancels the dialog. Launch adds the question's
+current answer to the prepared inputs. A live document edit refreshes
+the inputs even if the worker remains on the same screen. The
 Preview dialog offers local result entry. `androidAppWrites` implements the
 ordered native protocols and tracks the native return flag separately from
 the writes. The controller checks entry and row identity when a return

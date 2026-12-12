@@ -12,6 +12,9 @@ const answer = z.strictObject({
 	keepSuffix: z.int().positive().optional(),
 	androidApp: path.optional(),
 	widgetTime: z.int().min(0).optional(),
+	// Zero-based Web Apps case rows in answer order, captured on selection
+	// before an earlier request can change which rows are displayed.
+	choicePositions: z.array(z.int().nonnegative()).min(1).optional(),
 });
 
 const action = z.discriminatedUnion("kind", [
@@ -23,6 +26,7 @@ const action = z.discriminatedUnion("kind", [
 		index: z.int().nonnegative(),
 	}),
 	z.strictObject({ kind: z.literal("screen-opened"), path }),
+	z.strictObject({ kind: z.literal("repeat-prompt-opened"), path }),
 	z.strictObject({ kind: z.literal("section-opened"), section: z.uuid() }),
 	z.strictObject({ kind: z.literal("screen-answers-saved") }),
 	z.strictObject({ kind: z.literal("screen-validated"), path }),

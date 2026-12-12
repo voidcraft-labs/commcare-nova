@@ -121,6 +121,26 @@ ordinary table uses its tag and a table sharing a runtime name uses
 form's own instance declaration binds its local ID to the fixture source. A
 loading catalog cannot establish that a table is missing.
 
+For a case query, `formSyntax.ts::caseRowIdentities` finds the row's guaranteed type and ID
+equalities across grouped operands, conjunctions and successive predicates. The form binder
+and HQ reader share this walk. An alternative or nested predicate cannot supply the outer
+row's identity. The binder keeps each original test in place and asks the checker for the
+row scope before binding the rest of the query. During one bind a nested case instance
+path supplies its own row and can be shared between those two passes at that syntax site.
+Relative steps and lookups that capture a candidate still bind against each actual row.
+An ID projected through a named link belongs to the reached case, including when a
+query repeat supplies it. The index itself belongs to the source. An unchanged ID
+comparison in a saved formula can already bind its row to that source. The checker
+retains this binding only when the projected index and its own row agree on the owner.
+Grouping an ID or type once left its reference unqualified. An unchanged
+binding keeps that absence too, including through an edit to another predicate.
+Adding parentheses around an operand keeps the binding when the parsed
+operators and operands still agree. Repeated arguments that stay in place
+keep their own references through edits to a different argument. If a move
+or deletion makes the match ambiguous, the binder takes no repeated hint.
+All reads in that row must still agree with the resulting scope. An equality
+against every child (`* = 'north'`) remains outside case choice filters.
+
 `formPathBinding.ts` binds a search results read without the related-case
 exclusion as a read that includes the related rows (`includeRelatedSearchRows`),
 and refuses text naming `instance('results')` in a form (the remote search's

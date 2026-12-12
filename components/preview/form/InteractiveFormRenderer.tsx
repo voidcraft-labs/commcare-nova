@@ -574,9 +574,13 @@ const InteractiveField = memo(function InteractiveField({
 						originalFilename,
 					);
 				}}
-				onChange={async (value) => {
+				onChange={async (value, positions) => {
 					if (controller.entryKey !== entryKey) return false;
-					const applied = await controller.setValueAtAsync(path, value);
+					const applied = await controller.setValueAtAsync(
+						path,
+						value,
+						positions,
+					);
 					if (
 						applied &&
 						field.kind === "single_select" &&

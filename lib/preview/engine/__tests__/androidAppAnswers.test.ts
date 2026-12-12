@@ -1,12 +1,79 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { createBlueprintDocStore } from "@/lib/doc/store";
+import { literal, term } from "@/lib/domain/expression";
 import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import { XPathRuntime } from "../../xpath/workerClient";
 import { EngineController } from "../engineController";
 import { FormEngine } from "../formEngine";
+import { applyControllerEdit } from "./fixtures/controllerDoc";
 import { engineFixtureInput } from "./fixtures/engineInput";
 import { androidDevice } from "./fixtures/previewDevices";
+
+it.each([false, true])(
+	"refreshes Android app inputs after a calculation edit on the same screen (worker: %s)",
+	async (worker) => {
+		const formUuid = testUuid("live-meter-form");
+		const reading = testUuid("live-meter-reading");
+		const { doc } = engineFixtureInput(
+			[
+				{ kind: "hidden", uuid: reading, id: "reading", calculate: "1" },
+				{
+					kind: "text",
+					id: "meter",
+					label: "Meter",
+					androidApp: {
+						kind: "open-app",
+						action: "org.example.meter.READ",
+						send: [{ name: "reading", value: "#form/reading" }],
+						receive: [],
+					},
+				},
+			],
+			{ formUuid, formType: "survey" },
+		);
+		const store = createBlueprintDocStore();
+		store.getState().load({
+			...doc,
+			appSettings: { ...doc.appSettings, runsOnlyOn: "android" },
+		});
+		store.getState().startTracking();
+		const controller = new EngineController(
+			worker
+				? new XPathRuntime({
+						workerFactory: createInProcessXPathWorkerFactory(),
+					})
+				: undefined,
+		);
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(androidDevice());
+			expect(await controller.activateFormAsync(formUuid)).toBe(true);
+			const entry = controller.entryKey;
+			if (!entry) throw new Error("The Android form did not open.");
+			const open = () =>
+				controller.openAndroidApp(
+					entry,
+					"/data/meter",
+					new AbortController().signal,
+				);
+			expect((await open())?.parameters.get("reading")).toBe("1");
+			applyControllerEdit(store, [
+				{
+					kind: "updateField",
+					uuid: reading,
+					targetKind: "hidden",
+					patch: { calculate: term(literal(2)) },
+				},
+			]);
+			expect(await controller.awaitSettled(entry)).toBe(true);
+			expect((await open())?.parameters.get("reading")).toBe("2");
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	},
+);
 
 it("keeps an empty invoking Date empty and writes named results past entry widget filters", async () => {
 	const owner = testUuid("meter");

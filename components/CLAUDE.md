@@ -94,6 +94,11 @@ A label + control + helper-text + error stack is `Field` / `FieldLabel` / `Field
 
 Authored names, labels, and selected values must remain legible in narrow surfaces. Let the containing row/control grow and wrap (`overflow-wrap: anywhere` for imported values with no natural breaks); do not silently truncate distinct choices into the same-looking label. A genuinely fixed compact surface needs an equally accessible full-value disclosure for pointer and keyboard users.
 
+In Web Apps Preview, an editable case question with `webChoiceRefused` offers
+“Clear selection” in the worker's language beside its warning. The action sends
+an empty answer through the widget even if filtering already removed every
+choice. The engine resolves the warning and checks required answers as usual.
+
 ## Dialogs
 
 **Only the middle of a dialog scrolls.** `DialogContent` / `AlertDialogContent` is a flex COLUMN that caps its own height; the header and footer are `shrink-0` and the content between them goes in `DialogBody` / `AlertDialogBody`, which takes the remaining height and scrolls inside it. Wrap it, a dialog whose middle is left bare falls back to scrolling the whole panel, which puts the actions below the fold and carries the title and the close button off the top, so the user has to scroll back up to dismiss what they opened.

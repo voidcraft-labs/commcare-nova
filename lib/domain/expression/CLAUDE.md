@@ -140,12 +140,26 @@ rebind only their context node, retaining the original slot, source node,
 profile, and entry supplies. `expressionContextAtPath` performs the same rebinding
 for the editor's semantic path.
 
+`caseQueryKeyType` asks the checker for the case type of an ID before
+binding the candidate row. A form's nested case query hides the enclosing
+candidate even during that step. The checker keeps ID inference separate
+from the full walk so a projected ID does not require checking all nested
+predicates again. The full walk checks those predicates in their actual rows.
+
 `typeOf` uses the same walk and cache without applying the slot's root expectation.
 Its `NodeType` separates semantic `data`, Core's native `held` class, and optional
 record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
 that need it; row nodes and sequences have no scalar projection. Case-query row
 typing follows an explicit record-type predicate or identity-bearing case-id
 comparison. A custom property's qualifier never invents the query's row type.
+A form's `case-index` term retains the case type that owns the link. Its
+`caseIdOf` is the unique declared destination of that index on the device
+case row. A missing or ambiguous link supplies no type to another query.
+The same rule applies when a repeat's row ID comes from an index projection.
+An existing ID equality can instead bind the row to the proven owner of
+the projected index. Its properties keep their reference identities. Only
+an unchanged equality supplies that prior binding when editing. New ID
+operands follow the declared destination.
 In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
 evaluated (`XPathSleepFunc.evalBody`); the list filter and the calculated sort
 of a menu without Search hold it (`vocabulary/caseRowDraws.ts`), and the case

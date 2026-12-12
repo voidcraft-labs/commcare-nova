@@ -626,13 +626,22 @@ export function readingScope(
 	pending: PendingExpression,
 	env: ExpressionReadEnv,
 	withdrawn: ReadonlySet<string>,
+	native?: ReturnType<typeof nativeInstancePaths>,
 ): FormParseScope {
-	return scopeWith(doc, pending, env, withdrawn, {
-		used: new Set(),
-		spans: new Map(),
-		plain: new Set(),
-		lowered: new WeakSet(),
-	});
+	return scopeWith(
+		doc,
+		pending,
+		env,
+		withdrawn,
+		{
+			used: new Set(),
+			spans: new Map(),
+			plain: new Set(),
+			lowered: new WeakSet(),
+		},
+		native?.syntax,
+		native?.localIds,
+	);
 }
 
 function scopeWith(

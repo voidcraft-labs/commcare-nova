@@ -3,6 +3,7 @@ import {
 	XPATH_WORKER_PROTOCOL_VERSION,
 	type XPathRuntimeError,
 	type XPathRuntimeErrorCode,
+	type XPathRuntimeFailure,
 	type XPathRuntimeFailureReason,
 	type XPathRuntimeRequest,
 	type XPathRuntimeResult,
@@ -69,7 +70,7 @@ function failure(
 	code: XPathRuntimeErrorCode,
 	reason?: XPathRuntimeFailureReason,
 	refusal?: XPathWorkerDataRefusal,
-): XPathRuntimeResult {
+): XPathRuntimeFailure {
 	const error: XPathRuntimeError = {
 		code,
 		...(reason === undefined ? {} : { reason }),
@@ -297,6 +298,10 @@ export class XPathRuntime {
 			else this.armWatchdog(response.requestId);
 			return;
 		}
+		const reads = {
+			...(response.newCaseBlanks && { newCaseBlanks: response.newCaseBlanks }),
+			...(response.observations && { observations: response.observations }),
+		};
 		this.settle(
 			response.requestId,
 			response.ok
@@ -306,9 +311,7 @@ export class XPathRuntime {
 						revision: response.revision,
 						profile: response.profile,
 						value: response.value,
-						...(response.observations === undefined
-							? {}
-							: { observations: response.observations }),
+						...reads,
 						...(response.choices === undefined
 							? {}
 							: { choices: response.choices }),
@@ -316,12 +319,15 @@ export class XPathRuntime {
 							? {}
 							: { nodesetValues: response.nodesetValues }),
 					}
-				: failure(
-						pending.request,
-						response.error.code,
-						response.error.reason,
-						response.refusal,
-					),
+				: {
+						...failure(
+							pending.request,
+							response.error.code,
+							response.error.reason,
+							response.refusal,
+						),
+						...reads,
+					},
 		);
 	};
 

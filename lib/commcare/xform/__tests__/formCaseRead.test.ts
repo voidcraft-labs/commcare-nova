@@ -39,6 +39,7 @@ import {
 	read,
 	U,
 	UNDER_TEST,
+	VISIT_REVIEW,
 } from "../../__tests__/advancedPlacementFixture";
 import { expandDoc } from "../../expander";
 import { exportedBody, inputFor } from "../../reader/__tests__/novaExport";
@@ -414,41 +415,90 @@ describe("a read of the household from a member", () => {
 		);
 	});
 
-	it("holds no household read where an app's form walks an index its links do not name", async () => {
-		// The app links a member to its household as `home`; the form, written
-		// by hand in CommCare HQ, walks `index/parent`, which names another case
-		// or none, so it is no read Nova prints.
+	/** The menu chooses a member through `home`. Someone editing the XForm
+	 * in HQ reads a different index, which can name another case or none. */
+	function separateIndex(index: string) {
 		const doc = members("home", true);
-		const outcome = readHqApp(
-			await inputFor(
-				exportedBody(doc, {
-					xml: (xml) => {
-						const parsed = parseXml(xml);
-						const bind = findOne(
-							(element) =>
-								element.name === "bind" &&
-								element.attribs.nodeset === "/data/note",
-							parsed.children,
-						);
-						if (bind === null) return xml;
-						bind.attribs.relevant = printed("case_id_load_member1", "parent");
-						return serializeXml(parsed);
-					},
-				}),
-				{
-					resolver: matchingResolver(
-						"app-1",
-						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
-					),
-					held: heldAppOf(doc),
-				},
+		// Both visits and households save a remark. Its name alone cannot
+		// tell the reader which type the query reaches.
+		const remark = doc.fieldOrder[VISIT_REVIEW][0];
+		doc.forms[VISIT_REVIEW].caseOperations = [
+			{
+				uuid: OP("visit"),
+				id: "visit",
+				action: "own",
+				writes: [{ property: "remark", value: term(formField(remark)) }],
+			},
+		];
+		const body = exportedBody(doc, {
+			xml: (xml) => {
+				const parsed = parseXml(xml);
+				const bind = findOne(
+					(element) =>
+						element.name === "bind" && element.attribs.nodeset === "/data/note",
+					parsed.children,
+				);
+				if (bind === null) return xml;
+				bind.attribs.relevant = printed("case_id_load_member1", index);
+				return serializeXml(parsed);
+			},
+		});
+		const told = {
+			resolver: matchingResolver(
+				"app-1",
+				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-		);
+			held: heldAppOf(doc),
+		};
+		return { body, told };
+	}
+
+	it("keeps a separately declared parent query distinct from the household chosen through home", async () => {
+		const { body, told } = separateIndex("parent");
+		// HQ's writers and advanced selection name only home. Nova's held
+		// member.parent_type separately declares parent as a household ID.
+		expect(readHqApp(await inputFor(body))).toMatchObject({
+			kind: "account",
+			defects: [],
+			findings: [{ place: { path: "note" } }],
+		});
+		const outcome = readHqApp(await inputFor(body, told));
 		expect(outcome.defects).toEqual([]);
-		expect(outcome.kind).toBe("account");
-		const at = (outcome.kind === "account" ? outcome.findings : []).map(
-			(finding) => finding.place,
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const result = outcome.draft.doc;
+		const parentId = {
+			kind: "project",
+			value: { kind: "case-index", caseType: "member", identifier: "parent" },
+		};
+		const note = Object.values(result.fields).find(
+			(field) => field.id === "note",
 		);
-		expect(at).toContainEqual(expect.objectContaining({ path: "note" }));
+		expect(note).toMatchObject({
+			relevant: {
+				kind: "is-blank",
+				left: {
+					kind: "project",
+					value: { kind: "prop", caseType: "household", property: "remark" },
+					of: { kind: "cases", where: [{ kind: "eq", right: parentId }] },
+				},
+			},
+		});
+		const { form, source } = underTest(result);
+		expect(form.actions?.load_update_cases?.[1]).toMatchObject({
+			case_index: { reference_id: "home" },
+		});
+		expect(noteRelevant(source)).toBe(
+			printed("case_id_load_member1", "parent"),
+		);
+	});
+
+	it("holds no household read through an index absent even from the held catalog", async () => {
+		const { body, told } = separateIndex("sponsor");
+		expect(readHqApp(await inputFor(body, told))).toMatchObject({
+			kind: "account",
+			defects: [],
+			findings: [{ place: { path: "note" } }],
+		});
 	});
 });

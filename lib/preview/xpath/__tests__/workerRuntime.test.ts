@@ -350,12 +350,9 @@ describe("XPath worker runtime", () => {
 		runtime.dispose();
 	});
 
-	it("only refuses an invalid opening date when evaluation reaches that case", async () => {
-		const runtime = ownedRuntime({
-			workerFactory: createInProcessXPathWorkerFactory(),
-		});
-		const valid = {
-			case_id: "valid",
+	function patient(caseId: string) {
+		return {
+			case_id: caseId,
 			app_id: "app",
 			case_type: "patient",
 			owner_id: "worker",
@@ -368,12 +365,65 @@ describe("XPath worker runtime", () => {
 			parent_case_id: null,
 			properties: {},
 		};
+	}
+
+	it("returns only newly read blanks beside an ambiguous warning's diagnostic", async () => {
+		const runtime = ownedRuntime({
+			workerFactory: createInProcessXPathWorkerFactory(),
+		});
+		const casedb = caseDatabaseXPathInstance({
+			rows: [patient("first"), patient("second")],
+			indices: [],
+		});
+		const instances = { worldKey: "warning", contextPath: "/data/age" };
+		const cases = "instance('casedb')/casedb/case[@case_type='patient']";
+		const source = `string(${cases}[flag != 'yes']/@case_id)`;
+		const result = await runtime.request(
+			request({
+				source,
+				instances: {
+					...instances,
+					initializeWorld: true,
+					main: mainInstance(),
+					secondary: [snapshotXPathWorkerInstance(casedb)],
+				},
+			}),
+		);
+		const failure = {
+			ok: false,
+			error: {
+				code: "evaluation-failed",
+				reason: { phase: "evaluation", kind: "nodeset-cardinality" },
+				operation: "evaluate",
+				entryKey: "entry-a",
+				revision: 1,
+				profile: "form",
+			},
+		};
+		expect(result).toEqual({
+			...failure,
+			newCaseBlanks: [
+				[0, "flag"],
+				[1, "flag"],
+			],
+		});
+		await expect(
+			runtime.request(request({ source, instances })),
+		).resolves.toEqual(failure);
+		await expect(
+			runtime.request(request({ source: `count(${cases}/flag)`, instances })),
+		).resolves.toMatchObject({ ok: true, value: 2 });
+	});
+
+	it("only refuses an invalid opening date when evaluation reaches that case", async () => {
+		const runtime = ownedRuntime({
+			workerFactory: createInProcessXPathWorkerFactory(),
+		});
 		const casedb = caseDatabaseXPathInstance({
 			rows: [
-				valid,
+				patient("valid"),
 				{
-					...valid,
-					case_id: "invalid",
+					...patient("invalid"),
 					opened_on: null,
 					deviceInvalidOpenedOn: true,
 				},

@@ -10,6 +10,7 @@ import {
 	capturesDeviceLocation,
 	type DeviceLocation,
 } from "@/lib/domain/locationCapture";
+import { usesWebCaseChoices } from "../choiceWidgetAnswer";
 import { workerChoiceProse, workerFieldProseSlot } from "../workerProse";
 import { type ChoiceProjection, projectChoices } from "../xpath/choiceRows";
 import type {
@@ -67,6 +68,7 @@ import {
 	activityWireContent,
 	CONNECT_BLOCK_SHAPES,
 } from "@/lib/commcare/xform/connectActivity";
+import { bindCarriesConstraint } from "@/lib/commcare/xform/constraintMessage";
 import {
 	type XFormDataRootRuntimeAttributes,
 	xformDataRootRuntimeAttributes,
@@ -117,6 +119,7 @@ import {
 } from "@/lib/domain";
 import type { SubmittedActivity } from "@/lib/domain/connectSubmissionFacts";
 import { isMatchAll, isMatchNone } from "@/lib/domain/expression/builders";
+import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -159,7 +162,15 @@ import {
 	androidDatetimePickerValue,
 } from "../workerCalendar";
 import { toBoolean, xpathToString } from "../xpath/coerce";
-import { evaluate, evaluateRuntime } from "../xpath/evaluator";
+import {
+	type CaseBlank,
+	type CaseBlanks,
+	cacheBlank,
+	casePropertyBlanks,
+	evaluate,
+	evaluateRuntime,
+	setCasePropertyBlanks,
+} from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
 import {
 	initializationContextNode,
@@ -601,6 +612,11 @@ export interface FormEngineRuntimeOptions {
 	/** Construct only the immutable form world. `initializeAsync` performs the
 	 * structural/default/cascade stages before the controller publishes it. */
 	readonly stagedAsync?: boolean;
+	/** Browser controls see the controller's last publication while the
+	 * worker is still settling an earlier answer. */
+	readonly publishedChoices?: (
+		path: string,
+	) => readonly LookupChoice[] | undefined;
 	/** Real browser form entries can carry the steps the worker performed. */
 	readonly trackWorkerHistory?: boolean;
 	readonly workerWidgetClock?: () => number;
@@ -638,6 +654,28 @@ interface RepeatInitializationSnapshot {
 	readonly ids?: readonly string[];
 }
 
+type ValidationReadMode = "observe" | "answer" | "commit";
+
+interface EvaluationWork extends ExpressionEvaluationPaths {
+	/** Formplayer checked these answers before drawing the response tree. */
+	readonly checkedWebAnswers?: readonly {
+		readonly path: string;
+		readonly value: string | undefined;
+	}[];
+	/** Rebuild the current screen's intent widgets during presentation. */
+	readonly drawAndroidApps?: boolean;
+	/** QuestionsView probes for a shared hint only on view construction. */
+	readonly openingScreen?: boolean;
+	/** The old prompts Android checks for reuse after an edit. */
+	readonly priorPrompts?: ReadonlyMap<string, AndroidPromptText>;
+}
+
+interface AndroidPromptText {
+	readonly field: Field;
+	readonly slot: FieldProseSlot;
+	text?: string;
+}
+
 /** Server-owned checkpoint for continuing one pinned form entry. */
 export interface FormEngineEntryCheckpoint {
 	readonly startedAt?: string;
@@ -652,6 +690,11 @@ export interface FormEngineEntryCheckpoint {
 		RepeatInitializationSnapshot,
 	])[];
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
+	/** App Test turns and local insertion rollbacks keep the same case snapshot. */
+	readonly androidCaseBlanks?: {
+		readonly entryKey: string;
+		readonly reads: readonly CaseBlank[];
+	};
 	readonly workerHistory?: FormWorkerHistory;
 	readonly activeSectionUuid?: Uuid;
 	/** The screen the entry is on (`FormScreenPage.path`). */
@@ -663,6 +706,7 @@ export interface FormEngineEntryCheckpoint {
 export interface FormEngineWorkerWorld {
 	readonly key: string;
 	initialized: boolean;
+	caseBlanks?: CaseBlanks;
 	/** The form text the worker world holds, sent again when it changes. */
 	formText?: XPathFormText;
 	deviceTemplate?: NonNullable<
@@ -780,6 +824,12 @@ export class FormEngine {
 
 	private instance: DataInstance;
 	private dag: TriggerDag;
+
+	private buildTriggerDag(): TriggerDag {
+		const dag = new TriggerDag(this.rules.formBindOrder);
+		dag.build(this.tree, this.expressions, this.rootPath);
+		return dag;
+	}
 	/** Doc surface AST expression slots print against — the input's
 	 *  field slice rooted at its one form. Rebuilt whenever the input
 	 *  is re-supplied. */
@@ -866,6 +916,11 @@ export class FormEngine {
 	private fieldPathsCacheTree: FieldTreeNode[] | undefined;
 	private calendarPathTemplates: { path: string; kind: "date" | "datetime" }[] =
 		[];
+	private readonly androidAppPaths = new Set<string>();
+	private androidAppInputs = new Map<
+		string,
+		{ signature: string; args: Parameters<typeof androidAppRequest>[0] }
+	>();
 	/** Live repeat-instance counts for the DAG's generic→concrete
 	 *  materialization. Arrow property so it can pass as a bare callback. */
 	private repeatCounts = (repeatPath: string): number =>
@@ -894,6 +949,7 @@ export class FormEngine {
 	 * opening pass (`beginRequest`), which reads the instance as it was
 	 * before the request. */
 	private stagedValues = new Map<string, string>();
+	private readonly publishedChoices: FormEngineRuntimeOptions["publishedChoices"];
 	private stagedWorkerAnswers = new Map<string, FormWorkerAnswer>();
 	private workerHistoryInputs = new Map<string, string>();
 	private workerActions = 0;
@@ -1065,6 +1121,7 @@ export class FormEngine {
 		this.caseCreateNames = input.caseCreateNames ?? new Set();
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 		this.asyncRuntime = runtimeOptions.stagedAsync === true;
+		this.publishedChoices = runtimeOptions.publishedChoices;
 		this.castZone = runtimeOptions.viewerTimeZone ?? realmTimeZone();
 		this.workerWidgetClock = runtimeOptions.workerWidgetClock;
 		if (this.asyncRuntime && runtimeOptions.trackWorkerHistory) {
@@ -1096,16 +1153,14 @@ export class FormEngine {
 			this.expressions.repeatCountCarriers,
 		);
 		this.seedFormMetadata();
-		this.dag = new TriggerDag();
-
-		this.dag.build(this.tree, this.expressions, this.rootPath);
+		this.dag = this.buildTriggerDag();
 		if (this.asyncRuntime) return;
 		const restored = this.restoredEntry;
 		this.restoredEntry = undefined;
 		if (restored) {
 			this.restoreEntryCheckpoint(restored.checkpoint);
 			if (!restored.preserveAllValues) this.healEntryContext();
-			else this.evaluateAllInto();
+			else this.evaluateAllInto(true);
 			this.rederiveInsertRefusals();
 			this.refreshRestoredValidation(restored.checkpoint.state);
 			return;
@@ -1308,6 +1363,10 @@ export class FormEngine {
 							)?.path ?? this.initializationContext.parentPath,
 					};
 		const sendSecondary = world === undefined || initializeWorld;
+		const caseRoot = this.secondaryInstances.get("casedb")?.root();
+		const caseBlanks = caseRoot && casePropertyBlanks(caseRoot);
+		const sendCaseBlanks = sendSecondary || world?.caseBlanks !== caseBlanks;
+		if (world) world.caseBlanks = caseBlanks;
 		if (sendSecondary)
 			this.secondaryWorkerSnapshots ??= [
 				...this.secondaryInstances.values(),
@@ -1321,6 +1380,7 @@ export class FormEngine {
 				? {}
 				: { main: snapshotXPathWorkerInstance(context.mainInstance) }),
 			...(sendSecondary && { secondary: this.secondaryWorkerSnapshots }),
+			...(sendCaseBlanks && caseBlanks && { caseBlanks }),
 			...(changedValues.length === 0 ? {} : { pathValues: changedValues }),
 			...(changedRelevance.length === 0
 				? {}
@@ -1341,6 +1401,20 @@ export class FormEngine {
 			relevance: new Map(),
 			repeatCounts: new Map(),
 		};
+	}
+
+	/** Keep a case tree through changes to the main form's topology and
+	 * worker revisions. Formplayer reloads that tree on its next request.
+	 * Android retains it as long as this form stays open. */
+	recordCaseBlanks(reads?: readonly CaseBlank[]): void {
+		if (!reads) return;
+		const root = this.secondaryInstances.get("casedb")?.root();
+		if (root) for (const [row, name] of reads) cacheBlank(root, row, name);
+	}
+
+	private resetCaseBlanks(): void {
+		const root = this.secondaryInstances.get("casedb")?.root();
+		if (root) setCasePropertyBlanks(root, new Map());
 	}
 
 	/** Ready values belong to this entry even when its document is reprojected. */
@@ -1476,8 +1550,22 @@ export class FormEngine {
 
 	/** Keep all initialized values and topology. Replaying just answers would
 	 * rerun defaults and query-repeat initialization at the wrong time. */
-	entryCheckpoint(): FormEngineEntryCheckpoint {
+	entryCheckpoint(continuation?: "same-entry"): FormEngineEntryCheckpoint {
+		const root =
+			continuation === "same-entry" && this.rules.recalculation === "on-change"
+				? this.secondaryInstances.get("casedb")?.root()
+				: undefined;
+		const blanks = root && casePropertyBlanks(root);
 		return structuredClone({
+			...(this.entryKey &&
+				blanks?.size && {
+					androidCaseBlanks: {
+						entryKey: this.entryKey,
+						reads: Array.from(blanks, ([row, names]) =>
+							Array.from(names, (name): CaseBlank => [row, name]),
+						).flat(),
+					},
+				}),
 			startedAt: this.startedAt,
 			locationFix: this.locationFix,
 			submissionInstanceId: this.submissionInstanceId,
@@ -1499,6 +1587,14 @@ export class FormEngine {
 	 * pinned blueprint and identity. Controller-owned context rebuilds explicitly
 	 * heal untouched defaults afterward; this is never a client submission input. */
 	restoreEntryCheckpoint(checkpoint: FormEngineEntryCheckpoint): void {
+		this.resetCaseBlanks();
+		const blanks = checkpoint.androidCaseBlanks;
+		if (
+			blanks &&
+			this.rules.recalculation === "on-change" &&
+			blanks.entryKey === this.entryKey
+		)
+			this.recordCaseBlanks(blanks.reads);
 		this.startedAt = checkpoint.startedAt ?? this.startedAt;
 		if (checkpoint.locationFix !== undefined)
 			this.locationFix = checkpoint.locationFix;
@@ -1519,8 +1615,7 @@ export class FormEngine {
 		this.repeatInstanceKeys = new Map(
 			checkpoint.repeatKeys.map(([path, keys]) => [path, [...keys]]),
 		);
-		this.dag = new TriggerDag();
-		this.dag.build(this.tree, this.expressions, this.rootPath);
+		this.dag = this.buildTriggerDag();
 		const state = structuredClone(checkpoint.state);
 		for (const [path, saved] of Object.entries(state)) {
 			if (this.caseCreateNames.size > 0 || saved.authoredRequired !== undefined)
@@ -1583,8 +1678,7 @@ export class FormEngine {
 			);
 			return;
 		}
-		this.dag = new TriggerDag();
-		this.dag.build(this.tree, this.expressions, this.rootPath);
+		this.dag = this.buildTriggerDag();
 		await this.initializeModelAsync(this.tree, evaluateAsync);
 		const states: EngineStoreState = {};
 		this.initStatesInto(states, this.tree);
@@ -1631,8 +1725,25 @@ export class FormEngine {
 				this.recordWorkerAction({ kind: "answers", answers });
 		}
 		await this.beginRequestAsync(evaluateAsync);
+		const priorPrompts = this.androidPromptsBeforeEdit(
+			staged.map(({ path, answer }) => answer?.androidApp ?? path),
+		);
+		if (priorPrompts)
+			for (const [path, probe] of priorPrompts)
+				await this.readAndroidTextAsync(path, probe, evaluateAsync);
+		const updates: EngineStoreState = {};
 		for (const { path, value, answer } of staged) {
 			if (value === undefined) continue;
+			if (
+				this.webAnswerReadsChoices(path, value) &&
+				(await this.webChoiceMovedAsync(
+					path,
+					value,
+					evaluateAsync,
+					answer?.choicePositions,
+				))
+			)
+				updates[path] = this.refusedWebChoice(this.store.getState()[path]);
 			this.instance.set(path, value);
 			if (this.store.getState()[path]?.captureFileName === value)
 				this.setCaptureName(path, value);
@@ -1644,11 +1755,20 @@ export class FormEngine {
 				this.stagedWorkerAnswers.delete(path);
 			}
 		}
-		await this.evaluateWorkAsync(
-			this.cascadeWork(paths.map((anchor) => ({ anchor }))),
-			evaluateAsync,
-		);
-		const updates: EngineStoreState = {};
+		// Formplayer checks the answer's own constraint before Core commits it
+		// and triggers readers of that answer (FormEntryController.answerQuestion).
+		const checkFirst = this.rules.recalculation === "every-request";
+		const cascade = () =>
+			this.evaluateWorkAsync(
+				{
+					...this.cascadeWork(paths.map((anchor) => ({ anchor }))),
+					checkedWebAnswers: checkFirst ? staged : undefined,
+					drawAndroidApps: true,
+					priorPrompts,
+				},
+				evaluateAsync,
+			);
+		if (!checkFirst) await cascade();
 		for (const path of paths) {
 			const current = updates[path] ?? this.store.getState()[path];
 			if (current === undefined) continue;
@@ -1657,10 +1777,12 @@ export class FormEngine {
 				current,
 				updates,
 				evaluateAsync,
+				checkFirst ? "answer" : "observe",
 			);
 			this.recordAcceptedAnswer(updates[path] ?? current, updates);
 		}
 		if (Object.keys(updates).length > 0) this.store.setState(updates);
+		if (checkFirst) await cascade();
 		await this.settleLiveRepeatsAsync(evaluateAsync, beforeInsertion);
 		this.drawAndroidCalendarPickers(this.activeScreenPath);
 	}
@@ -1674,7 +1796,11 @@ export class FormEngine {
 		if (!current) return;
 		// Blur does not introduce required errors. Keep a blank required answer's
 		// existing verdict, including a warning already published by submission.
-		if (current.required && !current.value) return;
+		if (
+			(current.required && !current.value) ||
+			this.hasWebAnswerVerdict(current)
+		)
+			return;
 		const updates: EngineStoreState = { [path]: current };
 		await this.evaluateValidationAndCollectAsync(
 			path,
@@ -1683,6 +1809,132 @@ export class FormEngine {
 			evaluateAsync,
 		);
 		this.store.setState(updates);
+	}
+
+	/** JsonActionUtils.getAnswerData resolves a selection index against the
+	 * prompt's itemset before checking or committing the answer, on Submit
+	 * too. Keep its case reads. Only the response tree can replace the
+	 * displayed choices or unselect an answer. A blank has no index. */
+	private webAnswerReadsChoices(path: string, value: string): boolean {
+		return (
+			this.rules.recalculation === "every-request" &&
+			value !== "" &&
+			this.dag.presentsCases(path) &&
+			this.dag.getExpressions(path).some(({ type }) => type === "choices")
+		);
+	}
+
+	private webChoiceMoved(
+		path: string,
+		value: string,
+		positions?: readonly number[],
+	): boolean {
+		const refreshed: EngineStoreState = {};
+		this.evaluateAndCollect(path, refreshed, new Set(), "compare-choices");
+		return this.changedWebPosition(
+			path,
+			value,
+			refreshed[path]?.choices,
+			positions,
+		);
+	}
+
+	private async webChoiceMovedAsync(
+		path: string,
+		value: string,
+		evaluate: FormEngineAsyncEvaluator,
+		positions?: readonly number[],
+	): Promise<boolean> {
+		const refreshed: EngineStoreState = {};
+		await this.evaluateAndCollectAsync(
+			path,
+			refreshed,
+			evaluate,
+			new Set(),
+			"compare-choices",
+		);
+		return this.changedWebPosition(
+			path,
+			value,
+			refreshed[path]?.choices,
+			positions,
+		);
+	}
+
+	/** Web Apps posts positions in the displayed itemset. Formplayer
+	 * resolves those positions on a fresh request, before the caption
+	 * reads that can change which cases match. Never substitute another
+	 * case for one the worker selected. A change elsewhere in the list
+	 * and a code never offered by the widget keep their usual behavior. */
+	private changedWebPosition(
+		path: string,
+		value: string,
+		refreshed: readonly LookupChoice[] | undefined,
+		positions?: readonly number[],
+	): boolean {
+		const displayed = this.store.getState()[path]?.choices;
+		if (positions)
+			return !this.webPositionsMatch(path, value, positions, [
+				refreshed ?? displayed,
+			]);
+		if (!refreshed || !displayed) return false;
+		const codes = this.webChoiceCodes(path, value);
+		if (!codes) return false;
+		// Core's FormEntryPrompt.getAnswerValue maps each held code to
+		// the first matching row, even when several choices share a code.
+		const chosen = new Set(codes);
+		return displayed.some(
+			(row, index) =>
+				chosen.delete(row.value) && refreshed[index]?.value !== row.value,
+		);
+	}
+
+	private webPositionsMatch(
+		path: string,
+		value: string,
+		positions: readonly number[],
+		lists: Iterable<readonly LookupChoice[] | undefined>,
+	): boolean {
+		const codes = this.webChoiceCodes(path, value);
+		if (!codes || !positions.length || positions.length !== codes.length)
+			return false;
+		// All the checked rows must have appeared together in one list.
+		for (const choices of lists)
+			if (
+				choices &&
+				codes.every((code, i) => choices[positions[i]]?.value === code)
+			)
+				return true;
+		return false;
+	}
+
+	private webChoiceCodes(path: string, value: string) {
+		if (!value) return;
+		const field = this.webCaseChoiceField(path);
+		if (!field) return;
+		return field.kind === "multi_select" ? selectAnswerTokens(value) : [value];
+	}
+
+	private webCaseChoiceField(path: string) {
+		if (this.rules.recalculation !== "every-request") return;
+		const field = this.findField(path);
+		if (field?.kind !== "single_select" && field?.kind !== "multi_select")
+			return;
+		if (usesWebCaseChoices(field.optionsSource)) return field;
+	}
+
+	private refusedWebChoice(state: FieldState): FieldState {
+		return {
+			...state,
+			webChoiceRefused: true,
+			edited: true,
+			touched: true,
+			valid: false,
+			errorMessage: runtimeMessage(
+				this.presentationLanguage,
+				"selectionUnavailable",
+			),
+		};
 	}
 
 	/** Formplayer compares the non-null values of the submitted answer and
@@ -1719,6 +1971,7 @@ export class FormEngine {
 			!this.checksChangedAnswersOnly() ||
 			!state.value ||
 			state.keypadRefused ||
+			state.webChoiceRefused ||
 			(state.edited && state.value !== state.acceptedAnswer)
 		)
 			return false;
@@ -1763,7 +2016,20 @@ export class FormEngine {
 	}
 
 	async settleAsync(evaluateAsync: FormEngineAsyncEvaluator): Promise<void> {
-		await this.evaluatePathsIntoAsync(this.getAllPaths(), evaluateAsync);
+		// A document edit can change a widget's inputs without changing
+		// the current screen. Use the same isolated evaluator as the edit.
+		await this.evaluateAllIntoAsync(evaluateAsync, true);
+	}
+
+	private async evaluateAllIntoAsync(
+		evaluateAsync: FormEngineAsyncEvaluator,
+		drawAndroidApps = false,
+	): Promise<void> {
+		const paths = this.getAllPaths();
+		await this.evaluateWorkAsync(
+			{ values: paths, required: paths, drawAndroidApps },
+			evaluateAsync,
+		);
 		await this.settleLiveRepeatsAsync(evaluateAsync);
 	}
 
@@ -1774,7 +2040,7 @@ export class FormEngine {
 		repeatPath: string,
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<number | undefined> {
-		const checkpoint = this.entryCheckpoint();
+		const checkpoint = this.entryCheckpoint("same-entry");
 		let index: number;
 		try {
 			await this.beginRequestAsync(evaluateAsync);
@@ -1831,24 +2097,46 @@ export class FormEngine {
 	 *  are written to the store — Zustand's shallow merge keeps unchanged
 	 *  paths' references stable, so their subscribers skip re-rendering.
 	 *  Returns whether the instance takes the answer: false for one the
-	 *  platform's number keypad refused, which changes nothing the form reads
-	 *  and so opens no request. */
+	 *  platform's number keypad refused or a case selection that doesn't
+	 *  match the displayed rows. Neither opens a request. */
 	setValue(
 		path: string,
 		typed: string,
-		source: "worker-input" | "android-app" = "worker-input",
-		androidApp?: string,
-		replayedWidgetTime?: number,
+		{
+			androidApp,
+			widgetTime: replayedWidgetTime,
+			choicePositions,
+		}: {
+			androidApp?: string;
+			widgetTime?: number;
+			choicePositions?: readonly number[];
+		} = {},
 	): boolean {
 		const current = this.store.getState()[path];
 		if (current === undefined || current === DEFAULT_ENGINE_STATE) return false;
+		if (
+			choicePositions &&
+			!this.webPositionsMatch(
+				path,
+				typed,
+				choicePositions,
+				this.replayShownSinceAnswers
+					? (this.replayShownSinceAnswers.choices.get(path) ?? [])
+					: [
+							this.publishedChoices
+								? this.publishedChoices(path)
+								: current.choices,
+						],
+			)
+		)
+			return false;
 		/* A Text question with a number keypad plays the platform's keypad:
 		 * Android's box holds only the keys it offers, and Web Apps keeps the
 		 * earlier answer in the instance when its pattern refuses the typed one,
 		 * sends nothing, and shows its message (`answerShapeError`). */
 		const field = this.findField(path);
 		const { shown: value, stores } =
-			source === "android-app"
+			androidApp !== undefined
 				? { shown: typed, stores: true }
 				: this.keypadAnswer(path, typed, field);
 		const isCapture = field !== undefined && isCaptureFieldKind(field.kind);
@@ -1860,26 +2148,38 @@ export class FormEngine {
 				? field
 				: undefined;
 		const widgetTime = cleared ? (replayedWidgetTime ?? Date.now()) : undefined;
+		const priorPrompts =
+			stores && !this.asyncRuntime
+				? this.androidPromptsBeforeEdit([androidApp ?? path])
+				: undefined;
+		if (priorPrompts)
+			for (const [promptPath, probe] of priorPrompts)
+				this.readAndroidText(promptPath, probe);
+		let movedChoice = false;
 		if (stores) {
 			// Core casts a Time answer on entry. Keep the typed display text in
 			// the control and the native wall time in the instance, where a
 			// form calculation or case key reads it.
 			const clock =
-				source === "worker-input" && field?.kind === "time" && value !== ""
+				androidApp === undefined && field?.kind === "time" && value !== ""
 					? castAnswerText("time", value, this.castZone)
 					: undefined;
 			const answer = clock?.ok ? clock.text : value;
 			if (this.asyncRuntime) {
 				this.stagedValues.set(path, answer);
-				if (this.workerHistory)
+				if (this.workerHistory || choicePositions)
 					this.stagedWorkerAnswers.set(path, {
 						path,
 						value: typed,
 						androidApp,
 						widgetTime,
+						...(choicePositions && { choicePositions: [...choicePositions] }),
 					});
+				else this.stagedWorkerAnswers.delete(path);
 			} else {
 				this.beginRequest();
+				if (this.webAnswerReadsChoices(path, answer))
+					movedChoice = this.webChoiceMoved(path, answer, choicePositions);
 				this.instance.set(path, answer);
 				if (isCapture) this.setCaptureName(path, value);
 			}
@@ -1889,6 +2189,7 @@ export class FormEngine {
 		if (
 			current &&
 			(current.value !== value ||
+				current.webChoiceRefused ||
 				(current.keypadRefused === true) !== !stores ||
 				(current.androidPickerDay !== undefined &&
 					current.androidPickerDay !== value) ||
@@ -1901,6 +2202,7 @@ export class FormEngine {
 					...current,
 					value,
 					edited: true,
+					...(current.webChoiceRefused && { webChoiceRefused: undefined }),
 					...(cleared?.kind === "date" && {
 						androidPickerDay: androidCalendarCanBeEmpty(cleared.calendar)
 							? ""
@@ -1919,14 +2221,26 @@ export class FormEngine {
 			);
 		}
 
+		if (movedChoice)
+			updates[path] = this.refusedWebChoice(updates[path] ?? current);
+
 		/* Cascade: re-evaluate what the answer reaches, narrowed to it as
 		 * Core narrows it. Only paths whose state actually changed are
 		 * included in the update. An answer the platform refused changed
 		 * nothing the form reads. */
-		if (stores) {
-			const affected = this.cascadeWork([{ anchor: path }]);
-			this.evaluateWorkInto(affected, updates);
-		}
+		const cascade =
+			stores && !this.asyncRuntime
+				? {
+						...this.cascadeWork([{ anchor: path }]),
+						drawAndroidApps: true,
+						priorPrompts,
+					}
+				: undefined;
+		// As in settleValueChangesAsync, a nonblank Web Apps answer can read
+		// a missing case property in its own constraint before the cascade.
+		const checkFirst =
+			value !== "" && this.rules.recalculation === "every-request";
+		if (cascade && !checkFirst) this.evaluateWorkInto(cascade, updates);
 
 		/* Re-validate the changed field itself. A refused answer's verdict is
 		 * the keypad's own message, which needs no evaluation, so it lands
@@ -1942,15 +2256,21 @@ export class FormEngine {
 					errorMessage: refusal,
 				};
 		} else if (latestState) {
+			const mode = checkFirst ? "answer" : "observe";
 			if (latestState.touched) {
-				this.validateAndCollect(path, latestState, updates);
+				this.validateAndCollect(path, latestState, updates, mode);
 			} else {
-				this.evaluateValidationAndCollect(path, latestState, updates);
+				this.evaluateValidationAndCollect(path, latestState, updates, mode);
 			}
 		}
 
 		if (stores && latestState && !this.asyncRuntime)
 			this.recordAcceptedAnswer(updates[path] ?? latestState, updates);
+		if (cascade && checkFirst)
+			this.evaluateWorkInto(
+				{ ...cascade, checkedWebAnswers: [{ path, value }] },
+				updates,
+			);
 		if (Object.keys(updates).length > 0) {
 			this.store.setState(updates);
 		}
@@ -1989,7 +2309,7 @@ export class FormEngine {
 	 * as it was before the call, apart from the repeat's `insertRefusal`.
 	 */
 	addRepeat(repeatPath: string): number | undefined {
-		const checkpoint = this.entryCheckpoint();
+		const checkpoint = this.entryCheckpoint("same-entry");
 		let index: number;
 		try {
 			this.beginRequest();
@@ -2043,7 +2363,9 @@ export class FormEngine {
 	removeRepeat(repeatPath: string, index: number): void {
 		const count = this.instance.getRepeatCount(repeatPath);
 		if (!Number.isInteger(index) || index < 0 || index >= count) return;
-		this.beginRequest();
+		// removeRepeatAsync already reloaded the session and will run the
+		// cascade. That reload's case reads belong to this same deletion.
+		if (!this.asyncRuntime) this.beginRequest();
 
 		const currentState = this.store.getState();
 		const updates: EngineStoreState = {};
@@ -2112,6 +2434,7 @@ export class FormEngine {
 			this.store.setState(updates);
 		}
 
+		if (this.asyncRuntime) return;
 		/* Core cascades from the removed row's reference
 		 * (`FormDef.java::deleteRepeat` → `triggerTriggerables(deleteRef)`):
 		 * what reads the repeat runs, narrowed to that place, which now holds
@@ -2136,6 +2459,7 @@ export class FormEngine {
 	 */
 	private beginRequest(): void {
 		if (this.rules.recalculation !== "every-request") return;
+		this.resetCaseBlanks();
 		this.evaluateWork(this.dag.getAllWork(this.repeatCounts));
 	}
 
@@ -2143,18 +2467,23 @@ export class FormEngine {
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
 		if (this.rules.recalculation !== "every-request") return;
+		this.resetCaseBlanks();
 		await this.evaluateWorkAsync(
 			this.dag.getAllWork(this.repeatCounts),
 			evaluateAsync,
 		);
 	}
 
-	/** The work a request's changes cascade to on either platform, each node
-	 * narrowed to the change as Core narrows it (`TriggerDag.getCascadeWork`). */
+	/** JsonActionUtils returns the entire question tree after an answer or
+	 * deletion. Reading it during the reload could create a blank case child
+	 * before the change runs. Insertion draws it in commitInitialization. */
 	private cascadeWork(
 		changes: readonly CascadeChange[],
 	): ExpressionEvaluationPaths {
-		return this.dag.getCascadeWork(changes, this.repeatCounts);
+		const work = this.dag.getCascadeWork(changes, this.repeatCounts);
+		return this.rules.recalculation === "every-request"
+			? { ...work, presentation: this.presentationWork().presentation }
+			: work;
 	}
 
 	/** Publish what an initialization program left and run the on-demand
@@ -2174,15 +2503,20 @@ export class FormEngine {
 		await this.evaluateWorkAsync(this.presentationWork(), evaluateAsync);
 	}
 
-	/** Every required condition, wording, choice list and validation, and
+	/** Every wording, choice list and validation, and
 	 * every wording a removed reference left resolved. */
-	private presentationWork(): ExpressionEvaluationPaths {
+	private presentationWork(): EvaluationWork {
 		const work = this.dag.getPresentationWork(this.repeatCounts);
+		const screen = this.activeScreenPath
+			? this.findField(this.activeScreenPath)
+			: undefined;
 		const resolved = Object.entries(this.store.getState()).flatMap(
 			([path, state]) => (this.hasResolvedProse(state) ? [path] : []),
 		);
 		return {
 			...work,
+			// A count change can add an app question to an open field list.
+			drawAndroidApps: screen?.kind === "section" || screen?.kind === "group",
 			presentation: [...new Set([...(work.presentation ?? []), ...resolved])],
 		};
 	}
@@ -2204,21 +2538,14 @@ export class FormEngine {
 	 * on Web Apps every triggerable runs once more; on Android nothing does.
 	 */
 	prepareSubmit(): void {
-		if (this.rules.recalculation !== "every-request") return;
-		this.evaluateWork(this.dag.getAllWork(this.repeatCounts));
+		this.beginRequest();
 	}
 
 	/** Worker-backed `prepareSubmit`. */
 	async prepareSubmitAsync(
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
-		if (this.rules.recalculation !== "every-request") return;
-		const work = this.dag.getAllWork(this.repeatCounts);
-		await this.evaluatePathsIntoAsync(
-			work.values,
-			evaluateAsync,
-			work.required,
-		);
+		await this.beginRequestAsync(evaluateAsync);
 	}
 
 	/** The bind the XForm emitter writes for a field: a Hidden Value's
@@ -2296,32 +2623,62 @@ export class FormEngine {
 		};
 	}
 
-	async openAndroidApp(path: string, evaluateAsync?: FormEngineAsyncEvaluator) {
+	/** WidgetFactory builds the intent against the open form when it
+	 * creates the visible widget. The reads happen even if the worker
+	 * cancels or never taps the button. Replay draws the same screen. */
+	private *androidAppWidgetInputs(
+		path: string,
+	): Generator<string, void, XPathValue> {
 		const launch = this.androidAppDefinitionAt(path);
-		if (!launch || !this.effectivelyVisiblePaths().has(path)) return undefined;
-		const action = launch.action;
+		if (!launch?.action.send.length) return;
+		const { action, signature, ownerUuid } = launch;
 		const lastInput = new Map(
 			action.send.map((input, index) => [input.name, index]),
 		);
 		const args = [];
 		for (const index of lastInput.values()) {
 			const input = action.send[index];
-			if (!input) throw new Error("An Android app input was removed.");
 			const source = this.expressions.lower(input.value, {
 				entity: "field",
-				uuid: launch.ownerUuid,
+				uuid: ownerUuid,
 				slot: "android_app_input",
 				member: androidAppInputMember(action.send, index),
 			});
-			const value = evaluateAsync
-				? await evaluateAsync(source, path)
-				: evaluate(source, this.createEvalContext(path));
+			const value = yield source;
 			args.push({
 				name: input.name,
 				text: xpathToString(value),
 				truth: toBoolean(value),
 			});
 		}
+		this.androidAppInputs.set(path, { signature, args });
+	}
+
+	/** The synchronous controller has no worker world to isolate an
+	 * editor refresh. The widget sees the current case tree but must
+	 * leave it as it was for the worker's next answer. */
+	refreshAndroidAppsAfterEdit(): void {
+		this.fieldPathsByUuid();
+		if (!this.androidAppPaths.size) {
+			this.androidAppInputs.clear();
+			return;
+		}
+		const root = this.secondaryInstances.get("casedb")?.root();
+		const blanks = root && casePropertyBlanks(root);
+		if (root && blanks) setCasePropertyBlanks(root, structuredClone(blanks));
+		try {
+			this.evaluateWork({ values: [], required: [], drawAndroidApps: true });
+		} finally {
+			if (root && blanks) setCasePropertyBlanks(root, blanks);
+		}
+	}
+
+	openAndroidApp(path: string) {
+		const launch = this.androidAppDefinitionAt(path);
+		if (!launch || !this.effectivelyVisiblePaths().has(path)) return undefined;
+		const prepared = this.androidAppInputs.get(path);
+		if (launch.action.send.length && prepared?.signature !== launch.signature)
+			return undefined;
 		const destinations = launch.destinations.map((destination) => {
 			const target = this.findField(destination.path);
 			const label =
@@ -2332,7 +2689,7 @@ export class FormEngine {
 		return {
 			...launch,
 			destinations,
-			parameters: androidAppRequest(args, launch.current),
+			parameters: androidAppRequest(prepared?.args ?? [], launch.current),
 		};
 	}
 
@@ -2522,7 +2879,7 @@ export class FormEngine {
 	 */
 	private rederiveInsertRefusals(): void {
 		for (const repeatPath of this.refusedUserRepeats()) {
-			const checkpoint = this.entryCheckpoint();
+			const checkpoint = this.entryCheckpoint("same-entry");
 			let refusal: SetvalueRefusalDetails | undefined;
 			try {
 				this.insertRepeatRow(repeatPath);
@@ -2549,7 +2906,7 @@ export class FormEngine {
 		const repeatPaths = this.refusedUserRepeats();
 		if (repeatPaths.length > 0) beforeProbe?.();
 		for (const repeatPath of repeatPaths) {
-			const checkpoint = this.entryCheckpoint();
+			const checkpoint = this.entryCheckpoint("same-entry");
 			let refusal: SetvalueRefusalDetails | undefined;
 			try {
 				await this.insertRepeatRowAsync(repeatPath, evaluateAsync);
@@ -2760,7 +3117,8 @@ export class FormEngine {
 		const updates: EngineStoreState = {};
 		const touched = { ...current, touched: true };
 		updates[path] = touched;
-		this.evaluateValidationAndCollect(path, touched, updates);
+		if (!this.hasWebAnswerVerdict(touched))
+			this.evaluateValidationAndCollect(path, touched, updates);
 		this.store.setState(updates);
 	}
 
@@ -2834,12 +3192,26 @@ export class FormEngine {
 			if (state === DEFAULT_ENGINE_STATE) continue;
 			if (!include(path)) continue;
 			if (!effectivelyVisible.has(path)) continue;
+			if (
+				submitting &&
+				this.webAnswerReadsChoices(path, state.value) &&
+				this.webChoiceMoved(path, state.value)
+			) {
+				updates[path] = this.refusedWebChoice(state);
+				valid = false;
+				continue;
+			}
 			if (submitting && this.acceptUnchangedOnSubmit(state, updates)) continue;
 
 			const touched = state.touched ? state : { ...state, touched: true };
 			if (touched !== state) updates[path] = touched;
 
-			this.validateAndCollect(path, updates[path] ?? touched, updates);
+			this.validateAndCollect(
+				path,
+				updates[path] ?? touched,
+				updates,
+				"commit",
+			);
 			const final = updates[path] ?? touched;
 			if (!final.valid) valid = false;
 		}
@@ -3333,6 +3705,212 @@ export class FormEngine {
 		);
 	}
 
+	private get deferCasePresentation(): boolean {
+		return (
+			this.rules.formScreens === "field-list-or-question" &&
+			this.dag.hasCasePresentation
+		);
+	}
+
+	/** FormEntryController.getQuestionPrompts includes only question events,
+	 * in visible control order, including each concrete repeat row. */
+	private *androidPrompts(
+		screen: string,
+		visible: ReadonlySet<string>,
+	): Generator<[string, Field]> {
+		for (const path of visible) {
+			if (!this.containsControl(screen, path)) continue;
+			const field = this.findField(path);
+			if (field && !isContainer(field) && fieldHasWorkerControl(field.kind))
+				yield [path, field];
+		}
+	}
+
+	/** FormRelevancyUpdating snapshots question text against the old answers.
+	 * The comparison uses Core's long/default form, even for a widget that
+	 * renders Markdown. Old select choices are already held on the prompt. */
+	private androidPromptsBeforeEdit(changed: readonly string[]) {
+		const screen = this.activeScreenPath;
+		if (
+			!screen ||
+			!this.deferCasePresentation ||
+			!changed.some((path) => this.containsControl(screen, path))
+		)
+			return;
+		const prior = new Map<string, AndroidPromptText>();
+		for (const [path, field] of this.androidPrompts(
+			screen,
+			this.workerRelevantPaths(),
+		)) {
+			if (!this.dag.presentsCases(path)) continue;
+			prior.set(path, {
+				field,
+				slot: fieldProseTemplate(field, "extended_text")
+					? "extended_text"
+					: "label",
+			});
+		}
+		return prior;
+	}
+
+	/** Probe only the requested text. A comparison must not draw the rest
+	 * of the widget, or publish a label/hint with an intermediate value. */
+	private *androidText(
+		probe: AndroidPromptText,
+	): Generator<string, void, XPathValue> {
+		const { field, slot } = probe;
+		const template = fieldProseTemplate(field, slot);
+		if (!template) return;
+		const ref = fieldProseSlot(field, slot);
+		let text = "";
+		for (const part of template.parts)
+			text +=
+				part.kind === "text"
+					? part.text
+					: xpathToString(yield this.expressions.prose(part, ref));
+		probe.text = text;
+	}
+
+	private readAndroidText(
+		path: string,
+		probe: AndroidPromptText | "android-app",
+		updates?: Readonly<EngineStoreState>,
+	): void {
+		const reads =
+			probe === "android-app"
+				? this.androidAppWidgetInputs(path)
+				: this.androidText(probe);
+		let step = reads.next();
+		while (!step.done)
+			step = reads.next(
+				evaluate(step.value, this.createEvalContext(path, updates)),
+			);
+	}
+
+	private async readAndroidTextAsync(
+		path: string,
+		probe: AndroidPromptText | "android-app",
+		evaluateAsync: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		const reads =
+			probe === "android-app"
+				? this.androidAppWidgetInputs(path)
+				: this.androidText(probe);
+		let step = reads.next();
+		while (!step.done) step = reads.next(await evaluateAsync(step.value, path));
+	}
+
+	/** QuestionsView.getHintText takes the first hint as the candidate and
+	 * checks every prompt (including the first) up to a null or mismatch. */
+	private *probeAndroidHints(
+		prompts: readonly [string, Field][],
+	): Generator<[string, AndroidPromptText]> {
+		if (prompts.length < 2) return;
+		const hint = (field: Field): AndroidPromptText => ({
+			field,
+			slot: workerFieldProseSlot(
+				field,
+				"hint",
+				this.printDoc.forms[this.inputFormUuid] ?? {},
+				this.device.platform,
+			),
+		});
+		const first = hint(prompts[0][1]);
+		yield [prompts[0][0], first];
+		for (const [path, field] of prompts) {
+			const probe = hint(field);
+			yield [path, probe];
+			if (probe.text === undefined || probe.text !== first.text) break;
+		}
+	}
+
+	/** A screen shows its controls plus the enclosing group and repeat
+	 * titles in QuestionsView. Control ancestry can differ from the XML
+	 * paths, and only the screen's concrete repeat rows contribute. */
+	private casePresentationPhase(
+		path: string,
+		screen: string | undefined,
+		visible: ReadonlySet<string> | undefined,
+	): EvaluationPhase | undefined {
+		if (!screen || !visible?.has(path)) return;
+		if (this.containsControl(screen, path)) return "presentation";
+		if (!visible.has(screen) || !this.containsControl(path, screen)) return;
+		const field = this.findField(path);
+		if (field?.kind === "group" || field?.kind === "repeat") return "caption";
+	}
+
+	needsRepeatPromptPresentation(path: string): boolean {
+		return this.deferCasePresentation && this.dag.presentsCases(path);
+	}
+
+	canPresentRepeatPrompt(path: string, point?: RepeatPromptPoint): boolean {
+		if (!this.needsRepeatPromptPresentation(path)) return false;
+		const prompt = this.repeatPromptPoints().find(
+			(item) => item.repeatPath === path,
+		);
+		return (
+			!!prompt?.visible &&
+			(!point ||
+				(prompt.repeatUuid === point.repeatUuid &&
+					prompt.entryCount === point.entryCount)) &&
+			this.workerRepeatAccess(path, prompt.repeatUuid, "add") !== false
+		);
+	}
+
+	presentRepeatPrompt(path: string): void {
+		const updates: EngineStoreState = {};
+		this.evaluateAndCollect(path, updates, new Set(), "invitation");
+		if (updates[path]) this.store.setState(updates);
+	}
+
+	async presentRepeatPromptAsync(
+		path: string,
+		evaluate: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		const updates: EngineStoreState = {};
+		await this.evaluateAndCollectAsync(
+			path,
+			updates,
+			evaluate,
+			new Set(),
+			"invitation",
+		);
+		if (updates[path]) this.store.setState(updates);
+	}
+
+	/** FormEntryController skips irrelevant indexes. FormEntryPrompt
+	 * requests itemsets and wording only when the question is drawn. */
+	private screenCaseWork(): EvaluationWork | undefined {
+		if (!this.rules.androidAppAnswers && !this.deferCasePresentation) return;
+		return {
+			values: [],
+			required: [],
+			presentation:
+				this.deferCasePresentation && this.activeScreenPath
+					? this.dag.casePresentationPaths(this.repeatCounts)
+					: [],
+			drawAndroidApps: true,
+			openingScreen: true,
+		};
+	}
+
+	private drawScreen(path: string | undefined): void {
+		this.activeScreenPath = path;
+		const work = this.screenCaseWork();
+		if (work) this.evaluateWork(work);
+		this.drawAndroidCalendarPickers(path);
+	}
+
+	private async drawScreenAsync(
+		path: string | undefined,
+		evaluateAsync: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		this.activeScreenPath = path;
+		const work = this.screenCaseWork();
+		if (work) await this.evaluateWorkAsync(work, evaluateAsync);
+		this.drawAndroidCalendarPickers(path);
+	}
+
 	/** Enter a screen: a whole-form screen enters every section in order, a
 	 *  section screen enters its section, and an Android group or question
 	 *  screen initializes nothing (an unsectioned form defers no rows). */
@@ -3341,8 +3919,7 @@ export class FormEngine {
 			throw new Error("Screen entry requires the asynchronous evaluator.");
 		if (path === this.rootPath) {
 			this.enterAllSections();
-			this.activeScreenPath = path;
-			this.drawAndroidCalendarPickers(path);
+			this.drawScreen(path);
 			return;
 		}
 		const section = this.sectionAtScreenPath(path);
@@ -3350,8 +3927,7 @@ export class FormEngine {
 			this.enterSection(section);
 			return;
 		}
-		this.activeScreenPath = path;
-		this.drawAndroidCalendarPickers(path);
+		this.drawScreen(path);
 	}
 
 	async enterScreenAsync(
@@ -3360,8 +3936,7 @@ export class FormEngine {
 	): Promise<void> {
 		if (path === this.rootPath) {
 			await this.enterAllSectionsAsync(evaluateAsync);
-			this.activeScreenPath = path;
-			this.drawAndroidCalendarPickers(path);
+			await this.drawScreenAsync(path, evaluateAsync);
 			return;
 		}
 		const section = this.sectionAtScreenPath(path);
@@ -3369,8 +3944,7 @@ export class FormEngine {
 			await this.enterSectionAsync(section, evaluateAsync);
 			return;
 		}
-		this.activeScreenPath = path;
-		this.drawAndroidCalendarPickers(path);
+		await this.drawScreenAsync(path, evaluateAsync);
 	}
 
 	private sectionAtScreenPath(path: string): Uuid | undefined {
@@ -4121,11 +4695,12 @@ export class FormEngine {
 		return this.createEvalContext(path, state);
 	}
 
-	/** During a replay, the questions shown since the previous answers action
-	 * began (`replayWorkerAction`). */
-	private replayShownSinceAnswers = {
-		worker: new Set<string>(),
-		visible: new Set<string>(),
+	/** During a replay, the questions and case choices shown since the
+	 * previous answers action began (`replayWorkerAction`). */
+	private replayShownSinceAnswers?: {
+		worker: Set<string>;
+		visible: Set<string>;
+		choices: Map<string, Set<readonly LookupChoice[]>>;
 	};
 
 	async replayWorkerAction(
@@ -4144,64 +4719,65 @@ export class FormEngine {
 		 * no longer relevant (`FormEntryController::answerQuestion` checks no
 		 * relevance). What the worker could see is every state from the start
 		 * of the previous answers action through the start of this one. */
-		const shownNow = {
-			worker: this.workerRelevantPaths(),
-			visible: this.effectivelyVisiblePaths(),
+		this.replayShownSinceAnswers ??= {
+			worker: new Set<string>(),
+			visible: new Set<string>(),
+			choices: new Map<string, Set<readonly LookupChoice[]>>(),
 		};
-		const shownBefore = this.replayShownSinceAnswers;
-		if (action.kind === "answers")
-			this.replayShownSinceAnswers = {
-				worker: new Set(shownNow.worker),
-				visible: new Set(shownNow.visible),
-			};
-		else {
-			for (const path of shownNow.worker) shownBefore.worker.add(path);
-			for (const path of shownNow.visible) shownBefore.visible.add(path);
+		const shown = this.replayShownSinceAnswers;
+		const worker = this.workerRelevantPaths();
+		const visible = this.effectivelyVisiblePaths();
+		const currentChoices = new Map<string, Set<readonly LookupChoice[]>>();
+		for (const path of visible) shown.visible.add(path);
+		// Web Apps captures the positions before queuing the request. Keep
+		// the immutable lists from the same interval as the visible questions.
+		// The fresh request still resolves each submitted position separately.
+		const state = this.store.getState();
+		for (const path of worker) {
+			shown.worker.add(path);
+			const choices = state[path]?.choices;
+			if (!choices?.length || !this.webCaseChoiceField(path)) continue;
+			const previous = shown.choices.get(path);
+			if (previous) previous.add(choices);
+			else shown.choices.set(path, new Set([choices]));
+			if (action.kind === "answers")
+				currentChoices.set(path, new Set([choices]));
 		}
 		switch (action.kind) {
 			case "answers": {
 				const changed: string[] = [];
-				const workerPaths = new Set([
-					...shownBefore.worker,
-					...shownNow.worker,
-				]);
-				const visiblePaths = new Set([
-					...shownBefore.visible,
-					...shownNow.visible,
-				]);
 				for (const encoded of action.answers) {
 					const decoded = decodeWorkerAnswer(
 						this.workerHistoryInputs.get(encoded.path),
 						encoded,
 					);
 					if (!decoded) throw invalidAction();
-					const { path, value, androidApp, widgetTime } = decoded;
+					const { path, value, androidApp } = decoded;
 					this.workerHistoryInputs.set(path, value);
 					const field = this.findField(path);
 					const launch =
-						androidApp === undefined || !visiblePaths.has(androidApp)
+						androidApp === undefined || !shown.visible.has(androidApp)
 							? undefined
 							: this.androidAppDefinitionAt(androidApp);
 					if (
 						!field ||
 						(launch === undefined
 							? androidApp !== undefined ||
-								!workerPaths.has(path) ||
+								!shown.worker.has(path) ||
 								!fieldHasWorkerControl(field.kind) ||
 								isContainer(field)
 							: path !== androidApp &&
 								!launch.destinations.some((result) => result.path === path)) ||
-						!this.setValue(
-							path,
-							value,
-							launch ? "android-app" : "worker-input",
-							androidApp,
-							widgetTime,
-						)
+						!this.setValue(path, value, decoded)
 					)
 						throw invalidAction();
 					changed.push(path);
 				}
+				this.replayShownSinceAnswers = {
+					worker: new Set(worker),
+					visible: new Set(visible),
+					choices: currentChoices,
+				};
 				await this.settleValueChangesAsync(changed, evaluate);
 				return;
 			}
@@ -4233,6 +4809,10 @@ export class FormEngine {
 			}
 			/* The worker moves only to a screen or section the form has as they
 			 * move (`EngineController.enterScreenAsync`, `enterSectionAsync`). */
+			case "repeat-prompt-opened":
+				if (!this.canPresentRepeatPrompt(action.path)) throw invalidAction();
+				await this.presentRepeatPromptAsync(action.path, evaluate);
+				return;
 			case "screen-opened":
 				if (!this.formScreens().some(({ path }) => path === action.path))
 					throw invalidAction();
@@ -4599,8 +5179,7 @@ export class FormEngine {
 			this.expressions.repeatCountCarriers,
 		);
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
-		this.dag = new TriggerDag();
-		this.dag.build(this.tree, this.expressions, this.rootPath);
+		this.dag = this.buildTriggerDag();
 		this.activeSectionUuid = resolveCurrentPage(
 			this.sectionScreens(),
 			this.activeSectionUuid,
@@ -4634,24 +5213,209 @@ export class FormEngine {
 		return [...new Set([...work.values, ...work.required])];
 	}
 
-	private evaluateWork(work: ExpressionEvaluationPaths): void {
+	private evaluateWork(work: EvaluationWork): void {
 		const updates: EngineStoreState = {};
 		this.evaluateWorkInto(work, updates);
 		if (Object.keys(updates).length > 0) this.store.setState(updates);
 	}
 
+	/** Core stores output fragments for later display. Reading one, an
+	 * itemset or a constraint can create a blank case property, so finish
+	 * the triggerables first. A rebuilt itemset can remove an answer.
+	 * Cascade only those actual changes before checking constraints. */
+	private *evaluationOrder(
+		work: EvaluationWork,
+		updates: EngineStoreState,
+	): Generator<
+		[
+			string,
+			EvaluationPhase | "android-app" | AndroidPromptText,
+			InitializationExpression["shared"]?,
+		]
+	> {
+		let batch = work;
+		const state = (path: string) =>
+			updates[path] ?? this.store.getState()[path];
+		const screen = this.activeScreenPath;
+		const defer = this.deferCasePresentation;
+		const drawApps = work.drawAndroidApps && this.rules.androidAppAnswers;
+		if (drawApps) {
+			this.fieldPathsByUuid();
+			this.androidAppInputs.clear();
+		}
+		const pendingApps = drawApps && this.androidAppPaths.size > 0;
+		const webTree =
+			!work.triggerablesOnly &&
+			this.rules.recalculation === "every-request" &&
+			this.dag.hasCasePresentation;
+		let visible =
+			webTree || ((defer || pendingApps) && screen)
+				? this.workerRelevantPaths()
+				: undefined;
+		const presentation = new Set<string>();
+		for (;;) {
+			for (const { path, type, shared } of this.dag.triggerables(
+				batch,
+				this.repeatCounts,
+			))
+				yield [path, type, shared];
+			if (batch.triggerablesOnly) return;
+			for (const path of batch.presentation ?? []) presentation.add(path);
+			for (const path of batch.values) {
+				const current = state(path);
+				if (
+					current &&
+					this.expressionsForEvaluation(path, current).some(({ type }) =>
+						inPhase(type, "presentation"),
+					)
+				)
+					presentation.add(path);
+			}
+			if (
+				visible &&
+				(webTree || batch.values.length) &&
+				Object.keys(updates).length
+			) {
+				// A question can appear under a group whose relevance changed
+				// without any change to the question's own expression.
+				const next = this.workerRelevantPaths({
+					...this.store.getState(),
+					...updates,
+				});
+				for (const path of next)
+					if (!visible.has(path) && this.dag.presentsCases(path))
+						presentation.add(path);
+				visible = next;
+			}
+			// FormEntryActivityUIController.updateFormRelevancies compares
+			// surviving prompts before rebuilding any intent widgets. An
+			// IntentWidget (including BarcodeWidget) is always rebuilt.
+			const comparedChoices = new Set<string>();
+			if (batch === work && visible && work.priorPrompts) {
+				for (const [path, old] of work.priorPrompts) {
+					const { field, slot } = old;
+					if (!visible.has(path)) continue;
+					if (
+						field.kind === "barcode" ||
+						this.androidAppPaths.has(stripIndices(path))
+					) {
+						presentation.add(path);
+						continue;
+					}
+					const probe: AndroidPromptText = { field, slot };
+					yield [path, probe];
+					if (probe.text !== old.text) {
+						presentation.add(path);
+						continue;
+					}
+					if (
+						(field.kind === "single_select" || field.kind === "multi_select") &&
+						field.optionsSource.kind !== "inline"
+					) {
+						// hasSameDisplayContent short-circuits on changed text.
+						// The new FormEntryPrompt holds the populated itemset.
+						const before = state(path)?.choices;
+						yield [path, "compare-choices"];
+						if (state(path)?.choices !== before) {
+							comparedChoices.add(path);
+							presentation.add(path);
+							continue;
+						}
+					}
+					// Android leaves an equivalent widget in place, including its
+					// original hint. Keep any outstanding validation work.
+					if (presentation.delete(path)) yield [path, "validation"];
+				}
+			}
+			const opening =
+				batch === work && work.openingScreen && defer && screen && visible
+					? [...this.androidPrompts(screen, visible)]
+					: undefined;
+			let cleared: string | undefined;
+			// Formplayer's Walker reads visible controls in form order after the
+			// triggerables settle. A later label may materialize a missing child.
+			// QuestionsView reads ancestor captions, then builds the widgets in
+			// control order. WidgetFactory generates an intent before its
+			// QuestionWidget constructor reads that question's own wording.
+			const ordered =
+				visible && (webTree || drawApps)
+					? new Set([...visible, ...presentation])
+					: presentation;
+			for (const path of ordered) {
+				if (opening && path === opening[0]?.[0])
+					yield* this.probeAndroidHints(opening);
+				if (
+					pendingApps &&
+					screen &&
+					visible?.has(path) &&
+					this.androidAppPaths.has(stripIndices(path)) &&
+					this.containsControl(screen, path) &&
+					!this.androidAppInputs.has(path)
+				)
+					yield [path, "android-app"];
+				if (!presentation.delete(path)) continue;
+				// Walker steps past irrelevant prompts and their descendants
+				// without reading their wording or itemsets.
+				if (webTree && !visible?.has(path) && this.dag.presentsCases(path))
+					continue;
+				const phase =
+					defer && this.dag.presentsCases(path)
+						? this.casePresentationPhase(path, screen, visible)
+						: "presentation";
+				if (!phase) continue;
+				const before = state(path)?.value;
+				yield [
+					path,
+					phase === "presentation" && comparedChoices.has(path)
+						? "compared"
+						: phase,
+				];
+				if (before !== state(path)?.value) {
+					cleared = path;
+					break;
+				}
+			}
+			if (!cleared) return;
+			// Finish this unselection's calculations before another list
+			// reads them. Leave later lists in dependency order.
+			batch = this.dag.getCascadeWork([{ anchor: cleared }], this.repeatCounts);
+		}
+	}
+
+	/** A validation error returns the original verdict. Checking again
+	 * after the warning, calculations or wording could reverse it. A choice
+	 * list that actually changed the answer still needs the new check. */
+	private checkedWebAnswer(work: EvaluationWork, state: FieldState): boolean {
+		return (
+			work.checkedWebAnswers !== undefined &&
+			this.dag.presentsCases(state.path) &&
+			work.checkedWebAnswers.some(
+				({ path, value }) => path === state.path && value === state.value,
+			)
+		);
+	}
+
 	private evaluateWorkInto(
-		work: ExpressionEvaluationPaths,
+		work: EvaluationWork,
 		updates: EngineStoreState,
 	): void {
-		for (const path of work.values) {
-			this.evaluateAndCollect(path, updates);
+		if (this.asyncRuntime) return;
+		const constraints = new Set<string>();
+		for (const [path, phase, shared] of this.evaluationOrder(work, updates)) {
+			if (phase === "android-app" || typeof phase === "object") {
+				this.readAndroidText(path, phase, updates);
+				continue;
+			}
+			const result =
+				shared &&
+				evaluate(shared.source, this.createEvalContext(path, updates));
+			for (const target of shared?.targets ?? [path])
+				this.evaluateAndCollect(target, updates, constraints, phase, result);
 		}
-		for (const path of work.presentation ?? []) {
-			this.evaluateAndCollect(path, updates, "presentation");
-		}
-		for (const path of work.required) {
-			this.evaluateAndCollect(path, updates, "required");
+		for (const path of constraints) {
+			const state = updates[path] ?? this.store.getState()[path];
+			if (!this.checkedWebAnswer(work, state))
+				this.evaluateValidationAndCollect(path, state, updates);
 		}
 	}
 
@@ -4803,6 +5567,33 @@ export class FormEngine {
 			!expressions.some(({ type }) => type === "output")
 			? [...expressions, { type: "output" as const, expr: "" }]
 			: expressions;
+	}
+
+	/** QuestionsView reads long and markdown titles for an ancestor.
+	 * FormEntryCaption.getRepeatText reads the title and just the invitation
+	 * for the current count, falling back to addLabel for the first entry. */
+	private displayedProse(field: Field, path: string, phase: EvaluationPhase) {
+		return (slot: Parameters<typeof fieldProseTemplate>[1]) => {
+			if (
+				field.kind === "repeat" &&
+				(slot === "addFirstLabel" || slot === "addLabel")
+			) {
+				if (phase === "caption") return;
+				if (this.needsRepeatPromptPresentation(path)) {
+					if (field.repeat_mode !== "user_controlled") return;
+					const first =
+						this.instance.getRepeatCount(path) === 0 &&
+						field.addFirstLabel !== undefined;
+					if (slot !== (first ? "addFirstLabel" : "addLabel")) return;
+				}
+			} else if (
+				(phase === "caption" || phase === "invitation") &&
+				slot !== "label" &&
+				slot !== "extended_text"
+			)
+				return;
+			return fieldProseTemplate(field, slot);
+		};
 	}
 
 	/** Expand a template/generic path to every live concrete instance
@@ -5264,8 +6055,7 @@ export class FormEngine {
 		);
 		this.seedFormMetadata();
 
-		this.dag = new TriggerDag();
-		this.dag.build(this.tree, this.expressions, this.rootPath);
+		this.dag = this.buildTriggerDag();
 		this.initializeModel(this.tree);
 
 		/* Capture old store state BEFORE rebuilding. After rebuild + evaluate +
@@ -5316,6 +6106,10 @@ export class FormEngine {
 		const finalStates: EngineStoreState = {};
 		for (const [path, rebuiltState] of Object.entries(rebuiltStates)) {
 			const oldState = oldStates[path];
+			if (oldState?.webChoiceRefused && this.webCaseChoiceField(path)) {
+				finalStates[path] = this.refusedWebChoice(rebuiltState);
+				continue;
+			}
 			/* Keep old reference if every field is identical */
 			finalStates[path] =
 				oldState && fieldStatesEqual(oldState, rebuiltState)
@@ -5328,6 +6122,8 @@ export class FormEngine {
 	/** Full reset — reinitialize all values, defaults, and expressions. */
 	reset(): void {
 		this.repeatInstanceKeys.clear();
+		this.androidAppInputs.clear();
+		this.resetCaseBlanks();
 		this.startedAt = new Date().toISOString();
 		this.submissionInstanceId = uuidv4();
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
@@ -5353,7 +6149,7 @@ export class FormEngine {
 	resetValidation(): void {
 		const updates: EngineStoreState = {};
 		for (const [path, state] of Object.entries(this.store.getState())) {
-			if (state === DEFAULT_ENGINE_STATE) continue;
+			if (state === DEFAULT_ENGINE_STATE || state.webChoiceRefused) continue;
 			if (state.touched || !state.valid || state.errorMessage) {
 				updates[path] = {
 					...state,
@@ -5510,18 +6306,17 @@ export class FormEngine {
 		updates[row.repeatPath] = { ...current, rowConditions };
 	}
 
-	// Required is metadata: a rule may read the answer or a calculation that
-	// reads that answer without creating a value cycle. Every batch therefore
-	// evaluates values/relevance first and required flags in a final pass.
 	private async evaluateAndCollectAsync(
 		path: string,
 		updates: EngineStoreState,
 		evaluateAsync: FormEngineAsyncEvaluator,
-		phase: EvaluationPhase = "values",
+		constraints: Set<string>,
+		phase: EvaluationPhase,
+		sharedResult?: XPathValue,
 	): Promise<void> {
 		const row = this.queryConditionRow(path);
 		if (row !== undefined) {
-			if (phase !== "values") return;
+			if (phase !== "relevant") return;
 			const source = this.dag
 				.getExpressions(row.repeatPath)
 				.find(({ type }) => type === "relevant")?.expr;
@@ -5535,8 +6330,8 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			if (phase !== "values") return;
 			for (const { type, expr } of this.generatedRules(path)) {
+				if (type !== phase) continue;
 				const initialized =
 					type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
 				const result = initialized ?? (await evaluateAsync(expr, path));
@@ -5564,7 +6359,6 @@ export class FormEngine {
 		let resolvedOptionLabels = current.resolvedOptionLabels;
 		let choices = current.choices;
 		let rowConditions = current.rowConditions;
-		let hasValidation = false;
 
 		for (const { type, expr } of expressions) {
 			switch (type) {
@@ -5574,7 +6368,7 @@ export class FormEngine {
 					const next = this.storeCalculatedValue(
 						field,
 						path,
-						await evaluateAsync(expr, path),
+						sharedResult ?? (await evaluateAsync(expr, path)),
 					);
 					if (next !== value) {
 						value = next;
@@ -5600,7 +6394,9 @@ export class FormEngine {
 						}
 						break;
 					}
-					const next = toBoolean(await evaluateAsync(expr, path));
+					const next = toBoolean(
+						sharedResult ?? (await evaluateAsync(expr, path)),
+					);
 					if (next !== visible) {
 						visible = next;
 						changed = true;
@@ -5608,7 +6404,9 @@ export class FormEngine {
 					break;
 				}
 				case "required": {
-					const next = toBoolean(await evaluateAsync(expr, path));
+					const next = toBoolean(
+						sharedResult ?? (await evaluateAsync(expr, path)),
+					);
 					if (next !== required) {
 						required = next;
 						changed = true;
@@ -5616,17 +6414,18 @@ export class FormEngine {
 					break;
 				}
 				case "validation":
-					hasValidation = true;
+					constraints.add(path);
 					break;
 				case "output": {
 					const field = this.findField(path);
 					if (field === undefined) break;
+					const template = this.displayedProse(field, path, phase);
 					const resolve = (slot: ProseSlotRef) => async (part: ProseAtomPart) =>
 						xpathToString(
 							await evaluateAsync(this.expressions.prose(part, slot), path),
 						);
 					const nextLabel = await resolveLabelAsync(
-						fieldProseTemplate(field, "label"),
+						template("label"),
 						resolve(fieldProseSlot(field, "label")),
 					);
 					const textForm = this.printDoc.forms[this.inputFormUuid] ?? {};
@@ -5643,17 +6442,17 @@ export class FormEngine {
 						this.device.platform,
 					);
 					const nextHint = await resolveLabelAsync(
-						fieldProseTemplate(field, hintSlot),
+						template(hintSlot),
 						resolve(fieldProseSlot(field, hintSlot)),
 					);
 					const nextHelp = await resolveLabelAsync(
-						fieldProseTemplate(field, helpSlot),
+						template(helpSlot),
 						resolve(fieldProseSlot(field, helpSlot)),
 					);
 					const labelTexts = new Map<LabelTextSlot, string>();
 					for (const slot of LABEL_TEXT_SLOTS) {
 						const text = await resolveLabelAsync(
-							fieldProseTemplate(field, slot),
+							template(slot),
 							resolve(fieldProseSlot(field, slot)),
 						);
 						if (text !== undefined) labelTexts.set(slot, text);
@@ -5664,14 +6463,14 @@ export class FormEngine {
 					const nextAddFirst =
 						field.kind === "repeat"
 							? await resolveLabelAsync(
-									field.addFirstLabel,
+									template("addFirstLabel"),
 									resolve(fieldProseSlot(field, "addFirstLabel")),
 								)
 							: undefined;
 					const nextAdd =
 						field.kind === "repeat"
 							? await resolveLabelAsync(
-									field.addLabel,
+									template("addLabel"),
 									resolve(fieldProseSlot(field, "addLabel")),
 								)
 							: undefined;
@@ -5726,29 +6525,32 @@ export class FormEngine {
 						break;
 					}
 					const next =
-						field.optionsSource.kind === "query"
-							? await this.computeQueriedChoicesAsync(
-									field.optionsSource,
-									field.uuid,
-									path,
-									updates,
-									evaluateAsync,
-								)
-							: field.optionsSource.kind === "lookup"
-								? this.computeLookupChoices(
+						phase === "compared"
+							? choices
+							: field.optionsSource.kind === "query"
+								? await this.computeQueriedChoicesAsync(
 										field.optionsSource,
-										this.createEvalContext(path, updates),
-									)
-								: await this.computeCaseChoicesAsync(
-										field.optionsSource,
+										field.uuid,
 										path,
+										updates,
 										evaluateAsync,
-									);
+									)
+								: field.optionsSource.kind === "lookup"
+									? this.computeLookupChoices(
+											field.optionsSource,
+											this.createEvalContext(path, updates),
+										)
+									: await this.computeCaseChoicesAsync(
+											field.optionsSource,
+											path,
+											evaluateAsync,
+										);
 					if (next === undefined) break;
 					if (!lookupChoicesEqual(next, choices)) {
 						choices = next;
 						changed = true;
 					}
+					if (phase === "compare-choices") break;
 					const retained = retainSelection(field.kind, value, next);
 					if (retained !== value) {
 						this.instance.set(path, retained);
@@ -5804,33 +6606,11 @@ export class FormEngine {
 				rowConditions,
 			};
 		}
-		if (hasValidation) {
-			await this.evaluateValidationAndCollectAsync(
-				path,
-				updates[path] ?? current,
-				updates,
-				evaluateAsync,
-			);
-		}
 	}
 
 	private async evaluateWorkAsync(
-		work: ExpressionEvaluationPaths,
+		work: EvaluationWork,
 		evaluateAsync: FormEngineAsyncEvaluator,
-	): Promise<void> {
-		await this.evaluatePathsIntoAsync(
-			work.values,
-			evaluateAsync,
-			work.required,
-			work.presentation,
-		);
-	}
-
-	private async evaluatePathsIntoAsync(
-		paths: readonly string[],
-		evaluateAsync: FormEngineAsyncEvaluator,
-		requiredPaths: readonly string[] = paths,
-		presentationPaths: readonly string[] = [],
 	): Promise<void> {
 		const updates: EngineStoreState = {};
 		const evaluateWithUpdates = ((
@@ -5844,23 +6624,31 @@ export class FormEngine {
 				resultMode as "nodeset-values-or-scalar",
 				updates,
 			)) as FormEngineAsyncEvaluator;
-		for (const path of paths) {
-			await this.evaluateAndCollectAsync(path, updates, evaluateWithUpdates);
+		const constraints = new Set<string>();
+		for (const [path, phase, shared] of this.evaluationOrder(work, updates)) {
+			if (phase === "android-app" || typeof phase === "object") {
+				await this.readAndroidTextAsync(path, phase, evaluateWithUpdates);
+				continue;
+			}
+			const result = shared && (await evaluateWithUpdates(shared.source, path));
+			for (const target of shared?.targets ?? [path])
+				await this.evaluateAndCollectAsync(
+					target,
+					updates,
+					evaluateWithUpdates,
+					constraints,
+					phase,
+					result,
+				);
 		}
-		for (const path of presentationPaths) {
-			await this.evaluateAndCollectAsync(
+		for (const path of constraints) {
+			const state = updates[path] ?? this.store.getState()[path];
+			if (this.checkedWebAnswer(work, state)) continue;
+			await this.evaluateValidationAndCollectAsync(
 				path,
+				state,
 				updates,
 				evaluateWithUpdates,
-				"presentation",
-			);
-		}
-		for (const path of requiredPaths) {
-			await this.evaluateAndCollectAsync(
-				path,
-				updates,
-				evaluateWithUpdates,
-				"required",
 			);
 		}
 		if (Object.keys(updates).length > 0) this.store.setState(updates);
@@ -5873,12 +6661,14 @@ export class FormEngine {
 	private evaluateAndCollect(
 		path: string,
 		updates: EngineStoreState,
-		phase: EvaluationPhase = "values",
+		constraints: Set<string>,
+		phase: EvaluationPhase,
+		sharedResult?: XPathValue,
 	): void {
 		if (this.asyncRuntime) return;
 		const row = this.queryConditionRow(path);
 		if (row !== undefined) {
-			if (phase !== "values") return;
+			if (phase !== "relevant") return;
 			const source = this.dag
 				.getExpressions(row.repeatPath)
 				.find(({ type }) => type === "relevant")?.expr;
@@ -5892,8 +6682,8 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			if (phase !== "values") return;
 			for (const { type, expr } of this.generatedRules(path)) {
+				if (type !== phase) continue;
 				const initialized =
 					type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
 				const result =
@@ -5924,12 +6714,11 @@ export class FormEngine {
 		let resolvedOptionLabels = current.resolvedOptionLabels;
 		let choices = current.choices;
 		let rowConditions = current.rowConditions;
-		let hasValidation = false;
 
 		for (const { type, expr } of expressions) {
 			switch (type) {
 				case "calculate": {
-					const result = evaluate(expr, ctx);
+					const result = sharedResult ?? evaluate(expr, ctx);
 					const field = this.findField(path);
 					if (field === undefined) break;
 					const v = this.storeCalculatedValue(field, path, result);
@@ -5958,7 +6747,7 @@ export class FormEngine {
 						}
 						break;
 					}
-					const v = toBoolean(evaluate(expr, ctx));
+					const v = toBoolean(sharedResult ?? evaluate(expr, ctx));
 					if (v !== visible) {
 						visible = v;
 						changed = true;
@@ -5966,7 +6755,7 @@ export class FormEngine {
 					break;
 				}
 				case "required": {
-					const v = toBoolean(evaluate(expr, ctx));
+					const v = toBoolean(sharedResult ?? evaluate(expr, ctx));
 					if (v !== required) {
 						required = v;
 						changed = true;
@@ -5974,12 +6763,13 @@ export class FormEngine {
 					break;
 				}
 				case "validation": {
-					hasValidation = true;
+					constraints.add(path);
 					break;
 				}
 				case "output": {
 					const f = this.findField(path);
 					if (f) {
+						const template = this.displayedProse(f, path, phase);
 						const resolve =
 							(slot: ProseSlotRef) =>
 							(part: ProseAtomPart): string =>
@@ -5987,7 +6777,7 @@ export class FormEngine {
 									evaluate(this.expressions.prose(part, slot), ctx),
 								);
 						const rl = resolveLabel(
-							fieldProseTemplate(f, "label"),
+							template("label"),
 							resolve(fieldProseSlot(f, "label")),
 						);
 						const textForm = this.printDoc.forms[this.inputFormUuid] ?? {};
@@ -6004,30 +6794,27 @@ export class FormEngine {
 							this.device.platform,
 						);
 						const rh = resolveLabel(
-							fieldProseTemplate(f, hintSlot),
+							template(hintSlot),
 							resolve(fieldProseSlot(f, hintSlot)),
 						);
 						const rhelp = resolveLabel(
-							fieldProseTemplate(f, helpSlot),
+							template(helpSlot),
 							resolve(fieldProseSlot(f, helpSlot)),
 						);
 						const rtexts = resolvedLabelTextsOf((slot) =>
-							resolveLabel(
-								fieldProseTemplate(f, slot),
-								resolve(fieldProseSlot(f, slot)),
-							),
+							resolveLabel(template(slot), resolve(fieldProseSlot(f, slot))),
 						);
 						const rfirst =
 							f.kind === "repeat"
 								? resolveLabel(
-										f.addFirstLabel,
+										template("addFirstLabel"),
 										resolve(fieldProseSlot(f, "addFirstLabel")),
 									)
 								: undefined;
 						const radd =
 							f.kind === "repeat"
 								? resolveLabel(
-										f.addLabel,
+										template("addLabel"),
 										resolve(fieldProseSlot(f, "addLabel")),
 									)
 								: undefined;
@@ -6085,11 +6872,13 @@ export class FormEngine {
 						f.optionsSource.kind !== "inline"
 					) {
 						const next =
-							f.optionsSource.kind === "query"
-								? this.computeQueriedChoices(f.optionsSource, f.uuid, ctx)
-								: f.optionsSource.kind === "lookup"
-									? this.computeLookupChoices(f.optionsSource, ctx)
-									: this.computeCaseChoices(f.optionsSource, ctx);
+							phase === "compared"
+								? choices
+								: f.optionsSource.kind === "query"
+									? this.computeQueriedChoices(f.optionsSource, f.uuid, ctx)
+									: f.optionsSource.kind === "lookup"
+										? this.computeLookupChoices(f.optionsSource, ctx)
+										: this.computeCaseChoices(f.optionsSource, ctx);
 						/* `undefined` is the typed loading state: no snapshot captured
 						 * yet (the cold-load race before the builder session's fetch
 						 * settles). The renderer shows loading, and the controller's
@@ -6100,6 +6889,7 @@ export class FormEngine {
 							choices = next;
 							changed = true;
 						}
+						if (phase === "compare-choices") break;
 						/* Unselect-on-removal: a selected value no longer among the
 						 * filtered choices is dropped (multi-select token-wise). The
 						 * DAG cascade already covers downstream readers — the seed's
@@ -6161,25 +6951,51 @@ export class FormEngine {
 				rowConditions,
 			};
 		}
-
-		if (hasValidation) {
-			this.evaluateValidationAndCollect(
-				path,
-				updates[path] ?? current,
-				updates,
-			);
-		}
 	}
 
 	/** Evaluate all expressions and write results directly to the store.
 	 *  Used during init and schema rebuild. */
-	private evaluateAllInto(): void {
+	private evaluateAllInto(drawAndroidApps = false): void {
 		const allPaths = this.dag.getAllPaths(this.repeatCounts);
-		this.evaluatePathsInto(allPaths);
+		this.evaluateWork({
+			values: allPaths,
+			required: allPaths,
+			drawAndroidApps,
+		});
 		this.settleLiveRepeats();
 	}
 
 	// ── Private: validation ──────────────────────────────────────────
+
+	/** Android checks constraints on Next and Submit. Web Apps also checks
+	 * each answer before committing it. Keep a rejected edit visible without
+	 * letting its warning or advisory checks seed blanks for other reads.
+	 * Swapping this map also resets the worker's copy on its next expression. */
+	private isolateValidationReads(
+		path: string,
+		state: FieldState,
+		mode: ValidationReadMode,
+	): (() => void) | undefined {
+		if (mode === "commit" || !state.value || !this.dag.presentsCases(path))
+			return;
+		const root = this.secondaryInstances.get("casedb")?.root();
+		if (!root) return;
+		const blanks = casePropertyBlanks(root);
+		setCasePropertyBlanks(root, structuredClone(blanks));
+		return () => setCasePropertyBlanks(root, blanks);
+	}
+
+	/** Blur and App Test inspection observe the latest answer verdict. The
+	 * response tree may already have read other properties since that check.
+	 * A new answer, a document edit or Submit still runs its own validation. */
+	private hasWebAnswerVerdict(state: FieldState): boolean {
+		return (
+			this.rules.recalculation === "every-request" &&
+			!!state.edited &&
+			!!state.value &&
+			this.dag.presentsCases(state.path)
+		);
+	}
 
 	private async validateWhereAsync(
 		include: (path: string) => boolean,
@@ -6199,6 +7015,19 @@ export class FormEngine {
 		for (const [path, state] of Object.entries(currentState)) {
 			if (state === DEFAULT_ENGINE_STATE) continue;
 			if (!include(path) || !effectivelyVisible.has(path)) continue;
+			if (mode === "observe" && this.hasWebAnswerVerdict(state)) {
+				if (!state.valid) valid = false;
+				continue;
+			}
+			if (
+				submitting &&
+				this.webAnswerReadsChoices(path, state.value) &&
+				(await this.webChoiceMovedAsync(path, state.value, evaluateAsync))
+			) {
+				updates[path] = this.refusedWebChoice(state);
+				valid = false;
+				continue;
+			}
 			if (submitting && this.acceptUnchangedOnSubmit(state, updates)) continue;
 			const touched =
 				mode === "observe" || state.touched
@@ -6210,6 +7039,7 @@ export class FormEngine {
 				updates[path] ?? touched,
 				updates,
 				evaluateAsync,
+				mode,
 			);
 			if (!(updates[path] ?? touched).valid) valid = false;
 		}
@@ -6217,13 +7047,39 @@ export class FormEngine {
 		return valid;
 	}
 
+	/** On a required blank, Core skips the constraint. FormEntryActivity
+	 * still asks for getConstraintText before showConstraintWarning replaces
+	 * it with the required message. For a calculated warning Core reads the
+	 * bind's constraint message when no alert is present. */
+	private requiredWarningField(
+		path: string,
+		mode: ValidationReadMode,
+	): Field | undefined {
+		if (mode !== "commit" || this.rules.recalculation !== "on-change") return;
+		const field = this.findField(path);
+		if (!field || !fieldProseTemplate(field, this.validationMessageSlot(field)))
+			return;
+		const validate = this.expressions.expression({
+			entity: "field",
+			uuid: field.uuid,
+			slot: "validate",
+		});
+		if (
+			bindCarriesConstraint(field.kind, validate, this.scalarTextGuardOf(field))
+		)
+			return field;
+	}
+
 	private async validateAndCollectAsync(
 		path: string,
 		state: FieldState,
 		updates: EngineStoreState,
 		evaluateAsync: FormEngineAsyncEvaluator,
+		mode: "observe" | "commit" = "observe",
 	): Promise<void> {
 		if (state.required && !state.value) {
+			const warning = this.requiredWarningField(path, mode);
+			if (warning) await this.constraintTextAsync(warning, path, evaluateAsync);
 			const requiredMessage = runtimeMessage(
 				this.presentationLanguage,
 				"required",
@@ -6242,10 +7098,28 @@ export class FormEngine {
 			state,
 			updates,
 			evaluateAsync,
+			mode,
 		);
 	}
 
 	private async evaluateValidationAndCollectAsync(
+		path: string,
+		state: FieldState,
+		updates: EngineStoreState,
+		evaluateAsync: FormEngineAsyncEvaluator,
+		mode: ValidationReadMode = "observe",
+	): Promise<void> {
+		let restore = this.isolateValidationReads(path, state, mode);
+		try {
+			await this.evaluateConstraintAsync(path, state, updates, evaluateAsync);
+			if (mode === "answer" && (updates[path] ?? state).valid)
+				restore = undefined;
+		} finally {
+			restore?.();
+		}
+	}
+
+	private async evaluateConstraintAsync(
 		path: string,
 		state: FieldState,
 		updates: EngineStoreState,
@@ -6276,42 +7150,41 @@ export class FormEngine {
 		const errorMessage = valid
 			? undefined
 			: ((field
-					? await resolveConstraintMessageAsync(
-							async () =>
-								(await resolveLabelAsync(
-									fieldProseTemplate(field, this.validationMessageSlot(field)),
-									async (part) =>
-										xpathToString(
-											await evaluateAsync(
-												this.expressions.prose(
-													part,
-													fieldProseSlot(
-														field,
-														this.validationMessageSlot(field),
-													),
-												),
-												path,
-											),
-										),
-								)) ??
-								proseSource(
-									field,
-									this.validationMessageSlot(field),
-									this.printDoc,
-								),
-						)
+					? await this.constraintTextAsync(field, path, evaluateAsync)
 					: undefined) ?? runtimeMessage(this.presentationLanguage, "invalid"));
 		if (valid !== state.valid || errorMessage !== state.errorMessage) {
 			updates[path] = { ...state, valid, errorMessage };
 		}
 	}
 
+	private constraintTextAsync(
+		field: Field,
+		path: string,
+		evaluateAsync: FormEngineAsyncEvaluator,
+	): Promise<string | undefined> {
+		const slot = this.validationMessageSlot(field);
+		const ref = fieldProseSlot(field, slot);
+		return resolveConstraintMessageAsync(
+			async () =>
+				(await resolveLabelAsync(
+					fieldProseTemplate(field, slot),
+					async (part) =>
+						xpathToString(
+							await evaluateAsync(this.expressions.prose(part, ref), path),
+						),
+				)) ?? proseSource(field, slot, this.printDoc),
+		);
+	}
+
 	private validateAndCollect(
 		path: string,
 		state: FieldState,
 		updates: EngineStoreState,
+		mode: ValidationReadMode = "observe",
 	): void {
 		if (state.required && !state.value) {
+			const warning = this.requiredWarningField(path, mode);
+			if (warning) this.constraintText(warning, this.createEvalContext(path));
 			const requiredMessage = runtimeMessage(
 				this.presentationLanguage,
 				"required",
@@ -6325,15 +7198,31 @@ export class FormEngine {
 			}
 			return;
 		}
-		this.evaluateValidationAndCollect(path, state, updates);
+		this.evaluateValidationAndCollect(path, state, updates, mode);
 	}
 
 	private evaluateValidationAndCollect(
 		path: string,
 		state: FieldState,
 		updates: EngineStoreState,
+		mode: ValidationReadMode = "observe",
 	): void {
 		if (this.asyncRuntime) return;
+		let restore = this.isolateValidationReads(path, state, mode);
+		try {
+			this.evaluateConstraint(path, state, updates);
+			if (mode === "answer" && (updates[path] ?? state).valid)
+				restore = undefined;
+		} finally {
+			restore?.();
+		}
+	}
+
+	private evaluateConstraint(
+		path: string,
+		state: FieldState,
+		updates: EngineStoreState,
+	): void {
 		const shapeError = this.answerShapeError(path, state);
 		if (shapeError !== undefined) {
 			if (state.valid || state.errorMessage !== shapeError) {
@@ -6360,36 +7249,23 @@ export class FormEngine {
 			scalarTextGuardHolds(state.value, guard);
 		const errorMessage = valid
 			? undefined
-			: ((field
-					? resolveConstraintMessage(
-							() =>
-								resolveLabel(
-									fieldProseTemplate(field, this.validationMessageSlot(field)),
-									(part) =>
-										xpathToString(
-											evaluate(
-												this.expressions.prose(
-													part,
-													fieldProseSlot(
-														field,
-														this.validationMessageSlot(field),
-													),
-												),
-												ctx,
-											),
-										),
-								) ??
-								proseSource(
-									field,
-									this.validationMessageSlot(field),
-									this.printDoc,
-								),
-						)
-					: undefined) ?? runtimeMessage(this.presentationLanguage, "invalid"));
+			: ((field ? this.constraintText(field, ctx) : undefined) ??
+				runtimeMessage(this.presentationLanguage, "invalid"));
 
 		if (valid !== state.valid || errorMessage !== state.errorMessage) {
 			updates[path] = { ...state, valid, errorMessage };
 		}
+	}
+
+	private constraintText(field: Field, ctx: EvalContext): string | undefined {
+		const slot = this.validationMessageSlot(field);
+		const ref = fieldProseSlot(field, slot);
+		return resolveConstraintMessage(
+			() =>
+				resolveLabel(fieldProseTemplate(field, slot), (part) =>
+					xpathToString(evaluate(this.expressions.prose(part, ref), ctx)),
+				) ?? proseSource(field, slot, this.printDoc),
+		);
 	}
 
 	/**
@@ -6404,8 +7280,10 @@ export class FormEngine {
 	 */
 	private answerShapeError(
 		path: string,
-		state: Pick<FieldState, "value" | "keypadRefused">,
+		state: Pick<FieldState, "value" | "keypadRefused" | "webChoiceRefused">,
 	): string | undefined {
+		if (state.webChoiceRefused)
+			return runtimeMessage(this.presentationLanguage, "selectionUnavailable");
 		const { value } = state;
 		if (value === "") return undefined;
 		if (state.keypadRefused === true)
@@ -6878,10 +7756,12 @@ export class FormEngine {
 			);
 		} else
 			yield* this.initializeExpressions(
-				this.dag
-					.getAllPaths(this.repeatCounts)
-					.filter((path) => path.startsWith(`${prefix}/`))
-					.flatMap((path) => this.dag.initializationExpressions(path)),
+				[
+					...this.dag.triggerables(
+						this.dag.getAllWork(this.repeatCounts),
+						this.repeatCounts,
+					),
+				].filter(({ path }) => path.startsWith(`${prefix}/`)),
 				calculated,
 			);
 		// A ready action sets a model repeat's count. Core then creates
@@ -7605,6 +8485,12 @@ export class FormEngine {
 				states[path] = {
 					...published,
 					visible: ran.visible,
+					...this.projectRequired(
+						published.authoredRequired === undefined
+							? undefined
+							: this.findField(path),
+						ran.authoredRequired ?? ran.required,
+					),
 					...(ran.rowConditions === undefined
 						? {}
 						: { rowConditions: ran.rowConditions }),
@@ -7638,10 +8524,34 @@ export class FormEngine {
 		);
 	}
 
+	/** The pager enters the current page again on mount and before Next.
+	 * Keep the widgets already drawn unless the page has changed or there
+	 * are newly relevant repeat rows awaiting initialization. */
+	private beginSection(sectionUuid: Uuid): boolean {
+		if (this.rules.formScreens === "field-list-or-question") {
+			if (
+				this.activeSectionUuid === sectionUuid &&
+				this.activeScreenPath &&
+				!this.hasPendingSectionInitialization() &&
+				this.sectionScreens().some(
+					(page) =>
+						page.uuid === sectionUuid &&
+						page.path === this.activeScreenPath &&
+						page.hasVisibleQuestions,
+				)
+			)
+				return false;
+			// A section's deferred rows settle before the new widgets are drawn.
+			this.activeScreenPath = undefined;
+		}
+		this.activeSectionUuid = sectionUuid;
+		return true;
+	}
+
 	enterSection(sectionUuid: Uuid): void {
 		if (this.asyncRuntime)
 			throw new Error("Section entry requires the asynchronous evaluator.");
-		this.activeSectionUuid = sectionUuid;
+		if (!this.beginSection(sectionUuid)) return;
 		while (this.pendingRepeatsInSection(sectionUuid).length > 0) {
 			this.runInitialization(this.initializeSection(sectionUuid));
 			this.commitInitialization();
@@ -7653,16 +8563,18 @@ export class FormEngine {
 			pageUuid,
 		);
 		if (!resolved) this.activeSectionUuid = undefined;
-		else if (resolved.uuid !== sectionUuid) this.enterSection(resolved.uuid);
-		else this.activeScreenPath = resolved.path;
-		this.drawAndroidCalendarPickers(resolved?.path);
+		else if (resolved.uuid !== sectionUuid) {
+			this.enterSection(resolved.uuid);
+			return;
+		}
+		this.drawScreen(resolved?.path);
 	}
 
 	async enterSectionAsync(
 		sectionUuid: Uuid,
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
-		this.activeSectionUuid = sectionUuid;
+		if (!this.beginSection(sectionUuid)) return;
 		while (this.pendingRepeatsInSection(sectionUuid).length > 0) {
 			await this.runInitializationAsync(
 				this.initializeSection(sectionUuid),
@@ -7678,15 +8590,15 @@ export class FormEngine {
 		);
 		if (!resolved) this.activeSectionUuid = undefined;
 		else if (resolved.uuid !== sectionUuid)
-			await this.enterSectionAsync(resolved.uuid, evaluateAsync);
-		else this.activeScreenPath = resolved.path;
-		this.drawAndroidCalendarPickers(resolved?.path);
+			return this.enterSectionAsync(resolved.uuid, evaluateAsync);
+		await this.drawScreenAsync(resolved?.path, evaluateAsync);
 	}
 
 	/** Nova context recovery re-evaluates untouched defaults with retained row
 	 * identities already installed. Only unvisited section snapshots recapture
 	 * the newly available context; consumed membership, including zero, stays. */
 	private healEntryContext(): void {
+		if (!this.allSectionsEntered) this.activeScreenPath = undefined;
 		this.runInitialization(
 			this.initializeScope(
 				this.tree,
@@ -7706,6 +8618,7 @@ export class FormEngine {
 	private async healEntryContextAsync(
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
+		if (!this.allSectionsEntered) this.activeScreenPath = undefined;
 		await this.runInitializationAsync(
 			this.initializeScope(
 				this.tree,
@@ -7717,7 +8630,7 @@ export class FormEngine {
 			evaluateAsync,
 		);
 		this.publishInitializedSections();
-		await this.settleAsync(evaluateAsync);
+		await this.evaluateAllIntoAsync(evaluateAsync);
 		if (this.allSectionsEntered)
 			await this.enterAllSectionsAsync(evaluateAsync);
 		else if (this.activeSectionUuid)
@@ -7725,17 +8638,30 @@ export class FormEngine {
 		else await this.enterFirstScreenAsync(evaluateAsync);
 	}
 
-	/** Open the form on its first screen: the whole form on Web Apps, else
-	 *  the first section, or the first screen an unsectioned form shows. */
+	/** FormEntryActivityUIController.showNextView stops on EVENT_PROMPT_NEW_REPEAT
+	 * before building any widget. Even a question with no case-backed wording
+	 * can read cases when WidgetFactory builds its Android app inputs. */
+	private firstScreen() {
+		const pages = this.formScreens();
+		const first = resolveCurrentPage(pages, undefined);
+		if (
+			first &&
+			repeatPromptsBetween(this.repeatPromptPoints(), -1, pages.indexOf(first))
+				.length
+		)
+			return;
+		return first;
+	}
+
 	private enterFirstScreen(): void {
-		const first = resolveCurrentPage(this.formScreens(), undefined);
+		const first = this.firstScreen();
 		if (first) this.enterScreen(first.path);
 	}
 
 	private async enterFirstScreenAsync(
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
-		const first = resolveCurrentPage(this.formScreens(), undefined);
+		const first = this.firstScreen();
 		if (first) await this.enterScreenAsync(first.path, evaluateAsync);
 	}
 
@@ -7743,7 +8669,7 @@ export class FormEngine {
 		expressions: readonly InitializationExpression[],
 		calculated: Set<string>,
 	): Generator<InitializationRead, void, InitializationValue> {
-		for (const { path, type } of expressions) {
+		for (const { path, type, shared } of expressions) {
 			const source = this.dag
 				.getExpressions(path)
 				.find((entry) => entry.type === type)?.expr;
@@ -7818,13 +8744,20 @@ export class FormEngine {
 			const value = yield { source, path };
 			if (isAsyncNodesetValues(value))
 				throw new Error("Expected a scalar initialization value.");
-			if (type === "calculate") this.storeCalculatedValue(field, path, value);
-			else if (this.initializationStates)
-				this.initializationStates[path] = {
-					...(this.initializationStates[path] ?? DEFAULT_ENGINE_STATE),
-					visible: toBoolean(value),
-				};
-			calculated.add(`${path}:${type}`);
+			for (const target of shared?.targets ?? [path]) {
+				const targetField = target === path ? field : this.findField(target);
+				if (!targetField) continue;
+				if (type === "calculate")
+					this.storeCalculatedValue(targetField, target, value);
+				else if (this.initializationStates)
+					this.initializationStates[target] = {
+						...(this.initializationStates[target] ?? DEFAULT_ENGINE_STATE),
+						...(type === "required"
+							? this.projectRequired(targetField, toBoolean(value))
+							: { visible: toBoolean(value) }),
+					};
+				calculated.add(`${target}:${type}`);
+			}
 		}
 	}
 
@@ -8311,10 +9244,13 @@ export class FormEngine {
 		if (this.fieldPathsCacheTree !== this.tree) {
 			const paths = new Map<Uuid, string>();
 			this.calendarPathTemplates = [];
+			this.androidAppPaths.clear();
 			const walk = (nodes: FieldTreeNode[], prefix: string): void => {
 				for (const node of nodes) {
 					const nodePath = `${prefix}/${node.field.id}`;
 					paths.set(node.field.uuid, nodePath);
+					if ("androidApp" in node.field && node.field.androidApp)
+						this.androidAppPaths.add(nodePath);
 					// An Android app replaces the normal picker and its suggested value.
 					if (
 						(node.field.kind === "date" || node.field.kind === "datetime") &&
@@ -8481,21 +9417,21 @@ function readNumericAnswer(
 	return { ok: true, value: value === 0 ? 0 : value };
 }
 
-/** A repeat's state carrying exactly the given insert refusal. */
-/** Which of a path's expressions a pass runs: every calculation, condition,
- * wording, choice list and validation (`values`); only the on-demand ones,
- * wording, choices and validation (`presentation`); or only `required`. */
-type EvaluationPhase = "values" | "presentation" | "required";
+/** Triggerables in bind order within each dependency layer, then on-demand reads. */
+type EvaluationPhase =
+	| InitializationExpression["type"]
+	| "presentation"
+	| "validation"
+	| "compare-choices"
+	| "compared"
+	| "caption"
+	| "invitation";
 
 function inPhase(type: string, phase: EvaluationPhase): boolean {
-	if (phase === "required") return type === "required";
-	if (type === "required") return false;
-	return (
-		phase === "values" ||
-		type === "output" ||
-		type === "choices" ||
-		type === "validation"
-	);
+	if (phase === "caption" || phase === "invitation") return type === "output";
+	if (phase === "compare-choices") return type === "choices";
+	if (phase !== "presentation" && phase !== "compared") return type === phase;
+	return type === "output" || type === "choices" || type === "validation";
 }
 
 function booleanListsEqual(

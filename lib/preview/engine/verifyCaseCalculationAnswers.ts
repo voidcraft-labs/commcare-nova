@@ -17,12 +17,16 @@ import {
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
-import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
+import {
+	evaluateChoiceProjection,
+	evaluateRuntimeAsync,
+} from "../xpath/asyncEvaluator";
 import { xpathToString } from "../xpath/coerce";
 import { evaluateInIsolatedDeviceZone } from "../xpath/coreDays";
 import {
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
+	XPathNodesetCardinalityError,
 	type XPathRuntimeValue,
 } from "../xpath/runtimeValues";
 import { dayNumberEpochOf } from "../xpath/types";
@@ -333,19 +337,32 @@ async function replaySubmission(
 				throw invalid();
 			return observed.value;
 		};
-		const result = await evaluateRuntimeAsync(source, context, {
+		const tools = {
 			signal,
 			deviceTimeZone: zone,
 			delay: () => Promise.resolve(),
-		});
-		if (reading !== undefined && used > 0) {
+		};
+		const finishReading = () => {
+			if (reading === undefined || used === 0) return;
 			if (used !== reading.values.length) throw invalid();
 			nextReading++;
+		};
+		try {
+			const result =
+				typeof mode === "object"
+					? await evaluateChoiceProjection(source, context, mode, tools)
+					: calculationResult(
+							{ nodeset: mode === "nodeset-values-or-scalar" },
+							await evaluateRuntimeAsync(source, context, tools),
+						);
+			finishReading();
+			return result;
+		} catch (error) {
+			// A custom warning can recover after using a device reading. Check
+			// the exact sequence before FormEngine handles that failure.
+			if (error instanceof XPathNodesetCardinalityError) finishReading();
+			throw error;
 		}
-		return calculationResult(
-			{ nodeset: mode === "nodeset-values-or-scalar" },
-			result,
-		);
 	}) as FormEngineAsyncEvaluator;
 	try {
 		await engine.initializeAsync(evaluate);

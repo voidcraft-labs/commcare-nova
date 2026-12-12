@@ -333,6 +333,10 @@ export interface PreviewPlatformRules {
 	 *  → `session/FormSession.java` → Core `model/FormDef.java::initialize(false, …)`
 	 *  → `initAllTriggerables`); Android re-evaluates what an answer reaches. */
 	readonly recalculation: "every-request" | "on-change";
+	/** Installed Web Apps reads the stored FormDef (SqlStorage.newObject).
+	 * FormDef.readExternal restores conditions before calculations. Android
+	 * uses the XML bind order the first time FormLoaderTask opens a form. */
+	readonly formBindOrder: "conditions-first" | "document";
 	/** The epoch a day number counts from. Core
 	 *  `model/utils/DateUtils.java::EPOCH_TIME` is computed at class load in
 	 *  the JVM's zone, `Etc/UTC` for Formplayer (manifest
@@ -775,6 +779,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		hereValue: "lat-lon",
 		formScreens: "one-screen",
 		recalculation: "every-request",
+		formBindOrder: "conditions-first",
 		dayNumberEpoch: "utc",
 		fixtureIteration: "covering-index",
 		help: "label-icon",
@@ -909,6 +914,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		hereValue: "lat-lon-alt-acc",
 		formScreens: "field-list-or-question",
 		recalculation: "on-change",
+		formBindOrder: "document",
 		dayNumberEpoch: "device-zone",
 		fixtureIteration: "dense-id-spans",
 		help: "info-button",

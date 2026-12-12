@@ -141,7 +141,7 @@ import {
 	slotForm,
 	sourceNodeProjection,
 } from "./readExpression";
-import { scanReads } from "./scanReads";
+import { queryBindingLayers, scanReads } from "./scanReads";
 import {
 	expressionSurfaceUses,
 	instanceIdsRead,
@@ -1247,30 +1247,40 @@ export function* readExpressionsSteps(
 		withdrawn.forEach((taken, index) => {
 			if (!settled.has(index)) taken.clear();
 		});
-		// Bind the collections first. Each detail column and each choice's
-		// display, saved value and sort key resolve in their actual row.
+		// Bind the collections first. Each repeat ID, detail column and
+		// choice's display, saved value and sort key resolve in their actual row.
 		const supplies = (index: number) => {
 			const slot = pending[index].ref.slot;
 			return (
 				slot === "case_detail_tab_rows" ||
+				slot === "ids_query" ||
 				slot === "choice_rows" ||
 				slot === "search_choice_rows"
 			);
 		};
 		let bound = 0;
-		for (const index of bindable.filter(supplies)) {
-			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
-			bound += 1;
-			bindAt(start, index);
+		function* bindCollections(
+			over: BlueprintDoc,
+			indices: readonly number[],
+		): Generator<void, BlueprintDoc, void> {
+			const layers = queryBindingLayers(pending, indices, (ref) =>
+				contextOf(over, ref),
+			);
+			let scoped = over;
+			for (const layer of layers) {
+				const supplied = new Map<number, Expression>();
+				for (const index of layer) {
+					if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
+					bound += 1;
+					bindAt(scoped, index);
+					const tree = bindings.get(index)?.candidate;
+					if (tree !== undefined) supplied.set(index, tree);
+				}
+				if (supplied.size) scoped = written(scoped, pending, sites, supplied);
+			}
+			return scoped;
 		}
-		const supplied = new Map(
-			bindable.filter(supplies).flatMap((index) => {
-				const tree = bindings.get(index)?.candidate;
-				return tree === undefined ? [] : [[index, tree] as const];
-			}),
-		);
-		const scoped =
-			supplied.size === 0 ? start : written(start, pending, sites, supplied);
+		const scoped = yield* bindCollections(start, bindable.filter(supplies));
 		// Then each Hidden Value's own value: a slot that reads a Hidden Value
 		// is typed by the tree its value holds (a date and time Core holds as
 		// a Date orders by its day), so the rest bind over a document that
@@ -1329,23 +1339,7 @@ export function* readExpressionsSteps(
 				supplies(index) &&
 				namesAny(bindings.get(index)?.candidate, hiddenUuids),
 		);
-		for (const index of reading) {
-			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;
-			bound += 1;
-			bindAt(typed, index);
-		}
-		if (reading.length > 0)
-			typed = written(
-				typed,
-				pending,
-				sites,
-				new Map(
-					reading.flatMap((index) => {
-						const tree = bindings.get(index)?.candidate;
-						return tree === undefined ? [] : [[index, tree] as const];
-					}),
-				),
-			);
+		if (reading.length > 0) typed = yield* bindCollections(typed, reading);
 		const boundFirst = new Set(hiddenValues);
 		for (const index of bindable) {
 			if (supplies(index) || boundFirst.has(index)) continue;

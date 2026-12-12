@@ -1,6 +1,7 @@
 import type { LookupChoice } from "../engine/types";
 import type { ChoiceProjection } from "./choiceRows";
 import type { DayNumberEpoch } from "./coreDays";
+import type { CaseBlank, CaseBlanks } from "./evaluator";
 import type { XPathInitializationContext } from "./initializationContext";
 import type { XPathFormText } from "./types";
 import type { VolatileObservation } from "./volatileValues";
@@ -9,11 +10,11 @@ import type { VolatileObservation } from "./volatileValues";
  * Structured-clone-safe protocol for browser XPath evaluation.
  *
  * `source`, instance values, and node paths are deliberately confined to the
- * request. Error results expose only bounded protocol metadata; callers must
- * not add request payloads to diagnostics.
+ * request. Only the bounded `error` is diagnostic data. Refusals and reads
+ * travel beside it and must never be attached to diagnostics.
  */
 
-export const XPATH_WORKER_PROTOCOL_VERSION = 13 as const;
+export const XPATH_WORKER_PROTOCOL_VERSION = 14 as const;
 
 /** Build identity shared by the host chunk and the independently bundled
  * public Worker. Production receives Cloud Build's immutable UUID; local and
@@ -97,6 +98,8 @@ export interface XPathWorkerInstances {
 	 * carry only changed main-instance values plus per-expression context. */
 	readonly worldKey?: string;
 	readonly initializeWorld?: boolean;
+	/** Initial or reset case tree for the current platform request. */
+	readonly caseBlanks?: CaseBlanks;
 	readonly locale?: string;
 	/** The form's own text for `jr:itext` and `jr:choice-name`; part of the
 	 * world, so it travels with the world's first request. */
@@ -206,7 +209,14 @@ export interface XPathRuntimeError {
 	readonly profile: XPathWorkerProfile;
 }
 
-export interface XPathRuntimeSuccess {
+/** A custom warning can fall back to standard wording after reading the
+ * device. Those reads still belong to the evaluation that took them. */
+interface XPathEvaluationReads {
+	readonly newCaseBlanks?: readonly CaseBlank[];
+	readonly observations?: readonly VolatileObservation[];
+}
+
+export interface XPathRuntimeSuccess extends XPathEvaluationReads {
 	readonly ok: true;
 	readonly entryKey: string;
 	readonly revision: number;
@@ -214,7 +224,6 @@ export interface XPathRuntimeSuccess {
 	readonly value: SerializedXPathValue;
 	readonly nodesetValues?: readonly string[];
 	readonly choices?: readonly LookupChoice[];
-	readonly observations?: readonly VolatileObservation[];
 }
 
 /**
@@ -228,7 +237,7 @@ export type XPathWorkerDataRefusal =
 	| { readonly instanceId: string; readonly missingInstance?: true }
 	| { readonly kind: "invalid-case-opened-date" };
 
-export interface XPathRuntimeFailure {
+export interface XPathRuntimeFailure extends XPathEvaluationReads {
 	readonly ok: false;
 	readonly error: XPathRuntimeError;
 	readonly refusal?: XPathWorkerDataRefusal;
@@ -236,20 +245,16 @@ export interface XPathRuntimeFailure {
 
 export type XPathRuntimeResult = XPathRuntimeSuccess | XPathRuntimeFailure;
 
-export interface XPathWorkerEvaluateSuccess extends XPathWorkerMessageIdentity {
+export interface XPathWorkerEvaluateSuccess
+	extends XPathWorkerMessageIdentity,
+		XPathRuntimeSuccess {
 	readonly operation: "evaluate";
-	readonly ok: true;
-	readonly value: SerializedXPathValue;
-	readonly nodesetValues?: readonly string[];
-	readonly choices?: readonly LookupChoice[];
-	readonly observations?: readonly VolatileObservation[];
 }
 
-export interface XPathWorkerEvaluateFailure extends XPathWorkerMessageIdentity {
+export interface XPathWorkerEvaluateFailure
+	extends XPathWorkerMessageIdentity,
+		XPathRuntimeFailure {
 	readonly operation: "evaluate";
-	readonly ok: false;
-	readonly error: XPathRuntimeError;
-	readonly refusal?: XPathWorkerDataRefusal;
 }
 
 /** Pause the host's CPU watchdog only while a JavaRosa function intentionally
