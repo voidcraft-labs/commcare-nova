@@ -129,6 +129,11 @@ Four rules hold everywhere here:
   and any other is read again as the question's choice query, so the lookup slot names no entry for
   a refusal, and the full reading refusing a filter the try held is the reader's defect
   `lookup-filter-unbound`.
+  The structure stage reads each form's automatic location setting independently. Once the forms
+  have supplied their Connect roles, `appShell.ts::readApplicationLocation` reads the app-wide
+  setting or accounts for it as derived on Connect. Every provisional document can then bind
+  `meta/location` under the form's own root when the app or form captures location. A GPS question
+  alone supplies only its own answer.
 - **Claimed or unrecognized.** A stage reads nothing it does not claim against a manifest entry
   (`claims.ts::defineClaims`), and whatever is left is `unrecognized` at the close. A held claim
   that takes a value whole (`take`, `derived`) stands for the keys each of HQ's objects in it

@@ -1,20 +1,28 @@
-"""An ordinary form's independent setting reaches the Android sensor on local and published builds."""
+"""Android captures a fix when the form or its app requests one, independently of a point question."""
 
 import pytest
 
 from proof.android import observe
-from proof.checks.test_hq_side import _created, _document, _landed
+from proof.android.test_form_reads import FORM, _app, _completed_walk, _shown
+from proof.checks.test_hq_side import _created, _landed
 from proof.formplayer import hq as formplayer
+from proof.formplayer.test_automatic_form_location import (
+    app_location_stages,
+    check_location_submission,
+    location_registration,
+    with_web_apps,
+)
 from proof.hq.check import hq_check
 from proof.observe import casedata, publish
 from proof.observe.record import Blobs
 from proof.observe.served import local_archive
+from proof.webapps.hq import authored_project
 
 pytestmark = pytest.mark.reader("android")
 
 
-def test_form_location_captures_a_fix_distinct_from_the_point_question(hq, core_runner, lane_services):
-    document = _document("targeted-gps-question")
+def test_form_location_captures_a_fix_distinct_from_the_point_question(hq, core_runner, lane_services, android_documents):
+    document = android_documents["targeted-gps-question"]
     export = document.exports["minimum"]
     assert document.edit is not None and document.local_ccz and document.edit.local_ccz
     with hq_check(export.configuration.hq()) as (unit, _):
@@ -38,9 +46,9 @@ def test_form_location_captures_a_fix_distinct_from_the_point_question(hq, core_
                 assert [sample["node"] for sample in answer["fixes"]] == [expected], answer
 
 
-def test_published_hq_hidden_value_reads_the_android_sensor_fix(hq, core_runner, editor_driver, lane_services):
-    from corehq.apps.app_manager.xform_builder import XFormBuilder
-
+def test_published_hq_hidden_value_reads_the_android_sensor_fix(
+    hq, core_runner, editor_driver, lane_services, android_documents,
+):
     from proof.editors import pages
     from proof.editors.conftest import write_evidence
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
@@ -48,24 +56,19 @@ def test_published_hq_hidden_value_reads_the_android_sensor_fix(hq, core_runner,
     from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
-    from proof.webapps.hq import authored_project
 
-    document = _document("hq-case-lists")
+    document = android_documents["hq-case-lists"]
     database = casedata.document_case_database(document)
     question_path = "/data/patient_name"
     revised = "Patient name at this location"
-
-    def source(title):
-        form = XFormBuilder(title)
-        form.new_question("patient_name", "Patient name", "string")
-        form.new_question("capture_at", None, None, calculate="string(/data/meta/location)")
-        return form.tostring(xml_declaration=True).decode()
 
     with authored_project(document, "A") as project:
         unit, app_id = project.unit, project.app_id
         base = registry.base(document.id)
         author = Authoring(unit, {}, base.id, operation=unit.operation, driver=editor_driver)
-        ops.upload_form_source(author, app_id, 0, 0, source, "Read the form's Android location in a Hidden Value")
+        ops.upload_form_source(
+            author, app_id, 0, 0, location_registration, "Read the form's Android location in a Hidden Value"
+        )
         ops.builder_save(author, app_id, 0, 0)
         _pages.save_form_attributes(author, app_id, 0, 0, [("auto_gps_capture", "true")], "Enable location capture")
         _pages.save_case_actions(author, app_id, 0, 0, name_path=question_path, updates={"captured_at": "/data/capture_at"})
@@ -98,3 +101,30 @@ def test_published_hq_hidden_value_reads_the_android_sensor_fix(hq, core_runner,
         assert reopened.xmlns == xmlns and reopened.auto_gps_capture
         worker("nova-reopened")
         later()
+
+
+def test_android_submits_app_location_through_the_hidden_value_to_the_case(
+    hq, editor_driver, android_documents, android_evidence,
+):
+    """PollSensorAction.updateReference must recalculate the Hidden Value before the registration saves it."""
+    fix = [12.5, -73.25, 940.0, 3.0]
+    expected = "12.5 -73.25 940.0 3.0"
+    with authored_project(android_documents["hq-case-lists"], "A", configure=with_web_apps) as project:
+        for stage, xmlns, label in app_location_stages(project, editor_driver, android_evidence):
+            with project.released(None, label=f"app-location-{stage}") as release:
+                stored = []
+                answer, sent = _app(
+                    release, observe.release_archive(release), f"app-location-{stage}",
+                    commands=[FORM], questions={"/data/patient_name": ["Cedar"]}, fix=fix, views=True, stored=stored,
+                )
+                android_evidence(stage, {"walk": answer["walks"][FORM], "stored": stored})
+                form = _completed_walk(answer, FORM)
+                assert label in " ".join(_shown(form, "/data/patient_name[1]"))
+                assert form["deviceGave"]["location"] == expected
+                [received] = sent
+                check_location_submission(received, xmlns, expected)
+                [receipt] = stored
+                assert receipt["form"]["normal"], receipt
+                check_location_submission(receipt["form"]["xml"].encode(), xmlns, expected)
+                [patient] = receipt["cases"].values()
+                assert patient["name"] == "Cedar" and patient["properties"]["captured_at"] == expected, patient
