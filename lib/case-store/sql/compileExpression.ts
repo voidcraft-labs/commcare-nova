@@ -209,6 +209,9 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	/** A case block's Date Modified attribute binds xsd:dateTime. Core keeps
 	 * the clock when wrapping an evaluated Date in this binding. */
 	submissionDateTimeBinding?: true;
+	/** The output leaf receives the submitted text of a quoted temporal
+	 * literal, including its clock and any written offset. */
+	submissionLiteralText?: true;
 }
 
 // ---------------------------------------------------------------
@@ -2096,6 +2099,11 @@ export function compileSubmissionValue(
 	savedAsText: boolean,
 	keepsCaseLeaf = false,
 ): AliasableExpression<unknown> {
+	const outputContext = savedAsText
+		? { ...ctx, submissionLiteralText: true as const }
+		: ctx;
+	const literal = submittedTemporalLiteral(expr, outputContext);
+	if (literal !== undefined) return literal;
 	if (keepsCaseLeaf) {
 		let mayCopyVerifiedAnswer = false;
 		if (ctx.bindings.calculatedFieldClasses !== undefined)
@@ -2112,7 +2120,7 @@ export function compileSubmissionValue(
 			mayCopyVerifiedAnswer ||
 			hasCaseCopyOutput(expr, (uuid) => ctx.formFieldCalculations?.get(uuid))
 		)
-			return compileCaseCopyWrite(expr, ctx);
+			return compileCaseCopyWrite(expr, outputContext);
 	}
 	// A calculated answer already carries the lexical form written by Core's
 	// Recalculate.wrapData for its actual branch, including dates and strings
@@ -2133,7 +2141,7 @@ export function compileSubmissionValue(
 		expr.kind === "switch" ||
 		(expr.kind === "call" && expr.fn === "cond")
 	)
-		return compileSubmittedBranch(expr, ctx);
+		return compileSubmittedBranch(expr, outputContext);
 	if (savedAsText && canReturnNumericCaseText(expr, ctx))
 		return submittedCaseScalar(expr, ctx);
 	// A question's answer the form holds as text submits the text it holds,
@@ -2161,6 +2169,24 @@ export function compileSubmissionValue(
 	)
 		return compileDeviceDay(expr, ctx);
 	return compiled;
+}
+
+/** XPath quotes these literals in an output position. Keep the typed
+ * SQL cast everywhere that consumes the value, including predicates. */
+function submittedTemporalLiteral(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (!ctx.submissionLiteralText || value.kind !== "term") return;
+	const term = value.term;
+	if (
+		term.kind === "literal" &&
+		typeof term.value === "string" &&
+		(term.data_type === "datetime" ||
+			term.data_type === "time" ||
+			term.data_type === "date")
+	)
+		return eb.cast(eb.val(term.value), "text");
 }
 
 function submittedCaseScalar(
@@ -2192,6 +2218,8 @@ function compileSubmittedBranch(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const literal = submittedTemporalLiteral(expr, ctx);
+	if (literal !== undefined) return eb.fn("to_jsonb", [literal]);
 	switch (expr.kind) {
 		case "if":
 			return compileIf(

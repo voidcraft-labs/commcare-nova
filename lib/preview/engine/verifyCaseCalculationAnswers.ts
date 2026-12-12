@@ -14,7 +14,6 @@ import {
 	resolveDeviceTimeZone,
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
-import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
@@ -40,7 +39,10 @@ import {
 	restoreOpeningCases,
 	restoreOpeningLookup,
 } from "./formOpeningSnapshot";
-import { formWorkerHistorySchema } from "./formWorkerHistory";
+import {
+	caseCalculationRoots,
+	formWorkerHistorySchema,
+} from "./formWorkerHistory";
 import type { ResolvedPreviewIdentity } from "./identity";
 import { openingCaseAssignments } from "./openingCaseAssignments";
 import { openingSearchAnswers } from "./openingSearchAnswers";
@@ -97,23 +99,10 @@ export function submissionCalculationEntries(
 export function hasCaseCalculationsToVerify(
 	args: CaseCalculationVerification,
 ): boolean {
-	return caseCalculationRoots(args).length > 0;
-}
-
-/** Every numeric Hidden Value a case change consumes, whatever supplied it:
- * a calculation, a default, or nothing at all. The replay recomputes each one
- * from the worker's recorded actions, so a blank or default value is checked
- * as strictly as a calculated one. */
-function caseCalculationRoots(args: CaseCalculationVerification): Uuid[] {
 	const { doc, formUuid, consumedFields } = args;
-	const fields = formExpressionFacts(doc, formUuid)?.fields;
-	return [...consumedFields].filter((uuid) => {
-		const field = fields?.get(uuid);
-		return (
-			field?.kind === "hidden" &&
-			(field.type === "decimal" || field.type === "int")
-		);
-	});
+	return (
+		caseCalculationRoots(doc, doc.forms[formUuid], consumedFields).length > 0
+	);
 }
 
 function buildCaseCalculationEngine(
@@ -234,14 +223,14 @@ function buildCaseCalculationEngine(
 	return engine;
 }
 
-/** The synchronous program builder has no replay. It serves only entries
- * with no numeric Hidden Value for a case change to read. */
+/** The synchronous program builder serves only entries whose case changes
+ * need no replay of a Hidden Value. */
 export function requireNoCaseCalculations(
 	args: CaseCalculationVerification,
 ): undefined {
 	if (hasCaseCalculationsToVerify(args))
 		throw new Error(
-			"This submission's case changes read a numeric Hidden Value, which only the worker-history replay can check. Build its program with `buildCaseOperationProgramWithRuntime`, which runs that replay.",
+			"This submission's case changes need a Hidden Value checked by worker-history replay. Build its program with `buildCaseOperationProgramWithRuntime`, which runs that replay.",
 		);
 	return undefined;
 }
@@ -367,7 +356,13 @@ async function replaySubmission(
 	const actual = engine.computeOperationAnswers();
 	if (!actual) throw invalid();
 	const held = new Map<SubmissionAnswerEntry, "number" | "string">();
-	const roots = new Set(caseCalculationRoots(args));
+	const roots = new Set(
+		caseCalculationRoots(
+			args.doc,
+			args.doc.forms[args.formUuid],
+			args.consumedFields,
+		),
+	);
 	const compare = (
 		reported: readonly SubmissionAnswerEntry[],
 		replayed: readonly SubmissionAnswerEntry[],
@@ -380,6 +375,7 @@ async function replaySubmission(
 			if (
 				!value ||
 				value.absent !== entry.absent ||
+				value.untypedAnswerClass !== entry.untypedAnswerClass ||
 				JSON.stringify(value.value) !== JSON.stringify(entry.value) ||
 				(entry.calculatedClass !== undefined &&
 					value.calculatedClass !== entry.calculatedClass)

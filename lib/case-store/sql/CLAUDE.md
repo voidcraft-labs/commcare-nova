@@ -109,6 +109,11 @@ custom datetime values retain their existing shapes.
 
 ## Datetime comparisons
 
+For a case change saving submitted text, `compileSubmissionValue` preserves
+a quoted date, time or timestamp at each output branch. The ordinary typed
+cast still applies inside a calculation or comparison. A final read of a
+custom case property keeps its stored text, including a copied timestamp.
+
 A comparison of two datetimes authored in Nova compiles by instant, equality
 included. A custom `datetime` property is the strict stored-instant read, and a
 naive literal pins to UTC; `now` is the transaction instant; `datetime-coerce`

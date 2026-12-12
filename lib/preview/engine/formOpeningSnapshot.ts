@@ -278,7 +278,7 @@ export function formReadsStartingTime(
 
 /** These inputs first exist when this form entry opens. A missing binding
  * would otherwise let submission reinterpret the worker's choices, accept
- * a numeric Hidden Value without the history that replays it, or save the
+ * a Hidden Value without the history needed to replay it, or save the
  * registration a menu offers only after its Search found nothing without
  * that empty Search, which the opening alone signs. */
 export function formNeedsOpeningEvidence(
@@ -295,7 +295,7 @@ export function formNeedsOpeningEvidence(
 }
 
 /** The entry's own choices, records, lookups and session values the opening
- * signs, apart from the worker history a numeric Hidden Value needs. */
+ * signs, apart from the worker history a Hidden Value needs. */
 export function formOpeningHoldsEntryInputs(
 	doc: BlueprintDoc,
 	formUuid: Uuid,

@@ -172,8 +172,10 @@ accepts a date or its ISO day text. Both contribute a day to writer
 agreement while the case's read type remains datetime.
 For a block that may leave a property as text or as a declared number,
 the held text contributes the numeric declaration to writer agreement on
-that type alone. The answer keeps its own type, and only the saved case's
-readers interpret the text as a number.
+that type alone. A Hidden Value carries the same rule on its first destination,
+in either order of the case types. A separate change that saves the same
+answer to a number must fit that destination independently. The answer keeps
+its own type, and only the saved case's readers interpret the text as a number.
 
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date

@@ -795,7 +795,7 @@ def _retained_variant_sources(root, row, monkeypatch):
     return base, variant
 
 
-@pytest.mark.parametrize("control", [None, "same-kind", "other-case", "other-property"])
+@pytest.mark.parametrize("control", [None, "same-kind", "other-case", "other-property", "multiple-choice"])
 def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, control):
     """One changed answer or target must stop the two forms from proving the mixed pair."""
     root = Path(__file__).resolve().parents[1]
@@ -803,10 +803,14 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
     row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
     base, variant = _retained_variant_sources(root, row, monkeypatch)
     if control:
-        filename = variant["modules"][0]["forms"][1]["unique_id"] + ".xml"
+        index = 2 if control == "multiple-choice" else 1
+        filename = variant["modules"][0]["forms"][index]["unique_id"] + ".xml"
         xml = etree.fromstring(variant["_attachments"][filename].encode())
         path = "/data/nova_operations/opened/case"
-        if control == "same-kind":
+        if control == "multiple-choice":
+            [answer] = xml.xpath("//*[local-name()='input' and @ref='/data/visit_note']")
+            answer.tag = "{http://www.w3.org/2002/xforms}select"
+        elif control == "same-kind":
             [answer] = xml.xpath("//*[@nodeset='/data/members']")
             answer.set("type", "xsd:string")
         elif control == "other-case":

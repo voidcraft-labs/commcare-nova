@@ -76,6 +76,7 @@ const MODULE = testUuid("type-met-module") as Uuid;
 const NOTE = testUuid("type-met-note");
 const KEY = testUuid("type-met-key");
 const COUNT = testUuid("type-met-count");
+const DESCRIPTION = testUuid("type-met-description");
 const OWN = testUuid("type-met-own") as Uuid;
 const CREATE = testUuid("type-met-create") as Uuid;
 const LATER = testUuid("type-met-later") as Uuid;
@@ -89,6 +90,7 @@ function app(
 		readonly options?: readonly { value: string; label: string }[];
 	} | null = {},
 	patientOutcome: { readonly data_type?: CasePropertyDataType } = {},
+	withDescription = false,
 ): BlueprintDoc {
 	return buildDoc(
 		{
@@ -131,6 +133,16 @@ function app(
 								f({ kind: "text", id: "note", uuid: NOTE }),
 								f({ kind: "text", id: "key", uuid: KEY }),
 								f({ kind: "int", id: "count", uuid: COUNT }),
+								...(withDescription
+									? [
+											f({
+												kind: "hidden",
+												id: "description",
+												uuid: DESCRIPTION,
+												calculate: concat(term(literal("x")), answer),
+											}),
+										]
+									: []),
 							],
 						},
 					],
@@ -851,6 +863,65 @@ describe("a change of a case that may hold several types, beyond the met types",
 				expect(unlike(held)).toEqual([]);
 				expect(await readsWhole(held)).toEqual(pair.map(({ uuid }) => uuid));
 			}
+		},
+	);
+
+	it.each(["visit", "patient"])(
+		"keeps the number beside a calculated text answer when %s is the first type",
+		async (first) => {
+			const make = {
+				...calculating,
+				typeExpression: ifExpr(
+					eq(answer, literal(first)),
+					term(literal(first)),
+					term(literal(first === "visit" ? "patient" : "visit")),
+				),
+				writes: [{ property: "outcome", value: term(formField(DESCRIPTION)) }],
+			} as CaseOperation;
+			const doc = app(
+				[own, make, fresh],
+				{ data_type: "int" },
+				{ data_type: "text" },
+				true,
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const result = await readBack(doc);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const held = result.draft.doc;
+			expect(
+				held.caseTypes?.find(({ name }) => name === "visit")?.properties,
+			).toContainEqual(
+				expect.objectContaining({ name: "outcome", data_type: "int" }),
+			);
+			expect(held.fields[DESCRIPTION]).toMatchObject({
+				calculate: concat(term(literal("x")), answer),
+			});
+			expect(await readsWhole(held)).toEqual([CREATE, fresh.uuid]);
+			const plain = { ...fresh, writes: make.writes };
+			const ordinary = app(
+				[own, plain],
+				{ data_type: "int" },
+				{ data_type: "text" },
+				true,
+			);
+			expect(
+				runValidation(ordinary, LOOKUP_CONTEXT_UNAVAILABLE).map(
+					({ code }) => code,
+				),
+			).toContain("HIDDEN_VALUE_WRITER_TYPE_MISMATCH");
+			const shared = app(
+				[own, make, plain],
+				{ data_type: "int" },
+				{ data_type: "text" },
+				true,
+			);
+			expect(
+				runValidation(shared, LOOKUP_CONTEXT_UNAVAILABLE).map(
+					({ code }) => code,
+				),
+			).toContain("CASE_OPERATION_EXPRESSION_TYPE");
 		},
 	);
 

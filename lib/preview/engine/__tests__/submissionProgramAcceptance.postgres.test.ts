@@ -84,6 +84,7 @@ import {
 	dateCoerce,
 	dateLiteral,
 	datetimeCoerce,
+	datetimeLiteral,
 	double,
 	eq,
 	formatDate,
@@ -213,7 +214,11 @@ function makeStore(checkAuthorizedSequence = false): CaseStore {
 const OP_ROOT = testUuid("60000000-0000-7000-8000-00000000a001");
 const OP_REPEAT = testUuid("60000000-0000-7000-8000-00000000a002");
 
-async function seedSessionCase(store: CaseStore, doc: BlueprintDoc) {
+async function seedSessionCase(
+	store: CaseStore,
+	doc: BlueprintDoc,
+	properties: Record<string, string> = {},
+) {
 	await store.applySchemaChange({
 		appId: APP_ID,
 		caseType: "patient",
@@ -227,7 +232,7 @@ async function seedSessionCase(store: CaseStore, doc: BlueprintDoc) {
 			case_name: "Ada",
 			external_id: "seed-external",
 			status: "open",
-			properties: {},
+			properties,
 		},
 	});
 }
@@ -303,6 +308,8 @@ async function recordWorkerSubmission(args: {
 	readonly device: PreviewDevice;
 	readonly caseDatabase: CaseDatabaseSnapshot;
 	readonly caseId: string;
+	readonly boundCases?: EntrySessionInput["boundCases"];
+	readonly answer?: { path: string; value: string };
 	readonly entryChoices: EntrySessionInput["entryChoices"];
 	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
 }) {
@@ -333,7 +340,7 @@ async function recordWorkerSubmission(args: {
 				undefined,
 				{
 					appId: APP_ID,
-					boundCases: [],
+					boundCases: args.boundCases ?? [],
 					menuSelections: {},
 					entryChoices: args.entryChoices,
 					openedEntryKey: args.entry,
@@ -341,6 +348,10 @@ async function recordWorkerSubmission(args: {
 				},
 			),
 		).toBe(true);
+		if (args.answer)
+			expect(
+				await controller.setValueAtAsync(args.answer.path, args.answer.value),
+			).toBe(true);
 		const checked = await controller.validateAllAsync();
 		expect(checked.kind).toBe("valid");
 		const submitted = await controller.computeSubmissionMutationAsync(
@@ -1480,6 +1491,207 @@ describe("engine → builder → executor acceptance", () => {
 					rows: [{ case_id: SESSION_CASE, opened_on: new Date(serverDate) }],
 				});
 			}
+		},
+	);
+
+	it.each(["clock", "2024-02-29T00:10:15+05:30"])(
+		"keeps quoted timestamps and replays the answer class of a marked value (%s)",
+		async (answer) => {
+			const instant = "2024-02-29T00:10:15+05:30";
+			const received = "2024-02-28T18:40:15.000000Z";
+			const prior = "2023-05-19T04:15:06.000000Z";
+			const { doc, formUuid, uuids } = acceptanceDoc(({ note, extra }) => [
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_stamp",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_stamp"],
+					},
+					writes: [
+						{
+							property: "case_id",
+							reservedName: true,
+							value: term(datetimeLiteral(instant)),
+						},
+						{
+							property: "status",
+							reservedName: true,
+							value: ifExpr(
+								eq(formField(note), literal("clock")),
+								term(datetimeLiteral(instant)),
+								term(prop("patient", "prior_moment")),
+							),
+						},
+						{
+							property: "last_modified",
+							reservedName: true,
+							value: term(formField(extra)),
+						},
+					],
+				},
+			]);
+			doc.caseTypes?.[0].properties.push({
+				name: "prior_moment",
+				label: proseText("Prior moment"),
+				data_type: "datetime",
+			});
+			doc.fields[uuids.extra] = fieldSchema.parse({
+				kind: "hidden",
+				uuid: uuids.extra,
+				id: "extra",
+				answerType: "datetime",
+				calculate: ifExpr(
+					eq(formField(uuids.note), literal("clock")),
+					{ kind: "now" },
+					term(formField(uuids.note)),
+				),
+			});
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc, { prior_moment: prior });
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const device = webAppsDevice();
+			const boundCases = [{ caseId: SESSION_CASE, caseName: "Ada" }];
+			const ready = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases,
+				menuSelections: {},
+			});
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form: formUuid,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic signed timestamp";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...ready.datumsByRef },
+				resolvedEntries: { ...ready.resolvedEntryValues },
+				sessionData: { ...ready.data },
+				complete: true,
+			});
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form: formUuid,
+				entry: ENTRY_KEY,
+				device,
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				boundCases,
+				entryChoices: [],
+				heldEntryValues: ready.resolvedEntryValues,
+				answer: { path: "/data/note", value: answer },
+			});
+			const answers = mutation.operationAnswers;
+			const stamp = answers?.root.find(
+				(entry) => entry.fieldUuid === uuids.extra,
+			);
+			if (!answers || !stamp || typeof stamp.value !== "string")
+				throw new Error("The visit did not supply the Hidden Value.");
+			const clock = answer === "clock";
+			expect(stamp.untypedAnswerClass).toBe(clock ? "date" : "string");
+			if (clock) expect(stamp.value).toContain("T");
+			else expect(stamp.value).toBe(instant);
+			const options = {
+				device,
+				blueprint: doc,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+				viewerTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+			};
+			const forged = {
+				...mutation,
+				operationAnswers: {
+					...answers,
+					root: answers.root.map((entry) =>
+						entry !== stamp
+							? entry
+							: {
+									...entry,
+									untypedAnswerClass: clock
+										? ("string" as const)
+										: ("date" as const),
+								},
+					),
+				},
+			};
+			await expect(
+				buildCaseOperationProgramWithRuntime({
+					...options,
+					mutation: forged,
+					projection: validateCaptureSubmissionProjection(forged),
+				}),
+			).rejects.toMatchObject({ name: "CaptureSubmissionRejectedError" });
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = await buildCaseOperationProgramWithRuntime({
+				...options,
+				mutation,
+				projection,
+			});
+			const result = await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const day = stamp.value.slice(0, 10);
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject({
+				status: "open",
+				properties: { case_id: instant },
+				saved_case_properties: {
+					status: clock ? instant : prior,
+					last_modified: clock ? day : instant,
+				},
+			});
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				case_id: SESSION_CASE,
+				status: "open",
+				saved_case_properties: {
+					status: clock ? received : prior,
+					last_modified: clock ? day : received,
+				},
+			});
 		},
 	);
 
