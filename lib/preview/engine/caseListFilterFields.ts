@@ -98,12 +98,13 @@ export function caseListFilterLoading(
 	let optimizedField = false;
 	const cached = new Set<Uuid>();
 	for (const { column, hidden, rule } of plan.fields) {
-		if (column.visibleInList === false) continue;
+		// HQ's invisible format includes raw named slots and custom
+		// Android-only cells, even though both can hold a tile position.
+		if (hidden) continue;
 		const behavior = columnLoadBehavior(config, column);
 		if (!behavior) continue;
 		if (behavior !== "cache") deferred = true;
 		if (behavior !== "defer") cacheEnabled = true;
-		if (hidden) continue;
 		// A link's separate sort carrier can share its column ID.
 		if (
 			plan.workerSortFields &&

@@ -667,9 +667,7 @@ export function buildShortDetail(args: {
 					)?.sourcePath,
 			),
 			config,
-			config.columns.filter(
-				(column) => column.visibleInList !== false && column.notOnList !== true,
-			),
+			plan.fields.flatMap(({ hidden, column }) => (hidden ? [] : [column])),
 		),
 		strings,
 		translationUnits,

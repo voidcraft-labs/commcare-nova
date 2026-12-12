@@ -398,8 +398,20 @@ function runtimeCalculatedColumns(
 function runtimeRelatedReads(
 	config: CaseListConfig | undefined,
 	caseType: string,
+	plan?: CaseListOrderPlan,
 ): RelatedRead[] | undefined {
 	if (config === undefined) return undefined;
+	// The quick filter reads even an unranked sort. A named template can
+	// move a sort to another slot, or drop it for a duplicate expression.
+	const physical = plan?.workerSortFields;
+	const distanceKeys = new Set(
+		plan?.fields.flatMap(({ key }) =>
+			key?.kind === "distance-property" &&
+			(!physical || physical.some((slot) => slot.ruleColumn === key.column))
+				? [key.column]
+				: [],
+		),
+	);
 	return config.columns.flatMap((column): RelatedRead[] => {
 		if (column.kind === "calculated") return [];
 		if (columnReadsDetailTabRow(config, column)) return [];
@@ -444,6 +456,9 @@ function runtimeRelatedReads(
 				uuid: workerDistanceValueId(column.uuid),
 				expression,
 				display: "distance",
+				...(distanceKeys.has(column.uuid) && {
+					distanceSortId: caseSortDistanceValue(column.uuid),
+				}),
 				...(column.showOwner && { showOwner: column.showOwner }),
 			});
 		return reads;
@@ -743,7 +758,11 @@ async function readCaseListPopulation(
 					args.resultSearchAnswers,
 					args.order?.plan,
 				),
-				related: runtimeRelatedReads(args.caseListConfig, args.caseType),
+				related: runtimeRelatedReads(
+					args.caseListConfig,
+					args.caseType,
+					args.order?.plan,
+				),
 				limit: page?.limit,
 				offset: page?.offset,
 			},
@@ -810,7 +829,11 @@ async function readCaseListPopulation(
 							args.resultSearchAnswers,
 							args.order?.plan,
 						),
-						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
+						related: runtimeRelatedReads(
+							args.caseListConfig,
+							args.caseType,
+							args.order?.plan,
+						),
 					}),
 			offset: page?.offset,
 			limit:
@@ -978,7 +1001,11 @@ async function readCaseListPopulation(
 							undefined,
 							args.order?.plan,
 						),
-						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
+						related: runtimeRelatedReads(
+							args.caseListConfig,
+							args.caseType,
+							args.order?.plan,
+						),
 					}),
 			limit: page?.limit,
 			offset: page === undefined ? undefined : offset,
@@ -1096,7 +1123,11 @@ async function readGroupedCases(
 				undefined,
 				args.order?.plan,
 			),
-			related: runtimeRelatedReads(args.caseListConfig, args.caseType),
+			related: runtimeRelatedReads(
+				args.caseListConfig,
+				args.caseType,
+				args.order?.plan,
+			),
 			indexIdentifier: grouping.identifier,
 			...(grouping.key !== undefined && { indexGroupKey: grouping.key }),
 			...(grouping.test !== undefined && { indexTest: grouping.test }),

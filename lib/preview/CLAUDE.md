@@ -1641,8 +1641,12 @@ Independent order calculations read case rows in the same SQL query as the
 visible fields' sort rules. An Android distance rule reads the current
 worker fix once per query, uses Core's rounded metres, and assigns a missing
 case location the sentinel 2147483647. Changing the worker fix can reverse
-the row order. Named calculations join the Android Sort by choices under
-their translated name without adding a visible cell.
+the row order. A visible worker-distance field keeps this sort value even
+without a rank. `runtimeRelatedReads` supplies its `distanceSortId` beside
+the kilometres label for Results. The case store projects the metres once
+whether or not the worker picks Distance. Named calculations join the
+Android Sort by choices under their translated name without adding a
+visible cell.
 
 Independent calculations using `random()` or `uuid()` follow
 `PreviewPlatformRules.orderDraws`. Web Apps gets fresh draws on every page
@@ -1677,7 +1681,9 @@ an ordinary list only fuzzy search can match its sort value.
 Web Apps uses Core's `AsyncEntity` for a deferred detail
 (`EntityScreenHelper.initEntities`). Android requires a deferred or cached
 detail with at least one deferred or cached field (`EntityLoaderHelper`,
-`Detail.shouldOptimize`). A hidden field carries neither choice. A named
+`Detail.shouldOptimize`). A hidden field carries neither choice and contributes
+neither flag to the detail. This includes a raw named tile slot and an
+Android-only custom tile cell, both stored in the invisible format. A named
 tile rebuilds its slots without those field flags and can retain the detail
 flags. The filter reads the surviving sorts in physical slot order.
 

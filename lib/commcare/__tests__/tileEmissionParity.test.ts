@@ -1,19 +1,112 @@
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { summarizeBlueprint } from "@/lib/agent/summarizeBlueprint";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
+import { emitShortDetail } from "@/lib/commcare/suite/case-list/shortDetail";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { blueprintDocSchema, orderedColumns } from "@/lib/domain";
+import {
+	blueprintDocSchema,
+	type CaseListConfig,
+	calculatedColumn,
+	NAMED_TILE_SLOTS,
+	namedTileSlotsSchema,
+	orderedColumns,
+	plainColumn,
+	tileCell,
+} from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression/builders";
 import { splitTileGridByGroupHeader } from "@/lib/preview/caseTileGrouping";
 import { projectTileGrid } from "@/lib/preview/caseTileLayout";
 import { tileResultsColumns } from "@/lib/preview/caseTileRendering";
+import { caseListFilterLoading } from "@/lib/preview/engine/caseListFilterFields";
+import { previewWorkerCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 import { resultsTileScenarios, tileFixture } from "./tileFixture";
 import { onlyXml, readXmlEvidence, xmlChildren } from "./xmlEvidence";
+
+it.each(["named", "raw named", "Android only"] as const)(
+	"promotes loading only from a visible format in a %s tile",
+	(layout) => {
+		const code = {
+			...calculatedColumn(testUuid("tile-code"), "Code", term(literal("ABC"))),
+			loadBehavior: "cache-and-defer" as const,
+		};
+		const columns =
+			layout === "Android only"
+				? [
+						plainColumn(testUuid("name"), "case_name", "Name", {
+							tile: tileCell(0, 0, 6, 1),
+						}),
+						{ ...code, tile: tileCell(6, 0, 6, 1, { androidOnly: true }) },
+					]
+				: NAMED_TILE_SLOTS.map((slot) =>
+						slot === "topLeftText"
+							? code
+							: plainColumn(testUuid(slot), "case_name", slot),
+					);
+		const config: CaseListConfig = {
+			columns,
+			listColumnOrder: columns.map(({ uuid }) => uuid),
+			detailColumnOrder: columns.map(({ uuid }) => uuid),
+			searchInputs: [],
+			optimizations: true,
+			tile:
+				layout === "Android only"
+					? {}
+					: {
+							namedSlots: namedTileSlotsSchema.parse(
+								Object.fromEntries(
+									NAMED_TILE_SLOTS.map((slot, i) => [slot, columns[i].uuid]),
+								),
+							),
+							...(layout === "raw named" && {
+								rawSlots: ["topLeftText" as const],
+							}),
+						},
+		};
+		const doc = buildDoc({
+			caseTypes: [{ name: "visit", properties: [] }],
+			modules: [
+				{
+					name: "Visits",
+					caseType: "visit",
+					caseListMenuItem: {},
+					caseListConfig: config,
+				},
+			],
+		});
+		const mod = doc.modules[doc.moduleOrder[0]];
+		const detail = readXmlEvidence(
+			emitShortDetail({ doc, module: mod, moduleIndex: 0 }).xml,
+		);
+		const expected = layout === "named" ? "true" : undefined;
+		expect(detail.attributes.lazy_loading).toBe(expected);
+		expect(detail.attributes.cache_enabled).toBe(expected);
+		const fields = xmlChildren(detail, "field");
+		expect(fields).toHaveLength(columns.length);
+		for (const field of fields) {
+			expect(field.attributes.lazy_loading).toBeUndefined();
+			expect(field.attributes.cache_enabled).toBeUndefined();
+		}
+		const plan = previewWorkerCaseListOrderPlan(mod, doc, config);
+		const loading = (platform: "web-apps" | "android") =>
+			caseListFilterLoading(
+				plan,
+				config,
+				previewPlatformRules(platform).listFilter.sortTextWhen,
+			);
+		expect(loading("web-apps")?.cacheEnabled).toBe(
+			layout === "named" ? true : undefined,
+		);
+		expect(loading("android")).toBeUndefined();
+	},
+);
 
 /** Native HQ regeneration and Core SuiteParser replay use these same documents. */
 describe("delivered case tiles", () => {
