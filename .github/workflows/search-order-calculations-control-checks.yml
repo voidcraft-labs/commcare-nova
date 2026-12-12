@@ -26,37 +26,22 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Focused checks
         run: |
-          npm test -- --maxWorkers=2 components/preview/shared/__tests__/listFilter.test.ts components/preview/shared/__tests__/listFilterOffTheList.test.ts lib/preview/__tests__/listFilterMatch.test.ts lib/preview/engine/__tests__/caseListFilterFields.test.ts lib/preview/__tests__/platform.test.ts
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseListOrder.postgres.test.ts lib/commcare/__tests__/tileEmissionParity.test.ts components/preview/shared/__tests__/listFilter.test.ts components/preview/shared/__tests__/listFilterOffTheList.test.ts lib/preview/__tests__/listFilterMatch.test.ts lib/preview/engine/__tests__/caseListFilterFields.test.ts lib/preview/__tests__/platform.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - uses: actions/cache/restore@v6
-        if: ${{ !cancelled() }}
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        if: ${{ !cancelled() }}
-      - name: Check the calculated Search order in Preview
-        if: ${{ !cancelled() }}
-        run: |
-          npm run test:smoke -- --project=authed preview-sort-by.spec.ts -g 'Android keeps each' --workers=1 --fail-on-flaky-tests
-      - name: Capture the visible controls on failure
-        if: failure()
-        run: find e2e -name error-context.md -exec head -200 {} \;
-
-
       - name: Compare new reader regressions with the previous implementation
         if: ${{ !cancelled() }}
         run: |
-          base=a27a0e08329402be63995be21b57fc3b0ce89696
+          base=cfc28ecead62a1e36a2e589f5c96d7067b9fac52
           git fetch --no-tags --depth=1 origin "$base"
           git restore -s "$base" -- lib components/preview ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/doc/__tests__/caseListSleep.test.ts lib/preview/engine/__tests__/searchResultsSnapshot.postgres.test.ts components/preview/shared/__tests__/listFilter.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseListOrder.postgres.test.ts lib/commcare/__tests__/tileEmissionParity.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep -Eq " FAIL .*volatileFilter.retained.test.ts" "$RUNNER_TEMP/controls"
+          grep -Eq " FAIL .*caseListOrder.postgres.test.ts" "$RUNNER_TEMP/controls"
 
+
+          grep -Eq " FAIL .*tileEmissionParity.test.ts" "$RUNNER_TEMP/controls"
 
 
