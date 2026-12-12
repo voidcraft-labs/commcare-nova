@@ -14817,6 +14817,7 @@ def selected_case_opening_writer(use):
     menu = app.module_of(source)
     if (menu is None or menu.get("doc_type") != "Module" or source.get("doc_type") != "Form"
             or source.get("requires") != "case" or not menu.get("case_type")
+            or menu["case_type"] in RESERVED_CASE_TYPES or menu["case_type"] == "commcare-case-claim"
             or _multi_select(menu)
             or block.get(f"{{{VELLUM}}}case_type") != menu["case_type"] or form.in_repeat(form.paths[block])):
         return None
