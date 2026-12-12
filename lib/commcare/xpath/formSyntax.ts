@@ -93,8 +93,8 @@ export function caseRowIdentities(
 		if (test.op !== "=") return;
 		// A non-identity equality must still pass the binder's named-step
 		// checks. In particular * cannot stand for a property comparison.
-		checkOperand?.(test.left);
-		checkOperand?.(test.right);
+		checkOperand?.(ungroup(test.left));
+		checkOperand?.(ungroup(test.right));
 		const left = groupedOperands ? ungroup(test.left) : test.left;
 		const right = groupedOperands ? ungroup(test.right) : test.right;
 		for (const [target, value] of [
@@ -645,6 +645,14 @@ export function matchFormSyntax(
 			});
 			return;
 		}
+		// One changed position among otherwise identical siblings is
+		// unambiguous, provided neither side repeats another member. Look
+		// for unchanged subexpressions there (e.g. an ID alongside an
+		// edited value in one predicate or a branch of a function).
+		const edits =
+			leftKeys.length === rightKeys.length
+				? leftKeys.flatMap((key, i) => (key !== rightKeys[i] ? [i] : []))
+				: [];
 		let previous = -1;
 		for (const [index, key] of leftKeys.entries()) {
 			if (
@@ -652,11 +660,16 @@ export function matchFormSyntax(
 				leftKeys.lastIndexOf(key) !== index
 			)
 				continue;
-			const target = rightKeys.indexOf(key);
+			const target =
+				edits.length === 1 &&
+				edits[0] === index &&
+				!leftKeys.includes(rightKeys[index])
+					? index
+					: rightKeys.indexOf(key);
 			if (
 				target <= previous ||
 				target === -1 ||
-				rightKeys.lastIndexOf(key) !== target
+				rightKeys.lastIndexOf(rightKeys[target]) !== target
 			)
 				continue;
 			previous = target;
@@ -710,14 +723,8 @@ export function matchFormSyntax(
 			}
 			break;
 		case "call":
-			if (after.kind === "call" && before.name === after.name) {
-				// A single argument has no sibling whose binding it could
-				// borrow. Keep matching inside an edited count, for example
-				// when a literal in a different predicate changed.
-				if (before.args.length === 1 && after.args.length === 1)
-					matchFormSyntax(before.args[0], after.args[0], matched);
-				else arrays(before.args, after.args);
-			}
+			if (after.kind === "call" && before.name === after.name)
+				arrays(before.args, after.args);
 			break;
 	}
 }

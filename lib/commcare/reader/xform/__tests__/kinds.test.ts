@@ -1332,7 +1332,13 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		},
 	);
 
-	it.each(["* = 'north'", "'north' = *", "child::* = 'north'"])(
+	it.each([
+		"* = 'north'",
+		"'north' = *",
+		"child::* = 'north'",
+		"(*) = 'north'",
+		"'north' = (child::*)",
+	])(
 		"refuses a case choice filter that compares every property with %s",
 		async (predicate) => {
 			const { outcome } = await questionFindings(undefined, {
