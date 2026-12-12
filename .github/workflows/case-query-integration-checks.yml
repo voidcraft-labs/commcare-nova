@@ -25,7 +25,7 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Check query and shared binding behavior
-        run: npm test -- --maxWorkers=3 lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/reader/xform/__tests__/kinds.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/preview/engine/__tests__/formEngine.test.ts lib/preview/engine/__tests__/triggerDag.test.ts
+        run: npm test -- --maxWorkers=3 lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/reader/xform/__tests__/kinds.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/preview/engine/__tests__/formEngine.test.ts lib/commcare/xpath/__tests__/formSyntax.test.ts lib/commcare/xform/__tests__/formCaseRead.test.ts lib/commcare/reader/menus/__tests__/unreadSettings.test.ts lib/preview/__tests__/platformRuleReaders.test.ts lib/preview/__tests__/platform.test.ts lib/preview/engine/__tests__/androidAppAnswers.test.ts components/preview/form/sections/__tests__/useFormPaging.test.tsx
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Verify saved forms on the parent and reproduce selection and trigger regressions
@@ -35,8 +35,8 @@ jobs:
           git fetch --no-tags --depth=1 origin 526bfa0c91dba1930f1f4b694b6b00de9598378e
           git restore -s 526bfa0c91dba1930f1f4b694b6b00de9598378e -- lib ':!**/__tests__/**'
           npm test -- --maxWorkers=1 "$spec" -t 'saved linked-case identity'
-          git fetch --no-tags --depth=1 origin c088f45a0776cfe6d6bd82b859b84504c7689b24
-          git restore -s c088f45a0776cfe6d6bd82b859b84504c7689b24 -- lib ':!**/__tests__/**'
+          git fetch --no-tags --depth=1 origin ec18045b068f64fe5158a741d986ee0324af1167
+          git restore -s ec18045b068f64fe5158a741d986ee0324af1167 -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=2 "$spec" lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/commcare/reader/xform/__tests__/kinds.test.ts > "$RUNNER_TEMP/regressions" 2>&1; then exit 1; fi
