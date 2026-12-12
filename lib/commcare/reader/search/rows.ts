@@ -15,6 +15,7 @@ import type {
 	SearchInputDef,
 	Uuid,
 } from "@/lib/domain";
+import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { literalInstantMicros } from "@/lib/domain/expression/instantOperand";
@@ -451,7 +452,11 @@ function derivedField(
 			canonicalExpression(conjunct, conditionContext),
 		);
 	};
-	for (const ref of derivationRefs(conjunct.clause))
+	for (const ref of derivationRefs(conjunct.clause)) {
+		// A formula can read a property that a simple Search field cannot
+		// target. Keep that condition on the field, even if it prints alike.
+		if (!authoredCasePropertyNameSchema.safeParse(ref.property).success)
+			continue;
 		for (const mode of modes) {
 			const candidate = {
 				...shared,
@@ -475,6 +480,7 @@ function derivedField(
 			if (candidate.via !== undefined && printedAlike(derived))
 				return withTypedPath(doc, caseType, candidate);
 		}
+	}
 	return undefined;
 }
 

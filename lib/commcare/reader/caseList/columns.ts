@@ -19,7 +19,10 @@ import type {
 } from "@/lib/domain";
 import { entryPointInventory } from "@/lib/domain";
 import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
-import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import {
+	authoredCasePropertyNameSchema,
+	BASIC_CASE_PROPERTY_NAME_PATTERN,
+} from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import { literal, term } from "@/lib/domain/expression";
 import type { ColumnRecordSource } from "@/lib/domain/modules";
@@ -3056,14 +3059,17 @@ function projectionRead(
 	options: Pick<ColumnOptions, "relationVia">,
 ): { readonly field: string; readonly via?: ColumnVia } | undefined {
 	const related = relatedRead(tree);
-	if (related === undefined) {
-		const field = properties[0];
-		return field === undefined ? undefined : { field };
-	}
+	const field = related?.property ?? properties[0];
+	// A link, interval or choice-label column can only hold an authored
+	// field. Keep other readable steps in the original calculation.
+	if (
+		field === undefined ||
+		!authoredCasePropertyNameSchema.safeParse(field).success
+	)
+		return undefined;
+	if (related === undefined) return { field };
 	const walk = options.relationVia?.(related.steps);
-	return walk === undefined
-		? undefined
-		: { field: related.property, via: walk.via };
+	return walk === undefined ? undefined : { field, via: walk.via };
 }
 
 /** The link column `text` reads back into, where `linkColumnDisplayXpath` writes the text. */

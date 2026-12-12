@@ -616,6 +616,57 @@ describe("the kinds of the conjuncts of `_xpath_query`", () => {
 		});
 	});
 
+	it.each(["Აprobe", "_x"])(
+		"keeps a guarded match on %s as an advanced condition through import and canonicalization",
+		async (property) => {
+			const field: SearchInputDef = {
+				uuid: PHONE,
+				name: "number",
+				label: "Number",
+				kind: "advanced",
+				type: "text",
+				predicate: whenInput(
+					input(PHONE),
+					eq(prop("patient", property), input(PHONE)),
+				),
+			};
+			const doc = typed(
+				patients([plainColumn(uuid(1), "case_name", "Name")], {
+					searchInputs: [field],
+					search: {},
+				}),
+				{ [property]: "text" },
+			);
+			const outcome = readHqApp({
+				...readerInput(await sourceFromBody(await emittedApp(doc))),
+				recordDialect: recordDialectRoundTrip,
+				held: heldAppOf(doc),
+			});
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(outcome.defects).toEqual([]);
+			const read = outcome.draft.doc;
+			const inputRead =
+				read.modules[read.moduleOrder[0]].caseListConfig?.searchInputs[0];
+			if (!inputRead) throw new Error("The Search field is missing.");
+			expect(placements()).toEqual([
+				{ kind: "D", from: "field", input: inputRead.uuid },
+			]);
+			expect(inputRead).toEqual({
+				...field,
+				uuid: inputRead.uuid,
+				predicate: whenInput(
+					input(inputRead.uuid),
+					eq(prop("patient", property), input(inputRead.uuid)),
+				),
+			});
+			expect(
+				canonDocument(doc).modules[doc.moduleOrder[0]].caseListConfig
+					?.searchInputs,
+			).toEqual([field]);
+		},
+	);
+
 	// A date question types `dob` a date; a Hidden Value calculated from the clock types `seen` a
 	// date and time.
 	for (const [property, dataType] of [

@@ -2332,16 +2332,8 @@ const simpleSearchInputSlots = {
 	kind: z.literal("simple"),
 	/** The key of this field chooses the project space's native matcher. */
 	matching: z.literal("project-space").optional(),
-	// `property` is constrained to CommCare's case-property identifier
-	// vocabulary — same character class the predicate AST's
-	// `propertyRefSchema.property` enforces. The wire emitter
-	// interpolates this verbatim into XPath fragments (the per-mode
-	// derivations in `buildSimpleArmClause`); a value containing
-	// quotes / parentheses / angle brackets would emit malformed
-	// XPath. Keeping the constraint symmetric with the AST's
-	// reference shape closes the SearchInputDef-vs-Expression asymmetry the
-	// predicate validator can't catch (the simple arm derives the
-	// predicate at wire-emit, not at validate-time).
+	// A simple field targets an authored property. A custom condition can
+	// also read names outside this vocabulary and stays on the advanced arm.
 	property: authoredCasePropertyNameSchema,
 	via: relationPathSchema.optional(),
 };
