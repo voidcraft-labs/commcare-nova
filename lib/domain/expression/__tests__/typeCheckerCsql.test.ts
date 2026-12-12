@@ -148,6 +148,84 @@ const caseType = (name: string): Expression => ({
 });
 const lookup = term(input(LOOKUP));
 
+describe("property names read by Search", () => {
+	const name = "Აprobe";
+	const searchFilter = {
+		entity: "module",
+		uuid: chosen.members,
+		slot: "case_search_filter",
+	} as const;
+	function searchWith(slot: ExpressionSlotRef, condition: Expression) {
+		const doc = searchDoc();
+		for (const type of doc.caseTypes ?? [])
+			if (type.name === "member" || type.name === "household")
+				type.properties.push({
+					name,
+					label: proseText("Region"),
+					data_type: "text",
+				});
+		const config = doc.modules[chosen.members].caseListConfig;
+		if (!config) throw new Error("The fixture lost its Search fields.");
+		if (slot.slot === "case_search_filter") config.searchCondition = condition;
+		else
+			config.searchInputs = [
+				advancedSearchInputDef(LOOKUP, "lookup", "Lookup", "text", condition),
+			];
+		return doc;
+	}
+
+	it.each([PREDICATE, searchFilter])(
+		"leaves a server property in $slot available on both platforms",
+		(slot) => {
+			for (const condition of [
+				eq(member(name), literal("x")),
+				match(prop("member", name), "x", "starts-with"),
+			]) {
+				const doc = searchWith(slot, condition);
+				expect(contentRunsOn(doc)).toEqual(["web-apps", "android"]);
+				expect(findings(slot, condition, doc)).toEqual([]);
+				// The same comparison in a shared list filter runs on the device too.
+				expect(findings(FILTER(chosen.members), condition, doc)).toMatchObject([
+					{
+						reason: "platform-unavailable",
+						platform: { feature: "web-case-property-read" },
+					},
+				]);
+			}
+		},
+	);
+
+	it.each([PREDICATE, searchFilter])(
+		"checks the chosen case property supplied by the device in $slot",
+		(slot) => {
+			const condition = eq(
+				member(name),
+				chosenCaseProperty(chosen.households, "household", name),
+			);
+			const doc = searchWith(slot, condition);
+			const path = ["right", "project", "value"];
+			expect(
+				platformFeatureUses(doc, {
+					features: new Set(["web-case-property-read"]),
+				}),
+			).toMatchObject([{ site: { ref: slot, path } }]);
+			expect(findings(slot, condition, doc)).toMatchObject([
+				{
+					path,
+					reason: "platform-unavailable",
+					platform: { feature: "web-case-property-read", platform: "android" },
+				},
+			]);
+			expect(
+				findings(slot, condition, {
+					...doc,
+					appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
+				}),
+			).toEqual([]);
+		},
+	);
+});
+
 it("uses device coercions inside the value of a server Search", () => {
 	for (const filter of [
 		eq(prop("member", "age"), literal("1")),

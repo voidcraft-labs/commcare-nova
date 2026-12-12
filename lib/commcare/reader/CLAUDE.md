@@ -988,6 +988,9 @@ A change that holds one removes its line.
   the path, but Nova holds the read of a create's id only in a case operation's slots.
 - **A read of a restored case property** keeps the exact name of a single
   worker path step, including `Ωprobe`, `_x` and `first.name` in a calculation.
+  In a Search row HQ reads the server query's property names. Only the
+  paths the device evaluates before the search can require Web Apps. The
+  declaration planner and the reader use the same walk for these paths.
   Case Management preloads still need an ASCII letter first
   (`helpers/validators.py::validate_property`). HQ's own XPath checks on
   form and menu display conditions and some Search options reject Unicode

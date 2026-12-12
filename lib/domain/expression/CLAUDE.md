@@ -37,8 +37,11 @@ the worker record. `datumRefKey` is the sole domain identity key for a datum.
 Read names use the worker path grammar in `casePropertyName.ts`.
 `pathStepIssue` checks the additional restrictions on a condition that HQ
 parses or interpolates before a worker runs it. Web-only letters constrain
-the app at each read, including an unwrapped property operand, a direct
-reference in wording or an independent value in a current translation.
+the app at each worker read, including an unwrapped property operand, a direct
+reference in wording or an independent value in a current translation. HQ
+reads a Search condition's property names on the server. The worker name
+check applies to the values the device supplies to that condition and to a
+case list filter the device also evaluates.
 A catalog entry alone makes no platform claim. React drops the exact key
 `__proto__` from case snapshots, so the catalog and its typed reads exclude it.
 
