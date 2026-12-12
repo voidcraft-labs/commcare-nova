@@ -1107,9 +1107,18 @@ describe("a date-and-time question saved straight to a case", () => {
 						{ property: "seen_on", value: text ? answer : dateCoerce(answer) },
 					]);
 				}
+				const { declaration } = result.draft;
+				const android =
+					declaration.kind === "choices" &&
+					declaration.choices.find(
+						(choice) => choice.runsOnlyOn === "android" && !choice.split,
+					);
+				if (!android)
+					throw new Error("Expected the original Android question.");
 				const declared = mutationCommitVerdict(
 					doc,
 					[
+						...android.mutations,
 						{
 							kind: "setCaseProperty",
 							caseType: "patient",
