@@ -1894,7 +1894,6 @@ function sortKeysForRule(
 				...displayOwner,
 				mode: "display",
 				expression: term(raw),
-				valueId: caseSortDistanceValue(column.uuid),
 				comparator: "text",
 				direction,
 				blanks,

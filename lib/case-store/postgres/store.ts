@@ -209,7 +209,6 @@ import type {
 	SearchResultInstance,
 	SearchResultsPage,
 	SelectedParentCases,
-	SortKey,
 } from "../store";
 import {
 	ANDROID_CALLOUT_STRENGTH,
@@ -1050,12 +1049,11 @@ export class PostgresCaseStore implements CaseStore {
 		const calculated = (args.calculated ?? []).filter(
 			(column) => !ordered.has(column.uuid),
 		);
-		const distances = new Map<
-			string,
-			Pick<Extract<SortKey, { kind: "distance" }>, "expression" | "mode">
-		>(
+		const distances = new Map(
 			(args.sort ?? []).flatMap((key) =>
-				key.kind === "distance" ? [[key.valueId, key] as const] : [],
+				key.kind === "distance" && key.mode !== "display"
+					? [[key.valueId, key.expression] as const]
+					: [],
 			),
 		);
 		const related: ReadonlyArray<RelatedRead> = args.related ?? [];
@@ -1063,7 +1061,7 @@ export class PostgresCaseStore implements CaseStore {
 		// Project it once, including when Sort by picks the same field.
 		for (const read of related)
 			if (read.distanceSortId && !distances.has(read.distanceSortId))
-				distances.set(read.distanceSortId, read);
+				distances.set(read.distanceSortId, read.expression);
 		if (args.caseIds !== undefined) {
 			if (
 				args.caseIds.length > 100 ||
@@ -1376,12 +1374,11 @@ export class PostgresCaseStore implements CaseStore {
 						: compileExpression(column.expression, calculationContext);
 			display.push(expr.as(aliasFor(column.uuid)));
 		}
-		for (const [id, key] of distances) {
+		for (const [id, expression] of distances) {
 			display.push(
 				compileCaseDistance(
-					compileDeviceTextExpression(key.expression, exprCtx),
+					compileDeviceTextExpression(expression, exprCtx),
 					exprCtx.bindings.viewerLocation,
-					key.mode,
 				).as(aliasFor(id)),
 			);
 		}
