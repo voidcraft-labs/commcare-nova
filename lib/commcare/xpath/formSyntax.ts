@@ -91,9 +91,14 @@ function literalNumber(node: FormSyntax): number | undefined {
 	return undefined;
 }
 
-/** Decide literal conditions that JavaRosa evaluates the same way for every worker. */
-export function staticBoolean(node: FormSyntax): boolean | undefined {
-	if (node.kind === "group") return staticBoolean(node.value);
+/** Decide literal conditions that JavaRosa evaluates the same way for
+ * every worker. A caller that also recognizes fixed text can settle
+ * string equality (XPathEqExpr), never a mixed or ordered comparison. */
+export function staticBoolean(
+	node: FormSyntax,
+	fixedText?: (value: FormSyntax) => string | undefined,
+): boolean | undefined {
+	if (node.kind === "group") return staticBoolean(node.value, fixedText);
 	if (node.kind === "string") return node.value.length > 0;
 	const number = literalNumber(node);
 	if (number !== undefined) return Math.abs(number) > 1e-12;
@@ -101,15 +106,21 @@ export function staticBoolean(node: FormSyntax): boolean | undefined {
 		if (node.args.length === 0 && node.name === "true") return true;
 		if (node.args.length === 0 && node.name === "false") return false;
 		if (node.args.length === 1 && node.name === "not") {
-			const value = staticBoolean(node.args[0]);
+			const value = staticBoolean(node.args[0], fixedText);
 			return value === undefined ? undefined : !value;
 		}
 	}
 	if (node.kind !== "binary") return undefined;
 	if (node.op === "and" || node.op === "or") {
-		const left = staticBoolean(node.left);
+		const left = staticBoolean(node.left, fixedText);
 		if (left === undefined || left === (node.op === "or")) return left;
-		return staticBoolean(node.right);
+		return staticBoolean(node.right, fixedText);
+	}
+	if (fixedText && (node.op === "=" || node.op === "!=")) {
+		const a = fixedText(node.left);
+		const b = fixedText(node.right);
+		if (a !== undefined && b !== undefined)
+			return (a === b) === (node.op === "=");
 	}
 	const left = literalNumber(node.left);
 	const right = literalNumber(node.right);

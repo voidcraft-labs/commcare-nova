@@ -189,6 +189,40 @@ describe("a saved leaf sharing the name of case metadata", () => {
 		expect(calculate).not.toContain("nova_instant_");
 	});
 
+	it("checks the representation of each cond result saved as metadata", () => {
+		const save = (fallback: Expression, first = term(literal(7))) =>
+			validate(
+				savedLeaf("status", {
+					kind: "call",
+					fn: "cond",
+					args: [
+						{ kind: "is-blank", left: term(formField(uuid("stamp"))) },
+						first,
+						fallback,
+					],
+				}),
+			);
+		expect(save(term(literal("saved")))).toEqual([]);
+		for (const [errors, path] of [
+			[
+				save(concat(term(literal("saved-")), term(formField(uuid("options"))))),
+				"call.args.2.parts.1",
+			],
+			[save(term(literal("saved")), term(literal(null))), "call.args.1"],
+			[save(term(literal(true))), "call.args.2"],
+			[save(term(dateLiteral(""))), "call.args.2"],
+		] as const)
+			expect(errors).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					details: expect.objectContaining({
+						checkCode: "expected-value",
+						path,
+					}),
+				}),
+			);
+	});
+
 	it.each([
 		[
 			"status",
@@ -312,6 +346,54 @@ describe("the four Hidden-writer documents", () => {
 });
 
 describe("a Hidden Value's outputs against the property", () => {
+	it.each(["decimal_result", "outcome"])(
+		"checks the calculated number independently when %s is written first",
+		(first) => {
+			const save = (calculate: string) => {
+				const built = doc({
+					properties: [
+						{ name: "decimal_result", label: "Result", data_type: "decimal" },
+						{ name: "outcome", label: "Outcome", data_type: "int" },
+					],
+					followUp: [
+						f({
+							kind: "int",
+							id: "count",
+							caseWrite: { caseType: "patient", property: "outcome" },
+						}),
+					],
+					checkIn: [hidden("total", { calculate })],
+				});
+				const second = first === "outcome" ? "decimal_result" : "outcome";
+				built.forms[CHECK_IN].caseOperations = [
+					...ownArms(built.forms[CHECK_IN]),
+					{
+						uuid: uuid("operation"),
+						id: "save_total",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [first, second].map((property) => ({
+							property,
+							value: term(formField(uuid("total"))),
+						})),
+					},
+				];
+				return validate(built);
+			};
+			expect(save("7")).toEqual([]);
+			expect(save("if(#form/comment = 'count', 7, 9)")).toEqual([]);
+			expect(save("if(#form/comment = 'count', 7, 9.5)")).toContainEqual(
+				expect.objectContaining({
+					code:
+						first === "outcome"
+							? "HIDDEN_VALUE_WRITER_TYPE_MISMATCH"
+							: "CASE_OPERATION_EXPRESSION_TYPE",
+				}),
+			);
+		},
+	);
+
 	it("admits a blank branch beside a date", () => {
 		expect(
 			validate(

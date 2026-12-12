@@ -113,6 +113,8 @@ For a case change saving submitted text, `compileSubmissionValue` preserves
 a quoted date, time or timestamp at each output branch. The ordinary typed
 cast still applies inside a calculation or comparison. A final read of a
 custom case property keeps its stored text, including a copied timestamp.
+When another branch reads Date opened or Last modified from the restored
+case, that branch keeps its calendar day.
 A marked Save to Case output that selects a calculated Hidden Value uses
 its replayed answer class even alongside a case property. A date contributes
 the worker's day and text keeps its original spelling.
