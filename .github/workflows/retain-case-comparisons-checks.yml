@@ -31,7 +31,7 @@ jobs:
         run: |
           before=6f21591347d9e0dd76ebf100beef5e63cd10935a
           git fetch --no-tags --depth=1 origin "$before"
-          git restore -s "$before" --worktree -- lib/commcare/reader/expressions/{canonical,folds}.ts
+          git restore -s "$before" --worktree -- lib/commcare/reader/expressions/{canonical,folds,comparedTypes}.ts
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t "follows edits to quoted choices" > "$RUNNER_TEMP/links" 2>&1; then exit 1; fi
@@ -42,15 +42,16 @@ jobs:
         run: |
           prior=bc4ba8e0c45981952a4bd2a1dd1256f5c96619de
           git fetch --no-tags --depth=1 origin "$prior"
-          git restore -s "$prior" --worktree -- lib/commcare/reader/expressions/{canonical,folds}.ts
+          git restore -s "$prior" --worktree -- lib/commcare/reader/expressions/{canonical,folds,comparedTypes}.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts -t "one answer repeatedly|numeric branch of a case name" > "$RUNNER_TEMP/failed" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts -t "one answer repeatedly|numeric branch of a case name|keeps unwritten case codes" > "$RUNNER_TEMP/failed" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |Error:|incompatible-values' "$RUNNER_TEMP/failed" | cut -c1-430 | sed -n '1,42p'
           grep -Eq " FAIL .*accepts and preserves" "$RUNNER_TEMP/failed"
           grep -Eq " FAIL .*numeric branch of a case name" "$RUNNER_TEMP/failed"
+          grep -Eq " FAIL .*keeps unwritten case codes" "$RUNNER_TEMP/failed"
           grep -q incompatible-values "$RUNNER_TEMP/failed"
       - if: ${{ !cancelled() }}
         run: |
-          git restore -- lib/commcare/reader/expressions/{canonical,folds}.ts
+          git restore -- lib/commcare/reader/expressions/{canonical,folds,comparedTypes}.ts
           npm run typecheck
