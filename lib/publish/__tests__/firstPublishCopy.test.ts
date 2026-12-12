@@ -105,7 +105,9 @@ describe("firstPublishLines", () => {
 			expect(lines.workers.lines).toHaveLength(1);
 			const [{ sentence }] = lines.workers.lines;
 			expect(sentence).toContain("hidden column");
-			expect(sentence).toContain("username or ID");
+			expect(sentence).toContain(
+				"details configured in the lookup, such as the worker’s username or ID",
+			);
 			expect(sentence).toContain("as soon as the list opens");
 			expect(sentence).toContain("Web Apps skips the lookup");
 		},

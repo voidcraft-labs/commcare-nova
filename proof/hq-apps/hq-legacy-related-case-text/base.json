@@ -1,7 +1,9 @@
 {
 	"id": "hq-legacy-related-case-text",
 	"configuration": {
-		"flags": [],
+		"flags": [
+			"CASE_LIST_LOOKUP"
+		],
 		"namedPrivileges": [],
 		"commcareVersion": "2.57.0",
 		"commtrack": false,
@@ -10,6 +12,7 @@
 	},
 	"declaration": "preselected",
 	"exhibits": [
+		"menus-and-case-lists/lookup-extra-reads-unloaded-session",
 		"menus-and-case-lists/translatable-enum-on-a-column-that-is-not-a-calculated-property-relation-does"
 	]
 }
