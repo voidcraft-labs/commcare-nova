@@ -971,6 +971,87 @@ describe("a change of the chosen case after a create that may name it as another
 	);
 });
 
+describe("selected case opening date claims", () => {
+	const condition = eq(answer, literal("change"));
+	const change = { retype: "visit" };
+	const restore = { retype: "patient" };
+	const unknown = { retypeExpression: answer };
+	const opening = (id: string, field: Uuid) =>
+		later({
+			uuid: testUuid(id),
+			id,
+			writes: [
+				{
+					property: "date_opened",
+					reservedName: true,
+					value: term(formField(field)),
+				},
+			],
+		});
+
+	it.each([
+		["unchanged", [], true],
+		["possible retype", [{ ...change, retypeCondition: condition }], false],
+		["unknown type", [unknown], false],
+		["restored", [change, restore], true],
+		["restored after an unknown type", [unknown, restore], true],
+		[
+			"possible restore",
+			[change, { ...restore, retypeCondition: condition }],
+			false,
+		],
+	] as const)(
+		"claims both updates and pairs only writes known to reach the menu type (%s)",
+		async (_, changes, paired) => {
+			const blocks = changes.map((fields, index) => {
+				const id = `change_${index}`;
+				return later({
+					uuid: testUuid(id),
+					id,
+					writes: [],
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", id],
+						noRetypeKeyGuard: true,
+					},
+					...fields,
+				});
+			});
+			const doc = app([
+				own,
+				opening("by_note", NOTE),
+				...blocks,
+				opening("by_count", COUNT),
+			]);
+			const outcome = readHqApp(await inputFor(exportedBody(doc)), {
+				claims: "full",
+			});
+			expect(outcome.defects).toEqual([]);
+			const roles = [...outcome.claims.records()].filter(
+				(row) =>
+					row.key === "vellum-markup:model/instance//*@vellum:role" &&
+					row.standing === "held",
+			);
+			const mixed = "forms-and-case-writes/any-other-mixed-writer-pair";
+			const update = "questions/savetocase-update-case-id-xpath";
+			const writers = ["by_note", "by_count"].map((id) => {
+				const sites = roles.filter(
+					(row) =>
+						row.where.endsWith(`${id}[1]/@vellum:role`) && row.entry === update,
+				);
+				expect(sites).toHaveLength(1);
+				return sites[0].where;
+			});
+			expect(
+				roles
+					.filter((row) => row.entry === mixed)
+					.map((row) => row.where)
+					.sort(),
+			).toEqual(paired ? writers.sort() : []);
+		},
+	);
+});
+
 // The gate types a change by every type its case may hold there
 // (`validateCaseOperations`, `writesFitCaseTypes` with `possibleTypes`) for
 // more than the met types above: a later change of a case an earlier

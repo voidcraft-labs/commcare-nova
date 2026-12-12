@@ -875,20 +875,25 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
         assert _whats(parity.join(uses, [*remaining, unkeyed])) == ["entry"]
 
 
-@pytest.mark.parametrize("same_form, changes, paired", [
-    pytest.param(False, [], True, id="across-forms"),
-    pytest.param(True, [], True, id="one-form"),
-    pytest.param(False, [("'member'", None)], False, id="earlier-retype"),
-    pytest.param(False, [("'member'", "false()")], True, id="skipped-retype"),
-    pytest.param(False, [("'member'", "/data/members > 0")], False, id="possible-retype"),
-    pytest.param(False, [("/data/visit_note", None)], False, id="unknown-type"),
-    pytest.param(False, [("'member'", None), ("'household'", None)], True, id="restored"),
-    pytest.param(False, [("/data/visit_note", None), ("concat('house', 'hold')", "true()")], True,
+@pytest.mark.parametrize("same_form, additional, changes, paired", [
+    pytest.param(False, [], [], True, id="across-forms"),
+    pytest.param(True, [], [], True, id="one-form"),
+    pytest.param(True, ["household"], [], True, id="same-menu-type"),
+    pytest.param(True, ["member"], [], False, id="multiple-types-without-search"),
+    pytest.param(True, ["member"], [("'household'", None)], True, id="menu-type-established"),
+    pytest.param(False, [], [("'member'", None)], False, id="earlier-retype"),
+    pytest.param(False, [], [("'member'", "false()")], True, id="skipped-retype"),
+    pytest.param(False, [], [("'member'", "/data/members > 0")], False, id="possible-retype"),
+    pytest.param(False, [], [("/data/visit_note", None)], False, id="unknown-type"),
+    pytest.param(False, [], [("'member'", None), ("'household'", None)], True, id="restored"),
+    pytest.param(False, [], [("/data/visit_note", None), ("concat('house', 'hold')", "true()")], True,
                  id="restored-after-unknown"),
-    pytest.param(False, [("'member'", None), ("'household'", "false()")], False, id="skipped-restore"),
-    pytest.param(False, [("'member'", None), ("'household'", "/data/members > 0")], False, id="possible-restore"),
+    pytest.param(False, [], [("'member'", None), ("'household'", "false()")], False, id="skipped-restore"),
+    pytest.param(False, [], [("'member'", None), ("'household'", "/data/members > 0")], False, id="possible-restore"),
 ])
-def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(monkeypatch, same_form, changes, paired):
+def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(
+    monkeypatch, same_form, additional, changes, paired
+):
     """Only the two selected-case updates contribute, each under its own primary role."""
     from proof.matrix.variants.questions import MENU_CASE, _block, _with_blocks
 
@@ -896,6 +901,10 @@ def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(monk
     variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"
     row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
     base, variant = _retained_variant_sources(root, row, monkeypatch)
+    if additional:
+        variant["modules"][0]["search_config"] = {
+            "properties": [], "default_properties": [], "additional_case_types": additional,
+        }
     forms = variant["modules"][0]["forms"]
     first, second = (form["unique_id"] + ".xml" for form in forms[1:3])
     blocks = [

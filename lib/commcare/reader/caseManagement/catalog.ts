@@ -324,6 +324,7 @@ function declareSelectTypes(
 function contradictedDeclarations(
 	told: ReaderKnownCaseTypes | undefined,
 	writes: readonly CatalogWrite[],
+	convertedDays: ReadonlySet<CatalogWrite>,
 ): ReadonlySet<string> {
 	const conflicts = new Set<string>();
 	if (told === undefined) return conflicts;
@@ -343,7 +344,11 @@ function contradictedDeclarations(
 		)
 			continue;
 		// A date-and-time question saves its moment through its sibling,
-		// which only a `datetime` property holds, or its day straight.
+		// which only a `datetime` property holds, or its day straight. An
+		// explicit day conversion also fits a text annotation, as it does
+		// in fieldKindMatchesPropertyType.
+		if (declared === "text" && (one.explicitDay || convertedDays.has(one)))
+			continue;
 		if (
 			one.day
 				? declared !== "date"
@@ -1515,7 +1520,6 @@ function finishCaseCatalog(
 ): void {
 	const allWrites = [...writes, ...linkedWrites];
 	const told = ctx.input.held?.caseTypes;
-	const contradicted = contradictedDeclarations(told, allWrites);
 	// A linked writer participates where its destination has another writer
 	// or needs an explicit calendar-day declaration.
 	const cataloguedDestinations = new Set(
@@ -1564,6 +1568,8 @@ function finishCaseCatalog(
 				: [{ ...one, kind: one.field?.kind ?? "expression" }],
 		),
 	);
+	const convertedDays = retainMixedDays(ctx, writes);
+	const contradicted = contradictedDeclarations(told, allWrites, convertedDays);
 	const next = produce(caseTypes, (draft) => {
 		for (const write of writes) {
 			noteProperty(draft, write.caseType, write.property);
@@ -1600,7 +1606,6 @@ function finishCaseCatalog(
 				.map((one) => JSON.stringify([one.caseType, one.property])),
 		),
 	);
-	const convertedDays = retainMixedDays(ctx, writes);
 	for (const mixed of mixedDays(writes, convertedDays)) {
 		const key = JSON.stringify([mixed.caseType, mixed.property]);
 		reportedPairs(ctx).add(key);
@@ -1703,7 +1708,9 @@ function claimMixedOpeningWriters(
 			for (const proposal of proposals) {
 				if (
 					proposal.block.repeat !== null ||
-					proposal.caseType !== type ||
+					// A possible or open-ended retype can leave the editor's
+					// label intact without establishing the type of this write.
+					proposal.selectedCaseType !== type ||
 					proposal.editorCaseType !== undefined ||
 					proposal.closes ||
 					proposal.links.length ||
