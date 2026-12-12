@@ -36,6 +36,7 @@ import {
 	type Column,
 	columnSort,
 	plainColumn,
+	type SearchInputDef,
 	type Uuid,
 } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -864,7 +865,16 @@ describe("the date-and-time join", () => {
 function parentWrite(
 	clinics = false,
 	parent = clinics ? "clinic" : "household",
+	search?: SearchInputDef,
 ): BlueprintDoc {
+	const due =
+		search === undefined
+			? []
+			: ["today()", "concat('a', 'b')"].map((calculate, i) => ({
+					calculate,
+					form: testUuid(`linked-due-form-${i}`),
+					field: testUuid(`linked-due-answer-${i}`),
+				}));
 	const nameColumn = (key: string) =>
 		caseListConfigOf([
 			plainColumn(testUuid(`${key}-name`), "case_name", "Name"),
@@ -880,6 +890,7 @@ function parentWrite(
 							label: proseText("District"),
 							data_type: "text",
 						},
+						...(search ? [{ name: "due", label: "Due" }] : []),
 					],
 				},
 				{
@@ -903,12 +914,29 @@ function parentWrite(
 								f({ kind: "text", id: "district", uuid: testUuid("district") }),
 							],
 						},
+						...due.map(({ form, field, calculate }, index) => ({
+							uuid: form,
+							name: `Save due ${index + 1}`,
+							type: "followup" as const,
+							fields: [
+								f({
+									kind: "hidden",
+									id: index === 0 ? "due_day" : "due_note",
+									uuid: field,
+									calculate,
+								}),
+							],
+						})),
 					],
 				},
 				{
 					name: clinics ? "Clinics" : "Households",
 					caseType: parent,
-					caseListConfig: nameColumn(parent),
+					caseListConfig: {
+						...nameColumn(parent),
+						searchInputs: search ? [search] : [],
+					},
+					...(search && { caseSearchConfig: {} }),
 					forms: clinics
 						? [
 								{
@@ -931,6 +959,21 @@ function parentWrite(
 		},
 		(built) => {
 			const forms = Object.values(built.forms);
+			for (const { form, field } of due)
+				built.forms[form].caseOperations = [
+					{
+						uuid: testUuid(`linked-due-own-${form}`),
+						id: "patient",
+						action: "own",
+						writes: [
+							{
+								property: "due",
+								via: [{ identifier: "parent" }],
+								value: term(formField(field)),
+							},
+						],
+					},
+				];
 			const check = forms.find((form) => form.name === "Check");
 			if (check !== undefined)
 				check.caseOperations = [
@@ -1256,6 +1299,120 @@ describe("case property types learned after calculations bind", () => {
 		}));
 	const propertiesOf = (doc: BlueprintDoc, caseType: string) =>
 		effectiveCaseTypes(doc).find(({ name }) => name === caseType)?.properties;
+
+	it("keeps a clinic's date-range search when only linked patient forms save the property", async () => {
+		let body = exportedBody(parentWrite(true, "clinic", dueSearch));
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(await inputFor(body));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			expect(
+				propertiesOf(doc, "clinic")?.find(({ name }) => name === "due")
+					?.data_type,
+			).toBe("text");
+			expect(
+				propertiesOf(doc, "patient")?.some(({ name }) => name === "due"),
+			).toBe(false);
+			expect(
+				doc.modules[doc.moduleOrder[1]].caseListConfig?.searchInputs,
+			).toMatchObject([
+				{
+					kind: "simple",
+					type: "date-range",
+					property: "due",
+					matching: "project-space",
+				},
+			]);
+			body = exportedBody(doc);
+			const [patients] = body.modules as { forms: unknown[] }[];
+			expect(patients.forms.slice(1)).toMatchObject(
+				["/data/due_day", "/data/due_note"].map((path) => ({
+					actions: {
+						update_case: { update: { "parent/due": { question_path: path } } },
+					},
+				})),
+			);
+		}
+	});
+
+	it("retains the date and number that two calculations copy back while typing a third property from both", async () => {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "visit_day", label: "Visit day", data_type: "date" },
+						{ name: "count", label: "Count", data_type: "int" },
+						{ name: "due", label: "Due" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseSearchConfig: {},
+					caseListConfig: {
+						...caseListConfigOf([
+							plainColumn(testUuid("count-column"), "count", "Count", {
+								sort: columnSort("asc", 0, undefined, undefined, "integer"),
+							}),
+						]),
+						searchInputs: [
+							dueSearch,
+							{
+								uuid: testUuid("visit-search"),
+								kind: "simple",
+								type: "date-range",
+								name: "visit_day",
+								property: "visit_day",
+								label: "Visit day",
+								mode: { kind: "range" },
+							},
+						],
+					},
+					forms: [
+						...["visit_day", "count"].map((property) => ({
+							name: `Copy ${property}`,
+							type: "followup" as const,
+							fields: [
+								f({
+									kind: "hidden",
+									id: "copied",
+									calculate: `#patient/${property}`,
+									caseWrite: { caseType: "patient", property },
+								}),
+							],
+						})),
+						...followups("patient", ["#patient/visit_day", "#patient/count"]),
+					],
+				},
+			],
+		});
+		let body = exportedBody(doc);
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(await inputFor(body));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const read = result.draft.doc;
+			const typeOf = (property: string) =>
+				propertiesOf(read, "patient")?.find(({ name }) => name === property)
+					?.data_type;
+			expect(typeOf("visit_day")).toBe("date");
+			expect(typeOf("count")).toBe("int");
+			expect(typeOf("due")).toBe("text");
+			expect(
+				read.modules[read.moduleOrder[0]].caseListConfig?.searchInputs[0],
+			).toMatchObject({
+				property: "due",
+				matching: "project-space",
+			});
+			body = exportedBody(read);
+		}
+	});
 
 	it.each(["search", "filter", "numeric sort", "date sort"] as const)(
 		"keeps both hidden answers as text when a %s suggests another type",
