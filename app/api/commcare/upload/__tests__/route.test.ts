@@ -146,6 +146,29 @@ beforeEach(() => {
 });
 
 describe("POST /api/commcare/upload — request shape", () => {
+	it.each([
+		[undefined, false],
+		["true", false],
+		[true, true],
+	] as const)(
+		"counts the case lookup notice as shown only for literal true (received %j)",
+		async (lookupSessionNoticeShown, shown) => {
+			await read(
+				await POST(
+					req({
+						domain: DOMAIN,
+						appName: "App",
+						appId: "app-1",
+						lookupSessionNoticeShown,
+					}),
+				),
+			);
+			expect(vi.mocked(publishAppToHq).mock.calls[0][0]).toMatchObject({
+				lookupSessionNoticeShown: shown,
+			});
+		},
+	);
+
 	it("rejects a missing project space", async () => {
 		const { status, body } = await read(
 			await POST(req({ appName: "App", appId: "app-1" })),
@@ -911,17 +934,20 @@ it("reads acceptPlacementMoves as a reason and digest or absent, refuses anythin
 	expect(publishAppToHq).toHaveBeenCalledTimes(3);
 });
 
-it("reads the head again under an edit check, and answers with the placements the attempt recorded", async () => {
+it("rechecks edit access and returns the first-publish list for the reloaded head with the attempt's placements", async () => {
 	vi.mocked(publishAppToHq).mockImplementationOnce(async (input) => {
 		vi.mocked(resolveAppAccess).mockResolvedValueOnce({
-			app: { blueprint: uploadBlueprint(), mutation_seq: 9 },
+			app: {
+				blueprint: { ...uploadBlueprint(), appName: "Updated" },
+				mutation_seq: 9,
+			},
 			projectId: "proj-1",
 			role: "owner",
 			actorUserId: "u1",
 		} as never);
 		const head = await input.reloadHead();
 		expect(head.seq).toBe(9);
-		expect(head.doc.appName).toBe(input.doc.appName);
+		expect(head.doc.appName).toBe("Updated");
 		return {
 			landed: false,
 			refusal: {
@@ -937,7 +963,7 @@ it("reads the head again under an edit check, and answers with the placements th
 				webAppsChange: null,
 				placementMoves: null,
 			},
-			deployment: null,
+			deployment: deploymentView("uploaded"),
 			checks: [],
 			artifact: {
 				server: "production",
@@ -959,6 +985,9 @@ it("reads the head again under an edit check, and answers with the placements th
 		success: false,
 		placements: { recorded: 0, moved: 0 },
 	});
+	expect(vi.mocked(landedFirstPublish).mock.calls[0][2].appName).toBe(
+		"Updated",
+	);
 	expect(vi.mocked(resolveAppAccess).mock.calls).toEqual([
 		["app-1", "u1", "edit"],
 		["app-1", "u1", "edit"],

@@ -2296,11 +2296,13 @@ for (const cancel of [false, true]) {
 		let save: import("@playwright/test").Route | undefined;
 		let records: import("@playwright/test").Route | undefined;
 		let uploads = 0;
+		let noticeShown: unknown;
 		await page.route("**/api/apps/native-publishing", (route) => {
 			save = route;
 		});
 		await page.route("**/api/commcare/upload", (route) => {
 			uploads++;
+			noticeShown = route.request().postDataJSON().lookupSessionNoticeShown;
 			return route.fulfill({ json: refusal });
 		});
 		try {
@@ -2353,6 +2355,7 @@ for (const cancel of [false, true]) {
 					}),
 				).toBeVisible();
 				expect(uploads).toBe(1);
+				expect(noticeShown).toBe(true);
 			}
 		} finally {
 			await save?.abort();
@@ -2362,17 +2365,18 @@ for (const cancel of [false, true]) {
 	});
 }
 
-test("Publish removes the saved lookup warning after a peer edit while review is open", async ({
-	page,
-}) => {
-	await open(page);
+async function reviewWithPeerEdit(
+	page: Page,
+	initial: DeploymentView,
+	exercise: (edit: () => Promise<void>) => Promise<void>,
+) {
+	await open(page, "role=admin");
 	let stream: import("@playwright/test").Route | undefined;
-	let records: import("@playwright/test").Route | undefined;
 	await page.route("**/api/apps/native-publishing/stream?*", (route) => {
 		stream = route;
 	});
 	await page.route("**/publishing/read", (route) =>
-		route.fulfill({ json: { success: true, data: [lookupWarningView()] } }),
+		route.fulfill({ json: { success: true, data: [initial] } }),
 	);
 	try {
 		await page.reload({ waitUntil: "domcontentloaded" });
@@ -2380,41 +2384,161 @@ test("Publish removes the saved lookup warning after a peer edit while review is
 			.getByRole("button", { name: "Open publish", exact: true })
 			.click();
 		await reviewDestination(page);
+		await expect(
+			page.getByRole("button", { name: "Upload", exact: true }),
+		).toBeEnabled();
+		await expect.poll(() => Boolean(stream)).toBe(true);
+		await exercise(async () => {
+			const event = stream;
+			stream = undefined;
+			const frame = {
+				seq: 1,
+				kind: "autosave",
+				actorId: "peer",
+				batchId: "peer-change",
+				mutations: [{ kind: "setAppName", name: "Peer changed title" }],
+			};
+			await event?.fulfill({
+				contentType: "text/event-stream",
+				body: `retry: 3600000\n\nevent: mutation\ndata: ${JSON.stringify(frame)}\n\n`,
+			});
+		});
+	} finally {
+		await stream?.abort();
+		await page.goto("about:blank");
+	}
+}
+
+test("Publish removes the saved lookup warning after a peer edit while review is open", async ({
+	page,
+}) => {
+	await reviewWithPeerEdit(page, lookupWarningView(), async (edit) => {
+		let records: import("@playwright/test").Route | undefined;
 		const warning = page.getByText(
 			FIRST_PUBLISH_SENTENCES["lookup-session-column-added"],
 		);
 		const upload = page.getByRole("button", { name: "Upload", exact: true });
 		await expect(warning).toBeVisible();
-		await expect(upload).toBeEnabled();
 		await page.route("**/publishing/read", (route) => {
 			records = route;
 		});
-		await expect.poll(() => Boolean(stream)).toBe(true);
-		const event = stream;
-		stream = undefined;
-		const frame = {
-			seq: 1,
-			kind: "autosave",
-			actorId: "peer",
-			batchId: "peer-change",
-			mutations: [{ kind: "setAppName", name: "Peer changed title" }],
-		};
-		await event?.fulfill({
-			contentType: "text/event-stream",
-			body: `retry: 3600000\n\nevent: mutation\ndata: ${JSON.stringify(frame)}\n\n`,
+		try {
+			await edit();
+			await expect.poll(() => Boolean(records)).toBe(true);
+			await expect(upload).toBeDisabled();
+			const read = records;
+			records = undefined;
+			await read?.fulfill({ json: { success: true, data: [broughtInView()] } });
+			await expect(upload).toBeEnabled();
+			await expect(warning).toHaveCount(0);
+		} finally {
+			await records?.abort();
+		}
+	});
+});
+
+test("a late upload refusal cannot clear the saved lookup warning restored by a peer", async ({
+	page,
+}) => {
+	const before = { ...broughtInView(), firstPublish: null };
+	await reviewWithPeerEdit(page, before, async (edit) => {
+		let attempt: import("@playwright/test").Route | undefined;
+		let records: import("@playwright/test").Route | undefined;
+		await page.route("**/api/commcare/upload", (route) => {
+			attempt = route;
 		});
-		await expect.poll(() => Boolean(records)).toBe(true);
-		await expect(upload).toBeDisabled();
-		const read = records;
-		records = undefined;
-		await read?.fulfill({ json: { success: true, data: [broughtInView()] } });
-		await expect(upload).toBeEnabled();
-		await expect(warning).toHaveCount(0);
-	} finally {
-		await stream?.abort();
-		await records?.abort();
-		await page.goto("about:blank");
-	}
+		const upload = page.getByRole("button", { name: "Upload", exact: true });
+		const warning = page.getByText(
+			FIRST_PUBLISH_SENTENCES["lookup-session-column-added"],
+		);
+		try {
+			await expect(warning).toHaveCount(0);
+			await upload.click();
+			await expect.poll(() => Boolean(attempt)).toBe(true);
+			const restored = { success: true, data: [lookupWarningView()] };
+			await page.route("**/publishing/read", (route) =>
+				route.fulfill({ json: restored }),
+			);
+			await edit();
+			await expect(warning).toBeVisible();
+			await page.route("**/publishing/read", (route) => {
+				records = route;
+			});
+			const request = attempt;
+			attempt = undefined;
+			expect(request?.request().postDataJSON()).not.toHaveProperty(
+				"lookupSessionNoticeShown",
+			);
+			await request?.fulfill({
+				json: {
+					...refusal,
+					deployment: before.deployment,
+					setup_artifact: before.artifact,
+					first_publish: null,
+				} satisfies PublishResponseBody,
+			});
+			await page.getByRole("checkbox", { name: "Clinics (clinics)" }).check();
+			await expect.poll(() => Boolean(records)).toBe(true);
+			await expect(upload).toBeDisabled();
+			const read = records;
+			records = undefined;
+			await read?.fulfill({ json: restored });
+			await expect(warning).toBeVisible();
+			await expect(upload).toBeEnabled();
+		} finally {
+			await attempt?.abort();
+			await records?.abort();
+		}
+	});
+});
+
+test("an unanswered Stop reloads the saved lookup warning after a peer edit", async ({
+	page,
+}) => {
+	await reviewWithPeerEdit(page, broughtInView(), async (edit) => {
+		let stop: import("@playwright/test").Route | undefined;
+		await page.route("**/api/commcare/upload", (route) =>
+			route.fulfill({ json: appChanged }),
+		);
+		await page.route("**/publishing/stop", (route) => {
+			stop = route;
+		});
+		let reads = 0;
+		await page.route("**/publishing/read", (route) => {
+			reads++;
+			return route.fulfill({
+				json: { success: true, data: [lookupWarningView()] },
+			});
+		});
+		try {
+			await page.getByRole("button", { name: "Upload", exact: true }).click();
+			await page
+				.getByRole("button", { name: STOP_PUBLISHING_ACTION, exact: true })
+				.click();
+			const confirm = page.getByRole("alertdialog");
+			await confirm
+				.getByRole("button", { name: STOP_PUBLISHING_CONFIRM, exact: true })
+				.click();
+			await expect.poll(() => Boolean(stop)).toBe(true);
+			await edit();
+			await expect.poll(() => reads).toBe(1);
+			const request = stop;
+			stop = undefined;
+			await request?.abort("failed");
+			await expect(confirm.getByRole("alert")).toHaveText(
+				STOP_PUBLISHING_UNANSWERED,
+			);
+			await confirm
+				.getByRole("button", { name: STOP_PUBLISHING_CANCEL })
+				.click();
+			await expect.poll(() => reads).toBe(2);
+			await expect(
+				page.getByText(FIRST_PUBLISH_SENTENCES["lookup-session-column-added"]),
+			).toBeVisible();
+		} finally {
+			await stop?.abort();
+		}
+	});
 });
 
 test("a fresh review exposes compatibility failures while preserving refusal choices", async ({

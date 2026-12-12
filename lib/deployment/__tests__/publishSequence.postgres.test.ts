@@ -72,6 +72,7 @@ import { decrypt, encrypt } from "@/lib/commcare/encryption";
 import { APP_SHELL_KEYS, expandDoc } from "@/lib/commcare/expander";
 import { parseHqAppSource, readHqAppSource } from "@/lib/commcare/hq/appSource";
 import type { AssetManifest } from "@/lib/commcare/multimedia/assetWirePath";
+import { lookupSessionApp } from "@/lib/commcare/reader/caseList/__tests__/lookupSessionApp";
 import {
 	derivedFormXmlns,
 	derivedUniqueId,
@@ -87,6 +88,7 @@ import {
 	operationHold,
 	removeKid,
 } from "@/lib/db/__tests__/heldPlacementApp";
+import { claimHqAppInTransaction } from "@/lib/db/hqAppClaims";
 import { openRemoteWrite } from "@/lib/db/openRemoteWrite";
 import { saveCommCareSettings } from "@/lib/db/settings";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -152,8 +154,10 @@ import {
 	readSiblingLookupMappings,
 	readTargetFacts,
 	readTargetIdentity,
+	recordAdoptedDeploymentInTransaction,
 	recordPushedResources,
 } from "../store";
+import { EMPTY_TARGET_IDENTITY } from "../targetIdentity";
 import type { DeploymentConfirmationKey, RemoteChangeDiscard } from "../types";
 import { jsonLookupPeer } from "./lookupJsonPeer";
 import { servePlaceInventory } from "./placeInventoryPeer";
@@ -2598,7 +2602,11 @@ describe("the placements a publish records", () => {
 		extra: Partial<
 			Pick<
 				PublishInput,
-				"acceptPlacementMoves" | "confirm" | "reloadHead" | "onUploadStarted"
+				| "acceptPlacementMoves"
+				| "confirm"
+				| "lookupSessionNoticeShown"
+				| "reloadHead"
+				| "onUploadStarted"
 			>
 		> & { readonly head?: { doc: BlueprintDoc; seq: number } } = {},
 	): Promise<PublishOutcome> {
@@ -2786,6 +2794,106 @@ describe("the placements a publish records", () => {
 		]);
 		expect(activeRemoteApp((await state()) ?? fail())).toMatchObject({
 			pushedRevision: 2,
+		});
+	});
+
+	it("stops before sending a restored case lookup until the dialog shows its notice, including on a head reload", async () => {
+		await seed({
+			...lookupSessionApp(),
+			caseTypes: [{ name: "patient", properties: [] }],
+		});
+		const { doc, seq } = await reloadHead();
+		const uuid = doc.moduleOrder[0];
+		const deviceLookup =
+			doc.modules[uuid].caseListConfig?.deviceLookup ?? fail();
+		// The source app has the lookup but no generated column. The review
+		// already disclosed the column on this menu.
+		const source = {
+			...retainedBodyJson(retainedPublishRead("source-live")),
+			...expandDoc(doc, { lookupSessionLists: new Set() }),
+		};
+		const read = parseHqAppSource(source);
+		if (read.kind !== "source") fail();
+		saves.create(HQ_APP);
+		const baseline = adoptedAppBaselineWrite({
+			remoteAppId: HQ_APP,
+			source: read.source,
+			prepared: {
+				doc,
+				assets: new Map(),
+				attachmentTarget: attachmentUrlTarget(TARGET),
+			},
+			target: TARGET,
+			identity: targetWireIdentity([]),
+			novaRevision: seq,
+			mediaFiles: {},
+			observedAt: ADOPTED_AT,
+			firstPublish: {
+				of: "first-publish",
+				ids: ["forms-and-settings-rewritten", "lookup-session-column-added"],
+				lookupSessionMenus: [uuid],
+				touchesWorkers: true,
+			},
+		});
+		await withAppTx(async (tx) => {
+			await claimHqAppInTransaction(tx, { ...TARGET, remoteAppId: HQ_APP });
+			await recordAdoptedDeploymentInTransaction(tx, {
+				...SCOPE,
+				target: TARGET,
+				remoteAppId: HQ_APP,
+				remoteRevision: saves.at(HQ_APP),
+				pushedRevision: seq,
+				baseline,
+				targetIdentity: EMPTY_TARGET_IDENTITY,
+				confirmations: [],
+				at: new Date(ADOPTED_AT),
+			});
+		});
+		await edit([
+			{ kind: "setCaseListMeta", uuid, patch: { deviceLookup: null } },
+		]);
+		const hidden = await reloadHead();
+		await edit([{ kind: "setCaseListMeta", uuid, patch: { deviceLookup } }]);
+
+		await withPeer(async (peer) => {
+			// Only the earlier head reaches HQ's source read. Recording its
+			// placements finds the edit and retries with the restored lookup.
+			request(peer, SOURCE).reply(200, source);
+			for (const head of [hidden, await reloadHead()]) {
+				const outcome = await publishHead({
+					head,
+					lookupSessionNoticeShown: false,
+				});
+				expect(refusal(outcome)).toMatchObject({
+					phase: "preflight",
+					failure: {
+						code: "app_changed_while_publishing",
+						message: expect.stringContaining("worker details"),
+					},
+				});
+				expect(requests(peer)).toEqual([`GET ${SOURCE}`]);
+			}
+			expect(await holdsNow()).toEqual([]);
+
+			const visible = {
+				meta: { total_count: 1 },
+				objects: [{ domain_name: "clinic", project_name: "Clinic" }],
+			};
+			request(peer, PROJECT_SPACES).reply(200, visible);
+			request(peer, `${PROJECT_SPACES}&feature_flag=case_list_lookup`).reply(
+				200,
+				visible,
+			);
+			request(
+				peer,
+				`${PROJECT_SPACES}&feature_flag=biometric_integration`,
+			).reply(200, visible);
+			request(peer, SOURCE).reply(200, source);
+			accepted(peer, 200);
+			request(peer, SOURCE).reply(200, { ...source, ...expandDoc(doc) });
+			const sent = await publishHead({ lookupSessionNoticeShown: true });
+			expect(sent).toMatchObject({ landed: true, hqAppAction: "updated" });
+			expect((await baselineRow()).first_publish_changes).toBeNull();
 		});
 	});
 

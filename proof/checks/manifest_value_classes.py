@@ -9187,9 +9187,22 @@ def lookup_with_nonliteral_arguments(use, manifest):
     if detail is None or _missing_lookup_arguments(detail) or _bare_relative_lookup_extra(detail):
         return False
     values = _effective_lookup_arguments(detail["lookup_extras"]).values()
-    if any(not _recognized_lookup_argument(value) for value in values):
-        return True
-    return (_json(use).key == "lookup_extras" and _lookup_worker_session(use, manifest, values) == "conflict")
+    return any(not _recognized_lookup_argument(value) for value in values)
+
+
+def lookup_session_conflict(use, manifest):
+    """A supported argument can still have a conflicting instance in the observed build.
+
+    This is a property of the opener, outside the value-only HELD-NEW argument classifier.
+    """
+    at = _json(use)
+    if at is None or at.app is None:
+        return False
+    detail = _short_lookup(use)
+    if detail is None or _missing_lookup_arguments(detail):
+        return False
+    values = _effective_lookup_arguments(detail["lookup_extras"]).values()
+    return _lookup_worker_session(use, manifest, values) == "conflict"
 
 
 def _bare_relative_lookup_extra(detail):

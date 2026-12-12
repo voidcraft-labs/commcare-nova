@@ -218,12 +218,24 @@ def build_sites(files, source=None, *, profile=None):
                         )
             continue
         artifact = artifact_for(path, profile) if profile is not None else artifact_for(path).rpartition("/")[2]
+        lookup_details = {detail.get("id") for detail in children(root, "detail")
+                          if detail.get("id") and children(detail, "lookup")}
         for element_name in ("entry", "remote-request"):
             for position, element in enumerate(children(root, element_name), start=1):
                 commands = children(element, "command")
                 place = changes.command_place(commands[0].get("id") if commands else None)
                 top = f"{element_name}[{position}]"
                 built[(artifact, top)] = place or None
+                # An entry's command can belong to a different menu from a list it opens.
+                # HQ's Entry.all_datums includes single and multi-select lists.
+                if lookup_details:
+                    selected = {
+                        datum.get("detail-select")
+                        for session in children(element, "session")
+                        for kind in ("datum", "instance-datum")
+                        for datum in children(session, kind)
+                    }
+                    built[(artifact, top, "lookup")] = tuple(sorted(lookup_details & selected))
                 if place and source is not None:
                     menu = place[1].split(".")[0]
                     modules = source.get("modules") or []

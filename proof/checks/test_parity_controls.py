@@ -882,7 +882,18 @@ def test_callout_session_reachability_uses_the_suite_from_the_variant(loads_sess
     assert {(use.use.key, use.standing) for use in uses} == {(key, HELD)}
     assert [one.id for use in uses for one in use.entries] == ([] if loads_session else [entry])
     assert not differences
-    if not loads_session:
+    if loads_session:
+        # The same argument is supported on its own. The second declaration on the built
+        # command makes its binding ambiguous, which the reader reports under this other entry.
+        suite.find("entry").append(etree.fromstring(instance))
+        unresolved = "menus-and-case-lists/lookup-extras-key-value"
+        uses, differences = parity.variant_differences(
+            base, variant, [parity.Record("app.json", where, key, unresolved, "not-yet")],
+            [unresolved], variant_entry_suites=(suite,),
+        )
+        assert [(use.use.key, use.standing) for use in uses] == [(key, manifest_usage.HELD_NEW)]
+        assert not differences
+    else:
         # Both entries hold this key. Only one names the missing session in the observed suite.
         wrong = [parity.Record("app.json", where, key, "menus-and-case-lists/lookup-extras-worker-context", "held")]
         _, differences = parity.variant_differences(
