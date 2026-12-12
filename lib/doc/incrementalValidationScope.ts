@@ -51,6 +51,7 @@ import { findContainingForm } from "@/lib/doc/mutations/helpers";
 import type { BlueprintDoc, Mutation, Uuid } from "@/lib/doc/types";
 import {
 	afterEmptySearchRegistrationFormOf,
+	dormantRegistrationMedia,
 	effectiveCaseSearchConfig,
 	firstMenuOpensOneCase,
 	formLinkEntries,
@@ -242,6 +243,17 @@ export function incrementalValidationScope(
 ): IncrementalValidationScope | undefined {
 	const scope = mutationFootprint(doc, mutations);
 	if (scope === undefined) return undefined;
+	// A saved Register file can be the only ordinary file that supplies a
+	// translated icon or spoken label on any other menu or form. A tile
+	// change can withdraw the same file as a grouped history step.
+	for (const uuid of scope.moduleUuids) {
+		const before = dormantRegistrationMedia(doc.modules[uuid], doc.forms);
+		const after = dormantRegistrationMedia(
+			nextDoc.modules[uuid],
+			nextDoc.forms,
+		);
+		if (before?.filesByCode !== after?.filesByCode) return undefined;
+	}
 	if (
 		nextDoc !== doc &&
 		(inferenceFingerprint(doc) !== inferenceFingerprint(nextDoc) ||

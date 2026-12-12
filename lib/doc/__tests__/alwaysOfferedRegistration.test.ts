@@ -8,8 +8,13 @@
  */
 import { produce } from "immer";
 import { assert, describe, expect, it } from "vitest";
-import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
+import {
+	buildDoc,
+	caseListConfig,
+	f,
+	type ModuleSpec,
+} from "@/lib/__tests__/docHelpers";
 import {
 	afterEmptySearchOfferBlocked,
 	alwaysOfferedRegistrationChoices,
@@ -19,11 +24,15 @@ import {
 	planCaseListRegistrationDependentsOnRemove,
 	stopOfferingDependentsMutations,
 } from "@/lib/doc/caseListRegistrationDependents";
-import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	describeCommitFindings,
+	mutationCommitVerdict,
+} from "@/lib/doc/commitVerdicts";
 import { setModuleFormsInMenuAboveMutation } from "@/lib/doc/displayConditionMutations";
 import { planConflictReplay } from "@/lib/doc/identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
+import { readPlacementHolds } from "@/lib/doc/placementHolds";
 import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
@@ -71,7 +80,7 @@ const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 
 /** Two follow-up menus of patients, a menu holding two registration forms of
  *  patients, and a menu of another case type. */
-function patientsDoc(): BlueprintDoc {
+function patientsDoc(...extraMenus: ModuleSpec[]): BlueprintDoc {
 	const doc = buildDoc({
 		appName: "Patients",
 		caseTypes: [
@@ -122,6 +131,7 @@ function patientsDoc(): BlueprintDoc {
 					},
 				],
 			},
+			...extraMenus,
 		],
 	});
 	assertAdmittedDoc(doc);
@@ -358,6 +368,37 @@ it("Undo restores the files and reverses the same batch's reactivation", () => {
 	);
 });
 
+const historyAccess = {
+	canEdit: true,
+	lookupCommitState: {
+		kind: "unmanaged",
+		lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+	},
+} as const;
+
+function groupedRemoval(doc: BlueprintDoc, omit: Mutation, emit: Mutation) {
+	expect(removeUnusedRegisterFiles(doc, PATIENTS)).toBeUndefined();
+	const edit = removeUnusedRegisterFiles(committed(doc, [omit]), PATIENTS);
+	assert(edit);
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().setRecordedPlacementHolds(readPlacementHolds(doc));
+	store.getState().startTracking();
+	const replay = planConflictReplay(
+		doc,
+		[[omit], [edit], [emit]],
+		store.getState().recordedHolds,
+	);
+	const verdict = mutationCommitVerdict(
+		doc,
+		replay.batch,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(verdict.ok);
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	return store;
+}
+
 it.each(["menu", "tile"])(
 	"Undo and Redo check a setting left out only during a temporary %s change",
 	(mode) => {
@@ -371,7 +412,6 @@ it.each(["menu", "tile"])(
 		const doc = committed(source, [
 			setModuleFormsInMenuAboveMutation(PATIENTS, true),
 		]);
-		expect(removeUnusedRegisterFiles(doc, PATIENTS)).toBeUndefined();
 		const omit: Mutation =
 			mode === "menu"
 				? setModuleFormsInMenuAboveMutation(PATIENTS, false)
@@ -380,23 +420,7 @@ it.each(["menu", "tile"])(
 			mode === "menu"
 				? setModuleFormsInMenuAboveMutation(PATIENTS, true)
 				: { kind: "setCaseListMeta", uuid: PATIENTS, patch: { tile: null } };
-		const edit = removeUnusedRegisterFiles(committed(doc, [omit]), PATIENTS);
-		assert(edit);
-		const store = createBlueprintDocStore();
-		store.getState().load(doc);
-		store.getState().startTracking();
-		const replay = planConflictReplay(
-			doc,
-			[[omit], [edit], [emit]],
-			store.getState().recordedHolds,
-		);
-		const verdict = mutationCommitVerdict(
-			doc,
-			replay.batch,
-			LOOKUP_CONTEXT_UNAVAILABLE,
-		);
-		assert(verdict.ok);
-		store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+		const store = groupedRemoval(doc, omit, emit);
 		const cleared = {
 			...doc.modules[PATIENTS],
 			dormantRegistrationMedia: {
@@ -416,13 +440,7 @@ it.each(["menu", "tile"])(
 				ok: false,
 				findings: [{ code: "MUTATION_TARGET_INVALID" }],
 			});
-			const result = runHistoryStep(state, action, {
-				canEdit: true,
-				lookupCommitState: {
-					kind: "unmanaged",
-					lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
-				},
-			});
+			const result = runHistoryStep(state, action, historyAccess);
 			expect(result.kind).toBe("applied");
 			expect(store.getState().modules[PATIENTS]).toEqual(
 				action === "undo" ? doc.modules[PATIENTS] : cleared,
@@ -430,6 +448,68 @@ it.each(["menu", "tile"])(
 		}
 	},
 );
+
+it("refuses Redo when another form's translated icon now relies on the saved Register file", () => {
+	const survey = testUuid("feedback");
+	const icon = testMediaAssetId("shared-icon");
+	const doc = patientsDoc({
+		name: "Surveys",
+		forms: [
+			{
+				uuid: survey,
+				name: "Feedback",
+				type: "survey",
+				fields: [f({ kind: "text", id: "comment", label: "Comment" })],
+			},
+		],
+	});
+	// The held menu takes history through the prepared Builder gate.
+	doc.modules[VISITS].heldKind = "advanced";
+	doc.modules[PATIENTS].formsInMenuAbove = true;
+	doc.modules[PATIENTS].dormantRegistrationMedia = {
+		formUuid: REGISTER,
+		postSubmit: "case-list",
+		filesByCode: { en: { icon } },
+	};
+	doc.modules[REGISTER_MENU].icon = icon;
+	doc.forms[survey].icon = testMediaAssetId("survey-icon");
+	doc.forms[survey].mediaByLanguage = { eng: { iconOverride: icon } };
+	assertAdmittedDoc(doc);
+	const store = groupedRemoval(
+		doc,
+		setModuleFormsInMenuAboveMutation(PATIENTS, false),
+		setModuleFormsInMenuAboveMutation(PATIENTS, true),
+	);
+	expect(runHistoryStep(store.getState(), "undo", historyAccess).kind).toBe(
+		"applied",
+	);
+	// A peer removes the other ordinary use while Register supplies the file.
+	const peer = committed(store.getState(), [
+		{ kind: "setModuleMedia", uuid: REGISTER_MENU, icon: null },
+	]);
+	store.getState().beginRemoteApply();
+	try {
+		store.getState().commitDoc(peer);
+	} finally {
+		store.getState().endRemoteApply();
+	}
+	const state = store.getState();
+	const redo = state.redoBatch();
+	assert(redo);
+	const full = mutationCommitVerdict(state, redo, LOOKUP_CONTEXT_UNAVAILABLE);
+	assert(!full.ok);
+	expect(full.findings).toContainEqual(
+		expect.objectContaining({
+			code: "MENU_MEDIA_LANGUAGE",
+			location: expect.objectContaining({ formUuid: survey }),
+		}),
+	);
+	expect(runHistoryStep(state, "redo", historyAccess)).toEqual({
+		kind: "refused",
+		message: describeCommitFindings(full.findings),
+	});
+	expect(store.getState()).toBe(state);
+});
 
 describe("alwaysOfferedRegistrationChoices", () => {
 	it("lists every registration form of the host's case type outside it, in order", () => {
