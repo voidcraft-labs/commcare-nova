@@ -596,7 +596,18 @@ describe("a follow-up that writes nothing", () => {
 					formFieldTypes: new Map([[question, "decimal"]]),
 					formFieldHeld: new Map([[question, held]]),
 					scopes: [
-						{ iterations: [{ formFields: new Map([[question, answer]]) }] },
+						{
+							iterations: [
+								{
+									formFields: new Map([[question, answer]]),
+									// This change has no untyped-answer mark. Only the
+									// declared class can govern its comparison.
+									untypedAnswerClasses: new Map([
+										[question, held === "number" ? "string" : "number"],
+									]),
+								},
+							],
+						},
 					],
 				},
 			});

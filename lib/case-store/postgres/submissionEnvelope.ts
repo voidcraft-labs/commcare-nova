@@ -3003,6 +3003,7 @@ interface GeneratedCaseLeaf {
 		readonly via?: CaseWriteVia;
 		readonly target: string | EvalRequest;
 		readonly sourceAnswer?: Uuid;
+		readonly untypedAnswer?: true;
 	};
 }
 
@@ -3736,6 +3737,7 @@ function generatedCaseLeaf(
 		...(changedProperty !== undefined && {
 			changed: {
 				property: changedProperty,
+				untypedAnswer: write?.untypedAnswer,
 				via: write?.via,
 				target:
 					typeof target === "object"
@@ -3772,7 +3774,15 @@ function generatedCaseLeaf(
  * the source, so its comparison uses text even for a numeric answer. */
 function caseUpdateIsUnchanged(
 	row: StoredCaseValues | undefined,
-	{ property, sourceAnswer }: { property: string; sourceAnswer?: Uuid },
+	{
+		property,
+		sourceAnswer,
+		untypedAnswer,
+	}: {
+		property: string;
+		sourceAnswer?: Uuid;
+		untypedAnswer?: true;
+	},
 	trimmed: boolean,
 	instance: PhysicalInstance,
 	program: CaseOperationProgram,
@@ -3793,11 +3803,15 @@ function caseUpdateIsUnchanged(
 		return normalizeCaseScalarTextValue(before) === value;
 	if (trimmed) return before === value;
 	if (value === "") return before === "";
+	// A class supplied for a marked update cannot change the type of
+	// another write. Ordinary calculations use the verified replay.
 	const kind =
 		sourceAnswer === undefined
 			? undefined
-			: (instance.untypedAnswerClasses?.get(sourceAnswer) ??
-				instance.calculatedClasses?.get(sourceAnswer) ??
+			: (instance.calculatedClasses?.get(sourceAnswer) ??
+				(untypedAnswer
+					? instance.untypedAnswerClasses?.get(sourceAnswer)
+					: undefined) ??
 				program.formFieldHeld?.get(sourceAnswer));
 	const dataType =
 		sourceAnswer === undefined
@@ -6204,6 +6218,7 @@ async function resolveOperationProgram(
 					await storedValuesOf(destinationCaseId),
 					{
 						property: write.property,
+						untypedAnswer: write.untypedAnswer,
 						sourceAnswer:
 							answerField?.link === false ? answerField.field : undefined,
 					},
