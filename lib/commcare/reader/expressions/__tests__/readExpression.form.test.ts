@@ -26,6 +26,8 @@ import {
 	caseOperationFixture,
 	operationScenarios,
 } from "@/lib/commcare/__tests__/caseOperationFixture";
+import { runValidation } from "@/lib/commcare/validator/runner";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
@@ -89,6 +91,69 @@ function held(judgment: ReturnType<typeof readExpression>): Expression {
 }
 
 describe("a form slot's text read through the reading hook", () => {
+	it("keeps the explicit Visit choice in an after-submit link condition", async () => {
+		const menu = testUuid("visits");
+		const form = testUuid("review-visit");
+		const selection = testUuid("chosen-visit");
+		const doc = buildDoc(
+			{
+				modules: [
+					{
+						uuid: menu,
+						name: "Visits",
+						caseType: "visit",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: form,
+								name: "Review visit",
+								type: "followup",
+								fields: [f({ kind: "text", id: "note" })],
+								formLinks: [
+									{
+										condition: "opening-record('Visit') != ''",
+										target: { type: "this-form" },
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.modules[menu].heldKind = "advanced";
+				draft.forms[form].caseSelections = [
+					{
+						uuid: selection,
+						name: "Visit",
+						tag: "visit",
+						caseType: "visit",
+						source: { kind: "choose", module: menu },
+					},
+				];
+			},
+		);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const condition = doc.forms[form].formLinks?.[0]?.condition;
+		expect(condition).toMatchObject({
+			left: {
+				term: {
+					kind: "session-datum",
+					datum: { kind: "form-selection", selection },
+				},
+			},
+		});
+		// This choice and the form's own case ID print the same session path.
+		const reading = await readEmission(doc, recordDialectRoundTrip);
+		expect(reading.closed.defects).toEqual([]);
+		expect(reading.closed.findings).toEqual([]);
+		const imported = reading.doc?.forms[form];
+		expect(imported?.caseSelections?.[0]?.uuid).toBe(selection);
+		expect(imported?.formLinks?.[0]?.condition).toEqual(condition);
+	});
+
 	it("reads the own case's walk as the form's case, at depth 0 and 1", () => {
 		const doc = visitDoc();
 		const q1 = fieldNamed(doc, "q1");

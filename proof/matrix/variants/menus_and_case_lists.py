@@ -33,19 +33,25 @@ def advanced_menu_with_a_narrowed_case_list_item(authoring, app_id):
     )
 
 
-def auto_select_on_a_multi_select_list(authoring, app_id):
-    """The existing Household follow-up applies a new shared answer, without a scalar case preload."""
+def _multi_select_households(authoring, app_id):
+    """Start hq-plain's follow-up with a shared answer. Its #case/members default needs a single case_id,
+    while HQ's multi-select entry supplies selected_cases (suite_xml/utils.py::get_select_chain_with_sessions)."""
+
     def shared_start(root, _form):
-        start, = root.xpath("//*[local-name()='setvalue'][@ref='/data/members']")
+        (start,) = root.xpath(
+            "//*[local-name()='setvalue'][@ref='/data/members'][@event='xforms-ready'][@vellum:value='#case/members']",
+            namespaces={"vellum": "http://commcarehq.org/xforms/vellum"},
+        )
         start.getparent().remove(start)
 
     ops.set_form_source(authoring, app_id, 0, 1, shared_start, what="shared members answer")
-    _set_each(
-        authoring,
-        app_id,
-        ("/modules/0/case_details/short/multi_select", True),
-        ("/modules/0/case_details/short/auto_select", True),
-    )
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/multi_select", True)
+
+
+def auto_select_on_a_multi_select_list(authoring, app_id):
+    """The existing Household follow-up applies a new shared answer, without a scalar case preload."""
+    _multi_select_households(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/auto_select", True)
 
 
 def clickable_icon_for_a_visit(authoring, app_id):
@@ -422,12 +428,8 @@ def multi_select_exceeds_runtime_integer(authoring, app_id):
 
 def multi_select_of_none(authoring, app_id):
     """Households' list choosing several households, at most none."""
-    _set_each(
-        authoring,
-        app_id,
-        ("/modules/0/case_details/short/multi_select", True),
-        ("/modules/0/case_details/short/max_select_value", 0),
-    )
+    _multi_select_households(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/max_select_value", 0)
 
 
 def multi_select_unbounded(authoring, app_id):

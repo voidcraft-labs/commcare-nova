@@ -308,6 +308,7 @@ it("binds the full row again when a literal case ID is replaced by a link", () =
 });
 
 describe("case queries keyed by an opening record", () => {
+	const visitSelection = testUuid("chosen-visit");
 	const selection = testUuid("chosen-member");
 	const member = term({
 		kind: "session-datum",
@@ -327,7 +328,7 @@ describe("case queries keyed by an opening record", () => {
 		);
 	}
 
-	function visitApp() {
+	function visitApp(calculate: Expression = saved()) {
 		const columns = () =>
 			caseListConfig([{ field: "case_name", header: "Name" }]);
 		return buildDoc(
@@ -335,6 +336,7 @@ describe("case queries keyed by an opening record", () => {
 				caseTypes: [
 					{
 						name: "visit",
+						parent_type: "member",
 						properties: [{ name: "district", label: "District" }],
 					},
 					{ name: "member", properties: [{ name: "zone", label: "Zone" }] },
@@ -368,7 +370,7 @@ describe("case queries keyed by an opening record", () => {
 										kind: "hidden",
 										uuid: slot.uuid,
 										id: "matching",
-										calculate: saved(),
+										calculate,
 									}),
 									f({ kind: "text", id: "remarks", label: "Remarks" }),
 								],
@@ -380,7 +382,7 @@ describe("case queries keyed by an opening record", () => {
 			(doc) => {
 				doc.forms[testUuid("review-visit")].caseSelections = [
 					{
-						uuid: testUuid("chosen-visit"),
+						uuid: visitSelection,
 						name: "Visit",
 						tag: "visit",
 						caseType: "visit",
@@ -433,6 +435,47 @@ describe("case queries keyed by an opening record", () => {
 		);
 		expect(renamed.ok ? [] : renamed.findings).toEqual([]);
 		expect(expressionSlotValue(renamed.nextDoc, slot)).toEqual(saved("region"));
+	});
+
+	it("keeps both saved Visit IDs when a later parent link supplied the row type", () => {
+		const visitId = prop("visit", "case_id");
+		const visitParent: Expression = {
+			kind: "project",
+			of: cases(
+				eq({ kind: "case-row-type" }, { kind: "case-type", caseType: "visit" }),
+				eq(visitId, {
+					kind: "session-datum",
+					datum: { kind: "form-selection", selection: visitSelection },
+				}),
+			),
+			value: { kind: "case-index", caseType: "visit", identifier: "parent" },
+		};
+		const stored = count(cases(eq(visitId, member), eq(visitId, visitParent)));
+		const doc = visitApp(stored);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const lookup = new Map();
+		const printed = projectFormExpression(doc, slot, stored, lookup);
+		expect(printed.unresolved).toEqual([]);
+		expect(printed.text).toBe(
+			`count(${query}[@case_id = ${CASES}[@case_type = 'visit'][@case_id = opening-record('Visit')]/index/parent])`,
+		);
+		const reopened = parseFormExpressionForSlot(
+			doc,
+			slot,
+			printed.text,
+			lookup,
+		);
+		expect(reopened.ok && reopened.expression).toEqual(stored);
+	});
+
+	it("rejects a Visit ID when only the Member selection supplies the row type", () => {
+		const doc = visitApp(count(cases(eq(prop("visit", "case_id"), member))));
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({
+				location: expect.objectContaining({ fieldUuid: slot.uuid }),
+				details: expect.objectContaining({ checkCode: "property-scope" }),
+			}),
+		);
 	});
 
 	it("binds a newly entered query to the chosen Member", () => {
