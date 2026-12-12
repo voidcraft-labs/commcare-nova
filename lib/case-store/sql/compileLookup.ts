@@ -197,6 +197,26 @@ export interface LookupRowScope {
 /** Module-scoped expression builder (same idiom as the sibling compilers). */
 const eb = expressionBuilder<Database, keyof Database>();
 
+/** Each fixture predicate runs in the row's context, still anchored to
+ * the outer case. Restore order distinguishes identical imported rows,
+ * and the ID distinguishes stored rows with the same order key. */
+function lookupRowContext(
+	ctx: ExpressionCompileContext,
+	tableId: string,
+	rowAlias: string,
+) {
+	return {
+		...ctx,
+		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
+		lookupRowScope: { tableId, rowAlias },
+		drawRowKeys: [
+			...(ctx.drawRowKeys ?? []),
+			`${rowAlias}.order_key`,
+			`${rowAlias}.id`,
+		],
+	};
+}
+
 /** Compile a `table-lookup` expression to its first-match scalar subquery. */
 export function compileTableLookup(
 	expr: Extract<DomainExpression, { kind: "table-lookup" }>,
@@ -225,10 +245,10 @@ export function compileTableLookup(
 	// a relation walk's inner predicate compiles at an incremented
 	// depth, so its alias can never shadow an outer lookup's row.
 	const rowAlias = `lkr_${ctx.relationPathDepth ?? 0}`;
-	const whereExpr = compilePredicate(expr.where, {
-		...ctx,
-		lookupRowScope: { tableId: expr.tableId, rowAlias },
-	});
+	const whereExpr = compilePredicate(
+		expr.where,
+		lookupRowContext(ctx, expr.tableId, rowAlias),
+	);
 
 	return projectLookupRows(ctx, expr.tableId, rowAlias)
 		.where(whereExpr)
@@ -263,11 +283,7 @@ export function compileLookupCollection(
 ) {
 	const rowAlias = `lkr_${ctx.relationPathDepth ?? 0}`;
 	let query = projectLookupRows(ctx, expr.tableId, rowAlias);
-	const rowContext = {
-		...ctx,
-		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
-		lookupRowScope: { tableId: expr.tableId, rowAlias },
-	};
+	const rowContext = lookupRowContext(ctx, expr.tableId, rowAlias);
 	const compilePredicate = ctx.compilePredicate;
 	if (expr.where.length > 0 && compilePredicate === undefined)
 		throw new Error(

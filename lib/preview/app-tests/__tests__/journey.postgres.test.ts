@@ -2479,15 +2479,20 @@ it("searches every open record of the type when only the device list has a condi
 	]);
 });
 
-it.each(["web-apps", "android"] as const)(
-	"selects only the case offered on the last page of a shuffled Search (%s)",
-	async (platform) => {
+it.each([
+	{ platform: "web-apps", viewOnly: false },
+	{ platform: "android", viewOnly: false },
+	{ platform: "android", viewOnly: true },
+] as const)(
+	"selects only the case offered on the last page of a shuffled Search ($platform, view only $viewOnly)",
+	async ({ platform, viewOnly }) => {
 		const doc = buildDoc({
 			caseTypes: [{ name: "person", properties: [] }],
 			modules: [
 				{
 					name: "People",
 					caseType: "person",
+					...(viewOnly && { caseListMenuItem: {} }),
 					caseListConfig: {
 						...caseListConfig([{ field: "case_name", header: "Name" }]),
 						calculatedSorts: [
@@ -2509,13 +2514,15 @@ it.each(["web-apps", "android"] as const)(
 							),
 						],
 					},
-					forms: [
-						{
-							name: "Visit",
-							type: "followup",
-							fields: [f({ id: "note", kind: "text" })],
-						},
-					],
+					forms: viewOnly
+						? []
+						: [
+								{
+									name: "Visit",
+									type: "followup",
+									fields: [f({ id: "note", kind: "text" })],
+								},
+							],
 				},
 			],
 		});
@@ -2579,10 +2586,17 @@ it.each(["web-apps", "android"] as const)(
 			completed: false,
 			error: "A selected record is not on this page of results.",
 		});
-		expect(await act({ kind: "select", caseIds: offered })).toMatchObject({
+		const details = await act({ kind: "select", caseIds: offered });
+		expect(details).toMatchObject({
 			screen: "details",
 			record: { case_id: offered[0] },
 		});
+		if (platform === "android") {
+			if (viewOnly) expect(details).toMatchObject({ continueLabel: "Done" });
+			const resumed = await act({ kind: viewOnly ? "continue" : "back" });
+			expect(ids(resumed)).toEqual(offered);
+			expect(ids(await act({ kind: "page", offset: 0 }))).toEqual(fresh);
+		}
 	},
 );
 

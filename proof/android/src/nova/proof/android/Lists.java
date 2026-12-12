@@ -71,6 +71,8 @@ final class Lists {
     private static final String FUZZY = "cc-fuzzy-search-enabled";
     /** Terms the request names for every list, beside each list's own; null where it names none. */
     static JSONArray searches;
+    /** Record the rows before each Sort by choice on the very list whose adapter handles the tap. */
+    static boolean captureSortRows;
     /** Controlled companion returns to read on the first case lookup list in this request. */
     static JSONArray lookupReturns;
     /** Controlled replies once at each named physical case selector in one walk. */
@@ -562,6 +564,9 @@ final class Lists {
             JSONObject order = new JSONObject();
             order.put("option", option.text);
             try {
+                if (captureSortRows) {
+                    order.put("before", firstCells(adapter, (ListView)probe[1]));
+                }
                 option.listener.onClick(null);
                 settle(adapter);
                 order.put("rows", firstCells(adapter, (ListView)probe[1]));

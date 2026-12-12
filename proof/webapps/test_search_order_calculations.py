@@ -7,11 +7,10 @@ for the list, or keeping the first draw across requests each changes a control.
 """
 
 import pytest
-from lxml import etree
 
 from proof.matrix.search_order_calculations import (
-    LIMIT, MATCHES, ORDERS, REQUEST_ORDER, publish_search_order, save_search_order, search_order_cases,
-    search_order_project,
+    LIMIT, MATCHES, NEGATIVE_WAIT, ORDERS, check_searches, publish_search_order, returned_cases,
+    save_search_order, search_order_cases, search_order_project,
 )
 from proof.webapps import hq as webapps_hq
 from proof.webapps import steps
@@ -47,33 +46,40 @@ def _pages(release, editor_driver, evidence, calculation, fn, stage):
     journey = [
         *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
         *steps.arrive(any_screen=True), steps.SCREEN,
-        *steps.type_prompt(0, "north"), *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+        *steps.type_prompt(0, "north"), *steps.run_search(),
     ]
-    for page in turns[1:]:
-        journey.extend([*steps.turn_to(page), steps.SCREEN])
+    if calculation == NEGATIVE_WAIT:
+        journey.append(steps.SCREEN)
+    else:
+        journey.extend([*steps.arrive(any_screen=True), steps.SCREEN])
+        for page in turns[1:]:
+            journey.extend([*steps.turn_to(page), steps.SCREEN])
     run = Session(release, editor_driver).run(journey, viewport=SMALL_SCREEN)
-    searches = [
-        {"params": request.params,
-         "returned": etree.fromstring(request.fixture).xpath("//*[local-name()='case']/@case_id")}
-        for request in release.hq.searches
-    ]
+    searches = returned_cases(release.hq.searches)
+    replies = [(exchange.request_json(), exchange.json()) for exchange in run.answered("navigate_menu")]
+    errors = [answer for _, answer in replies if answer.get("status") == "error"]
     navigations = [
-        (exchange.request_json(), answer) for exchange in run.answered("navigate_menu")
-        if (answer := exchange.json()).get("type") == "entities"
+        (sent, answer) for sent, answer in replies if answer.get("type") == "entities"
     ]
     evidence(f"pages-{stage}", {
         "calculation": calculation, "searches": searches, "navigations": navigations,
-        "screens": run.screens, "errors": run.page_errors, "dialogs": run.dialogs,
+        "screens": run.screens, "errors": run.page_errors, "dialogs": run.dialogs, "failures": errors,
     })
     assert not run.page_errors and not run.dialogs, run.screens
     assert not any(step.get("missed") for step in run.outcomes), run.outcomes
-    assert searches, run.screens
-    for search in searches:
-        params = dict(search["params"])
-        assert params["village"] == ("north",) and params["commcare_sort"] == (REQUEST_ORDER,), params
-        assert search["returned"] == MATCHES[::-1], search
+    check_searches(searches)
     query, *screens = run.screens
     assert "query-submit-button" in query["query"]["buttons"], query
+    if calculation == NEGATIVE_WAIT:
+        # The only sleep() is in Default order. Formplayer has already
+        # received matches when Thread.sleep rejects the negative wait.
+        assert not navigations, navigations
+        [failure] = errors
+        assert "timeout value is negative" in failure["exception"], failure
+        [screen] = screens
+        assert failure["exception"] in screen["alerts"], screen
+        return
+    assert not errors, errors
     windows = []
     for page, (sent, answer), screen in zip(turns, navigations, screens, strict=True):
         start = page * steps.SMALL_SCREEN_PAGE

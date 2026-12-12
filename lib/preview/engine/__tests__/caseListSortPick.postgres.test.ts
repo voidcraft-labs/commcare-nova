@@ -18,12 +18,14 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
 	type CaseListConfig,
+	calculatedColumn,
 	columnSort,
 	dateColumn,
 	NAMED_TILE_SLOTS,
 	plainColumn,
 	proseText,
 } from "@/lib/domain";
+import { literal, prop, term } from "@/lib/domain/expression/builders";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import { choiceValueColumns } from "@/proof/targeted/documents/choiceValueColumns";
@@ -35,7 +37,7 @@ import {
 } from "../../caseListSortMenu";
 import type { ColumnDisplayContext } from "../../columnDisplay";
 import { previewPlatformRules } from "../../platform";
-import { readCases } from "../caseDataBindingHelpers";
+import { readCaseData, readCases } from "../caseDataBindingHelpers";
 import type { CaseRowWithCalculated } from "../caseDataBindingTypes";
 import { caseListOrderTerms } from "../caseListFilterFields";
 import {
@@ -359,6 +361,77 @@ describe("a pick in the list's Sort by orders the rows in the case store", () =>
 			"m-3",
 		]);
 	});
+});
+
+it("opens Details without running a sort dropped from a named tile", async () => {
+	const placed = NAMED_TILE_SLOTS.map((slot) =>
+		plainColumn(testUuid(`order-${slot}`), "case_name", slot),
+	);
+	const detail = calculatedColumn(
+		testUuid("detail-name"),
+		"Member",
+		term(prop(CASE_TYPE, "case_name")),
+		{ notOnList: true, visibleInList: false },
+	);
+	const kept = testUuid("first-calculation");
+	const dropped = testUuid("second-calculation");
+	const columns = [...placed, detail];
+	const config: CaseListConfig = {
+		columns,
+		listColumnOrder: columns.map(({ uuid }) => uuid),
+		detailColumnOrder: columns.map(({ uuid }) => uuid),
+		searchInputs: [],
+		tile: {
+			namedSlots: Object.fromEntries(
+				NAMED_TILE_SLOTS.map((slot, index) => [slot, placed[index].uuid]),
+			) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+		},
+		calculatedSorts: [
+			{
+				uuid: kept,
+				direction: "asc",
+				priority: 0,
+				expression: term(literal("fixed")),
+			},
+			{
+				uuid: dropped,
+				direction: "asc",
+				priority: 1,
+				expression: {
+					kind: "call",
+					fn: "sleep",
+					args: [term(literal(-1)), term(prop(CASE_TYPE, "case_name"))],
+				},
+			},
+		],
+	};
+	const doc = buildDoc({
+		appId: APP_ID,
+		caseTypes: [{ name: CASE_TYPE, properties: [] }],
+		modules: [
+			{
+				name: "Members",
+				caseType: CASE_TYPE,
+				caseListMenuItem: {},
+				caseListConfig: config,
+			},
+		],
+	});
+	const store = await seededStore(doc, { one: ["Bea", "", undefined] });
+	const [listedCase] = await listedRows(store, doc, config, LIST_ORDER);
+	expect(listedCase.calculated[kept]).toBe("fixed");
+	expect(listedCase.calculated).not.toHaveProperty(dropped);
+	const opened = await readCaseData(store, {
+		reading: CASEDB_READING,
+		appId: APP_ID,
+		caseType: CASE_TYPE,
+		caseTypeSchemas: buildCaseTypeMap(doc),
+		caseListConfig: config,
+		caseId: listedCase.case_id,
+		ancestorDepth: 0,
+	});
+	if (opened.kind !== "row") throw new Error(opened.kind);
+	expect(opened.row.calculated).toEqual({ [detail.uuid]: "Bea" });
 });
 
 it("uses the displayed date when a named tile slot lost its native sort node", async () => {
