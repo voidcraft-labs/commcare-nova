@@ -2,7 +2,7 @@
 set -euo pipefail
 dest="$RUNNER_TEMP/nova-newer-connection-names/api-$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 mkdir -p "$dest"
-trap 'adb logcat -d -s NovaNewerIndexNameProof AndroidRuntime > "$dest/logcat.txt" || true' EXIT
+trap 'adb logcat -d -s NovaNewerIndexNameProof NovaCasePropertyNameProof AndroidRuntime > "$dest/logcat.txt" || true' EXIT
 adb shell getprop ro.build.fingerprint > "$dest/fingerprint.txt"
 mapfile -t apk < <(find "$RUNTIME/commcare-android/app/build/outputs/apk" -name '*commcare-debug.apk')
 mapfile -t tests < <(find "$RUNTIME/commcare-android/app/build/outputs/apk" -name '*commcare-debug-androidTest.apk')

@@ -16,9 +16,15 @@ import static org.junit.Assert.*;
 public class CasePropertyNameDeviceTest {
     @Test public void parsesCasePropertyPathsOnApi23() throws Exception {
         assertEquals(23, Build.VERSION.SDK_INT);
+        checkCasePropertyPaths(Build.VERSION.SDK_INT);
+    }
+
+    static void checkCasePropertyPaths(int sdk) throws Exception {
+        Log.i("NovaCasePropertyNameProof", "sdk=" + sdk);
         checkProperty("status_note", true);
         checkProperty("aΩprobe", true);
-        checkProperty("aაprobe", false);
+        checkProperty("aაprobe", sdk >= 29);
+        checkProperty("aᲐprobe", sdk >= 29);
         checkProperty("a名字", false);
         // HQ checks a preload's name separately. A calculation can read
         // these case children without a preload or an update of that key.
@@ -26,7 +32,8 @@ public class CasePropertyNameDeviceTest {
         checkCalculation("Ωprobe", true);
         checkCalculation("_probe", true);
         checkCalculation("first.name", true);
-        checkCalculation("აprobe", false);
+        checkCalculation("აprobe", sdk >= 29);
+        checkCalculation("Აprobe", sdk >= 29);
         checkCalculation("名字", false);
     }
 
