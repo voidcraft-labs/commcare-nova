@@ -1,4 +1,5 @@
-import { sql } from "kysely";
+import { type Kysely, sql } from "kysely";
+import { expect, test } from "vitest";
 import {
 	freshClock,
 	instantDrawFilters,
@@ -27,12 +28,22 @@ import {
 	compileExpression,
 } from "../compileExpression";
 import { expressionContextFor } from "../compilePredicate";
-import { type CaseStoreFixtures, expect, test } from "./setup";
+import type { Database } from "../database";
+import { subqueriesOf } from "../statementDb";
+import { setupPerTestDatabase } from "./perTestDatabase";
+
+// setseed affects its connection beyond rollback. Own the one session,
+// including teardown, without sharing a pool or seeding any app records.
+const database = setupPerTestDatabase({
+	schema: "migrated",
+	databaseNamePrefix: "instant_draws_",
+});
 
 // Postgres's own repeatable stream tells us how many calls the *executed*
 // query reached. Two cases expose an uncorrelated subquery even when each
 // row gives the same verdict. No replacement SQL functions or timing probes.
-async function fixture(db: CaseStoreFixtures["db"]) {
+async function fixture() {
+	const db = subqueriesOf(database.db as unknown as Kysely<Database>);
 	const ctx = expressionContextFor({
 		db,
 		reading: "casedb",
@@ -84,13 +95,11 @@ async function fixture(db: CaseStoreFixtures["db"]) {
 			label,
 		).toBe(2 * count);
 	}
-	return { ctx, baseline, reset, check };
+	return { db, ctx, baseline, reset, check };
 }
 
-test("a device reads the text for each calendar, clock, offset and fraction field", async ({
-	db,
-}) => {
-	const { check, ctx, baseline, reset } = await fixture(db);
+test("a device reads the text for each calendar, clock, offset and fraction field", async () => {
+	const { db, check, ctx, baseline, reset } = await fixture();
 	for (const { clock, filter, draws } of instantDrawFilters)
 		await check(clock, filter, draws, true, "bracket");
 
@@ -112,10 +121,8 @@ test("a device reads the text for each calendar, clock, offset and fraction fiel
 	).toEqual([{ matched: true }]);
 });
 
-test("membership, bounds, switch dispatch and a guarded midnight each reach the right prints", async ({
-	db,
-}) => {
-	const { check } = await fixture(db);
+test("membership, bounds, switch dispatch and a guarded midnight each reach the right prints", async () => {
+	const { check } = await fixture();
 	const value = mixedClock(1);
 	const earlier = datetimeLiteral("2026-01-15T04:00:00Z");
 	const same = datetimeLiteral("2026-01-15T06:00:00+01:00");
@@ -155,10 +162,8 @@ test("membership, bounds, switch dispatch and a guarded midnight each reach the 
 	);
 });
 
-test("native comparisons retain their text and only the conversion repeats a read", async ({
-	db,
-}) => {
-	const { check } = await fixture(db);
+test("native comparisons retain their text and only the conversion repeats a read", async () => {
+	const { check } = await fixture();
 	const stamp = freshClock("06:00:00+01:00");
 	const utc = datetimeLiteral("2026-01-15T05:00:00Z");
 	await check("same moment", eq(stamp, utc), 62, true);
@@ -191,10 +196,8 @@ test("native comparisons retain their text and only the conversion repeats a rea
 	await check("uuid", eq(freshClock("05:00:00Z", one), utc), 44, true);
 });
 
-test("a worker's calendar reads the zone guard, then only the chosen spelling", async ({
-	db,
-}) => {
-	const { check } = await fixture(db);
+test("a worker's calendar reads the zone guard, then only the chosen spelling", async () => {
+	const { check } = await fixture();
 	await check(
 		"no offset",
 		eq(dateCoerce(freshClock("05:00:00")), dateLiteral("2026-01-15")),
@@ -211,4 +214,38 @@ test("a worker's calendar reads the zone guard, then only the chosen spelling", 
 		"05:00",
 		"sort",
 	);
+});
+
+test("a nested calendar conversion compiles each fresh source once and reevaluates it at every field", async () => {
+	const { db, ctx, reset } = await fixture();
+	const day = formatDate(freshClock("06:00:00+01:00"), "%Y-%m-%d");
+	const comparison = eq(
+		datetimeCoerce(day),
+		datetimeLiteral("2026-01-15T00:00:00Z"),
+	);
+	const value = compileCaseDatumNodeTest(comparison, {
+		...ctx,
+		caseDatumPosition: sql<number>`1`,
+	});
+	const query = sql<{
+		matched: boolean;
+	}>`select ${value} as matched from (values ('row')) as c(case_id)`;
+	const compiled = query.compile(db);
+	// Inlining even the inner parse once per outer field used to exceed
+	// PostgreSQL's 65,535 bind parameters. Hold both parameters and bytes
+	// so replacing binds by literals cannot conceal that multiplication.
+	expect(compiled.parameters.length).toBeLessThan(2048);
+	expect(Buffer.byteLength(compiled.sql)).toBeLessThan(256 * 1024);
+	// Midnight with a Z and no fraction takes 22 reads, each evaluating
+	// the day for length and for value. The zoned source takes 118 draws.
+	await reset();
+	const expected = await sql<{
+		draw: number;
+	}>`select random() as draw from generate_series(0, ${22 * 2 * 118}::int)`.execute(
+		db,
+	);
+	await reset();
+	expect((await query.execute(db)).rows).toEqual([{ matched: true }]);
+	const next = await sql<{ draw: number }>`select random() as draw`.execute(db);
+	expect(next.rows[0]).toEqual(expected.rows.at(-1));
 });

@@ -65,7 +65,6 @@ import {
 	blankInstantGuard,
 	type InstantFields,
 	instantFieldMicros,
-	localInstantFields,
 	textOrMidnight,
 } from "@/lib/domain/expression/instantFields";
 import {
@@ -172,7 +171,11 @@ import {
 	NAIVE_TEMPORAL_TEXT_PATTERN,
 	RESERVED_SCALAR_COLUMN_BY_PROPERTY,
 } from "./dataTypeTokens";
-import { instantSql } from "./instantFields";
+import {
+	type InstantIteration,
+	instantSql,
+	readInstantFields,
+} from "./instantFields";
 import {
 	javaLocalTimestamp,
 	javaOffsetMinutes,
@@ -205,6 +208,8 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
+	/** A nested instant read evaluates its source afresh on every reached step. */
+	instantIteration?: InstantIteration;
 	/** A calculated column: a device number keeps Core's NaN as a value
 	 * (`deviceNumber`). Every device reading computes on binary64. */
 	deviceCaseCalculation?: true;
@@ -942,12 +947,20 @@ export function compileDrawnInstantComparison(
 					return caseNodeTestNumber(spelling.value, ctx);
 			}
 		}
-		const text = instantText(operand, ctx, "branch");
-		const parse = (value: AliasableExpression<unknown>) =>
-			instantFieldMicros(instantOperations(ctx), value);
-		return drawsPerCaseRowCheck(source)
-			? parse(text)
-			: bindOnce("stable_instant", text, parse);
+		const operations = instantOperations(ctx);
+		if (drawsPerCaseRowCheck(source))
+			return readInstantFields(
+				"micros",
+				operations,
+				ctx.instantIteration,
+				(instantIteration) =>
+					instantText(operand, { ...ctx, instantIteration }, "branch"),
+			);
+		return bindOnce(
+			"stable_instant",
+			instantText(operand, ctx, "branch"),
+			(value) => instantFieldMicros(operations, value),
+		);
 	};
 	const ordered = (value: AliasableExpression<unknown>) =>
 		sql<number>`nullif(${value}, 'NaN'::float8)`;
@@ -1022,8 +1035,8 @@ function instantText(
 		place === "value" ? "coalesced" : place,
 	);
 	const suffix = place === "value" ? "T00:00:00.000Z" : "T00:00:00Z";
-	const text = (value: DomainExpression) =>
-		sql`coalesce((${heldComparisonText(value, ctx, false) ?? compileDeviceTextExpression(value, ctx)})::text, '')`;
+	const text = (value: DomainExpression, context = ctx) =>
+		sql`coalesce((${heldComparisonText(value, context, false) ?? compileDeviceTextExpression(value, context)})::text, '')`;
 	const guarded = (
 		source: AliasableExpression<unknown>,
 		result: AliasableExpression<unknown>,
@@ -1049,6 +1062,14 @@ function instantText(
 				: formatted;
 		}
 		case "text-or-midnight":
+			if (drawsPerCaseRowCheck(spelling.value))
+				return readInstantFields(
+					{ midnight: suffix },
+					instantOperations(ctx),
+					ctx.instantIteration,
+					(instantIteration) =>
+						text(spelling.value, { ...ctx, instantIteration }),
+				);
 			return textOrMidnight(
 				instantOperations(ctx),
 				text(spelling.value),
@@ -1089,13 +1110,17 @@ function drawnLocalInstant(
 		return undefined;
 	const operand = instantOperand(value, recordQueryContextFor(ctx));
 	if (!mayHoldInstantText(operand)) return undefined;
-	const text = deviceTemporalText(value, ctx);
 	// A Date in a neighbouring branch supplies only its day to a string
 	// function. Its full value reaches format-date and the fallback.
-	const clock = deviceTemporalText(value, ctx, true);
 	const local = deviceReading
-		? clock
-		: localInstantFields(instantOperations(ctx), text, clock);
+		? deviceTemporalText(value, ctx, true)
+		: readInstantFields(
+				"local",
+				instantOperations(ctx),
+				ctx.instantIteration,
+				(instantIteration, clock) =>
+					deviceTemporalText(value, { ...ctx, instantIteration }, clock),
+			);
 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	return javaWallInstant(zone, compileCaseCopiedClock(local, zone));
 }
@@ -1106,7 +1131,7 @@ function drawnLocalInstant(
 function deviceTemporalText(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
-	clock = false,
+	clock: boolean | AliasableExpression<unknown> = false,
 ): AliasableExpression<unknown> {
 	const branch: BranchCompiler = (child, inner) =>
 		deviceTemporalText(child, inner, clock);
@@ -1125,12 +1150,13 @@ function deviceTemporalText(
 			return compileCoalesce(value.values, ctx, branch);
 	}
 	const held = heldTypeOf(value, recordQueryContextFor(ctx));
-	if ((typeof held === "object" ? held.nodes : held) === "date")
-		return compileFormatDate(
-			value,
-			clock ? INSTANT_TEXT_PATTERN : "%Y-%m-%d",
-			ctx,
-		);
+	if ((typeof held === "object" ? held.nodes : held) === "date") {
+		const format = (full: boolean) =>
+			compileFormatDate(value, full ? INSTANT_TEXT_PATTERN : "%Y-%m-%d", ctx);
+		return typeof clock === "boolean"
+			? format(clock)
+			: instantSql.choose(clock, format(true), format(false));
+	}
 	const text =
 		heldComparisonText(value, ctx, false) ??
 		compileDeviceTextExpression(value, ctx);
@@ -1623,7 +1649,16 @@ function compileCaseCompressedId(
  * row, bound (`readOnce`) or not.
  */
 function compileCaseRowDraw(ctx: ExpressionCompileContext) {
-	return sql<number>`(random() + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)}))`;
+	return sql<number>`(random() + 0 * length(${drawRow(ctx)}))`;
+}
+
+/** A row can evaluate the same correlated subquery at many field steps.
+ * Correlation to the case alone would let an InitPlan reuse its first draw. */
+function drawRow(ctx: ExpressionCompileContext) {
+	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	return ctx.instantIteration
+		? sql`(${row} || ${ctx.instantIteration.step}::text)`
+		: row;
 }
 
 /**
@@ -1676,7 +1711,7 @@ function compileSleep(
  * reads it once, and that binding would otherwise draw once for the read.
  */
 function compileCaseRowUuid(ctx: ExpressionCompileContext) {
-	return sql<string>`(gen_random_uuid()::text || substr(${sql.ref(`${ctx.anchorAlias}.case_id`)}, 1, 0))`;
+	return sql<string>`(gen_random_uuid()::text || substr(${drawRow(ctx)}, 1, 0))`;
 }
 
 /**
@@ -1693,7 +1728,7 @@ function randomBase36(
 	length: Expression<unknown>,
 	ctx: ExpressionCompileContext,
 ) {
-	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	const row = drawRow(ctx);
 	return sql<string>`(select coalesce(string_agg(
 		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
 		from (select ${length} + 0 * length(${row}) as n offset 0) as uuid_length
