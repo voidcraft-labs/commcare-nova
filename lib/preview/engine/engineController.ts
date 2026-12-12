@@ -2506,6 +2506,14 @@ export class EngineController {
 			caseDatabase,
 			{
 				stagedAsync: true,
+				publishedChoices: (path) => {
+					// Match useEngineStateAt, including the first repeat row
+					// which also has a UUID key for the editor.
+					const key = path.includes("[") ? path : this.pathToUuid.get(path);
+					return key === undefined
+						? undefined
+						: this.store.getState()[key]?.choices;
+				},
 				entryKey,
 				trackWorkerHistory:
 					(restore === undefined ||
