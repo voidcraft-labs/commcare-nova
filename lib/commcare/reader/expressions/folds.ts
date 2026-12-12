@@ -1712,9 +1712,13 @@ const condFold: Fold = {
 			cond.args.length % 2 !== 1
 		)
 			return undefined;
+		// Both slots publish cond as nested if. Bind that spelling now so
+		// repeated equality tests take the same switch fold on the first
+		// reading and when the published column or filter is read again.
 		if (
-			context.slot.slot === "case_list_filter" &&
-			!context.profile.targets.has("CS")
+			context.slot.slot === "case_list_column_expression" ||
+			(context.slot.slot === "case_list_filter" &&
+				!context.profile.targets.has("CS"))
 		)
 			return api.bind(nestedIf(cond), context);
 		const bound = cond.args.map((arg) => api.bind(arg, context));

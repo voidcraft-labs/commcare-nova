@@ -480,6 +480,11 @@ deployment ledger, not of the held document), the Search result mode the publish
 which a source still holding no key reads as. A first reading is told none of them. A test builds the input through
 `__tests__/readerInput.ts` and `__tests__/novaExport.ts`, never by hand.
 
+Calculated case columns and device list filters bind HQ's `cond` through the
+nested `if` syntax they publish. This gives repeated equality tests against
+one subject the same `switch` on the first reading and on the re-read.
+Save to Case keeps its own `cond` call.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in
