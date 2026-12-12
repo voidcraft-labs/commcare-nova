@@ -28,6 +28,7 @@ import { isClockKeepingDate } from "./expression/datePattern";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression, RelationStep } from "./expression/types";
 import { formOfField } from "./fieldForm";
+import type { fieldValueType } from "./fieldValueType";
 import {
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -348,13 +349,13 @@ export function captureLinkSavedBy(
 	}
 }
 
-/** A later calculation reads the formatted timestamp as text from a
- * Save to Case row, even when the answer that supplied it held a Date. */
+/** Whether a Save to Case row applies the timestamp formatter. Only
+ * the typed leaves change. A stored value can pass through as it is. */
 export function savesFormattedInstant(
 	write: CaseOperationWrite,
 	calendarDay: Expression | undefined,
 	destination: CasePropertyDataType | undefined,
-	sourceType: CasePropertyDataType | undefined,
+	sourceType: ReturnType<typeof fieldValueType>,
 ): boolean {
 	return (
 		calendarDay === undefined &&

@@ -346,7 +346,11 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   a choice, even through copies of that value. `calculatedSource` checks
   those branches in the slot where the calculation runs. When the export
   wraps a fixed column such as an external ID in its text guard, a later
-  read gets text. An unguarded update keeps its original class.
+  read gets text. The same applies to formatted date and time answers,
+  including those saved through a parent link. A timestamp formatter
+  leaves a copied value of unknown type alone. A raw name, owner or
+  linked case ID also keeps its original class. Each source uses one
+  context so a cycle reaches the checker's existing recursion guard.
   A record Boolean
   literal prints as quoted text, while a Boolean calculation does not.
   Annotating a number as text leaves it unquoted. For a device, the checker

@@ -15,6 +15,7 @@ import {
 import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
 import { recordSlotScope } from "@/lib/agent/authoring/recordRoundTrip";
 import { type BlueprintDoc, calculatedColumn, type Uuid } from "@/lib/domain";
+import type { CaseOperation } from "@/lib/domain/forms";
 import { advancedSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
@@ -393,6 +394,20 @@ const generatedChoice = (property: string) =>
 	withFallback(
 		`case-change-property('save_amount', '${property}', 'absolute')`,
 	);
+const numericNote: Expression = {
+	kind: "call",
+	fn: "number",
+	args: [read(NOTE)],
+};
+const numericSave = {
+	...saveAmount,
+	writes: [{ property: "total", value: numericNote }],
+};
+function afterSave(operation: CaseOperation) {
+	const doc = selectionDoc();
+	doc.forms[FORM].caseOperations?.splice(-1, 0, operation);
+	return selectionCondition(doc);
+}
 
 it("checks what a generated Save to Case property holds even when copied", () => {
 	const withTotal = (value: Expression) => {
@@ -404,17 +419,19 @@ it("checks what a generated Save to Case property holds even when copied", () =>
 			writes: [
 				{ property: "total", value },
 				{ property: "note", value: total },
+				{ property: "observed_at", value: total },
 			],
 		});
 		return selectionCondition(doc);
 	};
 	const text = withTotal(read(NOTE));
-	const number = withTotal({ kind: "call", fn: "number", args: [read(NOTE)] });
+	const number = withTotal(numericNote);
 	const mixedCodes = withTotal(read(MAYBE_CODES));
 	for (const source of [
 		"selected-any(#form/copied_total, '1')",
 		generatedChoice("total"),
 		generatedChoice("note"),
+		generatedChoice("observed_at"),
 		withFallback("#form/copied_total"),
 	]) {
 		expect(text(source), source).toEqual([]);
@@ -425,28 +442,73 @@ it("checks what a generated Save to Case property holds even when copied", () =>
 	}
 });
 
-it("distinguishes a trimmed generated Save to Case rename from a raw number", () => {
-	const rename = (raw: boolean) => {
-		const doc = selectionDoc();
-		doc.forms[FORM].caseOperations?.splice(-1, 0, {
-			...saveAmount,
-			writes: [
+it("distinguishes a generated Save to Case link lookup from a raw target ID", () => {
+	const link = (raw: boolean) =>
+		afterSave({
+			...numericSave,
+			links: [
 				{
-					property: "total",
-					value: { kind: "call", fn: "number", args: [read(NOTE)] },
+					identifier: "parent",
+					targetType: "referral",
+					relationship: "child",
+					target: { kind: "expression", expr: total },
+					...(raw && { keepTargetId: true as const }),
 				},
 			],
+		});
+	const source = withFallback(
+		"case-change-link('save_amount', 'parent', 'absolute')",
+	);
+	expect(link(false)(source)).toEqual([]);
+	expect(link(true)(source)).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+it("checks the generated Save to Case rename and owner calculations independently", () => {
+	const update = (raw: "name" | "owner") =>
+		afterSave({
+			...numericSave,
 			rename: total,
+			owner: total,
 			placement: {
 				kind: "save-to-case",
 				path: ["save_amount"],
-				...(raw && { rawRename: true as const, noRenameGuard: true as const }),
+				...(raw === "name"
+					? { rawRename: true as const, noRenameGuard: true as const }
+					: { nativeOwnerUpdate: { position: 1, raw: true as const } }),
 			},
 		});
-		return selectionCondition(doc)(generatedChoice("case_name"));
-	};
-	expect(rename(false)).toEqual([]);
-	expect(rename(true)).toMatchObject([{ code: "incompatible-values" }]);
+	const rawName = update("name");
+	const rawOwner = update("owner");
+	const name = generatedChoice("case_name");
+	const owner = generatedChoice("owner_id");
+	expect(rawName(name)).toMatchObject([{ code: "incompatible-values" }]);
+	expect(rawName(owner)).toEqual([]);
+	expect(rawOwner(name)).toEqual([]);
+	expect(rawOwner(owner)).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+it("checks the generated Save to Case name and owner on a create", () => {
+	const create = (raw: "name" | "owner") =>
+		afterSave({
+			...numericSave,
+			action: "create",
+			target: { kind: "new" },
+			name: total,
+			owner: total,
+			placement: {
+				kind: "save-to-case",
+				path: ["save_amount"],
+				createScalars: raw === "name" ? { rawName: true } : { rawOwner: true },
+			},
+		});
+	const rawName = create("name");
+	const rawOwner = create("owner");
+	const name = withFallback("case-change-name('save_amount', 'absolute')");
+	const owner = withFallback("case-change-owner('save_amount', 'absolute')");
+	expect(rawName(name)).toMatchObject([{ code: "incompatible-values" }]);
+	expect(rawName(owner)).toEqual([]);
+	expect(rawOwner(name)).toEqual([]);
+	expect(rawOwner(owner)).toMatchObject([{ code: "incompatible-values" }]);
 });
 
 it("accepts a formatted generated Save to Case datetime and refuses a raw date", () => {
@@ -468,6 +530,44 @@ it("accepts a formatted generated Save to Case datetime and refuses a raw date",
 	expect(check(generatedChoice("day"))).toMatchObject([
 		{ code: "incompatible-values" },
 	]);
+});
+
+it("reads a formatted generated Save to Case datetime on a parent and preserves the raw day", () => {
+	const instant = testUuid("visit-instant");
+	const day = testUuid("visit-day");
+	const doc: BlueprintDoc = {
+		...selectionDoc(
+			f({ uuid: instant, kind: "datetime", id: "visit_time" }),
+			f({ uuid: day, kind: "date", id: "visit_day" }),
+		),
+		caseTypes: [
+			{ ...SITE, parent_type: "district" },
+			{ ...SITE, name: "district" },
+			{ name: "referral", properties: [] },
+		],
+	};
+	doc.forms[FORM].caseOperations?.splice(-1, 0, {
+		action: "own",
+		uuid: testUuid("visit-own"),
+		id: "update_district",
+		writes: [
+			{
+				property: "observed_at",
+				via: [{ identifier: "parent" }],
+				value: read(instant),
+			},
+			{ property: "day", via: [{ identifier: "parent" }], value: read(day) },
+		],
+	});
+	const check = selectionCondition(doc);
+	const saved = (property: string) =>
+		check(
+			withFallback(
+				`case-change-property('update_district', '${property}', 'absolute', 'parent')`,
+			),
+		);
+	expect(saved("observed_at")).toEqual([]);
+	expect(saved("day")).toMatchObject([{ code: "incompatible-values" }]);
 });
 
 // Cycle detection runs separately. Type inference must still terminate.
