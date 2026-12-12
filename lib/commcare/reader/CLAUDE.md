@@ -614,6 +614,12 @@ identities, including in the rest of a chain after a numeric comparison.
 For an unwritten property, a device test against a number literal alone
 suggests a number. Leave it as Text if another test needs its exact text
 and no ordering, writer or other position requires a number.
+Keep the links between unwritten properties compared for equality or
+returned by different branches until all record slots have contributed
+their evidence. For example, a list filter can compare `code = 1` and
+`code = backup` while a column tests `code = 'waiting'`. Both properties
+stay Text. An inferred number must not become a requirement on another
+property before the reader has seen the column.
 The same distinction applies when comparing the accepted document with its
 export. Search still refuses conversions that only a device can perform.
 
