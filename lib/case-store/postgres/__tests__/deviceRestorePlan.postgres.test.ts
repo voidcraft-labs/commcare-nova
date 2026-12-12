@@ -998,6 +998,10 @@ for (const edges of [1000, 2000, 3000, 5000]) {
 			console.log(
 				`restore rounds edges=${edges} shape=${shape} held=${restored.rows.length} ms=${result.time} jit=${result.jit} tempBlocks=${result.tempWritten} | ${restoreScans(result.plan, result.description)}`,
 			);
+			// A scan once or twice on a wide restore is fine. Repeating that
+			// scan for every round of the 2,000-edge extension chain read
+			// 3,992,000 rows on each of its three edge scans alone.
+			expect(result.read, result.description).toBeLessThan(100 * edges);
 		}
 	});
 }
