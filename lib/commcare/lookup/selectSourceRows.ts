@@ -587,7 +587,7 @@ function choiceFindingsForTable(
 	for (let index = 0; index < (entries?.count ?? 1); index++) {
 		const entry = entries?.set(index);
 		const population = entry
-			? projectedPopulation(carrier, entry)
+			? projectedPopulation(carrier, table, entry)
 			: answers.kind === "grouped"
 				? answers.population
 				: choicePopulation(doc, carrier, table);

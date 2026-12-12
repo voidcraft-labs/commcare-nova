@@ -16,6 +16,7 @@ import {
 	directExpressionChildren,
 	evaluateSyntaxNode,
 	parseAdmittedXPath,
+	planFixtureComparison,
 	xpathPredicateContext,
 	xpathPredicateTest,
 } from "@/lib/preview/xpath/evaluator";
@@ -98,6 +99,7 @@ const fixtureFunctions = new Set<CallFunction>([
 	"floor",
 	"index-of",
 	"int",
+	"is-selected",
 	"join",
 	"log",
 	"log10",
@@ -140,6 +142,49 @@ export function usesAuthoredPattern(predicate: Expression) {
 		},
 	});
 	return found;
+}
+
+/** Core can profile a leading equality or a selected() call on a
+ * directly indexed child. A list of selected values emits an AND or OR. */
+export function choiceIndexColumn(predicate: Expression) {
+	const operand =
+		predicate.kind === "eq" || predicate.kind === "neq"
+			? predicate.left
+			: predicate.kind === "multi-select-contains" &&
+					predicate.values.length === 1
+				? predicate.values[0]
+				: predicate.kind === "call" && predicate.fn === "is-selected"
+					? predicate.args[1]
+					: undefined;
+	if (operand?.kind !== "term" || operand.term.kind !== "table-column") return;
+	const { columnId } = operand.term;
+	if (typeof columnId === "string") return { ...operand.term, columnId };
+}
+
+export function indexedChoiceOperand(
+	predicate: Expression,
+	table: LookupTableDefinition,
+): boolean {
+	const column = choiceIndexColumn(predicate);
+	if (!column || column.tableId !== table.id) return false;
+	return table.columns.some(
+		(c) => c.id === column.columnId && c.index === "indexed",
+	);
+}
+
+function selectionProbe(
+	predicate: Parameters<typeof evaluateSyntaxNode>[0],
+	source: string,
+) {
+	if (predicate.name !== "Invoke") return;
+	const name = predicate.getChild("FunctionName");
+	const list = predicate.getChild("ArgumentList");
+	if (!name || !list) return;
+	const fn = source.slice(name.from, name.to);
+	if (fn !== "selected" && fn !== "is-selected") return;
+	const [operand, column] = directExpressionChildren(list);
+	if (column?.name !== "NameTest") return;
+	return { operand, column: source.slice(column.from, column.to) };
 }
 
 export function fixtureDeterminesChoices(
@@ -209,6 +254,8 @@ export interface ChoiceFilterSequence {
 	variable: boolean;
 	mayFail: boolean;
 	certainCounts: number[];
+	/** The first predicate that admits at most one candidate, or -1. */
+	singletonStep: number;
 	unsafe: (step: number, clause?: number, length?: number) => boolean;
 	shared: (step: number, clause?: number, length?: number) => boolean;
 }
@@ -347,7 +394,13 @@ export function fixtureChoiceFilter(
 			} else clauses.push(node);
 		}
 		if (predicate.name === "AndExpr") collect(predicate);
-		return { source, predicate, clauses, guardPattern };
+		return {
+			source,
+			predicate,
+			clauses,
+			guardPattern,
+			selection: selectionProbe(predicate, source),
+		};
 	});
 	const counter = steps.map(() => 0);
 	const empty: EvalContext = {
@@ -369,16 +422,75 @@ export function fixtureChoiceFilter(
 			resolveXPathInstance: (id: string) =>
 				resolveFixture(id) ?? entry.resolveXPathInstance?.(id),
 		};
-		let eligible = mode === "filter";
+		const indexed =
+			mode === "filter" ? row.parent()?.indexedFixtureFields : undefined;
+		let consumed = 0;
+		if (indexed?.length) {
+			// StorageBackedTreeRoot collects the operands of the whole
+			// leading index query in the outer context before fetching
+			// any rows. A failed match cannot suppress a later error.
+			const base = new XPathNodeSet([row]);
+			let matches = true;
+			for (const [
+				i,
+				{ source, predicate, guardPattern, selection },
+			] of steps.entries()) {
+				const caller = guardPattern
+					? { ...outer, invokeGeneratedFunction: guardPattern }
+					: outer;
+				const plan = planFixtureComparison(
+					base,
+					true,
+					predicate,
+					source,
+					caller,
+				);
+				const operand =
+					plan?.right ??
+					(selection && indexed.includes(selection.column)
+						? selection.operand
+						: undefined);
+				if (!operand || plan?.fallbackOnInvalidPath) break;
+				// Fixtures only consume the initial equality/inequality
+				// run. After selected(), all steps are also row predicates.
+				const consume = !!plan && consumed === i;
+				if (consume) consumed++;
+				try {
+					const value = unpackXPathRuntimeValue(
+						evaluateSyntaxNode(operand, source, caller),
+					);
+					if ((consume || !plan) && typeof value !== "string")
+						throw new XPathFixtureIndexTypeError();
+					if (matches && consume && plan && !plan.select(value).size)
+						matches = false;
+				} catch (error) {
+					if (!sequence || !unknownFilterOperand(error)) throw error;
+					sequence.mayFail ||=
+						error instanceof WorkerPatternRequired || sequence.unsafe(i);
+					sequence.possible ||= consume || sequence.mayFail;
+					sequence.variable ||= consume;
+				}
+			}
+			if (!matches) return false;
+		}
+		let eligible = mode === "filter" && !indexed?.length;
 		let retries = positionRetries;
 		return steps.every(({ source, predicate, clauses, guardPattern }, i) => {
-			const index = counts[i] ?? 0;
-			counts[i] = index + 1;
-			const minimum = sequence?.certainCounts[i] ?? 0;
-			// A shared form condition keeps the whole sequence or none
-			// of it. Only row-varying uncertainty can alter later ranks.
-			if (sequence && !sequence.variable)
-				sequence.certainCounts[i] = minimum + 1;
+			if (i < consumed) return true;
+			// Different rows may occupy the chosen rank, but they never
+			// survive that step together. Every subsequent predicate sees
+			// its candidate at position one, even across intervening filters.
+			const single =
+				sequence && sequence.singletonStep >= 0 && i > sequence.singletonStep;
+			const index = single ? 0 : (counts[i] ?? 0);
+			const minimum = single ? 0 : (sequence?.certainCounts[i] ?? 0);
+			if (!single) {
+				counts[i] = index + 1;
+				// A shared form condition keeps the whole sequence or none
+				// of it. Only row-varying uncertainty can alter later ranks.
+				if (sequence && !sequence.variable)
+					sequence.certainCounts[i] = minimum + 1;
+			}
 			const caller = guardPattern
 				? { ...outer, invokeGeneratedFunction: guardPattern }
 				: outer;
@@ -389,8 +501,8 @@ export function fixtureChoiceFilter(
 			const unresolved = (error: unknown, clause?: number) => {
 				if (!proof) throw error;
 				if (unknownFilterOperand(error)) {
-					// An indexed comparison runs its right side in the caller
-					// and reads a storage key, not the row's full nodeset.
+					// Only an ordinary row comparison scalarizes both operands.
+					// A plain fixture can batch a leading attribute test.
 					if (!eligible) {
 						try {
 							checkScalarOperands(
@@ -414,18 +526,20 @@ export function fixtureChoiceFilter(
 				proof.variable = true;
 				return true;
 			};
-			try {
-				const batch = batchFixtureComparison(
-					new XPathNodeSet([row]),
-					eligible,
-					predicate,
-					source,
-					caller,
-				);
-				if (batch) return batch.size !== 0;
-				eligible = false;
-			} catch (error) {
-				return unresolved(error);
+			if (eligible) {
+				try {
+					const batch = batchFixtureComparison(
+						new XPathNodeSet([row]),
+						true,
+						predicate,
+						source,
+						caller,
+					);
+					if (batch) return batch.size !== 0;
+					eligible = false;
+				} catch (error) {
+					return unresolved(error);
+				}
 			}
 			const evaluate = () => {
 				if (proof && clauses.length)

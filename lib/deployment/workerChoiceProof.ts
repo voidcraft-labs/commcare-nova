@@ -860,7 +860,7 @@ async function checkWorkerChoicePass(
 			(planned && planned !== "limit"
 				? planned
 				: entries
-					? projectedPopulation(carrier, entries.status)
+					? projectedPopulation(carrier, table, entries.status)
 					: choicePopulation(doc, carrier, table));
 		const membership = prepareWorkerMembership(population, table);
 		const retryFilter = (error: unknown): never => {
@@ -926,7 +926,13 @@ async function checkWorkerChoicePass(
 					options.projectionFixtures,
 				);
 			const filterNode =
-				staticFilter && streamedFixtureNode(table, carrier.predicates);
+				staticFilter &&
+				streamedFixtureNode(
+					table,
+					population.kind === "fixture-filter"
+						? population.predicates
+						: carrier.predicates,
+				);
 			const fixtureFilter =
 				staticFilter && filterNode
 					? async (
@@ -1121,10 +1127,9 @@ async function checkWorkerChoicePass(
 					| undefined;
 				// A static prefix has one ordinal per row, even if several
 				// assignments project different labels or saved values.
-				const prefixes = new Map<
-					ChoicePopulation,
-					ChoiceMembership | undefined
-				>();
+				// The one prefix may also reject. Await its same result for
+				// every assignment, qualifying the refusal by that answer.
+				let prefix: Promise<ChoiceMembership | undefined> | undefined;
 				for (let assignment = 0; assignment < count; assignment++) {
 					const result = sequence?.result(position - 1, assignment);
 					const uncertainFilter = (result ?? 0) & FILTER_POSSIBLE;
@@ -1154,14 +1159,14 @@ async function checkWorkerChoicePass(
 										selector.population.uncheckedPattern &&
 										selector.fixtureFilter
 									) {
-										if (!prefixes.has(selector.population)) {
-											prefixes.set(selector.population, undefined);
-											prefixes.set(
-												selector.population,
-												await selector.fixtureFilter(row, template),
-											);
+										// A finite pass has just one owner. Ordinary
+										// owners share a pass but no assignments.
+										if (entries) {
+											prefix ??= selector.fixtureFilter(row, template);
+											membership = await prefix;
+										} else {
+											membership = await selector.fixtureFilter(row, template);
 										}
-										membership = prefixes.get(selector.population);
 										if (membership)
 											rowIssue(
 												owner,

@@ -45,9 +45,11 @@ import {
 import {
 	authoredPattern,
 	type ChoiceFilterSequence,
+	choiceIndexColumn,
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
 	fixtureFilterRefused,
+	indexedChoiceOperand,
 	usesAuthoredPattern,
 } from "./choiceFixtureSelection";
 import type { ChoiceProjectionFixtures } from "./choiceProjection";
@@ -305,9 +307,11 @@ export function choiceFilterFallback(
  * uniqueness but cannot prove that an authored pattern will succeed. */
 function uncheckedFilter(
 	carrier: LookupOptionsSourceCarrier,
-	limit = false,
+	table: LookupTableDefinition,
+	visibility?: "limit" | "unverified",
 ): ChoicePopulation {
 	const pattern = carrier.predicates.some(usesAuthoredPattern);
+	const qualification = visibility ? uncertainVisibility(visibility) : {};
 	// Even when no closed answer domain exists, earlier predicate steps
 	// run in the fixture's own context. A step after the first unresolved
 	// one cannot be moved forward: its position and reachability can change.
@@ -318,28 +322,39 @@ function uncheckedFilter(
 				break;
 			prefix.push(predicate);
 		}
-		if (prefix.length && prefix.length < carrier.predicates.length)
+		// Core collects the entire initial index query before retrieving
+		// rows. An empty match cannot guard a later operand in that batch.
+		const next = carrier.predicates[prefix.length];
+		if (
+			prefix.length &&
+			next &&
+			!(
+				indexedChoiceOperand(next, table) &&
+				prefix.every((step) => indexedChoiceOperand(step, table))
+			)
+		)
 			return {
 				kind: "fixture-filter",
 				predicates: prefix,
 				uncheckedPattern: true,
 				widenedResult: true,
-				...(limit && { answerCombinations: true }),
+				...qualification,
 			};
 	}
 	return {
 		kind: "during-entry",
-		...(limit && { answerCombinations: true }),
+		...qualification,
 		...(pattern && { mayFail: true }),
 	};
 }
 
 export function projectedPopulation(
 	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
 	entry: Pick<ChoiceFormEntry, "possibleOnly" | "skipFilter">,
 ): ChoicePopulation {
 	if (entry.skipFilter)
-		return uncheckedFilter(carrier, entry.possibleOnly === "limit");
+		return uncheckedFilter(carrier, table, entry.possibleOnly);
 	return {
 		kind: "fixture-filter",
 		predicates: carrier.predicates,
@@ -838,7 +853,7 @@ export function choicePopulation(
 				kind: "fixture-filter",
 				predicates: carrier.predicates,
 			});
-		return uncheckedFilter(carrier);
+		return uncheckedFilter(carrier, table);
 	}
 	return conditions.length
 		? gatedFiltered(doc, carrier, conditions, limitedAnswer)
@@ -1171,13 +1186,22 @@ export function projectedChoiceAnswers(
 		const field = doc.fields[id];
 		if (
 			!field ||
-			(!projected.size && "validate" in field && field.validate) ||
 			facts?.get(id)?.repeats.length !== 0 ||
 			refs.some((t) => t.kind === "field" && (t.filters || t.role))
 		)
 			return { kind: "unlisted" };
 		let values: readonly string[];
-		if (field.kind === "hidden") {
+		if (!projected.size && "validate" in field && field.validate) {
+			if (
+				!patternFilter ||
+				(field.kind !== "text" && field.kind !== "single_select")
+			)
+				return { kind: "unlisted" };
+			// The constraint supplies no list of answers. An unknown value
+			// still lets us evaluate the worker's guards in order.
+			values = [""];
+			unresolved.add(id);
+		} else if (field.kind === "hidden") {
 			values = [];
 		} else if (field.kind === "text" && refs.every((t) => comparisons.has(t))) {
 			const listed = new Set(refs.flatMap((t) => comparisons.get(t) ?? []));
@@ -1422,7 +1446,7 @@ export function prepareProjectedChoices(
 			typeof value.term.value === "number";
 		return at(test.left, test.right) || at(test.right, test.left);
 	}
-	const singleton = predicates.some(
+	const singletonStep = predicates.findIndex(
 		(predicate) =>
 			requiresPosition(predicate) ||
 			(predicate.kind === "term" &&
@@ -1515,6 +1539,7 @@ export function prepareProjectedChoices(
 						variable: false,
 						mayFail: false,
 						certainCounts: [],
+						singletonStep,
 						unsafe,
 						shared,
 					},
@@ -1561,7 +1586,7 @@ export function prepareProjectedChoices(
 		count,
 		entry,
 		status,
-		singleton,
+		singleton: singletonStep >= 0,
 		scan: matches ? scan : undefined,
 		fallback() {
 			fallback ??= choicePopulation(doc, carrier, table, "uncertain");
@@ -2066,14 +2091,8 @@ export function possibleChoiceFixtures(
 			const step = carrier.source.filter
 				? simplifyForEmission(predicate)
 				: predicate;
-			if (
-				(step.kind !== "eq" && step.kind !== "neq") ||
-				step.left.kind !== "term" ||
-				step.left.term.kind !== "table-column" ||
-				typeof step.left.term.columnId !== "string"
-			)
-				break;
-			const columnId = step.left.term.columnId;
+			const columnId = choiceIndexColumn(step)?.columnId;
+			if (typeof columnId !== "string") break;
 			const name = unknownIds.get(columnId);
 			if (name) needed.add(name);
 			else if (

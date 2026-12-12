@@ -1103,8 +1103,10 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			},
 			literal("y"),
 		);
-		query.where = [term(literal(4)), pattern];
+		query.where = [and(eq(literal("no"), literal("yes")), pattern)];
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		query.where = [term(literal(4)), pattern];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
 		query.where = [term(literal(2)), pattern];
 		const second = await verdicts({ ...doc }, table, source);
 		expect(second).toMatchObject(unverified);
@@ -1113,6 +1115,52 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				role: "filter",
 				offendingRowPositions: "2",
 			});
+	});
+
+	it("keeps a failed prefix for every answer that can display the question", async () => {
+		const { doc, table, rows } = aliases(undefined, "label");
+		const language = doc.fields[testUuid("unlisted-language")];
+		const village = Object.values(doc.fields).find(
+			(field) => field.id === "village",
+		);
+		if (
+			language.kind !== "single_select" ||
+			language.optionsSource.kind !== "inline" ||
+			village?.kind !== "single_select" ||
+			village.optionsSource.kind !== "query" ||
+			village.optionsSource.rows.kind !== "table-rows"
+		)
+			throw new Error("Missing the village query.");
+		language.optionsSource.options[0].value = "it";
+		const upper: Expression = {
+			kind: "call",
+			fn: "upper-case",
+			args: [term(formField(language.uuid))],
+		};
+		village.relevant = eq(upper, literal("FR"));
+		village.optionsSource.rows.where = [
+			eq(tableColumn(table.id, table.columns[1].id), literal("C")),
+			eq(
+				{
+					kind: "call",
+					fn: "replace",
+					args: [term(literal("x")), term(literal("x")), term(literal("y"))],
+				},
+				literal("y"),
+			),
+			eq({ kind: "today" }, { kind: "today" }),
+		];
+		const result = await verdicts(doc, table, rows);
+		expect(result.ordinary).toEqual([
+			...unverified.ordinary,
+			["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined],
+		]);
+		expect(result.streamed).toEqual([
+			...unverified.streamed,
+			"invalid-filter-path",
+		]);
+		village.relevant = eq(upper, literal("IT"));
+		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(unverified);
 	});
 
 	it("reports a free-text pattern only on rows that reach it", async () => {
@@ -1321,7 +1369,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	});
 
 	it("keeps alternatives for a single explicit position from colliding", async () => {
-		const { doc, table, source, query, answer, device, district } =
+		const { doc, table, source, query, answer, device, district, code } =
 			localizedFilter(["X", "X", "X"]);
 		const italian = eq(answer, literal("it"));
 		const prefix = [
@@ -1346,6 +1394,52 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			ordinary: [...duplicateValue.ordinary, ...unverified.ordinary],
 			streamed: [...duplicateValue.streamed, ...unverified.streamed],
 		});
+		// Either row 2 or row 3 can be second. After selecting that one
+		// row, every later predicate sees it at position one.
+		source[2].values[code.id] = "";
+		const first = term(literal(1));
+		const second = term(literal(2));
+		const isFirst = eq(position, literal(1));
+		const isSecond = eq(position, literal(2));
+		const reversed = and(italian, eq(literal(2), position));
+		const compare = eq(
+			tableColumn(table.id, table.columns[1].id),
+			literal("C"),
+		);
+		for (const steps of [
+			[second, second],
+			[isSecond, isSecond],
+			[reversed, italian, second],
+			[second, and(isSecond, compare)],
+			[isSecond, italian, ifExpr(isSecond, compare, isSecond)],
+		]) {
+			query.where = [...prefix, ...steps];
+			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		}
+		for (const steps of [
+			[second, first],
+			[isSecond, italian, isFirst],
+			[reversed, ifExpr(isFirst, italian, compare), first],
+		]) {
+			query.where = [...prefix, ...steps];
+			const blank = await verdicts({ ...doc }, table, source);
+			expect(blank).toMatchObject(unverified);
+			for (const details of [blank.details[0], blank.workerDetails[0]])
+				expect(details).toMatchObject({
+					columnId: code.id,
+					offendingRowPositions: "3",
+				});
+		}
+		// A later unreachable position cannot hide a failed scalar read
+		// on the candidate that reached the preceding filter.
+		query.where = [...prefix, second, compare, second];
+		const failed = await verdicts({ ...doc }, table, source);
+		expect(failed).toMatchObject(unverified);
+		for (const details of [failed.details[0], failed.workerDetails[0]])
+			expect(details).toMatchObject({
+				role: "filter",
+				offendingRowPositions: "2,3",
+			});
 	});
 
 	it("bounds work across a wide rank interval without hiding a possible failure", async () => {
@@ -1397,6 +1491,99 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			}),
 		);
 		expect(meter.byKind.visit).toBeLessThan(count * 16);
+	});
+
+	it.each(["finite", "constrained"])(
+		"checks every leading indexed operand before an empty match can discard rows (%s)",
+		async (domain) => {
+			const { doc, table, source, query, answer, code } =
+				domain === "finite"
+					? localizedFilter(["X", "Y", "Z"])
+					: constrainedChoices();
+			code.index = "indexed";
+			const key = tableColumn(table.id, code.id);
+			const missing = eq(key, literal("missing"));
+			// For example, "[[[[" is four characters but not a valid Java pattern.
+			const replacement: Expression = {
+				kind: "call",
+				fn: "replace",
+				args: [term(literal("x")), term(answer), term(literal("y"))],
+			};
+			const byAnswer = eq(key, replacement);
+			for (const last of [byAnswer, neq(key, replacement)]) {
+				query.where = [missing, last];
+				const result = await verdicts({ ...doc }, table, source);
+				expect(result).toMatchObject(unverified);
+				for (const details of [result.details[0], result.workerDetails[0]])
+					expect(details).toMatchObject({
+						role: "filter",
+						offendingRowPositions: "1,2,3",
+					});
+			}
+			// An ordinal or unindexed condition ends the storage query.
+			const ordinary = eq(
+				tableColumn(table.id, table.columns[2].id),
+				literal("missing"),
+			);
+			for (const before of [
+				[missing, term(literal(1))],
+				[missing, ordinary],
+				[ordinary],
+				[term(literal(4))],
+			]) {
+				query.where = [...before, byAnswer];
+				expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+			}
+			delete code.index;
+			query.where = [missing, byAnswer];
+			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		},
+	);
+
+	it("keeps indexed selection probes eager and evaluates their matches per row", async () => {
+		const { doc, table, source, query, answer, code } = localizedFilter([
+			"X",
+			"Y",
+			"Z",
+		]);
+		code.index = "indexed";
+		const key = tableColumn(table.id, code.id);
+		const missing = eq(key, literal("missing"));
+		const invalid = eq(key, {
+			kind: "call",
+			fn: "selected-at",
+			args: [term(answer), term(literal(1))],
+		});
+		const selected: Expression = {
+			kind: "multi-select-contains",
+			property: term(answer),
+			values: [term(key)],
+			quantifier: "any",
+		};
+		const alias: Expression = {
+			kind: "call",
+			fn: "is-selected",
+			args: [term(answer), term(key)],
+		};
+		for (const before of [[missing], [missing, selected], [missing, alias]]) {
+			query.where = [...before, invalid];
+			const result = await verdicts({ ...doc }, table, source);
+			expect(result).toMatchObject({
+				ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
+				streamed: ["invalid-filter-path"],
+			});
+			for (const details of [result.details[0], result.workerDetails[0]])
+				expect(details).toMatchObject({
+					role: "filter",
+					offendingRowPositions: "1,2,3",
+				});
+		}
+		// The fixture cannot consume a selected() profile. Its normal
+		// row test still excludes all three codes before the invalid read.
+		for (const guard of [selected, alias]) {
+			query.where = [guard, term(literal(1)), invalid];
+			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		}
 	});
 
 	it.each(["search", "repeat"])(
