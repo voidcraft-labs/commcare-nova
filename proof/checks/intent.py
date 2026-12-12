@@ -1774,6 +1774,12 @@ def value_differences(document, records) -> list:
             part = {"A": "a", "B": "b", "B-edit": "b_edit"}[entry["export"]]
             record = held.part(part)
             if record is None:
+                # An explicit creation refusal ends the observation at A.
+                # The bar reports import@A. No later publish could run.
+                original = held.part("a") or {}
+                if (part != "a" and original.get("state") is None
+                        and (original.get("create") or {}).get("refused") is not None):
+                    continue
                 raise CorpusLayoutError(f"Missing {entry['export']} observation for {document.id} under {configuration}.")
             state = record.get("state")
             build = outcome_from_record(state["build"], blobs, entry["export"]) if state else None

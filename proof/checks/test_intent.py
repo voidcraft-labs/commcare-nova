@@ -1400,6 +1400,15 @@ def test_each_expectation_runs_where_its_export_is_under_its_configuration(tmp_p
     held.a = nothing
     assert _found(intent.value_differences(document, records)) == [changed]
 
+    # B can be absent only when HQ refused to create the app for that
+    # configuration. Losing B after a successful A must fail the check.
+    maximum = records.configurations["maximum"]
+    maximum.b = None
+    with pytest.raises(CorpusLayoutError, match="Missing B observation"):
+        intent.value_differences(document, records)
+    maximum.a = {"create": {"refused": "HQ refused the import", "lookups": []}}
+    assert intent.value_differences(document, records) == []
+
 
 def test_an_expectation_cores_evaluate_raises_on_is_named_with_what_core_said(tmp_path, core_runner):
     """Where Core's evaluate raises on an expectation's request (here a form whose calculate calls a function
