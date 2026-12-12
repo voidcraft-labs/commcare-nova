@@ -820,7 +820,10 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 	});
 
 	it("keeps a split case predicate bound to the case type it tests", () => {
-		const doc = visits({ households: true });
+		// This second type supplies query rows but has no registration form.
+		const doc = produce(visits(), (draft) => {
+			draft.caseTypes?.push({ name: "household", properties: [] });
+		});
 		const condition = (relevant: Expression): Mutation => ({
 			kind: "updateField",
 			uuid: id(NOTE),
