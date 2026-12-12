@@ -1867,12 +1867,9 @@ export class FormEngine {
 	): boolean {
 		const displayed = this.store.getState()[path]?.choices;
 		if (positions)
-			return !this.webPositionsMatch(
-				path,
-				value,
-				positions,
+			return !this.webPositionsMatch(path, value, positions, [
 				refreshed ?? displayed,
-			);
+			]);
 		if (!refreshed || !displayed) return false;
 		const codes = this.webChoiceCodes(path, value);
 		if (!codes) return false;
@@ -1889,16 +1886,19 @@ export class FormEngine {
 		path: string,
 		value: string,
 		positions: readonly number[],
-		choices: readonly LookupChoice[] | undefined,
+		lists: Iterable<readonly LookupChoice[] | undefined>,
 	): boolean {
 		const codes = this.webChoiceCodes(path, value);
-		return (
-			codes !== undefined &&
-			choices !== undefined &&
-			positions.length > 0 &&
-			positions.length === codes.length &&
-			codes.every((code, i) => choices[positions[i]]?.value === code)
-		);
+		if (!codes || !positions.length || positions.length !== codes.length)
+			return false;
+		// All the checked rows must have appeared together in one list.
+		for (const choices of lists)
+			if (
+				choices &&
+				codes.every((code, i) => choices[positions[i]]?.value === code)
+			)
+				return true;
+		return false;
 	}
 
 	private webChoiceCodes(path: string, value: string) {
@@ -2109,7 +2109,14 @@ export class FormEngine {
 		if (current === undefined || current === DEFAULT_ENGINE_STATE) return false;
 		if (
 			choicePositions &&
-			!this.webPositionsMatch(path, typed, choicePositions, current.choices)
+			!this.webPositionsMatch(
+				path,
+				typed,
+				choicePositions,
+				this.replayShownSinceAnswers
+					? (this.replayShownSinceAnswers.choices.get(path) ?? [])
+					: [current.choices],
+			)
 		)
 			return false;
 		/* A Text question with a number keypad plays the platform's keypad:
@@ -4677,11 +4684,12 @@ export class FormEngine {
 		return this.createEvalContext(path, state);
 	}
 
-	/** During a replay, the questions shown since the previous answers action
-	 * began (`replayWorkerAction`). */
-	private replayShownSinceAnswers = {
-		worker: new Set<string>(),
-		visible: new Set<string>(),
+	/** During a replay, the questions and case choices shown since the
+	 * previous answers action began (`replayWorkerAction`). */
+	private replayShownSinceAnswers?: {
+		worker: Set<string>;
+		visible: Set<string>;
+		choices: Map<string, Set<readonly LookupChoice[]>>;
 	};
 
 	async replayWorkerAction(
@@ -4700,31 +4708,33 @@ export class FormEngine {
 		 * no longer relevant (`FormEntryController::answerQuestion` checks no
 		 * relevance). What the worker could see is every state from the start
 		 * of the previous answers action through the start of this one. */
-		const shownNow = {
-			worker: this.workerRelevantPaths(),
-			visible: this.effectivelyVisiblePaths(),
+		this.replayShownSinceAnswers ??= {
+			worker: new Set<string>(),
+			visible: new Set<string>(),
+			choices: new Map<string, Set<readonly LookupChoice[]>>(),
 		};
-		const shownBefore = this.replayShownSinceAnswers;
-		if (action.kind === "answers")
-			this.replayShownSinceAnswers = {
-				worker: new Set(shownNow.worker),
-				visible: new Set(shownNow.visible),
-			};
-		else {
-			for (const path of shownNow.worker) shownBefore.worker.add(path);
-			for (const path of shownNow.visible) shownBefore.visible.add(path);
+		const shown = this.replayShownSinceAnswers;
+		const worker = this.workerRelevantPaths();
+		const visible = this.effectivelyVisiblePaths();
+		const currentChoices = new Map<string, Set<readonly LookupChoice[]>>();
+		for (const path of visible) shown.visible.add(path);
+		// Web Apps captures the positions before queuing the request. Keep
+		// the immutable lists from the same interval as the visible questions.
+		// The fresh request still resolves each submitted position separately.
+		const state = this.store.getState();
+		for (const path of worker) {
+			shown.worker.add(path);
+			const choices = state[path]?.choices;
+			if (!choices?.length || !this.webCaseChoiceField(path)) continue;
+			const previous = shown.choices.get(path);
+			if (previous) previous.add(choices);
+			else shown.choices.set(path, new Set([choices]));
+			if (action.kind === "answers")
+				currentChoices.set(path, new Set([choices]));
 		}
 		switch (action.kind) {
 			case "answers": {
 				const changed: string[] = [];
-				const workerPaths = new Set([
-					...shownBefore.worker,
-					...shownNow.worker,
-				]);
-				const visiblePaths = new Set([
-					...shownBefore.visible,
-					...shownNow.visible,
-				]);
 				for (const encoded of action.answers) {
 					const decoded = decodeWorkerAnswer(
 						this.workerHistoryInputs.get(encoded.path),
@@ -4735,14 +4745,14 @@ export class FormEngine {
 					this.workerHistoryInputs.set(path, value);
 					const field = this.findField(path);
 					const launch =
-						androidApp === undefined || !visiblePaths.has(androidApp)
+						androidApp === undefined || !shown.visible.has(androidApp)
 							? undefined
 							: this.androidAppDefinitionAt(androidApp);
 					if (
 						!field ||
 						(launch === undefined
 							? androidApp !== undefined ||
-								!workerPaths.has(path) ||
+								!shown.worker.has(path) ||
 								!fieldHasWorkerControl(field.kind) ||
 								isContainer(field)
 							: path !== androidApp &&
@@ -4752,6 +4762,11 @@ export class FormEngine {
 						throw invalidAction();
 					changed.push(path);
 				}
+				this.replayShownSinceAnswers = {
+					worker: new Set(worker),
+					visible: new Set(visible),
+					choices: currentChoices,
+				};
 				await this.settleValueChangesAsync(changed, evaluate);
 				return;
 			}

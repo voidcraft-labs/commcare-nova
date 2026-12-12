@@ -93,7 +93,7 @@ export function SelectMultiField({
 		onChange,
 		byLabel,
 		!isEditMode &&
-			platform === "web-apps" &&
+			rules.recalculation === "every-request" &&
 			usesWebCaseChoices(field.optionsSource),
 	);
 	const selected = new Set(value ? value.split(" ") : []);

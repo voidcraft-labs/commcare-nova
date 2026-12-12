@@ -40,8 +40,8 @@ export function choiceWidgetAnswer(
 		.join(" ");
 }
 
-/** Held codes resolve to the first matching row. Only an explicit selection
- * of a later match needs its positions recorded alongside those codes. */
+/** Web Apps sends positions from the list the worker saw. Even a unique
+ * code can move while an earlier answer is still being processed. */
 export function caseChoicePositions(
 	rows: readonly LookupChoice[],
 	chosen: readonly LookupChoice[],
@@ -49,21 +49,15 @@ export function caseChoicePositions(
 ): number[] | undefined {
 	const submitted = submittedRows(rows, chosen, byLabel);
 	const index = new Map<LookupChoice, number>();
-	const first = new Map<string, number>();
-	for (const [i, row] of rows.entries()) {
-		index.set(row, i);
-		if (!first.has(row.value)) first.set(row.value, i);
-	}
+	for (const [i, row] of rows.entries()) index.set(row, i);
 	const positions: number[] = [];
-	let needed = false;
 	for (const row of submitted) {
 		if (!row) return;
 		const i = index.get(row);
 		if (i === undefined) return;
-		if (first.get(row.value) !== i) needed = true;
 		positions.push(i);
 	}
-	return needed ? positions : undefined;
+	return positions;
 }
 
 /** Web Apps checkboxes keep the checked labels in click order. Two checkboxes
