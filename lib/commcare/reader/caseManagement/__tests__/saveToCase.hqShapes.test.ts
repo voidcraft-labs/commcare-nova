@@ -37,6 +37,15 @@ import { appendChild } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	acceptanceInput,
+	readingInput,
+} from "@/lib/deployment/reading/__tests__/acceptanceInput";
+import {
+	servedSource,
+	unsummarized,
+} from "@/lib/deployment/reading/__tests__/servedReading";
+import { acceptReading } from "@/lib/deployment/reading/acceptance";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
 import { saveToCaseShapesApp } from "@/proof/targeted/documents/saveToCaseShapes";
@@ -148,20 +157,22 @@ function writtenByTheBuilder(
 	};
 }
 
+function blockBind(document: ReturnType<typeof parseXml>, nodeset: string) {
+	const bind = elementsOf(document).find(
+		(one) => one.name === "bind" && one.attribs.nodeset?.endsWith(nodeset),
+	);
+	if (bind === undefined)
+		throw new Error(`The form's source has no bind on ${nodeset}.`);
+	return bind.attribs;
+}
+
 /** The value's bind of the one form of an export. */
 function valueBind(
 	body: Record<string, unknown>,
 	nodeset = UPDATE,
 ): Record<string, string> {
 	const [xml] = Object.values(body._attachments as Record<string, string>);
-	const bind = elementsOf(
-		parseXml(xml as string) as { children?: unknown[] },
-	).find(
-		(one) => one.name === "bind" && one.attribs.nodeset?.endsWith(nodeset),
-	);
-	if (bind === undefined)
-		throw new Error("The export has no bind on the block's value.");
-	return bind.attribs;
+	return blockBind(parseXml(xml as string), nodeset);
 }
 
 async function readBody(doc: BlueprintDoc, body: Record<string, unknown>) {
@@ -223,13 +234,7 @@ it.each([
 		const storedBody = exportedBody(doc, {
 			xml(source) {
 				const xml = parseXml(source);
-				const bind = elementsOf(xml as { children?: unknown[] }).find(
-					(node) =>
-						node.name === "bind" && node.attribs.nodeset?.endsWith(NAME),
-				);
-				if (bind === undefined)
-					throw new Error("The form has no case name bind.");
-				bind.attribs.calculate = calculate;
+				blockBind(xml, NAME).calculate = calculate;
 				return serializeXml(xml);
 			},
 		});
@@ -251,6 +256,132 @@ it.each([
 		);
 	},
 );
+
+type AnswerKind = "text" | "single_select" | "int";
+
+/** Start with HQ's calculation on a property row, before Nova has assigned
+ *  identities or inferred a type for the saved property. */
+async function calculatedWrite(kind: AnswerKind, calculate: string) {
+	const selection = f({
+		kind,
+		id: "selection",
+		...(kind === "single_select" && {
+			options: [
+				{ value: "1", label: "One" },
+				{ value: "2", label: "Two" },
+			],
+		}),
+	});
+	const name = f({ kind: "text", uuid: id("k"), id: "k", label: "Name" });
+	const doc = buildDoc(
+		{
+			caseTypes: [
+				{
+					name: "clinic",
+					properties: [{ name: "clinic_name", label: "Clinic name" }],
+				},
+			],
+			modules: [
+				{
+					name: "Survey",
+					forms: [
+						{
+							uuid: FORM,
+							name: "Survey",
+							type: "survey",
+							fields: [name, selection],
+						},
+					],
+				},
+			],
+		},
+		(built) => {
+			const form = built.forms[FORM];
+			if (form === undefined) throw new Error("Missing survey.");
+			form.caseOperations = [
+				{
+					uuid: MAKE,
+					id: "make_clinic",
+					action: "create",
+					caseType: "clinic",
+					target: { kind: "new" },
+					name: term(formField(id("k"))),
+					writes: [
+						{ property: "clinic_name", value: term(formField(id("k"))) },
+					],
+				},
+			];
+		},
+	);
+	const source = await servedSource(doc, (xml) => {
+		const document = parseXml(xml);
+		blockBind(document, UPDATE).calculate = calculate;
+		return serializeXml(document);
+	});
+	return readingInput(source, unsummarized(source));
+}
+
+describe("a Save to Case calculation that tests one answer repeatedly", () => {
+	const numeric =
+		"if(/data/selection = 1, 'A', if(/data/selection = 2, 'B', 'C'))";
+	const quoted =
+		"if(/data/selection = '1', 'A', if(/data/selection = '2', 'B', 'C'))";
+
+	it.each<[AnswerKind, string, "if" | "switch"]>([
+		["text", numeric, "if"],
+		["single_select", numeric, "if"],
+		["int", quoted, "if"],
+		[
+			"text",
+			"if(/data/selection = '1', 'A', if(/data/selection = 2, 'B', 'C'))",
+			"if",
+		],
+		[
+			"int",
+			"if(/data/selection = '1', 'A', if(/data/selection = 2, 'B', if(/data/selection = 3, 'C', 'D')))",
+			"if",
+		],
+		["text", quoted, "switch"],
+	])(
+		"accepts and preserves a %s answer in %s",
+		async (kind, calculate, expected) => {
+			const reader = await calculatedWrite(kind, calculate);
+			const first = readHqApp(reader);
+			expect(first.defects).toEqual([]);
+			if (first.kind !== "read")
+				throw new Error(JSON.stringify(first.findings));
+
+			// Acceptance rebuilds the document and reads its export back under the
+			// original identities. The wire also has to retain each literal's type.
+			const accepted = acceptReading(acceptanceInput(reader, first));
+			if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
+			const doc = accepted.declarations.find((one) => one.preselected)?.doc;
+			if (!doc) throw new Error("No accepted document.");
+			const [form] = Object.values(doc.forms);
+			expect(form?.caseOperations?.[0]?.writes).toMatchObject([
+				{ property: "clinic_name", value: { kind: expected } },
+			]);
+			expect(valueBind(exportedBody(doc)).calculate).toBe(calculate);
+		},
+	);
+
+	it("still refuses a Whole Number compared with '01'", async () => {
+		const result = readHqApp(
+			await calculatedWrite(
+				"int",
+				"if(/data/selection = '1', 'A', if(/data/selection = '01', 'B', 'C'))",
+			),
+		);
+		expect(result.defects).toEqual([]);
+		const findings = result.kind === "account" ? result.findings : [];
+		expect(findings).toMatchObject([
+			{
+				code: "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+				detail: { reason: "incompatible-values" },
+			},
+		]);
+	});
+});
 
 describe("a Save to Case block the form builder wrote inside a repeat", () => {
 	it("reads a value read by its absolute path into the same repeat as the block's own read", async () => {

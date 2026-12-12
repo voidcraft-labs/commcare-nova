@@ -110,6 +110,11 @@ calculations, case list filters and search filters. It keeps the questions, case
 properties and tables they name as links, so renaming one later updates every
 expression that reads it.
 
+When a calculation checks the same answer against several numbers, Nova
+keeps the way CommCare compares each value. For example, if a Save to Case
+calculation compares the text answer `01` with the number `1`, they match.
+If it compares that answer with the text `'1'`, they differ.
+
 A form can read a calculated repeat count or use a wildcard to read the
 questions in a group. Nova keeps those calculations and the order they read.
 If a worker enters a smaller repeat count after opening rows, Preview and

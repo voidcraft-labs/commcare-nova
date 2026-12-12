@@ -36,7 +36,11 @@ import {
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
 import { isSearchPromptDeviceExpression } from "@/lib/domain/expression/profiles";
-import { literalShape } from "@/lib/domain/expression/ruleSets";
+import {
+	coercedEquality,
+	literalShape,
+	literalType,
+} from "@/lib/domain/expression/ruleSets";
 import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import {
 	type ComparisonKind,
@@ -2010,13 +2014,13 @@ function instantOperandProposal(
 		if (chain !== undefined) {
 			// A record `switch` prints its cases' tests as written and each
 			// result as an operand text, as `if` does. As in switchFold,
-			// bare date equalities need their own comparison nodes.
+			// bare dates and numeric conversions need their own comparisons.
 			const on = api.bind(chain.subject, context);
 			const tests = chain.tests.map((test) => ({
 				when: caseLiteral(test.value, on, context),
 				result: test.then,
 			}));
-			if (!tests.some((test) => holdsBareEquality(on, test.when, context))) {
+			if (!tests.some((test) => needsSeparateTest(on, test.when, context))) {
 				const [head, ...rest] = tests.map(
 					(test): SwitchCase => ({
 						when: test.when,
@@ -2497,6 +2501,28 @@ function holdsBareEquality(
 	);
 }
 
+/** A record equality can compare a Text answer with a number or a whole
+ * number with its canonical text. A switch requires matching types. Keep
+ * the original tests so each comparison keeps its own conversion. A
+ * membership already checks each of its values as an equality. */
+function needsSeparateTest(
+	on: Expression,
+	when: SwitchCase["when"],
+	context: ExpressionContext,
+): boolean {
+	if (holdsBareEquality(on, when, context)) return true;
+	if (when.kind !== "literal") return false;
+	const type = scalarDataType(typeOf(on, context)?.data);
+	if (type === undefined) return false;
+	const subject = termOf(on);
+	return (
+		coercedEquality(
+			subject?.kind === "literal" ? { type, literal: subject } : { type },
+			{ type: literalType(when), literal: when },
+		) !== undefined
+	);
+}
+
 const inFold: Fold = {
 	id: "in",
 	ruleSets: ["record"],
@@ -2948,7 +2974,7 @@ const switchFold: Fold = {
 		if (head === undefined) return undefined;
 		if (
 			lowered === undefined &&
-			cases.some((test) => holdsBareEquality(on, test.when, context))
+			cases.some((test) => needsSeparateTest(on, test.when, context))
 		)
 			return undefined;
 		return api.remember(

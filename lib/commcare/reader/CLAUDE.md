@@ -568,6 +568,15 @@ those places (`coerced-instant-literal`). A search's condition prints as CSQL, w
 shape (`coerced-literal-type`). Form logic holds no typed literal: the checker refuses one
 (`literal-not-spellable`).
 
+**Repeated comparisons in a condition.** A chain of `if` values that compares
+the same subject to literals can read as a `switch` only where each test
+keeps its meaning. A Text or single-choice answer compared with a number,
+or a whole number compared with its canonical text, relies on the conversion
+of that individual equality. Keep those comparisons in the original branches,
+including inside a lowered moment. A membership already checks each equality.
+The same distinction applies when comparing the accepted document with its
+export. Search still refuses conversions that only a device can perform.
+
 **What a lowered comparison reads back as.** A comparison a device lowers to microseconds prints
 each leaf of each side, through any nesting of `if`, `coalesce`, `switch` and `datetime-coerce`, by
 one function, `lib/domain/expression/instantOperand.ts::instantLeafSpelling`: the emitter prints the

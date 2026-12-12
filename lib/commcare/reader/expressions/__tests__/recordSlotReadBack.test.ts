@@ -51,6 +51,7 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { type Expression, prop, term } from "@/lib/domain/expression";
+import { eq, ifExpr, literal } from "@/lib/domain/expression/builders";
 import { uuid } from "../../caseList/__tests__/fixtures";
 
 /** A follow-up of `visit` cases (`visit_time` a time, `seen` a date,
@@ -173,8 +174,41 @@ function deviceSwitch(whens: readonly number[]): Expression {
 	};
 }
 
+// The wire repeats the equalities in each lowered operand. Turning them
+// into a switch would lose the per-test conversion of case names to numbers.
+const visitName = prop("visit", "case_name");
+const byName = (first: Expression, second: Expression, fallback: Expression) =>
+	ifExpr(
+		eq(visitName, literal(1)),
+		first,
+		ifExpr(eq(visitName, literal(2)), second, fallback),
+	);
+
 const CASES: readonly { readonly name: string; readonly doc: BlueprintDoc }[] =
 	[
+		{
+			name: "a list filter comparing a numeric branch of a case name",
+			doc: visitDoc({
+				filter: eq(
+					byName(
+						term(literal("one")),
+						term(literal("two")),
+						term(literal("other")),
+					),
+					literal("two"),
+				),
+			}),
+		},
+		{
+			name: "a numeric branch of a case name inside a lowered comparison of moments",
+			doc: visitDoc({
+				display: {
+					kind: "lt",
+					left: byName(lastSeen, now, moment),
+					right: now,
+				},
+			}),
+		},
 		{
 			name: "a membership of a time literal in a coalesce of a time literal and a time",
 			doc: visitDoc({
@@ -452,7 +486,7 @@ const CASES: readonly { readonly name: string; readonly doc: BlueprintDoc }[] =
 		},
 	];
 
-describe("record slots whose temporal values print alike in two spellings", () => {
+describe("record slots whose values print alike in two spellings", () => {
 	for (const one of CASES)
 		it(one.name, { timeout: 30_000 }, async () => {
 			expect(

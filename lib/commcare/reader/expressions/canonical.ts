@@ -44,7 +44,11 @@ import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
-import { literalShape } from "@/lib/domain/expression/ruleSets";
+import {
+	literalShape,
+	literalType,
+	typesCompatible,
+} from "@/lib/domain/expression/ruleSets";
 import {
 	effectiveFilterForEmission,
 	simplifyForEmission,
@@ -2683,6 +2687,20 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		rewrite(node, context) {
 			if (context.ruleSet !== "record" || node.kind !== "if") return undefined;
 			const folded = switchOfIfChain(node);
+			// Equal text can hide a numeric conversion. Only canonicalize
+			// to a switch if the switch itself accepts each comparison.
+			if (folded.kind === "switch") {
+				const subject = scalarDataType(typeOf(folded.on, context)?.data);
+				if (
+					subject !== undefined &&
+					folded.cases.some(
+						({ when }) =>
+							when.kind === "literal" &&
+							!typesCompatible(subject, literalType(when)),
+					)
+				)
+					return undefined;
+			}
 			return folded === node ? undefined : folded;
 		},
 	},
