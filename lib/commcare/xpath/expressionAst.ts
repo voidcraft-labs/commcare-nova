@@ -928,6 +928,7 @@ export function bindFormSyntax(
 	const binder: FormPathBinder = {
 		scope,
 		caseQueries: new WeakMap(),
+		savedCaseIds: new WeakSet(),
 		projection:
 			scope.sourceProjection ??
 			(context.form === undefined

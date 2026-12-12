@@ -115,6 +115,13 @@ when no form saves it. If the form identifies the case type or the case the
 worker selected, Nova can bring in that property. For example, a visit form
 can ask for a follow-up reason only when the selected patient has a flag.
 
+If a patient has no flag, checking its value can leave a blank value in the
+open form. A later calculation that counts flags can then count that blank.
+Android Preview shows how the form opens the first time. On a phone that
+has opened the form before, display conditions can run sooner and change
+that count. To count patients with a flag, you can check for the value
+you need, such as `yes`.
+
 A form can read a calculated repeat count or use a wildcard to read the
 questions in a group. Nova keeps those calculations and the order they read.
 If a worker enters a smaller repeat count after opening rows, Preview and

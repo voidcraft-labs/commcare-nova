@@ -110,7 +110,11 @@ describe("production XPath structural reading", () => {
 		);
 		expect(matchingNames("concat(age, name)", "concat(name, age)")).toBe(1);
 	});
-	it("finds unchanged names inside one edited argument without borrowing a duplicate", () => {
+	it("finds unchanged names inside edited arguments without borrowing a duplicate", () => {
+		expect(matchingNames("if(1, age + 1, 0)", "if(1, age + 2, 3)")).toBe(1);
+		expect(
+			matchingNames("concat(age + 1, age + 2)", "concat(age + 3, age + 3)"),
+		).toBe(0);
 		expect(matchingNames("if(1, age + 1, 0)", "if(1, age + 2, 0)")).toBe(1);
 		expect(
 			matchingNames("concat(age + 1, age + 1)", "concat(age + 2, age + 1)"),

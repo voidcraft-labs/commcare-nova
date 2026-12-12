@@ -74,6 +74,7 @@ export interface FormPathBinder {
 	readonly scope: FormParseScope;
 	readonly projection?: FormNodeProjection;
 	readonly caseQueries: WeakMap<FormSyntax, Expression>;
+	readonly savedCaseIds: WeakSet<FormSyntax>;
 	bind(node: FormSyntax, context: ExpressionContext): Expression;
 	term(
 		value: Term,
@@ -499,7 +500,7 @@ function rowValue(
 				? "case_name"
 				: named.name;
 		let caseType = row.caseType;
-		if (named.attribute && property === "case_id" && row.root === "casedb") {
+		if (binder.savedCaseIds.has(whole)) {
 			const saved = expressionTerm(binder.hint(whole));
 			if (
 				saved?.kind === "prop" &&
@@ -1188,11 +1189,16 @@ function instancePath(
 			predicates,
 			groupedOperands,
 			name,
-		).map(({ test }) => {
+		).map((identity) => {
 			// Only an unchanged equality can supply the existing row binding.
 			// The second pass always binds the actual operands in that row.
+			const { test } = identity;
 			const saved = groupedOperands ? binder.hint(test) : undefined;
-			if (saved?.kind === "eq") return identityKey(saved);
+			if (saved?.kind === "eq") {
+				if ("attribute" in identity)
+					binder.savedCaseIds.add(identity.attribute);
+				return identityKey(saved);
+			}
 			const predicate = identityKey(binder.bind(test, neutral));
 			unboundIds.add(predicate);
 			return predicate;

@@ -76,7 +76,7 @@ export function caseRowIdentities(
 ) {
 	const found: (
 		| { test: FormSyntax; caseType: string }
-		| { test: FormSyntax; key: FormSyntax }
+		| { test: FormSyntax; key: FormSyntax; attribute: FormSyntax }
 	)[] = [];
 	const ungroup = (node: FormSyntax) => {
 		while (node.kind === "group") node = node.value;
@@ -104,7 +104,8 @@ export function caseRowIdentities(
 			if (target.kind !== "axis" || target.axis !== "attribute") continue;
 			const name = target.value;
 			if (name.kind !== "name") continue;
-			if (name.name === "case_id") found.push({ test, key: value });
+			if (name.name === "case_id")
+				found.push({ test, key: value, attribute: target });
 			else if (name.name === "case_type" && value.kind === "string")
 				found.push({ test, caseType: value.value });
 			else continue;
@@ -645,14 +646,16 @@ export function matchFormSyntax(
 			});
 			return;
 		}
-		// One changed position among otherwise identical siblings is
-		// unambiguous, provided neither side repeats another member. Look
-		// for unchanged subexpressions there (e.g. an ID alongside an
-		// edited value in one predicate or a branch of a function).
-		const edits =
-			leftKeys.length === rightKeys.length
-				? leftKeys.flatMap((key, i) => (key !== rightKeys[i] ? [i] : []))
-				: [];
+		// A save can edit several arguments. Look inside corresponding
+		// positions for unchanged references while every surviving member
+		// stays in place. After an insertion or move, use exact matches only.
+		const samePositions =
+			left.length === right.length &&
+			leftKeys.every(
+				(key, i) =>
+					key === rightKeys[i] ||
+					(!rightKeys.includes(key) && !leftKeys.includes(rightKeys[i])),
+			);
 		let previous = -1;
 		for (const [index, key] of leftKeys.entries()) {
 			if (
@@ -660,15 +663,10 @@ export function matchFormSyntax(
 				leftKeys.lastIndexOf(key) !== index
 			)
 				continue;
-			const target =
-				edits.length === 1 &&
-				edits[0] === index &&
-				!leftKeys.includes(rightKeys[index])
-					? index
-					: rightKeys.indexOf(key);
+			const target = samePositions ? index : rightKeys.indexOf(key);
 			if (
 				target <= previous ||
-				target === -1 ||
+				rightKeys.indexOf(rightKeys[target]) !== target ||
 				rightKeys.lastIndexOf(rightKeys[target]) !== target
 			)
 				continue;
