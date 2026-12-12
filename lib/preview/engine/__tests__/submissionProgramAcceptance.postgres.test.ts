@@ -4918,13 +4918,15 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 	it.each([
-		["12", "7", "19"],
-		["12", "3.5", "15.5"],
-		["12", "Alice", ""],
-		["12x", "7", null],
+		["12", "7", "19", "19"],
+		["12", "3.5", "15.5", "15.5"],
+		["12", "Alice", "", "NaN"],
+		["12", "", "", "NaN"],
+		["", "7", "", "NaN"],
+		["12x", "7", null, null],
 	] as const)(
 		"checks the whole-number answer %s independently of number() on Text %s",
-		async (whole, answer, expected) => {
+		async (whole, answer, expected, expectedId) => {
 			const formUuid = testUuid("case-write-number-form");
 			const age = testUuid("case-write-number-age");
 			const name = testUuid("case-write-number-name");
@@ -4956,6 +4958,12 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
+			const implicit = arith("+", term(formField(age)), term(formField(name)));
+			const explicit = arith("+", term(formField(age)), {
+				kind: "call",
+				fn: "number",
+				args: [term(formField(name))],
+			});
 			doc.forms[formUuid].caseOperations = [
 				...(doc.forms[formUuid].caseOperations ?? []),
 				{
@@ -4965,17 +4973,13 @@ describe("engine → builder → executor acceptance", () => {
 					caseType: "patient",
 					target: { kind: "session" },
 					writes: [
-						{
-							property: "head",
-							value: arith("+", term(formField(age)), {
-								kind: "call",
-								fn: "number",
-								args: [term(formField(name))],
-							}),
-						},
+						{ property: "head", value: explicit },
+						{ property: "external_id", value: implicit },
+						{ property: "location_id", value: explicit },
 					],
 				},
 			];
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 			const store = makeStore();
 			await seedSessionCase(store, doc);
 			const engine = engineFor(doc, formUuid);
@@ -4987,13 +4991,27 @@ describe("engine → builder → executor acceptance", () => {
 				await expect(submit(doc, engine, store)).rejects.toThrow(
 					CaptureSubmissionRejectedError,
 				);
-				expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({});
+				expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+					external_id: "seed-external",
+					location_id: null,
+					properties: {},
+				});
 				return;
 			}
-			await submit(doc, engine, store);
-			expect((await loadCase(store, SESSION_CASE))?.properties.head).toBe(
-				expected,
-			);
+			// Core's replace() converts the two IDs to text before wrapData
+			// can turn a numeric NaN into a blank untyped update.
+			const result = await submit(doc, engine, store);
+			const saved = {
+				external_id: expectedId,
+				location_id: expectedId,
+				properties: { head: expected },
+			};
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(saved);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(saved);
 		},
 	);
 	it("creates a registration's case and its children from the committed form, each named case under the id its entry minted", async () => {

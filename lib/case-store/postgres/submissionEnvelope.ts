@@ -99,6 +99,7 @@ import {
 	type Uuid,
 	workerRecordWriteNameAllowed,
 	workerUpdateUsesOpeningCase,
+	writesFixedTextColumn,
 } from "@/lib/domain";
 import {
 	MAX_AUTHORED_CASE_ID_LENGTH,
@@ -1103,7 +1104,7 @@ interface EvalRequest {
 	 * double (`compileSubmissionValue`). */
 	readonly savedAsText?: true;
 	/** Present on a property write, including when a later block reads it. */
-	readonly writeProperty?: string;
+	readonly propertyWrite?: CaseOperationWrite;
 	readonly keepsCaseLeaf?: boolean;
 	readonly dateTimeBinding?: true;
 }
@@ -1242,20 +1243,19 @@ async function evaluateBatch(
 					formNodes: formNodes?.get(request),
 				},
 			};
-			const calculate =
-				request.writeProperty !== undefined && request.expression !== undefined
-					? caseWriteNumberText(
-							request.writeProperty,
-							request.expression,
-							(uuid) => program.formFieldTypes?.get(uuid),
+			const { propertyWrite } = request;
+			const calculation =
+				propertyWrite !== undefined && request.expression !== undefined
+					? caseWriteNumberText(request.expression, (uuid) =>
+							program.formFieldTypes?.get(uuid),
 						)
 					: undefined;
 			const submittedNumber =
-				calculate &&
+				calculation &&
 				evaluateInDeviceZone(
 					resolveViewerTimeZone(program.viewerTimeZone),
 					() =>
-						calculate((uuid, type) => {
+						calculation.calculate((uuid, type) => {
 							const answer = ctx.bindings.formFields?.get(uuid);
 							if (answer === "") return Number.NaN;
 							if (typeof answer !== "string" && typeof answer !== "number")
@@ -1277,9 +1277,18 @@ async function evaluateBatch(
 							return parsed.value;
 						}),
 				);
+			// The trim guard wraps the number in replace(). Core's
+			// XPathReplaceFunc uses FunctionUtils.toString before wrapping
+			// the result, so even NaN reaches a guarded column as text.
 			const projection =
 				submittedNumber !== undefined
-					? eb.val(submittedNumberText(submittedNumber) ?? "")
+					? eb.val(
+							propertyWrite &&
+								writesFixedTextColumn(propertyWrite) &&
+								propertyWrite.nativeScalar !== "raw"
+								? xpathToString(submittedNumber)
+								: (submittedNumberText(submittedNumber) ?? ""),
+						)
 					: request.bracket && request.expression !== undefined
 						? compileCaseDatumNodeTest(request.expression, {
 								...expressionContextFor(ctx),
@@ -3522,7 +3531,7 @@ function generatedCaseLeaf(
 		value: {
 			...request,
 			expression,
-			writeProperty: write?.property,
+			propertyWrite: write,
 			...(facet.role === "modified-at"
 				? { dateTimeBinding: true as const }
 				: { savedAsText: true as const, keepsCaseLeaf: true }),
@@ -4129,7 +4138,7 @@ async function resolveOperationProgram(
 			expression?: DomainExpression;
 			predicate?: DomainExpression;
 			savedAsText?: true;
-			writeProperty?: string;
+			propertyWrite?: CaseOperationWrite;
 			keepsCaseLeaf?: boolean;
 			dateTimeBinding?: true;
 		},
@@ -4221,7 +4230,7 @@ async function resolveOperationProgram(
 				index,
 				{ write: writeIndex },
 				{
-					writeProperty: write.property,
+					propertyWrite: write,
 					expression:
 						captureLink === undefined
 							? write.value

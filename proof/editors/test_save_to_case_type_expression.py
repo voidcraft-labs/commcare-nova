@@ -933,13 +933,13 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
     from proof.hq import redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
-    from proof.matrix import ops, retain
+    from proof.matrix import ops, registry, retain
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
-    from proof.matrix.bases.hq_case_management import BASE
 
+    base = registry.base("hq-case-management")
     with hq_check(CONFIGURATION) as (state, record):
-        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Visit calculations")
         _pages.new_survey_module(author, app_id, name="Visits")
@@ -976,7 +976,7 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
             with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
                 answers = retain.app_reads(author, app_id, credential)
                 project, media = retain.project_data_reads(author, app_id, credential)
-            return retain.reading_input(answers, project, media, BASE, claims="full")
+            return retain.reading_input(answers, project, media, base, claims="full")
 
         source = capture()
         target = {"appId": app_id, "domain": state.domain}

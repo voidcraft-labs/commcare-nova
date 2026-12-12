@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationFormFieldRefs } from "./caseOperationInputs";
@@ -64,16 +65,48 @@ export type FormWorkerHistory = z.infer<typeof formWorkerHistorySchema>;
 export type FormWorkerAction = FormWorkerHistory["actions"][number];
 export type FormWorkerAnswer = z.infer<typeof answer>;
 
-/** Capture worker actions only when a case change consumes a numeric Hidden
- * Value. Other forms keep the existing submission payload. */
+/** Every numeric Hidden Value a case change consumes, plus the Hidden
+ * operands of a property calculation. Even a text destination can hold a
+ * number or a string depending on the branch that ran. The submitted
+ * spelling alone cannot tell us which. */
+export function caseCalculationRoots(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	consumedFields: ReadonlySet<Uuid>,
+): ReadonlySet<Uuid> {
+	const fields = formExpressionFacts(doc, formUuid)?.fields;
+	const roots = new Set<Uuid>();
+	if (!fields) return roots;
+	for (const uuid of consumedFields) {
+		const field = fields.get(uuid);
+		if (
+			field?.kind === "hidden" &&
+			(field.type === "decimal" || field.type === "int")
+		)
+			roots.add(uuid);
+	}
+	for (const operation of doc.forms[formUuid].caseOperations ?? []) {
+		for (const write of operation.writes ?? []) {
+			const calculation = caseWriteNumberText(
+				write.value,
+				(uuid) => fields.get(uuid)?.type,
+			);
+			if (!calculation) continue;
+			for (const uuid of calculation.answers)
+				if (consumedFields.has(uuid) && fields.get(uuid)?.kind === "hidden")
+					roots.add(uuid);
+		}
+	}
+	return roots;
+}
+
+/** Record exactly the forms whose Hidden Values need submission replay. */
 export function formNeedsWorkerHistory(
 	doc: BlueprintDoc,
 	entry: Uuid,
 ): boolean {
 	const form = doc.forms[formContentUuid(doc, entry)];
 	if (!form) return false;
-	const fields = formExpressionFacts(doc, form.uuid)?.fields;
-	if (!fields) return false;
 	const ownConditions = [form.openCondition, form.closeCondition].filter(
 		(condition) => condition !== undefined,
 	);
@@ -82,15 +115,7 @@ export function formNeedsWorkerHistory(
 		"all",
 		ownConditions,
 	);
-	for (const uuid of references) {
-		const field = fields.get(uuid);
-		if (
-			field?.kind === "hidden" &&
-			(field.type === "decimal" || field.type === "int")
-		)
-			return true;
-	}
-	return false;
+	return caseCalculationRoots(doc, form.uuid, references).size > 0;
 }
 
 /** Keep raw input history linear in what the worker typed. The same paths

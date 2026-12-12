@@ -502,7 +502,9 @@ Python or Postgres.
   unary minus, the five form arithmetic operators and one-argument `number()`.
   A calculation that uses a Text answer or an explicit conversion takes
   Core's form rules in that slot, including the normal single-answer check
-  through every nested call. Its number is submitted as untyped text. Plain
+  through every nested call. Its number is submitted as text and follows
+  ordinary assignment to the destination, including a declared single-choice
+  property. Fixed text columns keep their own trim and length checks. Plain
   numeric arithmetic keeps its numeric writer type. A guard, case ID, record
   query or branch of a different expression gets no extra calls or coercions.
 - Record slots keep condition and value positions as a rule: a value where a

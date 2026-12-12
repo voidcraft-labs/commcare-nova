@@ -334,7 +334,10 @@ validated value. A Hidden Value keeps its verified class. Text uses Core's
 `FunctionUtils.toNumeric` in the worker's zone, including the platform's
 day-number epoch. The calculation keeps binary64 intermediates until the
 untyped case leaf is written. NaN writes an empty leaf, infinity keeps its
-sign, and a false write condition omits the leaf.
+sign, and a false write condition omits the leaf. A fixed text column with a
+trim guard (`external_id`, `location_id` or `hq_user_id`) first passes through
+Core's `replace`. Its XPath string conversion spells NaN as `NaN`. A native
+raw column has no such conversion.
 
 For a several-case form's own arm, the envelope independently drops blank
 shared answers before touching any row (`blankSavesNothing`): normalized blank `case_name` and
