@@ -1663,8 +1663,14 @@ visible cell.
 
 Independent calculations using `random()` or `uuid()` follow
 `PreviewPlatformRules.orderDraws`. Web Apps gets fresh draws on every page
-request, including a quick filter edit. Android's list load identity stays
-with the worker's page, sort and filter through Details. A fresh visit or
+request. Formplayer filters the whole list before paging
+(`EntityScreenHelper.initEntities`, `EntityListResponse.paginateEntities`).
+When all results fit, editing **Filter results** requests fresh draws.
+Resetting a Sort by pick already makes that request. When only a page is loaded,
+Preview's **Filter this page** narrows that page in place. It keeps the
+draws and the pick, since either change could replace the cases being filtered.
+Android's list load identity stays with the worker's page, sort and filter
+through Details. A fresh visit or
 another Search replaces it. This identity affects ordering alone. Search
 still uses its own request criteria, order and cutoff before any device sort.
 When the quick filter reads a sort value, it uses the exact value that
@@ -1764,7 +1770,8 @@ only sort field turns it around at once (`SortableEntityAdapter.sort`).
 Android keeps the earlier picks, newest first, then the list's own rules, to
 break ties, since it sorts the list it holds again with a stable sort; Web
 Apps sorts afresh by the one pick (`EntityScreenHelper.sortEntities`), and
-new filter text lets the pick go (`CloudcareUrl.setSearch`). The choice is
+new full-list filter text lets the pick go (`CloudcareUrl.setSearch`).
+Preview's page-only filter keeps it as described above. The choice is
 `CaseListSortChoice`, plain JSON on `loadCasesAction`'s `sortChoice`,
 checked by `caseListSortChoiceSchema`; `buildCaseStoreSortKeys` puts the
 picks' keys first, so the case store orders every page by them, and a pick

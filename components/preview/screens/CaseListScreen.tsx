@@ -2394,10 +2394,6 @@ export function CaseListScreen({
 		chosenCaseIds: stepSession.chosenCaseIds,
 		sortChoice,
 		orderDrawLoad: orderLoad?.key,
-		orderDrawFilter:
-			draws && platformRules.orderDraws === "per-request"
-				? filterText
-				: undefined,
 	});
 	const launchListEntry = useEntryPointLaunch();
 	const iconLaunchPending = useRef(false);
@@ -5314,13 +5310,19 @@ export function CaseListScreen({
 							if (lookupFrame && lookupRun)
 								setLookupUsesText({ frame: lookupFrame, run: lookupRun });
 							setFilterBox({ text, edited: true });
-							if (lookupFrame && text !== filterText) choosePage(0);
+							if (text === filterText) return;
+							if (lookupFrame) choosePage(0);
+							// Filter this page narrows the rows already here. Dropping a
+							// sort pick or drawing again could replace the page itself.
+							if (pageLocalFilter) return;
 							const sortAfter = caseListSortAfterFilterText(
 								sortChoice,
 								platformRules.sortMenu,
 							);
-							if (text !== filterText && sortAfter !== sortChoice)
-								chooseSort(sortAfter);
+							// Resetting the sort already requests fresh values.
+							if (sortAfter !== sortChoice) chooseSort(sortAfter);
+							else if (draws && platformRules.orderDraws === "per-request")
+								void reloadCases();
 						}}
 						resultCount={filterActive ? matchingFilterCount : undefined}
 						scope={pageLocalFilter ? "page" : "results"}

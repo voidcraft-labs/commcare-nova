@@ -1499,10 +1499,11 @@ cases HQ sends alone.
 
 A calculation that uses `random()` or `uuid()` draws a new value for each case
 when the list opens. Web Apps draws again for each page, so a case can appear
-twice or be missed while paging. Android keeps the same values while the
-worker filters or sorts the list. Running Search again gives the cases new
-values. Preview follows the platform you choose. For a steady order, you can
-sort by a case property.
+twice or be missed while paging. In Preview for Web Apps, when all the cases
+fit on one page, editing **Filter results** draws new values. **Filter this page**
+keeps the cases and values already on that page. Android keeps the same values
+while the worker filters or sorts the list. Running Search again gives the cases
+new values. For a steady order, you can sort by a case property.
 
 A calculation that uses `sleep()` orders cases by its second value. CommCare
 waits for each case, so the list can take longer to open. Preview uses the
