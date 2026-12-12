@@ -307,6 +307,151 @@ it("binds the full row again when a literal case ID is replaced by a link", () =
 	);
 });
 
+describe("case queries keyed by an opening record", () => {
+	const selection = testUuid("chosen-member");
+	const member = term({
+		kind: "session-datum",
+		datum: { kind: "form-selection", selection },
+	});
+	const slot = calculation("matching");
+	const query = `${CASES}[@case_id = opening-record('Member')]`;
+
+	// An opening record once supplied no type for @case_id. Only Visit
+	// declared district, so the saved filter belongs to Visit.
+	function saved(property = "district", value = "east") {
+		return count(
+			cases(
+				eq({ kind: "prop", property: "case_id" }, member),
+				eq(prop("visit", property), literal(value)),
+			),
+		);
+	}
+
+	function visitApp() {
+		const columns = () =>
+			caseListConfig([{ field: "case_name", header: "Name" }]);
+		return buildDoc(
+			{
+				caseTypes: [
+					{
+						name: "visit",
+						properties: [{ name: "district", label: "District" }],
+					},
+					{ name: "member", properties: [{ name: "zone", label: "Zone" }] },
+				],
+				modules: [
+					{
+						uuid: "members",
+						name: "Members",
+						caseType: "member",
+						caseListConfig: columns(),
+						forms: [
+							{
+								name: "Review",
+								type: "followup",
+								fields: [f({ kind: "text", id: "note", label: "Note" })],
+							},
+						],
+					},
+					{
+						uuid: "visits",
+						name: "Visits",
+						caseType: "visit",
+						caseListConfig: columns(),
+						forms: [
+							{
+								uuid: "review-visit",
+								name: "Review visit",
+								type: "followup",
+								fields: [
+									f({
+										kind: "hidden",
+										uuid: slot.uuid,
+										id: "matching",
+										calculate: saved(),
+									}),
+									f({ kind: "text", id: "remarks", label: "Remarks" }),
+								],
+							},
+						],
+					},
+				],
+			},
+			(doc) => {
+				doc.forms[testUuid("review-visit")].caseSelections = [
+					{
+						uuid: testUuid("chosen-visit"),
+						name: "Visit",
+						tag: "visit",
+						caseType: "visit",
+						source: { kind: "choose", module: testUuid("visits") },
+					},
+					{
+						uuid: selection,
+						name: "Member",
+						tag: "member",
+						caseType: "member",
+						source: { kind: "choose", module: testUuid("members") },
+					},
+				];
+			},
+		);
+	}
+
+	it("keeps a saved Visit filter through reopening, editing and renaming while Member supplies the ID", () => {
+		const doc = visitApp();
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const lookup = new Map();
+		const stored = expressionSlotValue(doc, slot);
+		if (!stored) throw new Error("Missing calculation");
+		const printed = projectFormExpression(doc, slot, stored, lookup);
+		expect(printed.unresolved).toEqual([]);
+		expect(printed.text).toBe(`count(${query}[district = 'east'])`);
+		const reopened = parseFormExpressionForSlot(
+			doc,
+			slot,
+			printed.text,
+			lookup,
+		);
+		expect(reopened.ok && reopened.expression).toEqual(saved());
+		const edited = parseFormExpressionForSlot(
+			doc,
+			slot,
+			printed.text.replace("'east'", "'west'"),
+			lookup,
+		);
+		expect(edited.ok && edited.expression).toEqual(saved("district", "west"));
+		const renamed = mutationCommitVerdict(
+			doc,
+			[
+				{
+					kind: "renameCaseProperties",
+					renames: [{ caseType: "visit", from: "district", to: "region" }],
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(renamed.ok ? [] : renamed.findings).toEqual([]);
+		expect(expressionSlotValue(renamed.nextDoc, slot)).toEqual(saved("region"));
+	});
+
+	it("binds a newly entered query to the chosen Member", () => {
+		const parsed = parseFormExpression(`count(${query}[zone = 'east'])`, {
+			doc: visitApp(),
+			slot,
+			lookup: new Map(),
+		});
+		expect(parsed.ok && parsed.expression).toEqual(
+			count(
+				cases(
+					eq(prop("member", "case_id"), member),
+					eq(prop("member", "zone"), literal("east")),
+				),
+			),
+		);
+	});
+});
+
 describe("saved linked-case identity", () => {
 	it("keeps a repeat's ID owner when the source projected an unqualified link", () => {
 		const doc = savedApp({

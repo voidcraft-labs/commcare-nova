@@ -22,6 +22,13 @@ import {
 	U,
 } from "@/lib/commcare/__tests__/placementFixture";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
+import {
+	count,
+	eq,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
 import { checkExpression, typeOf } from "@/lib/domain/expression/typeChecker";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
@@ -95,6 +102,87 @@ const SESSION = "instance('commcaresession')/session/data";
 const PARENT_IDS = `${CASES}[@case_type = 'patient']/index/parent`;
 
 describe("the scan of an app's expressions", () => {
+	async function selectedPatientQuery(predicates: string) {
+		const app = buildDoc({
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						selection: { kind: "multiple", maximum: 10 },
+					},
+					forms: [
+						{
+							name: "Batch visit",
+							type: "followup",
+							fields: [f({ kind: "text", id: "note" })],
+						},
+					],
+				},
+			],
+		});
+		const source = exportedBody(app, {
+			xml: (xml) =>
+				xml
+					.replace(
+						"</instance>",
+						'</instance><instance id="casedb" src="jr://instance/casedb"/>' +
+							'<instance id="picked" src="jr://instance/selected-entities/selected_cases"/>',
+					)
+					.replace(
+						'nodeset="/data/note"',
+						`nodeset="/data/note" relevant="count(${CASES}${predicates}) > 0"`,
+					),
+		});
+		return readHqApp(await inputFor(source));
+	}
+
+	it("imports a flag read from the second patient selected under a local instance name", async () => {
+		// No form writes flag. The second selected ID supplies its type.
+		const result = await selectedPatientQuery(
+			"[instance('picked')/results/value[2] = @case_id][flag = 'yes']",
+		);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.defects).toEqual([]);
+		const read = result.draft.doc;
+		const [module] = read.moduleOrder;
+		expect(read.modules[module].caseType).toBe("patient");
+		expect(
+			read.caseTypes?.find((type) => type.name === "patient")?.properties,
+		).toContainEqual(expect.objectContaining({ name: "flag" }));
+		const second: Expression = {
+			kind: "filtered-nodes",
+			of: { kind: "selected-cases", module },
+			where: [term(literal(2))],
+		};
+		expect(read.fields[fieldNamed(read, "note")]).toMatchObject({
+			relevant: {
+				kind: "gt",
+				left: count({
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(second, prop("patient", "case_id")),
+						eq(prop("patient", "flag"), literal("yes")),
+					],
+				}),
+			},
+		});
+	});
+
+	it("refuses the whole selected patient list as one case ID", async () => {
+		const result = await selectedPatientQuery(
+			"[@case_id = instance('picked')/results/value]",
+		);
+		expect(result).toMatchObject({
+			kind: "account",
+			defects: [],
+			findings: [{ detail: { reason: "many-values:selected-cases" } }],
+		});
+	});
+
 	it("imports a patient query of the household named by its parent ID", async () => {
 		const app = buildDoc({
 			caseTypes: [

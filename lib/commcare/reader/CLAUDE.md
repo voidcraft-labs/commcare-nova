@@ -494,6 +494,9 @@ menu chose and each new child keep their own identities, even if their type matc
 For an advanced form, resolve a selection by the entry step's UUID. Only the
 step that supplies the form's own case can start a read of that case. An
 earlier step can choose another case from the same menu.
+Already saved queries with an unqualified ID for that step retain their
+property bindings. A positional read from the declared list of selected
+cases also carries the chosen cases' type. Its list is never a scalar datum.
 An allocated ID identifies a query key without asserting that the device already holds a case
 with that ID. An unknown key or conflicting types establish no declaration. Nested predicates
 read their own rows. Only properties still read by a held expression survive the final pass.

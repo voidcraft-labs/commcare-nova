@@ -728,10 +728,17 @@ function readsScanner(
 					: caseIndexTarget(source, identifier, context.facts.caseTypes);
 			}
 			const leaf = path.steps.at(-1);
+			// A form can name the selected-entities instance locally. Only
+			// its declaration can identify it as the list of chosen cases.
+			const instance = literalInstanceId(path.root);
 			if (
 				!sessionDatumRead(key) &&
-				instanceId(path) !== undefined &&
-				!(leaf?.attribute && leaf.name === "case_id")
+				instance !== undefined &&
+				!(leaf?.attribute && leaf.name === "case_id") &&
+				instanceForRead(
+					native.localIds.get(instance.from) ?? instance.value,
+					sources,
+				)?.kind !== "selected"
 			)
 				return undefined;
 			scope ??= readingScope(doc, registration, env, new Set(), native);
