@@ -44,7 +44,10 @@ import {
 	searchInputRequiredMarks,
 	searchInputRequiredMarksOnDevice,
 } from "../searchInputConstraints";
-import { searchInputSubmissionErrorsOnDevice } from "../searchInputValidation";
+import {
+	manualSearchSubmission,
+	searchInputSubmissionErrorsOnDevice,
+} from "../searchInputValidation";
 
 /** The worker's side of the device path: the printed text over the
  * instances it was sent with, through the real async Java Pattern evaluator. */
@@ -142,6 +145,27 @@ describe("a Search check that counts answers", () => {
 				).toBe(rules === WEB_APPS_RULES ? expected : undefined);
 			}
 		}
+	});
+
+	it("checks the posted answers after the opening check passes", async () => {
+		const config =
+			environment.doc.modules[environment.moduleUuid].caseListConfig;
+		if (!config) throw new Error("Expected a Search screen");
+		const posted = new Map([["name", "Ada"]]);
+		const result = await manualSearchSubmission(
+			WEB_APPS_RULES,
+			config,
+			"person",
+			posted,
+			SESSION,
+			environment,
+			{
+				openingAnswers: new Map([...posted, ["phone", ""]]),
+				evaluateOnDevice: evaluatePatternSource,
+			},
+		);
+		expect(result.openingBlocked).toBe(false);
+		expect(result.errors.get("name")).toBe("Please include a phone number.");
 	});
 
 	it("enforces an authored mixed-quote check on Web Apps only", async () => {

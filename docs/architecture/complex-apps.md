@@ -2021,7 +2021,10 @@ is the one lowering both wire paths read). The required condition and the check
 use the search-screen predicate scope. They read the input and its siblings,
 session values, and literals. Both can count a Search field's answer nodes.
 Web Apps omits a skipped widget and sends one empty answer for **Search for
-blank**. A saved rule that checks for both kinds of quotation marks stays
+blank**. Before the first edit, Web Apps checks the opening response with
+the initialized answers, including empty defaults and saved address values.
+If it sends the request, Formplayer checks the posted widget values again.
+A saved rule that checks for both kinds of quotation marks stays
 with the field, including its translations, wherever the published request
 does not supply that guard. Both can count the worker's restored records
 and restrict the count with a record type or row conditions. A Search check

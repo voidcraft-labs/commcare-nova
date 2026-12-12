@@ -2021,7 +2021,13 @@ Core's static casedb spec, whatever the data holds, so they carry that spec
 On the Search screen, a skipped or cleared widget supplies no node. A
 present empty default at opening and Web Apps' explicit **Search for blank**
 each supply one empty node. Required marks use the manager's initialized
-answers until the first edit or submission, then follow the widget values.
+answers until a field changes or Web Apps posts a request. On a manual
+Search, `searchInputValidation.ts::manualSearchSubmission` checks the
+opening errors first, as HQ's `query.js::inputsHaveErrors` does. A blocked
+press keeps those errors and required marks. If the opening check passes,
+Formplayer checks the posted widget values separately. Preview and App Test
+share both checks. A saved address default supplies a node only in the
+opening check. Web Apps skips the address picker when posting answers.
 With no answers, bare value reads refuse as Core does.
 Nova prints every value read of these data-built instances guarded by its
 rows' count (`lib/commcare/xpath/wire/CLAUDE.md`, "Reads of rows that may be

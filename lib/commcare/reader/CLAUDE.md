@@ -884,6 +884,8 @@ in a test for both kinds of quotation marks. Even a fully typed check can
 include a generated guard. The reader settles its claims after comparing
 the saved clauses with the guard the field's request actually generates.
 On an unguarded field the full test and all its wording belong to that field.
+A refusal of a provisional prefix waits too. A numeric count at the start of
+an `and` group can pass in the complete check even when it fails alone.
 
 A Search prompt can count every case in the worker’s restore, restrict the
 count to a type, or filter by properties before counting. These checks use

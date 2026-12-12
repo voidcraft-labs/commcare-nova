@@ -217,6 +217,23 @@ describe.each([
 			);
 		});
 
+		it("keeps a numeric clause that only makes sense in the complete test", async () => {
+			const test = `count(${field(name)}) and ${quoteGuard(name)}`;
+			const { doc } = await readsBack(
+				checked(body(project), at, test, joined),
+				name,
+			);
+			expect(inputNamed(doc, name)).toMatchObject({
+				validation: {
+					rule: { kind: "and", clauses: [{ kind: "count" }, { kind: "not" }] },
+					message: joined.en,
+				},
+			});
+			expect(promptsOf(published(doc))[at]?.validations).toEqual([
+				{ test, text: joined },
+			]);
+		});
+
 		it("still identifies an unsupported call in the field's own rule", async () => {
 			expect(
 				await findingsOf(

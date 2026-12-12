@@ -3006,8 +3006,7 @@ function readPrompt(
 		at: { json: JsonCursor; key: string },
 		interpolation: "none" | "no-case" | "no-dots",
 		key: string,
-		deferRefusal = false,
-		deferClaims = false,
+		deferCheck = false,
 	): PendingExpression => {
 		// HQ interpolates the stored condition whole, a rule's runtime guard too.
 		const stored = at.json.peek(at.key);
@@ -3045,8 +3044,10 @@ function readPrompt(
 			}),
 			place,
 			key,
-			...(deferRefusal && { deferRefusal: true as const }),
-			...(deferClaims && { deferClaims: true as const }),
+			...(deferCheck && {
+				deferRefusal: true as const,
+				deferClaims: true as const,
+			}),
 			...(interpolation !== "none" &&
 				typeof stored === "string" &&
 				stored !== text && { slotText: stored }),
@@ -3180,10 +3181,9 @@ function readPrompt(
 					{ json: first, key: "test" },
 					"no-dots",
 					"schema:Assertion.test",
-					// Whether the refusal is the rule's or the message's the settle tells.
-					validation.untold,
-					// Even a fully typed rule can contain an emitted guard.
-					// Claim only the part that remains after projecting the field.
+					// A guard sentence can split a valid check into a fragment
+					// that fails on its own. Wait for the projected guard before
+					// accepting or refusing that reading.
 					true,
 				);
 			}
@@ -3440,10 +3440,6 @@ type ValidationReading =
 			/** Whether Nova's join of a message and the guard's text shows another text than the
 			 *  stored text did in some language: the message's end lost a space. */
 			readonly workersSeeAnother: boolean;
-			/** No language's message told whether Nova's runtime guard is joined after the rule:
-			 *  the rule is the whole stored test, and the settle tells by its structure
-			 *  (`settings.ts::settleUntoldChecks`). */
-			readonly untold: boolean;
 			/** Where a message told a guard's sentence after the rule's, that guard's catalog key:
 			 *  `rule` is the test before its last conjunct. The settle keeps that split only where
 			 *  Nova's publish joins that guard to the field (`index.ts::settleToldChecks`). */
@@ -3494,7 +3490,6 @@ function readValidation(
 		messages,
 		held,
 		workersSeeAnother,
-		untold: authored.kind === "whole",
 		...(authored.kind === "split" && { toldKey: authored.guard.key }),
 	};
 }

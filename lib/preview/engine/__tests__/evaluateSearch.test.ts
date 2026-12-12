@@ -10,6 +10,7 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	count,
 	type Expression,
 	eq,
 	gt,
@@ -101,6 +102,77 @@ it.each([
 		expect(opened.draft).toContainEqual({ name: "name", value: expected });
 	},
 );
+
+it("counts a saved address at opening and checks the posted values after the worker edits", async () => {
+	const village = testUuid("opening-address");
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseSearchConfig: {},
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						{
+							uuid: village,
+							kind: "address",
+							type: "address",
+							name: "village",
+							label: "Village",
+							savedDefault: "Old address",
+						},
+						simpleSearchInputDef(
+							testUuid("address-name"),
+							"case_name",
+							"Name",
+							"text",
+							"case_name",
+							{
+								required: {
+									when: gt(count(term(input(village))), literal(0)),
+									message: "Please add a name.",
+								},
+							},
+						),
+					],
+				},
+			},
+		],
+	});
+	const moduleUuid = doc.moduleOrder[0];
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing identity");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+	};
+	const initial = await evaluateSearch(
+		doc,
+		{ moduleUuid, answers: [] },
+		context,
+	);
+	expect(initial.errors).toEqual({ case_name: "Please add a name." });
+	expect(initial.hasSubmitted).toBe(false);
+	expect(initial.draft).toEqual([]);
+	const entry = { draft: initial.draft, errors: initial.errors };
+	const revised = await evaluateSearch(
+		doc,
+		{ moduleUuid, entry, answers: [{ name: "case_name", value: "Ada" }] },
+		context,
+	);
+	expect(revised.errors).toEqual({});
+	expect(revised.submitted).toEqual([{ name: "case_name", value: "Ada" }]);
+	const android = await evaluateSearch(
+		doc,
+		{ moduleUuid, answers: [] },
+		{ ...context, device: androidDevice() },
+	);
+	expect(android.hasSubmitted).toBe(true);
+	expect(android.errors).toEqual({});
+});
 
 it("keeps the search draft and validation between bounded calls, and submits hidden values only after correction", async () => {
 	const name = testUuid("11111111-1111-4111-8111-111111111111");

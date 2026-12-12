@@ -133,7 +133,7 @@ export function searchInputValuesFromWire(
 export function withSearchInputExpressionValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
-	encoding?: "tool",
+	encoding?: "tool" | "opening",
 ): SearchInputValues {
 	let draft = inputValues;
 	if (encoding === "tool") {
@@ -150,7 +150,9 @@ export function withSearchInputExpressionValues(
 	const expressionValues = new Map(draft);
 	for (const input of searchInputs) {
 		if (input.kind !== "address") continue;
-		expressionValues.delete(input.name);
+		// Core initializes a saved address before Web Apps draws its
+		// picker. Only the posted widget map omits the address.
+		if (encoding !== "opening") expressionValues.delete(input.name);
 		expressionValues.delete(searchForBlankKey(input.name));
 	}
 	for (const input of searchInputs) {
@@ -215,7 +217,7 @@ export function searchesForBlank(
 export function searchInputInstanceValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
-	encoding?: "tool",
+	encoding?: "tool" | "opening",
 ): SearchInputValues {
 	const values = new Map(
 		withSearchInputExpressionValues(searchInputs, inputValues, encoding),
