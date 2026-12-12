@@ -38,9 +38,9 @@ Values a case change reads, the Hidden Values a property calculation uses
 as numeric operands and any calculated Hidden Value that can return a
 number, even through a copy. A Hidden Value copying a generated case
 property can keep a number even when the property stores text. A comparison
-alone can need the replayed
-class. The number `0.0001` and the string `1.0E-4` have the same submitted
-spelling. Only the number equals the numeric literal `0.0001` in Core.
+alone can need the replayed class. The number `0.0001` and the string `1.0E-4`
+have the same submitted spelling. Only the number equals the numeric
+literal `0.0001` in Core.
 A number used solely in the condition of a calculation that always returns
 text does not make its result numeric. Where **Save only if changed** also
 reads the untyped answer's class, that class must match the replay too.

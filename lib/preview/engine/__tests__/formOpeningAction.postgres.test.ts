@@ -4292,7 +4292,26 @@ it.each([
 	async (entered, label, matched) => {
 		const amount = testUuid("generated-amount");
 		const copy = testUuid("copied-update");
+		const producer = testUuid("make-case");
 		await checkSignedCaseArithmetic({
+			producer: {
+				uuid: producer,
+				id: "make_case",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: { kind: "save-to-case", path: ["make_case"] },
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(amount))],
+						},
+					},
+				],
+			},
 			fields: [
 				{ uuid: amount, kind: "text", id: "amount" },
 				{
@@ -4303,7 +4322,7 @@ it.each([
 						kind: "form-node",
 						node: {
 							kind: "form-case-effect",
-							operation: testUuid("arithmetic-save"),
+							operation: producer,
 							facet: { role: "property", name: "total" },
 						},
 						spelling: "absolute",
@@ -4311,14 +4330,6 @@ it.each([
 				},
 			],
 			writes: [
-				{
-					property: "total",
-					value: {
-						kind: "call",
-						fn: "number",
-						args: [term(formField(amount))],
-					},
-				},
 				{
 					property: "label",
 					value: concat(term(literal("ID-")), term(formField(copy))),
@@ -4422,6 +4433,7 @@ it.each([
 
 async function checkSignedCaseArithmetic({
 	fields,
+	producer,
 	writes,
 	reads = [],
 	device = webAppsDevice(),
@@ -4431,6 +4443,7 @@ async function checkSignedCaseArithmetic({
 	expected,
 }: {
 	fields: FieldSpec[];
+	producer?: CaseOperation;
 	writes: CaseOperationWrite[];
 	reads?: string[];
 	device?: PreviewDevice;
@@ -4443,6 +4456,7 @@ async function checkSignedCaseArithmetic({
 	const app = "signed-case-arithmetic";
 	const form = testUuid("arithmetic-visit");
 	const properties = new Set([
+		...(producer?.writes ?? []).map(({ property }) => property),
 		...writes.map(({ property }) => property),
 		...reads,
 	]);
@@ -4479,6 +4493,7 @@ async function checkSignedCaseArithmetic({
 		},
 		(draft) => {
 			draft.forms[form].caseOperations = [
+				...(producer ? [producer] : []),
 				{
 					uuid: testUuid("arithmetic-save"),
 					id: "save_results",

@@ -24,8 +24,17 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Verify signed retention, guarded calculations, earlier regressions and generated copies
+      - name: Check the two Save to Case blocks on the signed form
         run: |
-          npm test -- --maxWorkers=3 lib/preview/engine/__tests__/{formWorkerHistory,submissionProgramAcceptance.postgres,formOpeningAction.postgres}.test.ts lib/case-store/postgres/__tests__/conditionalWrite.postgres.test.ts -t 'read of a missing property|Whole Number|checks a copied Hidden Value|retains real errors and rolls back|saves a Hidden Value|keeps the number|keeps the native Hidden Value result class|generated numeric|generated update|generated case|through the generated|replays signed|replays a Hidden Value|calculated result|calculated case property|enrolls'
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
+          npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'replays a Hidden Value copying a generated update'
+      - name: Check the same answers before replay followed a generated update
+        if: ${{ !cancelled() }}
+        run: |
+          before=3ddd14c90069b207e80189994d57558e32c7e9be
+          git fetch --no-tags --depth=1 origin "$before"
+          git restore -s "$before" --worktree -- lib/preview/engine/formWorkerHistory.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'replays a Hidden Value copying a generated update' > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|Expected:|Received:|Tests  |[Ww]orkerHistory|[Cc]alculatedClass' "$RUNNER_TEMP/before" | cut -c1-260 | sed -n '1,20p'
+          grep -q '2 failed' "$RUNNER_TEMP/before"
