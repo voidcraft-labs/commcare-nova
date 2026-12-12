@@ -76,7 +76,7 @@ import {
 	literalInstanceId,
 	visitSyntax,
 } from "../../xpath/formSyntax";
-import { formUserProperty } from "../../xpath/referenceBindings";
+import { formChoice, formUserProperty } from "../../xpath/referenceBindings";
 import { mayHoldInstantText } from "../../xpath/wire/instant";
 import { sameJson } from "../jsonCursor";
 import { nestedIf } from "../syntaxCompare";
@@ -2475,17 +2475,20 @@ function literalValue(
 	return stringValue(node) ?? numberValue(node);
 }
 
-/** A value of an `in` or a case of a `switch`: a string typed by its own
- *  shape where it stands against a date or a date and time, a number as it
- *  is. */
+/** Bind a quoted choice by identity as the individual comparison would.
+ * Keep numeric literals numeric even when a choice uses that spelling. */
 function caseLiteral(
 	value: string | number,
 	on: Expression,
 	context: ExpressionContext,
-): Literal {
-	return typeof value === "string"
-		? shapedLiteral(value, on, context, false)
-		: { kind: "literal", value };
+): SwitchCase["when"] {
+	if (typeof value === "number") return { kind: "literal", value };
+	const subject = termOf(on);
+	if (subject?.kind === "field" && subject.role === undefined) {
+		const choice = formChoice(value, subject.uuid, context);
+		if (choice !== undefined) return choice;
+	}
+	return shapedLiteral(value, on, context, false);
 }
 
 /** A membership or switch has no individual operator on which to keep a

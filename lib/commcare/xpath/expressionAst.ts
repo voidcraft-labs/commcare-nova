@@ -54,7 +54,7 @@ import {
 	matchFormSyntax,
 	readFormSyntax,
 } from "./formSyntax";
-import { formUserProperty } from "./referenceBindings";
+import { formChoice, formUserProperty } from "./referenceBindings";
 
 export type { FormParseIssue, FormParseIssueCode } from "./formParseIssues";
 export type {
@@ -250,28 +250,8 @@ export function bindFormSyntax(
 			)
 		)
 			return term(priorTerm, bounds);
-		const values = field.kind === "multi_select" ? text.split(" ") : [text];
-		const options = values.map((selected) =>
-			field.choices?.kind === "inline"
-				? field.choices.options.find((option) => option.value === selected)
-						?.uuid
-				: undefined,
-		);
-		if (
-			options.length === 0 ||
-			!options.every(
-				(uuid): uuid is NonNullable<typeof uuid> => uuid !== undefined,
-			)
-		)
-			return value;
-		return term(
-			{
-				kind: "choice",
-				field: other.uuid,
-				options: options as [typeof other.uuid, ...(typeof other.uuid)[]],
-			},
-			bounds,
-		);
+		const choice = formChoice(text, other.uuid, ctx);
+		return choice === undefined ? value : term(choice, bounds);
 	}
 	function hashtag(
 		node: Extract<FormSyntax, { kind: "hashtag" }>,

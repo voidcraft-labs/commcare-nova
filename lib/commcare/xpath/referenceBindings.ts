@@ -1,10 +1,36 @@
-import type { Term } from "@/lib/domain/expression/types";
+import type { ExpressionContext } from "@/lib/domain/expression/context";
+import type { Choice, Term } from "@/lib/domain/expression/types";
 import { userPropertiesOf } from "@/lib/domain/users";
-import { asUuid } from "@/lib/domain/uuid";
+import { asUuid, type Uuid } from "@/lib/domain/uuid";
 import { userPropertySlugVerdict } from "../validator/userPropertySlug";
 import type { FormParseScope } from "./formParseScope";
 
 const NO_SLUGS: ReadonlySet<string> = new Set();
+
+/** A fixed operand names the same options in a direct comparison and
+ * in a chain of comparisons read as a membership or a switch. */
+export function formChoice(
+	text: string,
+	uuid: Uuid,
+	context: ExpressionContext,
+): Choice | undefined {
+	const field = context.form?.fields.get(uuid);
+	const choices = field?.choices;
+	if (field === undefined || choices?.kind !== "inline") return undefined;
+	const values = field.kind === "multi_select" ? text.split(" ") : [text];
+	const options: Uuid[] = [];
+	for (const value of values) {
+		const option = choices.options.find(
+			(candidate) => candidate.value === value,
+		);
+		if (option === undefined) return undefined;
+		options.push(option.uuid);
+	}
+	const [first, ...rest] = options;
+	return first === undefined
+		? undefined
+		: { kind: "choice", field: uuid, options: [first, ...rest] };
+}
 
 /** One exact, case-insensitively unique authored worker property becomes an
  * identity. External or reserved names retain their declared name. */

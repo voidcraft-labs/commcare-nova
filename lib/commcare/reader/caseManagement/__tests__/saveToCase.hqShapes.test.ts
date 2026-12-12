@@ -37,6 +37,7 @@ import { appendChild } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { committed } from "@/lib/deployment/hqChanges/__tests__/hqChangeReadings";
 import {
 	acceptanceInput,
 	readingInput,
@@ -269,6 +270,7 @@ async function calculatedWrite(kind: AnswerKind, calculate: string) {
 			options: [
 				{ value: "1", label: "One" },
 				{ value: "2", label: "Two" },
+				{ value: "3", label: "Three" },
 			],
 		}),
 	});
@@ -321,6 +323,22 @@ async function calculatedWrite(kind: AnswerKind, calculate: string) {
 	return readingInput(source, unsummarized(source));
 }
 
+async function acceptedWrite(kind: AnswerKind, calculate: string) {
+	const reader = await calculatedWrite(kind, calculate);
+	const first = readHqApp(reader);
+	expect(first.defects).toEqual([]);
+	if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+
+	// Acceptance rebuilds the document and reads its export back under the
+	// original identities. The wire also has to retain each literal's type.
+	const accepted = acceptReading(acceptanceInput(reader, first));
+	if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
+	const doc = accepted.declarations.find((one) => one.preselected)?.doc;
+	if (!doc) throw new Error("No accepted document.");
+	expect(valueBind(exportedBody(doc)).calculate).toBe(calculate);
+	return doc;
+}
+
 describe("a Save to Case calculation that tests one answer repeatedly", () => {
 	const numeric =
 		"if(/data/selection = 1, 'A', if(/data/selection = 2, 'B', 'C'))";
@@ -350,23 +368,45 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 	])(
 		"accepts and preserves a %s answer in %s",
 		async (kind, calculate, expected) => {
-			const reader = await calculatedWrite(kind, calculate);
-			const first = readHqApp(reader);
-			expect(first.defects).toEqual([]);
-			if (first.kind !== "read")
-				throw new Error(JSON.stringify(first.findings));
-
-			// Acceptance rebuilds the document and reads its export back under the
-			// original identities. The wire also has to retain each literal's type.
-			const accepted = acceptReading(acceptanceInput(reader, first));
-			if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
-			const doc = accepted.declarations.find((one) => one.preselected)?.doc;
-			if (!doc) throw new Error("No accepted document.");
+			const doc = await acceptedWrite(kind, calculate);
 			const [form] = Object.values(doc.forms);
 			expect(form?.caseOperations?.[0]?.writes).toMatchObject([
 				{ property: "clinic_name", value: { kind: expected } },
 			]);
-			expect(valueBind(exportedBody(doc)).calculate).toBe(calculate);
+		},
+	);
+
+	it.each([
+		[
+			"if(/data/selection = 1, 'A', if(/data/selection = '2', 'B', if(/data/selection = '3', 'C', 'D')))",
+			"if(/data/selection = 1, 'A', if(/data/selection = 'code_2', 'B', if(/data/selection = 'code_3', 'C', 'D')))",
+		],
+		[
+			"if(/data/selection = 1 or /data/selection = '2' or /data/selection = '3', 'A', 'B')",
+			"if(/data/selection = 1 or /data/selection = 'code_2' or /data/selection = 'code_3', 'A', 'B')",
+		],
+	])(
+		"follows edits to quoted choices and keeps the number in %s",
+		async (calculate, expected) => {
+			const doc = await acceptedWrite("single_select", calculate);
+			const field = Object.values(doc.fields).find(
+				(one) => one.id === "selection",
+			);
+			if (
+				field?.kind !== "single_select" ||
+				field.optionsSource?.kind !== "inline"
+			)
+				throw new Error("Missing the question's inline choices.");
+			const edited = committed(
+				doc,
+				field.optionsSource.options.map((option) => ({
+					kind: "updateOption" as const,
+					fieldUuid: field.uuid,
+					uuid: option.uuid,
+					option: { ...option, value: `code_${option.value}` },
+				})),
+			);
+			expect(valueBind(exportedBody(edited)).calculate).toBe(expected);
 		},
 	);
 
