@@ -14,6 +14,8 @@ jobs:
         version: [current]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 6
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -38,6 +40,8 @@ jobs:
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 6
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -57,12 +61,10 @@ jobs:
       - name: Compare the deferred cases before checking which keys are needed
         if: ${{ !cancelled() }}
         run: |
-          before=007e930eb76a43809754c2abd7d6b01d262cd148
-          git fetch --no-tags --depth=1 origin "$before"
-          git restore -s "$before" -- lib/case-store
+          before=1bf0666535427d55aeeb811e141404fef088901f
+          git restore -s "$before" -- lib/case-store/sql/compileExpression.ts lib/case-store/postgres/deferredSortWaits.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts -t 'evaluates every coalesce|batches a full deferred Search' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Error:|expected|Assertion|Tests  ' "$RUNNER_TEMP/old" |cut -c1-180|tail -30
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts lib/case-store/sql/__tests__/operandBinding.test.ts -t "keeps Search order parameters linear|stops deferred Search calculations" > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|expected|Assertion|Tests  ' "$RUNNER_TEMP/old" |cut -c1-180|head -30
           grep -Eqi '2 failed' "$RUNNER_TEMP/old"
-

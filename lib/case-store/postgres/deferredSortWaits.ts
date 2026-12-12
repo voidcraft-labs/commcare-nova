@@ -52,8 +52,11 @@ export async function withDeferredFilterValues(
 		const value = compileDeviceTextExpression(expression, {
 			...context,
 			nextSortDraw: () => `${randomUUID()}:`,
-			markNegativeWait: sql<string>`set_config(${WAIT_FLAGS},
-				set_bit(current_setting(${WAIT_FLAGS})::varbit, wait_page.slot, 1)::text, true)`,
+			deferredWait: {
+				mark: sql<string>`set_config(${WAIT_FLAGS},
+					set_bit(current_setting(${WAIT_FLAGS})::varbit, wait_page.slot, 1)::text, true)`,
+				failed: sql<boolean>`get_bit(current_setting(${WAIT_FLAGS})::varbit, wait_page.slot) = 1`,
+			},
 		});
 		const needed = page.filter((row) => row.calculated[uuid] == null);
 		// A single tile group can contain more cases than a whole flat page.

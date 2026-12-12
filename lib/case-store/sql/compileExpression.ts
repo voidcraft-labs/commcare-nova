@@ -200,10 +200,12 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	/** Android's per-list independent sort. Each evaluation site receives
 	 * a new salt before Postgres evaluates it for the listed case. */
 	nextSortDraw?: () => string;
-	/** Only when filling a quick filter field skipped by the sort. Records a
-	 * reached negative wait against the outer page row and returns the non-null
-	 * bitmap, even inside a related case or lookup row's predicate. */
-	readonly markNegativeWait?: Expression<string>;
+	/** Only when filling a quick filter field skipped by the sort. Both
+	 * expressions refer to the outer page row, even in a nested predicate. */
+	readonly deferredWait?: {
+		readonly mark: Expression<string>;
+		readonly failed: Expression<SqlBool>;
+	};
 	/** A calculated column: a device number keeps Core's NaN as a value
 	 * (`deviceNumber`). Every device reading computes on binary64. */
 	deviceCaseCalculation?: true;
@@ -329,10 +331,8 @@ export function compileExpression(
 			if (usesCaseDateText(value, ctx)) return compileCaseCopyDate(value, ctx);
 			if (isNumericOperand(value, ctx)) {
 				checkSearchEpochDays(value, "date", ctx);
-				return compileCoreDayNumber(
-					compileExpression(value, ctx),
-					ctx.reading,
-					ctx.bindings.viewerTimeZone,
+				return convertAfterWait(ctx, compileExpression(value, ctx), (days) =>
+					compileCoreDayNumber(days, ctx.reading, ctx.bindings.viewerTimeZone),
 				);
 			}
 			if (
@@ -357,7 +357,11 @@ export function compileExpression(
 			const value = decodedSearchOperand(expr.value, ctx, "datetime");
 			if (isNumericOperand(value, ctx)) {
 				checkSearchEpochDays(value, "datetime", ctx);
-				return compileEpochDayInstant(compileExpression(value, ctx));
+				return convertAfterWait(
+					ctx,
+					compileExpression(value, ctx),
+					compileEpochDayInstant,
+				);
 			}
 			return compileDatetimeCoerce(value, ctx);
 		}
@@ -1264,8 +1268,9 @@ function compileCaseCopyDate(
 	const dateValue = includeClock
 		? copiedClock
 		: sql`(${javaLocalTimestamp(zone, javaWallInstant(zone, copiedClock))})::date`;
-	return sql`(select case when jsonb_typeof(${value}) = 'array' then ${dayValue}
-		else ${dateValue} end
+	const converted = sql`case when jsonb_typeof(${value}) = 'array' then ${dayValue}
+		else ${dateValue} end`;
+	return sql`(select ${afterWait(ctx, converted)}
 		from (select ${compileCaseScalar(expr, ctx)} as value offset 0) as case_date)`;
 }
 
@@ -1443,11 +1448,38 @@ function compileSleep(
 	// Only the negative arm may mark the row. Its non-null result rejects
 	// the wait, leaving the value unevaluated. The bit survives a caller
 	// turning that NULL into ordinary text (for example, concat).
-	const accepted = ctx.markNegativeWait
-		? sql<boolean>`(case when ${negative} then ${ctx.markNegativeWait} is null else true end)`
+	const accepted = ctx.deferredWait
+		? sql<boolean>`(case when ${negative} then ${ctx.deferredWait.mark} is null
+				else not (${ctx.deferredWait.failed}) end)`
 		: sql<boolean>`((case when ${negative}
 				then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int else 0 end) = 0)`;
 	return sql`(case when ${accepted} then (${compileValue(value, ctx)}) end)`;
+}
+
+/** Read the bit only after the operands or selector have been projected
+ * behind OFFSET 0. A failed selector can look false, but Core stops there
+ * before either branch (including a branch that would itself fail). */
+function afterWait<T>(
+	ctx: ExpressionCompileContext,
+	value: AliasableExpression<T>,
+): AliasableExpression<T> {
+	return ctx.deferredWait
+		? sql<T>`(case when not (${ctx.deferredWait.failed}) then (${value}) end)`
+		: value;
+}
+
+/** A conversion may itself reject a blank or malformed argument. Let
+ * the operand mark its row before deciding whether to convert it. */
+function convertAfterWait(
+	ctx: ExpressionCompileContext,
+	operand: AliasableExpression<unknown>,
+	convert: (
+		value: AliasableExpression<unknown>,
+	) => AliasableExpression<unknown>,
+): AliasableExpression<unknown> {
+	return ctx.deferredWait
+		? bindOnce("wait_input", operand, (value) => afterWait(ctx, convert(value)))
+		: convert(operand);
 }
 
 /**
@@ -1491,11 +1523,15 @@ function randomBase36(
 	const draw = ctx.nextSortDraw
 		? heldSortNumber(ctx, ctx.nextSortDraw(), sql`digits.ordinal`)
 		: sql`random()`;
+	const size = afterWait(
+		ctx,
+		sql`case when uuid_length.n > ${sql.lit(PREVIEW_UUID_LENGTH_LIMIT)}
+			then (${UUID_TOO_LONG}::text || left(${row}, 0))::bigint else uuid_length.n end`,
+	);
 	return sql<string>`(select coalesce(string_agg(
 		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(${draw} * 36)::int, 1), ''), '')
 		from (select ${length} + 0 * length(${row}) as n offset 0) as uuid_length
-		cross join lateral generate_series(1::bigint, case when uuid_length.n > ${sql.lit(PREVIEW_UUID_LENGTH_LIMIT)}
-			then (${UUID_TOO_LONG}::text || left(${row}, 0))::bigint else uuid_length.n end) as digits(ordinal))`;
+		cross join lateral generate_series(1::bigint, ${size}) as digits(ordinal))`;
 }
 
 function carriesCaseUtf16(expr: DomainExpression): boolean {
@@ -1996,7 +2032,7 @@ function deviceDayNumberText(
 		ctx.bindings.viewerTimeZone,
 	);
 	return sql<string>`(select case when n::numeric = 'NaN'::numeric then 'NaN'
-		else to_char(${day}, 'YYYY-MM-DD') end
+		else to_char(${afterWait(ctx, day)}, 'YYYY-MM-DD') end
 		from (select (${operand}) as n offset 0) as day_number)`;
 }
 
@@ -2547,7 +2583,9 @@ function compileDatetimeCoerce(
 ): AliasableExpression<unknown> {
 	return (
 		searchTemporalInput(value, "datetime", ctx) ??
-		compilePinnedInstant(compileExpression(value, ctx), "UTC")
+		convertAfterWait(ctx, compileExpression(value, ctx), (text) =>
+			compilePinnedInstant(text, "UTC"),
+		)
 	);
 }
 
@@ -2809,7 +2847,9 @@ function compileDateAdd(
 		});
 	const quantityExpr =
 		numeric === undefined ? compileExpression(quantity, ctx) : eb.val(numeric);
-	const intervalExpr = makeIntervalForUnit(effectiveInterval, quantityExpr);
+	const intervalExpr = convertAfterWait(ctx, quantityExpr, (amount) =>
+		makeIntervalForUnit(effectiveInterval, amount),
+	);
 	if (baseType === "date") {
 		const shiftedDate = eb(eb.cast(dateExpr, "date"), "+", intervalExpr);
 		return eb.cast(shiftedDate, "date");
@@ -3195,15 +3235,6 @@ function compileCoalesce(
 	const valueExprs: AliasableExpression<unknown>[] = [];
 	let valueContext = ctx;
 	let query: DynamicBranchQuery | undefined;
-	const project = (
-		compiled: AliasableExpression<unknown>,
-		alias: string,
-	): DynamicBranchQuery => {
-		const projection = projectBranchValue(compiled, alias, ctx);
-		return query
-			? query.crossJoinLateral(projection)
-			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
-	};
 	for (let index = 0; index < values.length; index++) {
 		const v = values[index];
 		// A standalone SELECT resolves an untyped NULL to text. Omit literal
@@ -3216,21 +3247,31 @@ function compileCoalesce(
 		// branch on the second pass, which runs only if this value is needed.
 		const waits = pausesPerCaseRow(v);
 		const redraw = waits && drawsPerCaseRowCheck(v);
+		const scope = waits ? ctx : valueContext;
+		let compiled: AliasableExpression<unknown>;
 		if (redraw) {
-			const alias = branchAlias(ctx, `eager_${index}`);
-			const eager = branchValueRef(alias);
-			// Demand the value even when NULL. OFFSET 0 holds the evaluation
-			// inside the projection, ahead of the lazy selection below.
-			query = project(branch(v, ctx, promotions[index]), alias).where(
-				sql<SqlBool>`coalesce(octet_length((${eager})::text), 0) >= 0`,
+			// Compile the child once. Two copies at each level would double
+			// the SQL for every nested coalesce. The pass identifies each
+			// draw for both the fresh and the held Android calculation.
+			const series = branchAlias(ctx, `passes_${index}`);
+			const key = `${series}.pass`;
+			const child = branch(
+				v,
+				{
+					...ctx,
+					numericBranchDepth: (ctx.numericBranchDepth ?? 0) + 1,
+					drawRowKeys: [...(ctx.drawRowKeys ?? []), key],
+				},
+				promotions[index],
 			);
-		}
-		const reuse = waits && !redraw;
-		const scope = reuse ? ctx : valueContext;
-		let compiled = branch(v, scope, promotions[index]);
+			const selected = valueContext.numericBranchCondition ?? sql`true`;
+			compiled = sql`(select (array_agg(result.value order by ${sql.ref(key)} desc))[1]
+				from generate_series(1, case when ${selected} then 2 else 1 end) as ${sql.id(series)}(pass)
+				cross join lateral (select (${child}) as value offset 0) as result)`;
+		} else compiled = branch(v, scope, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
-		if (index === values.length - 1 && !reuse) {
+		if (index === values.length - 1 && !waits && !ctx.deferredWait) {
 			valueExprs.push(compiled);
 			break;
 		}
@@ -3243,7 +3284,10 @@ function compileCoalesce(
 				.end();
 		}
 		const alias = branchAlias(ctx, `coalesce_${index}`);
-		query = project(compiled, alias);
+		const projection = projectBranchValue(afterWait(ctx, compiled), alias, ctx);
+		query = query
+			? query.crossJoinLateral(projection)
+			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
 		if (index === values.length - 1) {
 			valueExprs.push(value);
@@ -3319,15 +3363,17 @@ function compileIf(
 	// `.else` keeps the parameter channel consistent — Kysely
 	// otherwise inlines numbers / booleans / null directly into the
 	// SQL instead of retaining the common bound-value path.
-	return eb.selectFrom(projection).select(
-		eb
-			.case()
-			.when(condExpr as Expression<boolean>)
-			.then(thenExpr)
-			.else(elseExpr)
-			.end()
-			.as("value"),
-	) as unknown as AliasableExpression<unknown>;
+	const result = eb
+		.case()
+		.when(condExpr as Expression<boolean>)
+		.then(thenExpr)
+		.else(elseExpr)
+		.end();
+	return eb
+		.selectFrom(projection)
+		.select(
+			afterWait(ctx, result).as("value"),
+		) as unknown as AliasableExpression<unknown>;
 }
 
 /**
@@ -3469,7 +3515,9 @@ function compileSwitch(
 		.end();
 	return eb
 		.selectFrom(projection)
-		.select(result.as("value")) as unknown as AliasableExpression<unknown>;
+		.select(
+			afterWait(ctx, result).as("value"),
+		) as unknown as AliasableExpression<unknown>;
 }
 
 /**
@@ -4030,7 +4078,6 @@ interface DynamicCountQuery {
 
 /** Runtime aliases are private, depth-scoped, single-value projections. */
 interface DynamicBranchQuery {
-	where: (predicate: Expression<SqlBool>) => DynamicBranchQuery;
 	crossJoinLateral: (
 		table: AliasedExpression<{ value: unknown }, string>,
 	) => DynamicBranchQuery;
