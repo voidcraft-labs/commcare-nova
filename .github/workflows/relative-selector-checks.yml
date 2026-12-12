@@ -26,16 +26,17 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - name: Check Save to Case targets and expressions
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/{operationIdPaths,secondLevel,printCollisions}.test.ts lib/commcare/xpath/__tests__/expressionAst.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase lib/domain/expression/__tests__/typeChecker.test.ts
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/{operationIdPaths,secondLevel,printCollisions}.test.ts lib/commcare/xpath/__tests__/expressionAst.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase lib/domain/expression/__tests__/typeChecker.test.ts lib/commcare/__tests__/multiSelectEmission.test.ts lib/agent/authoring/__tests__/queryExpressions.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Confirm the old conversions and selectors
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=f2f47a7b7ddee40a70b646f36800dc7ba9bfb1f9 --worktree -- lib/domain/expression/{context,caseWriteNumberText,typeChecker}.ts lib/commcare/xpath/formPathBinding.ts
+          git restore --source=35ae1ec20f2528a2f11f1ce3fe90afdb0e361b51 --worktree -- lib/domain/expression/{context,caseWriteNumberText,typeChecker,chosenCase}.ts lib/commcare/xpath/formPathBinding.ts lib/commcare/xform/caseOps.ts
           export NO_COLOR=1
           unset FORCE_COLOR
-          if npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/operationIdPaths.test.ts -t 'relative reads from a Save to Case bind' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/operationIdPaths.test.ts lib/commcare/__tests__/multiSelectEmission.test.ts -t 'relative reads from a Save to Case bind|keeps a relative link ID' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |Expected:|Received:|row-leaves-record|AssertionError|Error:' "$RUNNER_TEMP/earlier" | cut -c1-360 | sed -n '1,30p'
-          grep -Eq ' FAIL .*rejects a relative answer' "$RUNNER_TEMP/earlier"
-          grep -Eq ' FAIL .*numeric conversion of the relative' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*restored case ID test' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*nearest predicate' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*keeps a relative link ID' "$RUNNER_TEMP/earlier"

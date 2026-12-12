@@ -520,7 +520,9 @@ an answer by climbing from the bind's own node. `readExpression.ts::operationPla
 supplies that node's path. The XPath binder keeps the relative spelling and resolves
 each step through the source projection, so a sibling property and a property on
 the selected case keep separate identities. A case or link ID taken from inside a
-generated case query still runs from that query's candidate row.
+generated case query still runs from that query's candidate row. This also
+holds for a link target. A relative answer in a direct numeric calculation
+uses the same conversion as the equivalent absolute answer.
 
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a

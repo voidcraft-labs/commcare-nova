@@ -1616,7 +1616,7 @@ function climbsFromCaseBind(
 		scope.sourceNode?.kind !== "form-case-effect" ||
 		context.contextNode !== scope.sourceNode ||
 		context.inFormStepTest ||
-		context.inCaseSelector ||
+		context.inRecordPredicate ||
 		context.projectedNode !== undefined ||
 		context.rows.length !== 1 ||
 		context.rows[0]?.kind !== "case"

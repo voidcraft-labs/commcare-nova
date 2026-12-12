@@ -2317,10 +2317,7 @@ function termAdmission(
 			term.kind === "form-node" ||
 			term.kind === "repeat-row") &&
 		term.spelling === "relative" &&
-		!ctx.inFormStepTest &&
-		(ctx.inCaseSelector ||
-			ctx.rows.length > 1 ||
-			ctx.projectedNode !== undefined)
+		ctx.inRecordPredicate
 	)
 		return refusal(
 			"arm-unavailable",

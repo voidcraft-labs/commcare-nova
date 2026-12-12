@@ -299,6 +299,7 @@ export function withProjectedNode(
 		...ctx,
 		rows: [],
 		contextNode: undefined,
+		inRecordPredicate: true,
 		projectedNode: projectedNodeKind(source),
 		projectedLookupColumn: projectedTableColumn(source),
 		projectedRestoredCase: projectedRestoredCase(source),
@@ -468,8 +469,9 @@ export interface ExpressionContext {
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
 	readonly inFormStepTest?: true;
-	/** An ID matched against candidate cases instead of calculated directly. */
-	readonly inCaseSelector?: true;
+	/** A relative path starts at a candidate record here. This can be
+	 * implicit when matching a case ID, or explicit in a nested predicate. */
+	readonly inRecordPredicate?: true;
 	readonly rows: readonly RowScope[];
 	readonly lookupTables: LookupTypeIndex;
 	readonly supplies: EntryDatumSupplies;
@@ -580,13 +582,17 @@ export function pushRowScope(
 	}
 	if (!("root" in row))
 		throw new Error("An authored expression row is missing its instance root.");
-	return { ...ctx, rows: [...ctx.rows, row] };
+	return {
+		...ctx,
+		rows: [...ctx.rows, row],
+		inRecordPredicate: row.root === "form" ? undefined : true,
+	};
 }
 export function withFormContextNode(
 	ctx: ExpressionContext,
 	node: FormNodeRef,
 ): ExpressionContext {
-	return { ...ctx, contextNode: node };
+	return { ...ctx, contextNode: node, inRecordPredicate: undefined };
 }
 
 /** The facts no inference decides. */
@@ -2360,7 +2366,7 @@ function resolveSlotContext(
 		...(sourceNode === undefined
 			? {}
 			: { sourceNode, contextNode: sourceNode }),
-		...(inCaseSelector && { inCaseSelector: true as const }),
+		...(inCaseSelector && { inRecordPredicate: true as const }),
 		rows,
 		lookupTables,
 		supplies,

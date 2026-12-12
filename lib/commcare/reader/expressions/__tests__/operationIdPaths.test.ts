@@ -40,6 +40,9 @@ import {
 	literal,
 	term,
 } from "@/lib/domain/expression";
+import { slotContext } from "@/lib/domain/expression/context";
+import { checkExpression } from "@/lib/domain/expression/typeChecker";
+import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { parseFormExpression } from "../../../xpath/expressionAst";
 import {
@@ -509,6 +512,74 @@ describe("relative reads from a Save to Case bind", () => {
 			]);
 		},
 	);
+
+	it.each(["left", "right"])(
+		"rejects a relative answer on the %s of a restored case ID test",
+		(side) => {
+			const id = term({ kind: "prop", property: "case_id" });
+			const doc = (key: Expression) =>
+				app([
+					own,
+					create({
+						writes: [
+							{
+								property: "echo",
+								value: {
+									kind: "project",
+									of: {
+										kind: "cases",
+										source: "casedb",
+										where: [side === "left" ? eq(key, id) : eq(id, key)],
+									},
+									value: { kind: "restored-property", name: "outcome" },
+								},
+							},
+						],
+					}),
+				]);
+			expect(gateCodes(doc(answer))).toEqual([]);
+			expect(
+				gateCodes(
+					doc(term({ kind: "field", uuid: NOTE, spelling: "relative" })),
+				),
+			).toContain("CASE_OPERATION_EXPRESSION_TYPE");
+		},
+	);
+
+	it("checks a relative answer from the nearest predicate inside a case update filter", () => {
+		const tableId = "01890000-0000-7000-8000-000000000201" as LookupTableId;
+		const columnId = "01890000-0000-7000-8000-000000000202" as LookupColumnId;
+		const context = slotContext(
+			makeDoc(),
+			slot,
+			new Map([[tableId, new Map([[columnId, "text" as const]])]]),
+		);
+		if (!context) throw new Error("Missing update slot");
+		const relative = term({ kind: "field", uuid: NOTE, spelling: "relative" });
+		const errors = (value: Expression) =>
+			checkExpression(
+				term({
+					kind: "form-node",
+					node: property("outcome"),
+					spelling: "relative",
+					filters: [
+						{ step: property("outcome"), where: [eq(value, literal("north"))] },
+					],
+				}),
+				context,
+			).errors;
+		const lookup = (key: Expression): Expression => ({
+			kind: "table-lookup",
+			tableId,
+			resultColumnId: columnId,
+			where: eq(term({ kind: "table-column", tableId, columnId }), key),
+		});
+		expect(errors(relative)).toEqual([]);
+		expect(errors(lookup(answer))).toEqual([]);
+		expect(errors(lookup(relative))).toContainEqual(
+			expect.objectContaining({ reason: "relative-form-read-in-record" }),
+		);
+	});
 
 	it("keeps a generated case selector scoped to its candidate when the reader extracts the ID", () => {
 		const update = testUuid("select-visit");
