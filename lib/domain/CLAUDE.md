@@ -629,7 +629,10 @@ of the parent type or relationship in the formula. An ancestor read with
 several possible connections therefore cannot rely on that identifier.
 The possible types after the change and its last saved guard determine
 which child cases can receive the connection or lose it. A conditional
-retype can do either under its original and its new type.
+retype can do either under its original and its new type. When an answer
+can supply the type, `caseOperationLinkTypes` keeps the declared type and
+each known formula outcome for link reads. Checks that require a complete
+set of result types still treat that formula as open.
 Only a connection with a target can supply an Advanced menu's index name.
 The own change on a form that opens several cases also uses a lookup
 for a calculated connection without a direct ID. `caseLinkUsesLookup`

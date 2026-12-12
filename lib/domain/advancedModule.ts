@@ -12,7 +12,7 @@
 
 import type { BlueprintDoc } from "./blueprint";
 import { caseLinkUsesLookup } from "./caseOperationLinks";
-import { possibleCaseOperationResultTypes } from "./caseTypeFormula";
+import { caseOperationLinkTypes } from "./caseTypeFormula";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";
@@ -197,10 +197,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 				if (source === undefined) continue;
 				// A later read sees the type left by the full change,
 				// including a saved guard that assigns a type again.
-				for (const childType of possibleCaseOperationResultTypes(
-					operation,
-					source,
-				) ?? [source]) {
+				for (const childType of caseOperationLinkTypes(operation, source)) {
 					const creating =
 						operation.action === "create" ||
 						(operation.action === "own" && registration);

@@ -51,15 +51,41 @@ export function possibleCaseOperationResultTypes(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
 ): ReadonlySet<string> | undefined {
+	return resultTypes(operation, startingType, possibleCaseTypeFormulaOutputs);
+}
+
+/** A link is visible on every type its change can leave behind. When an
+ * answer can supply another type, keep the declared type as a fallback
+ * alongside every literal outcome. This is an index of known connections,
+ * never a proof that the set of possible types is finite. */
+export function caseOperationLinkTypes(
+	operation: CaseOperation,
+	startingType: string,
+): ReadonlySet<string> {
+	return (
+		resultTypes(operation, startingType, (expression) => {
+			const { names, open } = caseTypeFormulaOutputs(expression);
+			return open || names.size === 0
+				? new Set([startingType, ...names])
+				: names;
+		}) ?? new Set([startingType])
+	);
+}
+
+function resultTypes(
+	operation: CaseOperation,
+	startingType: string | ReadonlySet<string> | undefined,
+	formulaTypes: typeof possibleCaseTypeFormulaOutputs,
+): ReadonlySet<string> | undefined {
 	const guardExpression = guardTypeExpressionOf(operation);
-	if (guardExpression !== undefined)
-		return possibleCaseTypeFormulaOutputs(guardExpression);
+	if (guardExpression !== undefined) return formulaTypes(guardExpression);
 	const fixedGuardType = fixedRetypeGuardType(operation);
 	if (fixedGuardType !== undefined) return new Set([fixedGuardType]);
 	return resolveCaseOperationTypes(
 		operation,
 		startingType,
 		skippedRetypeGuardType(operation),
+		formulaTypes,
 	);
 }
 
@@ -67,10 +93,11 @@ function resolveCaseOperationTypes(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
 	guardType?: string,
+	formulaTypes = possibleCaseTypeFormulaOutputs,
 ): ReadonlySet<string> | undefined {
 	const initial =
 		operation.action === "create" && operation.typeExpression !== undefined
-			? possibleCaseTypeFormulaOutputs(operation.typeExpression)
+			? formulaTypes(operation.typeExpression)
 			: typeof startingType !== "string"
 				? startingType
 				: new Set(
@@ -84,7 +111,7 @@ function resolveCaseOperationTypes(
 	if (operation.retypeCondition?.kind === "match-none") return whenSkipped;
 	const changed =
 		operation.retypeExpression !== undefined
-			? possibleCaseTypeFormulaOutputs(operation.retypeExpression)
+			? formulaTypes(operation.retypeExpression)
 			: operation.retype !== undefined
 				? new Set([operation.retype])
 				: undefined;
