@@ -1035,7 +1035,16 @@ describe("a form slot read by the whole expression stage", () => {
 			term: { kind: "form-case", caseType: "patient", property: "age" },
 		};
 		expect(reading.bound[0]).toMatchObject({ kind: "gt", left: ownAge });
-		expect(reading.bound[1]).not.toMatchObject({ kind: "gt", left: ownAge });
+		expect(reading.bound[1]).toMatchObject({
+			kind: "gt",
+			left: {
+				kind: "project",
+				value: { kind: "prop", caseType: "household", property: "age" },
+			},
+		});
+		expect(reading.declaredProperties).toEqual([
+			{ caseType: "household", property: "age" },
+		]);
 	});
 
 	it("claims the invalid-XPath entry for a hashtag left in a real attribute", () => {

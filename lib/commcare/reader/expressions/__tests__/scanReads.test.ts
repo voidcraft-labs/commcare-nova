@@ -13,6 +13,14 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	childCreate,
+	OP,
+	own,
+	placementFixture,
+	read,
+	U,
+} from "@/lib/commcare/__tests__/placementFixture";
 import { slotContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
@@ -41,7 +49,21 @@ function doc() {
 					{
 						name: "Visit",
 						type: "followup",
-						fields: [f({ kind: "text", id: "q1", label: "Q1" })],
+						fields: [
+							f({
+								kind: "single_select",
+								id: "group_choice",
+								label: "Household",
+								optionsSource: {
+									kind: "cases",
+									caseType: "household",
+									labelProperty: "case_name",
+								},
+							}),
+							f({ kind: "text", id: "q1", label: "Q1" }),
+							f({ kind: "hidden", id: "total" }),
+							f({ kind: "hidden", id: "matches" }),
+						],
 					},
 				],
 			},
@@ -51,8 +73,235 @@ function doc() {
 
 const OWN =
 	"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
+const CASES = "instance('casedb')/casedb/case";
+const SESSION = "instance('commcaresession')/session/data";
 
 describe("the scan of an app's expressions", () => {
+	it("binds a question's conditions and calculations to the case identified across all predicates", () => {
+		const app = doc();
+		const question = (
+			id: string,
+			slot: "calculate" | "relevant",
+			text: string,
+		) =>
+			registration(
+				app,
+				{ entity: "field", uuid: fieldNamed(app, id), slot },
+				text,
+			);
+		const reading = readExpressions(
+			app,
+			[
+				question("total", "calculate", `count(${OWN}[@status = 'open']/flag)`),
+				question(
+					"matches",
+					"calculate",
+					`count(${CASES}[('household') = (@case_type)][shade = 'amber'])`,
+				),
+				question(
+					"q1",
+					"relevant",
+					`count(${CASES}[${SESSION}/case_id = (@case_id)][active = 'yes']) > 0`,
+				),
+			],
+			readEnv(),
+		);
+		expect(reading.bound).not.toContain(undefined);
+		expect(reading.declaredProperties).toEqual([
+			{ caseType: "household", property: "shade" },
+			{ caseType: "patient", property: "active" },
+			{ caseType: "patient", property: "flag" },
+		]);
+	});
+
+	it("scopes a nested query separately from the row identified by a conjoined, aliased session path", () => {
+		const app = doc();
+		const cases = "instance('cases')/casedb/case";
+		const key = "instance('session')/session/data/case_id";
+		const nested = `count(${cases}[@case_type = 'household'][zone = 'east']) > 0`;
+		const relevant: SlotContextRef = {
+			entity: "field",
+			uuid: fieldNamed(app, "q1"),
+			slot: "relevant",
+		};
+		const scanned = scanReads(
+			[
+				registration(
+					app,
+					relevant,
+					`count(${cases}[active = 'yes' and ((@case_id) = (${key}) and (${nested}))]/score) > 0`,
+				),
+			],
+			app,
+			readEnv({
+				instanceSources: new Map([
+					[
+						onlyForm(app),
+						new Map([
+							["cases", "jr://instance/casedb"],
+							["session", "jr://instance/session"],
+						]),
+					],
+				]),
+			}),
+		);
+		expect(scanned.caseProperties).toEqual([
+			{ caseType: "household", property: "zone" },
+			{ caseType: "patient", property: "active" },
+			{ caseType: "patient", property: "score" },
+		]);
+	});
+
+	it("distinguishes a case choice from a property of the candidate with the same spelling", () => {
+		const app = doc();
+		const relevant: SlotContextRef = {
+			entity: "field",
+			uuid: fieldNamed(app, "q1"),
+			slot: "relevant",
+		};
+		const byId = (value: string) =>
+			registration(
+				app,
+				relevant,
+				`count(${CASES}[zone = 'east' and (@case_id = ${value})]) > 0`,
+			);
+		const reading = readExpressions(
+			app,
+			[byId("/data/group_choice")],
+			readEnv(),
+		);
+		expect(reading.bound[0]).toBeDefined();
+		expect(reading.declaredProperties).toEqual([
+			{ caseType: "household", property: "zone" },
+		]);
+		expect(
+			scanReads([byId("group_choice")], app, readEnv()).caseProperties,
+		).toEqual([]);
+	});
+
+	it("reads the ID a registration allocates as a key of its own type", () => {
+		const { doc: app } = placementFixture("registration", {
+			operations: () => [own({ name: read("name") })],
+		});
+		const relevant: SlotContextRef = {
+			entity: "field",
+			uuid: U("name"),
+			slot: "relevant",
+		};
+		const reading = readExpressions(
+			app,
+			[
+				registration(
+					app,
+					relevant,
+					`count(${CASES}[(@case_id) = ${SESSION}/case_id_new_patient_0][token = 'ready']) > 0`,
+				),
+			],
+			readEnv(),
+		);
+		expect(reading.bound[0]).toBeDefined();
+		expect(reading.declaredProperties).toEqual([
+			{ caseType: "patient", property: "token" },
+		]);
+	});
+
+	it("keeps the exact child create as the key of a query without assuming it has a restored row", () => {
+		const { doc: app } = placementFixture("followup", {
+			operations: (form) => [
+				own(),
+				childCreate("first", form),
+				childCreate("second", form),
+			],
+		});
+		const relevant: SlotContextRef = {
+			entity: "field",
+			uuid: U("name"),
+			slot: "relevant",
+		};
+		const reading = readExpressions(
+			app,
+			[
+				registration(
+					app,
+					relevant,
+					`count(${CASES}[@case_id = ${SESSION}/case_id_new_kid_1]/token) > 0`,
+				),
+			],
+			readEnv(),
+		);
+		expect(reading.declaredProperties).toEqual([
+			{ caseType: "kid", property: "token" },
+		]);
+		expect(reading.bound[0]).toMatchObject({
+			kind: "gt",
+			left: {
+				kind: "count",
+				via: {
+					kind: "project",
+					of: {
+						where: [
+							{
+								right: {
+									term: {
+										kind: "session-datum",
+										datum: {
+											kind: "new-child-case",
+											caseType: "kid",
+											operation: OP("second"),
+										},
+									},
+								},
+							},
+						],
+					},
+				},
+			},
+		});
+	});
+
+	it("does not assign an unknown ID or conflicting row types to the form's case", () => {
+		const app = doc();
+		const relevant: SlotContextRef = {
+			entity: "field",
+			uuid: fieldNamed(app, "q1"),
+			slot: "relevant",
+		};
+		const scanned = scanReads(
+			[
+				"[(@case_id) = /data/q1 and active = 'yes']",
+				`[${SESSION}/missing = @case_id][zone = 'east']`,
+				"[@case_type = 'patient']['household' = @case_type]",
+			].map((where) =>
+				registration(app, relevant, `count(${CASES}${where}/score) > 0`),
+			),
+			app,
+			readEnv(),
+		);
+		expect(scanned.caseProperties).toEqual([]);
+	});
+
+	it("keeps an undeclared case type outside the catalog", () => {
+		const app = doc();
+		const relevant: SlotContextRef = {
+			entity: "field",
+			uuid: fieldNamed(app, "q1"),
+			slot: "relevant",
+		};
+		const reading = readExpressions(
+			app,
+			[
+				registration(
+					app,
+					relevant,
+					`count(${CASES}[('absent') = (@case_type)][token = 'ready']) > 0`,
+				),
+			],
+			readEnv(),
+		);
+		expect(reading.bound[0]).toBeUndefined();
+		expect(reading.doc.caseTypes).toEqual(app.caseTypes);
+	});
+
 	it("declares each property a fixed case type reads, once, in code-unit order", () => {
 		const app = doc();
 		const moduleUuid = app.moduleOrder[0] as (typeof app.moduleOrder)[number];

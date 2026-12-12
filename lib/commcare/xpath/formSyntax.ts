@@ -64,6 +64,52 @@ export function anyNameTest(node: FormSyntax): boolean {
 	return node.kind === "name" && node.wildcard && node.name === "*";
 }
 
+/** Equalities guaranteed by a row's predicates. Grouping either operand
+ * does not change the test. An equality inside an alternative, another
+ * query or a function does not identify this row. Keep the original test
+ * for the binder, including its operand order and source positions. Only
+ * form queries of the device's cases admit grouped identity operands. */
+export function caseRowIdentities(
+	predicates: readonly FormSyntax[],
+	groupedOperands: boolean,
+) {
+	const found: (
+		| { test: FormSyntax; caseType: string }
+		| { test: FormSyntax; key: FormSyntax }
+	)[] = [];
+	const ungroup = (node: FormSyntax) => {
+		while (node.kind === "group") node = node.value;
+		return node;
+	};
+	const collect = (node: FormSyntax): void => {
+		const test = ungroup(node);
+		if (test.kind !== "binary") return;
+		if (test.op === "and") {
+			collect(test.left);
+			collect(test.right);
+			return;
+		}
+		if (test.op !== "=") return;
+		const left = groupedOperands ? ungroup(test.left) : test.left;
+		const right = groupedOperands ? ungroup(test.right) : test.right;
+		for (const [target, value] of [
+			[left, right],
+			[right, left],
+		] as const) {
+			if (target.kind !== "axis" || target.axis !== "attribute") continue;
+			const name = target.value;
+			if (name.kind !== "name") continue;
+			if (name.name === "case_id") found.push({ test, key: value });
+			else if (name.name === "case_type" && value.kind === "string")
+				found.push({ test, caseType: value.value });
+			else continue;
+			return;
+		}
+	};
+	predicates.forEach(collect);
+	return found;
+}
+
 /** Core takes precisely one XPathStringLiteral as an instance path root
  * (XPathPathExpr.getReference): parentheses around the literal do not supply
  * another argument. Return the literal itself to retain its source span. */

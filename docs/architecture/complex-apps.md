@@ -875,6 +875,14 @@ case database and keeps the case's own ID attribute as written. Preview keeps
 the exact edge in Postgres and applies Core's rule when it projects the worker's
 case instance.
 
+For form queries, the reader discovers properties in the result and in row
+conditions before binding expressions. The scanner and binder share the same
+test for a case type or a typed case ID. Either side of an equality can name
+the attribute. Grouping, conjunctions and successive predicates keep the same
+row. A test in an alternative or in a nested query cannot establish the outer
+row's type. A session value for a different menu or a new child keeps its
+own identity even when the selected case has the same type.
+
 A signed opening can carry a sealed selection across a linked form. Its
 authorization holds the source menu, case order, worker, Project and app.
 The destination applies its own selection limit when the opening is verified.

@@ -1063,9 +1063,8 @@ export function ownCaseWalk(
 	return inner === undefined ? undefined : [...inner, identifier.name];
 }
 
-/** Whether `datum`, a session value, binds to the case a menu other than the
- *  form's own chose. A value the form's entry does not supply binds to no
- *  case, which the slot's own reading refuses. */
+/** Another menu's choice or a separate create has its own identity even
+ * when its case type is the form's. */
 function choseElsewhere(
 	datum: FormSyntax,
 	context: ExpressionContext,
@@ -1080,14 +1079,15 @@ function choseElsewhere(
 	}
 	return (
 		start?.kind === "session-datum" &&
-		start.datum.kind === "selected-case" &&
-		start.datum.module !== context.form?.moduleUuid
+		((start.datum.kind === "selected-case" &&
+			start.datum.module !== context.form?.moduleUuid) ||
+			(context.ruleSet === "form" && start.datum.kind === "new-child-case"))
 	);
 }
 
 /** The session value an own-case walk starts from: the key's innermost
  *  `instance('commcaresession')/session/data/<id>`. */
-function walkDatum(key: FormSyntax | undefined): FormSyntax | undefined {
+export function walkDatum(key: FormSyntax | undefined): FormSyntax | undefined {
 	if (key === undefined) return undefined;
 	if (sessionDatumRead(key)) return key;
 	const hop = casedbRow(key);
@@ -1140,13 +1140,9 @@ const ownCaseRead: Fold = {
 		if (property === undefined || more.length > 0) return undefined;
 		const walk = ownCaseWalk(caseIdKey(read.row.where[0]));
 		if (walk === undefined) return undefined;
-		// In a record slot of a form (its display condition, its case
-		// changes) the walk starts from the form's own case, but where its
-		// session value is the case another menu chose, which is that menu's.
-		const datum =
-			context.ruleSet === "record"
-				? walkDatum(caseIdKey(read.row.where[0]))
-				: undefined;
+		// Another selection or a child the form creates can have the same
+		// type as the form's case. Its session value still names that case.
+		const datum = walkDatum(caseIdKey(read.row.where[0]));
 		if (datum !== undefined && choseElsewhere(datum, context, env))
 			return undefined;
 		const moduleUuid = context.form?.moduleUuid;

@@ -121,6 +121,12 @@ ordinary table uses its tag and a table sharing a runtime name uses
 form's own instance declaration binds its local ID to the fixture source. A
 loading catalog cannot establish that a table is missing.
 
+For a case query, `formSyntax.ts::caseRowIdentities` finds the row's guaranteed type and ID
+equalities across grouped operands, conjunctions and successive predicates. The form binder
+and HQ reader share this walk. An alternative or nested predicate cannot supply the outer
+row's identity. The binder keeps each original test in place and asks the checker for the
+row scope before binding the rest of the query.
+
 `formPathBinding.ts` binds a search results read without the related-case
 exclusion as a read that includes the related rows (`includeRelatedSearchRows`),
 and refuses text naming `instance('results')` in a form (the remote search's

@@ -166,6 +166,30 @@ describe("secondary-instance reads in form logic", () => {
 		});
 	});
 
+	it("binds the same row across grouped operands, conjunctions and consecutive case predicates", () => {
+		const cases = "instance('casedb')/casedb/case";
+		const plain = `${cases}['household' = @case_type][district = 'north']/case_name`;
+		const grouped = `${cases}[('household') = (@case_type)][district = 'north']/case_name`;
+		expect(parse(grouped, VISIT)).toEqual(parse(plain, VISIT));
+		expect(
+			parse(
+				`${cases}[district = 'north' and ((@case_type) = ('household'))]/case_name`,
+				VISIT,
+			),
+		).toEqual(
+			parse(
+				`${cases}[district = 'north' and @case_type = 'household']/case_name`,
+				VISIT,
+			),
+		);
+		expect(
+			refusal(
+				`${cases}[@case_type = 'household' or district = 'north']/case_name`,
+				VISIT,
+			).map(([code]) => code),
+		).toEqual(["case-query-untyped"]);
+	});
+
 	it("round-trip what the search found, typed as the searched case type", () => {
 		const excluded =
 			"instance('results:inline')/results/case[not(commcare_is_related_case = true())]";

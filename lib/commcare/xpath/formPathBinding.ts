@@ -64,6 +64,7 @@ import { FormParseRefusal, refuse } from "./formParseIssues";
 import type { FormParseScope } from "./formParseScope";
 import {
 	anyNameTest,
+	caseRowIdentities,
 	type FormSyntax,
 	literalInstanceId,
 	readFormSyntax,
@@ -1161,31 +1162,14 @@ function instancePath(
 			kind: "case",
 			root: id === "casedb" ? "casedb" : "results:inline",
 		});
-		const identityPredicates: Expression[] = [];
-		const collect = (node: FormSyntax): void => {
-			if (node.kind === "group") {
-				collect(node.value);
-				return;
-			}
-			if (node.kind === "binary" && node.op === "and") {
-				collect(node.left);
-				collect(node.right);
-				return;
-			}
-			if (node.kind !== "binary" || node.op !== "=") return;
-			for (const [target, value] of [
-				[node.left, node.right],
-				[node.right, node.left],
-			] as const) {
-				const n = name(target);
-				if (!n?.attribute || (n.name !== "case_type" && n.name !== "case_id"))
-					continue;
-				if (n.name === "case_type" && value.kind !== "string") continue;
-				identityPredicates.push(identityKey(binder.bind(node, neutral)));
-				return;
-			}
-		};
-		predicates.forEach(collect);
+		const groupedOperands =
+			id === "casedb" &&
+			context.form !== undefined &&
+			context.ruleSet === "form";
+		const identityPredicates = caseRowIdentities(
+			predicates,
+			groupedOperands,
+		).map(({ test }) => identityKey(binder.bind(test, neutral)));
 		const inferred = expressionRowScope(
 			{ ...base, where: identityPredicates },
 			context,
