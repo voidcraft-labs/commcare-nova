@@ -865,16 +865,46 @@ describe("the date-and-time join", () => {
 function parentWrite(
 	clinics = false,
 	parent = clinics ? "clinic" : "household",
-	search?: SearchInputDef,
+	{
+		search,
+		district,
+	}: { search?: SearchInputDef; district?: "text" | "mixed" } = {},
 ): BlueprintDoc {
-	const due =
-		search === undefined
-			? []
-			: ["today()", "concat('a', 'b')"].map((calculate, i) => ({
-					calculate,
-					form: testUuid(`linked-due-form-${i}`),
-					field: testUuid(`linked-due-answer-${i}`),
-				}));
+	const extra = [
+		...(search
+			? [
+					{
+						property: "due",
+						answer: {
+							kind: "hidden" as const,
+							id: "due_day",
+							calculate: "today()",
+						},
+					},
+					{
+						property: "due",
+						answer: {
+							kind: "hidden" as const,
+							id: "due_note",
+							calculate: "concat('a', 'b')",
+						},
+					},
+				]
+			: []),
+		...(district === "mixed"
+			? [
+					{
+						property: "district",
+						answer: { kind: "int" as const, id: "district_number" },
+					},
+				]
+			: []),
+	].map(({ property, answer }) => ({
+		property,
+		answer,
+		form: testUuid(`linked-form-${answer.id}`),
+		field: testUuid(`linked-answer-${answer.id}`),
+	}));
 	const nameColumn = (key: string) =>
 		caseListConfigOf([
 			plainColumn(testUuid(`${key}-name`), "case_name", "Name"),
@@ -888,7 +918,7 @@ function parentWrite(
 						{
 							name: "district",
 							label: proseText("District"),
-							data_type: "text",
+							...(district !== "mixed" && { data_type: "text" as const }),
 						},
 						...(search ? [{ name: "due", label: "Due" }] : []),
 					],
@@ -914,18 +944,11 @@ function parentWrite(
 								f({ kind: "text", id: "district", uuid: testUuid("district") }),
 							],
 						},
-						...due.map(({ form, field, calculate }, index) => ({
+						...extra.map(({ form, field, answer }) => ({
 							uuid: form,
-							name: `Save due ${index + 1}`,
+							name: `Save ${answer.id}`,
 							type: "followup" as const,
-							fields: [
-								f({
-									kind: "hidden",
-									id: index === 0 ? "due_day" : "due_note",
-									uuid: field,
-									calculate,
-								}),
-							],
+							fields: [f({ ...answer, uuid: field })],
 						})),
 					],
 				},
@@ -933,7 +956,15 @@ function parentWrite(
 					name: clinics ? "Clinics" : "Households",
 					caseType: parent,
 					caseListConfig: {
-						...nameColumn(parent),
+						...(district
+							? caseListConfigOf([
+									plainColumn(
+										testUuid("clinic-district"),
+										"district",
+										"District",
+									),
+								])
+							: nameColumn(parent)),
 						searchInputs: search ? [search] : [],
 					},
 					...(search && { caseSearchConfig: {} }),
@@ -959,15 +990,15 @@ function parentWrite(
 		},
 		(built) => {
 			const forms = Object.values(built.forms);
-			for (const { form, field } of due)
+			for (const { form, field, property } of extra)
 				built.forms[form].caseOperations = [
 					{
-						uuid: testUuid(`linked-due-own-${form}`),
+						uuid: testUuid(`linked-own-${form}`),
 						id: "patient",
 						action: "own",
 						writes: [
 							{
-								property: "due",
+								property,
 								via: [{ identifier: "parent" }],
 								value: term(formField(field)),
 							},
@@ -1301,7 +1332,7 @@ describe("case property types learned after calculations bind", () => {
 		effectiveCaseTypes(doc).find(({ name }) => name === caseType)?.properties;
 
 	it("keeps a clinic's date-range search when only linked patient forms save the property", async () => {
-		let body = exportedBody(parentWrite(true, "clinic", dueSearch));
+		let body = exportedBody(parentWrite(true, "clinic", { search: dueSearch }));
 		for (let pass = 0; pass < 2; pass++) {
 			const result = readHqApp(await inputFor(body));
 			if (result.kind !== "read")
@@ -1331,6 +1362,40 @@ describe("case property types learned after calculations bind", () => {
 				["/data/due_day", "/data/due_note"].map((path) => ({
 					actions: {
 						update_case: { update: { "parent/due": { question_path: path } } },
+					},
+				})),
+			);
+		}
+	});
+
+	it("reconsiders a clinic column's previous declaration when another patient form saves a number through the parent link", async () => {
+		let held = parentWrite(true, "clinic", { district: "text" });
+		let body = exportedBody(parentWrite(true, "clinic", { district: "mixed" }));
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(await inputFor(body, { held: heldAppOf(held) }));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			held = result.draft.doc;
+			const clinic = held.caseTypes?.find(({ name }) => name === "clinic");
+			expect(
+				clinic?.properties.find(({ name }) => name === "district"),
+			).toBeDefined();
+			expect(
+				clinic?.properties.find(({ name }) => name === "district")?.data_type,
+			).toBeUndefined();
+			expect(
+				propertiesOf(held, "clinic")?.find(({ name }) => name === "district")
+					?.data_type,
+			).toBe("text");
+			body = exportedBody(held);
+			const [patients] = body.modules as { forms: unknown[] }[];
+			expect(patients.forms).toMatchObject(
+				["/data/district", "/data/district_number"].map((path) => ({
+					actions: {
+						update_case: {
+							update: { "parent/district": { question_path: path } },
+						},
 					},
 				})),
 			);
@@ -1413,6 +1478,141 @@ describe("case property types learned after calculations bind", () => {
 			body = exportedBody(read);
 		}
 	});
+
+	it.each([
+		"first read",
+		"two pairs in reverse order",
+		"changed since publish",
+	])(
+		"keeps numeric order and date-range matching when forms copy prior values both ways (%s)",
+		async (scenario) => {
+			const copy = (property: string, from: string, start = false) => ({
+				name: `Save ${from} as ${property}`,
+				type: "followup" as const,
+				fields: [
+					f({
+						kind: "hidden",
+						id: `copy_${from}_to_${property}`,
+						...(start
+							? { default_value: `#patient/${from}` }
+							: { calculate: `#patient/${from}` }),
+						caseWrite: { caseType: "patient", property },
+					}),
+				],
+			});
+			const pairs = [{ number: "count", date: "due" }];
+			if (scenario === "two pairs in reverse order")
+				pairs.push({ number: "points", date: "return_day" });
+			const selfCopies = pairs.flatMap(({ number, date }) => [
+				copy(number, number),
+				copy(date, date),
+			]);
+			const forms = [
+				...selfCopies,
+				...pairs.flatMap(({ number, date }) => [
+					copy(date, number),
+					copy(number, date, true),
+				]),
+			];
+			if (scenario === "two pairs in reverse order") forms.reverse();
+			const properties = pairs.flatMap(({ number, date }) => [number, date]);
+			const app = (before: boolean) =>
+				buildDoc({
+					caseTypes: [
+						{
+							name: "patient",
+							properties: properties.map((name) => ({
+								name,
+								label: name,
+								data_type: before
+									? name === "count"
+										? ("int" as const)
+										: ("date" as const)
+									: ("text" as const),
+							})),
+						},
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseSearchConfig: {},
+							caseListConfig: {
+								...caseListConfigOf(
+									pairs.map(({ number }, order) =>
+										plainColumn(testUuid(`order-${number}`), number, number, {
+											sort: columnSort(
+												"asc",
+												order,
+												undefined,
+												undefined,
+												"integer",
+											),
+										}),
+									),
+								),
+								searchInputs: pairs.map(({ date }) => ({
+									...dueSearch,
+									uuid: testUuid(`search-${date}`),
+									name: date,
+									property: date,
+									label: date,
+								})),
+							},
+							forms: before ? selfCopies : forms,
+						},
+					],
+				});
+			let body = exportedBody(app(false));
+			let held =
+				scenario === "changed since publish" ? heldAppOf(app(true)) : undefined;
+			for (let pass = 0; pass < 2; pass++) {
+				const result = readHqApp(await inputFor(body, held ? { held } : {}));
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				expect(result.defects).toEqual([]);
+				const read = result.draft.doc;
+				if (held) held = heldAppOf(read);
+				for (const name of properties) {
+					const property = propertiesOf(read, "patient")?.find(
+						(one) => one.name === name,
+					);
+					expect(property).toBeDefined();
+					expect(property?.data_type).toBeUndefined();
+				}
+				expect(
+					read.modules[read.moduleOrder[0]].caseListConfig?.searchInputs,
+				).toMatchObject(
+					pairs.map(({ date }) => ({
+						property: date,
+						type: "date-range",
+						matching: "project-space",
+					})),
+				);
+				const field = (id: string) =>
+					Object.values(read.fields).find((item) => item.id === id);
+				expect(field("copy_count_to_due")).toMatchObject({
+					calculate: { term: { property: "count" } },
+				});
+				expect(field("copy_due_to_count")).toMatchObject({
+					default_value: { term: { property: "due" } },
+				});
+				body = exportedBody(read);
+				expect(body.modules).toMatchObject([
+					{
+						case_details: {
+							short: {
+								sort_elements: pairs.map(({ number }) => ({
+									type: "int",
+									field: number,
+								})),
+							},
+						},
+					},
+				]);
+			}
+		},
+	);
 
 	it.each(["search", "filter", "numeric sort", "date sort"] as const)(
 		"keeps both hidden answers as text when a %s suggests another type",

@@ -70,6 +70,7 @@ import {
 	isWritableStandardCaseProperty,
 	type Uuid,
 } from "@/lib/domain";
+import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
 import {
 	declaredTypeHolds,
 	NUMERIC_DATA_TYPES,
@@ -81,7 +82,6 @@ import {
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { agreedStorageType } from "@/lib/domain/expression/ruleSets";
 import { formOfField } from "@/lib/domain/fieldForm";
-import { operationCaseType } from "@/lib/domain/forms";
 import { valueKindPhrase } from "@/lib/domain/valueKindPhrases";
 import { type ValidationError, validationError } from "../errors";
 
@@ -136,19 +136,21 @@ export function fieldKindMatchesPropertyType(
 				if (field === undefined) continue;
 				for (const view of views) {
 					if (view.slot === "owner" || view.fromLinkedRecord) continue;
-					const operation = form.caseOperations?.find(
-						(one) => one.uuid === view.operationUuid,
-					);
 					// No agreement with a separate metadata value is required
 					// of a marked leaf, including the recorded opening day.
 					if (view.savedMetadata) continue;
 					const key = encodeTupleKey(view.caseType, view.property);
 					const bucket = writersByTuple.get(key) ?? [];
+					// A shared entry supplies the starting case. The parent
+					// still owns the operation, including any choice of type.
+					const operation = doc.forms[view.formUuid].caseOperations?.find(
+						(one) => one.uuid === view.operationUuid,
+					);
 					const severalTypes =
 						view.slot === "write" && view.via === undefined && operation
 							? severalTypesOfBlockWrites(
 									operation,
-									operationCaseType(doc, formUuid, operation),
+									entryOperationCaseType(doc, formUuid, operation),
 								)
 							: undefined;
 					bucket.push({

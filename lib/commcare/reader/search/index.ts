@@ -15,7 +15,10 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
-import type { CasePropertyDataType } from "@/lib/domain/casePropertyTypes";
+import {
+	type CasePropertyDataType,
+	effectiveDataType,
+} from "@/lib/domain/casePropertyTypes";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { CASE_TYPE_PATTERN } from "@/lib/domain/expression/types";
 import type {
@@ -1728,10 +1731,16 @@ function fieldsOverAnotherType(ctx: ReadContext, reading: SearchReading): void {
 		)
 			continue;
 		const allowed = SEARCH_INPUT_TYPE_PROPERTY_TYPES[input.type];
-		const type = properties.find(
+		const property = properties.find(
 			(property) => property.name === input.property,
-		)?.data_type;
-		if (allowed === undefined || type === undefined || allowed.includes(type))
+		);
+		// As at the gate, a declared property with no concrete writer
+		// type has text semantics. A missing property is a separate finding.
+		if (
+			allowed === undefined ||
+			property === undefined ||
+			allowed.includes(effectiveDataType(property))
+		)
 			continue;
 		native.add(input.uuid);
 		// The prompt's name is a use of this class too: it names a property the field's type does
