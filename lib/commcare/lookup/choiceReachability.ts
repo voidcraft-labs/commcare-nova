@@ -1,14 +1,9 @@
 import type { LookupOptionsSourceCarrier } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
-import {
-	formExpressionFacts,
-	slotContext,
-} from "@/lib/domain/expression/context";
+import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression, Term } from "@/lib/domain/expression/types";
-import { functionRow } from "@/lib/domain/expression/vocabulary/functions";
 import {
 	walkExpression,
 	walkExpressionTerms,
@@ -19,22 +14,33 @@ import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
-import { DataInstance } from "@/lib/preview/engine/dataInstance";
-import { formFieldTrees } from "@/lib/preview/engine/fieldTree";
-import { previewFormNodeProjection } from "@/lib/preview/engine/formExpressionRuntime";
 import { previewPlatformRules } from "@/lib/preview/platform";
-import { toBoolean, toNumber } from "@/lib/preview/xpath/coerce";
-import { evaluateRuntime } from "@/lib/preview/xpath/evaluator";
+import { toNumber } from "@/lib/preview/xpath/coerce";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
 import {
-	isXPathNodeSet,
 	XPathInvalidPathError,
 	type XPathNode,
 	XPathNodesetCardinalityError,
 } from "@/lib/preview/xpath/runtimeValues";
 import { chargeWork } from "../workMeter";
-import { toWire } from "../xpath/wire/fromExpression";
-import { serializeWire } from "../xpath/wire/serialize";
+import {
+	CHOICE_ANSWER_CHECK_LIMIT,
+	type ChoiceAnswer,
+	ChoiceAnswerLimitReached,
+	type ChoiceDisplayGate,
+	type ChoiceFormEntry,
+	calculatedChoices,
+	choiceAnswerWriter,
+	choiceDisplayGates,
+	choiceDisplayTest,
+	choiceFormEntry,
+	choiceNeedsWorker,
+	externalResultQuestions,
+	hiddenChoiceAnswers,
+	listedChoiceValues,
+	type ProjectionVisibility,
+	unknownChoiceContext,
+} from "./choiceDisplay";
 import {
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
@@ -44,6 +50,13 @@ import type { ChoiceProjectionFixtures } from "./choiceProjection";
 import { coveringFixtureColumn, fixtureUsesIdSpans } from "./fixtureIteration";
 import { lookupReadNodes, resolveLookupRead } from "./read";
 import { type LookupFixtureShape, withFixtureIndex } from "./row";
+
+export {
+	CHOICE_ANSWER_CHECK_LIMIT,
+	ChoiceAnswerLimitReached,
+	type ChoiceFormEntry,
+	unknownChoiceContext,
+} from "./choiceDisplay";
 
 /** In an equality between a row value and a single answer, the answer a
  * worker would have to give is also the partition of rows offered together.
@@ -65,16 +78,17 @@ export type ChoiceCondition = { indexedFirst: boolean } & (
 );
 
 export type ChoicePopulation =
-	| { kind: "all" | "none" }
+	| { kind: "all" | "none"; possibleOnly?: true }
 	/** Rows a worker reaches depend on what they enter. Every row is checked
 	 * as a superset, and a finding there is reported unverified.
 	 * `answerCombinations`: the earlier answers have a closed list of values,
 	 * but more combinations of them than `CHOICE_ANSWER_CHECK_LIMIT` allows. */
-	| { kind: "during-entry"; answerCombinations?: true }
+	| { kind: "during-entry"; answerCombinations?: true; mayFail?: true }
 	| {
 			kind: "fixture-filter";
 			predicates: readonly Expression[];
 			possibleOnly?: true;
+			answerCombinations?: true;
 	  }
 	| {
 			kind: "closed-answers";
@@ -82,27 +96,13 @@ export type ChoicePopulation =
 			questions: ReadonlyMap<Uuid, readonly string[] | { column: string }>;
 			gates?: readonly ChoiceDisplayGate[];
 	  }
-	| { kind: "ordinal"; positions?: ReadonlySet<number> }
+	| { kind: "ordinal"; positions?: ReadonlySet<number>; possibleOnly?: true }
 	| {
 			kind: "filtered";
 			conditions: readonly ChoiceCondition[];
 			possibleOnly?: true;
 			gates?: readonly ChoiceDisplayGate[];
 	  };
-
-/** A display condition that hides, under some of the earlier answers a
- * filter reads, an answer that filter reads or the choice question itself.
- * Core reads a question that does not show as blank
- * (`XPathPathExpr.getRefValue` reads a node that is not relevant as null), and
- * a choice question that does not show offers nothing. */
-export interface ChoiceDisplayGate {
-	/** The answer the condition hides; absent where it hides the choice question. */
-	readonly answer?: Uuid;
-	/** The listed answers the condition reads, in order. */
-	readonly reads: readonly Uuid[];
-	/** Each combination of `reads`' values, as a JSON array, under which it shows. */
-	readonly shown: ReadonlySet<string>;
-}
 
 /** Core's substr uses zero-based UTF-16 offsets and an exclusive end.
  * Project the equivalent prefix test only for reachability, keeping the
@@ -159,86 +159,96 @@ function stringTest(predicate: Expression) {
 	}
 }
 
-/** The questions an external Android app's result writes. */
-function externalResultQuestions(
-	doc: BlueprintDoc,
-	fields: Iterable<Uuid> = Object.keys(doc.fields) as Uuid[],
+/** Unknown answer inputs leave their parts unread. For finite answers
+ * an uncertain transform may select nothing, even from a nonblank cell. */
+export function choiceProjectionMode(
+	expression: Expression,
+	entry?: ChoiceFormEntry,
+	exhausted = false,
 ) {
-	const results = new Set<Uuid>();
-	for (const uuid of fields) {
-		const field = doc.fields[uuid];
-		if (
-			!field ||
-			!("androidApp" in field) ||
-			field.androidApp?.kind !== "open-app"
-		)
-			continue;
-		for (const result of field.androidApp.receive) results.add(result.question);
+	if (!entry) {
+		let reads = false;
+		walkExpressionTerms(expression, (term) => {
+			if (term.kind === "field") reads = true;
+		});
+		if (reads) return exhausted ? "limit" : "unread";
 	}
-	return results;
+	if (choiceNeedsWorker(expression)) return "uncertain";
+	return "evaluate";
 }
 
-/** The text a fixed default gives: a choice, or text literals. */
-function fixedSeedText(
-	doc: BlueprintDoc,
-	seed: Expression,
-): string | undefined {
-	if (seed.kind !== "term" || seed.term.kind !== "choice")
-		return fixedChoiceText(seed);
-	const owner = doc.fields[seed.term.field];
-	if (
-		!owner ||
-		!("optionsSource" in owner) ||
-		owner.optionsSource.kind !== "inline"
-	)
-		return;
-	const options = owner.optionsSource.options;
-	const values = seed.term.options.map(
-		(uuid) => options.find((option) => option.uuid === uuid)?.value,
-	);
-	return values.every((value) => value !== undefined)
-		? values.join(" ")
-		: undefined;
-}
-
-/** Every value a single choice can hold, where Nova can list them: blank,
- * each inline choice, and a fixed default, which the form sets once when it
- * opens. Choices from a table, a received answer or a computed default can
- * hold values the list does not name. */
-export function listedChoiceValues(
-	doc: BlueprintDoc,
-	field: BlueprintDoc["fields"][string] | undefined,
-	externalResults: ReadonlySet<Uuid>,
-): readonly string[] | undefined {
-	if (
-		field?.kind !== "single_select" ||
-		field.optionsSource.kind !== "inline" ||
-		field.receiveFrom ||
-		externalResults.has(field.uuid)
-	)
-		return;
-	let seeded: string[] = [];
-	if (field.default_value) {
-		const text = fixedSeedText(doc, field.default_value);
-		if (text === undefined) return;
-		seeded = [text];
-	}
-	return [
-		...new Set([
-			"",
-			...field.optionsSource.options.map((option) => option.value),
-			...seeded,
-		]),
-	];
-}
-
-/** Whether a choice label, value or sort reads an answer of the form. */
-export function projectionReadsAnswer(expression: Expression) {
-	let reads = false;
-	walkExpressionTerms(expression, (term) => {
-		if (term.kind === "field") reads = true;
+/** If an unknown conversion stops evaluation, a clean superset settles
+ * uniqueness, but cannot establish that a later operand will run safely.
+ * Only scalar comparisons over single answers and literals with total
+ * conversions are safe to skip. */
+function totalAnswerFilter(expression: Expression) {
+	let total = true;
+	walkExpression(expression, {
+		visitExpression(node) {
+			switch (node.kind) {
+				case "term":
+				case "eq":
+				case "neq":
+				case "lt":
+				case "lte":
+				case "gt":
+				case "gte":
+				case "and":
+				case "or":
+				case "not":
+				case "if":
+				case "concat":
+				case "arith":
+				case "negate":
+				case "double":
+					return;
+				case "call":
+					if (
+						["upper-case", "lower-case", "number", "int", "string"].includes(
+							node.fn,
+						)
+					)
+						return;
+			}
+			total = false;
+		},
+		visitTerm(term) {
+			if (term.kind !== "literal" && term.kind !== "field") total = false;
+		},
 	});
-	return reads;
+	return total;
+}
+
+/** Re-run a filter over a superset without its uncertain condition. */
+export function choiceFilterFallback(
+	error: unknown,
+	carrier: LookupOptionsSourceCarrier,
+): ChoicePopulation | undefined {
+	if (error instanceof ChoiceAnswerLimitReached)
+		return ANSWER_COMBINATIONS_EXCEEDED;
+	if (unknownChoiceContext(error))
+		return {
+			kind: "during-entry",
+			...(!carrier.predicates.every(totalAnswerFilter) && {
+				mayFail: true as const,
+			}),
+		};
+}
+
+export function projectedPopulation(
+	carrier: LookupOptionsSourceCarrier,
+	entry: ChoiceFormEntry,
+): ChoicePopulation {
+	if (entry.skipFilter)
+		return entry.possibleOnly === "limit"
+			? ANSWER_COMBINATIONS_EXCEEDED
+			: { kind: "during-entry" };
+	return {
+		kind: "fixture-filter",
+		predicates: carrier.predicates,
+		...(entry.possibleOnly && { possibleOnly: true }),
+		...(entry.possibleOnly === "limit" && { answerCombinations: true }),
+	};
 }
 
 export function choicePopulation(
@@ -250,7 +260,21 @@ export function choicePopulation(
 	const predicates = carrier.source.filter
 		? [simplifyForEmission(carrier.source.filter)]
 		: carrier.predicates;
-	if (!predicates.length) return { kind: "all" };
+	// The question itself may be behind a cascade even when the filter
+	// needs no answers. In that case only its ability to show matters.
+	const whenShown = (
+		population:
+			| { kind: "all" }
+			| Extract<ChoicePopulation, { kind: "fixture-filter" }>,
+	): ChoicePopulation => {
+		const gates = choiceDisplayGates(doc, carrier, new Map());
+		if (gates === "limit") return ANSWER_COMBINATIONS_EXCEEDED;
+		if (gates === "unverified") return { ...population, possibleOnly: true };
+		return gates.some((gate) => !gate.hidden.size)
+			? { kind: "none" }
+			: population;
+	};
+	if (!predicates.length) return whenShown({ kind: "all" });
 	const conditions: ChoiceCondition[] = [];
 	const fieldFacts =
 		carrier.location.formUuid &&
@@ -287,17 +311,39 @@ export function choicePopulation(
 		) {
 			const field = doc.fields[arg.term.uuid];
 			const listed = listedChoiceValues(doc, field, externalResults);
-			if (listed)
+			const gates = choiceDisplayGates(
+				doc,
+				carrier,
+				new Map([[arg.term.uuid, listed]]),
+			);
+			if (gates === "limit") return ANSWER_COMBINATIONS_EXCEEDED;
+			const displayed = choiceDisplayTest(gates === "unverified" ? [] : gates);
+			if (listed) {
+				const positions = new Set<number>();
+				for (const value of listed) {
+					if (!displayed(() => value)) continue;
+					try {
+						const n = Math.trunc(toNumber(value, "unknown"));
+						if (n > 0) positions.add(n);
+					} catch (error) {
+						if (!unknownChoiceContext(error)) throw error;
+						return { kind: "ordinal", possibleOnly: true };
+					}
+				}
 				return {
 					kind: "ordinal",
-					positions: new Set(
-						listed
-							.map((value) => Math.trunc(toNumber(value, "device-zone")))
-							.filter((n) => n > 0),
-					),
+					...(gates === "unverified" && { possibleOnly: true }),
+					positions,
 				};
-			if (field?.kind === "single_select" || field?.kind === "text")
-				return { kind: "ordinal" };
+			}
+			if (field?.kind === "single_select" || field?.kind === "text") {
+				// A hidden blank supplies no positive position.
+				if (!displayed(() => "1")) return { kind: "none" };
+				return {
+					kind: "ordinal",
+					...(gates === "unverified" && { possibleOnly: true }),
+				};
+			}
 		}
 	}
 	const indexed = table.columns.some((column) => column.index === "indexed");
@@ -355,9 +401,11 @@ export function choicePopulation(
 	if (widest !== last) {
 		const candidate = [...predicates.slice(0, -1), widest];
 		if (fixtureDeterminesChoices({ ...carrier, predicates: candidate }))
-			return blankReachable
-				? { kind: "fixture-filter", predicates: candidate }
-				: { kind: "fixture-filter", predicates: candidate, possibleOnly: true };
+			return whenShown({
+				kind: "fixture-filter",
+				predicates: candidate,
+				possibleOnly: blankReachable ? undefined : true,
+			});
 	}
 	// A pure string transform of form answers has one value throughout an
 	// itemset evaluation. Equalities to it partition the rows even when its
@@ -618,18 +666,21 @@ export function choicePopulation(
 					fieldFacts?.get(term.uuid)?.repeats.length !== 0
 				)
 					return;
-				const listed = listedChoiceValues(
-					doc,
-					doc.fields[term.uuid],
-					externalResults,
-				);
+				const field = doc.fields[term.uuid];
+				// A directly read calculation gets its typed domain when
+				// evaluating the dependencies of the display conditions.
+				if (field?.kind === "hidden") {
+					questions.set(term.uuid, []);
+					return;
+				}
+				const listed = listedChoiceValues(doc, field, externalResults);
 				if (listed) questions.set(term.uuid, listed);
 			});
 		if (
 			questions.size &&
 			carrier.owner.kind === "field" &&
 			fieldFacts?.get(carrier.owner.fieldUuid)?.repeats.length === 0 &&
-			fixtureDeterminesChoices(carrier, new Set(questions.keys()))
+			fixtureDeterminesChoices(carrier, questions)
 		) {
 			const gates = choiceDisplayGates(
 				doc,
@@ -641,7 +692,11 @@ export function choicePopulation(
 					]),
 				),
 			);
+			if (gates === "limit") return ANSWER_COMBINATIONS_EXCEEDED;
 			if (gates === "unverified") return { kind: "during-entry" };
+			for (const gate of gates)
+				for (const [uuid, options] of gate.calculations)
+					questions.set(uuid, [...options.keys()]);
 			return {
 				kind: "closed-answers",
 				questions,
@@ -653,16 +708,20 @@ export function choicePopulation(
 		leadingIndex = indexed;
 		if (predicates.every(visit) && conditions.length)
 			return gatedFiltered(doc, carrier, conditions, true);
+		if (fixtureDeterminesChoices(carrier))
+			return whenShown({
+				kind: "fixture-filter",
+				predicates: carrier.predicates,
+			});
 		return { kind: "during-entry" };
 	}
 	return conditions.length
 		? gatedFiltered(doc, carrier, conditions, limitedAnswer)
-		: { kind: "all" };
+		: whenShown({ kind: "all" });
 }
 
-/** A filtered population with the display conditions of the answers it
- * reads: exact where each condition reads only listed answers of the filter,
- * unverified where it reads one Nova cannot list. */
+/** The rows depend on the effective answers and on the question showing.
+ * An unresolved display condition only allows a superset check. */
 function gatedFiltered(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
@@ -681,6 +740,7 @@ function gatedFiltered(
 		);
 	}
 	const gates = choiceDisplayGates(doc, carrier, answers);
+	if (gates === "limit") return ANSWER_COMBINATIONS_EXCEEDED;
 	const unverified = possibleOnly || gates === "unverified";
 	return {
 		kind: "filtered",
@@ -688,351 +748,6 @@ function gatedFiltered(
 		...(unverified ? { possibleOnly: true as const } : {}),
 		...(gates !== "unverified" && gates.length ? { gates } : {}),
 	};
-}
-
-/** Whether an expression is a pure function of form answers and literals, so
- * its value under given answers is known. */
-function evaluableOverAnswers(expression: Expression): boolean {
-	let pure = true;
-	walkExpression(expression, {
-		visitExpression(e) {
-			switch (e.kind) {
-				case "term":
-				case "and":
-				case "or":
-				case "not":
-				case "eq":
-				case "neq":
-				case "lt":
-				case "lte":
-				case "gt":
-				case "gte":
-				case "is-blank":
-				case "in":
-				case "between":
-				case "multi-select-contains":
-				case "match":
-				case "concat":
-				case "coalesce":
-				case "if":
-				case "arith":
-				case "negate":
-				case "double":
-					return;
-				case "call":
-					if (functionRow(e.fn)?.volatile) pure = false;
-					return;
-				default:
-					pure = false;
-			}
-		},
-		visitTerm(term) {
-			if (term.kind === "literal" || term.kind === "choice") return;
-			if (term.kind === "field" && !term.filters && !term.role) return;
-			pure = false;
-		},
-	});
-	return pure;
-}
-
-/**
- * The display conditions (a question's own and its groups') that hide the
- * choice question or one of `answers`, the earlier answers a filter reads,
- * under some of their values. `answers` maps each to its listed values, or to
- * nothing where Nova cannot list them. Each condition is judged on its own,
- * once however many of these questions it hides.
- *
- * A condition that reads only listed answers of the filter is evaluated under
- * each combination of their values; one that reads nothing but literals is
- * evaluated once. One that reads an answer Nova cannot list, or anything but
- * answers and literals beside one of them, leaves the filter `unverified`.
- *
- * A condition that reads none of `answers` is taken to hold in the entries
- * where every question it hides shows, and the filter stays exact only where
- * that is so. What it depends on is followed through each other answer it
- * reads, to that answer's own display conditions and the formulas that give
- * it a value (`displayDependencies`), since a hidden answer reads blank and a
- * calculated one reads its formula. Where that reaches the choice question or
- * an answer the filter reads (a cascade: the district shows when a second
- * question is yes, which shows only for villages), the filter is
- * `unverified`. Otherwise these conditions are gathered into sets that depend
- * on something in common, and each set must lie within the display
- * conditions of one of the questions, which a worker can make show (the group
- * the choice question and its answers sit in, or groups nested in each
- * other): there every question shows together, and any answers can be given.
- * A set spread over questions that do not share it (one switch shows one
- * region or the other, never both) can hide one answer while another shows,
- * and leaves the filter `unverified`. Where such a condition is false, each
- * question it hides reads blank, which a worker also reaches by leaving the
- * answer empty, or the choice question offers nothing.
- */
-function choiceDisplayGates(
-	doc: BlueprintDoc,
-	carrier: LookupOptionsSourceCarrier,
-	answers: ReadonlyMap<Uuid, readonly string[] | undefined>,
-): readonly ChoiceDisplayGate[] | "unverified" {
-	const form = carrier.location.formUuid;
-	if (carrier.owner.kind !== "field" || !form) return [];
-	const structure = formStructure(doc, form);
-	const facts = formExpressionFacts(doc, form)?.fields;
-	if (!structure || !facts) return [];
-	const chainOf = (question: Uuid) => {
-		const chain: { owner: Uuid; condition: Expression }[] = [];
-		for (
-			let at: Uuid | undefined = question;
-			at !== undefined && structure.fields.has(at);
-			at = structure.fields.get(at)?.parent
-		) {
-			const field = doc.fields[at];
-			// A section holds no display condition of its own.
-			const condition =
-				field && "relevant" in field ? field.relevant : undefined;
-			if (condition) chain.push({ owner: at, condition });
-		}
-		return chain;
-	};
-	const filterAnswers = new Set<Uuid>([
-		carrier.owner.fieldUuid,
-		...answers.keys(),
-	]);
-	/* The owners of each question's display conditions, and the conditions
-	 * that read none of `answers`, by owner. */
-	const chains: ReadonlySet<Uuid>[] = [];
-	const apart = new Map<Uuid, Expression>();
-	let entry: ChoiceFormEntry | undefined;
-	const gates: ChoiceDisplayGate[] = [];
-	for (const target of [undefined, ...answers.keys()]) {
-		const question = target ?? carrier.owner.fieldUuid;
-		const chain = chainOf(question);
-		chains.push(new Set(chain.map(({ owner }) => owner)));
-		const tested: typeof chain = [];
-		const readSet = new Set<Uuid>();
-		for (const link of chain) {
-			const reads = new Set<Uuid>();
-			walkExpressionTerms(link.condition, (term) => {
-				if (term.kind === "field") reads.add(term.uuid);
-			});
-			const evaluable = evaluableOverAnswers(link.condition);
-			const read = [...reads].filter((uuid) => answers.has(uuid));
-			if (!read.length && (reads.size || !evaluable)) {
-				apart.set(link.owner, link.condition);
-				continue;
-			}
-			if (!evaluable || read.length !== reads.size) return "unverified";
-			for (const uuid of read) readSet.add(uuid);
-			tested.push(link);
-		}
-		if (!tested.length) continue;
-		const filterReads = [...readSet];
-		const values = filterReads.map((uuid) => answers.get(uuid));
-		if (
-			values.some((listed) => listed === undefined) ||
-			// The form entry that evaluates it holds one occurrence of each.
-			[carrier.owner.fieldUuid, question, ...filterReads].some(
-				(uuid) => facts.get(uuid)?.repeats.length !== 0,
-			)
-		)
-			return "unverified";
-		const listed = values as readonly (readonly string[])[];
-		if (
-			listed.reduce((product, one) => product * one.length, 1) >
-			CHOICE_ANSWER_CHECK_LIMIT
-		)
-			return "unverified";
-		entry ??= choiceFormEntry(doc, carrier);
-		const evaluation = entry;
-		const tests = tested.map(({ owner, condition }) =>
-			displayConditionTest(doc, evaluation, owner, condition),
-		);
-		const shown = new Set<string>();
-		let hidden = false;
-		const choose = (i: number, tuple: string[]) => {
-			if (i === listed.length) {
-				if (tests.every((test) => test())) shown.add(JSON.stringify(tuple));
-				else hidden = true;
-				return;
-			}
-			for (const value of listed[i]) {
-				evaluation.instance.set(evaluation.pathOf(filterReads[i]), value);
-				choose(i + 1, [...tuple, value]);
-			}
-		};
-		choose(0, []);
-		if (hidden)
-			gates.push({
-				...(target !== undefined && { answer: target }),
-				reads: filterReads,
-				shown,
-			});
-	}
-	/* The conditions that read none of `answers`, gathered into sets that
-	 * depend on something in common. */
-	const sets: { owners: Set<Uuid>; sources: Set<string> }[] = [];
-	for (const [owner, condition] of apart) {
-		const sources = displayDependencies(
-			doc,
-			condition,
-			filterAnswers,
-			new Set(apart.keys()),
-			chainOf,
-		);
-		if (sources === "filter") return "unverified";
-		const joined = { owners: new Set([owner]), sources: new Set(sources) };
-		for (let i = sets.length - 1; i >= 0; i--) {
-			const other = sets[i];
-			if (![...other.sources].some((source) => joined.sources.has(source)))
-				continue;
-			for (const o of other.owners) joined.owners.add(o);
-			for (const source of other.sources) joined.sources.add(source);
-			sets.splice(i, 1);
-		}
-		sets.push(joined);
-	}
-	for (const { owners } of sets)
-		if (!chains.some((chain) => [...owners].every((o) => chain.has(o))))
-			return "unverified";
-	return gates;
-}
-
-/**
- * What a display condition that reads none of the filter's answers depends
- * on: each answer it reads, followed through that answer's own display
- * conditions (its groups' included) and the formulas that give it a value (a
- * calculation, a default), and each other term it reads, by its identity.
- * A display condition in `held` is not followed: the caller asks about the
- * entries where all of them hold, where it hides nothing. Anything but
- * answers and literals adds one shared source, so two such conditions are
- * taken to share it. `"filter"` where that reaches one of `filterAnswers`
- * (the choice question and the answers the filter reads).
- */
-function displayDependencies(
-	doc: BlueprintDoc,
-	condition: Expression,
-	filterAnswers: ReadonlySet<Uuid>,
-	held: ReadonlySet<Uuid>,
-	chainOf: (
-		question: Uuid,
-	) => readonly { owner: Uuid; condition: Expression }[],
-): ReadonlySet<string> | "filter" {
-	const sources = new Set<string>();
-	const pending: Uuid[] = [];
-	let reachesFilter = false;
-	const read = (expression: Expression) => {
-		if (!evaluableOverAnswers(expression)) sources.add("data");
-		walkExpressionTerms(expression, (term) => {
-			if (term.kind === "literal" || term.kind === "choice") return;
-			if (term.kind !== "field") {
-				sources.add(JSON.stringify(term));
-				return;
-			}
-			if (filterAnswers.has(term.uuid)) reachesFilter = true;
-			else if (!sources.has(term.uuid)) {
-				sources.add(term.uuid);
-				pending.push(term.uuid);
-			}
-		});
-	};
-	read(condition);
-	for (let uuid = pending.pop(); uuid !== undefined; uuid = pending.pop()) {
-		for (const link of chainOf(uuid))
-			if (!held.has(link.owner)) read(link.condition);
-		const field = doc.fields[uuid];
-		if (field && "calculate" in field && field.calculate) read(field.calculate);
-		if (field && "default_value" in field && field.default_value)
-			read(field.default_value);
-	}
-	return reachesFilter ? "filter" : sources;
-}
-
-/** Whether `owner`'s display condition holds under the answers the form entry holds now. */
-function displayConditionTest(
-	doc: BlueprintDoc,
-	entry: ChoiceFormEntry,
-	owner: Uuid,
-	condition: Expression,
-) {
-	const types = slotContext(
-		doc,
-		{ entity: "field", uuid: owner, slot: "relevant" },
-		new Map(),
-	);
-	if (!types) throw new Error("The display condition has no context.");
-	const { text } = serializeWire(
-		toWire(condition, { target: "preview", types, form: entry.projection }),
-		{ target: "preview" },
-	);
-	const contextPath = entry.pathOf(owner);
-	return () => {
-		const outer = { ...entry.context, contextPath };
-		const node = evaluateRuntime(contextPath, outer);
-		const context =
-			isXPathNodeSet(node) && node.nodes.length === 1
-				? {
-						...outer,
-						contextNode: node.nodes[0],
-						originalContextNode: node.nodes[0],
-					}
-				: outer;
-		return toBoolean(evaluateRuntime(text, context));
-	};
-}
-
-/** Whether `gates` let a worker give a combination of earlier answers: an
- * answer a gate hides holds blank, and a choice question a gate hides offers
- * nothing. `literal` maps a listed value as the caller maps the values it
- * passes `answerOf` (a worker's proof compares digests). */
-export function choiceDisplayTest(
-	gates: readonly ChoiceDisplayGate[],
-	literal: (text: string) => string = (text) => text,
-) {
-	const blank = literal("");
-	const shown = gates.map(
-		(gate) =>
-			new Set(
-				[...gate.shown].map((json) =>
-					JSON.stringify((JSON.parse(json) as string[]).map(literal)),
-				),
-			),
-	);
-	/** `answerOf` gives an answer's value, or undefined where the filter
-	 *  binds none (a free-text answer read only by a text test). Returns the
-	 *  answers a gate hides that hold no equality, which must read blank. */
-	return (
-		answerOf: (uuid: Uuid) => string | undefined,
-	): readonly Uuid[] | undefined => {
-		const blankOnly: Uuid[] = [];
-		for (const [i, gate] of gates.entries()) {
-			const key = JSON.stringify(
-				gate.reads.map((uuid) => answerOf(uuid) ?? blank),
-			);
-			if (shown[i].has(key)) continue;
-			if (gate.answer === undefined) return undefined;
-			const value = answerOf(gate.answer);
-			if (value === undefined) blankOnly.push(gate.answer);
-			else if (value !== blank) return undefined;
-		}
-		return blankOnly;
-	};
-}
-
-/** The most work one pass of the reachable-choice check does over a table
- * while it enumerates earlier answers: each evaluation of a filter part for a
- * row under some of their values, and each combination a row is reached
- * under. Export and publish run it while serving a request and outside any
- * work meter, so it is sized for seconds of work, not minutes. Past it,
- * `ChoiceAnswerLimitReached` stops the pass, and the caller checks every row
- * as a superset (`answerCombinations`): a clean table is clean under every
- * answer, and a finding there is reported unverified. A row projection that
- * would take more than this many evaluations is not evaluated. */
-export const CHOICE_ANSWER_CHECK_LIMIT = 100_000;
-
-export class ChoiceAnswerLimitReached extends Error {
-	constructor() {
-		super(
-			"The reachable-choice check reached its limit of earlier-answer combinations.",
-		);
-		this.name = "ChoiceAnswerLimitReached";
-	}
 }
 
 /** The superset a closed-answers population falls back to past the limit. */
@@ -1163,62 +878,82 @@ export function choiceTraversalColumns(
 	return [...new Set(orders)];
 }
 
-function choiceFormEntry(
+/** A filter can need a different fallback for each answer even when
+ * all three columns are read directly. Keep the single numeric ordinal
+ * on its existing path: at most one row can occupy that position. */
+export function choiceFilterNeedsEntry(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
 ) {
-	const form = carrier.location.formUuid;
-	if (!form || carrier.owner.kind !== "field")
-		throw new Error("A form supplies the answers to this choice filter.");
-	const root = doc.forms[form].dataRootName ?? "data";
-	const instance = new DataInstance(undefined, root);
-	instance.initFromFields(
-		formFieldTrees(form, doc.fields, doc.fieldOrder, `/${root}`).submitted,
-	);
-	const projection = previewFormNodeProjection(doc, form);
-	const pathOf = (uuid: Uuid) => {
-		const path = projection.path({ kind: "field", uuid });
-		if (!path) throw new Error("The choice question has no form path.");
-		return path.toXPath();
-	};
-	const mainInstance = instance.asXPathInstance();
-	const contextPath = pathOf(carrier.owner.fieldUuid);
-	const outer = {
-		mainInstance,
-		contextPath,
-		getValue: (path: string) => instance.get(path),
-		position: undefined,
-	};
-	const question = evaluateRuntime(contextPath, outer);
-	if (!isXPathNodeSet(question) || question.nodes.length !== 1)
-		throw new Error("The choice question needs one form occurrence.");
-	const context = {
-		...outer,
-		contextNode: question.nodes[0],
-		originalContextNode: question.nodes[0],
-	};
-	return { instance, projection, pathOf, context };
+	if (carrier.owner.kind !== "field" || !carrier.location.formUuid)
+		return false;
+	const [first] = carrier.predicates;
+	if (
+		carrier.predicates.length === 1 &&
+		first.kind === "call" &&
+		first.fn === "number" &&
+		first.args[0]?.kind === "term" &&
+		first.args[0].term.kind === "field"
+	)
+		return false;
+	// Text equalities have a shared partition. Other operations can
+	// coerce a value to a day number even without an explicit number().
+	const reads = new Set<Uuid>();
+	let plain = true;
+	for (const predicate of carrier.predicates) {
+		walkExpression(predicate, {
+			visitTerm(term) {
+				if (term.kind === "field") reads.add(term.uuid);
+				if (term.kind === "literal" && typeof term.value !== "string")
+					plain = false;
+			},
+			visitExpression(node) {
+				if (!["term", "eq", "neq", "and", "or", "not"].includes(node.kind))
+					plain = false;
+			},
+		});
+	}
+	if (!reads.size) return false;
+	if (!plain) return true;
+	const structure = formStructure(doc, carrier.location.formUuid);
+	reads.add(carrier.owner.fieldUuid);
+	for (const id of reads) {
+		for (
+			let at: Uuid | undefined = id;
+			at;
+			at = structure?.fields.get(at)?.parent
+		) {
+			const field = doc.fields[at];
+			if (
+				field &&
+				(field.kind === "hidden" || ("relevant" in field && field.relevant))
+			)
+				return true;
+		}
+	}
+	return false;
 }
 
-export type ChoiceFormEntry = ReturnType<typeof choiceFormEntry>;
-
-/** What a choice's row projections read of the form's earlier answers:
- * - `none`: no projection reads an answer, so one pass checks every row;
+/** Earlier answers that need a distinct pass through the rows:
+ * - `none`: no projection or device-sensitive filter needs its own pass;
  * - `unlisted`: a projection reads an answer whose values Nova cannot list
  *   (a repeat, a received answer, a single choice whose default is computed
  *   or whose choices come from a table, a free text compared with more than
- *   string literals, an answer a display condition hides under answers Nova
- *   cannot list, a filter reading what the fixture does not hold);
+ *   string literals, or a calculation over unknown inputs);
+ * - `limit`: a finite projection exceeded the work bound. Qualify the
+ *   affected column on rows the filter can still reach.
  * - `listed`: each answer has a closed list of values (a single choice's
  *   fixed default among them), `combinations` passes, and `gates` drops each
  *   combination a display condition hides (`ChoiceDisplayGate`). */
 export type ProjectedChoiceAnswers =
-	| { kind: "none" }
-	| { kind: "unlisted" }
+	| { kind: "none" | "unlisted" | "limit" }
 	| {
 			kind: "listed";
-			questions: readonly (readonly [Uuid, readonly string[]])[];
+			questions: readonly (readonly [Uuid, readonly ChoiceAnswer[]])[];
 			combinations: number;
+			possibleOnly?: "unverified" | "limit";
+			discardedWork?: number;
+			skipFilter?: boolean;
 			gates?: readonly ChoiceDisplayGate[];
 	  };
 
@@ -1228,6 +963,7 @@ export type ProjectedChoiceAnswers =
 export function projectedChoiceAnswers(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
+	rowCount: number,
 ): ProjectedChoiceAnswers {
 	const projections = Object.values(carrier.projections ?? {});
 	const projected = new Set<Uuid>();
@@ -1235,7 +971,8 @@ export function projectedChoiceAnswers(
 		walkExpressionTerms(expr, (t) => {
 			if (t.kind === "field") projected.add(t.uuid);
 		});
-	if (!projected.size) return { kind: "none" };
+	if (!projected.size && !choiceFilterNeedsEntry(doc, carrier))
+		return { kind: "none" };
 	if (carrier.owner.kind !== "field" || !carrier.location.formUuid)
 		return { kind: "unlisted" };
 	const facts = formExpressionFacts(doc, carrier.location.formUuid)?.fields;
@@ -1274,18 +1011,20 @@ export function projectedChoiceAnswers(
 	// A free text's values here are classes of spellings: a display
 	// condition reading it compares it with spellings the classes lump.
 	const classes = new Set<Uuid>();
-	let combinations = 1;
 	let externalResults: ReadonlySet<Uuid> | undefined;
 	for (const [id, refs] of uses) {
 		const field = doc.fields[id];
 		if (
 			!field ||
+			(!projected.size && "validate" in field && field.validate) ||
 			facts?.get(id)?.repeats.length !== 0 ||
 			refs.some((t) => t.kind === "field" && (t.filters || t.role))
 		)
 			return { kind: "unlisted" };
 		let values: readonly string[];
-		if (field.kind === "text" && refs.every((t) => comparisons.has(t))) {
+		if (field.kind === "hidden") {
+			values = [];
+		} else if (field.kind === "text" && refs.every((t) => comparisons.has(t))) {
 			const listed = new Set(refs.flatMap((t) => comparisons.get(t) ?? []));
 			listed.add("");
 			let other = "a";
@@ -1300,10 +1039,32 @@ export function projectedChoiceAnswers(
 			values = listed;
 		}
 		questions.push([id, values]);
-		combinations *= values.length;
 	}
-	if (!fixtureDeterminesChoices(carrier, new Set(questions.map(([id]) => id))))
-		return { kind: "unlisted" };
+	// An uncertain filter must not discard finite saved values. Its
+	// unfiltered rows are an upper bound for each assignment.
+	const skipFilter = !fixtureDeterminesChoices(carrier, new Map(questions));
+	// Preserve the grouped filter path when separate passes cannot run.
+	if (
+		!projected.size &&
+		(skipFilter ||
+			questions.reduce(
+				(count, [, values]) => count * values.length,
+				Math.max(rowCount, 1),
+			) > CHOICE_ANSWER_CHECK_LIMIT)
+	)
+		return { kind: "none" };
+	const visibility: ProjectionVisibility = {
+		unknown: new Set(),
+		reserve(known, pending) {
+			const hidden = hiddenChoiceAnswers(known);
+			let combinations = 1;
+			for (const [id, values] of questions) {
+				const count = calculatedChoices(known, id)?.size ?? values.length;
+				combinations *= count + Number(pending.has(id) || hidden.has(id));
+			}
+			return projectedWork(known, combinations, rowCount);
+		},
+	};
 	const gates = choiceDisplayGates(
 		doc,
 		carrier,
@@ -1313,24 +1074,75 @@ export function projectedChoiceAnswers(
 				classes.has(id) ? undefined : values,
 			]),
 		),
+		visibility,
 	);
-	if (gates === "unverified") return { kind: "unlisted" };
-	return {
-		kind: "listed",
-		questions,
-		combinations,
-		...(gates.length ? { gates } : {}),
+	// A visibility check can be inconclusive while a projection's own
+	// inputs are finite. Keep checking the superset and qualify its findings.
+	if (
+		typeof gates === "string" &&
+		questions.some(([, values]) => !values.length)
+	)
+		return { kind: gates === "limit" ? "limit" : "unlisted" };
+	const known = typeof gates === "string" ? [] : gates;
+	if (known.some((gate) => !gate.hidden.size))
+		return { kind: "listed", questions: [], combinations: 0 };
+	const hidden = hiddenChoiceAnswers(known);
+	const resolved = questions.map(([id, values]) => {
+		const options = calculatedChoices(known, id);
+		const domain = options ? [...options.keys()] : values;
+		return [
+			id,
+			typeof gates === "string" || visibility.unknown.has(id) || hidden.has(id)
+				? [...domain, null]
+				: domain,
+		] as const;
+	});
+	const listed = {
+		kind: "listed" as const,
+		questions: resolved,
+		combinations: resolved.reduce(
+			(product, [, values]) => product * values.length,
+			1,
+		),
+		...(known.length ? { gates: known } : {}),
+		possibleOnly: typeof gates === "string" ? gates : visibility.possibleOnly,
+		discardedWork: visibility.discardedWork,
+		skipFilter,
 	};
+	if (!projectedAnswersWithinLimit(listed, rowCount))
+		return { kind: projected.size ? "limit" : "none" };
+	return listed;
+}
+
+/** Count the rows each assignment has to check and the alternatives
+ * it may have to inspect to decide whether a question shows. */
+function projectedWork(
+	gates: readonly ChoiceDisplayGate[],
+	combinations: number,
+	rowCount: number,
+) {
+	let work = Math.max(1, rowCount);
+	for (const gate of gates) {
+		let alternatives = 0;
+		for (const masks of gate.hidden.values())
+			if (masks.length > 1) alternatives = Math.max(alternatives, masks.length);
+		work += alternatives;
+	}
+	return work * combinations;
 }
 
 /** Whether one check can evaluate each row under every listed combination
  * of answers, within `CHOICE_ANSWER_CHECK_LIMIT`. */
-export function projectedAnswersWithinLimit(
+function projectedAnswersWithinLimit(
 	answers: Extract<ProjectedChoiceAnswers, { kind: "listed" }>,
 	rowCount: number,
 ) {
+	const gates = answers.gates ?? [];
 	return (
-		answers.combinations * Math.max(1, rowCount) <= CHOICE_ANSWER_CHECK_LIMIT
+		(answers.discardedWork ?? 0) +
+			projectedWork(gates, answers.combinations, rowCount) +
+			gates.reduce((work, gate) => work + gate.work, 0) <=
+		CHOICE_ANSWER_CHECK_LIMIT
 	);
 }
 
@@ -1341,18 +1153,35 @@ export function* projectedChoiceEntries(
 	carrier: LookupOptionsSourceCarrier,
 	answers: Extract<ProjectedChoiceAnswers, { kind: "listed" }>,
 ): Generator<ChoiceFormEntry> {
+	if (!answers.combinations) return;
 	const { questions } = answers;
-	const entry = choiceFormEntry(doc, carrier);
-	const displayed = choiceDisplayTest(answers.gates ?? []);
-	const assignment = new Map<Uuid, string>();
+	const entry = {
+		...choiceFormEntry(doc, carrier),
+		possibleOnly: answers.possibleOnly,
+		skipFilter: answers.skipFilter,
+	};
+	const displayed = choiceDisplayTest(
+		answers.gates ?? [],
+		undefined,
+		undefined,
+		true,
+		() => {
+			entry.possibleOnly ??= "unverified";
+		},
+	);
+	const write = questions.map(([uuid]) =>
+		choiceAnswerWriter(entry, answers.gates ?? [], uuid),
+	);
+	const assignment = new Map<Uuid, ChoiceAnswer>();
 	function* add(i: number): Generator<ChoiceFormEntry> {
 		if (i === questions.length) {
+			entry.possibleOnly = answers.possibleOnly;
 			if (displayed((uuid) => assignment.get(uuid))) yield entry;
 			return;
 		}
 		for (const value of questions[i][1]) {
 			assignment.set(questions[i][0], value);
-			entry.instance.set(entry.pathOf(questions[i][0]), value);
+			write[i](value);
 			yield* add(i + 1);
 		}
 	}
@@ -1370,7 +1199,7 @@ export function fixtureMembershipTest(
 	entry?: ChoiceFormEntry,
 	fixtures?: ChoiceProjectionFixtures,
 ) {
-	if (entry) {
+	if (entry && population.kind === "fixture-filter") {
 		const matches = fixtureChoiceFilter(
 			doc,
 			carrier,
@@ -1385,18 +1214,12 @@ export function fixtureMembershipTest(
 		};
 	}
 	if (population.kind !== "closed-answers") {
-		if (
-			population.kind !== "fixture-filter" &&
-			!(population.kind === "during-entry" && fixtureDeterminesChoices(carrier))
-		)
-			return;
+		if (population.kind !== "fixture-filter") return;
 		const matches = fixtureChoiceFilter(
 			doc,
 			carrier,
 			table,
-			population.kind === "fixture-filter"
-				? population.predicates
-				: carrier.predicates,
+			population.predicates,
 			undefined,
 			fixtures,
 		);
@@ -1405,10 +1228,8 @@ export function fixtureMembershipTest(
 			return matches(row) ? ["all"] : undefined;
 		};
 	}
-	const { instance, projection, pathOf, context } = choiceFormEntry(
-		doc,
-		carrier,
-	);
+	const form = choiceFormEntry(doc, carrier);
+	const { projection, context } = form;
 	const matches = fixtureChoiceFilter(
 		doc,
 		carrier,
@@ -1417,27 +1238,34 @@ export function fixtureMembershipTest(
 		projection,
 		fixtures,
 	);
+	const gates = population.gates ?? [];
+	const hidden = hiddenChoiceAnswers(gates);
 	const answers = [...population.questions].map(([uuid, values]) => ({
 		uuid,
-		path: pathOf(uuid),
-		values,
+		write: choiceAnswerWriter(form, gates, uuid),
+		values:
+			!("column" in values) && hidden.has(uuid) ? [...values, null] : values,
 	}));
-	const gates = population.gates ?? [];
 	// A display condition that always hides the choice question: it offers nothing.
-	if (gates.some((gate) => !gate.answer && !gate.reads.length))
-		return () => undefined;
+	if (gates.some((gate) => !gate.hidden.size)) return () => undefined;
+	let work = gates.reduce((count, gate) => count + gate.work, 0);
+	const charge = (amount: number) => {
+		work += amount;
+		if (work > CHOICE_ANSWER_CHECK_LIMIT) throw new ChoiceAnswerLimitReached();
+	};
 	/** Whether the gates over `held` answers let a worker give their values. */
 	const displayedFor = (held: readonly number[]) => {
 		const uuids = new Set(held.map((i) => answers[i].uuid));
 		const test = choiceDisplayTest(
 			gates.filter((gate) =>
-				[...gate.reads, ...(gate.answer ? [gate.answer] : [])].every((uuid) =>
-					uuids.has(uuid),
-				),
+				[...gate.reads, ...gate.targets].every((uuid) => uuids.has(uuid)),
 			),
+			undefined,
+			charge,
+			true,
 		);
-		return (valueAt: (i: number) => string) => {
-			const at = new Map(held.map((i) => [answers[i].uuid, i]));
+		const at = new Map(held.map((i) => [answers[i].uuid, i]));
+		return (valueAt: (i: number) => ChoiceAnswer) => {
 			return (
 				test((uuid) => {
 					const i = at.get(uuid);
@@ -1449,14 +1277,9 @@ export function fixtureMembershipTest(
 	const sequences = predicatesReadFixtureOrder(carrier.predicates)
 		? new Map<string, number[]>()
 		: undefined;
-	let work = 0;
-	const charge = (amount: number) => {
-		work += amount;
-		if (work > CHOICE_ANSWER_CHECK_LIMIT) throw new ChoiceAnswerLimitReached();
-	};
 	// An absent element in a valid fixture path is an empty nodeset.
 	// Evaluating the real predicate also checks the delivery template.
-	const candidates = (row: XPathNode, i: number): readonly string[] => {
+	const candidates = (row: XPathNode, i: number): readonly ChoiceAnswer[] => {
 		const { values } = answers[i];
 		if (!("column" in values)) return values;
 		const cells = new Set(
@@ -1464,27 +1287,30 @@ export function fixtureMembershipTest(
 				.children(values.column)
 				.map((node) => javaTrim(String(node.value() ?? ""))),
 		);
-		return cells.size ? [...cells] : [""];
+		if (!cells.size) cells.add("");
+		return cells.has("") && hidden.has(answers[i].uuid)
+			? [...cells, null]
+			: [...cells];
 	};
 	const displayedTogether = displayedFor(answers.map((_, i) => i));
 	/** Every combination of the answers, through the whole filter. */
 	const together = (row: XPathNode) => {
-		const assignment: string[] = [];
+		const assignment: ChoiceAnswer[] = [];
 		const reached: string[] = [];
 		function choose(i: number) {
 			if (i === answers.length) {
+				charge(1);
+				chargeWork("visit", 1);
 				if (!displayedTogether((k) => assignment[k])) return;
 				const key = JSON.stringify(assignment);
 				const counts = sequences?.get(key) ?? [];
 				sequences?.set(key, counts);
-				charge(1);
-				chargeWork("visit", 1);
 				if (matches(row, context, counts)) reached.push(key);
 				return;
 			}
 			for (const value of candidates(row, i)) {
 				assignment[i] = value;
-				instance.set(answers[i].path, value);
+				answers[i].write(value);
 				choose(i + 1);
 			}
 		}
@@ -1498,10 +1324,7 @@ export function fixtureMembershipTest(
 					? [simplifyForEmission(carrier.source.filter)]
 					: carrier.predicates,
 				answers.map(({ uuid }) => uuid),
-				gates.map((gate) => [
-					...gate.reads,
-					...(gate.answer ? [gate.answer] : []),
-				]),
+				gates.map((gate) => [...gate.reads, ...gate.targets]),
 			);
 	if (!groups) return together;
 	// Each group's clauses run as their own conjunction, never as a storage
@@ -1520,23 +1343,23 @@ export function fixtureMembershipTest(
 		),
 	}));
 	return (row: XPathNode) => {
-		const holds: string[][][] = [];
+		const holds: ChoiceAnswer[][][] = [];
 		try {
 			for (const part of parts) {
-				const values: string[] = [];
-				const found: string[][] = [];
+				const values: ChoiceAnswer[] = [];
+				const found: ChoiceAnswer[][] = [];
 				const choose = (k: number) => {
 					if (k === part.answers.length) {
-						if (!part.displayed((i) => values[part.answers.indexOf(i)])) return;
 						charge(1);
 						chargeWork("visit", 1);
+						if (!part.displayed((i) => values[part.answers.indexOf(i)])) return;
 						if (part.matches(row, context)) found.push([...values]);
 						return;
 					}
 					const i = part.answers[k];
 					for (const value of candidates(row, i)) {
 						values[k] = value;
-						instance.set(answers[i].path, value);
+						answers[i].write(value);
 						choose(k + 1);
 					}
 				};
@@ -1547,11 +1370,12 @@ export function fixtureMembershipTest(
 			// The whole filter stops at its first false clause, and a clause
 			// it never reaches cannot fail. Run it whole to see whether the
 			// device reaches the failing one.
-			if (!fixtureFilterRefused(error)) throw error;
+			if (!fixtureFilterRefused(error) && !unknownChoiceContext(error))
+				throw error;
 			return together(row);
 		}
 		if (holds.some((found) => !found.length)) return undefined;
-		const assignment: string[] = [];
+		const assignment: ChoiceAnswer[] = [];
 		const reached: string[] = [];
 		const combine = (p: number) => {
 			if (p === parts.length) {
@@ -1610,7 +1434,11 @@ export function prepareChoiceMembership(
 	gates: readonly ChoiceDisplayGate[] = [],
 ) {
 	const blank = literal("");
-	const displayed = choiceDisplayTest(gates, literal);
+	let work = gates.reduce((count, gate) => count + gate.work, 0);
+	const displayed = choiceDisplayTest(gates, literal, (amount) => {
+		work += amount;
+		if (work > CHOICE_ANSWER_CHECK_LIMIT) throw new ChoiceAnswerLimitReached();
+	});
 	const allowed = conditions.map((condition) =>
 		condition.kind === "answer" && condition.allowed
 			? new Set(condition.allowed.map(literal))
@@ -1621,6 +1449,7 @@ export function prepareChoiceMembership(
 	);
 	return (
 		values: readonly (readonly string[] | undefined)[],
+		reopen?: string,
 	): ChoiceMembership | undefined => {
 		const answers = new Map<string, string>();
 		const edges = new Map<
@@ -1655,16 +1484,21 @@ export function prepareChoiceMembership(
 		}
 		// A question that does not show reads blank: no combination a
 		// display condition hides reaches the row.
-		const blankOnly = displayed((uuid) => answers.get(uuid));
-		if (!blankOnly) return undefined;
-		for (const uuid of blankOnly)
-			if (
-				edges.get(`prefix${uuid}`)?.text ||
-				edges.get(`suffix${uuid}`)?.text ||
-				substrings.some(({ answer, text }) => answer === uuid && text !== "")
-			)
-				return undefined;
 		const partition = JSON.stringify([...answers.values()]);
+		if (reopen !== undefined && !reopen.startsWith(partition)) return;
+		const branches = displayed(
+			(uuid) => answers.get(uuid),
+			(uuid) =>
+				Boolean(
+					edges.get(`prefix${uuid}`)?.text ||
+						edges.get(`suffix${uuid}`)?.text ||
+						substrings.some(
+							({ answer, text }) => answer === uuid && text !== "",
+						),
+				),
+			reopen?.slice(partition.length),
+		);
+		if (!branches) return undefined;
 		// Without an equality, a worker can concatenate every required
 		// substring between the longest compatible prefix and suffix.
 		for (const { answer, text } of substrings) {
@@ -1680,7 +1514,11 @@ export function prepareChoiceMembership(
 			)
 				return undefined;
 		}
-		return prefixes.length ? [{ partition, prefixes }] : [partition];
+		return branches.map((branch) =>
+			prefixes.length
+				? { partition: partition + branch, prefixes }
+				: partition + branch,
+		);
 	};
 }
 

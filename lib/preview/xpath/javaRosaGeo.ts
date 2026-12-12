@@ -11,6 +11,7 @@
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import { parseJavaDouble } from "./javaDouble";
 import { javaRosaSplitOnSpaces, javaTrim } from "./javaString";
+import { XPathFunctionArgumentError } from "./runtimeValues";
 
 const EARTH_RADIUS_METERS = 6_371_009;
 const WGS84_A = 6_378_137;
@@ -96,7 +97,8 @@ export function javaRosaClosestPointOnPolygon(
 			closest = projected;
 		}
 	}
-	if (closest === undefined) throw new Error("Polygon has no boundary.");
+	if (closest === undefined)
+		throw new XPathFunctionArgumentError("Polygon has no boundary.");
 	return `${openJdk17DoubleToString(closest.latitude)} ${openJdk17DoubleToString(closest.longitude)}`;
 }
 
@@ -105,7 +107,9 @@ function requiredPointAndPolygon(
 	polygonText: string,
 ): { readonly point: Point; readonly polygon: readonly Point[] } {
 	if (pointText === "" || polygonText === "") {
-		throw new Error("Point and polygon coordinates are required.");
+		throw new XPathFunctionArgumentError(
+			"Point and polygon coordinates are required.",
+		);
 	}
 	const point = parsePoint(pointText);
 	validateCoordinates(point);
@@ -115,10 +119,14 @@ function requiredPointAndPolygon(
 export function parsePoint(value: string): Point {
 	const coordinates = splitPointCoordinates(value);
 	if (coordinates.length < 2) {
-		throw new Error("Fewer than two coordinates provided.");
+		throw new XPathFunctionArgumentError(
+			"Fewer than two coordinates provided.",
+		);
 	}
 	if (coordinates.length > 4) {
-		throw new Error("More than four coordinates provided.");
+		throw new XPathFunctionArgumentError(
+			"More than four coordinates provided.",
+		);
 	}
 	// GeoPointData.cast parses altitude and accuracy even though these XPath
 	// functions subsequently ignore them.
@@ -131,7 +139,9 @@ export function parsePoint(value: string): Point {
 export function parsePointList(value: string): Point[] {
 	const coordinates = splitPolygonCoordinates(value);
 	if (coordinates.length % 2 !== 0) {
-		throw new Error("A polygon requires latitude/longitude pairs.");
+		throw new XPathFunctionArgumentError(
+			"A polygon requires latitude/longitude pairs.",
+		);
 	}
 	const polygon: Point[] = [];
 	for (let index = 0; index < coordinates.length; index += 2) {
@@ -154,7 +164,9 @@ export function parsePolygon(value: string): readonly Point[] {
 		polygon.push({ ...polygon[0] });
 	}
 	if (polygon.length < 4) {
-		throw new Error("Polygon must have at least three distinct vertices.");
+		throw new XPathFunctionArgumentError(
+			"Polygon must have at least three distinct vertices.",
+		);
 	}
 	return polygon;
 }
@@ -176,10 +188,11 @@ function splitPolygonCoordinates(value: string): string[] {
 /** A coordinate through Java's `Double.parseDouble`, as `GeoPointData.cast` reads it. */
 function parseCoordinate(value: string | undefined): number {
 	if (value === undefined || javaTrim(value) === "") {
-		throw new Error("Invalid coordinate.");
+		throw new XPathFunctionArgumentError("Invalid coordinate.");
 	}
 	const parsed = parseJavaDouble(value);
-	if (parsed === undefined) throw new Error("Coordinates must be numeric.");
+	if (parsed === undefined)
+		throw new XPathFunctionArgumentError("Coordinates must be numeric.");
 	return parsed;
 }
 
@@ -190,7 +203,7 @@ function validateCoordinates(point: Point): void {
 		point.longitude < -180 ||
 		point.longitude > 180
 	) {
-		throw new Error("Invalid coordinates.");
+		throw new XPathFunctionArgumentError("Invalid coordinates.");
 	}
 }
 

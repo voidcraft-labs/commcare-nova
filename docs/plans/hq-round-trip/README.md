@@ -144,12 +144,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   of a moment Core parses field by field (`lib/commcare/xpath/wire/instant.ts`),
   which the store reads from one draw. Left: build the parse once for the
   wire printer and the case store, so the store draws per field.
-- **Lookup choices behind a cascade.** A filter over answers where one answer
-  shows only under another's value, or two answers share a switch, cannot be
-  checked exactly for choices that share a code, so it is reported as not
-  verified, which stops export and publish only where the table holds rows
-  that share a code (`lib/commcare/lookup/choiceReachability.ts::displayDependencies`).
-  Left: evaluate those display conditions over the enumerated answers.
 - **Register files a menu keeps but does not show.** A menu brought in from HQ
   can keep saved Register files it no longer shows
   (`lib/domain/modules.ts::dormantRegistrationMedia`); the delete refusal

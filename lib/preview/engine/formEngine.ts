@@ -121,7 +121,6 @@ import {
 	compilerBugMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
-import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import type {
 	FieldExpressionSlotRef,
 	ProseSlotRef,
@@ -174,10 +173,8 @@ import {
 	type XPathInstance,
 } from "../xpath/runtimeValues";
 import {
-	CoreUnroundableDateError,
 	type EvalContext,
 	isXPathDate,
-	type XPathDate,
 	type XPathFormText,
 	type XPathValue,
 } from "../xpath/types";
@@ -199,6 +196,7 @@ import {
 	type SetvalueRefusalDetails,
 	setvalueText,
 } from "./answerCast";
+import { calculatedAnswer, calculatedScalar } from "./calculatedAnswer";
 import type {
 	SubmissionAnswerEntry,
 	SubmissionAttachmentReference,
@@ -2609,82 +2607,20 @@ export class FormEngine {
 		this.store.setState({ [repeatPath]: rest });
 	}
 
-	private computedFieldValue(field: Field, result: XPathValue): string {
-		const value = unpackXPathRuntimeValue(result);
-		if (
-			(field.kind === "single_select" || field.kind === "multi_select") &&
-			typeof value === "number" &&
-			Number.isFinite(value)
-		) {
-			return numericAnswerText(value);
-		}
-		const type = this.answerTypeOf(field);
-		if (isXPathDate(value) && type === "datetime") {
-			return instantDatetimeValue(value.instant(), this.castZone);
-		}
-		if (field.kind !== "hidden") return xpathToString(result);
-		if (type === "boolean" && isXPathDate(value)) {
-			throw new PreviewDataRefusal({
-				kind: "hidden-calculation",
-				question: field.id,
-				problem: "date-as-boolean",
-			});
-		}
-		const text = setvalueText(value, type) ?? "";
-		if (type === "choice-list" && typeof value === "string" && value !== "") {
-			const cast = castAnswerText(type, text, this.castZone);
-			if (cast.ok) return cast.text;
-			throw new PreviewDataRefusal({
-				kind: "hidden-calculation",
-				question: field.id,
-				problem: "empty-choice",
-			});
-		}
-		return text;
-	}
-
-	/** XPath reads the class actually held by Core's Recalculate.wrapData:
-	 * a string result stays a string even in an integer node. Ready actions
-	 * cast to their destination after wrapping, whereas a calculation stores
-	 * the wrapped answer directly. */
-	private calculatedScalar(
-		type: CoreAnswerType,
-		result: XPathValue,
-		text: string,
-	): string | number | boolean | XPathDate | undefined {
-		if (text === "") return undefined;
-		const value = unpackXPathRuntimeValue(result);
-		if (type === "boolean") return text === "1";
-		if (typeof value === "boolean") return value;
-		if (typeof value === "number") return Number(text);
-		if (typeof value === "string") return text;
-		if (type === "datetime") return value;
-		if (type === "choice" || type === "choice-list" || type === "time")
-			return text;
-		const rounded = value.rounded();
-		if (rounded === null)
-			throw new CoreUnroundableDateError(`the date ${value.toISOString()}`);
-		return rounded;
-	}
-
 	/** Store the submitted text alongside the scalar class a later formula reads. */
 	private storeCalculatedValue(
 		field: Field,
 		path: string,
 		result: XPathValue,
 	): string {
-		const value =
-			typeof result === "number" && Number.isNaN(result)
-				? ""
-				: this.computedFieldValue(field, result);
-		this.instance.set(
-			path,
-			value,
-			field.kind === "hidden"
-				? this.calculatedScalar(this.answerTypeOf(field), result, value)
-				: undefined,
+		const { text, scalar } = calculatedAnswer(
+			field,
+			this.answerTypeOf(field),
+			result,
+			this.castZone,
 		);
-		return value;
+		this.instance.set(path, text, scalar);
+		return text;
 	}
 
 	/** Evaluate a field's `default_value` for one concrete path. Returns
@@ -4858,7 +4794,7 @@ export class FormEngine {
 			isXPathDate(scalar) && type === "datetime"
 				? instantDatetimeValue(scalar.instant(), this.castZone)
 				: (setvalueText(scalar, type) ?? "");
-		this.instance.set(path, text, this.calculatedScalar(type, scalar, text));
+		this.instance.set(path, text, calculatedScalar(type, scalar, text));
 	}
 
 	private expressionsForEvaluation(path: string, state: FieldState) {

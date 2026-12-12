@@ -17,6 +17,7 @@ import {
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
 	XPathFixtureIndexTypeError,
+	XPathFunctionArgumentError,
 	XPathInvalidCaseOpenedDateError,
 	XPathInvalidPathError,
 	type XPathNode,
@@ -27,6 +28,13 @@ import {
 } from "./runtimeValues";
 import { selectCondArgument } from "./scalarJavaRosaFunctions";
 import { dayNumberEpochOf, type EvalContext, type XPathValue } from "./types";
+
+/** Core's XPathPositionFunc refuses a reference with no relevant nodes. */
+export class XPathEmptyPositionError extends XPathFunctionArgumentError {
+	constructor() {
+		super("Unable to evaluate position() on an empty reference.");
+	}
+}
 
 /** Path initializers the structural evaluator executes. */
 export const PREVIEW_EXECUTABLE_PATH_INITIALIZERS: ReadonlySet<string> =
@@ -462,11 +470,12 @@ function evalInvoke(
 			}
 			const selected = evalNode(argNodes[0], source, ctx);
 			if (!isXPathNodeSet(selected)) {
-				throw new Error("position(reference) requires a nodeset.");
+				throw new XPathFunctionArgumentError(
+					"position(reference) requires a nodeset.",
+				);
 			}
 			const first = selected.nodes[0];
-			if (!first)
-				throw new Error("Unable to evaluate position() on an empty reference.");
+			if (!first) throw new XPathEmptyPositionError();
 			return first.multiplicity;
 		}
 		if (ctx.position !== undefined) return ctx.position;
@@ -479,6 +488,8 @@ function evalInvoke(
 	}
 
 	const args = argNodes.map((arg) => evalNode(arg, source, ctx));
+	if (fnName === "upper-case" || fnName === "lower-case")
+		ctx.checkCaseConversion?.(fnName, xpathToString(args[0]));
 
 	/* Built-ins such as count() consume nodesets structurally. Try them before
 	 * projecting arguments onto the scalar-only generated-function boundary;

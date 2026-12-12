@@ -992,14 +992,14 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		next: "You can change the saved values or filter the choices so the rows are offered separately.",
 	},
 	"table-choice-filter-unverified": {
-		title: "A choice filter needs verification",
-		body: "A question reads {name} in {space}. Nova could not verify which rows a worker can reach together.",
-		next: "You can review the filter and its source rows in CommCare HQ.",
+		title: "Nova couldn’t verify the choices",
+		body: "A question reads {name} in {space}. Nova couldn’t verify which rows a worker can see together or whether each choice has a label and a saved value.",
+		next: "You can review the question’s display conditions, filter and choice columns in CommCare HQ.",
 	},
 	"table-choices-unusable": {
 		title: "A lookup table's rows can't be a question's choices",
-		body: "A question takes its choices from the lookup table {name} in {space}, and that table has no rows there, has a filter that cannot read a single value from a row, or has a reachable choice with a missing label, an empty code, whitespace in its code, several values for one column, or a code offered twice together.",
-		next: "You can change those rows in CommCare HQ, then check again.",
+		body: "A question takes its choices from the lookup table {name} in {space}. The table may be empty, or the device may be unable to read a row. Each choice needs one label and one saved value. Saved values can’t contain spaces, tabs or line breaks. Each must be unique among the choices shown together.",
+		next: "You can review the filter, choice columns and source rows in CommCare HQ, then check again.",
 	},
 	"no-platform-runs-everything": {
 		title: "No one platform runs this whole app",

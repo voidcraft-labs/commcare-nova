@@ -2221,54 +2221,68 @@ complete rows, because every mode carries the data: `ccz` embeds it as
 suite fixtures, and the two HQ modes build the fixapi workbook. The
 row-dependent select-source findings are common to all three. A code must
 identify one of the rows the worker can choose together. District-filtered
-villages may share a code across districts. Where which rows a worker reaches
-together depends on earlier answers, `lookup/choiceReachability.ts` lists
-those answers' values (a single choice's inline choices, blank, and a fixed
-default: `listedChoiceValues`) and evaluates every row under each
-combination. A filter that is one conjunction is split into groups of
-clauses that read no common answer (`independentAnswerGroups`), each group
-evaluated over its own answers, so a cascade costs the sum of its answers'
-choices, not their product; a clause that fails on a row sends that row
-through the whole filter, which stops where the device stops. One pass does
-at most `CHOICE_ANSWER_CHECK_LIMIT` units of work (each evaluation, and each
-combination a row is reached under), each evaluation also charged to the
-running work meter. Past the limit, `ChoiceAnswerLimitReached` stops the pass
-and the filter's rows are checked as a superset (a clean table is clean under
-every answer); a finding there reads `LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED`
-with `reason: answer-combinations`. A choice label, value or sort that reads
-an answer Nova cannot list (a repeat, a received or computed answer, a text
-compared with more than string literals), or more combinations of them than
-the limit, is left unread: the check says nothing of that part and still
-checks the parts and the rows that do not read it. An equality with an answer
-that may not reach every row value (a constraint, a received answer, choices
-Nova does not list) reports a shared value unverified, never as a definite
-duplicate. A display condition (a question's own and its groups') hides a
-question, and Core reads a question that does not show as blank
-(`XPathPathExpr.getRefValue`), while a choice question that does not show
-offers nothing (`choiceReachability.ts::choiceDisplayGates`). Each condition
-is judged once, by its owner, however many of these questions it hides. One
-that reads none of the answers the filter or the projections read is taken
-to hold where every question it hides shows: what it depends on is followed
-through each answer it reads, to that answer's own display conditions and
-the formulas that give it a value
-(`choiceReachability.ts::displayDependencies`). Where that reaches the choice
-question or an answer the filter reads (a cascade, through a display
-condition or a calculation), the filter is unverified. Otherwise these
-conditions are gathered into sets that depend on something in common, and
-each set must lie within the display conditions of one question: a group the
-choice question and its answers share, or groups nested in each other, hides
-them together, so while the choice question shows they show too and any
-answers can be given, and where it hides answers alone each reads blank, as a
-worker can also leave them. A set spread over questions that do not share it
-(one switch that shows one of two answers, never both) can hide one answer
-while another shows, and the filter is unverified. One that
-reads nothing but literals is evaluated once. One that reads only
-listed answers among them is evaluated under each combination of their values,
-and a combination it hides holds the hidden answer blank, or reaches no row
-where it hides the choice question, in the filter's partitions, its enumerated
-combinations and the projections' passes alike. One that reads an answer Nova
-cannot list, or anything but answers and literals beside one of them, leaves a
-filter unverified and a projection's part unread. These findings are `environment`-class, since rows change outside the
+villages may share a code across districts. Where the rows depend on earlier
+answers, `lookup/choiceReachability.ts` partitions rows by the answers their
+equalities require or tries a finite list of values. A single choice can
+hold an inline choice, blank, or a fixed starting value.
+
+`lookup/choiceDisplay.ts::choiceDisplayGates` follows each answer and the
+choice question through their own display conditions, their groups and the
+Hidden Values they read. Conditions with common inputs run under the same
+assignment. A hidden answer reads blank as a scalar
+(`XPathPathExpr.getRefValue`) and drops out of a nodeset
+(`XPathLazyNodeset.performEvaluation`). A visible blank stays in the
+nodeset. A hidden choice question offers no rows, but a table with no
+rows still fails the device's empty-source check. Calculations run in dependency
+order with Preview's typed storage (`Recalculate.wrapData`). A calculation
+can itself supply a filter, label, saved value or sort. Each combination
+of answers read by the filter or projection keeps the possible sets of
+answers that must be blank. A row can require text to start or end with a
+given value or contain it. Two such rows must be compatible under the same
+display conditions. Stored and streamed rows use the same test. On a
+collision the stream reopens the preceding row to compare the saved bytes
+and checks its prefixes in the one matching branch.
+
+A conjunction can run in independent groups only when the clauses share
+neither answers nor display dependencies (`independentAnswerGroups`).
+If a clause fails on a row, the entire filter runs to check whether the
+device reaches that clause. Each pass bounds display, calculation and
+filter enumeration with `CHOICE_ANSWER_CHECK_LIMIT` and charges evaluations
+to the running work meter. After exhaustion the check starts over with
+all rows. Any finding in this superset is
+`LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED` with `reason: answer-combinations`.
+When a filter depends on inputs Nova cannot enumerate, a possible conflict
+also stays unverified. When only visibility is uncertain, the check still
+tries finite projected answers and qualifies any conflict. It reserves
+the work to check those answers before trying an independent display
+condition. If the completed gates need more work than remains to inspect
+their alternatives, the check drops those optional gates and retains the
+work already charged. Generated patterns run synchronously. User patterns,
+device-dependent case conversion
+(`FunctionUtils.normalizeCase`) and date-to-number conversion
+(`DateUtils.daysSinceEpoch`) cannot prove a display condition false.
+The conversion checks run only on the operands an assignment reaches.
+A filter needing a device for one answer leaves the evidence for other
+finite answers intact, including when the label, saved value and sort
+come straight from the row. If conversion stops the filter before a
+potentially failing operand, a clean table alone cannot prove the filter
+safe. Even a nonblank source cell can yield no label or saved value when an
+uncertain predicate selects a missing occurrence. That assignment stays
+unverified, independently of definite findings on other columns and other
+assignments. A sort may be missing. Its expression must still run and
+select at most one value, even over a singleton source.
+A filter reading the position of a hidden question fails on its empty
+reference (`XPathPositionFunc`). A function receiving invalid input in a
+row predicate or projection reports the same controlled refusal.
+A failing label or sort still leaves the saved value open to an independent
+duplicate check. Projection findings identify the affected column.
+An unconstrained free-text equality can still prove
+a conflict by the exact answer the two rows require. A projection that
+needs an unknown input stays unread. A finite projection over the work
+limit gets an `answer-combinations` finding on reachable rows. The other
+parts of the choice and their rows still receive their own checks.
+
+These findings are `environment`-class, since rows change outside the
 document and must never gate a commit. Over a table CommCare HQ manages, each
 ends with the managed remedy (`selectSourceRows.ts::selectSourceManagedRemedy`:
 change its rows there and refresh Nova's copy, or choose another table or

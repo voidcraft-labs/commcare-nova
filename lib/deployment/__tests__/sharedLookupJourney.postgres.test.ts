@@ -23,7 +23,7 @@ import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { literal, term } from "@/lib/domain/expression";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
-import { PLATFORM_FEATURES } from "@/lib/domain/platforms";
+import { declaredPlatforms, PLATFORM_FEATURES } from "@/lib/domain/platforms";
 import { proseText } from "@/lib/domain/prose";
 import { webChoiceWidgetUsesLabels } from "@/lib/domain/questionDisplay";
 import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
@@ -60,6 +60,7 @@ import {
 	restoreOpeningLookup,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { previewAsMe, previewAsPersona } from "@/lib/preview/engine/identity";
+import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
 import { packSubmissionWorkerHistory } from "@/lib/preview/engine/workerHistoryTransport";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
@@ -767,6 +768,239 @@ async function acceptLaterEdit(
 		expect(accepted.kind, JSON.stringify(accepted)).toBe("brought-in");
 	});
 }
+
+/** The shared survey with two region groups before the clinic question.
+ * Each can select North or South. Both clinics save S, so showing both
+ * groups together lets a worker select North in one and South in the other. */
+function regionalSurvey(groups: "separate" | "together" | "swapped") {
+	const retained = loadRetainedHqApp(base);
+	const source = body(retained.source);
+	const application = body(retained.application);
+	const counter = body(retained.currentVersion);
+	const rows = retained.fixtureRows?.visit_sites;
+	if (!rows) throw new Error("The survey needs the visit_sites table.");
+	const inventory = body(rows);
+	const regions = ["North", "South"];
+	const sites = inventory.objects as { fields: Record<string, string> }[];
+	for (const [i, site] of sites.entries()) {
+		site.fields = { code: "S", name: regions[i] };
+	}
+	const version = Number(application.version) + (groups === "swapped" ? 1 : 0);
+	source.version = application.version = counter.currentVersion = version;
+
+	const shownFor = {
+		separate: ["A", "B"],
+		together: ["A", "A"],
+		swapped: ["B", "A"],
+	};
+	const branches = shownFor[groups].map((country, i) => ({
+		group: `/data/branch_${i}`,
+		region: `/data/branch_${i}/region_${i}`,
+		relevant: `/data/country = '${country}'`,
+	}));
+	const countries = ["A", "B"];
+	const items = (values: string[]) =>
+		values
+			.map((v) => `<item><label>${v}</label><value>${v}</value></item>`)
+			.join("");
+	const filter = branches.map(({ region }) => `name = ${region}`).join(" or ");
+	const attachments = source._attachments as Record<string, string>;
+	const [form] = Object.keys(attachments);
+	attachments[form] = attachments[form]
+		.replace(
+			"<site />",
+			"<country/><branch_0><region_0/></branch_0><branch_1><region_1/></branch_1><site/>",
+		)
+		.replace(
+			"<itext>",
+			`<bind nodeset="/data/country"/>${branches
+				.map(
+					({ group, region, relevant }) =>
+						`<bind nodeset="${group}" relevant="${relevant}"/><bind nodeset="${region}"/>`,
+				)
+				.join("")}<itext>`,
+		)
+		.replace(
+			"<h:body>",
+			`<h:body><select1 ref="/data/country"><label>Country</label>${items(countries)}</select1>${branches
+				.map(
+					({ group, region }) =>
+						`<group ref="${group}"><select1 ref="${region}"><label>Region</label>${items(regions)}</select1></group>`,
+				)
+				.join("")}`,
+		)
+		.replace(
+			"/visit_sites_list/visit_sites",
+			`/visit_sites_list/visit_sites[${filter}]`,
+		);
+
+	// HQ's application resource summarizes groups and inline choices as
+	// well as the itemset in the original form.
+	const [menu] = application.modules as {
+		forms: { questions: Record<string, unknown>[] }[];
+	}[];
+	const questions = menu.forms[0].questions;
+	const site = questions[0].data_source as { nodeset: string };
+	site.nodeset += `[${filter}]`;
+	const select = (path: string, values: string[], group?: string) => ({
+		tag: "select1",
+		type: "Select",
+		value: path,
+		group,
+		options: values.map((value) => ({ value, translations: {} })),
+	});
+	questions.unshift(
+		select("/data/country", countries),
+		...branches.flatMap(({ group, region, relevant }) => [
+			{ tag: "group", type: "Group", value: group, is_group: true, relevant },
+			select(region, regions, group),
+		]),
+	);
+	return {
+		...retained,
+		source: { ...retained.source, body: JSON.stringify(source) },
+		application: { ...retained.application, body: JSON.stringify(application) },
+		currentVersion: {
+			...retained.currentVersion,
+			body: JSON.stringify(counter),
+		},
+		fixtureRows: { visit_sites: { ...rows, body: JSON.stringify(inventory) } },
+	};
+}
+
+it("refuses a shared clinic code when one worker can see both clinics", async () => {
+	await seedPublisher();
+	const actor = await authorizeBringIn(actorId, projectId);
+	if (!actor)
+		throw new Error("The Project owner could not bring in the survey.");
+	const original = regionalSurvey("together");
+	const remoteAppId = String(body(original.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	await withHttpPeer(async (peer) => {
+		serveReading(peer, key, original, false);
+		expect(await readHqAppForReview(actor, key, options)).toMatchObject({
+			kind: "account",
+			findings: [
+				{
+					code: "table-choices-unusable",
+					place: { kind: "lookup-table", tag: "visit_sites" },
+				},
+			],
+		});
+	});
+});
+
+it("brings in, reviews and publishes a shared clinic code when the clinics cannot appear together", async () => {
+	await seedPublisher();
+	const actor = await authorizeBringIn(actorId, projectId);
+	if (!actor)
+		throw new Error("The Project owner could not bring in the survey.");
+	const original = regionalSurvey("separate");
+	const remoteAppId = String(body(original.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	const appId = await withHttpPeer(async (peer) => {
+		serveReading(peer, key, original, false);
+		const reading = await readHqAppForReview(actor, key, options);
+		const review = reviewOf(reading);
+		const created = await createFromReview(
+			actor,
+			createInputFor(key, review),
+			options,
+		);
+		if (created.kind !== "created") throw new Error(JSON.stringify(created));
+		return created.receipt.appId;
+	});
+	const later = regionalSurvey("swapped");
+	await acceptLaterEdit(appId, key, later, /2 questions changed/i);
+	const { doc } = await reloadHeadFor(appId, actorId)();
+	const site = Object.values(doc.fields).find((field) => field.id === "site");
+	if (site?.kind !== "single_select" || site.optionsSource.kind !== "lookup")
+		throw new Error("The clinic must still select from the source table.");
+	const copy = await getLookupTable(projectScope, site.optionsSource.tableId);
+	const code = copy.columns.find((column) => column.wireName === "code");
+	if (!code) throw new Error("The clinic table needs a code.");
+	expect(site.optionsSource.valueColumnId).toBe(code.id);
+	expect(copy.rows.map((row) => row.values[code.id])).toEqual(["S", "S"]);
+
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const form = doc.formOrder[doc.moduleOrder[0]][0];
+	const lookup = previewLookupData(
+		await getLookupFixtureData(projectScope, [site.optionsSource.tableId]),
+	);
+	const regions = ["/data/branch_0/region_0", "/data/branch_1/region_1"];
+	expect(declaredPlatforms(doc)).toEqual(["web-apps", "android"]);
+	for (const device of [webAppsDevice(), androidDevice()]) {
+		const controller = new EngineController(
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(previewAsMe(user, doc));
+			controller.setLookupData(lookup);
+			expect(await controller.activateFormAsync(form)).toBe(true);
+			const clinic = () => controller.store.getState()[site.uuid];
+			// The accepted edit swapped the groups. Switching countries hides
+			// North and must drop the old selection before South offers S again.
+			for (const [country, region, label, row] of [
+				["A", regions[1], "North", copy.rows[0]],
+				["B", regions[0], "South", copy.rows[1]],
+			] as const) {
+				expect(await controller.setValueAtAsync("/data/country", country)).toBe(
+					true,
+				);
+				const visible = controller.workerRelevantPaths();
+				expect(regions.filter((path) => visible?.has(path))).toEqual([region]);
+				expect(clinic()).toMatchObject({ choices: [], value: "" });
+				expect(await controller.setValueAtAsync(region, label)).toBe(true);
+				expect(clinic().choices).toEqual([{ key: row.id, label, value: "S" }]);
+				expect(await controller.setValueAtAsync("/data/site", "S")).toBe(true);
+				expect(clinic().value).toBe("S");
+			}
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	}
+
+	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
+		const tables = fixtureTables(later);
+		peer.holdTables(tables);
+		peer.holdSource(body(later.source));
+		const result = await publish(appId, origin);
+		if (!result.landed) throw new Error(JSON.stringify(result.refusal));
+		expect(result.hqAppAction).toBe("updated");
+		expect(identities(await publishedApplication(peer, remoteAppId))).toEqual(
+			identities(body(later.application)),
+		);
+		const published = peer.snapshot();
+		expect(published.tables).toEqual(tables);
+
+		// HQ moves both clinics into North. One region answer now offers
+		// both rows, even though the two groups still never show together.
+		const [table] = tables;
+		const [north, south] = table.rows;
+		const rows = [north, { ...south, fields: north.fields }];
+		peer.restore({ ...published, tables: [{ ...table, rows }] });
+		const before = peer.requests.length;
+		const refused = await publish(appId, origin);
+		expect(refused).toMatchObject({
+			landed: false,
+			refusal: {
+				phase: "preflight",
+				failure: {
+					code: "app_not_ready",
+					details: [expect.stringContaining("the same value in several rows")],
+				},
+			},
+		});
+		expect(peer.requests.slice(before).every((r) => r.method === "GET")).toBe(
+			true,
+		);
+		expect(peer.unexpected).toEqual([]);
+	});
+});
 
 it("edits an HQ Register form, submits from signed Preview after empty Search, and publishes to the original app", {
 	timeout: 60_000,

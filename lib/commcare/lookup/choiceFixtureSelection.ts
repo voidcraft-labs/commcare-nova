@@ -19,6 +19,7 @@ import {
 	xpathPredicateMatches,
 } from "@/lib/preview/xpath/evaluator";
 import {
+	isXPathFunctionInputError,
 	XPathFixtureIndexTypeError,
 	XPathInvalidPathError,
 	type XPathNode,
@@ -31,6 +32,7 @@ import type { FormNodeProjection } from "../xpath/formNodeProjection";
 
 import { toWireNodes } from "../xpath/wire/fromExpression";
 import { serializeWire } from "../xpath/wire/serialize";
+import { choiceEvaluation, choiceNeedsWorker } from "./choiceDisplay";
 import {
 	type ChoiceProjectionFixtures,
 	choiceFixtureResolver,
@@ -59,7 +61,6 @@ const fixtureOperators = new Set<Expression["kind"]>([
 	"between",
 	"in",
 	"match",
-	"matches-pattern",
 	"multi-select-contains",
 	"call",
 	"table-lookup",
@@ -96,7 +97,6 @@ const fixtureFunctions = new Set<CallFunction>([
 	"pi",
 	"position",
 	"pow",
-	"replace",
 	"round",
 	"selected-at",
 	"sin",
@@ -115,10 +115,11 @@ const fixtureFunctions = new Set<CallFunction>([
 
 export function fixtureDeterminesChoices(
 	carrier: LookupOptionsSourceCarrier,
-	closedQuestions?: ReadonlySet<Uuid>,
+	closedQuestions?: ReadonlyMap<Uuid, readonly string[] | { column: string }>,
 ): boolean {
 	let local = true;
-	for (const predicate of carrier.predicates)
+	for (const predicate of carrier.predicates) {
+		if (choiceNeedsWorker(predicate)) return false;
 		walkExpression(predicate, {
 			visitExpression(node) {
 				if (
@@ -141,11 +142,13 @@ export function fixtureDeterminesChoices(
 					local = false;
 			},
 		});
+	}
 	return local;
 }
 
 export function fixtureFilterRefused(error: unknown) {
 	return (
+		isXPathFunctionInputError(error) ||
 		error instanceof XPathFixtureIndexTypeError ||
 		error instanceof XPathInvalidPathError ||
 		error instanceof XPathNodesetCardinalityError
@@ -254,6 +257,7 @@ export function fixtureChoiceFilter(
 	const counter = steps.map(() => 0);
 	const empty: EvalContext = {
 		contextPath: "",
+		...choiceEvaluation,
 		position: undefined,
 		getValue: () => {
 			throw new XPathInvalidPathError(null);

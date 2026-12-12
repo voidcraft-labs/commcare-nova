@@ -228,12 +228,26 @@ saved to a text property stores what a device submits.
 
 Calculated/default datetime answers retain the XPath Date's instant, including
 hidden writers whose effective destination is datetime. Both synchronous and
-worker evaluation use `FormEngine.computedFieldValue`; generic XPath string(Date)
+worker evaluation use `engine/calculatedAnswer.ts::calculatedAnswer`; generic XPath string(Date)
 remains date-only. This does not change event-history policy.
 
 Finite numeric calculated/default answers for `single_select` and `multi_select`
 use the shared `numericAnswerText` after unpacking in
-`FormEngine.computedFieldValue`. Generic XPath string conversion remains unchanged.
+`engine/calculatedAnswer.ts::calculatedAnswer`. Generic XPath string conversion remains unchanged.
+
+The lookup choice check evaluates form expressions across workers without
+assuming the server's time zone or locale. It supplies the `unknown` day-number
+epoch and a `checkCaseConversion` callback. A numeric date conversion raises
+`UnknownDayNumberEpochError` and the callback declines a device-dependent
+case conversion on its actual input. Only the assignment that reaches the
+conversion needs qualification. Live Preview uses a concrete epoch and
+leaves the callback unset.
+A reference with no relevant nodes cannot supply a position
+(`XPathPositionFunc`). Both running a form and checking its rows see
+`XPathEmptyPositionError` from the synchronous evaluator. A function
+that rejects an argument reports `XPathFunctionArgumentError` or
+`XPathFunctionRangeError`. The lookup checker can recognize that refusal
+without treating failures reading the source as bad arguments.
 
 `regex()` and `replace()` target Formplayer's OpenJDK 17 `Pattern` contract,
 which is the one stable CommCare host runtime. TeaVM compiles the pinned

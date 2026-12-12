@@ -24,6 +24,8 @@ import { nodeSetJavaRosaFunctions } from "./nodeSetJavaRosaFunctions";
 import {
 	unpackXPathRuntimeValue,
 	XPathCoreNull,
+	XPathFunctionArgumentError,
+	XPathFunctionRangeError,
 	type XPathRuntimeValue,
 } from "./runtimeValues";
 import { scalarJavaRosaFunctions } from "./scalarJavaRosaFunctions";
@@ -253,7 +255,9 @@ register("substr", (args, { dayNumberEpoch }) => {
 	if (end < 0) end = str.length + end;
 	start = Math.min(Math.max(0, start), end);
 	if (end < 0)
-		throw new RangeError("The substring end is before the start of the text.");
+		throw new XPathFunctionRangeError(
+			"The substring end is before the start of the text.",
+		);
 	return start <= end && end <= str.length ? str.slice(start, end) : "";
 });
 register("join", (args) => {
@@ -285,7 +289,7 @@ register("selected-at", (args, { dayNumberEpoch }) => {
 	const index = javaIntValue(toNumber(args[1] ?? 0, dayNumberEpoch));
 	const entries = javaRosaSplitOnSpaces(selection);
 	if (index < 0 || entries.length <= index) {
-		throw new Error(
+		throw new XPathFunctionArgumentError(
 			`Attempting to select element ${index} of a list with only ${entries.length} elements.`,
 		);
 	}
@@ -299,7 +303,9 @@ function requireJavaString(
 ): string {
 	const unpacked = unpackXPathRuntimeValue(value);
 	if (typeof unpacked !== "string") {
-		throw new Error(`${name}() argument #${position} must be a string.`);
+		throw new XPathFunctionArgumentError(
+			`${name}() argument #${position} must be a string.`,
+		);
 	}
 	return unpacked;
 }

@@ -12,13 +12,14 @@ import {
 	compileChoiceProjection,
 } from "@/lib/commcare/lookup/choiceProjection";
 import {
-	ANSWER_COMBINATIONS_EXCEEDED,
-	ChoiceAnswerLimitReached,
 	type ChoiceFormEntry,
 	type ChoiceMembership,
 	type ChoicePopulation,
+	choiceFilterFallback,
+	choiceFilterNeedsEntry,
 	choicePartition,
 	choicePopulation,
+	choiceProjectionMode,
 	choiceTraversalColumns,
 	comparisonPathPresent,
 	compatibleChoicePrefixes,
@@ -27,10 +28,10 @@ import {
 	ordinalMembership,
 	possibleChoiceFixtures,
 	prepareChoiceMembership,
-	projectedAnswersWithinLimit,
 	projectedChoiceAnswers,
 	projectedChoiceEntries,
-	projectionReadsAnswer,
+	projectedPopulation,
+	unknownChoiceContext,
 } from "@/lib/commcare/lookup/choiceReachability";
 import {
 	lookupReadCandidates,
@@ -58,6 +59,7 @@ import {
 import {
 	collectLookupOptionsSourceCarriers,
 	describeLookupOptionsSourceOwner,
+	type LookupOptionsSourceCarrier,
 } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -246,6 +248,7 @@ function prepareWorkerMembership(
 		row: WorkerChoiceRow,
 		_position: number,
 		template?: FixtureTemplate,
+		reopen?: string,
 	): Promise<ChoiceMembership | undefined> => {
 		const values: (string[] | undefined)[] = [];
 		for (const { condition, read, resolved } of selectors) {
@@ -267,7 +270,7 @@ function prepareWorkerMembership(
 			}
 			values.push(keys);
 		}
-		return membershipFor(values);
+		return membershipFor(values, reopen);
 	};
 }
 /** Load only the data the predicates read. Code, label and order always use
@@ -531,38 +534,72 @@ class ChoiceOffences {
 		}
 		this.findings.set(key, finding);
 	}
+
+	/** Merge a completed assignment, deduplicating the same row across
+	 * answers. Keep the bitset bound even if many rows have one code. */
+	merge(assignment: ChoiceOffences) {
+		for (const [key, chunks] of assignment.positions) {
+			const found = assignment.findings.get(key);
+			if (!found) throw new Error("Missing the worker choice finding.");
+			for (const [chunk, words] of chunks) {
+				for (let i = 0; i < words.length; i++) {
+					for (let bits = words[i]; bits; bits &= bits - 1) {
+						const offset = 31 - Math.clz32(bits & -bits);
+						this.add(
+							found.owner,
+							found.role,
+							found.kind,
+							chunk * 4096 + i * 32 + offset,
+						);
+					}
+				}
+			}
+		}
+	}
 }
 
 /** Each assignment has a distinct set of co-offered values. Stream an
  * entire assignment before advancing its form instance. Static questions
  * share the existing bounded pass over large worker fixtures, as does a
- * choice whose label, value or sort reads answers Nova does not list, or more
- * combinations of them than one check makes: that part is left unread. */
+ * choice whose projection reads unknown answers or exceeds its limit.
+ * Remember which finite projections still need a qualified finding. */
 function* choicePasses(
 	doc: BlueprintDoc,
 	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
 	rowCount: number,
-) {
+): Generator<{
+	sources: readonly LookupOptionsSourceCarrier[];
+	entry?: ChoiceFormEntry;
+	status?: ReadonlyMap<LookupOptionsSourceCarrier, "hidden" | "limit">;
+}> {
 	const ordinary = [];
+	const status = new Map<LookupOptionsSourceCarrier, "hidden" | "limit">();
 	for (const carrier of sources) {
-		const answers = projectedChoiceAnswers(doc, carrier);
-		if (
-			answers.kind === "listed" &&
-			projectedAnswersWithinLimit(answers, rowCount)
-		)
-			for (const entry of projectedChoiceEntries(doc, carrier, answers))
+		const answers = projectedChoiceAnswers(doc, carrier, rowCount);
+		if (answers.kind === "listed") {
+			let checked = false;
+			for (const entry of projectedChoiceEntries(doc, carrier, answers)) {
 				yield { sources: [carrier], entry };
-		else ordinary.push(carrier);
+				checked = true;
+			}
+			if (checked) continue;
+			// No entry reaches this question. Still check the fixture is
+			// present and bind its row count to the worker receipt.
+			status.set(carrier, "hidden");
+		} else if (answers.kind === "limit") status.set(carrier, "limit");
+		ordinary.push(carrier);
 	}
-	if (ordinary.length || !sources.length)
-		yield { sources: ordinary, entry: undefined };
+	if (ordinary.length || !sources.length) yield { sources: ordinary, status };
 }
 
-/** A pass reached the limit of answer combinations for one owner's filter. */
-class OwnerAnswerLimitReached extends Error {
-	constructor(readonly owner: string) {
-		super("A choice filter reached its limit of earlier-answer combinations.");
-		this.name = "OwnerAnswerLimitReached";
+/** Drop the partial pass before checking an owner over a superset. */
+class OwnerFilterFallback extends Error {
+	constructor(
+		readonly owner: string,
+		readonly population: ChoicePopulation,
+	) {
+		super("A choice filter could not establish the worker's reachable rows.");
+		this.name = "OwnerFilterFallback";
 	}
 }
 
@@ -579,13 +616,13 @@ async function checkWorkerFixture(
 		(c) => c.source.tableId === table.id,
 	);
 	let rowCount = options.rowCount;
-	// The row count also bounds the combinations of earlier answers a row
-	// projection enumerates.
+	// Count rows before bounding answer-dependent passes through a
+	// projection or a device-sensitive filter.
 	if (
 		rowCount === undefined &&
 		(carriers.length > 1 ||
 			table.columns.some((c) => c.index === "indexed") ||
-			carriers.some((c) => c.projections))
+			carriers.some((c) => c.projections || choiceFilterNeedsEntry(doc, c)))
 	) {
 		rowCount = 0;
 		for await (const _row of rows()) rowCount++;
@@ -596,9 +633,6 @@ async function checkWorkerFixture(
 	);
 	const digests: string[] = [];
 	const issues: Finding[] = [];
-	// Owners whose filter reached the limit of answer combinations: their
-	// rows are checked again as a superset.
-	const exceeded = new Set<string>();
 	const release = claimExportWorkspace("workerChoices");
 	try {
 		for (
@@ -607,17 +641,21 @@ async function checkWorkerFixture(
 			start += groupSize
 		) {
 			const group = carriers.slice(start, start + groupSize);
-			for (;;) {
-				const offences = new ChoiceOffences();
-				const passDigests: string[] = [];
-				try {
-					for (const { sources, entry } of choicePasses(
-						doc,
-						group,
-						rowCount ?? 0,
-					)) {
-						let from: number | undefined = 0;
-						let digest: string | undefined;
+			const offences = new ChoiceOffences();
+			let ordinary: Finding[] = [];
+			for (const { sources, entry, status } of choicePasses(
+				doc,
+				group,
+				rowCount ?? 0,
+			)) {
+				// One assignment can depend on the device while another has a
+				// definite duplicate. Retry only the affected assignment.
+				const fallbacks = new Map<string, ChoicePopulation>();
+				for (;;) {
+					const pending = new ChoiceOffences();
+					let from: number | undefined = 0;
+					let digest: string | undefined;
+					try {
 						do {
 							const pass = await checkWorkerChoicePass(
 								doc,
@@ -627,9 +665,10 @@ async function checkWorkerFixture(
 								possibleCoveringField,
 								sources,
 								from,
-								offences,
-								exceeded,
+								pending,
+								fallbacks,
 								entry,
+								status,
 							);
 							if (
 								(digest !== undefined && digest !== pass.digest) ||
@@ -642,21 +681,26 @@ async function checkWorkerFixture(
 							rowCount = pass.rows;
 							from = pass.nextStart;
 						} while (from !== undefined);
-						passDigests.push(digest);
+					} catch (error) {
+						if (
+							!(error instanceof OwnerFilterFallback) ||
+							fallbacks.has(error.owner)
+						)
+							throw error;
+						fallbacks.set(error.owner, error.population);
+						continue;
 					}
-				} catch (error) {
-					if (
-						!(error instanceof OwnerAnswerLimitReached) ||
-						exceeded.has(error.owner)
-					)
-						throw error;
-					exceeded.add(error.owner);
-					continue;
+					digests.push(digest);
+					if (entry) offences.merge(pending);
+					else {
+						// The shared, nonprojected pass is last and can be
+						// much larger. Its owners have no earlier assignments.
+						ordinary = [...pending.findings.values()];
+					}
+					break;
 				}
-				digests.push(...passDigests);
-				issues.push(...offences.findings.values());
-				break;
 			}
+			issues.push(...offences.findings.values(), ...ordinary);
 		}
 		return {
 			rows: rowCount ?? 0,
@@ -674,11 +718,12 @@ async function checkWorkerChoicePass(
 	rows: () => AsyncIterable<WorkerChoiceRow>,
 	options: WorkerFixtureProofOptions,
 	possibleCoveringField: string | undefined,
-	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
+	sources: readonly LookupOptionsSourceCarrier[],
 	start: number,
 	offences: ChoiceOffences,
-	exceeded: ReadonlySet<string>,
+	fallbacks: ReadonlyMap<string, ChoicePopulation>,
 	entry?: ChoiceFormEntry,
+	status?: ReadonlyMap<LookupOptionsSourceCarrier, "hidden" | "limit">,
 ) {
 	const receipt = createHash("sha256").update(
 		canonicalJsonDigest([
@@ -697,13 +742,11 @@ async function checkWorkerChoicePass(
 	);
 	const unverified = new Set<string>();
 	const combinations = new Set<string>();
-	function issue(owner: string, role: Role, kind: Issue, position: number) {
-		if (
-			unverified.has(owner) &&
-			kind !== "empty-source" &&
-			kind !== "unavailable" &&
-			kind !== "invalid-filter-path"
-		)
+	// Only an offered row runs the label, saved value and sort. A failure
+	// there is conditional on reaching it. A failure running the filter
+	// itself precedes row selection, as in the snapshot check.
+	function rowIssue(owner: string, role: Role, kind: Issue, position: number) {
+		if (unverified.has(owner))
 			kind = combinations.has(owner)
 				? "answer-combinations"
 				: "filter-unverified";
@@ -713,12 +756,28 @@ async function checkWorkerChoicePass(
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
 		const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
-		const population: ChoicePopulation = entry
-			? { kind: "fixture-filter", predicates: carrier.predicates }
-			: exceeded.has(id)
-				? ANSWER_COMBINATIONS_EXCEEDED
-				: choicePopulation(doc, carrier, table);
-		const workerMembership = prepareWorkerMembership(population, table);
+		const population: ChoicePopulation =
+			status?.get(carrier) === "hidden"
+				? { kind: "none" }
+				: (fallbacks.get(id) ??
+					(entry
+						? projectedPopulation(carrier, entry)
+						: choicePopulation(doc, carrier, table)));
+		const membership = prepareWorkerMembership(population, table);
+		const workerMembership = async (
+			row: WorkerChoiceRow,
+			position: number,
+			template?: FixtureTemplate,
+			reopen?: string,
+		) => {
+			try {
+				return await membership(row, position, template, reopen);
+			} catch (error) {
+				const fallback = choiceFilterFallback(error, carrier);
+				if (fallback) throw new OwnerFilterFallback(id, fallback);
+				throw error;
+			}
+		};
 		const orderDependent =
 			population.kind === "ordinal"
 				? !!population.positions
@@ -765,8 +824,8 @@ async function checkWorkerChoicePass(
 							try {
 								return staticFilter(await filterNode(row, template));
 							} catch (error) {
-								if (error instanceof ChoiceAnswerLimitReached)
-									throw new OwnerAnswerLimitReached(id);
+								const fallback = choiceFilterFallback(error, carrier);
+								if (fallback) throw new OwnerFilterFallback(id, fallback);
 								throw error;
 							}
 						}
@@ -776,7 +835,7 @@ async function checkWorkerChoicePass(
 				("possibleOnly" in population && population.possibleOnly)
 			)
 				unverified.add(id);
-			if (population.kind === "during-entry" && population.answerCombinations)
+			if ("answerCombinations" in population && population.answerCombinations)
 				combinations.add(id);
 			const reads = [
 				["value", source.valueColumnId],
@@ -787,19 +846,21 @@ async function checkWorkerChoicePass(
 				if (!read) return [];
 				const resolved = resolveLookupRead(table, read);
 				if (!resolved) {
-					issue(id, role, "unavailable", 0);
+					offences.add(id, role, "unavailable", 0);
 					return [];
 				}
 				const expression = carrier.projections?.[role];
-				// Without an answer, a part that reads one is left unread: only
-				// the rows' filter runs for it.
-				const unread =
-					!entry &&
-					expression !== undefined &&
-					projectionReadsAnswer(expression);
+				const mode =
+					expression &&
+					choiceProjectionMode(
+						expression,
+						entry,
+						status?.get(carrier) === "limit",
+					);
+
 				const projection =
 					expression &&
-					!unread &&
+					mode === "evaluate" &&
 					compileChoiceProjection(
 						doc,
 						carrier,
@@ -811,19 +872,21 @@ async function checkWorkerChoicePass(
 					);
 				const projectionNode =
 					expression && streamedFixtureNode(table, [expression]);
-				const choose = unread
-					? undefined
-					: projection && projectionNode
-						? async (
-								row: WorkerChoiceRow,
-								template:
-									| ReturnType<LookupFixtureShape["template"]>
-									| undefined,
-							) => projection(row.row, await projectionNode(row, template))
-						: (row: WorkerChoiceRow) => selected(row, { read, resolved });
+				const choose =
+					mode === "unread"
+						? undefined
+						: projection && projectionNode
+							? async (
+									row: WorkerChoiceRow,
+									template:
+										| ReturnType<LookupFixtureShape["template"]>
+										| undefined,
+								) => projection(row.row, await projectionNode(row, template))
+							: (row: WorkerChoiceRow) => selected(row, { read, resolved });
 				return [
 					{
 						owner: id,
+						mode,
 						searchPrompt: owner.kind === "search-input",
 						androidSpinner:
 							carrier.androidSpinner && orderField === androidOrder,
@@ -892,13 +955,18 @@ async function checkWorkerChoicePass(
 					const { owner, role } = selector;
 					if (!populations.has(selector.population)) {
 						let membership: ChoiceMembership | undefined;
+						if (
+							selector.population.kind === "during-entry" &&
+							selector.population.mayFail
+						)
+							rowIssue(owner, "value", "filter-unverified", position);
 						try {
 							membership = selector.fixtureFilter
 								? await selector.fixtureFilter(row, template)
 								: await selector.workerMembership(row, ordinal, template);
 						} catch (error) {
 							if (!fixtureFilterRefused(error)) throw error;
-							issue(owner, role, "invalid-filter-path", position);
+							offences.add(owner, role, "invalid-filter-path", position);
 							receipt.update("invalid-filter-path");
 						}
 						populations.set(selector.population, membership);
@@ -909,38 +977,55 @@ async function checkWorkerChoicePass(
 					const membership = populations.get(selector.population);
 					const choose = selector.choose;
 					if (!membership || !choose) continue;
+					const unresolved = () => {
+						rowIssue(owner, role, "filter-unverified", position);
+						receipt.update("unverified-projection");
+					};
+					if (selector.mode === "limit") {
+						offences.add(owner, role, "answer-combinations", position);
+						receipt.update("projection-limit");
+						continue;
+					}
+					if (selector.mode === "uncertain") {
+						unresolved();
+						continue;
+					}
 					let atom: FixtureReadAtom | "ambiguous" | undefined;
 					try {
 						atom = await choose(row, template);
 					} catch (error) {
+						if (selector.projection && unknownChoiceContext(error)) {
+							unresolved();
+							continue;
+						}
 						if (!selector.projection || !fixtureFilterRefused(error))
 							throw error;
-						issue(owner, role, "invalid-filter-path", position);
+						rowIssue(owner, role, "invalid-filter-path", position);
 						continue;
 					}
 					if (atom === "ambiguous") {
-						issue(owner, role, "ambiguous", position);
+						rowIssue(owner, role, "ambiguous", position);
 						receipt.update("A");
 						continue;
 					}
 					if (!atom) {
-						if (role !== "sort") issue(owner, role, "blank", position);
+						if (role !== "sort") rowIssue(owner, role, "blank", position);
 						receipt.update("M");
 						continue;
 					}
 					const value = await lexical(atom, row, secret);
 					receipt.update(`V${value.digest}`);
 					if (role === "label" && value.allBlank) {
-						issue(owner, role, "blank", position);
+						rowIssue(owner, role, "blank", position);
 						continue;
 					}
 					if (role !== "value") continue;
 					if (!value.bytes) {
-						issue(owner, role, "blank", position);
+						rowIssue(owner, role, "blank", position);
 						continue;
 					}
 					if (value.hasSpace) {
-						issue(owner, role, "whitespace", position);
+						rowIssue(owner, role, "whitespace", position);
 						continue;
 					}
 					if (selector.searchPrompt && !selector.androidSpinner) continue;
@@ -980,14 +1065,13 @@ async function checkWorkerChoicePass(
 							)
 								continue;
 							if (typeof group !== "string") {
-								const earlierGroups = await selector.workerMembership(
-									earlier,
-									prior,
-									template,
-								);
-								const previous = earlierGroups?.find(
-									(g) => choicePartition(g) === group.partition,
-								);
+								const [previous] =
+									(await selector.workerMembership(
+										earlier,
+										prior,
+										template,
+										group.partition,
+									)) ?? [];
 								if (!previous || typeof previous === "string")
 									throw new Error(
 										"The worker’s lookup choices changed during verification.",
@@ -1000,7 +1084,7 @@ async function checkWorkerChoicePass(
 									represented = true;
 							} else represented = true;
 							for (const at of [prior, position])
-								issue(
+								rowIssue(
 									owner,
 									role,
 									selector.androidSpinner
@@ -1021,7 +1105,7 @@ async function checkWorkerChoicePass(
 		if (!position)
 			for (const selector of selectors)
 				if (selector.role === "value")
-					issue(selector.owner, "value", "empty-source", 0);
+					offences.add(selector.owner, "value", "empty-source", 0);
 		return {
 			rows: position,
 			digest: receipt.update(String(position)).digest("hex"),
@@ -1091,15 +1175,15 @@ export function workerChoiceFindings(
 			],
 			"filter-unverified": [
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
-				"Nova could not verify which rows a worker can reach together.",
+				"Nova couldn’t verify which rows the worker can see together or whether each choice has a label and saved value.",
 			],
 			"answer-combinations": [
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
-				"Its filter reads more combinations of earlier answers than Nova checks, so Nova could not verify which rows a worker can reach together.",
+				"The choices depend on more combinations of earlier answers than Nova checks. Nova couldn’t verify which rows the worker can see together.",
 			],
 			"invalid-filter-path": [
 				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
-				"The choice filter reads a path the worker's device cannot evaluate.",
+				"The worker’s device can’t read a choice using the current filter, label or saved value.",
 			],
 			unavailable: [
 				"LOOKUP_WORKER_SOURCE_UNAVAILABLE",

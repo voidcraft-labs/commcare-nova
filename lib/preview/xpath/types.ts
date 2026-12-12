@@ -269,6 +269,9 @@ export interface EvalContext {
 	formText?: XPathFormText;
 	/** Active CommCare form locale used by locale-sensitive runtime helpers. */
 	locale?: string;
+	/** An off-device check can decline a case conversion on the actual
+	 * argument when the worker's locale would change its result. */
+	checkCaseConversion?(name: "upper-case" | "lower-case", text: string): void;
 	/** Resolve an absolute path (/data/question_id) to its current value. */
 	getValue(path: string): string | undefined;
 	/** Resolve a path inside a named secondary instance. Omission means this

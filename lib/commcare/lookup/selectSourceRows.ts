@@ -42,23 +42,23 @@ import { type ValidationError, validationError } from "../validator/errors";
 import { fixtureFilterRefused } from "./choiceFixtureSelection";
 import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
 import {
-	ANSWER_COMBINATIONS_EXCEEDED,
-	ChoiceAnswerLimitReached,
 	type ChoiceFormEntry,
 	type ChoiceMembership,
 	type ChoicePopulation,
+	choiceFilterFallback,
 	choiceMemberships,
 	choicePartition,
 	choicePopulation,
+	choiceProjectionMode,
 	choiceTraversalColumns,
 	compatibleChoicePrefixes,
 	fixtureMembershipTest,
 	ordinalMembership,
 	possibleChoiceFixtures,
-	projectedAnswersWithinLimit,
 	projectedChoiceAnswers,
 	projectedChoiceEntries,
-	projectionReadsAnswer,
+	projectedPopulation,
+	unknownChoiceContext,
 } from "./choiceReachability";
 import { orderedFixtureRows } from "./fixtureIteration";
 import { hqWorkerRow } from "./hqFixtureText";
@@ -151,7 +151,7 @@ export function lookupChoiceBaseFindings(args: {
 	readonly searchPrompt?: boolean;
 	readonly androidSpinner?: boolean;
 	readonly projections?: Partial<
-		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
+		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined | null>
 	>;
 	/** Parts that read an earlier answer whose values Nova does not list.
 	 * Their text is unknown without the answer, so nothing is said of it. */
@@ -185,6 +185,8 @@ export function lookupChoiceBaseFindings(args: {
 			if (!nodes.next().done) return undefined;
 			return deviceAtomText(first.value);
 		};
+		// A refusal in one expression does not erase evidence from the
+		// other columns. Count each offending row only once per problem.
 		const project = (
 			role: ChoiceRole,
 			read: typeof source.valueColumnId,
@@ -192,31 +194,21 @@ export function lookupChoiceBaseFindings(args: {
 		) => {
 			if (args.unread?.has(role)) return null;
 			const selected = args.projections?.[role];
-			return selected ? selected(row) : scalar(read, resolved);
-		};
-		let value: string | undefined | null,
-			label: string | undefined | null,
-			sortText: string | undefined | null;
-		try {
-			value = project("value", source.valueColumnId, valueColumn);
-			label = project("label", source.labelColumnId, labelColumn);
-			const sort = source.sortColumnId;
-			const sortResolved = sort && resolveLookupRead(table, sort);
-			sortText =
-				sort && sortResolved ? project("sort", sort, sortResolved) : label;
-			if (
-				value === undefined ||
-				label === undefined ||
-				sortText === undefined
-			) {
-				ambiguous.push(offence);
-				return;
+			try {
+				const text = selected ? selected(row) : scalar(read, resolved);
+				if (text !== undefined) return text;
+				if (ambiguous.at(-1) !== offence) ambiguous.push(offence);
+			} catch (error) {
+				if (!fixtureFilterRefused(error)) throw error;
+				if (invalidPaths.at(-1) !== offence) invalidPaths.push(offence);
 			}
-		} catch (error) {
-			if (!fixtureFilterRefused(error)) throw error;
-			invalidPaths.push(offence);
-			return;
-		}
+			return null;
+		};
+		const value = project("value", source.valueColumnId, valueColumn);
+		const label = project("label", source.labelColumnId, labelColumn);
+		const sort = source.sortColumnId;
+		const sortResolved = sort && resolveLookupRead(table, sort);
+		if (sort && sortResolved) project("sort", sort, sortResolved);
 		if (value === null) {
 			// Unknown without the answer.
 		} else if (value === "") {
@@ -298,7 +290,7 @@ export function lookupChoiceBaseFindings(args: {
 			validationError(
 				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
 				location.scope,
-				`${owner} reads a path that is unavailable in “${table.name}” on the device. You can review the choices and their source rows.`,
+				`The device can’t read a choice for ${owner} from “${table.name}”. You can check the label and saved value against the earlier answers and source rows they use.`,
 				location,
 				{ ...baseDetails, ...offenceDetails(invalidPaths) },
 			),
@@ -538,13 +530,10 @@ function choiceFindingsForTable(
 	fixtures: LookupFixtureDataSnapshot,
 ): ValidationError[] {
 	const findings = new Map<string, ValidationError>();
-	const answers = projectedChoiceAnswers(doc, carrier);
-	// Each combination of listed answers is its own pass. A part that reads
-	// answers Nova does not list, or more combinations than one check makes,
-	// is left unread in the one pass without an answer.
+	const answers = projectedChoiceAnswers(doc, carrier, rows.length);
+	// At the finite limit the filter and independent columns still run.
 	const entries =
-		answers.kind === "listed" &&
-		projectedAnswersWithinLimit(answers, rows.length)
+		answers.kind === "listed"
 			? projectedChoiceEntries(doc, carrier, answers)
 			: [undefined];
 	for (const entry of entries) {
@@ -554,7 +543,7 @@ function choiceFindingsForTable(
 				? (["android", "web-apps"] as const)
 				: [undefined];
 		for (const reader of readers) {
-			const check = (exceeded: boolean) =>
+			const check = (fallback?: ChoicePopulation) =>
 				choiceFindingsForEntry(
 					doc,
 					carrier,
@@ -563,15 +552,17 @@ function choiceFindingsForTable(
 					possibleCoveringField,
 					fixtures,
 					entry,
+					answers.kind === "limit",
 					reader,
-					exceeded,
+					fallback,
 				);
 			let found: ValidationError[];
 			try {
-				found = check(false);
+				found = check();
 			} catch (error) {
-				if (!(error instanceof ChoiceAnswerLimitReached)) throw error;
-				found = check(true);
+				const fallback = choiceFilterFallback(error, carrier);
+				if (!fallback) throw error;
+				found = check(fallback);
 			}
 			for (const finding of found)
 				findings.set(JSON.stringify(finding), finding);
@@ -588,17 +579,18 @@ function choiceFindingsForEntry(
 	possibleCoveringField: string | undefined,
 	fixtures: LookupFixtureDataSnapshot,
 	entry: ChoiceFormEntry | undefined,
+	exhausted: boolean,
 	reader: "android" | "web-apps" | undefined,
-	answerCombinationsExceeded: boolean,
+	fallback?: ChoicePopulation,
 ): ValidationError[] {
 	const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 	const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
 	if (valueColumn === undefined || labelColumn === undefined) return [];
-	const population: ChoicePopulation = entry
-		? { kind: "fixture-filter", predicates: carrier.predicates }
-		: answerCombinationsExceeded
-			? ANSWER_COMBINATIONS_EXCEEDED
-			: choicePopulation(doc, carrier, table);
+	const population =
+		fallback ??
+		(entry
+			? projectedPopulation(carrier, entry)
+			: choicePopulation(doc, carrier, table));
 	const indexed = table.columns
 		.filter((c) => c.index === "indexed")
 		.map((c) => c.wireName);
@@ -694,7 +686,7 @@ function choiceFindingsForEntry(
 			validationError(
 				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
 				carrier.location.scope,
-				`The filter on “${table.name}” cannot run on the delivered rows. You can check that each path supplies a single value and each indexed comparison uses text.`,
+				`The filter on “${table.name}” can’t run on the rows the worker receives. You can check the values each calculation uses, whether each reference supplies a single value and whether each indexed comparison uses text.`,
 				carrier.location,
 				{
 					tableId: table.id,
@@ -705,14 +697,26 @@ function choiceFindingsForEntry(
 		];
 	}
 	const projections: Partial<
-		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
+		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined | null>
 	> = {};
+	// Even a nonempty source may project no value. A missing sort is
+	// allowed, but its predicate must still execute successfully.
+	const uncertain = new Map<ChoiceRole, boolean>();
+	const unresolved = (role: ChoiceRole, limit = false) => {
+		uncertain.set(role, limit);
+		return null;
+	};
 	const unread = new Set<ChoiceRole>();
 	if (carrier.projections) {
 		for (const role of ["label", "value", "sort"] as const) {
 			const expression = carrier.projections[role];
 			if (!expression) continue;
-			if (!entry && projectionReadsAnswer(expression)) {
+			const mode = choiceProjectionMode(expression, entry, exhausted);
+			if (mode === "uncertain" || mode === "limit") {
+				projections[role] = () => unresolved(role, mode === "limit");
+				continue;
+			}
+			if (mode === "unread") {
 				unread.add(role);
 				continue;
 			}
@@ -726,15 +730,21 @@ function choiceFindingsForEntry(
 				fixtures,
 			);
 			projections[role] = (row) => {
-				const atom = projected(
-					row,
-					deviceLookupRowNode(
-						workerFixtureRow(fixture, row),
-						template,
-						table.columns.every((c) => c.index === undefined),
-						indexed,
-					),
-				);
+				let atom: ReturnType<typeof projected>;
+				try {
+					atom = projected(
+						row,
+						deviceLookupRowNode(
+							workerFixtureRow(fixture, row),
+							template,
+							table.columns.every((c) => c.index === undefined),
+							indexed,
+						),
+					);
+				} catch (error) {
+					if (!unknownChoiceContext(error)) throw error;
+					return unresolved(role);
+				}
 				return atom === "ambiguous"
 					? undefined
 					: atom
@@ -761,24 +771,56 @@ function choiceFindingsForEntry(
 		valueColumn,
 		labelColumn,
 	});
-	if (unverified && findings.length) {
+	if (
+		population.kind === "during-entry" &&
+		population.mayFail &&
+		!findings.length &&
+		!uncertain.has("value")
+	)
+		uncertain.set("value", false);
+	if (!(unverified && findings.length) && !uncertain.size) return findings;
+	const managedInDomain = lookupTableManagedInDomain(table);
+	const qualify = (details?: ValidationError["details"], limit = false) => {
 		const combinations =
-			population.kind === "during-entry" && population.answerCombinations;
-		return [
-			validationError(
-				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
-				carrier.location.scope,
-				combinations
-					? `“${table.name}” contains rows that need the question’s filter to supply usable choices. The filter reads more combinations of earlier answers than Nova checks, so Nova could not verify which rows the worker can reach together. You can review the filter and the source rows.`
-					: `“${table.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`,
-				carrier.location,
-				{
-					...findings[0].details,
-					tableId: table.id,
-					...(combinations && { reason: "answer-combinations" }),
-				},
-			),
-		];
+			limit ||
+			("answerCombinations" in population && population.answerCombinations);
+		return validationError(
+			"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
+			carrier.location.scope,
+			combinations
+				? `The choices from “${table.name}” depend on more combinations of earlier answers than Nova checks. Nova couldn’t verify which rows the worker can see together. You can review the question’s display conditions, filter and source rows.`
+				: `Nova couldn’t verify which rows in “${table.name}” the worker can see together or whether each choice has a label and saved value. You can review the filter and the values each row supplies.`,
+			carrier.location,
+			{
+				...details,
+				tableId: table.id,
+				tableName: table.name,
+				tableTag: table.tag,
+				...(managedInDomain && { managedInDomain }),
+				...(combinations && { reason: "answer-combinations" }),
+			},
+		);
+	};
+	const result =
+		unverified && findings.length ? [qualify(findings[0].details)] : findings;
+	for (const [role, limit] of uncertain) {
+		const read =
+			role === "label"
+				? carrier.source.labelColumnId
+				: role === "sort"
+					? carrier.source.sortColumnId
+					: carrier.source.valueColumnId;
+		const column = read && resolveLookupRead(table, read);
+		if (read && column)
+			result.push(
+				qualify(
+					{
+						...lookupFindingTarget(read),
+						columnLabel: column.label,
+					},
+					limit,
+				),
+			);
 	}
-	return findings;
+	return result;
 }
