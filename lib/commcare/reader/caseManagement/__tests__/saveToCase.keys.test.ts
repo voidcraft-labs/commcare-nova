@@ -46,6 +46,7 @@ import {
 	formField,
 	ifExpr,
 	literal,
+	now,
 	tableLookup,
 	term,
 	today,
@@ -266,6 +267,7 @@ it.each<[WrittenKind, boolean]>([
 	["decimal", true],
 	["time", true],
 	["date", false],
+	["datetime", false],
 ])(
 	"marks a Save to Case write of a %s question to date_opened only where Nova's own change can't save it (%s)",
 	async (kind, marked) => {
@@ -436,6 +438,58 @@ it.each(["status", "case_id", "last_modified"])(
 		).toEqual([]);
 	},
 );
+
+it("keeps an untyped last_modified leaf reading a Hidden Value that returns a clock or text", async () => {
+	const doc = produce(app(WRITTEN, "datetime"), (draft) => {
+		draft.fields[NOTE] = {
+			kind: "hidden",
+			uuid: NOTE,
+			id: "note",
+			answerType: "datetime",
+			calculate: ifExpr(
+				eq(formField(NAME), literal("clock")),
+				now(),
+				term(formField(NAME)),
+			),
+		};
+		const operation = draft.forms[FORM].caseOperations?.[0];
+		const write = operation?.writes?.[0];
+		if (!write) throw new Error("Expected a saved write.");
+		if (operation)
+			operation.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", "photo"],
+			};
+		write.property = "last_modified";
+		write.reservedName = true;
+	});
+	let body = exportedBody(doc);
+	for (let pass = 0; pass < 2; pass++) {
+		const result = readHqApp(await inputFor(body));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const held = result.draft.doc;
+		const field = Object.values(held.fields).find(({ id }) => id === "note");
+		if (!field) throw new Error("Missing hidden answer.");
+		expect(field).toMatchObject({
+			kind: "hidden",
+			answerType: "datetime",
+			calculate: { kind: "if" },
+		});
+		expect(
+			Object.values(held.forms).flatMap((form) =>
+				(form.caseOperations ?? []).flatMap(
+					(operation) => operation.writes ?? [],
+				),
+			),
+		).toContainEqual({
+			property: "last_modified",
+			reservedName: true,
+			value: term(formField(field.uuid)),
+		});
+		body = exportedBody(held);
+	}
+});
 
 it.each(["date_opened", "last_modified", "status", "case_id"])(
 	"keeps different answers saved to %s separate from its standard read type",

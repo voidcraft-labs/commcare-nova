@@ -1238,6 +1238,15 @@ export function questionValue(
  * only when the untyped case leaf copies it. */
 type ClockAnswer = "day" | "scalar" | "invalid" | "unknown";
 
+function clockStartingValue(form: DraftForm, field: DraftField) {
+	return form.xform?.setvalues.find(
+		(value) =>
+			value.event === (repeatOfField(field) ? "jr-insert" : "xforms-ready") &&
+			value.target?.length === field.node.path.length &&
+			value.target.every((step, index) => step === field.node.path[index]),
+	)?.value;
+}
+
 export function hiddenClockCalculation(
 	form: DraftForm,
 	field: DraftField,
@@ -1253,17 +1262,7 @@ export function hiddenClockCalculation(
 	// A setvalue casts its result to the typed node. Recalculate keeps a
 	// string as a string even when the bind names a date-and-time type.
 	const assignment =
-		calculate === undefined
-			? xform.setvalues.find(
-					(value) =>
-						value.event ===
-							(repeatOfField(field) ? "jr-insert" : "xforms-ready") &&
-						value.target?.length === field.node.path.length &&
-						value.target.every(
-							(step, index) => step === field.node.path[index],
-						),
-				)?.value
-			: undefined;
+		calculate === undefined ? clockStartingValue(form, field) : undefined;
 	const expression = calculate ?? assignment;
 	if (expression === undefined) return "unknown";
 	const parsed = sharedFormSyntax(expression);
@@ -3218,8 +3217,9 @@ export function readBasicActions(
 }
 
 /** Preloads are read after the actions they share a form with. A
- * calculated clock a preload sets cannot rely on the implicit day of
- * a follow-up. Record its projection before constructing the catalog. */
+ * calculated clock with a preload or an authored starting value cannot
+ * rely on the implicit day of a follow-up. Record its projection before
+ * constructing the catalog. */
 export function projectLoadedClockDays(
 	form: DraftForm,
 	loaded: (field: DraftField) => boolean,
@@ -3230,7 +3230,8 @@ export function projectLoadedClockDays(
 		!write.dayProjection &&
 		write.value.day &&
 		write.value.field.kind === "hidden" &&
-		loaded(write.value.field);
+		(loaded(write.value.field) ||
+			clockStartingValue(form, write.value.field) !== undefined);
 	if (!reading.operations.some((one) => one.writes.some(needsDay))) return;
 	READINGS.set(form, {
 		...reading,

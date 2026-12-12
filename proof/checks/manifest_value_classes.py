@@ -14686,7 +14686,8 @@ def selected_case_opening_writer(use):
     if leaf is None or {"type", "constraint", "relevant"}.intersection(leaf.attrib):
         return None
     answer = _one_save_to_case_write(form, block, case)
-    if answer and answer[1] in ("int", "string"):
+    if (answer and answer[1] in ("int", "string")
+            and all(_local(control) == "input" for control in form.question_controls(leaf.get("calculate")))):
         return menu["case_type"], answer[1]
     return None
 

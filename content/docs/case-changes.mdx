@@ -597,6 +597,17 @@ A Save to Case change brought in from HQ can keep a property named
 named `last_modified`. Workers still see the built-in modification date
 when a form reads that date from their restored cases.
 
+When several forms set **Date opened**, Nova keeps the answer each form
+sends. For example, one form can use a Date question and another can use
+text. A whole number loses any leading zeroes. Text keeps them. A complete
+day such as `2026-01-15` works on the device and in CommCare HQ. A year
+alone can leave the device unable to open the updated case, even when HQ
+accepts it as January 1. If HQ can't read the date, it rejects the update.
+
+When a close form or a form that creates a child case saves the day from a
+Hidden Value with a date and time, Nova keeps the day on the case. Other
+calculations in the form can still use the time.
+
 You can save to these names, and to the other names CommCare keeps for a
 case's own facts such as `closed`, `userid` or `user_id`, only in a Save to
 Case change. HQ keeps most of them as properties of the same name. It takes

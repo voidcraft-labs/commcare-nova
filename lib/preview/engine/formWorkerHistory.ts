@@ -1,5 +1,11 @@
 import { z } from "zod";
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	caseWriteValueField,
+	type Form,
+	isSavedCaseMetadataWrite,
+	type Uuid,
+} from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationFormFieldRefs } from "./caseOperationInputs";
@@ -64,16 +70,52 @@ export type FormWorkerHistory = z.infer<typeof formWorkerHistorySchema>;
 export type FormWorkerAction = FormWorkerHistory["actions"][number];
 export type FormWorkerAnswer = z.infer<typeof answer>;
 
-/** Capture worker actions only when a case change consumes a numeric Hidden
- * Value. Other forms keep the existing submission payload. */
+/** A calculated Hidden Value on a marked update leaf can produce a
+ * date on one visit and text on another, even under a date and time
+ * bind. Only its actual answer class determines what the leaf sends. */
+export function savedCalculationSources(
+	doc: BlueprintDoc,
+	form: Form,
+): Set<Uuid> {
+	const sources = new Set<Uuid>();
+	for (const operation of form.caseOperations ?? []) {
+		for (const write of operation.writes ?? []) {
+			if (!isSavedCaseMetadataWrite(write)) continue;
+			const read = caseWriteValueField(write.value);
+			if (read?.link !== false) continue;
+			const field = doc.fields[read.field];
+			if (field?.kind === "hidden" && field.calculate !== undefined)
+				sources.add(read.field);
+		}
+	}
+	return sources;
+}
+
+/** Recording and replay agree on which answers need a worker history. */
+export function caseCalculationRoots(
+	doc: BlueprintDoc,
+	form: Form,
+	consumedFields: ReadonlySet<Uuid>,
+): Uuid[] {
+	const fields = formExpressionFacts(doc, form.uuid)?.fields;
+	const saved = savedCalculationSources(doc, form);
+	return [...consumedFields].filter((uuid) => {
+		const field = fields?.get(uuid);
+		return (
+			saved.has(uuid) ||
+			(field?.kind === "hidden" &&
+				(field.type === "decimal" || field.type === "int"))
+		);
+	});
+}
+
+/** Other forms keep the existing submission payload. */
 export function formNeedsWorkerHistory(
 	doc: BlueprintDoc,
 	entry: Uuid,
 ): boolean {
 	const form = doc.forms[formContentUuid(doc, entry)];
 	if (!form) return false;
-	const fields = formExpressionFacts(doc, form.uuid)?.fields;
-	if (!fields) return false;
 	const ownConditions = [form.openCondition, form.closeCondition].filter(
 		(condition) => condition !== undefined,
 	);
@@ -82,15 +124,7 @@ export function formNeedsWorkerHistory(
 		"all",
 		ownConditions,
 	);
-	for (const uuid of references) {
-		const field = fields.get(uuid);
-		if (
-			field?.kind === "hidden" &&
-			(field.type === "decimal" || field.type === "int")
-		)
-			return true;
-	}
-	return false;
+	return caseCalculationRoots(doc, form, references).length > 0;
 }
 
 /** Keep raw input history linear in what the worker typed. The same paths

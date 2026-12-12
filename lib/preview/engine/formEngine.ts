@@ -22,6 +22,7 @@ import {
 	type FormWorkerAction,
 	type FormWorkerAnswer,
 	type FormWorkerHistory,
+	savedCalculationSources,
 } from "./formWorkerHistory";
 import { formatGeopoint } from "./geopointValue";
 import type { CompletedFormSearch } from "./xpathInstances";
@@ -4004,7 +4005,7 @@ export class FormEngine {
 		}
 
 		const relevant = this.effectivelyVisiblePaths();
-		const untypedFields = new Set<Uuid>();
+		const untypedFields = savedCalculationSources(this.printDoc, form);
 		for (const operation of orderedCaseOperations(form)) {
 			if (
 				operation.target?.kind === "new" &&

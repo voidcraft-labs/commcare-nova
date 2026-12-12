@@ -720,6 +720,13 @@ An entry whose case changes read a numeric Hidden Value records the order of the
 A list with an authored limit above 100 uses the worker's saved collection. It is scoped to the signed-in actor, Project, app, worker, run, and source list. Preview reads and checks choices in pages. Automatic selection keeps datum order and stops before opening a form if the full eligible set exceeds the maximum. The signed opening binds the collection's revision and the selected order. The submission sends that opening evidence and the store rechecks the selection in the write transaction. The older flat selection evidence keeps its bounded verifier so an existing opening can finish. App Tests use a disposable namespace and use the bounded flat path only when the entire configured maximum fits. Direct Web Apps links carry their own ordered case arguments under the same scoped selection header. Each occurrence has its own ordinal and the authorized form opening and submission keep repeats. Choice-page edits and the final launch use revisioned handles, and list selection limits still apply to the list itself.
 
 
+A marked Save to Case leaf reading a calculated Hidden Value directly also
+records the worker's history. `formWorkerHistory.ts::caseCalculationRoots`
+identifies these answers for recording and signed replay. The replay checks
+the actual answer class as well as its value. A date and time contributes
+the worker's calendar day to an untyped leaf. Text spelling the same date
+and time keeps its clock and offset.
+
 `entrySessionData` returns its next manual choice and the reached case IDs by
 supply UUID. `FormEntryScreen` stores each answer with the earlier calculated
 values. Back restores that prefix. Selecting another record discards the

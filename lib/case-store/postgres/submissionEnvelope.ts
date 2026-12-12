@@ -4214,11 +4214,12 @@ async function resolveOperationProgram(
 							? write.value
 							: submittedCaptureLink(args, instance, captureLink),
 					keepsCaseLeaf:
-						!isScalarColumnWrite(write.property) &&
-						(write.fromLinkedRecord ||
-							acceptsRetainedCaseText(
-								writeDataType(program, instance.envelope, writeIndex),
-							)),
+						isSavedCaseMetadataWrite(write) ||
+						(!isScalarColumnWrite(write.property) &&
+							(write.fromLinkedRecord ||
+								acceptsRetainedCaseText(
+									writeDataType(program, instance.envelope, writeIndex),
+								))),
 					...((isSavedCaseMetadataWrite(write) ||
 						write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
@@ -5676,8 +5677,10 @@ async function resolveOperationProgram(
 				answerField && !answerField.link
 					? program.formFieldTypes?.get(answerField.field)
 					: undefined;
+			const metadata = isSavedCaseMetadataWrite(write);
 			const untypedClass =
-				write.untypedAnswer && answerField?.link === false
+				(write.untypedAnswer || (metadata && calculatedAnswer)) &&
+				answerField?.link === false
 					? instance.untypedAnswerClasses?.get(answerField.field)
 					: undefined;
 			// A question's answer the form holds as text is never read as a
@@ -5702,7 +5705,6 @@ async function resolveOperationProgram(
 			// A marked leaf receives the submitted scalar. A typed Date on
 			// that untyped leaf contributes the viewer's day. Text that
 			// resembles an instant must reach HQ's parser exactly as written.
-			const metadata = isSavedCaseMetadataWrite(write);
 			const sendsDay =
 				metadata &&
 				answerField?.link === false &&

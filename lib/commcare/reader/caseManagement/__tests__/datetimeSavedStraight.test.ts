@@ -368,37 +368,51 @@ it.each(["close", "child"] as const)(
 	},
 );
 
-it("keeps a loaded hidden clock's day beside a Date and Time question's day", async () => {
-	let body = hiddenClockBody("now()", false, "day");
-	const opening = (body.modules as Modules)[0].forms[0].actions.case_preload;
-	opening.preload["/data/seen"] = "prior_moment";
-	for (let pass = 0; pass < 2; pass++) {
-		const result = await read(body);
-		if (result.kind !== "read")
-			throw new Error(JSON.stringify(result.findings));
-		const doc = result.draft.doc;
-		const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
-		if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
-		expect(clock.answerType).toBe("datetime");
-		const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
-		expect(form.openingAssignments).toMatchObject([
-			{ field: clock.uuid, property: "prior_moment" },
-		]);
-		expect(form.caseOperations?.[0].writes).toEqual([
-			{ property: "seen_on", value: dateCoerce(term(formField(clock.uuid))) },
-		]);
-		expect(
-			effectiveCaseTypes(doc)[0].properties.find(
-				({ name }) => name === "seen_on",
-			)?.data_type,
-		).toBe("date");
-		body = exportedBody(doc);
-		expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
-		expect(update(body.modules, 1).seen_on?.question_path).toBe(
-			"/data/observed",
-		);
-	}
-});
+it.each(["preload", "default"])(
+	"keeps a hidden clock with a %s beside a Date and Time question saving the same day",
+	async (start) => {
+		let body = hiddenClockBody("now()", false, "day");
+		const first = (body.modules as Modules)[0].forms[0];
+		if (start === "preload") {
+			first.actions.case_preload.preload["/data/seen"] = "prior_moment";
+		} else {
+			(body._attachments as Record<string, string>)[`${first.unique_id}.xml`] =
+				source(body).replace(
+					"</model>",
+					'<setvalue event="xforms-ready" ref="/data/seen" value="now()"/></model>',
+				);
+		}
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const doc = result.draft.doc;
+			const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
+			expect(clock.answerType).toBe("datetime");
+			const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+			expect(clock.calculate).toMatchObject({ kind: "now" });
+			if (start === "preload")
+				expect(form.openingAssignments).toMatchObject([
+					{ field: clock.uuid, property: "prior_moment" },
+				]);
+			else expect(clock.default_value).toMatchObject({ kind: "now" });
+			expect(form.caseOperations?.[0].writes).toEqual([
+				{ property: "seen_on", value: dateCoerce(term(formField(clock.uuid))) },
+			]);
+			expect(
+				effectiveCaseTypes(doc)[0].properties.find(
+					({ name }) => name === "seen_on",
+				)?.data_type,
+			).toBe("date");
+			body = exportedBody(doc);
+			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+			expect(update(body.modules, 1).seen_on?.question_path).toBe(
+				"/data/observed",
+			);
+		}
+	},
+);
 
 it("retains every Basic case property that receives the day of one hidden clock", async () => {
 	const body = hiddenClockBody("now()");

@@ -144,6 +144,8 @@ export interface HiddenOpinion {
 	readonly form: Uuid | undefined;
 	readonly caseType: string;
 	readonly property: string;
+	/** This write can save its text beside a declared number. */
+	readonly textBesideNumber?: true;
 	readonly source: HiddenValueSource | undefined;
 	readonly outputs: readonly HiddenWriterOutput[];
 	/** Every nonblank calculation result is held as a native date. */
@@ -485,6 +487,7 @@ export function hiddenWriterVerdicts(
 				if (
 					fitted &&
 					output.type !== undefined &&
+					!(writer.textBesideNumber && output.type === "text") &&
 					!(writesDay && output.type === "datetime") &&
 					!isWriteAssignable(output.type, property.type, output.isoDateText)
 				)
@@ -678,15 +681,17 @@ interface FieldWriter {
 	readonly projectedType?: "date" | "text";
 	readonly textBesideNumber?: true;
 }
+type HiddenDestination = Pick<
+	FieldWriter,
+	"caseType" | "property" | "textBesideNumber"
+>;
 interface HiddenWriterSite {
 	readonly field: HiddenField;
 	readonly form: Uuid | undefined;
 	readonly source: HiddenValueSource | undefined;
 	readonly expression: Expression | undefined;
 	/** The first case write whose whole value reads it (`writerOfValue`). */
-	readonly write:
-		| { readonly caseType: string; readonly property: string }
-		| undefined;
+	readonly write: HiddenDestination | undefined;
 }
 interface OperationWrite {
 	readonly form: Uuid;
@@ -724,10 +729,7 @@ class Inference {
 	private readonly fieldWriters: readonly FieldWriter[];
 	private readonly hiddenSites: readonly HiddenWriterSite[];
 	/** The property each Hidden Value is the typed writer of. */
-	private readonly hiddenWrites: ReadonlyMap<
-		Uuid,
-		{ readonly caseType: string; readonly property: string }
-	>;
+	private readonly hiddenWrites: ReadonlyMap<Uuid, HiddenDestination>;
 	private readonly operationWrites: readonly OperationWrite[];
 	/** The held class of each Hidden Value an operation's write reads, as
 	 * the last `finish` settled it: an operation's opinion reads a Hidden
@@ -777,10 +779,7 @@ class Inference {
 				]
 			: declared;
 		const fieldWriters: FieldWriter[] = [];
-		const hiddenWrites = new Map<
-			Uuid,
-			{ readonly caseType: string; readonly property: string }
-		>();
+		const hiddenWrites = new Map<Uuid, HiddenDestination>();
 		const operationWrites: OperationWrite[] = [];
 		// Process ordinary content first so a replacement writer cannot change the
 		// question's bind on the one XForm all of its entries share.
@@ -1192,8 +1191,7 @@ class Inference {
 			hiddenOpinions.set(site.field.uuid, {
 				field: site.field.uuid,
 				form: site.form,
-				caseType: site.write.caseType,
-				property: site.write.property,
+				...site.write,
 				source: site.source,
 				outputs: (analysis?.outputs ?? []).map(
 					({ path, type, blank, isoDateText, clockLost: lost }) => ({
@@ -1874,6 +1872,7 @@ class Inference {
 			} else if (
 				opinion !== undefined &&
 				(isWriteAssignable(opinion, destination, false) ||
+					(writer.textBesideNumber && opinion === "text") ||
 					(opinion === "datetime" &&
 						destination === "date" &&
 						hiddenWriter !== undefined &&
@@ -1885,6 +1884,7 @@ class Inference {
 				hiddenWriter.outputs.every(
 					(output) =>
 						output.type === undefined ||
+						(writer.textBesideNumber && output.type === "text") ||
 						isWriteAssignable(output.type, destination, output.isoDateText),
 				)
 			)
