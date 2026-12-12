@@ -114,6 +114,7 @@ function searchPageRead(request: Request) {
 		caseType?: string;
 		search?: boolean;
 		page?: { offset: number };
+		sortChoice?: unknown;
 		orderDrawLoad?: string;
 		device?: { platform: string };
 	}[];
@@ -124,6 +125,7 @@ function searchPageRead(request: Request) {
 	)
 		return {
 			offset: query.page.offset,
+			picked: query.sortChoice !== undefined,
 			platform: query.device?.platform,
 			load: query.orderDrawLoad,
 		};
@@ -157,10 +159,10 @@ test("Web Apps filters the current page of a calculated order and redraws when a
 
 	// A new draw could happen to return the same cases. Count actual Results
 	// reads through the next page turn as well as checking the visible rows.
-	const offsets: number[] = [];
+	const reads: { offset: number; picked: boolean }[] = [];
 	const recordRead = (request: Request) => {
 		const read = searchPageRead(request);
-		if (read) offsets.push(read.offset);
+		if (read) reads.push({ offset: read.offset, picked: read.picked });
 	};
 	page.on("request", recordRead);
 	try {
@@ -173,7 +175,7 @@ test("Web Apps filters the current page of a calculated order and redraws when a
 		await expect(names).toHaveText(first);
 		await pages.getByRole("button", { name: "Next" }).click();
 		await expect(names).toHaveCount(patients.length - first.length);
-		expect(offsets).toEqual([50]);
+		expect(reads).toEqual([{ offset: 50, picked: false }]);
 
 		// In Visit order the last page is entirely East. In Name order it
 		// is entirely West. Losing the pick would drop every matching case.
@@ -185,25 +187,59 @@ test("Web Apps filters the current page of a calculated order and redraws when a
 		await filter.clear();
 		await pages.getByRole("button", { name: "Previous" }).click();
 		await expect(names).toHaveText(alphabetical.slice(0, first.length));
-		expect(offsets).toEqual([50, 50, 0]);
+		expect(reads).toEqual([
+			{ offset: 50, picked: false },
+			{ offset: 50, picked: true },
+			{ offset: 0, picked: true },
+		]);
 
+		reads.length = 0;
+		const patient = main.getByRole("textbox", { name: "Patient name" });
 		await main.getByRole("button", { name: "Search again" }).click();
-		await main.getByRole("textbox", { name: "Patient name" }).fill(east[0]);
+		await patient.fill(east[0]);
 		await submit.click();
 		await expect(names).toHaveText([east[0]]);
+		expect(reads).toEqual([{ offset: 0, picked: true }]);
 		await main.getByRole("button", { name: "Sort by", exact: true }).click();
 		await expect(
 			page.getByRole("menuitem", { name: /^Name, sorted down/ }),
 		).toBeVisible();
 		await page.keyboard.press("Escape");
-		offsets.length = 0;
+		// The one name stays visible while the server redraws. Wait for each
+		// response and its settled count before starting the next action.
+		const redraw = async (edit: () => Promise<void>, count: string) => {
+			const [response] = await Promise.all([
+				page.waitForResponse((r) => searchPageRead(r.request()) !== undefined),
+				edit(),
+			]);
+			expect(response.ok()).toBe(true);
+			await response.finished();
+			await expect(
+				main.getByRole("status").filter({ hasText: count }),
+			).toHaveText(count);
+			await expect(names).toHaveText([east[0]]);
+		};
 		const all = main.getByRole("textbox", { name: "Filter results" });
-		await all.fill("East");
-		await expect.poll(() => offsets).toEqual([0]);
-		await expect(names).toHaveText([east[0]]);
-		await all.clear();
-		await expect.poll(() => offsets).toEqual([0, 0]);
-		await expect(names).toHaveText([east[0]]);
+		const clear = main.getByRole("button", { name: "Clear the filter" });
+		await redraw(() => all.fill("East"), "1 of 1 case");
+		await redraw(() => clear.click(), "1 case found");
+		await expect(all).toHaveValue("");
+
+		// A new blank Search keeps the effective order. The old Name pick
+		// would put East first, even though the singleton looked identical.
+		await main.getByRole("button", { name: "Search again" }).click();
+		await patient.clear();
+		await submit.click();
+		await expect(names).toHaveCount(first.length);
+		const west = alphabetical.filter((name) => name.startsWith("West"));
+		const rerun = await names.allTextContents();
+		expect(rerun.slice(0, west.length).sort()).toEqual(west);
+		expect(reads).toEqual([
+			{ offset: 0, picked: true },
+			{ offset: 0, picked: false },
+			{ offset: 0, picked: false },
+			{ offset: 0, picked: false },
+		]);
 	} finally {
 		page.off("request", recordRead);
 	}
