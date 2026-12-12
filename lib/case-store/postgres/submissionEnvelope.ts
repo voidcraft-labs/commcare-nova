@@ -201,7 +201,7 @@ import {
 } from "../sql/compileRestoreScope";
 import type {
 	FormFieldBindingValue,
-	FormNodeBinding,
+	GeneratedNumber,
 	TermBindings,
 } from "../sql/compileTerm";
 import type { Database, JsonObject, JsonValue } from "../sql/database";
@@ -1486,7 +1486,7 @@ async function evaluateBatch(
 			const result = record[`e${offset}`];
 			const reading = chunk[offset].generatedReading;
 			results[start + offset] =
-				isFormNodeBinding(result) && reading !== "binding"
+				isGeneratedNumber(result) && reading !== "binding"
 					? result[reading ?? "submitted"]
 					: result;
 		}
@@ -1677,7 +1677,7 @@ function writeDataType(
  * `{ caseLeaf }` (`compileExpression.ts::compileCaseCopyWrite`); its text is
  * the leaf's. */
 function evaluatedText(value: unknown): string {
-	if (isFormNodeBinding(value)) return value.submitted;
+	if (isGeneratedNumber(value)) return value.submitted;
 	if (value === null || value === undefined) return "";
 	if (value instanceof Date) return value.toISOString();
 	if (Array.isArray(value)) return value.map(String).join(" ");
@@ -3013,7 +3013,7 @@ function generatedFormNodeBindings(
 				return target.expr;
 		}
 	};
-	const done = new Map<string, FormNodeBinding | null>();
+	const done = new Map<string, string | GeneratedNumber | null>();
 	return async (requests) => {
 		const pending = new Map<string, GeneratedCaseLeaf>();
 		type Read = { keys: readonly string[] | undefined };
@@ -3394,13 +3394,14 @@ function generatedFormNodeBindings(
 				// A direct copy wraps the value again. string() reads the
 				// Double after Recalculate.wrapData rounded an almost-integral
 				// value. A blank stays present and a trim guard wrote text.
-				const xpathString =
-					task.value.numberCalculation?.trimmed === false && value !== ""
-						? xpathToString(Number(value))
-						: isFormNodeBinding(raw) && raw.submitted === value
-							? raw.xpathString
-							: value;
-				done.set(key, { submitted: value, xpathString });
+				if (task.value.numberCalculation?.trimmed === false && value !== "")
+					done.set(key, {
+						submitted: value,
+						xpathString: xpathToString(Number(value)),
+					});
+				else if (isGeneratedNumber(raw) && raw.submitted === value)
+					done.set(key, raw);
+				else done.set(key, value);
 			}
 			for (const [key] of tasks) pending.delete(key);
 		}
@@ -3408,7 +3409,7 @@ function generatedFormNodeBindings(
 	};
 }
 
-function isFormNodeBinding(value: unknown): value is FormNodeBinding {
+function isGeneratedNumber(value: unknown): value is GeneratedNumber {
 	return (
 		value !== null &&
 		typeof value === "object" &&

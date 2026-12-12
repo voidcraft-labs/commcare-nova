@@ -141,7 +141,7 @@ export type TermBindingValue = string | number | boolean | Date | null;
 export type FormFieldBindingValue = TermBindingValue | readonly string[];
 
 /** A LongData leaf can submit digits and still read as a Double in XPath. */
-export interface FormNodeBinding {
+export interface GeneratedNumber {
 	readonly submitted: string;
 	readonly xpathString: string;
 }
@@ -215,7 +215,7 @@ export interface TermBindings {
 	/** The containing expression’s answer rows inside a form path bracket. */
 	originFormFields?: ReadonlyMap<string, FormFieldBindingValue>;
 	/** Physical primary-instance case leaves evaluated by this submission. */
-	formNodes?: ReadonlyMap<string, readonly FormNodeBinding[]>;
+	formNodes?: ReadonlyMap<string, readonly (string | GeneratedNumber)[]>;
 	/** The live row positions of this submission's enclosing repeats. */
 	formRepeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Start of the worker’s signed form entry. */
@@ -503,7 +503,7 @@ export function compileTerm(
 			const name = formNodeReadKey(term);
 			const nodes = ctx.bindings.formNodes
 				?.get(name)
-				?.map((leaf) => leaf.xpathString);
+				?.map((leaf) => (typeof leaf === "string" ? leaf : leaf.xpathString));
 			// A scalar subquery fails at evaluation if the path reaches
 			// several leaves. An unchosen branch never unpacks them.
 			const value =
