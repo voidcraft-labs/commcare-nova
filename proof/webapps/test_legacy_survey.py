@@ -5,6 +5,7 @@ import json
 import pytest
 from lxml import etree
 
+from proof.editors import pages
 from proof.editors.test_service_visit_journey import _identity
 from proof.formplayer import hq as formplayer
 from proof.hq import operations, redis as hq_redis
@@ -112,6 +113,19 @@ def test_earlier_survey_returns_to_its_own_app(hq, editor_driver, formplayer_run
         # These keys are written only on the historical variant, never by the editor.
         plain, control = read("editor")
         assert not plain["modules"][0]["case_type"]
+        assert "doc_type" not in control["application"].get("profile", {})
+        marker = {"doc_type": "Profile", "features": {}, "properties": {}}
+        ops.set_json(author, app_id, "/profile", marker)
+        marked, profile_only = read("profile-only")
+        assert marked["profile"] == marker
+        assert profile_only["firstPublish"] == control["firstPublish"]
+        # Compare both profiles from the very same revision. The unmarked copy
+        # is only an in-memory control and is never saved back to HQ.
+        with author.step("profile-bytes"):
+            app = operations.held_app(unit, app_id)
+            built = app.create_profile()
+            app.profile = {"features": {}, "properties": {}}
+            assert app.create_profile() == built
         for screen in ("short", "long"):
             assert "custom_variables" not in plain["modules"][0]["case_details"][screen]
             ops.set_json(author, app_id, f"/modules/0/case_details/{screen}/custom_variables", None)
@@ -119,10 +133,16 @@ def test_earlier_survey_returns_to_its_own_app(hq, editor_driver, formplayer_run
         for screen in ("short", "long"):
             assert old["modules"][0]["case_details"][screen]["custom_variables"] is None
         assert first["firstPublish"] == control["firstPublish"]
+        assert old["profile"] == marker
+        assert first["application"]["profile"]["doc_type"] == "Profile"
         walk("earlier-export", label)
         publish(first, "first-publish", label)
 
+        save = pages.fresh_section_save(editor_driver, unit, pages.APP_SETTINGS, app_id, None)
+        assert save.save and save.save.status == 200 and not save.refused, save
         reopened, fresh = read("reopened")
+        assert reopened["profile"]["doc_type"] == "Profile"
+        assert reopened["profile"]["properties"]["cc-show-saved"] == "no"
         for screen in ("short", "long"):
             assert "custom_variables" not in reopened["modules"][0]["case_details"][screen]
         [field] = fresh["held"][0]["found"]["fields"].values()
@@ -132,8 +152,11 @@ def test_earlier_survey_returns_to_its_own_app(hq, editor_driver, formplayer_run
         _, edited = read("nova-edit", [{
             "kind": "updateField", "uuid": field["uuid"], "targetKind": "text", "patch": patch,
         }])
+        # No change to the target's profile on a wording-only update.
+        assert "profile" not in edited["application"]
         publish(edited, "second-publish", changed)
-        _, final = read("after-edit")
+        latest, final = read("after-edit")
+        assert latest["profile"] == reopened["profile"]
         [saved] = final["held"][0]["found"]["fields"].values()
         assert saved["label"] == patch["label"]
         assert final["firstPublish"] == fresh["firstPublish"]

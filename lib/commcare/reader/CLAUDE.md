@@ -313,6 +313,15 @@ Four rules hold everywhere here:
   value only in `detail.name`; a defect and its log line name places, codes and shapes, never an
   app's text.
 
+The exact `profile.doc_type: "Profile"` on an earlier Nova export is metadata
+of the profile container (`appShell.ts::readProfile`). HQ stores a dictionary.
+`util.py::get_settings_values` takes the app type from the app itself.
+`views/settings.py::edit_commcare_profile` saves the settings maps and
+`Application.create_profile` builds from them. The marker stays with its HQ
+target (`targetOverlay.ts::projectProfileForTarget`). Nova gives it no setting
+or ownership and never adds it to a new target. The maps are still read key by
+key. Any other marker value or unknown root member stops the reading.
+
 Both screens of a menu with no case type use the same detail key rules as a
 case menu (`caseList/details.ts::readDetailCustomizations`). HQ's
 `models/case_list.py::Detail` no longer declares `custom_variables`, including
