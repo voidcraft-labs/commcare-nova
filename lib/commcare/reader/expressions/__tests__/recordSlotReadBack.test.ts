@@ -65,10 +65,14 @@ import { type Expression, prop, term } from "@/lib/domain/expression";
 import {
 	and,
 	eq,
+	formField,
 	gt,
 	ifExpr,
+	isIn,
 	literal,
 	neq,
+	switchCase,
+	switchExpr,
 } from "@/lib/domain/expression/builders";
 import { calculatedColumn } from "@/lib/domain/modules";
 import { uuid } from "../../caseList/__tests__/fixtures";
@@ -504,6 +508,96 @@ const CASES: readonly { readonly name: string; readonly doc: BlueprintDoc }[] =
 			}),
 		},
 	];
+
+it("keeps a Whole Number blank when Save to Case folds repeated comparisons", async () => {
+	const count = formField(uuid(1));
+	const first = term(literal("A"));
+	const blank = term(literal("B"));
+	const second = term(literal("C"));
+	const other = term(literal("D"));
+	const last = ifExpr(eq(count, literal(2)), second, other);
+	// The inner two tests become a switch before the first is considered.
+	const chain = ifExpr(
+		eq(count, literal(1)),
+		first,
+		ifExpr(eq(count, literal(null)), blank, last),
+	);
+	const grouped = switchExpr(
+		term(count),
+		[
+			switchCase(literal(1), first),
+			switchCase(literal(null), blank),
+			switchCase(literal(2), second),
+		],
+		other,
+	);
+	const member = ifExpr(isIn(count, literal(1), literal(null)), first, other);
+	// The quoted integer needs its own equality, even beside a numeric test.
+	const quoted = ifExpr(eq(count, literal("1")), first, last);
+	const writes = [
+		{ property: "by_branch", value: chain },
+		{ property: "by_group", value: grouped },
+		{ property: "by_membership", value: member },
+		{ property: "by_text", value: quoted },
+	];
+	const formId = uuid(2);
+	const doc = buildDoc(
+		{
+			caseTypes: [
+				{
+					name: "visit",
+					properties: writes.map(({ property }) => ({
+						name: property,
+						label: property,
+					})),
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: formId,
+							name: "Check",
+							type: "followup",
+							fields: [f({ kind: "int", id: "count", uuid: count.uuid })],
+						},
+					],
+				},
+			],
+		},
+		(built) => {
+			const form = built.forms[formId];
+			if (!form) throw new Error("Missing follow-up form.");
+			form.caseOperations = [
+				{ uuid: uuid(3), id: "visit", action: "own", writes },
+			];
+		},
+	);
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+	expect(back.defects).toEqual([]);
+	if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+	const { doc: read, declaration } = back.draft;
+	const own = read.forms[formId]?.caseOperations?.[0];
+	expect(own?.placement?.kind).toBe("save-to-case");
+	expect(own?.writes?.map(({ value }) => value)).toEqual([
+		grouped,
+		grouped,
+		member,
+		quoted,
+	]);
+	expect(
+		readBackDifferences(canonDocument(doc), {
+			doc: read,
+			choices: declaration.kind === "choices" ? declaration.choices : [],
+		}),
+	).toEqual([]);
+});
 
 it("keeps unwritten case codes as Text across numeric and exact comparisons", async () => {
 	const code = prop("visit", "visit_code");
