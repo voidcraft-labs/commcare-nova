@@ -173,12 +173,10 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   (`lib/deployment/reading/firstPublishChanges.ts`,
   `proof/first-publish-changes.json`). Left: compare as CommCare does, so the
   change goes away.
-- **Walks not yet run.** The Android lookup companion has no walk on a real
-  device (the browser walk is `e2e/tests/app/preview-android-device-lookup.spec.ts`).
-  Several builder fixes are proven at the state model only, with no browser
-  walk: the address picker's confirmation dialogs on a Search field
-  (`components/builder/case-list-config/inspector/SearchInputEditor.tsx`) and
-  the note on a tiled list's lookup.
+- **Android lookup on a physical device.** The hosted Android Preview workflow
+  runs `e2e/tests/app/preview-android-device-lookup.spec.ts` on an API 35
+  emulator. The same journey still needs a physical device to verify launch,
+  cancellation, retry, a match beyond page one and signed Preview.
 - **The restore closure on a small link table.** On an edge table of a few
   thousand rows Postgres may still scan the table once per round of the walk,
   because it estimates that cheaper (`lib/case-store/sql/compileRestoreScope.ts`;
