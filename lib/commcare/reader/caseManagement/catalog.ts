@@ -436,8 +436,8 @@ function replacementTypes(doc: BlueprintDoc) {
 		if (!parent || parent.shadowOf) continue;
 		for (const op of parent.caseOperations ?? []) {
 			chargeWork("visit", 1);
-			if (op.action === "create" || op.action === "close" || !op.writes?.length)
-				continue;
+			// A Save to Case close can update properties in its final transaction.
+			if (op.action === "create" || !op.writes?.length) continue;
 			const target = entryOperationCaseType(doc, entry.uuid, op);
 			if (
 				target === undefined ||
@@ -558,8 +558,7 @@ function retainMixedDays(
 		const operation = day.form.form.caseOperations?.find(
 			({ uuid }) => uuid === day.operation,
 		);
-		if (!operation || operation.action === "close" || !operation.writes)
-			continue;
+		if (!operation?.writes) continue;
 		const matching = operation.writes.filter((one) => {
 			const source = caseWriteValueField(one.value);
 			return (
