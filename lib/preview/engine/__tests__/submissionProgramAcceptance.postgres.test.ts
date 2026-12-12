@@ -5161,17 +5161,31 @@ describe("engine → builder → executor acceptance", () => {
 	it.each([
 		// XPathEqExpr sees a change above 1e-12 before Recalculate.wrapData
 		// narrows the generated update to an integer within 1e-9.
-		["basic", "amount", "1.0000000001", 1, "1"],
-		["basic", "amount", "1", 0, ""],
-		["advanced", "amount", "1.0000000001", 1, "1"],
+		["basic", "amount", "1.0000000001", "decimal", 1, "1"],
+		["basic", "amount", "1", "decimal", 0, ""],
+		["advanced", "amount", "1.0000000001", "decimal", 1, "1"],
 		// The external ID compares the guarded text sibling of the numeric
 		// Hidden Value. "007" and "7" differ even though both name seven.
-		["basic", "external_id", "007", 1, "7"],
-		["basic", "external_id", "7", 0, ""],
+		["basic", "external_id", "007", "number", 1, "7"],
+		["basic", "external_id", "7", "number", 0, ""],
+		// An ordinary property compares the Hidden Value itself. The number
+		// 7 equals "007", true equals any nonempty string, and "7" differs.
+		["basic", "code", "007", "number", 0, ""],
+		["advanced", "code", "007", "number", 0, ""],
+		["basic", "code", "2", "boolean", 0, ""],
+		["advanced", "code", "2", "boolean", 0, ""],
+		["basic", "code", "007", "string", 1, "7"],
+		["advanced", "code", "007", "string", 1, "7"],
 	] as const)(
-		"counts the generated %s %s update with Save only if changed (%s)",
-		async (carrier, property, sample, present, seen) => {
+		"counts the generated %s %s update with Save only if changed (%s, %s)",
+		async (carrier, property, sample, source, present, seen) => {
 			const external = property === "external_id";
+			const blankName = eq(formField(U("name")), literal(""));
+			const calculations = {
+				number: ifExpr(blankName, term(literal(7)), term(literal("other"))),
+				boolean: blankName,
+				string: ifExpr(blankName, term(literal("7")), term(literal(8))),
+			};
 			const leaf = term({
 				kind: "form-node",
 				node: {
@@ -5183,17 +5197,13 @@ describe("engine → builder → executor acceptance", () => {
 			});
 			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
 				extraRoot: [
-					external
-						? f({
+					source === "decimal"
+						? f({ kind: "decimal", id: "answer" })
+						: f({
 								kind: "hidden",
 								id: "answer",
-								calculate: ifExpr(
-									eq(formField(U("name")), literal("")),
-									term(literal(7)),
-									term(literal("other")),
-								),
-							})
-						: f({ kind: "decimal", id: "answer" }),
+								calculate: calculations[source],
+							}),
 				],
 				operations: () => [
 					own({
@@ -5218,6 +5228,7 @@ describe("engine → builder → executor acceptance", () => {
 			if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
 			doc.caseTypes?.[0].properties.push(
 				{ name: "amount", label: proseText("Amount"), data_type: "decimal" },
+				{ name: "code", label: proseText("Code"), data_type: "text" },
 				{ name: "updates", label: proseText("Updates"), data_type: "int" },
 			);
 			assertAdmittedPreviewDoc(doc);
@@ -5231,7 +5242,7 @@ describe("engine → builder → executor acceptance", () => {
 				caseId: SESSION_CASE,
 				patch: external
 					? { external_id: sample }
-					: { properties: { amount: 1 } },
+					: { properties: { [property]: property === "amount" ? 1 : sample } },
 			});
 			const snapshot = await store.readDeviceCaseDatabase({
 				appId: APP_ID,
@@ -5247,7 +5258,7 @@ describe("engine → builder → executor acceptance", () => {
 			});
 			const device = webAppsDevice();
 			let mutation: ReturnType<FormEngine["computeSubmissionMutation"]>;
-			if (external) {
+			if (source !== "decimal") {
 				mutation = await recordWorkerSubmission({
 					doc,
 					form: formUuid,
@@ -5262,6 +5273,11 @@ describe("engine → builder → executor acceptance", () => {
 					})),
 					heldEntryValues: entry.resolvedEntryValues,
 				});
+				expect(
+					mutation.operationAnswers?.root.find(
+						(answer) => answer.fieldUuid === U("answer"),
+					)?.calculatedClass,
+				).toBe(source);
 			} else {
 				const input = buildEngineInput(doc, formUuid, null);
 				if (!input) throw new Error("Expected the follow-up form.");
@@ -5317,7 +5333,8 @@ describe("engine → builder → executor acceptance", () => {
 			const expected = {
 				external_id: external ? "7" : "seed-external",
 				properties: {
-					...(!external && { amount: present ? "1" : 1 }),
+					...(property === "amount" && { amount: present ? "1" : 1 }),
+					...(property === "code" && { code: present ? seen : sample }),
 					updates: present,
 					outcome: seen,
 				},

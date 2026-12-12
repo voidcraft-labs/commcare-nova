@@ -26,17 +26,17 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Exercise selected case updates and signed shared values
-        run: npm test -- --maxWorkers=2 lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'ordered selected-case batches|stamps a signed shared update|counts a blank shared update|runs a shared condition|clears a shared calculated property|trimmed shared external ID'
+      - name: Exercise changed answers and later reads of their case updates
+        run: npm test -- --maxWorkers=2 lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/__tests__/followupTouch.postgres.test.ts lib/case-store/postgres/__tests__/conditionalWrite.postgres.test.ts -t 'only if changed|only when changed|change guard|edited|calculated .*actual value class|hidden.*clock|bound .* answer|shared update|generated .*update|generated .*leaf|Hidden Value'
       - name: Observe failed or suppressed evaluation before the fix
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=bf5a7f51128b8957da801433d5a31efc30f31b71 --worktree -- lib/case-store/postgres/submissionEnvelope.ts
+          git restore --source=e6f528a7ab36deea376fbb0d4129df544c4d60c2 --worktree -- lib/case-store/postgres/submissionEnvelope.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'shared write conditions|counts a blank shared update|runs a shared condition' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -Ei ' FAIL |Error:|Tests  |AssertionError|22P02|22023|22011|reads this value as text' "$RUNNER_TEMP/old" |cut -c1-234|tail -29
-          grep -q ' FAIL .*shared write conditions' "$RUNNER_TEMP/old"
+          if npm test -- --maxWorkers=1 lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'counts the generated .* code update with Save only if changed' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -Ei ' FAIL |Error:|Tests  |AssertionError|code.*(007|7|2|1)|reads this value as text' "$RUNNER_TEMP/old" |cut -c1-234|tail -29
+          grep -q ' FAIL .* code update with Save only if changed' "$RUNNER_TEMP/old"
       - if: ${{ !cancelled() }}
         run: |
           git restore --worktree -- lib/case-store/postgres/submissionEnvelope.ts
