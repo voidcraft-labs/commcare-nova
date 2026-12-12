@@ -604,12 +604,10 @@ function mixedDays(
 	return [...mixed.values()];
 }
 
-/** The `datetime` declarations each reading made before its expressions bound, by type and
- *  property. */
-const DATETIME_DECLARATIONS = new WeakMap<
-	ReadContext,
-	readonly { readonly caseType: string; readonly property: string }[]
->();
+/** Properties whose writers still need their expressions to bind. Search,
+ * sorts and record comparisons may provisionally declare these properties
+ * to bind their own expressions. They do not decide how a form saves them. */
+const PENDING_WRITERS = new WeakMap<ReadContext, ReadonlySet<string>>();
 
 /**
  * Declares `datetime` on each property a Hidden Value bound `xsd:dateTime` writes where no
@@ -618,14 +616,12 @@ const DATETIME_DECLARATIONS = new WeakMap<
  * where the property is a date and time (`xform/bindType.ts::fieldBindType`), so the bind is the
  * evidence the export carries of a type the catalog declared and no writer gives. Declared before
  * the expression stage, so every slot that reads the property binds against it; the settle takes
- * back each one a writer of the bound document types (`takeBackWriterTypedDateTimes`). Answers
- * what it declared.
+ * back each one a writer of the bound document types (`withoutWriterTypedHints`).
  */
 function declareHiddenDateTimes(
 	draft: Draft<Catalog>,
 	writes: readonly CatalogWrite[],
-): { caseType: string; property: string }[] {
-	const declared: { caseType: string; property: string }[] = [];
+): void {
 	for (const one of writes) {
 		if (one.dateTime !== true || one.day === true) continue;
 		const writers = writes.filter(
@@ -645,45 +641,79 @@ function declareHiddenDateTimes(
 			?.properties.find((candidate) => candidate.name === one.property);
 		if (property === undefined || property.data_type !== undefined) continue;
 		property.data_type = "datetime";
-		declared.push({ caseType: one.caseType, property: one.property });
 	}
-	return declared;
 }
 
-/** `doc` without each `datetime` the reading declared before binding that a writer of the bound
- *  document types without it: the writer's type is the property's, as it is in the document
- *  the source was emitted from. */
-export function takeBackWriterTypedDateTimes(
+/** Try the bound writers without the declarations under consideration.
+ * Keep every other property, including the types of any values the
+ * calculations read. An unresolved writer still needs the declaration. */
+function withoutWriterTypedHints(
+	doc: BlueprintDoc,
+	temporary: (
+		caseType: string,
+		property: string,
+		type: CasePropertyDataType,
+	) => boolean,
+	basis = doc,
+	keepMatching = false,
+): BlueprintDoc {
+	const hints = new Set<string>();
+	for (const type of doc.caseTypes ?? [])
+		for (const { name, data_type } of type.properties)
+			if (data_type !== undefined && temporary(type.name, name, data_type))
+				hints.add(JSON.stringify([type.name, name]));
+	if (hints.size === 0) return doc;
+	const without = (source: BlueprintDoc) =>
+		withCandidate(source, (draft) => {
+			for (const type of draft.caseTypes ?? [])
+				for (const property of type.properties)
+					if (hints.has(JSON.stringify([type.name, property.name])))
+						delete property.data_type;
+		});
+	const trial = without(basis);
+	const inferred = inferExpressionTypes(trial);
+	const tested = hints.size;
+	for (const type of doc.caseTypes ?? [])
+		for (const property of type.properties) {
+			const actual = inferred.propertyTypes
+				.get(type.name)
+				?.get(property.name)?.type;
+			if (
+				actual === undefined ||
+				(keepMatching && actual === property.data_type)
+			)
+				hints.delete(JSON.stringify([type.name, property.name]));
+		}
+	if (hints.size === 0) return doc;
+	if (basis === doc && hints.size === tested) return trial;
+	return without(doc);
+}
+
+/** Retyping can supply missing inputs of a calculation. Reconsider the
+ * remaining hints with those inputs, then propagate newly discovered
+ * writer types along the same type changes. Every retry removes a hint. */
+export function settleWriterDeclarations(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 ): BlueprintDoc {
-	const early = DATETIME_DECLARATIONS.get(ctx) ?? [];
-	if (early.length === 0) return doc;
-	const declarationOf = (draft: BlueprintDoc, one: (typeof early)[number]) =>
-		draft.caseTypes
-			?.find((type) => type.name === one.caseType)
-			?.properties.find((property) => property.name === one.property);
-	const without = withCandidate(doc, (draft) => {
-		for (const one of early) {
-			const declared = declarationOf(draft as BlueprintDoc, one);
-			if (declared?.data_type === "datetime") delete declared.data_type;
-		}
-	});
-	const writerTyped = effectiveCaseTypes(without);
-	const typed = early.filter(
-		(one) =>
-			writerTyped
-				.find((type) => type.name === one.caseType)
-				?.properties.find((property) => property.name === one.property)
-				?.data_type !== undefined,
+	const pending = PENDING_WRITERS.get(ctx);
+	const temporary = (caseType: string, property: string) =>
+		pending?.has(JSON.stringify([caseType, property])) === true;
+	let source = reconcileKnownWriterTypes(
+		ctx,
+		withoutWriterTypedHints(doc, temporary),
 	);
-	if (typed.length === 0) return doc;
-	return withCandidate(doc, (draft) => {
-		for (const one of typed) {
-			const declared = declarationOf(draft as BlueprintDoc, one);
-			if (declared?.data_type === "datetime") delete declared.data_type;
-		}
-	});
+	for (;;) {
+		const carried = carryRetypedProperties(source);
+		if (carried === source) return source;
+		const next = reconcileKnownWriterTypes(
+			ctx,
+			withoutWriterTypedHints(source, temporary, carried),
+			carried,
+		);
+		if (next === source) return carried;
+		source = next;
+	}
 }
 
 /**
@@ -693,9 +723,10 @@ export function takeBackWriterTypedDateTimes(
  * type. The completed reader still checks emission and the
  * deployment review accounts for the changed effective case schema.
  */
-export function reconcileKnownWriterTypes(
+function reconcileKnownWriterTypes(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
+	basis = doc,
 ): BlueprintDoc {
 	const known = ctx.input.held?.caseTypes;
 	if (known === undefined || doc.caseTypes === null) return doc;
@@ -706,7 +737,7 @@ export function reconcileKnownWriterTypes(
 		names.add(property);
 		conflicts.set(caseType, names);
 	};
-	const inference = inferExpressionTypes(withoutTextHeldBesideNumber(doc));
+	const inference = inferExpressionTypes(withoutTextHeldBesideNumber(basis));
 	for (const [caseType, byProperty] of inference.writerOpinions)
 		for (const [property, types] of byProperty) {
 			const previous = known.declaredTypeOf(caseType, property);
@@ -716,7 +747,7 @@ export function reconcileKnownWriterTypes(
 			)
 				note(caseType, property);
 		}
-	for (const { writer, findings } of hiddenWriterVerdicts(doc))
+	for (const { writer, findings } of hiddenWriterVerdicts(basis))
 		if (
 			findings.some(
 				({ reason }) => reason === "type" || reason === "clock-lost",
@@ -725,32 +756,14 @@ export function reconcileKnownWriterTypes(
 			note(writer.caseType, writer.property);
 	if (conflicts.size === 0) return doc;
 
-	const withoutHints = withCandidate(doc, (draft) => {
-		for (const type of draft.caseTypes ?? [])
-			for (const property of type.properties)
-				if (
-					conflicts.get(type.name)?.has(property.name) &&
-					property.data_type === known.declaredTypeOf(type.name, property.name)
-				)
-					delete property.data_type;
-	});
-	const inferred = inferExpressionTypes(withoutHints);
-	return withCandidate(doc, (draft) => {
-		for (const type of draft.caseTypes ?? [])
-			for (const property of type.properties) {
-				const updated = inferred.propertyTypes
-					.get(type.name)
-					?.get(property.name);
-				if (
-					conflicts.get(type.name)?.has(property.name) &&
-					property.data_type ===
-						known.declaredTypeOf(type.name, property.name) &&
-					updated?.type !== undefined &&
-					updated.type !== property.data_type
-				)
-					delete property.data_type;
-			}
-	});
+	return withoutWriterTypedHints(
+		doc,
+		(caseType, property, type) =>
+			conflicts.get(caseType)?.has(property) === true &&
+			type === known.declaredTypeOf(caseType, property),
+		basis,
+		true,
+	);
 }
 
 /**
@@ -908,6 +921,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 	if (changes.size === 0 && guardedWrites.length === 0) return doc;
 
 	type PossibleStoredType = CasePropertyDataType | undefined;
+	const localWrites = inferExpressionTypes(doc).writerOpinions;
 	const own = new Map(
 		materializableCaseTypes(doc).map((type) => [
 			type.name,
@@ -992,7 +1006,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 				retain(to, property, dataType);
 		const materialized = [...inherited].filter(([type]) => own.has(type));
 		if (materialized.length === 0) return doc;
-		return withCandidate(doc, (draft) => {
+		const projected = withCandidate(doc, (draft) => {
 			const catalog = draft.caseTypes ?? [];
 			for (const [caseType, properties] of materialized) {
 				for (const [property, choices] of properties) {
@@ -1011,6 +1025,15 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 				}
 			}
 		});
+		// A local writer may read a property that only this projection
+		// supplied. Keep such inputs available while testing whether the
+		// local writer now decides its destination independently.
+		return withoutWriterTypedHints(
+			projected,
+			(caseType, property) =>
+				own.get(caseType)?.get(property) === undefined &&
+				localWrites.get(caseType)?.has(property) === true,
+		);
 	};
 	resolveGuardedWriters(doc);
 	let current = project();
@@ -1429,7 +1452,17 @@ function finishCaseCatalog(
 		declareSelectTypes(draft, selects);
 		declareDays(draft, writes);
 		declareToldTypes(draft, ctx.input.held?.caseTypes, writes);
-		DATETIME_DECLARATIONS.set(ctx, declareHiddenDateTimes(draft, writes));
+		const pending = new Set(
+			writes
+				.filter((write) => !write.read)
+				.map((write) => JSON.stringify([write.caseType, write.property])),
+		);
+		for (const type of draft)
+			for (const property of type.properties)
+				if (property.data_type !== undefined)
+					pending.delete(JSON.stringify([type.name, property.name]));
+		PENDING_WRITERS.set(ctx, pending);
+		declareHiddenDateTimes(draft, writes);
 	});
 	DAY_PROPERTIES.set(
 		ctx,

@@ -118,12 +118,10 @@ import {
 	writeBasicOperations,
 } from "./basicActions";
 import {
-	carryRetypedProperties,
 	everyWriterGivesADay,
 	readCaseCatalog,
-	reconcileKnownWriterTypes,
+	settleWriterDeclarations,
 	settleWriterTypes,
-	takeBackWriterTypedDateTimes,
 } from "./catalog";
 import {
 	conditionFinding,
@@ -1430,12 +1428,7 @@ function* settleCaseManagementForms(
 		}
 	if (ctx.doc !== undefined)
 		ctx.doc = effectiveBooleanConditions(
-			carryRetypedProperties(
-				reconcileKnownWriterTypes(
-					ctx,
-					takeBackWriterTypedDateTimes(ctx, ctx.doc),
-				),
-			),
+			settleWriterDeclarations(ctx, ctx.doc),
 		);
 	yield;
 	const doc = ctx.doc;
