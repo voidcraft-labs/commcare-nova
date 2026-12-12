@@ -664,15 +664,22 @@ type DeclarationPredicate = (
 	type: CasePropertyDataType,
 ) => boolean;
 
+/** A property whose only evidence was a set of contradictory guesses
+ * must not acquire those guesses again on a later projection. */
+interface WriterSettlement {
+	readonly protectedTypes: ReadonlySet<string>;
+	readonly withdrawn: Set<string>;
+}
+
 /** Try the bound writers without the declarations under consideration.
  * Keep every other property, including the types of any values the
- * calculations read. An unresolved writer still needs the declaration. */
+ * calculations read. Where a type change supplies input values, project
+ * them without the hints, before local copies can appear to type them. */
 function withoutWriterTypedHints(
 	doc: BlueprintDoc,
 	temporary: DeclarationPredicate,
 	basis = doc,
-	keepMatching = false,
-	withdrawUnresolved?: DeclarationPredicate,
+	test?: { kind: "retype" | "conflict"; settlement: WriterSettlement },
 ): BlueprintDoc {
 	const hints = new Set<string>();
 	for (const type of doc.caseTypes ?? [])
@@ -688,7 +695,11 @@ function withoutWriterTypedHints(
 						delete property.data_type;
 		});
 	const trial = without(basis);
-	const inferred = inferExpressionTypes(trial);
+	const inferred = inferExpressionTypes(
+		test?.kind === "retype"
+			? projectRetypedProperties(trial, test.settlement)
+			: trial,
+	);
 	const tested = hints.size;
 	for (const type of doc.caseTypes ?? [])
 		for (const property of type.properties) {
@@ -701,12 +712,15 @@ function withoutWriterTypedHints(
 			// hints were the *only* evidence behind a disagreement, copies of
 			// previous case values remain untyped, as in an app without hints.
 			const untyped =
+				test !== undefined &&
 				actual === undefined &&
-				withdrawUnresolved?.(type.name, property.name, property.data_type) &&
+				(test.kind === "conflict" || test.settlement.withdrawn.has(key)) &&
+				!test.settlement.protectedTypes.has(key) &&
 				inferred.writerOpinions.get(type.name)?.get(property.name)?.size === 0;
+			if (untyped) test.settlement.withdrawn.add(key);
 			if (
 				(actual === undefined && !untyped) ||
-				(keepMatching && actual === property.data_type)
+				(test?.kind === "conflict" && actual === property.data_type)
 			)
 				hints.delete(key);
 		}
@@ -735,16 +749,27 @@ export function settleWriterDeclarations(
 				true
 		);
 	};
-	let source = withoutWriterTypedHints(doc, temporary);
+	const settlement: WriterSettlement = {
+		protectedTypes: new Set([
+			...(initial?.fixed ?? []),
+			...(initial?.clocks ?? []),
+		]),
+		withdrawn: new Set(),
+	};
+	// Only an independently typed writer can supersede the clock bind.
+	// Keep it in place while projecting the earlier case's properties.
+	const provisional: DeclarationPredicate = (caseType, property, type) =>
+		temporary(caseType, property, type) &&
+		!settlement.protectedTypes.has(JSON.stringify([caseType, property]));
+	let source = initial?.clocks.size
+		? withoutWriterTypedHints(doc, temporary)
+		: doc;
 	for (;;) {
-		const carried = carryRetypedProperties(source);
-		if (carried !== source) {
-			const updated = withoutWriterTypedHints(source, temporary, carried);
-			if (updated !== source) {
-				source = updated;
-				continue;
-			}
-		}
+		source = withoutWriterTypedHints(source, provisional, source, {
+			kind: "retype",
+			settlement,
+		});
+		const carried = projectRetypedProperties(source, settlement);
 		// A calculation can depend on an input that still needs a hint
 		// (for instance, a form that copies a property back to itself).
 		// Retry only the incompatible destinations with those inputs restored.
@@ -754,14 +779,7 @@ export function settleWriterDeclarations(
 			(caseType, property, type) =>
 				held?.declaredTypeOf(caseType, property) === type ||
 				temporary(caseType, property, type),
-			(caseType, property) => {
-				const key = JSON.stringify([caseType, property]);
-				return (
-					initial !== undefined &&
-					!initial.fixed.has(key) &&
-					!initial.clocks.has(key)
-				);
-			},
+			settlement,
 		);
 		if (next === source) return carried;
 		source = next;
@@ -777,7 +795,7 @@ function reconcileKnownWriterTypes(
 	doc: BlueprintDoc,
 	basis: BlueprintDoc,
 	eligible: DeclarationPredicate,
-	withdrawUnresolved?: DeclarationPredicate,
+	settlement: WriterSettlement,
 ): BlueprintDoc {
 	const hints = new Map<string, CasePropertyDataType>();
 	for (const type of doc.caseTypes ?? [])
@@ -813,8 +831,7 @@ function reconcileKnownWriterTypes(
 		doc,
 		(caseType, property) => conflicts.has(JSON.stringify([caseType, property])),
 		basis,
-		true,
-		withdrawUnresolved,
+		{ kind: "conflict", settlement },
 	);
 }
 
@@ -851,6 +868,16 @@ function withoutTextHeldBesideNumber(doc: BlueprintDoc): BlueprintDoc {
  * incoming types, including chains, independently of form order.
  */
 export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
+	return projectRetypedProperties(doc, {
+		protectedTypes: new Set(),
+		withdrawn: new Set(),
+	});
+}
+
+function projectRetypedProperties(
+	doc: BlueprintDoc,
+	settlement: WriterSettlement,
+): BlueprintDoc {
 	const changes = new Map<string, Set<string>>();
 	const guardedWrites: {
 		readonly from: ReadonlySet<string> | undefined;
@@ -1027,10 +1054,15 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 		const retain = (
 			to: string,
 			property: string,
-			dataType: PossibleStoredType,
+			incoming: PossibleStoredType,
 		) => {
 			chargeWork("visit", 1);
 			if (own.get(to)?.get(property) !== undefined) return;
+			// A later type receives the property, but cannot inherit the
+			// rejected declaration through this intermediate case type.
+			const dataType = settlement.withdrawn.has(JSON.stringify([to, property]))
+				? undefined
+				: incoming;
 			const inheritedTypes =
 				inherited.get(to) ?? new Map<string, Set<PossibleStoredType>>();
 			const choices =
@@ -1084,10 +1116,20 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 			own.get(caseType)?.get(property) === undefined &&
 			localWrites.get(caseType)?.has(property) === true;
 		const updated = withoutWriterTypedHints(projected, carried);
-		return reconcileKnownWriterTypes(updated, updated, carried);
+		return reconcileKnownWriterTypes(updated, updated, carried, settlement);
+	};
+	const stableProjection = () => {
+		// A withdrawal can invalidate a downstream copy in this pass.
+		// Reproject before learning any facts from those copies. Each
+		// retry rules out at least one more case type and property pair.
+		for (;;) {
+			const before = settlement.withdrawn.size;
+			const candidate = project();
+			if (before === settlement.withdrawn.size) return candidate;
+		}
 	};
 	resolveGuardedWriters(doc);
-	let current = project();
+	let current = stableProjection();
 	while (current !== doc) {
 		let learned = resolveGuardedWriters(current);
 		for (const { name, properties } of materializableCaseTypes(current)) {
@@ -1110,7 +1152,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 		// Each pass only adds facts inferred from actual writers. Carried
 		// declarations are recalculated from their original contributors.
 		if (!learned) break;
-		current = project();
+		current = stableProjection();
 	}
 	return current;
 }

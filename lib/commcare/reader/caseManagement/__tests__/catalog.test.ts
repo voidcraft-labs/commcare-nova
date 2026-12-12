@@ -1479,6 +1479,22 @@ describe("case property types learned after calculations bind", () => {
 		}
 	});
 
+	const copyFor =
+		(caseType: string) =>
+		(property: string, from: string, start = false) => ({
+			name: `Save ${from} as ${property}`,
+			type: "followup" as const,
+			fields: [
+				f({
+					kind: "hidden",
+					id: `copy_${from}_to_${property}`,
+					...(start
+						? { default_value: `#${caseType}/${from}` }
+						: { calculate: `#${caseType}/${from}` }),
+					caseWrite: { caseType, property },
+				}),
+			],
+		});
 	it.each([
 		"first read",
 		"two pairs in reverse order",
@@ -1486,20 +1502,7 @@ describe("case property types learned after calculations bind", () => {
 	])(
 		"keeps numeric order and date-range matching when forms copy prior values both ways (%s)",
 		async (scenario) => {
-			const copy = (property: string, from: string, start = false) => ({
-				name: `Save ${from} as ${property}`,
-				type: "followup" as const,
-				fields: [
-					f({
-						kind: "hidden",
-						id: `copy_${from}_to_${property}`,
-						...(start
-							? { default_value: `#patient/${from}` }
-							: { calculate: `#patient/${from}` }),
-						caseWrite: { caseType: "patient", property },
-					}),
-				],
-			});
+			const copy = copyFor("patient");
 			const pairs = [{ number: "count", date: "due" }];
 			if (scenario === "two pairs in reverse order")
 				pairs.push({ number: "points", date: "return_day" });
@@ -1703,21 +1706,31 @@ describe("case property types learned after calculations bind", () => {
 		},
 	);
 
-	it.each([false, true])(
-		"types local writers from values carried by a type change (Search %s)",
-		async (search) => {
+	it.each([
+		{ search: false, copies: false },
+		{ search: true, copies: false },
+		{ search: false, copies: true },
+		{ search: true, copies: true },
+	])(
+		"types local writers from values carried by a type change (Search $search, copies both ways $copies)",
+		async ({ search, copies }) => {
 			const form = testUuid("change-patient");
 			const create = testUuid("create-patient");
 			const answers = ["amount", "comment", "due"];
+			const copy = copyFor("visit");
+			const archive = testUuid("archive-visit");
+			const note = testUuid("archive-note");
 			const doc = buildDoc(
 				{
-					caseTypes: ["patient", "visit"].map((name) => ({
-						name,
-						properties: [...answers, "outcome"].map((property) => ({
-							name: property,
-							label: property,
-						})),
-					})),
+					caseTypes: ["patient", "visit", ...(copies ? ["archived"] : [])].map(
+						(name) => ({
+							name,
+							properties: [...answers, "outcome"].map((property) => ({
+								name: property,
+								label: property,
+							})),
+						}),
+					),
 					modules: [
 						{
 							name: "Patients",
@@ -1749,7 +1762,22 @@ describe("case property types learned after calculations bind", () => {
 								]),
 								searchInputs: search ? [dueSearch] : [],
 							},
-							forms: followups("visit", ["#visit/amount", "#visit/comment"]),
+							forms: copies
+								? [
+										copy("amount", "amount"),
+										copy("due", "due"),
+										copy("due", "amount"),
+										copy("amount", "due", true),
+										{
+											name: "Archive visit",
+											uuid: archive,
+											type: "followup",
+											fields: [
+												f({ kind: "text", id: "archive_note", uuid: note }),
+											],
+										},
+									]
+								: followups("visit", ["#visit/amount", "#visit/comment"]),
 						},
 					],
 				},
@@ -1784,6 +1812,35 @@ describe("case property types learned after calculations bind", () => {
 							writes: [{ property: "outcome", value: comment }],
 						},
 					];
+					if (copies) {
+						const made = testUuid("create-visit");
+						const value = term(formField(note));
+						draft.forms[archive].caseOperations = [
+							{
+								uuid: testUuid("own-visit"),
+								id: "visit",
+								action: "own",
+								writes: [{ property: "outcome", value }],
+							},
+							{
+								uuid: made,
+								id: "mk",
+								action: "create",
+								caseType: "visit",
+								target: { kind: "new" },
+								name: value,
+							},
+							{
+								uuid: testUuid("change-to-archive"),
+								id: "again",
+								action: "update",
+								caseType: "visit",
+								target: { kind: "op", opUuid: made },
+								retype: "archived",
+								writes: [{ property: "outcome", value }],
+							},
+						];
+					}
 				},
 			);
 			let body = exportedBody(doc);
@@ -1797,9 +1854,32 @@ describe("case property types learned after calculations bind", () => {
 					propertiesOf(read, type)?.find(({ name }) => name === property)
 						?.data_type;
 				expect(typeOf("patient", "due")).toBe("date");
-				expect(typeOf("visit", "amount")).toBe("int");
-				expect(typeOf("visit", "comment")).toBe("text");
-				expect(typeOf("visit", "due")).toBe("text");
+				expect(typeOf("patient", "amount")).toBe("int");
+				if (copies) {
+					for (const type of ["visit", "archived"]) {
+						expect(typeOf(type, "comment")).toBe("text");
+						for (const name of ["amount", "due"]) {
+							expect(
+								propertiesOf(read, type)?.some((entry) => entry.name === name),
+							).toBe(true);
+							expect(typeOf(type, name)).toBeUndefined();
+						}
+					}
+					if (search)
+						expect(
+							read.modules[read.moduleOrder[1]].caseListConfig?.searchInputs,
+						).toMatchObject([
+							{
+								property: "due",
+								type: "date-range",
+								matching: "project-space",
+							},
+						]);
+				} else {
+					expect(typeOf("visit", "comment")).toBe("text");
+					expect(typeOf("visit", "amount")).toBe("int");
+					expect(typeOf("visit", "due")).toBe("text");
+				}
 				body = exportedBody(read);
 			}
 		},
