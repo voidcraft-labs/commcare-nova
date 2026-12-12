@@ -40,7 +40,11 @@ def _recovered(tablet):
         "screen": "FormEntryActivity", "session": {"command": "m2-f0", "needed": None, "selectedCase": "elm"},
         "form": {
             "loaded": True, "ended": "end", "finishShown": True,
-            "screens": [{"shown": [{"reference": "/data/note[1]", "text": "Note"}]}],
+            "screens": [{
+                "answered": [{"reference": "/data/note[1]", "given": "  visit  "}],
+                "shown": [{"reference": "/data/note[1]", "text": "Note", "required": False,
+                           "widget": "StringWidget", "answer": "visit"}],
+            }],
             "saved": {
                 "finishing": True, "resultCode": -1, "afterSend": ["saved"],
                 "records": [{"status": "unsent"}], "cases": [{"id": "elm"}],
@@ -66,8 +70,14 @@ def _judge(fault=""):
         {"screen": "case-list", "detail": "m2_case_short", "datum": "case_id", "headers": ["Name"],
          "rows": [{"caseId": "elm", "fields": ["Elm"]}]},
         {"screen": "menu", "root": MENU, "chosen": "m2-f0", "choices": [{"command": "m2-f0"}]},
-        {"screen": "form", "events": [{"event": "question", "path": "/data/note[1]", "text": "Note"}]},
+        {"screen": "form", "events": [{
+            "event": "question", "path": "/data/note[1]", "text": "Note", "required": False,
+            "dataType": "text", "control": "input", "answer": "  visit  ",
+            "attempts": [{"result": "ok", "value": "  visit  "}],
+        }]},
     ]}
+    if fault == "no accepted answer":
+        core["trace"][3]["events"][0]["attempts"] = []
     raised = {
         "class": "org.javarosa.xpath.XPathMissingInstanceException",
         "message": 'The instance "commcaresession" in expression "instance(commcaresession)/session/context/userid" '
@@ -97,8 +107,13 @@ def _judge(fault=""):
         a=SimpleNamespace(build=SimpleNamespace(files={"suite.xml": before})),
         b_aligned=SimpleNamespace(files={"suite.xml": built}),
     )
-    traffic = [{"method": "POST", "url_name": "receiver_post_with_app_id", "walk": FORM,
-                "status": 500 if fault == "refused" else 201}]
+    post = {"method": "POST", "url_name": "receiver_post_with_app_id", "walk": FORM, "status": 201,
+            "url": "https://example.org/receiver/@app/", "delivered": "/receiver/@build/"}
+    traffic = [{**post, "url": post["url"] + "?force_logs=false"}]
+    if fault != "log alone":
+        traffic.append({**post, "status": 500 if fault == "refused" else 201})
+    if fault == "duplicate form":
+        traffic.append(post)
 
     def device(walks):
         app = {"install": "Installed", "signIn": "Success(worker)", "walks": walks}
@@ -127,6 +142,16 @@ def _judge(fault=""):
             form["screens"][0]["alert"] = {"title": "Failed"}
         elif fault == "wrong question":
             form["screens"][0]["shown"][0]["reference"] = "/data/other[1]"
+        elif fault == "blank optional answer":
+            form["screens"][0]["shown"][0]["answer"] = None
+        elif fault == "changed input":
+            form["screens"][0]["answered"][0]["given"] = "visit"
+        elif fault == "wrong input binding":
+            form["screens"][0]["answered"][0]["reference"] = "/data/other[1]"
+        elif fault == "missing input":
+            del form["screens"][0]["answered"]
+        elif fault == "required instead":
+            form["screens"][0]["shown"][0]["required"] = True
         elif fault == "lost walk":
             del walks[FORM]
         elif fault == "extra walk":
@@ -162,7 +187,9 @@ def test_the_exception_and_every_new_case_and_form_have_exactly_one_owner():
     "already loaded", "wrong detail", "wrong instance", "visible field", "changed argument", "refused",
     "shared wrong row", "shared wrong cell", "shared wrong choice", "unfinished", "failed save",
     "tablet alert", "wrong question", "lost walk", "extra walk", "local disagrees",
-    "ordinary B disagrees", "changed whole walk",
+    "ordinary B disagrees", "changed whole walk", "log alone", "duplicate form",
+    "blank optional answer", "changed input", "wrong input binding", "missing input", "required instead",
+    "no accepted answer",
 ])
 def test_a_raised_screen_and_whole_walk_additions_alone_do_not_prove_recovery(fault):
     found, rows = _judge(fault)

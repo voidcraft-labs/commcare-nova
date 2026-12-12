@@ -7,8 +7,9 @@ the independent row order, cells and commands that Android must now show and fol
 
 from itertools import pairwise
 
-from proof.checks import android, xpath_tree
+from proof.checks import android, connect_contexts, xpath_tree
 from proof.checks.lookup_session_formplayer import lookup_detail, lookup_places, lookup_suites
+from proof.checks.xform_parts import JAVA_TRIM
 
 
 def _missing_session(raised, extras):
@@ -73,12 +74,23 @@ def _failed(node):
 def _completed(step, command, case, questions):
     form = step.get("form") or {}
     saved = form.get("saved") or {}
-    shown = [item for screen in form.get("screens", []) for item in screen.get("shown", [])]
+    # Forms.answer records the raw value Core accepted. StringWidget.getAnswer reads the
+    # displayed value using Java String.trim(). Both must belong to the same question.
+    seen = []
+    for screen in form.get("screens", []):
+        answered, shown = screen.get("answered") or [], screen.get("shown") or []
+        if not shown or len(answered) != len(shown):
+            return False
+        for entry, widget in zip(answered, shown, strict=True):
+            if widget.get("widget") != "StringWidget" or widget.get("reference") != entry.get("reference"):
+                return False
+            seen.append((entry.get("reference"), widget.get("text"), widget.get("required"),
+                         entry.get("given"), widget.get("answer")))
     return (
         step.get("screen") == "FormEntryActivity"
         and step.get("session") == {"command": command, "selectedCase": case, "needed": None}
         and form.get("loaded") is True and form.get("ended") == "end" and form.get("finishShown") is True
-        and [(item.get("reference"), item.get("text")) for item in shown] == questions
+        and seen == questions
         and saved.get("finishing") is True and saved.get("resultCode") == -1
         and saved.get("afterSend") == ["saved"]
         and [record.get("status") for record in saved.get("records", [])] == ["unsent"]
@@ -143,12 +155,12 @@ def _branch(record, blobs, menu, *, submitted=()):
     if submitted:
         traffic = blobs.get_json(record["hq"]) if record.get("hq") else []
         sent = [item for item in traffic if item.get("walk") in submitted]
-        accepted = {
-            item["walk"] for item in sent if item.get("method") == "POST"
-            and item.get("url_name") == "receiver_post_with_app_id"
-            and item.get("status") == 201 and not item.get("raised")
-        }
-        if android.hq_refusals(sent) or accepted != submitted:
+        if android.hq_refusals(sent) or any(item.get("raised") or not item.get("url") for item in sent):
+            return {}
+        # Android posts its log to the same receiver with force_logs on the original URL.
+        # A delivery override can remove that query entirely. Count only the actual form.
+        accepted = connect_contexts._receivers(sent)
+        if accepted.keys() != submitted or any(len(targets) != 1 for targets in accepted.values()):
             return {}
     return {key: walk for key, walk in app.get("walks", {}).items() if key == menu or key.startswith(menu + "/")}
 
@@ -199,9 +211,22 @@ def _core_route(runs, menu):
     for _, shown, choice, form in traces:
         if shown != listing or choice.get("root") != menu or form.get("screen") != "form":
             return None
-        questions[choice.get("chosen")] = [
-            (item.get("path"), item.get("text")) for item in form.get("events", []) if item.get("event") == "question"
-        ]
+        expected = []
+        for item in form.get("events", []):
+            if item.get("event") != "question":
+                continue
+            answer = item.get("answer")
+            attempts = item.get("attempts") or []
+            if (
+                item.get("control") != "input" or item.get("dataType") != "text" or not item.get("path")
+                or not isinstance(answer, str) or not answer.strip(JAVA_TRIM)
+                or not attempts or attempts[-1].get("result") != "ok" or attempts[-1].get("value") != answer
+            ):
+                return None
+            expected.append((item["path"], item.get("text"), item.get("required"), answer, answer.strip(JAVA_TRIM)))
+        if not expected:
+            return None
+        questions[choice.get("chosen")] = expected
     if set(forms) != questions.keys():
         return None
     return listing, {form: questions[form] for form in forms}
