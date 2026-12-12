@@ -229,9 +229,10 @@ removal. For a case choice, Formplayer resolves the displayed position
 before that walk. If the position now means a different case, Preview
 keeps the worker's selection unconfirmed until the worker clears or
 confirms it. A rebuild of the choices cannot confirm it for the worker.
-This includes starting values at Submit. When several rows save one
-code, an explicit selection of a later row records its position for
-replay. A held answer resolves to the first matching row for each code.
+This includes starting values at Submit. An explicit case selection
+records the positions the worker saw, even when a preceding answer
+is still updating the list. A held answer resolves to the first matching
+row for each code.
 Android waits to
 read cases for a prompt until that control is relevant on the current screen
 (`FormEntryController`, `FormEntryPrompt`). This includes questions revealed

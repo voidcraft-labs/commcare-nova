@@ -12,8 +12,8 @@ const answer = z.strictObject({
 	keepSuffix: z.int().positive().optional(),
 	androidApp: path.optional(),
 	widgetTime: z.int().min(0).optional(),
-	// Zero-based displayed rows in answer order, when a Web Apps case
-	// selection cannot be reconstructed from its codes alone.
+	// Zero-based Web Apps case rows in answer order, captured on selection
+	// before an earlier request can change which rows are displayed.
 	choicePositions: z.array(z.int().nonnegative()).min(1).optional(),
 });
 

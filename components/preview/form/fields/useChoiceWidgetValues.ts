@@ -50,7 +50,7 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 	if (android && !held) setAndroid(null);
 
 	const values = new Set(rows.map((row) => row.value));
-	if (values.size === rows.length && !byLabel)
+	if (values.size === rows.length && !byLabel && !casePositions)
 		return {
 			options: rows,
 			value: saved,
@@ -97,7 +97,7 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 	const send = (chosen: readonly LookupChoice[]) => {
 		const text = choiceWidgetAnswer(rows, chosen, byLabel);
 		const positions =
-			casePositions && values.size !== rows.length
+			casePositions && text !== ""
 				? caseChoicePositions(rows, chosen, byLabel)
 				: undefined;
 		return {

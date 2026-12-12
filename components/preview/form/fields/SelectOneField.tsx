@@ -96,7 +96,7 @@ export function SelectOneField({
 			rules.choiceWidgetsCanBindByLabel &&
 			webChoiceWidgetUsesLabels(field),
 		!isEditMode &&
-			platform === "web-apps" &&
+			rules.recalculation === "every-request" &&
 			usesWebCaseChoices(field.optionsSource),
 	);
 	const hint = field.extended_hint ?? field.hint;

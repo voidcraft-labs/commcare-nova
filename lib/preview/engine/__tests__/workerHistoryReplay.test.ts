@@ -39,6 +39,10 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
+import {
+	caseChoicePositions,
+	choiceWidgetAnswer,
+} from "../../choiceWidgetAnswer";
 import { evaluateInIsolatedDeviceZone } from "../../xpath/coreDays";
 import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import {
@@ -3779,3 +3783,105 @@ it("replays the clicked case row even when a later correction has exactly the sa
 	}));
 	await expect(replay(impossible)).rejects.toThrow(UNREACHABLE);
 });
+
+it.each([
+	["Bea", "case_id", twoPatients, [0], "patient-2"],
+	["Cora", "service_code", sharedCodes, [1], "A"],
+	["Ada and Cora", "service_code", sharedCodes, [0, 1], "A A"],
+] as const)(
+	"checks the Web Apps choices clicked for %s while an earlier answer changes the list",
+	async (patientName, code, opened, positions, value) => {
+		const kind = positions.length > 1 ? "multi_select" : "single_select";
+		const visit = webPatientVisit(kind, false, code);
+		const device = webAppsDevice();
+		const worker = heldWorker();
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				const patient = () => controller.store.getState()[webPatient];
+				const held = worker.hold();
+				const requests = [controller.setValueAtAsync("/data/filter", "both")];
+				let results: boolean[];
+				try {
+					await held.reached;
+					const rows = patient().choices ?? [];
+					const clicked = positions.map((index) => rows[index]);
+					expect(clicked.map(({ label }) => label).join(" and ")).toBe(
+						patientName,
+					);
+					requests.push(
+						controller.setValueAtAsync(
+							webPatientPath,
+							choiceWidgetAnswer(rows, clicked, true),
+							caseChoicePositions(rows, clicked, true),
+						),
+					);
+				} finally {
+					held.release();
+					results = await Promise.all(requests);
+				}
+				expect(results).toEqual([true, true]);
+				expect(patient().choices?.map(({ label }) => label)).toEqual(
+					code === "case_id" ? ["Ada", "Bea"] : ["Ada", "Bea", "Cora"],
+				);
+				expect(patient()).toMatchObject({
+					value,
+					valid: false,
+					webChoiceRefused: true,
+				});
+				expect((await controller.validateAllAsync()).kind).toBe("invalid");
+				expect(await controller.setValueAtAsync(webPatientPath, "")).toBe(true);
+			},
+			visit,
+			form,
+			worker.workerFactory,
+			undefined,
+			opened,
+		);
+		const replay = (submission: SubmissionMutation) =>
+			buildCaseOperationProgramWithRuntime({
+				blueprint: visit,
+				opening: opened,
+				mutation: submission,
+				projection: validateCaptureSubmissionProjection(submission),
+				identity,
+				device,
+			});
+		expect((await replay(mutation)).program).toBeDefined();
+
+		// A further completed answer puts the old list outside the interval
+		// in which this click could have been queued.
+		const expired = withHistory(mutation, (history) => {
+			const clicked = history.actions.findIndex(
+				(action) =>
+					action.kind === "answers" &&
+					action.answers.some((answer) => answer.path === webPatientPath),
+			);
+			expect(history.actions[clicked]).toMatchObject({
+				answers: [{ value, choicePositions: positions }],
+			});
+			return insertAction(history, clicked, {
+				kind: "answers",
+				answers: [{ path: "/data/filter", value: "both" }],
+			});
+		});
+		await expect(replay(expired)).rejects.toThrow(UNREACHABLE);
+
+		if (kind === "multi_select") {
+			// A appeared at index 1 in the old list and 2 in the new one,
+			// but never at both positions together.
+			const mixed = withHistory(mutation, (history) => ({
+				...history,
+				actions: history.actions.map((action) =>
+					action.kind === "answers" && action.answers[0]?.choicePositions
+						? {
+								...action,
+								answers: [{ ...action.answers[0], choicePositions: [1, 2] }],
+							}
+						: action,
+				),
+			}));
+			await expect(replay(mixed)).rejects.toThrow(UNREACHABLE);
+		}
+	},
+);

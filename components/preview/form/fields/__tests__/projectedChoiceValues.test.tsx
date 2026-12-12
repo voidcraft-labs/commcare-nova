@@ -94,9 +94,11 @@ function show(
 					errorMessage: runtimeMessage("eng", "selectionUnavailable"),
 				}),
 			},
-			onChange: async (next: string) => {
-				written(next);
-				setValue(next);
+			onChange: async (
+				...args: [next: string, positions?: readonly number[]]
+			) => {
+				written(...args);
+				setValue(args[0]);
 				return true;
 			},
 			onBlur: () => {},
@@ -223,7 +225,9 @@ it.each([
 				})[1],
 			);
 		});
-		expect(widget.written).toHaveBeenLastCalledWith(value);
+		if (platform === "web-apps")
+			expect(widget.written).toHaveBeenLastCalledWith(value, [0]);
+		else expect(widget.written).toHaveBeenLastCalledWith(value);
 		if (platform === "web-apps" && multiple) {
 			const both = screen.getAllByRole<HTMLInputElement>("checkbox", {
 				name: "Riverside",
@@ -237,14 +241,17 @@ it.each([
 			await act(async () => {
 				fireEvent.click(both[1]);
 			});
-			expect(widget.written).toHaveBeenLastCalledWith("third first");
+			expect(widget.written).toHaveBeenLastCalledWith("third first", [2, 0]);
 			await widget.pick("Riverside Annex");
 		}
 		widget.setRows(true);
 		await widget.pick("Riverside Annex");
-		expect(widget.written).toHaveBeenLastCalledWith(
-			platform === "android" && multiple ? "second third" : "third",
-		);
+		if (platform === "web-apps")
+			expect(widget.written).toHaveBeenLastCalledWith("third", [1]);
+		else
+			expect(widget.written).toHaveBeenLastCalledWith(
+				multiple ? "second third" : "third",
+			);
 	},
 );
 
@@ -263,7 +270,7 @@ it("keeps distinct rows with the same label in a Web Apps single-choice dropdown
 			target: { value: "second" },
 		});
 	});
-	expect(widget.written).toHaveBeenLastCalledWith("second");
+	expect(widget.written).toHaveBeenLastCalledWith("second", [1]);
 });
 
 it("sends both selected rows in a Web Apps multiple-choice dropdown with matching labels", async () => {
@@ -281,7 +288,7 @@ it("sends both selected rows in a Web Apps multiple-choice dropdown with matchin
 		for (const option of dropdown.options) option.selected = true;
 		fireEvent.change(dropdown);
 	});
-	expect(widget.written).toHaveBeenLastCalledWith("first first");
+	expect(widget.written).toHaveBeenLastCalledWith("first first", [0, 0]);
 });
 it.each([true, false])(
 	"refreshes a Web Apps choice from the first matching row (checkbox %s)",
@@ -294,6 +301,7 @@ it.each([true, false])(
 		await widget.pick("Other");
 		expect(widget.written).toHaveBeenLastCalledWith(
 			multiple ? "A row-1" : "row-1",
+			multiple ? [0, 2] : [2],
 		);
 	},
 );
