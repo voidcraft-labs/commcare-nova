@@ -1070,8 +1070,24 @@ export function ownCaseWalk(
 	return inner === undefined ? undefined : [...inner, identifier];
 }
 
-/** Another menu's choice or a separate create has its own identity even
- * when its case type is the form's. */
+/** A form's own ID has the same supplier alone and at the start of a
+ * case walk. An unbound ID leaves the walk to the ordinary path binder,
+ * which reports the missing datum even if the property is already known. */
+function ownCaseDatum(
+	datum: FormSyntax,
+	context: ExpressionContext,
+	env: FoldEnv,
+): boolean {
+	const term = termOf(env.bindPlain(datum, context));
+	return (
+		term?.kind === "session-datum" &&
+		((term.datum.kind === "selected-case" &&
+			term.datum.module === context.form?.moduleUuid) ||
+			term.datum.kind === "new-case")
+	);
+}
+
+/** A record slot's walk can start at the case another menu chose. */
 function choseElsewhere(
 	datum: FormSyntax,
 	context: ExpressionContext,
@@ -1086,9 +1102,8 @@ function choseElsewhere(
 	}
 	return (
 		start?.kind === "session-datum" &&
-		((start.datum.kind === "selected-case" &&
-			start.datum.module !== context.form?.moduleUuid) ||
-			(context.ruleSet === "form" && start.datum.kind === "new-child-case"))
+		start.datum.kind === "selected-case" &&
+		start.datum.module !== context.form?.moduleUuid
 	);
 }
 
@@ -1122,18 +1137,7 @@ const ownCaseRead: Fold = {
 			const form = context.form;
 			const own =
 				form === undefined ? undefined : env.doc.modules[form.moduleUuid];
-			const read = env.bindPlain(node, context);
-			const term = termOf(read);
-			if (
-				form === undefined ||
-				own?.caseType === undefined ||
-				term?.kind !== "session-datum" ||
-				!(
-					(term.datum.kind === "selected-case" &&
-						term.datum.module === form.moduleUuid) ||
-					term.datum.kind === "new-case"
-				)
-			)
+			if (own?.caseType === undefined || !ownCaseDatum(node, context, env))
 				return undefined;
 			return api.term(
 				{ kind: "form-case", caseType: own.caseType, property: "case_id" },
@@ -1150,7 +1154,12 @@ const ownCaseRead: Fold = {
 		// Another selection or a child the form creates can have the same
 		// type as the form's case. Its session value still names that case.
 		const datum = walkDatum(caseIdKey(read.row.where[0]));
-		if (datum !== undefined && choseElsewhere(datum, context, env))
+		if (
+			datum === undefined ||
+			(context.ruleSet === "form"
+				? !ownCaseDatum(datum, context, env)
+				: choseElsewhere(datum, context, env))
+		)
 			return undefined;
 		const moduleUuid = context.form?.moduleUuid;
 		const moduleCaseType =
