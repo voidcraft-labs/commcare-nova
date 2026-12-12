@@ -427,6 +427,65 @@ describe("Hidden Value writer opinions", () => {
 		expect(hiddenWriterVerdicts(blank)).toEqual([]);
 	});
 
+	it("checks copied yes or no digits while preserving their truth", () => {
+		const built = doc({
+			properties: [{ name: "seen_on", label: "Seen", data_type: "date" }],
+			register: [
+				hidden("seen", { calculate: "#form/flag = 'yes'" }),
+				hidden("copy", { calculate: "#form/seen" }),
+				hidden("day", { calculate: "#form/copy" }, "seen_on"),
+			],
+		});
+		const inference = inferExpressionTypes(built);
+		expect(inference.hiddenHeld.get(uuid("day"))).toBe("boolean");
+		expect(inference.hiddenTypes.has(uuid("seen"))).toBe(false);
+		expect(hiddenWriterVerdicts(built)[0]?.findings).toEqual([
+			{ reason: "type", path: [], type: "int" },
+		]);
+	});
+
+	it("applies the receiving bind to each copied result", () => {
+		const built = doc({
+			properties: [{ name: "total", label: "Total", data_type: "int" }],
+			register: [
+				hidden("inner", { calculate: "if(#form/flag = 'yes', 7.5, 'blue')" }),
+				f({
+					kind: "hidden",
+					id: "count",
+					answerType: "int",
+					calculate: "#form/inner",
+					caseWrite: { caseType: "patient", property: "total" },
+				}),
+			],
+		});
+		expect(hiddenWriterVerdicts(built)[0]?.findings).toEqual([
+			{ reason: "type", path: [], type: "text" },
+		]);
+	});
+
+	it("keeps a result through repeated references and a copy cycle", () => {
+		const copies = Array.from({ length: 12 }, (_, index) => {
+			const source = index === 0 ? "inner" : `copy_${index - 1}`;
+			return hidden(`copy_${index}`, {
+				calculate: `if(#form/flag = 'yes', #form/${source}, #form/${source})`,
+			});
+		});
+		const built = doc({
+			properties: [{ name: "seen_on", label: "Seen", data_type: "date" }],
+			register: [
+				hidden("inner", {
+					calculate: "if(#form/flag = 'blue', #form/loop, 7)",
+				}),
+				hidden("loop", { calculate: "#form/inner" }),
+				...copies,
+				hidden("day", { calculate: "#form/copy_11" }, "seen_on"),
+			],
+		});
+		expect(hiddenWriterVerdicts(built)[0]?.findings).toEqual([
+			{ reason: "type", path: [], type: "int" },
+		]);
+	});
+
 	it("distinguishes a Hidden clock from a restored timestamp's text", () => {
 		const built = doc({
 			properties: [
