@@ -8074,17 +8074,31 @@ export class FormEngine {
 		else await this.enterFirstScreenAsync(evaluateAsync);
 	}
 
-	/** Open the form on its first screen: the whole form on Web Apps, else
-	 *  the first section, or the first screen an unsectioned form shows. */
+	/** Android stops on EVENT_PROMPT_NEW_REPEAT before drawing the next
+	 * question. Leave its case reads to the pager (or App Test) once the
+	 * worker has chosen whether to enter the repeat. */
+	private firstScreen() {
+		const pages = this.formScreens();
+		const first = resolveCurrentPage(pages, undefined);
+		if (
+			first &&
+			this.deferCasePresentation &&
+			repeatPromptsBetween(this.repeatPromptPoints(), -1, pages.indexOf(first))
+				.length
+		)
+			return;
+		return first;
+	}
+
 	private enterFirstScreen(): void {
-		const first = resolveCurrentPage(this.formScreens(), undefined);
+		const first = this.firstScreen();
 		if (first) this.enterScreen(first.path);
 	}
 
 	private async enterFirstScreenAsync(
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
-		const first = resolveCurrentPage(this.formScreens(), undefined);
+		const first = this.firstScreen();
 		if (first) await this.enterScreenAsync(first.path, evaluateAsync);
 	}
 

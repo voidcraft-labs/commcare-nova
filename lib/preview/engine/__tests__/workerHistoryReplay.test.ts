@@ -456,6 +456,59 @@ it("keeps Android's blank child across serialized App Test turns of the same ent
 	expect(fresh.fields.find(({ path }) => path === "score")?.value).toBe("0");
 });
 
+it.each(["opening", "between", "trailing", "blocked"])(
+	"respects the %s Android invitation when App Test requests no rows",
+	async (where) => {
+		const title = (expression: string) => ({
+			parts: [{ kind: "value" as const, expression }],
+		});
+		const warm = `count(${selected}[flag = 'yes'])`;
+		const prompt: FieldSpec = {
+			kind: "repeat",
+			id: "visit",
+			repeat_mode: "user_controlled",
+			addFirstLabel: title(where === "opening" ? flags : warm),
+			children: [{ kind: "text", id: "detail" }],
+		};
+		const fields: FieldSpec[] = [];
+		if (where !== "opening")
+			fields.push({
+				kind: "text",
+				id: "start",
+				...(where === "blocked" && { required: "true()" }),
+			});
+		fields.push(prompt);
+		const last = where === "trailing" || where === "blocked";
+		if (!last)
+			fields.push({
+				kind: "text",
+				id: "note",
+				label: title(where === "opening" ? warm : flags),
+			});
+		const visit = flagVisit([...fields, scoreField]);
+		const context = {
+			identity,
+			device: androidDevice(),
+			cases: restoreOpeningCases(selectedOpening.cases),
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+			captureEntry: true,
+		};
+		const input = { formUuid: form, caseIds: ["patient-1"], answers: [] };
+		const opened = await evaluateForm(visit, input, context);
+		const caption = (result: typeof opened) =>
+			result.entry?.checkpoint.state["/data/visit"].resolvedAddFirstLabel;
+		expect(caption(opened)).toBe(where === "opening" ? "0" : undefined);
+		const moved = await evaluateForm(
+			visit,
+			where === "between" ? { ...input, screenPath: "/data/note" } : input,
+			{ ...context, entry: opened.entry, submitEntry: last },
+		);
+		expect(caption(moved)).toBe(where === "blocked" ? undefined : "0");
+		if (where === "between")
+			expect(moved.fields.find(({ path }) => path === "note")?.label).toBe("1");
+	},
+);
+
 const flagChoice: FieldSpec = {
 	kind: "single_select",
 	id: "patient",
@@ -615,6 +668,7 @@ it.each([
 	["group header", "1"],
 	["repeat header", "1"],
 	["first invitation", "1"],
+	["before the next question", "1"],
 	["later invitation", "1"],
 	["unopened invitation", "0"],
 ] as const)(
@@ -632,6 +686,7 @@ it.each([
 		const children: FieldSpec[] = [{ kind: "text", id: "detail" }];
 		const group = scenario === "group header";
 		const header = group || scenario === "repeat header";
+		const beforeQuestion = scenario === "before the next question";
 		const field: FieldSpec = group
 			? {
 					kind: "group",
@@ -646,8 +701,9 @@ it.each([
 					id: "visit",
 					repeat_mode: "user_controlled",
 					label: header ? caption : "Visit",
-					addFirstLabel:
-						scenario === "first invitation"
+					addFirstLabel: beforeQuestion
+						? { parts: [{ kind: "value", expression: flags }] }
+						: scenario === "first invitation"
 							? caption
 							: { parts: [{ kind: "text", text: "First" }] },
 					addLabel: caption,
@@ -655,7 +711,7 @@ it.each([
 				};
 		const visit = flagVisit([
 			field,
-			{ kind: "text", id: "note" },
+			{ kind: "text", id: "note", ...(beforeQuestion && { label: caption }) },
 			{ ...scoreField, calculate: `if(/data/note = 'Visited', ${flags}, 0)` },
 		]);
 		const device = androidDevice();
@@ -673,7 +729,7 @@ it.each([
 				};
 				if (!group) {
 					if (!header) await present();
-					if (scenario !== "first invitation") {
+					if (scenario !== "first invitation" && !beforeQuestion) {
 						await controller.addRepeatAsync(container);
 						expect(
 							await controller.enterScreenAsync("/data/visit[0]/detail"),
@@ -683,7 +739,7 @@ it.each([
 				}
 				const state = controller.store.getState()[container];
 				if (header) expect(state.resolvedLabel).toBe("0");
-				if (scenario === "first invitation")
+				if (scenario === "first invitation" || beforeQuestion)
 					expect(state.resolvedAddFirstLabel).toBe("0");
 				if (scenario === "later invitation")
 					expect(state.resolvedAddLabel).toBe("0");

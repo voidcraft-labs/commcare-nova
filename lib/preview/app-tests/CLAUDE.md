@@ -304,7 +304,11 @@ The bounded 101-case close is tested in the same isolated namespace as other cas
 Form observations return only the current page’s questions, available sections,
 the canonical presentation hierarchy and whether Submit is offered. Presentation
 nodes preserve containers and repeat-instance boundaries in worker order.
-`pageNext`/`pagePrevious` follow the production available-page projection;
+`pageNext`/`pagePrevious` follow the production available-page projection.
+On Android a forward turn declines each visible repeat invitation it passes.
+The same applies on the way to the first question and from the last question
+to Submit. Each dialog reads its caption before the following page opens.
+Adding a row stops at its invitation, and Back passes dialogs without opening them.
 `routeBack`/`routeContinue` navigate screens and Details. Existing `back` and
 `continue` remain route aliases. A `section` action validates forward pages before
 entering the target; Back retains existing rows and answers. Future-page answers

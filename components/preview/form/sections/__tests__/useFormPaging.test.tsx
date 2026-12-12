@@ -82,6 +82,8 @@ async function withPaging(
 it("resolves only the current Android invitation when two repeats precede the first question", async () => {
 	const first = testUuid("opening-first");
 	const second = testUuid("opening-second");
+	const after = testUuid("following-question");
+	const count = "count(instance('casedb')/casedb/case[@status = 'open'])";
 	const invite = (id: string, uuid: string): FieldSpec => ({
 		kind: "repeat",
 		uuid,
@@ -91,7 +93,7 @@ it("resolves only the current Android invitation when two repeats precede the fi
 			parts: [
 				{
 					kind: "value",
-					expression: "count(instance('casedb')/casedb/case[@status = 'open'])",
+					expression: count,
 				},
 			],
 		},
@@ -101,7 +103,12 @@ it("resolves only the current Android invitation when two repeats precede the fi
 		[
 			invite("first", first),
 			invite("second", second),
-			{ kind: "text", id: "after" },
+			{
+				kind: "text",
+				id: "after",
+				uuid: after,
+				label: { parts: [{ kind: "value", expression: count }] },
+			},
 		],
 		"screens",
 		async ({ controller, result }) => {
@@ -123,6 +130,12 @@ it("resolves only the current Android invitation when two repeats precede the fi
 			expect(controller.store.getState()[second].resolvedAddFirstLabel).toBe(
 				"0",
 			);
+			expect(controller.store.getState()[after].resolvedLabel).toBeUndefined();
+			await act(async () => {
+				await result.current.declineRepeatEntry();
+				await controller.awaitSettled();
+			});
+			expect(controller.store.getState()[after].resolvedLabel).toBe("0");
 		},
 		{ rows: [], indices: [] },
 	);
