@@ -2995,6 +2995,27 @@ function operationWriteAnswerIsAbsent(
 	return answer?.link === false && producer.absentFields.has(answer.field);
 }
 
+/** The generated update and the write itself share HQ's count(answer) > 0
+ * check. A present blank still reaches the separate edit-mode comparison. */
+function operationFacetAnswerIsAbsent(
+	producer: PhysicalInstance,
+	facet: "owner" | "rename",
+): boolean {
+	if (!producer.absentFields) return false;
+	const { operation, nativeUpdateAnswerLeaves } = producer.envelope;
+	const placement = operation.placement;
+	const requiresAnswer =
+		writesFromBasicUserProperties(producer.envelope) ||
+		nativeUpdateAnswerLeaves ||
+		(placement?.kind === "save-to-case" &&
+			(facet === "owner"
+				? placement.nativeOwnerUpdate?.requiresPresentAnswer
+				: placement.renameRequiresPresentAnswer));
+	if (!requiresAnswer) return false;
+	const answer = caseWriteValueField(operation[facet]);
+	return answer?.link === false && producer.absentFields.has(answer.field);
+}
+
 interface GeneratedCaseLeaf {
 	readonly guards: readonly EvalRequest[];
 	readonly value: EvalRequest;
@@ -3626,7 +3647,6 @@ function generatedCaseLeaf(
 	let condition = write?.condition;
 	let trimmed =
 		write !== undefined && usesTrimmedUpdate(producer.envelope, write);
-	let requiresAnswer = write?.requiresPresentAnswer === true;
 	let changedProperty = write?.onlyIfChanged ? write.property : undefined;
 	let linkTargetType: string | undefined;
 	if (facet.role === "case-name") {
@@ -3712,10 +3732,10 @@ function generatedCaseLeaf(
 		facet.name === "case_name" &&
 		operation.rename !== undefined
 	) {
+		if (operationFacetAnswerIsAbsent(producer, "rename")) return;
 		expression = operation.rename;
 		condition = operation.renameCondition;
 		trimmed = guardedFacet(producer.envelope, "rename");
-		requiresAnswer = placement?.renameRequiresPresentAnswer === true;
 		if (operation.renameOnlyIfChanged) changedProperty = "case_name";
 	} else if (update && facet.name === "case_type") {
 		expression =
@@ -3725,6 +3745,7 @@ function generatedCaseLeaf(
 				: { kind: "term", term: { kind: "literal", value: operation.retype } });
 		condition = operation.retypeCondition ?? condition;
 	} else if (update && facet.name === "owner_id") {
+		if (!create && operationFacetAnswerIsAbsent(producer, "owner")) return;
 		expression =
 			(create ? operation.ownerAfterCreate?.value : operation.owner) ??
 			expression;
@@ -3733,13 +3754,9 @@ function generatedCaseLeaf(
 				? operation.ownerAfterCreate?.condition
 				: operation.ownerCondition) ?? condition;
 		trimmed = guardedFacet(producer.envelope, create ? "laterOwner" : "owner");
-		requiresAnswer =
-			placement?.nativeOwnerUpdate?.requiresPresentAnswer === true;
+		if (!create && operation.ownerOnlyIfChanged) changedProperty = "owner_id";
 	}
 	if (expression === undefined) return;
-	const answer = requiresAnswer ? caseWriteValueField(expression) : undefined;
-	if (answer?.link === false && producer.absentFields?.has(answer.field))
-		return;
 	const request = {
 		instance,
 		operationUuid: operation.uuid,
@@ -4255,18 +4272,7 @@ async function resolveOperationProgram(
 	for (const [index, instance] of instances.entries()) {
 		if (!executing[index]) continue;
 		const operation = instance.envelope.operation;
-		const basicWorker = writesFromBasicUserProperties(instance.envelope);
-		const ownerAnswer =
-			basicWorker ||
-			instance.envelope.nativeUpdateAnswerLeaves ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.nativeOwnerUpdate?.requiresPresentAnswer)
-				? caseWriteValueField(operation.owner)
-				: undefined;
-		if (
-			ownerAnswer?.link === false &&
-			instance.absentFields?.has(ownerAnswer.field)
-		) {
+		if (operationFacetAnswerIsAbsent(instance, "owner")) {
 			skippedOwners.add(index);
 		} else if (operation.ownerCondition !== undefined) {
 			leafGuardSlots.push({ instance: index });
@@ -4298,17 +4304,7 @@ async function resolveOperationProgram(
 				slot: "case type change condition",
 			});
 		}
-		const renameAnswer =
-			basicWorker ||
-			instance.envelope.nativeUpdateAnswerLeaves ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.renameRequiresPresentAnswer)
-				? caseWriteValueField(operation.rename)
-				: undefined;
-		if (
-			renameAnswer?.link === false &&
-			instance.absentFields?.has(renameAnswer.field)
-		) {
+		if (operationFacetAnswerIsAbsent(instance, "rename")) {
 			skippedRenames.add(index);
 		} else if (operation.renameCondition !== undefined) {
 			leafGuardSlots.push({ instance: index, rename: true });

@@ -7869,69 +7869,104 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
-	it("reads a signed shared load's owner through the primary case change", async () => {
-		const { doc: initial, formUuid } = acceptanceDoc(({ note }) => [
-			{
-				uuid: OP_ROOT,
-				id: "assign_owner",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				owner: term(formField(note)),
-			},
-		]);
-		initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
-		const primary = initial.forms[formUuid].caseOperations?.[0];
-		if (primary?.action !== "own") throw new Error("Missing the own change");
-		const comparison = parseQueryPredicate(
-			`case-change-property('${primary.id}', 'owner_id', 'absolute') = 'worker-2'`,
-			new AuthoringScope(readScopeOptions(initial, undefined, formUuid)),
-		);
-		const reader = OP("read_owner");
-		const verdict = mutationCommitVerdict(
-			initial,
-			addCaseOperationMutations(initial, formUuid, {
-				uuid: reader,
-				id: "read_owner",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [
-					{
-						property: "op_status",
-						value: ifExpr(
-							comparison,
-							term(literal("match")),
-							term(literal("other")),
-						),
-					},
-				],
-			}),
-			LOOKUP_CONTEXT_UNAVAILABLE,
-		);
-		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
-		const doc = verdict.nextDoc;
-		const { placements } = planPlacements(doc, formUuid);
-		expect(placements.get(primary.uuid)?.placement.kind).toBe("advanced");
-		expect(placements.get(OP_ROOT)?.sharesWith).toBe(primary.uuid);
-		expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
-		const store = makeStore(true);
-		await seedSessionCase(store, doc);
-		const { engine, opening } = await openSignedPatientForm(
-			store,
-			doc,
-			formUuid,
-		);
-		expect(engine.setValue("/data/external_code", "new-code")).toBe(true);
-		expect(engine.setValue("/data/note", "worker-2")).toBe(true);
-		expect(engine.validateAll()).toBe(true);
-		await submit(doc, engine, store, undefined, undefined, opening);
-		expect(await loadCase(store, SESSION_CASE)).toMatchObject({
-			external_id: "new-code",
-			owner_id: "worker-2",
-			properties: { op_status: "match" },
-		});
-	});
+	it.each([
+		["owner_id", "always", "worker-2", 1],
+		// HQ compares the missing owner_id child, even for the current owner.
+		["owner_id", "edit", ACTOR, 1],
+		["owner_id", "edit", "", 0],
+		["owner_id", "always", "", 1],
+		["owner_id", "always", undefined, 0],
+		["case_name", "always", undefined, 0],
+	] as const)(
+		"reads a signed shared load's %s through the primary case change (%s, %j)",
+		async (property, mode, answer, present) => {
+			const {
+				doc: initial,
+				formUuid,
+				uuids,
+			} = acceptanceDoc(({ note }) => [
+				{
+					uuid: OP_ROOT,
+					id: property === "owner_id" ? "assign_owner" : "rename_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					...(property === "owner_id"
+						? { owner: term(formField(note)) }
+						: { rename: term(formField(note)) }),
+					...(mode === "edit" && { ownerOnlyIfChanged: true as const }),
+				},
+			]);
+			if (answer === undefined)
+				initial.fields[uuids.note].relevant = matchNone();
+			initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
+			const primary = initial.forms[formUuid].caseOperations?.[0];
+			if (primary?.action !== "own") throw new Error("Missing the own change");
+			const leaf = `case-change-property('${primary.id}', '${property}', 'absolute')`;
+			const comparison = parseQueryPredicate(
+				answer ? `${leaf} = '${answer}'` : `count(${leaf}) = ${present}`,
+				new AuthoringScope(readScopeOptions(initial, undefined, formUuid)),
+			);
+			const reader = OP("read_change");
+			const verdict = mutationCommitVerdict(
+				initial,
+				addCaseOperationMutations(initial, formUuid, {
+					uuid: reader,
+					id: "read_change",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "op_status",
+							value: ifExpr(
+								comparison,
+								term(literal("match")),
+								term(literal("other")),
+							),
+						},
+					],
+				}),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const doc = verdict.nextDoc;
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(primary.uuid)?.placement.kind).toBe("advanced");
+			expect(placements.get(OP_ROOT)?.sharesWith).toBe(primary.uuid);
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/external_code", "new-code")).toBe(true);
+			expect(engine.getState("/data/note").visible).toBe(answer !== undefined);
+			if (answer) expect(engine.setValue("/data/note", answer)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.owner_id,
+			).toBe(present ? answer : ACTOR);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				external_id: "new-code",
+				owner_id: answer || ACTOR,
+				case_name: "Ada",
+				properties: { op_status: "match" },
+			});
+		},
+	);
 
 	it("keeps the signed parent owner answer intact for a later case update", async () => {
 		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
