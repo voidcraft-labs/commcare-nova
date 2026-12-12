@@ -134,7 +134,10 @@ import {
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { formNodeGraph } from "@/lib/domain/expression/formNodes";
-import { inferExpressionTypes } from "@/lib/domain/expression/inference";
+import {
+	directHiddenDayWriter,
+	inferExpressionTypes,
+} from "@/lib/domain/expression/inference";
 import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
@@ -1746,7 +1749,13 @@ function validateWrites(
 			);
 		const fieldOwnsAssignment =
 			!computesCaseType &&
-			fieldJudgesItsOwnType(ctx, write.value, write.property, reached);
+			fieldJudgesItsOwnType(
+				ctx,
+				write.value,
+				write.property,
+				reached,
+				operation.uuid,
+			);
 		const writerTypes =
 			reached === undefined || fieldOwnsAssignment
 				? undefined
@@ -1808,18 +1817,20 @@ function fieldJudgesItsOwnType(
 	value: Expression | undefined,
 	property?: string,
 	destination?: string,
+	operationUuid?: Uuid,
 ): boolean {
 	const read = caseWriteValueField(value);
 	if (read === undefined || read.link) return false;
 	const field = ctx.fields.get(read.field);
-	// The first Hidden Value destination may accept text beside a
-	// number. A separate write to a declared number needs its own
-	// assignment check, whichever case type the first block named first.
+	// The field rule judges the first destination alone. A separate typed
+	// assignment must fit its own property, even when the first block can
+	// retain text beside a number. A Basic update that saves a clock's day
+	// still receives that day on every property it updates.
 	if (field?.kind === "hidden" && property && destination) {
-		const declared = ctx.doc.caseTypes
-			?.find((type) => type.name === destination)
-			?.properties.find((one) => one.name === property);
-		if (NUMERIC_DATA_TYPES.has(declared?.data_type ?? "")) {
+		const type = ctx.caseTypesByName
+			.get(destination)
+			?.properties.find((one) => one.name === property)?.data_type;
+		if (type !== undefined && type !== "text") {
 			const first = inferExpressionTypes(ctx.doc).hiddenOpinions.get(
 				read.field,
 			);
@@ -1828,7 +1839,15 @@ function fieldJudgesItsOwnType(
 				first?.caseType !== destination ||
 				first?.property !== property
 			)
-				return false;
+				return (
+					type === "date" &&
+					first !== undefined &&
+					directHiddenDayWriter(
+						ctx.doc,
+						{ ...first, caseType: destination, property },
+						operationUuid,
+					)
+				);
 		}
 	}
 	return (
