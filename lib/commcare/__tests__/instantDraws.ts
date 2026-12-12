@@ -13,6 +13,7 @@ import {
 	neq,
 	now,
 	term,
+	today,
 } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 
@@ -78,17 +79,50 @@ const crossing = datetimeCoerce(concat(text("2026-01-15T"), text("01:00:00Z")));
 // parser takes an unzoned clock as local. For a zoned clock it keeps the
 // written day even when adjusting the clock crosses midnight.
 export const passedClockFilters = [
-	{ reader: "UTC", utc: "2026-01-15T05:00:00Z", draws: 46 },
-	{ reader: "America/New_York", utc: "2026-01-15T10:00:00Z", draws: 56 },
-	{ reader: "Asia/Kolkata", utc: "2026-01-14T23:30:00Z", draws: 64 },
-	{ reader: "Pacific/Kiritimati", utc: "2026-01-14T15:00:00Z", draws: 56 },
-].flatMap(({ reader, utc, draws }) => {
+	{ reader: "UTC", utc: "2026-01-15T05:00:00Z", shifted: "01:00", draws: 46 },
+	{
+		reader: "America/New_York",
+		utc: "2026-01-15T10:00:00Z",
+		shifted: "20:00",
+		draws: 56,
+	},
+	{
+		reader: "Asia/Kolkata",
+		utc: "2026-01-14T23:30:00Z",
+		shifted: "06:30",
+		draws: 64,
+	},
+	{
+		reader: "Pacific/Kiritimati",
+		utc: "2026-01-14T15:00:00Z",
+		shifted: "15:00",
+		draws: 56,
+	},
+].flatMap(({ reader, utc, shifted, draws }) => {
 	const copied = datetimeLiteral(
 		reader === "America/New_York"
 			? "2026-01-16T01:00:00Z"
 			: "2026-01-15T01:00:00Z",
 	);
 	return [
+		{
+			reader,
+			clock: "date retains the clock parsed from a call's returned text",
+			draws: 1,
+			filter: eq(
+				formatDate(dateCoerce(passThrough(crossing, random)), "%H:%M"),
+				literal(shifted),
+			),
+		},
+		{
+			reader,
+			clock: "date retains the clock parsed from corrected instant text",
+			draws: 118,
+			filter: eq(
+				formatDate(dateCoerce(freshClock("01:00:00Z")), "%H:%M"),
+				literal(shifted),
+			),
+		},
 		{
 			reader,
 			clock: "fresh local clock",
@@ -130,6 +164,57 @@ export function eagerClockFilter(seventeenth: number) {
  * through the first nonblank argument again. A typed day prints a
  * coalesce of its own inside format-date. */
 export const instantBranchFilters = [
+	{
+		clock: "date retains an unzoned clock from a stable conversion",
+		reader: "America/New_York",
+		draws: 0,
+		filter: eq(formatDate(dateCoerce(local), "%H:%M"), literal("05:00")),
+	},
+	{
+		clock: "date rounds the current moment",
+		reader: "America/New_York",
+		draws: 0,
+		filter: eq(formatDate(dateCoerce(now()), "%H:%M"), literal("00:00")),
+	},
+	{
+		clock: "date leaves today at midnight",
+		draws: 0,
+		filter: eq(formatDate(dateCoerce(today()), "%H:%M"), literal("00:00")),
+	},
+	{
+		clock: "date parses the same clock after a Date is converted to text",
+		draws: 0,
+		filter: eq(
+			formatDate(dateCoerce(datetimeCoerce(now())), "%H:%M"),
+			formatDate(now(), "%H:%M"),
+		),
+	},
+	{
+		clock: "date rounds an existing Date returned by a call",
+		reader: "America/New_York",
+		draws: 1,
+		filter: eq(
+			formatDate(dateCoerce(passThrough(now(), random)), "%H:%M"),
+			literal("00:00"),
+		),
+	},
+	{
+		clock: "date rounds a Date selected beside timestamp text",
+		reader: "America/New_York",
+		draws: 2,
+		filter: eq(
+			formatDate(dateCoerce(ifExpr(random, now(), term(early))), "%H:%M"),
+			literal("00:00"),
+		),
+	},
+	{
+		clock: "a fractional day consumer sees the parsed clock",
+		draws: 12,
+		filter: gt(
+			{ kind: "call", fn: "abs", args: [dateCoerce(freshClock("05:00:00"))] },
+			{ kind: "call", fn: "floor", args: [dateCoerce(freshClock("05:00:00"))] },
+		),
+	},
 	{
 		clock: "a bare formatter reads the returned unzoned text as a wall clock",
 		reader: "America/New_York",

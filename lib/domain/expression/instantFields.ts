@@ -139,6 +139,7 @@ export function localInstantFields<T>(
 	p: InstantFields<T>,
 	text: T,
 	value: T = text,
+	unzoned: T = value,
 ): T {
 	const {
 		add,
@@ -251,6 +252,6 @@ export function localInstantFields<T>(
 			str("5+00:"),
 			offset,
 		),
-		value,
+		unzoned,
 	);
 }
