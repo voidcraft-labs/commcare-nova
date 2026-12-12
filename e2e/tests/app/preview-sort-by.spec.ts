@@ -191,6 +191,11 @@ test("Web Apps filters the current page of a calculated order and redraws when a
 		await main.getByRole("textbox", { name: "Patient name" }).fill(east[0]);
 		await submit.click();
 		await expect(names).toHaveText([east[0]]);
+		await main.getByRole("button", { name: "Sort by", exact: true }).click();
+		await expect(
+			page.getByRole("menuitem", { name: /^Name, sorted down/ }),
+		).toBeVisible();
+		await page.keyboard.press("Escape");
 		offsets.length = 0;
 		const all = main.getByRole("textbox", { name: "Filter results" });
 		await all.fill("East");
@@ -223,9 +228,6 @@ test("Android keeps each patient's calculated order while the worker explores a 
 	await page.getByRole("button", { name: /^Running as / }).click();
 	await page.getByRole("menuitemradio", { name: /^Android/ }).click();
 	await main.getByRole("button", { name: "Start", exact: true }).click();
-	await main
-		.getByRole("button", { name: new RegExp(`^${moduleName}\\b`) })
-		.click();
 	// Number each distinct list load so a failure distinguishes missing
 	// identity from a page turn that starts a second list.
 	const loads = new Map<string, number>();
@@ -242,6 +244,18 @@ test("Android keeps each patient's calculated order while the worker explores a 
 	let second: string[];
 	page.on("request", recordRead);
 	try {
+		await main
+			.getByRole("button", { name: new RegExp(`^${moduleName}\\b`) })
+			.click();
+		// Another worker owns every patient. An empty answer map is a
+		// Search of all cases only after the worker submits it.
+		await expect(
+			main.getByRole("heading", {
+				name: "None of these cases would be on your device",
+			}),
+		).toBeVisible({ timeout: 20_000 });
+		await expect(names).toHaveCount(0);
+		expect(reads).toEqual([]);
 		await main
 			.getByRole("button", { name: "Search All Cases", exact: true })
 			.click();
