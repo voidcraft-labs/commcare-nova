@@ -52,12 +52,9 @@ export function isOrderedComparison(type: XPathBinaryOperation): boolean {
 }
 
 export function prepareXPathLeftOperand(
-	type: XPathBinaryOperation,
 	left: XPathRuntimeValue,
 ): XPathRuntimeValue {
-	return isXPathNodeSet(left) && !isOrderedComparison(type)
-		? unpackXPathRuntimeValue(left)
-		: left;
+	return isXPathNodeSet(left) ? unpackXPathRuntimeValue(left) : left;
 }
 
 /** Shared by synchronous and asynchronous traversal so awaiting an operand

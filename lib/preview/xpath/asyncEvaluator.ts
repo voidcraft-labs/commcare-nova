@@ -1,4 +1,5 @@
 import type { SyntaxNode } from "@lezer/common";
+import { type ChoiceProjection, projectChoices } from "./choiceRows";
 import { toBoolean, toNumber, xpathToString } from "./coerce";
 import { type DayNumberEpoch, evaluateInDeviceZone } from "./coreDays";
 import {
@@ -73,6 +74,29 @@ export async function evaluateRuntimeAsync(
 		context,
 		tools,
 	);
+}
+
+/** Evaluate every itemset reference in the requesting form's case tree.
+ * The worker and signed replay must observe the very same row reads. */
+export async function evaluateChoiceProjection(
+	source: string,
+	context: EvalContext,
+	projection: ChoiceProjection,
+	tools: XPathAsyncEvaluationTools,
+) {
+	const nodes = await evaluateRuntimeAsync(source, context, tools);
+	const reads = projectChoices(nodes, context, projection);
+	let step = reads.next();
+	while (!step.done) {
+		throwIfAborted(tools.signal);
+		const value = await evaluateRuntimeAsync(
+			step.value.source,
+			step.value.context,
+			tools,
+		);
+		step = reads.next(xpathToString(value));
+	}
+	return step.value;
 }
 
 export async function evaluateAsync(

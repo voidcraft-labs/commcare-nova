@@ -816,10 +816,9 @@ export class TriggerDag {
 
 	/** Every node's work, as Formplayer does it on each request: it rebuilds
 	 *  the form session and Core's `FormDef.initialize(false, …)` runs
-	 *  `initAllTriggerables`, so every calculate, relevance, output and
-	 *  choices expression re-evaluates in dependency order, and every
-	 *  required condition refreshes. Defaults and start-of-form setvalues are
-	 *  initialization, not triggerables, so they never run here. */
+	 *  `initAllTriggerables`. The engine finishes calculations, relevance
+	 *  and required conditions before reading wording, choices and constraints
+	 *  for these paths. Defaults and start-of-form setvalues never run here. */
 	getAllWork(repeatCount: RepeatCountResolver): ExpressionEvaluationPaths {
 		const values: string[] = [];
 		const required: string[] = [];

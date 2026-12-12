@@ -1640,10 +1640,7 @@ export class FormEngine {
 			this.restoreEntryCheckpoint(restored.checkpoint);
 			if (!restored.preserveAllValues)
 				await this.healEntryContextAsync(evaluateAsync);
-			else {
-				await this.settleAsync(evaluateAsync);
-				await this.drawAndroidAppsAsync(evaluateAsync);
-			}
+			else await this.settleAsync(evaluateAsync);
 			await this.rederiveInsertRefusalsAsync(evaluateAsync);
 			await this.refreshRestoredValidationAsync(
 				evaluateAsync,
@@ -1832,7 +1829,20 @@ export class FormEngine {
 	}
 
 	async settleAsync(evaluateAsync: FormEngineAsyncEvaluator): Promise<void> {
-		await this.evaluatePathsIntoAsync(this.getAllPaths(), evaluateAsync);
+		await this.evaluateAllIntoAsync(evaluateAsync);
+		// A document edit can change a widget's inputs without changing
+		// the current screen. Use the same isolated evaluator as the edit.
+		await this.drawAndroidAppsAsync(evaluateAsync);
+	}
+
+	private async evaluateAllIntoAsync(
+		evaluateAsync: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		const paths = this.getAllPaths();
+		await this.evaluateWorkAsync(
+			{ values: paths, required: paths },
+			evaluateAsync,
+		);
 		await this.settleLiveRepeatsAsync(evaluateAsync);
 	}
 
@@ -2283,14 +2293,7 @@ export class FormEngine {
 	async prepareSubmitAsync(
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
-		if (this.rules.recalculation !== "every-request") return;
-		this.resetCaseBlanks();
-		const work = this.dag.getAllWork(this.repeatCounts);
-		await this.evaluatePathsIntoAsync(
-			work.values,
-			evaluateAsync,
-			work.required,
-		);
+		await this.beginRequestAsync(evaluateAsync);
 	}
 
 	/** The bind the XForm emitter writes for a field: a Hidden Value's
@@ -2418,6 +2421,25 @@ export class FormEngine {
 		while (!step.done) {
 			const { source, path } = step.value;
 			step = widgets.next(evaluate(source, this.createEvalContext(path)));
+		}
+	}
+
+	/** The synchronous controller has no worker world to isolate an
+	 * editor refresh. The widget sees the current case tree but must
+	 * leave it as it was for the worker's next answer. */
+	refreshAndroidAppsAfterEdit(): void {
+		this.fieldPathsByUuid();
+		if (!this.androidAppPaths.length) {
+			this.androidAppInputs.clear();
+			return;
+		}
+		const root = this.secondaryInstances.get("casedb")?.root();
+		const blanks = root && casePropertyBlanks(root);
+		if (root && blanks) setCasePropertyBlanks(root, structuredClone(blanks));
+		try {
+			this.drawAndroidApps();
+		} finally {
+			if (root && blanks) setCasePropertyBlanks(root, blanks);
 		}
 	}
 
@@ -4822,21 +4844,50 @@ export class FormEngine {
 		if (Object.keys(updates).length > 0) this.store.setState(updates);
 	}
 
+	/** Core stores output fragments for later display. Reading one, an
+	 * itemset or a constraint can create a blank case property, so finish
+	 * the triggerables first. A rebuilt itemset can remove an answer.
+	 * Cascade only those actual changes before checking constraints. */
+	private *evaluationOrder(
+		work: ExpressionEvaluationPaths,
+		updates: EngineStoreState,
+	): Generator<[string, EvaluationPhase]> {
+		let batch = work;
+		const state = (path: string) =>
+			updates[path] ?? this.store.getState()[path];
+		for (;;) {
+			const presentation = new Set<string>();
+			for (const path of batch.values) {
+				const current = state(path);
+				if (
+					current &&
+					this.expressionsForEvaluation(path, current).some(({ type }) =>
+						inPhase(type, "presentation"),
+					)
+				)
+					presentation.add(path);
+				yield [path, "values"];
+			}
+			for (const path of batch.required) yield [path, "required"];
+			for (const path of batch.presentation ?? []) presentation.add(path);
+			const changes: CascadeChange[] = [];
+			for (const path of presentation) {
+				const before = state(path)?.value;
+				yield [path, "presentation"];
+				if (before !== state(path)?.value) changes.push({ anchor: path });
+			}
+			if (!changes.length) return;
+			batch = this.cascadeWork(changes);
+		}
+	}
+
 	private evaluateWorkInto(
 		work: ExpressionEvaluationPaths,
 		updates: EngineStoreState,
 	): void {
-		// Core evaluates constraints on demand, after every triggerable has
-		// run. In particular, a constraint may read a missing case property.
-		const constraints: string[] = [];
-		for (const path of work.values) {
-			this.evaluateAndCollect(path, updates, constraints);
-		}
-		for (const path of work.presentation ?? []) {
-			this.evaluateAndCollect(path, updates, constraints, "presentation");
-		}
-		for (const path of work.required) {
-			this.evaluateAndCollect(path, updates, constraints, "required");
+		const constraints = new Set<string>();
+		for (const [path, phase] of this.evaluationOrder(work, updates)) {
+			this.evaluateAndCollect(path, updates, constraints, phase);
 		}
 		for (const path of constraints) {
 			this.evaluateValidationAndCollect(
@@ -5704,13 +5755,13 @@ export class FormEngine {
 
 	// Required is metadata: a rule may read the answer or a calculation that
 	// reads that answer without creating a value cycle. Every batch therefore
-	// evaluates values/relevance first and required flags in a final pass.
+	// evaluates values/relevance before required flags.
 	private async evaluateAndCollectAsync(
 		path: string,
 		updates: EngineStoreState,
 		evaluateAsync: FormEngineAsyncEvaluator,
-		constraints: string[],
-		phase: EvaluationPhase = "values",
+		constraints: Set<string>,
+		phase: EvaluationPhase,
 	): Promise<void> {
 		const row = this.queryConditionRow(path);
 		if (row !== undefined) {
@@ -5808,7 +5859,7 @@ export class FormEngine {
 					break;
 				}
 				case "validation":
-					constraints.push(path);
+					constraints.add(path);
 					break;
 				case "output": {
 					const field = this.findField(path);
@@ -6002,20 +6053,6 @@ export class FormEngine {
 		work: ExpressionEvaluationPaths,
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
-		await this.evaluatePathsIntoAsync(
-			work.values,
-			evaluateAsync,
-			work.required,
-			work.presentation,
-		);
-	}
-
-	private async evaluatePathsIntoAsync(
-		paths: readonly string[],
-		evaluateAsync: FormEngineAsyncEvaluator,
-		requiredPaths: readonly string[] = paths,
-		presentationPaths: readonly string[] = [],
-	): Promise<void> {
 		const updates: EngineStoreState = {};
 		const evaluateWithUpdates = ((
 			source: string,
@@ -6028,31 +6065,14 @@ export class FormEngine {
 				resultMode as "nodeset-values-or-scalar",
 				updates,
 			)) as FormEngineAsyncEvaluator;
-		const constraints: string[] = [];
-		for (const path of paths) {
+		const constraints = new Set<string>();
+		for (const [path, phase] of this.evaluationOrder(work, updates)) {
 			await this.evaluateAndCollectAsync(
 				path,
 				updates,
 				evaluateWithUpdates,
 				constraints,
-			);
-		}
-		for (const path of presentationPaths) {
-			await this.evaluateAndCollectAsync(
-				path,
-				updates,
-				evaluateWithUpdates,
-				constraints,
-				"presentation",
-			);
-		}
-		for (const path of requiredPaths) {
-			await this.evaluateAndCollectAsync(
-				path,
-				updates,
-				evaluateWithUpdates,
-				constraints,
-				"required",
+				phase,
 			);
 		}
 		for (const path of constraints) {
@@ -6073,8 +6093,8 @@ export class FormEngine {
 	private evaluateAndCollect(
 		path: string,
 		updates: EngineStoreState,
-		constraints: string[],
-		phase: EvaluationPhase = "values",
+		constraints: Set<string>,
+		phase: EvaluationPhase,
 	): void {
 		if (this.asyncRuntime) return;
 		const row = this.queryConditionRow(path);
@@ -6174,7 +6194,7 @@ export class FormEngine {
 					break;
 				}
 				case "validation": {
-					constraints.push(path);
+					constraints.add(path);
 					break;
 				}
 				case "output": {
@@ -7911,7 +7931,7 @@ export class FormEngine {
 			evaluateAsync,
 		);
 		this.publishInitializedSections();
-		await this.settleAsync(evaluateAsync);
+		await this.evaluateAllIntoAsync(evaluateAsync);
 		if (this.allSectionsEntered)
 			await this.enterAllSectionsAsync(evaluateAsync);
 		else if (this.activeSectionUuid)
@@ -8679,20 +8699,13 @@ function readNumericAnswer(
 }
 
 /** A repeat's state carrying exactly the given insert refusal. */
-/** Which of a path's expressions a pass runs: every calculation, condition,
- * wording, choice list and validation (`values`); only the on-demand ones,
- * wording, choices and validation (`presentation`); or only `required`. */
+/** Calculations and relevance, required metadata, then on-demand reads. */
 type EvaluationPhase = "values" | "presentation" | "required";
 
 function inPhase(type: string, phase: EvaluationPhase): boolean {
 	if (phase === "required") return type === "required";
-	if (type === "required") return false;
-	return (
-		phase === "values" ||
-		type === "output" ||
-		type === "choices" ||
-		type === "validation"
-	);
+	if (phase === "values") return type === "calculate" || type === "relevant";
+	return type === "output" || type === "choices" || type === "validation";
 }
 
 function booleanListsEqual(
