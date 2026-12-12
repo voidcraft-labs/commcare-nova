@@ -334,12 +334,12 @@ export function compileExpression(
 		}
 		case "date-coerce": {
 			const value = decodedSearchOperand(expr.value, ctx, "date");
-			const drawn = drawnLocalInstant(value, ctx, expr.deviceReading);
-			if (drawn !== undefined)
+			const instant = deviceLocalInstant(value, ctx, expr.deviceReading);
+			if (instant !== undefined)
 				return eb.cast(
 					javaLocalTimestamp(
 						sqlViewerTimeZone(ctx.bindings.viewerTimeZone),
-						drawn,
+						instant,
 					),
 					"date",
 				);
@@ -918,10 +918,18 @@ export function compileCaseScalar(
 	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
 }
 
-/** Only fresh device expressions need the expanded field reads. The ordinary
- * instant comparison keeps its typed and indexed operands, and a preserved
- * source operator never takes this path. */
-export function compileDrawnInstantComparison(
+/** The printer sees a call as one leaf. Even a stable call that returns
+ * text can be printed as a typed clock and sent through format-date. */
+function returnsClockCall(value: DomainExpression): boolean {
+	if (value.kind === "call") return value.fn === "sleep" || value.fn === "cond";
+	if (value.kind === "datetime-coerce") return returnsClockCall(value.value);
+	return selectedValues(value).some(returnsClockCall);
+}
+
+/** Reproduce the printed spelling for fresh fields and calls that can
+ * pass through a different held class. Ordinary stable comparisons keep
+ * their typed and indexed operands. A preserved operator never enters. */
+export function compileDeviceInstantComparison(
 	left: DomainExpression,
 	operator: ComparisonOperator,
 	right: DomainExpression,
@@ -929,7 +937,12 @@ export function compileDrawnInstantComparison(
 ): Expression<SqlBool> | undefined {
 	if (
 		ctx.reading === "search" ||
-		!(drawsPerCaseRowCheck(left) || drawsPerCaseRowCheck(right))
+		!(
+			drawsPerCaseRowCheck(left) ||
+			drawsPerCaseRowCheck(right) ||
+			returnsClockCall(left) ||
+			returnsClockCall(right)
+		)
 	)
 		return undefined;
 	const types = recordQueryContextFor(ctx);
@@ -1038,7 +1051,9 @@ function instantText(
 	);
 	const suffix = place === "value" ? "T00:00:00.000Z" : "T00:00:00Z";
 	const text = (value: DomainExpression, context = ctx) =>
-		sql`coalesce((${heldComparisonText(value, context, false) ?? compileDeviceTextExpression(value, context)})::text, '')`;
+		value.kind === "call" && returnsClockCall(value)
+			? deviceTemporalText(value, context)
+			: sql`coalesce((${heldComparisonText(value, context, false) ?? compileDeviceTextExpression(value, context)})::text, '')`;
 	const guarded = (
 		source: AliasableExpression<unknown>,
 		result: AliasableExpression<unknown>,
@@ -1066,15 +1081,26 @@ function instantText(
 		case "own-text":
 			return text(spelling.value);
 		case "typed-text": {
-			const formatted = formatInstant(
-				unpack(spelling.value, (inner) =>
-					compileDateFormattingInstant(spelling.value, inner),
-				),
-				INSTANT_TEXT_PATTERN,
-				ctx,
-			);
+			const value = spelling.value;
+			// A typed call may pass through text. The inserted coalesce
+			// selects the held value before format-date parses any text.
+			const instant =
+				value.kind === "call"
+					? bareClockInstant(
+							unpack(value, (inner) => heldClockValue(value, inner)),
+							ctx,
+						)
+					: unpack(value, (inner) =>
+							compileDateFormattingInstant(value, inner),
+						);
+			const formatted = formatInstant(instant, INSTANT_TEXT_PATTERN, ctx);
 			return place === "value"
-				? guarded(compileExpression(spelling.value, ctx), formatted)
+				? guarded(
+						value.kind === "call"
+							? deviceTemporalText(value, ctx)
+							: compileExpression(value, ctx),
+						formatted,
+					)
 				: formatted;
 		}
 		case "text-or-midnight":
@@ -1117,15 +1143,26 @@ function instantText(
 /** A date() or format-date() that reads fresh date-and-time text first
  * rebuilds the worker's local spelling. Its final parse uses the same
  * written-day rule as the individual clock reads inside the conversion. */
-function drawnLocalInstant(
+function deviceLocalInstant(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 	deviceReading = false,
 ): AliasableExpression<unknown> | undefined {
-	if (ctx.reading === "search" || !drawsPerCaseRowCheck(value))
-		return undefined;
+	if (ctx.reading === "search") return undefined;
+	const drawn = drawsPerCaseRowCheck(value);
+	const passed = returnsClockCall(value);
+	if (!drawn && !passed) return undefined;
 	const operand = instantOperand(value, recordQueryContextFor(ctx));
-	if (!mayHoldInstantText(operand)) return undefined;
+	if (!mayHoldInstantText(operand)) {
+		// A typed clock receives no deviceInstantText correction on the
+		// wire. A pass-through call can nevertheless give the reader text.
+		return passed && readingTemporalType(value, ctx) === "datetime"
+			? bareClockInstant(heldClockValue(value, ctx), ctx)
+			: undefined;
+	}
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
+	if (!drawn && !deviceReading)
+		return compilePinnedInstant(deviceTemporalText(value, ctx, true), zone);
 	// A Date in a neighbouring branch supplies only its day to a string
 	// function. Its full value reaches format-date and the fallback.
 	const local = deviceReading
@@ -1137,8 +1174,67 @@ function drawnLocalInstant(
 				(instantIteration, clock) =>
 					deviceTemporalText(value, { ...ctx, instantIteration }, clock),
 			);
-	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	return javaWallInstant(zone, compileCaseCopiedClock(local, zone));
+}
+
+/** Keep the selected value in the representation the reader needs. A
+ * pass-through function does not apply the consumer's date conversion. */
+function clockSelection(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	branch: typeof heldClockValue,
+): AliasableExpression<unknown> | undefined {
+	switch (value.kind) {
+		case "if":
+			return compileIf(value.cond, value.then, value.else, ctx, branch);
+		case "switch":
+			return compileSwitch(value.on, value.cases, value.fallback, ctx, branch);
+		case "coalesce":
+			return compileCoalesce(
+				value.values,
+				ctx,
+				branch,
+				branch === heldClockValue,
+			);
+		case "call":
+			if (value.fn === "cond") return compileCond(value.args, ctx, branch);
+			if (value.fn === "sleep") return compileSleep(value.args, ctx, branch);
+			break;
+	}
+}
+
+/** Core's bare format-date receives either a Date or text. Keep a Date's
+ * instant in a one-element array so that even a repeated wall hour keeps
+ * its original offset. An emitted datetime conversion instead supplies a
+ * string, which need not name a date in an unselected eager argument. */
+function heldClockValue(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const selected = clockSelection(value, ctx, heldClockValue);
+	if (selected !== undefined) return selected;
+	const held = heldTypeOf(value, recordQueryContextFor(ctx));
+	if (
+		value.kind !== "datetime-coerce" &&
+		(typeof held === "object" ? held.nodes : held) === "date"
+	)
+		return sql`jsonb_build_array(${compileDateFormattingInstant(value, ctx)})`;
+	return sql`to_jsonb((${deviceTemporalText(value, ctx, true)})::text)`;
+}
+
+/** FunctionUtils.expandDateSafe leaves a Date alone. For text it calls
+ * DateUtils.parseDateTime, which shifts an offset's clock to the reader's
+ * zone but copies it into the day that the author wrote. */
+function bareClockInstant(
+	value: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
+	return bindOnce("bare_clock", value, (held) => {
+		const clock = compileCaseCopiedClock(sql`(${held} #>> '{}')`, zone);
+		return sql`case when jsonb_typeof(${held}) = 'array'
+			then (${held}->>0)::timestamptz else ${javaWallInstant(zone, clock)} end`;
+	});
 }
 
 /** The local clock conversion sees the value as written. A quoted literal
@@ -1149,26 +1245,16 @@ function deviceTemporalText(
 	ctx: ExpressionCompileContext,
 	clock: boolean | AliasableExpression<unknown> = false,
 ): AliasableExpression<unknown> {
-	const branch = (child: DomainExpression, inner: ExpressionCompileContext) =>
-		deviceTemporalText(child, inner, clock);
-	switch (value.kind) {
-		case "datetime-coerce":
-			return instantText(
-				instantOperand(value, recordQueryContextFor(ctx)),
-				ctx,
-				"value",
-			);
-		case "if":
-			return compileIf(value.cond, value.then, value.else, ctx, branch);
-		case "switch":
-			return compileSwitch(value.on, value.cases, value.fallback, ctx, branch);
-		case "coalesce":
-			return compileCoalesce(value.values, ctx, branch);
-		case "call":
-			if (value.fn === "cond") return compileCond(value.args, ctx, branch);
-			if (value.fn === "sleep") return compileSleep(value.args, ctx, branch);
-			break;
-	}
+	if (value.kind === "datetime-coerce")
+		return instantText(
+			instantOperand(value, recordQueryContextFor(ctx)),
+			ctx,
+			"value",
+		);
+	const selected = clockSelection(value, ctx, (child, inner) =>
+		deviceTemporalText(child, inner, clock),
+	);
+	if (selected !== undefined) return selected;
 	const held = heldTypeOf(value, recordQueryContextFor(ctx));
 	if ((typeof held === "object" ? held.nodes : held) === "date") {
 		const format = (full: boolean) =>
@@ -1262,7 +1348,10 @@ function heldCoercedText(
 				invariant: "a date and time branch reached a scalar comparison",
 			}),
 		);
-	if (!coercesToDay(operand) && drawsPerCaseRowCheck(value))
+	if (
+		!coercesToDay(operand) &&
+		(drawsPerCaseRowCheck(value) || returnsClockCall(value))
+	)
 		return instantText(operand, ctx, "value");
 	if (operand.class === "literal-instant") {
 		const text = literalInstantText(operand.literal.value);
@@ -3682,9 +3771,14 @@ function switchDispatch(
 	ctx: ExpressionCompileContext,
 ) {
 	const drawn = drawsPerCaseRowCheck(on);
-	if (drawn && cases.length > 0) {
+	if ((drawn || returnsClockCall(on)) && cases.length > 0) {
 		const tests = cases.map(({ when }) =>
-			compileDrawnInstantComparison(on, "=", { kind: "term", term: when }, ctx),
+			compileDeviceInstantComparison(
+				on,
+				"=",
+				{ kind: "term", term: when },
+				ctx,
+			),
 		);
 		if (tests.some((test) => test !== undefined)) {
 			const clauses = tests.map((test, index) => {
@@ -4089,8 +4183,8 @@ function compileDateFormattingInstant(
 	date: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const drawn = drawnLocalInstant(date, ctx);
-	if (drawn !== undefined) return drawn;
+	const instant = deviceLocalInstant(date, ctx);
+	if (instant !== undefined) return instant;
 	if (date.kind === "if")
 		return compileIf(
 			date.cond,

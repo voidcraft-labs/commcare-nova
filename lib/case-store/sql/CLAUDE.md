@@ -426,10 +426,10 @@ selection in each value's `selected` (`compileMultiSelectContains`). A
 distance's radius, printed once, is bound once.
 `postgres/__tests__/volatileListFilter.postgres.test.ts` holds each to the
 rate a device keeps cases at. A comparison that parses fresh instant text
-uses `compileDrawnInstantComparison` in the predicate, a positional test and
+uses `compileDeviceInstantComparison` in the predicate, a positional test and
 a switch case. Each field reads the text anew, including each guard and
 each reached use of the offset and fraction. A local day or formatted clock
-reads fresh text through `drawnLocalInstant`. Both share their arithmetic
+reads fresh text through `deviceLocalInstant`. Both share their arithmetic
 with the printer through `lib/domain/expression/instantFields.ts`.
 `instantFields.ts::readInstantFields` keeps one copy of each fresh source in
 SQL. A bounded recursive query visits the fields in order, using the guard
@@ -448,10 +448,17 @@ keeps the typed comparison even inside that test. Field positions count
 UTF-16 units. An explicit `date()` in a fallback evaluates even if
 the first option wins. Date and time text itself is a value. Only the
 selected text reaches a surrounding formatter's date parser.
+A typed `sleep` or `cond` can pass through either text or a Date.
+`heldClockValue` preserves that distinction through selection. In a
+comparison the printer formats the call after unpacking it, so even a
+stable call in an eager fallback must reach its own formatter. Core's bare
+formatter accepts a Date directly. It reads unzoned text in the worker's
+zone and copies a shifted clock onto the written date for offset text
+(`DateUtils.parseDateTime`, `bareClockInstant`).
 `__tests__/instantDraws.postgres.test.ts` counts the draws in the executed
 query and checks the size and estimated cost of a nested conversion.
 An imported bare comparison keeps Core's conversions. A server Search
-and a comparison with no draw keep their ordinary typed reads.
+and stable comparisons without such calls keep their ordinary typed reads.
 The values ahead of a node-set a `coalesce` hands to `sum` never reach a slot
 this compiler draws in. `caseRowDraws.ts` lists every arm.
 Without a draw, a predicate whose arms each read one operand (`in`'s

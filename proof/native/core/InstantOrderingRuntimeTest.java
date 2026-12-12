@@ -78,7 +78,7 @@ public class InstantOrderingRuntimeTest {
         try (InputStream input = InstantOrderingRuntimeTest.class.getResourceAsStream("/expression/orderings.json")) {
             assertNotNull("The expression producer did not supply orderings.json", input);
             JSONObject result = new JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
-            assertEquals("Unknown expression corpus version", 4, result.getInt("schemaVersion"));
+            assertEquals("Unknown expression corpus version", 5, result.getInt("schemaVersion"));
             return result;
         }
     }
@@ -322,8 +322,21 @@ public class InstantOrderingRuntimeTest {
             int offset = setup.reader.getRules().getOffset(setup.clock).getTotalSeconds();
             int offsetReads = offset == 0 ? 2 : offset % 3600 == 0 ? 7 : 11;
             assertDraws(setup, "typed clock", input.getString("typedClock"), 2 * (19 + offsetReads + 2), null);
+            assertDraws(setup, "eager clock", input.getString("eagerClock"), 2 * (19 + offsetReads + 2), null);
+            // Match by January offset so the offset-only provider reaches
+            // the same controls as the named New York reader.
+            JSONArray passed = input.getJSONArray("passedClocks");
+            int checked = 0;
+            for (int i = 0; i < passed.length(); i++) {
+                JSONObject row = passed.getJSONObject(i);
+                ZoneId reader = ZoneId.of(row.getString("reader"));
+                if (reader.getRules().getOffset(setup.clock).getTotalSeconds() != offset) continue;
+                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
+                checked++;
+            }
+            assertEquals(setup.label, 3, checked);
             JSONArray failing = input.getJSONArray("failingFallbacks");
-            assertEquals(5, failing.length());
+            assertEquals(6, failing.length());
             for (int i = 0; i < failing.length(); i++) {
                 JSONObject row = failing.getJSONObject(i);
                 assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"),

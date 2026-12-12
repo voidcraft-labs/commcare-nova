@@ -1,11 +1,13 @@
 import { type Kysely, sql } from "kysely";
 import { expect, test } from "vitest";
 import {
+	eagerClockFilter,
 	failingInstantFilters,
 	freshClock,
 	instantBranchFilters,
 	instantDrawFilters,
 	mixedClock,
+	passedClockFilters,
 	typedClockFilter,
 } from "@/lib/commcare/__tests__/instantDraws";
 import type { CaseType } from "@/lib/domain";
@@ -96,19 +98,21 @@ async function fixture() {
 		count: number,
 		expected: boolean | string,
 		mode: "filter" | "bracket" | "sort" = "filter",
+		viewerTimeZone = "UTC",
 	) {
+		const context = { ...ctx, bindings: { ...ctx.bindings, viewerTimeZone } };
 		const value =
 			mode === "bracket"
 				? compileCaseDatumNodeTest(expr, {
-						...ctx,
+						...context,
 						caseDatumPosition: sql<number>`1`,
 					})
 				: mode === "sort"
 					? compileDeviceTextExpression(expr, {
-							...ctx,
+							...context,
 							deviceCaseCalculation: true,
 						})
-					: compileExpression(expr, ctx);
+					: compileExpression(expr, context);
 		await reset();
 		const actual = await sql<{ v: unknown }>`select (${value}) as v
 			from (values ('a'), ('b')) as c(case_id)`.execute(db);
@@ -182,9 +186,22 @@ test("membership, bounds and switch dispatch reach the right prints", async () =
 
 test("a branch reads a numeric test once and coalesce runs both passes", async () => {
 	const { check } = await fixture();
-	for (const { clock, filter, draws } of instantBranchFilters)
-		await check(clock, filter, draws, true, "bracket");
+	for (const { clock, filter, draws, reader } of instantBranchFilters)
+		await check(clock, filter, draws, true, "bracket", reader);
 	await check("typed clock in UTC", typedClockFilter, 2 * 23, true, "bracket");
+});
+
+test("a typed call returns its value before the bare formatter reads it", async () => {
+	const { check, baseline } = await fixture();
+	for (const { reader, clock, filter, draws } of passedClockFilters)
+		await check(`${reader} ${clock}`, filter, draws, true, "bracket", reader);
+	await check(
+		"only the second read reaches format-date",
+		eagerClockFilter(baseline[16].draw),
+		46,
+		true,
+		"bracket",
+	);
 });
 
 test("a bracket compares a stored moment by its instant and formats only the selected text", async () => {
@@ -258,7 +275,13 @@ test("a single case fails only when it reaches a negative wait", async () => {
 
 test("a selected timestamp and any explicit date call must parse", async () => {
 	const { db, ctx, baseline, reset } = await fixture();
-	for (const { clock, filter, draws, invalidText } of failingInstantFilters) {
+	for (const {
+		clock,
+		filter,
+		draws,
+		invalidText,
+		timestampCast,
+	} of failingInstantFilters) {
 		const value = compileCaseDatumNodeTest(filter, {
 			...ctx,
 			caseDatumPosition: sql<number>`1`,
@@ -272,9 +295,7 @@ test("a selected timestamp and any explicit date call must parse", async () => {
 			// The date() parser reports a fixed error without disclosing
 			// case text. A selected timestamp fails its own database cast.
 			message: expect.stringContaining(
-				invalidText === "nope"
-					? "could not be converted to a date"
-					: invalidText,
+				timestampCast ? invalidText : "could not be converted to a date",
 			),
 		});
 		const next = await sql<{ draw: number }>`select random() as draw`.execute(

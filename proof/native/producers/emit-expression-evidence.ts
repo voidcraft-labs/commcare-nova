@@ -5,11 +5,13 @@ import AdmZip from "adm-zip";
 import { testUuid } from "../../../__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "../../../lib/__tests__/docHelpers";
 import {
+	eagerClockFilter,
 	failingInstantFilters,
 	freshClock,
 	instantBranchFilters,
 	instantDrawFilters,
 	mixedClock,
+	passedClockFilters,
 	typedClockFilter,
 } from "../../../lib/commcare/__tests__/instantDraws";
 import {
@@ -352,7 +354,7 @@ function emittedDrawFilter(filter: Expression) {
 writeFileSync(
 	resolve(output, "orderings.json"),
 	`${JSON.stringify({
-		schemaVersion: 4,
+		schemaVersion: 5,
 		fixedClock: instantFixedClock,
 		draws: [
 			...instantDrawFilters,
@@ -384,6 +386,15 @@ writeFileSync(
 			}),
 		),
 		typedClock: emittedDrawFilter(typedClockFilter),
+		eagerClock: emittedDrawFilter(eagerClockFilter(0.25)),
+		passedClocks: passedClockFilters.map(
+			({ reader, clock, filter, draws }) => ({
+				reader,
+				clock,
+				draws,
+				xpath: emittedDrawFilter(filter),
+			}),
+		),
 		mixed: emittedDrawFilter(
 			eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
 		),
