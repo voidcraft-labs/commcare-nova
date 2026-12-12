@@ -653,7 +653,7 @@ export function useFormPaging({
 		],
 	);
 
-	const openPrompt =
+	const requestedPrompt =
 		prompt !== null &&
 		prompt.entryKey === entry.entryKey &&
 		live &&
@@ -662,7 +662,34 @@ export function useFormPaging({
 			: current !== undefined && prompt.from.path === current.path)
 			? prompt
 			: null;
-	const promptPoint = openPrompt?.queue[0];
+	const promptPoint = requestedPrompt?.queue[0];
+	// Prepare only the invitation being shown. A queue can contain later
+	// repeats the worker never reaches, and reading their captions would
+	// change which blank properties this Android entry can count.
+	const [preparedPrompt, setPreparedPrompt] = useState<typeof prompt>(null);
+	const needsCaption =
+		promptPoint !== undefined &&
+		controller.needsRepeatPromptPresentation(promptPoint);
+	const openPrompt =
+		needsCaption && preparedPrompt !== requestedPrompt ? null : requestedPrompt;
+	useEffect(() => {
+		if (
+			!needsCaption ||
+			!requestedPrompt ||
+			!promptPoint ||
+			preparedPrompt === requestedPrompt
+		)
+			return;
+		let current = true;
+		void controller
+			.presentRepeatPromptAsync(promptPoint, () => current)
+			.then((ready) => {
+				if (current && ready) setPreparedPrompt(requestedPrompt);
+			});
+		return () => {
+			current = false;
+		};
+	}, [controller, requestedPrompt, promptPoint, preparedPrompt, needsCaption]);
 
 	const closeRepeatPrompt = useCallback(() => setPrompt(null), []);
 

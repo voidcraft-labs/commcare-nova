@@ -23,6 +23,7 @@ const action = z.discriminatedUnion("kind", [
 		index: z.int().nonnegative(),
 	}),
 	z.strictObject({ kind: z.literal("screen-opened"), path }),
+	z.strictObject({ kind: z.literal("repeat-prompt-opened"), path }),
 	z.strictObject({ kind: z.literal("section-opened"), section: z.uuid() }),
 	z.strictObject({ kind: z.literal("screen-answers-saved") }),
 	z.strictObject({ kind: z.literal("screen-validated"), path }),

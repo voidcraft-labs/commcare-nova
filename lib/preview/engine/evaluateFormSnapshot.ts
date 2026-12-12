@@ -632,6 +632,10 @@ async function runFormSnapshot(
 			};
 			while (engine.getRepeatCount(path) < repeat.count) {
 				await checkAccess("add");
+				// An App Test adds a row in one action. The Android dialog
+				// that offers it has already read its caption at this point.
+				if (engine.canPresentRepeatPrompt(path))
+					await engine.presentRepeatPromptAsync(path, evaluate);
 				if ((await engine.addRepeatAsync(path, evaluate)) === undefined) {
 					const refusal = engine.getState(path).insertRefusal;
 					if (refusal) throw new SetvalueRefusal(refusal);

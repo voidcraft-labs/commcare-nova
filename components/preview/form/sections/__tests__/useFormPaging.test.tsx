@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -8,6 +8,7 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import { engineFixtureInput } from "@/lib/preview/engine/__tests__/fixtures/engineInput";
 import { androidDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { EngineController } from "@/lib/preview/engine/engineController";
+import type { CaseDatabaseSnapshot } from "@/lib/preview/engine/xpathInstances";
 import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
 import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
 import { BuilderSessionProvider } from "@/lib/session/provider";
@@ -31,6 +32,7 @@ async function withPaging(
 		refuse: ReturnType<typeof vi.fn>;
 		revealInvalid: ReturnType<typeof vi.fn>;
 	}) => Promise<void>,
+	cases?: CaseDatabaseSnapshot,
 ) {
 	const docStore = createBlueprintDocStore();
 	docStore.getState().load(
@@ -51,7 +53,9 @@ async function withPaging(
 	try {
 		controller.setDocStore(docStore);
 		controller.setPreviewDevice(androidDevice());
-		expect(await controller.activateFormAsync(FORM)).toBe(true);
+		expect(await controller.activateFormAsync(FORM, undefined, cases)).toBe(
+			true,
+		);
 		const rendered = renderHook(
 			() => useFormPaging({ formUuid: FORM, mode, revealInvalid, refuse }),
 			{
@@ -74,6 +78,55 @@ async function withPaging(
 		engineContext.controller = undefined;
 	}
 }
+
+it("resolves only the current Android invitation when two repeats precede the first question", async () => {
+	const first = testUuid("opening-first");
+	const second = testUuid("opening-second");
+	const invite = (id: string, uuid: string): FieldSpec => ({
+		kind: "repeat",
+		uuid,
+		id,
+		repeat_mode: "user_controlled",
+		addFirstLabel: {
+			parts: [
+				{
+					kind: "value",
+					expression: "count(instance('casedb')/casedb/case[@status = 'open'])",
+				},
+			],
+		},
+		children: [{ kind: "text", id: "note" }],
+	});
+	await withPaging(
+		[
+			invite("first", first),
+			invite("second", second),
+			{ kind: "text", id: "after" },
+		],
+		"screens",
+		async ({ controller, result }) => {
+			await waitFor(() =>
+				expect(result.current.prompt?.point.repeatUuid).toBe(first),
+			);
+			expect(controller.store.getState()[first].resolvedAddFirstLabel).toBe(
+				"0",
+			);
+			expect(
+				controller.store.getState()[second].resolvedAddFirstLabel,
+			).toBeUndefined();
+			await act(async () => {
+				await result.current.declineRepeatEntry();
+			});
+			await waitFor(() =>
+				expect(result.current.prompt?.point.repeatUuid).toBe(second),
+			);
+			expect(controller.store.getState()[second].resolvedAddFirstLabel).toBe(
+				"0",
+			);
+		},
+		{ rows: [], indices: [] },
+	);
+});
 
 it.each([
 	{ dependency: "shown", calculated: "a!" },
