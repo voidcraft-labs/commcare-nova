@@ -24,19 +24,19 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check names, shared IDs and numeric controls
+      - name: Check repeat candidates and caller rows
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formWorkerHistory,submissionProgramAcceptance.postgres}.test.ts -t 'reads the generated .* rename|reads the trimmed shared|clears a shared calculated|reads a generated numeric|candidate|replays a Hidden'
-      - name: Compare the same generated reads without the sibling conversion
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formWorkerHistory,formOpeningAction.postgres}.test.ts
+      - name: Compare the same generated reads without the candidate bindings
         if: ${{ !cancelled() }}
         run: |
           before=9104ab951fb933975afa89282297c11f2f2f69b7
           git fetch --no-tags --depth=1 origin "$before"
-          git restore -s "$before" --worktree -- lib/case-store/postgres/submissionEnvelope.ts
+          git restore -s "$before" --worktree -- lib/case-store/postgres/submissionEnvelope.ts lib/case-store/sql lib/domain/expression lib/preview/engine/{caseOperationInputs,caseDataBindingHelpers}.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'reads the generated .* rename|reads the trimmed shared' > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Error:|Expected:|Received:|Tests  |[Aa]da|Sam|A-007|name_count|Grace' "$RUNNER_TEMP/before" | cut -c1-240 | sed -n '1,60p'
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formWorkerHistory,formOpeningAction.postgres}.test.ts -t 'counts generated case updates with each repeat row|candidate read in replay' > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|Expected:|Received:|Tests  |blue|01|expected|Actual' "$RUNNER_TEMP/before" | cut -c1-240 | sed -n '1,60p'
           grep -q 'failed' "$RUNNER_TEMP/before"
       - if: ${{ !cancelled() }}
         run: |
