@@ -110,6 +110,7 @@ import {
 	formPositionField,
 	isConditionArm,
 	isRelationPath,
+	isSubmissionCaseLeaf,
 	restoredCasePosition,
 	submissionCaseLeafOperand,
 	submittedAnswerOperand,
@@ -789,25 +790,37 @@ function choosesBetweenHeldClasses(
 /** Core holds a case leaf as text even when authors use the property
  * numerically. A selection can return that leaf or a calculated number.
  * Carry both native scalar kinds through the selection until a consumer
- * asks for text, arithmetic, or equality. */
+ * asks for text, arithmetic, or equality. A device reading also needs the
+ * reverse direction: a Text calculation can hold a number, and a generated
+ * update may be text or blank even when its other results are numbers.
+ * Keep the native reading separate from the SQL type of the value itself. */
 export function canReturnNumericCaseText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	use: "value" | "comparison" | "text" = "value",
 ): boolean {
 	if (expr.kind === "call" && expr.fn === "index-of") return true;
-	if (expr.kind === "call" && expr.fn === "cond")
-		return canReturnNumericCaseText(conditionalBranches(expr.args), ctx);
 	if (expr.kind === "call" && expr.fn === "sleep" && expr.args[1] !== undefined)
-		return canReturnNumericCaseText(expr.args[1], ctx);
+		return canReturnNumericCaseText(expr.args[1], ctx, use);
 	switch (expr.kind) {
 		case "term": {
 			if (expr.term.kind === "form-node")
-				return generatedNumber(expr, ctx) !== undefined;
-			if (expr.term.kind === "field")
 				return (
-					ctx.formFieldHeld?.get(expr.term.uuid) === "string" &&
-					isNumericOperand(expr, ctx)
+					generatedNumber(expr, ctx) !== undefined ||
+					(use === "comparison" &&
+						isSubmissionCaseLeaf(expr.term) &&
+						expr.term.node.facet.role === "property")
 				);
+			if (expr.term.kind === "field") {
+				const held = ctx.formFieldHeld?.get(expr.term.uuid);
+				if (held === "string") return isNumericOperand(expr, ctx);
+				return (
+					use !== "value" &&
+					ctx.reading !== "search" &&
+					held === "number" &&
+					!isNumericOperand(expr, ctx)
+				);
+			}
 			if (expr.term.kind !== "prop") return false;
 			const type = storedTextDataType(expr.term, ctx);
 			return type === "decimal" || type === "int";
@@ -817,21 +830,26 @@ export function canReturnNumericCaseText(
 				readChosenCaseProperty(expr) !== undefined &&
 				isNumericOperand(expr, ctx)
 			);
-		case "if":
-			return (
-				canReturnNumericCaseText(expr.then, ctx) ||
-				canReturnNumericCaseText(expr.else, ctx)
-			);
-		case "switch":
-			return (
-				expr.cases.some((c) => canReturnNumericCaseText(c.then, ctx)) ||
-				canReturnNumericCaseText(expr.fallback, ctx)
-			);
-		case "coalesce":
-			return expr.values.some((v) => canReturnNumericCaseText(v, ctx));
 		default:
-			return false;
+			return selectedValues(expr).some((value) =>
+				canReturnNumericCaseText(value, ctx, use),
+			);
 	}
+}
+
+/** An unanswered number unpacks as empty text. A calculation returning NaN
+ * still holds a number until a form node wraps it (Recalculate.wrapData). */
+function blankNumberField(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (expr.kind !== "term" || expr.term.kind !== "field") return false;
+	const answers =
+		expr.term.spelling === "current"
+			? ctx.bindings.originFormFields
+			: ctx.bindings.formFields;
+	const value = answers?.get(expr.term.uuid);
+	return value === "" || value === null;
 }
 
 export function compileCaseScalar(
@@ -873,19 +891,14 @@ export function compileCaseScalar(
 		if (chosen)
 			return sql`to_jsonb((${compileChosenCaseProperty(chosen, ctx, "stored-text")})::text)`;
 	}
-	if (
-		expr.kind === "term" &&
-		expr.term.kind === "field" &&
-		ctx.formFieldHeld?.get(expr.term.uuid) === "string"
-	)
-		return sql`to_jsonb((${compileTerm(expr.term, ctx)})::text)`;
-	if (isNumericOperand(expr, ctx)) {
-		if (
-			expr.kind === "term" &&
-			expr.term.kind === "field" &&
-			ctx.bindings.formFields?.get(expr.term.uuid) === ""
-		)
-			return sql`null::jsonb`;
+	const held =
+		expr.kind === "term" && expr.term.kind === "field"
+			? ctx.formFieldHeld?.get(expr.term.uuid)
+			: undefined;
+	if (held === "string")
+		return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
+	if (held === "number" || isNumericOperand(expr, ctx)) {
+		if (blankNumberField(expr, ctx)) return sql`null::jsonb`;
 		// The tag survives a missing numeric result (Core's NaN). An absent
 		// case leaf is instead a blank string. JSONB represents both with
 		// SQL NULL if the type distinction is discarded here.
@@ -1114,8 +1127,10 @@ function compileCaseNodeTestValue(
 	// parameter the cast typed `float8` would fail to bind a blank answer even
 	// where no branch reads it, and a constant cast in an untaken branch would
 	// fail as Postgres plans the read.
-	if (scalar === "number")
+	if (scalar === "number") {
+		if (blankNumberField(expr, ctx)) return sql`null::jsonb`;
 		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
+	}
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
 }
 
@@ -1873,7 +1888,8 @@ export function compileReadingText(
 		const { query, value } = compileOrderedCasePropertyRows(projected, ctx);
 		return query.select(value.as("result_value"));
 	}
-	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
+	if (canReturnNumericCaseText(expr, ctx, "text"))
+		return caseScalarText(expr, ctx);
 	const dayNumber = deviceDayNumberText(expr, ctx);
 	if (dayNumber !== undefined) return dayNumber;
 	if (ctx.reading !== "search" && isNumericOperand(expr, ctx))
@@ -2038,7 +2054,7 @@ function compileCaseCopyWrite(
 		if (actual === "string" && typeof supplied === "string")
 			return sql`jsonb_build_object('caseLeaf', ${supplied}::text)`;
 		if (actual === "number" && typeof supplied === "string")
-			return sql`to_jsonb(${supplied}::float8)`;
+			return submittedNumberBranch(eb.val(supplied), ctx);
 		const definitions = ctx.formFieldCalculations;
 		const calculation = definitions?.get(id);
 		if (
@@ -2081,7 +2097,7 @@ function compileCaseCopyWrite(
 			ctx.bindings.formFields?.get(expr.term.uuid) === ""
 		)
 			return sql`null::jsonb`;
-		return sql`to_jsonb((${compileCast(expr, "numeric", ctx)})::float8)`;
+		return submittedNumberBranch(compileCast(expr, "numeric", ctx), ctx);
 	}
 	return compileSubmittedBranch(expr, ctx);
 }
@@ -2206,6 +2222,24 @@ function generatedNumber(
 	if (nodes?.length === 1 && typeof nodes[0] !== "string") return nodes[0];
 }
 
+/** JSONB encodes infinities as strings. Retain their number class so a later
+ * read of the generated case update can still distinguish the text "Infinity".
+ * A trim guard calls string() before Core can turn a numeric NaN into blank. */
+function submittedNumberBranch(
+	value: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	return bindOnce(
+		"submitted_number",
+		eb.cast(value, "float8"),
+		(number) => sql`case
+			when ${number} = 'NaN'::float8 then ${ctx.deviceCaseCalculation ? sql`to_jsonb('NaN'::text)` : sql`null::jsonb`}
+			when abs(${number}) = 'Infinity'::float8 then
+				jsonb_build_object('submitted', ${number}::text, 'xpathString', ${number}::text)
+			else to_jsonb(${number}) end`,
+	);
+}
+
 /** A branch's runtime type controls its lexical output. Project compatible
  * JSON scalars in SQL so a number, a day, and text can share one CASE. */
 function compileSubmittedBranch(
@@ -2241,23 +2275,24 @@ function compileSubmittedBranch(
 	const type = submittedOutputType(expr, ctx);
 	if (canReturnNumericCaseText(expr, ctx))
 		return submittedCaseScalar(expr, ctx);
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.bindings.calculatedFieldClasses?.get(expr.term.uuid) === "number"
+	) {
+		if (blankNumberField(expr, ctx)) return sql`null::jsonb`;
+		return submittedNumberBranch(compileTerm(expr.term, ctx), ctx);
+	}
 	const compiled = compileBranchValue(expr, ctx, false);
 	if (type === "datetime" && submittedDateIsTyped(expr, ctx))
 		return ctx.submissionDateTimeBinding
 			? sql`to_jsonb(to_char(timezone('UTC', ${eb.cast(compiled, "timestamptz")}), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
 			: sql`to_jsonb(${eb.cast(compileDeviceDay(expr, ctx), "text")})`;
-	// PostgreSQL's JSON encoder spells numeric NaN as a string. Core skips
-	// numeric NaN but keeps the literal text "NaN".
-	const value =
-		type === "int" || type === "decimal"
-			? eb.fn("nullif", [
-					eb.cast(compiled, "float8"),
-					eb.cast(eb.val("NaN"), "float8"),
-				])
-			: type === "multi_select"
-				? compiled
-				: eb.cast(compiled, "text");
-	return eb.fn("to_jsonb", [value]);
+	if (type === "int" || type === "decimal")
+		return submittedNumberBranch(compiled, ctx);
+	return eb.fn("to_jsonb", [
+		type === "multi_select" ? compiled : eb.cast(compiled, "text"),
+	]);
 }
 
 /** Module-scoped expression builder. */
@@ -3269,8 +3304,29 @@ function compileIf(
 	) as unknown as AliasableExpression<unknown>;
 }
 
+/** A form's switch is a chain of independent equalities. A simple SQL CASE
+ * cannot compare a Text answer with a number or match a blank numeric answer
+ * against a blank literal. Both need the same scalar reading as equality. */
+function switchNeedsCaseScalar(
+	on: DomainExpression,
+	cases: readonly SwitchCase[],
+	ctx: ExpressionCompileContext,
+) {
+	if (canReturnNumericCaseText(on, ctx, "comparison")) return true;
+	if (ctx.formFieldTypes === undefined) return false;
+	const type = scalarDataType(typeOf(on, recordQueryContextFor(ctx))?.data);
+	if (type === "int" || type === "decimal")
+		return cases.some(({ when }) => typeof when.value !== "number");
+	return (
+		(type === "text" || type === "single_select") &&
+		cases.some(
+			({ when }) => when.value === null || typeof when.value === "number",
+		)
+	);
+}
+
 /**
- * Compile `switch` through a simple-CASE dispatch and one selected branch.
+ * Compile `switch` through a dispatch and one selected branch.
  *
  * The wire prints the subject in each case's test, a chain of
  * `if(on = w1, t1, if(on = w2, t2, f))` (`fromExpression.ts::switchTests`),
@@ -3307,8 +3363,8 @@ function switchDispatch(
 	}
 	if (
 		ctx.reading !== "search" &&
-		canReturnNumericCaseText(on, ctx) &&
-		cases.length > 0
+		cases.length > 0 &&
+		switchNeedsCaseScalar(on, cases, ctx)
 	) {
 		if (drawn) {
 			const clauses = cases.map((entry, index) => {

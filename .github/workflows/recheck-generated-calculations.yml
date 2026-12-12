@@ -1,0 +1,45 @@
+name: Targeted recheck-generated-calculations tests
+on:
+  push:
+    branches: [step7/recheck-generated-calculations]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Read and replay form answers and save recalculated properties
+        run: |
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formWorkerHistory,submissionProgramAcceptance.postgres,formOpeningAction.postgres}.test.ts lib/case-store/postgres/__tests__/conditionalWrite.postgres.test.ts lib/case-store/sql/__tests__/{compileExpression,compilePredicate,compileTerm,recordCoercions.postgres}.test.ts
+      - name: Verify the new signed and generated examples before this change
+        if: ${{ !cancelled() }}
+        run: |
+          before=c7163af444a6e6e997a714a4e6a42be2c6bec405
+          git fetch --no-tags --depth=1 origin "$before"
+          git restore -s "$before" --worktree -- lib/preview/engine/*.ts lib/case-store/sql/*.ts lib/case-store/postgres/submissionEnvelope.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'reads a generated numeric case property|read of a missing property|Whole Number' > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|Expected:|Received:|Tests  |operator does not exist|Received |Expected | [+-] ' "$RUNNER_TEMP/before" | cut -c1-320 | sed -n '1,68p'
+          grep -q ' FAIL .*submissionProgramAcceptance.postgres.test.ts' "$RUNNER_TEMP/before"
+          grep -q ' FAIL .*formOpeningAction.postgres.test.ts' "$RUNNER_TEMP/before"
+      - if: ${{ !cancelled() }}
+        run: |
+          git restore --worktree -- lib
+          npm run typecheck

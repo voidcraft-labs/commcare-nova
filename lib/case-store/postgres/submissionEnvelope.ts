@@ -1371,6 +1371,12 @@ async function evaluateBatch(
 										{
 											...expressionContextFor(ctx),
 											submissionDateTimeBinding: request.dateTimeBinding,
+											// A trim guard applies replace() before wrapData
+											// can turn numeric NaN into a blank.
+											deviceCaseCalculation:
+												request.generatedReading === "xpathString"
+													? true
+													: undefined,
 										},
 										request.savedAsText === true,
 										request.keepsCaseLeaf,
@@ -1483,12 +1489,26 @@ async function evaluateBatch(
 		}
 		const record = row as Record<string, unknown>;
 		for (let offset = 0; offset < chunk.length; offset++) {
-			const result = record[`e${offset}`];
-			const reading = chunk[offset].generatedReading;
-			results[start + offset] =
-				isGeneratedNumber(result) && reading !== "binding"
-					? result[reading ?? "submitted"]
-					: result;
+			const request = chunk[offset];
+			const reading = request.generatedReading;
+			let result = record[`e${offset}`];
+			// A direct Hidden Value saved to text supplies its submitted
+			// spelling. Only its verified class can make it a number again.
+			if (reading && typeof result === "string" && result !== "") {
+				const source = caseWriteValueField(request.expression);
+				if (
+					source?.link === false &&
+					bindingsFor(request.instance).calculatedFieldClasses?.get(
+						source.field,
+					) === "number"
+				)
+					result = Number(result);
+			}
+			if (reading === "xpathString" && typeof result === "number")
+				result = xpathToString(result);
+			else if (reading !== "binding" && isGeneratedNumber(result))
+				result = result[reading ?? "submitted"];
+			results[start + offset] = result;
 		}
 	}
 	return results;
@@ -1699,8 +1719,9 @@ function copiedCaseLeaf(value: unknown): string | null | undefined {
 	return undefined;
 }
 
-/** A calculated case ID is the submitted text of the bound case attribute. */
-function calculatedCaseIdText(value: unknown): string {
+/** The text of an untyped calculated case attribute or element after
+ * Recalculate.wrapData, including a number computed by Postgres. */
+function calculatedCaseLeafText(value: unknown): string {
 	return typeof value === "number"
 		? (submittedNumberText(value) ?? "")
 		: evaluatedText(value);
@@ -3353,7 +3374,7 @@ function generatedFormNodeBindings(
 			let valueIndex = 0;
 			for (const [key, task] of visible) {
 				const raw = valuesRead[valueIndex++];
-				const text = evaluatedText(raw);
+				const text = calculatedCaseLeafText(raw);
 				const indexed =
 					task.linkTargetType === undefined
 						? text
@@ -3391,10 +3412,15 @@ function generatedFormNodeBindings(
 						continue;
 					}
 				}
-				// A direct copy wraps the value again. string() reads the
-				// Double after Recalculate.wrapData rounded an almost-integral
-				// value. A blank stays present and a trim guard wrote text.
-				if (task.value.numberCalculation?.trimmed === false && value !== "")
+				// SQL returns a number for arithmetic over generated nodes.
+				// Calculations over answers already supplied the wrapped text.
+				// XPathPathExpr.unpackValue reads either as the wrapped Double.
+				if (
+					!task.trimmed &&
+					value !== "" &&
+					(typeof raw === "number" ||
+						task.value.numberCalculation !== undefined)
+				)
 					done.set(key, {
 						submitted: value,
 						xpathString: xpathToString(Number(value)),
@@ -3471,10 +3497,8 @@ function generatedCaseLeaf(
 	let condition = write?.condition;
 	let trimmed =
 		write !== undefined &&
-		(isTextScalarColumnWrite(write.property) ||
-			write.property === "hq_user_id" ||
-			isFacetWriteThroughIndex(write)) &&
-		write.nativeScalar !== "raw";
+		(fixedTextGuard(producer.envelope, write) ||
+			(isFacetWriteThroughIndex(write) && write.nativeScalar !== "raw"));
 	let requiresAnswer = write?.requiresPresentAnswer === true;
 	let changedProperty = write?.onlyIfChanged ? write.property : undefined;
 	let linkTargetType: string | undefined;
@@ -4474,7 +4498,7 @@ async function resolveOperationProgram(
 			const placement = instances[index].envelope.operation.placement;
 			expressionIds.push(
 				placement?.kind === "save-to-case" && placement.keepTargetId
-					? calculatedCaseIdText(bag.target)
+					? calculatedCaseLeafText(bag.target)
 					: evaluatedText(bag.target),
 			);
 		}
@@ -4880,7 +4904,7 @@ async function resolveOperationProgram(
 				}
 				case "expression": {
 					const evaluated = usesCalculatedId
-						? calculatedCaseIdText(bag?.target)
+						? calculatedCaseLeafText(bag?.target)
 						: evaluatedText(bag?.target);
 					const row = evaluated === "" ? undefined : knownRows.get(evaluated);
 					if (usesCalculatedId && deviceCreates.has(evaluated))
@@ -5884,7 +5908,7 @@ async function resolveOperationProgram(
 					write.property === "external_id" &&
 					evaluated instanceof Date
 						? localDayText(evaluated)
-						: evaluatedText(evaluated);
+						: calculatedCaseLeafText(evaluated);
 				const prepared = prepareFixedColumn(write, text);
 				if (!prepared.ok) {
 					throw new SubmissionRejectedError({

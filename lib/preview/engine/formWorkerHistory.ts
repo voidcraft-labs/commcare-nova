@@ -1,7 +1,15 @@
 import { z } from "zod";
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, Expression, Uuid } from "@/lib/domain";
 import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
-import { formExpressionFacts } from "@/lib/domain/expression/context";
+import {
+	formExpressionFacts,
+	slotContext,
+} from "@/lib/domain/expression/context";
+import {
+	typeOf,
+	visitAssignmentOutputs,
+} from "@/lib/domain/expression/typeChecker";
+import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationFormFieldRefs } from "./caseOperationInputs";
 
@@ -69,23 +77,63 @@ export type FormWorkerHistory = z.infer<typeof formWorkerHistorySchema>;
 export type FormWorkerAction = FormWorkerHistory["actions"][number];
 export type FormWorkerAnswer = z.infer<typeof answer>;
 
-/** Every numeric Hidden Value a case change consumes, plus the Hidden
- * operands of a property calculation. Even a text destination can hold a
- * number or a string depending on the branch that ran. The submitted
- * spelling alone cannot tell us which. */
+/** A case change can compare, format or copy a Hidden Value before any
+ * numeric conversion. Even a text destination can hold a number or a string
+ * depending on the branch that ran. The submitted spelling cannot tell us
+ * which. Follow returned values, including copies through other calculations,
+ * without enrolling a text result just because its condition uses numbers. */
 export function caseCalculationRoots(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	consumedFields: ReadonlySet<Uuid>,
 ): ReadonlySet<Uuid> {
-	const fields = formExpressionFacts(doc, formUuid)?.fields;
+	const form = formExpressionFacts(doc, formUuid);
 	const roots = new Set<Uuid>();
-	if (!fields) return roots;
+	if (!form) return roots;
+	const { fields } = form;
+	const numeric = new Map<Uuid, boolean>();
+	const canHoldNumber = (uuid: Uuid): boolean => {
+		const field = fields.get(uuid);
+		if (field?.held === "number") return true;
+		if (field?.hiddenValueSource !== "calculate") return false;
+		const cached = numeric.get(uuid);
+		if (cached !== undefined) return cached;
+		numeric.set(uuid, false);
+		const ref = { entity: "field", uuid, slot: "calculate" } as const;
+		const calculation = form.expressionAt(ref);
+		const context = slotContext(doc, ref, new Map());
+		if (!calculation || !context) return false;
+		let found = false;
+		const inspect = (value: Expression) => {
+			visitAssignmentOutputs(value, [], (output) => {
+				if (found) return;
+				if (output.kind === "term" && output.term.kind === "field") {
+					found = canHoldNumber(output.term.uuid);
+					return;
+				}
+				if (output.kind === "call") {
+					const pass = FUNCTION_REGISTRY.get(output.fn)?.passThrough;
+					if (pass) {
+						for (const index of pass(output.args.length))
+							inspect(output.args[index]);
+						return;
+					}
+				}
+				const held = typeOf(output, context)?.held;
+				found =
+					held === "number" ||
+					(typeof held === "object" && held.nodes === "number");
+			});
+		};
+		inspect(calculation);
+		numeric.set(uuid, found);
+		return found;
+	};
 	for (const uuid of consumedFields) {
 		const field = fields.get(uuid);
 		if (
 			field?.kind === "hidden" &&
-			(field.type === "decimal" || field.type === "int")
+			(field.type === "decimal" || field.type === "int" || canHoldNumber(uuid))
 		)
 			roots.add(uuid);
 	}

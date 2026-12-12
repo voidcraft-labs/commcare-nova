@@ -1,12 +1,69 @@
 import { expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { eq, formField, ifExpr, literal, term } from "@/lib/domain/expression";
 import type { SubmissionMutation } from "../caseDataBindingTypes";
 import {
+	caseCalculationRoots,
 	decodeWorkerAnswer,
 	encodeWorkerAnswer,
 	type FormWorkerAnswer,
+	formNeedsWorkerHistory,
 } from "../formWorkerHistory";
 import { unpackSubmissionWorkerHistory } from "../workerHistoryArchive";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
+
+it.each([
+	[1, true],
+	["2", false],
+] as const)(
+	"checks a copied Hidden Value with a %j branch only when it can hold a number",
+	(branch, needsHistory) => {
+		const form = testUuid("copy-form");
+		const visits = testUuid("visits");
+		const source = testUuid("source");
+		const copy = testUuid("copy");
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							uuid: form,
+							name: "Visit",
+							type: "followup",
+							closeCondition: eq(formField(copy), literal("01")),
+							fields: [
+								{ uuid: visits, kind: "int", id: "visits" },
+								{
+									uuid: source,
+									kind: "hidden",
+									id: "source",
+									calculate: ifExpr(
+										eq(formField(visits), literal(1)),
+										term(literal(branch)),
+										term(literal("1")),
+									),
+								},
+								{
+									uuid: copy,
+									kind: "hidden",
+									id: "copy",
+									calculate: term(formField(source)),
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+		expect(formNeedsWorkerHistory(doc, form)).toBe(needsHistory);
+		expect(caseCalculationRoots(doc, form, new Set([copy]))).toEqual(
+			new Set(needsHistory ? [copy] : []),
+		);
+	},
+);
 
 it("keeps a narrative's complete edit history within the form submission body limit", () => {
 	const path = "/data/visits[0]/worker_narrative";
