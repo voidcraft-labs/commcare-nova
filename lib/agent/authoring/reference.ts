@@ -136,7 +136,7 @@ In a Search screen calculation, numeric(value) reads a value as a number. string
 
 For a Search screen calculation that inspects the available device context, count(device-context-values()) counts the values supplied by the worker's platform. To filter them, use choice-value() for the text and position() for its position among the remaining values. In a Search choice formula, instance('commcaresession')/session/context/* selects these nodes in CommCare's order before the choice's Sort by rule runs.
 
-A case operation can calculate a Text property from Whole number, Decimal and Text answers. Use numeric(value) to read a Text answer as a number. For example, #form/price * numeric(#form/quantity) saves the total. An answer that cannot be read as a number leaves the total blank. Skipping the write keeps the previous value.
+A case operation can calculate an ordinary Text property from Whole number, Decimal and Text answers. Use numeric(value) to read a Text answer as a number. For example, #form/price * numeric(#form/quantity) saves the total. An answer that cannot be read as a number leaves the total blank. Skipping the write keeps the previous value.
 
 Use modifiedAt and modifiedBy on a case change to provide its recorded date and worker ID. form-start-time() and form-completion-time() read the opening and completion times for the attribution. A case change that closes a case records its own closing date and worker even when another change updates the same case.
 
@@ -242,7 +242,7 @@ function expressionFunctionSignature(name: string): string | undefined {
 	const records = QUERY_FUNCTIONS.get(name) ?? recordTableCall(name);
 	if (!forms && !records) return;
 	if (name === "numeric")
-		return "numeric(value). In a Search screen calculation, give it the value to read as a number. Text that cannot be read as a number does not satisfy an ordering comparison. A case operation can use numeric(a Text answer) in arithmetic saved to a Text property. A nonnumeric answer leaves the result blank.";
+		return "numeric(value). In a Search screen calculation, give it the value to read as a number. Text that cannot be read as a number does not satisfy an ordering comparison. A case operation can use numeric(a Text answer) in arithmetic saved to an ordinary Text property. A nonnumeric answer leaves the result blank.";
 	if (name === "substr")
 		return "substr(text, start) or substr(text, start, end). In a form or case operation, offsets start at zero and count UTF-16 units. Negative offsets count from the end. For a generated case ID with a fixed prefix and five random characters, use concat('visit-', uuid(5)).";
 	if (forms && records && forms === records)
