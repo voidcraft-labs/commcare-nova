@@ -25,9 +25,11 @@ import {
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
+import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
 	type FormNodeRef,
+	formNodeKey,
 	isProseSlotRef,
 	isSearchChoiceSlot,
 	type SlotContextRef,
@@ -45,9 +47,14 @@ import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { userPropertySlugsByUuid } from "@/lib/domain/users";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { entryValueWire } from "../../advancedEntryValues";
 import { caseOptionsNodeset } from "../../caseOptions";
-import { type RewriteControl, rewriteWithheld } from "../../emissionRewrites";
+import {
+	type ComparisonContext,
+	type RewriteControl,
+	rewriteWithheld,
+} from "../../emissionRewrites";
 import { moduleExpressionContexts } from "../../expressionContext";
 import {
 	caseListStepDatumId,
@@ -1233,14 +1240,51 @@ export function printSlotUnder(
 	}
 }
 
-/** The same slot print, with each comparison captured after resolving its
- * operands in context. A range, membership and switch each emit their tests
- * there too. Only an earlier adoption's review needs this extra work. */
+/** Projecting a value rebinds the current node and clears the row stack.
+ * Keep the source row and value identities without sibling predicates. */
+function projectedBinding(
+	source: Expression,
+	types: ExpressionContext,
+): unknown {
+	while (source.kind === "filtered-nodes") source = source.of;
+	if (source.kind === "project")
+		return [projectedBinding(source.of, types), source.value];
+	if (source.kind === "cases")
+		return [expressionRowScope(source, types), { ...source, where: undefined }];
+	if (source.kind === "term") return { ...source.term, filters: undefined };
+	if ("where" in source) return { ...source, where: undefined };
+	return source;
+}
+
+/** A relative path can print identically in predicates over different
+ * questions or rows. Key it by the resolved node and row bindings. */
+function comparisonKey(
+	text: string,
+	{ types, root, comparisonRelations, comparisonProjection }: ComparisonContext,
+): string {
+	return canonicalJsonText([
+		types.contextNode && formNodeKey(types.contextNode),
+		types.inFormStepTest,
+		types.rows,
+		root,
+		comparisonRelations,
+		types.projectedNode,
+		types.projectedLookupColumn,
+		comparisonProjection && projectedBinding(comparisonProjection, types),
+		text,
+	]);
+}
+
+/** The comparison trace for an earlier adoption's review. Capture each
+ * comparison after resolving its operands in context, including the tests
+ * in a range, membership or switch. Keep validation counts inline for this
+ * trace so the name of a generated calculation cannot hide its predicates. */
 export function printSlotWithComparisons(
 	doc: BlueprintDoc,
 	ref: SlotContextRef,
 	expression: Expression,
 	naming: LookupWireNaming,
+	comparisonQueries?: WeakMap<Expression, Expression>,
 ):
 	| {
 			readonly text: string;
@@ -1254,9 +1298,11 @@ export function printSlotWithComparisons(
 	try {
 		const text = printSlotWith(doc, ref, expression, naming, NO_OPERATION_IDS, {
 			rewrites: {
-				withhold: new Set(),
-				observeComparison(wire, lowered) {
-					(lowered ? instants : other).push(serializeWire(wire, mode).text);
+				withhold: new Set(["validation-counts-moved"]),
+				comparisonQueries,
+				observeComparison(wire, lowered, context) {
+					const key = comparisonKey(serializeWire(wire, mode).text, context);
+					(lowered ? instants : other).push(key);
 				},
 			},
 		});
