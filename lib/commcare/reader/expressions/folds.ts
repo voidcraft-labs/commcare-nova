@@ -2952,6 +2952,18 @@ const switchFold: Fold = {
 			)
 		)
 			return undefined;
+		// Decline before binding the results. The ordinary if binder will
+		// visit each of them, and a result may itself contain another chain.
+		const values = tests.map((test, index) =>
+			lowered?.[index]?.kind === "eq"
+				? (termOf(lowered[index].right) as Literal)
+				: caseLiteral(test.value, on, context),
+		);
+		if (
+			lowered === undefined &&
+			values.some((value) => needsSeparateTest(on, value, context))
+		)
+			return undefined;
 		const results = typedBranchLiterals(
 			[...tests.map((test) => test.then), at].map((syntax) => ({
 				syntax,
@@ -2960,23 +2972,15 @@ const switchFold: Fold = {
 			context,
 			api,
 		);
-		const cases = tests.map(
-			(test, index): SwitchCase => ({
-				when:
-					lowered?.[index]?.kind === "eq"
-						? (termOf(lowered[index].right) as Literal)
-						: caseLiteral(test.value, on, context),
+		const cases = values.map(
+			(when, index): SwitchCase => ({
+				when,
 				// biome-ignore lint/suspicious/noThenProperty: The persisted branch is data, not a callable thenable.
 				then: results[index] as Expression,
 			}),
 		);
 		const [head, ...rest] = cases;
 		if (head === undefined) return undefined;
-		if (
-			lowered === undefined &&
-			cases.some((test) => needsSeparateTest(on, test.when, context))
-		)
-			return undefined;
 		return api.remember(
 			{
 				kind: "switch",
