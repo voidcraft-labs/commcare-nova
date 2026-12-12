@@ -35,7 +35,7 @@ import {
 	tableColumn,
 	term,
 } from "@/lib/domain/expression";
-import type { Expression } from "@/lib/domain/expression/types";
+import type { Choice, Expression } from "@/lib/domain/expression/types";
 import type { QueriedOptionsSource } from "@/lib/domain/fields/selectOptionsSource";
 import { exportCarrierFindings } from "@/lib/export/boundaryFindings";
 import { parseLookupRevision } from "@/lib/lookup/schema";
@@ -1562,6 +1562,38 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		},
 	);
 
+	it("visits ties in record order when one saved option emits an indexed equality", async () => {
+		const { doc, table, code, district, query, source } = localizedFilter([
+			"Z",
+			"Z",
+			"A",
+		]);
+		code.index = district.index = "indexed";
+		code.wireName = "a";
+		district.wireName = "b";
+		for (const row of source) row.values[district.id] = "fr";
+		const french: Choice = {
+			kind: "choice",
+			field: testUuid("unlisted-language"),
+			options: [testUuid("unlisted-fr")],
+		};
+		const left = term(tableColumn(table.id, district.id));
+		const firstTwo: Expression = {
+			kind: "lte",
+			left: { kind: "call", fn: "position", args: [] },
+			right: term(literal(2)),
+		};
+		query.where = [{ kind: "in", left, values: [french] }, firstTwo];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(
+			duplicateValue,
+		);
+		query.where = [
+			{ kind: "in", left, values: [french, literal("en")] },
+			firstTwo,
+		];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+	});
+
 	it("keeps indexed selection probes eager and evaluates their matches per row", async () => {
 		const { doc, table, source, query, answer, code } = localizedFilter([
 			"X",
@@ -1726,7 +1758,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 						},
 					],
 				});
-			const doc =
+			const ownerDoc = () =>
 				owner === "search"
 					? searchDoc()
 					: buildDoc({
@@ -1755,6 +1787,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 								},
 							],
 						});
+			const doc = ownerDoc();
 			expect(await verdicts(doc, table, source)).toMatchObject(clean);
 			source[1].values[code.id] = "";
 			const result = await verdicts(doc, table, source);
@@ -1764,7 +1797,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 					columnId: code.id,
 					offendingRowPositions: "2",
 				});
-			if (owner === "search" && options.rows.kind === "table-rows") {
+			if (options.rows.kind === "table-rows") {
 				code.index = "indexed";
 				const key = tableColumn(table.id, code.id);
 				options.rows.where = [
@@ -1793,8 +1826,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 						],
 					},
 				];
-				expect(await verdicts(searchDoc(), table, source)).toMatchObject(
-					unverified,
+				expect(await verdicts(ownerDoc(), table, source)).toMatchObject(
+					owner === "search" ? unverified : clean,
 				);
 			}
 		},

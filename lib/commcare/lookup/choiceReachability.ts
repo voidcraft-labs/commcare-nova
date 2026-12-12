@@ -219,9 +219,10 @@ const TEXT_TRANSFORMS = new Set([
  * Only scalar comparisons with total conversions are safe to skip. */
 function totalAnswerFilter(
 	expression: Expression,
-	/** Index operands run at the question, before there is a row or rank. */
-	table?: LookupTableDefinition,
+	/** A form question has position zero. Neither outer context has a row. */
+	context: LookupTableDefinition | "field" | "search-input",
 ) {
+	const table = typeof context === "string" ? undefined : context;
 	let total = true;
 	walkExpression(expression, {
 		visitExpression(node) {
@@ -247,7 +248,9 @@ function totalAnswerFilter(
 						TEXT_TRANSFORMS.has(node.fn) ||
 						node.fn === "number" ||
 						node.fn === "int" ||
-						(table && node.fn === "position" && !node.args.length)
+						(context !== "search-input" &&
+							node.fn === "position" &&
+							!node.args.length)
 					)
 						return;
 			}
@@ -1007,13 +1010,11 @@ export function choiceTraversalColumns(
 	let batched = false;
 	let negative: string | null | undefined;
 	for (const p of predicates) {
-		if (
-			(p.kind !== "eq" && p.kind !== "neq") ||
-			p.left.kind !== "term" ||
-			p.left.term.kind !== "table-column"
-		)
-			break;
-		const left = p.left.term;
+		// One value prints as equality. selected() can be profiled too
+		// but the fixture does not consume it as a storage comparison.
+		if (p.kind !== "eq" && p.kind !== "neq" && p.kind !== "in") break;
+		const left = choiceIndexColumn(p);
+		if (!left || left.tableId !== table.id) break;
 		const column = indexed.find((c) => c.id === left.columnId);
 		if (!column) break;
 		batched = true;
@@ -1525,7 +1526,7 @@ export function prepareProjectedChoices(
 					? probe.args[0]
 					: undefined;
 		if (selection?.kind === "call" && TEXT_TRANSFORMS.has(selection.fn))
-			return !totalAnswerFilter(selection);
+			return !totalAnswerFilter(selection, carrier.owner.kind);
 		return unsafe(step);
 	}
 	function unsafe(step: number, clause?: number, length?: number) {
