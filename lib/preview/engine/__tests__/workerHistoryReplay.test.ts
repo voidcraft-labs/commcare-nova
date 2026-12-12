@@ -533,41 +533,83 @@ it.each(["constraint", "label", "choice list"])(
 	},
 );
 
-it("replays the property read used to sort Android choices before a later case calculation", async () => {
-	const visit = flagVisit([
-		flagChoice,
-		{ kind: "text", id: "note" },
-		{ ...scoreField, calculate: `if(/data/note = 'Visited', ${flags}, 0)` },
-	]);
-	const device = androidDevice();
-	const mutation = await recordEntry(
-		device,
-		async (controller) => {
-			expect(await controller.enterScreenAsync("/data/note")).toBe(true);
-			expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
-				true,
-			);
-		},
-		visit,
-		form,
-		undefined,
-		undefined,
-		selectedOpening,
-	);
-	expect(
-		mutation.operationAnswers?.root.find(({ fieldUuid }) => fieldUuid === score)
-			?.value,
-	).toBe("1");
-	const result = await buildCaseOperationProgramWithRuntime({
-		blueprint: visit,
-		opening: selectedOpening,
-		mutation,
-		projection: validateCaptureSubmissionProjection(mutation),
-		identity,
-		device,
-	});
-	expect(result.program).toBeDefined();
-});
+it.each([
+	["visible choice", "1"],
+	["irrelevant choice", "0"],
+	["revealed choice", "1"],
+	["unvisited label", "0"],
+	["visited label", "1"],
+] as const)(
+	"replays the case reads of an Android %s before a later calculation",
+	async (scenario, expected) => {
+		const note: FieldSpec = { kind: "text", id: "note" };
+		const caption: FieldSpec = {
+			kind: "text",
+			id: "caption",
+			label: {
+				parts: [
+					{ kind: "value", expression: `count(${selected}[flag = 'yes'])` },
+				],
+			},
+		};
+		const controls: FieldSpec[] = [];
+		if (scenario === "visible choice") controls.push(flagChoice);
+		if (scenario === "irrelevant choice")
+			controls.push({ ...flagChoice, relevant: "false()" });
+		if (scenario === "revealed choice")
+			controls.push({
+				kind: "group",
+				id: "visit",
+				fieldList: true,
+				children: [
+					{ kind: "text", id: "show" },
+					{ ...flagChoice, relevant: "/data/visit/show = 'yes'" },
+				],
+			});
+		controls.push(note);
+		if (scenario === "unvisited label" || scenario === "visited label")
+			controls.push(caption);
+		const visit = flagVisit([
+			...controls,
+			{ ...scoreField, calculate: `if(/data/note = 'Visited', ${flags}, 0)` },
+		]);
+		const device = androidDevice();
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				if (scenario === "revealed choice")
+					expect(
+						await controller.setValueAtAsync("/data/visit/show", "yes"),
+					).toBe(true);
+				if (scenario === "visited label")
+					expect(await controller.enterScreenAsync("/data/caption")).toBe(true);
+				expect(await controller.enterScreenAsync("/data/note")).toBe(true);
+				expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+					true,
+				);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		expect(
+			mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === score,
+			)?.value,
+		).toBe(expected);
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
 
 it.each(["read", "cancel", "skip", "unvisited"])(
 	"replays Android widget case reads with a %s interaction",

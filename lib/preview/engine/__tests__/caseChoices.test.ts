@@ -277,6 +277,23 @@ describe("case choices in the captured device world", () => {
 			const form = choiceUuid("query-form");
 			const filter = choiceUuid("readiness");
 			const service = choiceUuid("service");
+			const backupFilter = choiceUuid("backup-filter");
+			const services = (status: typeof filter) => ({
+				kind: "query",
+				rows: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							{ kind: "restored-property", name: "survey_ready" },
+							formField(status),
+						),
+					],
+				},
+				rowValue: term({ kind: "restored-property", name: "service_code" }),
+				rowLabel: term({ kind: "prop", property: "case_name" }),
+				rowSort: term({ kind: "restored-property", name: "priority" }),
+			});
 			const doc = assertAdmittedPreviewDoc(
 				buildDoc({
 					modules: [
@@ -299,36 +316,25 @@ describe("case choices in the captured device world", () => {
 											uuid: service,
 											id: "services",
 											label: "Services",
-											optionsSource: {
-												kind: "query",
-												rows: {
-													kind: "cases",
-													source: "casedb",
-													where: [
-														eq(
-															{
-																kind: "restored-property",
-																name: "survey_ready",
-															},
-															formField(filter),
-														),
-													],
-												},
-												rowValue: term({
-													kind: "restored-property",
-													name: "service_code",
-												}),
-												rowLabel: term({ kind: "prop", property: "case_name" }),
-												rowSort: term({
-													kind: "restored-property",
-													name: "priority",
-												}),
-											},
+											optionsSource: services(filter),
 										}),
 										f({
 											kind: "hidden",
 											id: "copy",
 											calculate: term(formField(service)),
+										}),
+										f({
+											kind: "hidden",
+											id: "backup_filter",
+											uuid: backupFilter,
+											calculate:
+												"if(#form/readiness = 'closed' and #form/copy != '', 'closed', 'ready')",
+										}),
+										f({
+											kind: "single_select",
+											id: "backup",
+											label: "Backup service",
+											optionsSource: services(backupFilter),
 										}),
 									],
 								},
@@ -381,11 +387,16 @@ describe("case choices in the captured device world", () => {
 				expect(engine.getState("/data/copy").value).toBe(
 					kind === "multi_select" ? "beta gamma" : "gamma",
 				);
+				await answer("/data/backup", "alpha");
 				await answer("/data/readiness", "closed");
 				expect(choices()).toEqual([["Delta", "delta"]]);
 				expect(engine.getState("/data/copy").value).toBe("");
+				// Removing the first selection restores the backup's filter
+				// before its list refreshes. Only selecting Delta changes it.
+				expect(engine.getState("/data/backup").value).toBe("alpha");
 				await answer("/data/services", "delta");
 				expect(engine.getState("/data/services").value).toEqual("delta");
+				expect(engine.getState("/data/backup").value).toBe("");
 			} finally {
 				runtime.dispose();
 			}
