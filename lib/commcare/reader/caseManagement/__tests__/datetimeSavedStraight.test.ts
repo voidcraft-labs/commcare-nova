@@ -121,7 +121,11 @@ async function read(body: Record<string, unknown>) {
 	return readHqApp(await inputFor(body));
 }
 
-function hiddenClockBody(calculation: string, question = false) {
+function hiddenClockBody(
+	calculation: string,
+	question = false,
+	companion?: "child" | "day",
+) {
 	const doc = buildDoc({
 		...(question && {
 			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
@@ -137,6 +141,7 @@ function hiddenClockBody(calculation: string, question = false) {
 					},
 				],
 			},
+			...(companion === "child" ? [{ name: "visit", properties: [] }] : []),
 		],
 		modules: [
 			{
@@ -160,8 +165,38 @@ function hiddenClockBody(calculation: string, question = false) {
 								: []),
 						],
 					},
+					...(companion === "day"
+						? [
+								{
+									name: "Set visit day",
+									type: "followup" as const,
+									fields: [
+										f({
+											kind: "datetime",
+											id: "observed",
+											caseWrite: { caseType: "patient", property: "seen_on" },
+										}),
+									],
+								},
+							]
+						: []),
 				],
 			},
+			...(companion === "child"
+				? [
+						{
+							name: "Visits",
+							caseType: "visit",
+							forms: [
+								{
+									name: "Review the visit",
+									type: "followup" as const,
+									fields: [f({ kind: "text", id: "comment" })],
+								},
+							],
+						},
+					]
+				: []),
 		],
 	});
 	return exportedBody(doc, {
@@ -277,7 +312,11 @@ it.each([
 it.each(["close", "child"] as const)(
 	"keeps the day of a Hidden Value in a Basic %s action",
 	async (target) => {
-		let body = hiddenClockBody("now()");
+		let body = hiddenClockBody(
+			"now()",
+			false,
+			target === "child" ? "child" : undefined,
+		);
 		const actions = (body.modules as Modules)[0].forms[0].actions;
 		if (target === "close")
 			Object.assign(actions, {
@@ -309,7 +348,7 @@ it.each(["close", "child"] as const)(
 			const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
 			if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
 			expect(clock.answerType).toBe("datetime");
-			const [form] = Object.values(doc.forms);
+			const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
 			expect(form.type).toBe(target === "close" ? "close" : "followup");
 			const operation = form.caseOperations?.find(
 				(one) => one.action === (target === "child" ? "create" : "own"),
@@ -328,6 +367,38 @@ it.each(["close", "child"] as const)(
 		}
 	},
 );
+
+it("keeps a loaded hidden clock's day beside a Date and Time question's day", async () => {
+	let body = hiddenClockBody("now()", false, "day");
+	const opening = (body.modules as Modules)[0].forms[0].actions.case_preload;
+	opening.preload["/data/seen"] = "prior_moment";
+	for (let pass = 0; pass < 2; pass++) {
+		const result = await read(body);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const doc = result.draft.doc;
+		const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
+		if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
+		expect(clock.answerType).toBe("datetime");
+		const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+		expect(form.openingAssignments).toMatchObject([
+			{ field: clock.uuid, property: "prior_moment" },
+		]);
+		expect(form.caseOperations?.[0].writes).toEqual([
+			{ property: "seen_on", value: dateCoerce(term(formField(clock.uuid))) },
+		]);
+		expect(
+			effectiveCaseTypes(doc)[0].properties.find(
+				({ name }) => name === "seen_on",
+			)?.data_type,
+		).toBe("date");
+		body = exportedBody(doc);
+		expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+		expect(update(body.modules, 1).seen_on?.question_path).toBe(
+			"/data/observed",
+		);
+	}
+});
 
 it("retains every Basic case property that receives the day of one hidden clock", async () => {
 	const body = hiddenClockBody("now()");

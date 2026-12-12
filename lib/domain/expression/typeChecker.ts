@@ -1062,8 +1062,9 @@ export function checkExpression(
 		branchErrors.length > 0 &&
 		ctx.slot.slot === "case_operation_write_value" &&
 		expectation.kind === "assignment" &&
-		expectation.destinations.length > 0 &&
-		expectation.destinations.every((type) => type === "text")
+		(expectation.submittedText ||
+			(expectation.destinations.length > 0 &&
+				expectation.destinations.every((type) => type === "text")))
 	)
 		visitAssignmentOutputs(expression, [], (_, path) =>
 			lexicalOutputs.push(path),

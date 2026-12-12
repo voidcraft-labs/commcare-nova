@@ -152,7 +152,7 @@ def _additional_writer(_root, form):
     return source.replace(anchor, anchor + fields, 1).replace("<itext>", binds + "<itext>", 1)
 
 
-def _restored_dates(unit, core_runner, case, opened, shadow, status):
+def _fresh_restore(unit, core_runner, case):
     """Run HQ's V2 sync writer and a fresh Core sandbox over the case HQ actually processed."""
     from casexml.apps.case.xml import V2
     from casexml.apps.phone.data_providers.case.utils import CaseSyncUpdate
@@ -162,21 +162,26 @@ def _restored_dates(unit, core_runner, case, opened, shadow, status):
     restore = casedata.restore(replace(SEED, cases=()), unit.domain, [block])
     [sent] = etree.fromstring(restore).findall(f"{CASE}case")
     assert sent.get("case_id") == HOUSEHOLD
-    assert sent.findtext(f"{CASE}update/{CASE}date_opened") == opened
-    assert sent.findtext(f"{CASE}update/{CASE}last_modified") == shadow
-    assert sent.findtext(f"{CASE}update/{CASE}status") == status
-    assert sent.find(f"{CASE}update/{CASE}case_id") is None
     assert datetime.fromisoformat(sent.get("date_modified")) == datetime.fromisoformat(CLOCK)
     result = core_runner.evaluate(
         formBase64=base64.b64encode(LOOKUP_FORM).decode(),
         restoreBase64=base64.b64encode(restore).decode(), instances=["casedb"],
     )
     [device] = etree.fromstring(result["instance"]["casedb"].encode()).findall(f"case[@case_id='{HOUSEHOLD}']")
+    return sent, device, {"restore": restore.decode(), "caseDb": result["instance"]["casedb"]}
+
+
+def _restored_dates(unit, core_runner, case, opened, shadow, status):
+    sent, device, evidence = _fresh_restore(unit, core_runner, case)
+    assert sent.findtext(f"{CASE}update/{CASE}date_opened") == opened
+    assert sent.findtext(f"{CASE}update/{CASE}last_modified") == shadow
+    assert sent.findtext(f"{CASE}update/{CASE}status") == status
+    assert sent.find(f"{CASE}update/{CASE}case_id") is None
     assert device.findtext("date_opened") == opened
     assert [leaf.text for leaf in device.findall("last_modified")] == [DAY]
     assert device.get("status") == "open" and device.findtext("status") == status
     assert device.find("case_id") is None
-    return {"restore": restore.decode(), "caseDb": result["instance"]["casedb"]}
+    return evidence
 
 
 def _check_metadata_submission(unit, core_runner, run, opening, properties, day, instant):
@@ -302,17 +307,21 @@ def test_numeric_text_and_hidden_case_dates_survive_republishing(hq, core_runner
                     assert row.get("reservedName", False) == (name != "date_opened" or kind != "date"), row
 
 
-def test_basic_close_and_child_keep_the_day_of_the_hidden_clock(hq, core_runner, editor_driver, tmp_path):
-    """Closing the chosen case and creating a child each save a day from their own typed Hidden Value."""
-    from corehq.apps.app_manager.models import ConditionalCaseUpdate
-
+def _clock(name):
     def add_clock(root, _form):
         [model] = root.xpath("//*[local-name()='model']")
         [data] = model.xpath("./*[local-name()='instance'][1]/*")
-        etree.SubElement(data, f"{{{etree.QName(data).namespace}}}recorded_at")
+        etree.SubElement(data, f"{{{etree.QName(data).namespace}}}{name}")
         etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
-            "nodeset": "/data/recorded_at", "type": "xsd:dateTime", "calculate": "now()",
+            "nodeset": f"/data/{name}", "type": "xsd:dateTime", "calculate": "now()",
         })
+
+    return add_clock
+
+
+def test_basic_close_and_child_keep_the_day_of_the_hidden_clock(hq, core_runner, editor_driver, tmp_path):
+    """Closing the chosen case and creating a child each save a day from their own typed Hidden Value."""
+    from corehq.apps.app_manager.models import ConditionalCaseUpdate
 
     def close(actions):
         actions["close_case"]["condition"] = _condition(type="always").to_json()
@@ -333,7 +342,7 @@ def test_basic_close_and_child_keep_the_day_of_the_hidden_clock(hq, core_runner,
         ops.builder_save(author, app_id, 1, 0)
         _pages.save_case_actions(author, app_id, 1, 0, updates={"note": "/data/note"})
         for position in (1, 2):
-            ops.set_form_source(author, app_id, 0, position, add_clock, what="hidden visit clock")
+            ops.set_form_source(author, app_id, 0, position, _clock("recorded_at"), what="hidden visit clock")
         _pages.save_case_management(
             author, app_id, 0, 1, change=close,
             diff={"update_case": {"add": {"final_visit": [{"question_path": "/data/recorded_at", "update_mode": "always"}]}}},
@@ -388,3 +397,131 @@ def test_basic_close_and_child_keep_the_day_of_the_hidden_clock(hq, core_runner,
             write_evidence(f"basic-hidden-days-{stage}-worker", evidence)
 
         _round_trip(author, app_id, "reason", observe, case_management=True)
+
+
+def _followups(unit, core_runner, built, directory, forms, database, **answers):
+    """Run both follow-ups independently from the same case on this build."""
+    table = load_answer_table()
+    table["novaKinds"].update({name: [value] for name, value in answers.items()})
+    with admitted(core_runner, arrange(built.files, directory)) as installed:
+        assert installed["admitted"], installed["problems"]
+        trace = core_runner.session(
+            installed["app"], restore=casedata.restore(database, unit.domain), clock=CLOCK, answer_table=table,
+            question_kinds={f"/data/{name}": name for name in answers},
+        )
+    for form in forms[1:]:
+        [run] = [one for one in trace["runs"] if (step := form_step(one)) and step.get("xmlns") == form.xmlns]
+        assert run["end"] == "submitted", run
+        yield run
+
+
+def _saved_day(unit, core_runner, run, database, key, day):
+    """The day in the submission must agree with local storage, HQ processing and a fresh sync."""
+    submission, tokens = unmarked_submission(run)
+    payload = etree.fromstring(submission)
+    [block] = [case for case in payload.iter(f"{CASE}case") if case.find(f"{CASE}update/{CASE}{key}") is not None]
+    assert block.get("case_id") == HOUSEHOLD
+    assert block.findtext(f"{CASE}update/{CASE}{key}") == day
+    local = form_step(run)["caseDb"]
+    [device] = etree.fromstring(local.encode()).findall(f"case[@case_id='{HOUSEHOLD}']")
+    value = device.findtext(key)
+    assert tokens.get(value, value) == day
+    applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(database, unit.domain))
+    assert applied.refusal is None and set(applied.touched) == {HOUSEHOLD}, applied.refusal
+    server = applied.touched[HOUSEHOLD].case
+    sent, restored, evidence = _fresh_restore(unit, core_runner, server)
+    assert sent.findtext(f"{CASE}update/{CASE}{key}") == restored.findtext(key) == day
+    evidence.update({"submission": submission.decode(), "device": local, "opened": server.opened_on,
+                     "properties": server.case_json})
+    return payload, server, restored, evidence
+
+
+def test_calculated_and_formatted_opening_days_stay_unmarked(hq, core_runner, editor_driver, tmp_path):
+    """Both Save to Case calculations supply an opening day directly, including the ISO text result."""
+    from proof.matrix.variants.questions import MENU_CASE, _block, _with_blocks
+
+    def calculate(_root, form):
+        question, expression = ("note", "today()") if form.id == 1 else ("reason", "format-date(today(), '%Y-%m-%d')")
+        block = _block(
+            "opened", "household", "<update><date_opened/></update>", MENU_CASE,
+            [("update/date_opened", f'calculate="{expression}"')],
+        )
+        return _with_blocks(
+            form.source, [block], data_before=f"<{question} />", binds_before="<itext>", group_after="<h:body>",
+        )
+
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE"})) as (unit, record):
+        author = Authoring(unit, {}, "calculated-opening-days", editor_driver, unit.operation)
+        app_id = _households(author, _source(("note", "Visit note", "string")), _source(("reason", "Reason", "string")))
+        for index in (1, 2):
+            ops.set_form_source(author, app_id, 0, index, calculate, what="calculated opening day")
+
+        def observe(stage):
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            forms = operations.held_app(unit, app_id).get_module(0).forms
+            [calculated, formatted] = _followups(unit, core_runner, built, tmp_path / stage, forms, SEED)
+            evidence = []
+            for run in (calculated, formatted):
+                _, server, _, row = _saved_day(unit, core_runner, run, SEED, "date_opened", DAY)
+                assert server.opened_on == datetime.fromisoformat(f"{DAY}T00:00:00Z")
+                assert server.case_json == {}
+                evidence.append(row)
+            write_evidence(f"calculated-opening-days-{stage}-worker", evidence)
+
+        for doc in _round_trip(author, app_id, "note", observe):
+            writes = [write for form in doc["forms"].values() for operation in form.get("caseOperations", [])
+                      for write in operation.get("writes", []) if write["property"] == "date_opened"]
+            assert sorted(write["value"]["kind"] for write in writes) == ["format-date", "today"]
+            assert all("reservedName" not in write for write in writes), writes
+
+
+def test_preloaded_hidden_clock_and_datetime_question_each_save_their_day(hq, core_runner, editor_driver, tmp_path):
+    """Core applies the opening value before recalculating now(). The other form saves the worker's day."""
+    from corehq.apps.app_manager.models import PreloadAction
+
+    def load_previous(app):
+        app.get_module(0).get_form(1).actions.case_preload = PreloadAction(preload={"/data/seen": "prior_moment"})
+
+    prior = "2023-03-10T15:45:00.000000Z"
+    entered = "2024-09-08T16:12:03.125Z"
+    database = replace(SEED, cases=(replace(SEED.cases[0], properties=(("prior_moment", prior),)),))
+    with hq_check(Configuration()) as (unit, record):
+        author = Authoring(unit, {}, "loaded-clock-days", editor_driver, unit.operation)
+        app_id = _households(
+            author, _source(("note", "Visit note", "string")), _source(("entered", "Visit time", "dateTime")),
+        )
+        ops.set_form_source(author, app_id, 0, 1, _clock("seen"), what="hidden visit clock")
+        for index, question in ((1, "seen"), (2, "entered")):
+            _pages.save_case_actions(author, app_id, 0, index, updates={"seen_on": f"/data/{question}"})
+        _pages.change_app_model(author, app_id, "prior-moment-preload", load_previous)
+
+        def observe(stage):
+            forms = operations.held_app(unit, app_id).get_module(0).forms
+            assert forms[1].actions.case_preload.preload["/data/seen"] == "prior_moment"
+            assert [form.actions.update_case.update["seen_on"].question_path for form in forms[1:]] == [
+                "/data/seen", "/data/entered",
+            ]
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            xml = etree.fromstring(built.files["modules-0/forms-1.xml"])
+            [opening] = xml.xpath("//*[local-name()='setvalue' and @ref='/data/seen']")
+            assert opening.get("event") == "xforms-ready"
+            [bind] = xml.xpath("//*[local-name()='bind' and @nodeset='/data/seen']")
+            assert bind.get("type") == "xsd:dateTime" and bind.get("calculate") == "now()"
+            runs = _followups(unit, core_runner, built, tmp_path / stage, forms, database, entered=entered)
+            evidence = []
+            for run, (field, instant) in zip(runs, (("seen", CLOCK), ("entered", entered)), strict=True):
+                day = instant.split("T", 1)[0]
+                payload, server, restored, row = _saved_day(unit, core_runner, run, database, "seen_on", day)
+                assert datetime.fromisoformat(payload.findtext(f"{{*}}{field}")) == datetime.fromisoformat(instant)
+                assert server.case_json == {"prior_moment": prior, "seen_on": day}
+                assert restored.findtext("prior_moment") == prior
+                evidence.append(row)
+            write_evidence(f"loaded-clock-days-{stage}-worker", evidence)
+
+        for doc in _round_trip(author, app_id, "note", observe, case_management=True):
+            [clock] = [field for field in doc["fields"].values() if field["id"] == "seen"]
+            assert clock["kind"] == "hidden" and clock["answerType"] == "datetime"
+            [opening] = [row for form in doc["forms"].values() for row in form.get("openingAssignments", [])]
+            assert opening["field"] == clock["uuid"] and opening["property"] == "prior_moment"

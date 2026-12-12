@@ -20,21 +20,21 @@ import type { Field } from "./fields";
  * other bind as `DateData` and drops its clock (`Recalculate.java::wrapData`).
  * One writing a date-and-time property gets `xsd:dateTime`. Callers supply
  * the effective catalog and the field's writes
- * (`caseWriteViews.ts::fieldCaseWriteViews`); the first write whose property
- * has an effective type decides.
+ * (`caseWriteViews.ts::fieldCaseWriteViews`). The first write with a typed
+ * destination decides. A marked leaf takes no type from case metadata.
  */
 export function fieldValueType(
 	field: Field,
 	caseTypes: readonly CaseType[],
 	writes: readonly Pick<
 		FieldCaseWriteView,
-		"caseType" | "property" | "fromLinkedRecord"
+		"caseType" | "property" | "fromLinkedRecord" | "savedMetadata"
 	>[],
 ) {
 	if (field.kind !== "hidden") return caseDataTypeForFieldKind(field.kind);
 	if (field.answerType !== undefined) return field.answerType;
 	for (const write of writes) {
-		if (write.fromLinkedRecord) continue;
+		if (write.fromLinkedRecord || write.savedMetadata) continue;
 		const written = caseTypes
 			.find((type) => type.name === write.caseType)
 			?.properties.find(
@@ -60,7 +60,7 @@ export function writesMoment(
 	caseTypes: readonly CaseType[],
 	writes: readonly Pick<
 		FieldCaseWriteView,
-		"caseType" | "property" | "fromLinkedRecord"
+		"caseType" | "property" | "fromLinkedRecord" | "savedMetadata"
 	>[],
 	write: Pick<
 		FieldCaseWriteView,
@@ -69,9 +69,11 @@ export function writesMoment(
 		| "fromLinkedRecord"
 		| "calendarDay"
 		| "untypedAnswer"
+		| "savedMetadata"
 	>,
 ): boolean {
-	if (write.calendarDay || write.untypedAnswer) return false;
+	if (write.calendarDay || write.untypedAnswer || write.savedMetadata)
+		return false;
 	if (fieldValueType(field, caseTypes, writes) !== "datetime") return false;
 	const written = caseTypes
 		.find((type) => type.name === write.caseType)

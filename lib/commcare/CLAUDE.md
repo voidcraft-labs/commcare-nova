@@ -1685,6 +1685,10 @@ untyped leaf keeps the local calendar day in Core, and the Preview submission
 transaction applies the same conversion using the destination type and viewer
 zone. A writer that gives the same property a moment prevents this inference.
 
+A marked Save to Case leaf takes its own submitted scalar. The datetime
+type of the case metadata sharing its name never sends that leaf through
+the instant formatter or gives its source an automatic date and time bind.
+
 A write to an effective datetime property, by the operation's destination type
 after retyping, is an untyped leaf whose calculate is
 `xform/datetimeCaseValue.ts::datetimeCaseValue` of the value: the moment as

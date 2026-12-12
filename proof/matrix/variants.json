@@ -59320,17 +59320,53 @@
 	{
 		"id": "hq-case-management/save-to-case-date-opened-from-a-number-and-text",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/any-other-mixed-writer-pair",
-		"standing": "not-yet",
-		"place": {
-			"kind": "menu",
-			"menu": 0,
-			"name": "Households"
-		},
+		"entry": "questions/savetocase-update-case-id-xpath",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_date_opened_from_a_number_and_text"
-		}
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 1] }, ["members"]],
+				"pointer": "/kind",
+				"value": "int"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/2/writes/0/property",
+				"value": "date_opened"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/2/writes/0/value/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/2/writes/0/reservedName",
+				"value": true
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 2] }, ["visit_note"]],
+				"pointer": "/kind",
+				"value": "text"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 2] }],
+				"pointer": "/caseOperations/3/writes/0/property",
+				"value": "date_opened"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 2] }],
+				"pointer": "/caseOperations/3/writes/0/value/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 2] }],
+				"pointer": "/caseOperations/3/writes/0/reservedName",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/linked-follow-up-of-another-type",

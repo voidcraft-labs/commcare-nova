@@ -71,6 +71,7 @@ import {
 	effectiveCaseTypes,
 	formCaseWriteViews,
 	isCaseScalarTextProperty,
+	isSavedCaseMetadataWrite,
 	isViewAt,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
@@ -1993,6 +1994,7 @@ export function buildCaseOperations(
 						);
 					const savesInstant =
 						calendarDay === undefined &&
+						!isSavedCaseMetadataWrite(write) &&
 						!copiesRestoredCalendarDay(write.value) &&
 						!write.untypedAnswer &&
 						(destination?.data_type === "datetime" ||

@@ -3217,6 +3217,32 @@ export function readBasicActions(
 	});
 }
 
+/** Preloads are read after the actions they share a form with. A
+ * calculated clock a preload sets cannot rely on the implicit day of
+ * a follow-up. Record its projection before constructing the catalog. */
+export function projectLoadedClockDays(
+	form: DraftForm,
+	loaded: (field: DraftField) => boolean,
+): void {
+	const reading = READINGS.get(form);
+	if (reading?.type !== "followup") return;
+	const needsDay = (write: ProposedWrite) =>
+		!write.dayProjection &&
+		write.value.day &&
+		write.value.field.kind === "hidden" &&
+		loaded(write.value.field);
+	if (!reading.operations.some((one) => one.writes.some(needsDay))) return;
+	READINGS.set(form, {
+		...reading,
+		operations: reading.operations.map((one) => ({
+			...one,
+			writes: one.writes.map((write) =>
+				needsDay(write) ? { ...write, dayProjection: true as const } : write,
+			),
+		})),
+	});
+}
+
 /**
  * Names `form`'s Case Management operations past `carried`, the ids the
  * form's Save to Case blocks carry. A block carries its operation's id as its

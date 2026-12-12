@@ -111,6 +111,7 @@ import {
 import {
 	basicCaseReading,
 	ownerQuestionPath,
+	projectLoadedClockDays,
 	readBasicActions,
 	settleDatetimeJoins,
 	settleStraightDays,
@@ -130,7 +131,10 @@ import {
 	readActionCondition,
 	statedBack,
 } from "./conditions";
-import { retainOpeningDestinations } from "./openingAssignments";
+import {
+	hasPendingOpeningAssignment,
+	retainOpeningDestinations,
+} from "./openingAssignments";
 import {
 	afterSyncUnwalked,
 	inWireScopeOrder,
@@ -170,6 +174,9 @@ export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
 			if (form.docType === "Form") {
 				readBasicActions(ctx, module, form);
 				readPreloads(ctx, module, form);
+				projectLoadedClockDays(form, (field) =>
+					hasPendingOpeningAssignment(form, field),
+				);
 			} else readAdvancedActions(ctx, module, form);
 			readSaveToCaseBlocks(ctx, module, form);
 		}

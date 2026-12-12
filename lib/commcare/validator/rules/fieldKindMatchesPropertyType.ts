@@ -50,7 +50,7 @@
  * the write the reading marked (`CaseOperationWrite.reservedName`, set where
  * the write would be refused unmarked, `domain/caseWriteMark.ts::
  * openingDayWriteNeedsMark`) as written, as the write's own slot does
- * (`expression/context.ts::slotContext`, `savedScalar`). The mark is the
+ * (`expression/context.ts::slotContext`, `savedMetadata`). The mark is the
  * document's own fact, never where a publish recorded the change is kept,
  * so the same edit gets the same verdict before and after a publish. CommCare HQ's
  * server parses the value as an ISO 8601 date and refuses the submission
@@ -65,13 +65,9 @@ import {
 	CASE_OPENED_DAY_PROPERTY,
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
-	caseWriteKeyOf,
 	entryCaseWriteViews,
 	type FieldKind,
-	isSavedCaseMetadataWrite,
-	isStandardCaseListProperty,
 	isWritableStandardCaseProperty,
-	sameCaseWriteKey,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -145,19 +141,7 @@ export function fieldKindMatchesPropertyType(
 					);
 					// No agreement with a separate metadata value is required
 					// of a marked leaf, including the recorded opening day.
-					if (
-						view.slot === "write" &&
-						isStandardCaseListProperty(view.property) &&
-						operation?.writes?.some(
-							(write) =>
-								isSavedCaseMetadataWrite(write) &&
-								sameCaseWriteKey(caseWriteKeyOf(write), {
-									property: view.property,
-									...(view.via !== undefined && { via: view.via }),
-								}),
-						)
-					)
-						continue;
+					if (view.savedMetadata) continue;
 					const key = encodeTupleKey(view.caseType, view.property);
 					const bucket = writersByTuple.get(key) ?? [];
 					const severalTypes =
@@ -230,7 +214,11 @@ export function fieldKindMatchesPropertyType(
 				)
 			)
 				continue;
-			expectedTypes.add(expected);
+			expectedTypes.add(
+				declaredType !== undefined && declaredTypeHolds(expected, declaredType)
+					? declaredType
+					: expected,
+			);
 			if (
 				declaredType !== undefined &&
 				!declaredTypeHolds(expected, declaredType) &&

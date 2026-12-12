@@ -1136,8 +1136,10 @@ A change that holds one removes its line.
   `case_id` and `status` leave the standard read types in place.
 - **A Basic close or child update that names a hidden clock directly saves its day.**
   `caseManagement/basicActions.ts` records that projection on each write. Only the plain
-  follow-up can rely on the implicit day of a calculated Hidden Value. The export still
-  names the original question and keeps its date and time bind.
+  follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also
+  loads the clock at form opening, the reader records its day after reading the loads
+  and before inferring property types. The export still names the original question
+  and keeps its date and time bind.
 - **Case changes that share an answer-keyed case ID.** The reader preserves the source
   sequence within each physical scope. A worker's device applies the resulting document order.
   HQ groups the submitted blocks by their case ID and applies the create first. Signed Preview
