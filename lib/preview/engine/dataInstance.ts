@@ -49,6 +49,9 @@ export function answerXPathValue(
 		case "long":
 		case "decimal": {
 			const numeric = Number(raw);
+			// IntegerData and LongData lose the sign before XPath reads the
+			// answer as a double. DecimalData retains it for division.
+			if (numeric === 0 && type !== "decimal") return 0;
 			return Number.isNaN(numeric) ? raw : numeric;
 		}
 		case "boolean":
