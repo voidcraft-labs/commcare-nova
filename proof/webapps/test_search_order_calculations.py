@@ -116,9 +116,15 @@ def test_web_apps_reads_only_the_deferred_sort_keys_needed_to_open_search_result
         journey = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form")]
         if expected is not None:
             journey.extend(steps.arrive(any_screen=True))
-        run = Session(release, editor_driver).run([*journey, steps.SCREEN])
+        journey.append(steps.SCREEN)
+        probe_filter = stage == "source" and loading == "lazy_load" and names == "distinct"
+        if probe_filter:
+            # EntitySortUtil stops reading a row as soon as Name matches.
+            # A miss reaches the hidden sort even though no names tie.
+            journey.extend([*steps.search_list("Clinic"), steps.SCREEN, *steps.search_list("missing"), steps.SCREEN])
+        run = Session(release, editor_driver).run(journey)
         searches = returned_cases(release.hq.searches)
-        replies = [exchange.json() for exchange in run.answered("navigate_menu")]
+        replies = [(exchange.request_json(), exchange.json()) for exchange in run.answered("navigate_menu")]
         evidence(f"order-comparison-{stage}", {
             "loading": loading, "names": names, "label": label, "searches": searches, "replies": replies,
             "screens": run.screens, "errors": run.page_errors, "dialogs": run.dialogs,
@@ -126,21 +132,36 @@ def test_web_apps_reads_only_the_deferred_sort_keys_needed_to_open_search_result
         assert not run.page_errors and not run.dialogs, run.screens
         assert not any(step.get("missed") for step in run.outcomes), run.outcomes
         check_searches(searches, limit=limit)
-        [screen] = run.screens
-        lists = [reply for reply in replies if reply.get("type") == "entities"]
-        errors = [reply for reply in replies if reply.get("status") == "error"]
+        screens = run.screens
+        if probe_filter:
+            *screens, missed = screens
+            [(index, sent, failure)] = [
+                (i, sent, answer) for i, (sent, answer) in enumerate(replies) if answer.get("status") == "error"
+            ]
+            assert sent.get("search_text") == "missing", sent
+            results = [answer for sent, answer in replies
+                       if sent.get("search_text") == "missing" and answer.get("type") == "entities"]
+            _check_negative_wait(results, [failure], missed)
+            # Web Apps navigates back after an error. Check the original
+            # opening and match before any automatic return to that list.
+            replies = replies[:index]
+        lists = [(sent, answer) for sent, answer in replies if answer.get("type") == "entities"]
+        errors = [answer for _, answer in replies if answer.get("status") == "error"]
         if expected is None:
+            [screen] = screens
             _check_negative_wait(lists, errors, screen)
             return
         assert not errors, errors
-        [answer] = lists
-        assert [row["id"] for row in answer["entities"]] == expected, answer
-        rows = screen["list"]["rows"]
-        assert [row["id"] for row in rows] == [f"row-{key}" for key in expected], screen
         visible = {case.case_id: dict(case.properties) for case in database.cases}
-        assert [[cell["text"] for cell in row["cells"]] for row in rows] == [
-            [visible[key]["client_name"], visible[key]["client_code"]] for key in expected
-        ], screen
+        terms = ("", "Clinic") if probe_filter else ("",)
+        for term, (sent, answer), screen in zip(terms, lists, screens, strict=True):
+            assert (sent.get("search_text") or "") == term, sent
+            assert [row["id"] for row in answer["entities"]] == expected, answer
+            rows = screen["list"]["rows"]
+            assert [row["id"] for row in rows] == [f"row-{key}" for key in expected], screen
+            assert [[cell["text"] for cell in row["cells"]] for row in rows] == [
+                [visible[key]["client_name"], visible[key]["client_code"]] for key in expected
+            ], screen
 
     visit_loaded_order(
         document, editor_driver, formplayer_runner, evidence, loading, visit, web=True,

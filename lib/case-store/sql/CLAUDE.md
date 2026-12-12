@@ -453,7 +453,7 @@ where the guard skips it. A term is never shared: it reads a column, a stored
 property bare where its index applies, or a value decided before the query
 runs. A list's sort key's value is a hidden select-list column of the fully
 filtered read, so a value that reads the row, or a device function Postgres
-runs per row, is computed once for each row the list holds and never for a row
+runs per row, is computed once for each row that needs it and never for a row
 a join or filter removes (a held case, a case the restore leaves out) or for a
 list that holds none. A value Postgres folds while it plans (literals and bound
 inputs under immutable operators) is computed then, whatever the list holds,
@@ -477,6 +477,24 @@ holds, and one that fails for a row outside the page cannot fail it. That outer
 statement declares the restore's CTEs; the reads beneath it name them
 (`sortKeys.ts::withoutCtes`), so the closure is computed once. A Preview
 selection takes no display column.
+
+On a deferred Web Apps list, `EntityScreenHelper.initEntities` gives
+`AsyncNodeEntityFactory` no cache to prime. `EntitySorter.compare` stops
+at the first difference. For an independent calculation containing a wait,
+`sortedBy` counts rows tied on all earlier comparison terms, including
+normalized text, numeric conversion and blanks. A singleton needs no first
+comparison. Later keys read their predecessors' projected values before
+grouping or paging, so a tie on another page still needs its calculation.
+Android and ordinary Web Apps lists keep their eager reads.
+
+The quick filter can reach a deferred calculation which comparison skipped,
+including a rule a worker's Sort by choice replaced. In the same snapshot
+`postgres/deferredSortWaits.ts::withDeferredFilterValues` reads just these
+missing values for the authorized page IDs in batches. A draw has a fresh
+seed for that request. Only the negative wait error rolls back to the
+savepoint and splits the batch to identify the affected rows. Each such row
+carries the calculation UUID in `invalidWaits` for the filter to check if a
+term reaches that field. Neither page selection nor its order runs again.
 
 `__tests__/operandBinding.test.ts` holds every date operand, in every
 `format-date` token family, in each filter shape (compared with text and with a

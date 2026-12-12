@@ -338,7 +338,12 @@ export type SortKey = {
 			readonly expression: DomainExpression;
 			/** One independent Default order value shared by all picks and the
 			 * quick filter. Android keeps a draw for the life of a list. */
-			readonly orderCalculation?: { uuid: string; load?: string };
+			readonly orderCalculation?: {
+				uuid: string;
+				load?: string;
+				/** A Web Apps deferred field read only if earlier keys tie. */
+				deferredWait?: true;
+			};
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
@@ -349,8 +354,7 @@ export type SortKey = {
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
-	  } & // RelatedRead. Only the metres key projects a separate value. // A named slot can sort by its kilometres label, already in
-	  (
+	  } & ( // RelatedRead. Only the metres key projects a separate value. // A named slot can sort by its kilometres label, already in
 			| { readonly mode: "display" }
 			| { readonly mode?: "sort"; readonly valueId: string }
 	  ))
@@ -623,6 +627,8 @@ export interface QueryArgs {
 				readonly uuid: string;
 				readonly expression: DomainExpression;
 				readonly deviceText: true;
+				/** Keep an unneeded wait out of the list's display columns. */
+				readonly deferredWait?: true;
 		  }
 	>;
 	/**
@@ -990,6 +996,9 @@ export const ANDROID_CALLOUT_STRENGTH = "android-callout-strength";
 
 export type CaseRowWithCalculated = CaseRow & {
 	readonly calculated: Readonly<Record<string, CalculatedValue>>;
+	/** Independent sorts whose negative wait would fail a quick filter that
+	 * reaches them. A wait required by the order fails the read itself. */
+	readonly invalidWaits?: readonly string[];
 	/** Whether the searching worker's restore holds this row; present only
 	 *  on a read with a `searchPopulation`. */
 	readonly heldOnDevice?: boolean;
