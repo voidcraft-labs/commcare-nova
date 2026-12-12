@@ -867,7 +867,7 @@ def test_callout_session_reachability_uses_the_suite_from_the_variant(loads_sess
         lookup_responses=[{"key": "case"}],
     )
     instance = '<instance id="commcaresession" src="jr://instance/session"/>' if loads_session else ""
-    suite = etree.fromstring(f'''<suite><entry><command id="m0-f1"/>{instance}
+    suite = etree.fromstring(f'''<suite><detail id="m0_case_short"/><entry><command id="m0-f1"/>{instance}
         <session><datum id="case_id" detail-select="m0_case_short"/></session></entry></suite>''')
     key = "schema:Detail.lookup_extras"
     where = "/modules/0/case_details/short/lookup_extras"

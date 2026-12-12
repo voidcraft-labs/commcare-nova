@@ -1200,6 +1200,7 @@ export interface AppDeploymentBaselinesTable {
 	first_publish_changes: JSONColumnType<
 		{
 			readonly ids: readonly string[];
+			readonly lookupSessionMenus?: readonly string[];
 			readonly reviewed?: 1;
 			readonly reviewedInputs?: 1;
 			readonly removedFiles?: readonly string[];

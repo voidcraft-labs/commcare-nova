@@ -132,6 +132,7 @@ import {
 	DeploymentError,
 	deploymentNotFound,
 } from "./errors";
+import { firstPublishApp } from "./firstPublishApp";
 import {
 	type HqMediaPath,
 	type HqMediaRecord,
@@ -5794,7 +5795,11 @@ export async function landedFirstPublish(
 ): Promise<FirstPublishView | null | "unread"> {
 	try {
 		const states = await readFirstPublishStates(scope);
-		return firstPublishOf(view, states.get(view.deployment.id), doc);
+		return firstPublishOf(
+			view,
+			states.get(view.deployment.id),
+			firstPublishApp(doc),
+		);
 	} catch (error) {
 		log.error(
 			"[deployment] first-publish list unavailable after a write landed",

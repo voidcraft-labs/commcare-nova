@@ -47,7 +47,7 @@ const SENTENCE_IDS = FIRST_PUBLISH_CHANGE_IDS.filter(
 
 describe("FIRST_PUBLISH_SENTENCES", () => {
 	it("holds exactly one sentence for each id that has a line of its own", () => {
-		expect(SENTENCE_IDS).toHaveLength(44);
+		expect(SENTENCE_IDS).toHaveLength(45);
 		expect(Object.keys(FIRST_PUBLISH_SENTENCES).sort()).toEqual(
 			[...SENTENCE_IDS].sort(),
 		);
@@ -95,6 +95,22 @@ describe("FIRST_PUBLISH_SAID_BY", () => {
 });
 
 describe("firstPublishLines", () => {
+	it.each(["review", "publish"] as const)(
+		"explains automatic sharing on Android in %s",
+		(surface) => {
+			const lines = firstPublishLines(
+				view(["lookup-session-column-added"]),
+				surface,
+			);
+			expect(lines.workers.lines).toHaveLength(1);
+			const [{ sentence }] = lines.workers.lines;
+			expect(sentence).toContain("hidden column");
+			expect(sentence).toContain("username or ID");
+			expect(sentence).toContain("as soon as the list opens");
+			expect(sentence).toContain("Web Apps skips the lookup");
+		},
+	);
+
 	it("puts every line in its group, in registry order, each with its sentence", () => {
 		const reversed = [...FIRST_PUBLISH_CHANGE_IDS].reverse();
 		const lines = firstPublishLines(view(reversed), "review");

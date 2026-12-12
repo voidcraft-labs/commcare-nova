@@ -136,8 +136,25 @@ export function withoutGeneratedLookupSessionColumns(
 		for (const uuid of dropping.keys())
 			if (!written.has(uuid)) dropping.delete(uuid);
 		if (dropping.size !== count) continue;
-		for (const [uuid, { short, lookupExtrasClaim }] of caseListReadings(ctx)) {
+		const authored = unloadedLookupLists(without, false, lookupSessionBuild);
+		for (const [uuid, list] of caseListReadings(ctx)) {
+			const { short, lookupExtrasClaim, lookupReadsOtherSessionData } = list;
 			if (!lookupExtrasClaim || dropping.has(uuid)) continue;
+			// The source suite may be unavailable. A build needing a new
+			// column or a Web Apps restriction has the same limits on which
+			// worker details the lookup may send as an observed missing session.
+			if (
+				lookupReadsOtherSessionData &&
+				authored.kind === "built" &&
+				authored.unloaded.has(uuid)
+			) {
+				ctx.accounting.findingAt(
+					DETAIL_CLAIMS.lookupUnresolvedSession,
+					short.place,
+					`${short.pointer}/lookup_extras`,
+				);
+				continue;
+			}
 			if (!written.has(uuid)) {
 				// A missing session on a plain list can come in only with
 				// the column. Web Apps ignores the lookup on a custom tile.

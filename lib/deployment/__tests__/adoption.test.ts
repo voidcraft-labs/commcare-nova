@@ -893,6 +893,7 @@ describe("adoptedAppBaselineWrite", () => {
 		expect(
 			firstPublishViewFromStored(stored, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: {
 					runsOnlyOn: undefined,
 					showIncompleteForms: false,

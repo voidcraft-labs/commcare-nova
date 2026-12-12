@@ -56,6 +56,7 @@ function shortOf(body: Record<string, unknown>, menu = 0): Short {
 
 const GENERATED_FIELD =
 	"substr(instance('commcaresession')/session/context/userid, 0, 0)";
+const CONTEXT = "instance('commcaresession')/session/context";
 
 function listOf(doc: BlueprintDoc) {
 	const config = doc.modules[doc.moduleOrder[0] ?? ""]?.caseListConfig;
@@ -213,6 +214,84 @@ describe("the hidden column that loads the session a lookup sends", () => {
 		const emitted = shortOf(exportedBody(read.doc));
 		expect(emitted.lookup_extras).toEqual(shortOf(body).lookup_extras);
 		expect(emitted.columns.at(-1)).toMatchObject({ field: GENERATED_FIELD });
+	});
+
+	it("allows both worker details in the same calculated argument", async () => {
+		const body = exportedBody(app(), {
+			expand: { lookupSessionLists: new Set() },
+		});
+		const value = `concat(${CONTEXT}/username, ' ', ${CONTEXT}/userid)`;
+		shortOf(body).lookup_extras[0].value = value;
+		const read = await readList(body, { suiteDetails: SESSION_LEFT_OUT });
+		expect(read.changes).toHaveLength(1);
+		expect(shortOf(exportedBody(read.doc)).lookup_extras[0].value).toBe(value);
+	});
+
+	it.each([
+		{ list: "plain", values: [`${CONTEXT}/deviceid`] },
+		{
+			list: "plain",
+			values: [
+				`concat(${CONTEXT}/username, concat(' ', ${CONTEXT}/appversion))`,
+			],
+		},
+		{
+			list: "plain",
+			values: [`${CONTEXT}/username`, `${CONTEXT}/deviceid`],
+			held: true,
+		},
+		{
+			list: "plain",
+			values: [`${CONTEXT}/appversion`],
+			noSuite: true,
+		},
+		{ list: "tile", values: [`${CONTEXT}/deviceid`] },
+		{
+			list: "tile",
+			values: [`${CONTEXT}/userid`, `${CONTEXT}/appversion`],
+			held: true,
+			noSuite: true,
+		},
+	])(
+		"keeps other session data refused on an unloaded $list list ($values)",
+		async ({ list, values, held, noSuite }) => {
+			const doc =
+				list === "tile"
+					? app([plainColumn(testUuid("name"), "case_name", "Name", cell)], {
+							tile: true,
+							webAppsOnly: true,
+						})
+					: app();
+			const body = exportedBody(doc, {
+				expand: { lookupSessionLists: new Set() },
+			});
+			const extras = shortOf(body).lookup_extras;
+			extras[0].value = values[0];
+			if (values[1]) extras.splice(1, 0, { key: "more", value: values[1] });
+			const outcome = readHqApp(
+				await inputFor(body, {
+					...(!noSuite && { suiteDetails: SESSION_LEFT_OUT }),
+					...(held && existing(doc)),
+				}),
+			);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "account")
+				throw new Error("The lookup received other session details.");
+			expect(outcome.findings.map((one) => one.code)).toEqual([
+				`${M}lookup-extras-key-value`,
+			]);
+		},
+	);
+
+	it("keeps a calculation when a list column already loads its session", async () => {
+		const body = exportedBody(
+			app([calculatedColumn(testUuid("worker"), "Worker", workerName)]),
+		);
+		const value = `${CONTEXT}/deviceid`;
+		shortOf(body).lookup_extras[0].value = value;
+		const read = await readList(body, { suiteDetails: SESSION_LOADED });
+		expect(read.changes).toEqual([]);
+		expect(shortOf(exportedBody(read.doc)).lookup_extras[0].value).toBe(value);
 	});
 
 	it.each(["first bring-in", "already on Web Apps"])(

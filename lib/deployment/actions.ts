@@ -14,6 +14,7 @@ import {
 	getEntryPointLinkSchema,
 } from "./entryPointTypes";
 import { DeploymentAppDeletedError, DeploymentError } from "./errors";
+import { firstPublishApp } from "./firstPublishApp";
 import { previewDeploymentAnswerFor } from "./previewSpace";
 import { configureProjectSearchDestination } from "./projectSearchDestination";
 import {
@@ -502,7 +503,7 @@ export async function readDeploymentsAction(
 					firstPublish: firstPublishOf(
 						deployment,
 						firstPublishStates.get(deployment.deployment.id),
-						doc,
+						firstPublishApp(doc),
 					),
 				})),
 			),
@@ -881,7 +882,11 @@ async function deploymentFirstPublish(
 	doc: CommittedDoc["doc"],
 ): Promise<FirstPublishView | null> {
 	const states = await readFirstPublishStates(scope);
-	return firstPublishOf(deployment, states.get(deployment.deployment.id), doc);
+	return firstPublishOf(
+		deployment,
+		states.get(deployment.deployment.id),
+		firstPublishApp(doc),
+	);
 }
 
 /** The record `provisionWorkers` reports, which may be absent. */

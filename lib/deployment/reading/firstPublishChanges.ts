@@ -77,6 +77,7 @@ import {
 	FIRST_PUBLISH_PLATFORM,
 	FIRST_PUBLISH_TOUCHES_WORKERS,
 	type FirstPublishChangeId,
+	type FirstPublishToStore,
 	type FirstPublishView,
 } from "@/lib/publish/firstPublishChangeIds";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -1048,22 +1049,30 @@ function sortColumnPlaces(facts: FirstPublishFacts): string[] {
 	return places;
 }
 
-/** The argument list that needs the session and the exact new field.
- * On a plain list each column on Results contributes one short field
- * (`caseListOrderPlan`), including any hidden sort columns the reading
- * created. Detail-only columns contribute none. */
-function lookupSessionColumnPlaces(facts: FirstPublishFacts): string[] {
+/** Resolve the source position once against the reviewed document. The
+ * proof uses that position and a later publish follows the menu UUID. */
+function lookupSessionColumnSites(facts: FirstPublishFacts) {
 	const menus = physicalMenuOrder(facts.doc);
 	return facts.facts.sameStateRewrites.flatMap((record) => {
 		if (record.register !== "lookup-session-column-added") return [];
 		const extras = placeOfStoredPointer(facts.positions, record.path);
-		if (!extras) return [];
+		if (!extras)
+			throw new Error("A lookup session column needs a source list.");
 		const [, menu] = placeSteps(extras);
-		const config = facts.doc.modules[menus[Number(menu)]]?.caseListConfig;
+		const uuid = menus[Number(menu)];
+		const config = facts.doc.modules[uuid]?.caseListConfig;
 		if (!config?.deviceLookup || config.tile !== undefined)
 			throw new Error(
 				"A lookup session column needs a case list without a tile layout.",
 			);
+		return [{ uuid, extras, menu, config }];
+	});
+}
+
+/** Each column on Results contributes one short field, including any
+ * hidden sort columns the reading created. Detail-only columns contribute none. */
+function lookupSessionColumnPlaces(facts: FirstPublishFacts): string[] {
+	return lookupSessionColumnSites(facts).flatMap(({ extras, menu, config }) => {
 		const index = orderedColumns(config, "list").filter(columnOnList).length;
 		return [
 			extras,
@@ -2306,16 +2315,21 @@ export function storedInAList(id: CurrentFirstPublishChangeId): boolean {
  */
 export function firstPublishListToStore(
 	chosen: FirstPublishView,
-	facts: ReadFacts,
-): FirstPublishView {
+	reading: FirstPublishFacts,
+): FirstPublishToStore {
 	const given = new Set(chosen.ids);
 	const ids = CURRENT_FIRST_PUBLISH_CHANGE_IDS.filter((id) => {
 		const recorded = FIRST_PUBLISH_CHANGES[id].recorded;
-		if (recorded !== undefined) return recorded(facts);
+		if (recorded !== undefined) return recorded(reading.facts);
 		return given.has(id) && storedInAList(id);
 	});
 	return {
 		ids,
+		...(ids.includes("lookup-session-column-added") && {
+			lookupSessionMenus: lookupSessionColumnSites(reading).map(
+				({ uuid }) => uuid,
+			),
+		}),
 		touchesWorkers: ids.some((id) => FIRST_PUBLISH_TOUCHES_WORKERS[id]),
 		of: chosen.of,
 	};
@@ -2980,7 +2994,7 @@ export function birthPublishSubjects(
 	facts: FirstPublishFacts,
 	view: FirstPublishView,
 ) {
-	const ids = firstPublishListToStore(view, facts.facts).ids.filter(
+	const ids = firstPublishListToStore(view, facts).ids.filter(
 		(id) =>
 			id !== "forms-and-settings-rewritten" &&
 			id !== "unused-media-entries-removed",

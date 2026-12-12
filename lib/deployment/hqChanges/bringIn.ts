@@ -73,6 +73,7 @@ import {
 	DeploymentEndedError,
 	deploymentNotFound,
 } from "../errors";
+import { firstPublishApp } from "../firstPublishApp";
 import {
 	hqMediaRecordFromObservedFiles,
 	nextHqMediaRecord,
@@ -1106,7 +1107,7 @@ function nextPublishLists(
 			...answeredNow,
 			...(stored.answeredPublishChanges ?? []),
 		]),
-		checked.draft.facts,
+		facts,
 	);
 	return {
 		accepted,
@@ -1219,7 +1220,7 @@ async function deploymentViewOf(
 			return firstPublishOf(
 				deployment,
 				states.get(deployment.deployment.id),
-				doc,
+				firstPublishApp(doc),
 			);
 		}, "first-publish list"),
 	};

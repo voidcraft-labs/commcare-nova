@@ -977,6 +977,16 @@ forms off. When the reading found that a Connect app would turn on Auto
 Capture Location, every surface shows that warning while Connect remains
 enabled. Turning Connect off before publishing leaves the target's setting
 in place. Re-enabling Connect restores the notice from the same reading.
+When the review says a hidden column will load worker details for a case
+lookup, the baseline keeps only the reviewed menu UUIDs for that notice.
+The Publishing card, Publish dialog and MCP use `firstPublishApp.ts` to ask
+the publisher which menus in the current document will receive that column.
+They show the notice while those sets overlap. Removing the lookup or
+loading the session in an ordinary column can clear the notice. Restoring
+the lookup can bring it back. A list that already had the hidden column
+in CommCare HQ cannot keep another list's notice alive. This check runs
+only for a live, reviewed card with the notice. A stored notice missing
+its reviewed menu identities requires another review.
 An earlier adoption may still carry the reviewed `instant-comparison`
 change. New readings keep the incoming operator. When taking later changes,
 check the original and current HQ comparisons against the adopted and

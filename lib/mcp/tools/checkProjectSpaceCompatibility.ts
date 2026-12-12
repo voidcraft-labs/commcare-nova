@@ -13,6 +13,7 @@ import { probeHqProjectSpaceCompatibility } from "@/lib/commcare/client";
 import { decrypt } from "@/lib/commcare/encryption";
 import { projectSpaceCompatibilityProbePlan } from "@/lib/commcare/projectSpaceCompatibility";
 import { resolveHqTarget } from "@/lib/db/settings";
+import { firstPublishApp } from "@/lib/deployment/firstPublishApp";
 import { firstPublishOf, nextPublishAction } from "@/lib/deployment/resources";
 import { projectSpaceConfirmations } from "@/lib/deployment/service";
 import {
@@ -207,7 +208,7 @@ async function nextUploadThere(
 	const view = firstPublishOf(
 		deployment,
 		states.get(deployment.deployment.id),
-		doc,
+		firstPublishApp(doc),
 	);
 	return {
 		firstPublish:

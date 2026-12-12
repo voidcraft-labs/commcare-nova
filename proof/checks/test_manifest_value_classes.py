@@ -10795,14 +10795,29 @@ def _case_list_lookup_shapes():
         return shape("app", app, f"schema:Detail.{key}", f"/case_details/{detail}/{key}",
                      entry_suites=entry_suites, standing=standing)
 
-    def opening(session):
-        return f'''<suite><entry><command id="m0-f0"/>{session}
+    def opening(session, menu=""):
+        return f'''<suite><detail id="m0_case_short"/><entry><command id="m0-f0"/>{session}
             <session><datum id="case_id" detail-select="m0_case_short"/></session>
-            </entry></suite>'''.encode()
+            </entry>{menu}</suite>'''.encode()
 
-    loaded = opening('<instance id="commcaresession" src="jr://instance/session"/>')
+    declaration = '<instance id="commcaresession" src="jr://instance/session"/>'
+    loaded = opening(declaration)
     conflict = opening('<instance id="commcaresession" src="jr://fixture/other"/>')
+    duplicate = opening(declaration * 2)
+    menu = '<menu id="m0"><command id="m0-f0"/>{}</menu>'
+    duplicate_menu = opening(declaration, menu.format(declaration * 2))
+    repeated_route = opening(declaration, menu.format(declaration))
+    other_route = opening("", f'''<menu id="other"><command id="m0-f1"/>{declaration * 2}</menu>''')
+    separate_choices = opening("", f'''<entry><command id="m0-f1"/><session><datum id="other"/></session></entry>
+        <menu id="m0"><command id="m0-f0"/><command id="m0-f1"/>{declaration * 2}</menu>''')
     worker = [{"key": "worker", "value": "instance('commcaresession')/session/context/username"}]
+    context = "instance('commcaresession')/session/context"
+    nested = [{"key": "badge", "value": f"concat({context}/username, ':', substr({context}/userid, 0, 4))"}]
+    identifier = [{"key": "id", "value": f"concat('id:', substr({context}/userid, 0, 4))"}]
+    unsupported = [
+        [*worker, {"key": "badge", "value": f"concat('id:', {context}/{field})"}]
+        for field in ("deviceid", "appversion")
+    ]
 
     dynamic = [{"key": "mode", "value": "properties/mode"}]
     return {
@@ -10880,6 +10895,9 @@ def _case_list_lookup_shapes():
         ),
         "menus-and-case-lists/lookup-extras-key-value": (
             use(refused, "lookup_extras", entry_suites=(conflict,), lookup_extras=worker),
+            use(refused, "lookup_extras", entry_suites=(duplicate, loaded), lookup_extras=nested),
+            use(refused, "lookup_extras", entry_suites=(duplicate_menu,), lookup_extras=worker),
+            *(use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=rows) for rows in unsupported),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
             use(accepted, "lookup_extras", lookup_extras=dynamic),
@@ -10893,6 +10911,18 @@ def _case_list_lookup_shapes():
         ),
         "menus-and-case-lists/lookup-extra-reads-unloaded-session": (
             use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=worker),
+            use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=nested),
+            use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=[*worker, *nested]),
+            use(refused, "lookup_extras", entry_suites=(other_route,), lookup_extras=identifier),
+            use(refused, "lookup_extras", entry_suites=(separate_choices,), lookup_extras=worker),
+            use(accepted, "lookup_extras", entry_suites=(opening("", menu.format(declaration)),),
+                lookup_extras=worker, standing=manifest_usage.HELD),
+            *(use(accepted, "lookup_extras", entry_suites=(opening(""),),
+                  lookup_extras=rows, standing=manifest_usage.HELD_NEW) for rows in unsupported),
+            *(use(accepted, "lookup_extras", entry_suites=(invalid,), lookup_extras=worker,
+                  standing=manifest_usage.HELD_NEW) for invalid in (duplicate, duplicate_menu)),
+            use(accepted, "lookup_extras", entry_suites=(repeated_route,), lookup_extras=nested,
+                standing=manifest_usage.HELD),
             use(refused, "lookup_extras", entry_suites=(opening(""),),
                 case_tile_template="custom", lookup_extras=worker),
             use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=worker, standing=manifest_usage.HELD),

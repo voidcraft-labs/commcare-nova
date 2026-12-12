@@ -146,6 +146,7 @@ import {
 	adoptedAppBaselineWrite,
 	adoptedIdentityRows,
 } from "../../adoption";
+import { firstPublishApp } from "../../firstPublishApp";
 import { hqImportApplication } from "../../importApplication";
 import type { DeploymentTargetKey } from "../../store";
 import { adoptionExportBoundary } from "../adoptionBoundary";
@@ -587,12 +588,13 @@ describe("the register", () => {
 		});
 		expect(android.ids).not.toContain(id);
 		const stored = {
-			...firstPublishListToStore(android, facts.facts),
+			...firstPublishListToStore(android, facts),
 			webAppsOnInHq: true,
 		};
 		expect(
 			firstPublishViewFromStored(stored, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: {
 					runsOnlyOn: "android",
 					showIncompleteForms: false,
@@ -602,6 +604,7 @@ describe("the register", () => {
 		expect(
 			firstPublishViewFromStored(stored, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: {
 					runsOnlyOn: "web-apps",
 					showIncompleteForms: false,
@@ -611,12 +614,14 @@ describe("the register", () => {
 		expect(
 			firstPublishViewFromStored(stored, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: { showIncompleteForms: true },
 			}).ids,
 		).not.toContain(id);
 		expect(
 			firstPublishViewFromStored(stored, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: { showIncompleteForms: false },
 			}).ids,
 		).toContain(id);
@@ -1977,7 +1982,7 @@ describe("over CommCare HQ's retained sources", () => {
 					novaRevision: 1,
 					mediaFiles: {},
 					observedAt: "2026-11-15T00:00:00.000Z",
-					firstPublish: firstPublishListToStore(view, reading.draft.facts),
+					firstPublish: firstPublishListToStore(view, facts),
 				});
 				if (
 					written.firstPublish.kind !== "set" ||
@@ -1986,7 +1991,9 @@ describe("over CommCare HQ's retained sources", () => {
 					throw new Error("The birth stores no list.");
 				const stored = written.firstPublish.list;
 				expect(stored.of).toBe("first-publish");
-				expect(firstPublishViewFromStored(stored, facts.doc)).toEqual(view);
+				expect(
+					firstPublishViewFromStored(stored, firstPublishApp(facts.doc)),
+				).toEqual(view);
 				const moving = new Set<FirstPublishChangeId>([
 					"web-apps-turned-off",
 					"web-apps-turned-on",
@@ -1999,7 +2006,7 @@ describe("over CommCare HQ's retained sources", () => {
 				);
 				for (const runsOnlyOn of ["android", "web-apps", undefined] as const) {
 					const other = firstPublishViewFromStored(stored, {
-						connectRoles: facts.doc.connectRoles,
+						...firstPublishApp(facts.doc),
 						appSettings: { ...facts.doc.appSettings, runsOnlyOn },
 					});
 					expect(other.ids.filter((id) => !moving.has(id))).toEqual(
@@ -2029,6 +2036,7 @@ describe("over CommCare HQ's retained sources", () => {
 		expect(
 			firstPublishViewFromStored(next, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: {
 					runsOnlyOn: undefined,
 					showIncompleteForms: false,
@@ -2042,6 +2050,7 @@ describe("over CommCare HQ's retained sources", () => {
 		expect(
 			firstPublishViewFromStored(next, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: {
 					runsOnlyOn: "android",
 					showIncompleteForms: false,
@@ -2068,7 +2077,7 @@ describe("over CommCare HQ's retained sources", () => {
 		// Web Apps titles a form by its menu entry's text, never by its title.
 		const webApps = firstPublishChangesFor(under("web-apps"));
 		expect(webApps.ids).not.toContain(id);
-		const list = firstPublishListToStore(webApps, recorded.facts);
+		const list = firstPublishListToStore(webApps, recorded);
 		expect(list.ids).toContain(id);
 		// Nova's own export writes the form's name there, so its reading records nothing.
 		const plain = await PAIRS[id].off();
@@ -2092,7 +2101,7 @@ describe("over CommCare HQ's retained sources", () => {
 		const webApps = firstPublishChangesFor(under("web-apps"));
 		expect(webApps.ids).not.toContain(id);
 		// A list stored under Web Apps alone keeps the reading's line, which shows once the app runs on Android.
-		const list = firstPublishListToStore(webApps, recorded.facts);
+		const list = firstPublishListToStore(webApps, recorded);
 		expect(list.ids).toContain(id);
 		const stored = {
 			ids: list.ids,
@@ -2102,6 +2111,7 @@ describe("over CommCare HQ's retained sources", () => {
 		expect(
 			firstPublishViewFromStored(stored, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: {
 					runsOnlyOn: "web-apps",
 					showIncompleteForms: false,
@@ -2111,6 +2121,7 @@ describe("over CommCare HQ's retained sources", () => {
 		expect(
 			firstPublishViewFromStored(stored, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: {
 					runsOnlyOn: "android",
 					showIncompleteForms: false,
@@ -2120,6 +2131,7 @@ describe("over CommCare HQ's retained sources", () => {
 		expect(
 			firstPublishViewFromStored(stored, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: {
 					runsOnlyOn: undefined,
 					showIncompleteForms: false,
@@ -2129,7 +2141,7 @@ describe("over CommCare HQ's retained sources", () => {
 		// A reading that records no such rule stores no line.
 		const plain = await PAIRS[id].off();
 		expect(
-			firstPublishListToStore(firstPublishChangesFor(plain), plain.facts).ids,
+			firstPublishListToStore(firstPublishChangesFor(plain), plain).ids,
 		).not.toContain(id);
 	});
 });
@@ -3775,6 +3787,44 @@ describe("each entry", () => {
 				(record) => record.register === "list-settings-respelled",
 			),
 		).toHaveLength(1);
+	});
+
+	it("stores only the reviewed menu when another list already has its session column", async () => {
+		const doc = lookupSessionApp(undefined, { secondList: true });
+		const reading = await readAs(
+			doc,
+			{ expand: { lookupSessionLists: new Set([doc.moduleOrder[0]]) } },
+			{
+				suiteDetails: new Map<string, ReadonlyMap<string, string | null>>([
+					...SESSION_LOADED,
+					["lookup:m1_case_short", new Map([["commcaresession", null]])],
+				]),
+			},
+		);
+		const facts = factsOf(reading);
+		const rows = adoptedIdentityRows(
+			reading.draft.identities,
+			reading.input.modules,
+		);
+		if (!rows.ok) throw new Error("The reading lost its menu identities.");
+		const view = firstPublishChangesFor(facts);
+		expect(view.ids).toContain("lookup-session-column-added");
+		expect(view).not.toHaveProperty("lookupSessionMenus");
+		const written = adoptedAppBaselineWrite({
+			remoteAppId: REMOTE_APP_ID,
+			source: reading.source,
+			prepared: adoptionExportBoundary(facts.doc, [], [], TARGET),
+			target: TARGET_KEY,
+			identity: targetWireIdentity(rows.rows),
+			novaRevision: 1,
+			mediaFiles: {},
+			observedAt: "2026-11-15T00:00:00.000Z",
+			firstPublish: firstPublishListToStore(view, facts),
+		});
+		expect(written.firstPublish).toMatchObject({
+			kind: "set",
+			list: { lookupSessionMenus: [facts.doc.moduleOrder[1]] },
+		});
 	});
 
 	it("asks again when the lookup's worker detail, recipient, launch setting or menu changes", {
