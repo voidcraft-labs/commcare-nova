@@ -62,16 +62,110 @@ const early = datetimeLiteral("2026-01-15T05:00:00Z");
 const late = datetimeLiteral("2026-01-15T06:00:00Z");
 const badDate = datetimeCoerce(dateCoerce(text("nope")));
 const pending = datetimeCoerce(concat(text("pen"), text("ding")));
-const passThrough = (value: Expression): Expression => ({
+const passThrough = (
+	value: Expression,
+	wait: Expression = term(literal(0)),
+): Expression => ({
 	kind: "call",
 	fn: "sleep",
-	args: [term(literal(0)), value],
+	args: [wait, value],
 });
+
+const local = datetimeCoerce(concat(text("2026-01-15T"), text("05:00:00")));
+const crossing = datetimeCoerce(concat(text("2026-01-15T"), text("01:00:00Z")));
+
+// A typed call prints format-date(coalesce(call, ''), ...). Its bare
+// parser takes an unzoned clock as local. For a zoned clock it keeps the
+// written day even when adjusting the clock crosses midnight.
+export const passedClockFilters = [
+	{ reader: "UTC", utc: "2026-01-15T05:00:00Z", draws: 46 },
+	{ reader: "America/New_York", utc: "2026-01-15T10:00:00Z", draws: 56 },
+	{ reader: "Asia/Kolkata", utc: "2026-01-14T23:30:00Z", draws: 64 },
+	{ reader: "Pacific/Kiritimati", utc: "2026-01-14T15:00:00Z", draws: 56 },
+].flatMap(({ reader, utc, draws }) => {
+	const copied = datetimeLiteral(
+		reader === "America/New_York"
+			? "2026-01-16T01:00:00Z"
+			: "2026-01-15T01:00:00Z",
+	);
+	return [
+		{
+			reader,
+			clock: "fresh local clock",
+			draws,
+			filter: eq(passThrough(local, random), datetimeLiteral(utc)),
+		},
+		{
+			reader,
+			clock: "stable local clock",
+			draws: 0,
+			filter: eq(passThrough(local), datetimeLiteral(utc)),
+		},
+		{
+			reader,
+			clock: "conditional copied day",
+			draws,
+			filter: eq(
+				{
+					kind: "call",
+					fn: "cond",
+					args: [random, crossing, now()],
+				},
+				copied,
+			),
+		},
+	];
+});
+
+/** The 17th draw is in the eager pass. Only the second read supplies
+ * the value that reaches the bare formatter. */
+export function eagerClockFilter(seventeenth: number) {
+	return eq(
+		passThrough(ifExpr(eq(random, literal(seventeenth)), pending, term(early))),
+		early,
+	);
+}
 
 /** Each printed coalesce first evaluates every argument, then reads
  * through the first nonblank argument again. A typed day prints a
  * coalesce of its own inside format-date. */
 export const instantBranchFilters = [
+	{
+		clock: "a bare formatter reads the returned unzoned text as a wall clock",
+		reader: "America/New_York",
+		draws: 1,
+		filter: eq(
+			formatDate(passThrough(local, random), "%H:%M"),
+			literal("05:00"),
+		),
+	},
+	{
+		clock: "a bare formatter retains the day of returned offset text",
+		reader: "America/New_York",
+		draws: 1,
+		filter: eq(
+			formatDate(passThrough(crossing, random), "%Y-%m-%d"),
+			literal("2026-01-15"),
+		),
+	},
+	{
+		clock: "date retains the written day of returned offset text",
+		reader: "America/New_York",
+		draws: 1,
+		filter: eq(
+			formatDate(dateCoerce(passThrough(crossing, random)), "%Y-%m-%d"),
+			literal("2026-01-15"),
+		),
+	},
+	{
+		clock: "a typed conversion guards and then unpacks the returned clock",
+		reader: "America/New_York",
+		draws: 3,
+		filter: eq(
+			formatDate(datetimeCoerce(passThrough(local, random)), "%H:%M"),
+			literal("05:00"),
+		),
+	},
 	{
 		clock: "a pass-through call keeps an unselected fallback as text",
 		draws: 0,
@@ -205,6 +299,13 @@ export const typedClockFilter = gt(
 
 export const failingInstantFilters = [
 	{
+		clock:
+			"a comparison formats the typed fallback during the outer eager pass",
+		invalidText: "pending",
+		draws: 0,
+		filter: eq(coalesce(term(early), passThrough(pending)), early),
+	},
+	{
 		clock: "a pass-through call still evaluates a failing date in its fallback",
 		invalidText: "nope",
 		draws: 0,
@@ -216,6 +317,7 @@ export const failingInstantFilters = [
 	{
 		clock: "the selected text must be a date for format-date",
 		invalidText: "pending",
+		timestampCast: true,
 		draws: 0,
 		filter: eq(
 			formatDate(coalesce(pending, term(early)), "%Y"),

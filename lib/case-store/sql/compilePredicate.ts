@@ -153,8 +153,8 @@ import {
 	canReturnNumericCaseText,
 	caseScalarEquality,
 	compileCaseScalar,
+	compileDeviceInstantComparison,
 	compileDeviceTextExpression,
-	compileDrawnInstantComparison,
 	compileExpression,
 	compileHeldComparison,
 	compileReadingText,
@@ -762,7 +762,7 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
-	const instant = compileDrawnInstantComparison(
+	const instant = compileDeviceInstantComparison(
 		left,
 		"=",
 		right,
@@ -1466,7 +1466,7 @@ function compileOrderedComparison(
 	searchMatch?: "keyword",
 ): Expression<SqlBool> {
 	if (operator !== "=") {
-		const instant = compileDrawnInstantComparison(
+		const instant = compileDeviceInstantComparison(
 			left,
 			operator,
 			right,
