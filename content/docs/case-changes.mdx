@@ -117,9 +117,11 @@ example, an arrival can be recorded as selected shifts or entered as a note.
 The record keeps the selected values in their submitted order or keeps the
 note's text. A full timestamp and a calendar day can also share a property.
 The full timestamp keeps the time and the day keeps the device's local date.
-If a later HQ edit adds a writer that uses an incompatible answer type, Review
-HQ changes can adopt both writers and keep their values as text. The review
-shows the storage type change before you apply it.
+When you review changes from HQ, Nova checks every result a calculation
+can save. For example, one form might record a visit count and another might
+save either a count or “Not applicable.” Nova can keep both as text under
+the same property label. If the storage type changes, the review shows the
+change before you apply it.
 
 If a create uses an existing case ID and skips its owner field, the device
 shows the submitting worker as owner until it syncs. HQ keeps the case’s

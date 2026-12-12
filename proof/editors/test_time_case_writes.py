@@ -693,17 +693,18 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
         observe("later-HQ-edit")
         [compared] = retain.run_bundle([{
             "id": "review-the-new-writer", "mode": "read-back", "input": review_input(tracked),
-            "expected": baseline, "reviewChanges": True,
+            "expected": baseline, "reviewChanges": "commit",
         }])
         assert compared["kind"] == "read" and compared["review"]["kind"] == "changes", compared
         review = compared["review"]
         target = review["target"]
         [joined] = [prop for case_type in target["caseTypes"] if case_type["name"] == "person"
                     for prop in case_type["properties"] if prop["name"] == property_name]
+        # A Whole Number answer cannot save to an explicit text property.
+        # Both questions share text through the types of their submitted answers.
+        assert "data_type" not in joined, joined
+        assert joined["label"] == declaration["label"]
         if change_answer:
-            # The old declaration no longer fits the Whole Number question.
-            # The two writers together still need text for the blue branch.
-            assert "data_type" not in joined, joined
             assert target["formOrder"][menu_uuid] == baseline["formOrder"][menu_uuid]
             assert target["fields"][question["uuid"]]["kind"] == "int"
             basic_form = baseline["formOrder"][menu_uuid][direct]
@@ -711,8 +712,6 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
             assert basic["action"] == "own" and basic["placement"] == {"kind": "basic", "slot": "own"}
             assert [write["property"] for write in basic["writes"]] == ["result"]
             assert basic["writes"] == baseline["forms"][basic_form]["caseOperations"][0]["writes"]
-        else:
-            assert joined.get("data_type") == "text", joined
         if hidden_conditional:
             [hidden] = [field for field in target["fields"].values() if field["id"] == "recorded"]
             assert hidden["calculate"]["kind"] == "if"

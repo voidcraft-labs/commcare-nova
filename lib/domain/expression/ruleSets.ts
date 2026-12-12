@@ -221,6 +221,7 @@ export function accumulateBranchType(
 	errors.push({
 		path: errorPath,
 		code: "branch-values",
+		reason: "branch-comparison",
 		message: `${errorPrefix}; '${describe(candidate)}' is not comparable with the established '${describe(agreed)}'.`,
 	});
 	return agreed;

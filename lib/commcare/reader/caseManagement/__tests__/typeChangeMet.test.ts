@@ -269,13 +269,32 @@ function plainCatalog(catalog: BlueprintDoc["caseTypes"] | null | undefined) {
 describe("a conditional Save to Case write beside a Basic answer", () => {
 	const basic = testUuid("enter-result");
 	const flag = testUuid("result-flag");
-	const conditionalWrite = {
+	const one = testUuid("result-one");
+	const choices = (id: string) => ({
+		kind: "inline" as const,
+		options: ["red", "green"].map((value) => ({
+			uuid: testUuid(`${id}-${value}`),
+			label: proseText(value),
+			value,
+		})),
+	});
+	const conditional = (yes: Expression, no: Expression) => ({
 		property: "result",
-		value: ifExpr(
-			eq(formField(flag), literal("yes")),
-			term(literal(7)),
-			term(literal("blue")),
-		),
+		value: ifExpr(eq(formField(flag), literal("yes")), yes, no),
+	});
+	const choice = term(formField(one));
+	const words = term(literal("blue sky"));
+	const whole = term(literal(7));
+	const fraction = term(literal(6.25));
+	const iso = formatDate(today(), "%Y-%m-%d");
+	const writes = {
+		mixed: conditional(whole, term(literal("blue"))),
+		choiceFirst: conditional(choice, words),
+		wordsFirst: conditional(words, choice),
+		wholeFirst: conditional(whole, fraction),
+		fractionFirst: conditional(fraction, whole),
+		dayFirst: conditional(today(), iso),
+		isoFirst: conditional(iso, today()),
 	};
 	const answerWrite = { property: "result", value: term(formField(COUNT)) };
 	const forms = {
@@ -295,6 +314,7 @@ describe("a conditional Save to Case write beside a Basic answer", () => {
 
 	function households(
 		order: readonly (keyof typeof forms)[],
+		branches: keyof typeof writes,
 		declared: "text" | "int" = "text",
 	) {
 		return buildDoc(
@@ -321,10 +341,19 @@ describe("a conditional Save to Case write beside a Basic answer", () => {
 				],
 			},
 			(doc) => {
-				if (doc.forms[FORM])
+				if (doc.forms[FORM]) {
+					if (branches === "choiceFirst" || branches === "wordsFirst")
+						addFixtureField(doc, FORM, {
+							kind: "single_select",
+							id: "one",
+							uuid: one,
+							label: proseText("One"),
+							optionsSource: choices("one"),
+						});
 					doc.forms[FORM].caseOperations = [
-						later({ caseType: "household", writes: [conditionalWrite] }),
+						later({ caseType: "household", writes: [writes[branches]] }),
 					];
+				}
 				if (doc.forms[basic])
 					doc.forms[basic].caseOperations = [
 						{ ...own, id: "household", writes: [answerWrite] },
@@ -334,22 +363,42 @@ describe("a conditional Save to Case write beside a Basic answer", () => {
 	}
 
 	it.each([
-		[["conditional"], "text", "text"],
-		[["basic"], "int", "int"],
-		[["conditional", "basic"], "int", "text"],
-		[["basic", "conditional"], "int", "text"],
-		[["basic"], "date", "date"],
-		[["conditional", "basic"], "date", "text"],
-		[["basic", "conditional"], "date", "text"],
+		[["conditional"], "mixed", "text", ["text"]],
+		[["basic"], "mixed", "int", ["int"]],
+		[["conditional", "basic"], "mixed", "int", ["text"]],
+		[["basic", "conditional"], "mixed", "int", ["text"]],
+		[["basic"], "mixed", "date", ["date"]],
+		[["conditional", "basic"], "mixed", "date", ["text"]],
+		[["basic", "conditional"], "mixed", "date", ["text"]],
+		// Comparable branches may still need different storage. A single
+		// choice fits a list, but "blue sky" is one text value.
+		[["conditional"], "choiceFirst", "text", ["text"]],
+		[["basic"], "choiceFirst", "multi_select", ["multi_select"]],
+		[["conditional", "basic"], "choiceFirst", "multi_select", ["text"]],
+		[["conditional", "basic"], "wordsFirst", "multi_select", ["text"]],
+		[["conditional", "basic"], "wholeFirst", "int", ["decimal"]],
+		[["conditional", "basic"], "fractionFirst", "int", ["decimal"]],
+		// A day and its ISO spelling both fit a date or plain text.
+		[["conditional", "basic"], "dayFirst", "date", ["date", "text"]],
+		[["conditional", "basic"], "isoFirst", "date", ["date", "text"]],
 	] as const)(
-		"reads %j with a %s answer and keeps the result as %s on republish",
-		async (order, kind, expected) => {
-			const previous = households(order);
+		"reads %j with %s and a %s answer and keeps the type on republish",
+		async (order, branches, kind, expected) => {
+			const previous = households(order, branches);
 			expect(runValidation(previous, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-			// HQ changed only the Basic question. A number or date alone can
-			// replace the old text type, but the other form can still save blue.
+			// Only the Basic question changed in HQ. Its answer has to
+			// share storage with every result of the unchanged calculation.
 			const changed = produce(previous, (draft) => {
-				if (draft.fields[COUNT]) draft.fields[COUNT].kind = kind;
+				if (!draft.fields[COUNT]) return;
+				if (kind === "multi_select")
+					draft.fields[COUNT] = {
+						kind,
+						id: "count",
+						uuid: COUNT,
+						label: proseText("count"),
+						optionsSource: choices("count"),
+					};
+				else draft.fields[COUNT].kind = kind;
 			});
 			async function check(source: BlueprintDoc, held: BlueprintDoc) {
 				const result = await readBack(source, held);
@@ -358,11 +407,15 @@ describe("a conditional Save to Case write beside a Basic answer", () => {
 				expect(result.defects).toEqual([]);
 				const doc = result.draft.doc;
 				expect(doc.formOrder[MODULE]).toEqual(previous.formOrder[MODULE]);
-				expect(
-					effectiveCaseTypes(doc)
-						.find(({ name }) => name === "household")
-						?.properties.find(({ name }) => name === "result")?.data_type,
-				).toBe(expected);
+				const type = effectiveCaseTypes(doc)
+					.find(({ name }) => name === "household")
+					?.properties.find(({ name }) => name === "result")?.data_type;
+				expect(expected).toContain(type);
+				if (previous.fields[one])
+					expect(doc.fields[one]).toMatchObject({
+						kind: "single_select",
+						id: "one",
+					});
 				if (previous.forms[FORM])
 					expect(
 						doc.forms[FORM].caseOperations?.find((op) => op.uuid === LATER),
@@ -370,7 +423,7 @@ describe("a conditional Save to Case write beside a Basic answer", () => {
 						action: "update",
 						target: { kind: "session" },
 						placement: { kind: "save-to-case" },
-						writes: [conditionalWrite],
+						writes: [writes[branches]],
 					});
 				if (previous.forms[basic]) {
 					expect(doc.fields[COUNT]).toMatchObject({ id: "count", kind });
@@ -382,15 +435,16 @@ describe("a conditional Save to Case write beside a Basic answer", () => {
 						},
 					]);
 				}
-				return doc;
+				return { doc, type };
 			}
 			const read = await check(changed, previous);
-			await check(read, read);
+			const reread = await check(read.doc, read.doc);
+			expect(reread.type).toBe(read.type);
 		},
 	);
 
 	it("refuses the text branch on an explicitly declared whole number", () => {
-		const doc = households(["conditional"], "int");
+		const doc = households(["conditional"], "mixed", "int");
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
 			expect.objectContaining({
 				code: "CASE_OPERATION_EXPRESSION_TYPE",

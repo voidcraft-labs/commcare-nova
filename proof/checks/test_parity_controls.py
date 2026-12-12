@@ -875,8 +875,20 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
         assert _whats(parity.join(uses, [*remaining, unkeyed])) == ["entry"]
 
 
-@pytest.mark.parametrize("shape", ["across-forms", "one-form", "earlier-retype"])
-def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(monkeypatch, shape):
+@pytest.mark.parametrize("same_form, changes, paired", [
+    pytest.param(False, [], True, id="across-forms"),
+    pytest.param(True, [], True, id="one-form"),
+    pytest.param(False, [("'member'", None)], False, id="earlier-retype"),
+    pytest.param(False, [("'member'", "false()")], True, id="skipped-retype"),
+    pytest.param(False, [("'member'", "/data/members > 0")], False, id="possible-retype"),
+    pytest.param(False, [("/data/visit_note", None)], False, id="unknown-type"),
+    pytest.param(False, [("'member'", None), ("'household'", None)], True, id="restored"),
+    pytest.param(False, [("/data/visit_note", None), ("concat('house', 'hold')", "true()")], True,
+                 id="restored-after-unknown"),
+    pytest.param(False, [("'member'", None), ("'household'", "false()")], False, id="skipped-restore"),
+    pytest.param(False, [("'member'", None), ("'household'", "/data/members > 0")], False, id="possible-restore"),
+])
+def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(monkeypatch, same_form, changes, paired):
     """Only the two selected-case updates contribute, each under its own primary role."""
     from proof.matrix.variants.questions import MENU_CASE, _block, _with_blocks
 
@@ -895,27 +907,30 @@ def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(monk
                            ("update/last_modified", 'calculate="/data/village_seen"'),
                            ("update/visit-id", 'calculate="/data/district"')]),
     ]
-    if shape == "one-form":
+    if same_form:
         # Put the text first and leave no mixed pair across forms.
         blocks.insert(0, _block("note", "household", "<update><date_opened/></update>", MENU_CASE,
                                 [("update/date_opened", 'calculate="/data/visit_note"')]))
         variant["_attachments"][second] = base["_attachments"][second]
-    elif shape == "earlier-retype":
-        blocks.insert(0, _block("retype", "household", "<update><case_type/></update>", MENU_CASE,
-                                [("update/case_type", 'calculate="\'member\'"')]))
+    for index, (calculate, relevant) in enumerate(changes):
+        attributes = f'calculate="{calculate}"'
+        if relevant is not None:
+            attributes += f' relevant="{relevant}"'
+        blocks.insert(index, _block(f"retype_{index}", "household", "<update><case_type/></update>", MENU_CASE,
+                                    [("update/case_type", attributes)]))
     variant["_attachments"][first] = _with_blocks(
         base["_attachments"][first], blocks, data_before="<members />", binds_before="<itext>", group_after="<h:body>",
     )
-    if shape == "one-form":
+    if same_form:
         xml = etree.fromstring(variant["_attachments"][first].encode())
         [binding] = xml.xpath("//*[@nodeset='/data/members']")
         binding.set("type", "xsd:integer")
         variant["_attachments"][first] = etree.tostring(xml, encoding="unicode")
     uses, differences = parity.variant_differences(base, variant, [], [row["entry"]])
-    if shape == "earlier-retype":
+    if not paired:
         assert uses == differences == []
         return
-    text = ("form:0.1", "note") if shape == "one-form" else ("form:0.2", "opened")
+    text = ("form:0.1", "note") if same_form else ("form:0.2", "opened")
     number = ("form:0.1", "number")
     assert sorted((one.use.artifact, etree.QName(one.use.at.element).localname, one.entries[0].id)
                   for one in uses) == sorted([
