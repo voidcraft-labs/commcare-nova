@@ -205,8 +205,8 @@ export function useFormPaging({
 		readonly from: FormScreenPage | undefined;
 		readonly next: FormScreenPage | undefined;
 	} | null>(null);
-	/* The entry whose opening prompts have been raised, so they open once. */
-	const openingPromptsRaisedRef = useRef<string | undefined>(undefined);
+	/* An entry checks for opening prompts once, even when it has none. */
+	const [openingCheckedFor, setOpeningCheckedFor] = useState<string>();
 
 	const remember = useCallback(
 		(page: FormScreenPage) => {
@@ -471,10 +471,22 @@ export function useFormPaging({
 	);
 	const currentPath = current?.path;
 	const currentPage = current;
-	// The first question is only a navigation target while the opening
-	// invitations are pending. Drawing it would read its choices and label.
+	const requestedPrompt =
+		prompt !== null &&
+		prompt.entryKey === entry.entryKey &&
+		live &&
+		(prompt.from === undefined
+			? index <= 0
+			: current !== undefined && prompt.from.path === current.path)
+			? prompt
+			: null;
+	// A repeat revealed later by an answer is not an opening invitation.
+	// Only the initial check and its queue can defer the first page's reads.
+	const checkOpening =
+		mode === "screens" && openingCheckedFor !== entry.entryKey && index <= 0;
 	const awaitingOpening =
-		activeScreen === undefined && openingPrompts.length > 0;
+		(checkOpening && openingPrompts.length > 0) ||
+		(requestedPrompt !== null && requestedPrompt.from === undefined);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the page is keyed by its path; a new object for the same screen is the same page
 	useEffect(() => {
 		if (
@@ -496,15 +508,9 @@ export function useFormPaging({
 
 	useEffect(() => {
 		const entryKey = entry.entryKey;
-		if (
-			!live ||
-			!entry.ready ||
-			entryKey === undefined ||
-			openingPromptsRaisedRef.current === entryKey ||
-			index > 0
-		)
+		if (!live || !entry.ready || entryKey === undefined || !checkOpening)
 			return;
-		openingPromptsRaisedRef.current = entryKey;
+		setOpeningCheckedFor(entryKey);
 		if (openingPrompts.length > 0)
 			setPrompt({
 				entryKey,
@@ -512,7 +518,14 @@ export function useFormPaging({
 				from: undefined,
 				next: firstPage,
 			});
-	}, [entry.entryKey, entry.ready, firstPage, index, live, openingPrompts]);
+	}, [
+		checkOpening,
+		entry.entryKey,
+		entry.ready,
+		firstPage,
+		live,
+		openingPrompts,
+	]);
 
 	const goNext = useCallback(async () => {
 		if (current === undefined) return;
@@ -670,15 +683,6 @@ export function useFormPaging({
 		],
 	);
 
-	const requestedPrompt =
-		prompt !== null &&
-		prompt.entryKey === entry.entryKey &&
-		live &&
-		(prompt.from === undefined
-			? index <= 0
-			: current !== undefined && prompt.from.path === current.path)
-			? prompt
-			: null;
 	const promptPoint = requestedPrompt?.queue[0];
 	// Prepare only the invitation being shown. A queue can contain later
 	// repeats the worker never reaches, and reading their captions would
@@ -732,13 +736,20 @@ export function useFormPaging({
 
 	const addRepeatEntry = useCallback(async () => {
 		if (openPrompt === null || promptPoint === undefined) return;
-		setPrompt(null);
+		// Hide the invitation, but keep the opening pending until the new
+		// row can supply its first screen. The next question may never open.
+		const adding = openPrompt.from ? null : { ...openPrompt, queue: [] };
+		setPrompt(adding);
 		const entryKey = controller.entryKey;
 		const version = ++navigationVersionRef.current;
-		await controller.addRepeatAsync(
-			promptPoint.repeatUuid,
-			promptPoint.repeatPath,
-		);
+		try {
+			await controller.addRepeatAsync(
+				promptPoint.repeatUuid,
+				promptPoint.repeatPath,
+			);
+		} finally {
+			if (adding) setPrompt((active) => (active === adding ? null : active));
+		}
 		if (!ownsNavigation(entryKey, version)) return;
 		const entryPrefix = `${promptPoint.repeatPath}[${promptPoint.entryCount}]/`;
 		const firstScreen = availablePages(controller.formScreens()).find((page) =>
