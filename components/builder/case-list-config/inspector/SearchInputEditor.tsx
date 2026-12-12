@@ -181,6 +181,7 @@ import {
 } from "@/lib/domain/expression";
 import { languageDisplayLabel } from "@/lib/domain/languageRegistry";
 import {
+	hiddenSearchFieldBlankPickers,
 	hiddenSearchFieldRefusal,
 	parentPathSearchRequestKey,
 	projectSearchOf,
@@ -336,7 +337,8 @@ type TransitionFocus = "binding" | "type" | "match" | "address";
 
 interface PendingInputTransition {
 	readonly source: SearchInputDef;
-	readonly next: SearchInputDef;
+	readonly next: VisibleSearchInputDef;
+	readonly blankPickers?: readonly AddressSearchInput[];
 	readonly focus: TransitionFocus;
 	readonly title: string;
 	readonly description: string;
@@ -445,6 +447,29 @@ function AddressPickerEditor(
 		setPending({ source: input, change: result, title });
 	};
 	const turnedOff = pending?.change.turnedOff ?? [];
+	const confirm = () => {
+		setPending(null);
+		if (!pending || !searchInputsMatch(pending.source, input)) return;
+		// A teammate can edit a receiver or link another one while the dialog
+		// is open. Commit only the change the author actually reviewed.
+		const current = withAddressPickerChange(
+			pending.change.picker,
+			props.siblings,
+		);
+		if (
+			current.turnedOff.length !== turnedOff.length ||
+			current.turnedOff.some(
+				({ row, reason }, index) =>
+					reason !== turnedOff[index].reason ||
+					!searchInputsMatch(row, turnedOff[index].row),
+			)
+		)
+			return;
+		props.onChange(
+			current.picker,
+			current.turnedOff.map(({ row }) => row),
+		);
+	};
 	const names = new Intl.ListFormat("en", {
 		style: "long",
 		type: "conjunction",
@@ -543,21 +568,7 @@ function AddressPickerEditor(
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction
-							variant="destructive"
-							onClick={() => {
-								const confirmed = pending;
-								setPending(null);
-								if (
-									confirmed !== null &&
-									searchInputsMatch(confirmed.source, input)
-								)
-									props.onChange(
-										confirmed.change.picker,
-										confirmed.change.turnedOff.map(({ row }) => row),
-									);
-							}}
-						>
+						<AlertDialogAction variant="destructive" onClick={confirm}>
 							Change
 						</AlertDialogAction>
 					</AlertDialogFooter>
@@ -1626,6 +1637,7 @@ function VisibleSearchInputEditor({
 							setPendingInputTransition({
 								source: value,
 								next,
+								blankPickers: hiddenSearchFieldBlankPickers(next, siblings),
 								focus: "address",
 								title: "Fill this field from the address?",
 								description: [
@@ -2075,12 +2087,25 @@ function VisibleSearchInputEditor({
 							onClick={() => {
 								const pending = pendingInputTransition;
 								setPendingInputTransition(null);
-								if (
-									pending !== null &&
-									searchInputsMatch(pending.source, value)
-								) {
-									onChange(pending.next);
+								if (!pending || !searchInputsMatch(pending.source, value))
+									return;
+								// Linking a receiver can turn off its own blank option only
+								// while the same pickers still supply their blank checkbox.
+								if (pending.blankPickers) {
+									const current = hiddenSearchFieldBlankPickers(
+										pending.next,
+										siblings,
+									);
+									if (
+										current.length !== pending.blankPickers.length ||
+										pending.blankPickers.some(
+											(picker, index) =>
+												!searchInputsMatch(picker, current[index]),
+										)
+									)
+										return;
 								}
+								onChange(pending.next);
 							}}
 						>
 							Change

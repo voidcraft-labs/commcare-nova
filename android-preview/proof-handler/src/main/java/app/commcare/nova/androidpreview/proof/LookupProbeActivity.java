@@ -44,7 +44,16 @@ public final class LookupProbeActivity extends Activity {
                         selected.getString("caseId"), new MatchResult(99, MatchStrength.FIVE_STARS)));
                 response = IdentityResponseBuilder.identificationResponse(matches).build();
             }
-            setResult(Activity.RESULT_OK, response);
+            if (selected.has("cancelReceipt")) {
+                // Return data with the cancellation so accepting the barcode is observable.
+                // A missing or crashed Activity can also look like cancellation to its caller.
+                setResult(Activity.RESULT_CANCELED, response);
+                try (var receipt = openFileOutput("lookup-cancelled.txt", MODE_PRIVATE)) {
+                    receipt.write(selected.getString("cancelReceipt").getBytes(StandardCharsets.UTF_8));
+                }
+            } else {
+                setResult(Activity.RESULT_OK, response);
+            }
         } catch (Exception failure) {
             setResult(Activity.RESULT_CANCELED);
             throw new IllegalStateException("Cannot return the synthetic lookup result", failure);

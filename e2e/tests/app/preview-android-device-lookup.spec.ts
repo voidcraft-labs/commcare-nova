@@ -8,6 +8,7 @@ import {
 	type Page,
 	request,
 } from "@playwright/test";
+import type { AndroidCompanionResult } from "@/lib/preview/engine/androidCompanionProtocol";
 import { ANDROID_DEVICE_LOOKUP } from "../../lib/androidDeviceLookupSeed";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder, reloadPage } from "../../lib/pageLoads";
@@ -48,6 +49,19 @@ async function launchCompanion(href: string, activity: string) {
 async function runExternalAndroidActivity(href: string, payload: object) {
 	await writeCompanionFixture(payload);
 	await launchCompanion(href, "PreviewCalloutActivity");
+}
+
+function waitForCompanionReply(page: Page) {
+	return page.waitForResponse(async (answer) => {
+		if (new URL(answer.url()).pathname !== "/api/android-preview/session")
+			return false;
+		const sent = answer.request().postDataJSON();
+		if (sent?.operation !== "read") return false;
+		expect(answer.status()).toBe(200);
+		const reply = await answer.json();
+		expect(reply.kind).not.toBe("expired");
+		return reply.kind === "ready";
+	});
 }
 
 /** A loopback recording avoids external networks and lets the proof observe the actual player request. */
@@ -118,12 +132,7 @@ test("an Android lookup matches a barcode beyond page one, ranks calculated keys
 		).toHaveCount(0);
 
 		const send = async (
-			result: {
-				kind: "case-list";
-				primary?: string | null;
-				extras?: string[][];
-				matches?: { key: string; strength: string }[];
-			},
+			result: AndroidCompanionResult,
 			nativeFixture: object,
 		) => {
 			await preview
@@ -173,6 +182,29 @@ test("an Android lookup matches a barcode beyond page one, ranks calculated keys
 			},
 			{ barcode: seed.reachedName },
 		);
+		await expect(rows).toHaveCount(1);
+		await expect(rows.first()).toContainText(seed.reachedName);
+
+		// Cancel the second scan with a different, valid barcode still in the
+		// Intent. The first scan's filter must survive until the next success.
+		const cancelled = { kind: "unavailable", reason: "cancelled" } as const;
+		const cancelReceipt = randomBytes(16).toString("hex");
+		const [returned] = await Promise.all([
+			waitForCompanionReply(page),
+			send(cancelled, { cancelReceipt, barcode: "Visit 01" }),
+		]);
+		expect(await returned.json()).toEqual({ kind: "ready", result: cancelled });
+		if (nativeDeviceOrigin) {
+			const { stdout } = await execFile("adb", [
+				"shell",
+				`run-as ${companion}.proof cat files/lookup-cancelled.txt`,
+			]);
+			expect(stdout).toBe(cancelReceipt);
+		}
+		await expect(preview.getByRole("alert")).toHaveCount(0);
+		await expect(
+			preview.getByRole("textbox", { name: "Filter results" }),
+		).toHaveValue(seed.reachedName);
 		await expect(rows).toHaveCount(1);
 		await expect(rows.first()).toContainText(seed.reachedName);
 
@@ -429,16 +461,7 @@ test("the signed Android host plays a grid recording and starts the list compani
 					new URL(answer.url()).pathname === "/api/android-preview/session" &&
 					answer.request().postDataJSON()?.operation === "open",
 			);
-			const handoff = runtime.waitForResponse(async (answer) => {
-				if (new URL(answer.url()).pathname !== "/api/android-preview/session")
-					return false;
-				const sent = answer.request().postDataJSON();
-				if (sent?.operation !== "read") return false;
-				expect(answer.status()).toBe(200);
-				const reply = await answer.json();
-				expect(reply.kind).not.toBe("expired");
-				return reply.kind === "ready";
-			});
+			const handoff = waitForCompanionReply(runtime);
 			const choose = () =>
 				hold
 					? menu.dispatchEvent("pointerup", { button: 0, pointerType: "touch" })
