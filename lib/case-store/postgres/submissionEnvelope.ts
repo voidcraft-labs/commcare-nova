@@ -1191,7 +1191,7 @@ interface EvalRequest {
 	/** A property calculation, including when a later block reads it. */
 	readonly numberCalculation?: ReturnType<typeof propertyNumberCalculation>;
 	/** Keep both readings when another bind can still read the result. */
-	readonly generatedReading?: "binding" | "xpathString";
+	readonly generatedReading?: "binding" | "xpathString" | "shared";
 	readonly keepsCaseLeaf?: boolean;
 	readonly dateTimeBinding?: true;
 }
@@ -1407,10 +1407,11 @@ async function evaluateBatch(
 										{
 											...expressionContextFor(ctx),
 											submissionDateTimeBinding: request.dateTimeBinding,
-											// A trim guard applies replace() before wrapData
-											// can turn numeric NaN into a blank.
+											// A trim guard and a shared group's relevance read
+											// the source before wrapData can blank numeric NaN.
 											deviceCaseCalculation:
-												request.generatedReading === "xpathString"
+												request.generatedReading === "xpathString" ||
+												request.generatedReading === "shared"
 													? true
 													: undefined,
 										},
@@ -1530,7 +1531,12 @@ async function evaluateBatch(
 			let result = record[`e${offset}`];
 			// A direct Hidden Value saved to text supplies its submitted
 			// spelling. Only its verified class can make it a number again.
-			if (reading && typeof result === "string" && result !== "") {
+			if (
+				reading &&
+				reading !== "shared" &&
+				typeof result === "string" &&
+				result !== ""
+			) {
 				const source = caseWriteValueField(request.expression);
 				if (
 					source?.link === false &&
@@ -1542,8 +1548,11 @@ async function evaluateBatch(
 			}
 			if (reading === "xpathString" && typeof result === "number")
 				result = xpathToString(result);
-			else if (reading !== "binding" && isGeneratedScalar(result))
-				result = result[reading ?? "submitted"];
+			else if (isGeneratedScalar(result)) {
+				if (reading === "shared")
+					result = result.xpathString === "NaN" ? Number.NaN : result.submitted;
+				else if (reading !== "binding") result = result[reading ?? "submitted"];
+			}
 			results[start + offset] = result;
 		}
 	}
@@ -4400,7 +4409,9 @@ async function resolveOperationProgram(
 				{
 					generatedReading: fixedTextGuard(instance.envelope, write)
 						? "xpathString"
-						: undefined,
+						: instance.envelope.blankSavesNothing
+							? "shared"
+							: undefined,
 					numberCalculation:
 						captureLink === undefined
 							? propertyNumberCalculation(program, instance.envelope, write)
@@ -4495,7 +4506,10 @@ async function resolveOperationProgram(
 				valueRequests[slotIndex].numberCalculation !== undefined ||
 				(write !== undefined &&
 					sharedAnswerPresent(step, write.property, write.value, value));
-			bag.writes.set(slot.kind.write, { value, present });
+			bag.writes.set(slot.kind.write, {
+				value: step.blankSavesNothing && Number.isNaN(value) ? "" : value,
+				present,
+			});
 		} else if ("link" in slot.kind) bag.links.set(slot.kind.link, value);
 		else bag.guardTypes.set(slot.kind.guard, value);
 	}

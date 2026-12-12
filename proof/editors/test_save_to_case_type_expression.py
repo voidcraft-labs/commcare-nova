@@ -841,6 +841,9 @@ def test_bare_create_name_and_guard_match_the_native_case_writes(
             assert outcomes[" " + "N" * 254 + " "] == {"end": "submission-refused"}, outcomes
 
 
+HIDDEN_FLAG = "if(/data/weight = 1, 1, /data/weight = 2)"
+
+
 def _numeric_writes(text_field):
     text = f"/data/{text_field}"
     return {
@@ -865,6 +868,15 @@ def _numeric_writes(text_field):
         "chosen": f"if(/data/weight = 1, /data/make_case/case/update/converted, {text})",
         "chosen_text": "string(/data/make_case/case/update/chosen)",
         "chosen_test": "cond(/data/make_case/case/update/chosen, 'Yes', 'No')",
+        "flag_amount": "number(/data/age) - 10",
+        "flag_copy": "/data/hidden_flag",
+        "second_copy": "/data/make_case/case/update/flag_copy",
+        "flag_text": "string(/data/make_case/case/update/second_copy)",
+        "flag_match": (
+            "if(/data/make_case/case/update/flag_amount = /data/make_case/case/update/second_copy, "
+            "'same', 'different')"
+        ),
+        "flag_truth": "cond(/data/make_case/case/update/second_copy, 'Yes', 'No')",
         "adjustment": f"-number({text})",
         "held_total": f"{text} + number(/data/hidden_count)",
         "guarded": f"/data/weight + {text}",
@@ -885,6 +897,9 @@ def _numeric_case_source(xmlns):
     data.insert(-1, etree.Element(f"{{{xmlns}}}hidden_count"))
     etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/hidden_count",
                      type="xsd:int", calculate="/data/age + 2")
+    data.insert(-1, etree.Element(f"{{{xmlns}}}hidden_flag"))
+    etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/hidden_flag",
+                     type="xsd:string", calculate=HIDDEN_FLAG)
     [case] = data.xpath("./*[local-name()='make_case']/*[local-name()='case']")
     update = etree.SubElement(case, f"{{{CASE}}}update")
     for key, calculation in _numeric_writes("full_name").items():
@@ -954,6 +969,18 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
         properties["chosen_text"] = converted_text if weight == "1.0" else text
         # A zero number and a Text answer of "0" have different truth values in cond().
         properties["chosen_test"] = "No" if not text or (text == "0" and weight == "1.0") else "Yes"
+        # Recalculate.wrapData keeps BooleanData through both copies. XPathEqExpr compares
+        # true() with the truth of 2, but numeric 1 with its magnitude. Both submit "1".
+        # A false() that became the text "0" would take the wrong branch of cond().
+        flag, spelling, match, truth = {
+            "1.0": ("1", "1", "different", "Yes"),
+            "2.0": ("1", "true", "same", "Yes"),
+        }.get(weight, ("0", "false", "different", "No"))
+        assert root.findtext("{*}hidden_flag") == flag, answers
+        properties.update(
+            flag_amount="2", flag_copy=flag, second_copy=flag,
+            flag_text=spelling, flag_match=match, flag_truth=truth,
+        )
         expected = {key: value for key, value in properties.items() if value is not None}
         assert sorted((leaf.tag, leaf.text or "") for leaf in update) == sorted(
             (f"{{{CASE}}}{key}", value) for key, value in expected.items()
@@ -973,7 +1000,7 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
 def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
     hq, core_runner, editor_driver, tmp_path,
 ):
-    """Keep a calculated case value and its XPath string through publish and a Text question rename."""
+    """Keep number, text and Boolean results through case copies, publish and a Text question rename."""
     from corehq import privileges
     from proof.hq import redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
@@ -1002,6 +1029,8 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
             formulas = _numeric_writes(text_field)
             assert set(formulas) <= held.get_save_to_case_updates()["visit"]
             stored = etree.fromstring(saved.stored_source.encode())
+            [hidden] = stored.xpath("//*[local-name()='bind' and @nodeset='/data/hidden_flag']")
+            assert hidden.get("type") == "xsd:string" and hidden.get("calculate") == HIDDEN_FLAG, (stage, hidden.attrib)
             for key, calculation in formulas.items():
                 path = f"/data/make_case/case/update/{key}"
                 [bind] = stored.xpath("//*[local-name()='bind' and @nodeset=$path]", path=path)
@@ -1074,6 +1103,16 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         assert writes["chosen_text"] == {"kind": "call", "fn": "string", "args": [case_property("chosen")]}
         assert writes["chosen_test"]["fn"] == "cond"
         assert writes["chosen_test"]["args"][0] == case_property("chosen")
+        [flag] = [item for item in doc["fields"].values() if item["id"] == "hidden_flag"]
+        assert flag["kind"] == "hidden" and flag["calculate"]["kind"] == "if"
+        assert flag["calculate"]["then"] == {"kind": "term", "term": {"kind": "literal", "value": 1}}
+        assert flag["calculate"]["else"]["kind"] == "eq"
+        assert writes["flag_copy"] == {"kind": "term", "term": {"kind": "field", "uuid": flag["uuid"]}}
+        assert writes["second_copy"] == case_property("flag_copy")
+        second = case_property("second_copy")
+        assert writes["flag_text"] == {"kind": "call", "fn": "string", "args": [second]}
+        assert writes["flag_match"]["cond"] == {"kind": "eq", "left": case_property("flag_amount"), "right": second}
+        assert writes["flag_truth"]["fn"] == "cond" and writes["flag_truth"]["args"][0] == second
         identity = [
             {"entityKind": "module", "novaEntityUuid": module_uuid, "uniqueId": menu.unique_id, "xmlns": None},
             {"entityKind": "form", "novaEntityUuid": form_uuid, "uniqueId": form.unique_id, "xmlns": form.xmlns},

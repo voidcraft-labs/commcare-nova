@@ -6560,6 +6560,8 @@ describe("engine → builder → executor acceptance", () => {
 
 	const sharedOwn = testUuid("shared-calculation-own");
 	const sharedText = testUuid("shared-calculation-text");
+	const sharedAge = testUuid("shared-calculation-age");
+	const sharedWeight = testUuid("shared-calculation-weight");
 	function sharedCalculationDoc(
 		writes: CaseOperationWrite[],
 		...later: CaseOperation[]
@@ -6572,6 +6574,7 @@ describe("engine → builder → executor acceptance", () => {
 						name: "patient",
 						properties: [
 							{ name: "outcome", label: "Outcome", data_type: "text" },
+							{ name: "ratio", label: "Ratio", data_type: "decimal" },
 						],
 					},
 				],
@@ -6588,7 +6591,11 @@ describe("engine → builder → executor acceptance", () => {
 								uuid: form,
 								name: "Review",
 								type: "followup",
-								fields: [{ uuid: sharedText, kind: "text", id: "text" }],
+								fields: [
+									{ uuid: sharedText, kind: "text", id: "text" },
+									{ uuid: sharedAge, kind: "int", id: "age" },
+									{ uuid: sharedWeight, kind: "decimal", id: "weight" },
+								],
 							},
 						],
 					},
@@ -6653,7 +6660,11 @@ describe("engine → builder → executor acceptance", () => {
 			});
 	});
 
-	async function seedSharedSelection(store: CaseStore, doc: BlueprintDoc) {
+	async function seedSharedSelection(
+		store: CaseStore,
+		doc: BlueprintDoc,
+		properties: Record<string, string | number> = { outcome: "old" },
+	) {
 		await store.applySchemaChange({
 			appId: APP_ID,
 			caseType: "patient",
@@ -6670,36 +6681,65 @@ describe("engine → builder → executor acceptance", () => {
 					case_name: caseId,
 					status: "open",
 					external_id: caseId,
-					properties: { outcome: "old" },
+					properties,
 				},
 			});
 		}
 		return { selected, neighbor };
 	}
 
+	const sharedAnswer = term(formField(sharedText));
+	const sharedWrites = {
+		number: {
+			property: "outcome",
+			value: { kind: "call", fn: "number", args: [sharedAnswer] },
+			condition: neq(sharedAnswer, literal("")),
+		},
+		text: {
+			property: "outcome",
+			value: sharedAnswer,
+			condition: eq(sharedAnswer, literal("approved")),
+		},
+		division: {
+			property: "ratio",
+			value: arith(
+				"div",
+				term(formField(sharedAge)),
+				term(formField(sharedWeight)),
+			),
+			condition: eq(sharedAnswer, literal("approved")),
+		},
+	} satisfies Record<string, CaseOperationWrite>;
+	const priorValues = { outcome: "old", ratio: 3.5 };
+	const clearedRatio = { outcome: "old", ratio: "" };
 	it.each([
-		["number", "", true],
-		["text", "pending", true],
-		["text", "", false],
+		["number", {}, true, priorValues],
+		["text", { text: "pending" }, true, priorValues],
+		["text", {}, false, priorValues],
+		["division", { text: "pending", age: "12", weight: "" }, true, priorValues],
+		["division", { text: "pending", age: "0", weight: "0" }, true, priorValues],
+		[
+			"division",
+			{ text: "approved", age: "12", weight: "" },
+			true,
+			clearedRatio,
+		],
+		[
+			"division",
+			{ text: "approved", age: "0", weight: "0" },
+			true,
+			clearedRatio,
+		],
 	] as const)(
-		"stamps a signed shared update only for a present source when its write condition is false (%s, %j)",
-		async (source, answer, present) => {
-			const text = term(formField(sharedText));
-			const { doc, form } = sharedCalculationDoc([
-				{
-					property: "outcome",
-					value:
-						source === "number"
-							? { kind: "call", fn: "number", args: [text] }
-							: text,
-					condition:
-						source === "number"
-							? neq(text, literal(""))
-							: eq(text, literal("approved")),
-				},
-			]);
+		"stamps a signed shared update only for a present source and applies the leaf condition separately (%s, %j)",
+		async (source, answers, present, properties) => {
+			const { doc, form } = sharedCalculationDoc([sharedWrites[source]]);
 			const store = makeStore(true);
-			const { selected, neighbor } = await seedSharedSelection(store, doc);
+			const { selected, neighbor } = await seedSharedSelection(
+				store,
+				doc,
+				priorValues,
+			);
 			const before = new Date("2024-01-01T00:00:00Z");
 			await sql`
 				UPDATE cases SET opened_on = ${before}, modified_on = ${before}
@@ -6736,7 +6776,8 @@ describe("engine → builder → executor acceptance", () => {
 				complete: true,
 			});
 			const engine = engineFor(doc, form);
-			if (answer) expect(engine.setValue("/data/text", answer)).toBe(true);
+			for (const [id, answer] of Object.entries<string>(answers))
+				if (answer) expect(engine.setValue(`/data/${id}`, answer)).toBe(true);
 			const result = await submitMutation(
 				doc,
 				store,
@@ -6749,8 +6790,9 @@ describe("engine → builder → executor acceptance", () => {
 				await verifyFormOpening(secret, audience, signed),
 			);
 
-			// A blank Text answer omits the group. number(blank) gives NaN,
-			// whose nonempty string keeps the update even without its leaf.
+			// Blank Text omits the group. number(blank), 12 div blank and
+			// 0 div 0 give NaN. Its nonempty string keeps the update, and
+			// only an approved division sends a blank ratio leaf.
 			const patch = result.caseDatabasePatch;
 			expect(patch?.unchangedCaseIds).toBe(present ? undefined : "all");
 			expect(patch?.rows).toHaveLength(selected.length);
@@ -6759,7 +6801,6 @@ describe("engine → builder → executor acceptance", () => {
 				appId: APP_ID,
 				caseType: "patient",
 			});
-			const properties = { outcome: "old" };
 			for (const caseId of selected) {
 				const saved = rows.find((row) => row.case_id === caseId);
 				expect(saved?.properties).toEqual(properties);
@@ -6776,7 +6817,7 @@ describe("engine → builder → executor acceptance", () => {
 			}
 			expect(rows.find((row) => row.case_id === neighbor)).toMatchObject({
 				modified_on: before,
-				properties,
+				properties: priorValues,
 			});
 		},
 	);

@@ -818,7 +818,7 @@ export function canReturnNumericCaseText(
 			if (expr.term.kind === "field") {
 				const held = recordFieldHeld(expr.term, ctx);
 				if (held === "string") return isNumericOperand(expr, ctx);
-				if (held === "boolean") return use === "comparison";
+				if (held === "boolean") return use !== "value";
 				return (
 					use !== "value" &&
 					ctx.reading !== "search" &&
@@ -1147,9 +1147,10 @@ function compileCaseNodeTestValue(
 	// where no branch reads it, and a constant cast in an untaken branch would
 	// fail as Postgres plans the read.
 	if (scalar === "number") {
-		// A comparison can test a blank question. An arithmetic operand
-		// still goes through the declared number's guarded cast.
-		if (comparison && blankAnswer(expr, ctx)) return sql`null::jsonb`;
+		// A blank question has no number to cast. Where the device reads
+		// the source before wrapping, arithmetic converts this blank to NaN.
+		if ((comparison || ctx.deviceCaseCalculation) && blankAnswer(expr, ctx))
+			return sql`null::jsonb`;
 		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
 	}
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;

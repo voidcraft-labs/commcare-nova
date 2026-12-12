@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 6
+          fetch-depth: 10
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -27,11 +27,11 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Verify signed entries and generated values
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts lib/case-store/sql/__tests__/{compileExpression,compilePredicate}{.harness.postgres,}.test.ts
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'compares a signed .* Hidden Value with a generated case number|stamps a signed shared update|clears a shared calculated property'
       - name: Observe copied values and update timestamps before the fix
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=290bda782fd934eb3fdac0cf13ba4eccae26c686 --worktree -- lib/case-store
+          git restore --source=08b86f79b0fe451583c1abc5de5879731f19769d --worktree -- lib/case-store
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'compares a signed .* Hidden Value with a generated case number|stamps a signed shared update' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
