@@ -15,6 +15,7 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
+import { emitNodesetFilter } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { deviceInstantText } from "@/lib/commcare/xpath/wire/instant";
@@ -35,7 +36,11 @@ import { readHqApp } from "../reader";
 import { exportedBody, inputFor } from "../reader/__tests__/novaExport";
 import { sameXPathText } from "../reader/syntaxCompare";
 import { checkCompilerEvidence } from "./compilerEvidence";
-import { typedClockFilter } from "./instantDraws";
+import {
+	instantFilterDoc,
+	instantProofFilters,
+	typedClockFilter,
+} from "./instantDraws";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 import {
 	onlyXml,
@@ -130,6 +135,62 @@ function lastHqShortColumn(doc: BlueprintDoc) {
 
 /** The case property `seen` as a case list column reads it. */
 const SEEN_WIRE = w.context([w.step("seen")]);
+
+// These are the producer's exact documents, including the filters Core
+// should reject only at evaluation. Report the individual input and zone
+// here if a gate or printer change would prevent the native run starting.
+const nativeFilters: { clock: string; filter: Expression }[] = [
+	...instantProofFilters.draws,
+	...instantProofFilters.failingFallbacks,
+	...instantProofFilters.passedClocks.map(({ reader, clock, filter }) => ({
+		clock: `${reader} ${clock}`,
+		filter,
+	})),
+	...Object.entries(instantProofFilters.single).map(([clock, filter]) => ({
+		clock,
+		filter,
+	})),
+];
+it.each(nativeFilters)(
+	"admits and emits the native date filter $clock",
+	({ filter }) => {
+		const doc = instantFilterDoc(filter);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const context = moduleExpressionContexts(
+			doc,
+			doc.moduleOrder[0],
+		)({ slot: "case_list_filter" });
+		const wire = emitNodesetFilter(filter, context);
+		if (!wire)
+			throw new Error("The date and time filter emitted no condition.");
+		expect(
+			serializeWire(wire, { target: "suite" }).text.length,
+		).toBeGreaterThan(0);
+	},
+);
+
+it("refuses a row draw directly in the scalar test of cond", () => {
+	const filter = gt(
+		{
+			kind: "call",
+			fn: "cond",
+			args: [{ kind: "call", fn: "random", args: [] }, now(), now()],
+		},
+		typedClockFilter.right,
+	);
+	const doc = instantFilterDoc(filter);
+	const context = moduleExpressionContexts(
+		doc,
+		doc.moduleOrder[0],
+	)({ slot: "case_list_filter" });
+	expect(checkExpression(filter, context).errors).toContainEqual(
+		expect.objectContaining({
+			code: "arm-unavailable",
+			reason: "call",
+			path: ["left", "call", "args", 0],
+		}),
+	);
+});
 
 it("keeps a conditional clock's Date type from device row admission through both exports", () => {
 	const doc = visitDoc({
