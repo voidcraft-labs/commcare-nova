@@ -241,6 +241,9 @@ export interface TermBindings {
 	 * not. Validated at the compile site, never trusted raw.
 	 */
 	viewerTimeZone?: string;
+	/** DateUtils uses the JVM zone for fractional days. Formplayer's
+	 * JVM stays at UTC while the reader uses the browser's zone. */
+	dayNumberEpoch?: "utc" | "device-zone";
 	/** Confirmed destination clock for search-only reads. */
 	projectTimeZone?: string;
 

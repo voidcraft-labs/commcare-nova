@@ -4,10 +4,12 @@ import {
 	eagerClockFilter,
 	failingInstantFilters,
 	freshClock,
+	freshFraction,
 	instantBranchFilters,
 	instantDrawFilters,
 	mixedClock,
 	passedClockFilters,
+	stableFraction,
 	typedClockFilter,
 } from "@/lib/commcare/__tests__/instantDraws";
 import type { CaseType } from "@/lib/domain";
@@ -99,8 +101,12 @@ async function fixture() {
 		expected: boolean | string,
 		mode: "filter" | "bracket" | "sort" = "filter",
 		viewerTimeZone = "UTC",
+		dayNumberEpoch: "device-zone" | "utc" = "device-zone",
 	) {
-		const context = { ...ctx, bindings: { ...ctx.bindings, viewerTimeZone } };
+		const context = {
+			...ctx,
+			bindings: { ...ctx.bindings, viewerTimeZone, dayNumberEpoch },
+		};
 		const value =
 			mode === "bracket"
 				? compileCaseDatumNodeTest(expr, {
@@ -253,6 +259,63 @@ test("a branch reads a numeric test once and coalesce runs both passes", async (
 	for (const { clock, filter, draws, reader } of instantBranchFilters)
 		await check(clock, filter, draws, true, "bracket", reader);
 	await check("typed clock in UTC", typedClockFilter, 2 * 23, true, "bracket");
+});
+
+test("a New York evening has a fractional day on Android and reaches midnight on Web Apps", async () => {
+	const { check } = await fixture();
+	for (const [epoch, expected] of [
+		["device-zone", true],
+		["utc", false],
+	] as const) {
+		await check(
+			"stable evening",
+			stableFraction,
+			0,
+			expected,
+			"bracket",
+			"America/New_York",
+			epoch,
+		);
+		await check(
+			"fresh evening",
+			freshFraction,
+			12,
+			expected,
+			"bracket",
+			"America/New_York",
+			epoch,
+		);
+	}
+});
+
+test("a stable conversion reads the source once and uses Core's clock for each case", async () => {
+	const { db, ctx } = await fixture();
+	const start = "2026-01-15T";
+	const value = datetimeCoerce(
+		concat(term(literal(start)), term(prop("visit", "raw_text"))),
+	);
+	const formatted = compileExpression(
+		formatDate(dateCoerce(value), "%H:%M:%S.%3"),
+		ctx,
+	);
+	const rows = ["05:00:01.001", "06:00:00+0530"].map((raw_text, index) => ({
+		case_type: "visit",
+		case_id: String(index),
+		properties: { raw_text },
+	}));
+	const query = sql<{ clock: string }>`select ${formatted} as clock
+		from jsonb_populate_recordset(null::cases, ${JSON.stringify(rows)}::jsonb) as c
+		order by c.case_id`;
+	const { sql: statement, parameters } = query.compile(db);
+	expect(
+		statement.split(`'${start}'`).length -
+			1 +
+			parameters.filter((p) => p === start).length,
+	).toBe(1);
+	expect((await query.execute(db)).rows).toEqual([
+		{ clock: "05:00:01.000" },
+		{ clock: "01:00:00.000" },
+	]);
 });
 
 test("a typed call returns its value before the bare formatter reads it", async () => {
