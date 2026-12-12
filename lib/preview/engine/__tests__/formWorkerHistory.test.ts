@@ -1,8 +1,17 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
-import { eq, formField, ifExpr, literal, term } from "@/lib/domain/expression";
+import type { CaseOperation } from "@/lib/domain";
+import {
+	count,
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	term,
+} from "@/lib/domain/expression";
 import type { SubmissionMutation } from "../caseDataBindingTypes";
+import { operationFormFieldRefs } from "../caseOperationInputs";
 import {
 	caseCalculationRoots,
 	decodeWorkerAnswer,
@@ -12,6 +21,49 @@ import {
 } from "../formWorkerHistory";
 import { unpackSubmissionWorkerHistory } from "../workerHistoryArchive";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
+
+it.each(["relative", "absolute"] as const)(
+	"includes a %s candidate read in replay while current() stays in the origin",
+	(spelling) => {
+		const rows = testUuid("rows");
+		const hidden = testUuid("row-hidden");
+		const requested = testUuid("requested");
+		const labels = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: testUuid("save-row"),
+				facet: { role: "property", name: "label" },
+			},
+			spelling: "absolute",
+			filters: [
+				{
+					step: { kind: "field", uuid: rows },
+					where: [
+						eq(
+							{ ...formField(hidden), spelling },
+							{ ...formField(requested), spelling: "current" },
+						),
+					],
+				},
+			],
+		});
+		const operation: CaseOperation = {
+			uuid: testUuid("count-labels"),
+			id: "count_labels",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			writes: [{ property: "matches", value: count(labels) }],
+		};
+		expect(operationFormFieldRefs([operation], undefined, [])).toEqual(
+			new Set([requested]),
+		);
+		expect(operationFormFieldRefs([operation], "all", [])).toEqual(
+			new Set([hidden, requested]),
+		);
+	},
+);
 
 it.each([
 	[1, true],

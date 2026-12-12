@@ -636,6 +636,13 @@ calculations as space-separated text; the term compiler converts that lexical
 value to a JSONB array before SQL evaluation, just as it does visible
 multi-select arrays. Other text bindings remain text.
 
+Inside a filter on a generated case path, a relative field reads the
+candidate row's answer and its verified class. A `current()` field keeps
+the original calculation's answer and class through nested filters
+(`XPathPathExpr.java::evalRaw`). The same Hidden Value can hold a number
+in one row and text in another. Resolve each row's classes against the
+form's declarations independently, including rows without case changes.
+
 An empty temporal operand is SQL NULL before date, datetime, and date-add
 casts, including constant operands in untaken branches. A nonempty malformed
 operand still fails. Submission evaluation attributes SQL temporal format and

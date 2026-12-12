@@ -51,6 +51,7 @@ import {
 	readChosenCaseProperty,
 	restoredPropertyById,
 } from "@/lib/domain/expression/chosenCase";
+import { recordFieldHeld } from "@/lib/domain/expression/context";
 import {
 	fixedDatePattern,
 	INSTANT_TEXT_PATTERN,
@@ -150,6 +151,7 @@ import {
 	compileRestoredCaseLeaf,
 	compileStoredText,
 	compileTerm,
+	formAnswersFor,
 	operandRow,
 	recordQueryContextFor,
 	storedTextDataType,
@@ -812,7 +814,7 @@ export function canReturnNumericCaseText(
 						expr.term.node.facet.role === "property")
 				);
 			if (expr.term.kind === "field") {
-				const held = ctx.formFieldHeld?.get(expr.term.uuid);
+				const held = recordFieldHeld(expr.term, ctx);
 				if (held === "string") return isNumericOperand(expr, ctx);
 				return (
 					use !== "value" &&
@@ -844,10 +846,7 @@ function blankNumberField(
 	ctx: ExpressionCompileContext,
 ) {
 	if (expr.kind !== "term" || expr.term.kind !== "field") return false;
-	const answers =
-		expr.term.spelling === "current"
-			? ctx.bindings.originFormFields
-			: ctx.bindings.formFields;
+	const answers = formAnswersFor(expr.term, ctx.bindings);
 	const value = answers?.get(expr.term.uuid);
 	return value === "" || value === null;
 }
@@ -899,7 +898,7 @@ export function compileCaseScalar(
 	}
 	const held =
 		expr.kind === "term" && expr.term.kind === "field"
-			? ctx.formFieldHeld?.get(expr.term.uuid)
+			? recordFieldHeld(expr.term, ctx)
 			: undefined;
 	if (held === "string")
 		return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
@@ -3181,7 +3180,7 @@ function compileBranchValue(
 		if (type === "int" || type === "decimal") {
 			// An answer arrives as text. Without its own type, Postgres reads
 			// a decimal answer against an integer literal as an integer.
-			if (ctx.bindings.formFields?.get(value.term.uuid) === "")
+			if (formAnswersFor(value.term, ctx.bindings)?.get(value.term.uuid) === "")
 				return eb.cast(eb.val(null), "numeric");
 			return compileCast(value, "numeric", ctx);
 		}

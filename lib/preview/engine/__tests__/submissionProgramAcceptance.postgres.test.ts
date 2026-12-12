@@ -45,6 +45,13 @@ import {
 	UNDER_TEST,
 } from "@/lib/commcare/__tests__/advancedPlacementFixture";
 import { arithmeticFixture } from "@/lib/commcare/__tests__/arithmeticFixture";
+import {
+	childCreate,
+	OP,
+	OWN,
+	own,
+	placementFixture,
+} from "@/lib/commcare/__tests__/placementFixture";
 import { planPlacements } from "@/lib/commcare/placement";
 import { serializeXml } from "@/lib/commcare/serializeXml";
 import { parseXml } from "@/lib/commcare/xmlParse";
@@ -5036,6 +5043,121 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 	it.each([
+		["basic", "always", "  Ada  ", "Ada", 1],
+		["basic", "edit", "  Ada  ", "", 0],
+		["advanced", "edit", "  Ada  ", "", 0],
+		["advanced", "edit", "  Grace  ", "Grace", 1],
+	] as const)(
+		"reads the generated %s rename and child name in Save to Case (%s, %j)",
+		async (carrier, mode, answer, copied, present) => {
+			// A rename is an update property. A new case has a create leaf.
+			const nameOf = (operation: Uuid) =>
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation,
+						facet:
+							operation === OWN
+								? { role: "property", name: "case_name" }
+								: { role: "case-name" },
+					},
+					spelling: "absolute",
+				});
+			const asString = (value: Expression): Expression => ({
+				kind: "call",
+				fn: "string",
+				args: [value],
+			});
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [f({ kind: "text", id: "child_name" })],
+				operations: (type) => [
+					own({
+						name: read("name"),
+						...(mode === "edit" && { nameOnlyIfChanged: true }),
+					}),
+					childCreate("child", type, { name: read("child_name") }),
+					{
+						uuid: OP_ROOT,
+						id: "copy_names",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{ property: "outcome", value: asString(nameOf(OWN)) },
+							{ property: "name_count", value: count(nameOf(OWN)) },
+							{ property: "child_name", value: asString(nameOf(OP("child"))) },
+							{ property: "raw_name", value: read("name") },
+						],
+					},
+				],
+			});
+			if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
+			doc.caseTypes?.[0].properties.push(
+				{ name: "name_count", label: proseText("Renames"), data_type: "int" },
+				{ name: "child_name", label: proseText("Child"), data_type: "text" },
+				{ name: "raw_name", label: proseText("Answer"), data_type: "text" },
+			);
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OWN)?.placement.kind).toBe(carrier);
+			expect(placements.get(OP("child"))?.placement.kind).toBe(carrier);
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "kid",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the follow-up form.");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device: webAppsDevice(), sessionData: entry.data },
+			);
+			engine.setValue("/data/name", answer);
+			engine.setValue("/data/child_name", "  Sam  ");
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: entry.data,
+				complete: true,
+			});
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				case_name: copied || "Ada",
+				properties: {
+					outcome: copied,
+					name_count: present,
+					child_name: "Sam",
+					raw_name: answer,
+				},
+			});
+		},
+	);
+	it.each([
 		["yes", "3.0E9"],
 		["no", "3000000000"],
 	] as const)(
@@ -6241,14 +6363,13 @@ describe("engine → builder → executor acceptance", () => {
 		).toEqual(["open", "open"]);
 	});
 
-	it("clears a shared calculated property and external ID on just the selected cases when number() returns NaN", async () => {
+	const sharedOwn = testUuid("shared-calculation-own");
+	const sharedText = testUuid("shared-calculation-text");
+	function sharedCalculationDoc(
+		writes: CaseOperationWrite[],
+		...later: CaseOperation[]
+	) {
 		const form = testUuid("shared-calculation-form");
-		const text = testUuid("shared-calculation-text");
-		const number: Expression = {
-			kind: "call",
-			fn: "number",
-			args: [term(formField(text))],
-		};
 		const doc = buildDoc(
 			{
 				caseTypes: [
@@ -6272,7 +6393,7 @@ describe("engine → builder → executor acceptance", () => {
 								uuid: form,
 								name: "Review",
 								type: "followup",
-								fields: [{ uuid: text, kind: "text", id: "text" }],
+								fields: [{ uuid: sharedText, kind: "text", id: "text" }],
 							},
 						],
 					},
@@ -6281,18 +6402,72 @@ describe("engine → builder → executor acceptance", () => {
 			(draft) => {
 				draft.appSettings.runsOnlyOn = "web-apps";
 				draft.forms[form].caseOperations = [
-					{
-						uuid: testUuid("shared-calculation-own"),
-						action: "own",
-						id: "patient",
-						writes: [
-							{ property: "outcome", value: number },
-							{ property: "external_id", value: number },
-						],
-					},
+					{ uuid: sharedOwn, action: "own", id: "patient", writes },
+					...later,
 				];
 			},
 		);
+		return { doc, form };
+	}
+
+	it("reads the trimmed shared external ID in a later Save to Case update", async () => {
+		// Both blocks run inside the same selected row. Read that row's
+		// first external_id leaf with string(.../update/external_id[1]).
+		const leaf = {
+			kind: "form-case-effect",
+			operation: sharedOwn,
+			facet: { role: "property", name: "external_id" },
+		} as const;
+		const externalId = term({
+			kind: "form-node",
+			spelling: "absolute",
+			node: leaf,
+			filters: [{ step: leaf, where: [term(literal(1))] }],
+		});
+		const { doc, form } = sharedCalculationDoc(
+			[{ property: "external_id", value: term(formField(sharedText)) }],
+			{
+				uuid: testUuid("copy-shared-id"),
+				id: "copy_id",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "outcome",
+						value: { kind: "call", fn: "string", args: [externalId] },
+					},
+				],
+			},
+		);
+		const engine = engineFor(doc, form);
+		const store = makeStore();
+		await seedSessionCase(store, doc);
+		await seedSecondSessionCase(store);
+		const caseIds = [SESSION_CASE, SECOND_SESSION_CASE];
+		expect(engine.setValue("/data/text", "  A-007  ")).toBe(true);
+		await submitMutation(
+			doc,
+			store,
+			engine.computeSubmissionMutation({ caseIds, entryKey: ENTRY_KEY }),
+		);
+		for (const caseId of caseIds)
+			expect(await loadCase(store, caseId)).toMatchObject({
+				external_id: "A-007",
+				properties: { outcome: "A-007" },
+			});
+	});
+
+	it("clears a shared calculated property and external ID on just the selected cases when number() returns NaN", async () => {
+		const number: Expression = {
+			kind: "call",
+			fn: "number",
+			args: [term(formField(sharedText))],
+		};
+		const { doc, form } = sharedCalculationDoc([
+			{ property: "outcome", value: number },
+			{ property: "external_id", value: number },
+		]);
 		const store = makeStore();
 		await store.applySchemaChange({
 			appId: APP_ID,

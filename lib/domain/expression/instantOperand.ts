@@ -13,7 +13,11 @@
  * a device holds (a form rule set types `if(c, now(), #form/dt)` as nothing,
  * since `now()` is a scalar and the read a node).
  */
-import type { ExpressionContext, TypingContext } from "./context";
+import {
+	type ExpressionContext,
+	recordFieldHeld,
+	type TypingContext,
+} from "./context";
 import { readsSearchRow } from "./csqlPositions";
 import {
 	ANY_TYPE,
@@ -420,7 +424,7 @@ function fieldHeld(
 		return undefined;
 	const held =
 		"bindings" in ctx
-			? ctx.bindings.formFieldHeld.get(expression.term.uuid)
+			? recordFieldHeld(expression.term, ctx.bindings)
 			: ctx.form?.fields.get(expression.term.uuid)?.held;
 	return held === undefined || typeof held === "object" || held === "sequence"
 		? undefined

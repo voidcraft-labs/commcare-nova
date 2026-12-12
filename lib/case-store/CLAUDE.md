@@ -358,6 +358,12 @@ zero. Core's `Recalculate.wrapData` made the quotient an integer before
 when the calculation returned a number. A shared row that only tests the
 string for presence still writes the original value.
 
+When a case name or shared external ID comes from a trimmed question,
+the generated update and any later calculation read the trimmed sibling.
+This also applies to Basic and Advanced case names. The question itself
+keeps the worker's original answer. A native raw name or an unguarded
+shared calculation still reads the original value.
+
 For a several-case form's own arm, the envelope independently drops blank
 shared answers before touching any row (`blankSavesNothing`): normalized blank `case_name` and
 `external_id`, empty text, and an empty multi-select are all no intent. This

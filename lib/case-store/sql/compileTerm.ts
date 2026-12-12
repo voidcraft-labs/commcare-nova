@@ -71,6 +71,7 @@ import {
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type {
 	Expression as DomainExpression,
+	FormFieldRef,
 	RelationPath,
 	Term,
 } from "@/lib/domain/expression/types";
@@ -342,6 +343,8 @@ export interface TermCompileContext {
 	 * held as its type says.
 	 */
 	formFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
+	/** Classes for current() reads of originFormFields in a form bracket. */
+	originFormFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
 	knownInputs?: readonly SearchInputDecl[];
 	/** App organization hierarchy for owner-only location terms. */
 	organizationLevels?: Readonly<Record<string, OrganizationLevel>>;
@@ -399,6 +402,12 @@ export function operandRow(ctx: TermCompileContext): readonly unknown[] {
 	];
 }
 
+export function formAnswersFor(field: FormFieldRef, bindings: TermBindings) {
+	return field.spelling === "current"
+		? bindings.originFormFields
+		: bindings.formFields;
+}
+
 /** SQL has typed runtime bindings and row schemas, without an authored slot. */
 export function recordQueryContextFor(
 	ctx: TermCompileContext,
@@ -423,6 +432,7 @@ export function recordQueryContextFor(
 		...(ctx.formFieldHeld === undefined
 			? {}
 			: { formFieldHeld: ctx.formFieldHeld }),
+		originFormFieldHeld: ctx.originFormFieldHeld,
 		knownInputs: ctx.knownInputs,
 		organizationLevels: ctx.organizationLevels,
 		userPropertySlugs: new Map(
@@ -621,10 +631,7 @@ export function compileTerm(
 							"Only a plain field read, bound to its answer through `TermBindings.formFields`, reaches an operation program.",
 					}),
 				);
-			const answers =
-				term.spelling === "current"
-					? ctx.bindings.originFormFields
-					: ctx.bindings.formFields;
+			const answers = formAnswersFor(term, ctx.bindings);
 			// Hidden calculations retain the instance's lexical text even when
 			// their inferred answer type is multi-select. Use the canonical
 			// semantic type, not the visible question kind, at the SQL boundary.
@@ -2143,11 +2150,12 @@ export function boundComparandValue(
 		case "field":
 			if (
 				term.role !== undefined ||
-				term.spelling !== undefined ||
+				(term.spelling !== undefined &&
+					ctx.bindings.originFormFields === undefined) ||
 				term.filters !== undefined
 			)
 				return undefined;
-			return bound(term.uuid, ctx.bindings.formFields);
+			return bound(term.uuid, formAnswersFor(term, ctx.bindings));
 		default:
 			return undefined;
 	}

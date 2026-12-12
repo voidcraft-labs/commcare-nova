@@ -73,6 +73,7 @@ import {
 	type RecordQueryRowScope,
 	type RowScope,
 	readsProjectSearchResults,
+	recordFieldHeld,
 	searchResultTypesFor,
 	type TypingContext,
 	withFormContextNode,
@@ -5080,7 +5081,7 @@ function inferTerm(
 						"This reads a question that isn't available here. You can choose another question, or remove this reference.",
 					);
 				const data = ctx.bindings.formFieldTypes.get(term.uuid) ?? "text";
-				const held = ctx.bindings.formFieldHeld.get(term.uuid);
+				const held = recordFieldHeld(term, ctx.bindings);
 				return held === undefined ? scalar(data) : scalar(data, held);
 			}
 			const several =

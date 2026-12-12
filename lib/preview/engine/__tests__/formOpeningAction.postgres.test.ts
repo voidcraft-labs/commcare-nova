@@ -4361,6 +4361,108 @@ it.each([
 );
 
 it.each([
+	["blue", "direct save"],
+	["01", "direct save"],
+	["01", "filter only"],
+] as const)(
+	"counts generated case updates with each repeat row's Hidden Value class (1 and %s, %s)",
+	async (text, mode) => {
+		const size = testUuid("visit-count");
+		const repeat = testUuid("visit-rows");
+		const flag = testUuid("visit-flag");
+		const hidden = testUuid("visit-hidden");
+		const save = testUuid("save-label");
+		const direct = mode === "direct save";
+		const candidate = term({ ...formField(hidden), spelling: "relative" });
+		const current = term({ ...formField(hidden), spelling: "current" });
+		const labels = (where: Expression) =>
+			count(
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: save,
+						facet: { role: "property", name: "label" },
+					},
+					spelling: "absolute",
+					filters: [{ step: { kind: "field", uuid: repeat }, where: [where] }],
+				}),
+			);
+		const numericRow = eq(formField(flag), literal("number"));
+		// Both rows update the selected case. Keep each row's count separately
+		// so the second update cannot hide a wrong count in the first.
+		const writes: CaseOperationWrite[] = [
+			{
+				property: "from_number",
+				value: labels(eq(candidate, literal("1"))),
+				condition: numericRow,
+			},
+			{
+				property: "from_text",
+				value: labels(eq(candidate, literal("1"))),
+				condition: eq(formField(flag), literal("text")),
+			},
+			{ property: "padded", value: labels(eq(candidate, literal("01"))) },
+		];
+		if (direct)
+			writes.push(
+				{ property: "matching_origin", value: labels(eq(candidate, current)) },
+				{ property: "origin_is_one", value: labels(eq(current, literal("1"))) },
+			);
+		await checkSignedCaseArithmetic({
+			producer: {
+				uuid: save,
+				id: "save_label",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				forEach: { repeat },
+				writes: [
+					{ property: "label", value: term(formField(direct ? hidden : flag)) },
+				],
+			},
+			fields: [
+				{ kind: "int", id: "size", uuid: size },
+				{
+					kind: "repeat",
+					id: "rows",
+					uuid: repeat,
+					repeat_mode: "count_bound",
+					repeat_count: term(formField(size)),
+					children: [
+						{ kind: "text", id: "flag", uuid: flag },
+						{
+							kind: "hidden",
+							id: "mixed",
+							uuid: hidden,
+							calculate: ifExpr(
+								numericRow,
+								term(literal(1)),
+								term(literal(text)),
+							),
+						},
+					],
+				},
+			],
+			writes,
+			entered: { size: "2", "rows[0]/flag": "number", "rows[1]/flag": "text" },
+			tamper: (answer) =>
+				answer.fieldUuid === size ? { ...answer, value: "1" } : answer,
+			expected: {
+				label: direct ? text : "text",
+				from_number: "1",
+				from_text: "1",
+				padded: text === "01" ? "2" : "1",
+				...(direct && {
+					matching_origin: text === "01" ? "2" : "1",
+					origin_is_one: "0",
+				}),
+			},
+		});
+	},
+);
+
+it.each([
 	["", "blank"],
 	["2", "two"],
 	["3", "other"],
@@ -4503,6 +4605,7 @@ async function checkSignedCaseArithmetic({
 					action: "update",
 					caseType: "patient",
 					target: { kind: "session" },
+					...(producer?.forEach && { forEach: producer.forEach }),
 					writes,
 				},
 			];

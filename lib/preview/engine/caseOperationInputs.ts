@@ -7,12 +7,13 @@ import {
 import type { Term } from "@/lib/domain/expression/types";
 
 /**
- * Every form field the operations bound to ONE multiplicity scope read.
+ * The fields read from one operation scope, or from all rows for replay.
  *
  * Scope binding is the operation's own `forEach.repeat` — an operation with
  * none runs once against the root bag. Only these references compile for that
  * scope, which is what keeps the completeness check from demanding an answer
- * the submission will never read.
+ * the submission will never read. Replay also needs the fields supplied by
+ * candidate rows in path filters, even if no operation reads them directly.
  */
 export function operationFormFieldRefs(
 	operations: readonly CaseOperation[],
@@ -21,7 +22,10 @@ export function operationFormFieldRefs(
 ): ReadonlySet<Uuid> {
 	const refs = new Set<Uuid>();
 	const readAnswers = (node: Expression | Term, inPathFilter = false): void => {
-		if (node.kind === "field" && (!inPathFilter || node.spelling === "current"))
+		if (
+			node.kind === "field" &&
+			(repeatUuid === "all" || !inPathFilter || node.spelling === "current")
+		)
 			refs.add(node.uuid);
 		if (node.kind === "capture-link") refs.add(node.field);
 
