@@ -1594,6 +1594,12 @@ blocks, and keeps physical order within each rank. The database saves the HQ
 result. A signed receipt keeps the device’s values until the next restore,
 including when the physical case ID stays the same and its type changes.
 Save to Case guards and writes through a link keep their own block ranks.
+A Save to Case link can submit an empty ID with an explicit empty calculation
+or without one. Each removes the named index. A saved selector without a
+matching guard removes that index on a lookup miss. A guarded selector stops
+the submission on a miss. The reader accounts for each selector and its
+guard and compares the entire block, including the distinction between an
+empty type on a removal and a missing type attribute.
 A saved guard can calculate a type independently of the case change it checks.
 Its expression retains the identities of the questions it reads and runs at
 the guard’s position. The guard changes the final type used by later case
