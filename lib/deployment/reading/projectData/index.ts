@@ -959,6 +959,20 @@ function tableChoicesUnusable(
 			throw new Error(
 				"A question's choices depend on a lookup index the reading never read. The reading reads the index of every table its project space manages that a choice needs on each platform it judges, a table Nova manages holds its indexes, and the review withdraws the Project's table where it would raise this. Look at projectData/choiceFixtures.ts::readChoiceFixtures and projectData/review.ts::projectDataReview.",
 			);
+		// A row predicate can fail before any label, sort or saved value is
+		// evaluated. The first question's value column need not be involved.
+		if (error.details?.role === "filter") {
+			findings.push(
+				circumstanceFinding(
+					error.code === "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
+						? "table-choice-filter-unverified"
+						: "table-choices-unusable",
+					{ kind: "lookup-table", tag: table.tag },
+					{ name: `${table.tag} (the choice filter)` },
+				),
+			);
+			continue;
+		}
 		const reported = [...lookupLexicalSlots(table)].find(
 			(slot) =>
 				slot.target.columnId === error.details?.columnId &&

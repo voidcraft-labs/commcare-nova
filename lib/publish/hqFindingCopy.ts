@@ -999,7 +999,7 @@ export const CIRCUMSTANCE_COPY: Readonly<
 	"table-choices-unusable": {
 		title: "A lookup table's rows can't be a question's choices",
 		body: "A question takes its choices from the lookup table {name} in {space}. The table may be empty, or the device may be unable to read a row. Each choice needs one label and one saved value. Saved values can’t contain spaces, tabs or line breaks. Each must be unique among the choices shown together.",
-		next: "You can review the filter, choice columns and source rows in CommCare HQ, then check again.",
+		next: "You can review the filter, choice columns, sort order and source rows in CommCare HQ, then check again.",
 	},
 	"no-platform-runs-everything": {
 		title: "No one platform runs this whole app",
