@@ -611,6 +611,115 @@ it.each([
 	},
 );
 
+it.each([
+	["group header", "1"],
+	["repeat header", "1"],
+	["first invitation", "1"],
+	["later invitation", "1"],
+	["unopened invitation", "0"],
+] as const)(
+	"replays the displayed Android %s without reading other captions",
+	async (scenario, expected) => {
+		const container = testUuid("caption-container");
+		const caption = {
+			parts: [
+				{
+					kind: "value" as const,
+					expression: `count(${selected}[flag = 'yes'])`,
+				},
+			],
+		};
+		const children: FieldSpec[] = [{ kind: "text", id: "detail" }];
+		const group = scenario === "group header";
+		const header = group || scenario === "repeat header";
+		const field: FieldSpec = group
+			? {
+					kind: "group",
+					uuid: container,
+					id: "visit",
+					label: caption,
+					children,
+				}
+			: {
+					kind: "repeat",
+					uuid: container,
+					id: "visit",
+					repeat_mode: "user_controlled",
+					label: header ? caption : "Visit",
+					addFirstLabel:
+						scenario === "first invitation"
+							? caption
+							: { parts: [{ kind: "text", text: "First" }] },
+					addLabel: caption,
+					children,
+				};
+		const visit = flagVisit([
+			field,
+			{ kind: "text", id: "note" },
+			{ ...scoreField, calculate: `if(/data/note = 'Visited', ${flags}, 0)` },
+		]);
+		const device = androidDevice();
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				const present = async () => {
+					const [point] = controller.repeatPromptPoints();
+					expect(
+						await controller.presentRepeatPromptAsync(point, () => false),
+					).toBe(false);
+					expect(
+						await controller.presentRepeatPromptAsync(point, () => true),
+					).toBe(true);
+				};
+				if (!group) {
+					if (!header) await present();
+					if (scenario !== "first invitation") {
+						await controller.addRepeatAsync(container);
+						expect(
+							await controller.enterScreenAsync("/data/visit[0]/detail"),
+						).toBe(true);
+						if (scenario === "later invitation") await present();
+					}
+				}
+				const state = controller.store.getState()[container];
+				if (header) expect(state.resolvedLabel).toBe("0");
+				if (scenario === "first invitation")
+					expect(state.resolvedAddFirstLabel).toBe("0");
+				if (scenario === "later invitation")
+					expect(state.resolvedAddLabel).toBe("0");
+				expect(await controller.enterScreenAsync("/data/note")).toBe(true);
+				expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+					true,
+				);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		expect(
+			mutation.operationAnswers?.workerHistory?.actions.filter(
+				({ kind }) => kind === "repeat-prompt-opened",
+			),
+		).toHaveLength(header ? 0 : scenario === "later invitation" ? 2 : 1);
+		expect(
+			mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === score,
+			)?.value,
+		).toBe(expected);
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
+
 it.each(["read", "cancel", "skip", "unvisited"])(
 	"replays Android widget case reads with a %s interaction",
 	async (action) => {

@@ -3767,9 +3767,25 @@ export class EngineController {
 		return this.changeScreen(path, "leave");
 	}
 
+	needsRepeatPromptPresentation(point: RepeatPromptPoint): boolean {
+		return (
+			this.engine?.needsRepeatPromptPresentation(point.repeatPath) ?? false
+		);
+	}
+
+	presentRepeatPromptAsync(
+		point: RepeatPromptPoint,
+		current: () => boolean,
+	): Promise<boolean> {
+		return this.changeScreen(point.repeatPath, { point, current });
+	}
+
 	private async changeScreen(
 		path: string,
-		action: "enter" | "leave",
+		action:
+			| "enter"
+			| "leave"
+			| { point: RepeatPromptPoint; current: () => boolean },
 	): Promise<boolean> {
 		if (this.rebuilding) return false;
 		const engine = this.engine;
@@ -3778,7 +3794,9 @@ export class EngineController {
 		if (!engine || !formUuid || !entryKey) return false;
 		await this.pendingWork;
 		const onScreens = () =>
-			engine.formScreens().some((page) => page.path === path);
+			typeof action === "object"
+				? action.current() && engine.canPresentRepeatPrompt(path, action.point)
+				: engine.formScreens().some((page) => page.path === path);
 		if (
 			engine !== this.engine ||
 			entryKey !== this.currentEntryKey ||
@@ -3793,7 +3811,8 @@ export class EngineController {
 			return true;
 		if (this.xpathRuntime === undefined)
 			return this.contain("repeat-change", formUuid, false, () => {
-				if (action === "enter") engine.enterScreen(path);
+				if (typeof action === "object") engine.presentRepeatPrompt(path);
+				else if (action === "enter") engine.enterScreen(path);
 				else engine.saveScreenAnswers();
 				this.syncAllPathsSelectively();
 				return true;
@@ -3811,7 +3830,10 @@ export class EngineController {
 					signal,
 					true,
 				);
-				if (action === "enter") {
+				if (typeof action === "object") {
+					engine.recordWorkerAction({ kind: "repeat-prompt-opened", path });
+					await engine.presentRepeatPromptAsync(path, evaluate);
+				} else if (action === "enter") {
 					engine.recordWorkerAction({ kind: "screen-opened", path });
 					await engine.enterScreenAsync(path, evaluate);
 				} else if (engine.currentScreenPath() === path) {

@@ -3537,6 +3537,60 @@ export class FormEngine {
 		return this.device.platform === "android" && this.dag.hasCasePresentation;
 	}
 
+	/** A screen shows its controls plus the enclosing group and repeat
+	 * titles in QuestionsView. Control ancestry can differ from the XML
+	 * paths, and only the screen's concrete repeat rows contribute. */
+	private casePresentationPhase(
+		path: string,
+		screen: string | undefined,
+		visible: ReadonlySet<string> | undefined,
+	): EvaluationPhase | undefined {
+		if (!screen || !visible?.has(path)) return;
+		if (this.containsControl(screen, path)) return "presentation";
+		if (!visible.has(screen) || !this.containsControl(path, screen)) return;
+		const field = this.findField(path);
+		if (field?.kind === "group" || field?.kind === "repeat") return "caption";
+	}
+
+	needsRepeatPromptPresentation(path: string): boolean {
+		return this.deferCasePresentation && this.dag.presentsCases(path);
+	}
+
+	canPresentRepeatPrompt(path: string, point?: RepeatPromptPoint): boolean {
+		if (!this.needsRepeatPromptPresentation(path)) return false;
+		const prompt = this.repeatPromptPoints().find(
+			(item) => item.repeatPath === path,
+		);
+		return (
+			!!prompt?.visible &&
+			(!point ||
+				(prompt.repeatUuid === point.repeatUuid &&
+					prompt.entryCount === point.entryCount)) &&
+			this.workerRepeatAccess(path, prompt.repeatUuid, "add") !== false
+		);
+	}
+
+	presentRepeatPrompt(path: string): void {
+		const updates: EngineStoreState = {};
+		this.evaluateAndCollect(path, updates, new Set(), "invitation");
+		if (updates[path]) this.store.setState(updates);
+	}
+
+	async presentRepeatPromptAsync(
+		path: string,
+		evaluate: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		const updates: EngineStoreState = {};
+		await this.evaluateAndCollectAsync(
+			path,
+			updates,
+			evaluate,
+			new Set(),
+			"invitation",
+		);
+		if (updates[path]) this.store.setState(updates);
+	}
+
 	/** FormEntryController skips irrelevant indexes. FormEntryPrompt
 	 * requests itemsets and wording only when the question is drawn. */
 	private screenCaseWork(): ExpressionEvaluationPaths | undefined {
@@ -4463,6 +4517,10 @@ export class FormEngine {
 			}
 			/* The worker moves only to a screen or section the form has as they
 			 * move (`EngineController.enterScreenAsync`, `enterSectionAsync`). */
+			case "repeat-prompt-opened":
+				if (!this.canPresentRepeatPrompt(action.path)) throw invalidAction();
+				await this.presentRepeatPromptAsync(action.path, evaluate);
+				return;
 			case "screen-opened":
 				if (!this.formScreens().some(({ path }) => path === action.path))
 					throw invalidAction();
@@ -4914,16 +4972,13 @@ export class FormEngine {
 			let cleared: string | undefined;
 			for (const path of presentation) {
 				presentation.delete(path);
-				if (
-					defer &&
-					this.dag.presentsCases(path) &&
-					(!screen ||
-						!visible?.has(path) ||
-						!this.containsControl(screen, path))
-				)
-					continue;
+				const phase =
+					defer && this.dag.presentsCases(path)
+						? this.casePresentationPhase(path, screen, visible)
+						: "presentation";
+				if (!phase) continue;
 				const before = state(path)?.value;
-				yield [path, "presentation"];
+				yield [path, phase];
 				if (before !== state(path)?.value) {
 					cleared = path;
 					break;
@@ -5101,6 +5156,33 @@ export class FormEngine {
 			!expressions.some(({ type }) => type === "output")
 			? [...expressions, { type: "output" as const, expr: "" }]
 			: expressions;
+	}
+
+	/** QuestionsView reads long and markdown titles for an ancestor.
+	 * FormEntryCaption.getRepeatText reads the title and just the invitation
+	 * for the current count, falling back to addLabel for the first entry. */
+	private displayedProse(field: Field, path: string, phase: EvaluationPhase) {
+		return (slot: Parameters<typeof fieldProseTemplate>[1]) => {
+			if (
+				field.kind === "repeat" &&
+				(slot === "addFirstLabel" || slot === "addLabel")
+			) {
+				if (phase === "caption") return;
+				if (this.needsRepeatPromptPresentation(path)) {
+					if (field.repeat_mode !== "user_controlled") return;
+					const first =
+						this.instance.getRepeatCount(path) === 0 &&
+						field.addFirstLabel !== undefined;
+					if (slot !== (first ? "addFirstLabel" : "addLabel")) return;
+				}
+			} else if (
+				(phase === "caption" || phase === "invitation") &&
+				slot !== "label" &&
+				slot !== "extended_text"
+			)
+				return;
+			return fieldProseTemplate(field, slot);
+		};
 	}
 
 	/** Expand a template/generic path to every live concrete instance
@@ -5919,12 +6001,13 @@ export class FormEngine {
 				case "output": {
 					const field = this.findField(path);
 					if (field === undefined) break;
+					const template = this.displayedProse(field, path, phase);
 					const resolve = (slot: ProseSlotRef) => async (part: ProseAtomPart) =>
 						xpathToString(
 							await evaluateAsync(this.expressions.prose(part, slot), path),
 						);
 					const nextLabel = await resolveLabelAsync(
-						fieldProseTemplate(field, "label"),
+						template("label"),
 						resolve(fieldProseSlot(field, "label")),
 					);
 					const textForm = this.printDoc.forms[this.inputFormUuid] ?? {};
@@ -5941,17 +6024,17 @@ export class FormEngine {
 						this.device.platform,
 					);
 					const nextHint = await resolveLabelAsync(
-						fieldProseTemplate(field, hintSlot),
+						template(hintSlot),
 						resolve(fieldProseSlot(field, hintSlot)),
 					);
 					const nextHelp = await resolveLabelAsync(
-						fieldProseTemplate(field, helpSlot),
+						template(helpSlot),
 						resolve(fieldProseSlot(field, helpSlot)),
 					);
 					const labelTexts = new Map<LabelTextSlot, string>();
 					for (const slot of LABEL_TEXT_SLOTS) {
 						const text = await resolveLabelAsync(
-							fieldProseTemplate(field, slot),
+							template(slot),
 							resolve(fieldProseSlot(field, slot)),
 						);
 						if (text !== undefined) labelTexts.set(slot, text);
@@ -5962,14 +6045,14 @@ export class FormEngine {
 					const nextAddFirst =
 						field.kind === "repeat"
 							? await resolveLabelAsync(
-									field.addFirstLabel,
+									template("addFirstLabel"),
 									resolve(fieldProseSlot(field, "addFirstLabel")),
 								)
 							: undefined;
 					const nextAdd =
 						field.kind === "repeat"
 							? await resolveLabelAsync(
-									field.addLabel,
+									template("addLabel"),
 									resolve(fieldProseSlot(field, "addLabel")),
 								)
 							: undefined;
@@ -6255,6 +6338,7 @@ export class FormEngine {
 				case "output": {
 					const f = this.findField(path);
 					if (f) {
+						const template = this.displayedProse(f, path, phase);
 						const resolve =
 							(slot: ProseSlotRef) =>
 							(part: ProseAtomPart): string =>
@@ -6262,7 +6346,7 @@ export class FormEngine {
 									evaluate(this.expressions.prose(part, slot), ctx),
 								);
 						const rl = resolveLabel(
-							fieldProseTemplate(f, "label"),
+							template("label"),
 							resolve(fieldProseSlot(f, "label")),
 						);
 						const textForm = this.printDoc.forms[this.inputFormUuid] ?? {};
@@ -6279,30 +6363,27 @@ export class FormEngine {
 							this.device.platform,
 						);
 						const rh = resolveLabel(
-							fieldProseTemplate(f, hintSlot),
+							template(hintSlot),
 							resolve(fieldProseSlot(f, hintSlot)),
 						);
 						const rhelp = resolveLabel(
-							fieldProseTemplate(f, helpSlot),
+							template(helpSlot),
 							resolve(fieldProseSlot(f, helpSlot)),
 						);
 						const rtexts = resolvedLabelTextsOf((slot) =>
-							resolveLabel(
-								fieldProseTemplate(f, slot),
-								resolve(fieldProseSlot(f, slot)),
-							),
+							resolveLabel(template(slot), resolve(fieldProseSlot(f, slot))),
 						);
 						const rfirst =
 							f.kind === "repeat"
 								? resolveLabel(
-										f.addFirstLabel,
+										template("addFirstLabel"),
 										resolve(fieldProseSlot(f, "addFirstLabel")),
 									)
 								: undefined;
 						const radd =
 							f.kind === "repeat"
 								? resolveLabel(
-										f.addLabel,
+										template("addLabel"),
 										resolve(fieldProseSlot(f, "addLabel")),
 									)
 								: undefined;
@@ -8754,11 +8835,17 @@ function readNumericAnswer(
 
 /** A repeat's state carrying exactly the given insert refusal. */
 /** Calculations and relevance, required metadata, then on-demand reads. */
-type EvaluationPhase = "values" | "presentation" | "required";
+type EvaluationPhase =
+	| "values"
+	| "presentation"
+	| "required"
+	| "caption"
+	| "invitation";
 
 function inPhase(type: string, phase: EvaluationPhase): boolean {
 	if (phase === "required") return type === "required";
 	if (phase === "values") return type === "calculate" || type === "relevant";
+	if (phase === "caption" || phase === "invitation") return type === "output";
 	return type === "output" || type === "choices" || type === "validation";
 }
 
