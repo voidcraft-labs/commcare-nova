@@ -854,7 +854,7 @@ def _numeric_writes(text_field):
         "copy_text": "string(/data/make_case/case/update/converted_copy)",
         "converted_text": "string(/data/make_case/case/update/converted)",
         "converted_label": "concat('ID-', /data/make_case/case/update/converted)",
-        "chosen": f"if(/data/weight = 1, ../converted, {text})",
+        "chosen": f"if(/data/weight = 1, /data/make_case/case/update/converted, {text})",
         "chosen_text": "string(/data/make_case/case/update/chosen)",
         "adjustment": f"-number({text})",
         "held_total": f"{text} + number(/data/hidden_count)",
@@ -1009,7 +1009,8 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         [first] = retain.run_bundle([{
             **request, "id": "numeric-case-first", "input": source, "emitApplication": target,
         }])
-        assert first["kind"] == "read", first.get("findings")
+        if first["kind"] != "read":
+            raise AssertionError(first.get("findings"))
         assert first["firstPublish"][0] == "forms-and-settings-rewritten"
         assert first["firstPublishPlaces"][0] == {"id": "forms-and-settings-rewritten", "places": [""]}
         doc = {k: v for k, v in first["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
@@ -1021,12 +1022,12 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         text_term = {"kind": "term", "term": {"kind": "field", "uuid": field["uuid"]}}
         [weight] = [item for item in doc["fields"].values() if item["id"] == "weight"]
 
-        def case_property(name, spelling="absolute"):
+        def case_property(name):
             node = {
                 "kind": "form-case-effect", "operation": operation["uuid"],
                 "facet": {"role": "property", "name": name},
             }
-            return {"kind": "term", "term": {"kind": "form-node", "spelling": spelling, "node": node}}
+            return {"kind": "term", "term": {"kind": "form-node", "spelling": "absolute", "node": node}}
 
         converted_term = case_property("converted")
         assert writes["backwards"]["left"] == text_term
@@ -1044,7 +1045,7 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
                 "left": {"kind": "term", "term": {"kind": "field", "uuid": weight["uuid"]}},
                 "right": {"kind": "term", "term": {"kind": "literal", "value": 1}},
             },
-            "then": case_property("converted", "relative"),
+            "then": converted_term,
             "else": text_term,
         }
         assert writes["chosen_text"] == {"kind": "call", "fn": "string", "args": [case_property("chosen")]}
