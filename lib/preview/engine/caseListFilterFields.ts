@@ -58,6 +58,7 @@ import {
 	mappingPositionText,
 	projectColumnDisplay,
 } from "@/lib/preview/columnDisplay";
+import type { PreviewPlatformRules } from "@/lib/preview/platform";
 import { xpathToString } from "@/lib/preview/xpath/coerce";
 import { XPathDate } from "@/lib/preview/xpath/types";
 import type { AssetMetaRow } from "@/lib/session/store";
@@ -66,12 +67,11 @@ import type {
 	CaseRowWithCalculated,
 } from "./caseDataBindingTypes";
 
-/** One field of a row as the filter reads it: the text it matches, and the
- *  sort text fuzzy search reads, `null` for a field that keeps no sort key. */
-export interface CaseListFilterField {
-	readonly text: string;
-	readonly sortText: string | null;
-}
+/** No sort key means no fuzzy words. A failed sort still supplies its
+ * diagnostic for a direct match, but Android cannot read its words. */
+export type CaseListFilterField =
+	| { readonly text: string; readonly sortText: string | null }
+	| { readonly failedSort: string };
 
 /**
  * The `jr://file/` path a device holds for an image a mapping shows, or
@@ -231,6 +231,7 @@ export function caseListFilterFields(
 	context: ColumnDisplayContext,
 	plan: CaseListOrderPlan | undefined,
 	imageReference: ImageReference,
+	rules: PreviewPlatformRules["listFilter"],
 ): CaseListFilterField[] {
 	const shownText = (column: Column) =>
 		columnDeviceText(column, row, context, imageReference);
@@ -250,6 +251,16 @@ export function caseListFilterFields(
 			!field.hidden || column.kind === "calculated"
 				? shownText(column)
 				: columnRawText(column, row, context.reading);
+		// Only an actual sort expression can throw in AsyncEntity.evaluateSortData.
+		// A failed template alone never leaves missing sort pieces.
+		if (
+			rules.failedSortStopsFuzzyMatch &&
+			field.key !== undefined &&
+			row.androidSearchCellErrors?.includes(column.uuid)
+		) {
+			fields.push({ failedSort: text });
+			continue;
+		}
 		fields.push({
 			text,
 			sortText:

@@ -289,6 +289,9 @@ const english = {
 	dataRefusalMenuTitle: "This menu doesn't open on a phone",
 	dataRefusalSearchTitle: "This search doesn't open on a phone",
 	dataRefusalListTitle: "This case list doesn't open on a phone",
+	dataRefusalFilterTitle: "Android couldn’t filter these results",
+	dataRefusalFilterAnswers:
+		"A column uses a Search answer Android didn’t load. You can change or clear the filter to see the list again.",
 	dataRefusalSubjectForm: "This form reads",
 	dataRefusalSubjectLinks: "This form's links read",
 	dataRefusalSubjectMenu: "This menu reads",
@@ -718,6 +721,9 @@ const spanish: Record<RuntimeMessage, string> = {
 	dataRefusalMenuTitle: "Este menú no se abre en un teléfono",
 	dataRefusalSearchTitle: "Esta búsqueda no se abre en un teléfono",
 	dataRefusalListTitle: "Esta lista de casos no se abre en un teléfono",
+	dataRefusalFilterTitle: "Android no pudo filtrar estos resultados",
+	dataRefusalFilterAnswers:
+		"Una columna usa una respuesta de búsqueda que Android no cargó. Puede cambiar o borrar el filtro para volver a ver la lista.",
 	dataRefusalSubjectForm: "Este formulario lee",
 	dataRefusalSubjectLinks: "Los enlaces de este formulario leen",
 	dataRefusalSubjectMenu: "Este menú lee",
@@ -947,7 +953,8 @@ export type DataRefusalSurface =
 	| PreviewDataRefusalStage
 	| "menu"
 	| "search"
-	| "list";
+	| "list"
+	| "filter";
 
 /** The names a data refusal's copy reads, resolved by the surface showing it. */
 export interface DataRefusalCopyNames {
@@ -966,6 +973,7 @@ const DATA_REFUSAL_TITLE: Readonly<Record<DataRefusalSurface, RuntimeMessage>> =
 		menu: "dataRefusalMenuTitle",
 		search: "dataRefusalSearchTitle",
 		list: "dataRefusalListTitle",
+		filter: "dataRefusalFilterTitle",
 	};
 
 const DATA_REFUSAL_SUBJECT: Readonly<
@@ -976,6 +984,7 @@ const DATA_REFUSAL_SUBJECT: Readonly<
 	menu: "dataRefusalSubjectMenu",
 	search: "dataRefusalSubjectSearch",
 	list: "dataRefusalSubjectList",
+	filter: "dataRefusalSubjectList",
 };
 
 /**
@@ -1071,7 +1080,14 @@ export function dataRefusalCopy(
 		case "search-answers":
 			return { title, body: body("dataRefusalSearchAnswers") };
 		case "search-answers-not-loaded":
-			return { title, body: body("dataRefusalSearchAnswersNotLoaded") };
+			return {
+				title,
+				body: body(
+					surface === "filter"
+						? "dataRefusalFilterAnswers"
+						: "dataRefusalSearchAnswersNotLoaded",
+				),
+			};
 		case "starting-range":
 			return {
 				title,

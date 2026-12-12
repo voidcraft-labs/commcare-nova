@@ -30,6 +30,7 @@ import {
 	type ImageReference,
 	orderTermsTie,
 } from "@/lib/preview/engine/caseListFilterFields";
+import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
 import { filterTerms, rowFilterScore } from "@/lib/preview/listFilterMatch";
 import type { PreviewPlatformRules } from "@/lib/preview/platform";
 import { useDeferredFocus } from "@/lib/ui/hooks/useDeferredFocus";
@@ -86,7 +87,14 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 	const matches = rows.flatMap((row) => {
 		const verdict = rowFilterScore(
 			terms,
-			caseListFilterFields(columns, row, context, plan, options.imageReference),
+			caseListFilterFields(
+				columns,
+				row,
+				context,
+				plan,
+				options.imageReference,
+				options.rules,
+			),
 			options.fuzzy,
 		);
 		return verdict.matches ? [{ row, score: verdict.score }] : [];
@@ -115,6 +123,17 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 	}
 	for (const tied of run.sort(byScore)) ordered.push(tied.row);
 	return ordered;
+}
+
+/** Keep the original page for edits and Clear. A stopped filter has no
+ * rows to count, group, map or choose, even on a partial match. */
+export function readFilteredPage(
+	...args: Parameters<typeof rowsMatchingFilterText>
+) {
+	const read = readPreviewScreen(() => rowsMatchingFilterText(...args));
+	return read.kind === "read"
+		? { rows: read.value, refusal: undefined }
+		: { rows: [], refusal: read.refusal };
 }
 
 /**

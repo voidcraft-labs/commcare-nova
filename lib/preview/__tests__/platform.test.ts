@@ -57,6 +57,7 @@ describe("the list filter and the required mark", () => {
 			terms: "single-spaces",
 			fuzzyOrder: "closest-among-ties",
 			emptyText: "skipped",
+			failedSortStopsFuzzyMatch: false,
 		});
 		expect(previewPlatformRules("web-apps").requiredMark).toBe("always");
 	});
@@ -66,6 +67,7 @@ describe("the list filter and the required mark", () => {
 			terms: "whitespace-runs",
 			fuzzyOrder: "closest-first",
 			emptyText: "runs-once-edited",
+			failedSortStopsFuzzyMatch: true,
 		});
 		expect(previewPlatformRules("android").requiredMark).toBe("by-setting");
 	});
