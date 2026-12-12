@@ -220,7 +220,9 @@ by another answer on that screen and the enclosing group and repeat titles
 that `QuestionsView` displays. The Android Add dialog resolves the title and
 the invitation for the current number of entries (`FormEntryCaption.getRepeatText`).
 Opening a case-backed dialog records its repeat path for replay even when the
-worker declines. Other dialogs in the queue wait until they open.
+worker declines. Other dialogs in the queue and the following question wait
+until they open, including on the first page (`FormEntryActivityUIController`,
+`EVENT_PROMPT_NEW_REPEAT`).
 When a choice list removes an answer,
 its dependent calculations settle before the next list decides whether to
 keep its own answer. Signed replay evaluates each selected row's label,

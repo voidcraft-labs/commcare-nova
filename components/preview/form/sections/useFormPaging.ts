@@ -267,14 +267,6 @@ export function useFormPaging({
 		[controller, mode],
 	);
 
-	const currentPath = current?.path;
-	const currentPage = current;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the page is keyed by its path; a new object for the same screen is the same page
-	useEffect(() => {
-		if (live && entry.ready && entry.entryKey && currentPage)
-			void enterPage(currentPage);
-	}, [enterPage, live, currentPath, entry.ready, entry.entryKey]);
-
 	const [announcedTurn, setAnnouncedTurn] = useState<{
 		readonly entryKey: string;
 		readonly id: string;
@@ -477,6 +469,31 @@ export function useFormPaging({
 				: [],
 		[allPages, firstPage, live, mode, promptPoints],
 	);
+	const currentPath = current?.path;
+	const currentPage = current;
+	// The first question is only a navigation target while the opening
+	// invitations are pending. Drawing it would read its choices and label.
+	const awaitingOpening =
+		activeScreen === undefined && openingPrompts.length > 0;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the page is keyed by its path; a new object for the same screen is the same page
+	useEffect(() => {
+		if (
+			live &&
+			entry.ready &&
+			entry.entryKey &&
+			currentPage &&
+			!awaitingOpening
+		)
+			void enterPage(currentPage);
+	}, [
+		enterPage,
+		live,
+		currentPath,
+		entry.ready,
+		entry.entryKey,
+		awaitingOpening,
+	]);
+
 	useEffect(() => {
 		const entryKey = entry.entryKey;
 		if (
@@ -691,7 +708,11 @@ export function useFormPaging({
 		};
 	}, [controller, requestedPrompt, promptPoint, preparedPrompt, needsCaption]);
 
-	const closeRepeatPrompt = useCallback(() => setPrompt(null), []);
+	const closeRepeatPrompt = useCallback(() => {
+		if (openPrompt && !openPrompt.from && openPrompt.next)
+			remember(openPrompt.next);
+		setPrompt(null);
+	}, [openPrompt, remember]);
 
 	const declineRepeatEntry = useCallback(async () => {
 		if (openPrompt === null) return;

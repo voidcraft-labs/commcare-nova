@@ -3804,6 +3804,15 @@ export class EngineController {
 			!onScreens()
 		)
 			return false;
+		// The pager also enters a page on mount and before validating Next.
+		// Neither operation redraws an already displayed Android question.
+		if (
+			action === "enter" &&
+			engine.currentScreenPath() === path &&
+			path !== engine.rootPath &&
+			engine.currentSectionUuid() === undefined
+		)
+			return true;
 		if (
 			action === "leave" &&
 			(engine.currentScreenPath() !== path || !engine.hasScreenAnswersToSave())
