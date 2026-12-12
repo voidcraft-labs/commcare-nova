@@ -209,6 +209,8 @@ export function previewCaseStoreOrder(
 	return {
 		plan,
 		...(loading && { normalizeSort: true as const }),
+		...(loading &&
+			platform === "web-apps" && { deferSortWaits: true as const }),
 		caseProperties:
 			caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [],
 		caseTypes,

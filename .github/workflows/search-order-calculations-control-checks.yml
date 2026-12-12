@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [current, before]
+        version: [current]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -38,15 +38,6 @@ jobs:
           restore-keys: playwright-shell-webkit-${{ runner.os }}-
       - uses: ./.github/actions/install-playwright
         if: ${{ !cancelled() }}
-      - name: Show the earlier behavior of Filter this page
-        if: matrix.version == 'before'
-        run: |
-          before=109e85ec2c78dd6c301eee10ace6cbe5c37081db
-          git fetch --no-tags --depth=1 origin "$before"
-          git restore -s "$before" -- components/preview/screens/CaseListScreen.tsx lib/preview/hooks/useCaseDataBinding.ts
-          if npm run test:smoke -- --project=authed preview-sort-by.spec.ts -g 'Web Apps filters the current page' --workers=1 --retries=0 > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
-          grep -E 'Error:|Expected|Received|Web Apps filters|failed|\.spec.ts:' "$RUNNER_TEMP/before" |tail -18|cut -c1-210
-          grep -q '1 failed' "$RUNNER_TEMP/before"
       - name: Check the calculated Search order in Preview
         if: ${{ !cancelled() && matrix.version == 'current' }}
         run: |
@@ -54,3 +45,36 @@ jobs:
       - name: Capture the visible controls on failure
         if: failure()
         run: find e2e -name error-context.md -exec head -200 {} \;
+  deferred:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Check deferred and ordinary wait keys
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{caseListSortPick,caseListOrder,caseDataBinding}.postgres.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts
+      - name: Compare the deferred cases before checking which keys are needed
+        if: ${{ !cancelled() }}
+        run: |
+          before=bd1867cba564880606610f9043b239e35968099f
+          git fetch --no-tags --depth=1 origin "$before"
+          git restore -s "$before" -- lib/case-store lib/preview/engine/caseListOrder.ts lib/preview/engine/caseDataBindingHelpers.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts -t 'Search' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|negative_wait|Tests  ' "$RUNNER_TEMP/old" |cut -c1-180|tail -30
+          grep -Eqi 'negative_wait|22P02' "$RUNNER_TEMP/old"
+

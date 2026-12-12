@@ -20,6 +20,7 @@ import {
 	FlatClosePayloadTooLargeError,
 } from "../flatCloseBudget";
 import type { AndroidCalloutRecordKey, DetailSearchSnapshot } from "../store";
+import { isDeferredWait, withDeferredFilterValues } from "./deferredSortWaits";
 import { orderDeviceRestore } from "./deviceRestoreOrder";
 import {
 	materializePreviewSelection,
@@ -1047,7 +1048,7 @@ export class PostgresCaseStore implements CaseStore {
 			),
 		);
 		const calculated = (args.calculated ?? []).filter(
-			(column) => !ordered.has(column.uuid),
+			(column) => !ordered.has(column.uuid) && !isDeferredWait(column),
 		);
 		const distances = new Map(
 			(args.sort ?? []).flatMap((key) =>
@@ -1547,6 +1548,7 @@ export class PostgresCaseStore implements CaseStore {
 			return this.rereadOnRestoreOrderChange(() =>
 				rememberDatum ||
 				args.reading.columns === "casedb" ||
+				args.calculated?.some(isDeferredWait) ||
 				args.restoreScope?.readOnlyWorkerProfile !== undefined
 					? this.dataTransaction(readRows, true)
 					: readRows(this.db),
@@ -2349,7 +2351,7 @@ export class PostgresCaseStore implements CaseStore {
 					);
 				return this.withCaseSelect(
 					query,
-					({ qb, exprCtx, heldBy, datumPosition }, _db, search) => {
+					({ qb, exprCtx, heldBy, datumPosition, creator }, _db, search) => {
 						// The authored order's values are computed only where the
 						// ordinal reads them, so no sort value is computed for a
 						// snapshot or a datum's order, and only for a row the
@@ -2362,19 +2364,19 @@ export class PostgresCaseStore implements CaseStore {
 										trailing: [sql.ref("c.opened_on"), sql.ref("c.case_id")],
 									})
 								: undefined;
-						const eligible = qb
+						const candidates = qb
 							.clearSelect()
 							.clearOrderBy()
-							.select([
-								"c.case_id",
-								"c.case_type",
-								"c.case_name",
+							.select(
 								sql<
 									boolean | null
 								>`${heldBy?.holds("c") ?? sql`NULL::boolean`}`.as(
 									"held_on_device",
 								),
-							]);
+							);
+						const eligible = sorted?.needsCaseForComparison
+							? candidates.selectAll("c")
+							: candidates.select(["c.case_id", "c.case_type", "c.case_name"]);
 						if (snapshotOf)
 							return snapshotPreviewSelection(
 								tx,
@@ -2403,12 +2405,11 @@ export class PostgresCaseStore implements CaseStore {
 													],
 										),
 									)
-								: exprCtx.db
+								: creator
 										.selectFrom(
-											eligible
-												.select(sorted.columns)
-												.offset(sql.lit(0))
-												.as(SORTED_ROWS),
+											sorted.inputs(
+												eligible.select(sorted.columns).offset(sql.lit(0)),
+											),
 										)
 										.select([
 											...[
@@ -2642,9 +2643,9 @@ export class PostgresCaseStore implements CaseStore {
 				).execute();
 			}
 			if (sorted !== undefined) {
-				let qb = exprCtx.db
+				let qb = creator
 					.selectFrom(
-						base.select(sorted.columns).offset(sql.lit(0)).as(SORTED_ROWS),
+						sorted.inputs(base.select(sorted.columns).offset(sql.lit(0))),
 					)
 					.selectAll(SORTED_ROWS);
 				for (const part of sorted.terms)
@@ -2678,7 +2679,11 @@ export class PostgresCaseStore implements CaseStore {
 				args.caseTypeSchemas,
 			),
 		);
-		return this.restoreDecimalMetadata(exprCtx.db, args.appId, shaped);
+		return this.restoreDecimalMetadata(
+			exprCtx.db,
+			args.appId,
+			await withDeferredFilterValues(shaped, args.calculated, creator, exprCtx),
+		);
 	}
 
 	async holdsDeviceCases(args: {
@@ -3427,7 +3432,7 @@ export class PostgresCaseStore implements CaseStore {
 
 	private async readCaseGroups(
 		args: GroupedQueryArgs,
-		{ qb: base, exprCtx, calcAliases, display }: CaseSelect,
+		{ qb: base, exprCtx, calcAliases, display, creator }: CaseSelect,
 		db: Kysely<Database>,
 	): Promise<GroupedQueryResult> {
 		// Two selected edges are enough to detect Core's cardinality error;
@@ -3495,9 +3500,7 @@ export class PostgresCaseStore implements CaseStore {
 					)
 				: exprCtx.db
 						.selectFrom(
-							withoutCtes(
-								filtered.select(sorted.columns).offset(sql.lit(0)),
-							).as(SORTED_ROWS),
+							sorted.inputs(filtered.select(sorted.columns).offset(sql.lit(0))),
 						)
 						.selectAll(SORTED_ROWS)
 						.select(windowOrder(sorted.terms));
@@ -3580,18 +3583,19 @@ export class PostgresCaseStore implements CaseStore {
 		const displayed = sorted?.projectedAliases.length
 			? [...calcAliases, ...sorted.projectedAliases]
 			: calcAliases;
+		const shaped = rows.map((row) =>
+			this.shapeCaseRow(
+				row,
+				displayed,
+				[...GROUPED_ROW_ALIASES, ...(sorted?.aliases ?? [])],
+				args.searchPopulation !== undefined,
+				args.caseTypeSchemas,
+			),
+		);
 		const ready = await this.restoreDecimalMetadata(
 			db,
 			args.appId,
-			rows.map((row) =>
-				this.shapeCaseRow(
-					row,
-					displayed,
-					[...GROUPED_ROW_ALIASES, ...(sorted?.aliases ?? [])],
-					args.searchPopulation !== undefined,
-					args.caseTypeSchemas,
-				),
-			),
+			await withDeferredFilterValues(shaped, args.calculated, creator, exprCtx),
 		);
 		const groups: { key: string; rows: CaseRowWithCalculated[] }[] = [];
 		for (const [index, row] of rows.entries()) {

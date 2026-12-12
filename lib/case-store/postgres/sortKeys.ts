@@ -1,7 +1,7 @@
 // lib/case-store/postgres/sortKeys.ts
 //
 // A case list's sort keys as `ORDER BY` terms. Each key's value is a hidden
-// column of the fully filtered read, computed once per row the list holds;
+// column of the fully filtered read, computed once per row that needs it;
 // a query around that read orders and pages by terms that read the columns,
 // and a page's display columns are computed around the page alone.
 
@@ -116,7 +116,7 @@ function compileCaseMapping(
  *
  * Every term but the blanks term takes the key's direction. The value is
  * the hidden column `alias` of the filtered read (`sortedBy`), so each row
- * the list holds computes it once for all of the terms, which read it from
+ * that needs it computes it once for all of the terms, which read it from
  * a query around that read (`termsOver`).
  */
 function compileSortKey(
@@ -217,14 +217,15 @@ export interface SortTerm {
  * list that holds no case. A value Postgres folds while it plans the
  * statement (one built only from literals and bound inputs under immutable
  * operators) is computed then, whatever rows the list holds, so such a
- * value that fails fails every read of the list, empty or not. The caller selects from that read under
- * `SORTED_ROWS` with `OFFSET 0` on it, which keeps Postgres from merging the
+ * value that fails fails every read of the list, empty or not. The caller
+ * selects from that read through `inputs` under `SORTED_ROWS` with
+ * `OFFSET 0` on it, which keeps Postgres from merging the
  * two levels, and orders by `terms`, which read the columns there; each
  * value is computed once for all of its key's terms. `termsOver` gives the
  * same terms over the columns as a query around the sorted rows reads them,
  * which a page orders by again once its display columns are computed
  * (`sortedPage`). `aliases` names the columns, for the caller to strip from
- * each row.
+ * each row. `inputs` adds the comparisons Web Apps defers until a tie.
  */
 export function sortedBy(
 	sort: readonly SortKey[],
@@ -236,12 +237,17 @@ export function sortedBy(
 	} = {},
 ): {
 	readonly columns: AliasedRawBuilder<unknown, string>[];
+	readonly needsCaseForComparison: boolean;
+	readonly inputs: (filtered: {
+		toOperationNode(): SelectQueryNode;
+	}) => AliasedRawBuilder<Record<string, unknown>, typeof SORTED_ROWS>;
 	readonly terms: SortTerm[];
 	readonly termsOver: (rows: string) => SortTerm[];
 	readonly aliases: string[];
 	readonly projectedAliases: { uuid: string; alias: string }[];
 } {
 	const columns: AliasedRawBuilder<unknown, string>[] = [];
+	const comparisons: AliasedRawBuilder<unknown, string>[] = [];
 	const keys: ((rows: string) => SortTerm[])[] = [];
 	const aliases: string[] = [];
 	const projectedAliases: { uuid: string; alias: string }[] = [];
@@ -268,7 +274,25 @@ export function sortedBy(
 			projectedAliases.push({ uuid, alias });
 		}
 		const compiled = compileSortKey(key, exprCtx, caseType, alias);
-		columns.push(compiled.column);
+		if (key.kind === "expression" && key.orderCalculation?.deferredWait) {
+			// EntitySorter.compare stops at the first difference. On Web Apps
+			// AsyncNodeEntityFactory has no cache to prime, so even the first
+			// calculation is unused for a singleton. Count peers of this row
+			// under the preceding comparisons, including blanks and folded text.
+			// Partition on the tuple so the window's order cannot feed a
+			// partial sort that stops at the end of the requested page.
+			const prefix = keys.flatMap((terms) =>
+				terms(exprCtx.anchorAlias).map(({ expression }) => expression),
+			);
+			const peers = prefix.length
+				? sql`partition by row(${sql.join(prefix)})`
+				: sql``;
+			// An evaluated blank is distinct from an unused value (SQL NULL).
+			comparisons.push(
+				sql`case when count(*) over (${peers}) > 1
+					then coalesce(${compiled.column.rawBuilder}::text, '') end`.as(alias),
+			);
+		} else columns.push(compiled.column);
 		aliases.push(alias);
 		keys.push(compiled.termsOver);
 	});
@@ -276,6 +300,16 @@ export function sortedBy(
 	const termsOver = (rows: string) => keys.flatMap((terms) => terms(rows));
 	return {
 		columns,
+		needsCaseForComparison: comparisons.length > 0,
+		inputs(filtered) {
+			// Each dependent comparison reads the previous key's projected
+			// value, never another evaluation of its expression or draws.
+			let rows = withoutCtes(filtered);
+			for (const comparison of comparisons)
+				rows = sql<Record<string, unknown>>`(select *, ${comparison}
+					from ${rows.as(exprCtx.anchorAlias)} offset 0)`;
+			return rows.as(SORTED_ROWS);
+		},
 		terms: termsOver(SORTED_ROWS),
 		termsOver,
 		aliases,
@@ -320,16 +354,17 @@ export function withoutCtes(query: {
 export function sortedPage(args: {
 	readonly statement: Kysely<Database>;
 	readonly filtered: { toOperationNode(): SelectQueryNode };
-	readonly sorted: { readonly terms: readonly SortTerm[] } & {
-		readonly termsOver: (rows: string) => SortTerm[];
-	};
+	readonly sorted: Pick<
+		ReturnType<typeof sortedBy>,
+		"inputs" | "terms" | "termsOver"
+	>;
 	readonly rows: string;
 	readonly display: readonly AliasedExpression<unknown, string>[];
 	readonly limit?: number;
 	readonly offset?: number;
 }): ReadRows {
 	let page = args.statement
-		.selectFrom(withoutCtes(args.filtered).as(SORTED_ROWS))
+		.selectFrom(args.sorted.inputs(args.filtered))
 		.selectAll() as unknown as ReadRows;
 	for (const part of args.sorted.terms)
 		page = page.orderBy(part.expression, part.direction);

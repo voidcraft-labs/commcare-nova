@@ -107,11 +107,33 @@ test("the case list's Sort by orders the list as Web Apps and Android do", {
 	});
 });
 
+function searchPageRead(request: Request) {
+	const body = request.postData();
+	if (!request.headers()["next-action"] || !body?.startsWith("[")) return;
+	const [query] = JSON.parse(body) as {
+		caseType?: string;
+		search?: boolean;
+		page?: { offset: number };
+		orderDrawLoad?: string;
+		device?: { platform: string };
+	}[];
+	if (
+		query?.caseType === SEARCH_ORDER_SEED.caseType &&
+		query.search &&
+		query.page
+	)
+		return {
+			offset: query.page.offset,
+			platform: query.device?.platform,
+			load: query.orderDrawLoad,
+		};
+}
+
 test("Web Apps filters the current page of a calculated order and redraws when all results fit", {
 	tag: "@seed:search-order",
 }, async ({ scenario, page }) => {
 	const { searchOrder } = seedFor(scenario, "search-order");
-	const { moduleName, patients, caseType } = SEARCH_ORDER_SEED;
+	const { moduleName, patients } = SEARCH_ORDER_SEED;
 	const alphabetical = patients.map(({ name }) => name).sort();
 	const main = page.locator("main");
 	const names = main
@@ -137,15 +159,8 @@ test("Web Apps filters the current page of a calculated order and redraws when a
 	// reads through the next page turn as well as checking the visible rows.
 	const offsets: number[] = [];
 	const recordRead = (request: Request) => {
-		const body = request.postData();
-		if (!request.headers()["next-action"] || !body?.startsWith("[")) return;
-		const [query] = JSON.parse(body) as {
-			caseType?: string;
-			search?: boolean;
-			page?: { offset: number };
-		}[];
-		if (query?.caseType === caseType && query.search && query.page)
-			offsets.push(query.page.offset);
+		const read = searchPageRead(request);
+		if (read) offsets.push(read.offset);
 	};
 	page.on("request", recordRead);
 	try {
@@ -211,22 +226,44 @@ test("Android keeps each patient's calculated order while the worker explores a 
 	await main
 		.getByRole("button", { name: new RegExp(`^${moduleName}\\b`) })
 		.click();
-	await main
-		.getByRole("button", { name: "Search All Cases", exact: true })
-		.click();
-	await expect(pages.getByRole("paragraph")).toHaveText(
-		`Showing 1–50 of ${patients.length} cases`,
-	);
-
-	// The worker sees all of the random() group, then part of the uuid()
-	// group. Keep the actual draws in view without predicting either order.
-	await expect(names).toHaveCount(50, { timeout: 20_000 });
-	const first = await names.allTextContents();
+	// Number each distinct list load so a failure distinguishes missing
+	// identity from a page turn that starts a second list.
+	const loads = new Map<string, number>();
+	const reads: { offset: number; platform?: string; load?: number }[] = [];
+	const recordRead = (request: Request) => {
+		const read = searchPageRead(request);
+		if (!read) return;
+		const { offset, platform, load } = read;
+		if (load && !loads.has(load)) loads.set(load, loads.size + 1);
+		reads.push({ offset, platform, load: load ? loads.get(load) : undefined });
+	};
 	const west = alphabetical.filter((name) => name.startsWith("West"));
-	expect(first.slice(0, west.length).sort()).toEqual(west);
-	await next.click();
-	await expect(names).toHaveCount(patients.length - first.length);
-	const second = await names.allTextContents();
+	let first: string[];
+	let second: string[];
+	page.on("request", recordRead);
+	try {
+		await main
+			.getByRole("button", { name: "Search All Cases", exact: true })
+			.click();
+		await expect(pages.getByRole("paragraph")).toHaveText(
+			`Showing 1–50 of ${patients.length} cases`,
+		);
+
+		// The worker sees all of the random() group, then part of the uuid()
+		// group. Keep the actual draws in view without predicting either order.
+		await expect(names).toHaveCount(50, { timeout: 20_000 });
+		first = await names.allTextContents();
+		expect(first.slice(0, west.length).sort()).toEqual(west);
+		await next.click();
+		await expect(names).toHaveCount(patients.length - first.length);
+		second = await names.allTextContents();
+	} finally {
+		page.off("request", recordRead);
+	}
+	expect(reads).toEqual([
+		{ offset: 0, platform: "android", load: 1 },
+		{ offset: 50, platform: "android", load: 1 },
+	]);
 	expect([...first, ...second].sort()).toEqual(alphabetical);
 
 	await main

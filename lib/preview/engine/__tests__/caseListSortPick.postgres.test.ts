@@ -14,19 +14,29 @@ import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
+import { SLEEP_NEGATIVE } from "@/lib/case-store/sql/sleepWait";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
+	type CalculatedSort,
 	type CaseListConfig,
 	type ColumnLoadBehavior,
+	type ColumnSort,
 	calculatedColumn,
 	columnSort,
 	dateColumn,
 	NAMED_TILE_SLOTS,
 	plainColumn,
 	proseText,
+	tileCell,
 } from "@/lib/domain";
-import { literal, prop, term } from "@/lib/domain/expression/builders";
+import {
+	eq,
+	ifExpr,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import {
 	CASEDB_READING,
 	SEARCH_READING,
@@ -574,32 +584,31 @@ it("uses the displayed date when a named tile slot lost its native sort node", a
 	expect(await listed(store, doc, config, chosen)).toEqual(["feb", "jan"]);
 });
 
-it("normalizes Search sort values only when the platform loads asynchronous entities", async () => {
-	const sort = testUuid("independent-name-order");
-	const name = plainColumn(NAME, "case_name", "Name");
+async function memberSearch(
+	names: Record<string, string>,
+	calculation: CalculatedSort,
+	nameSort?: ColumnSort,
+	layout: "list" | "grouped" = "list",
+) {
+	const grouped = layout === "grouped";
+	const name = plainColumn(NAME, "case_name", "Name", {
+		sort: nameSort,
+		...(grouped && { tile: tileCell(0, 0, 12, 1) }),
+	});
 	const code = calculatedColumn(
 		testUuid("code"),
 		"Code",
 		term(prop(CASE_TYPE, "case_id")),
+		grouped ? { tile: tileCell(0, 1, 12, 1) } : {},
 	);
 	const config = resolveCaseListConfig({
 		columns: [name, code],
 		optimizations: true,
 		searchInputs: [],
-		calculatedSorts: [
-			{
-				uuid: sort,
-				expression: {
-					kind: "call",
-					fn: "sleep",
-					args: [term(literal(0)), term(prop(CASE_TYPE, "case_name"))],
-				},
-				direction: "asc",
-				comparator: "text",
-				blanks: "last",
-				priority: 0,
-			},
-		],
+		calculatedSorts: [calculation],
+		...(grouped && {
+			tile: { grouping: { identifier: "parent", headerRows: 1 } },
+		}),
 	});
 	const doc = buildDoc({
 		appId: APP_ID,
@@ -614,17 +623,15 @@ it("normalizes Search sort values only when the platform loads asynchronous enti
 			},
 		],
 	});
-	const store = await seededStore(doc, {
-		a: ["Émile", "", undefined],
-		b: ["Emile", "", undefined],
-		c: ["Zora", "", undefined],
-		d: ["\u0301", "", undefined],
-		e: ["\u1ab0", "", undefined],
-	});
+	const members: typeof MEMBERS = {};
+	for (const [id, value] of Object.entries(names))
+		members[id] = [value, "", undefined];
+	const store = await seededStore(doc, members);
 	const read = async (
 		platform: "web-apps" | "android",
 		loadBehavior?: ColumnLoadBehavior,
 		choice = LIST_ORDER,
+		page = { offset: 0, limit: 10 },
 	) => {
 		const list = { ...config, columns: [name, { ...code, loadBehavior }] };
 		const order = previewCaseStoreOrder(
@@ -648,16 +655,129 @@ it("normalizes Search sort values only when the platform loads asynchronous enti
 				heldBy: { ownerIds: ["owner-a"] },
 				request: { maximum: 500 },
 			},
-			page: { offset: 0, limit: 10 },
+			page,
 		});
 		if (result.kind !== "rows") throw new Error(result.kind);
 		return {
 			ids: result.rows.map((row) => row.case_id),
 			rows: result.rows,
+			grouped: result.grouped,
 			plan: order.plan,
 			list,
 		};
 	};
+	return { read, doc, config };
+}
+
+// On Web Apps a deferred list evaluates sort fields in EntitySorter.compare.
+// A negative wait makes evaluating the calculation observable.
+const negativeWait: CalculatedSort = {
+	uuid: testUuid("independent-id-order"),
+	expression: {
+		kind: "call",
+		fn: "sleep",
+		args: [term(literal(-1)), term(prop(CASE_TYPE, "case_id"))],
+	},
+	direction: "desc",
+	priority: 0,
+};
+const negativeWaitError = {
+	code: "22P02",
+	message: expect.stringContaining(SLEEP_NEGATIVE),
+};
+
+it("opens a deferred Web Apps Search with one hit without evaluating its only sort key", async () => {
+	const { read } = await memberSearch({ one: "Ana" }, negativeWait);
+	expect((await read("web-apps", "defer")).ids).toEqual(["one"]);
+	await expect(read("web-apps")).rejects.toMatchObject(negativeWaitError);
+	await expect(read("android")).rejects.toMatchObject(negativeWaitError);
+});
+
+it("skips a deferred Web Apps Search calculation when names already decide the order", async () => {
+	const { read } = await memberSearch(
+		{ a: "Ana", b: "Zora", c: "Ben" },
+		{ ...negativeWait, priority: 1 },
+		columnSort("asc", 0),
+	);
+	expect((await read("web-apps", "defer")).ids).toEqual(["a", "c", "b"]);
+	await expect(read("web-apps")).rejects.toMatchObject(negativeWaitError);
+	await expect(read("web-apps", "cache")).rejects.toMatchObject(
+		negativeWaitError,
+	);
+});
+
+it("compares only folded name ties in deferred Search before paging the results", async () => {
+	// Émile ties Emile. Their descending IDs reverse Preview's final tie-break.
+	// Zora has no tie, so its negative wait must never run, even on its page.
+	const id = term(prop(CASE_TYPE, "case_id"));
+	const wait = ifExpr(
+		eq(id, literal("c")),
+		term(literal(-1)),
+		term(literal(0)),
+	);
+	const { read } = await memberSearch(
+		{ a: "Émile", b: "Emile", c: "Zora" },
+		{
+			...negativeWait,
+			priority: 1,
+			expression: { kind: "call", fn: "sleep", args: [wait, id] },
+		},
+		columnSort("asc", 0),
+	);
+	const page = (offset: number) =>
+		read("web-apps", "defer", LIST_ORDER, { offset, limit: 1 });
+	expect((await page(0)).ids).toEqual(["b"]);
+	expect((await page(2)).ids).toEqual(["c"]);
+});
+
+it("keeps an unused calculation deferred when Web Apps groups Search results", async () => {
+	const { read } = await memberSearch(
+		{ a: "Zora", b: "Ana" },
+		{ ...negativeWait, priority: 1 },
+		columnSort("asc", 0),
+		"grouped",
+	);
+	// Both records lack a parent. The first group contains both names.
+	const { grouped, ids } = await read("web-apps", "defer", LIST_ORDER, {
+		offset: 0,
+		limit: 1,
+	});
+	expect(grouped?.totalGroupCount).toBe(1);
+	expect(ids).toEqual(["b", "a"]);
+});
+
+it("fails a deferred Web Apps Search when a tie beyond the first page needs the calculation", async () => {
+	const { read, doc, config } = await memberSearch(
+		{ a: "Ana", b: "Émile", c: "Emile" },
+		{ ...negativeWait, priority: 1 },
+		columnSort("asc", 0),
+	);
+	// The worker's pick replaces the whole order, even for tied names.
+	const byName = picks(doc, config, "web-apps", [NAME, NAME]);
+	const picked = await read("web-apps", "defer", byName);
+	expect(picked.ids).toEqual(["b", "c", "a"]);
+	await expect(
+		read("web-apps", "defer", LIST_ORDER, { offset: 0, limit: 1 }),
+	).rejects.toMatchObject(negativeWaitError);
+});
+
+it("normalizes Search sort values only when the platform loads asynchronous entities", async () => {
+	const sort = testUuid("independent-name-order");
+	const { read, doc } = await memberSearch(
+		{ a: "Émile", b: "Emile", c: "Zora", d: "\u0301", e: "\u1ab0" },
+		{
+			uuid: sort,
+			expression: {
+				kind: "call",
+				fn: "sleep",
+				args: [term(literal(0)), term(prop(CASE_TYPE, "case_name"))],
+			},
+			direction: "asc",
+			comparator: "text",
+			blanks: "last",
+			priority: 0,
+		},
+	);
 	const raw = ["b", "c", "a", "d", "e"];
 	// U+0301 becomes blank and goes last. The mark outside the block stays.
 	const folded = ["a", "b", "c", "e", "d"];

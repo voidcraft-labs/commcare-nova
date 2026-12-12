@@ -326,7 +326,7 @@ function runtimeCalculatedColumns(
 	locale: CaseListOrderLocale | undefined,
 	scope: CaseListCalculationScope | "detail",
 	resultSearchAnswers?: ReadonlyMap<Uuid, string | null>,
-	order?: CaseListOrderPlan,
+	order?: CaseStoreOrder,
 ) {
 	if (!config) return undefined;
 	// Independent sort values belong only to the short detail. Opening a
@@ -334,7 +334,7 @@ function runtimeCalculatedColumns(
 	const sorts =
 		scope === "detail"
 			? []
-			: (order?.calculations.map(({ sort }) => sort) ??
+			: (order?.plan.calculations.map(({ sort }) => sort) ??
 				config.calculatedSorts ??
 				[]);
 	const columns = config.columns.filter(
@@ -382,6 +382,8 @@ function runtimeCalculatedColumns(
 			uuid: rule.uuid,
 			expression: rule.expression,
 			deviceText: true as const,
+			...(order?.deferSortWaits &&
+				pausesPerCaseRow(rule.expression) && { deferredWait: true as const }),
 		})),
 		...(config.detailTabs ?? []).flatMap((tab) =>
 			tab.displayCondition
@@ -757,7 +759,7 @@ async function readCaseListPopulation(
 					args.order?.locale,
 					args.searchPopulation?.request ? "completed-search" : "record",
 					args.resultSearchAnswers,
-					args.order?.plan,
+					args.order,
 				),
 				related: runtimeRelatedReads(
 					args.caseListConfig,
@@ -828,7 +830,7 @@ async function readCaseListPopulation(
 							args.order?.locale,
 							"completed-search",
 							args.resultSearchAnswers,
-							args.order?.plan,
+							args.order,
 						),
 						related: runtimeRelatedReads(
 							args.caseListConfig,
@@ -1000,7 +1002,7 @@ async function readCaseListPopulation(
 							args.order?.locale,
 							"record",
 							undefined,
-							args.order?.plan,
+							args.order,
 						),
 						related: runtimeRelatedReads(
 							args.caseListConfig,
@@ -1122,7 +1124,7 @@ async function readGroupedCases(
 				args.order?.locale,
 				"record",
 				undefined,
-				args.order?.plan,
+				args.order,
 			),
 			related: runtimeRelatedReads(
 				args.caseListConfig,
@@ -1548,7 +1550,7 @@ export async function readFilterPreview(
 			args.order?.locale,
 			"record",
 			undefined,
-			args.order?.plan,
+			args.order,
 		),
 		related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 		sort: buildCaseStoreSortKeys(args.order, args.caseType),
@@ -1570,6 +1572,8 @@ export interface CaseStoreOrder {
 	readonly plan: CaseListOrderPlan;
 	/** This platform loads the list with Core's AsyncEntity. */
 	readonly normalizeSort?: true;
+	/** Web Apps leaves these independent values to the comparison or filter. */
+	readonly deferSortWaits?: true;
 	/** Android evaluates independent sort values once per list load. */
 	readonly drawLoad?: string;
 	readonly caseProperties: readonly CaseProperty[];
@@ -1714,7 +1718,7 @@ function sortKeysForRule(
 	columns: ReadonlyMap<string, Column>,
 	order: Pick<
 		CaseStoreOrder,
-		"caseTypes" | "caseProperties" | "locale" | "drawLoad"
+		"caseTypes" | "caseProperties" | "locale" | "drawLoad" | "deferSortWaits"
 	>,
 ): CaseStoreSortKey[] {
 	const source =
@@ -1780,8 +1784,8 @@ function sortKeysForRule(
 	if (key.kind === "independent-calculation") {
 		const { expression, uuid } = key.sort;
 		const draws = drawsPerCaseRowCheck(expression);
-		if (!draws && !pausesPerCaseRow(expression))
-			return [expressionKey(expression)];
+		const waits = pausesPerCaseRow(expression);
+		if (!draws && !waits) return [expressionKey(expression)];
 		return [
 			{
 				kind: "expression",
@@ -1792,6 +1796,7 @@ function sortKeysForRule(
 				orderCalculation: {
 					uuid,
 					...(draws && order.drawLoad && { load: order.drawLoad }),
+					...(waits && order.deferSortWaits && { deferredWait: true as const }),
 				},
 			},
 		];
