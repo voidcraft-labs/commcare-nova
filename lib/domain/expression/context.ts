@@ -327,6 +327,9 @@ export interface FormExpressionFacts extends FormStructure {
 		}
 	>;
 	readonly readableCaseTypes: ReadonlyMap<string, ReadonlySet<string>>;
+	/** A form may load several cases of the same type or choose from the
+	 * same menu twice. Each ID belongs to its particular entry step. */
+	readonly selectionCaseType: (selection: Uuid) => string | undefined;
 	/** Each ancestor type the form reads across a hop no one index name
 	 * walks for every case the app links (`advancedModule.ts::ancestorWalk`),
 	 * with the first such hop: a read of that type walks one name and reads
@@ -853,9 +856,19 @@ function buildFormFacts(
 			}),
 		}));
 	});
+	let selections: ReadonlyMap<Uuid, string> | undefined;
 	return {
 		...structure,
 		fields,
+		selectionCaseType(selection) {
+			selections ??= new Map(
+				formCaseSelections(doc, structure.formUuid).map((row) => [
+					row.uuid,
+					row.caseType,
+				]),
+			);
+			return selections.get(selection);
+		},
 		searchResultsName: module?.searchResultsName,
 		searchSuppliers: supplied.map((uuid) => ({
 			module: uuid,

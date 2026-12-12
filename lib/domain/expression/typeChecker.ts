@@ -5439,15 +5439,17 @@ function inferTerm(
 			const caseIdOf =
 				datum.kind === "selected-case"
 					? ctx.facts.moduleCaseTypes.get(datum.module)
-					: datum.kind === "new-case"
-						? ctx.form === undefined
-							? undefined
-							: ctx.facts.moduleCaseTypes.get(ctx.form.moduleUuid)
-						: datum.kind === "new-child-case"
-							? datum.caseType
-							: datum.kind === "worker-record"
-								? "commcare-user"
-								: undefined;
+					: datum.kind === "form-selection"
+						? ctx.form?.selectionCaseType(datum.selection)
+						: datum.kind === "new-case"
+							? ctx.form === undefined
+								? undefined
+								: ctx.facts.moduleCaseTypes.get(ctx.form.moduleUuid)
+							: datum.kind === "new-child-case"
+								? datum.caseType
+								: datum.kind === "worker-record"
+									? "commcare-user"
+									: undefined;
 			return nodes("text", "string", "one", caseIdOf);
 		}
 		case "location-level":

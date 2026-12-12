@@ -7,6 +7,10 @@
  * proposer never looks at a name to decide.
  */
 
+import {
+	formCaseSelections,
+	ownFormSelectionIndex,
+} from "@/lib/domain/advancedEntryDatums";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { companionResultSequenceInScope } from "@/lib/domain/expression/companionResult";
 import {
@@ -1070,6 +1074,22 @@ export function ownCaseWalk(
 	return inner === undefined ? undefined : [...inner, identifier];
 }
 
+/** In an advanced form the binder can name a selection by its step,
+ * even where the same session ID also names the menu's selected case. */
+function isOwnSelection(
+	selection: Uuid,
+	context: ExpressionContext,
+	doc: BlueprintDoc,
+): boolean {
+	const form = context.form?.formUuid;
+	if (form === undefined) return false;
+	const index = ownFormSelectionIndex(doc, form);
+	return (
+		index !== undefined &&
+		formCaseSelections(doc, form)[index]?.uuid === selection
+	);
+}
+
 /** A form's own ID has the same supplier alone and at the start of a
  * case walk. An unbound ID leaves the walk to the ordinary path binder,
  * which reports the missing datum even if the property is already known. */
@@ -1083,6 +1103,8 @@ function ownCaseDatum(
 		term?.kind === "session-datum" &&
 		((term.datum.kind === "selected-case" &&
 			term.datum.module === context.form?.moduleUuid) ||
+			(term.datum.kind === "form-selection" &&
+				isOwnSelection(term.datum.selection, context, env.doc)) ||
 			term.datum.kind === "new-case")
 	);
 }
@@ -1102,8 +1124,10 @@ function choseElsewhere(
 	}
 	return (
 		start?.kind === "session-datum" &&
-		start.datum.kind === "selected-case" &&
-		start.datum.module !== context.form?.moduleUuid
+		((start.datum.kind === "selected-case" &&
+			start.datum.module !== context.form?.moduleUuid) ||
+			(start.datum.kind === "form-selection" &&
+				!isOwnSelection(start.datum.selection, context, env.doc)))
 	);
 }
 
