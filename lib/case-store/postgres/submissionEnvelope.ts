@@ -1462,6 +1462,17 @@ async function evaluateBatch(
 						? failure.code
 						: undefined;
 				if (code === "21000") return "several-values" as const;
+				// nova_device_text_argument raises this for a value Core
+				// cannot use as text. Other invalid SQL parameters are not
+				// evidence of a worker's answer.
+				if (
+					code === "22023" &&
+					failure instanceof Error &&
+					failure.message.endsWith(
+						" reads this value as text, and it is not text.",
+					)
+				)
+					return "invalid-value" as const;
 				return code === "22P02" || code === "22007" || code === "22008"
 					? ("invalid-value" as const)
 					: code === "22012"
@@ -2974,6 +2985,7 @@ interface GeneratedCaseLeaf {
 	readonly value: EvalRequest;
 	readonly trimmed: boolean;
 	readonly sharedProperty?: string;
+	readonly sharedCondition?: EvalRequest;
 	/** A typed case selector holds an empty value when no restored row matches. */
 	readonly linkTargetType?: string;
 	readonly changed?: {
@@ -3123,6 +3135,7 @@ function generatedFormNodeBindings(
 			else {
 				pending.set(key, task);
 				for (const guard of task.guards) collect(guard);
+				if (task.sharedCondition) collect(task.sharedCondition);
 				collect(task.value);
 				if (task.changed && typeof task.changed.target !== "string")
 					collect(task.changed.target);
@@ -3391,6 +3404,7 @@ function generatedFormNodeBindings(
 			const tasks = [...pending].filter(
 				([, task]) =>
 					task.guards.every(ready) &&
+					(!task.sharedCondition || ready(task.sharedCondition)) &&
 					ready(task.value) &&
 					(!task.changed ||
 						typeof task.changed.target === "string" ||
@@ -3486,6 +3500,19 @@ function generatedFormNodeBindings(
 				else if (isGeneratedScalar(raw) && raw.submitted === value)
 					done.set(key, raw);
 				else done.set(key, value);
+			}
+			// The shared leaf's relevance is presence AND condition. A
+			// missing source must short-circuit even for a later reader.
+			const conditional = visible.flatMap(([key, task]) =>
+				task.sharedCondition && done.get(key) !== null
+					? [{ key, request: task.sharedCondition }]
+					: [],
+			);
+			if (conditional.length > 0) {
+				const checks = conditional.map(({ request }) => request);
+				const holds = await evaluate(checks, resolved(checks));
+				for (const [i, { key }] of conditional.entries())
+					if (holds[i] !== true) done.set(key, null);
 			}
 			for (const [key] of tasks) pending.delete(key);
 		}
@@ -3679,10 +3706,12 @@ function generatedCaseLeaf(
 	};
 	const target = changedProperty === undefined ? undefined : targetAtOpening();
 	const source = caseWriteValueField(expression);
+	const shared = update && producer.envelope.blankSavesNothing;
 	return {
 		linkTargetType,
-		...(update &&
-			producer.envelope.blankSavesNothing && { sharedProperty: facet.name }),
+		...(shared && { sharedProperty: facet.name }),
+		...(shared &&
+			condition && { sharedCondition: { ...request, predicate: condition } }),
 		...(changedProperty !== undefined && {
 			changed: {
 				property: changedProperty,
@@ -3694,9 +3723,12 @@ function generatedCaseLeaf(
 				...(source?.link === false && { sourceAnswer: source.field }),
 			},
 		}),
-		guards: [...guardConditions, operation.condition, condition].flatMap(
-			(predicate) =>
-				predicate === undefined ? [] : [{ ...request, predicate }],
+		guards: [
+			...guardConditions,
+			operation.condition,
+			shared ? undefined : condition,
+		].flatMap((predicate) =>
+			predicate === undefined ? [] : [{ ...request, predicate }],
 		),
 		value: {
 			...request,
@@ -4139,8 +4171,8 @@ async function resolveOperationProgram(
 			});
 	}
 
-	// Resolve leaf guards before requesting values. A shared update can
-	// still need a skipped leaf's source to decide the group's relevance.
+	// Ordinary writes test their guards first. Shared updates test
+	// presence first, then each present leaf's own condition.
 	// All reads share the operation guards' pre-effect view under the app lock.
 	const leafGuardRequests: EvalRequest[] = [];
 	const leafGuardSlots: Array<{
@@ -4150,17 +4182,16 @@ async function resolveOperationProgram(
 		retype?: true;
 		rename?: true;
 	}> = [];
-	type WriteSkip = "absent" | "condition";
-	const skippedWrites = new Map<number, Map<number, WriteSkip>>();
+	const skippedWrites = new Map<number, Set<number>>();
 	const skippedOwners = new Set<number>();
 	const skippedRenames = new Set<number>();
-	const skipWrite = (instance: number, write: number, reason: WriteSkip) => {
+	const skipWrite = (instance: number, write: number) => {
 		let writes = skippedWrites.get(instance);
 		if (writes === undefined) {
-			writes = new Map();
+			writes = new Set();
 			skippedWrites.set(instance, writes);
 		}
-		writes.set(write, reason);
+		writes.add(write);
 	};
 	for (const [index, instance] of instances.entries()) {
 		if (!executing[index]) continue;
@@ -4233,7 +4264,7 @@ async function resolveOperationProgram(
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			const link = instance.envelope.captureLinkWrites?.get(writeIndex);
 			if (link?.omitIfHidden && instance.absentFields?.has(link.answer)) {
-				skipWrite(index, writeIndex, "absent");
+				skipWrite(index, writeIndex);
 				continue;
 			}
 			if (
@@ -4243,10 +4274,14 @@ async function resolveOperationProgram(
 					program.openingReads !== undefined,
 				)
 			) {
-				skipWrite(index, writeIndex, "absent");
+				skipWrite(index, writeIndex);
 				continue;
 			}
-			if (write.condition === undefined) continue;
+			if (
+				write.condition === undefined ||
+				(instance.envelope.blankSavesNothing && write.via === undefined)
+			)
+				continue;
 			leafGuardSlots.push({ instance: index, write: writeIndex });
 			leafGuardRequests.push({
 				instance: index,
@@ -4286,7 +4321,7 @@ async function resolveOperationProgram(
 			skippedOwners.add(slot.instance);
 			continue;
 		}
-		skipWrite(slot.instance, slot.write, "condition");
+		skipWrite(slot.instance, slot.write);
 	}
 
 	// Phase: values + runtime targets for executing instances and writes.
@@ -4408,18 +4443,7 @@ async function resolveOperationProgram(
 			});
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
-			// caseOps.ts tests the shared group's sources before applying
-			// each leaf's condition. Links make the group unconditional.
-			const skipped = skippedWrites.get(index)?.get(writeIndex);
-			const needsSharedSource =
-				instance.envelope.blankSavesNothing &&
-				write.via === undefined &&
-				!operation.links?.length;
-			if (
-				skipped === "absent" ||
-				(skipped === "condition" && !needsSharedSource)
-			)
-				continue;
+			if (skippedWrites.get(index)?.has(writeIndex)) continue;
 			const captureLink = instance.envelope.captureLinkWrites?.get(writeIndex);
 			request(
 				index,
@@ -4492,6 +4516,7 @@ async function resolveOperationProgram(
 			links: Map<number, unknown>;
 		}
 	>();
+	const sharedConditions: Array<{ request: EvalRequest; write: number }> = [];
 	for (const [slotIndex, slot] of valueSlots.entries()) {
 		let bag = valuesByInstance.get(slot.instance);
 		if (bag === undefined) {
@@ -4532,8 +4557,38 @@ async function resolveOperationProgram(
 				value: step.blankSavesNothing && Number.isNaN(value) ? "" : value,
 				present,
 			});
+			if (
+				present &&
+				step.blankSavesNothing &&
+				write?.condition &&
+				write.via === undefined
+			)
+				sharedConditions.push({
+					write: slot.kind.write,
+					request: {
+						instance: slot.instance,
+						predicate: write.condition,
+						operationUuid: step.operation.uuid,
+						operationId: step.operation.id,
+						slot: `write condition: ${write.property}`,
+					},
+				});
 		} else if ("link" in slot.kind) bag.links.set(slot.kind.link, value);
 		else bag.guardTypes.set(slot.kind.guard, value);
+	}
+
+	if (sharedConditions.length > 0) {
+		const holds = await evaluateBatch(
+			trx,
+			host,
+			appId,
+			program,
+			sessionFor,
+			bindingsFor,
+			sharedConditions.map(({ request }) => request),
+		);
+		for (const [index, { request, write }] of sharedConditions.entries())
+			if (holds[index] !== true) skipWrite(request.instance, write);
 	}
 
 	// Load every existing row a target may resolve to, tenant-bound,

@@ -6843,7 +6843,23 @@ describe("engine → builder → executor acceptance", () => {
 				[
 					property === "ratio"
 						? sharedWrites.division
-						: { property, value: sharedAnswer },
+						: {
+								property,
+								value: sharedAnswer,
+								// A blank shared answer omits this row without
+								// evaluating its condition, even for a later read.
+								condition: or(
+									eq(sharedAnswer, literal("ready")),
+									gt(
+										{
+											kind: "call",
+											fn: "count-selected",
+											args: [term(literal(5))],
+										},
+										literal(0),
+									),
+								),
+							},
 				],
 				{
 					uuid: reader,
