@@ -36,6 +36,7 @@ import {
 	lookupTableIdSchema,
 } from "@/lib/domain";
 import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	coalesce,
 	type Expression,
@@ -288,6 +289,141 @@ it.each<[WrittenKind, boolean]>([
 		expect(
 			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
 		).toEqual([]);
+	},
+);
+
+// Independent changes to the same type of case. HQ lets each form choose
+// what it saves in a block, including a Hidden Value that gives no day.
+function sharedWriters(reverse: boolean) {
+	const kinds = ["int", "hidden", "text", "date"] as const;
+	const forms = kinds.map((kind) => {
+		const uuid = testUuid(`writer-${kind}`);
+		const answer = testUuid(`answer-${kind}`);
+		const name = testUuid(`name-${kind}`);
+		const operation: CaseOperation = {
+			action: "create",
+			uuid: testUuid(`create-${kind}`),
+			id: "photo",
+			caseType: "photo",
+			target: { kind: "new" },
+			name: term(formField(name)),
+			writes: [
+				...(reverse && kind === "hidden"
+					? [{ property: "color", value: term(formField(answer)) }]
+					: []),
+				{ property: WRITTEN, value: term(formField(answer)) },
+			],
+		};
+		return {
+			uuid,
+			operation,
+			name: `Visit ${kind}`,
+			type: "followup" as const,
+			fields: [
+				f({ kind: "text", id: "case_name", uuid: name }),
+				kind === "hidden"
+					? f({
+							kind,
+							id: "answer",
+							uuid: answer,
+							calculate: term(literal("blue")),
+						})
+					: f({ kind, id: "answer", uuid: answer }),
+			],
+		};
+	});
+	if (reverse) forms.reverse();
+	return buildDoc(
+		{
+			appId: "app-1",
+			caseTypes: [
+				{ name: "patient", properties: [] },
+				{ name: "photo", properties: [{ name: WRITTEN, label: "Size" }] },
+			],
+			modules: [{ name: "Patients", caseType: "patient", forms }],
+		},
+		(built) => {
+			for (const { uuid, operation } of forms)
+				built.forms[uuid].caseOperations = [operation];
+		},
+	);
+}
+
+it.each(["date_opened", "last_modified", "status", "case_id"])(
+	"keeps different answers saved to %s separate from its standard read type",
+	async (property) => {
+		for (const reverse of [false, true]) {
+			const body = exportedBody(sharedWriters(reverse), {
+				xml: (xml) => xml.replaceAll(WRITTEN, property),
+				modules: (modules) =>
+					JSON.parse(
+						JSON.stringify(modules).replaceAll(WRITTEN, property),
+					) as Record<string, unknown>[],
+			});
+			const result = readHqApp(await inputFor(body));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const calendar =
+				property === "date_opened" || property === "last_modified";
+			const photo = effectiveCaseTypes(doc).find(
+				({ name }) => name === "photo",
+			);
+			expect(
+				photo?.properties.find(({ name }) => name === property)?.data_type,
+			).toBe(calendar ? "datetime" : "text");
+			if (reverse)
+				expect(
+					photo?.properties.find(({ name }) => name === "color")?.data_type,
+				).toBe("text");
+			const answers = Object.values(doc.fields).filter(
+				({ id }) => id === "answer",
+			);
+			expect(answers.map(({ kind }) => kind).sort()).toEqual([
+				"date",
+				"hidden",
+				"int",
+				"text",
+			]);
+			for (const answer of answers) {
+				const view = fieldCaseWriteViews(doc, answer.uuid).find(
+					(one) => one.property === property,
+				);
+				if (!view) throw new Error("Missing the saved answer.");
+				const write = doc.forms[view.formUuid].caseOperations
+					?.find((one) => one.uuid === view.operationUuid)
+					?.writes?.find((one) => one.property === property);
+				expect(write?.value).toEqual(term(formField(answer.uuid)));
+				expect(write?.reservedName === true).toBe(
+					property !== "date_opened" || answer.kind !== "date",
+				);
+			}
+			const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(back.defects).toEqual([]);
+			expect(
+				readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+			).toEqual([]);
+			const unmarked = produce(doc, (draft) => {
+				for (const form of Object.values(draft.forms))
+					for (const operation of form.caseOperations ?? [])
+						for (const write of operation.writes ?? [])
+							delete write.reservedName;
+			});
+			const verdict = mutationCommitVerdict(
+				unmarked,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok).toBe(false);
+			if (!verdict.ok && property === "date_opened")
+				expect(verdict.findings.map(({ code }) => code)).toContain(
+					reverse
+						? "CASE_OPERATION_EXPRESSION_TYPE"
+						: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
+				);
+		}
 	},
 );
 

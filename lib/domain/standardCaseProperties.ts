@@ -303,6 +303,21 @@ export function isSavedCasePropertySharingMetadata(property: string): boolean {
 	return property === "status" || property === "last_modified";
 }
 
+/** An imported leaf that cannot type the standard property read under its
+ * name. HQ parses each opening date independently. The other leaves share
+ * a name with a separate case attribute or transaction value. */
+export function isSavedCaseMetadataWrite(write: {
+	readonly property: string;
+	readonly reservedName?: true;
+}): boolean {
+	return (
+		write.reservedName === true &&
+		(write.property === CASE_OPENED_DAY_PROPERTY ||
+			write.property === "case_id" ||
+			isSavedCasePropertySharingMetadata(write.property))
+	);
+}
+
 /**
  * A saved form's update block can carry ordinary properties with names
  * reserved by Case Management. HQ stores these keys in case_json. Core

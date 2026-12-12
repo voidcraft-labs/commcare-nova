@@ -1,8 +1,7 @@
 import type { BlueprintDoc } from "../blueprint";
 import {
+	declaredTextBesideNumber,
 	severalTypesOfBlockWrites,
-	textHeldBesideNumber,
-	textHoldDeclaration,
 } from "../caseTypeFormula";
 import {
 	type CaseOperation,
@@ -89,17 +88,7 @@ export function textHeldBesideNumberWriteIndexes(
 	if (several === undefined) return indexes;
 	for (const [index, write] of (operation.writes ?? []).entries()) {
 		if (write.via !== undefined) continue;
-		if (
-			textHeldBesideNumber(
-				[...several].map((caseType) =>
-					textHoldDeclaration(
-						doc.caseTypes
-							?.find(({ name }) => name === caseType)
-							?.properties.find(({ name }) => name === write.property),
-					),
-				),
-			)
-		)
+		if (declaredTextBesideNumber(doc.caseTypes, several, write.property))
 			indexes.add(index);
 	}
 	return indexes;

@@ -274,6 +274,61 @@ it.each([
 	},
 );
 
+it.each(["close", "child"] as const)(
+	"keeps the day of a Hidden Value in a Basic %s action",
+	async (target) => {
+		let body = hiddenClockBody("now()");
+		const actions = (body.modules as Modules)[0].forms[0].actions;
+		if (target === "close")
+			Object.assign(actions, {
+				close_case: { doc_type: "FormAction", condition: { type: "always" } },
+			});
+		else {
+			const { seen_on } = actions.update_case.update;
+			delete actions.update_case.update.seen_on;
+			Object.assign(actions, {
+				subcases: [
+					{
+						doc_type: "OpenSubCaseAction",
+						case_type: "visit",
+						name_update: { question_path: "/data/note" },
+						case_properties: { seen_on },
+						condition: { type: "always" },
+						close_condition: { type: "never" },
+						relationship: "child",
+					},
+				],
+			});
+		}
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
+			expect(clock.answerType).toBe("datetime");
+			const [form] = Object.values(doc.forms);
+			expect(form.type).toBe(target === "close" ? "close" : "followup");
+			const operation = form.caseOperations?.find(
+				(one) => one.action === (target === "child" ? "create" : "own"),
+			);
+			expect(operation?.writes).toEqual([
+				{ property: "seen_on", value: dateCoerce(term(formField(clock.uuid))) },
+			]);
+			const type = target === "child" ? "visit" : "patient";
+			expect(
+				effectiveCaseTypes(doc)
+					.find(({ name }) => name === type)
+					?.properties.find(({ name }) => name === "seen_on")?.data_type,
+			).toBe("date");
+			body = exportedBody(doc);
+			expect(source(body)).not.toContain("nova_datetime_seen");
+		}
+	},
+);
+
 it("retains every Basic case property that receives the day of one hidden clock", async () => {
 	const body = hiddenClockBody("now()");
 	const authored = {
@@ -618,6 +673,46 @@ describe("a date-and-time question saved straight to a case", () => {
 		const again = exportedBody(doc);
 		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
 	});
+
+	it.each([0, 1])(
+		"keeps an ordinary text answer beside a calendar day when form %i supplies the text",
+		async (textForm) => {
+			let body = exportedBody(visits("date", 2));
+			const key = (body.modules as Modules)[0].forms[textForm].unique_id;
+			const xml = source(body, textForm);
+			expect(xml).toContain('type="xsd:dateTime"');
+			(body._attachments as Record<string, string>)[`${key}.xml`] = xml.replace(
+				'type="xsd:dateTime"',
+				'type="xsd:string"',
+			);
+			for (let pass = 0; pass < 2; pass++) {
+				const result = await read(body);
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				const doc = result.draft.doc;
+				expect(
+					effectiveCaseTypes(doc)[0].properties.find(
+						({ name }) => name === "seen_on",
+					)?.data_type,
+				).toBe("text");
+				const forms = doc.formOrder[doc.moduleOrder[0]];
+				for (const [index, uuid] of forms.entries()) {
+					const [field] = doc.fieldOrder[uuid];
+					const text = index === textForm;
+					expect(doc.fields[field].kind).toBe(text ? "text" : "datetime");
+					const answer = term(formField(field));
+					expect(doc.forms[uuid].caseOperations?.[0].writes).toEqual([
+						{ property: "seen_on", value: text ? answer : dateCoerce(answer) },
+					]);
+				}
+				body = exportedBody(doc);
+				for (const index of [0, 1])
+					expect(update(body.modules, index).seen_on?.question_path).toBe(
+						"/data/seen",
+					);
+			}
+		},
+	);
 
 	it("keeps a day and a moment as different writes to the same case property", async () => {
 		const body = exportedBody(visits("datetime", 2));

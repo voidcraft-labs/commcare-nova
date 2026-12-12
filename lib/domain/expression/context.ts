@@ -81,6 +81,7 @@ import {
 	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPENED_DAY_PROPERTY,
 	isFacetWriteThroughIndex,
+	isSavedCaseMetadataWrite,
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
 	standardCasePropertyDisplayLabel,
 } from "../standardCaseProperties";
@@ -1401,13 +1402,15 @@ export function slotContext(
 				property === CASE_OPENED_DAY_PROPERTY && write !== undefined;
 			const savedNameLeaf =
 				property === CASE_DEVICE_NAME_PROPERTY && write !== undefined;
-			// A `name` or `date_opened` leaf the reading of a Save to Case block
+			// A name or metadata leaf the reading of a Save to Case block
 			// marked holds its value as the block saves it
 			// (`CaseOperationWrite.reservedName`). The mark is the document's own
 			// fact, so a publish recording where the change is kept leaves the
 			// slot as it was.
 			const savedScalar =
-				(openingDate || savedNameLeaf) && write?.reservedName === true;
+				write !== undefined &&
+				((savedNameLeaf && write.reservedName === true) ||
+					isSavedCaseMetadataWrite(write));
 			if (facetText || savedNameLeaf) destinations.add("text");
 			else if (openingDate) destinations.add("date");
 			else if (destinationTypes === undefined && calculatesType)

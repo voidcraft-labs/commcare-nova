@@ -443,6 +443,20 @@ reader, which holds the reading's tables, judges it exactly, as the gate
 does. A held value edited to read a day column of a table keeps its mark,
 and the reading of its publish holds that write unmarked.
 
+Marked Save to Case writes of `date_opened`, `last_modified`, `case_id` and
+`status` cannot set the types of those standard properties
+(`standardCaseProperties.ts::isSavedCaseMetadataWrite`). Different forms can
+write them from different kinds of answers. To settle an opening day from a
+Hidden Value, check the field's own writer verdict on the unmarked candidate
+as well as the operation's expression. A Hidden Value writing a marked leaf
+can still type an ordinary property it saves to.
+
+When a block's own choice of case type lets it keep text beside a declared
+number (`caseTypeFormula.ts::declaredTextBesideNumber`), that text adds no
+conflicting writer type for the number. The saved text stays intact. The
+numeric declaration still governs reads, including when another form saves
+a number. Without the declaration, the usual writer agreement applies.
+
 `date_opened` and `last_modified` retain datetime storage and server-search
 semantics. Native casedb exposes them as calendar-only DateData, so form and
 Results/Details reads use the worker's calendar date. So in a slot a device

@@ -164,6 +164,13 @@ operation's write the settled `hiddenHeld` and settles the types again under
 it until it stands, so a writer opinion reads a Hidden Value as the gate does
 (a yes or no Hidden Value stands as an `if`'s condition there too).
 
+The writer set excludes a marked `date_opened`, `last_modified`, `case_id`
+or `status` leaf. Its value still goes through the operation's scalar check.
+For a block that may leave a property as text or as a declared number,
+the held text contributes the numeric declaration to writer agreement on
+that type alone. The answer keeps its own type, and only the saved case's
+readers interpret the text as a number.
+
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
 and time Core holds as a Date (an answer, `now()`; compared by ISO day) and a

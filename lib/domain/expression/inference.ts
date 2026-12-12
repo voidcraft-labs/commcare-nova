@@ -56,8 +56,13 @@ import { fieldPreload } from "../casePreload";
 import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
+	NUMERIC_DATA_TYPES,
 } from "../casePropertyTypes";
-import { possibleCaseOperationWriteTypes } from "../caseTypeFormula";
+import {
+	declaredTextBesideNumber,
+	possibleCaseOperationWriteTypes,
+	severalTypesOfBlockWrites,
+} from "../caseTypeFormula";
 import { caseDataTypeForFieldKind } from "../caseTypes";
 import {
 	caseWriteCalendarDayRead,
@@ -72,6 +77,7 @@ import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
 import { proseText } from "../prose";
 import {
 	CASE_LOCATION_PROPERTY,
+	isSavedCaseMetadataWrite,
 	isStandardCaseListProperty,
 	isWritableStandardCaseProperty,
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
@@ -669,6 +675,7 @@ interface FieldWriter {
 	readonly caseType: string;
 	readonly property: string;
 	readonly projectedType?: "date" | "text";
+	readonly textBesideNumber?: true;
 }
 interface HiddenWriterSite {
 	readonly field: HiddenField;
@@ -688,6 +695,7 @@ interface OperationWrite {
 	readonly value: Expression;
 	readonly currentCaseType: string | undefined;
 	readonly operationIds: ReadonlySet<Uuid>;
+	readonly textBesideNumber?: true;
 }
 /** One Hidden Value typed over one set of provisional facts. */
 interface HiddenAnalysis {
@@ -816,12 +824,17 @@ class Inference {
 					operation,
 					startingType,
 				);
+				const several =
+					directTypes && directTypes.size > 1
+						? severalTypesOfBlockWrites(operation, startingType)
+						: undefined;
 				const writes: {
 					readonly property: string;
 					readonly value: Expression;
 					readonly caseType: string;
 					readonly name: boolean;
 					readonly untypedAnswer?: true;
+					readonly textBesideNumber?: true;
 				}[] = [];
 				if ("name" in operation && isExpression(operation.name))
 					writes.push({
@@ -832,6 +845,10 @@ class Inference {
 					});
 				for (const write of operation.writes ?? []) {
 					if (write.property.length === 0 || write.fromLinkedRecord) continue;
+					// These update leaves neither declare a property nor change
+					// the type of the case metadata a later form reads. A Hidden
+					// Value can still type another property it writes.
+					if (isSavedCaseMetadataWrite(write)) continue;
 					// A write through `via` lands on the case above, as a `prop`
 					// read's ancestor arm resolves it; an unresolved one has no
 					// destination to type.
@@ -853,6 +870,9 @@ class Inference {
 						write.via === undefined
 							? (directTypes ?? [])
 							: [destination.caseType];
+					const held =
+						write.via === undefined &&
+						declaredTextBesideNumber(doc.caseTypes, several, write.property);
 					for (const caseType of types) {
 						if (
 							caseType === "" ||
@@ -866,6 +886,10 @@ class Inference {
 							caseType,
 							name: write.via !== undefined && write.property === "case_name",
 							...(write.untypedAnswer && { untypedAnswer: true }),
+							...(held &&
+								NUMERIC_DATA_TYPES.has(
+									this.declared(caseType, write.property)?.data_type ?? "",
+								) && { textBesideNumber: true }),
 						});
 					}
 				}
@@ -874,6 +898,7 @@ class Inference {
 					const target = {
 						caseType: write.caseType,
 						property: write.property,
+						...(write.textBesideNumber && { textBesideNumber: true as const }),
 					};
 					const day = caseWriteCalendarDayRead(doc, write.value);
 					const field = writerOfValue(doc, day ?? write.value);
@@ -1424,10 +1449,15 @@ class Inference {
 		// An operation supplies a value to the destination's storage; it does
 		// not redefine the destination's type. A text literal can initialize a
 		// single-choice property, an integer can enter a decimal one, and an
-		// ISO date text a date one.
-
+		// ISO date text a date one. A block that may save text beside a
+		// declared number keeps the text without retyping that property.
 		return destination !== undefined &&
-			isWriteAssignable(resolved, destination, writesIsoDateText(write.value))
+			(isWriteAssignable(
+				resolved,
+				destination,
+				writesIsoDateText(write.value),
+			) ||
+				(write.textBesideNumber && resolved === "text"))
 			? destination
 			: resolved;
 	}
@@ -1802,7 +1832,8 @@ class Inference {
 					writer.property,
 					kindType !== undefined &&
 						destination !== undefined &&
-						isAnswerWriteAssignable(kindType, destination)
+						(isAnswerWriteAssignable(kindType, destination) ||
+							(writer.textBesideNumber && kindType === "text"))
 						? destination
 						: kindType,
 				);

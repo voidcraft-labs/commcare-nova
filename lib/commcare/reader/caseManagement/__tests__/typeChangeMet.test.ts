@@ -814,6 +814,61 @@ describe("a change of a case that may hold several types, beyond the met types",
 		["a calculation", calculating],
 		["a condition", choosing],
 	] as const;
+	const fresh: CaseOperation = {
+		uuid: testUuid("type-met-fresh"),
+		id: "fresh",
+		action: "create",
+		caseType: "visit",
+		name: answer,
+		target: { kind: "new" },
+		writes: [{ property: "outcome", value: term(formField(COUNT)) }],
+	};
+
+	it.each(choosers)(
+		"keeps the declared number beside a text write whose create uses %s, in either order",
+		async (_, create) => {
+			for (const pair of [
+				[create, fresh],
+				[fresh, create],
+			]) {
+				const doc = app([own, ...pair], { data_type: "int" });
+				expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+				const outcome = await readBack(doc);
+				if (outcome.kind !== "read")
+					throw new Error(JSON.stringify(outcome.findings));
+				expect(outcome.defects).toEqual([]);
+				const held = outcome.draft.doc;
+				expect(
+					held.caseTypes
+						?.find(({ name }) => name === "visit")
+						?.properties.find(({ name }) => name === "outcome")?.data_type,
+				).toBe("int");
+				expect(
+					held.forms[FORM].caseOperations
+						?.filter(({ action }) => action === "create")
+						.map(({ writes }) => writes),
+				).toEqual(pair.map(({ writes }) => writes));
+				expect(unlike(held)).toEqual([]);
+				expect(await readsWhole(held)).toEqual(pair.map(({ uuid }) => uuid));
+			}
+		},
+	);
+
+	it("still refuses an ordinary text writer beside the declared number", () => {
+		const text: CaseOperation = {
+			...create("fresh"),
+			writes: [{ property: "outcome", value: answer }],
+		};
+		const doc = app([own, fresh, text], { data_type: "int" });
+		expect(
+			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+		).toContain("FIELD_KIND_PROPERTY_TYPE_MISMATCH");
+	});
+
+	it("still names the unwalked type change beside a number writer", async () => {
+		const doc = app([own, chosen, fresh], { data_type: "int" });
+		expect(await notYet(doc)).toEqual([UNLIKE]);
+	});
 
 	it.each(choosers)(
 		"holds a text write of a create whose type %s chooses, where a type it may make declares the property a number, and reads it back whole",
@@ -1071,15 +1126,6 @@ describe("a change of a case that may hold several types, beyond the met types",
 	] as const)(
 		"reads %s type change's text write back as written beside a create that saves a number there",
 		async (_, spelling) => {
-			const fresh = {
-				uuid: testUuid("type-met-fresh") as Uuid,
-				id: "fresh",
-				action: "create",
-				caseType: "visit",
-				name: answer,
-				target: { kind: "new" },
-				writes: [{ property: "outcome", value: term(formField(COUNT)) }],
-			} as CaseOperation;
 			const block =
 				spelling === "calculated"
 					? chosen

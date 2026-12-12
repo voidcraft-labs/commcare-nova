@@ -15,6 +15,10 @@ import {
 	slotContext,
 } from "./expression/context";
 import {
+	hiddenWriterVerdicts,
+	inferExpressionTypes,
+} from "./expression/inference";
+import {
 	type CheckOutcome,
 	checkExpression,
 	STRUCTURAL_LOOKUP_CHECK_CODES,
@@ -32,6 +36,22 @@ import {
 	isHeldOnlyCaseWriteName,
 } from "./standardCaseProperties";
 import type { Uuid } from "./uuid";
+
+/** A Hidden Value's field rule judges only its first destination. When
+ * that is another property, the opening-day slot must check its own
+ * assignment, even though its whole value is a bare field read. */
+export function openingDayNeedsSlotCheck(
+	doc: BlueprintDoc,
+	property: string | undefined,
+	field: Uuid,
+): boolean {
+	return (
+		property === CASE_OPENED_DAY_PROPERTY &&
+		doc.fields[field]?.kind === "hidden" &&
+		inferExpressionTypes(doc).hiddenOpinions.get(field)?.property !==
+			CASE_OPENED_DAY_PROPERTY
+	);
+}
 
 /**
  * The type errors a slot's check gives. Whether a field's answer fits the
@@ -64,9 +84,9 @@ export function slotTypeErrors(
  * (`expression/context.ts::slotContext`, `savedScalar`). A case change of
  * Nova's own saves a day there, so a write Nova's emission prints reads back
  * unmarked, and the mark stands exactly where CommCare HQ's form builder
- * saved what Nova's own authoring doesn't. The mark changes no type the
- * document infers, so `facts` may give the document's own; it is asked for
- * only where the question's kind leaves the verdict open.
+ * saved what Nova's own authoring doesn't. Only a direct Hidden Value can
+ * change which property it types when a mark changes. Check such a writer
+ * on the unmarked candidate, including the field's own assignment verdict.
  *
  * A data table's column types are the Project's, not the document's. Given
  * them (`lookupTables`), the verdict is exact. Without them, a value whose
@@ -90,8 +110,8 @@ export function openingDayWriteNeedsMark(
 			? undefined
 			: caseDataTypeForFieldKind(field.kind);
 	if (given !== undefined && !declaredTypeHolds(given, "date")) return true;
-	const fieldOwnsAssignment = field?.kind === "hidden" || given !== undefined;
-	const documentFacts = facts?.() ?? expressionFacts(doc);
+	const sharedFacts =
+		field?.kind === "hidden" ? undefined : (facts?.() ?? expressionFacts(doc));
 	const errors = (marked: boolean): number | undefined => {
 		const form = doc.forms[formUuid];
 		if (form === undefined) return 0;
@@ -124,6 +144,16 @@ export function openingDayWriteNeedsMark(
 				},
 			},
 		};
+		if (
+			!marked &&
+			field?.kind === "hidden" &&
+			hiddenWriterVerdicts(judged).some(
+				({ writer }) =>
+					writer.field === field.uuid &&
+					writer.property === CASE_OPENED_DAY_PROPERTY,
+			)
+		)
+			return 1;
 		const typeContext = slotContext(
 			judged,
 			{
@@ -137,7 +167,7 @@ export function openingDayWriteNeedsMark(
 				},
 			},
 			lookupTables ?? new Map(),
-			{ facts: documentFacts },
+			{ facts: sharedFacts ?? expressionFacts(judged) },
 		);
 		if (typeContext === undefined) return 0;
 		const outcome = checkExpression(write.value, typeContext);
@@ -146,6 +176,10 @@ export function openingDayWriteNeedsMark(
 			outcome.errors.some(({ code }) => STRUCTURAL_LOOKUP_CHECK_CODES.has(code))
 		)
 			return undefined;
+		const fieldOwnsAssignment =
+			given !== undefined ||
+			(field?.kind === "hidden" &&
+				!openingDayNeedsSlotCheck(judged, write.property, field.uuid));
 		return slotTypeErrors(outcome, fieldOwnsAssignment).length;
 	};
 	const unmarked = errors(false);

@@ -2621,10 +2621,12 @@ function readUpdateMap(
 		}
 		const field = read.value.field;
 		const bind = r.form.xform?.binds.get(field.node);
+		// Only a plain follow-up can carry the day of a Hidden Value
+		// implicitly (inference.ts::directHiddenDayWriter).
 		const explicitHiddenDay =
 			slot === "own" &&
 			boundDateTime(r.form, field) &&
-			((r.type !== "followup" && r.type !== "close") ||
+			(r.type !== "followup" ||
 				via !== undefined ||
 				read.onlyIfChanged ||
 				bind?.logic.calculate === undefined ||
@@ -3496,6 +3498,8 @@ function readSubcases(
 				writes.push({
 					property: key,
 					value: read.value,
+					...(read.value.day &&
+						read.value.field.kind === "hidden" && { dayProjection: true }),
 					...(read.onlyIfChanged !== undefined && {
 						onlyIfChanged: read.onlyIfChanged,
 					}),

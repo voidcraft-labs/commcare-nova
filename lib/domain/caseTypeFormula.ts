@@ -1,3 +1,4 @@
+import type { CaseType } from "./blueprint";
 import { NUMERIC_DATA_TYPES } from "./casePropertyTypes";
 import { fixedChoiceText } from "./expression/choiceValue";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
@@ -174,6 +175,27 @@ export function textHoldDeclaration(
 	return (property.options?.length ?? 0) > 0
 		? "choices"
 		: (property.data_type ?? "text");
+}
+
+/** Whether a block can save text beside a number by the declarations
+ * alone. An inferred number must still join other writers normally. */
+export function declaredTextBesideNumber(
+	caseTypes: readonly CaseType[] | null,
+	several: ReadonlySet<string> | undefined,
+	property: string,
+): boolean {
+	return (
+		several !== undefined &&
+		textHeldBesideNumber(
+			[...several].map((type) =>
+				textHoldDeclaration(
+					caseTypes
+						?.find(({ name }) => name === type)
+						?.properties.find(({ name }) => name === property),
+				),
+			),
+		)
+	);
 }
 
 /** The guard rejects an active change of a keyed case. On a successful

@@ -1130,6 +1130,14 @@ A change that holds one removes its line.
   the bound writers disagree and infer a shared text representation, a prior Nova declaration
   is removed from the incoming document. The reviewed schema change follows the existing
   case-data conversion path. Individual answer bindings and wire writes stay with their forms.
+  A block that can create several case types and save text beside a declared number keeps the
+  declaration even when another block saves a number there. The existing refusals for changes
+  across unlike declarations still apply. Marked saves to `date_opened`, `last_modified`,
+  `case_id` and `status` leave the standard read types in place.
+- **A Basic close or child update that names a hidden clock directly saves its day.**
+  `caseManagement/basicActions.ts` records that projection on each write. Only the plain
+  follow-up can rely on the implicit day of a calculated Hidden Value. The export still
+  names the original question and keeps its date and time bind.
 - **Case changes that share an answer-keyed case ID.** The reader preserves the source
   sequence within each physical scope. A worker's device applies the resulting document order.
   HQ groups the submitted blocks by their case ID and applies the create first. Signed Preview

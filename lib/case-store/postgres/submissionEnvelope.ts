@@ -1609,8 +1609,8 @@ function copiedCaseLeaf(value: unknown): string | null | undefined {
 	return undefined;
 }
 
-/** A calculated case ID is the submitted text of the bound case attribute. */
-function calculatedCaseIdText(value: unknown): string {
+/** The submitted scalar text of a calculated case ID or opening date. */
+function submittedScalarText(value: unknown): string {
 	return typeof value === "number"
 		? (submittedNumberText(value) ?? "")
 		: evaluatedText(value);
@@ -4336,7 +4336,7 @@ async function resolveOperationProgram(
 			const placement = instances[index].envelope.operation.placement;
 			expressionIds.push(
 				placement?.kind === "save-to-case" && placement.keepTargetId
-					? calculatedCaseIdText(bag.target)
+					? submittedScalarText(bag.target)
 					: evaluatedText(bag.target),
 			);
 		}
@@ -4742,7 +4742,7 @@ async function resolveOperationProgram(
 				}
 				case "expression": {
 					const evaluated = usesCalculatedId
-						? calculatedCaseIdText(bag?.target)
+						? submittedScalarText(bag?.target)
 						: evaluatedText(bag?.target);
 					const row = evaluated === "" ? undefined : knownRows.get(evaluated);
 					if (usesCalculatedId && deviceCreates.has(evaluated))
@@ -5701,7 +5701,7 @@ async function resolveOperationProgram(
 				const text =
 					evaluated instanceof Date && sourceType !== "datetime"
 						? localDayText(evaluated)
-						: evaluatedText(evaluated);
+						: submittedScalarText(numericAnswer);
 				const date = caseOpenedDateWrite(text);
 				if (date === undefined)
 					throw new CaptureSubmissionRejectedError(

@@ -1,0 +1,390 @@
+"""Case dates written from different questions retain their native transaction semantics."""
+
+import base64
+from dataclasses import replace
+from datetime import datetime
+
+from lxml import etree
+
+from proof.core.client import load_answer_table
+from proof.core.test_session import form_step
+from proof.editors import compare, pages
+from proof.editors.conftest import write_evidence
+from proof.editors.test_advanced_index_identifier import LOOKUP_FORM
+from proof.editors.test_hidden_datetime_day import CLOCK, DAY
+from proof.hq import operations, redis as hq_redis
+from proof.hq.check import hq_check
+from proof.hq.configuration import Configuration
+from proof.hq.conftest import nova_shaped_upload
+from proof.hq.seams import also_granted, api_rate_limits
+from proof.matrix import ops, registry, retain
+from proof.matrix.author import READER
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases import _pages
+from proof.matrix.bases.hq_case_management import BASE, _child, _condition, _source
+from proof.observe import casedata
+from proof.observe.build import arrange
+from proof.observe.sessions import admitted, unmarked_submission
+
+CASE = "{http://commcarehq.org/case/transaction/v2}"
+HOUSEHOLD = "selected-household"
+INITIAL = "2022-07-01T08:00:00.000000Z"
+SEED = casedata.CaseDatabase(
+    casedata.USER_ID, casedata.USERNAME, (),
+    (casedata.CaseRecord(HOUSEHOLD, "household", "Selected household", casedata.USER_ID, INITIAL, INITIAL, None, ()),),
+)
+
+
+def _households(author, *followups):
+    app_id = _pages.new_app(author)
+    _pages.rename_app(author, app_id, "Visit dates")
+    _pages.new_case_module(author, app_id, name="Households", case_type="household")
+    for position, source in enumerate((_source(("head", "Head of household", "string")), *followups)):
+        if position > 1:
+            _pages.new_form(author, app_id, 0, case_action="update")
+        ops.upload_form_source(author, app_id, 0, position, source, f"visit-dates-{position}")
+        ops.builder_save(author, app_id, 0, position)
+    _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/head")
+    return app_id
+
+
+def _round_trip(author, app_id, question, observe, *, case_management=False):
+    """Publish to the source app, read after the editors save, then edit in Nova and publish again."""
+    from corehq import privileges
+
+    unit = author.state
+
+    def identities():
+        return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                for menu in operations.held_app(unit, app_id).modules]
+
+    original = identities()
+    writers = original[0][1][1:]
+    with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+        with author.step("seed-visit-dates-reader"):
+            credential = operations.seed_api_user(unit, READER, edit_locations=True)
+
+    def read(stage, **options):
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            answers = retain.app_reads(author, app_id, credential)
+            project, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(answers, project, media, BASE, claims="full")
+        if stage == "source":
+            write_evidence(f"{author.base}-source", source)
+        [result] = retain.run_bundle([{
+            "id": f"{author.base}-{stage}", "mode": "first-read", "input": source,
+            "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+        }])
+        assert result["kind"] == "read", result.get("findings")
+        return result["held"][0]["found"], result
+
+    def save_writers():
+        for index, (form_id, _) in enumerate(writers, 1):
+            if case_management:
+                tab = pages.fresh_section_save(author.driver, unit, pages.CASE_MANAGEMENT, app_id, form_id)
+                assert tab.save and tab.save.status == 200 and not tab.refused, tab
+            saved = ops.builder_save(author, app_id, 0, index)
+            assert saved.loaded and saved.saved and saved.stored_source and not saved.page_errors, saved
+        assert identities() == original
+
+    def publish(stage, application):
+        with author.step(f"upload-{stage}"):
+            sent = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert sent.status == 200 and sent.response["success"], sent
+        save_writers()
+        observe(stage)
+
+    save_writers()
+    observe("source")
+    target = {"appId": app_id, "domain": unit.domain}
+    source, first = read("source", emitApplication=target)
+    changes = first["firstPublish"]
+    assert "case-names-checked" in changes, changes
+    assert "date-and-time-saved-as-hq-stores-it" not in changes, changes
+    write_evidence(f"{author.base}-first-publish", first["firstPublishPlaces"])
+    publish("published", first["application"])
+    fresh, _ = read("after-editor-save")
+    [field] = [item for item in fresh["fields"].values() if item["id"] == question]
+    label = {"parts": [{"kind": "text", "text": "Record the household visit"}]}
+    _, edited = read("edit", emitApplication={**target, "mutations": [{
+        "kind": "updateField", "uuid": field["uuid"], "targetKind": field["kind"], "patch": {"label": label},
+    }]})
+    publish("republished", edited["application"])
+    last, _ = read("after-republish")
+    [changed] = [item for item in last["fields"].values() if item["id"] == question]
+    assert changed["label"] == label
+    return source, fresh, last
+
+
+def _metadata_writes(root, form):
+    """Cross the two writer types. Only the opening date is parsed as a date on the server."""
+    [opened] = root.iter(f"{CASE}date_opened")
+    path = "/data/nova_operations/opened/case/update"
+    [binding] = root.xpath("//*[local-name()='bind' and @nodeset=$path]", path=f"{path}/date_opened")
+    for key, question in (
+        ("last_modified", "comment" if form.id == 1 else "visited"), ("case_id", "reference"), ("status", "stage"),
+    ):
+        opened.addnext(etree.Element(f"{CASE}{key}"))
+        binding.addnext(etree.Element(binding.tag, nodeset=f"{path}/{key}", calculate=f"/data/{question}"))
+
+
+def _additional_writer(_root, form):
+    from proof.matrix.variants.questions import MENU_CASE, _block, _with_blocks
+
+    calculations = [
+        ("date_opened", "recorded", "concat('20', /data/ending)"),
+        ("last_modified", "remark", "concat('saved-', /data/ending)"),
+        ("status", "stage", "'reviewed'"),
+        ("case_id", "reference", "'local-ref'"),
+    ]
+    hidden = form.id == 3
+    anchor = "<ending />" if hidden else "<visit_day />"
+    update = "".join(f"<{key}/>" for key, _, _ in calculations)
+    block = _block(
+        "opened", "household", f"<update>{update}</update>", MENU_CASE,
+        [(f"update/{key}", f'calculate="/data/{field if hidden else "visit_day"}"') for key, field, _ in calculations],
+    )
+    source = _with_blocks(form.source, [block], data_before=anchor, binds_before="<itext>", group_after="<h:body>")
+    if not hidden:
+        return source
+    fields = "".join(f"<{field}/>" for _, field, _ in calculations)
+    binds = "".join(f'<bind nodeset="/data/{field}" calculate="{value}"/>' for _, field, value in calculations)
+    return source.replace(anchor, anchor + fields, 1).replace("<itext>", binds + "<itext>", 1)
+
+
+def _restored_dates(unit, core_runner, case, opened, shadow, status):
+    """Run HQ's V2 sync writer and a fresh Core sandbox over the case HQ actually processed."""
+    from casexml.apps.case.xml import V2
+    from casexml.apps.phone.data_providers.case.utils import CaseSyncUpdate
+    from casexml.apps.phone.xml import get_case_element
+
+    block = get_case_element(case, CaseSyncUpdate(case, None).required_updates, V2)
+    restore = casedata.restore(replace(SEED, cases=()), unit.domain, [block])
+    [sent] = etree.fromstring(restore).findall(f"{CASE}case")
+    assert sent.get("case_id") == HOUSEHOLD
+    assert sent.findtext(f"{CASE}update/{CASE}date_opened") == opened
+    assert sent.findtext(f"{CASE}update/{CASE}last_modified") == shadow
+    assert sent.findtext(f"{CASE}update/{CASE}status") == status
+    assert sent.find(f"{CASE}update/{CASE}case_id") is None
+    assert datetime.fromisoformat(sent.get("date_modified")) == datetime.fromisoformat(CLOCK)
+    result = core_runner.evaluate(
+        formBase64=base64.b64encode(LOOKUP_FORM).decode(),
+        restoreBase64=base64.b64encode(restore).decode(), instances=["casedb"],
+    )
+    [device] = etree.fromstring(result["instance"]["casedb"].encode()).findall(f"case[@case_id='{HOUSEHOLD}']")
+    assert device.findtext("date_opened") == opened
+    assert [leaf.text for leaf in device.findall("last_modified")] == [DAY]
+    assert device.get("status") == "open" and device.findtext("status") == status
+    assert device.find("case_id") is None
+    return {"restore": restore.decode(), "caseDb": result["instance"]["casedb"]}
+
+
+def _check_metadata_submission(unit, core_runner, run, opening, properties, day, instant):
+    """Compare the local case and HQ's reading of the same serialized submission, including refusals."""
+    submission, tokens = unmarked_submission(run)
+    step = form_step(run)
+    root = etree.fromstring(submission)
+    [block] = [case for case in root.iter(f"{CASE}case") if case.find(f"{CASE}update/{CASE}date_opened") is not None]
+    assert block.get("case_id") == HOUSEHOLD
+    for key, expected in {"date_opened": opening, **properties}.items():
+        [leaf] = block.findall(f"{CASE}update/{CASE}{key}")
+        assert (leaf.text or "") == expected, submission
+
+    # The serialized form exists even if Core cannot then materialize its casedb.
+    applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(SEED, unit.domain))
+    row = {"submitted": submission.decode(), "worker": step, "end": run["end"], "refusal": str(applied.refusal)}
+    if day is None:
+        assert run["end"] == "end-of-form-navigation-failed", row
+        assert step["error"]["class"] == "java.lang.NullPointerException"
+        assert "IAnswerData" in step["error"]["message"]
+    else:
+        assert run["end"] == "submitted", row
+        [device] = etree.fromstring(step["caseDb"].encode()).findall(f"case[@case_id='{HOUSEHOLD}']")
+        assert device.findtext("date_opened") == day
+        [modified] = device.findall("last_modified")
+        assert tokens.get(modified.text, modified.text) == DAY
+        assert device.get("status") == "open" and device.findtext("status") == properties["status"]
+        assert device.findtext("case_id") == properties["case_id"]
+
+    if instant is None:
+        assert applied.refusal is not None and "Field: opened_on" in str(applied.refusal), row
+        return row
+    assert applied.refusal is None and set(applied.touched) == {HOUSEHOLD}, row
+    case = applied.touched[HOUSEHOLD].case
+    assert case.opened_on == datetime.fromisoformat(instant)
+    assert not case.closed and case.case_id == HOUSEHOLD
+    # CaseXmlParser.parse overwrites last_modified with the transaction date.
+    # HQ instead keeps the custom value, and RESTRICTED_PROPERTIES excludes case_id.
+    assert case.case_json == {"last_modified": properties["last_modified"], "status": properties["status"]}
+    row["server"] = {"opened": case.opened_on, "properties": case.case_json}
+    row.update(_restored_dates(unit, core_runner, case, instant[:10], properties["last_modified"], properties["status"]))
+    return row
+
+
+def test_numeric_text_and_hidden_case_dates_survive_republishing(hq, core_runner, editor_driver, tmp_path):
+    """A shared property cannot coerce each writer to a date or drop an invalid update."""
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE"})) as (unit, record):
+        author = Authoring(unit, {}, "mixed-case-dates", editor_driver, unit.operation)
+        app_id = _households(
+            author,
+            _source(("members", "Members", "int"), ("comment", "Visit comment", "string"),
+                    ("reference", "Reference", "string"), ("stage", "Stage", "int")),
+            _source(("visited", "Visit number", "int"), ("visit_note", "Visit note", "string"),
+                    ("reference", "Reference", "int"), ("stage", "Stage", "string")),
+            _source(("ending", "Date without the century", "string")),
+            _source(("visit_day", "Opening day", "date")),
+        )
+        registry.named_change("save_to_case_date_opened_from_a_number_and_text")(author, app_id)
+        for index in (1, 2):
+            ops.set_form_source(author, app_id, 0, index, _metadata_writes, what="metadata beside the opening day")
+        for index in (3, 4):
+            ops.set_form_source(author, app_id, 0, index, _additional_writer, what="hidden and date writers")
+        forms = operations.held_app(unit, app_id).get_module(0).forms
+        restore = casedata.restore(SEED, unit.domain)
+        # CaseXmlParser.updateCase parses the day on the device. SqlCaseUpdateStrategy
+        # uses iso8601.parse_date after the receiver normalizes timestamp text to UTC.
+        cases = [
+            (1, "members", "2024", "Annual visit", None, "2024-01-01T00:00:00Z"),
+            (1, "members", "42", "Annual visit", None, None),
+            (2, "visit_note", "2024-02-29", "37", "2024-02-29", "2024-02-29T00:00:00Z"),
+            (2, "visit_note", "2024-02-29T00:10:15+05:30", "37", None, "2024-02-28T18:40:15Z"),
+            (2, "visit_note", "2024-02-30", "37", None, None),
+            (2, "visit_note", "", "37", None, None),
+            (3, "ending", "19-06-13", "saved-19-06-13", "2019-06-13", "2019-06-13T00:00:00Z"),
+            (4, "visit_day", "2020-12-31", "2020-12-31", "2020-12-31", "2020-12-31T00:00:00Z"),
+        ]
+        companions = {
+            1: {"reference": "007", "stage": "5"},
+            2: {"reference": "26", "stage": "closed"},
+            3: {"reference": "local-ref", "stage": "reviewed"},
+            4: {"reference": "2020-12-31", "stage": "2020-12-31"},
+        }
+
+        def observe(stage):
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            evidence = []
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as installed:
+                assert installed["admitted"], installed["problems"]
+                scripts = {}
+                for index, question, answer, shadow, day, instant in cases:
+                    table = load_answer_table()
+                    answers = {question: answer, "visited": "37", "comment": "Annual visit"}
+                    if index in (1, 2):
+                        answers.update(companions[index])
+                    table["novaKinds"].update({key: [value] for key, value in answers.items()})
+                    trace = core_runner.session(
+                        installed["app"], restore=restore, clock=CLOCK, answer_table=table,
+                        question_kinds={f"/data/{key}": key for key in answers},
+                        script=scripts.get(forms[index].xmlns),
+                    )
+                    # Discover each route from this build once, then replay only the requested form.
+                    if not scripts:
+                        scripts = {step["xmlns"]: [one["script"]] for one in trace["runs"] if (step := form_step(one))}
+                    [run] = [one for one in trace["runs"]
+                             if (step := form_step(one)) and step.get("xmlns") == forms[index].xmlns]
+                    properties = {"status": companions[index]["stage"], "case_id": companions[index]["reference"],
+                                  "last_modified": shadow}
+                    evidence.append(_check_metadata_submission(
+                        unit, core_runner, run, "2019-06-13" if index == 3 else answer, properties, day, instant,
+                    ))
+            write_evidence(f"mixed-case-dates-{stage}-worker", evidence)
+
+        for doc in _round_trip(author, app_id, "visit_note", observe):
+            writes = [write for form in doc["forms"].values() for operation in form.get("caseOperations", [])
+                      for write in operation.get("writes", [])]
+            for name in ("date_opened", "last_modified", "case_id", "status"):
+                rows = [write for write in writes if write["property"] == name]
+                # Only the Date question's opening-day write could be authored directly in Nova.
+                kinds = [doc["fields"][row["value"]["term"]["uuid"]]["kind"] for row in rows]
+                assert sorted(kinds) == ["date", "hidden", "int", "text"]
+                for kind, row in zip(kinds, rows, strict=True):
+                    assert row.get("reservedName", False) == (name != "date_opened" or kind != "date"), row
+
+
+def test_basic_close_and_child_keep_the_day_of_the_hidden_clock(hq, core_runner, editor_driver, tmp_path):
+    """Closing the chosen case and creating a child each save a day from their own typed Hidden Value."""
+    from corehq.apps.app_manager.models import ConditionalCaseUpdate
+
+    def add_clock(root, _form):
+        [model] = root.xpath("//*[local-name()='model']")
+        [data] = model.xpath("./*[local-name()='instance'][1]/*")
+        etree.SubElement(data, f"{{{etree.QName(data).namespace}}}recorded_at")
+        etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+            "nodeset": "/data/recorded_at", "type": "xsd:dateTime", "calculate": "now()",
+        })
+
+    def close(actions):
+        actions["close_case"]["condition"] = _condition(type="always").to_json()
+
+    def add_member(actions):
+        child = _child("/data/member_name", reference_id="parent")
+        child["case_properties"] = {"joined_on": ConditionalCaseUpdate(question_path="/data/recorded_at").to_json()}
+        actions["subcases"] = [child]
+
+    with hq_check(Configuration(privileges={"CHILD_CASES"})) as (unit, record):
+        author = Authoring(unit, {}, "basic-hidden-days", editor_driver, unit.operation)
+        app_id = _households(
+            author, _source(("reason", "Reason for closing", "string")), _source(("member_name", "Member name", "string")),
+        )
+        _pages.new_case_module(author, app_id, name="Members", case_type="member")
+        _pages.delete_form(author, app_id, 1, 0)
+        ops.upload_form_source(author, app_id, 1, 0, _source(("note", "Member note", "string")), "member-follow-up")
+        ops.builder_save(author, app_id, 1, 0)
+        _pages.save_case_actions(author, app_id, 1, 0, updates={"note": "/data/note"})
+        for position in (1, 2):
+            ops.set_form_source(author, app_id, 0, position, add_clock, what="hidden visit clock")
+        _pages.save_case_management(
+            author, app_id, 0, 1, change=close,
+            diff={"update_case": {"add": {"final_visit": [{"question_path": "/data/recorded_at", "update_mode": "always"}]}}},
+        )
+        _pages.save_case_management(author, app_id, 0, 2, change=add_member)
+        forms = operations.held_app(unit, app_id).get_module(0).forms
+        restore = casedata.restore(SEED, unit.domain)
+
+        def observe(stage):
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            table = load_answer_table()
+            table["novaKinds"]["member-name"] = ["Sam"]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as installed:
+                assert installed["admitted"], installed["problems"]
+                trace = core_runner.session(
+                    installed["app"], restore=restore, clock=CLOCK, answer_table=table,
+                    question_kinds={"/data/member_name": "member-name"},
+                )
+            evidence = []
+            for index, key in ((1, "final_visit"), (2, "joined_on")):
+                [run] = [one for one in trace["runs"]
+                         if (step := form_step(one)) and step.get("xmlns") == forms[index].xmlns]
+                assert run["end"] == "submitted", run
+                submission, tokens = unmarked_submission(run)
+                payload = etree.fromstring(submission)
+                assert datetime.fromisoformat(payload.findtext("{*}recorded_at")) == datetime.fromisoformat(CLOCK)
+                [block] = [case for case in payload.iter(f"{CASE}case") if case.find(f"{CASE}update/{CASE}{key}") is not None]
+                assert block.findtext(f"{CASE}update/{CASE}{key}") == DAY
+                case_id = block.get("case_id")
+                devices = etree.fromstring(form_step(run)["caseDb"].encode())
+                [device] = [row for row in devices.findall("case")
+                            if tokens.get(row.get("case_id"), row.get("case_id")) == case_id]
+                saved_day = device.findtext(key)
+                assert tokens.get(saved_day, saved_day) == DAY
+                applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(SEED, unit.domain))
+                assert applied.refusal is None, applied.refusal
+                server = applied.touched[case_id].case
+                assert server.case_json == {key: DAY}
+                if key == "final_visit":
+                    assert case_id == HOUSEHOLD and server.closed and device.get("status") == "closed"
+                    assert set(applied.touched) == {HOUSEHOLD}
+                else:
+                    assert case_id != HOUSEHOLD and server.type == device.get("case_type") == "member"
+                    assert server.name == device.findtext("case_name") == "Sam"
+                    [link] = server.indices
+                    assert (link.identifier, link.referenced_type) == ("parent", "household")
+                    assert link.referenced_id == device.findtext("index/parent") == HOUSEHOLD
+                    assert devices.find(f"case[@case_id='{HOUSEHOLD}']/joined_on") is None
+                evidence.append({"submission": submission.decode(), "device": form_step(run)["caseDb"],
+                                 "case": case_id, "properties": server.case_json})
+            write_evidence(f"basic-hidden-days-{stage}-worker", evidence)
+
+        _round_trip(author, app_id, "reason", observe, case_management=True)

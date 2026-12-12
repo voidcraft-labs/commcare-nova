@@ -68,15 +68,19 @@ import {
 	caseWriteKeyOf,
 	entryCaseWriteViews,
 	type FieldKind,
+	isSavedCaseMetadataWrite,
+	isStandardCaseListProperty,
 	isWritableStandardCaseProperty,
 	sameCaseWriteKey,
 	type Uuid,
 } from "@/lib/domain";
-import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import {
+	declaredTypeHolds,
+	NUMERIC_DATA_TYPES,
+} from "@/lib/domain/casePropertyTypes";
+import {
+	declaredTextBesideNumber,
 	severalTypesOfBlockWrites,
-	textHeldBesideNumber,
-	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { agreedStorageType } from "@/lib/domain/expression/ruleSets";
@@ -139,14 +143,14 @@ export function fieldKindMatchesPropertyType(
 					const operation = form.caseOperations?.find(
 						(one) => one.uuid === view.operationUuid,
 					);
-					// A `date_opened` leaf the reading of a Save to Case block marked
-					// is held as the block saves it, whatever the question's kind.
+					// No agreement with a separate metadata value is required
+					// of a marked leaf, including the recorded opening day.
 					if (
 						view.slot === "write" &&
-						view.property === CASE_OPENED_DAY_PROPERTY &&
+						isStandardCaseListProperty(view.property) &&
 						operation?.writes?.some(
 							(write) =>
-								write.reservedName === true &&
+								isSavedCaseMetadataWrite(write) &&
 								sameCaseWriteKey(caseWriteKeyOf(write), {
 									property: view.property,
 									...(view.via !== undefined && { via: view.via }),
@@ -206,6 +210,7 @@ export function fieldKindMatchesPropertyType(
 					? "date"
 					: property?.data_type;
 
+		const expectedTypes = new Set<CasePropertyDataType>();
 		for (const writer of writers) {
 			const expected = writer.dataType;
 			if (expected === undefined) continue; // skipped kind — see expectedDataType
@@ -215,22 +220,21 @@ export function fieldKindMatchesPropertyType(
 			// chosen type, may leave its case under this type or one that holds the property as text keeps
 			// its text on each (`caseTypeFormula.ts::textHeldBesideNumber`).
 			if (
+				expected === "text" &&
+				declaredType !== undefined &&
+				NUMERIC_DATA_TYPES.has(declaredType) &&
+				declaredTextBesideNumber(
+					doc.caseTypes,
+					writer.severalTypes,
+					propertyName,
+				)
+			)
+				continue;
+			expectedTypes.add(expected);
+			if (
 				declaredType !== undefined &&
 				!declaredTypeHolds(expected, declaredType) &&
-				!(writer.calendarDay && declaredType === "text") &&
-				!(
-					expected === "text" &&
-					writer.severalTypes !== undefined &&
-					textHeldBesideNumber(
-						[...writer.severalTypes].map((type) =>
-							textHoldDeclaration(
-								doc.caseTypes
-									?.find(({ name }) => name === type)
-									?.properties.find(({ name }) => name === propertyName),
-							),
-						),
-					)
-				)
+				!(writer.calendarDay && declaredType === "text")
 			) {
 				errors.push(
 					validationError(
@@ -262,11 +266,6 @@ export function fieldKindMatchesPropertyType(
 		// data types holds every other (`agreedStorageType`); the rule
 		// reports each writer so authors can see every site that
 		// participates in the conflict.
-		const expectedTypes = new Set<CasePropertyDataType>();
-		for (const writer of writers) {
-			const expected = writer.dataType;
-			if (expected !== undefined) expectedTypes.add(expected);
-		}
 		const agreement = inferExpressionTypes(doc)
 			.propertyTypes.get(caseType)
 			?.get(propertyName);

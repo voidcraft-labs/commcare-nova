@@ -117,7 +117,10 @@ import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
-import { slotTypeErrors } from "@/lib/domain/caseWriteMark";
+import {
+	openingDayNeedsSlotCheck,
+	slotTypeErrors,
+} from "@/lib/domain/caseWriteMark";
 import {
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
@@ -1741,7 +1744,8 @@ function validateWrites(
 				),
 			);
 		const fieldOwnsAssignment =
-			!computesCaseType && fieldJudgesItsOwnType(ctx, write.value);
+			!computesCaseType &&
+			fieldJudgesItsOwnType(ctx, write.value, write.property);
 		const writerTypes =
 			reached === undefined || fieldOwnsAssignment
 				? undefined
@@ -1801,12 +1805,14 @@ function validateWrites(
 function fieldJudgesItsOwnType(
 	ctx: OperationRuleContext,
 	value: Expression | undefined,
+	property?: string,
 ): boolean {
 	const read = caseWriteValueField(value);
 	if (read === undefined || read.link) return false;
 	const field = ctx.fields.get(read.field);
 	return (
 		field !== undefined &&
+		!openingDayNeedsSlotCheck(ctx.doc, property, read.field) &&
 		(field.kind === "hidden" || field.dataType !== undefined)
 	);
 }
