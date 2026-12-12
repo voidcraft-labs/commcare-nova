@@ -67,6 +67,7 @@ import {
 	activityWireContent,
 	CONNECT_BLOCK_SHAPES,
 } from "@/lib/commcare/xform/connectActivity";
+import { bindCarriesConstraint } from "@/lib/commcare/xform/constraintMessage";
 import {
 	type XFormDataRootRuntimeAttributes,
 	xformDataRootRuntimeAttributes,
@@ -646,7 +647,14 @@ interface RepeatInitializationSnapshot {
 	readonly ids?: readonly string[];
 }
 
+type ValidationReadMode = "observe" | "answer" | "commit";
+
 interface EvaluationWork extends ExpressionEvaluationPaths {
+	/** Formplayer checked these answers before drawing the response tree. */
+	readonly checkedWebAnswers?: readonly {
+		readonly path: string;
+		readonly value: string | undefined;
+	}[];
 	/** Rebuild the current screen's intent widgets during presentation. */
 	readonly drawAndroidApps?: boolean;
 	/** QuestionsView probes for a shared hint only on view construction. */
@@ -1716,6 +1724,8 @@ export class FormEngine {
 				await this.readAndroidTextAsync(path, probe, evaluateAsync);
 		for (const { path, value, answer } of staged) {
 			if (value === undefined) continue;
+			if (this.webAnswerReadsChoices(path, value))
+				await this.readWebAnswerChoicesAsync(path, evaluateAsync);
 			this.instance.set(path, value);
 			if (this.store.getState()[path]?.captureFileName === value)
 				this.setCaptureName(path, value);
@@ -1729,16 +1739,17 @@ export class FormEngine {
 		}
 		// Formplayer checks the answer's own constraint before Core commits it
 		// and triggers readers of that answer (FormEntryController.answerQuestion).
+		const checkFirst = this.rules.recalculation === "every-request";
 		const cascade = () =>
 			this.evaluateWorkAsync(
 				{
 					...this.cascadeWork(paths.map((anchor) => ({ anchor }))),
+					checkedWebAnswers: checkFirst ? staged : undefined,
 					drawAndroidApps: true,
 					priorPrompts,
 				},
 				evaluateAsync,
 			);
-		const checkFirst = this.rules.recalculation === "every-request";
 		if (!checkFirst) await cascade();
 		const updates: EngineStoreState = {};
 		for (const path of paths) {
@@ -1749,6 +1760,7 @@ export class FormEngine {
 				current,
 				updates,
 				evaluateAsync,
+				checkFirst ? "answer" : "observe",
 			);
 			this.recordAcceptedAnswer(updates[path] ?? current, updates);
 		}
@@ -1776,6 +1788,32 @@ export class FormEngine {
 			evaluateAsync,
 		);
 		this.store.setState(updates);
+	}
+
+	/** JsonActionUtils.getAnswerData resolves a selection index against the
+	 * prompt's itemset before checking or committing the answer, on Submit
+	 * too. Keep its case reads. Only the response tree can replace the
+	 * displayed choices or unselect an answer. A blank has no index. */
+	private webAnswerReadsChoices(path: string, value: string): boolean {
+		return (
+			this.rules.recalculation === "every-request" &&
+			value !== "" &&
+			this.dag.presentsCases(path) &&
+			this.dag.getExpressions(path).some(({ type }) => type === "choices")
+		);
+	}
+
+	private readWebAnswerChoicesAsync(
+		path: string,
+		evaluate: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		return this.evaluateAndCollectAsync(
+			path,
+			{},
+			evaluate,
+			new Set(),
+			"compare-choices",
+		);
 	}
 
 	/** Formplayer compares the non-null values of the submitted answer and
@@ -1993,6 +2031,8 @@ export class FormEngine {
 					});
 			} else {
 				this.beginRequest();
+				if (this.webAnswerReadsChoices(path, answer))
+					this.evaluateAndCollect(path, {}, new Set(), "compare-choices");
 				this.instance.set(path, answer);
 				if (isCapture) this.setCaptureName(path, value);
 			}
@@ -2064,16 +2104,21 @@ export class FormEngine {
 					errorMessage: refusal,
 				};
 		} else if (latestState) {
+			const mode = checkFirst ? "answer" : "observe";
 			if (latestState.touched) {
-				this.validateAndCollect(path, latestState, updates);
+				this.validateAndCollect(path, latestState, updates, mode);
 			} else {
-				this.evaluateValidationAndCollect(path, latestState, updates);
+				this.evaluateValidationAndCollect(path, latestState, updates, mode);
 			}
 		}
 
 		if (stores && latestState && !this.asyncRuntime)
 			this.recordAcceptedAnswer(updates[path] ?? latestState, updates);
-		if (cascade && checkFirst) this.evaluateWorkInto(cascade, updates);
+		if (cascade && checkFirst)
+			this.evaluateWorkInto(
+				{ ...cascade, checkedWebAnswers: [{ path, value }] },
+				updates,
+			);
 		if (Object.keys(updates).length > 0) {
 			this.store.setState(updates);
 		}
@@ -2994,6 +3039,8 @@ export class FormEngine {
 			if (state === DEFAULT_ENGINE_STATE) continue;
 			if (!include(path)) continue;
 			if (!effectivelyVisible.has(path)) continue;
+			if (submitting && this.webAnswerReadsChoices(path, state.value))
+				this.evaluateAndCollect(path, {}, new Set(), "compare-choices");
 			if (submitting && this.acceptUnchangedOnSubmit(state, updates)) continue;
 
 			const touched = state.touched ? state : { ...state, touched: true };
@@ -5035,8 +5082,14 @@ export class FormEngine {
 			this.androidAppInputs.clear();
 		}
 		const pendingApps = drawApps && this.androidAppPaths.size > 0;
+		const webTree =
+			!work.triggerablesOnly &&
+			this.rules.recalculation === "every-request" &&
+			this.dag.hasCasePresentation;
 		let visible =
-			(defer || pendingApps) && screen ? this.workerRelevantPaths() : undefined;
+			webTree || ((defer || pendingApps) && screen)
+				? this.workerRelevantPaths()
+				: undefined;
 		const presentation = new Set<string>();
 		for (;;) {
 			for (const { path, type, shared } of this.dag.triggerables(
@@ -5056,7 +5109,11 @@ export class FormEngine {
 				)
 					presentation.add(path);
 			}
-			if (visible && batch.values.length && Object.keys(updates).length) {
+			if (
+				visible &&
+				(webTree || batch.values.length) &&
+				Object.keys(updates).length
+			) {
 				// A question can appear under a group whose relevance changed
 				// without any change to the question's own expression.
 				const next = this.workerRelevantPaths({
@@ -5133,6 +5190,10 @@ export class FormEngine {
 				)
 					yield [path, "android-app"];
 				if (!presentation.delete(path)) continue;
+				// Walker steps past irrelevant prompts and their descendants
+				// without reading their wording or itemsets.
+				if (webTree && !visible?.has(path) && this.dag.presentsCases(path))
+					continue;
 				const phase =
 					defer && this.dag.presentsCases(path)
 						? this.casePresentationPhase(path, screen, visible)
@@ -5157,6 +5218,19 @@ export class FormEngine {
 		}
 	}
 
+	/** A validation error returns the original verdict. Checking again
+	 * after the warning, calculations or wording could reverse it. A choice
+	 * list that actually changed the answer still needs the new check. */
+	private checkedWebAnswer(work: EvaluationWork, state: FieldState): boolean {
+		return (
+			work.checkedWebAnswers !== undefined &&
+			this.dag.presentsCases(state.path) &&
+			work.checkedWebAnswers.some(
+				({ path, value }) => path === state.path && value === state.value,
+			)
+		);
+	}
+
 	private evaluateWorkInto(
 		work: EvaluationWork,
 		updates: EngineStoreState,
@@ -5175,11 +5249,9 @@ export class FormEngine {
 				this.evaluateAndCollect(target, updates, constraints, phase, result);
 		}
 		for (const path of constraints) {
-			this.evaluateValidationAndCollect(
-				path,
-				updates[path] ?? this.store.getState()[path],
-				updates,
-			);
+			const state = updates[path] ?? this.store.getState()[path];
+			if (!this.checkedWebAnswer(work, state))
+				this.evaluateValidationAndCollect(path, state, updates);
 		}
 	}
 
@@ -6402,9 +6474,11 @@ export class FormEngine {
 				);
 		}
 		for (const path of constraints) {
+			const state = updates[path] ?? this.store.getState()[path];
+			if (this.checkedWebAnswer(work, state)) continue;
 			await this.evaluateValidationAndCollectAsync(
 				path,
-				updates[path] ?? this.store.getState()[path],
+				state,
 				updates,
 				evaluateWithUpdates,
 			);
@@ -6725,22 +6799,16 @@ export class FormEngine {
 
 	// ── Private: validation ──────────────────────────────────────────
 
-	/** Android updates its widgets with saveAnswersForCurrentScreen(false).
-	 * Only Next and Submit check constraints. Preview can show a warning
-	 * earlier, but its rule and wording must leave the device's case tree
-	 * untouched. Changing just this map also resets the worker's copy on
-	 * its next expression, without rebuilding any secondary instance. */
+	/** Android checks constraints on Next and Submit. Web Apps also checks
+	 * each answer before committing it. Keep a rejected edit visible without
+	 * letting its warning or advisory checks seed blanks for other reads.
+	 * Swapping this map also resets the worker's copy on its next expression. */
 	private isolateValidationReads(
 		path: string,
 		state: FieldState,
-		mode: "observe" | "commit",
+		mode: ValidationReadMode,
 	): (() => void) | undefined {
-		if (
-			mode === "commit" ||
-			this.rules.recalculation !== "on-change" ||
-			!state.value ||
-			!this.dag.presentsCases(path)
-		)
+		if (mode === "commit" || !state.value || !this.dag.presentsCases(path))
 			return;
 		const root = this.secondaryInstances.get("casedb")?.root();
 		if (!root) return;
@@ -6767,6 +6835,8 @@ export class FormEngine {
 		for (const [path, state] of Object.entries(currentState)) {
 			if (state === DEFAULT_ENGINE_STATE) continue;
 			if (!include(path) || !effectivelyVisible.has(path)) continue;
+			if (submitting && this.webAnswerReadsChoices(path, state.value))
+				await this.readWebAnswerChoicesAsync(path, evaluateAsync);
 			if (submitting && this.acceptUnchangedOnSubmit(state, updates)) continue;
 			const touched =
 				mode === "observe" || state.touched
@@ -6786,6 +6856,29 @@ export class FormEngine {
 		return valid;
 	}
 
+	/** On a required blank, Core skips the constraint. FormEntryActivity
+	 * still asks for getConstraintText before showConstraintWarning replaces
+	 * it with the required message. For a calculated warning Core reads the
+	 * bind's constraint message when no alert is present. */
+	private requiredWarningField(
+		path: string,
+		mode: ValidationReadMode,
+	): Field | undefined {
+		if (mode !== "commit" || this.rules.recalculation !== "on-change") return;
+		const field = this.findField(path);
+		if (!field || !fieldProseTemplate(field, this.validationMessageSlot(field)))
+			return;
+		const validate = this.expressions.expression({
+			entity: "field",
+			uuid: field.uuid,
+			slot: "validate",
+		});
+		if (
+			bindCarriesConstraint(field.kind, validate, this.scalarTextGuardOf(field))
+		)
+			return field;
+	}
+
 	private async validateAndCollectAsync(
 		path: string,
 		state: FieldState,
@@ -6794,6 +6887,8 @@ export class FormEngine {
 		mode: "observe" | "commit" = "observe",
 	): Promise<void> {
 		if (state.required && !state.value) {
+			const warning = this.requiredWarningField(path, mode);
+			if (warning) await this.constraintTextAsync(warning, path, evaluateAsync);
 			const requiredMessage = runtimeMessage(
 				this.presentationLanguage,
 				"required",
@@ -6821,11 +6916,13 @@ export class FormEngine {
 		state: FieldState,
 		updates: EngineStoreState,
 		evaluateAsync: FormEngineAsyncEvaluator,
-		mode: "observe" | "commit" = "observe",
+		mode: ValidationReadMode = "observe",
 	): Promise<void> {
-		const restore = this.isolateValidationReads(path, state, mode);
+		let restore = this.isolateValidationReads(path, state, mode);
 		try {
 			await this.evaluateConstraintAsync(path, state, updates, evaluateAsync);
+			if (mode === "answer" && (updates[path] ?? state).valid)
+				restore = undefined;
 		} finally {
 			restore?.();
 		}
@@ -6862,43 +6959,41 @@ export class FormEngine {
 		const errorMessage = valid
 			? undefined
 			: ((field
-					? await resolveConstraintMessageAsync(
-							async () =>
-								(await resolveLabelAsync(
-									fieldProseTemplate(field, this.validationMessageSlot(field)),
-									async (part) =>
-										xpathToString(
-											await evaluateAsync(
-												this.expressions.prose(
-													part,
-													fieldProseSlot(
-														field,
-														this.validationMessageSlot(field),
-													),
-												),
-												path,
-											),
-										),
-								)) ??
-								proseSource(
-									field,
-									this.validationMessageSlot(field),
-									this.printDoc,
-								),
-						)
+					? await this.constraintTextAsync(field, path, evaluateAsync)
 					: undefined) ?? runtimeMessage(this.presentationLanguage, "invalid"));
 		if (valid !== state.valid || errorMessage !== state.errorMessage) {
 			updates[path] = { ...state, valid, errorMessage };
 		}
 	}
 
+	private constraintTextAsync(
+		field: Field,
+		path: string,
+		evaluateAsync: FormEngineAsyncEvaluator,
+	): Promise<string | undefined> {
+		const slot = this.validationMessageSlot(field);
+		const ref = fieldProseSlot(field, slot);
+		return resolveConstraintMessageAsync(
+			async () =>
+				(await resolveLabelAsync(
+					fieldProseTemplate(field, slot),
+					async (part) =>
+						xpathToString(
+							await evaluateAsync(this.expressions.prose(part, ref), path),
+						),
+				)) ?? proseSource(field, slot, this.printDoc),
+		);
+	}
+
 	private validateAndCollect(
 		path: string,
 		state: FieldState,
 		updates: EngineStoreState,
-		mode: "observe" | "commit" = "observe",
+		mode: ValidationReadMode = "observe",
 	): void {
 		if (state.required && !state.value) {
+			const warning = this.requiredWarningField(path, mode);
+			if (warning) this.constraintText(warning, this.createEvalContext(path));
 			const requiredMessage = runtimeMessage(
 				this.presentationLanguage,
 				"required",
@@ -6919,12 +7014,14 @@ export class FormEngine {
 		path: string,
 		state: FieldState,
 		updates: EngineStoreState,
-		mode: "observe" | "commit" = "observe",
+		mode: ValidationReadMode = "observe",
 	): void {
 		if (this.asyncRuntime) return;
-		const restore = this.isolateValidationReads(path, state, mode);
+		let restore = this.isolateValidationReads(path, state, mode);
 		try {
 			this.evaluateConstraint(path, state, updates);
+			if (mode === "answer" && (updates[path] ?? state).valid)
+				restore = undefined;
 		} finally {
 			restore?.();
 		}
@@ -6961,36 +7058,23 @@ export class FormEngine {
 			scalarTextGuardHolds(state.value, guard);
 		const errorMessage = valid
 			? undefined
-			: ((field
-					? resolveConstraintMessage(
-							() =>
-								resolveLabel(
-									fieldProseTemplate(field, this.validationMessageSlot(field)),
-									(part) =>
-										xpathToString(
-											evaluate(
-												this.expressions.prose(
-													part,
-													fieldProseSlot(
-														field,
-														this.validationMessageSlot(field),
-													),
-												),
-												ctx,
-											),
-										),
-								) ??
-								proseSource(
-									field,
-									this.validationMessageSlot(field),
-									this.printDoc,
-								),
-						)
-					: undefined) ?? runtimeMessage(this.presentationLanguage, "invalid"));
+			: ((field ? this.constraintText(field, ctx) : undefined) ??
+				runtimeMessage(this.presentationLanguage, "invalid"));
 
 		if (valid !== state.valid || errorMessage !== state.errorMessage) {
 			updates[path] = { ...state, valid, errorMessage };
 		}
+	}
+
+	private constraintText(field: Field, ctx: EvalContext): string | undefined {
+		const slot = this.validationMessageSlot(field);
+		const ref = fieldProseSlot(field, slot);
+		return resolveConstraintMessage(
+			() =>
+				resolveLabel(fieldProseTemplate(field, slot), (part) =>
+					xpathToString(evaluate(this.expressions.prose(part, ref), ctx)),
+				) ?? proseSource(field, slot, this.printDoc),
+		);
 	}
 
 	/**

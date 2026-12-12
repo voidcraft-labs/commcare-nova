@@ -134,6 +134,10 @@ comparison in a saved formula can already bind its row to that source. The check
 retains this binding only when the projected index and its own row agree on the owner.
 Grouping an ID or type once left its reference unqualified. An unchanged
 binding keeps that absence too, including through an edit to another predicate.
+Adding parentheses around an operand keeps the binding when the parsed
+operators and operands still agree. Repeated arguments that stay in place
+keep their own references through edits to a different argument. If a move
+or deletion makes the match ambiguous, the binder takes no repeated hint.
 All reads in that row must still agree with the resulting scope. An equality
 against every child (`* = 'north'`) remains outside case choice filters.
 
