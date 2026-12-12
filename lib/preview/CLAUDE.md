@@ -219,9 +219,11 @@ the first evaluation across their targets. At each dependency layer, installed
 Web Apps runs conditions before calculations (`FormDef.readExternal` via
 `CommCareConfigEngine.loadFormByXmlns`). Android Preview models a fresh
 `FormLoaderTask` opening the XML in document order. A phone reopening the
-cached definition can instead use the serialized order. On Web Apps an answer checks its own
-constraint before the cascade. Other questions wait for the response, including
-on repeat insertion and removal. Android waits to
+cached definition can instead use the serialized order. Web Apps resolves
+an answered choice against its list before checking the constraint, including
+on Submit. The check precedes the answer's cascade. Reading a warning
+cannot turn a rejected answer into a valid one. The response draws only
+relevant prompts, including after a repeat insertion or removal. Android waits to
 read cases for a prompt until that control is relevant on the current screen
 (`FormEntryController`, `FormEntryPrompt`). This includes questions revealed
 by another answer on that screen and the enclosing group and repeat titles
@@ -231,7 +233,9 @@ does not draw it again. A retained App Test saves the entry before inspecting
 validation on later pages, so those checks cannot seed the next answer.
 Only Next and Submit keep the case reads from Android constraints and
 warnings. Checks for the displayed state or for a changed answer are advisory.
-On a field list Android probes shared hints before constructing widgets.
+On a required blank Android skips the constraint but still reads its warning
+before showing the required message. On a field list Android probes shared
+hints before constructing widgets.
 On an edit it compares the surviving prompts before it rebuilds the app inputs.
 The Android Add dialog resolves the title and
 the invitation for the current number of entries (`FormEntryCaption.getRepeatText`).

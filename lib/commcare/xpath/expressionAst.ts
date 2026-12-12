@@ -53,6 +53,7 @@ import {
 	formSyntaxKey,
 	matchFormSyntax,
 	readFormSyntax,
+	rowBindingKey,
 } from "./formSyntax";
 import { formUserProperty } from "./referenceBindings";
 
@@ -172,9 +173,14 @@ export function bindFormSyntax(
 			};
 			collect(scope.current, []);
 			matchFormSyntax(before.node, rootNode, (oldNode, newNode) => {
-				if (formSyntaxKey(oldNode) !== formSyntaxKey(newNode)) return;
 				const hint = byBounds.get(`${oldNode.from}:${oldNode.to}`);
-				if (hint !== undefined) hints.set(newNode, hint);
+				if (hint === undefined) return;
+				const key =
+					hint.kind === "eq" ||
+					(hint.kind === "project" && hint.value.kind === "case-index")
+						? rowBindingKey
+						: formSyntaxKey;
+				if (key(oldNode) === key(newNode)) hints.set(newNode, hint);
 			});
 		}
 	}

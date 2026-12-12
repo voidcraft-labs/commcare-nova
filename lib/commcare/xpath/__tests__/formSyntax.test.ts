@@ -104,6 +104,7 @@ describe("production XPath structural reading", () => {
 	});
 	it("pairs unchanged repeated occurrences and withholds repeated hints after an array edit", () => {
 		expect(matchingNames("concat(age, age)", "concat(age, age)")).toBe(2);
+		expect(matchingNames("if(1, age, age)", "if(2, age, age)")).toBe(2);
 		expect(matchingNames("concat(age, age)", "concat(age, age, name)")).toBe(0);
 		expect(matchingNames("concat(age, age, name)", "concat(age, name)")).toBe(
 			1,

@@ -217,6 +217,47 @@ it("keeps the saved row while editing a sibling condition within a function argu
 	expect(both.ok && both.expression).toEqual(formula("south", 1));
 });
 
+it.each(reads)(
+	"keeps the saved $id row when grouping the ID and editing a filter",
+	({ id, key, source }) => {
+		const doc = savedApp();
+		const edited = parseFormExpressionForSlot(
+			doc,
+			calculation(id),
+			villageQuery(source)
+				.replace("@case_id", "(@case_id)")
+				.replace("'north'", "'south'"),
+			new Map(),
+		);
+		expect(edited.ok && edited.expression).toEqual(
+			villages(key, "patient", "village", "south"),
+		);
+	},
+);
+
+it("keeps both saved queries in place while editing an if condition", () => {
+	const doc = savedApp();
+	const slot = calculation("direct");
+	const field = doc.fields[slot.uuid];
+	if (field.kind !== "hidden") throw new Error("Missing calculation");
+	const formula = (value: number) =>
+		ifExpr(
+			eq(literal(value), literal(1)),
+			villages(parent, "patient"),
+			villages(parent, "patient"),
+		);
+	field.calculate = formula(7);
+	const printed = projectFormExpression(doc, slot, field.calculate, new Map());
+	expect(printed.unresolved).toEqual([]);
+	const edited = parseFormExpressionForSlot(
+		doc,
+		slot,
+		printed.text.replace("7", "8"),
+		new Map(),
+	);
+	expect(edited.ok && edited.expression).toEqual(formula(8));
+});
+
 it("binds the full row again when a literal case ID is replaced by a link", () => {
 	const doc = savedApp();
 	const slot = calculation("direct");
@@ -354,7 +395,7 @@ describe("saved linked-case identity", () => {
 
 it.each(groupedReads)(
 	"keeps a saved grouped $group through printing and a change to the village",
-	({ id, key }) => {
+	({ id, key, test }) => {
 		const { doc, slot, saved } = groupedApp(id, key);
 		const lookup = new Map();
 		const printed = projectFormExpression(doc, slot, saved, lookup);
@@ -373,6 +414,15 @@ it.each(groupedReads)(
 			lookup,
 		);
 		expect(edited.ok && edited.expression).toEqual(savedCount(key, "south"));
+		const regrouped = parseFormExpressionForSlot(
+			doc,
+			slot,
+			`count(${CASES}[${test}][village = 'south'])`,
+			lookup,
+		);
+		expect(regrouped.ok && regrouped.expression).toEqual(
+			savedCount(key, "south"),
+		);
 	},
 );
 
