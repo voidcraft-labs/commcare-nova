@@ -364,6 +364,11 @@ This also applies to Basic and Advanced case names. The question itself
 keeps the worker's original answer. A native raw name or an unguarded
 shared calculation still reads the original value.
 
+Save only if changed compares the original answer before rounding the
+generated update. A Decimal can therefore differ from the stored number
+even if both submit the same digits. A trimmed external ID compares as
+text, so changing `007` to `7` still emits the update.
+
 For a several-case form's own arm, the envelope independently drops blank
 shared answers before touching any row (`blankSavesNothing`): normalized blank `case_name` and
 `external_id`, empty text, and an empty multi-select are all no intent. This

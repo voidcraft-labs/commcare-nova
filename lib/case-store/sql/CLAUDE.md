@@ -175,11 +175,14 @@ cases that lack the property.
 `is-blank` is `coalesce(text, '') = ''`, so absent, JSON `null` and empty text
 all read blank.
 
-On submission, a Hidden Value inferred as Text can hold a number, just as
-a numeric answer can hold copied text. The class in `formFieldHeld` decides
-which one Core reads. A generated case update can contain a wrapped number,
-ordinary text or a blank. Equality, membership, ordering and a switch over
-these values keep the chosen class through each branch. A number held as
+On submission, a Hidden Value inferred as Text can hold a number or a
+Boolean, just as a numeric answer can hold copied text. The class in
+`formFieldHeld` decides which one Core reads. A generated case update can
+contain a wrapped number, ordinary text or a blank. Equality, membership,
+ordering and a switch over these values keep the chosen class through each
+branch. For equality a Boolean on either side makes Core compare both as
+Booleans before considering numbers (`XPathEqExpr.testEquality`). So 2
+equals true but differs from 1. Ordering reads true as 1. A number held as
 `1.0E-4` equals `0.0001`. The string with that spelling fails Core’s text
 conversion to a number. A blank numeric question matches a blank switch
 case. A numeric NaN in a calculation matches neither blank nor itself.
@@ -193,6 +196,12 @@ true where it is not zero, and a blank, which an answer left out of the form
 binds, is false; a read the row holds is true where its text is not blank. The
 record rule set admits only the yes or no; a form's own open and close
 conditions take Core's coercions and admit any read.
+
+Testing a generated case update, including through `cond()`, unpacks its
+chosen value (`XPathNodeset.unpack`, `FunctionUtils.toBoolean`). Numeric zero
+is false and the text `0` is true. Both are present and nonblank. A path
+with no matches is false. A path with several matches fails when evaluated
+as one value. A count reads how many leaves matched without unpacking them.
 
 Two equalities of types the checker otherwise keeps apart lower as Core
 compares them (`compilePredicate.ts::coercedEqualityOf`, over the domain's

@@ -795,6 +795,7 @@ function choosesBetweenHeldClasses(
  * asks for text, arithmetic, or equality. A device reading also needs the
  * reverse direction: a Text calculation can hold a number, and a generated
  * update may be text or blank even when its other results are numbers.
+ * A replayed Boolean also decides how both operands of a comparison read.
  * Keep the native reading separate from the SQL type of the value itself. */
 export function canReturnNumericCaseText(
 	expr: DomainExpression,
@@ -816,6 +817,7 @@ export function canReturnNumericCaseText(
 			if (expr.term.kind === "field") {
 				const held = recordFieldHeld(expr.term, ctx);
 				if (held === "string") return isNumericOperand(expr, ctx);
+				if (held === "boolean") return use === "comparison";
 				return (
 					use !== "value" &&
 					ctx.reading !== "search" &&
@@ -839,16 +841,20 @@ export function canReturnNumericCaseText(
 	}
 }
 
-/** An unanswered number unpacks as empty text. A calculation returning NaN
+/** An unanswered field unpacks as empty text. A calculation returning NaN
  * still holds a number until a form node wraps it (Recalculate.wrapData). */
-function blankNumberField(
-	expr: DomainExpression,
-	ctx: ExpressionCompileContext,
-) {
+function blankAnswer(expr: DomainExpression, ctx: ExpressionCompileContext) {
 	if (expr.kind !== "term" || expr.term.kind !== "field") return false;
 	const answers = formAnswersFor(expr.term, ctx.bindings);
 	const value = answers?.get(expr.term.uuid);
 	return value === "" || value === null;
+}
+
+/** A Hidden Value can submit 1 or 0 while its node holds BooleanData.
+ * An unanswered question has no Boolean to cast. */
+function booleanScalar(expr: DomainExpression, ctx: ExpressionCompileContext) {
+	if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
+	return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
 }
 
 export function compileCaseScalar(
@@ -902,8 +908,15 @@ export function compileCaseScalar(
 			: undefined;
 	if (held === "string")
 		return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
+	if (
+		held === "boolean" ||
+		isConditionArm(expr) ||
+		(expr.kind === "call" &&
+			heldTypeOf(expr, recordQueryContextFor(ctx)) === "boolean")
+	)
+		return booleanScalar(expr, ctx);
 	if (held === "number" || isNumericOperand(expr, ctx)) {
-		if (blankNumberField(expr, ctx)) return sql`null::jsonb`;
+		if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
 		// The tag survives a missing numeric result (Core's NaN). An absent
 		// case leaf is instead a blank string. JSONB represents both with
 		// SQL NULL if the type distinction is discarded here.
@@ -922,7 +935,7 @@ export function compileHeldComparison(
 	ctx: ExpressionCompileContext,
 ): Expression<SqlBool> {
 	if (operator === "=")
-		return caseNodeTestEquality(
+		return caseScalarEquality(
 			compileCaseNodeTestValue(left, ctx, "comparison"),
 			compileCaseNodeTestValue(right, ctx, "comparison"),
 			ctx,
@@ -1047,6 +1060,8 @@ function compileCaseNodeTestValue(
 	const branch: BranchCompiler = (value, inner) =>
 		compileCaseNodeTestValue(value, inner, reading);
 	const comparison = reading === "comparison" || reading === "coerced";
+	const truth = (value: DomainExpression, inner = ctx) =>
+		compileScalarTest(value, inner, comparison ? "comparison" : undefined);
 	if (comparison && expr.kind === "datetime-coerce")
 		return compileCaseNodeTestValue(expr.value, ctx, "coerced");
 	// The same predicate can stand in a plain WHERE or in a positional
@@ -1056,16 +1071,16 @@ function compileCaseNodeTestValue(
 	if (expr.kind === "eq" || expr.kind === "neq") {
 		const left = compileCaseNodeTestValue(expr.left, ctx);
 		const right = compileCaseNodeTestValue(expr.right, ctx);
-		const equals = caseNodeTestEquality(left, right, ctx);
+		const equals = caseScalarEquality(left, right, ctx);
 		return expr.kind === "eq"
 			? sql`to_jsonb(${equals})`
 			: sql`to_jsonb(not (${equals}))`;
 	}
 	if (expr.kind === "and" || expr.kind === "or") {
 		const all = expr.kind === "and";
-		const truth = expr.clauses.reduceRight<Expression<SqlBool>>(
+		const result = expr.clauses.reduceRight<Expression<SqlBool>>(
 			(next, clause) => {
-				const condition = compileCaseNodeTestTruth(clause, ctx);
+				const condition = truth(clause);
 				// JavaRosa does not evaluate a later clause after the result is known.
 				return all
 					? sql<SqlBool>`case when ${condition} then ${next} else false end`
@@ -1073,12 +1088,11 @@ function compileCaseNodeTestValue(
 			},
 			sql<SqlBool>`${all}::boolean`,
 		);
-		return sql`to_jsonb(${truth})`;
+		return sql`to_jsonb(${result})`;
 	}
-	if (expr.kind === "not")
-		return sql`to_jsonb(not (${compileCaseNodeTestTruth(expr.clause, ctx)}))`;
+	if (expr.kind === "not") return sql`to_jsonb(not (${truth(expr.clause)}))`;
 	if (expr.kind === "call" && expr.fn === "boolean" && expr.args.length === 1)
-		return sql`to_jsonb(${compileCaseNodeTestTruth(expr.args[0], ctx)})`;
+		return sql`to_jsonb(${truth(expr.args[0])})`;
 	if (expr.kind === "if")
 		return compileIf(
 			expr.cond,
@@ -1086,7 +1100,7 @@ function compileCaseNodeTestValue(
 			expr.else,
 			ctx,
 			branch,
-			comparison ? compileCondTest : compileCaseNodeTestTruth,
+			comparison ? compileCondTest : truth,
 		);
 	if (expr.kind === "switch")
 		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
@@ -1125,8 +1139,7 @@ function compileCaseNodeTestValue(
 		if (text !== undefined) return sql`to_jsonb((${text})::text)`;
 	} else if (scalar === "date" && reading)
 		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, reading)})`;
-	if (scalar === "boolean")
-		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
+	if (scalar === "boolean") return booleanScalar(expr, ctx);
 	// A number read as a device number. A bound answer reaches the cast as
 	// text, gated by the branch that reads it (`numericBranchOperand`): a
 	// parameter the cast typed `float8` would fail to bind a blank answer even
@@ -1135,18 +1148,24 @@ function compileCaseNodeTestValue(
 	if (scalar === "number") {
 		// A comparison can test a blank question. An arithmetic operand
 		// still goes through the declared number's guarded cast.
-		if (comparison && blankNumberField(expr, ctx)) return sql`null::jsonb`;
+		if (comparison && blankAnswer(expr, ctx)) return sql`null::jsonb`;
 		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
 	}
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
 }
 
-function compileCaseNodeTestTruth(
+/** Test the selected scalar once. A generated case value and a selection
+ * containing it can hold a number even when their declared type is Text. */
+export function compileScalarTest(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	reading?: "comparison",
 ): RawBuilder<SqlBool> {
-	return sql<SqlBool>`(select ${caseDatumScalarTruth(sql.ref("tested_value.value"))}
-		from (select ${compileCaseNodeTestValue(expr, ctx)} as value offset 0) as tested_value)`;
+	return bindOnce(
+		"tested_value",
+		compileCaseNodeTestValue(expr, ctx, reading),
+		caseDatumScalarTruth,
+	);
 }
 
 function caseDatumScalarTruth(value: AliasableExpression<unknown>) {
@@ -1156,28 +1175,16 @@ function caseDatumScalarTruth(value: AliasableExpression<unknown>) {
 		else coalesce(${value} #>> '{}', '') <> '' end)`;
 }
 
-function caseNodeTestEquality(
-	left: AliasableExpression<unknown>,
-	right: AliasableExpression<unknown>,
-	ctx: ExpressionCompileContext,
-) {
-	const a = sql.ref("native_operands.a");
-	const b = sql.ref("native_operands.b");
-	return sql<SqlBool>`(select case when jsonb_typeof(${a}) = 'boolean' or jsonb_typeof(${b}) = 'boolean'
-		then ${caseDatumScalarTruth(a)} = ${caseDatumScalarTruth(b)}
-		else ${caseScalarEquality(a, b, ctx)} end
-		from (select (${left}) as a, (${right}) as b offset 0) as native_operands)`;
-}
-
 function caseNodeTestNumber(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 	reading?: CaseNodeReading,
 ): RawBuilder<number> {
-	const value = sql.ref("numeric_test_value.value");
-	return sql<number>`(select case when jsonb_typeof(${value}) = 'boolean'
-		then ((${value} #>> '{}')::boolean)::int::float8 else ${caseScalarNumber(value, ctx)} end
-		from (select ${compileCaseNodeTestValue(expr, ctx, reading)} as value offset 0) as numeric_test_value)`;
+	return bindOnce(
+		"numeric_test_value",
+		compileCaseNodeTestValue(expr, ctx, reading),
+		(value) => caseScalarNumber(value, ctx),
+	);
 }
 
 function compileCaseNumericFunction(
@@ -1247,8 +1254,10 @@ function caseScalarNumber(
 		sql`(${value} #>> '{}')`,
 		ctx.bindings.viewerTimeZone,
 	);
-	return sql<number>`(case when jsonb_typeof(${value}) = 'array'
-		then coalesce((${value}->>0)::float8, 'NaN'::float8) else ${parsed} end)`;
+	return sql<number>`(case jsonb_typeof(${value})
+		when 'boolean' then ((${value} #>> '{}')::boolean)::int::float8
+		when 'array' then coalesce((${value}->>0)::float8, 'NaN'::float8)
+		else ${parsed} end)`;
 }
 
 function usesCaseDateText(
@@ -1302,6 +1311,8 @@ function compileCaseCopiedClock(
 		from public.nova_device_date_parts(${text}) as date_parts)`;
 }
 
+/** XPathEqExpr.testEquality checks either operand for a Boolean before
+ * checking either for a Double. Ordering instead uses toNumeric directly. */
 export function caseScalarEquality(
 	left: AliasableExpression<unknown>,
 	right: AliasableExpression<unknown>,
@@ -1309,7 +1320,10 @@ export function caseScalarEquality(
 ) {
 	const lhs = sql.ref("compared_case_values.lhs");
 	const rhs = sql.ref("compared_case_values.rhs");
-	return sql<SqlBool>`(select case when jsonb_typeof(lhs) = 'array' or jsonb_typeof(rhs) = 'array'
+	return sql<SqlBool>`(select case
+		when jsonb_typeof(lhs) = 'boolean' or jsonb_typeof(rhs) = 'boolean'
+		then ${caseDatumScalarTruth(lhs)} = ${caseDatumScalarTruth(rhs)}
+		when jsonb_typeof(lhs) = 'array' or jsonb_typeof(rhs) = 'array'
 		then ${deviceNumbersEqual(caseScalarNumber(lhs, ctx), caseScalarNumber(rhs, ctx))}
 		else coalesce(lhs #>> '{}', '') = coalesce(rhs #>> '{}', '') end
 		from (select (${left}) as lhs, (${right}) as rhs offset 0) as compared_case_values)`;
@@ -1618,7 +1632,7 @@ function compileCaseBooleanCall(
 	ctx: ExpressionCompileContext,
 ): RawBuilder<SqlBool> {
 	const [first, second] = args;
-	if (fn === "boolean") return compileCaseNodeTestTruth(first, ctx);
+	if (fn === "boolean") return compileScalarTest(first, ctx);
 	if (fn === "checklist" || fn === "weighted-checklist")
 		return compileCaseChecklist(fn, args, ctx);
 	const text = sql`coalesce(${compileCaseUtf16Value(first, ctx)}, ''::bytea)`;
@@ -1640,7 +1654,7 @@ function compileCaseChecklist(
 ): RawBuilder<SqlBool> {
 	const number = (expr: DomainExpression) =>
 		caseNodeTestNumber(expr, ctx, "whole");
-	const truth = (expr: DomainExpression) => compileCaseNodeTestTruth(expr, ctx);
+	const truth = (expr: DomainExpression) => compileScalarTest(expr, ctx);
 	const oneFlag = (factor: DomainExpression) => {
 		const column = compileCaseChecklistColumn(factor, ctx, "flag");
 		return column === undefined
@@ -1751,7 +1765,7 @@ function compileCaseUtf16Rewrite(
 	if (operation === "sort" || operation === "sort-by") {
 		const order = operation === "sort" ? second : third;
 		const direction =
-			order === undefined ? sql`true` : compileCaseNodeTestTruth(order, ctx);
+			order === undefined ? sql`true` : compileScalarTest(order, ctx);
 		if (operation === "sort")
 			return sql`(select public.nova_device_sort_selection(selected, selected, ${direction})
 				from (select ${selection} as selected offset 0) as core_selection)`;
@@ -2100,7 +2114,7 @@ function compileCaseCopyWrite(
 	// A bound field can be an untyped SQL parameter; give it its result
 	// type before wrapping it in JSON. Empty numeric questions save blank.
 	if (isNumericOperand(expr, ctx)) {
-		if (blankNumberField(expr, ctx)) return sql`null::jsonb`;
+		if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
 		return submittedNumberBranch(compileCast(expr, "numeric", ctx), ctx);
 	}
 	return compileSubmittedBranch(expr, ctx);
@@ -2287,7 +2301,7 @@ function compileSubmittedBranch(
 		expr.term.kind === "field" &&
 		ctx.bindings.calculatedFieldClasses?.get(expr.term.uuid) === "number"
 	) {
-		if (blankNumberField(expr, ctx)) return sql`null::jsonb`;
+		if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
 		return submittedNumberBranch(compileTerm(expr.term, ctx), ctx);
 	}
 	const compiled = compileBranchValue(expr, ctx, false);
@@ -3121,23 +3135,7 @@ function compileCondTest(
 ): Expression<unknown> {
 	if (condition.kind === "term" || isConditionArm(condition))
 		return predicate(condition, ctx);
-	const held = heldTypeOf(condition, recordQueryContextFor(ctx));
-	const scalar = typeof held === "object" ? held.nodes : held;
-	if (scalar === "boolean") return predicate(condition, ctx);
-	if (scalar === "number") {
-		const value = eb.cast(compileExpression(condition, ctx), "float8");
-		return eb.and([
-			eb(value, "<>", eb.cast(eb.val("NaN"), "float8")),
-			eb(eb.fn("abs", [value]), ">", eb.cast(eb.val(1e-12), "float8")),
-		]);
-	}
-	if (scalar === "date")
-		return eb(compileExpression(condition, ctx), "is not", null);
-	return eb(
-		eb.cast(compileDeviceTextExpression(condition, ctx), "text"),
-		"<>",
-		eb.val(""),
-	);
+	return compileScalarTest(condition, ctx, "comparison");
 }
 
 function compileBranchValues(
@@ -3347,7 +3345,7 @@ function switchDispatch(
 		if (drawn) {
 			const clauses = cases.map(
 				({ when }, index) => sql`
-			when (select ${caseNodeTestEquality(sql.ref("drawn_native_switch.value"), compileCaseNodeTestValue({ kind: "term", term: when }, ctx), ctx)}
+			when (select ${caseScalarEquality(sql.ref("drawn_native_switch.value"), compileCaseNodeTestValue({ kind: "term", term: when }, ctx), ctx)}
 				from (select ${compileCaseNodeTestValue(on, ctx)} as value offset 0) as drawn_native_switch)
 			then ${eb.lit(index)}`,
 			);
@@ -3356,7 +3354,7 @@ function switchDispatch(
 		const selector = sql.ref("held_native_switch.value");
 		const clauses = cases.map(
 			({ when }, index) => sql`
-			when ${caseNodeTestEquality(selector, compileCaseNodeTestValue({ kind: "term", term: when }, ctx), ctx)}
+			when ${caseScalarEquality(selector, compileCaseNodeTestValue({ kind: "term", term: when }, ctx), ctx)}
 			then ${eb.lit(index)}`,
 		);
 		return sql`(select case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end

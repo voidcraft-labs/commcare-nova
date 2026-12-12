@@ -864,6 +864,7 @@ def _numeric_writes(text_field):
         "converted_label": "concat('ID-', /data/make_case/case/update/converted)",
         "chosen": f"if(/data/weight = 1, /data/make_case/case/update/converted, {text})",
         "chosen_text": "string(/data/make_case/case/update/chosen)",
+        "chosen_test": "cond(/data/make_case/case/update/chosen, 'Yes', 'No')",
         "adjustment": f"-number({text})",
         "held_total": f"{text} + number(/data/hidden_count)",
         "guarded": f"/data/weight + {text}",
@@ -904,6 +905,8 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
     # Double for that same node, so FunctionUtils.toString can give the next write a different spelling.
     columns = ("head", "backwards", "weighted", "ratio", "remainder", "converted", "adjustment", "held_total", "guarded")
     for text, weight, values, converted_text in (
+        ("0", "1.0", ("12", "-12", "12", "12", "0", "0", "0", "14", "1"), "0"),
+        ("0", "2.0", ("12", "-12", "24", "6", "0", "0", "0", "14", "2"), "0"),
         ("7", "2.5", ("19", "-5", "12.5", "4.8", "2", "7", "-7", "21", "9.5"), "7"),
         ("3.5", "2.5", ("15.5", "-8.5", "21.25", "4.8", "1", "3.5", "-3.5", "17.5", "6"), "3.5"),
         ("-3.5", "2.5", ("8.5", "-15.5", "38.75", "4.8", "-1", "-3.5", "3.5", "10.5", "-1"), "-3.5"),
@@ -949,6 +952,8 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
         # subsequent string() reads 3.0E9 from the number and 3000000000 from the Text answer.
         properties["chosen"] = properties["converted"] if weight == "1.0" else text
         properties["chosen_text"] = converted_text if weight == "1.0" else text
+        # A zero number and a Text answer of "0" have different truth values in cond().
+        properties["chosen_test"] = "No" if not text or (text == "0" and weight == "1.0") else "Yes"
         expected = {key: value for key, value in properties.items() if value is not None}
         assert sorted((leaf.tag, leaf.text or "") for leaf in update) == sorted(
             (f"{{{CASE}}}{key}", value) for key, value in expected.items()
@@ -1067,6 +1072,8 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
             "else": text_term,
         }
         assert writes["chosen_text"] == {"kind": "call", "fn": "string", "args": [case_property("chosen")]}
+        assert writes["chosen_test"]["fn"] == "cond"
+        assert writes["chosen_test"]["args"][0] == case_property("chosen")
         identity = [
             {"entityKind": "module", "novaEntityUuid": module_uuid, "uniqueId": menu.unique_id, "xmlns": None},
             {"entityKind": "form", "novaEntityUuid": form_uuid, "uniqueId": form.unique_id, "xmlns": form.xmlns},

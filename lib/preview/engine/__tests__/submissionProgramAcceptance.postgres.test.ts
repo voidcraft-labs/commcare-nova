@@ -5158,6 +5158,178 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 	it.each([
+		// XPathEqExpr sees a change above 1e-12 before Recalculate.wrapData
+		// narrows the generated update to an integer within 1e-9.
+		["basic", "amount", "1.0000000001", 1, "1"],
+		["basic", "amount", "1", 0, ""],
+		["advanced", "amount", "1.0000000001", 1, "1"],
+		// The external ID compares the guarded text sibling of the numeric
+		// Hidden Value. "007" and "7" differ even though both name seven.
+		["basic", "external_id", "007", 1, "7"],
+		["basic", "external_id", "7", 0, ""],
+	] as const)(
+		"counts the generated %s %s update with Save only if changed (%s)",
+		async (carrier, property, sample, present, seen) => {
+			const external = property === "external_id";
+			const leaf = term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: OWN,
+					facet: { role: "property", name: property },
+				},
+				spelling: "absolute",
+			});
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [
+					external
+						? f({
+								kind: "hidden",
+								id: "answer",
+								calculate: ifExpr(
+									eq(formField(U("name")), literal("")),
+									term(literal(7)),
+									term(literal("other")),
+								),
+							})
+						: f({ kind: "decimal", id: "answer" }),
+				],
+				operations: () => [
+					own({
+						writes: [{ property, value: read("answer"), onlyIfChanged: true }],
+					}),
+					{
+						uuid: OP_ROOT,
+						id: "read_update",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{ property: "updates", value: count(leaf) },
+							{
+								property: "outcome",
+								value: { kind: "call", fn: "string", args: [leaf] },
+							},
+						],
+					},
+				],
+			});
+			if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
+			doc.caseTypes?.[0].properties.push(
+				{ name: "amount", label: proseText("Amount"), data_type: "decimal" },
+				{ name: "updates", label: proseText("Updates"), data_type: "int" },
+			);
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OWN)?.placement.kind).toBe(carrier);
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.update({
+				appId: APP_ID,
+				caseId: SESSION_CASE,
+				patch: external
+					? { external_id: sample }
+					: { properties: { amount: 1 } },
+			});
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const device = webAppsDevice();
+			let mutation: ReturnType<FormEngine["computeSubmissionMutation"]>;
+			if (external) {
+				mutation = await recordWorkerSubmission({
+					doc,
+					form: formUuid,
+					entry: ENTRY_KEY,
+					device,
+					caseDatabase: snapshot,
+					caseId: SESSION_CASE,
+					entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+						selectionUuid: uuid,
+						caseId: SESSION_CASE,
+						caseName: "Ada",
+					})),
+					heldEntryValues: entry.resolvedEntryValues,
+				});
+			} else {
+				const input = buildEngineInput(doc, formUuid, null);
+				if (!input) throw new Error("Expected the follow-up form.");
+				const engine = new FormEngine(
+					input,
+					"patient",
+					undefined,
+					IDENTITY,
+					null,
+					snapshot,
+					{ device, sessionData: entry.data },
+				);
+				engine.setValue("/data/answer", sample);
+				expect(engine.validateAll()).toBe(true);
+				mutation = engine.computeSubmissionMutation({
+					caseIds: [SESSION_CASE],
+					entryKey: ENTRY_KEY,
+				});
+			}
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: {
+					cases: openingCaseData(snapshot),
+					lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+					choices: [],
+					primaryCaseIds: [SESSION_CASE],
+					datums: { ...entry.datumsByRef },
+					resolvedEntries: { ...entry.resolvedEntryValues },
+					sessionData: entry.data,
+					complete: true,
+				},
+			});
+			const result = await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: "0".repeat(64),
+					},
+				}),
+			);
+			const expected = {
+				external_id: external ? "7" : "seed-external",
+				properties: {
+					...(!external && { amount: present ? "1" : 1 }),
+					updates: present,
+					outcome: seen,
+				},
+			};
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(expected);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		},
+	);
+	it.each([
 		["yes", "3.0E9"],
 		["no", "3000000000"],
 	] as const)(
@@ -5232,6 +5404,26 @@ describe("engine → builder → executor acceptance", () => {
 				{
 					property: "seen_fraction",
 					value: asString(leaf("fraction", readCase)),
+				},
+				{
+					property: "zero",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						leaf("fraction", readCase),
+						term(literal("0")),
+					),
+				},
+				{
+					property: "zero_test",
+					value: {
+						kind: "call",
+						fn: "cond",
+						args: [
+							leaf("zero", readCase),
+							term(literal("Yes")),
+							term(literal("No")),
+						],
+					},
 				},
 				{
 					property: "scaled",
@@ -5433,6 +5625,8 @@ describe("engine → builder → executor acceptance", () => {
 				unit: "1",
 				fraction: "0",
 				seen_fraction: "0",
+				zero: "0",
+				zero_test: answer === "yes" ? "No" : "Yes",
 				scaled: "0",
 				mixed: "3000000000",
 				seen_mixed: seenChosen,
