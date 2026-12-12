@@ -1,0 +1,41 @@
+name: Targeted instant-draw-plan-control-checks tests
+on:
+  push:
+    branches: [step7/instant-draw-plan-control-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Focused checks
+        run: npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/case-store/sql/__tests__/instantOrdering.postgres.test.ts lib/commcare/xpath/wire/__tests__/instant.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/reader/expressions/__tests__/heldCoreComparison.test.ts lib/commcare/reader/expressions/__tests__/splitDatetimeComparison.readBack.test.ts lib/preview/engine/__tests__/heldCoreComparison.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Compare new reader regressions with the previous implementation
+        run: |
+          base=3144606fa5762a5f672b111e601c9c57dd66aebd
+          git fetch --no-tags --depth=1 origin "$base"
+          git restore -s "$base" -- lib ':!**/__tests__/**'
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/case-store/sql/__tests__/instantOrdering.postgres.test.ts lib/commcare/xpath/wire/__tests__/instant.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/reader/expressions/__tests__/heldCoreComparison.test.ts lib/commcare/reader/expressions/__tests__/splitDatetimeComparison.readBack.test.ts lib/preview/engine/__tests__/heldCoreComparison.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
+          grep -Eq " FAIL .*instantDraws.postgres.test.ts" "$RUNNER_TEMP/controls"
+
