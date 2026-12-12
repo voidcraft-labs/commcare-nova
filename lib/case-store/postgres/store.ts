@@ -201,6 +201,7 @@ import type {
 	MigrationReport,
 	ParkedValueEntry,
 	PrivateCaseColumn,
+	ProjectSearchSort,
 	QueryArgs,
 	RelatedRead,
 	ResetSampleDataArgs,
@@ -208,6 +209,7 @@ import type {
 	SchemaChangeKind,
 	SearchResultInstance,
 	SearchResultsPage,
+	SearchSortValues,
 	SelectedParentCases,
 } from "../store";
 import {
@@ -1702,6 +1704,7 @@ export class PostgresCaseStore implements CaseStore {
 			| "unindexedSearchResults"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
+		projectSort?: ProjectSearchSort,
 	): Promise<SearchResultsPage> {
 		if (grouping !== undefined && args.datumOrder)
 			throw new Error(
@@ -1718,7 +1721,9 @@ export class PostgresCaseStore implements CaseStore {
 				throw new Error("A search result page requires a completed request.");
 			const primaryCount = response.primary.length;
 			const instance =
-				capture === true || capture === "instance-and-offered-primary-ids"
+				projectSort !== undefined ||
+				capture === true ||
+				capture === "instance-and-offered-primary-ids"
 					? await this.readSearchInstanceByIds(
 							response.tx,
 							args.appId,
@@ -1771,14 +1776,36 @@ export class PostgresCaseStore implements CaseStore {
 					grouped: page,
 				};
 			}
-			const counted = await built.qb
-				.clearSelect()
-				.select((eb) => eb.fn.countAll<string>().as("total"))
-				.executeTakeFirstOrThrow();
-			const totalRows = Number(counted.total);
+			const eligible = built.qb.clearSelect();
+			// A device sort reads exactly the selectable rows, before the
+			// page window. Supporting records stay in the response the
+			// calculations can read, but are never sorted as cases.
+			const caseIds =
+				projectSort && instance
+					? (await eligible.select("c.case_id").execute()).map(
+							(row) => row.case_id,
+						)
+					: undefined;
+			const totalRows =
+				caseIds?.length ??
+				Number(
+					(
+						await eligible
+							.select((eb) => eb.fn.countAll<string>().as("total"))
+							.executeTakeFirstOrThrow()
+					).total,
+				);
+			const projected =
+				projectSort && instance && caseIds?.length
+					? projectSort(instance, caseIds)
+					: undefined;
 			const position = clamp(totalRows);
 			const rows = totalRows
-				? await this.readCasePage({ ...args, offset: position }, built)
+				? await this.readCasePage(
+						{ ...args, offset: position },
+						built,
+						projected,
+					)
 				: [];
 			return {
 				primaryCount,
@@ -2543,6 +2570,7 @@ export class PostgresCaseStore implements CaseStore {
 			creator,
 			display,
 		}: CaseSelect,
+		projected?: SearchSortValues,
 	): Promise<CaseRowWithCalculated[]> {
 		// Each sort value is a hidden column of the filtered read, so it is
 		// computed only for the rows the list holds; the query around it
@@ -2557,6 +2585,7 @@ export class PostgresCaseStore implements CaseStore {
 			!positioned && args.sort?.length
 				? sortedBy(args.sort, exprCtx, args.caseType, {
 						leading: leadingOrder && [leadingOrder],
+						projected,
 						// Creation time and then the case ID end the order, so it
 						// is total and every page of one list is a window of one
 						// order: no row shows on two pages or on none.
@@ -2650,10 +2679,13 @@ export class PostgresCaseStore implements CaseStore {
 		// disjoint keyspace.
 		const rows = (await read()) as Array<CaseRow & Record<string, unknown>>;
 
+		const displayed = sorted?.projectedAliases.length
+			? [...calcAliases, ...sorted.projectedAliases]
+			: calcAliases;
 		const shaped = rows.map((row) =>
 			this.shapeCaseRow(
 				row,
-				calcAliases,
+				displayed,
 				sorted?.aliases ?? (paged ? pageOrder : []),
 				args.searchPopulation !== undefined,
 				args.caseTypeSchemas,

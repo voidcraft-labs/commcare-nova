@@ -1671,6 +1671,13 @@ if the calculation reaches an unloaded answer. A Results-only calculation
 uses the current response even when no later screen needs a receipt.
 When a Search calculation supplies the value, the case query skips the
 ordinary formula. An error in that unused formula cannot block the row.
+When a Results field supplies the implicit order or the worker's chosen
+order, its calculation runs before paging. Web Apps uses the submitted
+answers for both the order and the cell, including the distinction between
+an absent answer and an explicitly blank one. Android evaluates that field
+on each eligible case against the same response. A reached answer read
+stops the list even on a case beyond the current page. Other fields still
+evaluate only for the page.
 A multi select's raw value is its tokens joined
 by one space. The rule is
 Core's entity filter, ported in `lib/preview/listFilterMatch.ts`

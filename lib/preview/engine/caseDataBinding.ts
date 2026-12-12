@@ -156,6 +156,7 @@ import {
 } from "./androidListLookup";
 import {
 	androidSearchResultColumns,
+	prepareAuthorizedAndroidSearchResultPage,
 	projectAuthorizedAndroidSearchResultColumns,
 } from "./androidSearchResultColumns";
 import { validateCaptureSubmissionProjection } from "./captureSubmissionValidation";
@@ -666,6 +667,7 @@ type PreparedRunningCaseRead =
 			readonly kind: "read";
 			readonly store: CaseStore;
 			readonly read: Parameters<typeof readCases>[1];
+			readonly resultColumns: ReturnType<typeof searchResultDetailColumns>;
 			readonly environment: PreviewSearchEnvironment | undefined;
 			readonly deviceCasePatch?: CaseDatabaseSnapshot;
 			readonly context: AuthorizedPreviewRead;
@@ -1041,13 +1043,38 @@ async function prepareRunningCaseRead(
 			message: SEARCH_CSQL_UNEVALUATED_MESSAGE,
 			repair: "settings",
 		};
+	// Results, including a selection of the whole population, order the
+	// same fields they display. The submitted instance distinguishes an
+	// absent answer from a present empty one.
+	const resultMenu =
+		searched && !keyedSearch && environment
+			? environment.doc.modules[environment.moduleUuid]
+			: undefined;
+	const resultColumns =
+		environment &&
+		resultMenu &&
+		(rules.searchResultCalculations === "returned-records" ||
+			rules.searchResultDetailText)
+			? searchResultDetailColumns(environment.doc, resultMenu, device.platform)
+			: [];
+	const resultSearchAnswers =
+		rules.searchResultCalculations === "case-read" && resultColumns.length > 0
+			? submittedSearchResultDetailAnswers(
+					resultColumns,
+					inputValues ?? new Map(),
+					args.defaultSearch === true,
+					resultMenu?.caseListConfig?.searchInputs,
+				)
+			: undefined;
 	return {
 		kind: "read",
 		store,
 		context,
 		environment,
+		resultColumns,
 		deviceCasePatch,
 		read: {
+			...(resultSearchAnswers && { resultSearchAnswers }),
 			...(deviceCasePatch && !searched && { deviceCasePatch }),
 			appId: args.appId,
 			caseType: args.caseType,
@@ -1594,7 +1621,6 @@ function searchResponseRetention(
 		| "searchSubmission"
 		| "previewRun"
 		| "caseIds"
-		| "defaultSearch"
 		| "viewerTimeZone"
 	>,
 	prepared: Extract<PreparedRunningCaseRead, { kind: "read" }>,
@@ -1605,12 +1631,7 @@ function searchResponseRetention(
 			readonly kind: "retained";
 			readonly retain: NonNullable<Parameters<typeof readCases>[2]>;
 			readonly keptFor: (result: LoadCasesResult) => LoadCasesResult;
-			readonly androidResults: boolean;
-			readonly resultColumns: ReturnType<typeof searchResultDetailColumns>;
 			readonly listColumns: ReturnType<typeof searchResultDetailColumns>;
-			readonly submittedAnswers:
-				| ReturnType<typeof submittedSearchResultDetailAnswers>
-				| undefined;
 			/** The response's rows, once the read has run, for a lookup that
 			 *  ranks them. */
 			readonly lookupSearchResults: () => SearchResultsSnapshot | undefined;
@@ -1622,14 +1643,7 @@ function searchResponseRetention(
 	const androidResults =
 		previewPlatformRules(prepared.context.device.platform)
 			.searchResultCalculations === "returned-records";
-	const resultColumns =
-		doc &&
-		module &&
-		(androidResults ||
-			previewPlatformRules(prepared.context.device.platform)
-				.searchResultDetailText)
-			? searchResultDetailColumns(doc, module, prepared.context.device.platform)
-			: [];
+	const { resultColumns } = prepared;
 	const detailColumns = resultColumns.filter(showsSearchResultOnDetail);
 	const listColumns = resultColumns.filter(
 		(column) => "onList" in column && column.onList,
@@ -1639,15 +1653,7 @@ function searchResponseRetention(
 			? { appId, moduleUuid, caseType, submission }
 			: undefined;
 	const answers = prepared.read.inputValues;
-	const submittedAnswers =
-		answers === undefined
-			? undefined
-			: submittedSearchResultDetailAnswers(
-					resultColumns,
-					answers,
-					args.defaultSearch === true,
-					module?.caseListConfig?.searchInputs,
-				);
+	const submittedAnswers = prepared.read.resultSearchAnswers;
 	const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
 	// A Results-only column needs the response for this read, even when
 	// nothing on Details or in a form needs a receipt to reopen it.
@@ -1661,18 +1667,15 @@ function searchResponseRetention(
 		const columns = androidSearchResultColumns(module, "list");
 		retain.projectedSearchColumns = projectedSearchColumns(module);
 		if (columns.length > 0)
-			retain.projectRows = (rows, instance) =>
-				projectAuthorizedAndroidSearchResultColumns({
+			retain.preparePage = (sorted) =>
+				prepareAuthorizedAndroidSearchResultPage({
 					appId,
 					doc,
 					menu: module,
 					columns,
-					rows,
-					results: searchResultsSnapshotFromInstance(
-						instance,
-						false,
+					sorted,
+					indexed:
 						prepared.read.searchResultStorage === "indexed" ? true : undefined,
-					),
 					store: prepared.store,
 					context: prepared.context,
 					deviceCasePatch: prepared.deviceCasePatch,
@@ -1775,10 +1778,7 @@ function searchResponseRetention(
 		kind: "retained",
 		retain,
 		keptFor,
-		androidResults,
-		resultColumns,
 		listColumns,
-		submittedAnswers,
 		lookupSearchResults: () => lookupSearchResults,
 	};
 }
@@ -1958,24 +1958,15 @@ export async function loadCasesAction(
 			formulaResult !== undefined,
 		);
 		if (retention.kind === "error") return retention;
-		const { retain, keptFor, submittedAnswers, listColumns } = retention;
-		const androidResults = retention.androidResults;
-		const resultColumns = retention.resultColumns;
+		const { retain, keptFor, listColumns } = retention;
 		if (!args.automaticSelection) {
-			const projectedAnswers =
-				!androidResults &&
-				prepared.read.reading === SEARCH_READING &&
-				args.caseIds === undefined &&
-				resultColumns.length > 0
-					? submittedAnswers
-					: undefined;
+			const projectedAnswers = prepared.read.resultSearchAnswers;
 			const result = keptFor(
 				await readCases(
 					prepared.store,
 					{
 						...prepared.read,
 						...(formulaResult && { page: undefined }),
-						resultSearchAnswers: projectedAnswers,
 					},
 					retain,
 				),
@@ -2488,10 +2479,6 @@ export async function keepStandingSearchAction(
 						{
 							...prepared.read,
 							page: undefined,
-							resultSearchAnswers:
-								!retention.androidResults && retention.resultColumns.length > 0
-									? retention.submittedAnswers
-									: undefined,
 						},
 						retention.retain,
 					),
