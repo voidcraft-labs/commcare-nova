@@ -14,6 +14,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
+import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { deviceInstantText } from "@/lib/commcare/xpath/wire/instant";
@@ -29,10 +30,12 @@ import {
 	prop,
 	term,
 } from "@/lib/domain/expression";
+import { checkExpression, typeOf } from "@/lib/domain/expression/typeChecker";
 import { readHqApp } from "../reader";
 import { exportedBody, inputFor } from "../reader/__tests__/novaExport";
 import { sameXPathText } from "../reader/syntaxCompare";
 import { checkCompilerEvidence } from "./compilerEvidence";
+import { typedClockFilter } from "./instantDraws";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 import {
 	onlyXml,
@@ -127,6 +130,27 @@ function lastHqShortColumn(doc: BlueprintDoc) {
 
 /** The case property `seen` as a case list column reads it. */
 const SEEN_WIRE = w.context([w.step("seen")]);
+
+it("keeps a conditional clock's Date type from device row admission through both exports", () => {
+	const doc = visitDoc({
+		caseListConfig: {
+			...caseListConfig([{ field: "case_name", header: "Name" }]),
+			filter: typedClockFilter,
+		},
+	});
+	const context = moduleExpressionContexts(doc, doc.moduleOrder[0]);
+	const filter = context({ slot: "case_list_filter" });
+	expect(typeOf(typedClockFilter.left, filter)).toMatchObject({
+		data: "datetime",
+		held: "date",
+	});
+	checkCompilerEvidence(doc);
+	// A menu condition has no row to test.
+	const menu = context({ slot: "module_display_condition" });
+	expect(checkExpression(typedClockFilter, menu).errors).toContainEqual(
+		expect.objectContaining({ code: "arm-unavailable", reason: "call" }),
+	);
+});
 
 describe("a datetime-coerce of a date-and-time property", () => {
 	it("prints the stored text itself, which already names the moment, in both exports", () => {

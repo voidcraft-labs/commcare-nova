@@ -888,7 +888,14 @@ export function typeOf(
 	expression: Expression,
 	ctx: TypingContext,
 ): NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined {
-	const type = infer(expression, ctx, undefined, true).type;
+	// Calls such as cond and random are admitted in a device case filter
+	// specifically as part of the row test. A printer asking for one
+	// operand's held class must see the same position as the gate did.
+	const position =
+		"profile" in ctx && wholeExpressionPosition(ctx) === "case-node-test"
+			? "case-node-test"
+			: undefined;
+	const type = infer(expression, ctx, position, true).type;
 	return type === undefined || !("kind" in ctx)
 		? type
 		: {

@@ -141,6 +141,9 @@ profile, and entry supplies. `expressionContextAtPath` performs the same rebindi
 for the editor's semantic path.
 
 `typeOf` uses the same walk and cache without applying the slot's root expectation.
+It retains the case node test position for a device list filter, so an
+operand the printer classifies on its own has the held class it had at the
+gate. Server Search and other positions keep their own admission rules.
 Its `NodeType` separates semantic `data`, Core's native `held` class, and optional
 record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
 that need it; row nodes and sequences have no scalar projection. Case-query row

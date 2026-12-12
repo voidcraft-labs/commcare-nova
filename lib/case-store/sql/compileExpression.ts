@@ -132,6 +132,7 @@ import {
 	CASE_MATH_FUNCTIONS,
 	CASE_SELECTION_CALLS,
 	CASE_UTF16_REWRITE_CALLS,
+	FUNCTION_REGISTRY,
 } from "@/lib/domain/expressionFunctions";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
@@ -1148,7 +1149,7 @@ function deviceTemporalText(
 	ctx: ExpressionCompileContext,
 	clock: boolean | AliasableExpression<unknown> = false,
 ): AliasableExpression<unknown> {
-	const branch: BranchCompiler = (child, inner) =>
+	const branch = (child: DomainExpression, inner: ExpressionCompileContext) =>
 		deviceTemporalText(child, inner, clock);
 	switch (value.kind) {
 		case "datetime-coerce":
@@ -3461,11 +3462,18 @@ function compileBranchValue(
  * A date() inside the conversion must still run. A cast for the surrounding
  * operation belongs after selection (datetimeCoerceValue in the printer). */
 function suppliesDatetimeConversion(value: DomainExpression): boolean {
-	let converts = false;
-	visitAssignmentOutputs(value, [], (output) => {
-		if (output.kind === "datetime-coerce") converts = true;
-	});
-	return converts;
+	if (value.kind === "datetime-coerce") return true;
+	if (value.kind !== "call")
+		return selectedValues(value).some(suppliesDatetimeConversion);
+	// A call can return its argument even when it doesn't choose a branch.
+	// In particular sleep passes on its value, never its wait.
+	const outputs = FUNCTION_REGISTRY.get(value.fn)?.passThrough?.(
+		value.args.length,
+	);
+	return value.args.some(
+		(argument, index) =>
+			outputs?.has(index) === true && suppliesDatetimeConversion(argument),
+	);
 }
 
 /** Skip blank values while preserving the result's SQL type. Casting only
