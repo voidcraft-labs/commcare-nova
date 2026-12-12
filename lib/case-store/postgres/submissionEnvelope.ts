@@ -199,7 +199,11 @@ import {
 	buildRestoreScope,
 	type RestoreScopeQuery,
 } from "../sql/compileRestoreScope";
-import type { FormFieldBindingValue, TermBindings } from "../sql/compileTerm";
+import type {
+	FormFieldBindingValue,
+	FormNodeBinding,
+	TermBindings,
+} from "../sql/compileTerm";
 import type { Database, JsonObject, JsonValue } from "../sql/database";
 import { subqueriesOf } from "../sql/statementDb";
 import { resolveViewerTimeZone } from "../sql/viewerTimeZone";
@@ -2965,7 +2969,7 @@ function generatedFormNodeBindings(
 				return target.expr;
 		}
 	};
-	const done = new Map<string, string | null>();
+	const done = new Map<string, FormNodeBinding | null>();
 	return async (requests) => {
 		const pending = new Map<string, GeneratedCaseLeaf>();
 		type Read = { keys: readonly string[] | undefined };
@@ -3301,7 +3305,8 @@ function generatedFormNodeBindings(
 					? [task.changed.target]
 					: []),
 			]);
-			const valuesRead = await evaluate(values, resolved(values));
+			const valueBindings = resolved(values);
+			const valuesRead = await evaluate(values, valueBindings);
 			let valueIndex = 0;
 			for (const [key, task] of visible) {
 				const raw = valuesRead[valueIndex++];
@@ -3343,17 +3348,24 @@ function generatedFormNodeBindings(
 						continue;
 					}
 				}
-				// Consumers of a generated leaf use count() or string(). The
-				// latter reads Core's wrapped number back as a Double, after
-				// Recalculate.wrapData has rounded an almost-integral value.
-				// A LongData leaf can submit 3000000000 but read as 3.0E9.
-				// A blank stays present and a trim guard already wrote text.
-				done.set(
-					key,
-					task.value.numberCalculation?.trimmed === false && value !== ""
-						? xpathToString(Number(value))
-						: value,
-				);
+				// A direct copy wraps the value again. string() reads the
+				// Double after Recalculate.wrapData rounded an almost-integral
+				// value. A blank stays present and a trim guard wrote text.
+				let xpathString = value;
+				const source = task.value.expression;
+				if (task.value.numberCalculation?.trimmed === false && value !== "")
+					xpathString = xpathToString(Number(value));
+				else if (
+					!task.trimmed &&
+					source?.kind === "term" &&
+					source.term.kind === "form-node"
+				) {
+					const copy = valueBindings
+						.get(task.value)
+						?.get(formNodeReadKey(source.term))?.[0];
+					if (copy?.submitted === value) xpathString = copy.xpathString;
+				}
+				done.set(key, { submitted: value, xpathString });
 			}
 			for (const [key] of tasks) pending.delete(key);
 		}

@@ -5049,13 +5049,13 @@ describe("engine → builder → executor acceptance", () => {
 			{ property: "rounded", value: asNumber(tiny) },
 			{ property: "invalid", value: asNumber(note) },
 		];
-		// /data/make_case/case/update/<name> in the form's primary instance.
-		const leaf = (name: string) =>
+		// /data/nova_operations/make_case/case/update/<name> in the primary instance.
+		const leaf = (name: string, operation: Uuid = OP_ROOT) =>
 			term({
 				kind: "form-node",
 				node: {
 					kind: "form-case-effect",
-					operation: OP_ROOT,
+					operation,
 					facet: { role: "property", name },
 				},
 				spelling: "absolute",
@@ -5064,6 +5064,15 @@ describe("engine → builder → executor acceptance", () => {
 			property: `seen_${property}`,
 			value: { kind: "call", fn: "string", args: [leaf(property)] },
 		}));
+		reads.push({ property: "copy_total", value: leaf("total") });
+		reads.push({
+			property: "seen_copy",
+			value: {
+				kind: "call",
+				fn: "string",
+				args: [leaf("copy_total", testUuid("read-case-properties"))],
+			},
+		});
 		const doc = buildDoc({
 			caseTypes: [
 				{
@@ -5108,7 +5117,10 @@ describe("engine → builder → executor acceptance", () => {
 				action: "update",
 				caseType: "patient",
 				target: { kind: "session" },
-				placement: { kind: "save-to-case", path: ["make_case"] },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "make_case"],
+				},
 				writes,
 			},
 			{
@@ -5117,7 +5129,10 @@ describe("engine → builder → executor acceptance", () => {
 				action: "update",
 				caseType: "patient",
 				target: { kind: "session" },
-				placement: { kind: "save-to-case", path: ["read_case"] },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "read_case"],
+				},
 				writes: [
 					...reads,
 					{ property: "invalid_count", value: count(leaf("invalid")) },
@@ -5131,10 +5146,12 @@ describe("engine → builder → executor acceptance", () => {
 		engine.setValue("/data/tiny", "0.0000000001");
 		engine.setValue("/data/note", "unknown");
 		await submit(doc, engine, store);
-		// LongData submits digits but unpacks to Double for string(). The
+		// LongData submits and copies digits but unpacks to Double for string(). The
 		// tiny number rounds before the read, and NaN leaves one blank node.
 		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
 			total: "3000000000",
+			copy_total: "3000000000",
+			seen_copy: "3.0E9",
 			seen_total: "3.0E9",
 			original: "3000000000",
 			seen_original: "3000000000",
