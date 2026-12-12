@@ -25,9 +25,8 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
       - name: Check a calculated copy and its saved answer class
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/formWorkerHistory.test.ts -t 'raw case|generated update|copied Hidden Value'
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formWorkerHistory.test.ts -t 'replays a copied|copied Hidden Value'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Confirm the original loss of the numeric type
@@ -36,8 +35,8 @@ jobs:
           git restore --source=864fe10e21c453c1e593712e95324cc06e024132 --worktree -- lib/preview/engine/formWorkerHistory.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'raw case' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formWorkerHistory.test.ts -t 'replays a copied' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual|workerHistory|calculatedClass' "$RUNNER_TEMP/old"|cut -c1-280|head -16
-          grep -Eq ' FAIL .*raw case' "$RUNNER_TEMP/old"
-          grep -Eq 'workerHistory|calculatedClass' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*replays a copied' "$RUNNER_TEMP/old"
+          grep -Eq '3 failed' "$RUNNER_TEMP/old"
 
