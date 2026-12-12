@@ -25,22 +25,18 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/reader/__tests__/defects.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/surface/__tests__ lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/commcare/reader/__tests__/defects.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/surface/__tests__ lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Compare new reader regressions with the previous implementation
         run: |
-          base=3144606fa5762a5f672b111e601c9c57dd66aebd
+          base=ce63cc32e1ce8c34448a61455c862b783a5c3062
           git fetch --no-tags --depth=1 origin "$base"
           git restore -s "$base" -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/reader/__tests__/defects.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/surface/__tests__ lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep -Eq " FAIL .*saveToCase.keys.test.ts" "$RUNNER_TEMP/controls"
-          grep -Eq " FAIL .*datetimeSavedStraight.test.ts" "$RUNNER_TEMP/controls"
-
-
-
+          grep -Eq " FAIL .*sharedWriters.test.ts.*checks the shared update" "$RUNNER_TEMP/controls"
 
 
