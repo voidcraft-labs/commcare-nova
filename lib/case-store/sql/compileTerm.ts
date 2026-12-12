@@ -405,15 +405,13 @@ export function operandRow(ctx: TermCompileContext): readonly unknown[] {
 	];
 }
 
-/** An absolute path and its #form spelling read the same answer in the
- * operation's repeat scope. A bracket also binds relative and current() reads. */
+/** The operation has already bound its own iteration's answers. Only
+ * current() asks for the enclosing iteration inside a path filter. */
 function canBindFormFieldPath(field: FormFieldRef, bindings: TermBindings) {
 	return (
 		field.role === undefined &&
 		field.filters === undefined &&
-		(field.spelling === undefined ||
-			field.spelling === "absolute" ||
-			bindings.originFormFields !== undefined)
+		(field.spelling !== "current" || bindings.originFormFields !== undefined)
 	);
 }
 
@@ -638,7 +636,7 @@ export function compileTerm(
 						invariant:
 							"a form path outside the answer binding scope reached a server query",
 						detail:
-							"Only unfiltered question reads have answer bindings. Relative and current() paths require a form bracket.",
+							"Only unfiltered question reads have answer bindings. A current() path requires a form bracket.",
 					}),
 				);
 			const answers = formAnswersFor(term, ctx.bindings);

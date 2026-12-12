@@ -140,7 +140,7 @@ it("binds runtime values in their own namespaces and keeps SQL-like text in para
 	}
 });
 
-it("binds absolute paths to the active answer and current() to the bracket origin", () => {
+it("binds absolute and relative paths to the active answer and current() to the bracket origin", () => {
 	const root: TermCompileContext = {
 		...ctx,
 		reading: "casedb",
@@ -157,6 +157,7 @@ it("binds absolute paths to the active answer and current() to the bracket origi
 	const current: FormFieldRef = { ...formField(key), spelling: "current" };
 	const relative: FormFieldRef = { ...formField(key), spelling: "relative" };
 	expect(boundComparandValue(absolute, root)?.value).toBe("origin");
+	expect(boundComparandValue(relative, root)?.value).toBe("origin");
 	expect(boundComparandValue(absolute, bracket)?.value).toBe("candidate");
 	expect(boundComparandValue(relative, bracket)?.value).toBe("candidate");
 	expect(boundComparandValue(current, bracket)?.value).toBe("origin");
@@ -164,7 +165,7 @@ it("binds absolute paths to the active answer and current() to the bracket origi
 		...absolute,
 		filters: [{ step: formField(key), where: [matchAll()] }],
 	};
-	for (const path of [relative, current, filtered]) {
+	for (const path of [current, filtered]) {
 		expect(boundComparandValue(path, root)).toBeUndefined();
 		expect(() => compileTerm(path, root)).toThrow(/answer binding scope/);
 	}

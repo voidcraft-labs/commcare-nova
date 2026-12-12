@@ -854,12 +854,14 @@ function blankAnswer(expr: DomainExpression, ctx: ExpressionCompileContext) {
 
 /** A choice list can share a branch with ordinary text. Follow the possible
  * results, since the first branch alone can give the expression its type. */
-function canReturnMultiSelect(
+export function canReturnMultiSelect(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): boolean {
 	if (expr.kind === "call" && expr.fn === "sleep" && expr.args[1])
 		return canReturnMultiSelect(expr.args[1], ctx);
+	if (expr.kind === "term" && expr.term.kind === "literal")
+		return expr.term.data_type === "multi_select";
 	if (expr.kind === "term" && expr.term.kind === "field")
 		return (
 			ctx.formFieldTypes?.get(expr.term.uuid) === "multi_select" ||

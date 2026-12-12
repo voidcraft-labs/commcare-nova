@@ -655,8 +655,9 @@ do not use an alternate valid path that reaches the same destination.
 
 ### Submission value bindings
 
-An absolute question path and its `#form` spelling read the same answer in
-the operation's repeat scope (`TreeReference.java::contextualize`).
+An absolute question path, a relative path to the same question and its
+`#form` spelling all read the answer from the operation's active iteration
+(`TreeReference.java::contextualize`).
 A form field binding follows its canonical semantic type, including Hidden
 Values whose calculation inherits multi-select. The instance carries such
 calculations as space-separated text; the term compiler converts that lexical

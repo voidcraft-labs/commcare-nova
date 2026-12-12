@@ -22,7 +22,12 @@ import { findOne } from "domutils";
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
 import { AuthoringScope } from "@/lib/agent/authoring/bindings";
@@ -1620,12 +1625,23 @@ describe("engine → builder → executor acceptance", () => {
 	// A record literal keeps its spelling on the wire (wireLiteral writes
 	// the Boolean primitive as 'true'). Neither operand names a choice UUID.
 	const conditionalChoice = (value: Expression) =>
-		ifExpr(eq(read("choices"), literal("true 1")), term(literal("0")), value);
+		ifExpr(
+			eq(read("choices"), literal("true 1")),
+			term(literal("none")),
+			value,
+		);
 	it.each([
 		["Boolean", "true", term(literal(true)), "match"],
 		["Boolean", "true 1", term(literal(true)), "other"],
 		["typed", "1", term(qualifiedLiteral("1", "multi_select")), "match"],
 		["typed", "true 1", term(qualifiedLiteral("1", "multi_select")), "other"],
+		["typed code", "", term(qualifiedLiteral("01", "multi_select")), "other"],
+		[
+			"conditional Boolean",
+			"",
+			conditionalChoice(term(literal(true))),
+			"other",
+		],
 		[
 			"conditional Boolean",
 			"true",
@@ -1690,7 +1706,7 @@ describe("engine → builder → executor acceptance", () => {
 				doc,
 				formUuid,
 			);
-			expect(engine.setValue("/data/choices", answer)).toBe(true);
+			if (answer) expect(engine.setValue("/data/choices", answer)).toBe(true);
 			expect(engine.validateAll()).toBe(true);
 			await submit(doc, engine, store, undefined, undefined, opening);
 			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
@@ -9267,6 +9283,73 @@ describe("engine → builder → executor acceptance", () => {
 			"first visit",
 			"second visit",
 		]);
+	});
+
+	it("saves only the matching visit's note for a signed relative selected-any condition", async () => {
+		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+		addFixtureField(doc, uuids.visits, {
+			kind: "multi_select",
+			uuid: U("codes"),
+			id: "codes",
+			label: proseText("Codes"),
+			optionsSource: {
+				kind: "inline",
+				options: ["red", "blue"].map((value) => ({
+					uuid: OPT(value),
+					value,
+					label: proseText(value),
+				})),
+			},
+		});
+		doc.forms[formUuid].caseOperations?.push({
+			uuid: OP_REPEAT,
+			id: "record_visit",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+			forEach: { repeat: uuids.visits },
+			condition: parseQueryPredicate(
+				"selected-any(field('visits/codes', 'relative'), 'red')",
+				new AuthoringScope({ doc, formUuid }),
+			),
+			writes: [
+				{ property: "visit_note", value: term(formField(uuids.visitNote)) },
+			],
+		});
+		assertAdmittedPreviewDoc(doc);
+		expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+		);
+		for (const [index, color] of ["red", "blue"].entries()) {
+			engine.addRepeat("/data/visits");
+			const row = `/data/visits[${index}]`;
+			expect(engine.setValue(`${row}/codes`, color)).toBe(true);
+			const note = `Visit ${index + 1}`;
+			expect(engine.setValue(`${row}/visit_note`, note)).toBe(true);
+		}
+		expect(engine.validateAll()).toBe(true);
+		const result = await submit(
+			doc,
+			engine,
+			store,
+			undefined,
+			undefined,
+			opening,
+		);
+		expect(
+			result.operations.filter((op) => op.operationUuid === OP_REPEAT),
+		).toMatchObject([
+			{ iteration: 0, executed: true },
+			{ iteration: 1, executed: false },
+		]);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+			visit_note: "Visit 1",
+		});
 	});
 
 	it("a blank authored key rejects before the own case's write can commit", async () => {
