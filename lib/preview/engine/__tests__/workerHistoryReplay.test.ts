@@ -555,6 +555,58 @@ it("keeps both blank properties after an ambiguous warning across Android App Te
 	);
 });
 
+it("keeps a future question's case read out of an Android App Test until the worker reaches it", async () => {
+	const visit = flagVisit([
+		{ kind: "text", id: "note" },
+		{
+			kind: "text",
+			id: "review",
+			default_value: "'Ready'",
+			validate: `count(${selected}[flag = 'yes']) = 0`,
+			validate_msg: "Check the flag",
+		},
+		{ kind: "text", id: "finish", required: "true()" },
+		{ ...scoreField, calculate: `if(/data/note != '', ${flags}, -1)` },
+	]);
+	const context = {
+		identity,
+		device: androidDevice(),
+		cases: restoreOpeningCases(selectedOpening.cases),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		captureEntry: true,
+	};
+	const input = { formUuid: form, caseIds: ["patient-1"], answers: [] };
+	const opened = await evaluateForm(visit, input, context);
+	expect(opened.fields.find(({ path }) => path === "review")).toMatchObject({
+		onCurrentPage: false,
+		value: "Ready",
+		valid: true,
+	});
+	// The report still includes validation on later pages.
+	expect(opened.fields.find(({ path }) => path === "finish")?.valid).toBe(
+		false,
+	);
+	const editNote = (previous: typeof opened, value: string) =>
+		evaluateForm(
+			visit,
+			{ ...input, answers: [{ path: "note", value }] },
+			{ ...context, entry: previous.entry },
+		);
+	const answered = await editNote(opened, "Visited");
+	expect(answered.fields.find(({ path }) => path === "score")?.value).toBe("0");
+
+	// Moving past the review actually checks its constraint. Back on the
+	// first page, the same calculation now sees the blank node.
+	const advanced = await evaluateForm(
+		visit,
+		{ ...input, screenPath: "/data/finish" },
+		{ ...context, entry: answered.entry },
+	);
+	expect(advanced.presentation.currentScreenPath).toBe("/data/finish");
+	const changed = await editNote(advanced, "Revised");
+	expect(changed.fields.find(({ path }) => path === "score")?.value).toBe("1");
+});
+
 it("keeps Android's blank child across serialized App Test turns of the same entry", async () => {
 	const visit = flagVisit(noteFields);
 	const context = {
@@ -789,7 +841,21 @@ it.each([false, true])(
 	},
 );
 
-it("shares an identical case calculation before an intervening relevance read", async () => {
+it.each([
+	["Web Apps", webAppsDevice(), "1"],
+	["Android", androidDevice(), "0"],
+] as const)(
+	"uses the loaded form's bind order on %s",
+	(_, device, expected) => {
+		const engine = flagEngine(flagVisit(noteFields), device);
+		expect(engine.getState("/data/score").value).toBe(expected);
+		engine.setValue("/data/note", "Visited");
+		expect(engine.getState("/data/score").value).toBe(expected);
+		expect(engine.getState("/data/after").value).toBe("1");
+	},
+);
+
+it("shares an identical case calculation before an intervening calculation reads a flag", async () => {
 	const device = webAppsDevice();
 	const copy = testUuid("web-flag-copy");
 	const calculate = `if(/data/note = 'Visited', ${flags}, -1)`;
@@ -797,9 +863,9 @@ it("shares an identical case calculation before an intervening relevance read", 
 		{ kind: "text", id: "note" },
 		{ ...scoreField, calculate },
 		{
-			kind: "text",
-			id: "reason",
-			relevant: `/data/note = 'Visited' and count(${selected}[flag = 'yes']) > 0`,
+			kind: "hidden",
+			id: "matching",
+			calculate: `if(/data/note = 'Visited', count(${selected}[flag = 'yes']), 0)`,
 		},
 		{ kind: "hidden", uuid: copy, id: "copy", calculate },
 	]);
@@ -892,9 +958,9 @@ it.each(["random()", "string-length(uuid(4))"])(
 			{ kind: "text", id: "note" },
 			{ kind: "hidden", id: "before", calculate },
 			{
-				kind: "text",
-				id: "reason",
-				relevant: `count(${selected}[flag = 'yes']) > 0`,
+				kind: "hidden",
+				id: "matching",
+				calculate: `count(${selected}[flag = 'yes'])`,
 			},
 			{ kind: "hidden", id: "after", calculate },
 		]);
@@ -1153,6 +1219,164 @@ it.each([
 	},
 );
 
+it.each([
+	["own label", "0"],
+	["later label", "0"],
+	["earlier label", "1"],
+	["group caption", "1"],
+	["revealed label", "0"],
+	["new row's label", "0"],
+] as const)(
+	"prepares Android app inputs in control order beside a missing-flag read in the %s",
+	async (where, expected) => {
+		const caption = {
+			parts: [
+				{
+					kind: "value" as const,
+					expression: `count(${selected}[flag = 'yes'])`,
+				},
+			],
+		};
+		const revealed = where === "revealed label";
+		const row = where === "new row's label";
+		const meter: FieldSpec = {
+			kind: "text",
+			id: "meter",
+			label: where === "own label" || revealed || row ? caption : "Meter",
+			...(revealed && { relevant: "/data/check/gate = 'yes'" }),
+			androidApp: {
+				kind: "open-app",
+				action: "org.example.meter.READ",
+				send: [{ name: "flags", value: flags }],
+				receive: [],
+			},
+		};
+		const note: FieldSpec = { kind: "text", id: "note", label: caption };
+		const children: FieldSpec[] = row
+			? [
+					{ kind: "int", id: "gate" },
+					{
+						kind: "repeat",
+						id: "rows",
+						repeat_mode: "count_bound",
+						repeat_count: "/data/check/gate",
+						children: [meter],
+					},
+				]
+			: [meter];
+		if (where === "earlier label") children.unshift(note);
+		if (where === "later label") children.push(note);
+		if (revealed) children.unshift({ kind: "text", id: "gate" });
+		const single = where === "own label";
+		const visit = flagVisit([
+			single
+				? meter
+				: {
+						kind: "group",
+						id: "check",
+						fieldList: true,
+						label: where === "group caption" ? caption : "Check",
+						children,
+					},
+			scoreField,
+		]);
+		visit.appSettings = { ...visit.appSettings, runsOnlyOn: "android" };
+		const device = androidDevice();
+		const path = single
+			? "/data/meter"
+			: row
+				? "/data/check/rows[0]/meter"
+				: "/data/check/meter";
+		const engine = flagEngine(visit, device);
+		if (revealed || row) engine.setValue("/data/check/gate", row ? "1" : "yes");
+		expect(engine.openAndroidApp(path)?.parameters.get("flags")).toBe(expected);
+		if (single || revealed || row)
+			expect(engine.getState(path).resolvedLabel).toBe("0");
+		await recordEntry(
+			device,
+			async (controller) => {
+				if (revealed || row)
+					expect(
+						await controller.setValueAtAsync(
+							"/data/check/gate",
+							row ? "1" : "yes",
+						),
+					).toBe(true);
+				const launch = await controller.openAndroidApp(
+					ENTRY,
+					path,
+					new AbortController().signal,
+				);
+				expect(launch?.parameters.get("flags")).toBe(expected);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+	},
+);
+
+it("preserves a drawn Android section on mount and Next, then redraws after a real return", async () => {
+	const first = testUuid("flag-section-first");
+	const second = testUuid("flag-section-second");
+	const head = testUuid("flag-section-head");
+	const title = (expression: string) => ({
+		parts: [{ kind: "value" as const, expression }],
+	});
+	const visit = flagVisit([
+		{
+			kind: "section",
+			uuid: first,
+			id: "check",
+			children: [
+				{ kind: "text", uuid: head, id: "head", label: title(flags) },
+				{
+					kind: "text",
+					id: "next",
+					label: title(`count(${selected}[flag = 'yes'])`),
+				},
+				scoreField,
+			],
+		},
+		{
+			kind: "section",
+			uuid: second,
+			id: "details",
+			children: [{ kind: "text", id: "note" }],
+		},
+	]);
+	const device = androidDevice();
+	const engine = flagEngine(visit, device);
+	const header = () => engine.getState("/data/check/head").resolvedLabel;
+	expect(header()).toBe("0");
+	engine.enterSection(first);
+	engine.enterScreen("/data/check");
+	expect(header()).toBe("0");
+	engine.enterSection(second);
+	engine.enterSection(first);
+	expect(header()).toBe("1");
+	await recordEntry(
+		device,
+		async (controller) => {
+			const label = () => controller.store.getState()[head]?.resolvedLabel;
+			expect(label()).toBe("0");
+			expect(await controller.enterSectionAsync(first)).toBe(true);
+			expect(await controller.enterSectionAsync(first)).toBe(true);
+			expect(label()).toBe("0");
+			expect(await controller.enterSectionAsync(second)).toBe(true);
+			expect(await controller.enterSectionAsync(first)).toBe(true);
+			expect(label()).toBe("1");
+		},
+		visit,
+		form,
+		undefined,
+		undefined,
+		selectedOpening,
+	);
+});
+
 it("adds the first Android row before the following app question reads a missing flag", async () => {
 	const visit = flagVisit([
 		{
@@ -1284,12 +1508,18 @@ it.each(["read", "cancel", "skip", "unvisited"])(
 	},
 );
 
+// Inserting the repeat triggers both targets of an identical calculation.
+// Android keeps that result. A distinct calculation in the new row leaves
+// the root alone. On Web Apps the stored form runs the display condition
+// before either calculation, including on reload.
 it.each([
-	["Web Apps", webAppsDevice()],
-	["Android", androidDevice()],
+	["Web Apps", webAppsDevice(), flags, "1", "1"],
+	["Android", androidDevice(), flags, "1", "1"],
+	["Web Apps", webAppsDevice(), `${flags} + 0`, "1", "1"],
+	["Android", androidDevice(), `${flags} + 0`, "0", "1"],
 ] as const)(
-	"replays a blank case read at the same request boundary on %s",
-	async (_, device) => {
+	"replays a blank case read at the same request boundary on %s with row calculation %#",
+	async (_, device, calculate, rootValue, rowValue) => {
 		const visits = testUuid("replay-flag-visits");
 		const rowCount = testUuid("replay-flag-row-count");
 		const visit = flagVisit([
@@ -1305,7 +1535,7 @@ it.each([
 						uuid: rowCount,
 						kind: "hidden",
 						id: "seen",
-						calculate: flags,
+						calculate,
 					},
 				],
 			},
@@ -1330,7 +1560,7 @@ it.each([
 		);
 		const answers = mutation.operationAnswers?.root;
 		expect(answers?.find(({ fieldUuid }) => fieldUuid === score)?.value).toBe(
-			"0",
+			rootValue,
 		);
 		expect(answers?.find(({ fieldUuid }) => fieldUuid === amount)?.value).toBe(
 			"1",
@@ -1341,7 +1571,7 @@ it.each([
 		expect(
 			added?.iterations[0]?.find(({ fieldUuid }) => fieldUuid === rowCount)
 				?.value,
-		).toBe("1");
+		).toBe(rowValue);
 		const result = await buildCaseOperationProgramWithRuntime({
 			blueprint: visit,
 			opening: selectedOpening,

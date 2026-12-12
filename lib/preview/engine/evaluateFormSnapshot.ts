@@ -821,6 +821,7 @@ async function runFormSnapshot(
 		// A standalone form check proposes a submission. A retained test only
 		// commits the current entry when the worker chooses Submit on its last page.
 		let valid: boolean;
+		let beforeObservation: FormEngineEntryCheckpoint | undefined;
 		if (submitting) {
 			await engine.saveScreenAnswersAsync(evaluate);
 			if (currentScreenPath !== undefined) await presentInvitations();
@@ -828,6 +829,10 @@ async function runFormSnapshot(
 			checkChoiceAnswers();
 			valid = await engine.validateAllAsync(evaluate);
 		} else {
+			// The report also checks unvisited questions. Keep the entry as the
+			// worker left it, before those checks can read missing case properties
+			// or change an answer's validation state.
+			beforeObservation = engine.entryCheckpoint("same-entry");
 			valid = await engine.observeValidationAsync(evaluate);
 			checkChoiceAnswers();
 		}
@@ -957,7 +962,8 @@ async function runFormSnapshot(
 						entry: {
 							entryKey,
 							language: engineInput.language,
-							checkpoint: engine.entryCheckpoint("same-entry"),
+							checkpoint:
+								beforeObservation ?? engine.entryCheckpoint("same-entry"),
 						},
 					}
 				: {}),

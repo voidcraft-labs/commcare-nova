@@ -39,6 +39,7 @@ import { formRootName } from "@/lib/domain/formAnswerRoot";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
+import type { PreviewPlatformRules } from "../platform";
 import {
 	deviceFormProgram,
 	needsDevicePrimaryTree,
@@ -231,6 +232,10 @@ function collectFieldPaths(
  * doc's `fieldOrder` index.
  */
 export class TriggerDag {
+	constructor(
+		private readonly bindOrder: PreviewPlatformRules["formBindOrder"] = "document",
+	) {}
+
 	/** Map from generic path → the DagNode for that field */
 	private nodes = new Map<string, DagNode>();
 	/** Map from generic dependency path → set of generic paths that depend on it */
@@ -394,7 +399,15 @@ export class TriggerDag {
 				bindings.push(binding);
 			}
 		}
-		return bindings.sort((a, b) => a.layer - b.layer);
+		// Core removes roots one dependency layer at a time. Their relative
+		// order comes from the loaded definition, including after deserialization.
+		return bindings.sort(
+			(a, b) =>
+				a.layer - b.layer ||
+				(this.bindOrder === "conditions-first"
+					? Number(a.type === "calculate") - Number(b.type === "calculate")
+					: 0),
+		);
 	}
 
 	/** Triggerable.apply evaluates once per concrete shared context. Bind

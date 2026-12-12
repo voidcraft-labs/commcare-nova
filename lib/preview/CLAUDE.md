@@ -215,15 +215,21 @@ applied to the instance after that opening pass (`stagedValues`). Wording,
 choices and validation run after the triggerables in every row the cascade
 reaches, as Core evaluates them when it shows a question. Independent required
 and relevance conditions run in bind order. Equivalent absolute conditions share
-the first evaluation across their targets. Core can load all conditions before
-calculations when it reopens a serialized form. Interleaving those two kinds
-of binding is therefore not stable across native opens. On Web Apps an answer checks its own
+the first evaluation across their targets. At each dependency layer, installed
+Web Apps runs conditions before calculations (`FormDef.readExternal` via
+`CommCareConfigEngine.loadFormByXmlns`). Android Preview models a fresh
+`FormLoaderTask` opening the XML in document order. A phone reopening the
+cached definition can instead use the serialized order. On Web Apps an answer checks its own
 constraint before the cascade. Other questions wait for the response, including
 on repeat insertion and removal. Android waits to
 read cases for a prompt until that control is relevant on the current screen
 (`FormEntryController`, `FormEntryPrompt`). This includes questions revealed
 by another answer on that screen and the enclosing group and repeat titles
-that `QuestionsView` displays. The Android Add dialog resolves the title and
+that `QuestionsView` displays. Android prepares app inputs before the widget
+draws its own wording. Re-entering an already displayed section for paging
+does not draw it again. A retained App Test saves the entry before inspecting
+validation on later pages, so those checks cannot seed the next answer.
+The Android Add dialog resolves the title and
 the invitation for the current number of entries (`FormEntryCaption.getRepeatText`).
 Opening a case-backed dialog records its repeat path for replay even when the
 worker declines. Other dialogs in the queue and the following question wait
