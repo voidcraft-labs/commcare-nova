@@ -111,12 +111,27 @@ it("keeps Name optional when the debounced Phone checkbox edits cancel out", asy
 	try {
 		const { onChange, run, unmount } = openingSearch("requirement");
 		try {
-			const blank = screen.getByRole("checkbox");
+			// Happy DOM activates a wrapping label during bubbling, before
+			// React's delegated click can cancel it. Clicking the Base UI span
+			// would then activate the input twice. The label toggles it once.
+			const toggleBlank = async () => {
+				const label = screen.getByText<HTMLLabelElement>(
+					"Include results where 'Phone' is blank",
+				);
+				expect(label.control?.matches(":disabled")).toBe(false);
+				await act(async () => {
+					fireEvent.click(label);
+				});
+			};
+			const checked = () =>
+				screen.getByRole("checkbox").getAttribute("aria-checked");
+			expect(checked()).toBe("false");
 			expect(screen.getByText("Required.")).toBeTruthy();
-			fireEvent.click(blank);
-			expect(blank.getAttribute("aria-checked")).toBe("true");
+			await toggleBlank();
+			expect(checked()).toBe("true");
 			expect(screen.getByText("Required.")).toBeTruthy();
-			fireEvent.click(blank);
+			await toggleBlank();
+			expect(checked()).toBe("false");
 			expect(screen.queryByText("Required.")).toBeNull();
 			expect(onChange).not.toHaveBeenCalled();
 
