@@ -1,4 +1,4 @@
-"""Save to Case keeps the difference between numeric and exact text equality in nested ifs."""
+"""Save to Case keeps numeric equality, blanks, exact choice answers and membership distinct."""
 
 from dataclasses import replace
 
@@ -31,12 +31,17 @@ SAME_TYPE = {
     "exact_text": _chain("selection", "'1'", "'2'"),
     "number_result": _chain("quantity", "1", "2"),
     "choice_result": _chain("code", "'1'", "'2'"),
+    "mixed_quantity": "if(/data/quantity = 1, 'A', if(/data/quantity = 0, 'B', if(/data/quantity = 2, 'C', 'D')))",
+    "exact_choices": "if(selected(/data/choices, '1'), 'A', if(selected(/data/choices, '2'), 'B', 'C'))",
+    "contains_one": "if(selected(/data/choices, '1'), 'yes', 'no')",
 }
 MIXED = {
     **SAME_TYPE,
     "text_result": _chain("selection", "1", "2"),
     "number_result": _chain("quantity", "'1'", "'2'"),
     "choice_result": _chain("code", "1", "2"),
+    "mixed_quantity": "if(/data/quantity = '1', 'A', if(/data/quantity = '', 'B', if(/data/quantity = 2, 'C', 'D')))",
+    "exact_choices": _chain("choices", "'1'", "'2'"),
 }
 
 
@@ -48,31 +53,44 @@ def _questions(xmlns):
     etree.cleanup_namespaces(
         data, top_nsmap={"jrm": "http://dev.commcarehq.org/jr/xforms"}, keep_ns_prefixes=["jrm"],
     )
-    data.insert(1, etree.Element(f"{{{xmlns}}}quantity"))
-    data.insert(2, etree.Element(f"{{{xmlns}}}code"))
+    [make_case] = data.findall(f"{{{xmlns}}}make_case")
+    make_case.addprevious(etree.Element(f"{{{xmlns}}}quantity"))
     etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/quantity", type="xsd:int")
     quantity = etree.SubElement(body, f"{{{XFORMS}}}input", ref="/data/quantity")
     etree.SubElement(quantity, f"{{{XFORMS}}}label").text = "Quantity"
-    code = etree.SubElement(body, f"{{{XFORMS}}}select1", ref="/data/code")
-    etree.SubElement(code, f"{{{XFORMS}}}label").text = "Visit code"
-    for value, label in (("2", "Two"), ("1", "One"), ("other", "Other"), ("01", "Zero one")):
-        item = etree.SubElement(code, f"{{{XFORMS}}}item")
-        etree.SubElement(item, f"{{{XFORMS}}}label").text = label
-        etree.SubElement(item, f"{{{XFORMS}}}value").text = value
+    for name, tag, title in (("code", "select1", "Visit code"), ("choices", "select", "All visit codes")):
+        make_case.addprevious(etree.Element(f"{{{xmlns}}}{name}"))
+        control = etree.SubElement(body, f"{{{XFORMS}}}{tag}", ref=f"/data/{name}")
+        etree.SubElement(control, f"{{{XFORMS}}}label").text = title
+        for value, label in (("2", "Two"), ("1", "One"), ("other", "Other"), ("01", "Zero one")):
+            item = etree.SubElement(control, f"{{{XFORMS}}}item")
+            etree.SubElement(item, f"{{{XFORMS}}}label").text = label
+            etree.SubElement(item, f"{{{XFORMS}}}value").text = value
     return etree.tostring(source, encoding="unicode")
 
 
 def _submissions(state, core_runner, app, form, stage, label):
     # A select takes a one-based position. The first two positions intentionally reverse the codes.
-    for text, number, position, code, numeric, exact, quantity, choice in (
-        ("1", "2", "3", "other", "A", "A", "B", "C"),
-        ("2", "3", "2", "1", "B", "B", "C", "A"),
-        ("01", "1", "1", "2", "A", "C", "A", "B"),
-        ("north", None, "4", "01", "C", "C", "C", "A"),
-        (None, None, None, "", "C", "C", "C", "C"),
+    # Each question groups the input, the submitted codes for selects and the expected case values.
+    for selection, quantity, single, multiple in (
+        (("1", "A", "A"), ("2", "B", "C"), ("3", "other", "C"), ("1", "2", "B", "no")),
+        (("2", "B", "B"), ("3", "C", "D"), ("2", "1", "A"), ("2", "1", "A", "yes")),
+        (("01", "A", "C"), ("1", "A", "A"), ("1", "2", "B"), ("1 2", "2 1", "C", "yes")),
+        (("north", "C", "C"), (None, "C", "B"), ("4", "01", "A"), ("2 1", "1 2", "C", "yes")),
+        (("0", "C", "C"), ("0", "C", "D"), ("4", "01", "A"), ("4", "01", "C", "no")),
+        ((None, "C", "C"), (None, "C", "B"), (None, "", "C"), (None, "", "C", "no")),
     ):
-        answers = {"/data/selection": text, "/data/quantity": number, "/data/code": position}
-        expected = {"text_result": numeric, "exact_text": exact, "number_result": quantity, "choice_result": choice}
+        text, numeric, exact = selection
+        number, number_result, mixed = quantity
+        position, code, choice = single
+        positions, codes, whole, member = multiple
+        answers = {
+            "/data/selection": text, "/data/quantity": number, "/data/code": position, "/data/choices": positions,
+        }
+        expected = {
+            "text_result": numeric, "exact_text": exact, "number_result": number_result, "choice_result": choice,
+            "mixed_quantity": mixed, "exact_choices": whole, "contains_one": member,
+        }
         run = _survey_run(core_runner, app, form, answers)
         assert run["end"] == "submitted", (stage, answers, run)
         step = form_step(run)
@@ -80,8 +98,8 @@ def _submissions(state, core_runner, app, form, stage, label):
         assert question["text"] == label, (stage, question)
         payload, generated = unmarked_submission(run)
         root = etree.fromstring(payload)
-        assert (root.findtext("{*}selection"), root.findtext("{*}quantity"), root.findtext("{*}code")) == (
-            text or "", number or "", code,
+        assert tuple(root.findtext(f"{{*}}{name}") for name in ("selection", "quantity", "code", "choices")) == (
+            text or "", number or "", code, codes,
         ), (stage, answers, payload)
         [block] = root.iter(f"{{{CASE}}}case")
         [update] = block.findall(f"{{{CASE}}}update")
@@ -110,7 +128,7 @@ def test_save_to_case_preserves_nested_equality_across_both_publishes(hq, core_r
         _pages.new_survey_module(author, app_id, name="Visits")
         menu = operations.held_app(state, app_id).get_module(0)
         original = menu.get_form(0)
-        _patched(state, app_id, original.unique_id, _questions(original.xmlns), "add quantity and visit code")
+        _patched(state, app_id, original.unique_id, _questions(original.xmlns), "add quantity and visit codes")
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             with author.step("case-equality-reader"):
                 credential = operations.seed_api_user(state, "case-equality@example.invalid", edit_locations=True)
@@ -177,6 +195,8 @@ def test_save_to_case_preserves_nested_equality_across_both_publishes(hq, core_r
                 assert checked["kind"] == "read" and checked["differences"] == [], checked
             doc = {key: value for key, value in result["held"][0]["found"].items()
                    if key not in {"fieldParent", "refIndex"}}
+            [choices] = [field for field in doc["fields"].values() if field["id"] == "choices"]
+            assert choices["kind"] == "multi_select"
             [form] = doc["forms"].values()
             [create] = form["caseOperations"]
             assert create["action"] == "create" and create["caseType"] == "visit"
