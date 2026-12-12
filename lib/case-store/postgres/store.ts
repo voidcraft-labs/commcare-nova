@@ -107,6 +107,7 @@ import {
 	schemaForDataType,
 } from "@/lib/domain/expression/jsonSchema";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	caseDatetimeValue,
 	paddedTimeOfDay,
@@ -1558,20 +1559,7 @@ export class PostgresCaseStore implements CaseStore {
 				ids,
 				supporting,
 			);
-			return read(
-				{
-					...device,
-					...(args.datumOrder && {
-						leadingOrder: sql<number>`array_position(${ids}::text[], c.case_id)`,
-					}),
-				},
-				tx,
-				{
-					tx,
-					primary: ids,
-					supporting,
-				},
-			);
+			return read(device, tx, { tx, primary: ids, supporting });
 		};
 		return transaction === undefined
 			? this.dataTransaction(resolve, true)
@@ -1584,8 +1572,12 @@ export class PostgresCaseStore implements CaseStore {
 		request: CaseSearchRequest,
 		ids: readonly string[],
 		supporting: SearchSupportingCases,
+		eligibleIds?: readonly string[],
 	) {
-		const test = request.resultCondition;
+		// The datum has already tested these IDs. Narrow only the listed
+		// rows, keeping the original response for positions and calculations.
+		const test =
+			eligibleIds === undefined ? request.resultCondition : undefined;
 		const nodeTest = test !== undefined && needsCaseDatumNodeTest(test);
 		const device = this.buildCaseSelect(
 			{
@@ -1607,11 +1599,17 @@ export class PostgresCaseStore implements CaseStore {
 		// A primary hit can itself carry an author-written property of
 		// that name. Core unpacks its text and converts it to boolean.
 		const qb = device.qb
-			.where(sql<boolean>`c.case_id = any(${ids}::text[])`)
+			.where(sql<boolean>`c.case_id = any(${eligibleIds ?? ids}::text[])`)
 			.where(
 				sql<boolean>`coalesce(c.properties ->> 'commcare_is_related_case', '') = ''`,
 			);
-		return { ...device, qb };
+		return {
+			...device,
+			qb,
+			...(args.datumOrder && {
+				leadingOrder: sql<number>`array_position(${ids}::text[], c.case_id)`,
+			}),
+		};
 	}
 
 	/** Resolve the exact primary hits, including the order returned to the
@@ -1717,7 +1715,8 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 			);
 		return this.withCaseSelect(args, async (built, tx, response) => {
-			if (response === undefined)
+			const request = args.searchPopulation?.request;
+			if (response === undefined || request === undefined)
 				throw new Error("A search result page requires a completed request.");
 			const primaryCount = response.primary.length;
 			const instance =
@@ -1750,6 +1749,28 @@ export class PostgresCaseStore implements CaseStore {
 				limit === undefined || total === 0
 					? 0
 					: Math.min(offset, Math.floor((total - 1) / limit) * limit);
+			// Android projects sort values for the whole eligible list. A
+			// condition that draws also needs one set across the count, the
+			// page and any grouped page adjustment, even without a device sort.
+			const eligible = built.qb.clearSelect();
+			const condition = request.resultCondition;
+			const caseIds =
+				projectSort || (condition && drawsPerCaseRowCheck(condition))
+					? (await eligible.select("c.case_id").execute()).map(
+							(row) => row.case_id,
+						)
+					: undefined;
+			const selection =
+				caseIds && condition
+					? this.buildSearchResultCaseSelect(
+							response.tx,
+							args,
+							request,
+							response.primary,
+							response.supporting,
+							caseIds,
+						)
+					: built;
 			if (grouping && limit !== undefined) {
 				const pageAt = (groupOffset: number) =>
 					this.readCaseGroups(
@@ -1759,7 +1780,7 @@ export class PostgresCaseStore implements CaseStore {
 							groupLimit: limit,
 							groupOffset,
 						},
-						built,
+						selection,
 						tx,
 					);
 				let page = await pageAt(offset);
@@ -1776,16 +1797,6 @@ export class PostgresCaseStore implements CaseStore {
 					grouped: page,
 				};
 			}
-			const eligible = built.qb.clearSelect();
-			// A device sort reads exactly the selectable rows, before the
-			// page window. Supporting records stay in the response the
-			// calculations can read, but are never sorted as cases.
-			const caseIds =
-				projectSort && instance
-					? (await eligible.select("c.case_id").execute()).map(
-							(row) => row.case_id,
-						)
-					: undefined;
 			const totalRows =
 				caseIds?.length ??
 				Number(
@@ -1803,7 +1814,7 @@ export class PostgresCaseStore implements CaseStore {
 			const rows = totalRows
 				? await this.readCasePage(
 						{ ...args, offset: position },
-						built,
+						selection,
 						projected,
 					)
 				: [];

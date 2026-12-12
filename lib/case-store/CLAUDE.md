@@ -28,6 +28,12 @@ Long text shared by the sort cells, such as a joined list of results, travels
 once per field. Postgres reassembles the pieces before comparing each value,
 so blank placement, collation and ties use the ordinary sort rules.
 
+One Search page uses the same eligible IDs for its count, device sort and
+display. A result condition that draws `random()` or `uuid()` runs once per
+candidate even if a grouped page moves back to the last available group.
+The page query keeps the original server order and the full response for
+calculations. A new Search read evaluates the condition afresh.
+
 ## Public surface — barrel
 
 `appTestNamespace.ts` is the narrow exception for disposable authoring journeys.
