@@ -4212,6 +4212,51 @@ it.each([
 	},
 );
 
+it.each([
+	["date", dateCoerce(term(literal("1970-01-08"))), "1970-01-08", "7"],
+	["boolean", matchNone(), "0", "0"],
+] as const)(
+	"replays a Hidden Value holding a %s before saving both its text and its number",
+	async (held, alternative, original, converted) => {
+		const flag = testUuid("mixed-flag");
+		const mixed = testUuid("mixed-value");
+		// A fixed date keeps the day count independent of the test clock.
+		// In UTC, Core counts 8 January 1970 as seven days after the epoch.
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: flag, kind: "text", id: "flag" },
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: ifExpr(
+						eq(formField(flag), literal("yes")),
+						term(literal(1)),
+						alternative,
+					),
+				},
+			],
+			writes: [
+				{ property: "original", value: term(formField(mixed)) },
+				{
+					property: "converted",
+					value: { kind: "call", fn: "number", args: [term(formField(mixed))] },
+				},
+			],
+			entered: { flag: "no" },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: original,
+					calculatedClass: held,
+				});
+				return { ...answer, calculatedClass: "number" };
+			},
+			expected: { original, converted },
+		});
+	},
+);
+
 async function checkSignedCaseArithmetic({
 	fields,
 	writes,

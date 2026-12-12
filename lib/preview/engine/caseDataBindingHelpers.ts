@@ -76,6 +76,7 @@ import {
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationGuardKinds } from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
@@ -2535,9 +2536,7 @@ function caseOperationAnswerScopes(
 	appendedRoot: readonly Uuid[] | undefined,
 	placements: ReadonlyMap<Uuid, CasePlacement>,
 	calculationRoots: ReadonlySet<Uuid>,
-	verifiedClasses:
-		| ReadonlyMap<SubmissionAnswerEntry, "number" | "string">
-		| undefined,
+	verifiedClasses: ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined,
 	hasSignedOpening: boolean,
 	serverEvaluatedAnswers = false,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
@@ -2545,10 +2544,7 @@ function caseOperationAnswerScopes(
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
-		const calculatedClasses = new Map<
-			Uuid,
-			NonNullable<SubmissionAnswerEntry["calculatedClass"]>
-		>();
+		const calculatedClasses = new Map<Uuid, ScalarHeld>();
 		const untypedAnswerClasses = new Map<
 			Uuid,
 			NonNullable<SubmissionAnswerEntry["untypedAnswerClass"]>
@@ -2581,7 +2577,7 @@ function caseOperationAnswerScopes(
 			// evaluation can supply that class.
 			if (
 				(authored.type === "text" ||
-					calculatedClass === "string" ||
+					(calculatedClass !== undefined && calculatedClass !== "number") ||
 					hasSignedOpening) &&
 				!serverEvaluatedAnswers &&
 				verified === undefined
@@ -2592,6 +2588,8 @@ function caseOperationAnswerScopes(
 			const held = verified ?? calculatedClass;
 			if (
 				held === "string" ||
+				held === "date" ||
+				held === "boolean" ||
 				(held === "number" &&
 					(Number.isFinite(Number(value)) ||
 						((verified !== undefined || serverEvaluatedAnswers) &&
@@ -3308,7 +3306,7 @@ function* deriveCaseOperationProgram(
 ): Generator<
 	CaseCalculationVerification,
 	BuiltSubmissionOperations,
-	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
+	ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined
 > {
 	const { mutation } = args;
 	const entryUuid = args.projection.formUuid;

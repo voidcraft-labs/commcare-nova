@@ -871,7 +871,10 @@ addition, subtraction, multiplication, division and remainder. Core converts
 the operands to numbers and rounds only when serializing the final value.
 Preview keeps the same operation order, including nested calculations, and
 checks typed numeric answers separately from text conversion. A nonnumeric
-result writes a blank. A skipped write leaves the case alone.
+result writes a blank to an untyped leaf. A guarded external or location ID
+converts the result to text before submission, so it keeps `NaN`. A shared
+update can use the text to decide whether to submit a row while writing the
+unconverted result to the leaf. A skipped write leaves the case alone.
 
 A type change retains stored properties, including ones missing from the
 destination's declarations. A later write validates its submitted leaves

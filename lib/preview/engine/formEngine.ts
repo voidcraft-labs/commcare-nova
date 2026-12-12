@@ -4060,7 +4060,13 @@ export class FormEngine {
 					(field.kind === "hidden" && field.calculate))
 					? this.instance.calculatedScalar(concretePath)
 					: undefined;
-			const calculatedClass = typeof scalar;
+			const held = isXPathDate(scalar)
+				? "date"
+				: typeof scalar === "number"
+					? "number"
+					: typeof scalar === "boolean"
+						? "boolean"
+						: "string";
 			return {
 				fieldUuid: field.uuid as string,
 				value:
@@ -4070,17 +4076,11 @@ export class FormEngine {
 				...(participates ? {} : { absent: true as const }),
 				...(field.kind === "hidden" &&
 					field.calculate &&
-					(calculatedClass === "string" || calculatedClass === "number") && {
-						calculatedClass,
+					scalar !== undefined && {
+						calculatedClass: held,
 					}),
 				...(untypedFields.has(field.uuid) && {
-					untypedAnswerClass: isXPathDate(scalar)
-						? "date"
-						: typeof scalar === "number"
-							? "number"
-							: typeof scalar === "boolean"
-								? "boolean"
-								: "string",
+					untypedAnswerClass: held,
 				}),
 			};
 		};

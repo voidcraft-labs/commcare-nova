@@ -513,7 +513,9 @@ export type PopulateSampleCasesResult =
 export interface SubmissionAnswerEntry {
 	readonly fieldUuid: string;
 	readonly value: string | readonly string[];
-	readonly calculatedClass?: "number" | "string";
+	/** The actual scalar held by a Hidden Value's calculation, verified by
+	 * replay before it can supply a case calculation. */
+	readonly calculatedClass?: ScalarHeld;
 	/** The calculated answer's runtime class. Text that looks like a date,
 	 * number or boolean still has the string class. */
 	readonly untypedAnswerClass?: ScalarHeld;
