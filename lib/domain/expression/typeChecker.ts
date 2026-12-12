@@ -2281,6 +2281,14 @@ function termAdmission(
 		term.kind === "form-case" ||
 		(term.kind === "prop" && !term.searchIndexKey)
 	) {
+		// A match or distance operator can hold a property directly, without
+		// an enclosing expression. Check before a reached read returns its
+		// inferred type, and before propertyType reports a generic error.
+		const feature = expressionLeafFeature(termExpression(term));
+		if (feature !== undefined) {
+			const unavailable = expressionPlatformRefusal(feature, ctx.platforms);
+			if (unavailable !== undefined) return unavailable;
+		}
 		const issue = pathStepIssue(term.property, ctx.slot.slot);
 		if (issue)
 			return refusal(

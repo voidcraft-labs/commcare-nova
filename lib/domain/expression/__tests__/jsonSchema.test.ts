@@ -9,20 +9,17 @@ import {
 	caseTypeSchema,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
-import {
-	compileCasePropertyValidator,
-	createCasePropertyValidator,
-} from "../casePropertyValidator";
+import { createCasePropertyValidator } from "../casePropertyValidator";
 import { caseTypeToJsonSchema } from "../jsonSchema";
 
 function validator(caseType: CaseType) {
 	const admitted = caseTypeSchema.parse(caseType);
 	const ajv = createCasePropertyValidator();
-	return compileCasePropertyValidator(ajv, caseTypeToJsonSchema(admitted));
+	return ajv.compile(caseTypeToJsonSchema(admitted));
 }
 
 it("validates restored keys as exact own properties, even a prototype name", () => {
-	const names = ["__proto__", "constructor", "_probe", "Ωprobe", "first.name"];
+	const names = ["__Proto__", "constructor", "_probe", "Ωprobe", "first.name"];
 	const validate = validator({
 		name: "patient",
 		properties: names.map((name) => ({ name, label: proseText(name) })),
@@ -31,7 +28,7 @@ it("validates restored keys as exact own properties, even a prototype name", () 
 	expect(validate(Object.fromEntries(names.map((name) => [name, "yes"])))).toBe(
 		true,
 	);
-	expect(validate({ ["__proto__"]: 32 })).toBe(false);
+	expect(validate({ constructor: 32 })).toBe(false);
 	expect(validate({ first: { name: "wrong key" } })).toBe(false);
 	expect(validate({ firstXname: "wrong key" })).toBe(false);
 });

@@ -12,6 +12,7 @@ import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentif
 import {
 	isCaseWritePropertyName,
 	isReadableCasePropertyName,
+	isWorkerCasePropertyName,
 } from "@/lib/domain/casePropertyName";
 import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
 import {
@@ -79,6 +80,10 @@ export type SlotName = SlotContextRef["slot"];
  * for INERT, `refuse` for HELD-NEW and REFUSED.
  */
 export const EXPRESSION_CLAIMS = defineClaims("expressions", {
+	webCasePropertyRead: take(
+		"expressions-and-data/web-apps-case-property-read",
+		null,
+	),
 	"case-list-action-condition": take(
 		"menus-and-case-lists/case-list-form-relevancy-expression-with-followup-forms-as-case",
 		"schema:CaseListForm.relevancy_expression",
@@ -3524,10 +3529,11 @@ const NAME_REASONS = {
 	index: "name:index-identifier",
 } as const;
 
-/** A name the worker reads can still fail a condition's separate HQ
- * check. Other non-ASCII failures are outside both worker lexers. */
+/** A name the worker reads may be lost in a Preview snapshot or fail
+ * HQ's check for that condition. Other non-ASCII failures are outside
+ * both worker lexers. */
 function propertyNameEntry(name: string): string | "slot-default" {
-	if (isReadableCasePropertyName(name))
+	if (isWorkerCasePropertyName(name))
 		return C["case-property-read-by-a-name-outside-nova-s-property-names"]
 			.entry;
 	for (let index = 0; index < name.length; index++)

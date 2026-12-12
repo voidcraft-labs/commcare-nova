@@ -57,6 +57,7 @@ import {
 	moduleFormsReadSearch,
 	projectSearchOf,
 } from "@/lib/domain/modules";
+import { expressionLeafFeature } from "@/lib/domain/platforms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { ProseTemplate } from "@/lib/domain/prose";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
@@ -1753,6 +1754,24 @@ export function* readExpressionsSteps(
 		if (outcome.kind === "held") {
 			bound[index] = outcome.tree;
 			held.set(index, outcome.tree);
+			// A platform limit belongs beside the slot's claim. Bare operands
+			// (for example in starts-with) name properties too.
+			let webProperty = false;
+			walkExpressionTerms(outcome.tree, (term) => {
+				if (
+					expressionLeafFeature({ kind: "term", term }) ===
+					"web-case-property-read"
+				)
+					webProperty = true;
+			});
+			if (webProperty)
+				claims.push({
+					source: index,
+					entryId: EXPRESSION_CLAIMS.webCasePropertyRead.entry,
+					place: registration.place,
+					key: registration.key,
+					detail: { name },
+				});
 			const workerProperty =
 				[
 					"form_display_condition",

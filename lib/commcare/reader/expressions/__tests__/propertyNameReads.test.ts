@@ -112,7 +112,17 @@ describe("a property read by its restored case name", () => {
 		},
 	);
 
-	it.each(["Ωprobe", "_probe", "first.name", "aΩprobe", "ⅣΩ", "__proto__"])(
+	it.each([
+		"Ωprobe",
+		"_probe",
+		"first.name",
+		"aΩprobe",
+		"ⅣΩ",
+		"__Proto__",
+		"__proto__x",
+		"constructor",
+		"toString",
+	])(
 		"keeps %s as one property from a calculation through the form editor",
 		(property) => {
 			const ref = {
@@ -141,7 +151,8 @@ describe("a property read by its restored case name", () => {
 				"unavailable",
 			);
 			expect(text).toBe(
-				property.startsWith("_")
+				["constructor", "toString"].includes(property) ||
+					property.startsWith("_")
 					? `#patient/${property}`
 					: `record-property('${property}', 'patient', 'form')`,
 			);
@@ -152,6 +163,30 @@ describe("a property read by its restored case name", () => {
 				"unavailable",
 			);
 			expect(back.ok && back.expression).toEqual(expected);
+		},
+	);
+
+	it.each([
+		[
+			{ entity: "field", uuid: fieldNamed(doc, "calc"), slot: "calculate" },
+			"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]/__proto__",
+		],
+		[
+			{ entity: "module", uuid: doc.moduleOrder[0], slot: "case_list_filter" },
+			"__proto__ = 'own'",
+		],
+	] as const)(
+		"holds the exact property lost in Preview snapshots at %s",
+		(ref, text) => {
+			const reading = read(ref, text);
+			expect(reading.bound[0]).toBeUndefined();
+			expect(reading.declaredProperties).toEqual([]);
+			expect(reading.claims).toContainEqual(
+				expect.objectContaining({
+					entryId: NAME_ROW,
+					detail: expect.objectContaining({ reason: "name:case-property" }),
+				}),
+			);
 		},
 	);
 

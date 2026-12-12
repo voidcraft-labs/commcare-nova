@@ -35,6 +35,25 @@ const properties: CaseProperty[] = [
 const patient: CaseType = { name: "patient", properties };
 
 describe("explicit case-list creation", () => {
+	it("uses only eligible keys when converting a condition to a simple field or adding a column", () => {
+		const restored = ["first.name", "Ωprobe", "_probe"].map((name) => ({
+			name,
+			label: proseText(name),
+		}));
+		const type = { ...patient, properties: [...restored, ...properties] };
+		const used = new Set(["visit_count"]);
+		expect(pickSeedProperty(type, used, "first.name")?.name).toBe("case_name");
+		expect(pickSeedProperty(type, used, "visit_count")?.name).toBe(
+			"visit_count",
+		);
+		expect(
+			pickSeedProperty({ ...type, properties: restored }, used),
+		).toBeUndefined();
+		expect(unrepresentedColumnProperties(caseListConfig([]), type)).toEqual(
+			properties,
+		);
+	});
+
 	it.each([
 		["case_name", "text", "fuzzy"],
 		["visit_count", "text", undefined],

@@ -19,6 +19,7 @@ import {
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { term } from "@/lib/domain/expression/builders";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
+import { nameNeedsWebApps } from "@/lib/domain/portableName";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { USERCASE_BUILT_IN_KEYS } from "@/lib/domain/usercase";
 import type { FindingDetail, HqPlace } from "@/lib/publish/hqFindings";
@@ -55,6 +56,7 @@ import {
 const F = "forms-and-case-writes";
 
 export const PRELOAD_CLAIMS = defineClaims("caseManagement.preloads", {
+	webCasePreload: take(`${F}/web-apps-case-preload`, null),
 	late: take(
 		`${F}/case-preload-into-a-question-outside-any-repeat-where-the-held`,
 		"schema:PreloadAction.preload",
@@ -497,6 +499,8 @@ export function readPreloads(
 						property: name,
 					});
 					sourceParts.push({ path, claim: PRELOAD_CLAIMS.late });
+					if (nameNeedsWebApps(name))
+						sourceParts.push({ path, claim: PRELOAD_CLAIMS.webCasePreload });
 					if (indices.some((id) => id !== "parent"))
 						sourceParts.push({ path, claim: PRELOAD_CLAIMS.namedPath });
 					if (!holdsDefault(form, field))

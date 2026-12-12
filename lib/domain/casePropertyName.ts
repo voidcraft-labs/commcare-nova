@@ -30,12 +30,18 @@ export function casePropertyNameFitsHqSubmission(name: string): boolean {
 	);
 }
 
-/** A child of a restored case is named by one unqualified Core path step.
+/** Core reads the child of a restored case by one unqualified path step.
  * The expression checker also checks the app's actual worker platforms. */
-export function isReadableCasePropertyName(value: string): boolean {
+export function isWorkerCasePropertyName(value: string): boolean {
 	return (
 		isPortableName(value, ["web-apps"]) || isPortableName(value, ["android"])
 	);
+}
+
+/** React's Server Action decoder drops exactly this own key from Preview
+ * snapshots. An absent property would silently change what the form reads. */
+export function isReadableCasePropertyName(value: string): boolean {
+	return value !== "__proto__" && isWorkerCasePropertyName(value);
 }
 
 /** HQ's validate_property checks every part of a Case Management path.
@@ -67,7 +73,7 @@ const casePropertyNameSchema = z
 
 export const readCasePropertyNameSchema = casePropertyNameSchema.refine(
 	isReadableCasePropertyName,
-	"Use a case property name that CommCare can read.",
+	"Nova can't read that property name in Preview. You can choose another property.",
 );
 
 export const caseWritePropertyNameSchema = casePropertyNameSchema

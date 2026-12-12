@@ -23,6 +23,21 @@ const ctx: ColumnEditContext = {
 };
 
 describe("columnCardSchemas — defaultValue parses through schema", () => {
+	it("offers a native column only when its seed can use a declared property", () => {
+		const context = {
+			...ctx,
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "first.name", label: proseText("Name") }],
+				},
+			],
+		};
+		expect(canSeedColumnKind(context, "plain")).toBe(false);
+		expect(columnCardSchemas.plain.defaultValue(context)).toBeUndefined();
+		expect(canSeedColumnKind(context, "calculated")).toBe(true);
+	});
+
 	for (const kind of Object.keys(columnCardSchemas) as Column["kind"][]) {
 		it(`${kind}: the factory supplies an admitted display definition`, () => {
 			const value = columnCardSchemas[kind].defaultValue(ctx);

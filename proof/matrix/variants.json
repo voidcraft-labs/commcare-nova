@@ -24701,6 +24701,54 @@
 		}
 	},
 	{
+		"id": "hq-case-management/web-apps-case-preload",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/web-apps-case-preload",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/1/actions/case_preload/preload/~1data~1village_seen",
+			"value": "aაprobe"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/openingAssignments/0/property",
+				"value": "aაprobe"
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/web-apps-case-property-read",
+		"base": "hq-case-lists",
+		"entry": "expressions-and-data/web-apps-case-property-read",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "aაprobe = 'x'"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/filter/left/term/property",
+				"value": "aაprobe"
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/property-unavailable-in-a-preview-snapshot",
+		"base": "hq-case-lists",
+		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		"standing": "not-yet",
+		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "__proto__ = 'x'"
+		}
+	},
+	{
 		"id": "hq-case-management/form-condition-reading-a-property-nova-s-names-leave-out",
 		"base": "hq-case-management",
 		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",

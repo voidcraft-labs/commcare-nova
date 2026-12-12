@@ -57,7 +57,8 @@ describe("caseRowToFormPreload", () => {
 			first_name: "other",
 			Ωprobe: "Greek",
 			_probe: "underscore",
-			["__proto__"]: "own",
+			__Proto__: "mixed case",
+			constructor: "own",
 		};
 		const row = buildSyntheticRow(properties);
 		const preload = caseRowToFormPreload(row);
@@ -66,7 +67,7 @@ describe("caseRowToFormPreload", () => {
 			expect(caseRowDisplayValue(row, key, "casedb")).toBe(value);
 		}
 		expect(
-			caseRowDisplayValue(buildSyntheticRow({}), "__proto__", "casedb"),
+			caseRowDisplayValue(buildSyntheticRow({}), "constructor", "casedb"),
 		).toBe("");
 	});
 

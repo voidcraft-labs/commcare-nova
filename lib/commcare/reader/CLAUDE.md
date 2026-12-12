@@ -992,7 +992,8 @@ A change that holds one removes its line.
   (`helpers/validators.py::validate_property`). HQ's own XPath checks on
   form and menu display conditions and some Search options reject Unicode
   path steps. Its path interpolation replaces a period away from a digit
-  in some slots (`xpath.py::dot_interpolate`). Those slot-specific limits
+  in some slots (`xpath.py::dot_interpolate`). The exact key `__proto__`
+  disappears when React decodes Preview's case snapshots. This key and those slot-specific limits
   keep the `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`
   finding, reason `name:case-property` (`expressions/findings.ts::nameGrammarEntry`).
   A non-ASCII name outside both pinned worker lexers is still

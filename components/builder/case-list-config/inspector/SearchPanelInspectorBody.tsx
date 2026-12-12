@@ -63,6 +63,7 @@ import {
 	CASE_SEARCH_BUTTON_LABEL,
 	type CaseType,
 	DEFAULT_CASE_SEARCH_TITLE,
+	hasAuthoredCasePropertyName,
 	NO_SEARCH_SCREEN_TITLE,
 	type OrdinaryCaseSearchConfig,
 	searchScreenTitleText,
@@ -188,7 +189,11 @@ export function SearchPanelInspectorBody({
 		...new Set([
 			...caseTypes
 				.filter((type) => requestedTypes.includes(type.name))
-				.flatMap((type) => type.properties.map((p) => p.name))
+				.flatMap((type) =>
+					type.properties
+						.filter(hasAuthoredCasePropertyName)
+						.map((p) => p.name),
+				)
 				.filter((name) => !isDeviceOnlyCaseProperty(name)),
 			...(property ? [property] : []),
 		]),

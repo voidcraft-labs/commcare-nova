@@ -126,14 +126,10 @@ export function ColumnFieldRow({
 	/** What a source offers: the worker's record lists its own properties,
 	 *  any other case what the catalog's walk reaches. */
 	const sourceProperties = (one: (typeof sources)[number]) =>
-		one.readFrom === "worker-record"
+		(one.readFrom === "worker-record"
 			? (caseTypes.find((type) => type.name === one.caseType)?.properties ?? [])
-			: propertiesReachedByColumn(
-					one,
-					currentCaseType,
-					caseTypes,
-					field,
-				).filter(hasAuthoredCasePropertyName);
+			: propertiesReachedByColumn(one, currentCaseType, caseTypes, field)
+		).filter(hasAuthoredCasePropertyName);
 	const properties = sourceProperties(source);
 	const chooseSource = (key: string | null) => {
 		if (key === "add-link") {
@@ -188,7 +184,9 @@ export function ColumnFieldRow({
 										!caseTypes
 											.find((type) => type.name === one.caseType)
 											?.properties.some(
-												(property) => propertyFilter?.(property) ?? true,
+												(property) =>
+													hasAuthoredCasePropertyName(property) &&
+													(propertyFilter?.(property) ?? true),
 											)
 									}
 									wrap

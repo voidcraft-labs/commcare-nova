@@ -67,6 +67,7 @@ import {
 	type CalculatedSort,
 	type CaseListConfig,
 	columnSort,
+	hasAuthoredCasePropertyName,
 	orderedColumns,
 	sortBlanks,
 	type UserProperty,
@@ -221,7 +222,8 @@ export function CaseOrderingComposer({
 	);
 	const orderChoices = useMemo<readonly SearchableChoice<OrderChoice>[]>(() => {
 		const choices: SearchableChoice<OrderChoice>[] = [];
-		const properties = caseType?.properties ?? [];
+		const properties =
+			caseType?.properties.filter(hasAuthoredCasePropertyName) ?? [];
 		const propertyByName = new Map(
 			properties.map((property) => [property.name, property]),
 		);
