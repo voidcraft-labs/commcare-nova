@@ -2467,11 +2467,17 @@ const whenInputPresent: Fold = {
 	},
 };
 
-/** A literal the source writes as one side of an equality: a string or a
- *  number, as the binder binds either. */
+/** A literal the source writes as one side of an equality. A printed choice
+ * containing both delimiters uses the same constant pieces as protectedLiteral.
+ * A calculation with any nonliteral argument stays a calculation. */
 function literalValue(
 	node: FormSyntax | undefined,
 ): string | number | undefined {
+	const concat = call(node, "concat");
+	if (concat !== undefined && concat.args.length >= 2) {
+		const pieces = concat.args.map(literalPiece);
+		return pieces.includes(undefined) ? undefined : pieces.join("");
+	}
 	return stringValue(node) ?? numberValue(node);
 }
 

@@ -379,11 +379,11 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 	it.each([
 		[
 			"if(/data/selection = 1, 'A', if(/data/selection = '2', 'B', if(/data/selection = '3', 'C', 'D')))",
-			"if(/data/selection = 1, 'A', if(/data/selection = 'code_2', 'B', if(/data/selection = 'code_3', 'C', 'D')))",
+			`if(/data/selection = 1, 'A', if(/data/selection = concat('it', "'", 's"two"'), 'B', if(/data/selection = 'code_3', 'C', 'D')))`,
 		],
 		[
 			"if(/data/selection = 1 or /data/selection = '2' or /data/selection = '3', 'A', 'B')",
-			"if(/data/selection = 1 or /data/selection = 'code_2' or /data/selection = 'code_3', 'A', 'B')",
+			`if(/data/selection = 1 or /data/selection = concat('it', "'", 's"two"') or /data/selection = 'code_3', 'A', 'B')`,
 		],
 	])(
 		"follows edits to quoted choices and keeps the number in %s",
@@ -403,10 +403,22 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 					kind: "updateOption" as const,
 					fieldUuid: field.uuid,
 					uuid: option.uuid,
-					option: { ...option, value: `code_${option.value}` },
+					option: {
+						...option,
+						value: option.value === "2" ? `it's"two"` : `code_${option.value}`,
+					},
 				})),
 			);
-			expect(valueBind(exportedBody(edited)).calculate).toBe(expected);
+			const published = exportedBody(edited);
+			expect(valueBind(published).calculate).toBe(expected);
+			const again = await readBody(edited, published);
+			if (again.kind !== "read")
+				throw new Error(JSON.stringify(again.findings));
+			const [form] = Object.values(edited.forms);
+			if (!form) throw new Error("Missing edited survey.");
+			expect(again.draft.doc.forms[form.uuid]?.caseOperations).toEqual(
+				form.caseOperations,
+			);
 		},
 	);
 
