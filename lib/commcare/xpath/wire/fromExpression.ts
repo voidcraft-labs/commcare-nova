@@ -33,6 +33,8 @@ import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
+import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
+import { countedSearchAnswer } from "@/lib/domain/expression/ruleSets";
 import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import {
 	coreNumericOrdering,
@@ -200,6 +202,8 @@ type Context = WireBuildContext & {
 	 * a day-aligned operand): a `datetime-coerce` there is Core's `date()`. It
 	 * reaches only the operand's own branches, never their conditions. */
 	readonly dayComparison?: true;
+	/** A preceding count in an AND proved the Search instance has rows. */
+	readonly hasSearchAnswer?: true;
 	/** The operands this lowering has classified, per typing context, so an
 	 * expression met again (a `switch` subject, a side `in` or `between`
 	 * shares) is classified once. */
@@ -1265,6 +1269,8 @@ function emitExpression(
 	use: Use = "value",
 ): WireExpr {
 	const lowered = lowerExpression(expr, ctx, use);
+	if (ctx.hasSearchAnswer && expr.kind === "term" && expr.term.kind === "input")
+		return lowered;
 	return use === "value" ? guardRows(lowered, ctx) : lowered;
 }
 
@@ -1723,8 +1729,22 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 			return w.call("true");
 		case "match-none":
 			return w.call("false");
-		case "and":
-			return w.and(...expr.clauses.map(pred));
+		case "and": {
+			if (!isSearchPromptConstraint(ctx.types.slot.slot))
+				return w.and(...expr.clauses.map(pred));
+			// XPathBoolExpr short-circuits from left to right. After a
+			// positive field count, reads of the same instance already
+			// have the protection of the empty-rows guard. This keeps
+			// saved quote checks in their native spelling.
+			let scope = ctx;
+			const clauses: WireExpr[] = [];
+			for (const clause of expr.clauses) {
+				clauses.push(emitExpression(clause, scope));
+				if (!scope.hasSearchAnswer && countedSearchAnswer(clause))
+					scope = { ...scope, hasSearchAnswer: true };
+			}
+			return w.and(...clauses);
+		}
 		case "or":
 			return w.or(...expr.clauses.map(pred));
 		case "not": {

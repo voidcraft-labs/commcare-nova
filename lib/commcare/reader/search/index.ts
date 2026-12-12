@@ -2004,14 +2004,8 @@ function readToldCheck(
 	if (held === undefined) return undefined;
 	told.recordText(how.messageAsTold);
 	const at = { json: told.check, key: "test" };
-	if (ruleIndex !== undefined) {
-		dropDeferredClaims(ctx, ruleIndex);
-		// The expression stage's records of the rule told apart describe a tree no longer held.
-		const path = `${told.check.pointer}/test`;
-		const rewrites = ctx.facts.rewrites;
-		for (let i = rewrites.length - 1; i >= 0; i--)
-			if (rewrites[i]?.pointer === path) rewrites.splice(i, 1);
-	}
+	if (ruleIndex !== undefined)
+		dropProvisionalCheck(ctx, ruleIndex, told.check.pointer);
 	const registration = { ...told.whole, text: how.rule };
 	const index = ruleIndex ?? ctx.pending.register(registration, at);
 	const trial = withCandidate(held, (draft) => {
@@ -2079,6 +2073,20 @@ function readToldCheck(
 	return index;
 }
 
+/** A projected guard changes which clauses are the field's own. Drop
+ * the first reading's claims and any rewrites of those clauses together. */
+function dropProvisionalCheck(
+	ctx: ReadContext,
+	index: number,
+	pointer: string,
+) {
+	dropDeferredClaims(ctx, index);
+	const path = `${pointer}/test`;
+	const rewrites = ctx.facts.rewrites;
+	for (let i = rewrites.length - 1; i >= 0; i--)
+		if (rewrites[i]?.pointer === path) rewrites.splice(i, 1);
+}
+
 /** Match a customized guard by its actual generated test after all search rows are placed.
  * A guard carried alone supplies its text in every language. Where only joins were printed,
  * all occurrences of the same guard must agree on a split that leaves every authored rule
@@ -2094,7 +2102,8 @@ function settleUntoldChecks(
 		const asked = reading.prompts.filter(
 			(prompt) =>
 				prompt.validationRule !== undefined &&
-				refusalDeferred(ctx, prompt.validationRule),
+				(refusalDeferred(ctx, prompt.validationRule) ||
+					claimsDeferred(ctx, prompt.validationRule)),
 		);
 		if (!mod || !asked.length) return [];
 		const endings = runtimeGuardEndings(ctx, doc, mod, asked);
@@ -2104,6 +2113,7 @@ function settleUntoldChecks(
 			const ending = endings.get(prompt);
 			if (!ending || !prompt.validationText) {
 				settleDeferredRefusal(ctx, index);
+				settleDeferredClaims(ctx, index);
 				return [];
 			}
 			return [
@@ -2204,6 +2214,7 @@ function settleUntoldChecks(
 					settleDeferredRefusal(ctx, index);
 					continue;
 				}
+				dropProvisionalCheck(ctx, index, point.json.pointer);
 				ctx.doc = result.doc;
 				const claims = result.claims.filter((claim) => claim.source === 0);
 				const level = result.levels.get(0);
@@ -2235,6 +2246,7 @@ function settleUntoldChecks(
 				if (rule) untoldRuleRefusal(ctx, held, index, rule);
 				continue;
 			}
+			if (ending.whole) dropProvisionalCheck(ctx, index, point.json.pointer);
 			ctx.doc = withCandidate(ctx.doc ?? held, (draft) => {
 				const input = draft.modules[
 					module.uuid
@@ -2244,8 +2256,11 @@ function settleUntoldChecks(
 				else if (input.validation) {
 					if (ending.guardPositions !== undefined)
 						input.validation.guardPositions = ending.guardPositions;
-					if (usesNativeMessage) delete input.validation.message;
-					else {
+					if (usesNativeMessage) {
+						if (ending.whole)
+							input.validation.rule = pendingPlaceholder("condition");
+						delete input.validation.message;
+					} else {
 						input.validation.message = fieldMessages[source];
 						if (keepOwnMessage) input.validation.keepMessage = true;
 					}

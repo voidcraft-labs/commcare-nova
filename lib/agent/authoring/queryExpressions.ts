@@ -9,6 +9,7 @@ import {
 	type DistanceUnit,
 } from "@/lib/domain/expression/distance";
 import { keepDeviceComparisons } from "@/lib/domain/expression/heldComparisons";
+import { countedSearchAnswer } from "@/lib/domain/expression/ruleSets";
 import {
 	parseSearchJson,
 	searchJsonLiteral,
@@ -422,7 +423,16 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		}
 	}
 	const branch = caseNodeTest ? nodeTest : value;
-	const testOperand = caseNodeTest ? nodeTest : predicate;
+	// Logical operators accept a count of Search answers as a presence
+	// test. Keep the numeric operand intact for the owning slot's checker.
+	function testOperand(node: Node): ObjectValue {
+		if (caseNodeTest) return nodeTest(node);
+		if (isCall(node, "count")) {
+			const result = value(node);
+			if (isExpression(result) && countedSearchAnswer(result)) return result;
+		}
+		return predicate(node);
+	}
 	function searchScalarCall(
 		name: string,
 		args: readonly Node[],
@@ -1089,7 +1099,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			arity(name, args);
 			return {
 				kind: name,
-				cond: caseNodeTest ? nodeTest(args[0]) : predicate(args[0]),
+				cond: testOperand(args[0]),
 				// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
 				then: branch(args[1]),
 				else: branch(args[2]),
@@ -1569,7 +1579,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			arity(name, args);
 			return {
 				kind: name,
-				cond: predicate(args[0]),
+				cond: testOperand(args[0]),
 				// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
 				then: conditionBranch(node, args[1]),
 				else: conditionBranch(node, args[2]),

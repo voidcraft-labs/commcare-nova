@@ -16,10 +16,17 @@
  * `schema:Assertion.text` where the stored text kept a space the split dropped): an app that runs
  * in CommCare could not be brought in, with nothing said about why.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { applyMutations } from "@/lib/doc/mutations";
+import {
+	searchInputRemovalDependencies,
+	searchInputUpdateMutation,
+} from "@/lib/doc/searchInputMutations";
 import type { BlueprintDoc } from "@/lib/domain";
 import { projectSearchOf } from "@/lib/domain/modules";
 import { runValidation } from "../../../validator/runner";
@@ -92,7 +99,9 @@ function checked(
 }
 
 async function read(exported: JsonObject) {
-	const outcome = readHqApp(await inputFor(exported));
+	const outcome = readHqApp(
+		await inputFor(exported, { recordDialect: recordDialectRoundTrip }),
+	);
 	expect(outcome.defects).toEqual([]);
 	return outcome;
 }
@@ -166,17 +175,54 @@ describe.each([
 	({ project, at, name }) => {
 		const whole = `${pattern(name)} and ${quoteGuard(name)}`;
 
-		it("names the quote clause's own reason, as the check with its own message does", async () => {
-			const told = await findingsOf(checked(body(project), at, whole, joined));
-			expect(told).toEqual([[OUTSIDE, name, "count"]]);
-			// The same check whose message names no guard reads the same.
-			expect(await findingsOf(checked(body(project), at, whole, OWN))).toEqual(
-				told,
+		it.each([
+			{ test: whole, text: joined },
+			{ test: whole, text: OWN },
+			{ test: quoteGuard(name), text: GUARD },
+		])("keeps the quote check under $text.en", async ({ test, text }) => {
+			const { doc, facts } = await readsBack(
+				checked(body(project), at, test, text),
+				name,
 			);
-			// So does Nova's guard alone, under its own sentence.
+			const field = inputNamed(doc, name);
+			const answer = {
+				kind: "term",
+				term: { kind: "input", searchInputUuid: field?.uuid },
+			};
+			const guard = {
+				kind: "not",
+				clause: {
+					kind: "and",
+					clauses: [
+						{ kind: "count", via: answer },
+						{ kind: "call", fn: "contains", args: [answer, {}] },
+						{ kind: "call", fn: "contains", args: [answer, {}] },
+					],
+				},
+			};
+			expect(field).toMatchObject({
+				validation: {
+					rule:
+						test === whole
+							? { kind: "and", clauses: [{ kind: "matches-pattern" }, guard] }
+							: guard,
+					message: text.en,
+				},
+			});
+			expect(promptsOf(published(doc))[at]?.validations).toEqual([
+				{ test, text },
+			]);
+			expect(facts.rewrites.some((row) => row.pointer === checkAt(at))).toBe(
+				false,
+			);
+		});
+
+		it("still identifies an unsupported call in the field's own rule", async () => {
 			expect(
-				await findingsOf(checked(body(project), at, quoteGuard(name), GUARD)),
-			).toEqual(told);
+				await findingsOf(
+					checked(body(project), at, "join(' ', 'a', 'b') = 'a b'", OWN),
+				),
+			).toEqual([[OUTSIDE, name, "call:join"]]);
 		});
 
 		it("holds a check Nova types whole, with its whole message, and publishes it as stored", async () => {
@@ -244,6 +290,17 @@ describe("a check naming a guard sentence on a field Nova guards", () => {
 	const name = "status";
 	const guarded = `${pattern(name)} and ${quoteGuard(name)}`;
 	const ownTest = `${pattern(name)} and ${longEnough(name)}`;
+
+	it("keeps a lookalike check over another field and its own wording", async () => {
+		const test = quoteGuard("phone");
+		const { doc } = await readsBack(checked(body(false), at, test, OWN), name);
+		expect(inputNamed(doc, name)).toMatchObject({
+			validation: { rule: { kind: "not" }, message: OWN.en, keepMessage: true },
+		});
+		expect(promptsOf(published(doc))[at]?.validations).toEqual([
+			{ test: `${test} and ${quoteGuard(name)}`, text: OWN },
+		]);
+	});
 
 	it("reads Nova's own join as the field's rule and message, the guard Nova's", async () => {
 		const { doc } = await readsBack(
@@ -318,6 +375,67 @@ describe("a check naming a guard sentence on a field Nova guards", () => {
 			{ test: guarded, text },
 		]);
 	});
+});
+
+it("binds sibling counts in both checks by identity and follows a renamed Search field", async () => {
+	const source = (name: string) => `count(${field(name)}) > 0`;
+	const wording = {
+		en: "Please include a phone number.",
+		es: "Incluya un número de teléfono.",
+	};
+	const stored = checked(body(true), 2, source("phone"), wording);
+	promptsOf(stored)[2].required = { test: source("phone"), text: OWN };
+	const { doc } = await readsBack(stored, "status");
+	const module = doc.modules[doc.moduleOrder[0]];
+	const config = module.caseListConfig;
+	const phone = inputNamed(doc, "phone");
+	const status = inputNamed(doc, "status");
+	if (!config || phone?.kind !== "parameter" || !status)
+		throw new Error("Expected the project Search fields.");
+	const check = {
+		kind: "gt",
+		left: {
+			kind: "count",
+			via: {
+				kind: "term",
+				term: { kind: "input", searchInputUuid: phone.uuid },
+			},
+		},
+	};
+	expect(status).toMatchObject({
+		required: { when: check, message: OWN.en },
+		validation: { rule: check, message: wording.en },
+	});
+	expect(
+		searchInputRemovalDependencies(config, module.caseSearchConfig, phone.uuid),
+	).toEqual(
+		expect.arrayContaining(
+			["required", "validation"].map((slot) =>
+				expect.objectContaining({
+					kind: "search-field-condition",
+					inputUuid: status.uuid,
+					slot,
+				}),
+			),
+		),
+	);
+	const renamed = produce(doc, (draft) => {
+		applyMutations(draft, [
+			searchInputUpdateMutation(module.uuid, phone, {
+				...phone,
+				name: "contact",
+			}),
+		]);
+	});
+	expect(inputNamed(renamed, "status")).toEqual(status);
+	for (const [app, name] of [
+		[doc, "phone"],
+		[renamed, "contact"],
+	] as const)
+		expect(promptsOf(published(app))[2]).toMatchObject({
+			required: { test: source(name), text: OWN },
+			validations: [{ test: source(name), text: wording }],
+		});
 });
 
 describe("a project search's pattern check as Nova publishes it", () => {

@@ -121,6 +121,11 @@ or text-unit identity during a simultaneous rename; new source binds against the
 complete proposed declarations. Unknown paths, functions and instance shapes
 refuse with source spans before mutation. No opaque executable text is stored.
 
+The record printer and parser preserve `count(#search/phone)` as a numeric
+operand in a comparison or a test nested under a logical operator or `if`.
+The slot checker decides where it can stand. A Search requirement or check
+needs a boolean result at the root.
+
 `AuthoringScope` holds one call's names and types. Fields and Search answers are
 local to their form or module; lookup columns are local to their table. Data
 definitions and location names must come from the authorized invocation.

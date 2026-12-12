@@ -196,6 +196,13 @@ date/datetime pair authored in Nova is `incompatible-values` reason `date-dateti
 relationship resolution, assignment representation rules, and slot-specific
 availability.
 
+A Search requirement or check may count the answer nodes of a field in
+scope (`ruleSets.ts::countedSearchAnswer`). The field is a typed input
+reference. Core casts the whole check to Boolean, so a count needs a
+comparison or another operator that consumes it. Logical operators with
+multiple operands, `not` and the test of `if` convert a numeric count to
+boolean. A one-clause group prints its child alone and performs no conversion.
+
 Both rule sets refuse a structural many: a read of a repeat's answer from outside
 that repeat, across a step no filter narrows, or a `selected-cases` read, in a
 position that needs one value (`many-values`, reason `repeat` or

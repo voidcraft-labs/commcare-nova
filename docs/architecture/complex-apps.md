@@ -2019,7 +2019,11 @@ screen works out when it opens (`lib/domain/modules.ts::searchInputDefSchema`,
 seven arms; `lib/commcare/suite/case-search/searchPrompts.ts::searchPromptWire`
 is the one lowering both wire paths read). The required condition and the check
 use the search-screen predicate scope. They read the input and its siblings,
-session values, and literals. Both can count the worker's restored records
+session values, and literals. Both can count a Search field's answer nodes.
+Web Apps omits a skipped widget and sends one empty answer for **Search for
+blank**. A saved rule that checks for both kinds of quotation marks stays
+with the field, including its translations, wherever the published request
+does not supply that guard. Both can count the worker's restored records
 and restrict the count with a record type or row conditions. A Search check
 preserves a period in a literal relationship name. HQ interpolates periods in
 required expressions during build, so those expressions cannot address dotted

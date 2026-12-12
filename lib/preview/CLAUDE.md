@@ -2017,8 +2017,12 @@ refuses every read below it, and a choice list over a table with no rows
 refuses its question (`lookupEvaluation.ts::lookupChoicesFromNodeset`, as
 `ItemSetUtils` does). `casedb` and `results:inline` are checked against
 Core's static casedb spec, whatever the data holds, so they carry that spec
-(`xpathInstances.ts::caseTemplate`). The search answers hold only non-blank
-answers and no template, so with no prompt answered they refuse as Core does.
+(`xpathInstances.ts::caseTemplate`). Search answers have no template.
+On the Search screen, a skipped or cleared widget supplies no node. A
+present empty default at opening and Web Apps' explicit **Search for blank**
+each supply one empty node. Required marks use the manager's initialized
+answers until the first edit or submission, then follow the widget values.
+With no answers, bare value reads refuse as Core does.
 Nova prints every value read of these data-built instances guarded by its
 rows' count (`lib/commcare/xpath/wire/CLAUDE.md`, "Reads of rows that may be
 empty"), so the Search screen's required marks, a case list registration form's search

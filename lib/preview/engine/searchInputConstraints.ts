@@ -303,7 +303,7 @@ export function readSearchScreenConditionsAtOpen(
 		searchInputs,
 		startingValues,
 		session,
-		environment,
+		{ ...environment, openingSearch: true },
 		undefined,
 	);
 	const answers = withSearchInputExpressionValues(searchInputs, startingValues);

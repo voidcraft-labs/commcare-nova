@@ -103,6 +103,7 @@ import {
 import { numericAnswerText } from "./numberLiteral";
 import { repeatHasAtMostOneRow } from "./openingRepeat";
 import {
+	isSearchPromptConstraint,
 	isSearchPromptDeviceExpression,
 	serverOnlySearchSlot,
 } from "./profiles";
@@ -113,6 +114,7 @@ import {
 	caseSequenceArgumentIndexes,
 	caseSequencePropertyRows,
 	coercedEquality,
+	countedSearchAnswer,
 	describe,
 	type EqualityOperand,
 	isAnswerWriteAssignable,
@@ -604,10 +606,19 @@ function infer(
 		"profile" in ctx &&
 		ctx.slot.slot === "case_list_column_expression" &&
 		scalarDataType(type?.data) === "boolean";
+	// QueryPrompt casts a test to Boolean. A text containment test returns
+	// one directly, including inside an answer-presence check.
+	const searchTextTest =
+		position === "condition" &&
+		"profile" in ctx &&
+		isSearchPromptConstraint(ctx.slot.slot) &&
+		expression.kind === "call" &&
+		expression.fn === "contains";
 	if (
 		ctx.ruleSet === "record" &&
 		position !== undefined &&
-		!caseColumnBoolean
+		!caseColumnBoolean &&
+		!searchTextTest
 	) {
 		// A read stands as a condition by what it holds, so the verdict reads
 		// the node's type once the walk has settled it.
@@ -687,6 +698,24 @@ function inferCondition(
 	path: CheckPath,
 ): void {
 	inferAt(expression, ctx, errors, path, "condition");
+}
+
+/** Core's logical operators and if() convert their tests to booleans.
+ * QueryPrompt casts the final result, so a numeric field count may
+ * stand as a test only where the enclosing operator converts it. */
+function testPosition(
+	expression: Expression,
+	ctx: TypingContext,
+	position: RecordPosition | undefined,
+	coerces = true,
+): RecordPosition {
+	if (position === "case-node-test") return position;
+	return coerces &&
+		"profile" in ctx &&
+		isSearchPromptConstraint(ctx.slot.slot) &&
+		countedSearchAnswer(expression) !== undefined
+		? "value"
+		: "condition";
 }
 
 /**
@@ -1916,6 +1945,11 @@ function admission(
 			)
 				return undefined;
 		}
+		if (
+			isSearchPromptConstraint(ctx.slot.slot) &&
+			countedSearchAnswer(expression) !== undefined
+		)
+			return undefined;
 		if (isSearchPromptDeviceExpression(ctx.slot.slot)) {
 			const collection =
 				expression.kind === "count" && !isRelationPath(expression.via)
@@ -3622,7 +3656,7 @@ function inferNode(
 			read(
 				expression.cond,
 				["if", "cond"],
-				position === "case-node-test" ? position : "condition",
+				testPosition(expression.cond, ctx, position),
 			);
 			const then = inferAt(
 				expression.then,
@@ -4384,10 +4418,15 @@ function checkConditionNode(
 	errors: CheckError[],
 	position?: RecordPosition,
 ): void {
-	const inferClause = (clause: Expression, at: CheckPath) =>
-		position === "case-node-test"
-			? inferAt(clause, ctx, errors, at, position)
-			: inferCondition(clause, ctx, errors, at);
+	// A group containing one clause emits that clause alone.
+	const inferClause = (clause: Expression, at: CheckPath, coerces = true) =>
+		inferAt(
+			clause,
+			ctx,
+			errors,
+			at,
+			testPosition(clause, ctx, position, coerces),
+		);
 	// Every operator's operands stand where the condition does: in a test of
 	// each device case row, they are part of that row's test.
 	const operands: OperandPosition =
@@ -4439,7 +4478,11 @@ function checkConditionNode(
 		case "and":
 		case "or":
 			for (const [index, clause] of expression.clauses.entries())
-				inferClause(clause, [expression.kind, index]);
+				inferClause(
+					clause,
+					[expression.kind, index],
+					expression.clauses.length > 1,
+				);
 			return;
 		case "not":
 			inferClause(expression.clause, ["not", "clause"]);

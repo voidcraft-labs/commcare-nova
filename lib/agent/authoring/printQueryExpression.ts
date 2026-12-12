@@ -5,6 +5,7 @@ import {
 import type { RecordQueryContext } from "@/lib/domain/expression/context";
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
+import { countedSearchAnswer } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
@@ -645,7 +646,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "if":
 				return call(
 					value.kind,
-					caseNodeTest ? expression(value.cond) : predicate(value.cond),
+					testOperand(value.cond),
 					expression(value.then),
 					expression(value.else),
 				);
@@ -797,6 +798,11 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				);
 		}
 	}
+	function testOperand(value: Expression): string {
+		return caseNodeTest || countedSearchAnswer(value)
+			? expression(value)
+			: predicate(value);
+	}
 	function predicate(value: Expression): string {
 		switch (value.kind) {
 			case "eq":
@@ -866,13 +872,10 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "or":
 				return call(
 					value.kind === "and" ? "all" : "any",
-					...value.clauses.map(caseNodeTest ? expression : predicate),
+					...value.clauses.map(testOperand),
 				);
 			case "not":
-				return call(
-					value.kind,
-					caseNodeTest ? expression(value.clause) : predicate(value.clause),
-				);
+				return call(value.kind, testOperand(value.clause));
 			case "in":
 				return call(
 					value.kind,
@@ -898,7 +901,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "if":
 				return call(
 					value.kind,
-					predicate(value.cond),
+					testOperand(value.cond),
 					predicate(value.then),
 					predicate(value.else),
 				);

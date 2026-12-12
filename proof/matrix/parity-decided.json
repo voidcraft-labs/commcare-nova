@@ -952,6 +952,7 @@
 		"hq-search/blank-searched-for-beside-the-owner",
 		"hq-search/blank-searched-for-on-a-hidden-prompt",
 		"hq-search/check-with-no-message-on-a-guarded-field",
+		"hq-search/checks-of-search-answers",
 		"hq-search/choices-lookup-root-is-a-wildcard",
 		"hq-search/choices-read-from-a-child-of-the-editor-itemset",
 		"hq-search/choices-read-from-closed-cases-with-a-different-editor-source",

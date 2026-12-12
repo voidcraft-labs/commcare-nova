@@ -879,6 +879,12 @@ Web Apps. The menu opens Search first and has no local list entry. The column
 keeps the prompt identifier and emits the exact result-input path for the
 Search list. A skipped prompt contributes empty text.
 
+A Search check that counts answers binds the named field's UUID, including
+in a test for both kinds of quotation marks. Even a fully typed check can
+include a generated guard. The reader settles its claims after comparing
+the saved clauses with the guard the field's request actually generates.
+On an unguarded field the full test and all its wording belong to that field.
+
 A Search prompt can count every case in the worker’s restore, restrict the
 count to a type, or filter by properties before counting. These checks use
 normal case queries and the typed expression tree. Web Apps evaluates the

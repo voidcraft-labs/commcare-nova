@@ -83,7 +83,7 @@ import {
 	type PreviewLookupData,
 } from "./lookupEvaluation";
 import type { SearchInputValues } from "./runtimeBindings";
-import { searchInputInstanceValues } from "./runtimeBindings";
+import { searchesForBlank, searchInputInstanceValues } from "./runtimeBindings";
 import { setStartingRangeValues } from "./searchRangeAnswer";
 import {
 	type CaseDatabaseSnapshot,
@@ -98,6 +98,8 @@ import {
 export interface PreviewSearchEnvironment {
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid;
+	/** Core checks initialized answers before Web Apps posts widget values. */
+	readonly openingSearch?: true;
 	readonly lookup?: PreviewLookupData;
 	/** The session datums chosen before this Search screen, `session/data`:
 	 * the map `entrySessionData.ts::caseListStepSession` builds for the
@@ -452,6 +454,15 @@ export function emitPreviewSearchPredicate(
 					})
 				: searchScreenXPathInstances({
 						session,
+						blankAnswers: new Set(
+							searchInputs
+								.filter(
+									(input) =>
+										environment.openingSearch ||
+										searchesForBlank(input, inputValues),
+								)
+								.map((input) => input.name),
+						),
 						answers: searchInputInstanceValues(
 							searchInputs,
 							withSeededHiddenValues(

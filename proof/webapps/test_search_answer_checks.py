@@ -1,0 +1,75 @@
+"""A Search check observes an explicit blank even when the worker supplied no text."""
+
+from lxml import etree
+
+from proof.matrix.search_answer_checks import (
+    COUNT_MESSAGE, QUOTE_MESSAGE, built_checks, checked_database, exercise_search_checks,
+)
+from proof.observe.search_address import enable_address_search
+from proof.webapps import hq as webapps_hq
+from proof.webapps import steps
+from proof.webapps.session import Session
+
+
+def test_saved_search_checks_distinguish_an_omitted_code_from_an_explicit_blank(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq.form_processor.models import CommCareCase
+
+    document = webapps_documents["hq-search"]
+    database = checked_database(document)
+    opening = [
+        *steps.open_app("Client search"), *steps.choose("Active clients"),
+        *steps.arrive(any_screen=True), steps.SCREEN, *steps.type_prompt(0, "north"),
+    ]
+
+    def worker(stage, label):
+        with project.released(formplayer_runner, database=database, label=stage) as release:
+            evidence(f"{stage}-suite", built_checks(release.archive()))
+            for name, code, index, message in (
+                ("omitted", None, 0, COUNT_MESSAGE),
+                ("both-quotes", "A'1\"2", 1, QUOTE_MESSAGE),
+            ):
+                before = len(release.hq.searches)
+                run = Session(release, editor_driver).run([
+                    *opening, *(steps.type_prompt(1, code) if code else []),
+                    *steps.run_search(), steps.SCREEN,
+                ], name=f"{stage}-{name}")
+                evidence(f"{stage}-{name}", {"screens": run.screens, "errors": run.page_errors})
+                assert not run.dialogs and not run.page_errors, run.screens
+                assert len(release.hq.searches) == before
+                assert run.screens[0]["query"]["prompts"][1]["label"] == label
+                prompts = run.screens[-1]["query"]["prompts"]
+                assert prompts[index]["error"] == message and not prompts[1 - index]["error"], prompts
+
+            for name, code, chosen in (("explicit-blank", "", "no-code"), ("apostrophe", "A'1", "with-code")):
+                note = f"Visit with {name} in {stage}"
+                before = len(release.hq.searches)
+                previous_submissions = len(release.hq.submissions)
+                with release.run(f"{stage}-{name}"):
+                    run = Session(release, editor_driver)._run([
+                        *opening, *(steps.type_prompt(1, code) if code else steps.click("input.search-for-blank")),
+                        *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                        *steps.select_case(chosen), *steps.choose("Followup Form"), *steps.arrive(form=True),
+                        *steps.answer("0", note), *steps.submit_form(),
+                    ], release.acting, deadline=90)
+                    requests = release.hq.searches[before:]
+                    evidence(f"{stage}-{name}", {
+                        "screens": run.screens, "requests": [item.params for item in requests], "errors": run.page_errors,
+                    })
+                    assert not run.dialogs and not run.page_errors, run.screens
+                    assert {(item.values("village"), item.values("client_code")) for item in requests} == {
+                        (("north",), (code,)),
+                    }
+                    assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == [f"row-{chosen}"]
+                    [response] = run.answered("submit-all")
+                    assert response.json()["status"] == "success", response.json()
+                    [posted] = release.hq.submissions[previous_submissions:]
+                    instance = etree.fromstring(posted.instance)
+                    assert instance.findtext(".//{*}case/{*}update/{*}check_note") == note
+                    for client in database.cases:
+                        saved = CommCareCase.objects.get_case(client.case_id, project.domain)
+                        assert saved.case_json.get("check_note") == (note if client.case_id == chosen else None)
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        exercise_search_checks(project, editor_driver, worker)

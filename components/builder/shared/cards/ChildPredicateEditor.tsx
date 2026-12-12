@@ -59,6 +59,7 @@ import {
 } from "../editorContext";
 import {
 	isPredicateCardValue,
+	isSearchCheckValue,
 	type PredicateCardKind,
 	type PredicateCardSchema,
 	type PredicateEditContext,
@@ -205,7 +206,7 @@ export function ChildPredicateEditor(props: ChildPredicateEditorProps) {
 			props.value.kind === "if" &&
 			!caseDatumTestAlwaysBoolean(props.value))
 	) {
-		if (caseDatum) {
+		if (caseDatum || isSearchCheckValue(props.value, expressionContext)) {
 			const { footerAction, ...editor } = props;
 			return (
 				<div className="space-y-2">

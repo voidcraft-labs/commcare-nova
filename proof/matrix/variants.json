@@ -51552,6 +51552,52 @@
 		]
 	},
 	{
+		"id": "hq-search/checks-of-search-answers",
+		"base": "hq-search",
+		"entry": "case-search/validations-0-test-text",
+		"change": { "op": "named", "name": "checks_of_search_answers" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/rule/left/kind",
+				"value": "count"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/message",
+				"value": "Enter a code or include blank codes"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/1/validation/rule/kind",
+				"value": "not"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/1/validation/message",
+				"value": "Use one kind of quotation mark"
+			}
+		]
+	},
+	{
+		"id": "hq-search/validation-joining-literals",
+		"base": "hq-search",
+		"entry": "case-search/required-or-validation-test-outside-what-nova-types",
+		"standing": "not-yet",
+		"place": { "kind": "search", "menu": 0, "name": "Clients" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1/validations",
+			"value": [
+				{
+					"doc_type": "Assertion",
+					"test": "join(' ', 'a', 'b') = 'a b'",
+					"text": { "en": "Check the village" }
+				}
+			]
+		}
+	},
+	{
 		"id": "hq-search/name-check-allows-both-quotes",
 		"base": "hq-search",
 		"entry": "case-search/name-check-allows-both-quote-delimiters",

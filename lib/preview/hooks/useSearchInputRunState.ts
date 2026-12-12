@@ -36,6 +36,7 @@ import {
 } from "./useSearchRangeOpening";
 export interface SearchInputRunState {
 	readonly defaults: SearchInputValues;
+	readonly openingAnswers?: SearchInputValues;
 	readonly openingMessage?: string;
 	readonly retryOpening?: () => void;
 	/** The starting values cannot open, and trying again finds the same
@@ -219,6 +220,10 @@ export function useSearchInputRunState(args: {
 		openingMessage: ranges.message,
 		openingStopped: ranges.stopped,
 		defaults: current.defaults,
+		openingAnswers:
+			current.touched.size === 0 && !current.hasSubmitted
+				? current.defaults
+				: undefined,
 		draft: current.draft,
 		submitted,
 		draftActive: hasNonEmptyValue(current.draft),

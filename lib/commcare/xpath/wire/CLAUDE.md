@@ -164,6 +164,11 @@ link's argument on commas), never through the list. A `<data nodeset>` over
 the chosen cases is a `TreeReference` that Core expands
 (`ListQueryData.getValues`), never checked by `XPathPathExpr`, so it stays bare.
 
+In a Search field check, `count` reads the answer's node set directly.
+When that count is itself a clause of `and`, later clauses can read the
+Search answers directly too. Core reaches them only when the count is
+positive. This preserves the saved mixed-quote check.
+
 A session read that can be absent (`window_width`, `applanguage`, the case
 list's search text) prints `if(count(<read>) > 0, <read>, '')` for the same
 reason (`emptyRows.ts::guardAbsentNode`). The search text counts its nodes and

@@ -1,7 +1,7 @@
 // components/builder/shared/cards/expression/CountCard.tsx
 //
-// Renders the `count` Expression: relational aggregation. Two
-// slots:
+// Renders counts of device rows, Search answers or related cases.
+// Related cases use two slots:
 //
 //   - `via`: `RelationPath` to walk along. Routes through the
 //     shared `RelationPathBuilder` primitive so non-canonical walks
@@ -42,6 +42,7 @@ import {
 	count,
 	type Expression,
 	eq,
+	input,
 	isRelationPath,
 	literal,
 	prop,
@@ -49,9 +50,16 @@ import {
 	relationStep,
 	selfPath,
 	subcasePath,
+	term,
 } from "@/lib/domain/expression";
-import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
-import { restoredCasePropertyMatch } from "@/lib/domain/expression/ruleSets";
+import {
+	isSearchPromptConstraint,
+	serverOnlySearchSlot,
+} from "@/lib/domain/expression/profiles";
+import {
+	countedSearchAnswer,
+	restoredCasePropertyMatch,
+} from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	CONDITION_SEED_UNAVAILABLE_REASON,
@@ -72,6 +80,7 @@ import {
 	replaceRelatedPath,
 } from "../../relatedPathEdit";
 import { resolveRelationDestination } from "../../relationDestination";
+import { searchInputDisplayLabel } from "../../searchInputPresentation";
 import { useStableListIdentity } from "../../useStableListIdentity";
 import { PredicateFocusBoundary } from "../ChildPredicateEditor";
 
@@ -128,9 +137,23 @@ function typeRows(caseType: string): ExpressionOfKind<"cases"> {
 	};
 }
 
+function countableAnswers(
+	ctx: Pick<ExpressionEditContext, "expressionContext" | "knownInputs">,
+) {
+	if (!isSearchPromptConstraint(ctx.expressionContext.slot.slot)) return [];
+	return ctx.knownInputs.filter(({ uuid }) =>
+		ctx.expressionContext.profile.searchInputs.some(
+			(field) =>
+				field.uuid === uuid &&
+				!field.matchingOnly &&
+				field.supplier === undefined,
+		),
+	);
+}
+
 export function hasCountableRelation(ctx: ExpressionEditContext): boolean {
-	if (ctx.expressionContext.slot.slot === "search_input_required_when")
-		return ctx.caseTypes.length > 0;
+	if (isSearchPromptConstraint(ctx.expressionContext.slot.slot))
+		return countableAnswers(ctx).length > 0 || ctx.caseTypes.length > 0;
 	const current = ctx.caseTypes.find(
 		(caseType) => caseType.name === ctx.currentCaseType,
 	);
@@ -154,7 +177,9 @@ export function hasCountableRelation(ctx: ExpressionEditContext): boolean {
 export function countDefault(
 	ctx: ExpressionEditContext,
 ): ExpressionOfKind<"count"> {
-	if (ctx.expressionContext.slot.slot === "search_input_required_when") {
+	if (isSearchPromptConstraint(ctx.expressionContext.slot.slot)) {
+		const answer = countableAnswers(ctx)[0];
+		if (answer) return count(term(input(answer.uuid)));
 		const caseType =
 			ctx.caseTypes.find((type) => type.name === ctx.currentCaseType) ??
 			ctx.caseTypes[0];
@@ -203,21 +228,23 @@ function DeviceCountCard({
 	path,
 }: CountCardProps & {
 	value: CountCardProps["value"] & {
-		via: ExpressionOfKind<"cases" | "table-rows" | "locations">;
+		via: ExpressionOfKind<"cases" | "table-rows" | "locations" | "term">;
 	};
 }) {
 	const ctx = usePredicateEditContext();
 	const rows = value.via;
-	const conditionIdentity = useStableListIdentity(rows.where);
-	const slot = ctx.expressionContext?.slot.slot;
+	const conditionIdentity = useStableListIdentity(
+		rows.kind === "term" ? [] : rows.where,
+	);
+	const slot = ctx.expressionContext.slot.slot;
 	const isSearchButton = slot === "search_button_display_condition";
 	const searchSource =
 		ctx.expressionContext !== undefined &&
 		searchDeviceCountAvailable(ctx.expressionContext);
 	const columnCount =
 		slot === "case_list_column_expression" && rows.kind === "cases";
-	const requiredSearchCount = slot === "search_input_required_when";
-	const singleCaseType = columnCount || requiredSearchCount;
+	const searchCheck = isSearchPromptConstraint(slot);
+	const singleCaseType = columnCount || slot === "search_input_required_when";
 	const columnRow = ctx.expressionContext?.rows[0];
 	const ownType = columnRow?.kind === "case" ? columnRow.caseType : undefined;
 	const kinds = (ctx.caseTypes ?? []).filter(
@@ -237,10 +264,20 @@ function DeviceCountCard({
 		ctx.admitExpressionChange?.(path, related)?.admitted !== false;
 
 	const allCases =
-		isSearchButton || searchSource || ctx.expressionContext?.profile.caseData;
+		isSearchButton ||
+		searchCheck ||
+		searchSource ||
+		ctx.expressionContext.profile.caseData;
 	const tables =
-		isSearchButton || singleCaseType ? [] : (ctx.lookupTables ?? []);
+		isSearchButton || searchCheck || singleCaseType
+			? []
+			: (ctx.lookupTables ?? []);
 	const options = [
+		...countableAnswers(ctx).map(({ uuid }) => ({
+			id: `input:${uuid}`,
+			label: `Search answer · ${searchInputDisplayLabel(uuid, ctx.knownInputs)}`,
+			rows: term(input(uuid)),
+		})),
 		...(allCases && !singleCaseType
 			? [
 					{
@@ -279,8 +316,10 @@ function DeviceCountCard({
 	];
 	const scope =
 		ctx.expressionContext && expressionRowScope(rows, ctx.expressionContext);
-	const sourceId =
-		rows.kind === "table-rows"
+	const answer = countedSearchAnswer(value);
+	const sourceId = answer
+		? `input:${answer.searchInputUuid}`
+		: rows.kind === "table-rows"
 			? `table:${rows.tableId}`
 			: rows.kind === "locations"
 				? "places"
@@ -288,6 +327,9 @@ function DeviceCountCard({
 					? `case:${scope.caseType}`
 					: "all";
 	const chosen = options.find((option) => option.id === sourceId);
+	const available = (option: (typeof options)[number]) =>
+		!searchCheck ||
+		ctx.admitExpressionChange?.(path, count(option.rows))?.admitted !== false;
 	const requiredCaseType =
 		singleCaseType && scope?.kind === "case" ? scope.caseType : undefined;
 	const propertyMatch = singleCaseType
@@ -328,6 +370,7 @@ function DeviceCountCard({
 		where: Expression[],
 		edit: Parameters<typeof conditionIdentity.stage>[1],
 	) => {
+		if (rows.kind === "term") return;
 		conditionIdentity.stage(where, edit);
 		onChange({ ...value, via: { ...rows, where } });
 	};
@@ -337,22 +380,35 @@ function DeviceCountCard({
 				value={chosen?.id ?? ""}
 				onValueChange={(id) => {
 					const next = options.find((option) => option.id === id);
-					if (!next) return;
-					conditionIdentity.stage(next.rows.where, { kind: "replace" });
+					if (!next || !available(next)) return;
+					if (next.rows.kind !== "term")
+						conditionIdentity.stage(next.rows.where, { kind: "replace" });
 					onChange({ ...value, via: next.rows });
 				}}
 			>
-				<SelectTrigger aria-label="Records to count">
+				<SelectTrigger
+					aria-label={searchCheck ? "What to count" : "Records to count"}
+				>
 					<SelectValue>{chosen?.label ?? "Choose records"}</SelectValue>
 				</SelectTrigger>
 				<SelectContent>
 					{options.map((option) => (
-						<SelectItem key={option.id} value={option.id}>
+						<SelectItem
+							key={option.id}
+							value={option.id}
+							disabled={!available(option)}
+						>
 							{option.label}
 						</SelectItem>
 					))}
 				</SelectContent>
 			</Select>
+			{answer && (
+				<FieldDescription>
+					An answer counts as 1, including Search for blank. A skipped field
+					counts as 0.
+				</FieldDescription>
+			)}
 			{canCountRelated && (
 				<Button type="button" variant="ghost" onClick={() => onChange(related)}>
 					Count related cases
@@ -385,7 +441,7 @@ function DeviceCountCard({
 					</Select>
 					{propertyMatch && (
 						<>
-							{requiredSearchCount && (
+							{searchCheck && (
 								<Select
 									value={
 										propertyMatch.match.kind === "property"
@@ -431,7 +487,7 @@ function DeviceCountCard({
 					)}
 				</>
 			)}
-			{!singleCaseType && (
+			{!singleCaseType && rows.kind !== "term" && (
 				<>
 					{rows.where.map((condition, index) => (
 						<div key={conditionIdentity.keys[index]}>
@@ -481,6 +537,8 @@ function DeviceCountCard({
 
 export function CountCard(props: CountCardProps) {
 	if (
+		(props.value.via.kind === "term" &&
+			props.value.via.term.kind === "input") ||
 		props.value.via.kind === "table-rows" ||
 		props.value.via.kind === "locations" ||
 		(props.value.via.kind === "cases" && props.value.via.source === "casedb")

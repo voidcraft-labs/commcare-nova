@@ -521,6 +521,9 @@ it("round-trips the current selected case ID and native row-presence guards", ()
 });
 
 it.each([
+	"count(#search/age) > 0",
+	"not(all(count(#search/age), contains(#search/age, 'a'), contains(#search/age, 'b')))",
+	"if(count(#search/age), true(), false())",
 	"contains(substring-before('North-Clinic', '-'), 'or')",
 	"text-starts-with(lower-case('NORTH'), 'no')",
 	"boolean(string-length('North'))",

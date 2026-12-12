@@ -4,7 +4,7 @@ import {
 	caseDatumPositionAvailable,
 	expressionRowScope,
 } from "@/lib/domain/expression/typeChecker";
-import { isPredicateCardValue } from "./editorSchemas";
+import { isPredicateCardValue, isSearchCheckValue } from "./editorSchemas";
 // Navigation for condition and value presentations of the Expression AST.
 // The focus path deliberately matches the type checker's EditorPath so one
 // location drives navigation, exact replacement, and inline diagnostics.
@@ -135,9 +135,10 @@ function locatePredicate(
 	breadcrumb: string,
 ): readonly LocatedRuleNode[] | undefined {
 	if (
-		caseDatumPositionAvailable(ctx.expressionContext) &&
-		(!isPredicateCardValue(value) ||
-			(value.kind === "if" && !caseDatumTestAlwaysBoolean(value)))
+		isSearchCheckValue(value, ctx.expressionContext) ||
+		(caseDatumPositionAvailable(ctx.expressionContext) &&
+			(!isPredicateCardValue(value) ||
+				(value.kind === "if" && !caseDatumTestAlwaysBoolean(value))))
 	)
 		return locateExpression(
 			value,

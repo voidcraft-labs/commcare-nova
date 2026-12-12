@@ -4586,6 +4586,7 @@ export function CaseListScreen({
 							evaluateOnDevice={evaluateSearchScreenXPath}
 							environment={searchEnvironment}
 							value={searchRun.draft}
+							openingAnswers={searchRun.openingAnswers}
 							widgetAnswers={searchRun.widgetAnswers}
 							onChange={changeSearchDraft}
 							onSubmit={submitSearch}

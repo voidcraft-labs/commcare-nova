@@ -90,6 +90,7 @@ import {
 	valueList,
 } from "@/lib/domain/expression";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
+import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
 import { platformPickerLine } from "@/lib/domain/platforms";
 import {
 	hasCountableRelation,
@@ -602,12 +603,12 @@ function expressionChoiceCopy(
 ) {
 	if (
 		schema.kind === "count" &&
-		context.expressionContext.slot.slot === "search_input_required_when"
+		isSearchPromptConstraint(context.expressionContext.slot.slot)
 	) {
 		return {
-			label: "Count cases on this device",
+			label: "Count answers or cases",
 			description:
-				"How many of the worker’s cases are of a selected type, with an optional text match",
+				"Whether a Search field has an answer or how many cases match on this device",
 		};
 	}
 	if (

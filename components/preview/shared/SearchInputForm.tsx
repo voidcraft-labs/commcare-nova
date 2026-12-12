@@ -270,6 +270,8 @@ interface SearchInputFormProps {
 	 *  for range bounds; bare `<name>` otherwise. Mirrors the
 	 *  runtime-bindings layer's input-value contract verbatim. */
 	readonly value: SearchInputValues;
+	/** The manager's raw defaults until the worker edits or submits. */
+	readonly openingAnswers?: SearchInputValues;
 	readonly widgetAnswers?: (
 		draft: SearchInputValues,
 		cleared?: boolean,
@@ -332,6 +334,7 @@ export function SearchInputForm({
 	evaluateOnDevice,
 	environment,
 	value,
+	openingAnswers,
 	onChange,
 	onSubmit,
 	submitLabel = "Search",
@@ -652,6 +655,14 @@ export function SearchInputForm({
 	 * condition it can; a pattern-bearing one is judged in the Search
 	 * worker against the same draft, and shows no mark until that verdict
 	 * lands (never a guess). */
+	const opening =
+		sourceDraft === value && !validationAttempted ? openingAnswers : undefined;
+	const markAnswers = opening ?? draft;
+	const markEnvironment = useMemo(
+		() =>
+			opening ? { ...environment, openingSearch: true as const } : environment,
+		[environment, opening],
+	);
 	const requiredRead = useMemo(
 		() =>
 			readPreviewScreen(() =>
@@ -660,18 +671,19 @@ export function SearchInputForm({
 					: searchInputRequiredMarks(
 							platformRules,
 							searchInputs,
-							draft,
+							markAnswers,
 							readSession,
-							environment,
+							markEnvironment,
 						),
 			),
-		[draft, environment, platformRules, searchInputs, readSession],
+		[markAnswers, markEnvironment, platformRules, searchInputs, readSession],
 	);
 	const requiredMarks =
 		requiredRead.kind === "read" ? requiredRead.value : undefined;
 	const [deviceMarks, setDeviceMarks] = useState<
 		| {
 				readonly draft: SearchInputValues;
+				readonly environment: typeof markEnvironment;
 				readonly marks: ReadonlyMap<string, boolean>;
 		  }
 		| undefined
@@ -691,13 +703,18 @@ export function SearchInputForm({
 		void searchInputRequiredMarksOnDevice(
 			platformRules,
 			searchInputs,
-			draft,
+			markAnswers,
 			readSession,
-			environment,
+			markEnvironment,
 			{ evaluateOnDevice },
 		).then(
 			(marks) => {
-				if (!cancelled) setDeviceMarks({ draft, marks });
+				if (!cancelled)
+					setDeviceMarks({
+						draft: markAnswers,
+						environment: markEnvironment,
+						marks,
+					});
 			},
 			() => {
 				/* Left unmarked; the submit path reports the failure. */
@@ -707,9 +724,9 @@ export function SearchInputForm({
 			cancelled = true;
 		};
 	}, [
-		draft,
 		evaluateOnDevice,
-		environment,
+		markAnswers,
+		markEnvironment,
 		needsDeviceMarks,
 		platformRules,
 		readSession,
@@ -717,7 +734,8 @@ export function SearchInputForm({
 	]);
 	const requiredNow = (input: VisibleSearchInputDef): boolean =>
 		requiredMarks?.get(input.name) ??
-		(deviceMarks?.draft === draft
+		(deviceMarks?.draft === markAnswers &&
+		deviceMarks.environment === markEnvironment
 			? deviceMarks.marks.get(input.name)
 			: undefined) ??
 		false;

@@ -1520,11 +1520,10 @@ export const SEARCH_INPUT_INSTANCE_ID = "search-input:results";
  * `instance('search-input:results:inline')/input/field[@name='<name>']`, and
  * the Search screen's as `instance('search-input:results')/…`, so the same
  * path resolves here. Only answered prompts have a field
- * (`RemoteQuerySessionManager.getUserQueryValues(false)`), and a blank answer
- * is no answer: Android answers a blank prompt with null
- * (`QueryRequestUiController.answerUserPrompt`) and Web Apps leaves it out of
- * the request (`query.js::encodeValue`), so a blank prompt counts as 0 and
- * reads as blank beside another answer.
+ * (`RemoteQuerySessionManager.getUserQueryValues(false)`). Android clears
+ * with null and Web Apps omits a cleared widget. A blank default when the
+ * screen opens or an explicit Web Apps "Search for blank" supplies an empty
+ * string instead. A check can count that node (`query.js::encodeValue`).
  *
  * Core's instance has no templates, so when NO prompt was answered it
  * refuses every `field` read, and so does this one. Nova prints each prompt
@@ -1535,11 +1534,14 @@ export const SEARCH_INPUT_INSTANCE_ID = "search-input:results";
 export function searchInputXPathInstance(
 	answers: ReadonlyMap<string, string>,
 	instanceId: string = INLINE_SEARCH_INPUT_INSTANCE_ID,
+	blankAnswers?: ReadonlySet<string>,
 ): XPathInstance {
 	return new StaticXPathInstance(instanceId, {
 		name: SEARCH_INPUT_ROWS.root,
 		children: orderSearchAnswers(
-			[...answers].filter(([, value]) => value !== ""),
+			[...answers].filter(
+				([name, value]) => value !== "" || blankAnswers?.has(name),
+			),
 		).map(([name, value]) => ({
 			name: SEARCH_INPUT_ROWS.row,
 			value,
@@ -1559,6 +1561,7 @@ export function searchInputXPathInstance(
 export function searchScreenXPathInstances(args: {
 	readonly session: PreviewSearchSessionValues;
 	readonly answers: ReadonlyMap<string, string>;
+	readonly blankAnswers?: ReadonlySet<string>;
 	readonly lookupData?: PreviewLookupData;
 	readonly sessionData?: Readonly<Record<string, string>>;
 	readonly caseDatabase?: CaseDatabaseSnapshot;
@@ -1570,6 +1573,7 @@ export function searchScreenXPathInstances(args: {
 	const searchAnswers = searchInputXPathInstance(
 		args.answers,
 		SEARCH_INPUT_INSTANCE_ID,
+		args.blankAnswers,
 	);
 	return new Map<string, XPathInstance>([
 		[

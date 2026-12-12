@@ -3182,8 +3182,9 @@ function readPrompt(
 					"schema:Assertion.test",
 					// Whether the refusal is the rule's or the message's the settle tells.
 					validation.untold,
-					// Whether the rule stands apart from the guard the settle tells.
-					toldGuard !== undefined,
+					// Even a fully typed rule can contain an emitted guard.
+					// Claim only the part that remains after projecting the field.
+					true,
 				);
 			}
 			if (!validationBlank) {
