@@ -322,12 +322,20 @@ type CaseListCalculationScope = "record" | "completed-search";
 
 function runtimeCalculatedColumns(
 	config: CaseListConfig | undefined,
-	locale?: CaseListOrderLocale,
-	scope: CaseListCalculationScope = "record",
+	locale: CaseListOrderLocale | undefined,
+	scope: CaseListCalculationScope | "detail",
 	resultSearchAnswers?: ReadonlyMap<Uuid, string | null>,
 	order?: CaseListOrderPlan,
 ) {
 	if (!config) return undefined;
+	// Independent sort values belong only to the short detail. Opening a
+	// record by ID must not evaluate them, including rules a tile dropped.
+	const sorts =
+		scope === "detail"
+			? []
+			: (order?.calculations.map(({ sort }) => sort) ??
+				config.calculatedSorts ??
+				[]);
 	const columns = config.columns.filter(
 		(column): column is Extract<Column, { kind: "calculated" }> =>
 			column.kind === "calculated" &&
@@ -369,11 +377,7 @@ function runtimeCalculatedColumns(
 					)
 				: [],
 		),
-		...(
-			order?.calculations.map(({ sort }) => sort) ??
-			config.calculatedSorts ??
-			[]
-		).map((rule) => ({
+		...sorts.map((rule) => ({
 			uuid: rule.uuid,
 			expression: rule.expression,
 			deviceText: true as const,
@@ -2035,7 +2039,11 @@ export async function readCaseData(
 			detailResultSnapshot: args.detailResultSnapshot,
 		}),
 		calculated: [
-			...(runtimeCalculatedColumns(args.caseListConfig, args.locale) ?? []),
+			...(runtimeCalculatedColumns(
+				args.caseListConfig,
+				args.locale,
+				"detail",
+			) ?? []),
 			...(args.contextModuleUuid && contextLine
 				? [{ uuid: args.contextModuleUuid, expression: contextLine }]
 				: []),
@@ -2168,9 +2176,8 @@ export async function readDetailRecordsPage(
 			field.kind === "calculated" ? { ...field, rowField: undefined } : field,
 		),
 		detailTabs: undefined,
-		calculatedSorts: undefined,
 	};
-	const calculated = runtimeCalculatedColumns(detail, locale) ?? [];
+	const calculated = runtimeCalculatedColumns(detail, locale, "detail") ?? [];
 	const related = runtimeRelatedReads(detail, caseType) ?? [];
 	const visibleWhenAny = args.omitBlankRows
 		? fields.flatMap((column): RelatedRead[] => {

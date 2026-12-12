@@ -1274,6 +1274,8 @@ function appTestOpenDetails(
 			kind: "details",
 			moduleUuid: screen.moduleUuid,
 			caseId,
+			// Back and Done resume the saved records frame. Keep the page's
+			// choice evidence and Android's list identity there alone.
 			source: {
 				...screen,
 				resultSnapshot: undefined,
@@ -1390,8 +1392,9 @@ async function advanceAppTestOnScreen(
 		case "back": {
 			next = appTestStepBack(state);
 			if (
-				screen.kind !== "details" &&
 				next.screen.kind === "records" &&
+				(screen.kind !== "details" ||
+					screen.source.moduleUuid !== next.screen.moduleUuid) &&
 				next.screen.drawnOrder?.load
 			)
 				next = {
@@ -1426,20 +1429,16 @@ async function advanceAppTestOnScreen(
 			if (read.result.kind !== "row")
 				throw new AppTestActionError("This record is no longer available.");
 			if (isCaseListMenuItemList(context, screen.source)) {
-				/* The list as it stood before the choice. Android's detail
-				 * answers Done there (`EntityDetailActivity.java` in view
-				 * mode), which returns to the list with nothing chosen; Web
-				 * Apps' Continue takes the entry's route. */
+				/* Like Back, Done resumes the list that opened Details
+				 * (EntitySelectActivity.onActivityResultSessionSafe in view
+				 * mode). The saved frame owns the page and Android's draws.
+				 * Web Apps' Continue takes the entry's route. */
 				const last = state.history.at(-1);
-				const atList: AppTestSessionState = {
-					...state,
-					screen: screen.source,
-					history:
-						last?.kind === "records" &&
-						last.moduleUuid === screen.source.moduleUuid
-							? state.history.slice(0, -1)
-							: state.history,
-				};
+				const atList =
+					last?.kind === "records" &&
+					last.moduleUuid === screen.source.moduleUuid
+						? appTestStepBack(state)
+						: { ...state, screen: screen.source };
 				next =
 					caseListMenuItemDetailAction(context.rules).kind === "return-to-list"
 						? atList

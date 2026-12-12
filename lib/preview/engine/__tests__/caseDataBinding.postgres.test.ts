@@ -44,6 +44,8 @@ import {
 	gt,
 	input,
 	literal,
+	lt,
+	match,
 	matchAll,
 	matchNone,
 	not,
@@ -55,6 +57,7 @@ import {
 	sessionContext,
 	sessionUser,
 	tableColumn,
+	tableLookup,
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
@@ -486,6 +489,110 @@ describe("a submission made while previewing as a persona", () => {
 });
 
 describe("readCases", () => {
+	it("draws once per lookup row for each case ordered after Search", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const { table, rows } = lookupAppFixture();
+		const code = table.columns[0].id;
+		// Repeated source IDs make the restore position significant. The
+		// first match must sometimes skip the first row, and the count must
+		// sometimes be strictly between zero and the number of rows.
+		const fixture = Array.from({ length: 64 }, (_, index) => ({
+			...rows[0],
+			values: { [code]: `item-${index}` },
+		}));
+		const samples = [
+			lt({ kind: "call", fn: "random", args: [] }, literal(0.25)),
+			match({ kind: "call", fn: "uuid", args: [] }, "a", "starts-with"),
+			match(
+				{ kind: "call", fn: "uuid", args: [term(literal(1))] },
+				"A",
+				"starts-with",
+			),
+		];
+		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+		const rules = [
+			...samples.map((test) =>
+				count({ kind: "table-rows", tableId: table.id, where: [test] }),
+			),
+			tableLookup(table.id, code, samples[0]),
+		].map((expression, priority) => ({
+			uuid: testUuid(`lookup-draw-${priority}`),
+			expression,
+			direction: "asc" as const,
+			priority,
+		}));
+		config.calculatedSorts = rules;
+		const doc = buildDoc({
+			appId: APP_ID,
+			caseTypes: [PATIENT_CASE_TYPE],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseListConfig: config,
+					caseSearchConfig: {},
+				},
+			],
+		});
+		await seedSchema(store, doc, "patient");
+		await sql`insert into cases
+			(case_id, case_name, case_type, app_id, project_id, owner_id, status,
+			 opened_on, modified_on, properties)
+			select n::text, n::text, 'patient', ${APP_ID}, ${PROJECT_A}, ${OWNER_A},
+				'open', now(), now(), '{}' from generate_series(1, 40) n`.execute(
+			dbHandle.db,
+		);
+		const order = previewCaseStoreOrder(
+			{ ...doc.modules[doc.moduleOrder[0]], caseType: "patient" },
+			doc,
+			config,
+			"eng",
+			undefined,
+			"search",
+		);
+		const read = async (drawLoad?: string) => {
+			const result = await readCases(store, {
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+				tileGrouping: "flat",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+				caseListConfig: config,
+				lookupTableSchemas: workerLookupSchemas(PROJECT_A, {
+					definitions: [table],
+					rowsByTable: new Map([[table.id, fixture]]),
+				}),
+				searchPopulation: {
+					heldBy: { ownerIds: [OWNER_A] },
+					request: { maximum: 500 },
+				},
+				order: { ...order, drawLoad },
+				page: { offset: 0, limit: 50 },
+			});
+			if (result.kind !== "rows") throw new Error(result.kind);
+			const values = rules.map(({ uuid }) =>
+				result.rows.map(({ calculated }) => calculated[uuid]),
+			);
+			for (const counts of values.slice(0, -1)) {
+				expect(
+					counts.some((n) => Number(n) > 0 && Number(n) < fixture.length),
+				).toBe(true);
+				expect(new Set(counts).size).toBeGreaterThan(1);
+			}
+			const firstMatches = values[3];
+			expect(firstMatches.some((v) => /^item-[1-9]/.test(String(v)))).toBe(
+				true,
+			);
+			return values;
+		};
+		const load = testUuid("lookup-list");
+		const held = await read(load);
+		expect(await read(load)).toEqual(held);
+		const web = await read();
+		expect(await read()).not.toEqual(web);
+	});
+
 	it("counts an out-of-catalog case type within the worker's restore", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);

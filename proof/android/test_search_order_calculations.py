@@ -1,4 +1,4 @@
-"""Android keeps the Search sort keys it loaded while the worker filters a list.
+"""Android keeps the Search sort keys it loaded while the worker filters or sorts a list.
 
 An order cached across loads, a new draw on each filter, or the request order
 winning over the short detail would each contradict these visits.
@@ -12,10 +12,11 @@ import pytest
 from lxml import etree
 
 from proof.android import observe
+from proof.android.client import AndroidReaderError
 from proof.android.test_case_lists import _texts
 from proof.matrix.search_order_calculations import (
-    EDITED_LABEL, LIMIT, MATCHES, ORDERS, REQUEST_ORDER, SOURCE_LABEL, publish_search_order, save_search_order,
-    search_order_cases, search_order_project,
+    EDITED_LABEL, LIMIT, MATCHES, NEGATIVE_WAIT, ORDERS, REQUEST_ORDER, SOURCE_LABEL, check_searches,
+    publish_search_order, returned_cases, save_search_order, search_order_cases, search_order_project,
 )
 from proof.observe import services
 from proof.observe.record import Blobs
@@ -38,13 +39,17 @@ def test_android_keeps_one_order_per_search_results_load(
     with webapps_hq.authored_project(document, "A", configure=search_order_project) as project:
         identities = save_search_order(project, editor_driver, inline, calculation, web=False)
         with project.released(services.formplayer(), database=database, label="source") as release:
-            _visit(release, database, inline, fn, android_evidence, "source", SOURCE_LABEL)
+            source = _visit(release, database, inline, calculation, fn, android_evidence, "source", SOURCE_LABEL)
         publish_search_order(project, editor_driver, inline, calculation, fn, identities, android_evidence, web=False)
         with project.released(services.formplayer(), database=database, label="published") as release:
-            _visit(release, database, inline, fn, android_evidence, "published", EDITED_LABEL)
+            published = _visit(release, database, inline, calculation, fn, android_evidence, "published", EDITED_LABEL)
+        if calculation != NEGATIVE_WAIT:
+            # A single random order may happen to be alphabetical. Prove a
+            # real change and restoration across the two independent loads.
+            assert any(initial != sorted(initial) for initial in (source, published)), (source, published)
 
 
-def _visit(release, database, inline, fn, android_evidence, stage, label):
+def _visit(release, database, inline, calculation, fn, android_evidence, stage, label):
     storage = "results:inline" if inline else "results"
     archive = observe.release_archive(release)
     with ZipFile(BytesIO(archive)) as files:
@@ -58,15 +63,37 @@ def _visit(release, database, inline, fn, android_evidence, stage, label):
         )
         assert command == "search_command.m0"
     blobs = Blobs()
-    record = observe.app(
-        release, blobs, label=f"search-order-{storage}-{stage}", archive=archive, commands=[command],
-        searches=["Clinic", "Visit"], search_answers={storage: {"village": "north"}},
-    )
-    answer = blobs.get_json(record["answer"])
-    exchanges = blobs.get_json(record["hq"])
-    android_evidence(f"search-order-{stage}", {"label": label, "answer": answer, "exchanges": exchanges})
+    fixtures = []
+    try:
+        record = observe.app(
+            release, blobs, label=f"search-order-{storage}-{stage}", archive=archive, commands=[command],
+            searches=["Clinic", "Visit"], capture_sort_rows=True, search_answers={storage: {"village": "north"}},
+            search_fixtures=fixtures,
+        )
+    except AndroidReaderError as error:
+        if calculation != NEGATIVE_WAIT:
+            raise
+        # An uncaught exception on the loader thread can stop the reader
+        # itself. The walk records a crash it sees on its own thread.
+        stopped = str(error)
+        details = {"stopped": stopped[-5000:]}
+    else:
+        answer = blobs.get_json(record["answer"])
+        exchanges = blobs.get_json(record["hq"])
+        details = {"answer": answer, "exchanges": exchanges}
+        walk = answer["walks"][command]
+        stopped = (walk.get("raised") or {}).get("stack", "")
+    searches = returned_cases(fixtures)
+    android_evidence(f"search-order-{stage}", {"label": label, **details, "searches": searches})
+    check_searches(searches)
+    if calculation == NEGATIVE_WAIT:
+        # Require evaluation on a returned case. The same error raised in
+        # a filter during expandReferenceList would never reach getEntity.
+        assert "IllegalArgumentException: timeout value is negative" in stopped, stopped[-5000:]
+        assert "XPathSleepFunc.evalBody" in stopped, stopped[-5000:]
+        assert "NodeEntityFactory.getEntity" in stopped or "AsyncEntity.evaluateSortData" in stopped, stopped[-5000:]
+        return
     assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
-    walk = answer["walks"][command]
     assert not walk.get("raised"), walk
     [completed] = answer["completedSearches"]
     assert completed["query"] == storage and completed["sources"][storage], completed
@@ -83,12 +110,15 @@ def _visit(release, database, inline, fn, android_evidence, stage, label):
     assert sorted(listing["order"]) == MATCHES, listing
     opened = [names[key] for key in listing["order"]]
     assert [_texts(row) for row in listing["rows"]] == [[name] for name in opened], listing
-    # Lists.sorted opens a second list. Its first pick is the visible Name,
-    # the second is the named hidden calculation. Both use the loaded cases.
+    # Lists.sorted opens a second list with fresh keys. Switching back from
+    # Name must restore this adapter's initial order, including its draws.
     by_name, by_calculation = listing["sorted"]
+    initial = by_name["before"]
+    assert sorted(initial) == sorted(opened), by_name
     assert by_name["option"] == "Name" and by_name["rows"] == sorted(opened), by_name
+    assert by_calculation["before"] == by_name["rows"], by_calculation
     assert by_calculation["option"] == f"(^) {label}", by_calculation
-    assert sorted(by_calculation["rows"]) == sorted(opened), by_calculation
+    assert by_calculation["rows"] == initial, listing["sorted"]
     visits = [opened]
     # Each setting opens another list. Within one, the worker enters two
     # words that match every name exactly. The adapter must keep that order.
@@ -105,3 +135,4 @@ def _visit(release, database, inline, fn, android_evidence, stage, label):
         expected = [names[key] for key in MATCHES]
         assert by_calculation["rows"] == expected, by_calculation
         assert all(visit == expected for visit in visits), visits
+    return initial

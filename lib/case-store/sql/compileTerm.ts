@@ -295,6 +295,9 @@ export interface TermCompileContext {
 	readonly listedCaseAlias?: string;
 	/** The outer query's alias for `cases`. Property reads emit `<anchorAlias>.<col>`. */
 	anchorAlias: string;
+	/** Additional columns that identify this evaluation of a draw inside
+	 * related cases and table rows. The current case is always the anchor. */
+	readonly drawRowKeys?: readonly string[];
 	/**
 	 * Restrict every walked `cases` row to one worker's restore — forwarded to
 	 * `compileRelationPath` through `relationPathContextFrom`. Absent means the
@@ -377,6 +380,15 @@ export interface TermCompileContext {
 	 *  (`bindOnce.ts::SharedOperandScope`). */
 	sharedOperands?: SharedOperandScope;
 	bindings: TermBindings;
+}
+
+/** A predicate on a related case evaluates again for each enclosing row,
+ * even when two listed cases reach the same related case. */
+export function nestedCaseAnchor(ctx: TermCompileContext, anchorAlias: string) {
+	return {
+		anchorAlias,
+		drawRowKeys: [...(ctx.drawRowKeys ?? []), `${ctx.anchorAlias}.case_id`],
+	};
 }
 
 /** The row an operand compiled under `ctx` reads: the aliases its SQL names

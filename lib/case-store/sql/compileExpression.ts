@@ -149,6 +149,7 @@ import {
 	compileRestoredCaseLeaf,
 	compileStoredText,
 	compileTerm,
+	nestedCaseAnchor,
 	operandRow,
 	recordQueryContextFor,
 	storedTextDataType,
@@ -1354,6 +1355,16 @@ function compileCaseCompressedId(
 		${compileCaseUtf16Value(body, ctx)}, ${caseNodeTestJavaInt32(width, ctx)})`;
 }
 
+/** Core rescopes each predicate to each candidate (EvaluationContext).
+ * Correlate fresh draws at that depth, and key Android's held draws by
+ * the same rows. A text array keeps nulls and arbitrary IDs distinct. */
+function drawRow(ctx: ExpressionCompileContext) {
+	const row = sql.ref<string>(`${ctx.anchorAlias}.case_id`);
+	if (!ctx.drawRowKeys?.length) return row;
+	const keys = ctx.drawRowKeys.map((key) => sql`${sql.ref(key)}::text`);
+	return sql<string>`array[${row}, ${sql.join(keys)}]::text`;
+}
+
 /**
  * `random()` where a case list reads it, in the two slots the admission table
  * holds it in a record rule (`cells.ts`): a device list's filter, which tests
@@ -1368,7 +1379,7 @@ function compileCaseCompressedId(
  */
 function compileCaseRowDraw(ctx: ExpressionCompileContext) {
 	if (ctx.nextSortDraw) return heldSortNumber(ctx, ctx.nextSortDraw());
-	return sql<number>`(random() + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)}))`;
+	return sql<number>`(random() + 0 * length(${drawRow(ctx)}))`;
 }
 
 /** Android filters and sorts the loaded entities again. Preview reads a
@@ -1380,8 +1391,7 @@ function heldSortNumber(
 	salt: string,
 	position = sql`0`,
 ) {
-	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
-	return sql<number>`((hashtextextended(${salt}::text || ${row}, ${position}::bigint)
+	return sql<number>`((hashtextextended(${salt}::text || ${drawRow(ctx)}, ${position}::bigint)
 		& 9007199254740991) / 9007199254740992::float8)`;
 }
 
@@ -1435,8 +1445,8 @@ function compileSleep(
  * reads it once, and that binding would otherwise draw once for the read.
  */
 function compileCaseRowUuid(ctx: ExpressionCompileContext) {
+	const row = drawRow(ctx);
 	if (ctx.nextSortDraw) {
-		const row = sql.ref(`${ctx.anchorAlias}.case_id`);
 		// The 128-bit draw keeps the version and variant bits of a UUIDv4.
 		return bindOnce(
 			"sort_uuid",
@@ -1447,7 +1457,7 @@ function compileCaseRowUuid(ctx: ExpressionCompileContext) {
 				from 17)::uuid::text`,
 		);
 	}
-	return sql<string>`(gen_random_uuid()::text || substr(${sql.ref(`${ctx.anchorAlias}.case_id`)}, 1, 0))`;
+	return sql<string>`(gen_random_uuid()::text || substr(${row}, 1, 0))`;
 }
 
 /**
@@ -1464,7 +1474,7 @@ function randomBase36(
 	length: Expression<unknown>,
 	ctx: ExpressionCompileContext,
 ) {
-	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	const row = drawRow(ctx);
 	const draw = ctx.nextSortDraw
 		? heldSortNumber(ctx, ctx.nextSortDraw(), sql`digits.ordinal`)
 		: sql`random()`;
@@ -3505,7 +3515,7 @@ function compileCount(
 	// `compileExistsOrMissing`.
 	const whereExpr = compilePredicate(where, {
 		...ctx,
-		anchorAlias: compiledPath.leafAlias,
+		...nestedCaseAnchor(ctx, compiledPath.leafAlias),
 		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
 		currentCaseType: relation.destinationCaseType,
 	});
@@ -3589,7 +3599,7 @@ export function compileRestoredCaseCollection(
 	const rowContext: ExpressionCompileContext = {
 		...ctx,
 		caseDatumPosition: undefined,
-		anchorAlias: rowAlias,
+		...nestedCaseAnchor(ctx, rowAlias),
 		listedCaseAlias: ctx.listedCaseAlias ?? ctx.anchorAlias,
 		relationPathDepth: depth,
 		currentCaseType: row?.kind === "case" ? row.caseType : undefined,

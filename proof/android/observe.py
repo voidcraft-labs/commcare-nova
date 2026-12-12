@@ -115,6 +115,7 @@ def _read(
     submissions=None,
     about=None,
     stored=None,
+    search_fixtures=None,
 ) -> dict:
     from proof.android.hq import DevicePeer
     from proof.formplayer.hq import DEVICE_REPORT
@@ -151,9 +152,13 @@ def _read(
                 served, label, delivered=delivered, device=options.get("device", "phone"), stored=stored
             )
             try:
+                if search_fixtures is not None:
+                    peer.views.capture_search_fixtures = True
                 answer = reader.request(op, peer=peer, drawn=drawn, worker=worker(served), **arguments)
             finally:
                 peer.close()
+                if search_fixtures is not None:
+                    search_fixtures.extend(peer.views.searches)
         # Each picture the device drew, as a blob the record names (a record names every blob it reads).
         pictures = sorted(blobs.put(path.read_bytes()) for path in drawn.glob("*.png"))
     if submissions is not None:
@@ -220,6 +225,8 @@ def app(
     reopen: bool = False,
     reopen_restore: bytes | None = None,
     searches=None,
+    capture_sort_rows: bool = False,
+    search_fixtures=None,
     search_answers=None,
     checkbox_sequence=None,
 ) -> dict:
@@ -229,7 +236,8 @@ def app(
     accuracy]``, or None for a GPS that finds no fix); ``location_granted`` if the worker gave the app location access
     before opening the list; ``clock`` the device's instant where it is not the lane's; ``sent``, a list each form the
     device sent HQ is added to; ``stored``, a list what HQ's receiver stored of each such form is added to
-    (``proof.android.hq.DevicePeer.stored``); ``device`` a phone or a tablet held in landscape (``Reader.device``).
+    (``proof.android.hq.DevicePeer.stored``); ``search_fixtures`` keeps HQ's Search answers even when loading the
+    device's list fails; ``device`` a phone or a tablet held in landscape (``Reader.device``).
     Every walk is walked again in each language the served app holds but the one it starts
     in, as every reader's walk is (``proof.observe.walks.chosen``), the same languages for every archive of the
     state so the walks of two archives pair by name.
@@ -247,6 +255,7 @@ def app(
     from home's incomplete forms and completed; and ``searches``,
     terms each list the walk opens is searched for beside the words its rows show (``Lists.java::searched``),
     what each finds held under the list's ``searches`` with fuzzy search as installed, on and off.
+    With ``capture_sort_rows``, each Sort by choice records the rows on that same list before the tap too.
     ``case_lookup_returns`` exercises the installed Android lookup action and records the list after each
     controlled companion reply. ``case_lookup_returns_by_detail`` sends replies once to each named short
     detail in a native walk. ``case_lookup_legacy_mode`` overrides the reporting-domain preference only during
@@ -316,6 +325,8 @@ def app(
         options["searchAnswers"] = search_answers
     if searches is not None:
         options["searches"] = list(searches)
+    if capture_sort_rows:
+        options["captureSortRows"] = True
     return _read(
         served,
         blobs,
@@ -327,6 +338,7 @@ def app(
         sent=sent,
         submissions=submissions,
         stored=stored,
+        search_fixtures=search_fixtures,
     )
 
 

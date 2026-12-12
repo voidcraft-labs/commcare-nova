@@ -391,6 +391,10 @@ calculated sort on the device, including Search results (`cells.ts`, `caseRowDra
 computes once per row), and each reads the listed row's ID
 (`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
 `randomBase36`), so it draws for each row wherever it stands, bound or not.
+Nested predicates also read each enclosing case and each lookup row's
+order key and ID (`drawRowKeys`). Core scopes the predicate to each child
+reference it tests (`EvaluationContext`). A table count or first match
+therefore draws separately for each table row of each listed case.
 Android's independent sort also binds the list load, rule identity and
 printed call number, and each character position for `uuid(n)`. This
 reproduces the loaded values when a page or Sort by choice needs another

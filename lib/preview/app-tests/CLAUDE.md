@@ -78,8 +78,9 @@ An independent order that draws fresh values keeps the choices on the
 served page in that worker’s records screen. For a grouped page these are
 the first records in each group. Choosing or checking revalidates their IDs
 against the current eligible set without redrawing the order. Paging updates
-the offered IDs. Android keeps one draw per list load until another Search
-or a new list, and Web Apps draws again per request.
+the offered IDs. Android's Back and Done both resume the page that opened
+Details, with the same draws until another Search or a new list. Web Apps
+draws again per request.
 
 Form evaluation receives a captured record snapshot before initialization,
 with the worker's `locations` fixture beside it when some form of the app

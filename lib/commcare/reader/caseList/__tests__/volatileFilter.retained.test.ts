@@ -23,10 +23,18 @@
 import { describe, expect, it } from "vitest";
 import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import { expandDoc } from "@/lib/commcare/expander";
+import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { slotContext } from "@/lib/domain/expression/context";
-import { readForLane } from "@/proof/reader/laneReading";
+import { type LaneReading, readForLane } from "@/proof/reader/laneReading";
 
 type Json = Record<string, unknown>;
+
+/** The Search base also holds lookup-backed prompts on other menus. */
+function publish(reading: Extract<LaneReading, { kind: "read" }>) {
+	return expandDoc(reading.doc, {
+		lookupNaming: lookupWireNaming(reading.lookup?.definitions ?? []),
+	});
+}
 
 /** The base's reading with menu `menu`'s list and detail changed by
  *  `change`. */
@@ -300,7 +308,7 @@ describe("a calculated sort that draws random() or uuid()", () => {
 					}),
 				}),
 			]);
-			expect(expandDoc(reading.doc).modules[index]).toMatchObject({
+			expect(publish(reading).modules[index]).toMatchObject({
 				case_details: {
 					short: {
 						sort_elements: [{ field: "", sort_calculation: calculation }],
@@ -364,7 +372,7 @@ describe("sleep() in a case list's filter and calculated sort", () => {
 			expect(JSON.stringify(menu?.caseListConfig?.filter)).toContain(
 				'"fn":"sleep"',
 			);
-			const published = expandDoc(reading.doc).modules[index] as unknown as {
+			const published = publish(reading).modules[index] as unknown as {
 				case_details: { short: { filter: unknown } };
 			};
 			expect(published.case_details.short.filter).toBe(filter);
@@ -419,7 +427,7 @@ describe("sleep() in a case list's filter and calculated sort", () => {
 					expression: expect.objectContaining({ kind: "call", fn: "sleep" }),
 				}),
 			]);
-			const published = expandDoc(reading.doc).modules[index] as unknown as {
+			const published = publish(reading).modules[index] as unknown as {
 				case_details: {
 					short: { sort_elements: { sort_calculation?: string }[] };
 				};

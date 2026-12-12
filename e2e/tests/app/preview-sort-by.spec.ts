@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { buildUrl } from "@/lib/routing/location";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder } from "../../lib/pageLoads";
+import { SEARCH_ORDER_SEED } from "../../lib/searchOrderSeed";
 import { SORT_BY_SEED } from "../../lib/sortBySeed";
 
 /**
@@ -104,6 +105,73 @@ test("the case list's Sort by orders the list as Web Apps and Android do", {
 		await pick(page, main, new RegExp(`^${SORT_BY_SEED.sortName}`));
 		await expectOrder(main, ["Ben Osei", "Cy Mensah", "Ada Okafor"]);
 	});
+});
+
+test("Android keeps each patient's calculated order while the worker explores a Search", {
+	tag: "@seed:search-order",
+}, async ({ scenario, page }) => {
+	const { searchOrder } = seedFor(scenario, "search-order");
+	const { moduleName, patients } = SEARCH_ORDER_SEED;
+	const alphabetical = patients.map(({ name }) => name).sort();
+	const main = page.locator("main");
+	const names = main
+		.getByRole("list", { name: "Cases", exact: true })
+		.getByText(/^(West|East) \d{2}$/);
+	const pages = main.getByRole("navigation", { name: "Results pages" });
+	const next = pages.getByRole("button", { name: "Next" });
+	const previous = pages.getByRole("button", { name: "Previous" });
+
+	await openBuilder(page, searchOrder.route);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await page.getByRole("button", { name: /^Running as / }).click();
+	await page.getByRole("menuitemradio", { name: /^Android/ }).click();
+	await main.getByRole("button", { name: "Start", exact: true }).click();
+	await main
+		.getByRole("button", { name: new RegExp(`^${moduleName}\\b`) })
+		.click();
+	await main
+		.getByRole("button", { name: "Search All Cases", exact: true })
+		.click();
+	await expect(
+		main.getByRole("button", { name: "Search again", exact: true }),
+	).toBeVisible();
+
+	// The worker sees all of the random() group, then part of the uuid()
+	// group. Keep the actual draws in view without predicting either order.
+	await expect(names).toHaveCount(50, { timeout: 20_000 });
+	const first = await names.allTextContents();
+	const west = alphabetical.filter((name) => name.startsWith("West"));
+	expect(first.slice(0, west.length).sort()).toEqual(west);
+	await next.click();
+	await expect(names).toHaveCount(patients.length - first.length);
+	const second = await names.allTextContents();
+	expect([...first, ...second].sort()).toEqual(alphabetical);
+
+	await main
+		.getByRole("button", {
+			name: `View details for ${second[0]}`,
+			exact: true,
+		})
+		.click();
+	const done = main.getByRole("button", { name: "Done", exact: true });
+	await done.click();
+	await expect(done).toBeHidden();
+	await expect(names).toHaveText(second);
+	await previous.click();
+	await expect(names).toHaveText(first);
+
+	const filter = main.getByRole("textbox", { name: "Filter this page" });
+	await filter.fill("East");
+	await expect(names).toHaveText(first.slice(west.length));
+	await filter.clear();
+	await expect(names).toHaveText(first);
+
+	await pick(page, main, /^Name\b/);
+	await expect(names).toHaveText(alphabetical.slice(0, first.length));
+	await pick(page, main, /^Visit order\b/);
+	await expect(names).toHaveText(first);
+	await next.click();
+	await expect(names).toHaveText(second);
 });
 
 test("a builder adds an independent worker order, moves it first, compares a tie-breaker as numbers and opens it after a reload", {

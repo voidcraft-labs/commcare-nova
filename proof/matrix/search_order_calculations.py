@@ -8,6 +8,7 @@ after an edit in Nova and a fresh save of the published app in HQ.
 from dataclasses import replace
 
 import pytest
+from lxml import etree
 
 from proof.checks.parity import records_of
 from proof.editors import pages
@@ -22,9 +23,11 @@ from proof.observe import casedata
 REQUEST_ORDER = "-client_code:exact"
 LIMIT = 10
 MATCHES = [f"result-{index:02}" for index in range(1, LIMIT + 1)]
+NEGATIVE_WAIT = "sleep(-1, @case_id)"
 ORDERS = [
     pytest.param("@case_id", None, id="stable"),
     pytest.param("sleep(0, @case_id)", "sleep", id="returned-value"),
+    pytest.param(NEGATIVE_WAIT, "sleep", id="negative-wait"),
     pytest.param("random()", "random", id="random"),
     pytest.param("uuid(12)", "uuid", id="uuid"),
 ]
@@ -58,6 +61,23 @@ def search_order_cases(document):
     return replace(database, cases=tuple(cases))
 
 
+def returned_cases(searches):
+    """The same nonempty HQ response must reach each worker, even when the sort fails."""
+    return [
+        {"params": request.params,
+         "returned": etree.fromstring(request.fixture).xpath("//*[local-name()='case']/@case_id")}
+        for request in searches
+    ]
+
+
+def check_searches(searches):
+    assert searches
+    for search in searches:
+        params = dict(search["params"])
+        assert params["village"] == ("north",) and params["commcare_sort"] == (REQUEST_ORDER,), params
+        assert search["returned"] == MATCHES[::-1], search
+
+
 def _save_list(author, app_id, calculation, label):
     case_lists.save_list(
         author, app_id, 0, columns=[case_lists._column("name", "Name")], filter="",
@@ -75,6 +95,7 @@ def _save_pages(project, driver, inline, calculation, label, blanks):
         saved = pages.fresh_section_save(driver, project.unit, section, project.app_id, menu_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
     menu = operations.held_app(project.unit, project.app_id).get_module(0)
+    assert not menu.case_details.short.filter, menu.case_details.short.filter
     [rule] = menu.case_details.short.sort_elements
     assert rule.field == "" and rule.sort_calculation == calculation, rule.to_json()
     assert (rule.type, rule.direction, rule.blanks, rule.display["en"]) == ("plain", "ascending", blanks, label)
@@ -135,7 +156,7 @@ def _rule(doc, menu):
     return rule
 
 
-def _check_source(rule, fn):
+def _check_source(rule, calculation, fn):
     assert rule["direction"] == "asc" and rule["priority"] == 0 and rule["label"] == SOURCE_LABEL, rule
     assert "blanks" not in rule, rule
     # random() produces a number. Only its explicit text comparison differs
@@ -152,7 +173,7 @@ def _check_source(rule, fn):
             assert length["term"]["value"] == 12, length
             return
         wait, expression = expression["args"]
-        assert wait["term"]["value"] == 0, wait
+        assert wait["term"]["value"] == (-1 if calculation == NEGATIVE_WAIT else 0), wait
     assert expression["kind"] == "term", expression
     assert expression["term"]["kind"] == "prop" and expression["term"]["property"] == "case_id", expression
 
@@ -167,7 +188,7 @@ def publish_search_order(project, driver, inline, calculation, fn, identities, e
         original, _ = _read(source, "source", evidence)
         menu = original["moduleOrder"][0]
         rule = _rule(original, menu)
-        _check_source(rule, fn)
+        _check_source(rule, calculation, fn)
         patch = {"label": EDITED_LABEL, "blanks": "last"}
         _, edited = _read(source, "edit", evidence, emitApplication={
             "appId": app_id, "domain": unit.domain,

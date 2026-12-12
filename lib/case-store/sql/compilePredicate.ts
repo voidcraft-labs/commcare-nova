@@ -170,6 +170,7 @@ import {
 	compileTerm,
 	type FormFieldBindingValue,
 	isBlankComparand,
+	nestedCaseAnchor,
 	operandRow,
 	recordQueryContextFor,
 	reservedColumnFor,
@@ -3071,7 +3072,7 @@ function compileExistsOrMissing(
 		pred.where !== undefined
 			? compilePredicate(pred.where, {
 					...(mode === "missing" ? negatedSearchBound(ctx) : ctx),
-					anchorAlias: compiledPath.leafAlias,
+					...nestedCaseAnchor(ctx, compiledPath.leafAlias),
 					relationPathDepth: nextDepth,
 					currentCaseType: relation.destinationCaseType,
 				})

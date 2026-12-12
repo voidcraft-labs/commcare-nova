@@ -1650,7 +1650,9 @@ request, including a quick filter edit. Android's list load identity stays
 with the worker's page, sort and filter through Details. A fresh visit or
 another Search replaces it. This identity affects ordering alone. Search
 still uses its own request criteria, order and cutoff before any device sort.
-The quick filter sees the exact value that ordered the case.
+The quick filter sees the exact value that ordered the case. Details reads
+its own calculated columns by case ID and skips independent list sorts,
+including any the short detail dropped from a named tile.
 
 The quick filter (`components/preview/shared/listFilter.tsx::rowsMatchingFilterText`)
 matches what a device's search matches, all from the plan: each shown column's
