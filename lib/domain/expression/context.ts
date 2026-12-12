@@ -16,7 +16,12 @@ import {
 	reachableCaseTypes,
 	toReachableIndex,
 } from "../caseTypes";
-import { caseWriteValueField } from "../caseWriteViews";
+import {
+	caseWriteCalendarDayRead,
+	caseWriteValueField,
+	formCaseWriteViews,
+	savesFormattedInstant,
+} from "../caseWriteViews";
 import { detailConditionFixtures, detailTabForColumn } from "../detailTabs";
 import {
 	detailEntrySupplies,
@@ -28,6 +33,7 @@ import {
 } from "../entryDatumSupplies";
 import { formOfField } from "../fieldForm";
 import type { SelectOption } from "../fields";
+import { fieldValueType } from "../fieldValueType";
 import { resolveFormLinkTarget } from "../formLinkTargets";
 import {
 	CASE_LOADING_FORM_TYPES,
@@ -73,6 +79,7 @@ import { declaredPlatforms, type Platform } from "../platforms";
 import { proseText } from "../prose";
 import { searchSupplierAddresses } from "../referenceNames";
 import {
+	expressionSlotKey,
 	expressionSlotValues,
 	FIELD_REFERENCE_SLOTS,
 	type FieldReferenceSlot,
@@ -96,7 +103,7 @@ import {
 	type FormStructureField,
 	formStructure,
 } from "./formStructure";
-import { inferExpressionTypes } from "./inference";
+import { type ExpressionInference, inferExpressionTypes } from "./inference";
 import { type RuleSet, type SlotProfile, slotProfile } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import { simplifyForEmission } from "./simplify";
@@ -106,6 +113,7 @@ import {
 	datumRefKey,
 	type Expression,
 	type FieldExpressionSlotRef,
+	type FormCaseEffectRef,
 	type FormExpressionSlotRef,
 	type FormFieldRef,
 	type FormNodeRef,
@@ -306,6 +314,8 @@ export type RowScope =
 export interface ExpressionFacts {
 	/** The effective catalog, standard properties included. */
 	readonly caseTypes: readonly CaseType[];
+	/** Absent while resolving the writers themselves. */
+	readonly writerOpinions?: ExpressionInference["writerOpinions"];
 	/** A Hidden Value's data type; absent is unknown. */
 	readonly hiddenTypes: ReadonlyMap<Uuid, CasePropertyDataType>;
 	/** What Core holds for a Hidden Value, from its bind, its source slot and
@@ -561,7 +571,7 @@ export function withFormContextNode(
 /** The facts no inference decides. */
 export type UntypedExpressionFacts = Omit<
 	ExpressionFacts,
-	"caseTypes" | "hiddenTypes" | "hiddenHeld" | "clockLost"
+	"caseTypes" | "hiddenTypes" | "hiddenHeld" | "clockLost" | "writerOpinions"
 >;
 
 const untypedFacts = new WeakMap<BlueprintDoc, UntypedExpressionFacts>();
@@ -685,6 +695,7 @@ export function expressionFacts(doc: BlueprintDoc): ExpressionFacts {
 	const result: ExpressionFacts = {
 		...untypedExpressionFacts(doc),
 		caseTypes: inference.caseTypes,
+		writerOpinions: inference.writerOpinions,
 		hiddenTypes: inference.hiddenTypes,
 		hiddenHeld: inference.hiddenHeld,
 		clockLost: inference.clockLost,
@@ -835,6 +846,134 @@ function readableCaseTypesOf(
 	byKey.set(key, result);
 	return result;
 }
+/** A case node can be read by a later calculation in the same form.
+ * Follow the original expression only where the writer leaves its
+ * result on that node. A text guard or timestamp formatter takes over
+ * otherwise, even if the first expression returned a number or a Date. */
+function caseCalculationSlot(
+	doc: BlueprintDoc,
+	form: FormStructure,
+	facts: ExpressionFacts,
+	node: FormCaseEffectRef,
+): FormExpressionSlotRef | undefined {
+	const { operation, facet, via = [] } = node;
+	const uuid = form.formUuid;
+	const source = doc.forms[uuid]?.caseOperations?.find(
+		(op) => op.uuid === operation,
+	);
+	if (!source) return;
+	const placement =
+		source.placement?.kind === "save-to-case" ? source.placement : undefined;
+	const base = {
+		entity: "form" as const,
+		uuid,
+		member: { operationUuid: operation },
+	};
+	switch (facet.role) {
+		case "case-name":
+			if (
+				!placement?.createScalars?.nameFromTrimmedAnswer &&
+				(placement?.createScalars?.rawName ||
+					(source.action === "create" && source.keepNameText))
+			)
+				return { ...base, slot: "case_operation_name" };
+			return;
+		case "owner-id":
+			if (placement?.createScalars?.rawOwner)
+				return { ...base, slot: "case_operation_owner" };
+			return;
+		case "case-type":
+			return { ...base, slot: "case_operation_type_expression" };
+		case "worker-id":
+			return { ...base, slot: "case_operation_modified_by" };
+		case "property":
+			break;
+		default:
+			return;
+	}
+
+	const module = doc.modules[form.moduleUuid];
+	const shared =
+		source.action === "own" &&
+		CASE_LOADING_FORM_TYPES.has(form.type) &&
+		module !== undefined &&
+		caseSelectionCardinality(module) === "multiple";
+	if (via.length === 0) {
+		if (
+			facet.name === "case_name" &&
+			(source.rename || source.action === "own")
+		) {
+			if (shared && caseWriteValueField(source.name) === undefined)
+				return { ...base, slot: "case_operation_name" };
+			if (placement?.rawRename)
+				return {
+					...base,
+					slot:
+						source.action === "own"
+							? "case_operation_name"
+							: "case_operation_rename",
+				};
+			return;
+		}
+		if (facet.name === "owner_id") {
+			const later = source.ownerAfterCreate;
+			if (later?.keepOwnerTextAfterWrites || later?.nativeUpdate?.raw)
+				return { ...base, slot: "case_operation_later_owner" };
+			if (
+				placement?.nativeOwnerUpdate?.raw ||
+				(shared && caseWriteValueField(source.owner) === undefined)
+			)
+				return { ...base, slot: "case_operation_owner" };
+		}
+		if (facet.name === "case_type" && source.retypeExpression)
+			return { ...base, slot: "case_operation_retype_expression" };
+	}
+	const write = source.writes?.find(
+		(row) =>
+			row.property === facet.name &&
+			(row.via?.length ?? 0) === via.length &&
+			via.every((name, index) => row.via?.[index]?.identifier === name),
+	);
+	if (!write) return;
+	const answer = caseWriteValueField(write.value);
+	if (
+		writesFixedTextColumn(write) &&
+		(shared ? answer?.link === false : write.nativeScalar !== "raw")
+	)
+		return;
+	if (isFacetWriteThroughIndex(write) && write.nativeScalar !== "raw") return;
+	if (!via.length && !answer?.link) {
+		const target = source.retype ?? operationCaseType(doc, uuid, source);
+		const destination = facts.caseTypes
+			.find((type) => type.name === target)
+			?.properties.find((property) => property.name === write.property);
+		const field = answer && doc.fields[answer.field];
+		const sourceType =
+			field &&
+			fieldValueType(
+				field,
+				facts.caseTypes,
+				formCaseWriteViews(doc, uuid).get(field.uuid) ?? [],
+			);
+		if (
+			(!shared || field) &&
+			savesFormattedInstant(
+				write,
+				caseWriteCalendarDayRead(doc, write.value),
+				destination?.data_type,
+				sourceType,
+			)
+		)
+			return;
+	}
+	return {
+		entity: "form",
+		uuid,
+		slot: "case_operation_write_value",
+		member: { operationUuid: operation, ...caseWriteKeyOf(write) },
+	};
+}
+
 function buildFormFacts(
 	doc: BlueprintDoc,
 	structure: FormStructure,
@@ -890,60 +1029,46 @@ function buildFormFacts(
 		}));
 	});
 	let selections: ReadonlyMap<Uuid, string> | undefined;
-	return {
+	// A producer always uses its own slot. Reuse its context so a cycle
+	// reaches inference's in-progress entry, even through another selection.
+	const producers = new WeakMap<
+		LookupTypeIndex,
+		Map<string, ExpressionContext>
+	>();
+	const result: FormExpressionFacts = {
 		...structure,
 		fields,
 		calculatedSource(term, lookupTables) {
-			let slot: FieldExpressionSlotRef | FormExpressionSlotRef;
+			let slot: FieldExpressionSlotRef | FormExpressionSlotRef | undefined;
 			if (
 				term.kind === "field" &&
 				fields.get(term.uuid)?.hiddenValueSource === "calculate"
-			) {
+			)
 				slot = { entity: "field", uuid: term.uuid, slot: "calculate" };
-			} else if (isSubmissionCaseLeaf(term)) {
-				const { operation, facet, via = [] } = term.node;
-				if (facet.role !== "property") return;
-				const source = doc.forms[structure.formUuid]?.caseOperations?.find(
-					(op) => op.uuid === operation,
-				);
-				const write = source?.writes?.find(
-					(row) =>
-						row.property === facet.name &&
-						(row.via?.length ?? 0) === via.length &&
-						via.every((name, index) => row.via?.[index]?.identifier === name),
-				);
-				if (!source || !write) return;
-				// A fixed column's guard returns text. The several-case update
-				// reads a trimmed sibling only for an ordinary answer. Other
-				// expressions there go directly into the update.
-				const shared =
-					source.action === "own" &&
-					CASE_LOADING_FORM_TYPES.has(structure.type) &&
-					module !== undefined &&
-					caseSelectionCardinality(module) === "multiple";
-				if (
-					writesFixedTextColumn(write) &&
-					(shared
-						? caseWriteValueField(write.value)?.link === false
-						: write.nativeScalar !== "raw")
-				)
-					return;
-				if (isFacetWriteThroughIndex(write) && write.nativeScalar !== "raw")
-					return;
-				slot = {
-					entity: "form",
-					uuid: structure.formUuid,
-					slot: "case_operation_write_value",
-					member: { operationUuid: operation, ...caseWriteKeyOf(write) },
-				};
-			} else return;
+			else if (isSubmissionCaseLeaf(term))
+				slot = caseCalculationSlot(doc, structure, facts, term.node);
+			if (!slot) return;
 			const value = structure.expressionAt(slot);
 			if (!value) return;
-			const context = slotContext(doc, slot, lookupTables, {
-				form: structure,
-				facts,
-			});
-			if (context) return { value, context };
+			let contexts = producers.get(lookupTables);
+			if (!contexts) {
+				contexts = new Map();
+				producers.set(lookupTables, contexts);
+			}
+			const key = expressionSlotKey(slot);
+			let context = contexts.get(key);
+			if (!context) {
+				context = resolveSlotContext(
+					doc,
+					slot,
+					lookupTables,
+					{ form: structure, facts },
+					result,
+				);
+				if (!context) return;
+				contexts.set(key, context);
+			}
+			return { value, context };
 		},
 		selectionCaseType(selection) {
 			selections ??= new Map(
@@ -989,6 +1114,7 @@ function buildFormFacts(
 			doc.forms[structure.formUuid]?.type !== "registration" ||
 			registrationMintsOwnCaseId(doc, structure.formUuid),
 	};
+	return result;
 }
 export function formExpressionFacts(
 	doc: BlueprintDoc,
@@ -1097,6 +1223,16 @@ export function slotContext(
 		readonly facts?: ExpressionFacts;
 	} = {},
 ): ExpressionContext | undefined {
+	return resolveSlotContext(doc, slot, lookupTables, options);
+}
+
+function resolveSlotContext(
+	doc: BlueprintDoc,
+	slot: SlotContextRef,
+	lookupTables: LookupTypeIndex,
+	options: { readonly form?: FormStructure; readonly facts?: ExpressionFacts },
+	producerForm?: FormExpressionFacts,
+): ExpressionContext | undefined {
 	const facts = options.facts ?? expressionFacts(doc);
 	const formUuid = options.form?.formUuid ?? ownerForm(doc, slot);
 	let form =
@@ -1106,7 +1242,7 @@ export function slotContext(
 				: options.facts === undefined
 					? formExpressionFacts(doc, formUuid)
 					: provisionalFormExpressionFacts(doc, formUuid, options.facts)
-			: buildFormFacts(doc, options.form, facts);
+			: (producerForm ?? buildFormFacts(doc, options.form, facts));
 	const moduleUuid = slot.entity === "module" ? slot.uuid : form?.moduleUuid;
 	const module =
 		moduleUuid === undefined
@@ -1515,9 +1651,7 @@ export function slotContext(
 					const declared = doc.caseTypes
 						?.find(({ name }) => name === type)
 						?.properties.find(({ name }) => name === property);
-					const inferred = inferExpressionTypes(doc)
-						.writerOpinions.get(type)
-						?.get(property);
+					const inferred = facts.writerOpinions?.get(type)?.get(property);
 					if (declared?.data_type !== undefined)
 						destinations.add(declared.data_type);
 					for (const opinion of inferred ?? []) destinations.add(opinion);
@@ -1541,9 +1675,7 @@ export function slotContext(
 							?.find(({ name }) => name === type)
 							?.properties.find(({ name }) => name === property);
 						const inferred = [
-							...(inferExpressionTypes(doc)
-								.writerOpinions.get(type)
-								?.get(property) ?? []),
+							...(facts.writerOpinions?.get(type)?.get(property) ?? []),
 						];
 						const opinion = inferred.length === 1 ? inferred[0] : undefined;
 						return declared === undefined

@@ -17,6 +17,7 @@ import { recordSlotScope } from "@/lib/agent/authoring/recordRoundTrip";
 import { type BlueprintDoc, calculatedColumn, type Uuid } from "@/lib/domain";
 import { advancedSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
+import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import {
 	and,
 	concat,
@@ -61,6 +62,12 @@ const SITE = {
 		},
 		{ name: "note", label: proseText("Note"), data_type: "text" as const },
 		{ name: "total", label: proseText("Total"), data_type: "text" as const },
+		{ name: "day", label: proseText("Day"), data_type: "date" as const },
+		{
+			name: "observed_at",
+			label: proseText("Observed at"),
+			data_type: "datetime" as const,
+		},
 		{
 			name: "cut_water",
 			label: proseText("Cut water"),
@@ -364,27 +371,36 @@ it("checks a numeric branch of a Hidden Value used as the selected codes", () =>
 	]);
 });
 
+const saveAmount = {
+	uuid: testUuid("save-amount"),
+	id: "save_amount",
+	action: "update",
+	caseType: "site",
+	target: { kind: "session" },
+} as const;
+const total = term({
+	kind: "form-node",
+	node: {
+		kind: "form-case-effect",
+		operation: saveAmount.uuid,
+		facet: { role: "property", name: "total" },
+	},
+	spelling: "absolute",
+});
+const withFallback = (fallback: string) =>
+	`selected-any(#form/codes, if(#form/note = 'yes', #form/choice, ${fallback}))`;
+const generatedChoice = (property: string) =>
+	withFallback(
+		`case-change-property('save_amount', '${property}', 'absolute')`,
+	);
+
 it("checks what a generated Save to Case property holds even when copied", () => {
-	const operation = testUuid("save-amount");
-	const total = term({
-		kind: "form-node",
-		node: {
-			kind: "form-case-effect",
-			operation,
-			facet: { role: "property", name: "total" },
-		},
-		spelling: "absolute",
-	});
 	const withTotal = (value: Expression) => {
 		const doc = selectionDoc(
 			f({ kind: "hidden", id: "copied_total", calculate: total }),
 		);
 		doc.forms[FORM].caseOperations?.splice(-1, 0, {
-			uuid: operation,
-			id: "save_amount",
-			action: "update",
-			caseType: "site",
-			target: { kind: "session" },
+			...saveAmount,
 			writes: [
 				{ property: "total", value },
 				{ property: "note", value: total },
@@ -395,12 +411,10 @@ it("checks what a generated Save to Case property holds even when copied", () =>
 	const text = withTotal(read(NOTE));
 	const number = withTotal({ kind: "call", fn: "number", args: [read(NOTE)] });
 	const mixedCodes = withTotal(read(MAYBE_CODES));
-	const withFallback = (fallback: string) =>
-		`selected-any(#form/codes, if(#form/note = 'yes', #form/choice, ${fallback}))`;
 	for (const source of [
 		"selected-any(#form/copied_total, '1')",
-		withFallback("case-change-property('save_amount', 'total', 'absolute')"),
-		withFallback("case-change-property('save_amount', 'note', 'absolute')"),
+		generatedChoice("total"),
+		generatedChoice("note"),
 		withFallback("#form/copied_total"),
 	]) {
 		expect(text(source), source).toEqual([]);
@@ -409,6 +423,103 @@ it("checks what a generated Save to Case property holds even when copied", () =>
 				{ code: "incompatible-values" },
 			]);
 	}
+});
+
+it("distinguishes a trimmed generated Save to Case rename from a raw number", () => {
+	const rename = (raw: boolean) => {
+		const doc = selectionDoc();
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			...saveAmount,
+			writes: [
+				{
+					property: "total",
+					value: { kind: "call", fn: "number", args: [read(NOTE)] },
+				},
+			],
+			rename: total,
+			placement: {
+				kind: "save-to-case",
+				path: ["save_amount"],
+				...(raw && { rawRename: true as const, noRenameGuard: true as const }),
+			},
+		});
+		return selectionCondition(doc)(generatedChoice("case_name"));
+	};
+	expect(rename(false)).toEqual([]);
+	expect(rename(true)).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+it("accepts a formatted generated Save to Case datetime and refuses a raw date", () => {
+	const instant = testUuid("observed-at");
+	const day = testUuid("day");
+	const doc = selectionDoc(
+		f({ uuid: instant, kind: "datetime", id: "observed_at" }),
+		f({ uuid: day, kind: "date", id: "day" }),
+	);
+	doc.forms[FORM].caseOperations?.splice(-1, 0, {
+		...saveAmount,
+		writes: [
+			{ property: "observed_at", value: read(instant) },
+			{ property: "day", value: read(day) },
+		],
+	});
+	const check = selectionCondition(doc);
+	expect(check(generatedChoice("observed_at"))).toEqual([]);
+	expect(check(generatedChoice("day"))).toMatchObject([
+		{ code: "incompatible-values" },
+	]);
+});
+
+// Cycle detection runs separately. Type inference must still terminate.
+function calculationType(doc: BlueprintDoc, slot: ExpressionSlotRef) {
+	const context = slotContext(doc, slot, new Map());
+	const value = expressionSlotValue(doc, slot);
+	if (!context || !value) throw new Error("Missing calculation.");
+	return checkExpression(value, context).type;
+}
+
+it("finishes typing a generated Save to Case write that tests its own selection", () => {
+	const value = concat(
+		term(literal("x")),
+		ifExpr(
+			{
+				kind: "multi-select-contains",
+				property: total,
+				values: [literal("1")],
+				quantifier: "any",
+			},
+			term(literal("a")),
+			term(literal("b")),
+		),
+	);
+	const doc = selectionDoc();
+	doc.forms[FORM].caseOperations?.splice(-1, 0, {
+		...saveAmount,
+		writes: [{ property: "total", value }],
+	});
+	expect(
+		calculationType(doc, {
+			entity: "form",
+			uuid: FORM,
+			slot: "case_operation_write_value",
+			member: { operationUuid: saveAmount.uuid, property: "total" },
+		}),
+	).toMatchObject({ data: "text", held: "string" });
+});
+
+it("finishes checking a Hidden Value that tests its own selection", () => {
+	const uuid = testUuid("self-selection");
+	const doc = selectionDoc(
+		f({
+			kind: "hidden",
+			uuid,
+			id: "x",
+			calculate: "concat('', selected(#form/x, 'red'))",
+		}),
+	);
+	expect(
+		calculationType(doc, { entity: "field", uuid, slot: "calculate" }),
+	).toMatchObject({ data: "text", held: "string" });
 });
 
 it("reads a guarded generated Save to Case external ID as text and a raw number as numeric", () => {
