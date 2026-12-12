@@ -1094,6 +1094,45 @@ interface FormBracketCandidate extends FormReadCoordinates {
 /** A several-case row tests the XPath string of its source and writes
  * that source directly. Only a regular Save to Case block wraps a fixed
  * column in replace() before the leaf is calculated. */
+function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
+	return (
+		!step.blankSavesNothing &&
+		writesFixedTextColumn(write) &&
+		write.nativeScalar !== "raw"
+	);
+}
+
+/** Match the replace() calls on the corresponding Save to Case binds. */
+function guardedFacet(
+	step: ProgramStep,
+	facet: "name" | "rename" | "owner" | "laterOwner",
+) {
+	if (step.physicalPlacement?.kind !== "save-to-case") return false;
+	const { operation } = step;
+	const placement =
+		operation.placement?.kind === "save-to-case"
+			? operation.placement
+			: undefined;
+	switch (facet) {
+		case "name":
+			return (
+				!(operation.action === "create" && operation.keepNameText) &&
+				!placement?.createScalars?.rawName
+			);
+		case "rename":
+			return !placement?.rawRename;
+		case "owner":
+			return operation.action === "create"
+				? !placement?.createScalars?.rawOwner
+				: !placement?.nativeOwnerUpdate?.raw;
+		case "laterOwner":
+			return (
+				!operation.ownerAfterCreate?.keepOwnerTextAfterWrites &&
+				!operation.ownerAfterCreate?.nativeUpdate?.raw
+			);
+	}
+}
+
 function propertyNumberCalculation(
 	program: CaseOperationProgram | undefined,
 	step: ProgramStep,
@@ -1105,10 +1144,7 @@ function propertyNumberCalculation(
 	if (!calculation) return;
 	return {
 		calculate: calculation.calculate,
-		trimmed:
-			!step.blankSavesNothing &&
-			writesFixedTextColumn(write) &&
-			write.nativeScalar !== "raw",
+		trimmed: fixedTextGuard(step, write),
 	};
 }
 
@@ -1130,6 +1166,8 @@ interface EvalRequest {
 	readonly savedAsText?: true;
 	/** A property calculation, including when a later block reads it. */
 	readonly numberCalculation?: ReturnType<typeof propertyNumberCalculation>;
+	/** Keep both readings when another bind can still read the result. */
+	readonly generatedReading?: "binding" | "xpathString";
 	readonly keepsCaseLeaf?: boolean;
 	readonly dateTimeBinding?: true;
 }
@@ -1445,7 +1483,12 @@ async function evaluateBatch(
 		}
 		const record = row as Record<string, unknown>;
 		for (let offset = 0; offset < chunk.length; offset++) {
-			results[start + offset] = record[`e${offset}`];
+			const result = record[`e${offset}`];
+			const reading = chunk[offset].generatedReading;
+			results[start + offset] =
+				isFormNodeBinding(result) && reading !== "binding"
+					? result[reading ?? "submitted"]
+					: result;
 		}
 	}
 	return results;
@@ -1634,6 +1677,7 @@ function writeDataType(
  * `{ caseLeaf }` (`compileExpression.ts::compileCaseCopyWrite`); its text is
  * the leaf's. */
 function evaluatedText(value: unknown): string {
+	if (isFormNodeBinding(value)) return value.submitted;
 	if (value === null || value === undefined) return "";
 	if (value instanceof Date) return value.toISOString();
 	if (Array.isArray(value)) return value.map(String).join(" ");
@@ -3305,8 +3349,7 @@ function generatedFormNodeBindings(
 					? [task.changed.target]
 					: []),
 			]);
-			const valueBindings = resolved(values);
-			const valuesRead = await evaluate(values, valueBindings);
+			const valuesRead = await evaluate(values, resolved(values));
 			let valueIndex = 0;
 			for (const [key, task] of visible) {
 				const raw = valuesRead[valueIndex++];
@@ -3351,26 +3394,29 @@ function generatedFormNodeBindings(
 				// A direct copy wraps the value again. string() reads the
 				// Double after Recalculate.wrapData rounded an almost-integral
 				// value. A blank stays present and a trim guard wrote text.
-				let xpathString = value;
-				const source = task.value.expression;
-				if (task.value.numberCalculation?.trimmed === false && value !== "")
-					xpathString = xpathToString(Number(value));
-				else if (
-					!task.trimmed &&
-					source?.kind === "term" &&
-					source.term.kind === "form-node"
-				) {
-					const copy = valueBindings
-						.get(task.value)
-						?.get(formNodeReadKey(source.term))?.[0];
-					if (copy?.submitted === value) xpathString = copy.xpathString;
-				}
+				const xpathString =
+					task.value.numberCalculation?.trimmed === false && value !== ""
+						? xpathToString(Number(value))
+						: isFormNodeBinding(raw) && raw.submitted === value
+							? raw.xpathString
+							: value;
 				done.set(key, { submitted: value, xpathString });
 			}
 			for (const [key] of tasks) pending.delete(key);
 		}
 		return resolved(requests);
 	};
+}
+
+function isFormNodeBinding(value: unknown): value is FormNodeBinding {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		"submitted" in value &&
+		typeof value.submitted === "string" &&
+		"xpathString" in value &&
+		typeof value.xpathString === "string"
+	);
 }
 
 function generatedCaseLeaf(
@@ -3433,10 +3479,7 @@ function generatedCaseLeaf(
 	let linkTargetType: string | undefined;
 	if (facet.role === "case-name") {
 		expression = operation.name;
-		trimmed =
-			physicalPlacement?.kind === "save-to-case" &&
-			(!create || !operation.keepNameText) &&
-			!placement?.createScalars?.rawName;
+		trimmed = guardedFacet(producer.envelope, "name");
 	} else if (facet.role === "case-type") {
 		expression =
 			operation.typeExpression ??
@@ -3477,9 +3520,7 @@ function generatedCaseLeaf(
 			physicalPlacement?.kind === "save-to-case"
 				? operation.ownerCondition
 				: undefined;
-		trimmed =
-			physicalPlacement?.kind === "save-to-case" &&
-			!placement?.createScalars?.rawOwner;
+		trimmed = guardedFacet(producer.envelope, "owner");
 	} else if (
 		facet.role === "link" ||
 		facet.role === "link-type" ||
@@ -3521,7 +3562,7 @@ function generatedCaseLeaf(
 	) {
 		expression = operation.rename;
 		condition = operation.renameCondition;
-		trimmed = !placement?.rawRename;
+		trimmed = guardedFacet(producer.envelope, "rename");
 		requiresAnswer = placement?.renameRequiresPresentAnswer === true;
 		if (operation.renameOnlyIfChanged) changedProperty = "case_name";
 	} else if (update && facet.name === "case_type") {
@@ -3539,7 +3580,7 @@ function generatedCaseLeaf(
 			(create
 				? operation.ownerAfterCreate?.condition
 				: operation.ownerCondition) ?? condition;
-		trimmed = !placement?.nativeOwnerUpdate?.raw;
+		trimmed = guardedFacet(producer.envelope, create ? "laterOwner" : "owner");
 		requiresAnswer =
 			placement?.nativeOwnerUpdate?.requiresPresentAnswer === true;
 	}
@@ -3575,6 +3616,7 @@ function generatedCaseLeaf(
 		value: {
 			...request,
 			expression,
+			generatedReading: trimmed ? "xpathString" : "binding",
 			numberCalculation:
 				write && expression === write.value
 					? propertyNumberCalculation(args.operations, producer.envelope, write)
@@ -4186,6 +4228,7 @@ async function resolveOperationProgram(
 			predicate?: DomainExpression;
 			savedAsText?: true;
 			numberCalculation?: EvalRequest["numberCalculation"];
+			generatedReading?: EvalRequest["generatedReading"];
 			keepsCaseLeaf?: boolean;
 			dateTimeBinding?: true;
 		},
@@ -4194,6 +4237,13 @@ async function resolveOperationProgram(
 		const operation = instances[instance].envelope.operation;
 		valueRequests.push({
 			instance,
+			...((kind === "name" ||
+				kind === "rename" ||
+				kind === "owner" ||
+				kind === "laterOwner") &&
+				guardedFacet(instances[instance].envelope, kind) && {
+					generatedReading: "xpathString" as const,
+				}),
 			...content,
 			operationUuid: operation.uuid,
 			operationId: operation.id,
@@ -4277,6 +4327,9 @@ async function resolveOperationProgram(
 				index,
 				{ write: writeIndex },
 				{
+					generatedReading: fixedTextGuard(instance.envelope, write)
+						? "xpathString"
+						: undefined,
 					numberCalculation:
 						captureLink === undefined
 							? propertyNumberCalculation(program, instance.envelope, write)

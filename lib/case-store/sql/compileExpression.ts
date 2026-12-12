@@ -146,7 +146,6 @@ import {
 	compileBoundValue,
 	compileCaseInstanceLeaf,
 	compileChosenCaseProperty,
-	compileFormNode,
 	compileRestoredCaseLeaf,
 	compileStoredText,
 	compileTerm,
@@ -653,12 +652,7 @@ export function compileExpression(
 						),
 						eb.val(""),
 					);
-				if (caseLeaf !== undefined)
-					return eb.fn.coalesce(
-						compileFormNode(caseLeaf, ctx, "xpathString"),
-						eb.val(""),
-					);
-				const answer = submittedAnswerOperand(expr);
+				const answer = caseLeaf ?? submittedAnswerOperand(expr);
 				if (answer !== undefined)
 					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
 				const value = expr.args[0];
@@ -2102,6 +2096,8 @@ export function compileSubmissionValue(
 	savedAsText: boolean,
 	keepsCaseLeaf = false,
 ): AliasableExpression<unknown> {
+	const generated = generatedNumberCopy(expr, ctx);
+	if (generated) return generated;
 	if (keepsCaseLeaf) {
 		let mayCopyVerifiedAnswer = false;
 		if (ctx.bindings.calculatedFieldClasses !== undefined)
@@ -2192,12 +2188,28 @@ function submittedDateIsTyped(
 	return held === "date" || (typeof held === "object" && held.nodes === "date");
 }
 
+/** A bare node selected by a calculated bind keeps both spellings. Use the
+ * normal term compiler for text operations and for paths with zero or many
+ * matches, including its lazy refusal on a multi-node scalar read. */
+function generatedNumberCopy(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (expr.kind !== "term" || expr.term.kind !== "form-node") return;
+	const nodes = ctx.bindings.formNodes?.get(formNodeReadKey(expr.term));
+	if (nodes?.length !== 1 || nodes[0].submitted === nodes[0].xpathString)
+		return;
+	return sql`${JSON.stringify(nodes[0])}::jsonb`;
+}
+
 /** A branch's runtime type controls its lexical output. Project compatible
  * JSON scalars in SQL so a number, a day, and text can share one CASE. */
 function compileSubmittedBranch(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const generated = generatedNumberCopy(expr, ctx);
+	if (generated) return generated;
 	switch (expr.kind) {
 		case "if":
 			return compileIf(
@@ -3176,7 +3188,7 @@ function compileCoalesce(
 			? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
 				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
 			: branch === compileCaseCopyWrite
-				? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
+				? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf', ${value}->>'submitted', '') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
 				: branch === compileSubmittedBranch
 					? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
 					: branch === compileCaseUtf16
