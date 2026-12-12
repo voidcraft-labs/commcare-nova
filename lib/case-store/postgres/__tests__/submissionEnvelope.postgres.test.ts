@@ -1791,64 +1791,170 @@ describe("ordered selected-case batches", () => {
 		}
 	});
 
-	// A write whose condition is false is no write: a device neither computes
-	// its value nor saves it, so a value that would fail is never run, and a
-	// several-case form whose only writes are skipped changes no selected case
-	// (CommCare HQ writes a shared answer only where it is saved). Plausible
-	// failures: the skipped value evaluated anyway (the submission fails on
-	// `count-selected(5)`), and the skipped value counted as saved, which
-	// marks every selected case changed.
-	it.each([
-		["a skipped value that would fail", true],
-		["only skipped writes", false],
-	] as const)("changes no selected case for %s", async (_name, failing) => {
-		const store = makeStore();
-		await seedPatient(store, SESSION_CASE_ID, "Alice", { notes: "alice" });
-		await seedPatient(store, SECOND_SESSION_CASE_ID, "Bob", { notes: "bob" });
-		const before = new Map(
-			(
-				await store.query({
-					reading: SEARCH_READING,
-					appId: APP_ID,
-					caseType: "patient",
-					caseIds: [SESSION_CASE_ID, SECOND_SESSION_CASE_ID],
-				})
-			).map((row) => [row.case_id, row]),
-		);
-		const never = eq(literal("same"), literal("different"));
-		const failingValue: DomainExpression = {
+	describe("shared write conditions", () => {
+		const caseIds = [SECOND_SESSION_CASE_ID, SESSION_CASE_ID];
+		const priorTime = new Date("2025-01-01T00:00:00Z");
+		const skippedNote = {
+			property: "notes",
+			value: term(literal("written")),
+			condition: eq(literal("same"), literal("different")),
+		};
+		const invalidCount: DomainExpression = {
 			kind: "call",
 			fn: "count-selected",
 			args: [term(literal(5))],
 		};
-		await submit(store, {
-			appId: APP_ID,
-			ordinary: {
-				kind: "followup",
-				caseIds: [SECOND_SESSION_CASE_ID, SESSION_CASE_ID],
-				selection: { kind: "multiple", maximum: 2 },
-				caseType: "patient",
-			},
-			operations: {
-				...ownProgram("followup", [
-					ownOp({
-						writes: [
-							{
-								property: "notes",
-								value: term(literal("written")),
-								condition: never,
-							},
-							...(failing
-								? [{ property: "age", value: failingValue, condition: never }]
-								: []),
-						],
-					}),
-				]),
-				sessionCaseIds: [SECOND_SESSION_CASE_ID, SESSION_CASE_ID],
-			},
+
+		async function sharedBatch() {
+			const store = makeStore();
+			for (const caseId of caseIds)
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: caseId,
+						case_type: "patient",
+						case_name: caseId,
+						status: "open",
+						opened_on: priorTime,
+						modified_on: priorTime,
+						properties: { notes: caseId, age: 42 },
+					},
+				});
+			const read = async () => {
+				const rows = await store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "patient",
+					caseIds,
+				});
+				return new Map(rows.map((row) => [row.case_id, row]));
+			};
+			const apply = (own: Partial<OwnCaseOperation>, answer = "") =>
+				submit(store, {
+					appId: APP_ID,
+					ordinary: {
+						kind: "followup",
+						caseIds,
+						selection: { kind: "multiple", maximum: 2 },
+						caseType: "patient",
+					},
+					operations: {
+						...ownProgram("followup", [ownOp(own)], {
+							formFields: [[KEY_FIELD, answer]],
+						}),
+						sessionCaseIds: caseIds,
+					},
+				});
+			const before = await read();
+			expect(before.size).toBe(caseIds.length);
+			const expectRollback = async (
+				attempt: Promise<unknown>,
+				slot: string,
+			) => {
+				expect(await rejection(attempt)).toMatchObject({
+					cause: { code: "22023" },
+					rejection: {
+						kind: "expression",
+						reason: "invalid-value",
+						operationUuid: OWN_UUID,
+						slot,
+					},
+				});
+				expect(await read()).toEqual(before);
+				const receipts =
+					await sql`SELECT 1 FROM form_submission_intents WHERE app_id = ${APP_ID}`.execute(
+						dbHandle.db,
+					);
+				expect(receipts.rows).toEqual([]);
+			};
+			return { apply, read, before, expectRollback };
+		}
+
+		it("stamps both selected cases only when a skipped write has a present source", async () => {
+			const { apply, read, before } = await sharedBatch();
+			await apply({ writes: [{ ...skippedNote, value: term(literal("")) }] });
+			expect(await read()).toEqual(before);
+
+			// A present group submits <update/> even when no leaf is relevant.
+			const result = await apply({ writes: [skippedNote] });
+			const after = await read();
+			for (const caseId of caseIds) {
+				const row = after.get(caseId);
+				expect(row?.modified_on?.getTime()).toBeGreaterThan(
+					priorTime.getTime(),
+				);
+				// HQ fills in a missing opening worker on any submitted block.
+				expect(row).toEqual({
+					...before.get(caseId),
+					opened_by: ACTOR,
+					modified_on: row?.modified_on,
+				});
+				const device = result.caseDatabasePatch?.rows.find(
+					(item) => item.case_id === caseId,
+				);
+				expect(device?.modified_on).toEqual(row?.modified_on);
+				expect(device?.properties).toEqual(row?.properties);
+			}
 		});
-		for (const caseId of [SESSION_CASE_ID, SECOND_SESSION_CASE_ID])
-			expect(await patientRow(store, caseId)).toEqual(before.get(caseId));
+
+		// The first source satisfies the group's OR. A link removes that
+		// test entirely. Either way the second row tests its own source
+		// before its false condition, and XPathCountSelectedFunc rejects 5.
+		it.each([false, true])(
+			"rolls back a failing shared source despite a false write condition (link %s)",
+			async (linked) => {
+				const { apply, expectRollback } = await sharedBatch();
+				await expectRollback(
+					apply({
+						writes: [
+							skippedNote,
+							{
+								property: "age",
+								value: invalidCount,
+								condition: skippedNote.condition,
+							},
+						],
+						links: linked
+							? [
+									{
+										identifier: "parent",
+										targetType: "patient_v2",
+										target: null,
+										relationship: "child",
+									},
+								]
+							: undefined,
+					}),
+					"property: age",
+				);
+			},
+		);
+
+		it("short-circuits a failing write condition only for a blank shared source", async () => {
+			const { apply, read, before, expectRollback } = await sharedBatch();
+			// Keep the group present so only the blank row can skip its test.
+			const writes = [
+				skippedNote,
+				{
+					property: "copy",
+					value: term(formField(KEY_FIELD)),
+					condition: eq(invalidCount, literal(1)),
+				},
+			];
+			await expectRollback(
+				apply({ writes }, "present"),
+				"write condition: copy",
+			);
+			await apply({ writes }, "");
+			const after = await read();
+			for (const caseId of caseIds) {
+				const row = after.get(caseId);
+				expect(row?.modified_on?.getTime()).toBeGreaterThan(
+					priorTime.getTime(),
+				);
+				expect(row?.properties).toEqual(before.get(caseId)?.properties);
+			}
+		});
 	});
 
 	it("evaluates a case write against the dates in the continuing device's signed case data", async () => {
