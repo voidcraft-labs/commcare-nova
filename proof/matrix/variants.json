@@ -48548,6 +48548,54 @@
 		}
 	},
 	{
+		"id": "hq-search/worker-group-choices-with-an-editor-table",
+		"base": "hq-search",
+		"entry": "case-search/queried-search-choice-rows",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5/itemset",
+			"value": {
+				"doc_type": "Itemset",
+				"instance_id": "item-list:districts",
+				"nodeset": "instance('groups')/groups/group",
+				"label": "name",
+				"value": "@id",
+				"sort": "name"
+			}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/5/options/rows",
+				"value": { "kind": "worker-groups", "where": [] }
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/5/options/rowLabel",
+				"value": {
+					"kind": "term",
+					"term": { "kind": "worker-group-field", "field": "name" }
+				}
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/5/options/rowValue",
+				"value": {
+					"kind": "term",
+					"term": { "kind": "worker-group-field", "field": "id" }
+				}
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/5/options/rowSort",
+				"value": {
+					"kind": "term",
+					"term": { "kind": "worker-group-field", "field": "name" }
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-search/choices-lookup-rows-are-a-wildcard",
 		"base": "hq-search",
 		"entry": "case-search/queried-search-choice-rows",

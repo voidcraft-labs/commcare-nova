@@ -174,7 +174,7 @@ def test_search_choices_keep_closed_names_in_the_workers_restore(hq, editor_driv
 
 def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_name, *, evidence=None,
                       expected_finding=None, review_prompt=None, detail_tab=None, review_detail_language=False,
-                      review_case_column=None):
+                      review_case_column=None, edit_choice_in_hq=None):
     from corehq import privileges
 
     from proof.hq import redis as hq_redis
@@ -330,8 +330,11 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         previous = {key: value for key, value in adopted["held"][0]["found"].items()
                     if key not in {"fieldParent", "refIndex"}}
         updated_label = "District edited in HQ"
-        ops.set_json(authoring, app_id, f"/modules/{menu_index}/search_config/properties/{position}/label/en",
-                     updated_label)
+        if edit_choice_in_hq is None:
+            ops.set_json(authoring, app_id, f"/modules/{menu_index}/search_config/properties/{position}/label/en",
+                         updated_label)
+        else:
+            edit_choice_in_hq()
         reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
         assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
         [incoming] = retain.run_bundle([{
@@ -347,9 +350,15 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
             [choice] = [field for field in current["caseListConfig"]["searchInputs"] if field["name"] == review_prompt]
             return choice
 
-        assert prompt(target) == {**prompt(previous), "label": updated_label}
         if evidence is not None:
             evidence("queried-search-later-hq-review", incoming["review"])
+        if edit_choice_in_hq is None:
+            assert prompt(target) == {**prompt(previous), "label": updated_label}
+        else:
+            [source] = [field for field in doc["modules"][menu_uuid]["caseListConfig"]["searchInputs"]
+                        if field["name"] == review_prompt]
+            assert source["options"] == prompt(previous)["options"]
+            return prompt(previous), prompt(target)
 
 
 @pytest.mark.parametrize(("typed", "filtered", "value_path"), [
@@ -758,7 +767,7 @@ def test_search_itemset_over_lookup_nodes(
     "current-answer-path", "legacy-answer-path", "lookup-root-wildcard",
     "lookup-row-wildcard", "lookup-value-wildcard", "search-input-collection",
     "search-input-filtered-rows", "search-input-wildcard-rows",
-    "no-editor-source-lookup-path", "no-editor-source-answer-path",
+    "no-editor-source-lookup-path", "no-editor-source-answer-path", "no-editor-source-group-path",
     "search-input-named-inline", "search-input-wrong-instance",
     "search-input-first-position", "search-input-tied-sort",
     "nested-translation-label",
@@ -772,8 +781,9 @@ def test_search_choice_paths_share_the_devices_instances(
 ):
     from proof.formplayer.test_parent_path_search import workbook
 
-    row, = [variant for variant in load_variants()
-            if variant.id == "hq-search/choices-read-from-a-child-of-the-editor-itemset"]
+    variant_id = ("hq-search/choices-from-the-worker-groups" if scenario == "no-editor-source-group-path"
+                  else "hq-search/choices-read-from-a-child-of-the-editor-itemset")
+    row, = [variant for variant in load_variants() if variant.id == variant_id]
     source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
     source["cloudcare_enabled"] = True
     writes_case = scenario == "search-choice-case-write"
@@ -804,7 +814,10 @@ def test_search_choice_paths_share_the_devices_instances(
         itemset["nodeset"] = "instance('item-list:districts')/*/districts"
     if scenario in {"lookup-row-wildcard", "search-choice-case-write"}:
         itemset["nodeset"] = "instance('item-list:districts')/districts_list/*"
-    if scenario.startswith("no-editor-source-"):
+    if scenario == "no-editor-source-group-path":
+        itemset = dict(prompt["itemset"])
+        assert "instance_id" not in itemset
+    elif scenario.startswith("no-editor-source-"):
         del itemset["instance_id"]
         if scenario == "no-editor-source-lookup-path":
             itemset["nodeset"] = "instance('item-list:districts')/districts_list/*"
@@ -915,6 +928,11 @@ def test_search_choice_paths_share_the_devices_instances(
             evidence("choice-path-without-editor-source", {
                 "failure": str(failure.value), "stored": module.search_config.properties[5].itemset.to_json(),
             })
+            if scenario == "no-editor-source-group-path":
+                stored = operations.held_app(unit, app_id).modules[0].search_config.properties[5].itemset
+                assert stored.to_json() == itemset
+                _republish_search(unit, editor_driver, app_id, module, 0, "Clients by group", evidence=evidence,
+                                  expected_finding=(row.entry, "district"))
             return
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
