@@ -795,6 +795,42 @@ def _retained_variant_sources(root, row, monkeypatch):
     return base, variant
 
 
+@pytest.mark.parametrize("control", [None, "same-kind", "other-case", "other-property"])
+def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, control):
+    """One changed answer or target must stop the two forms from proving the mixed pair."""
+    root = Path(__file__).resolve().parents[1]
+    variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"
+    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
+    base, variant = _retained_variant_sources(root, row, monkeypatch)
+    if control:
+        filename = variant["modules"][0]["forms"][1]["unique_id"] + ".xml"
+        xml = etree.fromstring(variant["_attachments"][filename].encode())
+        path = "/data/nova_operations/opened/case"
+        if control == "same-kind":
+            [answer] = xml.xpath("//*[@nodeset='/data/members']")
+            answer.set("type", "xsd:string")
+        elif control == "other-case":
+            [target] = xml.xpath("//*[@nodeset=$path]", path=f"{path}/@case_id")
+            target.set("calculate", "'other'")
+        else:
+            [leaf] = xml.xpath("//*[local-name()='date_opened']")
+            leaf.tag = "{http://commcarehq.org/case/transaction/v2}visit_day"
+            [binding] = xml.xpath("//*[@nodeset=$path]", path=f"{path}/update/date_opened")
+            binding.set("nodeset", f"{path}/update/visit_day")
+        variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
+
+    entry = row["entry"]
+    uses, differences = parity.variant_differences(base, variant, [], [entry])
+    if control:
+        assert uses == differences == []
+        return
+    assert sorted(one.use.artifact for one in uses) == ["form:0.1", "form:0.2"]
+    assert _whats(differences) == ["unclaimed", "unclaimed"]
+    claims = [parity.Record(one.use.artifact, one.use.where, one.use.key, entry, "held") for one in uses]
+    assert parity.join(uses, claims) == []
+    assert _whats(parity.join(uses, claims[:1])) == ["unclaimed"]
+
+
 @pytest.mark.parametrize("control", [
     None, "type", "constraint", "relevant", "retype", "wrapper", "block", "select", "untyped-numeric", "relative-int",
 ])

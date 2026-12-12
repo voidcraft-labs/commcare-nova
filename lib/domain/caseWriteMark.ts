@@ -80,8 +80,8 @@ export function slotTypeErrors(
  * recorded opening day only by marking it (`CaseOperationWrite.reservedName`):
  * unmarked, the write would be refused, either because its question's kind
  * gives no day (`validator/rules/fieldKindMatchesPropertyType.ts`) or
- * because its value is no day where the marked slot takes any value
- * (`expression/context.ts::slotContext`, `savedScalar`). A case change of
+ * because its value is no day where the marked slot takes a submitted scalar
+ * (`expression/context.ts::slotContext`, `savedMetadata`). A case change of
  * Nova's own saves a day there, so a write Nova's emission prints reads back
  * unmarked, and the mark stands exactly where CommCare HQ's form builder
  * saved what Nova's own authoring doesn't. Only a direct Hidden Value can

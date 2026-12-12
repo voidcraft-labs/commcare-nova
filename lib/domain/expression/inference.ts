@@ -77,6 +77,7 @@ import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
 import { proseText } from "../prose";
 import {
 	CASE_LOCATION_PROPERTY,
+	CASE_OPENED_DAY_PROPERTY,
 	isSavedCaseMetadataWrite,
 	isStandardCaseListProperty,
 	isWritableStandardCaseProperty,
@@ -1412,11 +1413,15 @@ class Inference {
 		caseTypes: readonly CaseType[],
 		hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>,
 	): CasePropertyDataType | undefined {
-		const destination = caseTypes
-			.find((caseType) => caseType.name === write.caseType)
-			?.properties.find(
-				(property) => property.name === write.property,
-			)?.data_type;
+		// An opening-day slot accepts a day, including ISO-formatted
+		// text. A later reader sees datetime metadata.
+		const destination =
+			write.property === CASE_OPENED_DAY_PROPERTY
+				? "date"
+				: caseTypes
+						.find((caseType) => caseType.name === write.caseType)
+						?.properties.find((property) => property.name === write.property)
+						?.data_type;
 		const context = recordQueryContext({
 			caseTypes,
 			currentCaseType: write.currentCaseType,
@@ -1595,7 +1600,10 @@ class Inference {
 				});
 				return;
 			}
-			if (declared === undefined && isStandardCaseListProperty(property)) {
+			if (
+				(declared === undefined || property === CASE_OPENED_DAY_PROPERTY) &&
+				isStandardCaseListProperty(property)
+			) {
 				result.set(key, {
 					type: STANDARD_CASE_LIST_PROPERTY_DATA_TYPES[property],
 					origin: { kind: "standard" },
@@ -1810,7 +1818,14 @@ class Inference {
 				types = new Set();
 				byProperty.set(property, types);
 			}
-			if (type !== undefined) types.add(type);
+			// A question or Hidden Value accepted as the source of an
+			// opening day agrees with the other writers on the day slot.
+			if (type !== undefined)
+				types.add(
+					property === CASE_OPENED_DAY_PROPERTY && type === "datetime"
+						? "date"
+						: type,
+				);
 		};
 		for (const writer of this.fieldWriters) {
 			if (

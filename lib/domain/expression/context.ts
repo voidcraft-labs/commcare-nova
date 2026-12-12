@@ -1407,10 +1407,9 @@ export function slotContext(
 			// (`CaseOperationWrite.reservedName`). The mark is the document's own
 			// fact, so a publish recording where the change is kept leaves the
 			// slot as it was.
-			const savedScalar =
-				write !== undefined &&
-				((savedNameLeaf && write.reservedName === true) ||
-					isSavedCaseMetadataWrite(write));
+			const savedScalar = savedNameLeaf && write?.reservedName === true;
+			const savedMetadata =
+				write !== undefined && isSavedCaseMetadataWrite(write);
 			if (facetText || savedNameLeaf) destinations.add("text");
 			else if (openingDate) destinations.add("date");
 			else if (destinationTypes === undefined && calculatesType)
@@ -1478,7 +1477,8 @@ export function slotContext(
 								? { kind: "value" }
 								: {
 										kind: "assignment",
-										destinations: [...destinations],
+										destinations: savedMetadata ? [] : [...destinations],
+										...(savedMetadata && { submittedText: true as const }),
 										...(facetText && {
 											identifierText: true as const,
 										}),

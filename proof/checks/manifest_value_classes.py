@@ -14658,6 +14658,39 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     return name, declared
 
 
+def selected_case_opening_writer(use):
+    """A Basic follow-up saves one question straight to the selected case's opening date.
+    Return the selected type and the question's bind type, independently of Nova's case catalog."""
+    form, block = _form_element(use)
+    if form is None or form.app_form is None or form.save_to_case != (block,):
+        return None
+    app, source = form.app_form
+    menu = app.module_of(source)
+    if (menu is None or menu.get("doc_type") != "Module" or source.get("doc_type") != "Form"
+            or source.get("requires") != "case" or not menu.get("case_type")
+            or ((menu.get("case_details") or {}).get("short") or {}).get("multi_select")
+            or block.get(f"{{{VELLUM}}}case_type") != menu["case_type"] or form.in_repeat(form.paths[block])):
+        return None
+    case = block.find(f"{{{CASE}}}case")
+    if case is None or [_local(child) for child in _children(case)] != ["update"]:
+        return None
+    path = form.paths[block]
+    target = form.bind(f"{path}/case/@case_id")
+    selected = expression_tree("instance('commcaresession')/session/data/case_id")
+    if target is None or selected is None or expression_tree(target.get("calculate") or "") != selected:
+        return None
+    update = case.find(f"{{{CASE}}}update")
+    if update is None or [row.tag for row in _children(update)] != [f"{{{CASE}}}date_opened"]:
+        return None
+    leaf = form.bind(f"{path}/case/update/date_opened")
+    if leaf is None or {"type", "constraint", "relevant"}.intersection(leaf.attrib):
+        return None
+    answer = _one_save_to_case_write(form, block, case)
+    if answer and answer[1] in ("int", "string"):
+        return menu["case_type"], answer[1]
+    return None
+
+
 def worker_record_save_to_case_shape(use):
     """An update-only worker block targeting the record selected from the case database: ``"condition"`` at the
     root under its own condition, ``"repeat"`` in the rows of one repeat and ``"nested"`` in the rows of a repeat

@@ -1539,7 +1539,11 @@ describe("engine → builder → executor acceptance", () => {
 						{
 							property: "last_modified",
 							reservedName: true,
-							value: term(literal("Roster updated")),
+							value: ifExpr(
+								{ kind: "is-blank", left: term(formField(note)) },
+								term(literal(42)),
+								term(literal("Roster updated")),
+							),
 						},
 						{ property: "op_status", value: term(literal("Reviewed")) },
 					],
@@ -1624,9 +1628,10 @@ describe("engine → builder → executor acceptance", () => {
 			expect(saved?.case_name).toBe(answer);
 			expect(saved?.case_id).toBe(SESSION_CASE);
 			expect(saved?.status).toBe("open");
+			const submitted = answer === "" ? "42" : "Roster updated";
 			expect(saved?.saved_case_properties).toEqual({
 				status: answer,
-				last_modified: "Roster updated",
+				last_modified: submitted,
 			});
 			expect(saved?.properties).toEqual({
 				closed: answer,
@@ -1639,7 +1644,7 @@ describe("engine → builder → executor acceptance", () => {
 			expect(local?.status).toBe("open");
 			expect(local?.saved_case_properties).toEqual({
 				status: answer,
-				last_modified: "Roster updated",
+				last_modified: submitted,
 			});
 			expect(local?.properties).toMatchObject({
 				case_id: "Custom id",
@@ -1657,7 +1662,7 @@ describe("engine → builder → executor acceptance", () => {
 				properties: { closed: answer, op_status: "Reviewed" },
 				saved_case_properties: {
 					status: answer,
-					last_modified: "Roster updated",
+					last_modified: submitted,
 				},
 			});
 

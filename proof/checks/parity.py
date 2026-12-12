@@ -118,6 +118,7 @@ from proof.checks.manifest_value_classes import (
     save_to_case_conditionally_replaces_text_with_date,
     save_to_case_calculated_create_type,
     save_to_case_write_with_old_editor_type,
+    selected_case_opening_writer,
     a_direct_write_to_an_earlier_create_keeps_its_saved_type_label,
     worker_record_save_to_case_shape,
     worker_name_order_in_shared_owner_exclusion,
@@ -159,7 +160,7 @@ SEARCH_DETAIL_PROJECTIONS = {
     "menus-and-case-lists/inline-search-result-own-text-property": inline_search_result_own_text_property,
 }
 PARENT_USER_WRITE = "forms-and-case-writes/update-key-through-a-typed-user-index"
-CONDITIONAL_WORKER_UPDATE = "questions/savetocase-update-case-id-xpath"
+SAVE_TO_CASE_UPDATE = "questions/savetocase-update-case-id-xpath"
 REPEATED_WORKER_UPDATE = "questions/savetocase-inside-a-repeat"
 NESTED_WORKER_UPDATE = "questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat"
 TWO_PARENT_LINKS_PROMPT = "case-search/prompt-key-matching-two-parent-links"
@@ -1104,6 +1105,23 @@ SECONDARY_UNICODE_WRITE = "forms-and-case-writes/basic-android-secondary-case-pr
 CYRILLIC_WRITE = "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter"
 BASIC_WORKER_WRITE = "forms-and-case-writes/usercase-update-with-condition-always-or-if-read-as-always-xform"
 
+
+def _mixed_opening_dates(uses, entry):
+    """Require a claim at both Save to Case blocks when one case type gets a number and free text."""
+    by_type = {}
+    for use in uses:
+        if use.key != "vellum-markup:model/instance//*@vellum:role":
+            continue
+        writer = selected_case_opening_writer(use)
+        if writer is not None:
+            case_type, kind = writer
+            by_type.setdefault(case_type, []).append((kind, use))
+    for writes in by_type.values():
+        if {kind for kind, _ in writes} == {"int", "string"}:
+            for _, use in writes:
+                yield Decided(use, manifest_usage.HELD, (entry,))
+
+
 def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
     wanted = {
@@ -1113,13 +1131,15 @@ def _forms_variant_uses(found, held, entries):
         ORDERED_LOOKUP_COUNTS, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
-        CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, NESTED_WORKER_UPDATE, LATER_OWNER_ON_CREATE,
+        SAVE_TO_CASE_UPDATE, REPEATED_WORKER_UPDATE, NESTED_WORKER_UPDATE, LATER_OWNER_ON_CREATE,
         PASSIVE_LABEL_WRITE, EARLIER_OR_OPEN_PASSIVE_LABEL, GROUPED_PASSIVE_LABEL, REPEATED_PASSIVE_LABEL, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
         SECONDARY_UNICODE_WRITE, CYRILLIC_WRITE, BASIC_WORKER_WRITE,
     }.intersection(entries)
     if not wanted:
         return
     by_id = _entries_by_id(held)
+    if SAVE_TO_CASE_UPDATE in wanted:
+        yield from _mixed_opening_dates(found.uses, by_id[SAVE_TO_CASE_UPDATE])
     places = {(use.artifact, use.where, use.key) for use in found.uses}
     for use in found.uses:
         at = use.at
@@ -1251,12 +1271,12 @@ def _forms_variant_uses(found, held, entries):
                 and save_to_case_before_optional_own_update(use)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
             yield Decided(block, manifest_usage.HELD, (by_id[BASIC_OWN_TEXT_OVERLAP],))
-        if (wanted.intersection((CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, NESTED_WORKER_UPDATE))
+        if (wanted.intersection((SAVE_TO_CASE_UPDATE, REPEATED_WORKER_UPDATE, NESTED_WORKER_UPDATE))
                 and use.key == "vellum-markup:model/instance//*@vellum:role"):
             shape = worker_record_save_to_case_shape(use)
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
-            if shape == "condition" and CONDITIONAL_WORKER_UPDATE in wanted:
-                yield Decided(block, manifest_usage.HELD, (by_id[CONDITIONAL_WORKER_UPDATE],))
+            if shape == "condition" and SAVE_TO_CASE_UPDATE in wanted:
+                yield Decided(block, manifest_usage.HELD, (by_id[SAVE_TO_CASE_UPDATE],))
             elif shape == "repeat" and REPEATED_WORKER_UPDATE in wanted:
                 yield Decided(block, manifest_usage.HELD, (by_id[REPEATED_WORKER_UPDATE],))
             elif shape == "nested" and NESTED_WORKER_UPDATE in wanted:
@@ -1715,6 +1735,8 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CONNECTION_ATTRIBUTE,
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }
+    if decided.use.key == "vellum-markup:model/instance//*@vellum:role":
+        exact.add(SAVE_TO_CASE_UPDATE)
     if standing == manifest_usage.HELD and len(resting) == 1 and resting <= exact:
         return record.standing == "held", record.entry in resting
     if standing == manifest_usage.HELD and decided.at is not None:

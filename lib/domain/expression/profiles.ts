@@ -19,6 +19,9 @@ export type Expectation =
 	| {
 			readonly kind: "assignment";
 			readonly destinations: readonly CasePropertyDataType[];
+			/** A marked case leaf submits its scalar as text and has no
+			 * catalog type to assign to. Storage representation rules apply. */
+			readonly submittedText?: true;
 			/** A case's name, owner or id rather than a property: it takes text
 			 * and a choice alone, never the text of a number or a date
 			 * (`ruleSets.ts::isWriteAssignable`'s allowance into text). */

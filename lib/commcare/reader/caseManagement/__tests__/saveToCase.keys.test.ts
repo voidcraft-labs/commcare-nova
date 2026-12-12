@@ -34,6 +34,7 @@ import {
 	fieldCaseWriteViews,
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
+	type Uuid,
 } from "@/lib/domain";
 import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -41,7 +42,9 @@ import {
 	coalesce,
 	type Expression,
 	eq,
+	formatDate,
 	formField,
+	ifExpr,
 	literal,
 	tableLookup,
 	term,
@@ -294,8 +297,13 @@ it.each<[WrittenKind, boolean]>([
 
 // Independent changes to the same type of case. HQ lets each form choose
 // what it saves in a block, including a Hidden Value that gives no day.
-function sharedWriters(reverse: boolean) {
-	const kinds = ["int", "hidden", "text", "date"] as const;
+function sharedWriters(
+	reverse: boolean,
+	calculation?: (kind: string, answer: Uuid, name: Uuid) => Expression,
+) {
+	const kinds = calculation
+		? (["text", "date"] as const)
+		: (["int", "hidden", "text", "date"] as const);
 	const forms = kinds.map((kind) => {
 		const uuid = testUuid(`writer-${kind}`);
 		const answer = testUuid(`answer-${kind}`);
@@ -311,7 +319,10 @@ function sharedWriters(reverse: boolean) {
 				...(reverse && kind === "hidden"
 					? [{ property: "color", value: term(formField(answer)) }]
 					: []),
-				{ property: WRITTEN, value: term(formField(answer)) },
+				{
+					property: WRITTEN,
+					value: calculation?.(kind, answer, name) ?? term(formField(answer)),
+				},
 			],
 		};
 		return {
@@ -349,17 +360,88 @@ function sharedWriters(reverse: boolean) {
 	);
 }
 
+function writesTo(doc: BlueprintDoc, property: string) {
+	return exportedBody(doc, {
+		xml: (xml) => xml.replaceAll(WRITTEN, property),
+		modules: (modules) =>
+			JSON.parse(
+				JSON.stringify(modules).replaceAll(WRITTEN, property),
+			) as Record<string, unknown>[],
+	});
+}
+
+it.each([false, true])(
+	"keeps a calculated day and an ISO day as unmarked opening days (reverse %s)",
+	async (reverse) => {
+		const doc = sharedWriters(reverse, (kind) =>
+			kind === "date" ? today() : formatDate(today(), "%Y-%m-%d"),
+		);
+		let body = writesTo(doc, "date_opened");
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(await inputFor(body));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const held = result.draft.doc;
+			const writes = Object.values(held.forms)
+				.flatMap((form) => form.caseOperations ?? [])
+				.flatMap((one) => one.writes ?? []);
+			expect(writes.map(({ value }) => value.kind).sort()).toEqual([
+				"format-date",
+				"today",
+			]);
+			for (const write of writes) {
+				expect(write.property).toBe("date_opened");
+				expect(write.reservedName).toBeUndefined();
+			}
+			const photo = effectiveCaseTypes(held).find(
+				({ name }) => name === "photo",
+			);
+			expect(
+				photo?.properties.find(({ name }) => name === "date_opened")?.data_type,
+			).toBe("datetime");
+			body = exportedBody(held);
+		}
+	},
+);
+
+it.each(["status", "case_id", "last_modified"])(
+	"keeps number and text branches beside a text question saved to %s",
+	async (property) => {
+		const doc = sharedWriters(false, (kind, answer, name) =>
+			kind === "text"
+				? term(formField(answer))
+				: ifExpr(
+						eq(formField(name), literal("count")),
+						term(literal(42)),
+						term(literal("reviewed")),
+					),
+		);
+		const result = readHqApp(await inputFor(writesTo(doc, property)));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const held = result.draft.doc;
+		const writes = Object.values(held.forms)
+			.flatMap((form) => form.caseOperations ?? [])
+			.flatMap((one) => one.writes ?? []);
+		expect(writes.map(({ value }) => value.kind).sort()).toEqual([
+			"if",
+			"term",
+		]);
+		for (const write of writes)
+			expect(write).toMatchObject({ property, reservedName: true });
+		const back = readHqApp(await readBackInput(held, servedExport(held)));
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(
+			readBackDifferences(held, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	},
+);
+
 it.each(["date_opened", "last_modified", "status", "case_id"])(
 	"keeps different answers saved to %s separate from its standard read type",
 	async (property) => {
 		for (const reverse of [false, true]) {
-			const body = exportedBody(sharedWriters(reverse), {
-				xml: (xml) => xml.replaceAll(WRITTEN, property),
-				modules: (modules) =>
-					JSON.parse(
-						JSON.stringify(modules).replaceAll(WRITTEN, property),
-					) as Record<string, unknown>[],
-			});
+			const body = writesTo(sharedWriters(reverse), property);
 			const result = readHqApp(await inputFor(body));
 			if (result.kind !== "read")
 				throw new Error(JSON.stringify(result.findings));

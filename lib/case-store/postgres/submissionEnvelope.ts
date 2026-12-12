@@ -83,6 +83,7 @@ import {
 	isFacetWriteThroughIndex,
 	isLinkedRecordWritePath,
 	isParentUserWritePath,
+	isSavedCaseMetadataWrite,
 	isSavedCasePropertySharingMetadata,
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
@@ -4218,7 +4219,8 @@ async function resolveOperationProgram(
 							acceptsRetainedCaseText(
 								writeDataType(program, instance.envelope, writeIndex),
 							)),
-					...((write.untypedAnswer ||
+					...((isSavedCaseMetadataWrite(write) ||
+						write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
 							!isScalarColumnWrite(write.property) &&
 							writeDataType(program, instance.envelope, writeIndex) ===
@@ -5697,11 +5699,29 @@ async function resolveOperationProgram(
 			let preserveCaseLeaf = leaf !== undefined;
 			let value: JsonValue | undefined;
 			let deviceOpenedDate: string | null | undefined;
+			// A marked leaf receives the submitted scalar. A typed Date on
+			// that untyped leaf contributes the viewer's day. Text that
+			// resembles an instant must reach HQ's parser exactly as written.
+			const metadata = isSavedCaseMetadataWrite(write);
+			const sendsDay =
+				metadata &&
+				answerField?.link === false &&
+				(untypedClass ?? program.formFieldHeld?.get(answerField.field)) ===
+					"date";
+			const submittedScalar =
+				sendsDay && numericAnswer instanceof Date && sourceType === "datetime"
+					? instantDatetimeValue(numericAnswer.getTime(), viewerZone()).slice(
+							0,
+							10,
+						)
+					: sendsDay && typeof numericAnswer === "string"
+						? dayText(numericAnswer, viewerZone())
+						: numericAnswer;
 			if (write.property === CASE_OPENED_DAY_PROPERTY) {
 				const text =
-					evaluated instanceof Date && sourceType !== "datetime"
-						? localDayText(evaluated)
-						: submittedScalarText(numericAnswer);
+					submittedScalar instanceof Date && sourceType !== "datetime"
+						? localDayText(submittedScalar)
+						: submittedScalarText(submittedScalar);
 				const date = caseOpenedDateWrite(text);
 				if (date === undefined)
 					throw new CaptureSubmissionRejectedError(
@@ -5726,10 +5746,10 @@ async function resolveOperationProgram(
 			) {
 				value = storedText(
 					storageValueFromEvaluation(
-						numericAnswer,
+						submittedScalar,
 						copiedCaseDay
 							? "date"
-							: sourceType === "datetime" && !write.untypedAnswer
+							: sourceType === "datetime" && !metadata && !write.untypedAnswer
 								? "datetime"
 								: "text",
 						viewerZone(),
