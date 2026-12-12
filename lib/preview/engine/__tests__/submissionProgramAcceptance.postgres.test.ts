@@ -104,6 +104,7 @@ import {
 	double,
 	eq,
 	formatDate,
+	formExpressionFacts,
 	formField,
 	gt,
 	ifExpr,
@@ -301,7 +302,10 @@ async function submitMutation(
 	opening?: FormOpeningProjection,
 ) {
 	const projection = validateCaptureSubmissionProjection(mutation);
-	const built = buildCaseOperationProgramFromDoc({
+	const buildProgram = mutation.operationAnswers?.workerHistory
+		? buildCaseOperationProgramWithRuntime
+		: buildCaseOperationProgramFromDoc;
+	const built = await buildProgram({
 		device: webAppsDevice(),
 		blueprint: doc,
 		mutation,
@@ -346,6 +350,7 @@ async function recordWorkerSubmission(args: {
 	readonly caseId: string;
 	readonly entryChoices: EntrySessionInput["entryChoices"];
 	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
+	readonly answers?: Readonly<Record<string, string>>;
 }) {
 	const record = formEntryRecord(args.doc, args.form);
 	const caseData =
@@ -382,6 +387,8 @@ async function recordWorkerSubmission(args: {
 				},
 			),
 		).toBe(true);
+		for (const [path, value] of Object.entries(args.answers ?? {}))
+			expect(await controller.setValueAtAsync(path, value)).toBe(true);
 		const checked = await controller.validateAllAsync();
 		expect(checked.kind).toBe("valid");
 		const submitted = await controller.computeSubmissionMutationAsync(
@@ -468,7 +475,7 @@ async function openSignedPatientForm(
 		snapshot,
 		{ device, sessionData: entry.data },
 	);
-	return { engine, opening };
+	return { engine, opening, snapshot };
 }
 
 describe("engine → builder → executor acceptance", () => {
@@ -1712,6 +1719,104 @@ describe("engine → builder → executor acceptance", () => {
 			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
 				outcome: expected,
 			});
+		},
+	);
+
+	it.each([
+		// The choice and Boolean true both submit "1". Only the Boolean
+		// makes Core compare the other operand as a Boolean too.
+		["x", "1", "string", "no"],
+		["y", "1", "boolean", "yes"],
+		["", "0", "boolean", "no"],
+	] as const)(
+		"compares a signed mixed choice or Boolean for note %j",
+		async (note, value, calculatedClass, expected) => {
+			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+			addFixtureField(doc, formUuid, {
+				uuid: U("codes"),
+				id: "codes",
+				kind: "multi_select",
+				label: proseText("Codes"),
+				optionsSource: {
+					kind: "inline",
+					options: ["1", "other"].map((code) => ({
+						uuid: OPT(code),
+						value: code,
+						label: proseText(code),
+					})),
+				},
+			});
+			addFixtureField(doc, formUuid, {
+				uuid: U("flag"),
+				id: "flag",
+				kind: "hidden",
+				calculate: neq(formField(uuids.note), literal("")),
+			});
+			addFixtureField(doc, formUuid, {
+				uuid: U("mixed"),
+				id: "mixed",
+				kind: "hidden",
+				calculate: ifExpr(
+					eq(formField(uuids.note), literal("x")),
+					read("codes"),
+					read("flag"),
+				),
+			});
+			doc.forms[formUuid].caseOperations?.push({
+				uuid: OP_ROOT,
+				id: "compare_mixed",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "compare_mixed"],
+				},
+				writes: [
+					{
+						property: "op_status",
+						value: ifExpr(
+							eq(read("mixed"), literal("other")),
+							term(literal("yes")),
+							term(literal("no")),
+						),
+					},
+				],
+			});
+			assertAdmittedPreviewDoc(doc);
+			const fields = formExpressionFacts(doc, formUuid)?.fields;
+			expect(fields?.get(U("mixed"))?.type).toBe("multi_select");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { opening, snapshot } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form: formUuid,
+				entry: ENTRY_KEY,
+				device: webAppsDevice(),
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+					selectionUuid: uuid,
+					caseId: SESSION_CASE,
+					caseName: "Ada",
+				})),
+				heldEntryValues: opening.resolvedEntries,
+				answers: { "/data/codes": "1", "/data/note": note },
+			});
+			expect(
+				mutation.operationAnswers?.root.find(
+					(answer) => answer.fieldUuid === U("mixed"),
+				),
+			).toMatchObject({ value, calculatedClass });
+			await submitMutation(doc, store, mutation, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
+				expected,
+			);
 		},
 	);
 

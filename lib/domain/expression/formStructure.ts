@@ -74,6 +74,13 @@ export interface FormStructure extends FormBehaviorTexts {
 	readonly moduleUuid: Uuid;
 	readonly type: FormType;
 	readonly caseOperationRepeats?: ReadonlyMap<Uuid, Uuid | undefined>;
+	/** The calculation behind an update leaf, including the operation's
+	 * linked writes. A physical path carries link names, not type hints. */
+	casePropertyValue?(
+		operation: Uuid,
+		property: string,
+		via?: readonly string[],
+	): Expression | undefined;
 	readonly fields: ReadonlyMap<Uuid, FormStructureField>;
 	/** Submitted data order. Worker controls follow controlOrder where it differs. */
 	readonly fieldOrder: ReadonlyMap<Uuid, readonly Uuid[]>;
@@ -203,6 +210,17 @@ export function formStructure(
 	};
 	visit(formUuid);
 	const result: FormStructure = {
+		casePropertyValue(operation, property, via = []) {
+			const writes = form.caseOperations?.find(
+				(one) => one.uuid === operation,
+			)?.writes;
+			return writes?.find(
+				(write) =>
+					write.property === property &&
+					(write.via?.length ?? 0) === via.length &&
+					via.every((name, index) => write.via?.[index]?.identifier === name),
+			)?.value;
+		},
 		caseOperationRepeats: new Map(
 			orderedCaseOperations(form).map(({ uuid, forEach }) => [
 				uuid,

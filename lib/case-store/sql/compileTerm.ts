@@ -56,6 +56,7 @@ import { reachedPropertyType } from "@/lib/domain/columnRelation";
 import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import {
 	type RecordQueryContext,
+	recordFieldHeld,
 	recordQueryContext,
 	type SearchInputDecl,
 } from "@/lib/domain/expression/context";
@@ -421,6 +422,21 @@ export function formAnswersFor(field: FormFieldRef, bindings: TermBindings) {
 		: bindings.formFields;
 }
 
+/** A Hidden Value may inherit a choice type from one possible answer but
+ * hold a Boolean or number from the arm that ran. Its submitted spelling
+ * alone cannot distinguish that result from an option with the same code. */
+export function holdsMultipleChoices(
+	field: FormFieldRef,
+	ctx: TermCompileContext,
+) {
+	const held = recordFieldHeld(field, ctx);
+	if (held !== undefined && held !== "string") return false;
+	return (
+		ctx.formFieldTypes?.get(field.uuid) === "multi_select" ||
+		Array.isArray(formAnswersFor(field, ctx.bindings)?.get(field.uuid))
+	);
+}
+
 /** SQL has typed runtime bindings and row schemas, without an authored slot. */
 export function recordQueryContextFor(
 	ctx: TermCompileContext,
@@ -643,7 +659,7 @@ export function compileTerm(
 			// Hidden calculations retain the instance's lexical text even when
 			// their inferred answer type is multi-select. Use the canonical
 			// semantic type, not the visible question kind, at the SQL boundary.
-			if (ctx.formFieldTypes?.get(term.uuid) === "multi_select") {
+			if (holdsMultipleChoices(term, ctx)) {
 				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(

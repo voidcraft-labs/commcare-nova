@@ -59,6 +59,7 @@ const SITE = {
 			data_type: "decimal" as const,
 		},
 		{ name: "note", label: proseText("Note"), data_type: "text" as const },
+		{ name: "total", label: proseText("Total"), data_type: "text" as const },
 		{
 			name: "cut_water",
 			label: proseText("Cut water"),
@@ -296,8 +297,8 @@ describe("a read standing as a case change's condition", () => {
 });
 
 const mixed = "if(#form/note = 'x', #form/choice, #form/create_referral)";
-function selectionCondition() {
-	const doc = fixture(ALWAYS, PLAIN, ALWAYS, [
+function selectionDoc(...extraFields: FieldSpec[]) {
+	return fixture(ALWAYS, PLAIN, ALWAYS, [
 		f({
 			kind: "multi_select",
 			id: "codes",
@@ -310,7 +311,10 @@ function selectionCondition() {
 		}),
 		f({ kind: "hidden", id: "copy", calculate: "#form/choice" }),
 		f({ kind: "hidden", id: "mixed", calculate: mixed }),
+		...extraFields,
 	]);
+}
+function selectionCondition(doc = selectionDoc()) {
 	const scope = recordSlotScope(doc, CONDITION_SLOT, new Map());
 	const context = slotContext(doc, CONDITION_SLOT, new Map());
 	if (!scope || !context) throw new Error("Missing Save to Case condition.");
@@ -335,6 +339,51 @@ it("keeps a yes or no Hidden Value out of both sides of a Save to Case selection
 		expect(check(source), source).toMatchObject([
 			{ code: "incompatible-values" },
 		]);
+});
+
+it("checks what a generated Save to Case property holds even when copied", () => {
+	const operation = testUuid("save-amount");
+	const total = term({
+		kind: "form-node",
+		node: {
+			kind: "form-case-effect",
+			operation,
+			facet: { role: "property", name: "total" },
+		},
+		spelling: "absolute",
+	});
+	const withTotal = (value: Expression) => {
+		const doc = selectionDoc(
+			f({ kind: "hidden", id: "copied_total", calculate: total }),
+		);
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			uuid: operation,
+			id: "save_amount",
+			action: "update",
+			caseType: "site",
+			target: { kind: "session" },
+			writes: [
+				{ property: "total", value },
+				{ property: "note", value: total },
+			],
+		});
+		return selectionCondition(doc);
+	};
+	const text = withTotal(read(NOTE));
+	const number = withTotal({ kind: "call", fn: "number", args: [read(NOTE)] });
+	const withFallback = (fallback: string) =>
+		`selected-any(#form/codes, if(#form/note = 'yes', #form/choice, ${fallback}))`;
+	for (const source of [
+		"selected-any(#form/copied_total, '1')",
+		withFallback("case-change-property('save_amount', 'total', 'absolute')"),
+		withFallback("case-change-property('save_amount', 'note', 'absolute')"),
+		withFallback("#form/copied_total"),
+	]) {
+		expect(text(source), source).toEqual([]);
+		expect(number(source), source).toMatchObject([
+			{ code: "incompatible-values" },
+		]);
+	}
 });
 
 it("compares a whole multi-select answer by its quoted codes even through branches", () => {
