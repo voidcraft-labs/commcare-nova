@@ -126,7 +126,7 @@ function hiddenClockBody(
 	calculation: string,
 	question = false,
 	companion?: "child" | "day",
-	blankSource: boolean | "relevant" = false,
+	blankSource: boolean | "relevant" | "conditional" = false,
 ) {
 	const doc = buildDoc({
 		...(question && {
@@ -174,7 +174,12 @@ function hiddenClockBody(
 														calculate: "concat('', '')",
 														relevant: "#form/note != ''",
 													}
-												: { calculate: term(literal("")) }),
+												: {
+														calculate:
+															blankSource === "conditional"
+																? "if(#form/note = 'use', now(), '')"
+																: term(literal("")),
+													}),
 											caseWrite: { caseType: "patient", property: "empty_day" },
 										}),
 									]
@@ -317,6 +322,46 @@ it.each([
 			expect(source(body).replaceAll("&apos;", "'")).toContain(
 				`calculate="${calculation}"`,
 			);
+			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+			expect(update(body.modules, 1).seen_on?.question_path).toBe(
+				"/data/observed",
+			);
+		}
+	},
+);
+
+it.each([true, "conditional"] as const)(
+	"keeps the clock of an intermediate calculation with no case write (%s)",
+	async (helper) => {
+		const calculation = "coalesce(/data/empty, today())";
+		let body = hiddenClockBody(calculation, false, "day", helper);
+		delete update(body.modules).empty_day;
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const empty = Object.values(doc.fields).find(({ id }) => id === "empty");
+			const seen = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (empty?.kind !== "hidden" || seen?.kind !== "hidden")
+				throw new Error("Both calculated clocks must survive the reading.");
+			expect(empty.answerType).toBe("datetime");
+			const facts = inferExpressionTypes(doc);
+			expect(facts.hiddenTypes.get(seen.uuid)).toBe("datetime");
+			expect(facts.hiddenHeld.get(seen.uuid)).toBe("date");
+			expect(facts.propertyTypes.get("patient")?.get("seen_on")?.type).toBe(
+				"date",
+			);
+			body = exportedBody(doc);
+			const xml = source(body).replaceAll("&apos;", "'");
+			expect(xml).toContain(`calculate="${calculation}"`);
+			expect(xml).toContain(
+				helper === "conditional"
+					? `calculate="if(/data/note = 'use', now(), '')"`
+					: `calculate="''"`,
+			);
+			expect(update(body.modules)).not.toHaveProperty("empty_day");
 			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
 			expect(update(body.modules, 1).seen_on?.question_path).toBe(
 				"/data/observed",
@@ -745,6 +790,38 @@ it.each([
 		).toBe("/data/seen");
 	},
 );
+
+it.each([
+	"if((/data/note = 'clock' and false()) or string(date('soon')) = 'never', now(), today())",
+	"if((/data/note = 'clock' or true()) and string(date('soon')) = 'never', now(), today())",
+])(
+	"refuses the mandatory invalid conversion in a chained test %s",
+	async (expression) => {
+		const result = await read(hiddenClockBody(expression, false, "day"));
+		expect(result).toMatchObject({
+			kind: "account",
+			findings: expect.arrayContaining([
+				expect.objectContaining({
+					code: "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+				}),
+			]),
+		});
+	},
+);
+
+it.each([
+	"/data/note = 'clock' and false() and string(date('soon')) = 'never'",
+	"/data/note = 'clock' or true() or string(date('soon')) = 'never'",
+])("keeps a conversion skipped by the chained test %s", async (test) => {
+	const calculation = `if(${test}, now(), today())`;
+	const result = await read(hiddenClockBody(calculation, false, "day"));
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const exported = exportedBody(result.draft.doc);
+	expect(source(exported).replaceAll("&apos;", "'")).toContain(
+		`calculate="${calculation}"`,
+	);
+	expect(update(exported.modules).seen_on?.question_path).toBe("/data/seen");
+});
 
 it.each([
 	"string(date('soon'))",

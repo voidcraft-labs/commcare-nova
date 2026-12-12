@@ -1388,9 +1388,13 @@ function nativeClockAnswer(
 			return { ...scalar, whenValid: stop };
 		const failure = clockOperandIssue(right);
 		if (failure) return failure;
-		return right.whenValid !== undefined &&
-			(known !== undefined || right.whenValid === stop)
-			? { ...scalar, whenValid: right.whenValid }
+		// A right-hand false in an AND, or true in an OR, also decides
+		// every successful path when the worker supplies the left side.
+		const rightTruth =
+			staticBoolean(syntax.right, clockText) ?? right.whenValid;
+		return rightTruth !== undefined &&
+			(known !== undefined || rightTruth === stop)
+			? { ...scalar, whenValid: rightTruth }
 			: scalar;
 	}
 	if (syntax.kind !== "call") return readAnswer(syntax);

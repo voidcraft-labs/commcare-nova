@@ -1140,7 +1140,9 @@ A change that holds one removes its line.
   `caseManagement/basicActions.ts` records that projection on each write. Only the plain
   follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also
   sets a starting answer or loads the clock at form opening, the reader records its
-  day before inferring property types. The export still names the original question
+  day before inferring property types. A clock with no case write of its own keeps
+  its source bind before checking other calculations that read it. A bind the
+  calculation already supplies stays automatic. The export still names the original question
   and keeps its date and time bind.
 - **Case changes that share an answer-keyed case ID.** The reader preserves the source
   sequence within each physical scope. A worker's device applies the resulting document order.

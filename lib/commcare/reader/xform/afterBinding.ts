@@ -1183,14 +1183,29 @@ function sameFormValues(
 function emittedHiddenBind(
 	doc: BlueprintDoc,
 	field: Field,
+	writes = fieldCaseWriteViews(doc, field.uuid),
 ): string | undefined {
 	return (
 		fieldBindType(
 			field,
-			effectiveCaseTypes(doc),
-			fieldCaseWriteViews(doc, field.uuid),
+			writes.length === 0 ? [] : effectiveCaseTypes(doc),
+			writes,
 		) ?? undefined
 	);
+}
+
+/** A calculated clock may read another Hidden Value which has no write
+ * of its own. Its bind then depends only on its calculation, so it can
+ * settle as soon as expressions are bound, before judging any writer. */
+export function settleIntermediateClocks(ctx: ReadContext): void {
+	const doc = ctx.doc;
+	if (doc === undefined) return;
+	const xforms: ReadXForm[] = [];
+	for (const module of ctx.draft.modules)
+		for (const form of module.forms)
+			if (form.xform !== null && doc.forms[form.uuid] !== undefined)
+				xforms.push(form.xform);
+	settleHiddenAnswerTypes(ctx, xforms, doc, "intermediate-clocks");
 }
 
 /** A Hidden Value whose source binds the text or date-and-time class, which
@@ -1201,20 +1216,26 @@ function emittedHiddenBind(
  * Nova's own export of an automatic Hidden Value reads back. */
 function settleHiddenAnswerTypes(
 	ctx: ReadContext,
-	xform: ReadXForm,
+	xforms: readonly ReadXForm[],
 	doc: BlueprintDoc,
+	stage: "intermediate-clocks" | "all",
 ): void {
 	const chosen = new Map<Uuid, "text" | "datetime">();
-	for (const field of fieldsOf(xform)) {
-		if (field.kind !== "hidden" || field.standIn || field.uuid === undefined)
-			continue;
-		const source = hiddenAnswerTypeOf(xform.binds.get(field.node)?.type);
-		if (source !== "text" && source !== "datetime") continue;
-		const stored = doc.fields[field.uuid];
-		if (stored?.kind !== "hidden" || stored.answerType !== undefined) continue;
-		if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored)) !== source)
-			chosen.set(field.uuid, source);
-	}
+	for (const xform of xforms)
+		for (const field of fieldsOf(xform)) {
+			if (field.kind !== "hidden" || field.standIn || field.uuid === undefined)
+				continue;
+			const source = hiddenAnswerTypeOf(xform.binds.get(field.node)?.type);
+			if (source !== "text" && source !== "datetime") continue;
+			if (stage === "intermediate-clocks" && source !== "datetime") continue;
+			const stored = doc.fields[field.uuid];
+			if (stored?.kind !== "hidden" || stored.answerType !== undefined)
+				continue;
+			const writes = fieldCaseWriteViews(doc, field.uuid);
+			if (stage === "intermediate-clocks" && writes.length !== 0) continue;
+			if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored, writes)) !== source)
+				chosen.set(field.uuid, source);
+		}
 	if (chosen.size === 0) return;
 	ctx.doc = withCandidate(doc, (draft) => {
 		for (const [uuid, answerType] of chosen) {
@@ -1416,7 +1437,7 @@ export function finishForms(ctx: ReadContext): void {
 			const doc = ctx.doc;
 			if (doc === undefined || xform === null) continue;
 			if (doc.forms[form.uuid] === undefined) continue;
-			settleHiddenAnswerTypes(ctx, xform, doc);
+			settleHiddenAnswerTypes(ctx, [xform], doc, "all");
 			const bound = retainCountCarriers(ctx.doc ?? doc, form.uuid, xform);
 			ctx.doc = bound;
 			recordHiddenAnswerSpellings(ctx, form, xform, bound);
