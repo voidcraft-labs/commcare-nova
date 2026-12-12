@@ -3423,7 +3423,7 @@ function generatedFormNodeBindings(
 						? task.changed.target
 						: evaluatedText(valuesRead[valueIndex++]));
 				if (task.changed && target !== undefined) {
-					const { property, via, sourceAnswer } = task.changed;
+					const { via } = task.changed;
 					const reached =
 						via === undefined
 							? target
@@ -3433,8 +3433,8 @@ function generatedFormNodeBindings(
 					if (
 						generatedCaseLeafIsUnchanged(
 							current,
-							property,
-							sourceAnswer,
+							task.changed,
+							task.trimmed,
 							instances[task.value.instance],
 							program,
 							raw,
@@ -3687,12 +3687,13 @@ function generatedCaseLeaf(
 	};
 }
 
-/** Compare an emitted Save only if changed leaf to the case it read at
- * opening, keeping the case text and the operand's native answer type. */
+/** HQ tests Save only if changed against the source question, before
+ * wrapData can round a Decimal in the update. A trimmed sibling is itself
+ * the source, so its comparison uses text even for a numeric answer. */
 function generatedCaseLeafIsUnchanged(
 	row: CaseRow | undefined,
-	property: string,
-	sourceAnswer: Uuid | undefined,
+	{ property, sourceAnswer }: NonNullable<GeneratedCaseLeaf["changed"]>,
+	trimmed: boolean,
 	instance: PhysicalInstance,
 	program: CaseOperationProgram,
 	raw: unknown,
@@ -3708,6 +3709,7 @@ function generatedCaseLeafIsUnchanged(
 	);
 	if (property === "case_name")
 		return normalizeCaseScalarTextValue(before) === value;
+	if (trimmed) return before === value;
 	if (value === "") return before === "";
 	const kind =
 		sourceAnswer === undefined
@@ -3718,6 +3720,7 @@ function generatedCaseLeafIsUnchanged(
 		sourceAnswer === undefined
 			? undefined
 			: program.formFieldTypes?.get(sourceAnswer);
+	const number = typeof raw === "number" ? raw : Number(value);
 	const typed =
 		kind === "boolean"
 			? value === "1"
@@ -3725,7 +3728,7 @@ function generatedCaseLeafIsUnchanged(
 					(kind === undefined &&
 						!isScalarColumnWrite(property) &&
 						(dataType === "int" || dataType === "decimal"))
-				? Number(value)
+				? number
 				: raw;
 	return typeof typed === "number" || typeof typed === "boolean"
 		? evaluateInDeviceZone(zone, () =>
