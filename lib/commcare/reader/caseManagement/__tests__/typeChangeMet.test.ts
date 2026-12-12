@@ -50,6 +50,7 @@ import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	arith,
 	concat,
+	type Expression,
 	eq,
 	formField,
 	ifExpr,
@@ -90,7 +91,7 @@ function app(
 		readonly options?: readonly { value: string; label: string }[];
 	} | null = {},
 	patientOutcome: { readonly data_type?: CasePropertyDataType } = {},
-	withDescription = false,
+	description?: Expression,
 ): BlueprintDoc {
 	return buildDoc(
 		{
@@ -133,13 +134,13 @@ function app(
 								f({ kind: "text", id: "note", uuid: NOTE }),
 								f({ kind: "text", id: "key", uuid: KEY }),
 								f({ kind: "int", id: "count", uuid: COUNT }),
-								...(withDescription
+								...(description
 									? [
 											f({
 												kind: "hidden",
 												id: "description",
 												uuid: DESCRIPTION,
-												calculate: concat(term(literal("x")), answer),
+												calculate: description,
 											}),
 										]
 									: []),
@@ -866,23 +867,64 @@ describe("a change of a case that may hold several types, beyond the met types",
 		},
 	);
 
+	function createFromDescription(first: string): CaseOperation {
+		return {
+			...calculating,
+			typeExpression: ifExpr(
+				eq(answer, literal(first)),
+				term(literal(first)),
+				term(literal(first === "visit" ? "patient" : "visit")),
+			),
+			writes: [{ property: "outcome", value: term(formField(DESCRIPTION)) }],
+		} as CaseOperation;
+	}
+
+	it.each(["visit", "patient"])(
+		"checks each branch of a reused Hidden Value when %s is the first type",
+		(first) => {
+			const calculate = ifExpr(
+				eq(answer, literal("count")),
+				term(formField(COUNT)),
+				term(literal("blue")),
+			);
+			const dynamic = createFromDescription(first);
+			const validate = (...changes: CaseOperation[]) =>
+				runValidation(
+					app(
+						[own, ...changes],
+						{ data_type: "int" },
+						{ data_type: "text" },
+						calculate,
+					),
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+			expect(validate(dynamic, fresh)).toEqual([]);
+			const ordinary = { ...fresh, writes: dynamic.writes };
+			expect(validate(dynamic, ordinary)).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					details: expect.objectContaining({ operationUuid: ordinary.uuid }),
+					message: expect.stringContaining(
+						"'text', which cannot be stored as 'int'",
+					),
+				}),
+			);
+			expect(validate(ordinary, dynamic)).toContainEqual(
+				expect.objectContaining({ code: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH" }),
+			);
+		},
+	);
+
 	it.each(["visit", "patient"])(
 		"keeps the number beside a calculated text answer when %s is the first type",
 		async (first) => {
-			const make = {
-				...calculating,
-				typeExpression: ifExpr(
-					eq(answer, literal(first)),
-					term(literal(first)),
-					term(literal(first === "visit" ? "patient" : "visit")),
-				),
-				writes: [{ property: "outcome", value: term(formField(DESCRIPTION)) }],
-			} as CaseOperation;
+			const description = concat(term(literal("x")), answer);
+			const make = createFromDescription(first);
 			const doc = app(
 				[own, make, fresh],
 				{ data_type: "int" },
 				{ data_type: "text" },
-				true,
+				description,
 			);
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 			const result = await readBack(doc);
@@ -904,7 +946,7 @@ describe("a change of a case that may hold several types, beyond the met types",
 				[own, plain],
 				{ data_type: "int" },
 				{ data_type: "text" },
-				true,
+				description,
 			);
 			expect(
 				runValidation(ordinary, LOOKUP_CONTEXT_UNAVAILABLE).map(
@@ -915,7 +957,7 @@ describe("a change of a case that may hold several types, beyond the met types",
 				[own, make, plain],
 				{ data_type: "int" },
 				{ data_type: "text" },
-				true,
+				description,
 			);
 			expect(
 				runValidation(shared, LOOKUP_CONTEXT_UNAVAILABLE).map(

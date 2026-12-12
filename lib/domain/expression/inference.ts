@@ -1335,9 +1335,10 @@ class Inference {
 			write && site.source === "calculate" && transparent
 				? numericCopyDestination(expression, ctx, destinationType)
 				: undefined;
-		const whole = typeOf(expression, ctx);
+		const calculatedClock =
+			site.source === "calculate" && site.field.answerType === "datetime";
 		const outputs: (HiddenWriterOutput & { node: NodeType | undefined })[] = [];
-		visitAssignmentOutputs(expression, [], (output, path) => {
+		const recordOutput = (output: Expression, path: CheckPath) => {
 			const node = typeOf(output, ctx);
 			const blank = isBlankLiteral(output);
 			outputs.push({
@@ -1353,7 +1354,21 @@ class Inference {
 						: hiddenAssignmentType(site, node, true),
 				clockLost: node?.clockLost === true,
 			});
-		});
+		};
+		visitAssignmentOutputs(
+			expression,
+			[],
+			recordOutput,
+			calculatedClock ? "clock" : "all",
+		);
+		// The full calculation is still checked and emitted. If every
+		// possible answer is a Date or blank, the typed node keeps the
+		// clock even when a branch Core cannot return would give text.
+		const whole =
+			calculatedClock &&
+			outputs.every(({ blank, node }) => blank || scalarHeldOf(node) === "date")
+				? outputs.find(({ blank }) => !blank)?.node
+				: typeOf(expression, ctx);
 		const typed = new Set(
 			outputs.flatMap((output) =>
 				output.type === undefined ? [] : [output.type],

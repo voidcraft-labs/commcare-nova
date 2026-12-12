@@ -1102,6 +1102,7 @@ interface EvalRequest {
 	/** A value saved to a text property, whose number reads back as a
 	 * double (`compileSubmissionValue`). */
 	readonly savedAsText?: true;
+	readonly submittedCalculation?: (field: Uuid) => string | undefined;
 	readonly keepsCaseLeaf?: boolean;
 	readonly dateTimeBinding?: true;
 }
@@ -1288,6 +1289,7 @@ async function evaluateBatch(
 										{
 											...expressionContextFor(ctx),
 											submissionDateTimeBinding: request.dateTimeBinding,
+											submittedCalculation: request.submittedCalculation,
 										},
 										request.savedAsText === true,
 										request.keepsCaseLeaf,
@@ -4118,6 +4120,7 @@ async function resolveOperationProgram(
 			expression?: DomainExpression;
 			predicate?: DomainExpression;
 			savedAsText?: true;
+			submittedCalculation?: EvalRequest["submittedCalculation"];
 			keepsCaseLeaf?: boolean;
 			dateTimeBinding?: true;
 		},
@@ -4205,6 +4208,7 @@ async function resolveOperationProgram(
 			// evaluated: a device does not compute a value it does not save.
 			if (skippedWrites.get(index)?.has(writeIndex)) continue;
 			const captureLink = instance.envelope.captureLinkWrites?.get(writeIndex);
+			const metadata = isSavedCaseMetadataWrite(write);
 			request(
 				index,
 				{ write: writeIndex },
@@ -4213,14 +4217,28 @@ async function resolveOperationProgram(
 						captureLink === undefined
 							? write.value
 							: submittedCaptureLink(args, instance, captureLink),
+					...(metadata &&
+						instance.untypedAnswerClasses && {
+							submittedCalculation: (field: Uuid) => {
+								const held = instance.untypedAnswerClasses?.get(field);
+								const answer = instance.formFields.get(field);
+								if (
+									held === undefined ||
+									typeof answer !== "string" ||
+									!program.formFieldCalculations?.has(field)
+								)
+									return;
+								return held === "date" ? dayText(answer, viewerZone()) : answer;
+							},
+						}),
 					keepsCaseLeaf:
-						isSavedCaseMetadataWrite(write) ||
+						metadata ||
 						(!isScalarColumnWrite(write.property) &&
 							(write.fromLinkedRecord ||
 								acceptsRetainedCaseText(
 									writeDataType(program, instance.envelope, writeIndex),
 								))),
-					...((isSavedCaseMetadataWrite(write) ||
+					...((metadata ||
 						write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
 							!isScalarColumnWrite(write.property) &&
@@ -5702,11 +5720,11 @@ async function resolveOperationProgram(
 			let preserveCaseLeaf = leaf !== undefined;
 			let value: JsonValue | undefined;
 			let deviceOpenedDate: string | null | undefined;
-			// A marked leaf receives the submitted scalar. A typed Date on
-			// that untyped leaf contributes the viewer's day. Text that
-			// resembles an instant must reach HQ's parser exactly as written.
+			// A direct date question contributes the viewer's day. Calculated
+			// answers already used their verified class in the output branch.
 			const sendsDay =
 				metadata &&
+				(!calculatedAnswer || untypedClass === undefined) &&
 				answerField?.link === false &&
 				(untypedClass ?? program.formFieldHeld?.get(answerField.field)) ===
 					"date";

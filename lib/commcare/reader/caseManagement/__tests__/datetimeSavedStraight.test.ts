@@ -49,6 +49,7 @@ import type {
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { dateCoerce, formField, term } from "@/lib/domain/expression";
+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -247,6 +248,43 @@ it.each([
 		const again = exportedBody(result.draft.doc);
 		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
 		expect(source(again)).not.toContain("nova_datetime_seen");
+	},
+);
+
+it.each([
+	"coalesce(now(), /data/note)",
+	"coalesce('', today(), /data/note)",
+	"if(false(), /data/note, now())",
+	"if(1 = 1, now(), /data/note)",
+	"cond(0, /data/note, not(false()), now(), /data/note)",
+])(
+	"keeps %s intact when only a day reaches the shared case property",
+	async (calculation) => {
+		let body = hiddenClockBody(calculation, false, "day");
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
+			expect(clock.answerType).toBe("datetime");
+			const facts = inferExpressionTypes(doc);
+			expect(facts.hiddenHeld.get(clock.uuid)).toBe("date");
+			expect(facts.hiddenTypes.get(clock.uuid)).toBe("datetime");
+			expect(facts.propertyTypes.get("patient")?.get("seen_on")?.type).toBe(
+				"date",
+			);
+			body = exportedBody(doc);
+			expect(source(body).replaceAll("&apos;", "'")).toContain(
+				`calculate="${calculation}"`,
+			);
+			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+			expect(update(body.modules, 1).seen_on?.question_path).toBe(
+				"/data/observed",
+			);
+		}
 	},
 );
 

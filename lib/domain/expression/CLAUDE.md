@@ -174,8 +174,10 @@ For a block that may leave a property as text or as a declared number,
 the held text contributes the numeric declaration to writer agreement on
 that type alone. A Hidden Value carries the same rule on its first destination,
 in either order of the case types. A separate change that saves the same
-answer to a number must fit that destination independently. The answer keeps
-its own type, and only the saved case's readers interpret the text as a number.
+answer to a number must fit that destination independently. A mixed Hidden
+Value can have no single inferred type. Each numeric assignment checks its
+individual results in `ExpressionFacts.hiddenOpinions`. The answer keeps its
+own type, and only the saved case's readers interpret the text as a number.
 
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
@@ -476,6 +478,11 @@ Preview, expression editing and publishing. Nova displays it as
 with the same argument. The presentation spelling is only a form-authoring
 function. An explicit date-and-time bind preserves a calculated clock, and a
 direct Basic calendar-day case write keeps the day in its separate case leaf.
+Inference follows the results an explicitly typed clock calculation can
+return. A fixed `if` or `cond` test excludes unselected branches. A present
+value such as `now()` or `today()` ends the possible results of `coalesce`.
+Core evaluates all its arguments first, so a conversion that always fails
+still stops the reading. The calculation keeps all its arguments on export.
 `device-datetime-default(...)` preserves the native cast of an opening
 assignment. It supplies the whole Date and time starting value. The emitter
 prints the argument itself, which the device assigns to the typed answer.
