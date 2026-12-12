@@ -246,14 +246,23 @@ function choiceSelection(
 	const [only] = node.values;
 	if (only?.kind !== "literal" || node.property.kind === "prop")
 		return undefined;
+	// A record token's text annotation does not appear in selected().
+	// The parser sees a quoted value whether it names an option or not.
+	const token: Literal =
+		context.ruleSet === "record" &&
+		!printsCsql(context) &&
+		typeof only.value === "string" &&
+		only.data_type !== undefined
+			? { kind: "literal", value: only.value }
+			: only;
 	const choice = choiceOf(
-		{ kind: "term", term: only },
+		{ kind: "term", term: token },
 		node.property as Expression,
 		context,
 	);
-	return choice?.kind === "term"
-		? { ...node, values: [choice.term] as Selection["values"] }
-		: undefined;
+	if (choice?.kind === "term" && choice.term.kind === "choice")
+		return { ...node, values: [choice.term] };
+	return token === only ? undefined : { ...node, values: [token] };
 }
 
 /** Whether the slot's tree prints as CSQL: a Search field's condition, and a

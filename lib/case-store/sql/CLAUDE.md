@@ -185,6 +185,12 @@ keeps this reading on either side, including a branch that chooses between
 an answer and text. The submission still writes the JSONB array. HQ Search
 keeps its own indexed comparison rules.
 
+For membership, Core's `XPathSelectedFunc` accepts a literal or the answer
+to a single-choice question. `compileDeviceSelection` trims the token as
+Java does and looks for the whole space-delimited phrase in the answer.
+Two blanks match. A Boolean literal prints as quoted text, while a numeric
+literal stays a number even with a text annotation and fails validation.
+
 On submission, a Hidden Value inferred as Text can hold a number or a
 Boolean, just as a numeric answer can hold copied text. The class in
 `formFieldHeld` decides which one Core reads. A generated case update can

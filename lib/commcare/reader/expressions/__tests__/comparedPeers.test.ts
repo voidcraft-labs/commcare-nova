@@ -59,6 +59,21 @@ it.each([
 		types: { code: "int", backup: "decimal" },
 	},
 	{
+		filter: "code = backup and code != 1.5",
+		column: "if(backup > 1.5, 'high', if(code = '1', 'one', 'other'))",
+		types: { code: "int", backup: "decimal" },
+	},
+	{
+		filter: "code > 1.5",
+		column: "if(code = '1', 'one', 'other')",
+		types: { code: "int" },
+	},
+	{
+		filter: "code = backup and code != 1.5",
+		column: "if(code = '1', 'one', 'other')",
+		types: { code: "text", backup: "text" },
+	},
+	{
 		filter: "code = 1 and code > backup",
 		column: "if(backup = '1', 'First', 'Other')",
 		types: { code: "int", backup: "int" },

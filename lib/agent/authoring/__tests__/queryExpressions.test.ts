@@ -12,10 +12,12 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	checkExpression,
 	ifExpr,
 	inferRecordQuery,
 	literal,
 	recordQueryContext,
+	slotContext,
 	term,
 	termSchema,
 } from "@/lib/domain/expression";
@@ -981,22 +983,34 @@ it("keeps typed and Boolean membership choices through a rename and a record edi
 	expect(queryPrinter(renamed.scope).predicate(condition)).toBe(
 		"selected-any(#form/codes, 'first', '2', 'yes')",
 	);
+	const slot = {
+		entity: "form",
+		uuid: formUuid,
+		slot: "case_operation_condition",
+		member: { operationUuid },
+	} as const;
 	expect(
-		recordDialectRoundTrip(
-			doc,
-			{
-				entity: "form",
-				uuid: formUuid,
-				slot: "case_operation_condition",
-				member: { operationUuid },
-			},
-			condition,
-			new Map(),
-		),
+		recordDialectRoundTrip(doc, slot, condition, new Map()),
 	).toBeUndefined();
+	const context = slotContext(doc, slot, new Map());
+	if (!context) throw new Error("Missing Save to Case condition.");
+	expect(checkExpression(condition, context).errors).toEqual([]);
+	if (condition.kind !== "multi-select-contains")
+		throw new Error("Expected a membership test.");
+	expect(
+		checkExpression(
+			{
+				...condition,
+				values: [
+					{ kind: "choice", field: choices, options: [testUuid("removed")] },
+				],
+			},
+			context,
+		).errors,
+	).toMatchObject([{ code: "unknown-form-field", path: ["values", 0] }]);
 });
 
-it("rejects text answers for membership and keeps server grouping property-only", () => {
+it("checks the question and each choice value and keeps server grouping property-only", () => {
 	const { scope } = visitFixture();
 	const check = (source: string) =>
 		inferRecordQuery(
@@ -1011,6 +1025,17 @@ it("rejects text answers for membership and keeps server grouping property-only"
 	expect(check("selected-any(#form/codes, 1)").errors).toMatchObject([
 		{ code: "incompatible-values", path: ["values", 0] },
 	]);
+	for (const [name, type] of [
+		["selected-any", "text"],
+		["selected-all", "multi_select"],
+	]) {
+		const source = (value: string) =>
+			`${name}(#form/codes, false(), literal(${value}, '${type}'))`;
+		expect(check(source("'1'")).errors).toEqual([]);
+		expect(check(source("1")).errors).toMatchObject([
+			{ code: "incompatible-values", path: ["values", 1] },
+		]);
+	}
 	for (const type of ["int", "single_select"]) {
 		const source = `selected-any(#form/codes, literal('1', '${type}'))`;
 		expect(check(source).errors).toMatchObject([

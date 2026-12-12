@@ -7498,28 +7498,56 @@ function checkMultiSelectContains(
 		return;
 	}
 	if (propType === undefined) return;
+	if (!searchOnly && isExpression(p.property))
+		checkSelectionNumbers(p.property, [...path, "property"], errors);
 	for (let i = 0; i < p.values.length; i++) {
 		const value = p.values[i];
-		const valType = inferOperand(
-			value,
-			ctx,
-			errors,
-			[...path, "values", i],
-			position,
-		);
+		const valuePath = [...path, "values", i];
+		const valType = inferOperand(value, ctx, errors, valuePath, position);
 		if (valType === undefined) continue;
 		if (isExpression(value)) {
-			runtimeSelectedValue(valType, ctx, errors, [...path, "values", i]);
-			continue;
-		}
-		if (!searchOnly && !typesCompatible(propType, valType)) {
+			runtimeSelectedValue(valType, ctx, errors, valuePath);
+			if (!searchOnly && valType === "single_select")
+				checkSelectionNumbers(value, valuePath, errors);
+		} else if (!searchOnly && !typesCompatible(propType, valType)) {
 			errors.push({
-				path: [...path, "values", i],
+				path: valuePath,
 				code: "incompatible-values",
 				message: `Type mismatch: literal '${describe(valType)}' is not comparable with property type '${describe(propType)}'.`,
 			});
+		} else if (!searchOnly && value.kind === "literal") {
+			checkSelectionNumbers(termExpression(value), valuePath, errors);
 		}
 	}
+}
+
+/** Core's XPathSelectedFunc.multiSelected needs two strings. A literal's
+ * annotation never quotes a number on the device, even when a branch returns
+ * it as a choice. Boolean literals already print as quoted text. */
+function checkSelectionNumbers(
+	value: Expression,
+	path: CheckPath,
+	errors: CheckError[],
+): void {
+	visitAssignmentOutputs(value, path, (output, at) => {
+		// Calls such as sleep() return an argument unchanged.
+		if (output.kind === "call") {
+			const passed = FUNCTION_REGISTRY.get(output.fn)?.passThrough?.(
+				output.args.length,
+			);
+			for (const i of passed ?? []) {
+				const arg = output.args[i];
+				if (arg) checkSelectionNumbers(arg, [...at, "call", "args", i], errors);
+			}
+		}
+		if (typeof directLiteral(output)?.value === "number")
+			errors.push({
+				path: at,
+				code: "incompatible-values",
+				message:
+					"CommCare reads choice values as text. You can put the number in quotes, like '1'.",
+			});
+	});
 }
 
 /**

@@ -34,6 +34,8 @@ SAME_TYPE = {
     "mixed_quantity": "if(/data/quantity = 1, 'A', if(/data/quantity = 0, 'B', if(/data/quantity = 2, 'C', 'D')))",
     "exact_choices": "if(selected(/data/choices, '1'), 'A', if(selected(/data/choices, '2'), 'B', 'C'))",
     "contains_one": "if(selected(/data/choices, '1'), 'yes', 'no')",
+    "contains_code": "if(selected(/data/choices, '2'), 'yes', 'no')",
+    "contains_both": "if(selected(/data/choices, '2') and selected(/data/choices, '1'), 'yes', 'no')",
 }
 MIXED = {
     **SAME_TYPE,
@@ -42,6 +44,8 @@ MIXED = {
     "choice_result": _chain("code", "1", "2"),
     "mixed_quantity": "if(/data/quantity = '1', 'A', if(/data/quantity = '', 'B', if(/data/quantity = 2, 'C', 'D')))",
     "exact_choices": _chain("choices", "'1'", "'2'"),
+    "contains_code": "if(selected(/data/choices, /data/code), 'yes', 'no')",
+    "contains_both": "if(selected(/data/choices, /data/code) and selected(/data/choices, '1'), 'yes', 'no')",
 }
 
 
@@ -69,27 +73,53 @@ def _questions(xmlns):
     return etree.tostring(source, encoding="unicode")
 
 
+def _check_membership(doc, writes, *, fixed_code):
+    [choices] = [field for field in doc["fields"].values() if field["id"] == "choices"]
+    [code] = [field for field in doc["fields"].values() if field["id"] == "code"]
+    assert choices["kind"] == "multi_select" and code["kind"] == "single_select"
+
+    def option(value):
+        [item] = [item for item in choices["optionsSource"]["options"] if item["value"] == value]
+        return {"kind": "choice", "field": choices["uuid"], "options": [item["uuid"]]}
+
+    def contains(value):
+        return {
+            "kind": "multi-select-contains", "quantifier": "any",
+            "property": {"kind": "term", "term": {"kind": "field", "uuid": choices["uuid"]}},
+            "values": [value],
+        }
+
+    token = option("2") if fixed_code else {"kind": "term", "term": {"kind": "field", "uuid": code["uuid"]}}
+    one, selected_code = contains(option("1")), contains(token)
+    values = {row["property"]: row["value"] for row in writes}
+    assert values["contains_one"]["cond"] == one
+    assert values["contains_code"]["cond"] == selected_code
+    assert values["contains_both"]["cond"] == {"kind": "and", "clauses": [selected_code, one]}
+
+
 def _submissions(state, core_runner, app, form, stage, label):
     # A select takes a one-based position. The first two positions intentionally reverse the codes.
     # Each question groups the input, the submitted codes for selects and the expected case values.
     for selection, quantity, single, multiple in (
-        (("1", "A", "A"), ("2", "B", "C"), ("3", "other", "C"), ("1", "2", "B", "no")),
-        (("2", "B", "B"), ("3", "C", "D"), ("2", "1", "A"), ("2", "1", "A", "yes")),
-        (("01", "A", "C"), ("1", "A", "A"), ("1", "2", "B"), ("1 2", "2 1", "C", "yes")),
-        (("north", "C", "C"), (None, "C", "B"), ("4", "01", "A"), ("2 1", "1 2", "C", "yes")),
-        (("0", "C", "C"), ("0", "C", "D"), ("4", "01", "A"), ("4", "01", "C", "no")),
-        ((None, "C", "C"), (None, "C", "B"), (None, "", "C"), (None, "", "C", "no")),
+        (("1", "A", "A"), ("2", "B", "C"), ("3", "other", "C"), ("1", "2", "B", "no", "no", "no")),
+        (("2", "B", "B"), ("3", "C", "D"), ("2", "1", "A"), ("2", "1", "A", "yes", "yes", "yes")),
+        (("01", "A", "C"), ("1", "A", "A"), ("1", "2", "B"), ("1 2", "2 1", "C", "yes", "yes", "yes")),
+        (("north", "C", "C"), (None, "C", "B"), ("4", "01", "A"), ("2 1", "1 2", "C", "yes", "no", "no")),
+        (("0", "C", "C"), ("0", "C", "D"), ("4", "01", "A"), ("4", "01", "C", "no", "yes", "no")),
+        # XPathSelectedFunc.multiSelected pads both strings with spaces, so two blank answers match.
+        ((None, "C", "C"), (None, "C", "B"), (None, "", "C"), (None, "", "C", "no", "yes", "no")),
     ):
         text, numeric, exact = selection
         number, number_result, mixed = quantity
         position, code, choice = single
-        positions, codes, whole, member = multiple
+        positions, codes, whole, contains_one, contains_code, contains_both = multiple
         answers = {
             "/data/selection": text, "/data/quantity": number, "/data/code": position, "/data/choices": positions,
         }
         expected = {
             "text_result": numeric, "exact_text": exact, "number_result": number_result, "choice_result": choice,
-            "mixed_quantity": mixed, "exact_choices": whole, "contains_one": member,
+            "mixed_quantity": mixed, "exact_choices": whole, "contains_one": contains_one,
+            "contains_code": contains_code, "contains_both": contains_both,
         }
         run = _survey_run(core_runner, app, form, answers)
         assert run["end"] == "submitted", (stage, answers, run)
@@ -195,12 +225,11 @@ def test_save_to_case_preserves_nested_equality_across_both_publishes(hq, core_r
                 assert checked["kind"] == "read" and checked["differences"] == [], checked
             doc = {key: value for key, value in result["held"][0]["found"].items()
                    if key not in {"fieldParent", "refIndex"}}
-            [choices] = [field for field in doc["fields"].values() if field["id"] == "choices"]
-            assert choices["kind"] == "multi_select"
             [form] = doc["forms"].values()
             [create] = form["caseOperations"]
             assert create["action"] == "create" and create["caseType"] == "visit"
             assert sorted(row["property"] for row in create["writes"]) == sorted(MIXED)
+            _check_membership(doc, create["writes"], fixed_code=stage == "same-type")
             [visit] = [case for case in doc["caseTypes"] if case["name"] == "visit"]
             types = {prop["name"]: prop.get("data_type", "text") for prop in visit["properties"]}
             assert {name: types[name] for name in MIXED} == dict.fromkeys(MIXED, "text")

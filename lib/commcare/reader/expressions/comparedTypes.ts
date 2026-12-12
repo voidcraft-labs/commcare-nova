@@ -639,15 +639,16 @@ export function agreedComparedTypes(
 		for (const key of group) {
 			const evidence = byProperty.get(key) ?? [];
 			const own = suggestedType(evidence);
-			if (own !== undefined) types.set(key, own);
-			// A peer's decimal ordering permits a whole number on this side.
-			// Only the whole number also compares with a quoted integer.
-			else if (
-				shared === "decimal" &&
+			// A decimal comparison here or on a peer also admits a whole
+			// number. Only a whole number can match the quoted integer
+			// when another comparison rules out Text.
+			if (
+				(own ?? shared) === "decimal" &&
 				required &&
 				evidence.some((one) => one.equality === "quoted-integer")
 			)
 				types.set(key, "int");
+			else if (own !== undefined) types.set(key, own);
 			else if (shared !== undefined && COMPARED_TYPES.has(shared))
 				types.set(key, shared);
 		}
