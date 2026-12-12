@@ -635,6 +635,9 @@ join prints as the range (`joinPrintsAsRange`).
 In the same slot the canonical row `csql-anchor-left` touches only a comparison inside a Search
 field's presence test, the one part of the filter a device leaves out
 (`walk.ts::substituteUnansweredSearchInputs`), which the reader reads from the search's row.
+The reader and canonicalizer turn a guarded condition into a simple Search
+field only if its property fits `authoredCasePropertyNameSchema`. Other
+readable names stay in the field's advanced condition.
 A clause that reads Search fields stands in the list filter or in an advanced field's condition by
 one test, `search/rows.ts::waitsForFields`, whether a device prints nothing for it in the list's
 own filter, whether a presence test or the device covers each read (a hidden field's read the
@@ -988,6 +991,8 @@ A change that holds one removes its line.
   the path, but Nova holds the read of a create's id only in a case operation's slots.
 - **A read of a restored case property** keeps the exact name of a single
   worker path step, including `Ωprobe`, `_x` and `first.name` in a calculation.
+  A link, interval or choice-label formula stays calculated if its property
+  falls outside the native column's property names.
   In a Search row HQ reads the server query's property names. Only the
   paths the device evaluates before the search can require Web Apps. The
   declaration planner and the reader use the same walk for these paths.
