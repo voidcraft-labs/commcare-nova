@@ -83,12 +83,17 @@ export function formAnswerXPathValue(
  * (`Recalculate.wrapData`), never as the text Nova submits. */
 export type CalculatedScalar = string | number | boolean | XPathDate;
 
-/** A `CalculatedScalar` as a checkpoint holds it: structured clone keeps no
- * class, so a Date travels as its two parts. */
+/** Structured clone loses the Date class. App Tests also pass the checkpoint
+ * through JSON, which turns non-finite numbers into null and drops the sign
+ * of zero. Keep these numbers distinct from answers with the same text. */
 export type CalculatedScalarSnapshot =
 	| string
 	| number
 	| boolean
+	| {
+			readonly kind: "number";
+			readonly value: "-0" | "Infinity" | "-Infinity" | "NaN";
+	  }
 	| {
 			readonly kind: "date";
 			readonly calendarDays: number;
@@ -98,6 +103,12 @@ export type CalculatedScalarSnapshot =
 function snapshotCalculatedScalar(
 	value: CalculatedScalar,
 ): CalculatedScalarSnapshot {
+	if (typeof value === "number") {
+		if (Object.is(value, -0)) return { kind: "number", value: "-0" };
+		if (Number.isFinite(value)) return value;
+		if (Number.isNaN(value)) return { kind: "number", value: "NaN" };
+		return { kind: "number", value: value < 0 ? "-Infinity" : "Infinity" };
+	}
 	return value instanceof XPathDate
 		? {
 				kind: "date",
@@ -110,9 +121,10 @@ function snapshotCalculatedScalar(
 function restoreCalculatedScalar(
 	value: CalculatedScalarSnapshot,
 ): CalculatedScalar {
-	return typeof value === "object"
-		? XPathDate.fromParts(value.calendarDays, value.timeMilliseconds)
-		: value;
+	if (typeof value !== "object") return value;
+	return value.kind === "number"
+		? Number(value.value)
+		: XPathDate.fromParts(value.calendarDays, value.timeMilliseconds);
 }
 
 export interface XPathTemplateNode {

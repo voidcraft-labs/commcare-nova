@@ -3343,7 +3343,17 @@ function generatedFormNodeBindings(
 						continue;
 					}
 				}
-				done.set(key, value);
+				// Consumers of a generated leaf use count() or string(). The
+				// latter reads Core's wrapped number back as a Double, after
+				// Recalculate.wrapData has rounded an almost-integral value.
+				// A LongData leaf can submit 3000000000 but read as 3.0E9.
+				// A blank stays present and a trim guard already wrote text.
+				done.set(
+					key,
+					task.value.numberCalculation?.trimmed === false && value !== ""
+						? xpathToString(Number(value))
+						: value,
+				);
 			}
 			for (const [key] of tasks) pending.delete(key);
 		}

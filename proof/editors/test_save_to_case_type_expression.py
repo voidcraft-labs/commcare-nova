@@ -850,6 +850,7 @@ def _numeric_writes(text_field):
         "ratio": "/data/age div /data/weight",
         "remainder": f"{text} mod /data/weight",
         "converted": f"number({text})",
+        "converted_text": "string(/data/make_case/case/update/converted)",
         "adjustment": f"-number({text})",
         "held_total": f"{text} + number(/data/hidden_count)",
         "guarded": f"/data/weight + {text}",
@@ -886,18 +887,25 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
 
     # FunctionUtils.toNumeric rejects exponent text and tries a calendar day after a failed decimal.
     # Recalculate.wrapData leaves a NaN empty. Only a false relevance condition omits the leaf (None).
+    # XFormAnswerDataSerializer writes LongData as an integer. XPathPathExpr.unpackValue returns a
+    # Double for that same node, so FunctionUtils.toString can give the next write a different spelling.
     columns = ("head", "backwards", "weighted", "ratio", "remainder", "converted", "adjustment", "held_total", "guarded")
-    for text, weight, values in (
-        ("7", "2.5", ("19", "-5", "12.5", "4.8", "2", "7", "-7", "21", "9.5")),
-        ("3.5", "2.5", ("15.5", "-8.5", "21.25", "4.8", "1", "3.5", "-3.5", "17.5", "6")),
-        ("-3.5", "2.5", ("8.5", "-15.5", "38.75", "4.8", "-1", "-3.5", "3.5", "10.5", "-1")),
-        ("1970-01-02", "2.5", ("13", "-11", "27.5", "4.8", "1", "1", "-1", "15", "3.5")),
-        ("1e2", "2.5", ("", "", "", "4.8", "", "", "", "", "")),
-        ("Alice", "2.5", ("", "", "", "4.8", "", "", "", "", "")),
-        ("", "2.5", ("", "", "", "4.8", "", "", "", "", None)),
-        ("7", "", ("19", "-5", "", "", "", "7", "-7", "21", "")),
-        ("007", "0.0", ("19", "-5", "0", "Infinity", "", "7", "-7", "21", "7")),
-        ("007", "-0.0", ("19", "-5", "0", "-Infinity", "", "7", "-7", "21", "7")),
+    for text, weight, values, converted_text in (
+        ("7", "2.5", ("19", "-5", "12.5", "4.8", "2", "7", "-7", "21", "9.5"), "7"),
+        ("3.5", "2.5", ("15.5", "-8.5", "21.25", "4.8", "1", "3.5", "-3.5", "17.5", "6"), "3.5"),
+        ("-3.5", "2.5", ("8.5", "-15.5", "38.75", "4.8", "-1", "-3.5", "3.5", "10.5", "-1"), "-3.5"),
+        ("12.0000000005", "1.0", ("24", "0", "0", "12", "0", "12", "-12", "26", "13"), "12"),
+        ("3000000000", "1.0", (
+            "3000000012", "2999999988", "-2999999988", "12", "0", "3000000000", "-3000000000",
+            "3000000014", "3000000001",
+        ), "3.0E9"),
+        ("1970-01-02", "2.5", ("13", "-11", "27.5", "4.8", "1", "1", "-1", "15", "3.5"), "1"),
+        ("1e2", "2.5", ("", "", "", "4.8", "", "", "", "", ""), ""),
+        ("Alice", "2.5", ("", "", "", "4.8", "", "", "", "", ""), ""),
+        ("", "2.5", ("", "", "", "4.8", "", "", "", "", None), ""),
+        ("7", "", ("19", "-5", "", "", "", "7", "-7", "21", ""), "7"),
+        ("007", "0.0", ("19", "-5", "0", "Infinity", "", "7", "-7", "21", "7"), "7"),
+        ("007", "-0.0", ("19", "-5", "0", "-Infinity", "", "7", "-7", "21", "7"), "7"),
     ):
         answers = {"/data/age": "12", "/data/weight": weight, f"/data/{text_field}": text}
         run = _survey_run(core_runner, app, form, answers)
@@ -909,7 +917,7 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
         [case] = root.findall(f"{{*}}make_case/{{{CASE}}}case")
         case_id = case.attrib["case_id"]
         [update] = case.findall(f"{{{CASE}}}update")
-        properties = dict(zip(columns, values, strict=True), note="Reviewed")
+        properties = dict(zip(columns, values, strict=True), converted_text=converted_text, note="Reviewed")
         expected = {key: value for key, value in properties.items() if value is not None}
         assert sorted((leaf.tag, leaf.text or "") for leaf in update) == sorted(
             (f"{{{CASE}}}{key}", value) for key, value in expected.items()
@@ -929,7 +937,7 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
 def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
     hq, core_runner, editor_driver, tmp_path,
 ):
-    """Save, publish unchanged, then rename the Text question used both directly and through number()."""
+    """Keep a calculated case value and its XPath string through publish and a Text question rename."""
     from corehq import privileges
     from proof.hq import redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
@@ -995,8 +1003,17 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         writes = {row["property"]: row["value"] for row in operation["writes"]}
         [field] = [field for field in doc["fields"].values() if field["id"] == "full_name"]
         text_term = {"kind": "term", "term": {"kind": "field", "uuid": field["uuid"]}}
+        converted_node = {
+            "kind": "form-case-effect", "operation": operation["uuid"],
+            "facet": {"role": "property", "name": "converted"},
+        }
+        converted_term = {"kind": "term", "term": {
+            "kind": "form-node", "spelling": "absolute", "node": converted_node,
+        }}
         assert writes["backwards"]["left"] == text_term
         assert writes["head"]["right"] == {"kind": "call", "fn": "number", "args": [text_term]}
+        assert writes["converted"] == writes["head"]["right"]
+        assert writes["converted_text"] == {"kind": "call", "fn": "string", "args": [converted_term]}
         identity = [
             {"entityKind": "module", "novaEntityUuid": module_uuid, "uniqueId": menu.unique_id, "xmlns": None},
             {"entityKind": "form", "novaEntityUuid": form_uuid, "uniqueId": form.unique_id, "xmlns": form.xmlns},

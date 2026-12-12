@@ -149,7 +149,11 @@ observation pass that reports validation on later screens runs after the
 checkpoint. A new entry or a new Web Apps request starts
 with a fresh case tree. Version 24 preserves the type of a Hidden Value
 used in a case calculation and the sign of a Decimal zero when a worker
-changes an answer. Form and journey observations share the question participation
+changes an answer. The JSON checkpoint keeps positive and negative infinity
+as numbers distinct from the same text, both for Hidden Values and generated
+case updates. Core's `Recalculate.wrapData` leaves a calculated NaN blank
+and holds a calculated negative zero as integer zero.
+Form and journey observations share the question participation
 projection. A non-relevant question reports its retained
 answer separately and has no participating value; an included hidden calculation
 has a value despite not being visible. This prevents display visibility from

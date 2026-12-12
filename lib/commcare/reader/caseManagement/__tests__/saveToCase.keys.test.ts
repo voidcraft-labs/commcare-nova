@@ -37,6 +37,7 @@ import {
 } from "@/lib/domain";
 import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
 import {
+	arith,
 	coalesce,
 	type Expression,
 	eq,
@@ -281,6 +282,51 @@ it.each<[WrittenKind, boolean]>([
 		]);
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(written(back.draft.doc)).toEqual(written(doc));
+		expect(
+			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	},
+);
+
+// The reader marks these two leaves so they keep the value HQ saved. Their
+// value slots must still accept the same mixed sums as ordinary properties.
+it.each<[string, boolean]>([
+	["name", false],
+	["name", true],
+	["date_opened", false],
+	["date_opened", true],
+])(
+	"keeps a mixed sum on a marked %s write through commit and re-read (explicit conversion %s)",
+	async (property, explicit) => {
+		const right = explicit ? "number(/data/case_name)" : "/data/case_name";
+		const sum = `calculate="/data/note + ${right}"`;
+		const result = await readWith(
+			property,
+			WRITTEN,
+			(xml) => xml.replace('calculate="/data/note"', sum),
+			"int",
+		);
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const doc = committed(result.draft.doc, []);
+		const written = (from: BlueprintDoc) =>
+			(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
+				(operation.writes ?? []).filter((write) => write.property === property),
+			);
+		const text = term(formField(NAME));
+		const value = arith(
+			"+",
+			term(formField(NOTE)),
+			explicit ? { kind: "call", fn: "number", args: [text] } : text,
+		);
+		expect(written(doc)).toEqual([
+			expect.objectContaining({ property, reservedName: true, value }),
+		]);
 		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
 		expect(back.defects).toEqual([]);
 		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
