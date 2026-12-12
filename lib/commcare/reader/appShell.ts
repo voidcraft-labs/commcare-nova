@@ -447,7 +447,7 @@ function settingAccount(
 }
 
 const PROFILE_CLAIMS = defineClaims("appShell.profile", {
-	/** `profile` and its `properties` and `features` bags, each walked key by key. */
+	/** The profile container, its old type marker and the three maps walked key by key. */
 	container: account(
 		`${A}/any-other-profile-properties-features-key-not-in-the-yaml`,
 		PROFILE,
@@ -817,6 +817,11 @@ function readProfile(ctx: ReadContext): void {
 		"Application.profile",
 		PROFILE_CLAIMS.container,
 	);
+	// Earlier Nova labelled the map as an object. Application.profile is a
+	// DictProperty. Neither get_settings_values nor Application.create_profile
+	// reads that label. Leave every other root member for the accounting check.
+	if (profile.peek("doc_type") === "Profile")
+		profile.account("doc_type", PROFILE_CLAIMS.container);
 	/* HQ's build writes a forced setting's own default where the profile
 	 * holds no value and the device's default differs
 	 * (`Application.create_profile`): both are `no`. */
