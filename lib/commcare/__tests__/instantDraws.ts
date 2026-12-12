@@ -62,11 +62,24 @@ const early = datetimeLiteral("2026-01-15T05:00:00Z");
 const late = datetimeLiteral("2026-01-15T06:00:00Z");
 const badDate = datetimeCoerce(dateCoerce(text("nope")));
 const pending = datetimeCoerce(concat(text("pen"), text("ding")));
+const passThrough = (value: Expression): Expression => ({
+	kind: "call",
+	fn: "sleep",
+	args: [term(literal(0)), value],
+});
 
 /** Each printed coalesce first evaluates every argument, then reads
  * through the first nonblank argument again. A typed day prints a
  * coalesce of its own inside format-date. */
 export const instantBranchFilters = [
+	{
+		clock: "a pass-through call keeps an unselected fallback as text",
+		draws: 0,
+		filter: eq(
+			formatDate(coalesce(term(early), passThrough(pending)), "%Y"),
+			literal("2026"),
+		),
+	},
 	{
 		clock: "only the selected clock reaches format-date",
 		draws: 0,
@@ -191,6 +204,14 @@ export const typedClockFilter = gt(
 );
 
 export const failingInstantFilters = [
+	{
+		clock: "a pass-through call still evaluates a failing date in its fallback",
+		draws: 0,
+		filter: eq(
+			formatDate(coalesce(term(early), passThrough(badDate)), "%Y"),
+			literal("2026"),
+		),
+	},
 	{
 		clock: "the selected text must be a date for format-date",
 		draws: 0,

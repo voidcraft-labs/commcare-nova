@@ -320,7 +320,7 @@ public class InstantOrderingRuntimeTest {
             int offsetReads = offset == 0 ? 2 : offset % 3600 == 0 ? 7 : 11;
             assertDraws(setup, "typed clock", input.getString("typedClock"), 2 * (19 + offsetReads + 2), false);
             JSONArray failing = input.getJSONArray("failingFallbacks");
-            assertEquals(4, failing.length());
+            assertEquals(5, failing.length());
             for (int i = 0; i < failing.length(); i++) {
                 JSONObject row = failing.getJSONObject(i);
                 assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), true);
