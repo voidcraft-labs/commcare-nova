@@ -14,6 +14,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
 import { recordSlotScope } from "@/lib/agent/authoring/recordRoundTrip";
+import { planPlacements } from "@/lib/commcare/placement";
 import { type BlueprintDoc, calculatedColumn, type Uuid } from "@/lib/domain";
 import type { CaseOperation } from "@/lib/domain/forms";
 import { advancedSearchInputDef } from "@/lib/domain/modules";
@@ -543,20 +544,27 @@ function selectionDocWithParent(...fields: FieldSpec[]): BlueprintDoc {
 	};
 }
 
+const copied = testUuid("copied-total");
+function ownerFixture() {
+	const doc = selectionDocWithParent(
+		f({ uuid: copied, kind: "hidden", id: "copied_total", calculate: total }),
+	);
+	const operations = doc.forms[FORM].caseOperations;
+	const own = operations?.find((operation) => operation.action === "own");
+	if (!operations || !own) throw new Error("Missing own case.");
+	operations.splice(-1, 0, numericSave);
+	return { doc, operations, own };
+}
+const ownerChoice = (id: string) =>
+	withFallback(`case-change-property('${id}', 'owner_id', 'absolute')`);
+
 it("checks a Hidden Value saved as the owner in Case Management and Save to Case", () => {
-	const copied = testUuid("copied-total");
 	const check = (
 		mode: "basic" | "shared" | "save-to-case" | "new" | "advanced",
 	) => {
-		const doc = selectionDocWithParent(
-			f({ uuid: copied, kind: "hidden", id: "copied_total", calculate: total }),
-		);
-		const own: CaseOperation = {
-			action: "own",
-			uuid: testUuid("save-site"),
-			id: "save_site",
-			owner: read(copied),
-		};
+		const { doc, own } = ownerFixture();
+		own.id = "save_site";
+		own.owner = read(copied);
 		if (mode === "basic") {
 			own.placement = { kind: "basic", slot: "own" };
 			own.writes = [
@@ -581,12 +589,9 @@ it("checks a Hidden Value saved as the owner in Case Management and Save to Case
 		} else if (mode === "save-to-case") {
 			own.placement = { kind: "save-to-case", path: ["updates", "save_site"] };
 		}
-		doc.forms[FORM].caseOperations?.splice(-1, 0, numericSave, own);
 		return selectionCondition(doc);
 	};
-	const owner = withFallback(
-		"case-change-property('save_site', 'owner_id', 'absolute')",
-	);
+	const owner = ownerChoice("save_site");
 	const parent = (property: string) =>
 		withFallback(
 			`case-change-property('save_site', '${property}', 'absolute', 'parent')`,
@@ -600,6 +605,64 @@ it("checks a Hidden Value saved as the owner in Case Management and Save to Case
 	expect(check("new")(owner)).toMatchObject(incompatible);
 	expect(check("advanced")(owner)).toMatchObject(incompatible);
 	expect(check("shared")(owner)).toMatchObject(incompatible);
+});
+
+it("reads the first worker update's owner in Case Management and the next in Save to Case", () => {
+	const { doc, operations } = ownerFixture();
+	const worker = (id: string): CaseOperation => ({
+		uuid: testUuid(id),
+		id,
+		action: "update",
+		caseType: "commcare-user",
+		target: { kind: "worker-record" },
+		owner: read(copied),
+	});
+	const first = worker("first_worker");
+	const second = worker("second_worker");
+	operations.splice(-1, 0, first, second);
+	const { placements } = planPlacements(doc, FORM);
+	expect(placements.get(numericSave.uuid)?.placement.kind).toBe("save-to-case");
+	expect(placements.get(first.uuid)?.placement).toEqual({
+		kind: "basic",
+		slot: "usercase",
+	});
+	expect(placements.get(second.uuid)?.placement.kind).toBe("save-to-case");
+	const check = selectionCondition(doc);
+	expect(check(ownerChoice(first.id))).toMatchObject([
+		{ code: "incompatible-values" },
+	]);
+	expect(check(ownerChoice(second.id))).toEqual([]);
+});
+
+it("reads a shared Advanced load's owner in Case Management apart from a conditional update", () => {
+	const { doc, operations, own } = ownerFixture();
+	doc.modules[MODULE].heldKind = "advanced";
+	const update: CaseOperation = {
+		...saveAmount,
+		uuid: testUuid("save-owner"),
+		id: "save_owner",
+		owner: read(copied),
+	};
+	const conditional: CaseOperation = {
+		...update,
+		uuid: testUuid("conditional-owner"),
+		id: "conditional_owner",
+		ownerCondition: eq(read(NOTE), literal("yes")),
+	};
+	operations.splice(-1, 0, update, conditional);
+	const { placements } = planPlacements(doc, FORM);
+	expect(placements.get(numericSave.uuid)?.placement.kind).toBe("save-to-case");
+	expect(placements.get(own.uuid)?.placement.kind).toBe("advanced");
+	expect(placements.get(update.uuid)).toMatchObject({
+		placement: { kind: "advanced" },
+		sharesWith: own.uuid,
+	});
+	expect(placements.get(conditional.uuid)?.placement.kind).toBe("save-to-case");
+	const check = selectionCondition(doc);
+	expect(check(ownerChoice(own.id))).toMatchObject([
+		{ code: "incompatible-values" },
+	]);
+	expect(check(ownerChoice(conditional.id))).toEqual([]);
 });
 
 it("reads a formatted generated Save to Case datetime on a parent and preserves the raw day", () => {

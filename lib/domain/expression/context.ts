@@ -1,14 +1,15 @@
 import {
 	advancedEntryActions,
-	advancedLoadOf,
+	advancedUpdateSources,
 	formCaseSelections,
-	loadClause,
 	menuEntriesAreAdvanced,
 } from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
 import {
 	basicCaseSlots,
+	basicWorkerAction,
 	caseSlotFacts,
+	needsCaseBlock,
 	registrationMintsOwnCaseId,
 } from "../basicCaseSlots";
 import type { BlueprintDoc, CaseType } from "../blueprint";
@@ -872,19 +873,22 @@ function managedOwnerUpdate(
 	form: FormStructure,
 	operation: CaseOperation,
 ): boolean {
-	if (!operation.owner) return false;
-	if (operation.placement) return operation.placement.kind !== "save-to-case";
+	if (!operation.owner || needsCaseBlock(operation)) return false;
 	const id = form.formUuid;
+	const facts = caseSlotFacts(doc, id);
+	if (facts.positionedOperations.has(operation.uuid)) return false;
+	if (operation.placement) return operation.placement.kind !== "save-to-case";
 	if (menuEntriesAreAdvanced(doc, form.moduleUuid)) {
-		const facts = caseSlotFacts(doc, id);
-		const load = advancedLoadOf(facts, operation);
-		return load
-			? loadClause(facts, operation, load) === undefined
-			: advancedEntryActions(doc, id).opens.some(
-					(open) => open.operationUuid === operation.uuid,
-				);
+		return (
+			advancedUpdateSources(doc, id, operation.uuid) !== undefined ||
+			advancedEntryActions(doc, id).opens.some(
+				(open) => open.operationUuid === operation.uuid,
+			)
+		);
 	}
 	if (operation.action === "own") return basicCaseSlots(doc, id).ownBasic;
+	if (operation.action === "update")
+		return basicWorkerAction(facts)?.uuid === operation.uuid;
 	return (
 		operation.action === "create" &&
 		basicCaseSlots(doc, id).creates.get(operation.uuid)?.kind === "basic"
@@ -901,8 +905,15 @@ function caseCalculationSlot(
 	facts: ExpressionFacts,
 	node: FormCaseEffectRef,
 ): { slot: FormExpressionSlotRef; formatsInstant?: boolean } | undefined {
-	const { operation, facet, via = [] } = node;
+	const { facet, via = [] } = node;
 	const uuid = form.formUuid;
+	const operation =
+		facet.role === "property" &&
+		!via.length &&
+		menuEntriesAreAdvanced(doc, form.moduleUuid)
+			? (advancedUpdateSources(doc, uuid, node.operation)?.get(facet.name) ??
+				node.operation)
+			: node.operation;
 	const source = doc.forms[uuid]?.caseOperations?.find(
 		(op) => op.uuid === operation,
 	);

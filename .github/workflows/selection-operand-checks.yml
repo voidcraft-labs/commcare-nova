@@ -27,21 +27,21 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Check acceptance, editing and numeric choices
-        run: npm test -- --maxWorkers=2 lib/agent/authoring/__tests__/queryExpressions.test.ts lib/commcare/reader/expressions/__tests__/comparedPeers.test.ts lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/case-store/sql/__tests__/compilePredicate.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts lib/case-store/sql/__tests__/compileTerm.test.ts
+        run: npm test -- --maxWorkers=2 lib/agent/authoring/__tests__/queryExpressions.test.ts lib/commcare/reader/expressions/__tests__/comparedPeers.test.ts lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/case-store/sql/__tests__/compilePredicate.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts lib/case-store/sql/__tests__/compileTerm.test.ts lib/commcare/__tests__/casePlacementPlan.test.ts lib/commcare/reader/caseManagement/__tests__/workerRecordKeys.test.ts lib/commcare/validator/rules/__tests__/caseWriteFacets.test.ts
       - name: Submit signed forms
         if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts -t 'signed parent owner|signed mixed choice|signed relative selected-|signed selected-|signed multi-select|keeps the server and local opened dates of a signed update|nonbreaking|non-breaking|draws a calculated selection|lookup-backed|membership|selection|select token|select answer'
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts -t 'signed shared load|signed parent owner|signed mixed choice|signed relative selected-|signed selected-|signed multi-select|keeps the server and local opened dates of a signed update|nonbreaking|non-breaking|draws a calculated selection|lookup-backed|membership|selection|select token|select answer'
       - name: Compare previous behavior for an owner supplied by another question
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=338812e161becade9e0238dece1da8284873cb15 --worktree -- lib/domain/expression/context.ts lib/case-store/postgres/submissionEnvelope.ts
-          if npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed parent owner|saved as the owner in Case Management' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          git restore --source=840b8ef1df8f378968240e06654b5524ec954d3f --worktree -- lib/domain/expression/context.ts lib/case-store/postgres/submissionEnvelope.ts lib/domain/entryDatumSupplies.ts lib/domain/basicCaseSlots.ts lib/domain/advancedEntryDatums.ts lib/domain/forms.ts lib/commcare/placement.ts
+          if npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed shared load|owner in Case Management' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |Error:|Tests  |expected|rejected|invalid input|op_status|visit_note' "$RUNNER_TEMP/old" |cut -c1-340|head -28
-          grep -q ' FAIL .*saved as the owner in Case Management' "$RUNNER_TEMP/old"
-          grep -q ' FAIL .*signed parent owner' "$RUNNER_TEMP/old"
+          grep -q ' FAIL .*worker update.*owner in Case Management' "$RUNNER_TEMP/old"
+          grep -q ' FAIL .*signed shared load' "$RUNNER_TEMP/old"
       - if: ${{ !cancelled() }}
         run: |
-          git restore --worktree -- lib/domain/expression/context.ts lib/case-store/postgres/submissionEnvelope.ts
+          git restore --worktree -- lib/domain/expression/context.ts lib/case-store/postgres/submissionEnvelope.ts lib/domain/entryDatumSupplies.ts lib/domain/basicCaseSlots.ts lib/domain/advancedEntryDatums.ts lib/domain/forms.ts lib/commcare/placement.ts
           npm run typecheck

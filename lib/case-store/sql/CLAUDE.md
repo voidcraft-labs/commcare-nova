@@ -205,6 +205,9 @@ case. A numeric NaN in a calculation matches neither blank nor itself.
 When a form updates a parent, a later calculation sees the trimmed case
 name and the original answer for the owner. A managed owner update
 reads the question directly. Storage normalization happens afterward.
+On an Advanced load, the form path names the first case change. The
+update map takes each property from the last change that supplies it
+on that load. Linked parent updates keep their separate paths.
 
 A read standing where a condition belongs is Core's `toBoolean` of the value it
 unpacks to (`compilePredicate.ts::compileBareRead`): a form answer's truth is
