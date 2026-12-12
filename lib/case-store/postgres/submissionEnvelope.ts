@@ -145,6 +145,7 @@ import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
+import { updateSourcesByLoad } from "@/lib/domain/forms";
 import {
 	caseDatetimeValue,
 	caseInstantText,
@@ -3036,6 +3037,17 @@ function generatedFormNodeBindings(
 		selectedCase: instance.perSelectedCase ? instance.selection : undefined,
 	});
 	const byOperation = new Map<Uuid, number[]>();
+	// HQ merges a load's update maps in form order. The path names its
+	// first operation, while another operation may supply the answer.
+	const updates = updateSourcesByLoad(
+		program.operations.flatMap((step) => {
+			const placement = step.physicalPlacement ?? step.operation.placement;
+			return placement?.kind === "advanced" &&
+				step.advancedLoadBlock !== undefined
+				? [[placement.tag, step.operation] as const]
+				: [];
+		}),
+	);
 	for (const [index, instance] of instances.entries()) {
 		const id = instance.envelope.operation.uuid;
 		const existing = byOperation.get(id);
@@ -3050,7 +3062,11 @@ function generatedFormNodeBindings(
 		term: FormNodeTerm & { node: FormCaseEffectRef },
 		consumer: FormReadCoordinates,
 	) => {
-		const id = term.node.operation;
+		const { operation, facet, via } = term.node;
+		const id =
+			facet.role === "property" && !via
+				? (updates.get(operation)?.get(facet.name) ?? operation)
+				: operation;
 		const indices = byOperation.get(id);
 		if (indices === undefined) return [];
 		const first = coordinates(instances[indices[0]]);

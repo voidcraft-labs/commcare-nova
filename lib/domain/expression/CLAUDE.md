@@ -351,7 +351,11 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   leaves a copied value of unknown type alone. A raw name, owner or
   linked case ID also keeps its original class. Case Management reads
   the answer directly for an owner, including a parent's owner. The
-  ordinary Save to Case owner calculation gives text. Each source uses one
+  ordinary Save to Case owner calculation gives text. Before a first
+  publish, the first eligible worker update takes the Basic action.
+  When several changes share an Advanced load, a property read names
+  the first change and takes its value from the change that supplies
+  that property. Each source uses one
   context so a cycle reaches the checker's existing recursion guard.
   A record Boolean
   literal prints as quoted text, while a Boolean calculation does not.
