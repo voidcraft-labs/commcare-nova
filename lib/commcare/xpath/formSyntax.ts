@@ -729,10 +729,14 @@ export function matchFormSyntax(
 		case "binary":
 			if (after.kind === "binary" && before.op === after.op) {
 				if (before.op === "and" || before.op === "or") {
-					const collect = (node: FormSyntax): FormSyntax[] =>
-						node.kind === "binary" && node.op === before.op
+					// The binder keeps the author's grouping. The corresponding
+					// operands of the same operator can still supply their hints.
+					const collect = (node: FormSyntax): FormSyntax[] => {
+						while (node.kind === "group") node = node.value;
+						return node.kind === "binary" && node.op === before.op
 							? [...collect(node.left), ...collect(node.right)]
 							: [node];
+					};
 					arrays(collect(before), collect(after));
 				} else {
 					matchFormSyntax(before.left, after.left, matched);

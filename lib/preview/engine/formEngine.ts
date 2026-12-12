@@ -118,6 +118,7 @@ import {
 } from "@/lib/domain";
 import type { SubmittedActivity } from "@/lib/domain/connectSubmissionFacts";
 import { isMatchAll, isMatchNone } from "@/lib/domain/expression/builders";
+import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -127,7 +128,10 @@ import type {
 	ProseSlotRef,
 } from "@/lib/domain/expression/types";
 import { fieldHasWorkerControl } from "@/lib/domain/fieldForm";
-import { choiceSourceExpressions } from "@/lib/domain/fields";
+import {
+	choiceSourceExpressions,
+	isDeviceCaseOptionsSource,
+} from "@/lib/domain/fields";
 import { choiceTableColumns } from "@/lib/domain/fields/selectOptionsSource";
 import { formRootName } from "@/lib/domain/formAnswerRoot";
 import type { FormBehaviorRole } from "@/lib/domain/forms";
@@ -1722,10 +1726,14 @@ export class FormEngine {
 		if (priorPrompts)
 			for (const [path, probe] of priorPrompts)
 				await this.readAndroidTextAsync(path, probe, evaluateAsync);
+		const updates: EngineStoreState = {};
 		for (const { path, value, answer } of staged) {
 			if (value === undefined) continue;
-			if (this.webAnswerReadsChoices(path, value))
-				await this.readWebAnswerChoicesAsync(path, evaluateAsync);
+			if (
+				this.webAnswerReadsChoices(path, value) &&
+				(await this.webChoiceMovedAsync(path, value, evaluateAsync))
+			)
+				updates[path] = this.refusedWebChoice(this.store.getState()[path]);
 			this.instance.set(path, value);
 			if (this.store.getState()[path]?.captureFileName === value)
 				this.setCaptureName(path, value);
@@ -1751,7 +1759,6 @@ export class FormEngine {
 				evaluateAsync,
 			);
 		if (!checkFirst) await cascade();
-		const updates: EngineStoreState = {};
 		for (const path of paths) {
 			const current = updates[path] ?? this.store.getState()[path];
 			if (current === undefined) continue;
@@ -1779,7 +1786,11 @@ export class FormEngine {
 		if (!current) return;
 		// Blur does not introduce required errors. Keep a blank required answer's
 		// existing verdict, including a warning already published by submission.
-		if (current.required && !current.value) return;
+		if (
+			(current.required && !current.value) ||
+			this.hasWebAnswerVerdict(current)
+		)
+			return;
 		const updates: EngineStoreState = { [path]: current };
 		await this.evaluateValidationAndCollectAsync(
 			path,
@@ -1803,17 +1814,76 @@ export class FormEngine {
 		);
 	}
 
-	private readWebAnswerChoicesAsync(
+	private webChoiceMoved(path: string, value: string): boolean {
+		const refreshed: EngineStoreState = {};
+		this.evaluateAndCollect(path, refreshed, new Set(), "compare-choices");
+		return this.changedWebPosition(path, value, refreshed[path]?.choices);
+	}
+
+	private async webChoiceMovedAsync(
 		path: string,
+		value: string,
 		evaluate: FormEngineAsyncEvaluator,
-	): Promise<void> {
-		return this.evaluateAndCollectAsync(
+	): Promise<boolean> {
+		const refreshed: EngineStoreState = {};
+		await this.evaluateAndCollectAsync(
 			path,
-			{},
+			refreshed,
 			evaluate,
 			new Set(),
 			"compare-choices",
 		);
+		return this.changedWebPosition(path, value, refreshed[path]?.choices);
+	}
+
+	/** Web Apps posts positions in the displayed itemset. Formplayer
+	 * resolves those positions on a fresh request, before the caption
+	 * reads that can change which cases match. Never substitute another
+	 * case for one the worker selected. A change elsewhere in the list
+	 * and a code never offered by the widget keep their usual behavior. */
+	private changedWebPosition(
+		path: string,
+		value: string,
+		refreshed: readonly LookupChoice[] | undefined,
+	): boolean {
+		const displayed = this.store.getState()[path]?.choices;
+		if (!refreshed || !displayed) return false;
+		const field = this.webCaseChoiceField(path);
+		if (!field) return false;
+		const chosen = new Set(
+			field.kind === "multi_select" ? selectAnswerTokens(value) : [value],
+		);
+		return displayed.some(
+			(row, index) =>
+				chosen.has(row.value) && refreshed[index]?.value !== row.value,
+		);
+	}
+
+	private webCaseChoiceField(path: string) {
+		if (this.rules.recalculation !== "every-request") return;
+		const field = this.findField(path);
+		if (field?.kind !== "single_select" && field?.kind !== "multi_select")
+			return;
+		const source = field.optionsSource;
+		if (isDeviceCaseOptionsSource(source)) return field;
+		if (source.kind !== "query") return;
+		let rows = source.rows;
+		while (rows.kind === "filtered-nodes") rows = rows.of;
+		if (rows.kind === "cases" && rows.source === "casedb") return field;
+	}
+
+	private refusedWebChoice(state: FieldState): FieldState {
+		return {
+			...state,
+			webChoiceRefused: true,
+			edited: true,
+			touched: true,
+			valid: false,
+			errorMessage: runtimeMessage(
+				this.presentationLanguage,
+				"selectionUnavailable",
+			),
+		};
 	}
 
 	/** Formplayer compares the non-null values of the submitted answer and
@@ -1850,6 +1920,7 @@ export class FormEngine {
 			!this.checksChangedAnswersOnly() ||
 			!state.value ||
 			state.keypadRefused ||
+			state.webChoiceRefused ||
 			(state.edited && state.value !== state.acceptedAnswer)
 		)
 			return false;
@@ -2011,6 +2082,7 @@ export class FormEngine {
 		if (priorPrompts)
 			for (const [promptPath, probe] of priorPrompts)
 				this.readAndroidText(promptPath, probe);
+		let movedChoice = false;
 		if (stores) {
 			// Core casts a Time answer on entry. Keep the typed display text in
 			// the control and the native wall time in the instance, where a
@@ -2032,7 +2104,7 @@ export class FormEngine {
 			} else {
 				this.beginRequest();
 				if (this.webAnswerReadsChoices(path, answer))
-					this.evaluateAndCollect(path, {}, new Set(), "compare-choices");
+					movedChoice = this.webChoiceMoved(path, answer);
 				this.instance.set(path, answer);
 				if (isCapture) this.setCaptureName(path, value);
 			}
@@ -2042,6 +2114,7 @@ export class FormEngine {
 		if (
 			current &&
 			(current.value !== value ||
+				current.webChoiceRefused ||
 				(current.keypadRefused === true) !== !stores ||
 				(current.androidPickerDay !== undefined &&
 					current.androidPickerDay !== value) ||
@@ -2054,6 +2127,7 @@ export class FormEngine {
 					...current,
 					value,
 					edited: true,
+					...(current.webChoiceRefused && { webChoiceRefused: undefined }),
 					...(cleared?.kind === "date" && {
 						androidPickerDay: androidCalendarCanBeEmpty(cleared.calendar)
 							? ""
@@ -2071,6 +2145,9 @@ export class FormEngine {
 				!stores,
 			);
 		}
+
+		if (movedChoice)
+			updates[path] = this.refusedWebChoice(updates[path] ?? current);
 
 		/* Cascade: re-evaluate what the answer reaches, narrowed to it as
 		 * Core narrows it. Only paths whose state actually changed are
@@ -2965,7 +3042,8 @@ export class FormEngine {
 		const updates: EngineStoreState = {};
 		const touched = { ...current, touched: true };
 		updates[path] = touched;
-		this.evaluateValidationAndCollect(path, touched, updates);
+		if (!this.hasWebAnswerVerdict(touched))
+			this.evaluateValidationAndCollect(path, touched, updates);
 		this.store.setState(updates);
 	}
 
@@ -3039,8 +3117,16 @@ export class FormEngine {
 			if (state === DEFAULT_ENGINE_STATE) continue;
 			if (!include(path)) continue;
 			if (!effectivelyVisible.has(path)) continue;
-			if (submitting && this.webAnswerReadsChoices(path, state.value))
-				this.evaluateAndCollect(path, {}, new Set(), "compare-choices");
+			if (
+				submitting &&
+				this.webAnswerReadsChoices(path, state.value) &&
+				this.webChoiceMoved(path, state.value) &&
+				state.edited
+			) {
+				updates[path] = this.refusedWebChoice(state);
+				valid = false;
+				continue;
+			}
 			if (submitting && this.acceptUnchangedOnSubmit(state, updates)) continue;
 
 			const touched = state.touched ? state : { ...state, touched: true };
@@ -5170,11 +5256,13 @@ export class FormEngine {
 					? [...this.androidPrompts(screen, visible)]
 					: undefined;
 			let cleared: string | undefined;
+			// Formplayer's Walker reads visible controls in form order after the
+			// triggerables settle. A later label may materialize a missing child.
 			// QuestionsView reads ancestor captions, then builds the widgets in
 			// control order. WidgetFactory generates an intent before its
 			// QuestionWidget constructor reads that question's own wording.
 			const ordered =
-				visible && drawApps
+				visible && (webTree || drawApps)
 					? new Set([...visible, ...presentation])
 					: presentation;
 			for (const path of ordered) {
@@ -5942,6 +6030,10 @@ export class FormEngine {
 		const finalStates: EngineStoreState = {};
 		for (const [path, rebuiltState] of Object.entries(rebuiltStates)) {
 			const oldState = oldStates[path];
+			if (oldState?.webChoiceRefused && this.webCaseChoiceField(path)) {
+				finalStates[path] = this.refusedWebChoice(rebuiltState);
+				continue;
+			}
 			/* Keep old reference if every field is identical */
 			finalStates[path] =
 				oldState && fieldStatesEqual(oldState, rebuiltState)
@@ -5981,7 +6073,7 @@ export class FormEngine {
 	resetValidation(): void {
 		const updates: EngineStoreState = {};
 		for (const [path, state] of Object.entries(this.store.getState())) {
-			if (state === DEFAULT_ENGINE_STATE) continue;
+			if (state === DEFAULT_ENGINE_STATE || state.webChoiceRefused) continue;
 			if (state.touched || !state.valid || state.errorMessage) {
 				updates[path] = {
 					...state,
@@ -6817,6 +6909,18 @@ export class FormEngine {
 		return () => setCasePropertyBlanks(root, blanks);
 	}
 
+	/** Blur and App Test inspection observe the latest answer verdict. The
+	 * response tree may already have read other properties since that check.
+	 * A new answer, a document edit or Submit still runs its own validation. */
+	private hasWebAnswerVerdict(state: FieldState): boolean {
+		return (
+			this.rules.recalculation === "every-request" &&
+			!!state.edited &&
+			!!state.value &&
+			this.dag.presentsCases(state.path)
+		);
+	}
+
 	private async validateWhereAsync(
 		include: (path: string) => boolean,
 		evaluateAsync: FormEngineAsyncEvaluator,
@@ -6835,8 +6939,20 @@ export class FormEngine {
 		for (const [path, state] of Object.entries(currentState)) {
 			if (state === DEFAULT_ENGINE_STATE) continue;
 			if (!include(path) || !effectivelyVisible.has(path)) continue;
-			if (submitting && this.webAnswerReadsChoices(path, state.value))
-				await this.readWebAnswerChoicesAsync(path, evaluateAsync);
+			if (mode === "observe" && this.hasWebAnswerVerdict(state)) {
+				if (!state.valid) valid = false;
+				continue;
+			}
+			if (
+				submitting &&
+				this.webAnswerReadsChoices(path, state.value) &&
+				(await this.webChoiceMovedAsync(path, state.value, evaluateAsync)) &&
+				state.edited
+			) {
+				updates[path] = this.refusedWebChoice(state);
+				valid = false;
+				continue;
+			}
 			if (submitting && this.acceptUnchangedOnSubmit(state, updates)) continue;
 			const touched =
 				mode === "observe" || state.touched
@@ -7089,8 +7205,10 @@ export class FormEngine {
 	 */
 	private answerShapeError(
 		path: string,
-		state: Pick<FieldState, "value" | "keypadRefused">,
+		state: Pick<FieldState, "value" | "keypadRefused" | "webChoiceRefused">,
 	): string | undefined {
+		if (state.webChoiceRefused)
+			return runtimeMessage(this.presentationLanguage, "selectionUnavailable");
 		const { value } = state;
 		if (value === "") return undefined;
 		if (state.keypadRefused === true)

@@ -14,6 +14,7 @@ import org.commcare.util.mocks.MockUserDataSandbox;
 import org.javarosa.core.model.FormDef;
 import org.javarosa.core.model.FormIndex;
 import org.javarosa.core.model.condition.EvaluationContext;
+import org.javarosa.core.model.data.SelectOneData;
 import org.javarosa.core.model.data.StringData;
 import org.javarosa.core.model.instance.*;
 import org.javarosa.core.model.instance.utils.InstanceUtils;
@@ -76,6 +77,57 @@ public class StandardCaseReadsRuntimeTest {
   String rows = PATIENTS + "[if(case_name = 'Ada', true(), count(" + WITHOUT_YES + ") > 0)]";
   xpathEvalAndAssert(context, "count(" + rows + "/flag)", 1.0);
   xpathEvalAndAssert(context, FLAGS, 2.0);
+ }
+
+ @Test public void readingAnEarlierCaptionChangesWhichCaseOccupiesTheFirstChoice() throws Exception {
+  String xml = """
+    <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms"
+            xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <h:head><h:title>Patient choice</h:title><model>
+        <instance><data xmlns="http://nova.proof/patient-choice" version="1" uiVersion="1" name="Patient choice">
+          <note/><patient/>
+        </data></instance>
+        <instance id="casedb" src="jr://instance/casedb"/>
+        <bind nodeset="/data/note" type="xsd:string"/>
+        <bind nodeset="/data/patient" type="select1"/>
+      </model></h:head>
+      <h:body>
+        <input ref="/data/note"><label>Flagged <output value="count(instance('casedb')/casedb/case[@case_id='Ada'][flag='yes'])"/></label></input>
+        <select1 ref="/data/patient"><label>Patient</label>
+          <itemset nodeset="instance('casedb')/casedb/case[count(flag) = 0]">
+            <label ref="case_name"/><value ref="@case_id"/><sort ref="case_name"/>
+          </itemset>
+        </select1>
+      </h:body>
+    </h:html>
+    """;
+  MockUserDataSandbox patients = restoredStorage("Bea", "Ada");
+  FormDef form = XFormUtils.getFormFromInputStream(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+  form.initialize(true, new TestInstanceInitializer(patients));
+  FormEntryController display = new FormEntryController(new FormEntryModel(form));
+  assertEquals(FormEntryController.EVENT_QUESTION, display.stepToNextEvent());
+  assertEquals("Flagged 0", display.getModel().getQuestionPrompt().getLongText());
+  assertEquals(FormEntryController.EVENT_QUESTION, display.stepToNextEvent());
+  var prompt = display.getModel().getQuestionPrompt();
+  var shown = prompt.getSelectChoices();
+  assertEquals(1, shown.size());
+  assertEquals("Bea", prompt.getSelectChoiceText(shown.get(0)));
+  assertEquals("Bea", shown.get(0).getValue());
+  xpathEvalAndAssert(form.getEvaluationContext(), FLAGS, 1.0);
+
+  // Resolve the submitted position on a fresh case tree before drawing the captions again.
+  byte[] saved = new XFormSerializingVisitor(false).serializeInstance(form.getMainInstance());
+  form.getMainInstance().cleanCache();
+  XFormParser.loadXmlInstance(form, new StringReader(new String(saved, StandardCharsets.UTF_8)));
+  form.initialize(false, new TestInstanceInitializer(patients));
+  FormEntryController answer = new FormEntryController(new FormEntryModel(form));
+  var choices = answer.getModel().getQuestionPrompt(prompt.getIndex()).getSelectChoices();
+  assertEquals(2, choices.size());
+  assertEquals("Ada", choices.get(0).getValue());
+  assertEquals("Bea", choices.get(1).getValue());
+  assertEquals(FormEntryController.ANSWER_OK,
+    answer.answerQuestion(prompt.getIndex(), new SelectOneData(choices.get(0).selection())));
+  xpathEvalAndAssert(form.getEvaluationContext(), "string(/data/patient)", "Ada");
  }
 
  // FormDef.addTriggerable merges the first and third required conditions. Triggerable.apply

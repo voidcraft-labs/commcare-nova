@@ -122,6 +122,11 @@ has opened the form before, display conditions can run sooner and change
 that count. To count patients with a flag, you can check for the value
 you need, such as `yes`.
 
+Web Apps checks a case choice by its position in the list. If reading a
+missing property changes which case appears at that position, Preview
+asks you to review or clear the choice. A filter that checks the property’s
+value directly can keep the list consistent.
+
 A form can read a calculated repeat count or use a wildcard to read the
 questions in a group. Nova keeps those calculations and the order they read.
 If a worker enters a smaller repeat count after opening rows, Preview and

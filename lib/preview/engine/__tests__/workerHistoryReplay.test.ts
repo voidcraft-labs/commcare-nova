@@ -3129,7 +3129,9 @@ it.runIf(process.env.NOVA_REPLAY_BENCHMARK === "1")(
 it("skips an irrelevant Web Apps label until the question appears", async () => {
 	const total = testUuid("web-visible-flag-count");
 	const visit = flagVisit([
-		{ kind: "text", id: "show" },
+		// Its own check puts show in the dependency graph before caption.
+		// The independent total still appears after caption in the form.
+		{ kind: "text", id: "show", required: true },
 		{
 			kind: "text",
 			id: "caption",
@@ -3228,6 +3230,56 @@ it("resolves the answered Web Apps itemset before the constraint and calculation
 	expect(replay.program).toBeDefined();
 });
 
+it.each([true, false])(
+	"keeps the Web Apps answer verdict through blur and App Test inspection (valid %s)",
+	async (valid) => {
+		const visit = flagVisit([
+			{
+				kind: "text",
+				id: "note",
+				validate: `${flags} = ${valid ? 0 : 1}`,
+				validate_msg: "Check the flag",
+			},
+			{
+				kind: "text",
+				id: "caption",
+				label: {
+					parts: [
+						{ kind: "value", expression: `count(${selected}[flag = 'yes'])` },
+					],
+				},
+			},
+			scoreField,
+		]);
+		const device = webAppsDevice();
+		const engine = flagEngine(visit, device);
+		engine.setValue("/data/note", "Visited");
+		expect(engine.getState("/data/note").valid).toBe(valid);
+		engine.touch("/data/note");
+		expect(engine.getState("/data/note").valid).toBe(valid);
+		const observed = await evaluateForm(
+			visit,
+			{
+				formUuid: form,
+				caseIds: ["patient-1"],
+				answers: [{ path: "note", value: "Visited" }],
+			},
+			{
+				identity,
+				device,
+				cases: restoreOpeningCases(selectedOpening.cases),
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+				captureEntry: true,
+			},
+		);
+		expect(observed.valid).toBe(valid);
+	},
+);
+
 it("keeps a Web Apps refusal when its warning reads the missing flag", async () => {
 	const note = testUuid("web-refused-note");
 	const visit = flagVisit([
@@ -3237,6 +3289,15 @@ it("keeps a Web Apps refusal when its warning reads the missing flag", async () 
 			id: "note",
 			validate: `${flags} = 1`,
 			validate_msg: {
+				parts: [
+					{ kind: "value", expression: `count(${selected}[flag = 'yes'])` },
+				],
+			},
+		},
+		{
+			kind: "text",
+			id: "caption",
+			label: {
 				parts: [
 					{ kind: "value", expression: `count(${selected}[flag = 'yes'])` },
 				],
@@ -3270,5 +3331,211 @@ it("keeps a Web Apps refusal when its warning reads the missing flag", async () 
 		undefined,
 		undefined,
 		selectedOpening,
+	);
+});
+
+const webPatient = testUuid("web-patient-position");
+const webPatientPath = "/data/patient";
+
+function webPatientVisit(kind: "single_select" | "multi_select") {
+	const filter = testUuid("web-patient-filter");
+	return flagVisit([
+		{ kind: "text", id: "filter", uuid: filter },
+		{
+			kind: "text",
+			id: "caption",
+			relevant: "/data/filter != 'both'",
+			label: {
+				parts: [
+					{ kind: "value", expression: `count(${selected}[flag = 'yes'])` },
+				],
+			},
+		},
+		{
+			uuid: webPatient,
+			kind,
+			id: "patient",
+			label: "Patient",
+			...(kind === "single_select" && {
+				validate: ". = 'patient-2'",
+				validate_msg: "Check the patient",
+			}),
+			optionsSource: {
+				kind: "query",
+				rows: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						neq(formField(filter), literal("none")),
+						eq(
+							count(term({ kind: "restored-property", name: "flag" })),
+							literal(0),
+						),
+					],
+				},
+				rowValue: term({ kind: "prop", property: "case_id" }),
+				rowLabel: term({ kind: "prop", property: "case_name" }),
+				rowSort: term({ kind: "prop", property: "case_name" }),
+			},
+		},
+		scoreField,
+	]);
+}
+
+it("refuses a Web Apps position that would change Bea to Ada until the worker chooses again", async () => {
+	const visit = webPatientVisit("single_select");
+	expect(runValidation(visit, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const device = webAppsDevice();
+	const mutation = await recordEntry(
+		device,
+		async (controller) => {
+			const patient = () => controller.store.getState()[webPatient];
+			const shown = () => patient().choices?.map(({ label }) => label);
+			// The caption materializes only Ada's flag. Position one names
+			// Bea here, but names Ada on the fresh request before the caption.
+			expect(shown()).toEqual(["Bea"]);
+			expect(
+				await controller.setValueAtAsync(webPatientPath, "patient-2"),
+			).toBe(true);
+			expect(patient()).toMatchObject({
+				value: "patient-2",
+				valid: false,
+				errorMessage:
+					"The selected cases could not be confirmed. You can review or clear your choices.",
+			});
+			expect((await controller.validateAllAsync()).kind).toBe("invalid");
+			expect(await controller.setValueAtAsync("/data/filter", "both")).toBe(
+				true,
+			);
+			expect(shown()).toEqual(["Ada", "Bea"]);
+			expect((await controller.validateAllAsync()).kind).toBe("invalid");
+			expect(
+				await controller.setValueAtAsync(webPatientPath, "patient-2"),
+			).toBe(true);
+			expect(patient()).toMatchObject({ value: "patient-2", valid: true });
+		},
+		visit,
+		form,
+		undefined,
+		undefined,
+		twoPatients,
+	);
+	const replay = (submission: SubmissionMutation) =>
+		buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: twoPatients,
+			mutation: submission,
+			projection: validateCaptureSubmissionProjection(submission),
+			identity,
+			device,
+		});
+	expect(
+		mutation.operationAnswers?.root.find(
+			({ fieldUuid }) => fieldUuid === webPatient,
+		)?.value,
+	).toBe("patient-2");
+	expect((await replay(mutation)).program).toBeDefined();
+	// Same final code and score. Only the second answer confirms Bea at
+	// her new position, so omitting it must fail the replay's final check.
+	const stale = withHistory(mutation, (history) => {
+		expect(history.reads).toHaveLength(0);
+		const attempts = history.actions.filter(
+			(action) =>
+				action.kind === "answers" &&
+				action.answers.some(({ path }) => path === webPatientPath),
+		);
+		expect(attempts).toHaveLength(2);
+		return {
+			...history,
+			actions: history.actions.filter((action) => action !== attempts[1]),
+		};
+	});
+	await expect(replay(stale)).rejects.toThrow(CALCULATED);
+});
+
+it("keeps an unconfirmed Web Apps selection through automatic removal until an explicit clear", async () => {
+	const visit = webPatientVisit("multi_select");
+	const device = webAppsDevice();
+	const cases = restoreOpeningCases(twoPatients.cases);
+	const input = buildEngineInput(visit, form, null);
+	if (!input) throw new Error("The visit is missing.");
+	const engine = new FormEngine(
+		input,
+		"patient",
+		undefined,
+		identity,
+		null,
+		cases,
+		{ device, sessionData: twoPatients.sessionData },
+	);
+	engine.setValue(webPatientPath, "patient-2");
+	expect(engine.getState(webPatientPath)).toMatchObject({
+		value: "patient-2",
+		valid: false,
+	});
+	engine.setValue("/data/filter", "none");
+	expect(engine.getState(webPatientPath).value).toBe("");
+	engine.prepareSubmit();
+	expect(engine.validateAll()).toBe(false);
+	engine.setValue(webPatientPath, "");
+	engine.prepareSubmit();
+	expect(engine.validateAll()).toBe(true);
+
+	// A selection made while both patients are shown can become ambiguous
+	// only at Submit, after the caption moves Bea to the first position.
+	engine.setValue("/data/filter", "both");
+	engine.setValue(webPatientPath, "patient-2");
+	expect(engine.getState(webPatientPath).valid).toBe(true);
+	engine.setValue("/data/filter", "one");
+	expect(engine.getState(webPatientPath).value).toBe("patient-2");
+	engine.prepareSubmit();
+	expect(engine.validateAll()).toBe(false);
+
+	const context = {
+		identity,
+		device,
+		cases,
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		captureEntry: true,
+	};
+	const entry = { formUuid: form, caseIds: ["patient-1"] };
+	const refused = await evaluateForm(
+		visit,
+		{ ...entry, answers: [{ path: "patient", value: "patient-2" }] },
+		context,
+	);
+	expect(refused.valid).toBe(false);
+	if (!refused.entry) throw new Error("Missing App Test entry.");
+	const resumed = await evaluateForm(
+		visit,
+		{ ...entry, answers: [{ path: "filter", value: "both" }] },
+		{
+			...context,
+			entry: JSON.parse(JSON.stringify(refused.entry)),
+			submitEntry: true,
+		},
+	);
+	expect(resumed.valid).toBe(false);
+	if (!resumed.entry) throw new Error("Missing the resumed entry.");
+	const cleared = await evaluateForm(
+		visit,
+		{ ...entry, answers: [{ path: "patient", value: "" }] },
+		{ ...context, entry: resumed.entry, submitEntry: true },
+	);
+	expect(cleared.valid).toBe(true);
+
+	// When the caption reads Bea instead, Ada is first in both lists.
+	const unchanged = await evaluateForm(
+		visit,
+		{
+			formUuid: form,
+			caseIds: ["patient-2"],
+			answers: [{ path: "patient", value: "patient-1" }],
+		},
+		{ ...context, submitEntry: true },
+	);
+	expect(unchanged.valid).toBe(true);
+	expect(unchanged.fields.find(({ path }) => path === "patient")?.value).toBe(
+		"patient-1",
 	);
 });
