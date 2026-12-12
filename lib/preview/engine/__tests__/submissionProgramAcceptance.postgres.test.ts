@@ -1677,6 +1677,84 @@ describe("engine → builder → executor acceptance", () => {
 	);
 
 	it.each([
+		// Core's selected('', '') matches. A nonempty answer has no blank token.
+		["any", "pick", "", "", "yes"],
+		["any", "pick", "1", "", "no"],
+		["any", "pick", "true 1", "1", "yes"],
+		["any", "pick", "11", "1", "no"],
+		["any", "pick and literal", "true", "1", "yes"],
+		["all", "pick and literal", "true", "1", "no"],
+		["all", "pick and literal", "true 1", "1", "yes"],
+		["any", "literal", "true 1", "", "yes"],
+		["any", "literal", "1", "", "no"],
+	] as const)(
+		"saves signed selected-%s using %s for %j with pick %j",
+		async (quantifier, source, choices, pick, expected) => {
+			const options = ["true", "1", "11"].map((value) => ({
+				value,
+				label: value,
+			}));
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [
+					f({ id: "choices", kind: "multi_select", options }),
+					f({ id: "pick", kind: "single_select", options }),
+				],
+			});
+			const selected: Expression = {
+				kind: "multi-select-contains",
+				property: read("choices"),
+				quantifier,
+				values:
+					source === "pick"
+						? [read("pick")]
+						: source === "literal"
+							? [literal(true)]
+							: [read("pick"), literal(true)],
+			};
+			doc.forms[formUuid].caseOperations = [
+				own(),
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_selection",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(moduleUuid) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_selection"],
+					},
+					writes: [
+						{
+							property: "outcome",
+							value: ifExpr(
+								selected,
+								term(literal("yes")),
+								term(literal("no")),
+							),
+						},
+					],
+				},
+			];
+			assertAdmittedPreviewDoc(doc);
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			if (choices) expect(engine.setValue("/data/choices", choices)).toBe(true);
+			if (pick) expect(engine.setValue("/data/pick", pick)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				outcome: expected,
+			});
+		},
+	);
+
+	it.each([
 		["  Office name  ", true],
 		["  Office name  ", false],
 		["", true],

@@ -57,6 +57,7 @@ import {
 	parseQueryValue,
 	type QueryBindings,
 } from "../queryExpressions";
+import { recordDialectRoundTrip } from "../recordRoundTrip";
 
 const knownIds = new Set<string>();
 const lookupIds = new Map<string, string>();
@@ -861,10 +862,12 @@ it("takes a value as a distance, a unit and a selected choice, and refuses a uni
 const choices = testUuid("visit-codes");
 const one = testUuid("visit-one");
 const two = testUuid("visit-two");
+const confirmed = testUuid("visit-confirmed");
 
-function visitScope() {
+function visitFixture(firstValue = "1", confirmedValue = "true") {
 	const formUuid = testUuid("visit");
 	const doc = buildDoc({
+		caseTypes: [{ name: "visit", properties: [] }],
 		modules: [
 			{
 				name: "Visits",
@@ -880,7 +883,12 @@ function visitScope() {
 								kind: "multi_select",
 								options: [
 									{ uuid: two, value: "2", label: "Two" },
-									{ uuid: one, value: "1", label: "One" },
+									{ uuid: one, value: firstValue, label: "One" },
+									{
+										uuid: confirmed,
+										value: confirmedValue,
+										label: "Confirmed",
+									},
 								],
 							},
 							{ id: "note", kind: "text" },
@@ -890,11 +898,11 @@ function visitScope() {
 			},
 		],
 	});
-	return new AuthoringScope({ doc, formUuid });
+	return { doc, formUuid, scope: new AuthoringScope({ doc, formUuid }) };
 }
 
 it("reads nested Save to Case membership tests back with their field and choice identities", () => {
-	const scope = visitScope();
+	const { scope } = visitFixture();
 	const field = `field('${choices}', 'absolute')`;
 	const source = `if(selected-any(${field}, '1'), 'A', if(selected-any(${field}, '2'), 'B', 'C'))`;
 	const parsed = parseQueryValue(source, scope);
@@ -916,7 +924,7 @@ it("reads nested Save to Case membership tests back with their field and choice 
 });
 
 it("binds exact choice text and preserves other spacing across membership and equality", () => {
-	const scope = visitScope();
+	const { scope } = visitFixture();
 	const source = "selected-all(#form/codes, '1', '2', '1  2', 'other')";
 	const parsed = parseQueryPredicate(source, scope);
 	expect(parsed).toEqual({
@@ -940,8 +948,56 @@ it("binds exact choice text and preserves other spacing across membership and eq
 	});
 });
 
+it("keeps typed and Boolean membership choices through a rename and a record edit", () => {
+	const { scope } = visitFixture();
+	const condition = parseQueryPredicate(
+		"selected-any(#form/codes, literal('1', 'text'), literal('2', 'multi_select'), true())",
+		scope,
+	);
+	expect(condition).toMatchObject({
+		values: [one, two, confirmed].map((option) => ({
+			kind: "choice",
+			field: choices,
+			options: [option],
+		})),
+	});
+	const renamed = visitFixture("first", "yes");
+	const { doc, formUuid } = renamed;
+	const operationUuid = testUuid("create-visit");
+	doc.forms[formUuid] = {
+		...doc.forms[formUuid],
+		caseOperations: [
+			{
+				uuid: operationUuid,
+				id: "create_visit",
+				action: "create",
+				target: { kind: "new" },
+				caseType: "visit",
+				name: term(literal("Visit")),
+				condition,
+			},
+		],
+	};
+	expect(queryPrinter(renamed.scope).predicate(condition)).toBe(
+		"selected-any(#form/codes, 'first', '2', 'yes')",
+	);
+	expect(
+		recordDialectRoundTrip(
+			doc,
+			{
+				entity: "form",
+				uuid: formUuid,
+				slot: "case_operation_condition",
+				member: { operationUuid },
+			},
+			condition,
+			new Map(),
+		),
+	).toBeUndefined();
+});
+
 it("rejects text answers for membership and keeps server grouping property-only", () => {
-	const scope = visitScope();
+	const { scope } = visitFixture();
 	const check = (source: string) =>
 		inferRecordQuery(
 			parseQueryPredicate(source, scope),
@@ -955,6 +1011,12 @@ it("rejects text answers for membership and keeps server grouping property-only"
 	expect(check("selected-any(#form/codes, 1)").errors).toMatchObject([
 		{ code: "incompatible-values", path: ["values", 0] },
 	]);
+	for (const type of ["int", "single_select"]) {
+		const source = `selected-any(#form/codes, literal('1', '${type}'))`;
+		expect(check(source).errors).toMatchObject([
+			{ code: "incompatible-values", path: ["values", 0] },
+		]);
+	}
 	expect(() =>
 		parseQueryPredicate("search-selected-all(#form/codes, '1 2')", scope),
 	).toThrow("This argument needs a record property.");

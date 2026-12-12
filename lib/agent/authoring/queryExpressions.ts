@@ -19,8 +19,10 @@ import {
 } from "@/lib/domain/expression/searchSubcaseCount";
 import {
 	expressionRowScope,
+	literalType,
 	scalarDataType,
 	typeOf,
+	typesCompatible,
 } from "@/lib/domain/expression/typeChecker";
 import {
 	type Choice,
@@ -34,6 +36,7 @@ import {
 	isExpression,
 	isRelationPath,
 	type Literal,
+	literalSchema,
 	locationRowFieldSchema,
 	propertyRefSchema,
 	type RelationPath,
@@ -1371,7 +1374,18 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		if (isCall(node, "server-number")) return term(node);
 		if (!isLiteralNode(node)) return value(node);
 		const fixed = literal(node);
-		return fixed.data_type === undefined ? choiceFor(fixed, subject) : fixed;
+		if (subject.kind === "prop") return fixed;
+		// A choice must not hide an incompatible declared type. A record
+		// Boolean literal reaches selected() as the text "true" or "false".
+		const token = literalSchema.parse(fixed);
+		if (!typesCompatible("multi_select", literalType(token))) return fixed;
+		const named = choiceFor(
+			typeof token.value === "boolean"
+				? { ...token, value: String(token.value) }
+				: token,
+			subject,
+		);
+		return named.kind === "choice" ? named : fixed;
 	}
 
 	function property(node: Node): ObjectValue {
