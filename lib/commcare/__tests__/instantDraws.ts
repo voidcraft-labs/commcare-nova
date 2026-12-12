@@ -206,6 +206,7 @@ export const typedClockFilter = gt(
 export const failingInstantFilters = [
 	{
 		clock: "a pass-through call still evaluates a failing date in its fallback",
+		invalidText: "nope",
 		draws: 0,
 		filter: eq(
 			formatDate(coalesce(term(early), passThrough(badDate)), "%Y"),
@@ -214,6 +215,7 @@ export const failingInstantFilters = [
 	},
 	{
 		clock: "the selected text must be a date for format-date",
+		invalidText: "pending",
 		draws: 0,
 		filter: eq(
 			formatDate(coalesce(pending, term(early)), "%Y"),
@@ -222,6 +224,7 @@ export const failingInstantFilters = [
 	},
 	{
 		clock: "format-date cannot skip a failing date call inside its fallback",
+		invalidText: "nope",
 		draws: 0,
 		filter: eq(
 			formatDate(coalesce(term(early), badDate), "%Y"),
@@ -230,11 +233,13 @@ export const failingInstantFilters = [
 	},
 	{
 		clock: "stable first date",
+		invalidText: "nope",
 		draws: 0,
 		filter: eq(coalesce(term(epoch), badDate), epoch),
 	},
 	{
 		clock: "fresh first date",
+		invalidText: "nope",
 		draws: 3,
 		filter: eq(coalesce(midnight, badDate), epoch),
 	},

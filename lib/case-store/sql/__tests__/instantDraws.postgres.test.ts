@@ -37,6 +37,7 @@ import {
 } from "../compileExpression";
 import { expressionContextFor } from "../compilePredicate";
 import type { Database } from "../database";
+import { SLEEP_NEGATIVE } from "../sleepWait";
 import { subqueriesOf } from "../statementDb";
 import { setupPerTestDatabase } from "./perTestDatabase";
 
@@ -228,9 +229,36 @@ test("a bracket compares a stored moment by its instant and formats only the sel
 	]);
 });
 
+test("a single case fails only when it reaches a negative wait", async () => {
+	const { db, ctx } = await fixture();
+	const wait = (ms: number): Expression => ({
+		kind: "call",
+		fn: "sleep",
+		args: [term(literal(ms)), term(datetimeLiteral("2026-01-15T05:00:00Z"))],
+	});
+	const read = (stamp: Expression) => {
+		const value = compileCaseDatumNodeTest(
+			eq(formatDate(stamp, "%Y"), literal("2026")),
+			{ ...ctx, caseDatumPosition: sql<number>`1` },
+		);
+		// Keep a single constant row. With two, the case ID cannot fold
+		// into the sentinel cast when PostgreSQL plans a skipped arm.
+		return sql<{ matches: boolean }>`select ${value} as matches
+			from (values ('row')) as c(case_id)`.execute(db);
+	};
+	const random: Expression = { kind: "call", fn: "random", args: [] };
+	expect((await read(wait(0))).rows).toEqual([{ matches: true }]);
+	const skipped = ifExpr(lt(random, literal(1)), wait(0), wait(-1));
+	expect((await read(skipped)).rows).toEqual([{ matches: true }]);
+	await expect(read(wait(-1))).rejects.toMatchObject({
+		code: "22P02",
+		message: expect.stringContaining(SLEEP_NEGATIVE),
+	});
+});
+
 test("a selected timestamp and any explicit date call must parse", async () => {
 	const { db, ctx, baseline, reset } = await fixture();
-	for (const { clock, filter, draws } of failingInstantFilters) {
+	for (const { clock, filter, draws, invalidText } of failingInstantFilters) {
 		const value = compileCaseDatumNodeTest(filter, {
 			...ctx,
 			caseDatumPosition: sql<number>`1`,
@@ -239,7 +267,16 @@ test("a selected timestamp and any explicit date call must parse", async () => {
 		await expect(
 			sql`select ${value} from (values ('row')) as c(case_id)`.execute(db),
 			clock,
-		).rejects.toMatchObject({ code: "22007" });
+		).rejects.toMatchObject({
+			code: "22007",
+			// The date() parser reports a fixed error without disclosing
+			// case text. A selected timestamp fails its own database cast.
+			message: expect.stringContaining(
+				invalidText === "nope"
+					? "could not be converted to a date"
+					: invalidText,
+			),
+		});
 		const next = await sql<{ draw: number }>`select random() as draw`.execute(
 			db,
 		);

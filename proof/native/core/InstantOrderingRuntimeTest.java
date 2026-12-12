@@ -278,7 +278,7 @@ public class InstantOrderingRuntimeTest {
     // Use Core's handler hook to observe exactly which source reads its
     // evaluator reaches. On the mixed clock only the hour takes the first
     // branch. A single choice for the whole clock could never give 05:30.
-    private static void assertDraws(Setup setup, String label, String xpath, int expected, boolean failingFallback) throws Exception {
+    private static void assertDraws(Setup setup, String label, String xpath, int expected, String invalidText) throws Exception {
         FormInstance instance = new FormInstance(new TreeElement("data", 0));
         EvaluationContext context = context(instance, setup.clock);
         int[] calls = {0};
@@ -295,8 +295,11 @@ public class InstantOrderingRuntimeTest {
             }
         });
         XPathExpression filter = XPathParseTool.parseXPath(xpath);
-        if (failingFallback) {
-            assertThrows(label, XPathTypeMismatchException.class, () -> filter.eval(instance, context));
+        if (invalidText != null) {
+            XPathTypeMismatchException failure = assertThrows(label, XPathTypeMismatchException.class,
+                () -> filter.eval(instance, context));
+            assertTrue(label + ": " + failure.getMessage(),
+                failure.getMessage().contains("converting string " + invalidText + " to date"));
         } else {
             assertEquals(label, Boolean.TRUE, FunctionUtils.unpack(filter.eval(instance, context)));
         }
@@ -311,19 +314,20 @@ public class InstantOrderingRuntimeTest {
             assertTrue("Missing date and time filters", rows.length() > 0);
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.getJSONObject(i);
-                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), false);
+                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
             }
-            assertDraws(setup, "mixed clock", input.getString("mixed"), 23, false);
+            assertDraws(setup, "mixed clock", input.getString("mixed"), 23, null);
             // Typed clock text has milliseconds and the reader's offset.
             // Z costs two reads, an hour seven, an hour and minutes eleven.
             int offset = setup.reader.getRules().getOffset(setup.clock).getTotalSeconds();
             int offsetReads = offset == 0 ? 2 : offset % 3600 == 0 ? 7 : 11;
-            assertDraws(setup, "typed clock", input.getString("typedClock"), 2 * (19 + offsetReads + 2), false);
+            assertDraws(setup, "typed clock", input.getString("typedClock"), 2 * (19 + offsetReads + 2), null);
             JSONArray failing = input.getJSONArray("failingFallbacks");
             assertEquals(5, failing.length());
             for (int i = 0; i < failing.length(); i++) {
                 JSONObject row = failing.getJSONObject(i);
-                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), true);
+                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"),
+                    row.getString("invalidText"));
             }
         } finally { DateUtils.resetTimezoneProvider(); }
     }

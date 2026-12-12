@@ -375,11 +375,14 @@ writeFileSync(
 			draws,
 			xpath: emittedDrawFilter(filter),
 		})),
-		failingFallbacks: failingInstantFilters.map(({ clock, draws, filter }) => ({
-			clock,
-			draws,
-			xpath: emittedDrawFilter(filter),
-		})),
+		failingFallbacks: failingInstantFilters.map(
+			({ clock, draws, filter, invalidText }) => ({
+				clock,
+				draws,
+				invalidText,
+				xpath: emittedDrawFilter(filter),
+			}),
+		),
 		typedClock: emittedDrawFilter(typedClockFilter),
 		mixed: emittedDrawFilter(
 			eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
