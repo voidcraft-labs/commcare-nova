@@ -48,6 +48,7 @@ import {
 	PLATFORMS,
 	plainColumn,
 	simpleSearchInputDef,
+	tileCell,
 } from "@/lib/domain";
 import {
 	concat,
@@ -2678,6 +2679,169 @@ it.each(["text", "compound", "returned records"] as const)(
 		}
 	},
 	15_000,
+);
+
+it.each([
+	{ platform: "web-apps", borrowed: false },
+	{ platform: "android", borrowed: false },
+	{ platform: "web-apps", borrowed: true },
+] as const)(
+	"expands the selected record above a form on $platform (borrowed tile $borrowed)",
+	async ({ platform, borrowed }) => {
+		const directory = testUuid("directory-menu");
+		const appointment = testUuid("appointment");
+		const layout = {
+			columns: [
+				plainColumn(testUuid("patient-name"), "case_name", "Name", {
+					tile: tileCell(0, 0, 12, 1),
+				}),
+				{
+					...calculatedColumn(
+						appointment,
+						"Appointment",
+						dateCoerce(term(literal(0))),
+						{ notOnList: true, visibleInList: false },
+					),
+					searchResultCalculation: {
+						expression: ifExpr(
+							eq(prop("person", "case_name"), literal("Maya")),
+							dateCoerce(term(literal(1))),
+							term(literal("pending")),
+						),
+					},
+				},
+			],
+		};
+		const fixture = buildDoc({
+			appSettings: NEW_APP_SETTINGS,
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "person",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...(borrowed
+							? {
+									...caseListConfig([{ field: "case_name", header: "Name" }]),
+									contextAboveForm: {
+										kind: "menu-tile" as const,
+										moduleUuid: directory,
+										expandDetails: true as const,
+									},
+								}
+							: {
+									...layout,
+									tile: { persistOnForms: true as const },
+									contextAboveForm: {
+										kind: "own-tile" as const,
+										expandDetails: true as const,
+									},
+								}),
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("patient-search"),
+								"patient_name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+						},
+					],
+				},
+				...(borrowed
+					? [
+							{
+								uuid: directory,
+								name: "Directory",
+								caseType: "person",
+								caseSearchConfig: {},
+								caseListConfig: { ...layout, tile: {}, searchInputs: [] },
+								caseListMenuItem: {},
+							},
+						]
+					: []),
+			],
+		});
+		const verdict = mutationCommitVerdict(
+			fixture,
+			[],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		const doc = verdict.nextDoc;
+		const [moduleUuid] = doc.moduleOrder;
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "expand-details",
+			expectedBlueprintSeq: 0,
+			input: {
+				purpose: "Check which appointment appears above the visit form",
+				platform,
+				scenario: {
+					records: [
+						{ id: "maya", caseType: "person", name: "Maya", properties: {} },
+					],
+				},
+			},
+		});
+		const act = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				expectedStep: current.step,
+				requestId: `step-${current.step}`,
+				action,
+			});
+			return current.observation;
+		};
+		try {
+			if (current.observation.screen === "device-home")
+				await act({ kind: "continue" });
+			expect(await act({ kind: "menu", moduleUuid })).toMatchObject({
+				screen: "search",
+			});
+			await act({ kind: "search", answers: [] });
+			expect(await act({ kind: "select", caseIds: ["maya"] })).toMatchObject({
+				screen: "menu",
+			});
+			expect(
+				await act({ kind: "form", formUuid: doc.formOrder[moduleUuid][0] }),
+			).toMatchObject({
+				screen: "form",
+				caseContext: { expandable: true, expanded: false },
+			});
+			// A borrowed layout didn't run its own Search. Its local day stays
+			// a date. The selecting menu's mixed result is the next day as text.
+			expect(await act({ kind: "caseContext", expanded: true })).toMatchObject({
+				caseContext: {
+					details: {
+						moduleUuid: borrowed ? directory : moduleUuid,
+						fields: expect.arrayContaining([
+							expect.objectContaining({
+								uuid: appointment,
+								...(borrowed
+									? { dateTime: "1970-01-01T00:00:00.000Z" }
+									: { text: "1970-01-02" }),
+							}),
+						]),
+					},
+				},
+			});
+		} finally {
+			await act({ kind: "finish" });
+		}
+	},
 );
 
 it.each([

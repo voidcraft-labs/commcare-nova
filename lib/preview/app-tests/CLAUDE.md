@@ -73,6 +73,11 @@ search starts its own selection. `continueSelection` checks each saved choice
 against the current eligible list and opens the task in check order. The
 isolated journey's record budget and the author's selection maximum both
 apply. The open form holds its chosen records through submission.
+Opening Details and expanding them above a form share the same projection
+(`details.ts::appTestDetailView`). For a case chosen from Search, Web Apps
+keeps the selected row's calculated values and Android evaluates against the
+saved response. A borrowed menu's layout and a record opened directly use
+their ordinary calculations.
 Form evaluation receives a captured record snapshot before initialization,
 with the worker's `locations` fixture beside it when some form of the app
 reads places (`engine/expressionCaseReads.ts::appReadsPlaces`, as Preview's

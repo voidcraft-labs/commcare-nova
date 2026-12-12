@@ -15,7 +15,10 @@ import {
 	androidSearchResultColumns,
 	projectAndroidSearchResultColumns,
 } from "../engine/androidSearchResultColumns";
-import { readCases } from "../engine/caseDataBindingHelpers";
+import {
+	projectedSearchColumns,
+	readCases,
+} from "../engine/caseDataBindingHelpers";
 import type { LoadCasesResult } from "../engine/caseDataBindingTypes";
 import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
@@ -286,8 +289,11 @@ export async function appTestRecords(
 										}),
 							},
 							read.searchPopulation?.request &&
-								(retainInstance || androidColumns.length > 0)
+								(retainInstance || androidResults)
 								? {
+										...(androidResults && {
+											projectedSearchColumns: projectedSearchColumns(menu),
+										}),
 										...(retainInstance && {
 											keepInstance: async (instance) => {
 												captured.snapshot = searchResultsSnapshotFromInstance(

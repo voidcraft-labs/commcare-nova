@@ -1682,6 +1682,7 @@ it("claims a sealed Search selection of more than a thousand records atomically"
 const detailVariants = [
 	"submitted answer",
 	"a count of returned records in an app on both platforms",
+	"a Results-only count on Android",
 	"a calculation using two submitted fields with a value",
 	"a calculation using two submitted fields with an explicit blank",
 	"submitted hidden Text value",
@@ -1702,7 +1703,9 @@ it.each(detailVariants)(
 
 async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const fixed = branch === "fixed text";
+	const androidList = branch === "a Results-only count on Android";
 	const returned =
+		androidList ||
 		branch === "a count of returned records in an app on both platforms";
 	const compound = branch.startsWith(
 		"a calculation using two submitted fields",
@@ -1839,7 +1842,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		...calculatedColumn(
 			columnUuid,
 			returned ? "Matches" : "Entered name",
-			term(literal(onList ? "" : "local row")),
+			term(literal(onList && !androidList ? "" : "local row")),
 			onList
 				? { visibleInDetail: false }
 				: calculation
@@ -1960,7 +1963,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const moduleUuid = doc.moduleOrder[0];
 	const config = doc.modules[moduleUuid].caseListConfig;
 	const device = {
-		...webAppsDevice(),
+		...(androidList ? androidDevice() : webAppsDevice()),
 		searchConfiguration: { target: LOCAL, revision },
 	};
 	const request = {
@@ -1975,19 +1978,27 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	};
 	if (onList) {
 		for (const [inputValues, expected] of [
-			[answers, submitted],
-			[{}, ""],
+			[answers, androidList ? "2 matches" : submitted],
+			[{}, androidList ? "2 matches" : ""],
 		] as const) {
-			expect(
-				await loadCasesAction({
-					...request,
-					searchSubmission: crypto.randomUUID(),
-					inputValues,
-				}),
-			).toMatchObject({
+			const result = await loadCasesAction({
+				...request,
+				...(!androidList && { searchSubmission: crypto.randomUUID() }),
+				inputValues,
+			});
+			expect(result).toMatchObject({
 				kind: "rows",
 				searchMatchCount: 2,
 				rows: [{ calculated: { [columnUuid]: expected } }],
+			});
+			expect(result).not.toHaveProperty("resultReceipt");
+			expect(result).not.toHaveProperty("resultDetailReceipt");
+		}
+		if (androidList) {
+			const keyed = await loadCasesAction({ ...request, caseIds: ["one"] });
+			expect(keyed).toMatchObject({
+				kind: "rows",
+				rows: [{ case_id: "one", calculated: { [columnUuid]: "local row" } }],
 			});
 		}
 		return;

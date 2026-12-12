@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { buildUrl } from "@/lib/routing/location";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder, reloadBuilder } from "../../lib/pageLoads";
@@ -5,11 +6,8 @@ import { MIXED_COLUMN_SEED } from "../../lib/previewRuntimeSeeds";
 
 test.use({ locale: "en-US", timezoneId: "UTC" });
 
-test("an edited Search calculation shows its chosen value on Android Results and Details", {
-	tag: "@seed:mixed-column",
-}, async ({ scenario, page }) => {
-	const { appId } = seedFor(scenario, "mixed-column");
-	const { moduleUuid, columnUuid } = MIXED_COLUMN_SEED;
+function appointmentList(page: Page) {
+	const { columnUuid } = MIXED_COLUMN_SEED;
 	const main = page.locator("main");
 	const rows = main
 		.getByRole("list", { name: "Cases", exact: true })
@@ -25,6 +23,63 @@ test("an edited Search calculation shows its chosen value on Android Results and
 	const detail = main.locator(
 		`[data-case-detail-field="${columnUuid}"] [data-case-detail-value]`,
 	);
+	return { main, rows, search, submit, ada, appointment, detail };
+}
+
+test("Android calculates a Results-only field on blank and filtered searches", {
+	tag: "@seed:mixed-column",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "mixed-column");
+	const { moduleUuid } = MIXED_COLUMN_SEED;
+	const { main, rows, search, submit, ada, appointment, detail } =
+		appointmentList(page);
+	await openBuilder(
+		page,
+		buildUrl(`/build/${appId}`, { kind: "cases", moduleUuid }),
+	);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await expect(appointment("Ada", "January 1, 2026")).toBeVisible();
+	await submit.click();
+	await expect(rows).toHaveCount(5);
+	await expect(appointment("Ben", "2026-01-02")).toBeVisible();
+	await search.getByRole("textbox", { name: "Patient name" }).fill("A");
+	await submit.click();
+	await expect(rows).toHaveCount(4);
+	await expect(appointment("Ada", "2026-01-02")).toBeVisible();
+	await expect(appointment("Amina", "pending")).toBeVisible();
+	await ada.click();
+	await expect(
+		main.getByRole("button", { name: "Back to results" }),
+	).toBeVisible();
+	await expect(detail).toHaveCount(0);
+});
+
+test("an edited Search calculation shows its chosen value on Android Results and Details", {
+	tag: "@seed:mixed-column",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "mixed-column");
+	const { moduleUuid } = MIXED_COLUMN_SEED;
+	const { main, rows, search, submit, ada, appointment, detail } =
+		appointmentList(page);
+
+	const savedEdit = () =>
+		page.waitForResponse(
+			(response) =>
+				response.request().method() === "PUT" &&
+				new URL(response.url()).pathname === `/api/apps/${appId}`,
+		);
+	await test.step("also show the appointment on Details", async () => {
+		await openBuilder(
+			page,
+			buildUrl(`/build/${appId}`, { kind: "detail-config", moduleUuid }),
+		);
+		await page.getByRole("combobox", { name: "Add information" }).click();
+		const [saved] = await Promise.all([
+			savedEdit(),
+			page.getByRole("option", { name: /^Appointment\b/ }).click(),
+		]);
+		expect(saved.ok()).toBe(true);
+	});
 
 	await test.step("edit the fallback comparison", async () => {
 		await openBuilder(
@@ -36,11 +91,7 @@ test("an edited Search calculation shows its chosen value on Android Results and
 			.click();
 		await page.getByRole("button", { name: "Condition isn't" }).click();
 		const [saved] = await Promise.all([
-			page.waitForResponse(
-				(response) =>
-					response.request().method() === "PUT" &&
-					new URL(response.url()).pathname === `/api/apps/${appId}`,
-			),
+			savedEdit(),
 			page.getByRole("menuitem", { name: /^is Exactly this value/ }).click(),
 		]);
 		expect(saved.ok()).toBe(true);

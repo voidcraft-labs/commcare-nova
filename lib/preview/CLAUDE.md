@@ -1667,7 +1667,10 @@ In an app that also runs on Android, Web Apps still evaluates Results
 columns in the case query and keeps the chosen row's calculated values
 for Details. A calculation over returned records can have an empty map of
 submitted answers. Android evaluates against the returned records and stops
-if the calculation reaches an unloaded answer.
+if the calculation reaches an unloaded answer. A Results-only calculation
+uses the current response even when no later screen needs a receipt.
+When a Search calculation supplies the value, the case query skips the
+ordinary formula. An error in that unused formula cannot block the row.
 A multi select's raw value is its tokens joined
 by one space. The rule is
 Core's entity filter, ported in `lib/preview/listFilterMatch.ts`

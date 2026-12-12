@@ -11,6 +11,7 @@ import {
 	moduleFormsReadSearch,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
+import { columnRunsOnResults } from "@/lib/domain/expression/detailRowScope";
 import { searchResultCalculationCanRun } from "@/lib/domain/searchResultDetail";
 import { xpathToString } from "../xpath/coerce";
 import { evaluateInDeviceZone } from "../xpath/coreDays";
@@ -62,7 +63,7 @@ export function androidSearchResultColumns(
 			column.kind === "calculated" &&
 			searchResultCalculationCanRun(menu, column) &&
 			(screen === "list"
-				? column.visibleInList !== false && column.notOnList !== true
+				? columnRunsOnResults(menu, column)
 				: column.visibleInDetail !== false),
 	);
 }

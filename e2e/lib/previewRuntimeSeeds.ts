@@ -8,7 +8,7 @@
  *   so neither the list nor its sort reads the refused value.
  * - **here-column**: a case list whose calculated column is a raw `here()`,
  *   which fills from the browser's position and re-reads on Android's rule.
- * - **mixed-column**: Android shows an appointment date on the device list.
+ * - **mixed-column**: Android shows an appointment only on the list.
  *   After Search the same column can return a day, text, a blank or the
  *   result of a comparison.
  * - **search-claim**: a menu whose forms read the search and whose one
@@ -249,7 +249,9 @@ export function buildMixedColumnBlueprint(appId: string): BlueprintDoc {
 					columns: [
 						plainColumn(testUuid("patient-name"), "case_name", "Patient"),
 						{
-							...calculatedColumn(columnUuid, "Appointment", localDay),
+							...calculatedColumn(columnUuid, "Appointment", localDay, {
+								visibleInDetail: false,
+							}),
 							searchResultCalculation: {
 								expression: switchExpr(
 									booking,

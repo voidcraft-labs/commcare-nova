@@ -175,6 +175,7 @@ import {
 	loadLookupDefinitionsFor,
 	loadLookupTableSchemas,
 	normalizeCaseListPage,
+	projectedSearchColumns,
 	readCaseData,
 	readCaseDatabaseSnapshot,
 	readCases,
@@ -1648,8 +1649,17 @@ function searchResponseRetention(
 					module?.caseListConfig?.searchInputs,
 				);
 	const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
-	if (androidResults && doc && module && scope && args.caseIds === undefined) {
+	// A Results-only column needs the response for this read, even when
+	// nothing on Details or in a form needs a receipt to reopen it.
+	if (
+		androidResults &&
+		doc &&
+		module &&
+		prepared.read.searchPopulation?.request &&
+		args.caseIds === undefined
+	) {
 		const columns = androidSearchResultColumns(module, "list");
+		retain.projectedSearchColumns = projectedSearchColumns(module);
 		if (columns.length > 0)
 			retain.projectRows = (rows, instance) =>
 				projectAuthorizedAndroidSearchResultColumns({
@@ -3387,9 +3397,17 @@ export async function loadCaseDataAction(
 				scope.projectId,
 				context.restoreScope,
 			);
+		const resultMenu =
+			environment && selectionOwner === environment.moduleUuid
+				? environment.doc.modules[environment.moduleUuid]
+				: undefined;
 		const result = await readCaseData(store, {
 			...readOptions,
 			detailResultSnapshot,
+			...(resultMenu &&
+				resultDetailRead && {
+					projectedSearchColumns: projectedSearchColumns(resultMenu),
+				}),
 		});
 		if (result.kind !== "row") return result;
 		let row =
@@ -3399,10 +3417,6 @@ export async function loadCaseDataAction(
 						...result.row,
 						calculated: { ...result.row.calculated, ...resultProjection },
 					};
-		const resultMenu =
-			environment && selectionOwner !== undefined
-				? environment.doc.modules[selectionOwner]
-				: undefined;
 		if (
 			androidResults &&
 			environment &&
