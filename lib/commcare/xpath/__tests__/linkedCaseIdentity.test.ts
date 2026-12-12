@@ -185,7 +185,7 @@ it("keeps the saved row while editing a sibling condition within a function argu
 	const slot = calculation("direct");
 	const field = doc.fields[slot.uuid];
 	if (field.kind !== "hidden") throw new Error("Missing calculation");
-	const formula = (village: string) =>
+	const formula = (village: string, fallback = 0) =>
 		ifExpr(
 			eq(literal(1), literal(1)),
 			count(
@@ -196,7 +196,7 @@ it("keeps the saved row while editing a sibling condition within a function argu
 					),
 				),
 			),
-			term(literal(0)),
+			term(literal(fallback)),
 		);
 	field.calculate = formula("north");
 	const printed = projectFormExpression(doc, slot, field.calculate, new Map());
@@ -208,6 +208,13 @@ it("keeps the saved row while editing a sibling condition within a function argu
 		new Map(),
 	);
 	expect(edited.ok && edited.expression).toEqual(formula("south"));
+	const both = parseFormExpressionForSlot(
+		doc,
+		slot,
+		printed.text.replace("'north'", "'south'").replace("0)", "1)"),
+		new Map(),
+	);
+	expect(both.ok && both.expression).toEqual(formula("south", 1));
 });
 
 it("binds the full row again when a literal case ID is replaced by a link", () => {
