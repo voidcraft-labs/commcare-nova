@@ -76,7 +76,7 @@ export function caseRowIdentities(
 ) {
 	const found: (
 		| { test: FormSyntax; caseType: string }
-		| { test: FormSyntax; key: FormSyntax }
+		| { test: FormSyntax; key: FormSyntax; attribute: FormSyntax }
 	)[] = [];
 	const ungroup = (node: FormSyntax) => {
 		while (node.kind === "group") node = node.value;
@@ -104,7 +104,8 @@ export function caseRowIdentities(
 			if (target.kind !== "axis" || target.axis !== "attribute") continue;
 			const name = target.value;
 			if (name.kind !== "name") continue;
-			if (name.name === "case_id") found.push({ test, key: value });
+			if (name.name === "case_id")
+				found.push({ test, key: value, attribute: target });
 			else if (name.name === "case_type" && value.kind === "string")
 				found.push({ test, caseType: value.value });
 			else continue;

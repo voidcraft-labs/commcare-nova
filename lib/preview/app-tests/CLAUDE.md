@@ -144,7 +144,9 @@ FormEngine and after-submit expression evaluation use bounded workers. Form
 checkpoints retain answers, defaults, repeat identities and captured entry data
 between calls. Version 23 also retains the missing case properties Android has
 read as blank nodes during this entry. These are positions in the pinned case
-snapshot and property names. A new entry or a new Web Apps request starts
+snapshot and property names. Only actual worker steps contribute. The
+observation pass that reports validation on later screens runs after the
+checkpoint. A new entry or a new Web Apps request starts
 with a fresh case tree. Form and journey observations share the question participation
 projection. A non-relevant question reports its retained
 answer separately and has no participating value; an included hidden calculation

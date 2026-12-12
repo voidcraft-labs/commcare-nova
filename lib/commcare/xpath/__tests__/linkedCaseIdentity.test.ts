@@ -17,6 +17,7 @@ import {
 	ifExpr,
 	literal,
 	prop,
+	term,
 } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
@@ -195,7 +196,7 @@ it("keeps the saved row while editing a sibling condition within a function argu
 					),
 				),
 			),
-			literal(0),
+			term(literal(0)),
 		);
 	field.calculate = formula("north");
 	const printed = projectFormExpression(doc, slot, field.calculate, new Map());
@@ -207,6 +208,35 @@ it("keeps the saved row while editing a sibling condition within a function argu
 		new Map(),
 	);
 	expect(edited.ok && edited.expression).toEqual(formula("south"));
+});
+
+it("binds the full row again when a literal case ID is replaced by a link", () => {
+	const doc = savedApp();
+	const slot = calculation("direct");
+	const field = doc.fields[slot.uuid];
+	if (field.kind !== "hidden") throw new Error("Missing calculation");
+	field.calculate = count(
+		cases(
+			eq({ kind: "prop", property: "case_id" }, literal("id")),
+			eq({ kind: "prop", property: "status" }, literal("open")),
+		),
+	);
+	const printed = projectFormExpression(doc, slot, field.calculate, new Map());
+	expect(printed.unresolved).toEqual([]);
+	const edited = parseFormExpressionForSlot(
+		doc,
+		slot,
+		printed.text.replace("'id'", PARENT),
+		new Map(),
+	);
+	expect(edited.ok && edited.expression).toEqual(
+		count(
+			cases(
+				eq(prop("household", "case_id"), parent),
+				eq(prop("household", "status"), literal("open")),
+			),
+		),
+	);
 });
 
 describe("saved linked-case identity", () => {
