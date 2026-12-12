@@ -1650,12 +1650,14 @@ request, including a quick filter edit. Android's list load identity stays
 with the worker's page, sort and filter through Details. A fresh visit or
 another Search replaces it. This identity affects ordering alone. Search
 still uses its own request criteria, order and cutoff before any device sort.
-The quick filter sees the exact value that ordered the case. Details reads
+When the quick filter reads a sort value, it uses the exact value that
+ordered the case. Details reads
 its own calculated columns by case ID and skips independent list sorts,
 including any the short detail dropped from a named tile.
 
-The quick filter (`components/preview/shared/listFilter.tsx::rowsMatchingFilterText`)
-matches what a device's search matches, all from the plan: each shown column's
+On an ordinary list the quick filter
+(`components/preview/shared/listFilter.tsx::rowsMatchingFilterText`)
+matches each shown column's
 text, each hidden field's text (the raw property, or a hidden calculated
 column's value), and each carrier's raw value, in a tile list too. A field's
 text is what the device's entity holds, the string its template evaluates to
@@ -1668,12 +1670,27 @@ of the first entry its value holds, read from the image's media row
 registry; a row not yet read holds no text); a calculated column holds XPath's
 string of its value (`true`, `false`, a date's ISO day) though the cell reads
 Yes, No or a formatted date; a multi select's raw value is its tokens joined by
-one space. The rule is
-Core's entity filter, ported in `lib/preview/listFilterMatch.ts`
-(`StringUtils.normalize` and `fuzzyMatch`, `EntitySortUtil.sortEntities`):
-accents folded, every term required, and with fuzzy search on a near miss
-matched against a word of each field's sort text, the value its plan key
-orders by (a field with no key has none; a carrier's raw value is its own).
+one space. An independent order calculation has a blank template, so on
+an ordinary list only fuzzy search can match its sort value.
+
+`caseListFilterLoading` follows the short detail's actual loading choices.
+Web Apps uses Core's `AsyncEntity` for a deferred detail
+(`EntityScreenHelper.initEntities`). Android requires a deferred or cached
+detail with at least one deferred or cached field (`EntityLoaderHelper`,
+`Detail.shouldOptimize`). A hidden field carries neither choice. A named
+tile rebuilds its slots without those field flags and can retain the detail
+flags. The filter reads the surviving sorts in physical slot order.
+
+`AsyncEntity.getNormalizedField` calls `getSortField` for **every** field.
+That makes an independent calculation's returned value available to a
+substring match and gives a date its raw sort value. A field without a
+sort contributes nothing unless the detail enables caching and the field
+itself is uncached. In that case `evaluateSortData` uses the template
+verbatim. Core lowercases it for a substring match without folding accents
+and uses the original words for fuzzy matching. Otherwise Core normalizes
+each value, folding accents. Every term must match, with fuzzy search also
+trying the words of each field's sort text (`lib/preview/listFilterMatch.ts`,
+`StringUtils.normalize`, `StringUtils.fuzzyMatch`, `EntitySortUtil.sortEntities`).
 The platform rule `listFilter` holds what each runtime does around it: Web
 Apps splits the typed text on single spaces, skips an empty text and, with
 fuzzy search on, orders the matches closest first only among the rows the
@@ -2702,11 +2719,10 @@ condition on `commcare_project` pass here and fail for half the workers.
 server-side, and `DeploymentTargetProvider` carries it — durable server state,
 so deliberately not the ephemeral session store.
 
-The same rule carries two kept settings. Fuzzy search in case lists: the list
-filter is Core's entity filter (`lib/preview/listFilterMatch.ts`), with accents
-folded, every term required, and with the project space's
-`cc-fuzzy-search-enabled` on, a near miss matched against each sorted field's
-words. The platform rule `listFilter` holds what each runtime does around it:
+The same rule carries two kept settings. With the project space's
+`cc-fuzzy-search-enabled` on, Core's list filter also tries a near miss
+against the words of each field's sort value (see Results order and the
+quick filter). The platform rule `listFilter` holds what each runtime does around it:
 Web Apps splits the typed text on single spaces, keeps the list's own order and
 skips an empty text; Android splits on runs of whitespace, puts the closest
 matches first and, once the worker has typed, runs an emptied box as one empty

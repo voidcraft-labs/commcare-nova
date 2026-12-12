@@ -2692,9 +2692,9 @@ export function CaseListScreen({
 		(col) => col.visibleInList ?? true,
 	);
 	const visibleColumns = shownColumns.filter(ordinaryCaseResultCell);
-	/* The quick filter matches what a device's search matches: every field's
-	 * text, the hidden fields and the order plan's carriers included, an
-	 * image map's field by the path a device holds for its image. */
+	/* The quick filter reads every field of the plan, including hidden
+	 * fields and order calculations. Loading behavior determines whether
+	 * the platform matches the field's template or its sort value. */
 	const orderConfig = useMemo(() => {
 		if (!config?.calculatedSorts) return config;
 		return {
@@ -3075,6 +3075,7 @@ export function CaseListScreen({
 			{
 				fuzzy: fuzzyListSearch,
 				rules: platformRules.listFilter,
+				optimizations: config?.optimizations,
 				edited: filterBox.edited,
 				imageReference,
 				sortChoice,
@@ -3095,6 +3096,7 @@ export function CaseListScreen({
 		resultsDisplayContext,
 		orderPlan,
 		platformRules.listFilter,
+		config?.optimizations,
 	]);
 	const matchingGroups = useMemo(
 		() =>

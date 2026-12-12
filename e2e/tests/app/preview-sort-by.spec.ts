@@ -132,9 +132,9 @@ test("Android keeps each patient's calculated order while the worker explores a 
 	await main
 		.getByRole("button", { name: "Search All Cases", exact: true })
 		.click();
-	await expect(
-		main.getByRole("button", { name: "Search again", exact: true }),
-	).toBeVisible();
+	await expect(pages.getByRole("paragraph")).toHaveText(
+		`Showing 1–50 of ${patients.length} cases`,
+	);
 
 	// The worker sees all of the random() group, then part of the uuid()
 	// group. Keep the actual draws in view without predicting either order.

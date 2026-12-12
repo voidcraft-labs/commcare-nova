@@ -20,6 +20,8 @@
 //     `filterRaw.split("\\s+")` (`adapters/EntityListAdapter.java::filterByString`),
 //     each with Java's `String.split` rules, each term normalized.
 
+import type { CaseListFilterField } from "./engine/caseListFilterFields";
+
 /** The edit distance `StringUtils.fuzzyMatch(source, target)` allows. */
 const FUZZY_DISTANCE_THRESHOLD = 2;
 
@@ -129,19 +131,25 @@ export function filterTerms(
  *  terms pass every row. */
 export function rowFilterScore(
 	terms: readonly string[],
-	fields: readonly {
-		readonly text: string;
-		readonly sortText: string | null;
-	}[],
+	fields: readonly CaseListFilterField[],
 	fuzzy: boolean,
 ): { readonly matches: boolean; readonly score: number } {
 	let score = 0;
+	// AsyncEntity's fallback to getFieldString skips StringUtils.normalize.
+	// EntitySortUtil lowercases it for contains, leaving fuzzy pieces as is.
 	const normalized = fields.map((field) => ({
-		text: normalizeForFilter(field.text),
+		text: field.rawFallback
+			? field.text.toLowerCase()
+			: normalizeForFilter(field.text),
 		pieces:
-			field.sortText === null
+			!fuzzy || field.sortText === null
 				? []
-				: javaSplit(normalizeForFilter(field.sortText), JAVA_WHITESPACE_RUN),
+				: javaSplit(
+						field.rawFallback
+							? field.sortText
+							: normalizeForFilter(field.sortText),
+						JAVA_WHITESPACE_RUN,
+					),
 	}));
 	for (const rawTerm of terms) {
 		const term = normalizeForFilter(rawTerm);
