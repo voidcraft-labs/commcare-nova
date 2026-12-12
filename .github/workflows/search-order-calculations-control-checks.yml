@@ -24,24 +24,18 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Focused checks
-        run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseListOrder.postgres.test.ts lib/commcare/__tests__/tileEmissionParity.test.ts components/preview/shared/__tests__/listFilter.test.ts components/preview/shared/__tests__/listFilterOffTheList.test.ts lib/preview/__tests__/listFilterMatch.test.ts lib/preview/engine/__tests__/caseListFilterFields.test.ts lib/preview/__tests__/platform.test.ts
+      - name: Compare ordinary, cached and deferred keys
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{caseListSortPick,searchResultsSnapshot,caseListOrder}.postgres.test.ts lib/preview/__tests__/caseListSortMenu.test.ts lib/preview/engine/__tests__/caseListFilterFields.test.ts lib/commcare/__tests__/tileEmissionParity.test.ts components/preview/shared/__tests__/listFilter.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare new reader regressions with the previous implementation
+      - name: Compare with the earlier treatment of optimized keys
         if: ${{ !cancelled() }}
         run: |
-          base=cfc28ecead62a1e36a2e589f5c96d7067b9fac52
+          base=cc0d3c06f5a549e5a2415941b724ba250ee250f9
           git fetch --no-tags --depth=1 origin "$base"
-          git restore -s "$base" -- lib components/preview ':!**/__tests__/**'
+          git restore -s "$base" --worktree -- lib components/preview ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseListOrder.postgres.test.ts lib/commcare/__tests__/tileEmissionParity.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep -Eq " FAIL .*caseListOrder.postgres.test.ts" "$RUNNER_TEMP/controls"
-
-
-          grep -Eq " FAIL .*tileEmissionParity.test.ts" "$RUNNER_TEMP/controls"
-
-
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts -t 'normalizes Search sort values' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |Émile|Zora' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,45p'
+          grep -Eq " FAIL .*caseListSortPick.postgres.test.ts" "$RUNNER_TEMP/controls"
