@@ -28,15 +28,17 @@ jobs:
         run: npm test -- --maxWorkers=3 lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/preview/engine/__tests__/caseChoices.test.ts lib/preview/engine/__tests__/xpathInstances.test.ts lib/preview/xpath/__tests__/workerClient.test.ts lib/preview/xpath/__tests__/workerRuntime.test.ts lib/db/__tests__/appTests.postgres.test.ts lib/preview/app-tests/__tests__/platformSessions.postgres.test.ts lib/preview/engine/__tests__/formEngine.test.ts lib/commcare/xpath/__tests__/formSyntax.test.ts lib/commcare/xform/__tests__/formCaseRead.test.ts lib/commcare/reader/menus/__tests__/unreadSettings.test.ts lib/preview/__tests__/platformRuleReaders.test.ts lib/preview/__tests__/platform.test.ts lib/preview/engine/__tests__/androidAppAnswers.test.ts components/preview/form/sections/__tests__/useFormPaging.test.tsx
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Reproduce premature Android reads on the preceding implementation
+      - name: Contrast prior case bindings and answer order
         if: ${{ !cancelled() }}
         run: |
-          base=3026d66dfa2412a36ee29b41ca9c55d2df700e0e
+          base=fae7ab2cf2d2b2e1d841134dc9ac14cc65504fde
           git fetch --no-tags --depth=1 origin "$base"
           git restore -s "$base" -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/workerHistoryReplay.test.ts > "$RUNNER_TEMP/regressions" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/regressions" | cut -c1-220 | sed -n '1,36p'
-          grep -Eq " FAIL .*isolates the constraint" "$RUNNER_TEMP/regressions"
-          grep -Eq " FAIL .*shared Android hints" "$RUNNER_TEMP/regressions"
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/xpath/__tests__/formSyntax.test.ts > "$RUNNER_TEMP/regressions" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/regressions" | cut -c1-250 | sed -n '1,60p'
+          grep -Eq " FAIL .*grouping the ID" "$RUNNER_TEMP/regressions"
+          grep -Eq " FAIL .*both saved queries" "$RUNNER_TEMP/regressions"
+          grep -Eq " FAIL .*required blank" "$RUNNER_TEMP/regressions"
+          grep -Eq " FAIL .*Web Apps" "$RUNNER_TEMP/regressions"
