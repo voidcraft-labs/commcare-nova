@@ -744,11 +744,14 @@ export function PublishDialogBody({
 	const reviewedCommands = useRef(0);
 	const loadRecords = useCallback(
 		async (onLoaded?: (views: readonly DeploymentView[]) => void) => {
+			/* A pending Stop or Upload may be holding an older callback.
+			 * The read starts against the revision at the time it runs. */
+			const readRevision = reconciler?.reconciler.canonicalRevision();
 			const generation = ++recordsGeneration.current;
 			const { scopeEpoch } = session.getState();
 			const current = () =>
 				generation === recordsGeneration.current &&
-				revision === (reconciler?.reconciler.canonicalRevision() ?? 0) &&
+				readRevision === reconciler?.reconciler.canonicalRevision() &&
 				session.getState().scopeEpoch === scopeEpoch &&
 				session.getState().accessPhase === "authorized";
 			const commands = docApi.getState().commandQueueRevision;
@@ -787,15 +790,16 @@ export function PublishDialogBody({
 				});
 			}
 		},
-		[docApi, getAppId, reconciler, revision, session],
+		[docApi, getAppId, reconciler, session],
 	);
 	useLayoutEffect(() => {
 		if (!open || !canUploadToHq) return;
+		if (revision !== (reconciler?.reconciler.canonicalRevision() ?? 0)) return;
 		void loadRecords();
 		return () => {
 			recordsGeneration.current += 1;
 		};
-	}, [open, canUploadToHq, loadRecords]);
+	}, [open, canUploadToHq, loadRecords, reconciler, revision]);
 	/* Which project spaces a CCZ can be made for: the same ledger read, the
 	 * same lines and the same standing of each space the download itself
 	 * answers from, so the dialog never offers a space the download would
@@ -843,23 +847,16 @@ export function PublishDialogBody({
 	 * tells a mounted Publishing section to reload. */
 	const noteDeploymentRecordsChanged = useNoteDeploymentRecordsChanged();
 	const upsertView = useCallback(
-		(next: DeploymentView) => {
-			recordsGeneration.current += 1;
-			setExisting((current) => ({
-				type: "ready",
-				views: upsertDeploymentViews(
-					"views" in current ? current.views : [],
-					next,
-				),
-			}));
-			noteDeploymentRecordsChanged();
-		},
-		[noteDeploymentRecordsChanged],
-	);
-	/* A publish response's record, each list it left out unread kept as the
-	 * held record shows it (`publishedViewToHold`). */
-	const upsertPublishedView = useCallback(
 		(next: PublishedDeploymentView) => {
+			noteDeploymentRecordsChanged();
+			/* A refusal can carry the app as it was before a peer's edit.
+			 * Keep the outcome, but read the latest record before retrying.
+			 * A successful upload can also have changed the record since
+			 * the peer's edit triggered its own read. */
+			if (revision !== (reconciler?.reconciler.canonicalRevision() ?? 0)) {
+				void loadRecords();
+				return;
+			}
 			recordsGeneration.current += 1;
 			setExisting((current) => {
 				const views = "views" in current ? current.views : [];
@@ -868,9 +865,8 @@ export function PublishDialogBody({
 					views: upsertDeploymentViews(views, publishedViewToHold(views, next)),
 				};
 			});
-			noteDeploymentRecordsChanged();
 		},
-		[noteDeploymentRecordsChanged],
+		[loadRecords, noteDeploymentRecordsChanged, reconciler, revision],
 	);
 	/* Every refresh answers with the record AND what Preview may now name,
 	 * with what that project space keeps of the settings Preview plays,
@@ -1269,6 +1265,9 @@ export function PublishDialogBody({
 					adopt_resources: adoptResourceIds,
 					discard_remote_changes: discardRemoteChanges,
 					confirm: confirmations,
+					...(selectedView?.firstPublish?.ids.includes(
+						"lookup-session-column-added",
+					) && { lookupSessionNoticeShown: true }),
 					lookupContinuation:
 						lookupContinuationRef.current?.domain === publishedDomain
 							? lookupContinuationRef.current.token
@@ -1348,9 +1347,8 @@ export function PublishDialogBody({
 			 * the workers until the next reload withdrew it. A refusal's
 			 * answer applies too: this call is the freshest word either way. */
 			applyPreviewAnswer(outcome.preview);
+			if (outcome.deployment !== null) upsertView(outcome.deployment);
 			if (outcome.kind === "landed") {
-				if (outcome.deployment !== null)
-					upsertPublishedView(outcome.deployment);
 				/* The publish landed there, so the header's offer for it goes,
 				 * whether or not the record could be read back. */
 				if (publishedServer !== null) {
@@ -1404,7 +1402,6 @@ export function PublishDialogBody({
 				});
 				return;
 			}
-			if (outcome.deployment !== null) upsertPublishedView(outcome.deployment);
 			/* A tick confirms one state of one resource. A refusal that lists
 			 * a resource again with another state asks afresh, so only ticks
 			 * still naming a listed change in the state shown now survive. */
@@ -1490,11 +1487,12 @@ export function PublishDialogBody({
 		loadRecords,
 		loadProjectSpaceCompatibility,
 		selectedDomain,
+		selectedView,
 		appName,
 		getAppId,
 		session,
 		applyPreviewAnswer,
-		upsertPublishedView,
+		upsertView,
 		clearHqChangedTarget,
 		reconciler,
 		connectionServer,
