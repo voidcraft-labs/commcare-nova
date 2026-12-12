@@ -843,7 +843,11 @@ function writesStoredInstantLiteral(
 	formUuid: Uuid,
 	ref: Extract<SlotContextRef, { entity: "form" }>,
 	expression: Expression,
+	context: ExpressionContext,
 ): boolean {
+	const expectation = context.profile.expectation;
+	if (expectation.kind === "assignment" && expectation.submittedText)
+		return false;
 	if (
 		ref.slot !== "case_operation_write_value" ||
 		expression.kind !== "term" ||
@@ -1697,7 +1701,7 @@ function printSlotWith(
 					...(print.rewrites === undefined ? {} : { rewrites: print.rewrites }),
 				} as const;
 				return text(
-					writesStoredInstantLiteral(doc, formUuid, ref, expression)
+					writesStoredInstantLiteral(doc, formUuid, ref, expression, types)
 						? datetimeCaseValue(expression, build)
 						: toWire(expression, build),
 				);

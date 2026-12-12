@@ -789,6 +789,33 @@ export function settleWriterDeclarations(
 	}
 }
 
+/** A previous publish can supply a property type while binding a changed
+ * calculation. Check all its results before rejecting the assignment against
+ * that hint. This trial is only for judging expressions. The final catalog
+ * also has to settle type changes, clock binds and temporary declarations. */
+export function withKnownWriterTypes(
+	doc: BlueprintDoc,
+	known: ReaderKnownCaseTypes | undefined,
+): BlueprintDoc {
+	if (!known) return doc;
+	const settlement: WriterSettlement = {
+		protectedTypes: new Set(),
+		withdrawn: new Set(),
+	};
+	let source = doc;
+	for (;;) {
+		const next = reconcileKnownWriterTypes(
+			source,
+			source,
+			(caseType, property, type) =>
+				known.declaredTypeOf(caseType, property) === type,
+			settlement,
+		);
+		if (next === source) return source;
+		source = next;
+	}
+}
+
 /**
  * A previous publish or an input used in a calculation can still supply
  * a type. Re-infer storage only where writers contradict that type. A

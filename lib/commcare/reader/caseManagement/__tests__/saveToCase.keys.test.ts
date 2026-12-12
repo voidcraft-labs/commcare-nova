@@ -3,6 +3,7 @@
  * Keep a saved leaf at its own path, and report an unsupported block structure
  * at the precise XML node that caused the finding.
  */
+import { findAll } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -56,6 +57,7 @@ import { USERCASE_CASE_TYPE } from "@/lib/domain/workerRecordTarget";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import { lookupTypeIndex } from "../../../validator/lookupTypeContext";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+import { parseXml } from "../../../xmlParse";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import type { ClaimRecord } from "../../accounting";
 import { heldAppOf } from "../../held";
@@ -451,6 +453,64 @@ it.each(["status", "case_id", "last_modified"])(
 		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
 		expect(
 			readBackDifferences(held, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	},
+);
+
+// A six-digit UTC literal also looks like the value Nova stores for a
+// datetime property. This update saves ordinary text alongside a text answer.
+it.each([
+	"2025-04-05T12:34:56.000000Z",
+	"2025-04-05T12:34:56.000Z",
+	"2025-04-05T12:34:56.123456Z",
+	"2025-04-05T18:04:56.000+05:30",
+])(
+	"keeps the exact text %s saved beside a text answer to last_modified",
+	async (text) => {
+		const source = sharedWriters(false, (kind, answer) =>
+			kind === "text" ? term(formField(answer)) : term(literal(text)),
+		);
+		const body = writesTo(source, "last_modified");
+		const calculations = (app: Record<string, unknown>) =>
+			Object.values(app._attachments as Record<string, string>)
+				.flatMap((xml) =>
+					findAll(
+						(node) =>
+							node.name === "bind" &&
+							node.attribs.nodeset ===
+								"/data/nova_operations/photo/case/update/last_modified",
+						parseXml(xml).children,
+					).map((node) => node.attribs.calculate),
+				)
+				.sort();
+		const expected = [`'${text}'`, "/data/answer"];
+		expect(calculations(body)).toEqual(expected);
+		const result = readHqApp(await inputFor(body));
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const doc = result.draft.doc;
+		const answer = Object.values(doc.fields).find(
+			(field) => field.id === "answer" && field.kind === "text",
+		);
+		if (!answer) throw new Error("Missing the text answer.");
+		const writes = Object.values(doc.forms)
+			.flatMap((form) => form.caseOperations ?? [])
+			.flatMap((operation) => operation.writes ?? []);
+		const marked = { property: "last_modified", reservedName: true };
+		expect(writes).toHaveLength(2);
+		expect(writes).toContainEqual({ ...marked, value: term(literal(text)) });
+		expect(writes).toContainEqual({
+			...marked,
+			value: term(formField(answer.uuid)),
+		});
+		const published = servedExport(doc);
+		expect(calculations(published.body)).toEqual(expected);
+		const back = readHqApp(await readBackInput(doc, published));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(
+			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
 		).toEqual([]);
 	},
 );

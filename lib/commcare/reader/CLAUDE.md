@@ -1128,12 +1128,14 @@ A change that holds one removes its line.
   links' name, else `parent`, else the first in document order.
 - **A later writer can change the type of a previously declared case property.** When
   the bound writers disagree and infer a shared text representation, a prior Nova declaration
-  is removed from the incoming document. The reviewed schema change follows the existing
+  is removed from the incoming document. Check the bound calculations together before
+  judging each assignment against that earlier type. The reviewed schema change follows the existing
   case-data conversion path. Individual answer bindings and wire writes stay with their forms.
   A block that can create several case types and save text beside a declared number keeps the
   declaration even when another block saves a number there. The existing refusals for changes
   across unlike declarations still apply. Marked saves to `date_opened`, `last_modified`,
-  `case_id` and `status` leave the standard read types in place. Settle the
+  `case_id` and `status` leave the standard read types in place. A timestamp written
+  as literal text to a marked property keeps its exact spelling. Settle the
   opening-day mark before comparing a Save to Case block to its export. A
   provisional mark would bypass the instant formatter for a stored timestamp.
   When one follow-up writes a whole number and another writes free text to
