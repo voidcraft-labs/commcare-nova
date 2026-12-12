@@ -114,14 +114,43 @@ export function caseCalculationRoots(
 					return;
 				}
 				if (output.kind === "term" && output.term.kind === "form-node") {
-					// A generated update has no declared answer class. Copying
-					// its node keeps the result that Core wrapped for the write.
+					// Copying an untyped case leaf preserves the class Core
+					// wrapped for the write. That includes an unformatted
+					// name, owner or reference to another case.
 					const { node } = output.term;
-					if (
-						node.kind === "form-case-effect"
-							? node.facet.role === "property"
-							: isFormCaseEffectRead(node)
-					) {
+					if (node.kind === "form-case-effect") {
+						const facet = node.facet;
+						if (facet.role === "property") {
+							found = true;
+							return;
+						}
+						const source = doc.forms[formUuid]?.caseOperations?.find(
+							(operation) => operation.uuid === node.operation,
+						);
+						const scalar =
+							source?.placement?.kind === "save-to-case"
+								? source.placement.createScalars
+								: undefined;
+						if (
+							(facet.role === "case-name" &&
+								!scalar?.nameFromTrimmedAnswer &&
+								(scalar?.rawName ||
+									(source?.action === "create" && source.keepNameText))) ||
+							(facet.role === "owner-id" && scalar?.rawOwner) ||
+							(facet.role === "worker-id" && source?.modifiedBy) ||
+							(facet.role === "case-type" && source?.typeExpression) ||
+							(facet.role === "link" &&
+								source?.links?.some(
+									(link) =>
+										link.identifier === facet.name &&
+										link.keepTargetId &&
+										link.target?.kind === "expression",
+								))
+						) {
+							found = true;
+							return;
+						}
+					} else if (isFormCaseEffectRead(node)) {
 						found = true;
 						return;
 					}
