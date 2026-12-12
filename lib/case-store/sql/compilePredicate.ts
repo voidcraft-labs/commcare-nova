@@ -161,6 +161,7 @@ import {
 	compileReadingText,
 	compileScalarTest,
 	deviceNumbersEqual,
+	deviceSelectionText,
 	type ExpressionCompileContext,
 	multiSelectComparisonText,
 	orderedCaseNumber,
@@ -2016,7 +2017,7 @@ function compileDeviceSelection(
 				}),
 			);
 		if (v.kind !== "literal")
-			return compileDeviceTextExpression(v, expressionContextFor(ctx));
+			return deviceSelectionText(v, expressionContextFor(ctx));
 		// wireLiteral prints Booleans in quotes. A number stays a number
 		// even when it carries a text type, and XPathSelectedFunc rejects it.
 		if (typeof v.value === "number")
@@ -2051,39 +2052,18 @@ function compileDeviceSelection(
 	if (pred.property.kind === "prop")
 		return matchesIn(tokens)(compileStoredText(pred.property, ctx));
 
-	// A calculated selection, and its text, are each read once per test
-	// (`bindOnce`): the first option's test reads the text, and the text
-	// reads the selection's JSON type first. `to_jsonb` keeps a selection a
-	// calculation gives as text (an `if` over two texts) as it is, and a
-	// selection property's JSON as it is.
-	const selectionMatches = (
-		selection: AliasableExpression<unknown>,
-		options: readonly Expression<unknown>[],
-	) =>
-		bindOnce("selection", sql`to_jsonb(${selection})`, (bound) =>
-			bindOnce(
-				"selection_text",
-				sql`case when jsonb_typeof(${bound}) = 'array' then
-					(select string_agg(token, ' ' order by position)
-					 from jsonb_array_elements_text(${bound}) with ordinality as tokens(token, position))
-					else ${bound} #>> '{}' end`,
-				matchesIn(options),
-			),
-		) as Expression<SqlBool>;
-	// The wire prints the selection in each option's `selected(P, v)`
-	// (`fromExpression.ts`, `multi-select-contains`), and Core evaluates
-	// each print it reaches afresh (`XPathBoolExpr.evalRaw` stops at the
-	// first `or` that holds or `and` that fails). A selection that draws
-	// (`caseRowDraws.ts`: `random()`, `uuid()`) is drawn again for each
-	// option, so each option's test compiles a draw of its own.
+	// Bind a calculated answer once. A selection that draws random() or
+	// uuid() must draw again for every selected() call Core reaches.
 	const calculated = pred.property;
+	const selectionMatches = (options: readonly Expression<unknown>[]) =>
+		bindOnce(
+			"selection_text",
+			deviceSelectionText(calculated, expressionContextFor(ctx)),
+			matchesIn(options),
+		) as Expression<SqlBool>;
 	if (drawsPerCaseRowCheck(calculated))
-		return combine(
-			tokens.map((option) =>
-				selectionMatches(compileValueExprOperand(calculated, ctx), [option]),
-			),
-		);
-	return selectionMatches(compileValueExprOperand(calculated, ctx), tokens);
+		return combine(tokens.map((option) => selectionMatches([option])));
+	return selectionMatches(tokens);
 }
 
 /** `MultiSelectQuantifier` → JSONB containment operator. */

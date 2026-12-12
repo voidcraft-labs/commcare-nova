@@ -53,6 +53,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { reachedPropertyType } from "@/lib/domain/columnRelation";
+import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import {
 	type RecordQueryContext,
 	recordQueryContext,
@@ -404,6 +405,18 @@ export function operandRow(ctx: TermCompileContext): readonly unknown[] {
 	];
 }
 
+/** An absolute path and its #form spelling read the same answer in the
+ * operation's repeat scope. A bracket also binds relative and current() reads. */
+function canBindFormFieldPath(field: FormFieldRef, bindings: TermBindings) {
+	return (
+		field.role === undefined &&
+		field.filters === undefined &&
+		(field.spelling === undefined ||
+			field.spelling === "absolute" ||
+			bindings.originFormFields !== undefined)
+	);
+}
+
 export function formAnswersFor(field: FormFieldRef, bindings: TermBindings) {
 	return field.spelling === "current"
 		? bindings.originFormFields
@@ -618,19 +631,14 @@ export function compileTerm(
 				"",
 			);
 		case "field": {
-			const bracket = ctx.bindings.originFormFields !== undefined;
-			if (
-				term.role !== undefined ||
-				(!bracket && term.spelling !== undefined) ||
-				term.filters !== undefined
-			)
+			if (!canBindFormFieldPath(term, ctx.bindings))
 				throw new Error(
 					compilerBugMessage({
 						where: "compileTerm",
 						invariant:
-							"a form path with a role, spelling or filters reached a server query",
+							"a form path outside the answer binding scope reached a server query",
 						detail:
-							"Only a plain field read, bound to its answer through `TermBindings.formFields`, reaches an operation program.",
+							"Only unfiltered question reads have answer bindings. Relative and current() paths require a form bracket.",
 					}),
 				);
 			const answers = formAnswersFor(term, ctx.bindings);
@@ -641,7 +649,7 @@ export function compileTerm(
 				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(
-						eb.val(JSON.stringify(value.split(/\s+/).filter(Boolean))),
+						eb.val(JSON.stringify(selectAnswerTokens(value))),
 						"jsonb",
 					);
 			}
@@ -2150,13 +2158,7 @@ export function boundComparandValue(
 			return id === undefined ? undefined : { value: id };
 		}
 		case "field":
-			if (
-				term.role !== undefined ||
-				(term.spelling !== undefined &&
-					ctx.bindings.originFormFields === undefined) ||
-				term.filters !== undefined
-			)
-				return undefined;
+			if (!canBindFormFieldPath(term, ctx.bindings)) return undefined;
 			return bound(term.uuid, formAnswersFor(term, ctx.bindings));
 		default:
 			return undefined;
