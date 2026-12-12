@@ -1,5 +1,6 @@
 """Web Apps submits the worker's own point, but no automatic fix or Hidden Value copied from it."""
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -20,7 +21,7 @@ from proof.webapps import hq as webapps_hq, steps
 from proof.webapps.session import Session
 
 
-def test_web_apps_submits_the_answer_but_no_automatic_device_fix(hq, core_runner, formplayer_runner):
+def test_formplayer_preserves_all_four_supplied_coordinates_without_an_automatic_fix(hq, core_runner, formplayer_runner):
     document = _document("targeted-gps-question")
     export = document.exports["minimum"]
     with hq_check(export.configuration.hq()) as (unit, _):
@@ -37,12 +38,43 @@ def test_web_apps_submits_the_answer_but_no_automatic_device_fix(hq, core_runner
             for sent in submitted:
                 root = etree.fromstring(sent["instance"].encode())
                 [point] = root.xpath("./*[local-name()='place']")
-                # The map sends the worker's latitude and longitude alone (``entries.js::GeoPointEntry``,
-                # ``rawAnswer([lat, lng])``), and Core's ``GeoPointData.cast`` holds 0 for the altitude and
-                # accuracy it was not given.
-                assert [float(part) for part in point.text.split()] == [1.5, 2.5, 0.0, 0.0]
+                # This walk sends its answer table directly to Formplayer, including accuracy.
+                assert [float(part) for part in point.text.split()] == [1.5, 2.5, 0.0, 4.0]
                 [location] = root.xpath("./*[local-name()='meta']/*[local-name()='location']")
                 assert location.text is None
+
+
+@pytest.mark.reader("webapps")
+def test_web_apps_submits_the_answer_but_no_automatic_device_fix(hq, core_runner, formplayer_runner, editor_driver):
+    """The map supplies only latitude and longitude. Core fills the other two coordinates with zero."""
+    from proof.observe import walks
+    from proof.webapps import observe
+
+    document = _document("targeted-gps-question")
+    with webapps_hq.project(document) as project:
+        refusal, lookups = publish.update(
+            project.unit, project.app_id, document.edit.exports["minimum"].update, "D-prime",
+        )
+        assert _landed(refusal, lookups), (refusal, lookups)
+        with project.released(formplayer_runner) as release:
+            places = observe.derived_places(release, editor_driver)
+            trace = Walk.of(release, places=places).run()
+            [desktop] = [
+                run for run in trace["runs"] if walks.window_of(run["script"]) is None
+                and any("answers" in step for step in run["steps"])
+            ]
+            session = Session(release, editor_driver)
+            script, _ = observe.replay(release.doc["name"], [desktop], session.home)
+            before = len(release.hq.submissions)
+            replay = session.run(script)
+            assert not replay.page_errors and not replay.dialogs, replay
+            latitude, longitude = json.loads(replay.answered("answer")[-1].body)["answer"]
+            [sent] = release.hq.submissions[before:]
+            root = etree.fromstring(sent.instance)
+            [point] = root.xpath("./*[local-name()='place']")
+            assert [float(part) for part in point.text.split()] == [latitude, longitude, 0.0, 0.0]
+            [location] = root.xpath("./*[local-name()='meta']/*[local-name()='location']")
+            assert location.text is None
 
 
 def location_registration(title):
