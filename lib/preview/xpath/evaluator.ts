@@ -106,6 +106,46 @@ export function evaluateRuntime(
 	return evalNode(parseAdmittedXPath(trimmed).topNode, trimmed, context);
 }
 
+/** A Results field can contain a long, invariant piece of text between
+ * row-specific values. Keep references at the actual argument boundaries
+ * until the store sorts the field. Only text assembly and a selected return
+ * branch consume pieces. Comparisons, predicates and ordinary function
+ * arguments still receive the complete native XPath values. */
+export type XPathTextPart = string | { readonly shared: string };
+type TextOperand = XPathRuntimeValue | XPathTextPart[];
+
+export function evaluateResultTextParts(
+	expr: string,
+	context: EvalContext,
+): XPathTextPart[] {
+	const source = expr.trim();
+	if (!source) return [""];
+	const [root] = directExpressionChildren(parseAdmittedXPath(source).topNode);
+	return root ? textParts(evalTextOperand(root, source, context)) : [""];
+}
+
+function textParts(value: TextOperand): XPathTextPart[] {
+	return Array.isArray(value) ? value : [xpathToString(value)];
+}
+
+function evalTextOperand(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+): TextOperand {
+	if (node.type !== T.Invoke) return evalNode(node, source, ctx);
+	const slot = sharedResultCall(node, source, ctx);
+	if (!slot) return evalInvoke(node, source, ctx, true);
+	slot.value ??= evalInvoke(node, source, ctx);
+	return typeof slot.value === "string" ? [{ shared: slot.value }] : slot.value;
+}
+
+function sharedResultCall(node: SyntaxNode, source: string, ctx: EvalContext) {
+	return ctx.originalContextNode === undefined
+		? ctx.sharedResultCalls?.get(source.slice(node.from, node.to))
+		: undefined;
+}
+
 /** Entries the parse cache holds per JavaScript realm (the main thread and
  * each XPath worker keep their own). */
 export const XPATH_PARSE_CACHE_ENTRIES = 2048;
@@ -313,10 +353,7 @@ function evalNode(
 
 	// ── Function invocation ──
 	if (type === T.Invoke) {
-		const shared =
-			ctx.originalContextNode === undefined
-				? ctx.sharedResultCalls?.get(source.slice(node.from, node.to))
-				: undefined;
+		const shared = sharedResultCall(node, source, ctx);
 		if (shared) {
 			shared.value ??= evalInvoke(node, source, ctx);
 			return shared.value;
@@ -370,7 +407,19 @@ function evalInvoke(
 	node: SyntaxNode,
 	source: string,
 	ctx: EvalContext,
-): XPathRuntimeValue {
+): XPathRuntimeValue;
+function evalInvoke(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+	keepTextParts: true,
+): TextOperand;
+function evalInvoke(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+	keepTextParts = false,
+): TextOperand {
 	let fnName = "";
 	let argNodes: SyntaxNode[] = [];
 
@@ -417,6 +466,7 @@ function evalInvoke(
 	// JavaRosa evaluates only the selected branch of these functions. Preserve
 	// that laziness so an unsupported call in an unreachable branch cannot make
 	// Preview reject an expression the device evaluates successfully.
+	const resultOf = keepTextParts ? evalTextOperand : evalNode;
 	if (fnName === "if") {
 		const condition = argNodes[0];
 		const selected = toBoolean(
@@ -424,7 +474,7 @@ function evalInvoke(
 		)
 			? argNodes[1]
 			: argNodes[2];
-		return selected ? evalNode(selected, source, ctx) : "";
+		return selected ? resultOf(selected, source, ctx) : "";
 	}
 	if (fnName === "cond") {
 		const selectedIndex = selectCondArgument(argNodes.length, (index) => {
@@ -432,16 +482,25 @@ function evalInvoke(
 			return predicate ? evalNode(predicate, source, ctx) : false;
 		});
 		const selected = argNodes[selectedIndex];
-		return selected ? evalNode(selected, source, ctx) : "";
+		return selected ? resultOf(selected, source, ctx) : "";
 	}
 	if (fnName === "coalesce") {
 		// Pinned Core's coalesce() is unusual: XPathFuncExpr first evaluates every
 		// argument eagerly, then XpathCoalesceFunc evaluates candidate arms again
 		// while selecting the first nonblank scalar. Preserve both passes because
 		// failures and volatile functions make that order observable.
-		for (const arg of argNodes) evalNode(arg, source, ctx);
+		for (const arg of argNodes) resultOf(arg, source, ctx);
 		for (const arg of argNodes.slice(0, -1)) {
-			const candidate = evalNode(arg, source, ctx);
+			const candidate = resultOf(arg, source, ctx);
+			if (Array.isArray(candidate)) {
+				if (
+					candidate.some(
+						(part) => (typeof part === "string" ? part : part.shared) !== "",
+					)
+				)
+					return candidate;
+				continue;
+			}
 			// `XpathCoalesceFunc.isNull` skips Java's null as it skips a blank.
 			if (isXPathCoreNull(candidate)) continue;
 			const scalar = unpackXPathRuntimeValue(candidate);
@@ -453,7 +512,25 @@ function evalInvoke(
 			}
 		}
 		const fallback = argNodes.at(-1);
-		return fallback ? evalNode(fallback, source, ctx) : "";
+		return fallback ? resultOf(fallback, source, ctx) : "";
+	}
+
+	// Multi-argument concat and join stringify their operands after all
+	// have evaluated. The single collection forms must instead expand the
+	// nodeset or sequence, so they go through the usual registry below.
+	if (
+		keepTextParts &&
+		((fnName === "concat" && argNodes.length > 1) ||
+			(fnName === "join" && argNodes.length > 2) ||
+			(fnName === "string" && argNodes.length === 1))
+	) {
+		const values = argNodes.map((arg) => evalTextOperand(arg, source, ctx));
+		if (fnName !== "join") return values.flatMap(textParts);
+		const [separator, ...tail] = values;
+		const between = textParts(separator);
+		return tail.flatMap((value, i) =>
+			i === 0 ? textParts(value) : [...between, ...textParts(value)],
+		);
 	}
 
 	// Preview can preserve the context form of position(), but its scalar path
