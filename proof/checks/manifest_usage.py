@@ -269,6 +269,7 @@ from proof.checks.manifest_value_classes import (
     holds_no_default_value,
     instance_scheme,
     instance_source,
+    lookup_session_conflict,
     preset_source,
     project_search_endpoint_id,
     scanned_instance_names,
@@ -2486,6 +2487,10 @@ def standing(manifest: Manifest, use: Use):
     result = _evaluate(plan, read)
     if use.holds_non_object and result[0] not in (REFUSED, SOURCE):
         return UNDECIDED, plan.entries
+    # A supported worker argument and its built session binding are independent evidence.
+    # Keep the argument's HELD-NEW reader decidable even when the app is not present.
+    if result[0] == HELD and use.key == "schema:Detail.lookup_extras" and lookup_session_conflict(use, manifest):
+        return HELD_NEW, tuple(entry for entry in plan.new if entry.id == "menus-and-case-lists/lookup-extras-key-value")
     return result
 
 

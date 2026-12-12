@@ -128,6 +128,7 @@ import fnmatch
 import json
 import re
 import sys
+import xml.etree.ElementTree as ElementTree
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace, field
 from pathlib import Path
@@ -155,6 +156,8 @@ UNSHOWN_MEDIA = "unshown-form-media-removed"
 LEGACY_RELATED_CASE_TEXT = "legacy-related-case-text-rekeyed"
 LOOKUP_SESSION_COLUMN = "lookup-session-column-added"
 LOOKUP_SESSION_EXPRESSION = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
+# HQ prints the parsed calculation with spaces between tokens in suite.xml.
+BUILT_LOOKUP_SESSION_EXPRESSION = "substr ( instance ( 'commcaresession' ) / session / context / userid , 0 , 0 )"
 LEGACY_SEARCH_GROUP_WORDING = "legacy-search-group-wording-rekeyed"
 CALCULATED_SORT_WORDING = "calculated-sort-wording-rekeyed"
 SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
@@ -576,7 +579,8 @@ class Sites:
     - ``builds``: an element of a build file a difference names only by its position, ``(artifact, step)``
       (``("suite.xml", "entry[7]")``), by the menu or form it is of, and an app string whose key does not say
       what it is of, ``("app_strings", key)`` in every language's file, by where it stands (a sort-only
-      element's header, whose key's number is its order among the sort elements and no column's);
+      element's header, whose key's number is its order among the sort elements and no column's).
+      An entry's ``(artifact, step, "lookup")`` records the lookup detail ids it actually selects;
     - ``served``: a concrete (artifact, observation pointer) in a submitted repeat's case-name writer or a served
       reader, located by its own navigation,
       submitted instance, or question binding on the side that produced it;
@@ -959,6 +963,70 @@ def legacy_related_case_formula(field, formula) -> bool:
         for index in steps[:-1]:
             case = f"instance('casedb')/casedb/case[@case_id = {case}/index/{index}]"
     return formula == f"{case}/{property_name}"
+
+
+def _lookup_session_owners(d, sites):
+    """Places that can account for the generated blank column in HQ's build or Core's list.
+
+    A disclosure names the exact new column and its lookup arguments. Only the new session
+    instance stands at the arguments, through the entry's own selected detail.
+    """
+    if d.kind != "added" or d.before is not None:
+        return ()
+    if d.check == "proof3":
+        steps = unescaped(d.at)
+        step = _run_step(steps)
+        detail = _site(sites.steps, step)
+        if not step or detail[2:] != ("case_details", "short") or not steps[-1].isdigit():
+            return ()
+        part = steps[4:-1]
+        if part in (["templateWidths"], ["headerWidths"]):
+            expected = "0"
+        elif part == ["headers"] or (len(part) == 3 and part[0] == "rows" and part[1] and part[2] == "fields"):
+            expected = ""
+        else:
+            return ()
+        return ((*detail, "columns", steps[-1]),) if d.after == expected else ()
+    if d.check != "proof2" or not isinstance(d.after, str):
+        return ()
+    if d.artifact.startswith("app_strings:"):
+        location = _build_location(d, sites)
+        if len(location) != 7 or location[2:5] != ("case_details", "short", "columns"):
+            return ()
+        key = f"/m{location[1]}.case_short.case_calculated_property_{int(location[5]) + 1}.header"
+        return (location[:-1],) if d.at == key and d.after == "" else ()
+    steps = _xml_steps(d.at)
+    if d.artifact != "suite.xml" or len(steps) != 3 or steps[0] != "suite":
+        return ()
+    try:
+        added = ElementTree.fromstring(d.after)
+    except ElementTree.ParseError:
+        return ()
+    _, top, child = steps
+    if _without_position(top) == "entry" and child == "instance[@id=commcaresession]":
+        if (added.tag != "instance" or len(added) or (added.text or "").strip()
+                or added.attrib != {"id": "commcaresession", "src": "jr://instance/session"}):
+            return ()
+        return tuple(
+            (*detail, "lookup_extras") for name in _site(sites.builds, (d.artifact, top, "lookup"))
+            if (detail := detail_place(name))[2:] == ("case_details", "short")
+        )
+    detail = detail_place(_identity(top))
+    field, _, position = child.partition("[")
+    position = position.removesuffix("]")
+    if (_without_position(top) != "detail" or detail[2:] != ("case_details", "short")
+            or field != "field" or not position.isdigit() or int(position) < 1):
+        return ()
+    # HQ's Invisible column has neither a sort nor a visible header or cell.
+    shape = [
+        ("field", {}, 2), ("header", {"width": "0"}, 1), ("text", {}, 0),
+        ("template", {"width": "0"}, 1), ("text", {}, 1), ("xpath", {"function": "$calculated_property"}, 1),
+        ("variable", {"name": "calculated_property"}, 1), ("xpath", {"function": BUILT_LOOKUP_SESSION_EXPRESSION}, 0),
+    ]
+    if ([(node.tag, node.attrib, len(node)) for node in added.iter()] != shape
+            or any(text.strip() for text in added.itertext())):
+        return ()
+    return ((*detail, "columns", str(int(position) - 1)),)
 
 
 def _legacy_source_column(d) -> tuple[str, ...]:
@@ -1645,6 +1713,10 @@ def holders(
         elif change.change == SEARCH_ORDER_SUFFIX:
             owner = _search_order_location(difference, sites)
             score = len(owner) if owner and any(tuple(unescaped(place)) == owner for place in where) else None
+        elif change.change == LOOKUP_SESSION_COLUMN and difference.check != "source":
+            owned = {tuple(unescaped(place)) for place in where}
+            score = max((len(owner) for owner in _lookup_session_owners(difference, sites) if owner in owned),
+                        default=None)
         elif change.change == LEGACY_RELATED_CASE_TEXT:
             owner = _legacy_related_case_text_location(difference)
             score = (
@@ -1767,6 +1839,8 @@ def naming(difference, changes, applying, sites=NO_SITES) -> str | None:
         if len(holders_of[row]) == 1
         and row.matches(difference)
         and change.matches_value(difference, sites)
+        and (change.change != LOOKUP_SESSION_COLUMN or row.check == "source"
+             or _lookup_session_owners(difference, sites))
         and (change.change != UNSHOWN_MEDIA or _unshown_media_location(difference, sites))
     ]
     if not matching:

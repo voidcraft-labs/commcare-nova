@@ -181,6 +181,83 @@ def test_lookup_session_disclosure_only_holds_a_new_blank_hidden_field_at_its_ow
         assert not changes.declared(document, "source", removed)[0]
 
 
+def test_lookup_session_build_is_bound_to_the_selected_detail_and_the_declared_blank_field():
+    from proof.checks import proof2
+
+    change = changes.LOOKUP_SESSION_COLUMN
+    detail = "/menu/1/case_details/short"
+    document = _document((change, (f"{detail}/lookup_extras", f"{detail}/columns/1")))
+    session = '<instance id="commcaresession" src="jr://instance/session"/>'
+    field = """<field><header width="0"><text/></header>
+        <template width="0"><text><xpath function="$calculated_property"><variable name="calculated_property">
+            <xpath function="substr ( instance ( 'commcaresession' ) / session / context / userid , 0 , 0 )"/>
+        </variable></xpath></text></template></field>"""
+
+    def suite(extra="", declaration=""):
+        return f"""<suite><detail id="m1_case_short"><field/>{extra}<lookup>
+            <extra key="worker" value="instance('commcaresession')/session/context/username"/>
+        </lookup></detail>
+        <entry><command id="m2-f0"/>{declaration}
+            <session><datum id="parent" detail-select="m1_case_short"/></session></entry>
+        <entry><command id="m1-f0"/>{declaration}
+            <session><datum id="case_id" detail-select="m0_case_short"/></session></entry></suite>"""
+
+    published = suite(field, session)
+    sites = changes.Sites.from_json(proof2.build_sites({"suite.xml": published}).as_json())
+    found = compare_xml(suite(), published, check="proof2", document=document.id, artifact="suite.xml")
+    placed, ids = changes.declared(document, "proof2", found, sites=sites)
+    assert ids == {change}
+    assert {d.at for d in placed} == {
+        "/suite/detail[@id=m1_case_short]/field[2]",
+        "/suite/entry[1]/instance[@id=commcaresession]",
+    }
+    assert [d.at for d in found if d not in placed] == ["/suite/entry[2]/instance[@id=commcaresession]"]
+    added = next(d for d in placed if "/field[" in d.at)
+    supplied = next(d for d in placed if "/instance[" in d.at)
+    for damaged in (
+        replace(added, at="/suite/detail[@id=m1_case_short]/field[1]"),
+        replace(added, at="/suite/detail[@id=m2_case_short]/field[2]"),
+        replace(added, after=field.replace('width="0"', 'width="1"')),
+        replace(added, after=field.replace("userid", "username")),
+        replace(added, after=field.replace("</field>", "<sort/></field>")),
+        replace(supplied, after=session.replace("instance/session", "instance/casedb")),
+        replace(supplied, after=session.replace("commcaresession", "other")),
+    ):
+        assert not _held_by(document, damaged, sites)
+    assert not _held_by(document, supplied, changes.NO_SITES)
+    header = replace(_built("app_strings:en", "/m*.*.*_*_*.header",
+                            "/m1.case_short.case_calculated_property_2.header", "added"), after="")
+    assert _held_by(document, header, sites) == {change}
+    assert not _held_by(document, replace(header, after="Worker"), sites)
+    assert not _held_by(document, replace(header, at="/m1.case_short.case_name_2.header"), sites)
+
+
+@pytest.mark.parametrize("artifact", ["trace@local.ccz", "trace@B"])
+def test_lookup_session_trace_keeps_only_the_blank_value_and_zero_widths_at_the_disclosed_position(artifact):
+    from proof.checks import proof3
+
+    change = changes.LOOKUP_SESSION_COLUMN
+    document = _document((change, ("/menu/0/case_details/short/columns/1",)))
+
+    def trace(extra):
+        return {"runs": [{"trace": [{
+            "screen": "case-list", "detail": "m0_case_short", "headers": ["Name"] + [""] * extra,
+            "headerWidths": [None] + ["0"] * extra, "templateWidths": [None] + ["0"] * extra,
+            "rows": [{"caseId": "p1", "fields": ["Ana"] + [""] * extra}],
+        }]}]}
+
+    before, after = trace(0), trace(2)
+    sites = proof3.trace_sites(after)
+    found = compare_traces(before, after, check="proof3", document=document.id, artifact=artifact, rules=())
+    placed, ids = changes.declared(document, "proof3", found, sites=sites)
+    assert ids == {change}
+    assert len(placed) == 4 and len(found) == 8
+    assert all(d.at.endswith("/1") for d in placed)
+    for addition in placed:
+        assert not _held_by(document, replace(addition, after="1"), sites)
+        assert not _held_by(document, addition, changes.NO_SITES)
+
+
 def test_the_source_witness_holds_only_two_new_off_settings_at_their_exact_keys():
     from proof.checks.source import compare_sources
 
