@@ -228,7 +228,7 @@ export function serializeWire(
 	if (mode.target === "vellum" && shadowEligibility(expr) !== "eligible")
 		return undefined;
 	const instances = new InstanceSink();
-	const localized: { usesDetailLanguage?: true } = {};
+	const uses: { usesDetailLanguage?: true; usesAuthoredPattern?: true } = {};
 	const ordinary = new WeakMap<WireExpr, string>();
 	const predicate = new WeakMap<WireExpr, string>();
 
@@ -383,6 +383,7 @@ export function serializeWire(
 				result = `(${print(node.expr, inPredicate)})`;
 				break;
 			case "call":
+				if (node.authoredPattern) uses.usesAuthoredPattern = true;
 				result = `${node.fn}(${node.args
 					.flatMap((arg) =>
 						// Only a literal's encoding contributes argument tokens. An
@@ -409,7 +410,7 @@ export function serializeWire(
 				result = suiteVariable("calculated_property");
 				break;
 			case "detail-language-var":
-				localized.usesDetailLanguage = true;
+				uses.usesDetailLanguage = true;
 				result = mode.target === "hq-json" ? "$lang" : suiteVariable("lang");
 				break;
 			case "case-text-variable": {
@@ -464,6 +465,6 @@ export function serializeWire(
 	return {
 		text,
 		instances: new Set(instances.declarations()),
-		...localized,
+		...uses,
 	};
 }

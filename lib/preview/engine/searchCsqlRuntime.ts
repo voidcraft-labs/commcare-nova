@@ -437,11 +437,16 @@ export async function evaluateSearchCsqlRuntime(
 	};
 	const instances = searchCsqlInstances(world);
 	const context = evalContext(instances, world.session);
+	// Only machine-generated calls can use the synchronous Pattern shortcut.
+	// Preserve XPath short-circuiting when a pattern is in an untaken branch.
+	const authored = { ...context, invokeGeneratedFunction: undefined };
 	let dataRefusal: { readonly instanceId: string } | undefined;
 	const piece = async (wire: WireExpr): Promise<XPathValue | undefined> => {
-		const source = serializeWire(wire, { target: "preview" }).text;
+		const { text: source, usesAuthoredPattern } = serializeWire(wire, {
+			target: "preview",
+		});
 		try {
-			return evaluate(source, context);
+			return evaluate(source, usesAuthoredPattern ? authored : context);
 		} catch (error) {
 			/* Data the device lacks is Core's refusal of the request, never a
 			 * piece the worker could work out instead. */
@@ -822,6 +827,7 @@ function textLiteral(value: Expression): string | undefined {
  * evaluate must be folded before the store reads a Search. The store can
  * read a chosen case's property itself with its id bound. */
 function readsDeviceData(node: Expression | Term): boolean {
+	if (node.kind === "call" && node.fn === "replace") return true;
 	if (node.kind === "project" && readChosenCaseProperty(node) !== undefined)
 		return false;
 	switch (node.kind) {

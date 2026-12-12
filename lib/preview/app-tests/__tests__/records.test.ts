@@ -77,7 +77,9 @@ it("refuses a search whose row the server can't work out, as the browser does", 
 			"Rule",
 			"text",
 			ifExpr(
-				matchesPattern(term(input(mode)), "[a-z]+"),
+				// The same text also appears in generated normalization calls.
+				// This authored use still needs the Java Pattern engine.
+				matchesPattern(term(input(mode)), "^ | $"),
 				eq(prop("member", "case_name"), term(literal("Ada"))),
 				eq(prop("member", "home_village"), term(literal("South"))),
 			),

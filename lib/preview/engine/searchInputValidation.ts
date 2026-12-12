@@ -297,15 +297,6 @@ function runtimeRejectionDecision(
 	environment: PreviewSearchEnvironment,
 ): boolean | SearchScreenXPath {
 	const printed = serializeWire(rejection.condition, { target: "suite" });
-	const held = (id: string) =>
-		id === "search-input:results" ||
-		id === "commcaresession" ||
-		((id === "casedb" || id === "locations") &&
-			environment.caseDatabase !== undefined) ||
-		(environment.lookup !== undefined &&
-			lookupInstanceIds(environment).has(id));
-	if (![...printed.instances].every((instance) => held(instance.id)))
-		return false;
 	if (
 		environment.sessionData === undefined &&
 		readsSessionData(rejection.condition)
@@ -364,6 +355,10 @@ function runtimeRejectionDecision(
 				locationsXPathInstance(locations, environment.doc),
 			);
 	}
+	// The same map goes to both evaluators. A supplied, empty groups
+	// instance is available. A missing instance is the device's to judge.
+	for (const instance of printed.instances)
+		if (!instances.has(instance.id)) return false;
 	try {
 		return toBoolean(
 			evaluate(printed.text, {
@@ -372,12 +367,11 @@ function runtimeRejectionDecision(
 				getValue: () => undefined,
 				resolveXPathInstance: (id) => instances.get(id),
 				invokeGeneratedFunction(name, args) {
+					if (name !== "regex" && name !== "replace")
+						return { kind: "unsupported" };
+					if (printed.usesAuthoredPattern) throw new WorkerPatternRequired();
 					const result = invokeGeneratedJavaRosaFunction(name, args);
-					if (
-						result.kind === "unsupported" &&
-						(name === "regex" || name === "replace")
-					)
-						throw new WorkerPatternRequired();
+					if (result.kind === "unsupported") throw new WorkerPatternRequired();
 					return result;
 				},
 				dayNumberEpoch: dayNumberEpochOf(session),
@@ -390,16 +384,6 @@ function runtimeRejectionDecision(
 }
 
 class WorkerPatternRequired extends Error {}
-
-function lookupInstanceIds(
-	environment: PreviewSearchEnvironment,
-): ReadonlySet<string> {
-	return new Set(
-		lookupXPathInstances(environment.lookup ?? null, {
-			includeFixtureAliases: true,
-		}).keys(),
-	);
-}
 
 /** Whether a condition reads a session datum, `session/data/<id>`. */
 function readsSessionData(wire: WireExpr): boolean {

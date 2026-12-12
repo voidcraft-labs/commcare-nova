@@ -536,6 +536,9 @@ it.each([
 it("keeps a written pattern with both quotes distinct from a calculation", () => {
 	for (const pattern of [
 		`^['"]`,
+		`'"`,
+		parseQueryValue(`concat('^[', "'", '"]')`, scope),
+		parseQueryValue(`concat('', "'", '"')`, scope),
 		parseQueryValue("concat('^a')", scope),
 		parseQueryValue("#search/pattern", scope),
 	]) {

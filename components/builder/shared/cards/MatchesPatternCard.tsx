@@ -158,8 +158,8 @@ export function MatchesPatternCard({
 			</div>
 			<div className="text-[13px] leading-relaxed text-nova-text-muted">
 				{source === "text"
-					? "A Java regular expression, checked on the device once the field has an answer. It matches anywhere in the answer, so start with ^ and end with $ to test the whole thing"
-					: "Worked out as text when the check runs, then read as a Java regular expression. It matches anywhere in the answer, so start with ^ and end with $ to test the whole thing"}
+					? "The device looks for a Java regular expression anywhere in the value. Use ^ and $ to match the whole value, or ^$ to match empty text"
+					: "The device reads the calculated text as a Java regular expression. It looks for a match anywhere in the value, including empty text"}
 			</div>
 		</div>
 	);
