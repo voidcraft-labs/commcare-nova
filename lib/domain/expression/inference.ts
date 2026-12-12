@@ -1763,8 +1763,15 @@ class Inference {
 			)
 				return destination;
 			const { opinion, types } = storageOpinion(outputs);
-			if (types.length)
-				resolved = opinion ?? (joinsAsText(types) ? "text" : undefined);
+			if (types.length) {
+				// A mixed result can be kept as text without every branch
+				// fitting a single choice. A plain text branch still can.
+				if (opinion === undefined && joinsAsText(types))
+					return write.textBesideNumber && destination !== undefined
+						? destination
+						: "text";
+				resolved = opinion;
+			}
 		}
 		if (resolved === undefined) return undefined;
 		// An operation supplies a value to the destination's storage; it does

@@ -443,6 +443,54 @@ describe("a conditional Save to Case write beside a Basic answer", () => {
 		},
 	);
 
+	it("keeps the numeric branch beside a single choice on first read and after an HQ edit", async () => {
+		const withChoice = (includeCalculation: boolean) =>
+			produce(
+				households(
+					includeCalculation ? ["basic", "conditional"] : ["basic"],
+					"mixed",
+				),
+				(draft) => {
+					draft.fields[COUNT] = {
+						kind: "single_select",
+						id: "count",
+						uuid: COUNT,
+						label: proseText("Result"),
+						optionsSource: choices("count"),
+					};
+					const property = draft.caseTypes?.[0].properties[0];
+					if (!property) throw new Error("Missing result property");
+					if (includeCalculation) delete property.data_type;
+					else property.data_type = "single_select";
+				},
+			);
+		const before = withChoice(false);
+		const after = withChoice(true);
+		expect(runValidation(before, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		for (const result of [
+			readHqApp(await inputFor(exportedBody(after)), { claims: "full" }),
+			await readBack(after, before),
+		]) {
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const { doc } = result.draft;
+			expect(
+				effectiveCaseTypes(doc)
+					.find(({ name }) => name === "household")
+					?.properties.find(({ name }) => name === "result")?.data_type,
+			).toBe("text");
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			expect(
+				Object.values(doc.fields).find(({ id }) => id === "count")?.kind,
+			).toBe("single_select");
+			const reread = await readBack(doc);
+			if (reread.kind !== "read")
+				throw new Error(JSON.stringify(reread.findings));
+			expect(reread.defects).toEqual([]);
+		}
+	});
+
 	it("refuses the text branch on an explicitly declared whole number", () => {
 		const doc = households(["conditional"], "mixed", "int");
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(

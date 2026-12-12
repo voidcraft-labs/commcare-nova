@@ -847,9 +847,20 @@ function reconcileKnownWriterTypes(
 	for (const [caseType, byProperty] of inference.writerOpinions)
 		for (const [property, types] of byProperty) {
 			const previous = hints.get(JSON.stringify([caseType, property]));
+			// Each writer that fits the current destination already gives
+			// that destination as its opinion. A differing text opinion can
+			// stand for several results, such as a number or a note, so
+			// testing the combined type again would lose the number.
+			const destination = inference.propertyTypes
+				.get(caseType)
+				?.get(property)?.type;
 			if (
 				previous !== undefined &&
-				[...types].some((type) => !isWriteAssignable(type, previous, false))
+				[...types].some((type) =>
+					destination === previous
+						? type !== previous
+						: !isWriteAssignable(type, previous, false),
+				)
 			)
 				note(caseType, property);
 		}

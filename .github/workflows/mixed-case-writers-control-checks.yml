@@ -29,36 +29,14 @@ jobs:
         run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{typeChangeMet,datetimeSavedStraight,catalog,sharedWriters,saveToCase.keys}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/commcare/validator/__tests__/{caseOperations,hiddenValueWriterAgreement}.test.ts lib/commcare/reader/__tests__/{defects,claimsBindManifest}.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts lib/domain/__tests__/effectiveCaseTypes.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare first writes and unrelated edits on the earlier planner
+      - name: Compare the prior first write and conditional assignment
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=cfcd2c901cfa2160537dc13ab9bbbfc9717b0b70 --worktree -- lib/deployment/hqChanges/plan.ts lib/commcare/reader/caseManagement/catalog.ts lib/commcare/reader/caseManagement/saveToCase.ts
+          git restore --source=378c2908177eaefc1944695836b159228660631c --worktree -- lib/deployment/hqChanges/plan.ts lib/commcare/reader/caseManagement/catalog.ts lib/domain/expression/inference.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/deployment/hqChanges/__tests__/plan.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts -t 'selected case opening date claims|takes the first HQ writes to an unused|keeps declared text shared by a calendar day' > "$RUNNER_TEMP/new" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |FIELD_KIND|Error: ' "$RUNNER_TEMP/new" |cut -c1-270 |head -30
-          grep -Eq ' FAIL .*takes the first HQ writes' "$RUNNER_TEMP/new"
-          grep -Eq ' FAIL .*keeps declared text' "$RUNNER_TEMP/new"
-          grep -Eq ' FAIL .*selected case opening date claims' "$RUNNER_TEMP/new"
-      - name: Compare the prior expression and review decisions
-        if: ${{ !cancelled() }}
-        run: |
-          git restore --source=ac780b19c818d07b7df799b80eb7d502721ce9fb --worktree -- lib/domain/expression/{inference,ruleSets,typeChecker}.ts lib/deployment/hqChanges/plan.ts
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts -t 'a conditional Save to Case write beside a Basic answer|admits joined text from two HQ writers' > "$RUNNER_TEMP/previous" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |MISMATCH|Error: ' "$RUNNER_TEMP/previous" | cut -c1-280 | head -45
-          grep -Eq ' FAIL .*plan.test.ts' "$RUNNER_TEMP/previous"
-          grep -Eq ' FAIL .*typeChangeMet.test.ts' "$RUNNER_TEMP/previous"
-      - name: Check the two previous writer limitations
-        if: ${{ !cancelled() }}
-        run: |
-          git restore --source=f4b4d959de8971c1e6f14cb7c3fbf4355f4aec58 --worktree -- lib/domain/expression/inference.ts lib/domain/expression/typeChecker.ts lib/commcare/validator/rules/fieldKindMatchesPropertyType.ts
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{typeChangeMet,datetimeSavedStraight}.test.ts -t 'a conditional Save to Case write beside a Basic answer|keeps an ordinary text answer beside a calendar day' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |FIELD_KIND|PLATFORM_FEATURE' "$RUNNER_TEMP/controls" | cut -c1-290 | sed -n '1,40p'
-          grep -Eq ' FAIL .*typeChangeMet.test.ts' "$RUNNER_TEMP/controls"
-          grep -Eq ' FAIL .*datetimeSavedStraight.test.ts' "$RUNNER_TEMP/controls"
-          grep -q 'FIELD_KIND_WRITERS_DISAGREE' "$RUNNER_TEMP/controls"
-          if grep -q 'PLATFORM_FEATURE_UNAVAILABLE' "$RUNNER_TEMP/controls"; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/deployment/hqChanges/__tests__/plan.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts -t 'takes the first HQ writes to an unused|keeps the numeric branch beside a single choice' > "$RUNNER_TEMP/previous" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |FIELD_KIND|Error: ' "$RUNNER_TEMP/previous" |cut -c1-710 |head -22
+          grep -Eq ' FAIL .*takes the first HQ writes' "$RUNNER_TEMP/previous"
+          grep -Eq ' FAIL .*keeps the numeric branch' "$RUNNER_TEMP/previous"
+
