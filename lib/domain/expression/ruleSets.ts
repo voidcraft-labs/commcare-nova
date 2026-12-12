@@ -856,7 +856,11 @@ export function valueExpressionKindResultClass(
 	}
 }
 
-export type RecordPosition = "condition" | "value" | "case-node-test";
+export type RecordPosition =
+	| "condition"
+	| "value"
+	| "case-node-test"
+	| "column-output";
 /**
  * Whether `expression` stands in a record `position`. A condition stands
  * where a condition belongs and a value where a value belongs; `if` and

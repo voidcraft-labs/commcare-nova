@@ -21,6 +21,7 @@ import {
 	compileDeviceTextExpression,
 	compileIntervalText,
 	compilePredicate,
+	compileRecordColumnValue,
 } from "../sql";
 import { bindOnce } from "../sql/bindOnce";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
@@ -150,7 +151,7 @@ function compileSortKey(
 						},
 						context,
 					)
-				: compileDeviceTextExpression(key.expression, context);
+				: compileRecordColumnValue(key.expression, context, "text");
 	const computed =
 		key.kind === "distance"
 			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation, key.mode)

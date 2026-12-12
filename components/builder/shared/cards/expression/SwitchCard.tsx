@@ -13,8 +13,8 @@
 //   - Each `case.when` literal must be comparable with `on`'s
 //     resolved type. Errors land at `[..., "switch", "cases", i,
 //     "when"]`.
-//   - All `case.then` values + the `fallback` must agree on type
-//     (per `accumulateBranchType`). Per-branch errors land at the
+//   - A column can display different scalar results. In typed positions
+//     every result must agree in type. Per-branch errors land at the
 //     respective `[..., "switch", "cases", i, "then"]` and
 //     `[..., "switch", "fallback"]`.
 //

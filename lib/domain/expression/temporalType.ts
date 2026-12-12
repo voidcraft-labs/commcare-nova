@@ -180,14 +180,17 @@ export function readingCaseMetadataType(
  * admission types when validating the expression; only infer the resulting
  * value shape through its value branches, with the reading's classes for the
  * standard metadata properties. A datetime comparison in an if-condition must
- * not invalidate an otherwise admitted date-valued result. Mixed
- * date/datetime branches keep their authored datetime result type. */
+ * not invalidate an otherwise admitted date-valued result. A mixed output
+ * is already display text, even if the current reading drops both clocks. */
 export function resolveCaseListTemporalType(
 	expression: Expression,
 	context: TypingContext,
 	reading: CaseReading,
 ): TemporalType | undefined {
-	const authored = scalarDataType(typeOf(expression, context)?.data);
+	const result = typeOf(expression, context);
+	if (result && "mixedColumnOutput" in result && result.mixedColumnOutput)
+		return undefined;
+	const authored = scalarDataType(result?.data);
 	const portable = inferStructuralTemporalType(expression, (term) => {
 		if (term.kind === "prop" || term.kind === "form-case") {
 			const metadata = readingCaseMetadataType(term.property, reading);

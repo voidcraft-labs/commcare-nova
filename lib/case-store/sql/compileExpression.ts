@@ -92,6 +92,7 @@ import {
 import {
 	expressionRowScope,
 	hasCaseCopyOutput,
+	hasMixedColumnOutput,
 	heldTypeOf,
 	scalarDataType,
 	typeOf,
@@ -912,7 +913,12 @@ export function compileHeldComparison(
 	return eb(ordered(left), operator, ordered(right));
 }
 
-type CaseNodeReading = "whole" | "fractional" | "comparison" | "coerced";
+type CaseNodeReading =
+	| "whole"
+	| "fractional"
+	| "comparison"
+	| "coerced"
+	| "column";
 
 /** A bare comparison sees a literal's quoted spelling, the device's case
  * or fixture text, and a Date's viewer-local day. A Search result carries
@@ -1024,12 +1030,16 @@ function compileCaseNodeTestValue(
 ): AliasableExpression<unknown> {
 	const branch: BranchCompiler = (value, inner) =>
 		compileCaseNodeTestValue(value, inner, reading);
-	const comparison = reading === "comparison" || reading === "coerced";
+	const lexical = reading === "comparison" || reading === "column";
+	const comparison = lexical || reading === "coerced";
 	if (comparison && expr.kind === "datetime-coerce")
 		return compileCaseNodeTestValue(expr.value, ctx, "coerced");
 	// The same predicate can stand in a plain WHERE or in a positional
 	// bracket. Let compileComparison apply its held reading in both.
-	if ("heldCoreComparison" in expr && expr.heldCoreComparison)
+	if (
+		(reading === "column" && isConditionArm(expr)) ||
+		("heldCoreComparison" in expr && expr.heldCoreComparison)
+	)
 		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
 	if (expr.kind === "eq" || expr.kind === "neq") {
 		const left = compileCaseNodeTestValue(expr.left, ctx);
@@ -1069,7 +1079,9 @@ function compileCaseNodeTestValue(
 	if (expr.kind === "switch")
 		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
 	if (expr.kind === "coalesce")
-		return compileCoalesce(expr.values, ctx, branch, true);
+		return reading === "column"
+			? compileColumnCoalesce(expr.values, ctx)
+			: compileCoalesce(expr.values, ctx, branch, true);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCaseNodeTestValue(
 			conditionalBranches(expr.args),
@@ -1086,10 +1098,10 @@ function compileCaseNodeTestValue(
 		return sql`to_jsonb((${heldCoercedText(expr, ctx)})::text)`;
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
-	if (reading === "comparison") {
+	if (lexical) {
 		// Core returns a numeric NaN from date(NaN), distinct from a
 		// missing date. A SQL date cast alone would give both NULL.
-		const day = deviceDayNumberText(expr, ctx, reading);
+		const day = deviceDayNumberText(expr, ctx, "comparison");
 		if (day !== undefined)
 			return bindOnce(
 				"compared_day",
@@ -1892,12 +1904,23 @@ export function compileReadingText(
 	]);
 }
 
-/** A calculated column displays the result's actual restored case text.
- * Other results keep the projection the column renderer already consumes. */
+/** A detail template asks for the text of its selected value. Carry each
+ * alternative in its own native class until after selection (in particular,
+ * coalesce skips a numeric NaN but keeps the word "NaN"). The same text
+ * supplies the column's sort key before the list is paged. */
 export function compileRecordColumnValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	projection: "display" | "text" | "fixture" = "display",
 ): AliasableExpression<unknown> {
+	if (
+		ctx.reading !== "search" &&
+		selectedValues(expr).length > 0 &&
+		hasMixedColumnOutput(expr, recordQueryContextFor(ctx))
+	)
+		return caseScalarTextValue(compileCaseNodeTestValue(expr, ctx, "column"));
+	if (projection === "text") return compileDeviceTextExpression(expr, ctx);
+	if (projection === "fixture") return compileExpression(expr, ctx);
 	const dayNumber = deviceDayNumberText(expr, ctx);
 	if (dayNumber !== undefined) return dayNumber;
 	return canReturnNumericCaseText(expr, ctx)
@@ -3124,6 +3147,29 @@ function compileBranchValue(
 	return compileTemporalBranch(value, ctx, promoteDate);
 }
 
+function blankCaseScalar(value: AliasableExpression<unknown>) {
+	return sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
+		(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`;
+}
+
+/** XpathCoalesceFunc sets evaluateArgsFirst, so even a later argument can
+ * fail the column. Build the array before choosing from it. Draws and waits
+ * are unavailable in this slot, so the second evaluation in evalBody can
+ * reuse each value. The last argument is returned even when it is blank. */
+function compileColumnCoalesce(
+	values: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const candidates = values.map(
+		(value) => sql`(${compileCaseNodeTestValue(value, ctx, "column")})`,
+	);
+	const value = sql.ref("candidate.value");
+	return sql`(select ${value}
+		from unnest(array[${sql.join(candidates)}]::jsonb[]) with ordinality as candidate(value, position)
+		where candidate.position = ${values.length} or not ${blankCaseScalar(value)}
+		order by candidate.position limit 1)`;
+}
+
 /** Skip blank values while preserving the result's SQL type. Casting only
  * the blank check avoids comparing numbers, dates or booleans with `''`. */
 function compileCoalesce(
@@ -3167,8 +3213,7 @@ function compileCoalesce(
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
 		const blank = heldValue
-			? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
-				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
+			? blankCaseScalar(value)
 			: branch === compileCaseCopyWrite
 				? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
 				: branch === compileSubmittedBranch

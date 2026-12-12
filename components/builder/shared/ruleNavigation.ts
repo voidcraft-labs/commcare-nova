@@ -28,11 +28,13 @@ import {
 	type ExpressionContext,
 	expressionContextAtPath,
 	inSubjectConstraint,
+	isConditionArm,
 	isRelationPath,
 	mapExpressionAst,
 	mapExpressionChildren,
 	matchValueConstraint,
 	numericConstraint,
+	outputSlotConstraint,
 	type SearchInputDecl,
 	type SlotConstraint,
 	scalarDataType,
@@ -381,6 +383,16 @@ function locateExpression(
 	presentation: "value" | "subject",
 	breadcrumb: string,
 ): readonly LocatedRuleNode[] | undefined {
+	if (constraint.columnOutput && isConditionArm(value))
+		return locatePredicate(
+			value,
+			path,
+			remaining,
+			currentCaseType,
+			ctx,
+			trail,
+			breadcrumb,
+		);
 	const current = expressionLocation(
 		value,
 		path,
@@ -749,7 +761,7 @@ export function locateRuleNode(
 					ctx.currentCaseType,
 					{ ...ctx, root },
 					[],
-					ANY_CONSTRAINT,
+					outputSlotConstraint(ctx.expressionContext),
 					"value",
 					rootLabel,
 				)

@@ -17,9 +17,10 @@
  * A property a value-giving branch ends with (an `if`'s two branches, each
  * `coalesce` value, each `switch` result, each value a `cond` gives) is
  * compared as the branch is: `coalesce(seen, now()) > now()` compares
- * `seen` with `now()`. Record branches agree on one type (the checker's
- * `branch-values`), so such a property also takes the known type of a
- * branch beside it, and a `switch` subject the type of its cases.
+ * `seen` with `now()`. Where record branches must agree on one type, such
+ * a property also takes the known type of a branch beside it. Alternatives
+ * printed directly by a calculated column can differ. A `switch` still
+ * compares its subject with its cases.
  * Nothing else an app holds says so: no
  * writer types it, and HQ keeps no type of a property.
  */
@@ -251,11 +252,15 @@ function scanComparedTypes(
 				dataType,
 			});
 	};
+	const displayed =
+		context.slot.slot === "case_list_column_expression"
+			? new Set(outputsOf(tree))
+			: undefined;
 	const noteBranches = (branches: readonly Expression[]): void => {
 		const outputs = branches.flatMap(outputsOf);
 		const others = outputs.filter((output) => !untypedProperty(output));
 		for (const output of outputs)
-			if (untypedProperty(output))
+			if (!displayed?.has(output) && untypedProperty(output))
 				for (const other of others) noteOne(output, other, false);
 	};
 	walkExpressionNodes(tree, (node) => {

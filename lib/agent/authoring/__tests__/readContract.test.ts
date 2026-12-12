@@ -10,6 +10,7 @@ import {
 import { namedFormFixture } from "@/lib/agent/__tests__/namedFormFixture";
 import { noMatchesDoc } from "@/lib/commcare/__tests__/noMatchesWireFixture";
 import { translationUnitsById } from "@/lib/domain";
+import { eq, ifExpr, literal, neq, prop, term } from "@/lib/domain/expression";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -19,6 +20,7 @@ import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import { AuthoringInputError, ReadProjectionError } from "../errors";
 import { projectAuthoringReadInContext, type ReadToolName } from "../output";
+import { recordDialectRoundTrip } from "../recordRoundTrip";
 
 /**
  * The read contract: every registered read tool, called the way a client calls
@@ -520,6 +522,66 @@ it("reads fixed Search dates as a pair and preserves a calculation that prints w
 		).toMatchObject({ ok: true });
 	}
 	expect(saved()).toEqual(original);
+});
+
+it("keeps calculated column results through the reader's check, getModule and a heading edit", async () => {
+	const h = makeAuthoringHarness(
+		{},
+		namedFormFixture([{ name: "Clients", caseType: "client", forms: [] }]),
+	);
+	const moduleUuid = h.currentDoc().moduleOrder[0];
+	const expression =
+		"if(#case/case_name = 'Ada', #case/case_name != 'Bo', if(#case/case_name = 'Cy', 2, '02'))";
+	expect(
+		await h.call("addCaseListColumns", {
+			moduleUuid,
+			columns: [{ kind: "calculated", header: "Result", expression }],
+		}),
+	).toMatchObject({ ok: true });
+	const saved = () =>
+		h.currentDoc().modules[moduleUuid].caseListConfig?.columns.at(-1);
+	const column = saved();
+	if (column?.kind !== "calculated") throw new Error("Missing calculation");
+	const name = prop("client", "case_name");
+	expect(column.expression).toEqual(
+		ifExpr(
+			eq(name, literal("Ada")),
+			neq(name, literal("Bo")),
+			ifExpr(eq(name, literal("Cy")), term(literal(2)), term(literal("02"))),
+		),
+	);
+	expect(
+		recordDialectRoundTrip(
+			h.currentDoc(),
+			{
+				entity: "module",
+				uuid: moduleUuid,
+				slot: "case_list_column_expression",
+				member: { columnUuid: column.uuid },
+			},
+			column.expression,
+			new Map(),
+		),
+	).toBeUndefined();
+	const { case_list_config } = z
+		.object({
+			case_list_config: z.object({
+				columns: z.array(z.object({ expression: z.string().optional() })),
+			}),
+		})
+		.parse(await h.call("getModule", { moduleUuid }));
+	expect(
+		await h.call("updateCaseListColumn", {
+			moduleUuid,
+			columnUuid: column.uuid,
+			column: {
+				kind: "calculated",
+				header: "Updated result",
+				expression: case_list_config.columns.at(-1)?.expression,
+			},
+		}),
+	).toMatchObject({ ok: true });
+	expect(saved()).toEqual({ ...column, header: "Updated result" });
 });
 
 it("reads menu icons in the form setMenuMedia accepts, so a read can be written back", async () => {

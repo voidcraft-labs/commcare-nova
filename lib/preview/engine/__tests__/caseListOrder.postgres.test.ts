@@ -34,6 +34,9 @@ import {
 	workerDistanceValueId,
 } from "@/lib/domain";
 import {
+	arith,
+	coalesce,
+	dateCoerce,
 	eq,
 	gt,
 	ifExpr,
@@ -41,12 +44,19 @@ import {
 	now,
 	prop,
 	qualifiedLiteral,
+	slotContext,
+	switchCase,
+	switchExpr,
 	term,
 } from "@/lib/domain/expression";
 import {
 	CASEDB_READING,
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
+import {
+	projectCalculatedValue,
+	resolveCalculatedTemporalType,
+} from "../../columnDisplay";
 import { readCaseData, readCases } from "../caseDataBindingHelpers";
 import {
 	previewCaseListOrderLocale,
@@ -396,6 +406,172 @@ async function previewRows(
 async function previewOrder(...args: Parameters<typeof previewRows>) {
 	return (await previewRows(...args)).map((row) => row.case_id);
 }
+
+it("tests native branch values before paging and uses their text for display and order", async () => {
+	const name = term(prop(CASE_TYPE, "case_name"));
+	const ada = eq(name, literal("Ada"));
+	const two = term(literal(2));
+	const zero = term(literal(0));
+	// Both branches display "2". Only the number equals the spelling '02'.
+	const test = ifExpr(eq(name, literal("Bea")), term(literal("2")), two);
+	const day = calculatedColumn(
+		testUuid("mixed-day"),
+		"Day",
+		ifExpr(ada, dateCoerce(zero), term(literal("pending"))),
+	);
+	const status = calculatedColumn(
+		testUuid("mixed-status"),
+		"Status",
+		ifExpr(
+			ada,
+			ada,
+			switchExpr(name, [switchCase(literal("Bea"), two)], term(literal("new"))),
+		),
+	);
+	const fallback = calculatedColumn(
+		testUuid("mixed-fallback"),
+		"Fallback",
+		coalesce(
+			ifExpr(ada, arith("div", zero, zero), term(literal("NaN"))),
+			term(literal("missing")),
+		),
+	);
+	const columns = [
+		calculatedColumn(ORDERED, "Order", ifExpr(ada, two, term(literal("10"))), {
+			sort: columnSort("asc", 0),
+		}),
+		calculatedColumn(NAME, "Value", test),
+		day,
+		status,
+		fallback,
+	];
+	const config: CaseListConfig = {
+		columns,
+		filter: eq(test, literal("02")),
+		listColumnOrder: columns.map((column) => column.uuid),
+		detailColumnOrder: columns.map((column) => column.uuid),
+		searchInputs: [],
+	};
+	const doc = buildDoc({
+		appId: APP_ID,
+		appName: "Visits",
+		modules: [
+			{
+				name: "Visits",
+				caseType: CASE_TYPE,
+				caseListMenuItem: {},
+				caseListConfig: config,
+			},
+		],
+		caseTypes: [
+			{
+				name: CASE_TYPE,
+				properties: [{ name: "case_name", label: proseText("Name") }],
+			},
+		],
+	});
+	const mod = Object.values(doc.modules)[0];
+	if (!mod?.caseType) throw new Error("Expected the list.");
+	const store = makeStore();
+	const schema = {
+		appId: APP_ID,
+		caseType: CASE_TYPE,
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	};
+	await store.applySchemaChange(schema);
+	for (const person of ["Ada", "Bea", "Cora"])
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: person,
+				case_type: CASE_TYPE,
+				case_name: person,
+				status: "open",
+				properties: {},
+			},
+		});
+	const read = {
+		...schema,
+		reading: CASEDB_READING,
+		bindings: { viewerTimeZone: "UTC" },
+		caseListConfig: config,
+	};
+	const order = previewCaseStoreOrder(
+		{ ...mod, caseType: mod.caseType },
+		doc,
+		config,
+		"eng",
+	);
+	const context = slotContext(
+		doc,
+		{
+			entity: "module",
+			uuid: mod.uuid,
+			slot: "case_list_column_expression",
+			member: { columnUuid: day.uuid },
+		},
+		new Map(),
+	);
+	if (!context) throw new Error("Expected the day column.");
+	const temporal = resolveCalculatedTemporalType(day, context, "casedb");
+	for (const [offset, person, key, date, label, alternative] of [
+		[0, "Cora", "10", "pending", "new", "NaN"],
+		[1, "Ada", "2", "1970-01-01", "true", "missing"],
+	] as const) {
+		const result = await readCases(store, {
+			...read,
+			order,
+			tileGrouping: "flat",
+			page: { offset, limit: 1 },
+		});
+		if (result.kind !== "rows") throw new Error(result.kind);
+		expect(result.totalCount).toBe(2);
+		expect(result.rows).toMatchObject([
+			{
+				case_id: person,
+				calculated: {
+					[ORDERED]: key,
+					[NAME]: "2",
+					[status.uuid]: label,
+					[fallback.uuid]: alternative,
+				},
+			},
+		]);
+		expect(
+			projectCalculatedValue(result.rows[0].calculated[day.uuid], temporal),
+		).toEqual({ kind: "value", text: date });
+	}
+	expect(
+		await readCaseData(store, { ...read, caseId: "Bea", ancestorDepth: 0 }),
+	).toMatchObject({
+		kind: "row",
+		row: { calculated: { [NAME]: "2", [status.uuid]: "2" } },
+	});
+	// A device filter may also keep cond itself. Its enclosing equality
+	// still needs the selected value's native class.
+	const conditional = await readCases(store, {
+		...read,
+		caseListConfig: {
+			...config,
+			filter: eq(
+				{
+					kind: "call",
+					fn: "cond",
+					args: [test.cond, test.then, test.else],
+				},
+				literal("02"),
+			),
+		},
+		order,
+		tileGrouping: "flat",
+		page: { offset: 0, limit: 1 },
+	});
+	expect(conditional).toMatchObject({
+		kind: "rows",
+		totalCount: 2,
+		rows: [{ case_id: "Cora" }],
+	});
+});
 
 it("uses the worker's translated calculation in list display, order and a Details read", async () => {
 	const word = { uuid: testUuid("translated-order-word"), label: "Apple" };

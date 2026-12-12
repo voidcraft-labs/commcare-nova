@@ -484,7 +484,10 @@ A first reading is told no property's type, so a property no writer types takes 
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in
 (`coalesce(seen, now()) > now()` compares `seen` with `now()`), and the known type of a branch
-beside it, since record branches agree on one type. A type one comparison gives a property
+beside it where record branches must agree on one type. A calculated case column can
+display alternatives of different types. A property passed directly to that display
+keeps its own type even beside a numeric fallback. The tests that choose an alternative
+still give their operands types. A type one comparison gives a property
 reaches every node that reads it: `if(c, age, 3) = weight` types `age` by the `3`, then
 `weight` by the branch node `age` and `3` then type (`comparedTypes.ts::comparedTypes` scans
 again over what it found until it finds nothing new). A property of the case a menu above chose

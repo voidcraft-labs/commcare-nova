@@ -2848,6 +2848,14 @@ keeps its identity when the table column is renamed. Hidden ordering fields on
 an ordinary data tab use ascending text order in physical order. Duplicate wire
 fields take the last position assigned to their first occurrence.
 
+A plain calculated column can select values of different scalar types.
+HQ binds the chosen value as `$calculated_property`. Core renders its text
+for that row. Preview preserves the selected value's class until the output
+boundary so a number, a day, a Boolean and a text code each keep their own
+spelling. A device list filter uses the class directly. A Boolean decides
+membership, a number tests the position before sorting and paging, and text
+does not select a row. A separate sort formula retains its own type rules.
+
 A calculated column can read the app’s language value. HQ binds the column’s
 `$lang` variable to `lang.current` in its built locale table. Ordinary
 calculated fields and their sort expressions read the selected language’s

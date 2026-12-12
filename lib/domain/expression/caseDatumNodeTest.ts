@@ -43,7 +43,7 @@ export function needsCaseDatumNodeTest(expression: Expression): boolean {
 			node.kind === "negate" ||
 			node.kind === "double" ||
 			(node.kind === "call" &&
-				(["boolean", "position"].includes(node.fn) ||
+				(["boolean", "cond", "position"].includes(node.fn) ||
 					CASE_DATUM_NUMERIC_CALLS.has(node.fn))) ||
 			((node.kind === "and" || node.kind === "or") &&
 				node.clauses.some((clause) => !caseDatumTestAlwaysBoolean(clause))) ||

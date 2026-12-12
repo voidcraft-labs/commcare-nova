@@ -678,9 +678,10 @@ function detailRecordsHaveValues(
 	context: ExpressionCompileContext,
 ) {
 	const values = reads.map(({ expression, showOwner, display }) => {
-		const raw = compileDeviceTextExpression(
+		const raw = compileRecordColumnValue(
 			expression,
 			showOwner ? { ...context, showColumnOwnerName: true } : context,
+			"text",
 		);
 		const shown =
 			display === "distance"
@@ -2187,7 +2188,7 @@ export class PostgresCaseStore implements CaseStore {
 				const display = calculated.map((column) =>
 					("deviceText" in column
 						? compileDeviceTextExpression(column.expression, rowContext)
-						: compileExpression(column.expression, rowContext)
+						: compileRecordColumnValue(column.expression, rowContext, "fixture")
 					).as(`__nova_calc__${column.uuid}`),
 				);
 				if (args.visibleWhenAny)

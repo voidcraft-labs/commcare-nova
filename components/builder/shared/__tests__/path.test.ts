@@ -353,6 +353,55 @@ describe("focused expression constraints mirror inline branch rules", () => {
 		expect(switchFallback).toEqual(new Set(["int", "decimal", ANY_TYPE]));
 	});
 
+	it("keeps displayed results independent through nested choices and edits a displayed comparison as a condition", () => {
+		const context: RuleNavigationContext = {
+			...expressionEditorFixture("calculated-column", {
+				caseTypes: CASE_TYPES,
+				currentCaseType: "patient",
+				knownInputs: [],
+			}).context,
+			rootFamily: "expression",
+		};
+		const score = term(prop("patient", "score"));
+		const number = term(literal(2));
+		const text = term(literal("02"));
+		const comparison = eq(score, number);
+		const root = ifExpr(
+			comparison,
+			switchExpr(
+				score,
+				[switchCase(literal(1), coalesce(text, number))],
+				comparison,
+			),
+			number,
+		);
+		const at = (...path: (string | number)[]) =>
+			locateRuleNode(root, path, context);
+		const branch = ["if", "then", "switch", "cases", 0, "then"];
+		const fallback = ["if", "then", "switch", "fallback"];
+		for (const location of [
+			at("if", "else"),
+			at(...branch),
+			at(...branch, "values", 0),
+			at(...branch, "values", 1),
+		])
+			expect(location?.constraint).toMatchObject({
+				accepts: "any",
+				columnOutput: true,
+			});
+		expect(at(...fallback)?.node).toEqual({
+			family: "predicate",
+			value: comparison,
+		});
+		expect(at(...fallback, "right")?.constraint.accepts).toEqual(
+			new Set(["int", "decimal", ANY_TYPE]),
+		);
+		expect(
+			at("if", "then", "switch", "on")?.constraint.columnOutput,
+		).toBeUndefined();
+		expect(at("if", "cond")?.node.family).toBe("predicate");
+	});
+
 	it("narrows date-add's starting value to the parent's exact temporal type", () => {
 		const dateRoot = eq(
 			prop("patient", "dob"),

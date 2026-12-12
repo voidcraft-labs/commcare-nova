@@ -51,6 +51,7 @@ import { PostgresCaseStore } from "../../postgres/store";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import {
 	compileExpression,
+	compileRecordColumnValue,
 	type ExpressionCompileContext,
 } from "../compileExpression";
 import { compilePredicate } from "../compilePredicate";
@@ -1150,6 +1151,28 @@ async function expectCaseCalculationFailure(
 		await sql`release savepoint case_calculation_failure`.execute(db);
 	}
 }
+
+test("a mixed column tests only the chosen if branch but evaluates every coalesce argument", async ({
+	db,
+}) => {
+	const ctx = { ...context(db, "UTC"), deviceCaseCalculation: true as const };
+	const first = term(literal("shown"));
+	const fails: Expression = {
+		kind: "call",
+		fn: "count-selected",
+		args: [term(literal(5))],
+	};
+	const display = (expression: Expression) =>
+		db
+			.selectNoFrom(compileRecordColumnValue(expression, ctx).as("shown"))
+			.executeTakeFirstOrThrow();
+	expect(await display(ifExpr(eq(first, first), first, fails))).toEqual({
+		shown: "shown",
+	});
+	await expect(display(coalesce(first, fails))).rejects.toMatchObject({
+		code: "22023",
+	});
+});
 
 test("reads JSONObject strings through record slots and composed case expressions", async ({
 	db,

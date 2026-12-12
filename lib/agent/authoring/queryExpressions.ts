@@ -73,6 +73,7 @@ export interface CaseChangePathStep {
 }
 export interface QueryBindings {
 	typeContext: RecordQueryContext;
+	readonly columnOutput?: boolean;
 	readonly currentRecordExpression?: Expression;
 	caseChangePath?(
 		node: CaseChangePathStep["node"],
@@ -835,7 +836,25 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		return oppositeValue(candidate, opposite);
 	}
 
+	/** A column can show a computed yes or no. Read a choice as a value
+	 *  even when all its results happen to be conditions: true() and false()
+	 *  still name literal values here. Only the returned branches inherit
+	 *  this reading. Tests and operands keep their own grammar. */
+	function columnOutput(node: Node): ObjectValue {
+		if (
+			node.kind === "call" &&
+			["if", "switch", "coalesce"].includes(node.name)
+		)
+			return valueAt(node, columnOutput);
+		return isLiteralNode(node) ? value(node) : nodeTest(node);
+	}
 	function value(node: Node): ObjectValue {
+		return valueAt(node, branch);
+	}
+	function valueAt(
+		node: Node,
+		readResult: (node: Node) => ObjectValue,
+	): ObjectValue {
 		if (node.kind === "binary") {
 			if (!arithmetic.has(node.operator))
 				throw new AuthoringInputError(
@@ -1057,7 +1076,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			return {
 				kind: name,
 				[name === "concat" ? "parts" : "values"]: args.map(
-					name === "concat" ? value : branch,
+					name === "concat" ? value : readResult,
 				),
 			};
 		}
@@ -1091,8 +1110,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				kind: name,
 				cond: caseNodeTest ? nodeTest(args[0]) : predicate(args[0]),
 				// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
-				then: branch(args[1]),
-				else: branch(args[2]),
+				then: readResult(args[1]),
+				else: readResult(args[2]),
 			};
 		}
 		if (name === "switch") {
@@ -1103,13 +1122,13 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				cases.push({
 					when: choiceFor(literal(args[i]), on),
 					// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
-					then: branch(args[i + 1]),
+					then: readResult(args[i + 1]),
 				});
 			return {
 				kind: name,
 				on,
 				cases,
-				fallback: branch(args[args.length - 1]),
+				fallback: readResult(args[args.length - 1]),
 			};
 		}
 		if (name === "search-results" || name === "search-result-at") {
@@ -1650,7 +1669,12 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			`${name}() does not produce a condition. This slot needs a condition, such as #case/age >= 18.`,
 		);
 	}
-	return { predicate, value, term, nodeTest };
+	return {
+		predicate,
+		value: bindings.columnOutput && !caseNodeTest ? columnOutput : value,
+		term,
+		nodeTest,
+	};
 }
 
 export function parseQueryCaseNodeTest(

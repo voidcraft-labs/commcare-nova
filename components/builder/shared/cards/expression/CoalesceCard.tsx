@@ -1,9 +1,9 @@
 // components/builder/shared/cards/expression/CoalesceCard.tsx
 //
 // Renders the `coalesce` Expression: first-non-empty fallback
-// chain. Each `values[i]` is a recursive `Expression`; the
-// result type is the agreed type across all values (per
-// `accumulateBranchType` in the type checker). Drag-and-drop
+// chain. Each `values[i]` is a recursive `Expression`. A column can
+// display different scalar fallbacks. In typed positions their types
+// must agree. Drag-and-drop
 // reorders the values via the shared `useReorderableList`
 // + `<ReorderableRow>` primitives.
 //

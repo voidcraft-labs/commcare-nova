@@ -520,6 +520,14 @@ store compiles to CommCare Core's answers to the function vectors
 column, which a device shows as `string()` of the value. The classes it
 settles:
 
+- A calculated column whose alternatives have different scalar types
+  (`hasMixedColumnOutput`) keeps each chosen class until the template reads
+  it as text. `compileRecordColumnValue` supplies that same text for display
+  and ordering. `compileColumnCoalesce` evaluates all its arguments before
+  choosing the first nonblank or the final value, as `XpathCoalesceFunc`
+  does. A numeric NaN is blank and the text `NaN` is present. This slot
+  excludes per-row draws and waits. A device filter continues to test the
+  native value before display order and paging.
 - A selection (`coalesce`, `if`, `switch`, `cond`) whose values Core holds
   as a number in one and as text or a yes or no in another compiles through
   the held-class carrier and reads as Core's text of the value it chose

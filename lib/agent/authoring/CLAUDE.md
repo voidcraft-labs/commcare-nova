@@ -103,6 +103,12 @@ and question behavior separately.
 `-x` on a non-literal stores `negate`; a literal opposite a static-choice answer
 stores a `choice`.
 Explicit numeric types and literal punctuation survive printing and editing.
+For a calculated case column, `authoringValueScope` identifies the ordinary
+and Search result formulas. Each can return a comparison, including through
+the result branches of `if`, `switch` or `coalesce`. In those positions
+`true()` and `false()` remain literal values. The printer spells constant
+conditions `all()` and `any()` so a read sent back as an edit preserves both
+trees. Guards and operands keep their own grammar.
 
 Form logic uses `parseFormExpression` through the actual `ExpressionSlotRef`.
 The slot supplies its evaluation node, expected type and available values.

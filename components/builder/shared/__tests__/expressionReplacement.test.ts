@@ -99,13 +99,21 @@ describe("authored child preservation across expression carriers", () => {
 			planPreservedExpressionReplacement(next, "concat", TYPE_CONTEXT),
 		).toEqual(current);
 	});
-	it("refuses a collection whose target requires incompatible result types", () => {
+	it("preserves unlike fallbacks only where the column can display each one", () => {
 		const current: Expression = {
 			kind: "concat",
 			parts: [term(literal("first")), term(literal(2))],
 		};
 		expect(
 			planPreservedExpressionReplacement(current, "coalesce", TYPE_CONTEXT),
+		).toEqual({ kind: "coalesce", values: current.parts });
+		const ownerIds = expressionEditorFixture("global-value", {
+			caseTypes: [],
+			knownInputs: [],
+			currentCaseType: "patient",
+		}).context.expressionContext;
+		expect(
+			planPreservedExpressionReplacement(current, "coalesce", ownerIds),
 		).toBeNull();
 	});
 	it("refuses resetting an authored arithmetic operand through a preservation shortcut", () => {
