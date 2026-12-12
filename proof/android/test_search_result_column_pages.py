@@ -19,12 +19,18 @@ from proof.observe.search_address import enable_address_search
 from proof.webapps import hq as webapps_hq
 
 COMMAND = "search_command.m0"
-PROMPT = "instance('search-input:results')/input/field[@name = 'village']"
+PROMPT_ROWS = "instance('search-input:results')/input/field"
+PROMPT = f"{PROMPT_ROWS}[@name = 'village']"
+# Nova guards a value handed to concat by counting all rows. An explicit string(input)
+# consumes the named node directly (fromExpression.ts::emitExpression).
+GUARDED_PROMPT = f"if(count({PROMPT_ROWS}) > 0, {PROMPT}, '')"
 # Text.evaluate sets the outer template as the source before AsyncEntity catches the missing instance.
-INVALID_STATUS = (
+ERROR_PREFIX = (
     "<invalid xpath: The problem was located in $calculated_property:\n"
-    "Instance referenced by instance(search-input:results)/input/field[@name = 'village'] has not been loaded>"
+    "Instance referenced by instance(search-input:results)/input/field"
 )
+MISSING_VILLAGE = ERROR_PREFIX + "[@name = 'village'] has not been loaded>"
+MISSING_ROWS = ERROR_PREFIX + " has not been loaded>"
 
 
 def _check_loading(element, mode):
@@ -66,7 +72,7 @@ def _check_search_detail(archive, formula, status_mode, defer_village, sort_stat
 
 
 def _search_results(
-    document, evidence, names, needs_answer, *, status_mode=None, defer_village=False, sort_status=False,
+    document, evidence, names, needs_answer, *, status_mode=None, defer_village=False, sort_status=False, prompt=PROMPT,
 ):
     seed = casedata.document_case_database(document)
     client = next(case for case in seed.cases if case.case_type == "client")
@@ -76,9 +82,10 @@ def _search_results(
     )
     formula = (
         "if(count(current()/../../results) > 0, "
-        f"if(case_name = '{needs_answer}', concat('ZZZ', {PROMPT}), 'Ready'), case_name)"
+        f"if(case_name = '{needs_answer}', concat('ZZZ', {prompt}), 'Ready'), case_name)"
     )
     optimized = bool(status_mode or defer_village)
+    failed_sort = sort_status and needs_answer in names
 
     def configure(config):
         config = enable_address_search(config)
@@ -106,7 +113,8 @@ def _search_results(
             record = observe.app(
                 release, blobs, label=f"search-status-{needs_answer}", archive=archive, commands=[COMMAND],
                 search_answers={"results": {"village": "north"}}, views=True,
-                searches=["zulu", "ada"] if optimized else None,
+                searches=["zulu", "ada"] if optimized and not failed_sort else None,
+                synchronous_filter_terms=("zulu", "ada") if failed_sort else None,
             )
             answer = blobs.get_json(record["answer"])
     walk = answer.get("walks", {}).get(COMMAND)
@@ -147,23 +155,52 @@ def test_android_loads_unsorted_search_cells_beyond_the_first_page(
         assert not any(item.get("form", {}).get("loaded") for item in walk["steps"]), walk
 
 
+def _check_name_filters(listing):
+    for setting in ("fuzzyOn", "fuzzyOff"):
+        matches = listing["searches"][setting]
+        assert matches["zulu"] == ["Zulu"] and matches["ada"] == ["Ada"], matches
+
+
+@pytest.mark.reader("android")
+def test_android_filters_a_cached_status_sort_when_no_row_needs_the_answer(
+    android_documents, hq, android_walk_evidence,
+):
+    """With no failed sort key the same reader can switch from Zulu to Ada even with fuzzy matching."""
+    cases, _, step = _search_results(
+        android_documents["hq-search"], android_walk_evidence, ("Ada", "Zulu"), "Absent",
+        status_mode="cache", sort_status=True, prompt=GUARDED_PROMPT,
+    )
+    listing = step["list"]
+    assert listing and not listing["alert"], step
+    # Both sort keys are Ready. Either order of equal keys is valid.
+    assert listing["count"] == 2
+    assert {
+        key: [_texts(cell) for cell in row["children"]]
+        for key, row in zip(listing["order"], listing["rows"], strict=True)
+    } == {case.case_id: [case.name, "Ready"] for case in cases}
+    _check_name_filters(listing)
+
+
 @pytest.mark.reader("android")
 @pytest.mark.parametrize(
-    ("status_mode", "defer_village", "sort_status"),
+    ("status_mode", "defer_village", "sort_status", "prompt", "error"),
     [
-        pytest.param("cache", False, False, id="cached-status"),
-        pytest.param("cache", False, True, id="cached-status-sort"),
-        pytest.param("lazy_load", False, False, id="deferred-status"),
-        pytest.param(None, True, False, id="deferred-neighbor"),
+        pytest.param("cache", False, False, PROMPT, MISSING_VILLAGE, id="cached-status"),
+        pytest.param("cache", False, True, PROMPT, MISSING_VILLAGE, id="cached-status-sort"),
+        pytest.param("cache", False, True, GUARDED_PROMPT, MISSING_ROWS, id="guarded-cached-status-sort"),
+        pytest.param("lazy_load", False, False, PROMPT, MISSING_VILLAGE, id="deferred-status"),
+        pytest.param("lazy_load", False, False, GUARDED_PROMPT, MISSING_ROWS, id="guarded-deferred-status"),
+        pytest.param("lazy_load", False, False, f"string({PROMPT})", MISSING_VILLAGE, id="string-deferred-status"),
+        pytest.param(None, True, False, PROMPT, MISSING_VILLAGE, id="deferred-neighbor"),
     ],
 )
 def test_android_optimized_search_shows_the_error_only_in_the_cell_that_reads_an_answer(
-    android_documents, hq, android_walk_evidence, status_mode, defer_village, sort_status,
+    android_documents, hq, android_walk_evidence, status_mode, defer_village, sort_status, prompt, error,
 ):
     """The same list shows Ada's guarded value and Zulu's error, even when only Village is deferred."""
     cases, _, step = _search_results(
         android_documents["hq-search"], android_walk_evidence, ("Ada", "Zulu"), "Zulu",
-        status_mode=status_mode, defer_village=defer_village, sort_status=sort_status,
+        status_mode=status_mode, defer_village=defer_village, sort_status=sort_status, prompt=prompt,
     )
     listing = step["list"]
     assert listing and not listing["alert"], step
@@ -171,7 +208,7 @@ def test_android_optimized_search_shows_the_error_only_in_the_cell_that_reads_an
         ["Name", "Status", "Village"] if defer_village else ["Name", "Status"]
     )
     # The error starts with '<', before Ready in ascending order. Empty values would sort last.
-    expected = [(cases[0].case_id, ["Ada", "Ready"]), (cases[1].case_id, ["Zulu", INVALID_STATUS])]
+    expected = [(cases[0].case_id, ["Ada", "Ready"]), (cases[1].case_id, ["Zulu", error])]
     if sort_status:
         expected.reverse()
     if defer_village:
@@ -182,10 +219,20 @@ def test_android_optimized_search_shows_the_error_only_in_the_cell_that_reads_an
         for key, row in zip(listing["order"], listing["rows"], strict=True)
     ] == expected
 
-    # Filtering happens on fresh lists after the initial draw. AsyncEntity.evaluateSortData leaves
-    # sortDataPieces unset on a failed sort. EntitySortUtil's fuzzy filter then cannot post its next
-    # result, so the adapter still shows the previous match. The exact filter can switch to Ada.
-    searches = listing["searches"]
-    assert searches["fuzzyOff"]["zulu"] == searches["fuzzyOn"]["zulu"] == ["Zulu"]
-    assert searches["fuzzyOff"]["ada"] == ["Ada"]
-    assert searches["fuzzyOn"]["ada"] == (["Zulu"] if sort_status else ["Ada"])
+    if sort_status:
+        # AsyncEntity.evaluateSortData leaves sortDataPieces null on an error. A subsequent
+        # fuzzy filter reaches the missing pieces only if the name itself does not match.
+        # Call Core on the reader thread after observing Android's opening layout and order.
+        assert "searches" not in listing
+        assert listing["synchronousFilters"] == {
+            "fuzzyOff": {"zulu": ["Zulu"], "ada": ["Ada"]},
+            "fuzzyOn": {
+                "zulu": ["Zulu"],
+                "ada": {
+                    "raised": "java.lang.NullPointerException",
+                    "at": "org.commcare.util.EntitySortUtil.sortEntities",
+                },
+            },
+        }
+    else:
+        _check_name_filters(listing)

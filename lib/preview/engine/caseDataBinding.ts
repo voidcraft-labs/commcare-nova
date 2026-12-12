@@ -57,6 +57,7 @@ import {
 import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import { adjudicateSubmissionReceipt } from "@/lib/case-store/submission";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
+import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -668,6 +669,7 @@ type PreparedRunningCaseRead =
 			readonly store: CaseStore;
 			readonly read: Parameters<typeof readCases>[1];
 			readonly resultColumns: ReturnType<typeof searchResultDetailColumns>;
+			readonly templateNaming?: LookupWireNaming;
 			readonly environment: PreviewSearchEnvironment | undefined;
 			readonly deviceCasePatch?: CaseDatabaseSnapshot;
 			readonly context: AuthorizedPreviewRead;
@@ -1072,6 +1074,7 @@ async function prepareRunningCaseRead(
 		context,
 		environment,
 		resultColumns,
+		templateNaming: lookupDefinitions?.naming,
 		deviceCasePatch,
 		read: {
 			...(resultSearchAnswers && { resultSearchAnswers }),
@@ -1672,6 +1675,7 @@ function searchResponseRetention(
 					appId,
 					doc,
 					menu: module,
+					templateNaming: prepared.templateNaming,
 					columns,
 					sorted,
 					indexed:

@@ -1482,6 +1482,14 @@ the list and Details too. Before the worker runs Search, the ordinary
 calculation applies. Submitting a blank Search still switches to the
 Search calculation.
 
+Android can read the returned cases without keeping the answers a worker
+typed into Search. If a calculation needs one of those answers, the list
+can fail to open, even when the affected case is on a later page. With
+optimized loading, the list can open with an error in that cell. If the
+column also sorts the list, fuzzy filtering can stop working. Preview
+shows where the filter stops. Using a value on the returned case instead
+keeps the calculation available on Android.
+
 When the column is reached through Search on every route, choose **Use only after Search** to keep one calculation. **Add calculation outside Search** makes a value available for an ordinary case opening too.
 
 In a menu whose forms read the search, the list shows only what Search found. A calculated column there that reads only the Search answers is kept as a calculation used only after Search, whether you write it in the builder or ask for it in chat. It shows the same value either way. You can still sort that column, draw it on a tile, or list the menu's cases as their own menu item. Nova then keeps it as an ordinary calculation, and keeps it as a calculation used only after Search again once you take that away. A calculation that also reads the cases Search returned works only after Search, so it can't be sorted, drawn on a tile, or shown beside a case list menu item.
