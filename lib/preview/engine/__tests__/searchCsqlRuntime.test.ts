@@ -585,6 +585,42 @@ describe("a piece only the XPath worker runs", () => {
 		).toEqual(eq(prop("member", "home_village"), term(literal("South"))));
 	});
 
+	it("keeps a Java pattern in the worker even when its text matches generated XPath", async () => {
+		// Java's $ matches before a final line separator. JavaScript's does not.
+		for (const pattern of ["^ | $", term(ref("pattern"))]) {
+			const { doc, moduleUuid } = withRule(
+				ifExpr(
+					matchesPattern(ref("mode"), pattern),
+					eq(prop("member", "case_name"), literal("Ada")),
+					eq(prop("member", "case_name"), literal("Bo")),
+				),
+				["mode", "pattern"],
+			);
+			const answers = { mode: "x \u2028", pattern: "^ | $" };
+			expect((await searched(doc, moduleUuid, answers)).unevaluated).toBe(true);
+			expect(
+				await searched(doc, moduleUuid, answers, undefined, worker),
+			).toMatchObject({
+				query: eq(prop("member", "case_name"), literal("Ada")),
+				unevaluated: false,
+			});
+		}
+	});
+
+	it("can select a clause from an unanswered field", async () => {
+		const { doc, moduleUuid } = withRule(
+			ifExpr(
+				matchesPattern(ref("mode"), "^$"),
+				eq(prop("member", "case_name"), literal("Ada")),
+				eq(prop("member", "case_name"), literal("Bo")),
+			),
+			["mode"],
+		);
+		expect(
+			(await searched(doc, moduleUuid, {}, undefined, worker)).query,
+		).toEqual(eq(prop("member", "case_name"), literal("Ada")));
+	});
+
 	it("folds a pattern from an answer before the store sees the Search condition", async () => {
 		const { doc, moduleUuid } = withRule(
 			ifExpr(

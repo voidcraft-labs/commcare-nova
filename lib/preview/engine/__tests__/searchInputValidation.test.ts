@@ -86,14 +86,16 @@ describe("searchInputRuntimeQuoteErrors", () => {
 				],
 			}),
 			searchCondition: ifExpr(
-				matchesPattern(sessionContext("username"), "^a"),
+				// Also used in generated trim calls. A hand-written pattern
+				// must still use Java's end-of-line behavior.
+				matchesPattern(sessionContext("username"), "^ | $"),
 				whenInput(input(FIRST), eq(prop("patient", "case_name"), input(FIRST))),
 				matchAll(),
 			),
 		};
 		const answers = new Map([["query", `O'Brien said "hello"`]]);
 		const environment = validationEnvironment(config);
-		for (const username of ["ada", "ben"]) {
+		for (const username of ["x \u2028", "ben"]) {
 			const session: PreviewSearchSessionValues = {
 				context: { username },
 				user: {},
@@ -117,9 +119,49 @@ describe("searchInputRuntimeQuoteErrors", () => {
 				environment,
 				{ evaluateOnDevice: evaluateOnWorker },
 			);
-			if (username === "ada")
+			if (username === "x \u2028")
 				expect(checked.get("query")).toContain("quotation mark");
 			else expect(checked.size).toBe(0);
+		}
+	});
+
+	it("checks the chosen branch over the supplied worker groups", async () => {
+		const config: CaseListConfig = {
+			...resolveCaseListConfig({
+				columns: [],
+				searchInputs: [
+					advancedSearchInputDef(FIRST, "query", "Query", "text", matchAll()),
+				],
+			}),
+			searchCondition: ifExpr(
+				matchesPattern(count({ kind: "worker-groups", where: [] }), "^1$"),
+				whenInput(input(FIRST), eq(prop("patient", "case_name"), input(FIRST))),
+				matchAll(),
+			),
+		};
+		const groups = [
+			{ id: "north", name: "North", details: [] },
+			{ id: "south", name: "South", details: [] },
+		];
+		for (const size of [1, 2]) {
+			const errors = await searchInputSubmissionErrorsOnDevice(
+				WEB_APPS_RULES,
+				config,
+				"patient",
+				new Map([["query", `O'Brien said "hello"`]]),
+				undefined,
+				{
+					...validationEnvironment(config),
+					caseDatabase: {
+						rows: [],
+						indices: [],
+						workerGroups: groups.slice(0, size),
+					},
+				},
+				{ evaluateOnDevice: evaluateOnWorker },
+			);
+			if (size === 1) expect(errors.get("query")).toContain("quotation mark");
+			else expect(errors.size).toBe(0);
 		}
 	});
 

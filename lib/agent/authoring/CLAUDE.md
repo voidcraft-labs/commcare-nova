@@ -196,6 +196,10 @@ stored alias. `#case/property` requires a
 known selected case type and stores the actual type. Unbound bare names reject
 rather than becoming opaque text that renames cannot maintain.
 
+In a record condition, `matches-pattern` prints a written pattern containing
+both kinds of quote as `literal(concat(...))`. A bare `concat(...)` remains
+a calculated pattern even when all its pieces are fixed.
+
 Wording is Markdown. Answer interpolation is parsed at this boundary and printed
 back to the same authoring representation. Literal braces and backslashes must
 round-trip. A `{{= formula}}` insertion ends at the first `}}` outside a quoted string. Wording takes `{{= formula}}` for a calculated value, parsed in the text's prose slot (`proseSlots.ts`). Expressions are authored in two grammars, one per slot family: form

@@ -1230,6 +1230,7 @@ function emitCall(
 			? w.call(fn, args)
 			: checked;
 	}
+	if (fn === "replace") return w.authoredPattern(fn, args);
 	if (typeof argument === "string") return w.call(fn, args);
 	// Each guarded argument wraps the call built from the ones inside it, so
 	// every argument's rows are counted and each branch counts only its own.
@@ -1833,7 +1834,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 			return expr.quantifier === "any" ? w.or(...parts) : w.and(...parts);
 		}
 		case "matches-pattern":
-			return w.call("regex", [
+			return w.authoredPattern("regex", [
 				val(expr.left),
 				typeof expr.pattern === "string"
 					? w.str(expr.pattern)

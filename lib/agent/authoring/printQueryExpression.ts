@@ -926,7 +926,9 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					value.kind,
 					expression(value.left),
 					typeof value.pattern === "string"
-						? quote(value.pattern)
+						? value.pattern.includes("'") && value.pattern.includes('"')
+							? call("literal", quote(value.pattern))
+							: quote(value.pattern)
 						: expression(value.pattern),
 				);
 			case "between":

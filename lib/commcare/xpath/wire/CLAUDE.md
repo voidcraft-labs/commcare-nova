@@ -26,6 +26,13 @@ an old unreachable union printer is an invariant failure, never a new tree arm.
 
 ## Printing
 
+An authored `regex` or `replace` uses `w.authoredPattern`. The printer
+reports `usesAuthoredPattern` on any expression containing one, including
+a Search guard that wraps an authored condition. This metadata leaves
+the XPath text unchanged. Preview reserves its synchronous pattern shortcut
+for generated expressions even when a calculated or written pattern happens
+to have the same text.
+
 Every mode uses canonical comma and binary-operator spacing, shortest finite
 decimal numbers without exponents, and precedence-preserving parentheses. A
 right operand of equal precedence keeps grouping except within the same n-ary

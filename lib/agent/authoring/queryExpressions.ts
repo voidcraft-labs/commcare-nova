@@ -17,7 +17,6 @@ import {
 	type SearchCountSpelling,
 	searchCountThreshold,
 } from "@/lib/domain/expression/searchSubcaseCount";
-import { xpathLiteralParts } from "@/lib/domain/expression/stringLiteral";
 import {
 	expressionRowScope,
 	scalarDataType,
@@ -1371,23 +1370,17 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			throw new AuthoringInputError("This argument needs a record property.");
 		return result;
 	}
-	/** A written pattern may need concat() to quote both delimiters. Keep
-	 * other calculations, including a single piece from the builder. */
+	/** A written pattern with both quotes uses literal(concat(...)).
+	 * A bare concat() is always a calculation, even over fixed pieces. */
 	function pattern(node: Node): string | ObjectValue {
 		if (node.kind === "literal" && typeof node.value === "string")
 			return node.value;
-		if (node.kind === "call" && node.name === "concat" && isLiteralNode(node)) {
-			const text = string(node);
-			const parts = xpathLiteralParts(text, true);
-			if (
-				parts.length > 1 &&
-				parts.length === node.args.length &&
-				node.args.every(
-					(arg, i) => arg.kind === "literal" && arg.value === parts[i],
-				)
-			)
-				return text;
-		}
+		if (
+			node.kind === "call" &&
+			isCall(node, "literal") &&
+			node.args.length === 1
+		)
+			return string(node.args[0]);
 		return value(node);
 	}
 
