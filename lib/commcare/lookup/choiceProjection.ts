@@ -20,7 +20,7 @@ import {
 import { searchChoiceDeclarations } from "../hq/searchChoiceDeclarations";
 import { toWireNodes } from "../xpath/wire/fromExpression";
 import { serializeWire } from "../xpath/wire/serialize";
-import type { ChoiceFormEntry } from "./choiceReachability";
+import { type ChoiceFormEntry, choiceEvaluation } from "./choiceDisplay";
 import { lookupWireNaming } from "./naming";
 import { lookupReadCandidates, resolveLookupRead } from "./read";
 import type { FixtureReadAtom } from "./row";
@@ -175,6 +175,7 @@ export function compileChoiceProjection(
 		const selected = evaluateRuntime(xpath, {
 			getValue: () => undefined,
 			contextPath: "",
+			...choiceEvaluation,
 			...entry?.context,
 			resolveXPathInstance: resolveFixture,
 			contextNode,

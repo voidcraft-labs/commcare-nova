@@ -140,6 +140,18 @@ export function isXPathSequence(value: unknown): value is XPathSequence {
 	return value instanceof XPathSequence;
 }
 
+/** User data outside the domain of an XPath function, as distinct from
+ * malformed syntax, fixture acquisition or evaluator failures. */
+export class XPathFunctionArgumentError extends Error {}
+export class XPathFunctionRangeError extends RangeError {}
+
+export function isXPathFunctionInputError(error: unknown) {
+	return (
+		error instanceof XPathFunctionArgumentError ||
+		error instanceof XPathFunctionRangeError
+	);
+}
+
 /** StorageBackedTreeRoot requires a string for its indexed equality lookup. */
 export class XPathFixtureIndexTypeError extends Error {
 	constructor() {
@@ -197,7 +209,9 @@ export function invalidPathError(nodeset: XPathNodeSet): XPathInvalidPathError {
 /** Mirrors XPathNodeset.unpack(): empty → blank, singleton → value, many → error. */
 export function unpackXPathRuntimeValue(value: XPathRuntimeValue): XPathValue {
 	if (isXPathSequence(value)) {
-		throw new Error("XPath sequence cannot be converted to a scalar value.");
+		throw new XPathFunctionArgumentError(
+			"XPath sequence cannot be converted to a scalar value.",
+		);
 	}
 	if (isXPathCoreNull(value)) throw new CoreUnroundableDateError(value.what);
 	if (!isXPathNodeSet(value)) return value;

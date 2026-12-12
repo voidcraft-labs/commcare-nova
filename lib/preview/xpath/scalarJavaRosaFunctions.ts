@@ -6,6 +6,7 @@ import { javaRosaJsonStringProperty } from "./javaRosaJson";
 import { javaRosaSplitOnSpaces, javaTrim } from "./javaString";
 import {
 	unpackXPathRuntimeValue,
+	XPathFunctionArgumentError,
 	type XPathRuntimeValue,
 } from "./runtimeValues";
 
@@ -97,7 +98,9 @@ function joinChunked(
 	for (let index = 0; index < input.length; index += 1) {
 		if (index !== 0) {
 			if (chunkSize === 0) {
-				throw new Error("join-chunked() cannot use a zero chunk size.");
+				throw new XPathFunctionArgumentError(
+					"join-chunked() cannot use a zero chunk size.",
+				);
 			}
 			if (index % chunkSize === 0) output += separator;
 		}
@@ -133,7 +136,7 @@ const VERHOEFF_INVERSE = [0, 4, 3, 2, 1, 5, 6, 7, 8, 9] as const;
 function checksum(args: readonly XPathRuntimeValue[]): string {
 	const algorithm = xpathToString(args[0] ?? "");
 	if (algorithm !== "verhoeff") {
-		throw new Error(
+		throw new XPathFunctionArgumentError(
 			`Bad algorithm key ${algorithm}. Only 'verhoeff' is supported.`,
 		);
 	}
@@ -147,7 +150,9 @@ function checksum(args: readonly XPathRuntimeValue[]): string {
 		const digit = input[index] ?? "";
 		const numeric = javaBmpDecimalDigit(digit);
 		if (numeric === undefined) {
-			throw new Error(`Illegal character '${digit}' in checksum().`);
+			throw new XPathFunctionArgumentError(
+				`Illegal character '${digit}' in checksum().`,
+			);
 		}
 		check =
 			VERHOEFF_MULTIPLICATION[check]?.[
@@ -168,12 +173,12 @@ function idCompress(
 	const body = xpathToString(args[3] ?? "");
 	const bodyCount = javaInt32(args[4] ?? Number.NaN, epoch);
 	if (input < zero || bodyCount < 0) {
-		throw new Error(
+		throw new XPathFunctionArgumentError(
 			"ID compression requires a nonnegative input and body digit count.",
 		);
 	}
 	if (growth.length === 0 || lead.length === 0) {
-		throw new Error(
+		throw new XPathFunctionArgumentError(
 			"ID compression requires non-empty growth and lead symbols.",
 		);
 	}
@@ -181,13 +186,13 @@ function idCompress(
 	for (let index = 0; index < growth.length; index += 1) {
 		const character = growth[index] ?? "";
 		if (lead.includes(character)) {
-			throw new Error(
+			throw new XPathFunctionArgumentError(
 				`ID compression growth and lead symbols overlap at '${character}'.`,
 			);
 		}
 	}
 	if (bodyCount > 0 && body.length === 0) {
-		throw new Error(
+		throw new XPathFunctionArgumentError(
 			"ID compression body symbols must be non-empty when body digits are requested.",
 		);
 	}
@@ -202,16 +207,19 @@ function idCompress(
 		roundedBodyCapacity * BigInt(lead.length),
 	);
 	if (fixedCapacity === zero)
-		throw new Error("ID compression has no fixed range after overflow.");
+		throw new XPathFunctionArgumentError(
+			"ID compression has no fixed range after overflow.",
+		);
 	if (input >= fixedCapacity && growth.length < 2) {
-		throw new Error(
+		throw new XPathFunctionArgumentError(
 			"ID compression growth symbols cannot encode values beyond the fixed portion.",
 		);
 	}
 	let growthCount = 0;
 	if (input >= fixedCapacity) {
 		const remaining = input / fixedCapacity;
-		if (remaining === zero) throw new Error("ID compression range overflowed.");
+		if (remaining === zero)
+			throw new XPathFunctionArgumentError("ID compression range overflowed.");
 		growthCount =
 			remaining < zero
 				? 1
@@ -232,13 +240,17 @@ function idCompress(
 	for (let index = 0; index < bases.length; index += 1) {
 		const unitDivisor = divisors[index];
 		if (unitDivisor === zero)
-			throw new Error("ID compression divisor overflowed.");
+			throw new XPathFunctionArgumentError(
+				"ID compression divisor overflowed.",
+			);
 		const digit = input / unitDivisor;
 		input %= unitDivisor;
 		const alphabet =
 			index < growthCount ? growth : index === growthCount ? lead : body;
 		if (digit < zero || digit >= alphabet.length)
-			throw new Error("ID compression produced a digit outside its alphabet.");
+			throw new XPathFunctionArgumentError(
+				"ID compression produced a digit outside its alphabet.",
+			);
 		digits.push(alphabet[Number(digit)]);
 	}
 	return digits.join("");
@@ -246,7 +258,8 @@ function idCompress(
 
 function sort(args: readonly XPathRuntimeValue[]): string {
 	const values = javaStringList(args[0] ?? "");
-	if (values.length === 0) throw new Error("sort() cannot sort an empty list.");
+	if (values.length === 0)
+		throw new XPathFunctionArgumentError("sort() cannot sort an empty list.");
 	const direction = args.length === 1 || toBoolean(args[1] ?? "") ? 1 : -1;
 	return values.sort((a, b) => direction * compareJavaStrings(a, b)).join(" ");
 }
@@ -255,10 +268,14 @@ function sortBy(args: readonly XPathRuntimeValue[]): string {
 	const targets = javaStringList(args[0] ?? "");
 	const comparisons = javaStringList(args[1] ?? "");
 	if (targets.length !== comparisons.length) {
-		throw new Error("sort-by() requires lists of the same length.");
+		throw new XPathFunctionArgumentError(
+			"sort-by() requires lists of the same length.",
+		);
 	}
 	if (targets.length === 0) {
-		throw new Error("sort-by() cannot sort an empty list.");
+		throw new XPathFunctionArgumentError(
+			"sort-by() cannot sort an empty list.",
+		);
 	}
 	const direction = args.length === 2 || toBoolean(args[2] ?? "") ? 1 : -1;
 	return targets
@@ -372,7 +389,9 @@ function requireJavaString(
 ): string {
 	const unpacked = unpackXPathRuntimeValue(value);
 	if (typeof unpacked !== "string") {
-		throw new Error(`${name}() argument #${position} must be a string.`);
+		throw new XPathFunctionArgumentError(
+			`${name}() argument #${position} must be a string.`,
+		);
 	}
 	return unpacked;
 }

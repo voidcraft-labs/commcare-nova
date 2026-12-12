@@ -5,7 +5,7 @@ import { wireRow } from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import type { ReadDraft } from "@/lib/commcare/reader/types";
 import { planDeclarationChoices } from "@/lib/doc/platformDeclaration";
-import { tableColumn } from "@/lib/domain/expression";
+import { eq, literal, tableColumn, term } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
 import { PLATFORMS } from "@/lib/domain/platforms";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
@@ -89,6 +89,52 @@ it("never words choices that depend on an index no read showed as rows to change
 		/A question's choices depend on a lookup index the reading never read\./,
 	);
 });
+
+it.each(["filter", "label", "sort"] as const)(
+	"names the failing choice %s instead of the saved value on bring-in",
+	(role) => {
+		const { doc, snapshot, table } = positionalChoice();
+		for (const column of table.columns) delete column.index;
+		const [field] = Object.values(doc.fields);
+		if (
+			field.kind !== "single_select" ||
+			field.optionsSource.kind !== "query" ||
+			field.optionsSource.rows.kind !== "table-rows"
+		)
+			throw new Error("Missing the village query.");
+		const invalid = eq(
+			{
+				kind: "call",
+				fn: "selected-at",
+				args: [term(literal("one")), term(literal(1))],
+			},
+			literal("one"),
+		);
+		const column = table.columns[role === "sort" ? 2 : 1];
+		const projected: Expression = {
+			kind: "filtered-nodes",
+			of: term(tableColumn(table.id, column.id)),
+			where: [invalid],
+		};
+		const query = field.optionsSource;
+		if (role === "filter") field.optionsSource.rows.where = [invalid];
+		else if (role === "label") query.rowLabel = projected;
+		else query.rowSort = projected;
+		const data = { gathered: { tables: [] } } as unknown as ReadingProjectData;
+		expect(readingChoiceFindings(data, doc, snapshot)).toEqual([
+			circumstanceFinding(
+				"table-choices-unusable",
+				{ kind: "lookup-table", tag: table.tag },
+				{
+					name:
+						role === "filter"
+							? `${table.tag} (the choice filter)`
+							: `${table.tag} (the field ${column.wireName})`,
+				},
+			),
+		]);
+	},
+);
 
 it("says CommCare HQ refused the read where it refused the index", () => {
 	const { doc, snapshot, table } = positionalChoice();

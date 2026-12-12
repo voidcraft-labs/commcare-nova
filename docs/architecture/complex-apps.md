@@ -1498,6 +1498,21 @@ answer changes — a value no longer offered is cleared (token-wise for
 multi-select) — and the XForm emitter prints the same rule in the itemset
 nodeset with `current()` contextualized to the active repeat.
 
+Two rows can share a saved code when no worker can see them together.
+Bring-in, review, export and publish use the same rule for the Project's
+rows and a worker's restored rows. For filters and row expressions with
+finite inputs, `lib/commcare/lookup/choiceDisplay.ts` evaluates the
+question and its groups under the same answers, including calculations
+that supply later conditions. Core propagates a group's relevance to its
+children (`TreeElement.setRelevant`) and reads an irrelevant answer as
+blank (`XPathPathExpr.getRefValue`). A hidden answer can therefore match
+rows with blank cells. Core omits irrelevant nodes from a sum
+(`XPathLazyNodeset.performEvaluation`, `XPathSumFunc`), while a visible
+unanswered question still supplies a node. A hidden question has no
+position (`XPathPositionFunc`). When the check cannot establish which rows
+are possible together, including when that depends on a worker's locale
+or time zone, a potential filter conflict stays unverified.
+
 The Solutions Architect and MCP share the canonical identity-bearing domain
 schemas: `getLookupTables` / `get_lookup_tables` returns table and column
 UUIDs alongside readable names, tags, labels, wire names, data types, counts,

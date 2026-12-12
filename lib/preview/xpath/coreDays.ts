@@ -461,11 +461,22 @@ export function coreRoundDay(calendarDays: number): number | null {
  * (`EvalContext.dayNumberEpoch`), never in module state, so an evaluation
  * that awaits cannot read an epoch another one left behind.
  */
-export type DayNumberEpoch = "utc" | "device-zone";
+export type DayNumberEpoch = "utc" | "device-zone" | "unknown";
+
+/** A check over every possible worker cannot assume the server's zone.
+ * A running Preview always supplies one of the two concrete epochs. */
+export class UnknownDayNumberEpochError extends Error {
+	constructor() {
+		super(
+			"The worker’s time zone is needed to convert a date to a day number.",
+		);
+	}
+}
 
 /** `DateUtils.EPOCH_TIME` under an epoch: UTC midnight, or the local midnight
  * of 1970-01-01. */
 function coreEpochTime(epoch: DayNumberEpoch): number {
+	if (epoch === "unknown") throw new UnknownDayNumberEpochError();
 	return epoch === "utc" ? 0 : localMidnight(0);
 }
 
